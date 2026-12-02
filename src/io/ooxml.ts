@@ -7,7 +7,22 @@ import { cfbStreams, isCfb } from './cfb';
 /** Points to English Metric Units, Office's measure (12,700 to the point). */
 export const EMU = 12700;
 export const emu = (pt: number): number => Math.round(pt * EMU);
-export const fromEmu = (v: string | number | null | undefined): number => Number(v ?? 0) / EMU;
+export const fromEmu = (v: string | number | null | undefined): number => emuOf(v) / EMU;
+
+/** EMU per unit of a universal measure (ECMA-376 Part 1, 22.9.2.15 ST_UniversalMeasure). */
+const PER_UNIT: Record<string, number> = { mm: 36000, cm: 360000, in: 914400, pt: 12700, pc: 152400, pi: 152400 };
+
+/**
+ * A coordinate or length in EMU: a whole number of them, or a universal measure ("2.5in",
+ * "12pt"), which ST_Coordinate allows in transitional files (20.1.10.16) though PowerPoint
+ * writes EMU. NaN for anything else.
+ */
+export function emuOf(v: string | number | null | undefined): number {
+  if (typeof v === 'number') return v;
+  const t = (v ?? '0').trim();
+  const m = /^(-?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/.exec(t);
+  return m ? Math.round(Number(m[1]) * PER_UNIT[m[2]]) : Number(t);
+}
 
 export const NS = {
   a: 'http://schemas.openxmlformats.org/drawingml/2006/main',

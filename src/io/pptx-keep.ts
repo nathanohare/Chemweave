@@ -10,7 +10,7 @@
 // eaLnBrk...), algn="dist", the bullet's colour and size, and its level and margins as read.
 
 import { elementXml } from './kept-parts';
-import { kid, kids } from './ooxml';
+import { kid, kids, emuOf } from './ooxml';
 import { turnAbout } from '../geom';
 import type { Caption, ParaStyle, TextRun } from '../model';
 
@@ -248,19 +248,21 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
 export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number; sy: number; tx: number; ty: number }): string | null {
   const xf = kid(kid(sp, 'spPr'), 'xfrm'), bp = kid(kid(sp, 'txBody'), 'bodyPr');
   if (!xf || !bp || !kid(xf, 'off') || !kid(xf, 'ext')) return null;
-  let frame = xf;
+  // (written out afresh in the one form the writer reads and moves, whatever the file's own:
+  // attributes in another order, another prefix for DrawingML, a length in inches; coordinators #231)
+  const EMU = 12700;
+  const off = kid(xf, 'off')!, ext = kid(xf, 'ext')!;
+  const n = (e: Element, a: string) => emuOf(e.getAttribute(a)) || 0;
+  let [x, y, cx, cy] = [n(off, 'x'), n(off, 'y'), n(ext, 'cx'), n(ext, 'cy')];
   if (t && (t.sx !== 1 || t.sy !== 1 || t.tx !== 0 || t.ty !== 0)) {
-    // (a copy, its off and ext through the groups: the file's own elements stay as read)
-    const EMU = 12700;
-    frame = xf.cloneNode(true) as Element;
-    const off = kid(frame, 'off')!, ext = kid(frame, 'ext')!;
-    const n = (e: Element, a: string) => Number(e.getAttribute(a) ?? 0) || 0;
-    off.setAttribute('x', String(Math.round(t.tx * EMU + t.sx * n(off, 'x'))));
-    off.setAttribute('y', String(Math.round(t.ty * EMU + t.sy * n(off, 'y'))));
-    ext.setAttribute('cx', String(Math.round(t.sx * n(ext, 'cx'))));
-    ext.setAttribute('cy', String(Math.round(t.sy * n(ext, 'cy'))));
+    // (through the groups it is in)
+    [x, y, cx, cy] = [t.tx * EMU + t.sx * x, t.ty * EMU + t.sy * y, t.sx * cx, t.sy * cy];
   }
-  const k: FrameKept = { xf: xmlOf(frame), bp: xmlOf(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c) };
+  const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
+  const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
+  const attrs = `${rot ? ` rot="${rot}"` : ''}${on('flipH') ? ' flipH="1"' : ''}${on('flipV') ? ' flipV="1"' : ''}`;
+  const xfXml = `<a:xfrm${attrs}><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.max(0, Math.round(cx))}" cy="${Math.max(0, Math.round(cy))}"/></a:xfrm>`;
+  const k: FrameKept = { xf: xfXml, bp: xmlOf(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c) };
   return JSON.stringify(k);
 }
 

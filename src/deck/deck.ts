@@ -919,7 +919,11 @@ export interface Motion { ownItems?: boolean; transition?: Transition; anims?: A
  * relationships): saved back as they were while the notes still read `text`. Empty (no text
  * and no XML): the slide had a notes page with nothing on it, saved again as an empty one.
  */
-export interface NotesKept { text: string; xml: string; rels: KeptRel[] }
+/**
+ * A notes page's text body as PowerPoint had it, saved again while the notes' text (and their
+ * bold, italic and underlined words, `look`: notesLookKey's of them when read) are unchanged.
+ */
+export interface NotesKept { text: string; xml: string; rels: KeptRel[]; look?: string }
 const copyMotion = (m: Motion): Motion => ({
   ...(m.ownItems ? { ownItems: true } : {}),
   ...(m.transition ? { transition: { ...m.transition } } : {}),

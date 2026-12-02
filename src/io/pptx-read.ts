@@ -24,7 +24,7 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, bytesHash } from './ooxml';
+import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, emuOf, bytesHash } from './ooxml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
@@ -43,14 +43,14 @@ import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { readFill, readOneFill, type FillContext } from './pptx-background';
-import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut } from './pptx-write';
+import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
 import { ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
 import { cleanDiagram, textFromShapes } from '../design/diagrams';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
-import { gluePoint, arrowPoints, boxOf as pointsBox } from '../objects';
+import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objects';
 import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
 import { readEffects } from './pptx-effects';
@@ -64,11 +64,11 @@ import { mediaMime } from '../deck/media';
 import { readChart, rethemed } from './office-chart';
 import { freshBox, sameBoxData, sizedBox, type ChartBox } from '../sheet/chart-box';
 import { cleanLook, type RunLook } from '../sheet/rich-text';
-import { NOTE_BULLET, notesLookOf, type NotesLook } from '../deck/notes-look';
+import { NOTE_BULLET, notesLookOf, notesLookKey, type NotesLook } from '../deck/notes-look';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { canvasTag, readCanvasTag, withCameraMoves, type CanvasData } from '../deck/canvas';
 import { slidePrint, type CanvasKeep } from '../deck/canvas-export';
-import { textPrint, spPrPrint, slideTablePrint, chartPrintMatches } from './native-print';
+import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } from './native-print';
 import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
@@ -339,7 +339,7 @@ class Reader {
   private masterOut!: Master;
   private size: SlideSize = { w: 960, h: 540 };
   /** The slide's tables, placed once their titles and footnotes (separate text boxes) are known (`seq`: where the table is in the slide's order). */
-  private tables: { key: string | null; table: TableData; frame: Rect; color?: string; seq?: number }[] = [];
+  private tables: { key: string | null; table: TableData; frame: Rect; color?: string; seq?: number; name?: string; hidden?: boolean }[] = [];
   /**
    * Where the objects read from each shape on the slide came from (ids `from` to `to`), in the
    * order the slide lists its shapes, back to front; and the tables' places, which come in last.
@@ -1271,7 +1271,7 @@ class Reader {
     if (plainOnly) return { notes, ...withLook };
     const rels: KeptRel[] = [];
     const xml = this.keepXml(np, tx, rels);
-    return xml === null ? { notes, ...withLook } : { notes, notesKept: { text: notes, xml, rels }, ...withLook };
+    return xml === null ? { notes, ...withLook } : { notes, notesKept: { text: notes, xml, rels, look: notesLookKey(notes, look) }, ...withLook };
   }
 
   /** Notes' text and each character's look: a paragraph with a bullet character starts "• ". */
@@ -2257,6 +2257,25 @@ class Reader {
     } else if (box && !a.elbow) {
       arrow.tail = { x: box.flipH ? box.x2 : box.x1, y: box.flipV ? box.y2 : box.y1 };
       arrow.head = { x: box.flipH ? box.x1 : box.x2, y: box.flipV ? box.y1 : box.y2 };
+    } else if (box && a.elbow) {
+      // an elbow moved or resized in PowerPoint: its ends moved and stretched as its frame was
+      // (the frame as written, pptx-write's connector: a bent connector's, a quarter turned when
+      // it sets off up or down, or the route's box; coordinators #231)
+      const route = elbowRoute(a);
+      const bent = bentConnector(route);
+      const was = bent ? boxOf(fragment(bent.frame), IDENTITY) : null;
+      const rb = pointsBox(route);
+      const old = was ?? { x1: rb.x1, y1: rb.y1, x2: rb.x2, y2: rb.y2, rot: 0 };
+      const turnedQ = !!was && Math.abs(normDegrees(was.rot) - 90) < 1;
+      const k = (now: number, then: number) => (then > 0.01 && now > 0.01 ? now / then : 1);
+      const su = k(box.x2 - box.x1, old.x2 - old.x1), sv = k(box.y2 - box.y1, old.y2 - old.y1);
+      const [sx, sy] = turnedQ ? [sv, su] : [su, sv];
+      const c0 = { x: (old.x1 + old.x2) / 2, y: (old.y1 + old.y2) / 2 }, c1 = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
+      const at = (p: Vec) => ({ x: c1.x + (p.x - c0.x) * sx, y: c1.y + (p.y - c0.y) * sy });
+      if (Math.hypot(c1.x - c0.x, c1.y - c0.y) > 0.01 || Math.abs(sx - 1) > 1e-4 || Math.abs(sy - 1) > 1e-4) {
+        arrow.tail = at(a.tail);
+        arrow.head = at(a.head);
+      }
     }
     const glue = (g: Arrow['from']) => {
       const id = g ? this.geoIds.get(g.shape) : undefined;
@@ -2286,6 +2305,16 @@ class Reader {
       if (!now.trim()) return undefined;
       const c = this.text(sp, box, null, []);
       return c ? { runs: c.runs, ...(c.paras ? { paras: c.paras } : {}) } : undefined;
+    };
+    // where PowerPoint puts the text in the shape: across (centred unless set) and up and down
+    const theirAlign = (): Pick<Shape, 'textAlign' | 'textValign'> => {
+      const out: Pick<Shape, 'textAlign' | 'textValign'> = {};
+      const c = this.text(sp, box, null, []);
+      if (c?.justify && c.justify !== 'center') out.textAlign = c.justify;
+      const anchor = kid(sp, 'txBody', 'bodyPr')?.getAttribute('anchor');
+      if (!anchor || anchor === 't') out.textValign = 'top';
+      else if (anchor === 'b') out.textValign = 'bottom';
+      return out;
     };
     // a picture fill's picture is in the file, not the tag
     const blip = kid(spPr, 'blipFill');
@@ -2324,11 +2353,7 @@ class Reader {
       const t = theirText();
       if (t) {
         sh.text = t;
-        const c = this.text(sp, box, null, []);
-        if (c?.justify && c.justify !== 'center') sh.textAlign = c.justify;
-        const anchor = kid(sp, 'txBody', 'bodyPr')?.getAttribute('anchor');
-        if (!anchor || anchor === 't') sh.textValign = 'top';
-        else if (anchor === 'b') sh.textValign = 'bottom';
+        Object.assign(sh, theirAlign());
       }
       return sh;
     };
@@ -2363,6 +2388,10 @@ class Reader {
         if (now !== saved.plain || (typeof pr?.t === 'string' && pr.t !== textPrint(kid(sp, 'txBody')))) {
           const t = theirText();
           if (t) sh.text = t; else delete sh.text;
+          // (and where it sits, which may be all that was changed there: coordinators #231)
+          delete sh.textAlign;
+          delete sh.textValign;
+          if (t) Object.assign(sh, theirAlign());
         }
         // its link taken away or changed in PowerPoint (or to a slide deleted there), unless PowerPoint has no place for it
         const was = this.asSaved(sh.link);
@@ -2580,7 +2609,7 @@ class Reader {
     }
     // what was saved here, when the table still has its rows and columns (and its text, for its formatting)
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
-    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown } | null = null;
+    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown } | null = null;
     try { saved = tags[TAG.table] ? JSON.parse(tags[TAG.table]) : null; } catch { saved = null; }
     // (JSON that isn't a table of ours is no table of ours)
     if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
@@ -2592,8 +2621,27 @@ class Reader {
       const tcs = kids(tr, 'tc');
       return Array.from({ length: m }, (_, c) => this.color(kid(kid(tcs[c] ?? null, 'tcPr'), 'solidFill')) ?? undefined);
     }));
+    // its name and Show/Hide in the Selection Pane (the table is made once the slide is read, after
+    // nameNew has looked for what the element made: coordinators #231)
+    const cNvPr = kid(el, 'nvGraphicFramePr', 'cNvPr');
+    const name = cNvPr?.getAttribute('name')?.trim() ?? '';
+    const shown = { ...(name && !PPT_NAME.test(name) ? { name } : {}), ...(['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}) };
+    // rows made taller or shorter in PowerPoint (a:tr h, a row's least height, 21.1.3.18): that
+    // height, where the row was written at another (rh: each row's height as written, in EMU)
+    const trH = kids(tbl, 'tr').map((tr) => emuOf(tr.getAttribute('h')));
+    const resized = (was: TableData['rowH']): TableData['rowH'] | undefined => {
+      const rh = saved?.rh;
+      if (!Array.isArray(rh) || rh.length !== trH.length) return was;
+      const out = trH.map((h, r) => (Number.isFinite(h) && typeof rh[r] === 'number' && Math.abs(h - rh[r]) > 6350 ? { h: fromEmu(h) * t.sy } : was?.[r] ?? null));
+      return out.some(Boolean) ? out : undefined;
+    };
+    const withRows = (tb: TableData): TableData => {
+      const rowH = resized(tb.rowH);
+      const { rowH: _, ...rest } = tb;
+      return rowH ? { ...rest, rowH } : rest;
+    };
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m && (lookNow !== savedTableLook(saved.table) || (typeof saved.pf === 'string' && saved.pf !== printNow.frame))) {
-      this.tables.push({ key: String(saved.key), table: read, frame, color });
+      this.tables.push({ key: String(saved.key), table: withRows({ ...read, ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) }), frame, color, ...shown });
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
@@ -2606,10 +2654,10 @@ class Reader {
       const { title: _t, notes: _n, ...rest } = saved.table;
       const table = { ...rest, cols: widths, rows: own };
       // text changed in PowerPoint carries the style's colours written out on it
-      this.tables.push({ key: String(saved.key), table: same ? table : unstyle(table), frame, color });
+      this.tables.push({ key: String(saved.key), table: withRows(same ? table : unstyle(table)), frame, color, ...shown });
       return;
     }
-    this.tables.push({ key: saved ? String(saved.key) : null, table: read, frame, color });
+    this.tables.push({ key: saved ? String(saved.key) : null, table: read, frame, color, ...shown });
   }
 
   /**
@@ -2728,6 +2776,8 @@ class Reader {
       const x1 = tb.frame.x1, y1 = tb.frame.y1 - lay.ys[0];
       const sh: Omit<Shape, 'id'> = { kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table };
       if (tb.color && tb.color.toLowerCase() !== '#000000') sh.color = tb.color;
+      if (tb.name) sh.name = tb.name;
+      if (tb.hidden) sh.hidden = true;
       const made = doc.addShape(sh);
       if (tb.seq !== undefined) this.tableSeq.set(made.id, tb.seq);
       const spid = this.tableSpids.get(this.tables.indexOf(tb));
