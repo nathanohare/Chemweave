@@ -177,10 +177,7 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
   if (desktop) {
     const path = await pickPath([{ name: label, extensions: exts }, ...types.map((t) => ({ name: t.description, extensions: [t.extension] }))]);
     if (!path) return null;
-    // (files opened by where they are, not read here: an SI project file, which can be large)
-    if (pathOnly.includes(extensionOf(path))) return { name: baseName(path), bytes: new Uint8Array(0), ref: { kind: 'path', path } };
-    const buf = await invoke<ArrayBuffer>('read_binary_file', { path });
-    return { name: baseName(path), bytes: new Uint8Array(buf), ref: { kind: 'path', path } };
+    return readOpenedPath(path, pathOnly);
   }
   if (pw.showOpenFilePicker) {
     try {
@@ -195,6 +192,17 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
   }
   const file = await uploadBox(exts.map((e) => ({ description: e, extension: e, mime: '' })));
   return file ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'none' } } : null;
+}
+
+/**
+ * A file to open from where it is on disk (the desktop app: picked in File ▸ Open, or dropped on the
+ * window), with that place as its ref so Save writes back to it. Files with an extension in
+ * `pathOnly` are opened by where they are and not read here (an SI project file, which can be large).
+ */
+export async function readOpenedPath(path: string, pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef }> {
+  if (pathOnly.includes(extensionOf(path))) return { name: baseName(path), bytes: new Uint8Array(0), ref: { kind: 'path', path } };
+  const buf = await invoke<ArrayBuffer>('read_binary_file', { path });
+  return { name: baseName(path), bytes: new Uint8Array(buf), ref: { kind: 'path', path } };
 }
 
 /**

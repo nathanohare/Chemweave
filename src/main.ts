@@ -65,6 +65,7 @@ import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run'
 import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { fileDropAction, filesTaken, mayBePicture, pasteTarget, type DropPlace } from './ui/window-drop';
+import { NativeDrag, isNativeDragCopy } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
@@ -1287,13 +1288,14 @@ if (isTauri()) {
 // Files dropped on the window: pictures go on the drawing or slide, other files open in tabs
 // (the desktop app leaves drops to the page: tauri.conf.json's dragDropEnabled is off, which
 // WebView2 needs for dragging inside the page, such as PivotTable fields, too; Linux below).
-const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+// (not the drag events sent to the element under the pointer on Linux: their files are the Linux handler's to open)
+const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files') && !isNativeDragCopy(e);
 window.addEventListener('dragover', (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
   host.classList.add('drop');
 });
-window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) host.classList.remove('drop'); });
+window.addEventListener('dragleave', (e) => { if (!e.relatedTarget && !isNativeDragCopy(e)) host.classList.remove('drop'); });
 window.addEventListener('drop', (e) => {
   if (!hasFiles(e)) return;
   // (always cancelled: a file drop left to the webview opens the file in place of the app)
@@ -1302,58 +1304,88 @@ window.addEventListener('drop', (e) => {
   // a drop zone on the page used the files already (the SI Project's report boxes, manuscript
   // and attachments): not opened or placed a second time (review F018)
   if (filesTaken(e)) return;
-  void dropFiles([...(e.dataTransfer?.files ?? [])], { x: e.clientX, y: e.clientY });
+  void dropFiles([...(e.dataTransfer?.files ?? [])].map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), { x: e.clientX, y: e.clientY });
 });
 
 // On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
 // no path), so the desktop app catches file drops itself there (tauri.linux.conf.json's
-// dragDropEnabled) and hands over the paths; they open or are placed as page drops are.
+// dragDropEnabled) and hands over the paths. The part of the page under the pointer is told as a
+// page drag tells it, so the SI Project's drop zones light up and take the files as on Windows and
+// macOS (src/ui/native-drop.ts); files nothing there takes open by where they are, as File ▸ Open
+// opens them, or are placed as page drops are.
 if (isTauri() && /Linux/.test(navigator.platform)) {
   // (only files: a link dragged in from a browser comes as a web address, not a path)
   const local = (paths: string[]) => paths.filter((path) => path.startsWith('/'));
+  const drag = new NativeDrag();
+  let dragging = false;
+  // (WebKitGTK reports the point in the window's own units, though Tauri calls them physical;
+  // only the Interface Size zoom separates them from the page's pixels)
+  const pagePoint = (p: { x: number; y: number }) => { const z = uiScale() || 1; return { x: p.x / z, y: p.y / z }; };
   void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent(async ({ payload: p }) => {
-    if (p.type === 'enter') { if (local(p.paths).length) host.classList.add('drop'); return; }
-    if (p.type === 'over') return;
-    host.classList.remove('drop');
-    if (p.type !== 'drop') return;
-    const files: File[] = [];
-    for (const path of local(p.paths)) {
-      try { files.push(new File([(await readPath(path)) as BlobPart], baseName(path))); }
-      catch (err) { flash(`Could not open ${baseName(path)}: ${String(err)}`); }
+    if (p.type === 'enter') dragging = local(p.paths).length > 0;
+    if (p.type === 'enter' || p.type === 'over') {
+      if (!dragging) return;
+      // (the zone under the pointer lights up when it takes files; the window does elsewhere)
+      host.classList.toggle('drop', !drag.over(pagePoint(p.position)));
+      return;
     }
-    if (!files.length) return;
-    // (WebKitGTK reports the point in the window's own units, though Tauri calls them physical;
-    // only the Interface Size zoom separates them from the page's pixels)
-    const z = uiScale() || 1;
-    try { await dropFiles(files, { x: p.position.x / z, y: p.position.y / z }); }
-    catch (err) { flash(`Could not open the dropped file: ${String(err)}`); }
+    host.classList.remove('drop');
+    const was = dragging;
+    dragging = false;
+    if (p.type !== 'drop' || !was) { drag.leave(); return; }
+    const paths = local(p.paths);
+    if (!paths.length) { drag.leave(); return; }
+    const at = pagePoint(p.position);
+    const read = async (path: string): Promise<File | null> => {
+      try { return new File([(await readPath(path)) as BlobPart], baseName(path)); }
+      catch (err) { flash(`Could not open ${baseName(path)}: ${String(err)}`); return null; }
+    };
+    try {
+      if (await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => read(path) })))) return;
+      await dropFiles(paths.map((path) => ({ name: baseName(path), path, read: () => readPath(path) })), at);
+    } catch (err) { flash(`Could not open the dropped file: ${String(err)}`); }
   })).catch((err) => console.error('file drops:', err));
 }
 
-async function dropFiles(files: File[], at: { x: number; y: number }): Promise<void> {
+/** A dropped file: its name, its bytes when asked for, and on the desktop where it is. */
+interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string }
+
+async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Promise<void> {
   const r = host.getBoundingClientRect();
   const inside = at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
+  // (the mode of the tab that came up is loaded before the next file, or it would be taken for the drawing behind it)
+  const loadOpened = async () => {
+    if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
+    else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
+  };
   for (const f of files) {
     // (worked out for each file: an earlier one that opened a tab has changed what a picture dropped after it goes into)
     const where: DropPlace = sheetActive() ? 'sheet' : docActive() ? 'document' : siActive() ? 'si' : 'drawing';
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
-    const act = fileDropAction(f.name, !!mime, where);
-    // a crystal structure: into the crystal structure window, to turn and place
-    if (act === 'crystal') await plateFigure('crystal', null, { name: f.name, text: new TextDecoder().decode(bytes) });
-    else if (act === 'no-cell-picture') flash('Pictures can\'t go in a cell yet. Drop sheet files (.xlsx, .csv, .sdf) to open them.');
-    // (not onto the drawing hidden behind the SI Project)
-    else if (act === 'not-in-si') flash('Drop pictures and spectra on a compound’s report box, the manuscript or an attachment.', 6000);
-    else if (act === 'doc-picture') docMode.dropPicture(bytes, mime!);
-    else if (act === 'picture') {
-      const spot = inside ? renderer.toDoc(at.x - r.left, at.y - r.top) : null;
-      if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
-    }
-    else {
-      await ws.openBytes(bytes, f.name);
-      // (the mode of the tab that came up is loaded before the next file, or it would be taken for the drawing behind it)
-      if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
-      else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
+    try {
+      // a file that opens in a tab whatever is in it, dropped from where it is: opened by its path as
+      // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
+      // an SI project file is never read whole here)
+      if (f.path && (!mayBePicture(f.name) || ws.opensByPath(f.name))) { await ws.openPath(f.path); await loadOpened(); continue; }
+      const bytes = await f.read();
+      const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
+      const act = fileDropAction(f.name, !!mime, where);
+      // a crystal structure: into the crystal structure window, to turn and place
+      if (act === 'crystal') await plateFigure('crystal', null, { name: f.name, text: new TextDecoder().decode(bytes) });
+      else if (act === 'no-cell-picture') flash('Pictures can\'t go in a cell yet. Drop sheet files (.xlsx, .csv, .sdf) to open them.');
+      // (not onto the drawing hidden behind the SI Project)
+      else if (act === 'not-in-si') flash('Drop pictures and spectra on a compound’s report box, the manuscript or an attachment.', 6000);
+      else if (act === 'doc-picture') docMode.dropPicture(bytes, mime!);
+      else if (act === 'picture') {
+        const spot = inside ? renderer.toDoc(at.x - r.left, at.y - r.top) : null;
+        if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
+      }
+      else {
+        await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined);
+        await loadOpened();
+      }
+    } catch (err) {
+      // (one file that can't be read, a folder or a pipe say, doesn't stop the rest of the drop)
+      flash(`Could not open ${f.name}: ${err instanceof Error ? err.message : String(err)}`, 6000);
     }
   }
 }

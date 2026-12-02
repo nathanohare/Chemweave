@@ -1,0 +1,5 @@
+Fixed: Linux app: Dropping a pipe, a folder or a link to a device on the window no longer hangs the app or shows a system error; anything that isn't an ordinary file is skipped with a plain message, and files over 2 GB are refused instead of read.
+Fixed: SI Project on Linux: Pictures, spectra and documents dropped on a compound's report box, its stored files, Manuscript Check or an attachment now go there, as on Windows and macOS, and the box under the pointer lights up while you drag.
+Fixed: Linux app: A file dropped on the window now opens as if picked with File ▸ Open: Save writes back to it, it is added to Recent Files, dropping it again goes to its tab, and SI project and workspace files open instead of being refused.
+Fixed: SI Project: Saving a project file no longer deletes the file another save is writing at the same moment, and a project file saved inside its own project folder is no longer packed into itself.
+Fixed: Structure reader on Windows: Loading the faster built-in reader no longer changes where the whole app looks for its libraries while it loads.

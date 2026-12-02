@@ -129,7 +129,7 @@ mod desktop {
         if !lib.is_file() {
             return Err(format!("This copy of the app has no {} (in {}).", LIB, lib.display()));
         }
-        with_dll_folder(ort, || ort::init_from(&lib))
+        with_dll_folder(&lib, || ort::init_from(&lib))
             .map_err(|e| format!("ONNX Runtime ({}) could not be loaded: {e}", lib.display()))?
             .with_name("chemweave-reader")
             .build()
@@ -138,20 +138,29 @@ mod desktop {
 
     /// On Windows, the library's own dependencies (the Visual C++ runtime, shipped in ort/ beside
     /// it, as a computer may not have it installed) are looked for in its folder while it loads.
+    /// Only for this one library: it is loaded first with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, so its
+    /// own folder is searched for what it needs, and `f` then finds it loaded already. (Not
+    /// SetDllDirectoryW, which changes where the whole app looks for libraries while it is set: any
+    /// other thread loading one then could pick up a copy from ort/ in place of the system's.)
     #[cfg(windows)]
-    fn with_dll_folder<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    fn with_dll_folder<T>(lib: &Path, f: impl FnOnce() -> T) -> T {
         use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
-        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
-        // SAFETY: a NUL-terminated wide string that lives across the call; null restores the default search
-        unsafe { SetDllDirectoryW(wide.as_ptr()) };
+        use windows_sys::Win32::Foundation::FreeLibrary;
+        use windows_sys::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR};
+        let wide: Vec<u16> = lib.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: a NUL-terminated wide string (a full path) that lives across the call; no file handle.
+        // A failure (null) is left to `f`, whose own load then says why.
+        let held = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
         let r = f();
-        unsafe { SetDllDirectoryW(std::ptr::null()) };
+        if !held.is_null() {
+            // SAFETY: the handle this call loaded; `f`'s own load keeps the library in memory when it succeeded
+            unsafe { FreeLibrary(held) };
+        }
         r
     }
 
     #[cfg(not(windows))]
-    fn with_dll_folder<T>(_: &Path, f: impl FnOnce() -> T) -> T {
+    fn with_dll_folder<T>(_lib: &Path, f: impl FnOnce() -> T) -> T {
         f()
     }
 

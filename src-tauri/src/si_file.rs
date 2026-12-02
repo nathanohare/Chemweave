@@ -84,7 +84,15 @@ fn safe_name(name: &str) -> String {
 /// project's own folder is in it: `into` itself, or the one folder inside that holds the
 /// project.json (a zip of the folder, as Chem SI Assistant's snapshots are).
 pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
-    let f = std::fs::File::open(file).map_err(|e| format!("Could not open {}: {e}", file.display()))?;
+    // (only an ordinary file, links followed: a pipe or a device dropped or opened in its place is refused, not waited on)
+    let meta = std::fs::metadata(file).map_err(|e| format!("Could not open {}: {e}", file.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not an SI project file (it is {}).", file.display(), if meta.is_dir() { "a folder" } else { "not an ordinary file" }));
+    }
+    let f = crate::open_without_waiting(file).map_err(|e| format!("Could not open {}: {e}", file.display()))?;
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(format!("{} is not an SI project file (it is not an ordinary file).", file.display()));
+    }
     let mut zip = ZipArchive::new(std::io::BufReader::new(f)).map_err(|e| format!("{} is not an SI project file (it could not be read as a zip: {e}).", file.display()))?;
     if zip.len() > MAX_ENTRIES {
         return Err(format!("{} holds too many files ({}) to be an SI project.", file.display(), zip.len()));
@@ -191,7 +199,8 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
     if !root.join(PROJECT_FILE).is_file() {
         return Err(format!("{} is not an SI project folder (it has no {PROJECT_FILE}).", root.display()));
     }
-    let files = files_of(root, skip)?;
+    // (never the file being written itself, when it is saved inside the folder it packs)
+    let files = leave_out(files_of(root, skip)?, file);
     let too_large = || format!("{} holds more than {} GB, too much to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), (max_bytes as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0, file.display());
     if files.len() > max_entries {
         return Err(format!("{} holds too many files ({}, more than {max_entries}) to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), files.len(), file.display()));
@@ -205,15 +214,9 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
     }
     let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let base = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project.chemsi".into());
-    // (a temporary file left by a save that a crash cut short goes first)
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        let prefix = format!(".{base}.saving-");
-        for e in entries.flatten() {
-            if e.file_name().to_string_lossy().starts_with(&prefix) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
+    // (a temporary file left by a save that a crash cut short goes first; one another save is
+    // writing now, so changed lately, is left to it)
+    remove_stale_temps(dir, &base, SystemTime::now());
     let temp = dir.join(format!(".{base}.saving-{}", fresh_id()));
     let result = (|| -> Result<u64, String> {
         // (with the old file's permissions, so a private project file stays private)
@@ -235,7 +238,7 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
                 opts = opts.last_modified_time(t);
             }
             zip.start_file(rel.as_str(), opts).map_err(|e| format!("Could not pack {rel}: {e}"))?;
-            let mut r = std::fs::File::open(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+            let mut r = crate::open_without_waiting(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
             let mut written: u64 = 0;
             loop {
                 let n = r.read(&mut buf).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
@@ -284,6 +287,40 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
             Err(e)
         }
     }
+}
+
+/// How long a save's temporary file goes unchanged before it is taken to be left by a save that
+/// was cut short: an hour (a save writes to it all the time it packs, and checks it at once after).
+const STALE_TEMP: Duration = Duration::from_secs(60 * 60);
+
+/// Remove the temporary files (".<base>.saving-…") in `dir` that saves cut short left behind: only
+/// ordinary files, not links, unchanged for `STALE_TEMP` before `now`. One being written by another
+/// save (this app's or another copy's) is newer, and stays.
+fn remove_stale_temps(dir: &Path, base: &str, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let prefix = format!(".{base}.saving-");
+    for e in entries.flatten() {
+        if !e.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
+        let old = meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age >= STALE_TEMP);
+        if meta.is_file() && old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// The project's files without `file` (the project file being saved), when that is inside the
+/// folder: it would otherwise be packed into itself, growing with every save. Found by name and
+/// then by where it really is, so another spelling of the path or a link to the folder doesn't hide it.
+fn leave_out(files: Vec<(String, PathBuf)>, file: &Path) -> Vec<(String, PathBuf)> {
+    let Some(name) = file.file_name() else { return files };
+    let Ok(target) = std::fs::canonicalize(file) else { return files };
+    files
+        .into_iter()
+        .filter(|(_, p)| !(p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)) && std::fs::canonicalize(p).is_ok_and(|c| c == target)))
+        .collect()
 }
 
 /// When a zip entry last changed, read as UTC (as it was written).
@@ -460,6 +497,75 @@ mod tests {
         assert_eq!(civil_from_days(days_from_civil(2000, 2, 29)), (2000, 2, 29));
     }
 
+    /// Make `path` look last changed `secs` seconds ago.
+    fn aged(path: &Path, secs: u64) {
+        let f = std::fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(secs)).unwrap();
+    }
+
+    /// A save removes only temporary files left by saves cut short long ago: another save's, being
+    /// written now, stays (and so do links and folders of the same name).
+    #[test]
+    fn a_save_leaves_another_saves_temporary_file_alone() {
+        let base = tmp("temps");
+        let p = base.join("SI");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        let file = base.join("SI.chemsi");
+        let busy = base.join(".SI.chemsi.saving-1-2-3");
+        std::fs::write(&busy, "being written").unwrap();
+        let stale = base.join(".SI.chemsi.saving-4-5-6");
+        std::fs::write(&stale, "half").unwrap();
+        aged(&stale, 2 * 60 * 60);
+        let other = base.join(".Other.chemsi.saving-7-8-9");
+        std::fs::write(&other, "another project's").unwrap();
+        aged(&other, 2 * 60 * 60);
+        pack(&p, &file, &[]).unwrap();
+        assert!(busy.is_file(), "a temporary file written lately is another save's");
+        assert!(!stale.exists(), "one unchanged for hours was left by a save cut short");
+        assert!(other.is_file(), "another project file's are not this save's to remove");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A project file saved inside the folder it packs is never packed into the next save of it.
+    #[test]
+    fn a_project_file_inside_its_folder_is_not_packed_into_itself() {
+        let base = tmp("inside");
+        let p = base.join("SI");
+        std::fs::create_dir_all(p.join("sections")).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        std::fs::write(p.join("sections/a.md"), b"a").unwrap();
+        let file = p.join("SI.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        pack(&p, &file, &[]).unwrap();
+        // (and by another spelling of its path)
+        pack(&p, &p.join("sections").join("..").join("SI.chemsi"), &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["project.json", "sections/a.md"]);
+        // another .chemsi in the folder is the project's own file, and is packed
+        std::fs::write(p.join("sections/old.chemsi"), b"kept").unwrap();
+        pack(&p, &file, &[]).unwrap();
+        assert_eq!(ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap().len(), 3);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A pipe or a folder given as a project file is refused at once, not waited on.
+    #[cfg(unix)]
+    #[test]
+    fn opens_only_an_ordinary_file_as_a_project_file() {
+        let base = tmp("not-a-file");
+        let pipe = base.join("x.chemsi");
+        let c = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let e = unpack(&pipe, &base.join("out")).unwrap_err();
+        assert!(e.contains("not an ordinary file"), "{e}");
+        let e = unpack(&base, &base.join("out2")).unwrap_err();
+        assert!(e.contains("a folder"), "{e}");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     #[test]
     fn packs_and_unpacks_a_project() {
         let base = tmp("pack");
@@ -475,8 +581,10 @@ mod tests {
         std::fs::create_dir_all(p.join("snapshots")).unwrap();
         std::fs::write(p.join("snapshots/a.zip"), "zip").unwrap();
         let file = base.join("NaBH4 SI.chemsi");
-        // (left by a save a crash cut short)
-        std::fs::write(base.join(".NaBH4 SI.chemsi.saving-1-2-3"), "half").unwrap();
+        // (left by a save a crash cut short, two hours ago)
+        let left_over = base.join(".NaBH4 SI.chemsi.saving-1-2-3");
+        std::fs::write(&left_over, "half").unwrap();
+        aged(&left_over, 2 * 60 * 60);
         pack(&p, &file, &["snapshots".to_string()]).unwrap();
         // nothing of the temporary file is left
         let left: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();

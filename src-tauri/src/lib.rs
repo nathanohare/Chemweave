@@ -51,7 +51,7 @@ fn selftest_report(app: tauri::AppHandle, report: String, ok: bool) {
 #[tauri::command(async)]
 fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String> {
     ai::guard_key_file(&app, &path)?;
-    std::fs::read_to_string(&path).map_err(|e| format!("Could not read {path}: {e}"))
+    String::from_utf8(read_user_file(std::path::Path::new(&path), MAX_READ)?).map_err(|_| format!("Could not read {path}: it is not text (UTF-8)."))
 }
 
 /// Save a file the user chose. The text goes to a temporary file next to it first, so a
@@ -111,9 +111,65 @@ fn file_held(path: String) -> bool {
 #[tauri::command(async)]
 fn read_binary_file(app: tauri::AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
     ai::guard_key_file(&app, &path)?;
-    std::fs::read(&path)
-        .map(tauri::ipc::Response::new)
-        .map_err(|e| format!("Could not read {path}: {e}"))
+    read_user_file(std::path::Path::new(&path), MAX_READ).map(tauri::ipc::Response::new)
+}
+
+/// The most a file the user chose is read whole to hand to the page: 2 GB, about the most the
+/// page can hold in one piece (WebKit's and WebView2's largest array).
+pub(crate) const MAX_READ: u64 = 2 << 30;
+
+/// Read a whole file the user chose, dropped, or that a workspace or project lists, refusing (with
+/// a plain message, and before reading any of it) anything that is not an ordinary file once links
+/// are followed: a pipe would wait for a writer for ever, a link to a device such as /dev/zero
+/// never ends, and a folder only gives the system's own error. A file over `max` bytes is refused too.
+pub(crate) fn read_user_file(path: &std::path::Path, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let shown = path.display();
+    let meta = std::fs::metadata(path).map_err(|e| format!("Could not read {shown}: {e}"))?;
+    ordinary_file(&meta, path, max)?;
+    let f = open_without_waiting(path).map_err(|e| format!("Could not read {shown}: {e}"))?;
+    // (looked at again as opened: the name may have been given to something else in between)
+    let meta = f.metadata().map_err(|e| format!("Could not read {shown}: {e}"))?;
+    ordinary_file(&meta, path, max)?;
+    let mut out = Vec::with_capacity(meta.len() as usize);
+    // (no more than the limit, even from a file that grows while it is read)
+    f.take(max + 1).read_to_end(&mut out).map_err(|e| format!("Could not read {shown}: {e}"))?;
+    if out.len() as u64 > max {
+        return Err(too_large(path, max));
+    }
+    Ok(out)
+}
+
+/// Why `meta` (of `path`) is not a file that can be read whole, if it isn't.
+fn ordinary_file(meta: &std::fs::Metadata, path: &std::path::Path, max: u64) -> Result<(), String> {
+    if meta.is_dir() {
+        return Err(format!("{} is a folder, not a file.", path.display()));
+    }
+    if !meta.is_file() {
+        return Err(format!("{} is not an ordinary file (it may be a pipe or a device), so it was not read.", path.display()));
+    }
+    if meta.len() > max {
+        return Err(too_large(path, max));
+    }
+    Ok(())
+}
+
+fn too_large(path: &std::path::Path, max: u64) -> String {
+    format!("{} is too large to open here (the most is {} GB).", path.display(), max as f64 / (1u64 << 30) as f64)
+}
+
+/// Open a file to read it without waiting: a pipe put in a file's place after it was looked at
+/// opens at once rather than waiting for a writer (on Windows nothing waits to open).
+pub(crate) fn open_without_waiting(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::File::open(path)
+    }
 }
 
 /// Save bytes to a file the user chose. The page sends the bytes as they are, with the path
@@ -472,7 +528,43 @@ static WAS_MAXIMISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 #[cfg(test)]
 mod tests {
-    use super::{found, kept_inside, percent_decode, temp_beside, watches_maximised};
+    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, watches_maximised};
+
+    /// A dropped or chosen path that is not an ordinary file is refused at once, with a plain
+    /// message: a pipe (which would wait for a writer for ever), a link to an endless device, a
+    /// folder; and a file over the limit is refused before it is read.
+    #[cfg(unix)]
+    #[test]
+    fn reads_only_ordinary_files_and_not_too_much() {
+        let dir = std::env::temp_dir().join(format!("chemweave-read-user-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.cdxml");
+        std::fs::write(&file, b"<CDXML/>").unwrap();
+        assert_eq!(read_user_file(&file, 100).unwrap(), b"<CDXML/>");
+        // a link to a file is read as the file
+        let link = dir.join("link.cdxml");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(read_user_file(&link, 100).unwrap(), b"<CDXML/>");
+        // a pipe: refused, not waited on (the test would hang here before the fix)
+        let pipe = dir.join("x.pipe");
+        let c = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let e = read_user_file(&pipe, 100).unwrap_err();
+        assert!(e.contains("not an ordinary file"), "{e}");
+        // a link to a device that never ends
+        let zero = dir.join("zero.cdx");
+        std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
+        let e = read_user_file(&zero, 100).unwrap_err();
+        assert!(e.contains("not an ordinary file"), "{e}");
+        // a folder
+        let e = read_user_file(&dir, 100).unwrap_err();
+        assert!(e.ends_with("is a folder, not a file."), "{e}");
+        // over the limit
+        let e = read_user_file(&file, 4).unwrap_err();
+        assert!(e.contains("too large"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn tells_a_file_not_there_from_one_that_cant_be_looked_at() {
