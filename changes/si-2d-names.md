@@ -1,1 +1,1 @@
-Fixed: SI Project: a NOESY, TOCSY or ROESY file of compound 1d ("1d_NOESY.pdf") is read as a 2D NMR spectrum again; only a capital "1D" next to it, as in "1D NOESY", marks a 1-D one.
+Fixed: SI Project: a NOESY, TOCSY, ROESY, HOESY or DOSY spectrum file of a compound numbered 1d ("1d_NOESY.pdf") is taken as a 2D NMR spectrum, not a 1D one; only a capital "1D" next to it, as in "1D NOESY", marks a 1D experiment.
