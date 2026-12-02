@@ -65,21 +65,28 @@ describe('label justification and raised or lowered characters of an opened file
     expect(faceOfRun(labelT(save(d)), 'O') & 96).toBe(32);
   });
   it('a raised mark taken off again is written as it was', () => {
-    const d = open(ome('64'));
-    d.bulk(() => d.updateAtom(label(d).id, { labelMarks: undefined, supDigits: undefined }));
-    expect(save(d)).toBeTruthy();
+    const d = open(ethanol('LabelJustification="Left"', '<s font="3" size="10" color="0" face="96">O</s><s font="3" size="10" color="0" face="64">M</s><s font="3" size="10" color="0" face="96">e</s>').replace('Element="8" NumHydrogens="1"', 'Element="8" NumHydrogens="0"'));
+    expect(label(d).labelMarks?.[1]).toBe('^');
+    d.bulk(() => d.updateAtom(label(d).id, { labelMarks: undefined }));
+    const t = labelT(save(d));
+    expect(faceOfRun(t, 'M')).toBe(96);
   });
   it('hostile: an unknown justification value is read without failing and saved', () => {
     const d = open(ethanol('LabelJustification="Sideways" LabelAlignment="Diagonal" Justification="Wobble"'));
-    expect(() => save(d)).not.toThrow();
     d.bulk(() => d.updateAtom(label(d).id, { just: 'left' }));
-    expect(() => save(d)).not.toThrow();
+    const t = labelT(save(d));
+    // (a value that means nothing is read as nothing, and the label is written with values that do)
+    expect(['Left', 'Right', 'Center']).toContain(t.getAttribute('LabelJustification'));
+    expect(['Left', 'Right', 'Center', 'Above', 'Below']).toContain(t.getAttribute('LabelAlignment'));
+    expect(t.textContent).toBe('HO');
   });
   it('hostile: a label text with no attributes and no runs is saved', () => {
     const d = open(ethanol('', ''));
-    d.bulk(() => d.updateAtom(label(d).id, { just: 'right', labelMarks: '^' }));
-    expect(() => save(d)).not.toThrow();
-    expect(() => save(open(viaCdx(save(d))))).not.toThrow();
+    d.bulk(() => d.updateAtom(label(d).id, { just: 'left', labelMarks: '^' }));
+    const xml = save(d);
+    expect(xmlOf(xml).getElementsByTagName('parsererror').length).toBe(0);
+    expect(labelT(xml).getAttribute('BoundingBox')).not.toMatch(/Infinity|NaN/);
+    expect(() => open(viaCdx(xml))).not.toThrow();
   });
   it('through CDX too', () => {
     const d = open(ethanol());
@@ -116,7 +123,9 @@ describe('caption justification and face of an opened file (issue 213, item 1)',
     const d = open(caption('Justification="Zigzag" CaptionJustification="Q"', '<s font="3" size="10" color="0" face="0">x</s>'));
     expect(() => save(d)).not.toThrow();
     d.bulk(() => d.updateCaption(cap(d).id, { justify: 'center', runs: [{ text: '' }] }));
-    expect(() => save(d)).not.toThrow();
+    const t = xmlOf(save(d)).getElementsByTagName('t')[0];
+    expect(t.getAttribute('Justification')).toBe('Center');
+    expect(t.textContent).toBe('');
     expect(() => open(save(d))).not.toThrow();
   });
   it('through CDX', () => {
@@ -170,12 +179,14 @@ describe('a curve edited in an opened file (issue 213, item 2)', () => {
   it('hostile: a curve with too few or odd points and a missing type is saved', () => {
     const bad = cdxml('<curve id="2" CurvePoints="1 2 3"/><curve id="3" CurvePoints=""/><curve id="4" BoundingBox="0 0 1 1" CurvePoints="1 2 3 4 5 6 7 8 9 10"/>');
     const d = open(bad);
-    expect(() => save(d)).not.toThrow();
+    const xml = save(d);
+    expect(xmlOf(xml).getElementsByTagName('parsererror').length).toBe(0);
+    expect(xml).not.toMatch(/Infinity|NaN/);
   });
   it('hostile: a changed curve with an empty shape string does not fail', () => {
     const d = open(cdxml(CURVE));
     d.bulk(() => d.updateShape(shapeOf(d).id, { geo: 'pen:' }));
-    expect(() => save(d)).not.toThrow();
+    expect(save(d)).not.toMatch(/Infinity|NaN/);
   });
 });
 
@@ -204,13 +215,18 @@ describe('text added to a shape of an opened file (issue 213, item 3)', () => {
     for (const text of [{ runs: [{ text: '' }] }, { runs: [] as { text: string }[] }, { runs: [{ text: '\n' }] }]) {
       const d = open(cdxml(LOOP));
       d.bulk(() => d.updateShape(shapeOf(d).id, { text }));
-      expect(() => open(save(d))).not.toThrow();
+      const xml = save(d);
+      expect(xml).not.toMatch(/Infinity|NaN/);
+      // (nothing typed: the shape comes back with no text)
+      expect(shapeOf(open(xml)).text?.runs.some((r) => r.text.trim())).toBeFalsy();
     }
   });
-  it('a rectangle has no place for text and is saved as it was', () => {
+  it('a rectangle given text by code (the editor only types into design shapes) is saved still as a rectangle', () => {
     const d = open(cdxml(RECT));
     d.bulk(() => d.updateShape(shapeOf(d).id, { text: { runs: [{ text: 'Ethanol' }] } }));
-    expect(() => open(save(d))).not.toThrow();
+    const back = open(save(d));
+    expect(shapeOf(back).kind).toBe('rect');
+    expect(xmlOf(save(d)).getElementsByTagName('graphic')[0].getAttribute('GraphicType')).toBe('Rectangle');
   });
   it('a design shape written by this program with no text is given text', () => {
     const d0 = new Doc();
@@ -290,5 +306,100 @@ describe('a curved arrow edited in an opened file (issue 213, sibling of item 2)
     const before = curvePoints(save(open(cdxml(ARROW))));
     d.bulk(() => d.updateArrow(r.id, { bez }));
     expect(curvePoints(save(d))).not.toEqual(before);
+  });
+});
+
+describe('a label changed in place keeps what the file wrote (issue 213, review fixes)', () => {
+  const MULTI = '<s font="3" size="10" color="1" face="96">O</s><s font="4" size="9" color="1" face="96">Me</s>';
+  const withFonts = (x: string) => x.replace('<font id="3" charset="iso-8859-1" name="Arial"/>', '<font id="3" charset="iso-8859-1" name="Arial"/><font id="4" charset="iso-8859-1" name="Times New Roman"/>');
+  const fixture = (runs: string, extra = '') => withFonts(ethanol('LabelJustification="Left" LabelAlignment="Left"', runs).replace('Element="8" NumHydrogens="1"', `Element="8" NumHydrogens="0"${extra}`));
+
+  it('keeps each run\'s font, size and colour, the text\'s id, and adds no NeedsClean', () => {
+    const d = open(fixture(MULTI));
+    d.bulk(() => d.updateAtom(label(d).id, { labelMarks: '.^.' }));
+    const x = xmlOf(save(d));
+    const t = x.getElementsByTagName('n')[2].getElementsByTagName('t')[0];
+    const runs = [...t.getElementsByTagName('s')].map((e) => `${e.textContent}:${e.getAttribute('font')}:${e.getAttribute('size')}:${e.getAttribute('color')}:${e.getAttribute('face')}`);
+    expect(runs).toEqual(['O:3:10:1:96', 'M:4:9:1:64', 'e:4:9:1:96']);
+    expect(t.getAttribute('id')).toBe('6');
+    expect(x.getElementsByTagName('n')[2].hasAttribute('NeedsClean')).toBe(false);
+  });
+  it('a nickname that moved and was marked moves its inner fragment too', () => {
+    const body = '<fragment id="2"><n id="3" p="50 50"/><n id="4" p="62 57"/><n id="5" p="74 50" NodeType="Nickname" GenericNickname="OMe"><fragment id="20"><n id="21" p="74 50" Element="8"/><n id="22" p="84 50"/><n id="23" p="62 57" NodeType="ExternalConnectionPoint"/><b id="24" B="21" E="22"/><b id="25" B="23" E="21"/></fragment><t id="6" p="70 54" BoundingBox="70 46 86 54" LabelJustification="Left"><s font="3" size="10" color="0" face="96">OMe</s></t></n><b id="7" B="3" E="4"/><b id="8" B="4" E="5"/></fragment>';
+    const d = open(cdxml(body));
+    const a = label(d);
+    expect(a.label).toBe('OMe');
+    d.bulk(() => d.updateAtom(a.id, { x: a.x + 6, y: a.y + 3, labelMarks: '.^.' }));
+    const x = xmlOf(save(d));
+    const node = x.getElementsByTagName('n')[2];
+    const inner = node.getElementsByTagName('fragment')[0];
+    expect(inner).toBeTruthy();
+    const first = inner.getElementsByTagName('n')[0].getAttribute('p')!.split(/\s+/).map(Number);
+    expect(first[0]).toBeCloseTo(80, 1);
+    expect(first[1]).toBeCloseTo(53, 1);
+    expect(faceOfRun(node.getElementsByTagName('t')[0], 'M') & 96).toBe(64);
+  });
+  it('a CO2 label with a separate charge run keeps that run as the file wrote it', () => {
+    const runs = '<s font="3" size="10" color="0" face="96">CO2</s><s font="3" size="10" color="0" face="96">\u2212</s>';
+    const d = open(fixture(runs, ' Charge="-1"'));
+    d.bulk(() => d.updateAtom(label(d).id, { labelMarks: '^..' }));
+    const t = xmlOf(save(d)).getElementsByTagName('n')[2].getElementsByTagName('t')[0];
+    const list = [...t.getElementsByTagName('s')].map((e) => e.textContent);
+    expect(list[list.length - 1]).toBe('\u2212');
+    expect(t.textContent).toBe('CO2\u2212');
+    expect(faceOfRun(t, 'C') & 96).toBe(64);
+  });
+  it('a label typed here running left, with a raised character, is turned and the mark goes with its character', () => {
+    const d = open(fixture('<s font="3" size="10" color="0" face="96">OMe</s>'));
+    d.bulk(() => d.updateAtom(label(d).id, { just: 'left', labelMarks: '.^.', fileLabel: undefined }));
+    const t = labelT(save(d));
+    expect(t.textContent).toBe('MeO');
+    expect(faceOfRun(t, 'M') & 96).toBe(64);
+    expect(faceOfRun(t, 'eO') & 96).toBe(96);
+  });
+  it('a label with every character raised or lowered has a finite box', () => {
+    for (const marks of ['^^^', '___', '^^^^^^^^^']) {
+      const d = open(fixture('<s font="3" size="10" color="0" face="96">OMe</s>'));
+      d.bulk(() => d.updateAtom(label(d).id, { labelMarks: marks }));
+      const xml = save(d);
+      expect(labelT(xml).getAttribute('BoundingBox')).not.toMatch(/Infinity|NaN/);
+      const [x1, y1, x2, y2] = labelT(xml).getAttribute('BoundingBox')!.split(/\s+/).map(Number);
+      expect(y2).toBeGreaterThan(y1);
+      expect(x2).toBeGreaterThan(x1);
+      expect(() => open(viaCdx(xml))).not.toThrow();
+    }
+  });
+  it('a recoloured label has its colour in the runs too', () => {
+    const d = open(fixture(MULTI));
+    d.bulk(() => d.updateAtom(label(d).id, { color: '#cc0000' }));
+    const x = xmlOf(save(d));
+    const node = x.getElementsByTagName('n')[2];
+    const nodeColor = node.getAttribute('color');
+    expect(nodeColor).toBeTruthy();
+    expect(nodeColor).not.toBe('1');
+    for (const r of node.getElementsByTagName('s')) expect(r.getAttribute('color')).toBe(nodeColor);
+    // and the run's own font and size stay
+    expect(node.getElementsByTagName('s')[1].getAttribute('font')).toBe('4');
+  });
+  it('marks that mean the same are no change: padding, and supDigits undefined or false', () => {
+    const d = open(fixture('<s font="3" size="10" color="0" face="96">OMe</s>'));
+    d.bulk(() => d.updateAtom(label(d).id, { labelMarks: '.^.' }));
+    const first = save(d);
+    const again = open(first);
+    expect(label(again).labelMarks?.slice(0, 2)).toBe('.^');
+    again.bulk(() => again.updateAtom(label(again).id, { labelMarks: '.^', supDigits: undefined }));
+    const t = (x: string) => new XMLSerializer().serializeToString(labelT(x));
+    expect(t(save(again))).toBe(t(first));
+    // and padding with plain marks, or supDigits false for undefined, leaves the runs alone
+    again.bulk(() => again.updateAtom(label(again).id, { labelMarks: '.^....', supDigits: false }));
+    expect(t(save(again))).toBe(t(first));
+  });
+  it('bold, italic and underline set on single characters are written', () => {
+    const d = open(fixture('<s font="3" size="10" color="0" face="96">OMe</s>'));
+    // (label-marks.ts: "/" italic; the table's other letters are read by readMark)
+    d.bulk(() => d.updateAtom(label(d).id, { labelMarks: '.' + '/' + '.' }));
+    const t = labelT(save(d));
+    expect(faceOfRun(t, 'M') & 2).toBe(2);
+    expect(faceOfRun(t, 'O') & 2).toBe(0);
   });
 });

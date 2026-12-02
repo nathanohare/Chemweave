@@ -925,10 +925,26 @@ class CdxmlWriter {
     this.atomStereo(n, a, true);
     const sameLabel = a.label === o.label && a.z === o.z && a.charge === o.charge && a.isotope === o.isotope && !!a.hideCharge === !!o.hideCharge;
     // (a label given another font, size or bold here is written again in it)
-    const sameLook = (a.font || '') === (o.font || '') && (a.s ?? 1) === (o.s ?? 1) && (a.face ?? -1) === (o.face ?? -1)
-      // (and the characters raised or lowered by hand, or R numbers raised or not, which are the runs' faces; the maintainer, issue 213)
-      && (a.label === null || ((a.labelMarks ?? '') === (o.labelMarks ?? '') && a.supDigits === o.supDigits));
+    const sameLook = (a.font || '') === (o.font || '') && (a.s ?? 1) === (o.s ?? 1) && (a.face ?? -1) === (o.face ?? -1);
     const t = this.child(n, 't');
+    // the label's colour, and the characters raised, lowered or styled by hand, change the runs they sit in:
+    // the file's own runs are changed where they are (their fonts, sizes, colours and the text's id stay)
+    // and the label is written afresh only when that can't be done (the maintainer, issue 213)
+    const markChange = a.label !== null && (marksKey(a.labelMarks, a.label) !== marksKey(o.labelMarks, o.label) || !!a.supDigits !== !!o.supDigits);
+    const colorChange = (a.color ?? '') !== (o.color ?? '');
+    if (t && sameLabel && sameLook && (markChange || colorChange)) {
+      const done = this.patchRuns(t, a, o, markChange);
+      if (!done) {
+        const inner = this.child(n, 'fragment');
+        if (inner) shift(inner, dx, dy);
+        this.nodeLabel(n, a, a.label === null);
+        return;
+      }
+    } else if (!t && sameLabel && sameLook && markChange) {
+      // a labelled node with no text of its own gets one that shows the marks
+      this.nodeLabel(n, a, false);
+      return;
+    }
     if (!sameLook && sameLabel && t) {
       this.nodeLabel(n, a, a.label === null);
       return;
@@ -1020,28 +1036,39 @@ class CdxmlWriter {
   }
 
   /** Text of an atom's label as ChemDraw stores it ("OH", "NH3+", "OMe"), and its hydrogen count. */
-  private autoText(a: Atom): { text: string; hCount: number } {
+  private autoText(a: Atom): { text: string; hCount: number; body: string; marks?: string } {
     const spec = this.shownSpec(a);
-    if (!spec) return { text: '', hCount: 0 };
+    if (!spec) return { text: '', hCount: 0, body: '' };
     const chargeText = !a.hideCharge && a.charge ? (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '-') : '';
     if (a.label !== null) {
       // told to run left, ChemDraw draws the text as written: MeO, not OMe
       let label = a.label;
+      let marks: string | undefined;
       // (only a formula turns: a name like (3,4)-MDP reads the same both ways round)
-      if (!a.labelMarks && /^[A-Za-z0-9]+$/.test(a.label) && this.forcedDir(a) === 'left') {
+      if (/^[A-Za-z0-9]+$/.test(a.label) && this.forcedDir(a) === 'left') {
         const size = this.doc.style.labelSize * (a.s ?? 1);
         const noCharge = { ...spec, ...labelLook(a), charge: 0 };
-        const drawn = layoutLabel(noCharge, labelBonds(this.doc, a), size, this.measure, a.just).runs.map((r) => r.text).join('');
-        if ([...drawn].sort().join('') === [...a.label].sort().join('')) label = drawn;
+        const lay = layoutLabel(noCharge, labelBonds(this.doc, a), size, this.measure, a.just).runs;
+        const drawn = lay.map((r) => r.text).join('');
+        if ([...drawn].sort().join('') === [...a.label].sort().join('')) {
+          if (!a.labelMarks) label = drawn;
+          else if (!a.fileLabel && lay.every((r) => r.at !== undefined)) {
+            // a label typed here with marks: turned, with each mark going with its character
+            const m: string[] = [];
+            for (const r of lay) [...r.text].forEach((_, k) => m.push(a.labelMarks![r.at! + k] ?? '.'));
+            if (m.length === [...drawn].length) { label = drawn; marks = m.join(''); }
+          }
+        }
       }
-      return { text: label + (chargeText && !/[+\-−]$/.test(a.label) ? chargeText : ''), hCount: 0 };
+      const body = label;
+      return { text: label + (chargeText && !/[+\-−]$/.test(a.label) ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
     }
     const sym = a.isotope === 2 && a.z === 1 ? 'D' : SYMBOLS[a.z] ?? '?';
     const h = spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '';
     // ChemDraw turns a label it lays out itself (OH reads HO where it runs left). One set to run a
     // way has LabelDisplay, and ChemDraw then draws the text as written.
     const left = !!h && this.forcedDir(a) === 'left';
-    return { text: (left ? h + sym : sym + h) + chargeText, hCount: spec.hCount };
+    return { text: (left ? h + sym : sym + h) + chargeText, hCount: spec.hCount, body: left ? h + sym : sym + h };
   }
 
   /**
@@ -1097,14 +1124,14 @@ class CdxmlWriter {
     for (const c of kids(n)) if (c.nodeName === 't' || (rebuildInner && c.nodeName === 'fragment')) n.removeChild(c);
     if (rebuildInner) for (const k of ['NodeType', 'GenericNickname', 'Warning', 'NumHydrogens', 'NeedsClean']) n.removeAttribute(k);
     if (!this.shownSpec(a)) return;
-    const { text, hCount } = this.autoText(a);
+    const { text, hCount, marks: turnedMarks } = this.autoText(a);
     if (a.label === null) n.setAttribute('NumHydrogens', String(hCount));
     else if (rebuildInner) this.labelChemistry(n, a);
     this.needsClean(n, a);
     const size = this.doc.style.labelSize * (a.s ?? 1);
     const t = this.el('t', {});
     const color = this.colorAttr(a.color);
-    const runs = labelRuns(text, a.label !== null ? labelLook(a) : { supDigits: false });
+    const runs = labelRuns(text, a.label !== null ? { ...labelLook(a), ...(turnedMarks !== undefined ? { marks: turnedMarks } : {}) } : { supDigits: false });
     // bold as the label is drawn (its own face, else the drawing's); italic and underline as the
     // label or the file had them
     const bold = labelBold(this.doc.style, a);
@@ -1149,6 +1176,61 @@ class CdxmlWriter {
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
     n.insertBefore(this.innerFragment(a, g), n.firstChild);
+  }
+
+  /**
+   * The runs of a label changed where they are: faces for characters raised, lowered, italic, bold or
+   * underlined by hand (a run is split where they change, keeping its font, size and colour), and the
+   * label's colour in every run. False when the runs don't hold the label's text, so it is written again.
+   */
+  private patchRuns(t: Element, a: Atom, o: Atom, marks: boolean): boolean {
+    const runs = kids(t).filter((c) => c.nodeName === 's');
+    if (!runs.length) return false;
+    const colour = this.colorAttr(a.color) ?? '0';
+    if ((a.color ?? '') !== (o.color ?? '')) for (const r of runs) r.setAttribute('color', colour);
+    if (!marks) return true;
+    const { body, marks: turned } = this.autoText(a);
+    const chars = [...body];
+    const have = runs.flatMap((r) => [...(r.textContent ?? '')]);
+    if (have.length < chars.length || chars.some((c, i) => c !== have[i])) return false;
+    const want = labelRuns(body, { ...labelLook(a), ...(turned !== undefined ? { marks: turned } : {}) });
+    const pos: number[] = [];
+    for (const r of want) for (const _ of r.text) pos.push((faceOf(r) ?? 0) & 96);
+    const now = readMarks(turned ?? a.labelMarks, chars.length), was = readMarks(a.label === o.label ? o.labelMarks : undefined, chars.length);
+    let at = 0;
+    for (const r of runs) {
+      const text = [...(r.textContent ?? '')];
+      const old = Number(r.getAttribute('face') ?? 0) || 0;
+      const faces = text.map((_, k) => {
+        const i = at + k;
+        if (i >= chars.length) return old;
+        let f = old & ~96 | pos[i];
+        for (const [bit, key] of [[2, 'italic'], [1, 'bold'], [4, 'underline']] as const) {
+          if (now[i]?.[key]) f |= bit;
+          else if (was[i]?.[key]) f &= ~bit;
+        }
+        return f;
+      });
+      at += text.length;
+      // split where the face changes: the first piece stays the file's element
+      let from = 0;
+      let prev: Element = r;
+      for (let k = 1; k <= text.length; k++) {
+        if (k < text.length && faces[k] === faces[from]) continue;
+        if (from === 0) {
+          r.setAttribute('face', String(faces[0]));
+          r.textContent = text.slice(0, k).join('');
+        } else {
+          const piece = r.cloneNode(false) as Element;
+          piece.setAttribute('face', String(faces[from]));
+          piece.textContent = text.slice(from, k).join('');
+          prev.parentNode!.insertBefore(piece, prev.nextSibling);
+          prev = piece;
+        }
+        from = k;
+      }
+    }
+    return true;
   }
 
   /**
@@ -1248,6 +1330,10 @@ class CdxmlWriter {
       if (run.dy > rowBase) below = true;
       else if (/^\d+$/.test(run.text)) y1 = Math.min(y1, rowBase + dy - 1.15 * size);
     });
+    // (a label with no full-size run, every character raised or lowered: the font's own box)
+    if (!Number.isFinite(y1)) y1 = baseline - 0.835 * size;
+    if (!Number.isFinite(y2)) y2 = baseline;
+    if (!Number.isFinite(x1) || !Number.isFinite(x2)) { x1 = 0; x2 = 0; }
     if (below) y2 = Math.max(y2, baseline + 0.23 * size);
     // a label centred on its atom (Ru, Si): ChemDraw puts the text's point at the middle and writes Center three ways
     // (a label stacked above or below is written as that, even when it is also centred)
@@ -3317,6 +3403,18 @@ export function labelRuns(text: string, look: { supDigits?: boolean; marks?: str
     else out.push(r);
   });
   return out.length ? out : [{ text, formula: true }];
+}
+
+/** A label's marks as compared: cut to the label's length with the plain ones at the end left off (an equal re-commit is no change). */
+function marksKey(marks: string | undefined, label: string | null): string {
+  const m = [...(marks ?? '')].slice(0, [...(label ?? '')].length);
+  while (m.length && m[m.length - 1] === '.') m.pop();
+  return m.join('');
+}
+
+/** What each character's mark says (see label-marks.ts), for `n` characters. */
+function readMarks(marks: string | undefined, n: number): ReturnType<typeof readMark>[] {
+  return Array.from({ length: n }, (_, i) => readMark(marks?.[i]));
 }
 
 function faceOf(r: TextRun): number | null {
