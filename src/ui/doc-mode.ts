@@ -69,7 +69,7 @@ import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
 import { shownSize, type DocLayout } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
-import { checkChartPaneNow } from './chart-pane-hub';
+import { checkChartPaneNow, flushChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
 import { loadImage } from '../render/images';
 import { PICTURE_SHAPES } from '../render/picture-fx';
@@ -1097,6 +1097,10 @@ export class DocumentMode {
   private hfRedo: { page: number; kind: 'header' | 'footer'; step: object | undefined } | null = null;
 
   private undo(redo: boolean): void {
+    // a change still waiting in the chart pane goes onto the page first, so Undo takes it back as
+    // one step and it can't land after the Undo and take Redo away (Ctrl+Z here and the History
+    // list don't pass through the app's own Undo, which does the same)
+    flushChartPaneNow();
     const f = this.file!;
     const b = f.box;
     // Redo after Undo closed a header or footer opened for typing: it is opened again
