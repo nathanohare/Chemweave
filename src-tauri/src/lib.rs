@@ -114,6 +114,25 @@ fn read_binary_file(app: tauri::AppHandle, path: String) -> Result<tauri::ipc::R
     read_user_file(std::path::Path::new(&path), MAX_READ).map(tauri::ipc::Response::new)
 }
 
+/// The size of a file dropped on the page, for a drop zone to judge before it reads it (as it does
+/// a page drop's files), refused as `read_user_file` would refuse it: a folder, a pipe, a device,
+/// or a file too large to read.
+#[tauri::command]
+fn dropped_file_size(app: tauri::AppHandle, path: String) -> Result<u64, String> {
+    ai::guard_key_file(&app, &path)?;
+    user_file_size(std::path::Path::new(&path), MAX_READ)
+}
+
+/// `read_user_file`'s checks without the reading: the file's size.
+pub(crate) fn user_file_size(path: &std::path::Path, max: u64) -> Result<u64, String> {
+    if cfg!(windows) && windows_device_path(&path.to_string_lossy()) {
+        return Err(not_ordinary(path));
+    }
+    let meta = std::fs::metadata(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    ordinary_file(&meta, path, max)?;
+    Ok(meta.len())
+}
+
 /// The most a file the user chose is read whole to hand to the page: 2 GB, about the most the
 /// page can hold in one piece (WebKit's and WebView2's largest array).
 pub(crate) const MAX_READ: u64 = 2 << 30;
@@ -177,9 +196,17 @@ pub(crate) fn windows_device_path(path: &str) -> bool {
             return true;
         }
     }
-    let name = upper.rsplit('\\').next().unwrap_or("");
-    // (the name before its first dot, without the spaces Windows drops at its end)
-    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ');
+    // (a verbatim path is used as it is written: a device name in it is an ordinary file's name)
+    if upper.starts_with("\\\\?\\") {
+        return false;
+    }
+    let mut name = upper.rsplit('\\').next().unwrap_or("");
+    // (a drive-relative path, "C:CON")
+    if name.len() >= 2 && name.as_bytes()[0].is_ascii_alphabetic() && name.as_bytes()[1] == b':' {
+        name = &name[2..];
+    }
+    // (the name before its first dot, without the spaces and the colon Windows drops at its end: "NUL:", "COM1 ")
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches([' ', ':']);
     const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$"];
     let numbered = |s: &str, base: &str| s.strip_prefix(base).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"));
     RESERVED.contains(&stem) || numbered(stem, "COM") || numbered(stem, "LPT")
@@ -559,15 +586,15 @@ static WAS_MAXIMISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 #[cfg(test)]
 mod tests {
-    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, watches_maximised, windows_device_path};
+    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, user_file_size, watches_maximised, windows_device_path};
 
     /// Windows reports pipes and devices as files: they are known by their paths and names instead.
     #[test]
     fn knows_windows_device_and_pipe_paths() {
-        for p in [r"\\.\pipe\x", r"\\.\COM1", r"\\?\GLOBALROOT\Device\NamedPipe\x", r"C:\Users\jdoe\CON", r"C:\Users\jdoe\nul.txt", r"D:\data\com3.cdx", r"D:\data\LPT1 .cdxml", "//./pipe/x", r"C:\x\conin$"] {
+        for p in [r"\\.\pipe\x", r"\\.\COM1", r"\\?\GLOBALROOT\Device\NamedPipe\x", r"C:\Users\jdoe\CON", r"C:\Users\jdoe\nul.txt", r"D:\data\com3.cdx", r"D:\data\LPT1 .cdxml", "//./pipe/x", r"C:\x\conin$", "NUL:", r"C:\x\COM1:", "C:CON"] {
             assert!(windows_device_path(p), "{p}");
         }
-        for p in [r"C:\Users\jdoe\Scheme 1.cdxml", r"\\?\C:\Users\jdoe\a.cdx", r"\\?\UNC\server\share\a.cdx", r"\\server\share\a.cdx", r"C:\x\console.txt", r"C:\x\COM10.cdx", r"C:\x\aux-data.csv"] {
+        for p in [r"C:\Users\jdoe\Scheme 1.cdxml", r"\\?\C:\Users\jdoe\a.cdx", r"\\?\UNC\server\share\a.cdx", r"\\server\share\a.cdx", r"C:\x\console.txt", r"C:\x\COM10.cdx", r"C:\x\aux-data.csv", r"\\?\C:\x\CON", r"\\?\C:\x\nul.txt", "C:CONTENTS.cdx"] {
             assert!(!windows_device_path(p), "{p}");
         }
     }
@@ -605,6 +632,13 @@ mod tests {
         // over the limit
         let e = read_user_file(&file, 4).unwrap_err();
         assert!(e.contains("too large"), "{e}");
+        // and a dropped file's size is given only for a file that would be read
+        assert_eq!(user_file_size(&link, 100), Ok(8));
+        assert!(user_file_size(&pipe, 100).unwrap_err().contains("not an ordinary file"));
+        assert!(user_file_size(&zero, 100).unwrap_err().contains("not an ordinary file"));
+        assert!(user_file_size(&dir, 100).unwrap_err().ends_with("is a folder, not a file."));
+        assert!(user_file_size(&file, 4).unwrap_err().contains("too large"));
+        assert!(user_file_size(&dir.join("gone.cdx"), 100).unwrap_err().contains("os error 2"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -885,6 +919,7 @@ pub fn run() {
             read_text_file,
             write_text_file,
             read_binary_file,
+            dropped_file_size,
             write_binary_file,
             path_exists,
             path_found,

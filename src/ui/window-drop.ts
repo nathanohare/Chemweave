@@ -51,6 +51,17 @@ export function dropFailureMessage(failed: { name: string; why: string }[]): str
   return `Could not open ${failed.length} of the dropped files: ${failed.map((f) => `${f.name} (${f.why})`).join('; ')}.`;
 }
 
+/** Read the files of a drop, each whole: those read, and those that couldn't be, with why (one bad file never loses the others). */
+export async function readDropped(files: File[]): Promise<{ got: { name: string; bytes: Uint8Array }[]; failed: { name: string; why: string }[] }> {
+  const got: { name: string; bytes: Uint8Array }[] = [];
+  const failed: { name: string; why: string }[] = [];
+  for (const f of files) {
+    try { got.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }); }
+    catch (err) { failed.push({ name: f.name, why: dropFailureReason(err) }); }
+  }
+  return { got, failed };
+}
+
 /** What shows where a file is dropped. */
 export type DropPlace = 'sheet' | 'document' | 'si' | 'drawing';
 

@@ -72,6 +72,13 @@ describe('Linux drops: only ordinary files are read', () => {
     const known = rustFn(lib, 'windows_device_path');
     for (const part of ['"CON"', '"NUL"', '"CONIN$"', '"COM"', '"LPT"', 'UNC']) expect(known).toContain(part);
   });
+
+  it('on Windows, "NUL:", "COM1:" and "C:CON" are devices too, but a name in a verbatim path is an ordinary file\'s', () => {
+    const known = rustFn(rust('lib.rs'), 'windows_device_path');
+    expect(known).toContain("trim_end_matches([' ', ':'])");
+    expect(known).toMatch(/a drive-relative path/);
+    expect(known).toMatch(/if upper\.starts_with\("\\\\\\\\\?\\\\"\) \{\s*return false;/);
+  });
 });
 
 /** A box that takes dropped files, as an SI Project's report box does (src/ui/si-mode.ts). */
@@ -179,6 +186,36 @@ describe('Linux drops: a drop zone is handed files it reads only when it wants t
     expect(await drag.drop({ x: 1, y: 1 }, [{ name: 'raw.d', path: '/home/jdoe/raw.d', read: async () => lazyFile('raw.d', 2 ** 31 - 1, read) }])).toBe(true);
     expect(got[0][0].size).toBe(2 ** 31 - 1);
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('Linux drops: a file a drop zone can\'t read is named in its message, never skipped without a word', () => {
+  it('a folder, pipe or too large file is refused by its size check, and handed over as a file that says why', async () => {
+    const { refusedFile, lazyFile } = await nativeDrop();
+    const lib = rust('lib.rs');
+    expect(lib).toMatch(/fn dropped_file_size\(/);
+    expect(lib).toMatch(/\n\s*dropped_file_size,\n/);
+    expect(rustFn(lib, 'user_file_size')).toMatch(/ordinary_file\(&meta, path, max\)/);
+    const f = refusedFile('data', 'it is a folder, not a file');
+    await expect(f.arrayBuffer()).rejects.toThrow('it is a folder, not a file');
+    // (a file deleted after it was dropped: the reason without its full path)
+    const gone = lazyFile('a.cdx', 10, () => Promise.reject('Could not read /home/jdoe/a.cdx: No such file or directory (os error 2)'), '/home/jdoe/a.cdx');
+    await expect(gone.arrayBuffer()).rejects.toThrow(/^No such file or directory \(os error 2\)$/);
+  });
+
+  it('Manuscript Check adds the files it could read and names the ones it couldn\'t', async () => {
+    const { readDropped } = windowDrop;
+    const { refusedFile, lazyFile } = await nativeDrop();
+    const good = lazyFile('paper.pdf', 4, async () => new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+    const { got, failed } = await readDropped([good, refusedFile('x.pipe', 'it is not an ordinary file')]);
+    expect(got.map((g) => g.name)).toEqual(['paper.pdf']);
+    expect(failed).toEqual([{ name: 'x.pipe', why: 'it is not an ordinary file' }]);
+    // and each zone catches a failed read
+    const manuscript = readFileSync('src/ui/si-manuscript.ts', 'utf8');
+    expect(manuscript).toMatch(/readDropped\(files\)/);
+    expect(manuscript).not.toMatch(/Promise\.all\(files\.map\(async \(f\) => \(\{ name: f\.name, bytes: new Uint8Array\(await f\.arrayBuffer\(\)\) \}\)\)\)\.then/);
+    expect(readFileSync('src/ui/si-attachment.ts', 'utf8')).toMatch(/f\.arrayBuffer\(\)\.then\(\(b\) => this\.use\(f\.name, new Uint8Array\(b\)\), \(err\) =>/);
+    expect(readFileSync('src/ui/si-mode.ts', 'utf8').match(/failed\.push\(`\$\{f\.name\} \(\$\{dropFailureReason\(e\)\}\)`\)/g)).toHaveLength(2);
   });
 });
 

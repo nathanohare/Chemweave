@@ -65,7 +65,7 @@ import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run'
 import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, pasteTarget, type DropPlace } from './ui/window-drop';
-import { NativeDrag, isNativeDragCopy, lazyFile } from './ui/native-drop';
+import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
@@ -1337,19 +1337,16 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
     const paths = local(p.paths);
     if (!paths.length) { drag.leave(); return; }
     const at = pagePoint(p.position);
-    // a zone is handed each file by its name and size, read only when (and if) the zone reads it
-    const failed: { name: string; why: string }[] = [];
-    const file = async (path: string): Promise<File | null> => {
-      const stamp = await stampOf({ kind: 'path', path });
-      if (stamp) return lazyFile(baseName(path), stamp.size, () => readPath(path));
-      failed.push({ name: baseName(path), why: 'it isn’t there any more, or can’t be looked at' });
-      return null;
+    // a zone is handed each file by its name and size, read only when (and if) the zone reads it;
+    // one that can't be read at all (a folder, a pipe, too large) is handed over as a file that says
+    // so when read, so the zone names it in its own one message with any others it couldn't add
+    const file = async (path: string): Promise<File> => {
+      try { return lazyFile(baseName(path), await invoke<number>('dropped_file_size', { path }), () => readPath(path), path); }
+      catch (err) { return refusedFile(baseName(path), dropFailureReason(err, path)); }
     };
     try {
-      const taken = await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => file(path) })));
-      const why = dropFailureMessage(failed);
-      if (why) flash(why, 8000);
-      if (taken) return;
+      // (files no zone took, or whose zone went meanwhile, are left to the window, which says itself what it couldn't open)
+      if (await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => file(path) })))) return;
       await dropFiles(paths.map((path) => ({ name: baseName(path), path, read: () => readPath(path) })), at);
     } catch (err) { flash(`Could not open the dropped file: ${dropFailureReason(err)}.`); }
   })).catch((err) => console.error('file drops:', err));

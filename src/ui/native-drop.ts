@@ -6,7 +6,7 @@
 // dragged over it (it lights up when it takes files), and drop with the files read when it does.
 // Files no part of the page takes are left to the window (opened by where they are, or placed).
 
-import { filesTaken } from './window-drop';
+import { dropFailureReason, filesTaken } from './window-drop';
 
 /** A point on the page (CSS pixels from the window's top left). */
 export interface DropPoint { x: number; y: number }
@@ -40,15 +40,28 @@ function dragEvent(type: 'dragover' | 'dragleave' | 'drop', at: DropPoint, files
 export interface NativeDropped { name: string; path: string; read(): Promise<File | null> }
 
 /**
+ * A dropped path that can't be handed over as a file (a folder, a pipe, a file too large to read),
+ * as a file that says why when it is read: the drop zone reports it with any others it couldn't
+ * add, in its own one message.
+ */
+export function refusedFile(name: string, why: string): File {
+  return lazyFile(name, 0, () => Promise.reject(new Error(why)));
+}
+
+/**
  * A file on disk as a page drop hands it over: its name and size known at once, its contents read
  * (by `read`) only when asked for, so a part of the page that refuses it by its size (an SI report
  * box takes at most 1 GB) never has it read, and the files of a drop aren't all held at once.
  * Only `size`, `arrayBuffer`, `bytes` and `text` give the contents (what the drop zones use).
  */
-export function lazyFile(name: string, size: number, read: () => Promise<Uint8Array>): File {
+export function lazyFile(name: string, size: number, read: () => Promise<Uint8Array>, path?: string): File {
   const f = new File([], name);
+  // (a read that fails says why in a few words, without the full path: the zone names the file)
+  const got = async (): Promise<Uint8Array> => {
+    try { return await read(); } catch (err) { throw new Error(dropFailureReason(err, path)); }
+  };
   const buffer = async (): Promise<ArrayBuffer> => {
-    const b = await read();
+    const b = await got();
     return b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b.buffer as ArrayBuffer : b.slice().buffer as ArrayBuffer;
   };
   const unread = () => { throw new Error(`${name} is read only whole (arrayBuffer)`); };
@@ -56,7 +69,7 @@ export function lazyFile(name: string, size: number, read: () => Promise<Uint8Ar
     size: { get: () => size },
     arrayBuffer: { value: buffer },
     bytes: { value: async () => new Uint8Array(await buffer()) },
-    text: { value: async () => new TextDecoder().decode(await read()) },
+    text: { value: async () => new TextDecoder().decode(await got()) },
     slice: { value: unread },
     stream: { value: unread },
   });
