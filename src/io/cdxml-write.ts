@@ -2146,7 +2146,17 @@ class CdxmlWriter {
       g = this.el('group', { id: s.id });
       // a curve this shape was read from gives its place (its group and its place in the drawing order) to the group of curves
       const was = this.source('s', s.id, ['curve']);
-      if (was?.parentNode) { const z = was.getAttribute('Z'); if (z !== null) g.setAttribute('Z', z); this.replaceSource('s', s.id, was, g); this.changed = true; } else this.page.appendChild(g);
+      const up = was?.parentElement;
+      // (in place only on the page or in a group of the drawing's: a curve in a structure, such as a perspective ring's
+      // ellipse, is taken out of it and the shape goes on the page, as a fragment holds no group)
+      const inPlace = !!up && (up === this.page || (up.nodeName === 'group' && !isTableGroup(up) && !kids(up).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === GEO_TAG)));
+      if (was?.parentNode && !inPlace) {
+        was.parentNode.removeChild(was);
+        const o = this.doc.source?.ord.get('s' + s.id);
+        if (o !== undefined) this.all[o] = g;
+        this.changed = true;
+        this.page.appendChild(g);
+      } else if (was?.parentNode) { const z = was.getAttribute('Z'); if (z !== null) g.setAttribute('Z', z); this.replaceSource('s', s.id, was, g); this.changed = true; } else this.page.appendChild(g);
     }
     for (const c of kids(g)) g.removeChild(c);
     const b = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
@@ -2252,8 +2262,8 @@ class CdxmlWriter {
     if (e && o && sameExcept(s, o, []) && !tableContents(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length && !cellStructures(e)) return;
     const el = this.tableElement(s, t, e?.getAttribute('id') ?? String(s.id));
     if (e) this.keepTableParts(e, el, !!o && sameExcept(s, o, []));
-    // (a table group the file gave its own place in the drawing order keeps it: its Z is on the group, not the table)
-    if (e && e.nodeName === 'group' && el.nodeName === 'group' && !el.hasAttribute('Z') && e.hasAttribute('Z')) el.setAttribute('Z', e.getAttribute('Z')!);
+    // (a table the file gave its own place in the drawing order keeps it, whether it was a table or a group of table and title, and is now the same or the other)
+    if (e && !el.hasAttribute('Z') && e.hasAttribute('Z')) el.setAttribute('Z', e.getAttribute('Z')!);
     this.tableEls.set(s.id, el);
     if (e?.parentNode) e.parentNode.replaceChild(el, e);
     else this.page.appendChild(el);
@@ -2993,8 +3003,12 @@ class CdxmlWriter {
     const doc = this.doc;
     const ided = this.idedFinder();
     const elementOf = (kind: Kind, id: number): Element | null => this.elementOf(kind, id, ided);
+    // (which groups are a table's own is settled before anything moves: a group left holding just a table once the others are
+    // taken out of it is still the drawing's group)
+    const tableOwn = new Set<Element>();
+    for (const g of descendants(this.page)) if (g.nodeName === 'group' && isTableGroup(g)) tableOwn.add(g);
     const plain = (g: Element | null): g is Element => !!g && g.nodeName === 'group'
-      && !isTableGroup(g) && !kids(g).some((k) => (k.nodeName === 'objecttag' && k.getAttribute('Name') === GEO_TAG));
+      && !tableOwn.has(g) && !kids(g).some((k) => (k.nodeName === 'objecttag' && k.getAttribute('Name') === GEO_TAG));
     // the element that sits on the page (or in a group) for a thing: a structure's fragment, a symbol's too
     const topOf = (e: Element): Element => {
       let t = e;

@@ -9,7 +9,7 @@
 // table, and its title and footnotes are captions grouped with it, each tagged with its part.
 
 import type { Justify, TableCell, TableData } from '../model';
-import { coveringCell } from '../table';
+import { coveringCell, rowSpanOf } from '../table';
 import { kids } from './xml';
 
 export const TABLE_TAG = 'Chem Illustrator table';
@@ -87,7 +87,10 @@ export function tableBorders(t: TableData, lw: number): Borders[][] {
     for (let c = 0; c < m; c++) {
       const s = Math.max(1, Math.floor(t.rows[r][c]?.span ?? 1));
       if (s < 2 || owner(r, c) !== c) continue;
-      for (let k = c; k < Math.min(m, c + s); k++) out[r][k].bottom = lw;
+      // under the cell's last row (a heading joined down covers several), unless that is the rule under the headings
+      const last = r + rowSpanOf(t, r, c) - 1;
+      if (last + 1 >= head) continue;
+      for (let k = c; k < Math.min(m, c + s); k++) out[last][k].bottom = lw;
     }
   }
   return out;
@@ -166,9 +169,20 @@ export function linesFromBorders(b: Borders[][]): { lines: TableData['lines']; h
 }
 
 /** Is there a rule under every cell of row r (or over every cell of the row below)? */
-function ruledUnder(b: Borders[][], r: number): boolean {
+function ruledUnder(b: Borders[][], r: number, skip?: Set<number>): boolean {
   const row = b[r], next = b[r + 1];
-  return !!row && !!next && row.every((x, c) => x.bottom || next[c]?.top);
+  return !!row && !!next && row.every((x, c) => skip?.has(c) || x.bottom || next[c]?.top);
+}
+
+/** The columns where a cell joined down runs through the line under row `r` (as the tag says), so no rule is there. */
+function joinedAcross(tag: TableTag, r: number, cols: number): Set<number> {
+  const out = new Set<number>();
+  for (const [r0, c0, n] of Array.isArray(tag.rowSpans) ? tag.rowSpans : []) {
+    if (typeof n !== 'number' || !(r0 <= r && r < r0 + n - 1)) continue;
+    const across = (tag.spans ?? []).find(([a, b]) => a === r0 && b === c0)?.[2] ?? 1;
+    for (let c = c0; c < Math.min(cols, c0 + Math.max(1, across)); c++) out.add(c);
+  }
+  return out;
 }
 
 /**
@@ -181,7 +195,7 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
   // the tag's heading rows count when the borders still show them (ChemDraw may have changed the
   // lines): a rule across the table under the last of them (a heading joined across the whole
   // table has one of its own above it; review F102)
-  const shown = tag.head === fromBorders.head || (fromBorders.head === 0 && tag.head >= t.rows.length) || (!!borders && tag.head > 0 && ruledUnder(borders, tag.head - 1));
+  const shown = tag.head === fromBorders.head || (fromBorders.head === 0 && tag.head >= t.rows.length) || (!!borders && tag.head > 0 && ruledUnder(borders, tag.head - 1, joinedAcross(tag, tag.head - 1, t.cols.length)));
   if (tag.lines === fromBorders.lines && (tag.lines !== 'acs' || shown)) out.head = Math.min(tag.head, t.rows.length);
   if (Array.isArray(tag.align) && tag.align.length === t.cols.length) out.align = tag.align;
   if (typeof tag.lineW === 'number' && tag.lineW > 0 && tag.lineW < 20) out.lineW = tag.lineW;

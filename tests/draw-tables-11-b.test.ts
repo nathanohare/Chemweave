@@ -74,13 +74,54 @@ describe('Insert Row Above in a drawing table (#352)', () => {
     });
   }
 
-  it('leaves a structure where it is when its row is deleted', () => {
+  it('deletes a structure with the row it was in, in one undo step, and undo brings both back', () => {
     const { doc, tid, a, b } = tableWithStructure();
     const was = { x: doc.atoms.get(a)!.x, y: doc.atoms.get(a)!.y };
     change(doc, () => doc.updateShape(tid, { table: deleteRow(doc.shapes.get(tid)!.table!, 1) }));
-    expect(doc.atoms.get(a)!.x).toBe(was.x);
-    expect(doc.atoms.get(b)!.y).toBe(was.y);
-    expect(doc.shapes.get(tid)!.table!.rows.flat().some((c) => c.fig)).toBe(false);
+    expect(doc.atoms.has(a)).toBe(false);
+    expect(doc.atoms.has(b)).toBe(false);
+    expect(doc.shapes.get(tid)!.table!.rows.length).toBe(2);
+    expect(doc.undo()).toBe(true);
+    expect(doc.shapes.get(tid)!.table!.rows.length).toBe(3);
+    expect(doc.atoms.get(a)!.x).toBeCloseTo(was.x, 6);
+    expect(doc.atoms.get(a)!.y).toBeCloseTo(was.y, 6);
+    expect(doc.shapes.get(tid)!.table!.rows[1][1].fig).toBeDefined();
+    // an unrelated change afterwards leaves it alone
+    change(doc, () => doc.addAtom(900, 900, 8));
+    expect(doc.atoms.get(a)!.x).toBeCloseTo(was.x, 6);
+    expect(doc.atoms.get(a)!.y).toBeCloseTo(was.y, 6);
+  });
+
+  it('deletes a structure with the column it was in', () => {
+    const { doc, tid, a } = tableWithStructure();
+    change(doc, () => doc.updateShape(tid, { table: deleteColumn(doc.shapes.get(tid)!.table!, 1) }));
+    expect(doc.atoms.has(a)).toBe(false);
+    expect(doc.undo()).toBe(true);
+    expect(doc.atoms.has(a)).toBe(true);
+  });
+
+  it('keeps a structure in a cell joined down when Delete Row takes the row the cell starts in', () => {
+    const { doc, tid, a, b } = tableWithStructure();
+    // the cell in row 1 is joined down over row 2
+    change(doc, () => { const t = doc.shapes.get(tid)!.table!; doc.updateShape(tid, { table: { ...t, rows: t.rows.map((row, r) => (r === 1 ? row.map((c, k) => (k === 1 ? { ...c, rowSpan: 2 } : c)) : row)) } }); });
+    change(doc, () => doc.updateShape(tid, { table: deleteRow(doc.shapes.get(tid)!.table!, 1) }));
+    expect(doc.atoms.has(a)).toBe(true);
+    expect(cellOf(doc, tid, a, b)).toEqual({ r: 1, c: 1 });
+    expect(doc.shapes.get(tid)!.table!.rows[1][1].fig).toBeDefined();
+  });
+
+  it('keeps a structure in a cell joined across when Delete Column takes the column the cell starts in', () => {
+    const { doc, tid, a, b } = tableWithStructure();
+    change(doc, () => { const t = doc.shapes.get(tid)!.table!; doc.updateShape(tid, { table: { ...t, rows: t.rows.map((row, r) => (r === 1 ? row.map((c, k) => (k === 1 ? { ...c, span: 2 } : c)) : row)) } }); });
+    change(doc, () => doc.updateShape(tid, { table: deleteColumn(doc.shapes.get(tid)!.table!, 1) }));
+    expect(doc.atoms.has(a)).toBe(true);
+    expect(cellOf(doc, tid, a, b)).toEqual({ r: 1, c: 1 });
+  });
+
+  it('follows the cell through two row changes made in one step', () => {
+    const { doc, tid, a, b } = tableWithStructure();
+    change(doc, () => doc.updateShape(tid, { table: insertRow(insertRow(doc.shapes.get(tid)!.table!, 0), 0) }));
+    expect(cellOf(doc, tid, a, b)).toEqual({ r: 3, c: 1 });
   });
 });
 
@@ -154,6 +195,59 @@ describe('A table or curve a save rewrites keeps its group and stacking place (#
     expect(new Set(grouped.map((s) => s.grp)).size).toBe(1);
   });
 
+  it('puts a curve of a structure (a perspective ring\'s ellipse) that gets text on the page, so shape and text are still there when opened again', () => {
+    const pts = '0 0 0 0 0 0 40 0 40 0 40 0 40 40 40 40 40 40 0 40 0 40 0 40';
+    const file = '<?xml version="1.0" encoding="UTF-8" ?><CDXML LineWidth="1"><page id="1" BoundingBox="0 0 300 300"><fragment id="2">'
+      + '<n id="10" p="10 10"/><n id="11" p="40 10"/><b id="12" B="10" E="11"/>'
+      + `<curve id="4" BoundingBox="0 0 40 40" CurvePoints="${pts}" CurveType="1"/></fragment></page></CDXML>`;
+    const doc = readCdxml(file).doc;
+    const curve = [...doc.shapes.values()].find((x) => x.kind === 'geo')!;
+    expect(curve).toBeDefined();
+    doc.edit('Add Text', () => doc.updateShape(curve.id, { text: { runs: [{ text: 'Ring' }] } }));
+    const text = writeCdxml(doc);
+    expect(parse(text).querySelector('fragment group')).toBeNull();
+    const back = readCdxml(text).doc;
+    const shape = [...back.shapes.values()].find((x) => x.kind === 'geo');
+    expect(shape?.text?.runs.map((r) => r.text).join('')).toBe('Ring');
+  });
+
+  it('takes two grouped tables out of their group when they are ungrouped', () => {
+    const doc = new Doc();
+    const lay = layoutOf(emptyTable(2, 2, 10));
+    doc.edit('build', () => {
+      doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: emptyTable(2, 2, 10), grp: 1 });
+      doc.addShape({ kind: 'table', x1: 0, y1: 100, x2: lay.width, y2: 100 + lay.height, table: emptyTable(2, 2, 10), grp: 1 });
+    });
+    const opened = readCdxml(writeCdxml(doc)).doc;
+    const tables = [...opened.shapes.values()];
+    expect(tables.every((x) => x.grp !== undefined)).toBe(true);
+    opened.edit('Ungroup', () => { for (const x of tables) opened.updateShape(x.id, { grp: undefined, grpPath: undefined }); });
+    const text = writeCdxml(opened);
+    expect([...readCdxml(text).doc.shapes.values()].every((x) => x.grp === undefined)).toBe(true);
+    expect(parse(text).querySelector('page > group')).toBeNull();
+  });
+
+  it('keeps the stacking number when a title is taken off a table, or put on one', () => {
+    const titled = new Doc();
+    const tt = { ...emptyTable(2, 2, 10), title: [{ text: 'Table 1. Example' }] };
+    const tl = layoutOf(tt);
+    titled.edit('build', () => { titled.addShape({ kind: 'table', x1: 0, y1: 0, x2: tl.width, y2: tl.height, table: tt }); });
+    const grouped = readCdxml(writeCdxml(titled).replace('<group id=', '<group Z="7" id=')).doc;
+    const tid = [...grouped.shapes.values()].find((x) => x.kind === 'table')!.id;
+    grouped.edit('Remove Title', () => grouped.updateShape(tid, { table: { ...grouped.shapes.get(tid)!.table!, title: undefined } }));
+    expect(parse(writeCdxml(grouped)).querySelector('page > table')?.getAttribute('Z')).toBe('7');
+
+    const doc = new Doc();
+    const lay = layoutOf(emptyTable(2, 2, 10));
+    doc.edit('build', () => { doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: emptyTable(2, 2, 10) }); });
+    const dom = parse(writeCdxml(doc));
+    dom.querySelector('table')!.setAttribute('Z', '5');
+    const bare = readCdxml(new XMLSerializer().serializeToString(dom)).doc;
+    const id = [...bare.shapes.values()][0].id;
+    bare.edit('Add Title', () => bare.updateShape(id, { table: { ...bare.shapes.get(id)!.table!, title: [{ text: 'Table 1. Example' }] } }));
+    expect(parse(writeCdxml(bare)).querySelector('page > group')?.getAttribute('Z')).toBe('5');
+  });
+
   it('keeps a table in its place among the objects on the page', () => {
     const doc = readCdxml(groupedTableFile()).doc;
     const before = names(parse(writeCdxml(doc)).querySelector('page')!);
@@ -207,6 +301,9 @@ describe('A closed curve opens closed (#214)', () => {
     const out = parse(writeCdxml(doc));
     expect(out.querySelector('curve')!.getAttribute('Closed')).toBe('yes');
     expect(closed(writeCdxml(doc)).isClosed).toBe(true);
+  });
+  it('opens a curve that says Closed="1" as closed', () => {
+    expect(closed(curveFile('CurveType="0" Closed="1"')).isClosed).toBe(true);
   });
   it('leaves a curve that is open and has no fill open', () => {
     expect(closed(curveFile('CurveType="0"')).isClosed).toBe(false);
@@ -269,4 +366,31 @@ describe('Merged cells have no line through them (#214)', () => {
     expect(across.every((l) => l.x1 >= lay.xs[2] - 0.01)).toBe(true);
     expect(tableBorders(t, 1)[0][0].bottom).toBe(0);
   });
+  it('puts the rule under a joined heading at the bottom of the joined cell, not through it', () => {
+    for (const head of [2, 3]) {
+      const t = { ...emptyTable(4, 3, 10), lines: 'acs' as const, head };
+      t.rows[0][0] = { ...t.rows[0][0], span: 2, rowSpan: 2 };
+      const b = tableBorders(t, 1);
+      expect(b[0][0].bottom).toBe(0);
+      expect(b[0][1].bottom).toBe(0);
+      // (the rule the joined cell's bottom has: the one under the headings, or the short one under a heading joined across)
+      expect(b[1][0].bottom).toBe(1);
+      const rules = tableRules(t, layoutOf(t));
+      const lay = layoutOf(t);
+      expect(rules.some((l) => l.y1 === lay.ys[1] && l.y2 === lay.ys[1])).toBe(false);
+    }
+  });
+  for (const cols of [2, 3]) {
+    it(`reads back an ACS table whose first heading cell is joined across and down, with ${cols} columns, as it was`, () => {
+      const t = { ...emptyTable(3, cols, 10), lines: 'acs' as const, head: 1 };
+      t.rows[0][0] = { ...t.rows[0][0], span: 2, rowSpan: 2 };
+      const doc = new Doc();
+      const lay = layoutOf(t);
+      doc.edit('build', () => { doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }); });
+      const back = [...readCdxml(writeCdxml(doc)).doc.shapes.values()][0].table!;
+      expect(back.lines).toBe('acs');
+      expect(back.head).toBe(1);
+      expect(back.edges).toBeUndefined();
+    });
+  }
 });

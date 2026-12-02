@@ -62,8 +62,6 @@ export interface ReadStats {
   buildMs: number;
 }
 
-/** The captions grouped with a table: its title, footnotes, and the text of joined cells by "row column". */
-
 const num = (el: Element, name: string, def = 0): number => {
   const v = el.getAttribute(name);
   if (v === null) return def;
@@ -922,8 +920,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const f of figs) readFragment(f);
   };
 
-  const tableGroup = tableGroupOf;
-
   /** The text of a label ChemDraw made from a cell's text: a fragment of one labelled node. */
   const labelText = (frag: Element): Element | null => {
     const nodes = kids(frag).filter((k) => k.nodeName === 'n');
@@ -1034,7 +1030,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // Curve_Type, filled 0x0080 and shaded 0x0100; ChemDraw fills the area its curve closes)
     const fills = !!(type & (128 | 256)) || c.getAttribute('FillType') === 'Solid' || c.getAttribute('FillType') === 'Shaded';
     // (a curve marked Closed="yes" is closed too, even with the CurveType bit left off)
-    const closedSays = ['yes', 'true'].includes((c.getAttribute('Closed') ?? '').toLowerCase());
+    const closedSays = ['yes', 'true', '1'].includes((c.getAttribute('Closed') ?? '').toLowerCase());
     if (type & 1 || (closedSays && !(type & (8 | 16 | 32 | 64))) || (fills && !(type & (8 | 16 | 32 | 64)))) {
       // a closed curve (a perspective ring's ellipse): a shape of its own, outlined as ChemDraw draws it
       const m = knots.length / 3, P = (i: number) => knots[3 * (i % m) + 1];
@@ -1474,7 +1470,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
               break;
             }
           }
-          const tg = tableGroup(ch);
+          const tg = tableGroupOf(ch);
           if (tg) readTable(tg.table, ch, tg);
           else walk(ch);
           break;

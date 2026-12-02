@@ -67,13 +67,24 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
     const oldAt = was && was.kind === 'table' ? { x: was.x1, y: was.y1 } : { x: s.x1, y: s.y1 };
     const movedNow = (f: Set<number>) => [...f].some((id) => before.has('a' + id));
     // (a row or column put in or taken out renumbers the cells: a structure that stayed put goes with its cell, not
-    // with the row and column number; one in a cell taken out is left where it is)
+    // with the row and column number; one in a cell taken out goes with it, in the same undo step)
     const kept = new Map<string, Set<number>>();
+    const gone: Set<number>[] = [];
     for (const [k, f] of inCells(doc, oldT, layoutOf(oldT), oldAt, frags, (f) => !movedNow(f))) {
       const [r0, c0] = k.split(',').map(Number);
       const to = cellMovedTo(oldT, t, r0, c0);
-      if (to) kept.set(`${to.r},${to.c}`, f);
+      if (to) kept.set(`${to.r},${to.c}`, f); else gone.push(f);
     }
+    for (const f of gone) {
+      for (const id of f) {
+        const a = doc.atoms.get(id);
+        if (!a) continue;
+        if (!before.has('a' + id)) (before as Map<string, Entity | null>).set('a' + id, { ...a });
+        doc.removeAtom(id);
+      }
+      moved = true;
+    }
+    if (gone.length) frags = doc.fragments();
     const held = new Map([...kept, ...inCells(doc, t, lay, { x: s.x1, y: s.y1 }, frags, movedNow)]);
     // the room each cell needs now
     const pad = 0.15 * L;
