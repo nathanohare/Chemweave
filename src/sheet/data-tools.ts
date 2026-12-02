@@ -565,7 +565,10 @@ function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined
   // (`every`: an operation, which turns an empty place given an empty one into a result, 0 for Add:
   // every place up to two million, the same result as a small block; past that, a block of whole
   // rows say, only the places that hold something, rather than billions of cells)
-  if (rows * cols <= 50_000 || (every && rows * cols <= 2_000_000)) {
+  // (a block of whole columns or rows is held only as far as the cells in use: past that, empty
+  // over empty stays empty for an operation too, rather than a million results)
+  const clipped = block.cells.length < block.rows || block.cells.some((line) => !line || line.length < block.cols);
+  if (rows * cols <= 50_000 || (every && !clipped && rows * cols <= 2_000_000)) {
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) yield [i, j];
     return;
   }
@@ -1112,21 +1115,25 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   }
   const to = f.copyTo;
   const width = L.c2 - L.c1 + 1;
-  // values as they show (formulas are worked out once, as Excel's copy does), with their formats
-  const copyRow = (from: number, row: number) => {
+  // the header and the rows that pass are read first, as they show (formulas are worked out once,
+  // as Excel's copy does), with their formats: the place copied to is cleared next, and where it
+  // meets the list, clearing first would copy blanks
+  const readRow = (from: number): Partial<Cell>[] => {
+    const line: Partial<Cell>[] = [];
     for (let j = 0; j < width; j++) {
       const col = L.c1 + j;
       const c: Cell | undefined = s.cell(from, col);
       const input = s.effectiveInput(from, col);
       const value = input?.startsWith('=') ? valueInput(s.value(from, col)) : input;
-      s.setCell(row, to.col + j, { input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link });
+      line.push({ input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link });
     }
+    return line;
   };
+  const lines = [readRow(L.r1), ...pass.map(readRow)];
   // what was in the place copied to before goes, down to the end of what is in use there
   const oldEnd = Math.max(s.lastRow, to.row);
   for (let r = to.row; r <= oldEnd; r++) for (let j = 0; j < width; j++) if (s.cell(r, to.col + j)) s.setCell(r, to.col + j, undefined);
-  copyRow(L.r1, to.row);
-  pass.forEach((r, i) => copyRow(r, to.row + 1 + i));
+  lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
   return { shown: pass.length, total };
 }
 

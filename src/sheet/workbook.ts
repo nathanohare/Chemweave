@@ -1331,7 +1331,20 @@ export class Sheet {
   }
 
   setTables(list: TableDef[]): void {
+    // a table renamed (Table Design ▸ Table Name): the query that loads into it keeps loading into
+    // it, as in Excel (its link is the table's name; left behind, Refresh would find no table and
+    // only stamp the time, leaving the data as it was). Both go in the same recorded edit
+    const renamed = new Map<string, string>();
+    if (this.wb.queries.length) {
+      for (const t of list) {
+        const was = this.tables.find((x) => x.id === t.id);
+        if (was && was.name !== t.name && was.name.toLowerCase() !== t.name.toLowerCase()) renamed.set(was.name.toLowerCase(), t.name);
+      }
+    }
     this.assign('tables', list);
+    if (renamed.size && this.wb.queries.some((q) => q.table && renamed.has(q.table.toLowerCase()))) {
+      this.wb.setQueries(this.wb.queries.map((q) => (q.table && renamed.has(q.table.toLowerCase()) ? { ...q, table: renamed.get(q.table.toLowerCase()) ?? q.table } : q)));
+    }
   }
 
   setCharts(list: Chart[]): void {
@@ -1482,9 +1495,11 @@ export class Sheet {
       // text pasted from another program is typing: a number with another unit than the cell's
       // is converted or kept as text, as when typed (unitEntry)
       if (!block.origin && input && UNIT_START.test(input)) {
-        const unit = unitEntry(input, style?.numFmt);
+        // (text from another program has no format of its own: the format the cell shows, from its
+        // column or row too, is looked up as typing does)
+        const unit = unitEntry(input, block.foreign ? this.styleAt(row, col)?.numFmt : style?.numFmt);
         input = unit.input;
-        if (unit.numFmt) style = patchStyleWith(style, { numFmt: unit.numFmt });
+        if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
       }
       const same = what === 'all' && input === src?.input;
       const runs = same ? runsOf(src) : undefined;
@@ -1784,6 +1799,9 @@ export class Sheet {
       const p = pos(k);
       if (p < at) return k;
       if (count < 0 && p < at - count) return null;
+      // (a cell pushed past the last row or column is dropped: its key must not wrap round into
+      // the next row's first columns, over the cells there)
+      if (p + count >= (axis === 'row' ? MAX_ROWS : MAX_COLS)) return null;
       return axis === 'row' ? keyOf(rowOf(k) + count, colOf(k)) : keyOf(rowOf(k), colOf(k) + count);
     };
     // the cells: taken out, then put back in their new places (formulas everywhere are fixed below)
