@@ -263,7 +263,9 @@ export class SheetView {
   /** The picture, shape or text box picked (by its id). */
   objSel: number | null = null;
   private objPreview: SheetObject | null = null;
-  private objImages = new Map<string, HTMLImageElement>();
+  /** The pictures of each workbook's objects, decoded once; a closed workbook's go with it. */
+  private objImages = new WeakMap<Workbook, Map<string, HTMLImageElement>>();
+  private looseImages = new Map<string, HTMLImageElement>();
   /** Page Layout > Page Breaks: the lines where pages end, drawn on the grid. */
   showPageBreaks = false;
   /** Draw the cells and charts only (a template's picture): no selection, pane lines, prompts or drop-down buttons. */
@@ -284,7 +286,7 @@ export class SheetView {
   /** An alert about typing that broke a rule is showing. */
   private alerting = false;
   /** How far the upper and left panes of a split window are scrolled (pixels on the sheet), by sheet. */
-  private paneScroll = new Map<Sheet, { top: number; left: number }>();
+  private paneScroll = new WeakMap<Sheet, { top: number; left: number }>();
   /** Each sheet's frozen panes when last laid out, and where on the sheet they started (see layout). */
   private frozenSeen = new WeakMap<Sheet, { frozen: Sheet['frozen']; FY: number; FX: number }>();
   /** The width of the row numbers and the height of the column letters, with the outline's buttons beside them (0 when hidden). */
@@ -1135,12 +1137,16 @@ export class SheetView {
   }
 
   private objectImage(src: string): HTMLImageElement | null {
-    let img = this.objImages.get(src);
+    // (a view with no workbook yet, such as a picture drawn on its own, keeps them on the view)
+    const wb = this.wb;
+    let mine = wb ? this.objImages.get(wb) : this.looseImages;
+    if (!mine) this.objImages.set(wb!, mine = new Map());
+    let img = mine.get(src);
     if (!img) {
       img = new Image();
       img.onload = () => this.render();
       img.src = src;
-      this.objImages.set(src, img);
+      mine.set(src, img);
     }
     return img.complete && img.naturalWidth ? img : null;
   }

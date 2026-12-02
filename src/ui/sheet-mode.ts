@@ -1923,7 +1923,7 @@ export class SheetMode {
       { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '% of the tallest' },
       { name: 'found', label: 'Columns for the peaks found, with the error in ppm', value: 'true', type: 'checkbox' },
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
-    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here (text that could also be a cell, such as C10, is the formula unless that cell has something in it; write $C$10 for the cell). The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
+    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here (text that could also be a cell, such as C10, is the formula unless that cell has something in it; write $C$10 for the cell). The masses and heights calculate themselves (ISOMZ, ISOABUND) and update with the structure; the list of peaks is the one for the compound as it is now. Enter your measured peaks in the Found columns.' });
     if (!got) return;
     // (a formula with real subscripts, C₁₀H₁₂N₂O as the messages write it, is the same formula)
     const text = got.source.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
@@ -1998,7 +1998,7 @@ export class SheetMode {
     if (shown) this.edit('Insert isotope pattern', fill, () => range);
     else if (!this.editSheet(s, 'Insert isotope pattern', fill, range)) return;
     if (chart && shown) v.pickChart(chart.id);
-    this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow.' : 'The ion can be changed in its cell; the peaks follow.', 8000);
+    this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow. The peaks listed stay as made if the structure changes.' : 'The ion can be changed in its cell; the masses and heights follow. The peaks listed stay as made if the structure changes.', 8000);
   }
 
   /** Chemistry > Insert Property Column…: pick properties to work out from a column of structures. */
