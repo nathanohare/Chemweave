@@ -109,12 +109,15 @@ export function shiftSetup(ps: PageSetup, axis: 'row' | 'col', at: number, count
     if (count > 0) return i + count;
     return i >= at - count ? i + count : null;
   };
-  // (whole columns or rows end on the sheet's last row or column and stay whole, $A:$F as Excel keeps
-  // it; nothing moves past the sheet's end, which would save as a cell no sheet has)
+  // (whole columns or rows, from the first row or column to the last, stay whole, $A:$F as Excel keeps
+  // it, even when rows go in above row 1; a block ending on the last row moves like any other block.
+  // Nothing moves past the sheet's end, which would save as a cell no sheet has: a block pushed off it
+  // is dropped, as Excel's reference to it becomes #REF!, and one partly pushed off is cut at the end.)
   const last = axis === 'row' ? MAX_ROWS - 1 : MAX_COLS - 1;
   const span = (lo: number, hi: number): [number, number] | null => {
+    if (lo <= 0 && hi >= last) return [0, last];
     const t = spanOf(lo, hi);
-    return t && hi >= last ? [t[0], last] : t && [Math.min(t[0], last), Math.min(t[1], last)];
+    return !t || t[0] > last ? null : [t[0], Math.min(t[1], last)];
   };
   const spanOf = (lo: number, hi: number): [number, number] | null => {
     if (count > 0) return [lo >= at ? lo + count : lo, hi >= at ? hi + count : hi];

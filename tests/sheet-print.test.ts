@@ -41,6 +41,13 @@ describe('pagination', () => {
       expect(paginate(moved, sizes(), used).pages.length).toBe(block.pages.length);
     }
     expect(shiftSetup({ printArea: [{ r1: 2, c1: 0, r2: 4, c2: 16383 }] }, 'col', 1, -2).printArea).toEqual([{ r1: 2, c1: 0, r2: 4, c2: 16383 }]);
+    // rows inserted above row 1 leave whole columns whole
+    expect(shiftSetup({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, 'row', 0, 1).printArea).toEqual([{ r1: 0, c1: 0, r2: 1048575, c2: 5 }]);
+    // a block that only ends on the last row moves up like any block when rows above it are deleted
+    expect(shiftSetup({ printArea: [{ r1: 1048570, c1: 0, r2: 1048575, c2: 5 }] }, 'row', 0, -10).printArea).toEqual([{ r1: 1048560, c1: 0, r2: 1048565, c2: 5 }]);
+    // a block pushed wholly off the sheet is dropped, one pushed partly off is cut at the sheet's end
+    expect(shiftSetup({ printArea: [{ r1: 0, c1: 16383, r2: 1048575, c2: 16383 }] }, 'col', 0, 1).printArea).toBeUndefined();
+    expect(shiftSetup({ printArea: [{ r1: 0, c1: 16380, r2: 9, c2: 16383 }] }, 'col', 0, 2).printArea).toEqual([{ r1: 0, c1: 16382, r2: 9, c2: 16383 }]);
     // nothing in use: the area's first row or column only
     expect(paginate({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, sizes(), null).pages.length).toBe(1);
   });
