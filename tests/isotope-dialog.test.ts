@@ -96,7 +96,7 @@ describe('the chemistry engine fails to load', () => {
     const r = rig(['Sheet1']);
     priv(r.mode).chem = new SheetChem({ ready: true, props: async (m: string[]) => { await new Promise((x) => setTimeout(x, 300)); return m.map(props); }, substructure: async () => ({ results: [] }) } as never, (() => ({ molblock: 'm' })) as never);
     await insert(r.mode, 'C1NO1');
-    expect(r.flashes.some((f) => f.includes('Working out the pattern'))).toBe(true);
+    expect(r.flashes.some((f) => f.includes('Calculating the pattern'))).toBe(true);
     expect(r.wb.sheets[0].cell(0, 3)?.input).toBe('C1NO1');
   });
 });

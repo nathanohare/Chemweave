@@ -1953,7 +1953,7 @@ export class SheetMode {
     let m = ask();
     if (m && isError(m) && m.code === '#BUSY!') {
       // (a slow engine is waited for, not given up on: a failed one answers every question with its error)
-      this.host.flash('Working out the pattern…', 2000);
+      this.host.flash('Calculating the pattern…', 2000);
       await this.chem.settled();
       if (down()) return undefined;
       m = ask();
