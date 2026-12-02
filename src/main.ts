@@ -7783,7 +7783,9 @@ async function numberedForLibrary(): Promise<StructureIn[] | string> {
   else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(structureDoc(o.contents, t.document.t.drawingStyle)); }
   else if (t.book) return 'Add Numbered works on drawings, slides and documents: in a spreadsheet, select a cell and use Add Selected.';
   else docs.push(ws.docOf(t));
-  for (const d of docs) out.push(...await structuresFor(d, partsOf(d).filter((p) => p.label)));
+  // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
+  // shows another slide or tab if one is picked while the weights are worked out)
+  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label))))) out.push(...got);
   return out.length ? out : 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).';
 }
 
@@ -11284,6 +11286,11 @@ interface SiWebState {
   recoveryId: string;
   /** The change count the recovery copy has (to copy only what changed). */
   copied: number;
+  /**
+   * The project's file name (a .chemsi): what Save writes and Reload reads. The tab shows the
+   * project's title once it is edited, so the file's name is kept here, apart from it.
+   */
+  name: string;
 }
 const siWebStates = new WeakMap<SiProjectT, SiWebState>();
 /** Whether the browser can write back to a file (Chrome and Edge). */
@@ -11348,7 +11355,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   }
   // (who made a flag, a comment or a deletion: the desktop app uses the computer's user name; a browser, the name in Edit ▸ Settings)
   project.authorName = reviewAuthor;
-  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? await stampOf(ref) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1 };
+  const fileName = projectFile ? name : create !== undefined ? name : asSiFile(name);
+  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? await stampOf(ref) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1, name: fileName };
   holdRecovery(st.recoveryId);
   // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
   counter.saved = projectFile && !unsaved ? counter.changes : -1;
@@ -11357,7 +11365,7 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   counter.onChange = () => { const t = siTabOf(project); if (t) ws.noteChange(t); };
   await loadSiMode();
   const tab = ws.openSi(project);
-  tab.name = projectFile ? name : create !== undefined ? name : asSiFile(name);
+  tab.name = fileName;
   tab.ref = st.ref;
   ws.noteChange(tab);
   if (st.ref.kind === 'handle' && canKeepHandles()) void keepHandle(st.ref.handle, recentFiles).then(rememberFile, () => {});
@@ -11378,7 +11386,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   if (how === 'autosaved' && (st.ref.kind !== 'handle' || !st.counter.dirty || st.saving)) return !st.counter.dirty;
   // where it goes (nothing awaited before the dialog or the browser's question: they show only straight after the click)
   let ref = st.ref;
-  let name = tab.name;
+  let name = st.name;
   let asked = false;
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
@@ -11398,7 +11406,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   }
   while (st.saving) await st.saving.catch(() => false);
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
-  if (!asked) { ref = st.ref; name = tab.name; }
+  if (!asked) { ref = st.ref; name = st.name; }
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first
@@ -11438,9 +11446,11 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
     st.copied = -1;
     if (ref !== st.ref || p.fileName !== name) {
+      // (the tab keeps the project's title when one was typed; one still showing the file's name follows it)
+      if (tab.name === st.name) tab.name = name;
       st.ref = ref;
+      st.name = name;
       tab.ref = ref;
-      tab.name = name;
       p.fileName = name;
       if (ref.kind === 'handle' && canKeepHandles()) void keepHandle(ref.handle, recentFiles).then(rememberFile, () => {});
     }
@@ -11513,7 +11523,7 @@ async function copySiWeb(t: Tab): Promise<void> {
     const bytes = await packWeb(st);
     const kept = await siWebKept();
     // (the note first: a copy with no note is taken for a broken one)
-    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: t.name, title: p.title, at: new Date().toISOString() }));
+    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: st.name, title: p.title, at: new Date().toISOString() }));
     await kept.put(`${key}/project.chemsi`, bytes);
     // (saved, discarded or closed while this was being written: the copy is not wanted any more)
     if (!st.counter.dirty || st.discarded || siWebStates.get(p) !== st) { await kept.remove(key).catch(() => {}); return; }
@@ -11581,7 +11591,7 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   const ref = st.ref;
   const bytes = await readRef(ref);
   if (!bytes) { await showError(`${tab.name} could not be read again, so the project was left as it is.`); return; }
-  const name = tab.name;
+  const name = st.name;
   const saved = st.counter.saved;
   st.discarded = true;
   st.counter.saved = st.counter.changes;

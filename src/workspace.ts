@@ -986,14 +986,17 @@ export class Workspace {
 
   /** Before the window closes: offer to save each tab with changes. False to keep the window open. */
   async closeAll(): Promise<boolean> {
+    // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
+    const discard: Tab[] = [];
     for (const t of [...this.tabs]) {
       if (!t.dirty || t.windowOf) continue;
       this.activate(t);
       const answer = await askSaveChanges(t.name);
       if (answer === 'cancel') return false;
       if (answer === 'save' && !(await this.save(t))) return false;
-      if (answer === 'discard') this.hooks.si?.discarded(t);
+      if (answer === 'discard') discard.push(t);
     }
+    for (const t of discard) this.hooks.si?.discarded(t);
     return true;
   }
 
