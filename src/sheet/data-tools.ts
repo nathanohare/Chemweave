@@ -564,9 +564,11 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
+  // where each row and column of the block came from, as the distance from the copied range's corner (a block of only the rows and columns shown, or of several areas, skips some)
+  const rowAt = (i: number) => block.rowFrom?.[i] ?? i, colAt = (j: number) => block.colFrom?.[j] ?? j;
   if (o.what === 'widths') {
     if (src) for (let j = 0; j < cols; j++) {
-      const from = o.transpose ? null : src.range.c1 + j;
+      const from = o.transpose ? null : src.range.c1 + colAt(j);
       const w = from === null ? undefined : src.sheet.colWidths.get(from);
       if (from !== null) s.setColWidth(at.col + j, w);
     }
@@ -581,10 +583,22 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       const place = (x: Range): Range[] => {
         const r1 = Math.max(x.r1, src.range.r1), r2 = Math.min(x.r2, src.range.r2), c1 = Math.max(x.c1, src.range.c1), c2 = Math.min(x.c2, src.range.c2);
         if (r1 > r2 || c1 > c2) return [];
-        const dr = r1 - src.range.r1, dr2 = r2 - src.range.r1, dc = c1 - src.range.c1, dc2 = c2 - src.range.c1;
-        const p = o.transpose ? { r1: at.row + dc, r2: at.row + dc2, c1: at.col + dr, c2: at.col + dr2 } : { r1: at.row + dr, r2: at.row + dr2, c1: at.col + dc, c2: at.col + dc2 };
-        const out = { r1: p.r1, c1: p.c1, r2: Math.min(p.r2, target.r2), c2: Math.min(p.c2, target.c2) };
-        return out.r1 <= out.r2 && out.c1 <= out.c2 ? [out] : [];
+        // the block's rows (and columns) holding the rule's cells, in runs: those left out of the copy are not there
+        const runs = (from: number, to: number, count: number, at: (k: number) => number): [number, number][] => {
+          const out: [number, number][] = [];
+          for (let k = 0; k < count; k++) {
+            if (at(k) < from || at(k) > to) continue;
+            const last = out[out.length - 1];
+            if (last && last[1] === k - 1) last[1] = k; else out.push([k, k]);
+          }
+          return out;
+        };
+        const rowRuns = runs(r1 - src.range.r1, r2 - src.range.r1, block.rows, rowAt), colRuns = runs(c1 - src.range.c1, c2 - src.range.c1, block.cols, colAt);
+        return rowRuns.flatMap(([a, b]) => colRuns.flatMap(([c, d]) => {
+          const p = o.transpose ? { r1: at.row + c, r2: at.row + d, c1: at.col + a, c2: at.col + b } : { r1: at.row + a, r2: at.row + b, c1: at.col + c, c2: at.col + d };
+          const out = { r1: p.r1, c1: p.c1, r2: Math.min(p.r2, target.r2), c2: Math.min(p.c2, target.c2) };
+          return out.r1 <= out.r2 && out.c1 <= out.c2 ? [out] : [];
+        }));
       };
       const moved = rules.map((v) => ({ ...v, ranges: v.ranges.flatMap(place) })).filter((v) => v.ranges.length);
       s.setValidations([...rest, ...moved]);
@@ -615,8 +629,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       if (valuesOnly && input === undefined && shown !== undefined) input = shown;
       else if (input?.startsWith('=')) {
         if (valuesOnly && shown !== undefined) input = shown;
-        else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + si, col: block.origin.col + sj }, { row: r, col: c });
-        else if (block.origin) input = shiftFormula(input, r - (block.origin.row + si), c - (block.origin.col + sj));
+        else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + rowAt(si), col: block.origin.col + colAt(sj) }, { row: r, col: c });
+        else if (block.origin) input = shiftFormula(input, r - (block.origin.row + rowAt(si)), c - (block.origin.col + colAt(sj)));
       }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
       // is passed over, so the destination keeps what it held, #378)
