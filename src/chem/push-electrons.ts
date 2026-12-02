@@ -118,11 +118,12 @@ function electronsOf(doc: Doc, id: number): Electrons | null {
   }
   let bonds = valenceOfBonds(orders, a.z);
   const h = hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
-  // an atom with only its two ring bonds drawn aromatic either gives the ring a lone pair (furan's O,
-  // the pyrrolide N−: two bonds) or one of its double bonds (pyridine's N, a pyrylium O+: three
-  // bonds); its electrons tell which, as they must pair up (all but a radical's one)
+  // an atom with bonds drawn aromatic either gives the ring a lone pair (furan's O, the pyrrolide N−,
+  // pyrrole's N–R: those bonds count one each) or one of its double bonds (pyridine's N, a pyrylium
+  // O+, N-methylpyridinium, a pyridine N-oxide's N: one more); its electrons tell which, as they must
+  // pair up (all but a radical's one)
   const unpaired = a.radical === 'doublet' ? 1 : 0;
-  if (orders.length === 2 && orders.every((o) => o === 1.5) && Math.abs(v - a.charge - bonds - h - unpaired) % 2 === 1) bonds += 1;
+  if (orders.some((o) => o === 1.5) && Math.abs(v - a.charge - bonds - h - unpaired) % 2 === 1) bonds += 1;
   return { v, h, bonds, nb: v - a.charge - bonds - h };
 }
 

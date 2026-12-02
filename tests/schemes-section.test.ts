@@ -23,6 +23,7 @@ import { canRemoveSlot, formatSmart, makeSmart, readSmart, removeLoop, removeSlo
 import { cleanFormat } from '../src/chem/smart-format';
 import type { Selection } from '../src/editor/arrange';
 import { pathPoints } from '../src/arrow-path';
+import { ownSymbols } from '../src/editor/editor';
 import { bezPathAt } from '../src/objects';
 import { angleOf, DEG, sub } from '../src/geom';
 
@@ -92,8 +93,50 @@ describe('curved arrows and the next intermediate', () => {
     expect(errors.some((t) => /nitrogen would end up with 9 electrons/.test(t))).toBe(true);
   });
 
+  it('N-methylpyridinium and a pyridine N-oxide\'s N have no lone pair: two fishhooks bonding them to a methyl radical are caught', () => {
+    // N-methylpyridinium and pyridine N-oxide: the ring N+ makes four bonds and has no lone pair
+    // (Organic Chemistry, 2nd ed., Oxford University Press, 2012, aromatic heterocycles)
+    for (const sub of [{ z: 6, charge: 0 }, { z: 8, charge: -1 }]) {
+      const doc = new Doc();
+      const ids = doc.edit('build', () => {
+        const ring: number[] = [];
+        for (let k = 0; k < 6; k++) ring.push(doc.addAtom(100 + L * Math.cos(k * Math.PI / 3), 100 + L * Math.sin(k * Math.PI / 3), k === 0 ? 7 : 6, k === 0 ? { charge: 1 } : {}).id);
+        for (let k = 0; k < 6; k++) doc.addBond(ring[k], ring[(k + 1) % 6], 1.5);
+        const x = doc.addAtom(100 + L * Math.cos(Math.PI), 100 + 2 * L, sub.z, { charge: sub.charge }).id;
+        doc.addBond(ring[0], x, 1);
+        const me = doc.addAtom(100 + 3 * L, 100, 6, { radical: 'doublet' }).id;
+        return { n: ring[0], me };
+      });
+      push(doc, atomEnd(ids.n), { kind: 'gap', a1: ids.n, a2: ids.me }, true);
+      push(doc, atomEnd(ids.me), { kind: 'gap', a1: ids.n, a2: ids.me }, true);
+      const { reading, errors } = readArrows(doc);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(reading.issues.some((i) => i.level === 'error' && i.atoms.includes(ids.n))).toBe(true);
+    }
+  });
+
+  it('pyrrole\'s N with a methyl on it still has its lone pair in the ring: no complaint from one arrow it gives', () => {
+    // N-methylpyrrole: the N's lone pair is part of the aromatic sextet; it has two non-bonding
+    // electrons (Organic Chemistry, 2nd ed., Oxford University Press, 2012, aromatic heterocycles).
+    // A proton taking that pair leaves N with four bonds and no lone pair: an octet, so no error.
+    const doc = new Doc();
+    const ids = doc.edit('build', () => {
+      const ring: number[] = [];
+      for (let k = 0; k < 5; k++) ring.push(doc.addAtom(100 + L * Math.cos(k * 2 * Math.PI / 5), 100 + L * Math.sin(k * 2 * Math.PI / 5), k === 0 ? 7 : 6).id);
+      for (let k = 0; k < 5; k++) doc.addBond(ring[k], ring[(k + 1) % 5], 1.5);
+      const me = doc.addAtom(100 + 2 * L, 100, 6).id;
+      doc.addBond(ring[0], me, 1);
+      const h = doc.addAtom(100, 100 - 3 * L, 1, { charge: 1 }).id;
+      return { n: ring[0], h };
+    });
+    push(doc, atomEnd(ids.n), atomEnd(ids.h));
+    const { errors } = readArrows(doc);
+    expect(errors.filter((t) => /nitrogen/.test(t))).toEqual([]);
+  });
+
   it('a lone H (with its implicit H, as H2) can\'t take another bond', () => {
-    // H2: a hydrogen holds one bond, its duet (any general chemistry textbook)
+    // H2: a hydrogen makes one bond, two electrons in its shell
+    // (Organic Chemistry, 2nd ed., Oxford University Press, 2012, chapter on atomic and molecular orbitals)
     const doc = new Doc();
     const ids = doc.edit('build', () => ({ h: doc.addAtom(100, 100, 1).id, o: doc.addAtom(100 + 2 * L, 100, 8, { charge: -1 }).id }));
     push(doc, atomEnd(ids.o), atomEnd(ids.h));
@@ -122,6 +165,38 @@ describe('curved arrows and the next intermediate', () => {
     });
     const s = doc.edit('s', () => doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 100 + 0.55 * L, y1: 92, x2: 100 + 0.55 * L, y2: 108 }));
     expect(pairOwner(doc, s)).toBe(o);
+  });
+
+  it('a lone pair next to a multicentre point belongs to the atom, not the point', () => {
+    const doc = new Doc();
+    const { c } = doc.edit('b', () => {
+      const ring: number[] = [];
+      for (let k = 0; k < 5; k++) ring.push(doc.addAtom(100 + L * Math.cos(k * 2 * Math.PI / 5), 100 + L * Math.sin(k * 2 * Math.PI / 5), 6).id);
+      for (let k = 0; k < 5; k++) doc.addBond(ring[k], ring[(k + 1) % 5], 1);
+      doc.addAtom(100, 100, 0, { multi: ring });
+      return { c: ring[0] };
+    });
+    // between the ring's first atom and its middle, nearer the middle
+    const s = doc.edit('s', () => doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 100 + 0.4 * L, y1: 92, x2: 100 + 0.4 * L, y2: 108 }));
+    expect(pairOwner(doc, s)).toBe(c);
+  });
+
+  it('Contract Label takes a charge sign beside a point of attachment as the atom\'s own', () => {
+    const doc = new Doc();
+    const { o } = doc.edit('b', () => {
+      const o = doc.addAtom(100, 100, 8, { charge: -1, hideCharge: true }).id, x = doc.addAtom(100 + L, 100, 0, { attach: 'Wavy' }).id;
+      doc.addBond(o, x);
+      return { o };
+    });
+    // a circled minus nearer the point of attachment than the O, but no other atom is near:
+    // put down, it is stuck to the O
+    const s = doc.edit('s', () => doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: 100 + 0.55 * L - 3, y1: 100 - 0.3 * L - 3, x2: 100 + 0.55 * L + 3, y2: 100 - 0.3 * L + 3 }));
+    expect(doc.shapes.get(s.id)!.pin?.ref[0]).toBe(o);
+    expect(ownSymbols(doc, doc.atoms.get(o)!, ['CircleMinus']).length).toBe(1);
+    // and one stuck to nothing (an older file) is the O's too
+    doc.edit('loose', () => doc.updateShape(s.id, { pin: undefined }));
+    expect(doc.shapes.get(s.id)!.pin).toBeUndefined();
+    expect(ownSymbols(doc, doc.atoms.get(o)!, ['CircleMinus']).length).toBe(1);
   });
 });
 
