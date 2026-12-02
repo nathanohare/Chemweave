@@ -101,26 +101,103 @@ export function sideOf(box: Rect, cap: Rect): AttachSide {
   return dx >= 0 ? 'right' : 'left';
 }
 
+/** An atom's own part of a structure's signature: what it is, without its number or position. */
+function atomToken(doc: Doc, id: number): string | undefined {
+  const a = doc.atoms.get(id);
+  // a labelled atom is what its label says (its element number is only a guess from the first
+  // letter, and is not kept in the file), so its number is left out
+  return a && `${a.label ? '' : a.z}:${a.charge}:${a.isotope || ''}:${a.label ?? ''}:${a.group ?? ''}:${a.radical ?? ''}`;
+}
+
+/** A bond as seen from one of its atoms: its order, its kind, and for a dative bond which way it points. */
+function bondToken(b: Bond, from: number): string {
+  // a dative, hydrogen or ionic bond leaves the valences as they were, so it changes the hydrogens (and formula)
+  if (b.display === 'dative') return `${b.order}d${b.a1 === from ? '>' : '<'}`;
+  return b.display === 'hydrogen' ? `${b.order}h` : b.display === 'ionic' ? `${b.order}i` : `${b.order}`;
+}
+
+/** The most rounds atomRanks refines its ranks by (stereoSig takes 6). */
+const RANK_ROUNDS = 24;
+
+/**
+ * Each atom of a structure told apart by what it is and where it sits: its own token refined by
+ * its neighbours' and the bonds to them, round after round until no more atoms are told apart or
+ * RANK_ROUNDS rounds have gone (Morgan's method, J. Chem. Doc. 1965, 5, 107), without ids or
+ * positions. A neighbour outside the structure counts as '?'. So o- and m-xylene, or a dative bond turned round, differ.
+ */
+function atomRanks(doc: Doc, atoms: Set<number>): Map<number, string> {
+  let rank = new Map<number, string>();
+  for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) rank.set(id, t); }
+  const links = new Map<number, { o: string; n: number }[]>();
+  for (const id of rank.keys()) {
+    const out: { o: string; n: number }[] = [];
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid);
+      if (b) out.push({ o: bondToken(b, id), n: b.a1 === id ? b.a2 : b.a1 });
+    }
+    links.set(id, out);
+  }
+  let classes = new Set(rank.values()).size;
+  // (at most RANK_ROUNDS rounds, so atoms are told apart by what is up to that many bonds away:
+  // a long chain would otherwise take one round for every two atoms, and this is worked out
+  // after every change)
+  for (let round = 0; round < Math.min(rank.size, RANK_ROUNDS); round++) {
+    const next = new Map<number, string>();
+    for (const [id, t] of rank) next.set(id, hashText(`${t}(${links.get(id)!.map((l) => `${l.o}${rank.get(l.n) ?? '?'}`).sort().join(',')})`));
+    const now = new Set(next.values()).size;
+    // (the first round always counts: it brings in the bonds; after that, stop once nothing new is told apart)
+    if (round > 0 && now <= classes) break;
+    rank = next;
+    classes = now;
+  }
+  return rank;
+}
+
 /**
  * A structure as written now (its atoms and how they are bonded), to tell when its descriptors
  * need working out again. It leaves out atom numbers and positions, so it is the same for the
- * same structure read back from a file, and is saved with the descriptors.
+ * same structure read back from a file, and is saved with the descriptors. Atoms are told apart
+ * by where they sit in the structure (atomRanks), so regioisomers (o- and m-xylene) differ.
  */
 export function structureSig(doc: Doc, atoms: Set<number>, more: readonly string[] = []): string {
-  const tok = new Map<number, string>();
+  return sigOf(doc, atoms, atomRanks(doc, atoms), more);
+}
+
+function sigOf(doc: Doc, atoms: Set<number>, rank: Map<number, string>, more: readonly string[]): string {
+  const parts: string[] = [];
   for (const id of atoms) {
-    const a = doc.atoms.get(id);
-    // a labelled atom is what its label says (its element number is only a guess from the first
-    // letter, and is not kept in the file), so its number is left out
-    if (a) tok.set(id, `${a.label ? '' : a.z}:${a.charge}:${a.isotope || ''}:${a.label ?? ''}:${a.group ?? ''}:${a.radical ?? ''}`);
+    const r = rank.get(id);
+    if (r === undefined) continue;
+    const orders: string[] = [];
+    for (const b of doc.adj.get(id) ?? []) {
+      const bd = doc.bonds.get(b);
+      if (!bd) continue;
+      orders.push(bondToken(bd, id));
+      if (bd.a1 !== id) continue;
+      // (ends in order, so a bond drawn the other way round is the same; a dative bond's token says its way)
+      const v = rank.get(bd.a2) ?? '?';
+      parts.push(`${bd.display === 'dative' || r < v ? `${r}~${v}` : `${v}~${r}`}~${bondToken(bd, id)}`);
+    }
+    parts.push(`${r}/${orders.sort().join(',')}`);
   }
+  for (const x of more) parts.push(`+${x}`);
+  return hashText(parts.sort().join('|'));
+}
+
+/**
+ * The signature as it was worked out before atoms were told apart by where they sit (by each
+ * atom's own token and the tokens at its bonds' ends only), so a descriptor saved with it is
+ * still taken as current when its structure is as it was (descriptorSigNow).
+ */
+function legacyStructureSig(doc: Doc, atoms: Set<number>, more: readonly string[]): string {
+  const tok = new Map<number, string>();
+  for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) tok.set(id, t); }
   const parts: string[] = [];
   for (const [id, t] of tok) {
     const orders: string[] = [];
     for (const b of doc.adj.get(id) ?? []) {
       const bd = doc.bonds.get(b);
       if (!bd) continue;
-      // a dative, hydrogen or ionic bond leaves the valences as they were, so it changes the hydrogens (and formula)
       const o = bd.display === 'dative' ? `${bd.order}d` : bd.display === 'hydrogen' ? `${bd.order}h` : bd.display === 'ionic' ? `${bd.order}i` : `${bd.order}`;
       orders.push(o);
       if (bd.a1 !== id) continue;
@@ -217,24 +294,39 @@ export function showsName(a: Pick<Attachment, 'show'>): boolean {
  * A descriptor's signature: the structure (structureSig) and what else its formula and masses
  * depend on, so they are worked out again when that changes too: the counterions drawn and
  * grouped with it, the text of the ion text boxes grouped with it, and the label of each repeat
- * bracket round its atoms (a count changed from 3 to 4). Ids are left out, as in structureSig.
+ * bracket round its atoms (a count changed from 3 to 4) and which atoms it holds. Ids are left
+ * out, as in structureSig. `legacy` works it out the older way (legacyStructureSig).
  */
-export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false): string {
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false): string {
   const w = weighInputs(doc, atoms, m, groups);
   const more: string[] = [];
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
-  if (ionAtoms.length) more.push(`ions:${structureSig(doc, new Set(ionAtoms))}`);
+  const sig = legacy ? (ids: Set<number>, x: readonly string[] = []) => legacyStructureSig(doc, ids, x) : (ids: Set<number>, x: readonly string[] = []) => structureSig(doc, ids, x);
+  if (ionAtoms.length) more.push(`ions:${sig(new Set(ionAtoms))}`);
   for (const c of w.ions) more.push(`ion:${chemText(c.runs)}`);
-  for (const g of w.groups) if (g.inner.some((id) => w.atoms.has(id))) more.push(`repeat:${g.text}:${g.inner.length}:${g.crossing.length}`);
+  // (which atoms a bracket holds, by where they sit, so moving a bracket to other atoms counts)
+  const rank = legacy ? undefined : atomRanks(doc, atoms);
+  for (const g of w.groups) {
+    if (!g.inner.some((id) => w.atoms.has(id))) continue;
+    if (!rank) { more.push(`repeat:${g.text}:${g.inner.length}:${g.crossing.length}`); continue; }
+    const inner = g.inner.map((id) => rank.get(id) ?? '?').sort().join(',');
+    const crossing = g.crossing.map((x) => {
+      const b = doc.bonds.get(x.bond);
+      const out = b ? (b.a1 === x.inner ? b.a2 : b.a1) : undefined;
+      return `${rank.get(x.inner) ?? '?'}-${out === undefined ? '?' : rank.get(out) ?? '?'}`;
+    }).sort().join(',');
+    more.push(`repeat:${g.text}:${inner}:${crossing}`);
+  }
   // (a name says the configuration too, so it is worked out again when a wedge or a geometry changes)
   if (withStereo) more.push(`stereo:${stereoSig(doc, atoms)}`);
-  return structureSig(doc, atoms, more);
+  if (legacy) return legacyStructureSig(doc, atoms, more);
+  return sigOf(doc, atoms, rank!, more);
 }
 
 /**
  * A descriptor caption's signature now (with the stereochemistry when it shows the name), and
- * whether its text is still current. A signature saved before it held the stereochemistry that
- * still matches the structure is taken up as it is now, without the engine being asked again, an
+ * whether its text is still current. A signature saved before it held the stereochemistry, or
+ * worked out the older way (legacyStructureSig), that still matches the structure is taken up as it is now, without the engine being asked again, an
  * undo step or the file marked changed: it is set in place, as it only says what the text was
  * worked out for, and goes to the file with the next save.
  */
@@ -242,7 +334,9 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
   const named = showsName(a);
   const sig = descriptorSig(doc, atoms, m, groups, named);
   if (sig === a.sig) return { sig, current: true };
-  if (named && a.sig !== undefined && a.sig === descriptorSig(doc, atoms, m, groups, false)) {
+  // (one saved before it held the stereochemistry, or before atoms were told apart by where they sit)
+  if (a.sig !== undefined && ((named && a.sig === descriptorSig(doc, atoms, m, groups, false))
+    || a.sig === descriptorSig(doc, atoms, m, groups, named, true) || (named && a.sig === descriptorSig(doc, atoms, m, groups, false, true)))) {
     a.sig = sig;
     return { sig, current: true };
   }
