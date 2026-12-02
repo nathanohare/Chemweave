@@ -2479,10 +2479,17 @@ export class Deck {
     const was = s.notesLook?.text === s.notes ? s.notesLook : undefined;
     const now = look?.text === text ? look : undefined;
     if (s.notes === text && JSON.stringify(was) === JSON.stringify(now)) return;
-    const before = s.notes;
-    const put = (t: string, l: NotesLook | undefined) => { s.notes = t; if (l) s.notesLook = structuredClone(l); else delete s.notesLook; };
-    put(text, now);
-    this.record('Edit Notes', () => { put(before, was); this.onSwitch(); }, () => { put(text, now); this.onSwitch(); }, s);
+    const before = s.notes, keptBefore = s.notesKept;
+    // (the notes as PowerPoint had them are written back while their text is the same: not once their
+    // formatting is changed here, which they would undo)
+    const kept = JSON.stringify(was) === JSON.stringify(now) ? keptBefore : undefined;
+    const put = (t: string, l: NotesLook | undefined, k: NotesKept | undefined) => {
+      s.notes = t;
+      if (l) s.notesLook = structuredClone(l); else delete s.notesLook;
+      if (k) s.notesKept = k; else delete s.notesKept;
+    };
+    put(text, now, kept);
+    this.record('Edit Notes', () => { put(before, was, keptBefore); this.onSwitch(); }, () => { put(text, now, kept); this.onSwitch(); }, s);
   }
 
   /** Change the transition of some slides (the current one by default). One undo step. */

@@ -15,6 +15,7 @@ import { kid, kids, xml, xmlAttr } from './ooxml';
 import type { Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { noteText } from '../sheet/notes';
+import { mapPlain } from '../sheet/formula-parts';
 import { cleanNoteRuns, noteRuns, sliceNoteRuns, type CommentNote, type NoteRun } from '../document/comments';
 import { cellName, colOf, parseRange, rangeName, rowOf, Range, keyOf } from '../sheet/refs';
 import { Validation, ValidationKind, ValidationOp, AlertStyle, limitNumber, limitText, newValidation } from '../sheet/validation';
@@ -339,9 +340,9 @@ export function validationsXml(list: Validation[], fn: (f: string) => string, lo
 }
 
 /** A formula1/formula2 back as the dialog has it typed (a date `dateShift` higher, from a workbook counting from 1904). */
-function readLimit(kind: ValidationKind, f: string | null | undefined, dateShift = 0): string | undefined {
+export function readLimit(kind: ValidationKind, f: string | null | undefined, dateShift = 0): string | undefined {
   if (f === null || f === undefined) return undefined;
-  const t = f.trim().replace(/_xlfn\.|_xlws\./g, '');
+  const t = mapPlain(f.trim(), (p) => p.replace(/_xlfn\.|_xlws\./g, ''));
   if (kind === 'list') {
     const lit = /^"((?:[^"]|"")*)"$/.exec(t);
     return lit ? lit[1].replace(/""/g, '"') : '=' + t;

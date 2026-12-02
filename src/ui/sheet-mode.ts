@@ -9,7 +9,7 @@ import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
-import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, filterConditionError } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
@@ -1923,7 +1923,7 @@ export class SheetMode {
       { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '% of the tallest' },
       { name: 'found', label: 'Columns for the peaks found, with the error in ppm', value: 'true', type: 'checkbox' },
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
-    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here (text that could also be a cell, such as C10, is the formula unless that cell has something in it; write $C$10 for the cell). The table calculates itself (ISOMZ, ISOABUND) and updates with the structure. Enter your measured peaks in the Found columns.' });
+    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here (text that could also be a cell, such as C10, is the formula unless that cell has something in it; write $C$10 for the cell). The masses and heights calculate themselves (ISOMZ, ISOABUND) and update with the structure; the list of peaks is the one for the compound as it is now. Enter your measured peaks in the Found columns.' });
     if (!got) return;
     // (a formula with real subscripts, C₁₀H₁₂N₂O as the messages write it, is the same formula)
     const text = got.source.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
@@ -1998,7 +1998,7 @@ export class SheetMode {
     if (shown) this.edit('Insert isotope pattern', fill, () => range);
     else if (!this.editSheet(s, 'Insert isotope pattern', fill, range)) return;
     if (chart && shown) v.pickChart(chart.id);
-    this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow.' : 'The ion can be changed in its cell; the peaks follow.', 8000);
+    this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow. The peaks listed stay as made if the structure changes.' : 'The ion can be changed in its cell; the masses and heights follow. The peaks listed stay as made if the structure changes.', 8000);
   }
 
   /** Chemistry > Insert Property Column…: pick properties to work out from a column of structures. */
@@ -2166,7 +2166,10 @@ export class SheetMode {
     if (!s || !wb) return;
     v.commitEdit();
     const sel = growToMerges(s, v.sel.range);
-    const R = s.clip(sel) ?? { r1: sel.r1, c1: sel.c1, r2: sel.r1, c2: sel.c1 };
+    // (the selection as it is, blank cells included, as Excel copies it; whole columns, rows and
+    // huge selections only as far as the cells in use)
+    const C = copyRange(s, sel);
+    const R = C.r1 <= C.r2 && C.c1 <= C.c2 ? C : { r1: sel.r1, c1: sel.c1, r2: sel.r1, c2: sel.c1 };
     if (!cut && R.r1 === R.r2 && R.c1 === R.c2 && s.cell(R.r1, R.c1)?.structure) {
       const st = s.cell(R.r1, R.c1)!.structure!;
       try {
@@ -2356,7 +2359,7 @@ export class SheetMode {
       }
     }
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
-      const rows = parseDelimited(got.text, got.text.includes('\t') ? '\t' : 'auto');
+      const rows = parseDelimited(got.text, 'auto');
       const width = maxOf(rows.map((x) => x.length));
       block = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null };
     }
@@ -2375,6 +2378,12 @@ export class SheetMode {
     if (!block) { this.host.flash('Copy some cells first: Paste Special pastes cells.'); return; }
     if (fromClip && this.clip!.cut) { this.host.flash('Paste Special works on copied cells: copy them (Ctrl+C) rather than cut them.', 6000); return; }
     const at = { row: v.sel.range.r1, col: v.sel.range.c1 };
+    // (as in Excel, cells that would run off the sheet aren't pasted at all, rather than only the part that fits)
+    const rowsIn = o.transpose ? block.cols : block.rows, colsIn = o.transpose ? block.rows : block.cols;
+    if (o.what !== 'widths' && (at.row + rowsIn > MAX_ROWS || at.col + colsIn > MAX_COLS)) {
+      this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
+      return;
+    }
     const src = fromClip ? { sheet: this.clip!.sheet, range: this.clip!.range } : null;
     let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col };
     this.edit(o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => { target = pasteSpecial(sh, at, block, o, src); }, () => target);
@@ -2416,6 +2425,17 @@ export class SheetMode {
     if (cutClip && what !== 'all') { this.host.flash(`${what === 'values' ? 'Paste Values' : 'Paste Formatting'} works on copied cells: copy them (Ctrl+C) rather than cut them.`, 6000); return; }
     const cut = cutClip && cutClip.sheet.wb === wb && wb.sheets.includes(cutClip.sheet) ? cutClip : null;
     const b = block;
+    // cut cells that would run off the sheet aren't moved (as in Excel), so none are lost (#372);
+    // from another workbook too, where they would be emptied there after the paste
+    if (cutClip && !moveFits(cutClip.range, { row: top, col: left })) {
+      this.host.flash('The cut cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
+      return;
+    }
+    // copied cells that would run off the sheet aren't pasted at all either (as in Excel), rather than only the part that fits
+    if (target.r2 >= MAX_ROWS || target.c2 >= MAX_COLS) {
+      this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
+      return;
+    }
     this.edit(cut ? 'Move' : 'Paste', (sh) => {
       if (cut) {
         // moving: the old place is emptied first (where it doesn't overlap the new one)

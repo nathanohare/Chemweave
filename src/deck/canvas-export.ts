@@ -23,6 +23,7 @@ import { compoundId, isCamera, keyRect, timedCamera, viewBetween, type CanvasDat
 
 export { compoundId };
 import { canvasBackgroundPicture, hasLook } from './canvas-look';
+import type { NotesLook } from './notes-look';
 
 /** One slide of a deck being saved (DeckData's), as far as a canvas slide's split needs it. */
 export interface SplitSlide {
@@ -32,6 +33,8 @@ export interface SplitSlide {
   notes: string;
   /** Its notes as the file read had them (left off the slides after the first, which have no notes). */
   notesKept?: unknown;
+  /** Its notes' formatting. */
+  notesLook?: NotesLook;
   transition?: Transition;
   anims?: Anim[];
   comments?: unknown[];
@@ -56,6 +59,8 @@ export interface CanvasKeep {
   layout: LayoutId;
   contents: Contents;
   notes: string;
+  /** The notes' formatting (kept here: a file's notes come back without the spaces and line breaks they end in). */
+  notesLook?: NotesLook;
   anims?: Anim[];
   transition?: Transition;
   background?: Background;
@@ -344,7 +349,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
   }
   // the first carries the canvas slide itself, to come back whole
   out[0].part!.keep = {
-    layout: s.layout, contents: s.doc.contents(), notes: s.notes, canvas: c,
+    layout: s.layout, contents: s.doc.contents(), notes: s.notes, canvas: c, ...(s.notesLook && s.notesLook.text === s.notes ? { notesLook: s.notesLook } : {}),
     ...(s.anims?.length ? { anims: s.anims } : {}), ...(s.transition ? { transition: s.transition } : {}), ...(s.background ? { background: s.background } : {}),
     ...(s.hideGraphics ? { hideGraphics: true } : {}), ...(s.hidden ? { hidden: true } : {}),
   };
