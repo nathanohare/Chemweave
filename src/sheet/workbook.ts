@@ -1507,19 +1507,16 @@ export class Sheet {
       const old = this.cell(row, col);
       if (what === 'formats') { this.setCell(row, col, { ...old, style: src?.style }); return; }
       let input = src?.input;
-      // text from another program goes into a cell formatted as Text as text (00123, =1+1)
-      if (block.foreign && input && !input.startsWith("'") && this.keepsText(row, col)) input = `'${input}`;
       // Paste Values puts in what the formulas showed (worked out when copied)
       if (what === 'values' && (input === undefined || input.startsWith('=')) && block.shown?.[i]?.[j] !== undefined) input = block.shown[i][j];
       else if (input?.startsWith('=') && block.origin) input = shiftFormula(input, row - (block.origin.row + (block.rowFrom?.[i] ?? i)), col - (block.origin.col + (block.colFrom?.[j] ?? j)));
       // (text from another program has no formatting: the cells keep theirs)
       let style = what === 'values' || block.foreign ? old?.style : src?.style;
-      // text pasted from another program is typing: a number with another unit than the cell's
-      // is converted or kept as text, as when typed (unitEntry)
-      if (!block.origin && input && UNIT_START.test(input)) {
-        // (text from another program has no format of its own: the format the cell shows, from its
-        // column or row too, is looked up as typing does)
-        const unit = unitEntry(input, block.foreign ? this.styleAt(row, col)?.numFmt : style?.numFmt);
+      // text pasted from another program is typing (foreignEntry, as Paste Special does): kept as
+      // text in a cell formatted as Text, a number with another unit converted or kept as text
+      if (block.foreign && input) ({ input, style } = this.foreignEntry(row, col, input, style));
+      else if (!block.origin && input && UNIT_START.test(input)) {
+        const unit = unitEntry(input, style?.numFmt);
         input = unit.input;
         if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
       }
