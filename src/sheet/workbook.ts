@@ -1348,7 +1348,7 @@ export class Sheet {
     // a table renamed (Table Design ▸ Table Name): the query that loads into it keeps loading into
     // it, as in Excel (its link is the table's name; left behind, Refresh would find no table and
     // only stamp the time, leaving the data as it was). The PivotTables and dashboard tiles that
-    // read it by name follow too (the maintainer, as in Excel). All go in the same recorded edit.
+    // read it by name follow too, as in Excel. All go in the same recorded edit.
     // A query left pointing at the name the table now has (its own table gone: it loaded nowhere)
     // is made a connection only, so two queries never load into one table
     const renamed = new Map<string, string>();
@@ -1359,23 +1359,14 @@ export class Sheet {
       spelled.set(was.name.toLowerCase(), t.name);
       if (was.name.toLowerCase() !== t.name.toLowerCase()) renamed.set(was.name.toLowerCase(), t.name);
     }
-    // a table taken away (Convert to Range, Delete): its query is a connection only from then on,
-    // as in Excel, unless another table still has the name
-    const gone = new Set<string>();
-    if (this.wb.queries.some((q) => q.table)) {
-      for (const was of this.tables) if (!list.some((t) => t.id === was.id)) gone.add(was.name.toLowerCase());
-    }
     this.assign('tables', list);
-    if (gone.size) {
-      for (const s of this.wb.sheets) for (const t of s.tables) gone.delete(t.name.toLowerCase());
-    }
-    if ((renamed.size || gone.size) && this.wb.queries.some((q) => q.table)) {
+    if (renamed.size && this.wb.queries.some((q) => q.table)) {
       const taken = new Set([...renamed.values()].map((n) => n.toLowerCase()));
       this.wb.setQueries(this.wb.queries.map((q) => {
         const key = q.table?.toLowerCase();
         if (key === undefined) return q;
         if (renamed.has(key)) return { ...q, table: renamed.get(key) ?? q.table };
-        return taken.has(key) || gone.has(key) ? { ...q, table: null } : q;
+        return taken.has(key) ? { ...q, table: null } : q;
       }));
     }
     if (spelled.size) this.wb.renameTableUsers(spelled);

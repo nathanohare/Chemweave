@@ -62,24 +62,3 @@ describe('Dashboard tiles made from a table keep reading it when the table is re
     expect((wb.sheets[1].dashboard!.tiles[0] as KpiTile).source?.table).toBe('SOLVENTS');
   });
 });
-
-describe('A query that loaded into a table becomes a connection only when the table is taken away (coordinators #619)', () => {
-  it('Convert to Range style removal sets table to null in the same step, and Undo brings both back', () => {
-    const wb = book();
-    wb.edit('query', () => wb.setQueries([query('Solvents')]));
-    wb.edit('Convert to range', () => { const s = wb.sheets[0]; s.setTables(s.tables.filter((t) => t.name !== 'Solvents')); });
-    expect(wb.queries[0].table).toBeNull();
-    wb.undo();
-    expect(wb.sheets[0].tables.length).toBe(1);
-    expect(wb.queries[0].table).toBe('Solvents');
-    wb.redo();
-    expect(wb.queries[0].table).toBeNull();
-  });
-
-  it('leaves the query alone when a table with that name is still there', () => {
-    const wb = book();
-    wb.edit('query', () => wb.setQueries([query('Solvents')]));
-    wb.edit('swap', () => { const s = wb.sheets[0]; s.setTables(s.tables.map((t) => ({ ...t, id: t.id + 100 }))); });
-    expect(wb.queries[0].table).toBe('Solvents');
-  });
-});

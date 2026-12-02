@@ -294,18 +294,17 @@ describe('F1061: a connection-only query stays one when it is edited', () => {
     expect(wb.sheets[0].tables.length).toBe(0);
   });
 
-  it('a query whose table was deleted is a connection only (as in Excel), and editing it keeps it one', async () => {
+  it('a query whose table was deleted is loaded to a new sheet again, not turned into a connection', async () => {
     const { wb, ui } = queryBook();
     await loadCsv(ui, 'a.csv', CSV_A);
     const q = wb.queries[0];
     const home = wb.sheets.find((x) => x.tables.length)!;
     wb.edit('delete the table', () => home.setTables([]));
-    expect(wb.queries[0].table).toBeNull();
     ui.editor(q, { bytes: bytesOf(CSV_A) }, false);
     await submit(ToolWindow.open!.d);
-    expect(wb.sheets.length).toBe(2);
-    expect(wb.queries[0].table).toBeNull();
-    expect(wb.sheets.flatMap((x) => x.tables).length).toBe(0);
+    expect(wb.sheets.length).toBe(3);
+    expect(wb.queries[0].table).toBeTruthy();
+    expect(wb.sheets.flatMap((x) => x.tables).length).toBe(1);
   });
 
   it('a query loaded to a table still writes over its table, and a new one still gets a sheet', async () => {
