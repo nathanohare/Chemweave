@@ -11,6 +11,7 @@ import { normalizeFormula } from '../sheet/formula';
 import { dateSerial } from '../sheet/dates';
 import { kids, kid, unzipPackage, ZipTooBigError } from './ooxml';
 import { textInput } from './xlsx';
+import { readTyped } from '../sheet/values';
 import { safeSheetName } from './sheet-files';
 
 const TABLE = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
@@ -33,7 +34,7 @@ export function lengthPx(v: string | null): number | null {
  * An OpenFormula ("of:=SUM([.A1:.B3]; [Sheet2.$C$1])") as Excel writes it
  * ("=SUM(A1:B3,Sheet2!$C$1)"): references out of their brackets, ; between arguments.
  */
-export function excelFromOpenFormula(f: string): string {
+export function excelFromOpenFormula(f: string, renamed?: ReadonlyMap<string, string>): string {
   let text = f.replace(/^(of|oooc|msoxl):/i, '');
   if (!text.startsWith('=')) text = '=' + text;
   let out = '';
@@ -48,7 +49,7 @@ export function excelFromOpenFormula(f: string): string {
     } else if (ch === '[') {
       const end = text.indexOf(']', i);
       if (end < 0) { out += text.slice(i); break; }
-      out += refFromOpen(text.slice(i + 1, end));
+      out += refFromOpen(text.slice(i + 1, end), renamed);
       i = end;
     } else if (ch === ';') out += ',';
     else out += ch;
@@ -65,13 +66,17 @@ function outsideQuotes(f: string, fn: (t: string) => string): string {
 }
 
 /** One bracketed reference ("$Sheet2.$A$1:.B3", ".A1", "'My data'.C4") as Excel's ("Sheet2!$A$1:B3"). */
-function refFromOpen(ref: string): string {
+function refFromOpen(ref: string, renamed?: ReadonlyMap<string, string>): string {
   const parts = splitRef(ref);
   const sheets: string[] = [];
   const cells = parts.map((p) => {
     const dot = lastDot(p);
     const s = dot > 0 ? p.slice(0, dot).replace(/^\$/, '') : '';
-    if (s) sheets.push(s.startsWith("'") ? s.slice(1, -1).replace(/''/g, "'") : s);
+    if (s) {
+      const name = s.startsWith("'") ? s.slice(1, -1).replace(/''/g, "'") : s;
+      // (a sheet this program had to rename keeps its references, under the name it was given)
+      sheets.push(renamed?.get(name) ?? name);
+    }
     return p.slice(dot + 1);
   });
   if (!sheets.length) return cells.join(':');
@@ -255,6 +260,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (!tables.length) throw new Error('This spreadsheet has no sheets.');
   const names: string[] = [];
   for (const [i, t] of tables.entries()) names.push(safeSheetName(tAttr(t, 'name') || `Sheet${i + 1}`, names));
+  // the sheets given another name than the file's, so formulas reading them follow
+  const renamed = new Map<string, string>();
+  tables.forEach((t, i) => { const was = tAttr(t, 'name') || `Sheet${i + 1}`; if (was !== names[i]) renamed.set(was, names[i]); });
   const book = new Workbook(names);
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
@@ -267,6 +275,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       pictures += t.getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:drawing:1.0', 'frame').length;
       // columns: widths, hiding, and the look of their cells
       const colStyle: (string | null)[] = [];
+      // runs of more than 1024 columns: their widths and hiding go on the columns up to the last one
+      // in use (below), and their cells' look is looked up here
+      const longRuns: { c: number; n: number; w: number | undefined; hidden: boolean; style: string | null }[] = [];
       let c = 0;
       for (const col of columnsOf(t)) {
         const n = Math.min(Number(tAttr(col, 'number-columns-repeated') ?? 1) || 1, MAX_COLS - c);
@@ -278,9 +289,16 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
             if (hidden) s.setColHidden(c + k, true);
             colStyle[c + k] = tAttr(col, 'default-cell-style-name');
           }
-        }
+        } else longRuns.push({ c, n, w, hidden, style: tAttr(col, 'default-cell-style-name') });
         c += n;
       }
+      const colStyleAt = (at: number): string | null | undefined => {
+        if (colStyle[at] !== undefined) return colStyle[at];
+        for (const x of longRuns) if (at >= x.c && at < x.c + x.n) return x.style;
+        return undefined;
+      };
+      // the last column holding something or a look of its own
+      let lastUsed = -1;
       const merges: Range[] = [];
       let r = 0;
       const rowEls = rowsOf(t);
@@ -293,9 +311,10 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           const at = col;
           const cn = Math.min(Number(tAttr(cell, 'number-columns-repeated') ?? 1) || 1, MAX_COLS - col);
           col += cn;
-          const input = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell);
-          const style = styles.cells.get(tAttr(cell, 'style-name') ?? colStyle[at] ?? '');
+          const input = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed);
+          const style = styles.cells.get(tAttr(cell, 'style-name') ?? colStyleAt(at) ?? '');
           const shown = style && Object.keys(style).length ? style : undefined;
+          if (input !== undefined || (shown && cn <= 256)) lastUsed = Math.max(lastUsed, at + cn - 1);
           return { cell, at, cn, input, shown };
         });
         const h = styles.rowHeights.get(tAttr(row, 'style-name') ?? '');
@@ -343,6 +362,15 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         r += rn;
       }
       if (merges.length) s.setMerges(merges);
+      // a long run's width and hiding, up to the column after the last in use (not on the thousands
+      // of empty columns past it, which would each be kept and saved)
+      for (const x of longRuns) {
+        if (x.w === undefined && !x.hidden) continue;
+        for (let k = x.c; k < x.c + x.n && k <= Math.min(lastUsed + 1, MAX_COLS - 1); k++) {
+          if (x.w !== undefined) s.setColWidth(k, x.w);
+          if (x.hidden) s.setColHidden(k, true);
+        }
+      }
     });
   });
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
@@ -353,17 +381,23 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
 }
 
 /** What to type into the cell for an OpenDocument cell, and the number format its value needs. */
-function cellInput(cell: Element): { text: string; numFmt?: string } | undefined {
+function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text: string; numFmt?: string } | undefined {
   const f = tAttr(cell, 'formula');
   const type = oAttr(cell, 'value-type');
-  if (f) return { text: normalizeFormula(excelFromOpenFormula(f)), numFmt: type === 'date' ? 'yyyy-mm-dd' : type === 'percentage' ? '0%' : undefined };
+  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed)), numFmt: type === 'date' ? 'yyyy-mm-dd' : type === 'percentage' ? '0%' : undefined };
   switch (type) {
     case 'float': case 'currency': {
       const v = oAttr(cell, 'value');
       return v !== null ? { text: String(Number(v)), ...(type === 'currency' ? { numFmt: '#,##0.00' } : {}) } : undefined;
     }
     case 'percentage': {
-      const v = Number(oAttr(cell, 'value'));
+      const raw = oAttr(cell, 'value');
+      if (raw === null) {
+        // no value attribute: the shown text is read (a percentage or number), and a cell with neither is empty
+        const typed = readTyped(cellText(cell).trim());
+        return typeof typed.value === 'number' && !typed.formula ? { text: String(typed.value), numFmt: typed.format ?? '0%' } : undefined;
+      }
+      const v = Number(raw);
       return { text: String(v), numFmt: Number.isInteger(+(v * 100).toFixed(9)) ? '0%' : '0.00%' };
     }
     case 'date': {
@@ -374,7 +408,7 @@ function cellInput(cell: Element): { text: string; numFmt?: string } | undefined
     }
     case 'time': {
       const v = timeValue(oAttr(cell, 'time-value') ?? '');
-      return v === null ? { text: textInput(cellText(cell)) } : { text: String(v), numFmt: 'h:mm:ss' };
+      return v === null ? { text: textInput(cellText(cell)) } : { text: String(v), numFmt: Math.abs(v) >= 1 ? '[h]:mm:ss' : 'h:mm:ss' };
     }
     case 'boolean': return { text: oAttr(cell, 'boolean-value') === 'true' ? 'TRUE' : 'FALSE' };
     case 'string': return { text: textInput(cellText(cell)) };

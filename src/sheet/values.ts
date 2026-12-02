@@ -73,6 +73,8 @@ export function readTyped(input: string): Typed {
   if (input === '') return { value: null };
   if (input.length > 1 && input[0] === '=') return { value: null, formula: input, format: formulaDateFormat(input) };
   if (input[0] === "'") return { value: input.slice(1) };
+  // typing an error's own code (#N/A) gives that error, as in Excel (the maintainer: text that only looks like one is typed with a leading ')
+  if (input[0] === '#' && EXCEL_ERRORS.includes(input)) return { value: new CellError(input) };
   const s = input.trim();
   if (s.length > MAX_TYPED) return { value: input };
   if (NUMBER.test(s)) {

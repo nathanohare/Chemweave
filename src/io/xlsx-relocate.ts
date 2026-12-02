@@ -328,10 +328,17 @@ export function restoreSheet(
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });
       // the array it spilled was saved as values: the formula fills those cells again
+      // (only a cell still holding what was saved in it: a value Excel's user typed there instead is
+      // kept, and blocks the spill as it would in Excel, the maintainer's decision)
       if (x.spill) {
+        const width = x.spill[1] - x.c + 1;
         for (let r = p.r; r <= p.r + x.spill[0] - x.r; r++) for (let c = p.c; c <= p.c + x.spill[1] - x.c; c++) {
           const y = s.cell(r, c);
-          if ((r !== p.r || c !== p.c) && y?.input && !y.input.startsWith('=')) s.setCell(r, c, { style: y.style });
+          if ((r === p.r && c === p.c) || !y?.input || y.input.startsWith('=')) continue;
+          const saved = x.spillWrote?.[(r - p.r) * width + (c - p.c) - 1];
+          // (a file saved before the values were noted has no list: those cells are cleared, as they were)
+          if (x.spillWrote && !(saved !== undefined && same(raw.get(keyOf(r, c)) ?? null, saved))) continue;
+          s.setCell(r, c, { style: y.style });
         }
       }
     } else s.setCell(p.r, p.c, { ...cur, style });
