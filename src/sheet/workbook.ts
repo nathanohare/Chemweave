@@ -1686,6 +1686,36 @@ export class Sheet {
     return { r1: r.r1, c1: r.c1, r2, c2 };
   }
 
+  /**
+   * The part of a range up to its last cell with something in it (typed, drawn or spilled), from
+   * the range's own top-left corner: formatting alone doesn't count (null when there is nothing).
+   */
+  clipToValues(r: Range): Range | null {
+    const R = this.clip(r);
+    if (!R) return null;
+    let r2 = -1, c2 = -1;
+    for (const k of this.keysIn(R)) {
+      const c = this.cells.get(k);
+      if (!c?.input && !c?.structure) continue;
+      r2 = Math.max(r2, rowOf(k)); c2 = Math.max(c2, colOf(k));
+    }
+    for (const sp of this.spills.values()) {
+      if (sp.r1 > R.r2 || sp.c1 > R.c2 || sp.r2 < R.r1 || sp.c2 < R.c1) continue;
+      r2 = Math.max(r2, Math.min(sp.r2, R.r2)); c2 = Math.max(c2, Math.min(sp.c2, R.c2));
+    }
+    for (const col of this.colDefs.keys()) if (col >= R.c1 && col <= R.c2 && this.lastDataRow >= R.r1) { r2 = Math.max(r2, Math.min(this.lastDataRow, R.r2)); c2 = Math.max(c2, col); }
+    return r2 < 0 ? null : { r1: R.r1, c1: R.c1, r2, c2 };
+  }
+
+  /**
+   * A selection to chart: the selection itself, but one running past the cells in use (whole
+   * columns, everything selected) only up to its last cell with something in it (null when empty).
+   */
+  chartableIn(r: Range): Range | null {
+    const used = this.clip(r);
+    return used && (used.r2 !== r.r2 || used.c2 !== r.c2) ? this.clipToValues(r) : used;
+  }
+
   // ---------------------------------------------------------------- fill
 
   /**

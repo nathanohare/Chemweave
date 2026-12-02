@@ -409,6 +409,14 @@ export function sdfText(s: Sheet, style: DocStyle): string {
     const allText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim() && typeof s.value(r, c) !== 'string') return false; return true; };
     headRow = frozen > 0 && f < first && hasText(f) ? f : near;
     if (headRow === f && near > f && allText(near) && (filled(near) > filled(f) || filled(f) === 1)) headRow = near;
+    // (a row whose only text is a renamed structure column's header, its data columns' headers
+    // left blank, is the header row under a frozen title of one cell: a title is not a header)
+    const colOnly = (r: number) => s.shownText(r, col).trim() !== '' && !hasText(r);
+    if (headRow === f && f >= 0 && filled(f) + (s.shownText(f, col).trim() ? 1 : 0) === 1) {
+      let r = first - 1;
+      while (r > f && !hasText(r) && !colOnly(r)) r--;
+      if (r > f && colOnly(r)) headRow = r;
+    }
   }
   const names: [number, string][] = [];
   for (let c = 0; c <= s.lastCol; c++) {
