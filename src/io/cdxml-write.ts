@@ -925,7 +925,9 @@ class CdxmlWriter {
     this.atomStereo(n, a, true);
     const sameLabel = a.label === o.label && a.z === o.z && a.charge === o.charge && a.isotope === o.isotope && !!a.hideCharge === !!o.hideCharge;
     // (a label given another font, size or bold here is written again in it)
-    const sameLook = (a.font || '') === (o.font || '') && (a.s ?? 1) === (o.s ?? 1) && (a.face ?? -1) === (o.face ?? -1);
+    const sameLook = (a.font || '') === (o.font || '') && (a.s ?? 1) === (o.s ?? 1) && (a.face ?? -1) === (o.face ?? -1)
+      // (and the characters raised or lowered by hand, or R numbers raised or not, which are the runs' faces; the maintainer, issue 213)
+      && (a.label === null || ((a.labelMarks ?? '') === (o.labelMarks ?? '') && a.supDigits === o.supDigits));
     const t = this.child(n, 't');
     if (!sameLook && sameLabel && t) {
       this.nodeLabel(n, a, a.label === null);
