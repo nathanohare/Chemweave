@@ -31,19 +31,23 @@ export function inflateCapped(data: Uint8Array, opts: { raw?: boolean; most?: nu
   const own = opts.most ?? MOST_UNPACKED;
   const budget = opts.budget;
   const most = budget ? Math.max(0, Math.min(own, budget.left)) : own;
-  const out = inflateUpTo(data, most, !!opts.raw);
+  const made = { bytes: 0 };
+  const out = inflateUpTo(data, most, !!opts.raw, made);
   if (budget) {
     if (out === 'over' && most < own) budget.over++;
-    else if (out instanceof Uint8Array) budget.left -= out.length;
+    // (what was unpacked is taken off even when it is thrown away: damaged or too large, it took
+    // the time all the same)
+    budget.left = Math.max(0, budget.left - made.bytes);
   }
   return out instanceof Uint8Array ? out : null;
 }
 
-function inflateUpTo(data: Uint8Array, most: number, raw: boolean): Uint8Array | 'over' | null {
+function inflateUpTo(data: Uint8Array, most: number, raw: boolean, made: { bytes: number }): Uint8Array | 'over' | null {
   const parts: Uint8Array[] = [];
   let total = 0, done = false;
   const take = (chunk: Uint8Array, final: boolean) => {
     total += chunk.length;
+    made.bytes = total;
     if (total <= most) parts.push(chunk);
     if (final) done = true;
   };

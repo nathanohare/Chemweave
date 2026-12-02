@@ -2638,8 +2638,13 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
     // them together are kept to the file's budget
     return inflateCapped(packed, { budget });
   };
-  const wmf = hexBytes('WindowsMetafile') ?? unpack('CompressedWindowsMetafile');
-  const emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile') ?? (wmf ? emfInWmf(wmf) : null);
+  // (the enhanced metafile first: the Windows metafile is unpacked only when there is none, as it
+  // is only read for the enhanced one inside it; a picture past the budget counts once)
+  const over = budget.over;
+  const wmfOf = () => hexBytes('WindowsMetafile') ?? unpack('CompressedWindowsMetafile');
+  let emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile');
+  if (!emf) { const wmf = wmfOf(); emf = wmf ? emfInWmf(wmf) : null; }
+  if (budget.over > over) budget.over = over + 1;
   const drawn = emf ? emfToSvg(emf) : null;
   if (emf && drawn && drawn.vectors > 0) return picture(emf, 'image/x-emf');
   for (const [name, mime] of [['PNG', 'image/png'], ['JPEG', 'image/jpeg'], ['GIF', 'image/gif'], ['BMP', 'image/bmp']]) {

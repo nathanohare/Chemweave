@@ -10,7 +10,7 @@
 
 import { doctypeEnd, startsAsCdxml } from './cdxml-sniff';
 import { zlibSync } from 'fflate';
-import { MOST_UNPACKED, inflateCapped } from './inflate-capped';
+import { MOST_UNPACKED, inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import { drawingInEmf, withDrawing } from '../render/emf';
 import { pdfAttachments } from './pdf-attached';
@@ -192,27 +192,39 @@ export function drawingInSvg(svg: string): string | null {
 /**
  * The latest CDXML file attached to a PDF (ours, or one another program attached), or null:
  * of the files the PDF's current catalog lists as attached (pdf-attached.ts, which follows the
- * cross-reference chain, so one removed in a later incremental save is not read), the one
- * furthest into the file. When the file has no catalog that can be read (a damaged file), its
- * embedded file streams (ISO 32000-1, 7.11.4) are looked for in its bytes instead: stream objects
- * are never inside object streams, so this finds them in files other programs saved again, unless
- * the file is encrypted.
+ * cross-reference chain, or the objects' latest definitions when that is damaged, so one removed in
+ * a later incremental save is not read), the one furthest into the file. Only when no catalog can
+ * be found at all are its embedded file streams (ISO 32000-1, 7.11.4) looked for in its bytes:
+ * stream objects are never inside object streams, so this finds them in files other programs saved
+ * again, unless the file is encrypted. Whatever the file holds, this gives a drawing or null, never
+ * an error, and unpacks no more than twice what one drawing may unpack to.
  */
 export function drawingInPdf(pdf: Uint8Array): string | null {
+  try {
+    return pdfDrawing(pdf);
+  } catch {
+    // (whatever a damaged or hostile file brings about, it gives no drawing rather than an error)
+    return null;
+  }
+}
+
+function pdfDrawing(pdf: Uint8Array): string | null {
   if (!isPdf(pdf)) return null;
   // (a PDF over 256 MB is a scan or a book, not a drawing exported from here)
   if (pdf.length > 256 * 1024 * 1024) return null;
   // (Latin-1, one character for each byte, so places in the text are places in the file)
   const text = new TextDecoder('latin1').decode(pdf);
   if (/\/Encrypt\b/.test(text.slice(Math.max(0, text.length - 4096)))) return null;
-  const listed = pdfAttachments(pdf, text);
-  if (listed) {
-    for (const data of listed.slice(0, MOST_CANDIDATES)) {
-      const t = new TextDecoder().decode(data);
-      if (looksLikeCdxml(t)) return t;
-    }
-    return null;
-  }
+  // (one budget for all that is unpacked from the file, whichever way it is read: twice what one
+  // drawing may unpack to)
+  const budget = unpackBudget(2 * MOST_UNPACKED);
+  let drawing: string | null = null;
+  const listed = pdfAttachments(pdf, text, (data) => {
+    const t = new TextDecoder().decode(data);
+    if (looksLikeCdxml(t)) drawing = t;
+    return drawing !== null;
+  }, budget);
+  if (listed) return drawing;
   // (no catalog found: the file is damaged, so its bytes are looked through)
   // where the attached files' streams start: objects marked /Type /EmbeddedFile, then the objects
   // the file specifications' /EF entries name (/Type is optional on the stream, ISO 32000-1 table 44)
@@ -241,7 +253,7 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
   const all = [...new Set(starts)].sort((a, b) => b - a);
   const tried = all.length <= MOST_CANDIDATES + EARLIEST ? all : [...all.slice(0, MOST_CANDIDATES), ...all.slice(-EARLIEST)];
   for (const objAt of tried) {
-    const t = streamText(pdf, text, objAt);
+    const t = streamText(pdf, text, objAt, budget);
     if (t && looksLikeCdxml(t)) return t;
   }
   return null;
@@ -299,7 +311,7 @@ function objectsIn(text: string, wanted: Set<string>): Map<string, number[]> {
 }
 
 /** The stream of the object starting at `objAt` (at its " obj"), unpacked, as text; null when it has none or can't be read. */
-function streamText(pdf: Uint8Array, text: string, objAt: number): string | null {
+function streamText(pdf: Uint8Array, text: string, objAt: number, budget: UnpackBudget): string | null {
   // (the keyword after the dictionary's closing >>, not the word "stream" inside a name or a string in it)
   // (looked for in the window only, not on to the end of a big file)
   const found = />>\s*stream(?:\r\n|\n|\r)/.exec(text.slice(objAt, objAt + WINDOW + 32));
@@ -316,7 +328,7 @@ function streamText(pdf: Uint8Array, text: string, objAt: number): string | null
   const raw = pdf.subarray(dataAt, endAt);
   const filter = /\/Filter\s*(\[\s*)?\/(\w+)/.exec(dict)?.[2];
   if (filter && filter !== 'FlateDecode') return null;
-  const bytes = filter ? unzlibCapped(raw) : raw;
+  const bytes = filter ? inflateCapped(raw, { budget }) : raw;
   return bytes ? new TextDecoder().decode(bytes) : null;
 }
 

@@ -11,6 +11,8 @@ import { zlibSync } from 'fflate';
 import { readCdxml, GROUP_TAG } from '../src/io/cdxml';
 import { NICKNAMES, addNicknames, removeNickname } from '../src/chem/labels';
 import { drawingInPdf } from '../src/io/picture-drawing';
+import { chemFormatOf, readScene, sceneToDoc } from '../src/io/chem-formats';
+import { ACS_1996 } from '../src/style';
 
 const cdxml = (body: string) => `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${body}</page></CDXML>`;
 
@@ -18,7 +20,7 @@ describe('a file\'s contracted group and the person\'s own abbreviation of the s
   it('keeps the person\'s abbreviation, keeps the file\'s group on its own atom, and says so', () => {
     // made-up name, so no built-in abbreviation is in the way; ethoxy *OCC (the person's) and
     // methoxy *OC (the file's), as SMILES with * where the group joins (ethoxy –OCH2CH3 and
-    // methoxy –OCH3: IUPAC Nomenclature of Organic Chemistry, 2013 Recommendations, P-63.2.2)
+    // methoxy –OCH3: IUPAC Nomenclature of Organic Chemistry, 2013 Recommendations)
     const name = 'Qzx';
     addNicknames({ [name]: '*OCC' });
     try {
@@ -27,6 +29,28 @@ describe('a file\'s contracted group and the person\'s own abbreviation of the s
       expect(NICKNAMES[name]).toBe('*OCC');
       expect([...doc.atoms.values()].some((a) => a.group === '*OC')).toBe(true);
       expect((stats.notes ?? []).some((n) => n.includes(name))).toBe(true);
+    } finally { removeNickname(name); }
+  });
+});
+
+describe('a molfile saved here whose contracted group has the name of the person\'s own abbreviation', () => {
+  it('keeps the file\'s atoms when the person\'s abbreviation is a different group', () => {
+    // ethoxyethane drawn as CH3–Qzx with Qzx contracted over its O, C and C (ethoxy, –OCH2CH3:
+    // IUPAC Nomenclature of Organic Chemistry, 2013 Recommendations); the person's Qzx is methoxy
+    const name = 'Qzx';
+    const mol = ['', '  Chemweave         2D', '', '  4  3  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    0.8660    0.5000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    1.7320    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    2.5980    0.5000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '  1  2  1  0', '  2  3  1  0', '  3  4  1  0',
+      'M  STY  1   1 SUP', 'M  SAL   1  3   2   3   4', `M  SMT   1 ${name}`, 'M  END', ''].join('\n');
+    const open = () => sceneToDoc(readScene(chemFormatOf('x.mol', mol)!, mol)!, ACS_1996).doc;
+    addNicknames({ [name]: '*OC' });
+    try {
+      const doc = open();
+      expect([...doc.atoms.values()].some((a) => a.label === name)).toBe(false);
+      expect(doc.atoms.size).toBe(4);
     } finally { removeNickname(name); }
   });
 });
@@ -42,6 +66,22 @@ describe('compressed pictures in a CDXML file', () => {
     const { stats } = readCdxml(cdxml(body));
     expect((stats.notes ?? []).some((n) => /not unpacked/.test(n))).toBe(true);
   }, 30_000);
+
+  it('unpack only the enhanced metafile when a picture has both, and the note counts pictures', () => {
+    // six pictures, each with a 30 MB enhanced and a 30 MB Windows metafile (zeros): only the
+    // enhanced ones are unpacked, four fit the file's budget, and two pictures are left out
+    const packed = zlibSync(new Uint8Array(30 * 1024 * 1024));
+    let hex = '';
+    for (const b of packed) hex += b.toString(16).padStart(2, '0');
+    const body = (n: number) => {
+      let out = '';
+      for (let k = 0; k < n; k++) out += `<embeddedobject id="${20 + k}" BoundingBox="${k * 50} 0 ${k * 50 + 40} 40" CompressedEnhancedMetafile="${hex}" CompressedWindowsMetafile="${hex}"/>`;
+      return out;
+    };
+    expect(readCdxml(cdxml(body(4))).stats.notes ?? []).toEqual([]);
+    const notes = readCdxml(cdxml(body(6))).stats.notes ?? [];
+    expect(notes.some((n) => n.startsWith('2 pictures'))).toBe(true);
+  }, 60_000);
 });
 
 /** A PDF built by hand: the original file, then incremental updates, each with its own cross-reference table and trailer. */
@@ -160,6 +200,112 @@ describe('a PDF saved again with an attached drawing removed', () => {
     const tail = `1 0 obj\n${cat}\nendobj\nxref\n1 1\n${String(off2).padStart(10, '0')} 00000 n \ntrailer\n<< /Size 9 /Root 1 0 R /Prev ${xAt} >>\nstartxref\n${off2 + `1 0 obj\n${cat}\nendobj\n`.length}\n%%EOF\n`;
     expect(drawingInPdf(Uint8Array.from(text + more + tail, (c) => c.charCodeAt(0)))).toBe(a);
   });
+
+  // the file of the first test above: a attached, b attached in a later save and removed in the next
+  const removed = () => new TextDecoder('latin1').decode(pdfBuilder()
+    .section({ 1: catalog('(a) 3 0 R'), 2: PAGES, 3: spec(4), 4: stream(a) }, 1)
+    .section({ 1: catalog('(a) 3 0 R (b) 5 0 R'), 5: spec(6), 6: stream(b) }, 1)
+    .section({ 1: catalog('(a) 3 0 R') }, 1)
+    .bytes());
+  const latin1 = (t: string) => Uint8Array.from(t, (c) => c.charCodeAt(0));
+
+  it('still leaves out the removed drawing when the cross-reference data is damaged', () => {
+    const t = removed();
+    // the last table's entry for the catalog spoiled, then the last startxref, then all the tables
+    const last = t.lastIndexOf('xref\n1 1\n') + 9;
+    expect(drawingInPdf(latin1(t.slice(0, last) + 'x0y' + t.slice(last + 3)))).toBe(a);
+    expect(drawingInPdf(latin1(t.replace(/startxref\n(\d+)\n%%EOF\n$/, 'startxref\n7\n%%EOF\n')))).toBe(a);
+    expect(drawingInPdf(latin1(t.replace(/\nxref\n/g, '\nxrep\n')))).toBe(a);
+  });
+
+  it('reads the catalog when bytes are written after the end of the file', () => {
+    expect(drawingInPdf(latin1(removed() + ' '.repeat(5000)))).toBe(a);
+  });
+
+  it('in a hybrid file, looks up an object its table marks free in the cross-reference stream (ISO 32000-1, 7.5.8.4)', () => {
+    // the catalog (1) and pages (2) are in object stream 5, which only the cross-reference stream
+    // 6 lists; the table marks 1 and 2 free; drawing b is still in the file, no longer listed
+    let text = '%PDF-1.5\n';
+    const at: Record<number, number> = {};
+    const put = (n: number, body: string) => { at[n] = text.length; text += `${n} 0 obj\n${body}\nendobj\n`; };
+    put(3, spec(4)); put(4, stream(a)); put(7, spec(8)); put(8, stream(b));
+    const o1 = catalog('(a) 3 0 R'), head = `1 0 2 ${o1.length + 1} `, objs = head + o1 + ' ' + PAGES;
+    put(5, `<< /Type /ObjStm /N 2 /First ${head.length} /Length ${objs.length} >>\nstream\n${objs}\nendstream`);
+    const rows = String.fromCharCode(2, 0, 5, 0, 2, 0, 5, 1);
+    put(6, `<< /Type /XRef /Size 9 /W [1 2 1] /Index [1 2] /Length ${rows.length} >>\nstream\n${rows}\nendstream`);
+    const x = text.length;
+    const e = (n: number) => `${String(at[n]).padStart(10, '0')} 00000 n \n`;
+    text += `xref\n0 9\n0000000000 65535 f \n0000000000 00000 f \n0000000000 00000 f \n${e(3)}${e(4)}${e(5)}${e(6)}${e(7)}${e(8)}trailer\n<< /Size 9 /Root 1 0 R /XRefStm ${at[6]} >>\nstartxref\n${x}\n%%EOF\n`;
+    expect(drawingInPdf(latin1(text))).toBe(a);
+  });
+
+  it('gives a drawing well past what is looked at in the file as a whole (20 MB, packed small), and not a removed one', () => {
+    const big = cdxml(`<t id="2"><s>${'x'.repeat(20_000_000)}</s></t>`);
+    const packed = zlibSync(latin1(big));
+    let bin = '';
+    for (const x of packed) bin += String.fromCharCode(x);
+    const pdf = pdfBuilder()
+      .section({ 1: catalog('(a) 3 0 R'), 2: PAGES, 3: spec(4), 4: `<< /Type /EmbeddedFile /Filter /FlateDecode /Length ${packed.length} >>\nstream\n${bin}\nendstream` }, 1)
+      .section({ 1: catalog('(a) 3 0 R (b) 5 0 R'), 5: spec(6), 6: stream(b) }, 1)
+      .section({ 1: catalog('(a) 3 0 R') }, 1)
+      .bytes();
+    expect(drawingInPdf(pdf)).toBe(big);
+  }, 30_000);
+
+  it('finds a drawing attached first behind forty other attachments, or only through a page\'s annotation or /AF', () => {
+    const objs: Record<number, string> = { 2: PAGES, 3: spec(4), 4: stream(a) };
+    let pairs = '(a) 3 0 R ';
+    for (let k = 0; k < 40; k++) { objs[10 + 2 * k] = spec(11 + 2 * k); objs[11 + 2 * k] = stream(`note ${k}`); pairs += `(n${k}) ${10 + 2 * k} 0 R `; }
+    objs[1] = catalog(pairs);
+    expect(drawingInPdf(pdfBuilder().section(objs, 1).bytes())).toBe(a);
+    const annot = pdfBuilder().section({ 1: '<< /Type /Catalog /Pages 2 0 R >>', 2: '<< /Type /Pages /Kids [5 0 R] /Count 1 >>', 5: '<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>', 6: '<< /Type /Annot /Subtype /FileAttachment /FS 3 0 R /Rect [0 0 10 10] >>', 3: spec(4), 4: stream(a) }, 1).bytes();
+    expect(drawingInPdf(annot)).toBe(a);
+    const af = pdfBuilder().section({ 1: '<< /Type /Catalog /Pages 2 0 R /AF [3 0 R] >>', 2: PAGES, 3: spec(4), 4: stream(a) }, 1).bytes();
+    expect(drawingInPdf(af)).toBe(a);
+  });
+
+  it('is quick with name trees that share their arrays, many cross-reference sections and many large attachments', () => {
+    const quick = (pdf: Uint8Array) => {
+      const t0 = performance.now();
+      expect(() => drawingInPdf(pdf)).not.toThrow();
+      expect(performance.now() - t0).toBeLessThan(2000);
+    };
+    // 4000 tree nodes all naming one /Kids array of 40 000 kids, and one /Names array of 80 000 pairs
+    for (const key of ['Kids', 'Names']) {
+      const objs: Record<number, string> = { 2: PAGES };
+      let kids = '';
+      for (let k = 0; k < 4000; k++) { kids += `${10 + k} 0 R `; objs[10 + k] = `<< /${key} 5 0 R >>`; }
+      objs[1] = `<< /Type /Catalog /Names << /EmbeddedFiles 4 0 R >> >>`;
+      objs[4] = `<< /Kids [${kids}] >>`;
+      objs[5] = key === 'Kids' ? '[' + '4 0 R '.repeat(40000) + ']' : '[' + '(n) 6 0 R '.repeat(80000) + ']';
+      objs[6] = spec(7);
+      quick(pdfBuilder().section(objs, 1).bytes());
+    }
+    // 40 000 empty subsections in each of four tables, and 80 000 references to objects none lists
+    let text = '%PDF-1.7\n', kids = '';
+    for (let k = 0; k < 80000; k++) kids += `${100 + k} 0 R `;
+    const a1 = text.length;
+    text += `1 0 obj\n<< /Names << /EmbeddedFiles << /Kids [${kids}] >> >> >>\nendobj\n`;
+    let prev = -1, xAt = 0;
+    for (let s = 0; s < 4; s++) {
+      xAt = text.length;
+      text += 'xref\n' + '0 0\n'.repeat(39999) + (prev < 0 ? `1 1\n${String(a1).padStart(10, '0')} 00000 n \n` : '0 0\n') + `trailer\n<< /Root 1 0 R ${prev < 0 ? '' : `/Prev ${prev}`} >>\n`;
+      prev = xAt;
+    }
+    quick(latin1(text + `startxref\n${xAt}\n%%EOF\n`));
+    // sixty attachments of 31 MB each (zeros, packed small), and the same cut short
+    const zeros = zlibSync(new Uint8Array(31 * 1024 * 1024), { level: 9 });
+    let zbin = '';
+    for (const x of zeros) zbin += String.fromCharCode(x);
+    for (const cut of [0, 6]) {
+      const objs: Record<number, string> = { 2: PAGES };
+      let pairs = '';
+      const body = zbin.slice(0, zbin.length - cut);
+      for (let k = 0; k < 60; k++) { objs[10 + 2 * k] = spec(11 + 2 * k); objs[11 + 2 * k] = `<< /Type /EmbeddedFile /Filter /FlateDecode /Length ${body.length} >>\nstream\n${body}\nendstream`; pairs += `(n${k}) ${10 + 2 * k} 0 R `; }
+      objs[1] = catalog(pairs);
+      quick(pdfBuilder().section(objs, 1).bytes());
+    }
+  }, 60_000);
 
   it('falls back to looking through the bytes when the cross-reference table is damaged', () => {
     const good = pdfBuilder().section({ 1: catalog('(a) 3 0 R'), 2: PAGES, 3: spec(4), 4: stream(a) }, 1).bytes();

@@ -467,8 +467,11 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     const heads = new Set(crossing.map((b) => (inG.has(b.a) ? b.a : b.b)));
     if (heads.size > 1) continue;
     // in a file written here every group is a label drawn here; in another program's, only a
-    // label that stands for these very atoms here (review F1-R04, F1b-R02)
-    if (!ours && !sameAtoms(g.label, g.atoms.map((k) => mol.atoms[k]?.sym ?? ''), crossing.reduce((t, b) => t + Math.round(b.order), 0))) continue;
+    // label that stands for these very atoms here (review F1-R04, F1b-R02). In a file written here
+    // too, a label that reads as other atoms in this session (an abbreviation of the person's own of
+    // the same name, defined differently) keeps the file's atoms.
+    const ext = crossing.reduce((t, b) => t + Math.round(b.order), 0);
+    if ((!ours || labelAsWritten(g.label, ext)) && !sameAtoms(g.label, g.atoms.map((k) => mol.atoms[k]?.sym ?? ''), ext)) continue;
     // nor one whose atoms carry a mass number or a radical the label doesn't say (a 13C or a radical
     // in an "OMe" group): the label's atom would drop them, so the group stays drawn out
     if (!ours && !sameMarks(g.label, g.atoms.map((k) => mol.atoms[k]), crossing.reduce((t, b) => t + Math.round(b.order), 0))) continue;
