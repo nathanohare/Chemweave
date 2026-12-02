@@ -87,9 +87,6 @@ import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
 
-/** How long Insert ▸ Isotope Pattern waits for the chemistry engine to read a structure before giving up. */
-const ENGINE_WAIT_MS = 15000;
-const ENGINE_WAIT_MESSAGE = 'The chemistry engine did not answer in time, so the isotope pattern could not be made. Try again in a moment, or type a formula such as C10H12N2O.';
 
 /** The most SMILES strings drawn from one paste. */
 const PASTED_SMILES_MAX = 500;
@@ -1947,6 +1944,24 @@ export class SheetMode {
   }
 
   /**
+   * A molecule the chemistry engine reads (#BUSY! while it works), waited for. Undefined after saying
+   * that the engine has failed, which it does at once, with the engine's own words, not after a wait.
+   */
+  private async readByEngine<T>(ask: () => T | CellError | null): Promise<T | CellError | null | undefined> {
+    const down = () => { const why = this.chem.failure(); if (why) this.host.flash(why, 10000); return !!why; };
+    if (down()) return undefined;
+    let m = ask();
+    if (m && isError(m) && m.code === '#BUSY!') {
+      // (a slow engine is waited for, not given up on: a failed one answers every question with its error)
+      this.host.flash('Working out the pattern…', 2000);
+      await this.chem.settled();
+      if (down()) return undefined;
+      m = ask();
+    }
+    return m;
+  }
+
+  /**
    * Insert > Sheet > Isotope Pattern…: a table of an ion's isotope peaks (calculated, with columns for the
    * peaks found and their error in ppm) and a chart of them as a mass spectrum.
    */
@@ -1966,7 +1981,7 @@ export class SheetMode {
     if (!got) return;
     // (a formula with real subscripts, C₁₀H₁₂N₂O as the messages write it, is the same formula)
     const text = got.source.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
-    if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
+    if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C₁₀H₁₂N₂O.', 6000); return; }
     // (a cell counts as filled only with a structure or text: a number or an error is no compound)
     const cellRef = isotopeCell(text, (rr, cc) => { const v = s.value(rr, cc); return !!s.cell(rr, cc)?.structure || (typeof v === 'string' && v !== ''); });
     let source: string, compound: string, iso: IsotopeSource | null = null;
@@ -1982,8 +1997,8 @@ export class SheetMode {
         // the structure's formula, to know how many peaks to list
         const cell = s.cell(rr, cc);
         const ask1 = () => (cell?.structure ? this.chem.structure(cell.structure) : typeof val === 'string' && val ? this.chem.smiles(val) : null);
-        let m = ask1();
-        if (m && isError(m) && m.code === '#BUSY!') { if (!(await this.chem.settled(ENGINE_WAIT_MS))) { this.host.flash(ENGINE_WAIT_MESSAGE, 8000); return; } m = ask1(); }
+        const m = await this.readByEngine(ask1);
+        if (m === undefined) return;
         if (!m || isError(m)) { this.host.flash(`${text} has no structure, SMILES or formula the isotope pattern can read.`, 6000); return; }
         iso = { mol: m };
       }
@@ -1994,10 +2009,9 @@ export class SheetMode {
       iso = { formula: text };
     } else {
       // SMILES typed here (C1NO1), read as ISOMZ("C1NO1") reads it (#373)
-      // (CXSMILES has a space before its |…| part: only a quote can't go in the formulas)
-      const ask1 = () => (text.includes('"') ? null : this.chem.smiles(text));
-      let m = ask1();
-      if (m && isError(m) && m.code === '#BUSY!') { if (!(await this.chem.settled(ENGINE_WAIT_MS))) { this.host.flash(ENGINE_WAIT_MESSAGE, 8000); return; } m = ask1(); }
+      const ask1 = () => this.chem.smiles(text);
+      const m = await this.readByEngine(ask1);
+      if (m === undefined) return;
       if (!m || isError(m)) {
         this.host.flash(`"${text}" is not a cell, a formula or SMILES. Write a cell such as B2, a formula such as C₁₀H₁₂N₂O (each element once), or SMILES.`, 8000);
         return;

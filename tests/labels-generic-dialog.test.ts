@@ -2,7 +2,7 @@
 //
 // Insert ▸ Isotope Pattern with SMILES typed in its Compound box (#373, from the outside reviews):
 // the table goes on the sheet it was asked for even when another sheet is showing by the time the
-// chemistry engine answers; its Compound cell shows the formula, not ring digits lowered as counts;
+// chemistry engine answers; its Compound cell holds the SMILES as plain text, not ring digits lowered as counts;
 // CXSMILES (with a space before its |…| part) reaches the engine; and a formula with real
 // subscripts, as the message for text it can't read writes one, is read as that formula.
 
@@ -59,15 +59,16 @@ describe('Insert ▸ Isotope Pattern with typed SMILES', () => {
     expect(r.mode.view.sheet).toBe(two);
     expect(two.cell(0, 2)?.input).toBe('keep me');
     expect(one.cell(0, 2)?.input).toBe('Compound');
-    expect(one.cell(0, 3)?.input).toBe('=FORMULA("C1NO1")');
+    expect(one.cell(0, 3)?.input).toBe('C1NO1');
   });
 
-  it('writes the compound as its formula, so the ring digits of C1NO1 are not shown as counts', async () => {
+  it('writes the SMILES as plain text in the Compound cell, so the ring digits of C1NO1 are not shown as counts', async () => {
     const r = setUp();
     await insert(r.mode, 'C1NO1');
     const s = r.wb.sheets[0];
-    expect(s.cell(0, 3)?.input).toBe('=FORMULA("C1NO1")');
-    expect(s.cell(4, 3)?.input).toBe('=ISOMZ("C1NO1",$D$2,0)');
+    expect(s.cell(0, 3)?.input).toBe('C1NO1');
+    expect(s.cell(0, 3)?.style?.chem).toBeFalsy();
+    expect(s.cell(4, 3)?.input).toBe('=ISOMZ($D$1,$D$2,0)');
   });
 
   it('sends CXSMILES, with its space, to the chemistry engine', async () => {

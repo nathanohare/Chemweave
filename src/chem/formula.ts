@@ -3,8 +3,8 @@
 import { SYMBOLS } from './elements';
 
 /** Hill-order formula (carbon, hydrogen, then alphabetical; alphabetical if no carbon) and net charge. */
-export function formulaFromJson(json: string): { formula: string; charge: number } {
-  const j = JSON.parse(json);
+export function formulaFromJson(json: string | { defaults?: { atom?: { z?: number; impHs?: number } }; molecules: { atoms: { z?: number }[] }[] }): { formula: string; charge: number } {
+  const j = typeof json === 'string' ? JSON.parse(json) : json;
   const defs = j.defaults?.atom ?? {};
   const mol = j.molecules[0];
   const counts = new Map<string, number>();
@@ -30,6 +30,16 @@ export function formulaFromJson(json: string): { formula: string; charge: number
   let formula = keys.map((k) => k + (counts.get(k)! > 1 ? counts.get(k) : '')).join('');
   if (charge) formula += chargeText(charge);
   return { formula, charge };
+}
+
+/**
+ * Does the structure (RDKit's JSON, as text or already read) have a wildcard (*) or another atom
+ * of no known element (z = 0, read through the JSON's default atom)? It has no one formula or mass.
+ */
+export function hasUnknownAtoms(json: string | { defaults?: { atom?: { z?: number } }; molecules: { atoms: { z?: number }[] }[] }): boolean {
+  const j = typeof json === 'string' ? JSON.parse(json) : json;
+  const dz = j.defaults?.atom?.z ?? 6;
+  return j.molecules[0].atoms.some((a: { z?: number }) => (a.z ?? dz) === 0);
 }
 
 /** Element counts from RDKit's JSON output (explicit and implicit hydrogens together; D kept apart). */

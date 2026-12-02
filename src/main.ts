@@ -5390,7 +5390,7 @@ function picturesFor(style: DocStyle): StructurePictures {
 const FILE_PICTURE_SCALE = 2;
 
 const sheetFiles: SheetFileDeps = {
-  settled: async () => { await sheetChem.settled(); },
+  settled: () => sheetChem.settled(),
   flattenMolfile: (molblock) => flatten3D(molblock, chem),
   box: (s, style) => picturesFor(style).box(s),
   // the picture covers the cell as the grid shows it: its fill, and the structure where it sits

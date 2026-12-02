@@ -13,6 +13,8 @@ import type { ChemHost, Structure } from './workbook';
 /** The chemistry engine (the worker), or a stand-in for tests. */
 export interface ChemEngine {
   readonly ready: boolean;
+  /** Why the engine failed to load or stopped for good (empty while it works or is loading, or restarts). */
+  readonly error?: string;
   props(mols: string[]): Promise<(MolProps | { error: string })[]>;
   substructure(query: string, mols: string[]): Promise<{ results: (boolean | null)[]; error?: string }>;
   /** The Hammett groups at a core's marked positions in each molecule (SMILES). */
@@ -136,23 +138,15 @@ export class SheetChem implements ChemHost {
     return qid ? this.matchErrors.get(qid) : undefined;
   }
 
-  /**
-   * Waits until every question asked so far has its answer: true then. With `timeoutMs`, gives up
-   * after that long (false), as when the chemistry engine never loads.
-   */
-  settled(timeoutMs?: number): Promise<boolean> {
-    if (!this.busy) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const done = () => { if (timer !== undefined) clearTimeout(timer); resolve(true); };
-      this.waiters.push(done);
-      if (timeoutMs !== undefined) {
-        timer = setTimeout(() => {
-          this.waiters = this.waiters.filter((w) => w !== done);
-          resolve(false);
-        }, timeoutMs);
-      }
-    });
+  /** Waits until every question asked so far has its answer (an error, once the engine has failed for good). */
+  settled(): Promise<void> {
+    if (!this.busy) return Promise.resolve();
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  /** Why the chemistry engine cannot answer (it failed to load, or stopped for good), or undefined while it works or is still loading. */
+  failure(): string | undefined {
+    return !this.engine.ready && this.engine.error ? this.engine.error : undefined;
   }
 
   get busy(): boolean {
@@ -162,7 +156,8 @@ export class SheetChem implements ChemHost {
   /** Send what's waiting (call when the engine has just become ready). */
   flush(): void {
     this.scheduled = false;
-    if (!this.engine.ready) return;
+    // (an engine that has failed for good answers every question with its error, so nothing waits for ever)
+    if (!this.engine.ready && !this.engine.error) return;
     void this.send();
   }
 

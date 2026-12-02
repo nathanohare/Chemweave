@@ -3,7 +3,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { girolamiDensity, ringKinds, DENSITY_SMARTS, type DensityGroups } from './density';
-import { formulaFromJson, countsFromJson, hillFormula } from './formula';
+import { formulaFromJson, countsFromJson, hillFormula, hasUnknownAtoms } from './formula';
 import { SYMBOLS } from './elements';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
@@ -22,8 +22,10 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     return { error: input.includes('M  END') ? 'Could not read this structure (check valences).' : 'Not a structure or a SMILES string.' };
   }
   try {
-    const { formula, charge } = formulaFromJson(mol.get_json());
-    const unknownAtoms = JSON.parse(mol.get_json()).molecules[0].atoms.some((a: { z?: number }) => (a.z ?? 6) === 0);
+    const json = mol.get_json();
+    const parsed = JSON.parse(json);
+    const { formula, charge } = formulaFromJson(parsed);
+    const unknownAtoms = hasUnknownAtoms(parsed);
     const d = JSON.parse(mol.get_descriptors());
     let inchikey = '';
     try {
@@ -32,7 +34,6 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     } catch {
       inchikey = '';
     }
-    const json = mol.get_json();
     let jb: JobackResult | null = null, pka: PkaSite[] = [];
     try { jb = joback(json); } catch { jb = null; }
     try { pka = estimatePka(json); } catch { pka = []; }
@@ -145,6 +146,8 @@ export interface PanelProps {
   pka: PkaSite[];
   /** Estimated density as a liquid or solid, g/mL (Girolami); null when it can't be estimated. */
   density: number | null;
+  /** The structure has a wildcard (*) or other atom of no known element: no ion, isotope pattern or elemental analysis. */
+  unknownAtoms?: boolean;
 }
 
 const weightCache = new Map<string, number>();
@@ -195,6 +198,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   }
   return {
     density,
+    ...(hasUnknownAtoms(json) ? { unknownAtoms: true } : {}),
     counts, weights, clogp: d.CrippenClogP, mr: d.CrippenMR, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
     logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,
