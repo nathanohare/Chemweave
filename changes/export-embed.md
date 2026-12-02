@@ -1,0 +1,3 @@
+Fixed: Export Picture, Export PDF, Copy as SVG and Batch Convert: the drawing kept inside an exported picture now holds only what the picture shows, so notes and shapes hidden in the Selection Pane or Layers panel, and everything outside a copied selection, are no longer in the file.
+Fixed: Export Picture and Export PDF: the drawing and the picture are taken before the Save As window opens, so switching to another tab while it is open no longer saves that tab's drawing inside the picture.
+Fixed: Copy and paste: pasting a picture that has its drawing inside now offers Insert as Picture in the message, as dropping or inserting one already did.

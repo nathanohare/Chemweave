@@ -9509,8 +9509,8 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
   if (ws.active !== tab) return;
   let pages: PdfPage[];
-  // (the drawing to attach, written once a place is chosen)
-  let attach: (() => PdfAttachment[]) | null = null;
+  // (the drawing to attach, written before the Save As window opens)
+  let attach: PdfAttachment[] | null = null;
   // (hidden slides left out, to say so)
   let left = 0;
   const docFile = docActive() ? tab.document : null;
@@ -9538,7 +9538,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     if (keepDrawingInPictures) {
       const cdxml = writeCdxml(embedDrawingOf(drawn), { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
       const files: PdfAttachment[] = fitsInside(cdxml) ? [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(cdxml) }] : [];
-      attach = () => files;
+      attach = files;
     }
   }
   watch?.hide();
@@ -9546,7 +9546,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   if (!target) return;
   watch?.show();
   try {
-    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach() } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
+    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
     if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }

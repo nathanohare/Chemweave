@@ -19,8 +19,10 @@ export function embedDrawingOf(doc: Doc, sel: Selection | null = null): Doc {
   const part = extractDrawing(doc, sel);
   // (the ids of hidden things, as the kept ChemDraw objects name them: "c12", "s5")
   const gone = new Set<string>();
-  for (const s of [...part.shapes.values()]) if (s.hidden) { gone.add(`s${s.id}`); part.removeShape(s.id); }
-  for (const c of [...part.captions.values()]) if (c.hidden) { gone.add(`c${c.id}`); part.removeCaption(c.id); }
+  part.bulk(() => {
+    for (const s of [...part.shapes.values()]) if (s.hidden) { gone.add(`s${s.id}`); part.removeShape(s.id); }
+    for (const c of [...part.captions.values()]) if (c.hidden) { gone.add(`c${c.id}`); part.removeCaption(c.id); }
+  });
   // (a kept object that names a hidden thing is only meaningful with it)
   if (gone.size) part.kept = part.kept.filter((k) => !Object.values(k.refs).some((r) => gone.has(r.startsWith('frag:') ? r.slice(5) : r)));
   return part;
