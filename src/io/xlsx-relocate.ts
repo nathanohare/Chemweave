@@ -17,6 +17,7 @@ import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, MAX_COLS, MAX_ROWS 
 import { formulaRefs, mapRefs, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { isCard } from '../sheet/compound';
+import { structurePrint } from '../sheet/structure-doc';
 import { xml } from './ooxml';
 import type { ModelSheet, Wrote } from './xlsx';
 
@@ -55,6 +56,22 @@ export function gridOf(ms: ModelSheet, sheet: string): Grid | null {
     if (m.formula) refsOf(m.formula);
   }
   for (const c of ms.chemCols) cols.add(c);
+  // (rules left out of Excel's copy for their chemistry: their ends, so they move with their cells;
+  // whole columns and whole rows stay whole)
+  const ends = (r: { r1: number; c1: number; r2: number; c2: number }) => {
+    if (!(r.r1 === 0 && r.r2 >= MAX_ROWS - 1)) { rows.add(r.r1); rows.add(r.r2); }
+    if (!(r.c1 === 0 && r.c2 >= MAX_COLS - 1)) { cols.add(r.c1); cols.add(r.c2); }
+  };
+  const out = new Set(ms.cfLeftOut ?? []);
+  for (const cf of ms.condFormats ?? []) {
+    if (!out.has(cf.id)) continue;
+    cf.ranges.forEach(ends);
+    if (cf.rule.kind === 'formula') refsOf(cf.rule.formula.startsWith('=') ? cf.rule.formula : '=' + cf.rule.formula);
+  }
+  for (const v of ms.validationsLeftOut ?? []) {
+    v.ranges.forEach(ends);
+    for (const t of [v.value1, v.value2]) if (t && (t.trim().startsWith('=') || v.kind === 'custom')) refsOf('=' + t.trim().replace(/^=/, ''));
+  }
   if (ms.filter) {
     // (its first and last rows, so rows put in or taken out inside it in Excel move its end too)
     rows.add(ms.filter.range.r1);
@@ -289,7 +306,15 @@ export function restoreSheet(
     // Excel's formatting, with what it couldn't hold put back
     const style = x.fix ? tidy({ ...cur?.style, ...x.fix } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
-      s.setCell(p.r, p.c, { structure: makeStructure(x.structure, validSource(x.source)), style });
+      // (with the molfile it was read from, while it is one molfile and nothing more, as an SD file is
+      // read: an SD file saves it back as read, so no line may end its record ($$$$…), and its first
+      // M  END is its last line, with no data lines after it)
+      const mb = x.source?.molblock;
+      const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
+      const end = lines.findIndex((l) => l.startsWith('M  END'));
+      const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
+      const src = one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined;
+      s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });
       out.structures++;
       // a row grown to fit it here (Excel was given a set height): it keeps fitting
       const h = s.rowHeights.get(p.r);
@@ -331,8 +356,3 @@ export function tidy(st: Record<string, unknown>): CellStyle | undefined {
   return Object.keys(out).length ? (out as CellStyle) : undefined;
 }
 
-/** A kept record (ModelCell.source) as the file gives it, when it is one (a file can say anything). */
-function validSource(x: unknown): { molblock: string; print: string } | undefined {
-  const o = x as { molblock?: unknown; print?: unknown } | null | undefined;
-  return o && typeof o.molblock === 'string' && typeof o.print === 'string' ? { molblock: o.molblock, print: o.print } : undefined;
-}

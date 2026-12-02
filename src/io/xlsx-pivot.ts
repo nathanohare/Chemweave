@@ -291,7 +291,8 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
   const axisOf = (p: PivotTable) => new Set([...p.rows, ...p.cols, ...p.filters]);
   const key = (p: PivotTable) => JSON.stringify([
     p.name, p.at, p.rows, p.cols, p.filters, p.values.map((v) => [v.field, v.fn, v.showAs ?? 'normal', v.name && v.name !== valueCaption({ ...v, name: undefined }) ? v.name : '']),
-    p.layout, p.subtotals, p.grandRows, p.grandCols, !!p.valuesOnRows && p.values.length > 1, [...new Set(p.descending ?? [])].filter((f) => axisOf(p).has(f)).sort(), p.emptyText ?? '',
+    // (a PivotTable with no field on an axis: its file says no layout or subtotals)
+    axisOf(p).size ? [p.layout, p.subtotals] : null, p.grandRows, p.grandCols, !!p.valuesOnRows && p.values.length > 1, [...new Set(p.descending ?? [])].filter((f) => axisOf(p).has(f)).sort(), p.emptyText ?? null,
   ]);
   if (key(a) !== key(b)) return false;
   // the source

@@ -512,9 +512,9 @@ class ChartPane {
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
-    // (text with no tab is still split at commas or semicolons, pasted from a CSV file say; a cell
+    // (text with no tab may be split at commas or semicolons, pasted from a CSV file say; a cell
     // copied here with one in it is in quotes: paneCopyText)
-    const rows = parseDelimited(text, text.includes('\t') ? '\t' : 'auto');
+    const rows = parseDelimited(text, 'auto');
     if (!rows.length) return;
     let width = 0;
     for (const x of rows) width = Math.max(width, x.length);

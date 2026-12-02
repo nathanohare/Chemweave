@@ -26,6 +26,7 @@ import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
+import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { DefinedName, isBuiltInName } from '../sheet/names';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { readTyped, isError, CellError, Value } from '../sheet/values';
@@ -36,18 +37,20 @@ import { CHEM_FUNCTIONS } from '../sheet/fn-chem';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich-text';
 import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
+import { structurePrint } from '../sheet/structure-doc';
 import type { Contents } from '../model';
 import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/workbook';
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
-import { chartXml, chartAnchorXml, readChartXml, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
+import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
 import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, type ErrorBars } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { Dashboard, seenTileId } from '../sheet/dashboard';
-import { condFormatsXml, dxfXml, tableXml, readDxfs, readCondFormats, readTable, sameRules, queryHolds } from './xlsx-format';
+import { condFormatsXml, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
-import { seenCondFormatId } from '../sheet/conditional';
+import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
+import { seenValidationId, newValidationId } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
@@ -192,6 +195,8 @@ const XLFN = new Set(['AGGREGATE', 'BETA.DIST', 'BETA.INV', 'BINOM.DIST', 'BINOM
   'RANDARRAY', 'EXPAND', 'WRAPROWS', 'WRAPCOLS', 'SORTBY']);
 // (SORTBY came later than these, and Excel writes it with only _xlfn.)
 const XLWS = new Set(['FILTER', 'SORT']);
+/** Excel's newer functions, for telling a LET name from a call of one (fileFormula). */
+const EXCEL_FUNCTIONS: ReadonlySet<string> = new Set([...XLFN, ...XLWS]);
 
 /**
  * The errors a cell's value can be in the file. Excel keeps the newer ones (#SPILL!, #CALC!,
@@ -205,17 +210,17 @@ const FILE_ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!',
  * alone. `kept` are the prefixes the workbook's file had on functions this program doesn't know.
  */
 export function excelFunctionNames(f: string, kept?: ReadonlyMap<string, string>): string {
-  return f.split(/("(?:[^"]|"")*")/).map((part, i) => (i % 2 ? part : part.replace(/(^|[^A-Za-z0-9_.])([A-Za-z][A-Za-z0-9.]*)(?=\()/g, (m, before: string, name: string) => {
+  return mapPlain(f, (part) => part.replace(/(^|[^A-Za-z0-9_.])([A-Za-z][A-Za-z0-9.]*)(?=\()/g, (m, before: string, name: string) => {
     const up = name.toUpperCase();
     const prefix = XLWS.has(up) ? '_xlfn._xlws.' : XLFN.has(up) ? '_xlfn.' : kept?.get(up);
     return prefix ? `${before}${prefix}${name}` : m;
-  }))).join('');
+  }));
 }
 
 /** Notes the prefixes a formula from a file has on functions this program doesn't prefix by itself. */
-function notePrefixes(text: string, into: Map<string, string>): void {
+export function notePrefixes(text: string, into: Map<string, string>): void {
   if (!text.includes('_xlfn.')) return;
-  for (const m of text.replace(/"(?:[^"]|"")*"/g, '""').matchAll(/_xlfn\.(_xlws\.)?([A-Za-z][A-Za-z0-9.]*)\(/g)) {
+  for (const m of formulaParts(text).map((p, i) => (i % 2 ? '""' : p)).join('').matchAll(/_xlfn\.(_xlws\.)?([A-Za-z][A-Za-z0-9.]*)\(/g)) {
     const up = m[2].toUpperCase();
     if (!XLFN.has(up) && !XLWS.has(up)) into.set(up, m[1] ? '_xlfn._xlws.' : '_xlfn.');
   }
@@ -227,12 +232,14 @@ const KNOWN = new Set(FUNCTION_NAMES);
  * Does a formula from Excel use something this program can't work out (a function it lacks, old
  * or newer, or a table reference)? `names` are the workbook's defined names (a LAMBDA one is called like a function).
  */
-function usesUnknownFunction(text: string, names: ReadonlySet<string>): boolean {
+export function usesUnknownFunction(text: string, names: ReadonlySet<string>): boolean {
   const bare = text.replace(/"(?:[^"]|"")*"/g, '""');
   if (/\[/.test(bare)) return true;
-  for (const m of bare.matchAll(/_xlfn\.(?:_xlws\.)?([A-Za-z0-9.]+)\(/g)) if (!KNOWN.has(m[1].toUpperCase())) return true;
-  // other names before a bracket, leaving out quoted sheet names and _xlfn./_xlpm. ones
-  for (const m of bare.replace(/'(?:[^']|'')*'/g, "''").matchAll(notAfter(/([A-Za-z][A-Za-z0-9_.]*)\(/g, /[A-Za-z0-9_.]/))) {
+  // (what is left leaves out text, quoted sheet names and table references)
+  const plain = formulaParts(text).map((p, i) => (i % 2 ? '""' : p)).join('');
+  for (const m of plain.matchAll(/_xlfn\.(?:_xlws\.)?([A-Za-z0-9.]+)\(/g)) if (!KNOWN.has(m[1].toUpperCase())) return true;
+  // other names before a bracket, leaving out _xlfn./_xlpm. ones
+  for (const m of plain.matchAll(notAfter(/([A-Za-z][A-Za-z0-9_.]*)\(/g, /[A-Za-z0-9_.]/))) {
     const up = m[1].toUpperCase();
     if (!KNOWN.has(up) && !names.has(up)) return true;
   }
@@ -321,7 +328,8 @@ function errorsKey(e: ErrorBars | undefined): string {
   if (!e) return '';
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
   const minus = e.kind === 'cells' && e.minus && norm(e.minus) !== norm(e.plus) ? norm(e.minus) : '';
-  return JSON.stringify([e.kind, e.kind === 'cells' ? null : +(e.value ?? 0).toPrecision(12), e.kind === 'cells' ? norm(e.plus) : '', minus, e.dir ?? '']);
+  // (no amount: what the writer gives Excel, 5 % or one standard deviation, errBarsXml)
+  return JSON.stringify([e.kind, e.kind === 'cells' ? null : +(e.value ?? (e.kind === 'percent' ? 5 : 1)).toPrecision(12), e.kind === 'cells' ? norm(e.plus) : '', minus, e.dir ?? '']);
 }
 
 /**
@@ -330,24 +338,48 @@ function errorsKey(e: ErrorBars | undefined): string {
  */
 function withExcelEdits(mine: Chart, excel: Chart): Chart {
   const out: Chart = { ...mine };
-  const title = (c: Chart) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
-  if (!mine.autoTitle && !excel.autoTitle && title(mine) !== title(excel)) {
-    out.title = excel.title;
+  const text = (c: Chart) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
+  // (the title as Excel was given it, xlsx-chart.ts: its text, else Excel's automatic one, else none;
+  // and as Excel's file says it now)
+  const title = (c: Chart) => (text(c) ? `text:${text(c)}` : c.autoTitle ? 'auto' : 'none');
+  if (title(mine) !== title(excel)) {
+    if (excel.title !== undefined) out.title = excel.title; else delete out.title;
     if (excel.titleRuns) out.titleRuns = excel.titleRuns; else delete out.titleRuns;
+    if (excel.autoTitle) out.autoTitle = excel.autoTitle; else delete out.autoTitle;
   }
+  // (error bars go to Excel only on the charts and series it draws them for, errBarsXml: the
+  // others keep ours)
+  const writesErrors = !isChartEx(mine.kind) && mine.kind !== 'pie' && mine.kind !== 'radar';
   out.series = mine.series.map((sr, i) => {
     const theirs = excel.series[i];
-    if (!theirs || errorsKey(sr.errors) === errorsKey(theirs.errors)) return sr;
+    if (!writesErrors || sr.sticks || !theirs || errorsKey(sr.errors) === errorsKey(theirs.errors)) return sr;
     const { errors: _was, ...rest } = sr;
     return theirs.errors ? { ...rest, errors: theirs.errors } : rest;
   });
   return out;
 }
 
-/** A range moved where Excel moved its rows and columns (null when a corner was taken out). */
+/**
+ * A range moved where Excel moved its rows and columns: whole columns stay whole columns (and
+ * whole rows whole rows), and an end taken out (or pushed past the sheet's end) comes in to the
+ * nearest row or column left, as Excel shrinks a range; null when none of it is left.
+ */
 function movedRange(r: Range, m: Mover): Range | null {
-  const r1 = m.row(r.r1), c1 = m.col(r.c1), r2 = m.row(r.r2), c2 = m.col(r.c2);
-  return r1 === null || c1 === null || r2 === null || c2 === null ? null : { r1, c1, r2, c2 };
+  /** The first place from `from` towards `to` that is still there, where it is now (a long way: none). */
+  const nearest = (map: (i: number) => number | null, from: number, to: number): number | null => {
+    const step = from <= to ? 1 : -1;
+    for (let i = from, n = 0; n <= 10_000; i += step, n++) {
+      const got = map(i);
+      if (got !== null) return got;
+      if (i === to) break;
+    }
+    return null;
+  };
+  const allRows = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, allCols = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
+  const row = (i: number) => m.row(i), col = (i: number) => m.col(i);
+  const r1 = allRows ? 0 : nearest(row, r.r1, r.r2), r2 = allRows ? MAX_ROWS - 1 : nearest(row, r.r2, r.r1);
+  const c1 = allCols ? 0 : nearest(col, r.c1, r.c2), c2 = allCols ? MAX_COLS - 1 : nearest(col, r.c2, r.c1);
+  return r1 === null || c1 === null || r2 === null || c2 === null || r2 < r1 || c2 < c1 ? null : { r1, c1, r2, c2 };
 }
 
 /** A formula written for a range's top-left cell, moved with the range (null when a cell it points at was taken out). */
@@ -400,11 +432,8 @@ export interface ModelCell {
    */
   fix?: { chem?: boolean; numFmt?: string | null };
   structure?: Contents;
-  /**
-   * The record a structure with no atoms was read from (an SD record that couldn't be drawn): kept
-   * so saving it as an SD file again writes the record back, not an empty one.
-   */
-  source?: { molblock: string; print: string };
+  /** The molfile a structure was read from (an SD file's record), while the structure is unchanged, so it saves back as read. */
+  source?: { molblock: string };
   /** A formula using chemistry, saved as its value. */
   formula?: string;
   /** The last row and column of the array it spilled (its other cells were saved as values). */
@@ -450,6 +479,8 @@ export interface ModelSheet {
    */
   cfLeftOut?: number[];
   validationsLeftOut?: Validation[];
+  /** Where each of those was among the sheet's rules (the first rule on a cell is the one that holds). */
+  validationsLeftOutAt?: number[];
   tables?: TableDef[];
   charts?: Chart[];
   /** A dashboard sheet: Excel was given a stand-in (charts and cells), this is the dashboard itself. */
@@ -987,7 +1018,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         // (unset is written as false or null: the file can't hold "undefined")
         const fix = cell?.structure ? { chem: !!own?.chem, numFmt: own?.numFmt ?? null } : own?.chem ? { chem: true } : undefined;
         const input = s.effectiveInput(r, c);
-        if (cell?.structure) entry = { r, c, wrote: null, fix, structure: cell.structure.contents, ...(cell.structure.source && !cell.structure.contents.atoms.length ? { source: cell.structure.source } : {}) };
+        if (cell?.structure) entry = { r, c, wrote: null, fix, structure: cell.structure.contents, ...(cell.structure.source && structurePrint(cell.structure.contents) === cell.structure.source.print ? { source: { molblock: cell.structure.source.molblock } } : {}) };
         else if (s.defAt(r, c)) entry = { r, c, wrote: null, fix, computed: true };
         else if (input?.startsWith('=') && chemHere(input)) {
           const sp = s.spills.get(k);
@@ -997,7 +1028,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // a legacy array formula (Ctrl+Shift+Enter) goes back as one, over its block, unless something here is in its way
           const legacy = cell?.array && (cell.array.rows * cell.array.cols === 1 || sp) ? (sp ? rangeName(sp) : ref) : null;
           const dynamic = !legacy && (!!sp || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames));
-          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic), book.excelPrefixes);
+          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), book.excelPrefixes);
           if (legacy) legacyRef = legacy;
           else if (dynamic) { arrayRef = sp ? rangeName(sp) : ref; anyDynamic = true; }
         }
@@ -1297,7 +1328,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       drawingXml += `<legacyDrawing r:id="${vid}"/>`;
     }
     const dvOut = standIn ? [] : s.validations.filter((v) => validationUsesChemistry(v, chemHere));
-    if (dvOut.length) ms.validationsLeftOut = dvOut;
+    if (dvOut.length) { ms.validationsLeftOut = dvOut; ms.validationsLeftOutAt = dvOut.map((v) => s.validations.indexOf(v)); }
     const dvXml = standIn ? '' : validationsXml(s.validations.filter((v) => !dvOut.includes(v)), (f) => excelFunctionNames(f, book.excelPrefixes), longList, book.date1904 ? DAYS_1900_TO_1904 : 0);
     // links (Insert > Link): a place in the workbook as Excel's location, anything else through a relationship
     // (a block of cells with the same link is one hyperlink with a range: Excel holds at most 65,530
@@ -1395,7 +1426,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const nameXml = book.liveNames().map((n) => {
     const local = n.sheet ? ` localSheetId="${book.sheets.indexOf(n.sheet)}"` : '';
     const f = n.formula.startsWith('=') ? n.formula : '=' + n.formula;
-    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true), book.excelPrefixes))}</definedName>`;
+    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true, EXCEL_FUNCTIONS), book.excelPrefixes))}</definedName>`;
   });
   const allNames = [...filterNames, ...printTitleNames, ...nameXml, ...gridNames];
   pkg.add('xl/workbook.xml',
@@ -2258,11 +2289,19 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       let rules = cf.rules;
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
       const cfOut = new Set(ms?.cfLeftOut ?? []);
-      const backCf = (x: CondFormat): CondFormat | null => (cfOut.has(x.id) ? movedCondFormat(x, s.name, mover) : x);
-      if (ms?.condFormats && sameRules(rules, ms.condFormats.filter((x) => !cfOut.has(x.id)))) {
-        rules = ms.condFormats.map(backCf).filter((x): x is CondFormat => !!x).map((x) => { seenCondFormatId(x.id); return x; });
-      } else if (ms?.condFormats && cfOut.size) {
-        rules = [...rules, ...ms.condFormats.filter((x) => cfOut.has(x.id)).map(backCf).filter((x): x is CondFormat => !!x).map((x) => { seenCondFormatId(x.id); return x; })];
+      if (ms?.condFormats) {
+        // each of Excel's rules: ours where it says the same once written (ours can say more), so a
+        // rule changed there is Excel's and the others stay ours
+        const kept = ms.condFormats.filter((x) => !cfOut.has(x.id));
+        const each = ruleMatches(rules, kept);
+        if (each) rules = rules.map((x, i) => (each[i] ? kept[i] : x));
+        // the rules left out of Excel's copy for their chemistry, back in their places
+        ms.condFormats.forEach((x, i) => {
+          if (!cfOut.has(x.id)) return;
+          const back = movedCondFormat(x, s.name, mover);
+          if (back) rules.splice(Math.min(i, rules.length), 0, back);
+        });
+        for (const x of rules) seenCondFormatId(x.id);
       }
       if (rules.length) s.setCondFormats(rules);
       if (cf.skipped) notKept.add('some conditional formatting rules');
@@ -2388,7 +2427,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const withFile = (c: Chart): Chart => (tree ? { ...c, file: { print: keptChartPrint(c), path: target!, ...tree } } : c);
           // (where it is and its size as the file has them: moved or resized in Excel)
           for (const l of got.lost ?? []) notKept.add(l);
-          if (mine && sameChartData(mine, got.chart)) {
+          if (mine && sameChartData(mine, got.chart, excelFitKind)) {
             seenChartId(mine.id);
             const { alt: _was, placement: _had, ...kept } = mine;
             charts.push(withFile({ ...withExcelEdits(kept, got.chart), at, w: got.chart.w, h: got.chart.h, ...placement, ...alt }));
@@ -2483,7 +2522,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         return { ...v, value1: same ? typed.text : items.join(', ') };
       });
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
-      for (const v of ms?.validationsLeftOut ?? []) { const back = movedValidation(v, s.name, mover); if (back) dv.push(back); }
+      // (each in its place among the rules, as near as Excel's copy allows)
+      (ms?.validationsLeftOut ?? []).forEach((v, i) => {
+        const back = movedValidation(v, s.name, mover);
+        const at = ms?.validationsLeftOutAt?.[i];
+        if (back) dv.splice(typeof at === 'number' && at >= 0 ? Math.min(at, dv.length) : dv.length, 0, back);
+      });
       if (dv.length) s.setValidations(dv);
       const sparks = readSparklines(ws, s.name, colourOf);
       if (sparks.length) { for (const g of sparks) seenSparkId(g.id); s.setSparklines(sparks); }
@@ -2539,6 +2583,16 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   // a filter goes back as it was: the rows it hid are hidden already
   if (filters.length) book.build(() => { for (const { s, f } of filters) s.restoreFilter(f); });
   for (const t of foreignTables) t.id = newTableId();
+  // conditional formatting and validation rules from Excel's copy were given ids as read, which
+  // the rules kept from our copy may have too: each id once in the workbook
+  {
+    const cfIds = new Set<number>(), dvIds = new Set<number>();
+    for (const sh of book.sheets) {
+      for (const x of sh.condFormats) { if (cfIds.has(x.id)) x.id = newCondFormatId(); cfIds.add(x.id); }
+      for (const v of sh.validations) seenValidationId(v.id);
+    }
+    for (const sh of book.sheets) for (const v of sh.validations) { if (dvIds.has(v.id)) v.id = newValidationId(); dvIds.add(v.id); }
+  }
   for (const p of foreignPivots) p.id = newPivotId();
   for (const t of foreignDataTables) t.id = newDataTableId();
   for (const c of foreignCharts) c.id = newChartId();

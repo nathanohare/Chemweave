@@ -451,6 +451,7 @@ export class SheetFormulas {
         const why = nameProblem(nm);
         if (why) return fail(why);
         const clash = findName(wb.names, nm, sheet);
+        if (wb.sheets.some((x) => x.tables.some((t) => t.name.toLowerCase() === nm.toLowerCase()))) return fail(`${nm} is the name of a table: a name needs one of its own.`);
         if (clash && clash !== was) return fail(`There is already a name ${clash.name} ${sheet ? `on ${sheet.name}` : 'in the workbook'}.`);
         let f = refers.value.trim();
         if (!f) return fail('Give what the name refers to.');

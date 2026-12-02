@@ -35,7 +35,7 @@ export interface PdfHeading { title: string; level: number; y: number }
 
 /** A picture's pixels, ready for a PDF: a JPEG as it is, or red-green-blue bytes and an alpha channel. */
 export type PdfImage =
-  | { kind: 'jpeg'; bytes: Uint8Array; w: number; h: number; components: 1 | 3 | 4 }
+  | { kind: 'jpeg'; bytes: Uint8Array; w: number; h: number; components: 1 | 3 | 4; /** An Adobe APP14 segment: four channels stored inverted. */ adobe?: true }
   | { kind: 'raw'; w: number; h: number; rgb: Uint8Array; alpha: Uint8Array | null };
 
 export interface PdfOptions {
@@ -180,18 +180,24 @@ export function standardFont(family: string, bold: boolean, italic: boolean): st
   return style('Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique');
 }
 
-/** A JPEG's size and number of colour channels, from its frame header. */
-export function jpegInfo(b: Uint8Array): { w: number; h: number; components: 1 | 3 | 4 } | null {
+/**
+ * A JPEG's size and number of colour channels, from its frame header, and whether an Adobe APP14
+ * segment marks it (Adobe's programs store CMYK inverted; other four-channel JPEGs are plain CMYK).
+ */
+export function jpegInfo(b: Uint8Array): { w: number; h: number; components: 1 | 3 | 4; adobe?: true } | null {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   let i = 2;
+  let adobe = false;
   while (i + 9 < b.length) {
     if (b[i] !== 0xff) { i++; continue; }
     const m = b[i + 1];
     // (FF fill bytes may come before a marker: ITU T.81, B.1.1.2)
     if (m === 0xff) { i++; continue; }
+    // APP14 "Adobe" (Adobe Technical Note 5116, the DCT filter's Adobe marker)
+    if (m === 0xee && b[i + 4] === 0x41 && b[i + 5] === 0x64 && b[i + 6] === 0x6f && b[i + 7] === 0x62 && b[i + 8] === 0x65) adobe = true;
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
       const n = b[i + 9];
-      return n === 1 || n === 3 || n === 4 ? { h: v.getUint16(i + 5), w: v.getUint16(i + 7), components: n } : null;
+      return n === 1 || n === 3 || n === 4 ? { h: v.getUint16(i + 5), w: v.getUint16(i + 7), components: n, ...(adobe ? { adobe: true as const } : {}) } : null;
     }
     if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
     i += 2 + v.getUint16(i + 2);
@@ -485,8 +491,8 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
     const img = await opts.image(src).catch(() => null);
     if (img?.kind === 'jpeg') {
       const cs = img.components === 1 ? '/DeviceGray' : img.components === 4 ? '/DeviceCMYK' : '/DeviceRGB';
-      // CMYK JPEGs from Adobe programs store their ink amounts inverted
-      const decode = img.components === 4 ? ' /Decode [1 0 1 0 1 0 1 0]' : '';
+      // CMYK JPEGs from Adobe programs (an Adobe APP14 segment) store their ink amounts inverted; others don't
+      const decode = img.components === 4 && img.adobe ? ' /Decode [1 0 1 0 1 0 1 0]' : '';
       n = o.stream(`/Type /XObject /Subtype /Image /Width ${img.w} /Height ${img.h} /ColorSpace ${cs} /BitsPerComponent 8${decode} /Filter /DCTDecode`, img.bytes, false);
     } else if (img?.kind === 'raw') {
       const mask = img.alpha ? o.stream(`/Type /XObject /Subtype /Image /Width ${img.w} /Height ${img.h} /ColorSpace /DeviceGray /BitsPerComponent 8`, img.alpha) : 0;
