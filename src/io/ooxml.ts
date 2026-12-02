@@ -14,8 +14,8 @@ const PER_UNIT: Record<string, number> = { mm: 36000, cm: 360000, in: 914400, pt
 
 /**
  * A coordinate or length in EMU: a whole number of them, or a universal measure ("2.5in",
- * "12pt"), which ST_Coordinate allows in transitional files (20.1.10.16) though PowerPoint
- * writes EMU. NaN for anything else.
+ * "12pt"), as ECMA-376's Strict schema allows for ST_Coordinate (Part 1, 20.1.10.16; other
+ * programs may write it in any file), though PowerPoint writes EMU. NaN for anything else.
  */
 export function emuOf(v: string | number | null | undefined): number {
   if (typeof v === 'number') return v;

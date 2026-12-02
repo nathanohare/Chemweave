@@ -2,8 +2,8 @@
 //
 // Edits made in PowerPoint, or here, that a save used to lose (coordinators #231): bold or italic
 // words added to speaker notes PowerPoint had formatted; a PowerPoint text box moved here when its
-// frame is written in another form (attributes in another order, a length in inches, which
-// ECMA-376 Part 1, 20.1.10.16 ST_Coordinate allows); an elbow connector moved in PowerPoint; text
+// frame is written in another form (attributes in another order, a length in inches, as
+// ECMA-376's Strict schema allows for ST_Coordinate, Part 1, 20.1.10.16); an elbow connector moved in PowerPoint; text
 // realigned in a shape in PowerPoint; a table row made taller in PowerPoint; a table's name and
 // Show/Hide from the Selection Pane. Decks are built here in code and changed as PowerPoint would
 // write them (simulated, not made in PowerPoint).
