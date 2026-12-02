@@ -645,8 +645,11 @@ export function showsNumber(m: Master, layout: LayoutId, hf?: SlideHF): boolean 
 
 /** Does this slide show the footer? */
 export function showsFooter(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
-  return !!m.footer.trim() && (hf?.footer ?? (!m.footerOff && !(m.footerOffTitle && titleLook(m, layout))));
+  return !!footerText(m, hf).trim() && (hf?.footer ?? (!m.footerOff && !(m.footerOffTitle && titleLook(m, layout))));
 }
+
+/** The footer text a slide shows when it shows one: its own (typed for it alone), else the master's. */
+export const footerText = (m: Master, hf?: SlideHF): string => hf?.footerText ?? m.footer;
 
 /** Does this slide show the date? */
 export function showsDate(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
@@ -657,7 +660,11 @@ export function showsDate(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
  * Header & Footer > Apply (not Apply to All): which of the slide number, footer and date this
  * slide shows, in place of what the master says (each left out: as the master says).
  */
-export interface SlideHF { number?: boolean; footer?: boolean; date?: boolean }
+export interface SlideHF {
+  number?: boolean; footer?: boolean; date?: boolean;
+  /** Footer text typed for this slide alone (Apply, or a slide's own footer in PowerPoint), in place of the master's. */
+  footerText?: string;
+}
 
 /**
  * Notes pages' and handouts' header, footer, date (today's, or fixed text) and page numbers.
@@ -2410,9 +2417,32 @@ export class Deck {
     const slides = this.slides.slice();
     const before = slides.map((s) => (s.hf ? { ...s.hf } : undefined));
     const picked = indices ? new Set(indices.map((i) => this.slides[i]).filter(Boolean)) : null;
-    const after = slides.map((s, k) => (picked ? (picked.has(s) ? { ...show } : before[k]) : undefined));
-    const master: Master = picked ? m : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
+    // Apply: the footer text typed goes on the picked slides alone, as PowerPoint does; the master's
+    // stays as it was for the rest (coordinators #234). Apply to All: the master's for every slide.
+    const master: Master = picked ? { ...m, footer: beforeMaster.footer } : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
     if (!master.footerOff) delete master.footerOff;
+    // Apply: the other slides go on showing what they showed, though the master's settings changed
+    const shown = (mm: Master, s: Slide, hf?: SlideHF) => ({ number: showsNumber(mm, s.layout, hf), footer: showsFooter(mm, s.layout, hf), date: showsDate(mm, s.layout, hf) });
+    const kept = (s: Slide, k: number): SlideHF | undefined => {
+      const was = shown(beforeMaster, s, before[k]), now = shown(master, s, before[k]);
+      // (only what would change is pinned; the rest still follows the master)
+      let hf = before[k];
+      for (const key of ['number', 'footer', 'date'] as const) if (was[key] !== now[key]) hf = { ...hf, [key]: was[key] };
+      return hf;
+    };
+    // the picked slides show what is ticked, but a title slide still hides what Don't show on title
+    // slide hides (left to the master's rule, as PowerPoint does)
+    const own = (s: Slide): SlideHF => {
+      const hf: SlideHF = { ...show };
+      if (m.footer !== master.footer) hf.footerText = m.footer;
+      if (titleLook(m, s.layout)) {
+        if (show.number && !m.numberTitleSlides) delete hf.number;
+        if (show.footer && m.footerOffTitle) delete hf.footer;
+        if (show.date && m.footerOffTitle) delete hf.date;
+      }
+      return hf;
+    };
+    const after = slides.map((s, k) => (picked ? (picked.has(s) ? own(s) : kept(s, k)) : undefined));
     const put = (mm: Master, hfs: (SlideHF | undefined)[]) => {
       this.master = mm;
       slides.forEach((s, k) => { if (hfs[k]) s.hf = { ...hfs[k] }; else delete s.hf; });
@@ -3020,6 +3050,13 @@ export class Deck {
     const mine = this.settings.refs?.list ?? [];
     const { list, added, ids } = mergeReferences(mine, from.refs);
     for (const s of slides) if (s.refs) s.refs = [...new Set(s.refs.map((id) => ids.get(id) ?? id))];
+    // and the citations in their text name the same references (a renamed or matched id)
+    const moved = (id: string) => ids.get(id) ?? id;
+    for (const s of slides) {
+      const d = s.doc;
+      const cited = [...d.captions.values()].filter((c) => c.runs.some((r) => r.cite && moved(r.cite) !== r.cite));
+      if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
+    }
     return added.length ? { ...(this.settings.refs ?? {}), list } : undefined;
   }
 }

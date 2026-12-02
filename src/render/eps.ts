@@ -130,7 +130,8 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
         let data: Uint8Array, filter: string, comps: number, decode = '';
         if (img.kind === 'jpeg') {
           data = img.bytes; filter = '/DCTDecode filter'; comps = img.components;
-          if (comps === 4) decode = ' /Decode [1 0 1 0 1 0 1 0]';
+          // (Adobe programs store CMYK inverted: only their JPEGs, marked with APP14, are turned back)
+          if (comps === 4 && img.adobe) decode = ' /Decode [1 0 1 0 1 0 1 0]';
         } else {
           data = img.rgb;
           if (img.alpha) {

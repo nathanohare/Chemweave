@@ -866,6 +866,10 @@ export class Player {
 
   /** Something is moving (a transition or animations). */
   get busy(): boolean { return this.moving !== null; }
+  /** Steps shown, a step still playing counted (where a window opened now should start). */
+  get reached(): number { return this.done + (this.moving?.kind === 'step' ? 1 : 0); }
+  /** Where the show is in its order (a custom show can show a slide twice); -1 with no order. */
+  get showPos(): number { return this.order ? this.at : -1; }
   /** Steps of animations the slide has. */
   get stepCount(): number { return this.current.stepCount; }
   /** Where the slide showing sits on the canvas (CSS pixels; k is pixels per point). */
@@ -943,9 +947,33 @@ export class Player {
 
   /** Paint the slide again from scratch (a picture or font has loaded). */
   refresh(): void {
+    this.forget();
+    this.paint();
+  }
+
+  /** Let the slide's pictures go, to be made again when next painted (fonts or pictures arrived), without painting now (the screen is blacked out). */
+  forget(): void {
     this.framesBy.clear();
     this.mini = null;
-    this.paint();
+  }
+
+  private mediaHidden = false;
+  /** Videos hidden while the screen is blacked or whited out (B or W): they play on behind it, as the slide does. */
+  hideMedia(on: boolean): void {
+    this.mediaHidden = on;
+    for (const v of this.vids.values()) if (!v.media.audio) v.el.style.visibility = on ? 'hidden' : '';
+  }
+
+  private coverWith: (() => void) | null = null;
+  /**
+   * A black or white screen (B or W) over the show: whatever paints the slide (an animation, a
+   * transition, a picture arriving) paints this instead, and videos hide under it. The show goes on
+   * behind it.
+   */
+  get cover(): (() => void) | null { return this.coverWith; }
+  set cover(f: (() => void) | null) {
+    this.coverWith = f;
+    this.hideMedia(!!f);
   }
 
   /** The show stops: everything moving, and every sound, stops with it. */
@@ -1026,6 +1054,7 @@ export class Player {
         el.style.pointerEvents = 'none';
         el.style.objectFit = 'fill';
         if (m.audio) el.style.display = 'none';
+        else if (this.mediaHidden) el.style.visibility = 'hidden';
         host.append(el);
         const win = () => playWindow(m, Number.isFinite(el.duration) ? el.duration : m.length);
         el.addEventListener('loadedmetadata', () => { if (el.currentTime < win().start) el.currentTime = win().start; });
@@ -1461,12 +1490,17 @@ export class Player {
 
   /** Zoom by `factor` (over 1: in) keeping the point (px, py) (CSS pixels) where it is; the middle of the slide when not given. */
   zoomAt(factor: number, px?: number, py?: number): boolean {
+    if (!Number.isFinite(factor) || factor <= 0) return false;
     if (!this.lookRound()) return false;
-    const v = this.free!.view, at = this.placeOf(v), size = this.deck.size;
-    const sx = px ?? at.x + (size.w * at.k) / 2, sy = py ?? at.y + (size.h * at.k) / 2;
-    const q = { x: v.x1 + (sx - at.x) / at.k, y: v.y1 + (sy - at.y) / at.k };
+    // (the view's place already counts where the view starts: a canvas point is (screen - at) / k)
+    const v = this.free!.view, at = this.placeOf(v);
+    const sx = px ?? at.x + ((v.x1 + v.x2) / 2) * at.k, sy = py ?? at.y + ((v.y1 + v.y2) / 2) * at.k;
+    const q = { x: (sx - at.x) / at.k, y: (sy - at.y) / at.k };
     const z = 1 / factor;
-    this.setFreeView({ x1: q.x + (v.x1 - q.x) * z, y1: q.y + (v.y1 - q.y) * z, x2: q.x + (v.x2 - q.x) * z, y2: q.y + (v.y2 - q.y) * z });
+    const next = { x1: q.x + (v.x1 - q.x) * z, y1: q.y + (v.y1 - q.y) * z, x2: q.x + (v.x2 - q.x) * z, y2: q.y + (v.y2 - q.y) * z };
+    // (at the nearest or furthest zoom, turning further doesn't move the view towards the pointer)
+    if (Math.abs((this.clampView(next).x2 - this.clampView(next).x1) - (v.x2 - v.x1)) < 1e-9 * (v.x2 - v.x1)) return true;
+    this.setFreeView(next);
     return true;
   }
 
@@ -1807,6 +1841,7 @@ export class Player {
   }
 
   paint(): void {
+    if (this.coverWith) { this.coverWith(); return; }
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
     const now = performance.now();

@@ -1316,7 +1316,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
  * a name (whose chiral flag of 0 says nothing: review F8a-R04), so Preferences ▸ Wedges without a
  * flag applies to it.
  */
-export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, opts: { fromFile?: boolean } = {}): number[] {
+export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, opts: { fromFile?: boolean; /** Keep AND and OR group numbers the drawing already has (the person chose to: askStereoGroups). */ keepGroups?: boolean } = {}): number[] {
   const read = readMolfile(molblock);
   if (!read) throw new Error('This molfile could not be read.');
   const centres = multicentres(read);
@@ -1329,7 +1329,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const ids: number[] = [];
   // an and or or group numbered as one the drawing has already goes to a free number: each
   // pasted species (a reaction's, numbered from 1 each) is a group of its own, not joined to one there
-  const groups = enhancedGroupsFor(doc, m.atoms.map((a) => a.enh));
+  const groups = opts.keepGroups ? (_t: 'and' | 'or', g: number) => g : enhancedGroupsFor(doc, m.atoms.map((a) => a.enh));
   for (const [i, a] of m.atoms.entries()) {
     if (centres.has(i)) { ids.push(doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, 0, { multi: [] }).id); continue; }
     const z = a.label ? undefined : elementNumber(a.sym);

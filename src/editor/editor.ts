@@ -4404,14 +4404,14 @@ export class Editor {
     const id = [...s.shapes][0];
     return holderFrameOf(this.doc, id) !== null ? id : null;
   }
-  /** Put a drawing in place of a dashed species box: it goes in the middle of the box and becomes that species. */
-  fillSpeciesBox(holder: number, drawing: Doc): boolean {
+  /** Put a drawing in place of a dashed species box: it goes in the middle of the box and becomes that species (`keepGroups`: insertDrawing's). */
+  fillSpeciesBox(holder: number, drawing: Doc, keepGroups = false): boolean {
     const sh = this.doc.shapes.get(holder);
     const frame = holderFrameOf(this.doc, holder);
     if (!sh || frame === null) return false;
     let ok = false;
     this.doc.edit('Paste into Species', () => {
-      const sel = insertDrawing(this.doc, drawing, { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 });
+      const sel = insertDrawing(this.doc, drawing, { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 }, 'Paste', keepGroups);
       ok = fillHolder(this.doc, this.fullMeasure(), holder, [...sel.atoms], [...sel.captions]);
     });
     if (this.doc.shapes.has(frame)) this.selectOnly({ kind: 'shape', id: frame });

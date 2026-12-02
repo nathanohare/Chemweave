@@ -437,14 +437,15 @@ export function addDate(serial: number, n: number, unit: SeriesOptions['unit'] =
     return (dateSerial(ty, tm, Math.min(day, daysInMonth(ty, tm))) ?? whole) + time;
   }
   if (unit === 'weekday') {
-    let out = whole;
-    const dir = Math.sign(n);
-    for (let left = Math.abs(Math.round(n)); left > 0; ) {
-      out += dir;
-      const wd = serialParts(out).weekday;
-      if (wd !== 0 && wd !== 6) left--;
-    }
-    return out + time;
+    // counted in whole weeks, not day by day (a long series asks for every item from the start):
+    // a weekend start moves as if from the Friday before when going on, the Monday after going back
+    const steps = Math.abs(Math.round(n)), dir = Math.sign(n);
+    if (!steps) return whole + time;
+    const sinceMonday = (serialParts(whole).weekday + 6) % 7;
+    const weekend = sinceMonday >= 5;
+    const monday = whole - sinceMonday + (weekend && dir < 0 ? 7 : 0);
+    const at = (weekend ? (dir < 0 ? 0 : 4) : sinceMonday) + dir * steps;
+    return monday + 7 * Math.floor(at / 5) + (((at % 5) + 5) % 5) + time;
   }
   return serial + n;
 }
@@ -555,6 +556,30 @@ function combine(a: Value, b: Value, op: Exclude<PasteOp, 'none'>): Value | null
 }
 
 /**
+ * The places (row and column in the target) Paste Special visits: every one for a small block;
+ * for a large one (whole rows copied: 16,384 columns each) only those the copied block holds
+ * something for and those of the target that hold something, since an empty place given an empty
+ * one stays as it is.
+ */
+function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined, target: Range, rows: number, cols: number, every: boolean): Generator<[number, number]> {
+  // (`every`: an operation, which turns an empty place given an empty one into a result, 0 for Add:
+  // every place up to two million, the same result as a small block; past that, a block of whole
+  // rows say, only the places that hold something, rather than billions of cells)
+  if (rows * cols <= 50_000 || (every && rows * cols <= 2_000_000)) {
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) yield [i, j];
+    return;
+  }
+  const seen = new Set<number>();
+  const put = (i: number, j: number) => { if (i < rows && j < cols) seen.add(i * cols + j); };
+  block.cells.forEach((line, si) => line?.forEach((cell, sj) => { if (cell) put(transpose ? sj : si, transpose ? si : sj); }));
+  // (a value shown with no cell of its own, a spilled one: forEach skips the holes of a line)
+  block.shown?.forEach((line, si) => line?.forEach((v, sj) => { if (v != null) put(transpose ? sj : si, transpose ? si : sj); }));
+  block.notes?.forEach((line, si) => line?.forEach((n, sj) => { if (n) put(transpose ? sj : si, transpose ? si : sj); }));
+  for (const k of s.keysIn(target)) put(rowOf(k) - target.r1, colOf(k) - target.c1);
+  for (const x of [...seen].sort((a, b) => a - b)) yield [Math.floor(x / cols), x % cols];
+}
+
+/**
  * Paste Special: some part of the copied cells (values, formats, formulas, notes, validation,
  * column widths…), maybe combined with what is there by an operation, skipping blanks, or
  * turned rows to columns. Returns the block pasted into.
@@ -563,9 +588,11 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
+  // where each row and column of the block came from, as the distance from the copied range's corner (a block of only the rows and columns shown, or of several areas, skips some)
+  const rowAt = (i: number) => block.rowFrom?.[i] ?? i, colAt = (j: number) => block.colFrom?.[j] ?? j;
   if (o.what === 'widths') {
     if (src) for (let j = 0; j < cols; j++) {
-      const from = o.transpose ? null : src.range.c1 + j;
+      const from = o.transpose ? null : src.range.c1 + colAt(j);
       const w = from === null ? undefined : src.sheet.colWidths.get(from);
       if (from !== null) s.setColWidth(at.col + j, w);
     }
@@ -580,18 +607,30 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       const place = (x: Range): Range[] => {
         const r1 = Math.max(x.r1, src.range.r1), r2 = Math.min(x.r2, src.range.r2), c1 = Math.max(x.c1, src.range.c1), c2 = Math.min(x.c2, src.range.c2);
         if (r1 > r2 || c1 > c2) return [];
-        const dr = r1 - src.range.r1, dr2 = r2 - src.range.r1, dc = c1 - src.range.c1, dc2 = c2 - src.range.c1;
-        const p = o.transpose ? { r1: at.row + dc, r2: at.row + dc2, c1: at.col + dr, c2: at.col + dr2 } : { r1: at.row + dr, r2: at.row + dr2, c1: at.col + dc, c2: at.col + dc2 };
-        const out = { r1: p.r1, c1: p.c1, r2: Math.min(p.r2, target.r2), c2: Math.min(p.c2, target.c2) };
-        return out.r1 <= out.r2 && out.c1 <= out.c2 ? [out] : [];
+        // the block's rows (and columns) holding the rule's cells, in runs: those left out of the copy are not there
+        const runs = (from: number, to: number, count: number, at: (k: number) => number): [number, number][] => {
+          const out: [number, number][] = [];
+          for (let k = 0; k < count; k++) {
+            if (at(k) < from || at(k) > to) continue;
+            const last = out[out.length - 1];
+            if (last && last[1] === k - 1) last[1] = k; else out.push([k, k]);
+          }
+          return out;
+        };
+        const rowRuns = runs(r1 - src.range.r1, r2 - src.range.r1, block.rows, rowAt), colRuns = runs(c1 - src.range.c1, c2 - src.range.c1, block.cols, colAt);
+        return rowRuns.flatMap(([a, b]) => colRuns.flatMap(([c, d]) => {
+          const p = o.transpose ? { r1: at.row + c, r2: at.row + d, c1: at.col + a, c2: at.col + b } : { r1: at.row + a, r2: at.row + b, c1: at.col + c, c2: at.col + d };
+          const out = { r1: p.r1, c1: p.c1, r2: Math.min(p.r2, target.r2), c2: Math.min(p.c2, target.c2) };
+          return out.r1 <= out.r2 && out.c1 <= out.c2 ? [out] : [];
+        }));
       };
       const moved = rules.map((v) => ({ ...v, ranges: v.ranges.flatMap(place) })).filter((v) => v.ranges.length);
       s.setValidations([...rest, ...moved]);
     }
     return target;
   }
-  for (let i = 0; i < rows; i++) {
-    for (let j = 0; j < cols; j++) {
+  for (const [i, j] of pastePlaces(s, block, o.transpose, target, rows, cols, !!op)) {
+    {
       const si = o.transpose ? j : i, sj = o.transpose ? i : j;
       const from = block.cells[si]?.[sj];
       const r = at.row + i, c = at.col + j;
@@ -614,8 +653,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       if (valuesOnly && input === undefined && shown !== undefined) input = shown;
       else if (input?.startsWith('=')) {
         if (valuesOnly && shown !== undefined) input = shown;
-        else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + si, col: block.origin.col + sj }, { row: r, col: c });
-        else if (block.origin) input = shiftFormula(input, r - (block.origin.row + si), c - (block.origin.col + sj));
+        else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + rowAt(si), col: block.origin.col + colAt(sj) }, { row: r, col: c });
+        else if (block.origin) input = shiftFormula(input, r - (block.origin.row + rowAt(si)), c - (block.origin.col + colAt(sj)));
       }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
       // is passed over, so the destination keeps what it held, #378)

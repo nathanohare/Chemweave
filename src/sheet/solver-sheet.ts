@@ -30,6 +30,23 @@ const cellsOf = (blocks: Range[]): number[] => {
   return keys;
 };
 
+/** The most cells one side of a constraint may cover. */
+const MAX_SIDE_CELLS = 10000;
+
+/** The cells of the blocks (one per cell, as written), or null when there are more than `max` (counted from the sizes of the blocks, so none are listed). */
+const cellsCapped = (blocks: Range[], max: number): number[] | null =>
+  blocks.reduce((n, R) => n + (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1), 0) > max ? null : cellsOf(blocks);
+
+/** The distinct cells of the blocks, or null as soon as there are more than `max` (a huge block is never walked whole). */
+const cellsUpTo = (blocks: Range[], max: number): number[] | null => {
+  const keys = new Set<number>();
+  for (const R of blocks) for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
+    keys.add(keyOf(r, c));
+    if (keys.size > max) return null;
+  }
+  return [...keys];
+};
+
 /** A plain number written as a limit (=10, 0.5), else null. */
 const constantOf = (t: string | undefined): number | null => {
   if (t === undefined) return null;
@@ -66,8 +83,8 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
   if (!s.formulas.has(objective)) return 'The objective cell must hold a formula (one that depends on the variable cells).';
   const vb = refBlocks(m.vars, s);
   if (typeof vb === 'string') return `Variable cells: ${vb}`;
-  const vars = [...new Set(cellsOf(vb))];
-  if (vars.length > 200) return 'Solver takes at most 200 variable cells.';
+  const vars = cellsUpTo(vb, 200);
+  if (!vars) return 'Solver takes at most 200 variable cells.';
   for (const k of vars) {
     if (s.formulas.has(k)) return `Variable cell ${cellName(rowOf(k), colOf(k))} holds a formula: variable cells must hold numbers (or be empty).`;
     const v = s.values.get(k);
@@ -83,7 +100,8 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
   for (const c of m.constraints) {
     const lb = refBlocks(c.lhs, s);
     if (typeof lb === 'string') return `Constraint ${c.lhs}: ${lb}`;
-    const lk = cellsOf(lb);
+    const lk = cellsCapped(lb, MAX_SIDE_CELLS);
+    if (!lk) return `Constraint ${c.lhs}: a constraint can cover at most ${MAX_SIDE_CELLS.toLocaleString('en-US')} cells.`;
     if (c.rel === 'int' || c.rel === 'bin' || c.rel === 'dif') {
       const idx = lk.map((k) => varIndex.get(k));
       if (idx.some((i) => i === undefined)) return `${c.lhs}: whole-number, binary and all-different constraints can only be on variable cells.`;
@@ -101,7 +119,8 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
     if (num === null) {
       const rb = refBlocks(c.rhs ?? '', s);
       if (typeof rb !== 'string') {
-        const rk = cellsOf(rb);
+        const rk = cellsCapped(rb, MAX_SIDE_CELLS);
+        if (!rk) return `Constraint ${c.lhs} ${c.rel} ${c.rhs}: a constraint can cover at most ${MAX_SIDE_CELLS.toLocaleString('en-US')} cells.`;
         if (rk.length === lk.length) rhsCells = rk;
         else if (rk.length === 1) rhsCells = lk.map(() => rk[0]);
         else return `Constraint ${c.lhs} ${c.rel} ${c.rhs}: the two sides must be the same size (or the right one cell).`;

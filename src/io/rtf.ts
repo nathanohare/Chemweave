@@ -326,7 +326,8 @@ class RtfReader {
       case 'par': this.par(); return;
       case 'line': this.par(true); return;
       case 'tab': this.chars('\t'); return;
-      case 'page': if (st.dest === 'text') { if (this.b.hasText) this.par(); this.b.pendingBreak = true; } return;
+      // a page break after a table goes before the next paragraph, so the table is closed first
+      case 'page': if (st.dest === 'text') { if (this.b.hasText) this.par(); if (!this.ps.intbl) this.flushTable(); this.b.pendingBreak = true; } return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
         if (st.dest === 'text' && !this.note && !this.ps.intbl) { if (this.b.hasText) this.par(); this.flushTable(); this.b.pendingBreak = true; this.sectJust = true; }

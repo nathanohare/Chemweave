@@ -556,6 +556,42 @@ describe('show extras: detours, spotlights, compound numbers', () => {
       `<p:graphicFrame><p:xfrm><a:off x="1" y="2"/><a:ext cx="3" cy="4"/></p:xfrm><a:graphic><t xmlns="urn:other">not drawing</t></a:graphic></p:graphicFrame></p:spTree>`;
     const tree = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
     expect(slidePrintXml(xml)).toBe(slidePrint(tree));
-    expect(slidePrintXml(xml).startsWith('8.')).toBe(true);
+    // (eight names, places and texts, and the shape's turn)
+    expect(slidePrintXml(xml).startsWith('v2.9.')).toBe(true);
+  });
+
+  it('prints fills, lines and text looks the same from text as from the parsed tree, so a change made in PowerPoint shows', () => {
+    const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+    const of = (fill: string, run: string) => `<p:spTree ${NS}><p:sp><p:nvSpPr><p:cNvPr id="2" name="box"/></p:nvSpPr>` +
+      `<p:spPr><a:xfrm><a:off x="10" y="20"/><a:ext cx="300" cy="40"/></a:xfrm>${fill}<a:ln w="12700"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:ln></p:spPr>` +
+      `<p:txBody><a:p><a:r>${run}<a:t>Aspirin</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>`;
+    const tree = (x: string) => new DOMParser().parseFromString(x, 'application/xml').documentElement;
+    const base = of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>');
+    const looks = [
+      base,
+      of('<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"><a:lumMod val="75000"/></a:srgbClr></a:solidFill>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      of('<a:noFill/>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" b="1" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="2400" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" dirty="0"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill><a:latin typeface="Arial"/></a:rPr>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>', '<a:rPr lang="en-US" sz="1800" baseline="-25000" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstGeom prst="ellipse"/>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      of('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:ln w="12700"><a:prstDash val="dash"/><a:tailEnd type="triangle"/></a:ln>', '<a:rPr lang="en-US" sz="1800" dirty="0"/>'),
+      base.replace('<a:xfrm>', '<a:xfrm rot="5400000">'),
+      base.replace('<a:xfrm>', '<a:xfrm flipH="1">'),
+      base.replace('<a:p><a:r>', '<a:p><a:pPr algn="ctr"/><a:r>'),
+    ];
+    const prints = looks.map((x) => slidePrint(tree(x)));
+    looks.forEach((x, k) => expect(slidePrintXml(x)).toBe(prints[k]));
+    expect(new Set(prints).size).toBe(looks.length);
+    // what PowerPoint changes on a save that changes nothing (language, spell-check marks, b="0") isn't part of it
+    expect(slidePrint(tree(base.replace('lang="en-US" sz="1800" dirty="0"', 'sz="1800" b="0" lang="de-DE" err="1"')))).toBe(prints[0]);
+    // nor a run look or paragraph end that only names the language
+    const plain = (x: string) => x.replace('<a:rPr lang="en-US" sz="1800" dirty="0"/>', '');
+    expect(slidePrint(tree(plain(base).replace('<a:r>', '<a:r><a:rPr lang="en-US" dirty="0"/>').replace('</a:p>', '<a:endParaRPr lang="en-US"/></a:p>')))).toBe(slidePrint(tree(plain(base))));
+    // a file saved before the looks counted: its print is compared the old way
+    expect(slidePrint(tree(base), true).startsWith('v2.')).toBe(false);
+    expect(slidePrint(tree(looks[1]), true)).toBe(slidePrint(tree(base), true));
   });
 });
