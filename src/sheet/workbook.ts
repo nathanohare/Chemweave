@@ -1543,33 +1543,72 @@ export class Sheet {
       if (wholeCols) last = Math.max(r.r1 - 1, Math.min(r.r2, lr));
       if (wholeRows) lastC = Math.max(r.c1, Math.min(r.c2, lc));
     }
-    for (let row = r.r1; row <= last; row++) {
-      if (this.notes.size) notes.push(Array.from({ length: lastC - r.c1 + 1 }, (_, j) => this.noteAt(row, r.c1 + j)));
-      const line: (Cell | undefined)[] = [];
-      const seen: (string | undefined)[] = [];
-      for (let col = r.c1; col <= lastC; col++) {
-        const c = this.cell(row, col);
-        // a cell an array spilled into is copied as its value, as in Excel, unless the array's own
-        // formula is copied too (it fills those cells again where it is pasted)
-        const owner = this.spillOwner.get(keyOf(row, col));
-        const ownerCopied = owner !== undefined && inRange(r, rowOf(owner), colOf(owner));
-        const input = this.effectiveInput(row, col) ?? (owner !== undefined && !ownerCopied ? valueInput(this.value(row, col)) || undefined : undefined);
-        // (the empty cells of a whole row copied: its own formatting goes with the row, not with each cell)
-        const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
-        const runs = runsOf(c);
-        line.push(input || c?.structure || style || c?.link ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}) } : undefined);
-        // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
-        // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
-        if (input?.startsWith('=')) { formulas = true; seen.push(valueInput(this.value(row, col))); } else if (ownerCopied && !input) seen.push(valueInput(this.value(row, col))); else seen.push(undefined);
+    // one cell of the block: what it holds and what it shows
+    const entry = (row: number, col: number): { cell: Cell | undefined; seen: string | undefined } => {
+      const c = this.cell(row, col);
+      // a cell an array spilled into is copied as its value, as in Excel, unless the array's own
+      // formula is copied too (it fills those cells again where it is pasted)
+      const owner = this.spillOwner.get(keyOf(row, col));
+      const ownerCopied = owner !== undefined && inRange(r, rowOf(owner), colOf(owner));
+      const input = this.effectiveInput(row, col) ?? (owner !== undefined && !ownerCopied ? valueInput(this.value(row, col)) || undefined : undefined);
+      // (the empty cells of a whole row copied: its own formatting goes with the row, not with each cell)
+      const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
+      const runs = runsOf(c);
+      const cell = input || c?.structure || style || c?.link ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}) } : undefined;
+      // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
+      // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
+      if (input?.startsWith('=')) { formulas = true; return { cell, seen: valueInput(this.value(row, col)) }; }
+      return { cell, seen: ownerCopied && !input ? valueInput(this.value(row, col)) : undefined };
+    };
+    // (whole rows or columns over a used block far bigger than the cells in it, as one cell far
+    // away makes it: only the places that can hold something are read, each row's line as long as
+    // its last one, rather than every place of the block; formatted empty cells go as blocks)
+    const area = (last - r.r1 + 1) * (lastC - r.c1 + 1);
+    const sparse = (wholeCols || wholeRows) && area > Math.max(50_000, this.cells.size * 4);
+    if (!sparse) {
+      for (let row = r.r1; row <= last; row++) {
+        if (this.notes.size) notes.push(Array.from({ length: lastC - r.c1 + 1 }, (_, j) => this.noteAt(row, r.c1 + j)));
+        const line: (Cell | undefined)[] = [];
+        const seen: (string | undefined)[] = [];
+        for (let col = r.c1; col <= lastC; col++) { const e = entry(row, col); line.push(e.cell); seen.push(e.seen); }
+        cells.push(line);
+        shown.push(seen);
       }
-      cells.push(line);
-      shown.push(seen);
+    } else if (last >= r.r1) {
+      const read: Range = { r1: r.r1, c1: r.c1, r2: last, c2: lastC };
+      const places = new Set<number>(this.keysIn(read));
+      for (const k of this.spillOwner.keys()) if (inRange(read, rowOf(k), colOf(k))) places.add(k);
+      for (const k of this.notes.keys()) if (inRange(read, rowOf(k), colOf(k))) places.add(k);
+      // (columns with a formula of their own, and lines whose formatting their empty cells show)
+      const lines = (col: number) => { for (let row = r.r1; row <= last; row++) places.add(keyOf(row, col)); };
+      for (const col of this.colDefs.keys()) if (col >= r.c1 && col <= lastC) lines(col);
+      if (!wholeCols) for (const col of this.colStyles.keys()) if (col >= r.c1 && col <= lastC) lines(col);
+      if (!wholeRows) for (const row of this.rowStyles.keys()) if (row >= r.r1 && row <= last) for (let col = r.c1; col <= lastC; col++) places.add(keyOf(row, col));
+      const byRow = new Map<number, number[]>();
+      for (const k of places) { const row = rowOf(k); const list = byRow.get(row); if (list) list.push(colOf(k)); else byRow.set(row, [colOf(k)]); }
+      const none: never[] = [];
+      for (let row = r.r1; row <= last; row++) {
+        const cols = byRow.get(row);
+        if (!cols) { cells.push(none); shown.push(none); if (this.notes.size) notes.push(none); continue; }
+        const line: (Cell | undefined)[] = [], seen: (string | undefined)[] = [], noteLine: (CellNote | undefined)[] = [];
+        for (const col of cols) {
+          const e = entry(row, col);
+          if (e.cell) line[col - r.c1] = e.cell;
+          if (e.seen !== undefined) seen[col - r.c1] = e.seen;
+          const n = this.notes.size ? this.noteAt(row, col) : undefined;
+          if (n) noteLine[col - r.c1] = n;
+        }
+        cells.push(line);
+        shown.push(seen);
+        if (this.notes.size) notes.push(noteLine);
+      }
     }
     const noted = notes.some((line) => line.some(Boolean));
     const colStyles = wholeCols ? Array.from({ length: r.c2 - r.c1 + 1 }, (_, j) => this.colStyles.get(r.c1 + j)) : undefined;
     // (past the rows and columns read, the blocks of formatted empty cells there, clipped to what is copied)
     const read: Range = { r1: r.r1, c1: r.c1, r2: last, c2: lastC };
-    const pasts = last >= r.r1 ? rangeMinus(r, read) : [r];
+    // (read sparsely: every block, the cells read included, since their empty cells were not read)
+    const pasts = last >= r.r1 && !sparse ? rangeMinus(r, read) : [r];
     const blocks: RangeStyle[] = [];
     if (wholeCols || wholeRows) {
       for (const past of pasts) {

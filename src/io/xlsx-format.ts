@@ -318,7 +318,28 @@ export function readTable(doc: Document, id: number, query?: string | null, dxfs
   return { table, autoFilter: kid(t, 'autoFilter') };
 }
 
-/** Do two lists of rules cover the same cells in the same order (so the saved copy of our own can be used)? */
-export function sameRules(a: CondFormat[], b: CondFormat[]): boolean {
-  return a.length === b.length && a.every((x, i) => x.rule.kind === b[i].rule.kind && x.ranges.map(rangeName).join(' ') === b[i].ranges.map(rangeName).join(' '));
+/** A rule as Excel's file says it: its cells, its test and its limits, and its look as a dxf. */
+function ruleKey(cf: CondFormat): string {
+  const { look, ...rest } = cf.rule as CfRule & { look?: CfLook };
+  return JSON.stringify([cf.ranges.map(rangeName).join(' '), !!cf.stop, rest, look ? dxfXml(look) : '']);
+}
+
+/** Rules as reading them back from what they are written as gives them (what Excel's file says of them). */
+function asWritten(rules: CondFormat[]): CondFormat[] {
+  const looks: CfLook[] = [];
+  const body = condFormatsXml(rules, (l) => looks.push(l) - 1);
+  const doc = new DOMParser().parseFromString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${body}</worksheet>`, 'application/xml');
+  const colour = (el: Element | null) => { const rgb = el?.getAttribute('rgb'); return rgb && /^[0-9a-f]{6,8}$/i.test(rgb) ? '#' + rgb.slice(-6).toLowerCase() : undefined; };
+  return readCondFormats(doc.documentElement, looks, colour).rules;
+}
+
+/**
+ * Do Excel's rules (`excel`, as read) say what ours (`ours`) say once written, so the saved copy of
+ * our own can be used? Their cells, tests, limits, colors and looks are compared, so a rule
+ * changed in Excel (a threshold, a color) is Excel's.
+ */
+export function sameRules(excel: CondFormat[], ours: CondFormat[]): boolean {
+  if (excel.length !== ours.length) return false;
+  const written = asWritten(ours);
+  return written.length === excel.length && written.every((x, i) => ruleKey(x) === ruleKey(excel[i]));
 }
