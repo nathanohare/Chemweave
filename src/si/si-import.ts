@@ -195,7 +195,8 @@ const notFollowing = (chars: RegExp) => (m: RegExpExecArray, t: string): boolean
 // (\w as rx() reads it: Unicode letters and digits)
 const WORD = /[\p{L}\p{N}_]/u, WORD_POINT = /[\p{L}\p{N}_.]/u;
 
-export const NMR_HEAD = rx('(?:(?P<mass>\\d{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*\\d{1,3}\\s*[A-Z][a-z]?\\s*\\})?\\s*-?\\s*NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
+// (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR")
+export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*[A-Z][a-z]?\\s*\\})?\\s*-?\\s*NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
@@ -226,7 +227,7 @@ const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 export function nucleusOf(report: string): string {
   const m = search(NMR_HEAD, report);
   if (!m) return '';
-  return m.group('mass') ? `${m.group('mass')}${m.group('el')}` : `${m.group('mass2')}${m.group('el2')}`;
+  return m.group('mass') ? `${superToPlain(m.group('mass')!)}${m.group('el')}` : `${m.group('mass2')}${m.group('el2')}`;
 }
 
 function cleanState(textIn: string): string {

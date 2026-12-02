@@ -25,7 +25,8 @@ import type { PdfPages } from './si-import-pdf';
 import { guarded, notAfter } from '../regex-behind';
 
 // a nucleus or another spectrum type named in a header or title
-const NUCLEUS_SRC = String.raw`(?<mass>\d{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*\d{1,3}\s*[A-Z][a-z]?\s*\})?\s*-?\s*NMR\b`;
+// (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR")
+const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?\s*\})?\s*-?\s*NMR\b`;
 const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
@@ -38,6 +39,8 @@ const IR = new RegExp(IR_SRC);
 export const HEADER = guarded(new RegExp(`${TWO_D_SRC}|${NUCLEUS_SRC}|${HPLC_SRC}|${IR_SRC}`, 'i'),
   (m, s) => m.groups!.mass === undefined || m.index === 0 || !/[\w{]/.test(s[m.index - 1]));
 const OWN_TYPES = ['1H', '13C', '19F', '31P', '11B'];
+const SUPERSCRIPT_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const plainDigits = (s: string): string => s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUPERSCRIPT_DIGITS.indexOf(c)));
 
 export const newSpectrum = (kind: ImportedSpectrum['kind'], data: Uint8Array, type: string, extra: Partial<ImportedSpectrum> = {}): ImportedSpectrum =>
   ({ kind, data, type, cid: '', where: '', title: '', how: '', keep: true, shows_structure: false, ...extra });
@@ -46,7 +49,7 @@ export const newSpectrum = (kind: ImportedSpectrum['kind'], data: Uint8Array, ty
 export function typeFromText(text: string): string {
   const m = NUCLEUS.exec(text);
   if (m) {
-    const nucleus = `${m.groups!.mass}${m.groups!.el}`;
+    const nucleus = `${plainDigits(m.groups!.mass)}${m.groups!.el}`;
     return OWN_TYPES.includes(nucleus) ? nucleus : 'Other NMR';
   }
   if (TWO_D.test(text)) return '2D NMR';
@@ -348,7 +351,7 @@ function pairedHeaders(objects: DocObject[], known: Set<string>): Map<DocObject,
 
 /** "1H NMR (CDCl3, 500 MHz)" from a header's pieces of text (as drawn: their own spaces kept). */
 function titleOf(texts: string[]): string {
-  const m = /\d{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?\s*NMR\s*\([^)]*\)/.exec(texts.join(''));
+  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?\s*NMR\s*\([^)]*\)/.exec(texts.join(''));
   return m ? m[0].replace(/\s+/g, ' ').trim() : '';
 }
 
@@ -374,6 +377,10 @@ function settle(spectra: ImportedSpectrum[]): void {
 const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|ent|±|[+−-])\)-|rac-|ent-|\(±\)-)$/;
 const WORDLIKE = /[\w-]/;
 const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
+// a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
+const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
+// a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
+const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?\s*-?\s*NMR\b/;
 
 /**
  * Where compound ID `cid` is written in `text` on its own (found by a plain text search, not a
@@ -387,7 +394,7 @@ function idPlaces(text: string, cid: string): number[] {
     const end = at + cid.length;
     const after = end >= text.length || !WORDLIKE.test(text[end]) || ID_THEN_NUCLEUS.test(text.slice(end));
     const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at));
-    if (after && before) out.push(at);
+    if (after && before && !NUMBERED_BEFORE.test(text.slice(Math.max(0, at - 12), at))) out.push(at);
   }
   return out;
 }
@@ -400,7 +407,7 @@ export function findId(text: string, ids: string[]): string {
     for (const index of idPlaces(text, cid)) {
       const end = index + cid.length;
       // not the nucleus itself ("1H", "13C": an ID "1" or "13" must not match there)
-      if (/^[A-Z][a-z]?\b/.test(text.slice(end)) && /^\d+$/.test(cid)) continue;
+      if ((/^[A-Z][a-z]?\b/.test(text.slice(end)) || NUCLEUS_AFTER.test(text.slice(end))) && /^\d+$/.test(cid)) continue;
       if (!best || index < best[0] || (index === best[0] && cid.length > best[1].length)) best = [index, cid];
     }
   }
