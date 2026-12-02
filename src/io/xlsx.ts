@@ -446,6 +446,8 @@ export interface ModelSheet {
    */
   cfLeftOut?: number[];
   validationsLeftOut?: Validation[];
+  /** Where each of those was among the sheet's rules (the first rule on a cell is the one that holds). */
+  validationsLeftOutAt?: number[];
   tables?: TableDef[];
   charts?: Chart[];
   /** A dashboard sheet: Excel was given a stand-in (charts and cells), this is the dashboard itself. */
@@ -1290,7 +1292,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       drawingXml += `<legacyDrawing r:id="${vid}"/>`;
     }
     const dvOut = standIn ? [] : s.validations.filter((v) => validationUsesChemistry(v, chemFormula));
-    if (dvOut.length) ms.validationsLeftOut = dvOut;
+    if (dvOut.length) { ms.validationsLeftOut = dvOut; ms.validationsLeftOutAt = dvOut.map((v) => s.validations.indexOf(v)); }
     const dvXml = standIn ? '' : validationsXml(s.validations.filter((v) => !dvOut.includes(v)), (f) => excelFunctionNames(f, book.excelPrefixes), longList, book.date1904 ? DAYS_1900_TO_1904 : 0);
     // links (Insert > Link): a place in the workbook as Excel's location, anything else through a relationship
     // (a block of cells with the same link is one hyperlink with a range: Excel holds at most 65,530
@@ -2476,7 +2478,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         return { ...v, value1: same ? typed.text : items.join(', ') };
       });
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
-      for (const v of ms?.validationsLeftOut ?? []) { const back = movedValidation(v, s.name, mover); if (back) dv.push(back); }
+      // (each in its place among the rules, as near as Excel's copy allows)
+      (ms?.validationsLeftOut ?? []).forEach((v, i) => {
+        const back = movedValidation(v, s.name, mover);
+        const at = ms?.validationsLeftOutAt?.[i];
+        if (back) dv.splice(typeof at === 'number' && at >= 0 ? Math.min(at, dv.length) : dv.length, 0, back);
+      });
       if (dv.length) s.setValidations(dv);
       const sparks = readSparklines(ws, s.name, colourOf);
       if (sparks.length) { for (const g of sparks) seenSparkId(g.id); s.setSparklines(sparks); }

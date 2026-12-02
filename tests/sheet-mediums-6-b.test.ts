@@ -58,7 +58,7 @@ describe('what was changed in Excel wins over the saved copy (coordinators #562)
     expect(t.id).toBe(77);
   });
 
-  it('a PivotTable whose value field was renamed in Excel, and one left alone', async () => {
+  it('a PivotTable\'s value field renamed in Excel, kept as ours until then', async () => {
     const wb = new Workbook(['Runs']);
     const s = wb.sheet;
     wb.edit('d', () => {
@@ -76,7 +76,7 @@ describe('what was changed in Excel wins over the saved copy (coordinators #562)
     expect(book.sheets[0].pivots[0].values[0].name).toBe('Total yield');
   });
 
-  it('a conditional formatting limit changed in Excel, and a rule left alone keeping what only our copy says', async () => {
+  it('a conditional formatting limit changed in Excel, the rule kept as ours (a solid bar) until then', async () => {
     const wb = squares();
     // a solid data bar from 0 (Excel's file can't say solid: our copy can)
     wb.edit('cf', () => wb.sheet.setCondFormats([newCondFormat([{ r1: 1, c1: 1, r2: 4, c2: 1 }], { kind: 'bar', color: '#638ec6', gradient: false, min: { type: 'num', value: 0 } })]));
@@ -89,7 +89,7 @@ describe('what was changed in Excel wins over the saved copy (coordinators #562)
     expect(book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'bar', min: { type: 'num', value: 5 } });
   });
 
-  it('a chart\'s title and error bars changed in Excel, and a chart left alone', async () => {
+  it('a chart\'s title and error bars changed in Excel, kept as ours until then', async () => {
     const wb = squares();
     wb.edit('c', () => {
       const c = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 4, c2: 1 }, 'scatter');

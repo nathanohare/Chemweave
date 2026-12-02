@@ -1611,7 +1611,15 @@ export class Sheet {
     // away makes it: only the places that can hold something are read, each row's line as long as
     // its last one, rather than every place of the block; formatted empty cells go as blocks)
     const area = (last - r.r1 + 1) * (lastC - r.c1 + 1);
-    const sparse = (wholeCols || wholeRows) && area > Math.max(50_000, this.cells.size * 4);
+    // (the places a sparse read visits: the cells, and whole lines of the columns and rows with
+    // formatting or a formula of their own; a great many of those (thousands of formatted columns
+    // over thousands of rows) and every place is read as before, rather than a set of tens of millions)
+    let lines = 0;
+    for (const col of this.colDefs.keys()) if (col >= r.c1 && col <= lastC) lines += last - r.r1 + 1;
+    if (!wholeCols) for (const col of this.colStyles.keys()) if (col >= r.c1 && col <= lastC) lines += last - r.r1 + 1;
+    if (!wholeRows) for (const row of this.rowStyles.keys()) if (row >= r.r1 && row <= last) lines += lastC - r.c1 + 1;
+    const places = this.cells.size + this.notes.size + lines;
+    const sparse = (wholeCols || wholeRows) && area > Math.max(50_000, places * 4) && places < 4_000_000;
     if (!sparse) {
       for (let row = r.r1; row <= last; row++) {
         if (this.notes.size) notes.push(Array.from({ length: lastC - r.c1 + 1 }, (_, j) => this.noteAt(row, r.c1 + j)));
