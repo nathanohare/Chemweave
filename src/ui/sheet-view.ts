@@ -2924,7 +2924,8 @@ export class SheetView {
         }
       }, this.place());
       this.metricsKey = '';
-      if (!allSelected && text.trim() && !text.startsWith('=')) this.host.typed?.(e.r, e.c, text.trim());
+      // (a molfile keeps its first lines, a blank title line included: only what follows its end goes)
+      if (!allSelected && text.trim() && !text.startsWith('=')) this.host.typed?.(e.r, e.c, /\nM {2}END\s*$/.test(text) ? text.trimEnd() : text.trim());
     }
     this.host.typing(null);
     this.scroller.focus({ preventScroll: true });

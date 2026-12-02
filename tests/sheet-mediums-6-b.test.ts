@@ -222,7 +222,9 @@ describe('the fixes above, as the reviews of them tried them', () => {
       newCondFormat([{ r1: 1, c1: 0, r2: 4, c2: 0 }], { kind: 'formula', formula: '=b2>5', look: { bold: true } }),
     ]));
     const f = await saved(wb);
-    edit(f, SHEET, (t) => t.replace('<formula>b2&gt;5</formula>', '<formula>B2&gt;5</formula>'));
+    // (Excel's copy has the formula in capitals: written so here too, as Excel saves it, while our
+    // own copy keeps it as typed)
+    expect(text(f, SHEET)).toContain('<formula>B2&gt;5</formula>');
     const s = (await reopen(f)).book.sheets[0];
     expect(s.condFormats[0].rule).toMatchObject({ kind: 'bar', gradient: false });
   });

@@ -900,6 +900,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const own = book.sheets[si];
     /** The sheet's formulas use chemistry (its own names first, then the workbook's). */
     const chemHere = (f: string) => chemFormula(f, own);
+    // (a conditional-format or validation formula, without its =, as Excel saves it: LET's and
+    // LAMBDA's names with _xlpm., newer functions with _xlfn.; @ is how Excel works these out anyway)
+    const ruleFormula = (f: string) => excelFunctionNames(fileFormula(f, false, EXCEL_FUNCTIONS), book.excelPrefixes);
     // a dashboard goes to Excel as a stand-in sheet of charts and cells
     const standIn = own.dashboard ? dashboardStandIn(book, own) : null;
     const s = standIn?.sheet ?? own;
@@ -1231,7 +1234,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     // (rules whose formulas use chemistry stay out of Excel's copy, kept in ours: see cfLeftOut)
     const cfOut = s.condFormats.filter((cf) => cfUsesChemistry(cf, chemHere));
     if (cfOut.length) ms.cfLeftOut = cfOut.map((cf) => cf.id);
-    const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)), (l) => styles.dxf(l));
+    const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)), (l) => styles.dxf(l), ruleFormula);
     const tableIds: string[] = [];
     for (const t of s.tables) {
       tableNo++;
@@ -1349,7 +1352,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     }
     const dvOut = standIn ? [] : s.validations.filter((v) => validationUsesChemistry(v, chemHere));
     if (dvOut.length) { ms.validationsLeftOut = dvOut; ms.validationsLeftOutAt = dvOut.map((v) => s.validations.indexOf(v)); }
-    const dvXml = standIn ? '' : validationsXml(s.validations.filter((v) => !dvOut.includes(v)), (f) => excelFunctionNames(f, book.excelPrefixes), longList, book.date1904 ? DAYS_1900_TO_1904 : 0);
+    const dvXml = standIn ? '' : validationsXml(s.validations.filter((v) => !dvOut.includes(v)), ruleFormula, longList, book.date1904 ? DAYS_1900_TO_1904 : 0);
     // links (Insert > Link): a place in the workbook as Excel's location, anything else through a relationship
     // (a block of cells with the same link is one hyperlink with a range: Excel holds at most 65,530
     // hyperlinks in a worksheet, "Excel specifications and limits", support.microsoft.com)
