@@ -274,8 +274,8 @@ describe('Spectra: a 2-D spectrum of a compound numbered ...1d', () => {
   it('is a 2D NMR spectrum, and a "1D NOESY" is still a 1-D one', () => {
     // (COSY, HSQC, HMBC and HMQC are 2-D experiments, whatever is next to them)
     for (const n of ['1d_HSQC.pdf', '11d_HMBC.pdf', 'S1d_COSY.pdf', '1D_HSQC.pdf', '3a_gCOSY.pdf', '1d_edHSQC.pdf', '3a_NOESY.pdf', '11d_NOESY.pdf']) expect(guessSpectrum(n), n).toBe('2D NMR');
-    // (NOESY, TOCSY and ROESY next to a "1D" marker, before or after, in either case, are 1-D)
-    for (const n of ['3a 1D NOESY.pdf', '3a_1D-TOCSY.pdf', '1D NOESY 2b.pdf', '1d_TOCSY.pdf', '1d_noesy.pdf', '1d tocsy.pdf', '1D_NOESY.pdf', '3a_NOESY_1D.pdf', '3a ROESY-1d.pdf']) expect(guessSpectrum(n), n).toBe('1H');
+    // (NOESY, TOCSY and ROESY next to a capital "1D" marker, before or after, are 1-D)
+    for (const n of ['3a 1D NOESY.pdf', '3a_1D-TOCSY.pdf', '1D NOESY 2b.pdf', '1D_NOESY.pdf', '3a_NOESY_1D.pdf']) expect(guessSpectrum(n), n).toBe('1H');
   });
 });
 
@@ -481,5 +481,11 @@ describe('Live Preview: an SI that compiles to nothing', () => {
     expect(live.empty.hidden).toBe(false);
     expect(live.host.hidden).toBe(true);
     expect(live.shown).toBe('');
+  });
+});
+
+describe('NMR file names: a lowercase 1d is a compound', () => {
+  it('reads a NOESY, TOCSY or ROESY of compound 1d as 2-D', () => {
+    for (const n of ['1d_TOCSY.pdf', '1d_noesy.pdf', '1d tocsy.pdf', '3a ROESY-1d.pdf', '1d-NOESY.pdf']) expect(guessSpectrum(n), n).toBe('2D NMR');
   });
 });
