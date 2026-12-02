@@ -25,12 +25,12 @@ import { cleanBorders } from '../document/para-borders';
 import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
-import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu } from './ooxml';
+import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, emuOf } from './ooxml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { drawingInEmf } from '../render/emf';
-import { BULLETS, BULLET_LIBRARY, LIST_SCHEMES, cleanPara, listInfo, ownSchemeId, type NumFormat } from '../text/paragraphs';
+import { BULLETS, BULLET_LIBRARY, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, type NumFormat } from '../text/paragraphs';
 import { SINGLE, type Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
 import { documentMeasure } from '../text/font-measure';
@@ -1058,28 +1058,22 @@ class DocxReader {
     for (const [cell, w] of inCells) {
       const ps = cell.paras;
       if (!ps) continue;
-      for (let from = 0, k = 0; k < 200; k++) {
-        const info = listInfo(ps);
-        const i = ps.findIndex((q, j) => j >= from && q.list === 'number' && !q.cont && w[j] !== undefined && w[j]! >= 1 && info[j].n !== w[j]);
-        if (i < 0) break;
-        ps[i] = cleanPara({ ...ps[i], startAt: w[i], restart: cellBegan.get(cell)?.has(i) });
-        from = i + 1;
-      }
+      // (counted once through: each item is tried on a copy of the count before it, and a change carries on to the items after it)
+      const counter = new ListCounter();
+      ps.forEach((q, i) => {
+        const now = counter.clone().step(q).n;
+        if (q.list === 'number' && !q.cont && w[i] !== undefined && w[i]! >= 1 && now !== w[i]) ps[i] = cleanPara({ ...q, startAt: w[i], restart: cellBegan.get(cell)?.has(i) });
+        counter.step(ps[i]);
+      });
     }
-    // (each change carries on to the items after it, so the numbers are counted again after each:
-    // only in its own run of list paragraphs, as the count starts again after a paragraph not in a list)
-    const ps = out.map((p) => p.ps);
-    const info = listInfo(ps);
-    for (let i = 0, fixes = 0; i < out.length && fixes < 2000; i++) {
-      const p = out[i];
-      if (!(p.ps.list === 'number' && !p.ps.cont && word[i] !== undefined && word[i]! >= 1 && info[i].n !== word[i])) continue;
-      p.ps = ps[i] = cleanPara({ ...p.ps, startAt: word[i], restart: bodyBegan.has(i) });
-      fixes++;
-      let a = i, b = i + 1;
-      while (a > 0 && ps[a - 1].list) a--;
-      while (b < ps.length && ps[b].list) b++;
-      info.splice(a, b - a, ...listInfo(ps.slice(a, b)));
-    }
+    // (each change carries on to the items after it, which the one count through them does; the count
+    // starts again after a paragraph not in a list)
+    const counter = new ListCounter();
+    out.forEach((p, i) => {
+      const now = counter.clone().step(p.ps).n;
+      if (p.ps.list === 'number' && !p.ps.cont && word[i] !== undefined && word[i]! >= 1 && now !== word[i]) p.ps = cleanPara({ ...p.ps, startAt: word[i], restart: bodyBegan.has(i) });
+      counter.step(p.ps);
+    });
   }
 
   /**
@@ -4327,7 +4321,7 @@ function ownName(pr: Element | null, box: Element): string | null {
 
 /** A group's space (a:xfrm): where it is and how big in its parent's units, and its children's units. */
 function groupSpace(xf: Element | null): { off: { x: number; y: number }; ext: { w: number; h: number }; chOff: { x: number; y: number }; chExt: { w: number; h: number } } {
-  const n = (el: Element | null, k: string) => Number(el?.getAttribute(k) ?? 0) || 0;
+  const n = (el: Element | null, k: string) => emuOf(el?.getAttribute(k)) || 0;
   const off = kid(xf, 'off'), ext = kid(xf, 'ext'), chOff = kid(xf, 'chOff'), chExt = kid(xf, 'chExt');
   const e = { w: n(ext, 'cx'), h: n(ext, 'cy') };
   return { off: { x: n(off, 'x'), y: n(off, 'y') }, ext: e, chOff: chOff ? { x: n(chOff, 'x'), y: n(chOff, 'y') } : { x: 0, y: 0 }, chExt: chExt ? { w: n(chExt, 'cx'), h: n(chExt, 'cy') } : e };
@@ -4355,8 +4349,8 @@ export function groupPictures(group: Element): { found: { pic: Element; x: numbe
       if (n === 'pic') {
         const xf = kid(c, 'spPr', 'xfrm');
         const off = kid(xf, 'off'), ext = kid(xf, 'ext');
-        const x = Number(off?.getAttribute('x') ?? 0) || 0, y = Number(off?.getAttribute('y') ?? 0) || 0;
-        const w = Number(ext?.getAttribute('cx') ?? 0) || 0, h = Number(ext?.getAttribute('cy') ?? 0) || 0;
+        const x = emuOf(off?.getAttribute('x')) || 0, y = emuOf(off?.getAttribute('y')) || 0;
+        const w = emuOf(ext?.getAttribute('cx')) || 0, h = emuOf(ext?.getAttribute('cy')) || 0;
         found.push({ pic: c, x: x * m.kx + m.dx, y: y * m.ky + m.dy, w: w * m.kx, h: h * m.ky });
       } else if (n === 'grpSp' && depth < 20) walk(c, groupSpace(kid(c, 'grpSpPr', 'xfrm')), m, depth + 1);
       else skipped = true;

@@ -204,11 +204,11 @@ export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promi
  * it is, so each group is given a number, shared by all the structures keyed together and written
  * as its "*" atom's isotope ([1*], [2*]): a structure with R1 is then not the same as one with R2,
  * while copies, and the same group written in another label (OR1 and O–R1), still are.
+ * `genericKeys`: shared by calls whose keys are compared (two drawings), so R1 is the same number in both.
  */
-export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols): Promise<Map<number, string>> {
+export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols, genericKeys = new Map<string, number>()): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   const list = [...frags].filter((f) => f.size);
-  const genericKeys = new Map<string, number>();
   const mols = list.map((f) => { const ex = toMolfile(doc, f, '', { genericKeys }); return { molblock: ex.molblock, map: ex.map }; });
   if (!mols.length) return out;
   const res = await analyze(mols).catch(() => null);
@@ -233,4 +233,42 @@ export function nextNumber(doc: Doc, m: Measure): number {
     for (const c of caps) { const k = labelNumber(plainText(doc.captions.get(c.caption!)!.runs)); if (k !== null) max = Math.max(max, k); }
   }
   return max + 1;
+}
+
+/** Each compound label in a drawing with the structures (their atoms) it is under; captions marked to ignore warnings are left out. */
+function labelledStructures(doc: Doc, m: Measure): Map<string, number[][]> {
+  const out = new Map<string, number[][]>();
+  for (const [it, caps] of labelsOf(schemeItems(doc, m), new Set(), doc, doc.style.bondLength)) {
+    for (const c of caps) {
+      const cap = c.caption === undefined ? undefined : doc.captions.get(c.caption);
+      const text = cap && !cap.ignoreWarnings ? plainText(cap.runs).trim() : '';
+      // (only labels with a compound number, 2, 2a or (±)-2: a short caption such as "Me" or "rt" is no label to warn about)
+      if (text && labelNumber(text) !== null && it.atoms.length) out.set(text, [...(out.get(text) ?? []), it.atoms]);
+    }
+  }
+  return out;
+}
+
+/**
+ * The compound labels a drawing about to be pasted (`src`, measured with `mSrc`) shares with the drawing it goes into
+ * where the structures under them are different compounds (their keys, structureKeys, differ), in
+ * the pasted drawing's order. A label under the same compound on both sides is fine; a structure
+ * that can't be read is left out rather than guessed at.
+ */
+export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: Measure, analyze: AnalyzeMols): Promise<string[]> {
+  // (the pasted drawing first: most pastes carry no labels, and the drawing here isn't looked at then)
+  const pasted = labelledStructures(src, mSrc);
+  if (!pasted.size) return [];
+  const here = labelledStructures(doc, m);
+  const shared = [...pasted.keys()].filter((t) => here.has(t));
+  if (!shared.length) return [];
+  const frags = (side: Map<string, number[][]>) => shared.flatMap((t) => side.get(t)!).map((atoms) => new Set(atoms));
+  // (one numbering of R groups for both, so R1 here and R1 pasted are the same group)
+  const generic = new Map<string, number>();
+  const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic), structureKeys(src, frags(pasted), analyze, generic)]);
+  return shared.filter((t) => {
+    const a = new Set(here.get(t)!.map((s) => hereKeys.get(s[0])).filter(Boolean));
+    const b = pasted.get(t)!.map((s) => pastedKeys.get(s[0])).filter(Boolean);
+    return a.size > 0 && b.some((k) => !a.has(k));
+  });
 }
