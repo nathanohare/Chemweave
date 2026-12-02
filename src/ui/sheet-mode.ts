@@ -1375,6 +1375,11 @@ export class SheetMode {
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
     if (!kind) { const b = this.ribbon.querySelector('[data-sh=insert]')!.getBoundingClientRect(); this.insertMenu(b.left, b.bottom + 2); return; }
     const n = kind === 'row' ? Math.min(R.r2, R.r1 + 999) - R.r1 + 1 : Math.min(R.c2, R.c1 + 199) - R.c1 + 1;
+    // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
+    if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
+      this.host.flash('To prevent possible loss of data, Chemweave cannot shift nonblank cells off of the worksheet. Clear or move the cells at the end of the sheet first.', 8000);
+      return;
+    }
     this.edit(kind === 'row' ? 'Insert Sheet Rows' : 'Insert Sheet Columns', (s) => (kind === 'row' ? s.insertRows(R.r1, n) : s.insertCols(R.c1, n)));
   }
 

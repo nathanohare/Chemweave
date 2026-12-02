@@ -1787,6 +1787,20 @@ export class Sheet {
 
   // ---------------------------------------------------------------- inserting and deleting rows and columns
 
+  /**
+   * Would inserting `count` rows or columns at `at` push a cell that holds something (typing, a
+   * structure, a link or a note) off the end of the sheet? Excel refuses such an insert ("To
+   * prevent possible loss of data, Excel cannot shift nonblank cells off of the worksheet"): the
+   * caller asks first. Cells with only a look are not counted, as Excel drops those.
+   */
+  insertLosesData(axis: 'row' | 'col', at: number, count: number): boolean {
+    const first = Math.max(at, (axis === 'row' ? MAX_ROWS : MAX_COLS) - count);
+    const pos = (k: number) => (axis === 'row' ? rowOf(k) : colOf(k));
+    for (const k of this.notes.keys()) if (pos(k) >= first) return true;
+    for (const [k, c] of this.cells) if (pos(k) >= first && (c.input || c.structure || c.link || c.compound)) return true;
+    return false;
+  }
+
   insertRows(at: number, count = 1): void { this.shiftAxis('row', at, count); }
   deleteRows(at: number, count = 1): void { this.shiftAxis('row', at, -count); }
   insertCols(at: number, count = 1): void { this.shiftAxis('col', at, count); }

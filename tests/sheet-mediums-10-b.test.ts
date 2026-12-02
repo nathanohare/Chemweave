@@ -5,16 +5,21 @@
 // take a series from each of two sheets. Every file is built here (nothing made by another
 // program); the chemistry is textbook.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook, type CellBlock } from '../src/sheet/workbook';
+import { rig, stubBrowser } from './review-batch12-harness';
 import { applyAdvancedFilter, pasteSpecial } from '../src/sheet/data-tools';
 import { chartFromRange, chartData } from '../src/sheet/chart';
 import { MAX_ROWS, MAX_COLS } from '../src/sheet/refs';
 import { newTable } from '../src/sheet/table-styles';
 import { queryOfTable, queryTable } from '../src/sheet/query-sheet';
 import type { Query } from '../src/sheet/query';
+
+vi.setConfig({ testTimeout: 60000 });
+beforeEach(() => { stubBrowser(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 
@@ -113,28 +118,73 @@ describe('a chart with a series from each of two sheets with the same range (#49
   });
 });
 
-describe('Insert Column pushing cells past the last column (#270)', () => {
-  it('drops a cell pushed off the right edge instead of wrapping it into the next row', () => {
+describe('Insert Column and Insert Row that would push cells off the sheet (#270)', () => {
+  const edge = () => {
     const wb = new Workbook(['Sheet1']);
     const s = wb.sheet;
-    wb.build(() => {
-      s.setInput(0, MAX_COLS - 1, 'edge');
-      s.setInput(1, 0, 'A2'); s.setInput(1, 1, 'B2'); s.setInput(1, 5, 'F2');
-    });
-    wb.edit('Insert Sheet Columns', () => s.insertCols(3, 2));
-    // (the cell on the edge is gone, as in Excel; the second row's cells keep their own places)
-    expect(s.effectiveInput(0, MAX_COLS - 1)).toBeUndefined();
-    expect([0, 1, 2, 3, 4, 5, 6, 7].map((c) => s.effectiveInput(1, c) ?? '')).toEqual(['A2', 'B2', '', '', '', '', '', 'F2']);
-    expect([0, 1, 2].map((c) => s.effectiveInput(0, c))).toEqual([undefined, undefined, undefined]);
+    wb.build(() => { s.setInput(0, MAX_COLS - 1, 'edge'); s.setInput(1, 0, 'A2'); s.setInput(1, 1, 'B2'); s.setInput(1, 5, 'F2'); });
+    return { wb, s };
+  };
+  const first = (s: Workbook['sheet'], r: number) => [0, 1, 2, 3, 4, 5, 6, 7].map((c) => s.effectiveInput(r, c) ?? '');
+
+  it('says a cell with typing or a note on the last column or row would be lost, and a cell with only a look would not', () => {
+    const { wb, s } = edge();
+    expect(s.insertLosesData('col', 3, 2)).toBe(true);
+    expect(s.insertLosesData('col', 3, 1)).toBe(true);
+    // (the cell must be beyond the columns pushed off: the edge column moves only past the last)
+    expect(s.insertLosesData('col', MAX_COLS - 1, 1)).toBe(true);
+    wb.build(() => { s.setInput(0, MAX_COLS - 1, ''); });
+    expect(s.insertLosesData('col', 3, 2)).toBe(false);
+    wb.build(() => s.setNote(0, MAX_COLS - 2, { text: 'edge' } as never));
+    expect(s.insertLosesData('col', 3, 2)).toBe(true);
+    expect(s.insertLosesData('col', 3, 1)).toBe(false);
+    const rows = new Workbook(['Sheet1']).sheet;
+    rows.setInput(MAX_ROWS - 1, 2, 'last');
+    expect(rows.insertLosesData('row', 0, 1)).toBe(true);
+    expect(rows.insertLosesData('row', 0, 0)).toBe(false);
+    rows.setInput(MAX_ROWS - 1, 2, '');
+    rows.patchStyle({ r1: MAX_ROWS - 1, c1: 2, r2: MAX_ROWS - 1, c2: 2 }, { bold: true });
+    expect(rows.insertLosesData('row', 0, 1)).toBe(false);
   });
 
-  it('keeps a note on the edge from landing on another row\'s cell', () => {
-    const wb = new Workbook(['Sheet1']);
-    const s = wb.sheet;
-    wb.build(() => { s.setInput(1, 1, 'B2'); s.setNote(0, MAX_COLS - 1, { text: 'edge' } as never); });
-    wb.edit('Insert Sheet Columns', () => s.insertCols(0, 2));
-    expect(s.noteAt(1, 1)).toBeUndefined();
-    expect(s.noteAt(1, 0)).toBeUndefined();
+  it('Insert Sheet Columns on a sheet with a cell on the last column is refused, with the reason, and nothing changes', () => {
+    const { mode, wb, flashes, priv } = rig();
+    const s = wb.sheets[0];
+    wb.edit('t', () => { s.setInput(0, MAX_COLS - 1, 'edge'); s.setInput(1, 1, 'B2'); });
+    const undoLabel = wb.undoLabel;
+    mode.view.select({ r1: 0, c1: 1, r2: MAX_ROWS - 1, c2: 1 }, { r: 0, c: 1 });
+    priv.insertCells();
+    expect(flashes.join(' ')).toContain('cannot shift nonblank cells off of the worksheet');
+    expect(s.effectiveInput(0, MAX_COLS - 1)).toBe('edge');
+    expect(s.effectiveInput(1, 1)).toBe('B2');
+    expect(s.effectiveInput(1, 2)).toBeUndefined();
+    expect(wb.undoLabel).toBe(undoLabel);
+  });
+
+  it('Insert Sheet Rows on a sheet with a cell on the last row is refused; clearing it lets the insert through', () => {
+    const { mode, wb, flashes, priv } = rig();
+    const s = wb.sheets[0];
+    wb.edit('t', () => { s.setInput(MAX_ROWS - 1, 0, 'last'); s.setInput(2, 0, 'C1'); });
+    const undoLabel = wb.undoLabel;
+    mode.view.select({ r1: 0, c1: 0, r2: 0, c2: MAX_COLS - 1 }, { r: 0, c: 0 });
+    priv.insertCells();
+    expect(flashes.length).toBe(1);
+    expect(s.effectiveInput(2, 0)).toBe('C1');
+    expect(wb.undoLabel).toBe(undoLabel);
+    wb.edit('t', () => s.setInput(MAX_ROWS - 1, 0, ''));
+    priv.insertCells();
+    expect(flashes.length).toBe(1);
+    expect(s.effectiveInput(3, 0)).toBe('C1');
+  });
+
+  it('a cell with only a look pushed off the edge is dropped, not wrapped into the next row', () => {
+    const { wb, s } = edge();
+    wb.build(() => { s.setInput(0, MAX_COLS - 1, ''); s.patchStyle({ r1: 0, c1: MAX_COLS - 1, r2: 0, c2: MAX_COLS - 1 }, { bold: true }); });
+    expect(s.insertLosesData('col', 3, 2)).toBe(false);
+    wb.edit('Insert Sheet Columns', () => s.insertCols(3, 2));
+    expect(first(s, 1)).toEqual(['A2', 'B2', '', '', '', '', '', 'F2']);
+    expect(s.styleAt(1, 1)?.bold).toBeFalsy();
+    expect(s.styleAt(1, 0)?.bold).toBeFalsy();
   });
 });
 
