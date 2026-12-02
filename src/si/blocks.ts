@@ -88,19 +88,19 @@ function linkSpan(runs: Run[], from: number, to: number, link: string): Run[] {
 
 /** `text` put in at character `index`. */
 function insertAt(runs: Run[], index: number, t: string): Run[] {
-  const out: Run[] = [];
-  let pos = 0, done = false;
-  for (const r of runs) {
-    // (a mention or citation has no text of its own: it is never split, and is kept)
-    if (!done && !r.ref && pos <= index && index <= pos + r.text.length) {
-      const cut = index - pos;
-      out.push(but(r, { text: r.text.slice(0, cut) }), R(t), but(r, { text: r.text.slice(cut) }));
-      done = true;
-    } else out.push(r);
+  // (the last run the place is in or at the end of: so text put in where a mention or citation
+  // stands, as at the ")" after "CDCl₃, @cite{1}", goes after it, not between it and its text)
+  let pos = 0, at = -1;
+  runs.forEach((r, i) => {
+    if (!r.ref && pos <= index && index <= pos + r.text.length) at = i;
     pos += r.text.length;
-  }
-  if (!done) out.push(R(t));
-  return out.filter((r) => r.text || r.ref);
+  });
+  if (at < 0) return [...runs, R(t)].filter((r) => r.text || r.ref);
+  const start = runs.slice(0, at).reduce((n, r) => n + r.text.length, 0);
+  const r = runs[at];
+  const cut = index - start;
+  // (a mention or citation has no text of its own: it is never split, and is kept)
+  return [...runs.slice(0, at), but(r, { text: r.text.slice(0, cut) }), R(t), but(r, { text: r.text.slice(cut) }), ...runs.slice(at + 1)].filter((x) => x.text || x.ref);
 }
 
 // (the mass number may be typed with plain or superscript digits: "1H NMR" or "¹H NMR")

@@ -605,8 +605,9 @@ function agreeYield(manuscript: string, si: string): boolean {
   return theirs.some((x) => sameYield(x, mine[0]));
 }
 
-// (a number with a unit after it, as the scale in "quant. (1 mmol)", is no yield; "92% yield" is one)
-const AMOUNT_UNIT = /^\s*[A-Za-zµμ]/;
+// (a number with an amount's unit after it, as the scale in "quant. (1 mmol)" or a mass "85 mg",
+// is no yield; "92% yield" is one, and so is "85a" or "85 b" with a footnote letter)
+const AMOUNT_UNIT = /^\s*(?:[kmµμun]?mol|[kmµμu]?g|[mµμu]?l|equiv|eq)\.?(?![\p{L}\p{N}])/iu;
 
 /** Where a cell's value is, when it is a single number and no amount with a unit (so the SI's can replace it). */
 function valueAt(cell: TableCell, c: Ctx, col: Col, table: number, row: number, column: number): SiFinding['at'] | undefined {

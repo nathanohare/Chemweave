@@ -32,6 +32,13 @@ describe('Reference import: surnames', () => {
     expect(performance.now() - t0).toBeLessThan(300);
   });
 
+  it('a long run of initials that is no author is read quickly', () => {
+    const t0 = performance.now();
+    // (about half a second for 22 initials before, eight seconds for 26; each two more doubled it)
+    parseReference('A. '.repeat(26) + '1');
+    expect(performance.now() - t0).toBeLessThan(300);
+  });
+
   it('ordinary surnames are read as before', () => {
     // Still, W. C.; Kahn, M.; Mitra, A. J. Org. Chem. 1978, 43, 2923–2925 (flash chromatography)
     const r = parseReference('Still, W. C.; Kahn, M.; Mitra, A. Rapid Chromatographic Technique for Preparative Separations with Moderate Resolution. J. Org. Chem. 1978, 43, 2923–2925.');
@@ -83,6 +90,12 @@ describe('Peak report with a label', () => {
       expect(runs.map((r) => r.ref).filter(Boolean)).toEqual([MENTION + 'c1', CITE + 'r1']);
       expect(runs.map((r) => r.text).join('')).toContain('CDCl3, major isomer)');
     }
+  });
+
+  it('goes after a citation or mention that ends the header\'s parentheses', () => {
+    const runs = nmrSentence({ nucleus: '1H', label: 'A', text: '1H NMR (CDCl3, @cite{r1}) δ 7.26 (s, 1H).' }, { facts: null, helpers: false });
+    const shown = runs.map((r) => r.ref ? '[' + r.ref + ']' : r.text).join('');
+    expect(shown).toContain(`CDCl3, [${CITE}r1], A)`);
   });
 
   it('with no parentheses after the header the label goes in its own', () => {
@@ -212,6 +225,12 @@ describe('Use SI Value with a value in brackets', () => {
   it('never puts the SI\'s yield in place of the scale', () => {
     expect(use('quant. (1 mmol)', '82')).toBeNull();
     expect(use('n.d. (0.5 mmol)', '82')).toBeNull();
+  });
+
+  it('still puts it in place of a yield with a footnote letter, but not of a mass', () => {
+    expect(use('85a', '82')).toBe('82a');
+    expect(use('85 b', '82')).toBe('82 b');
+    expect(use('85 mg', '82')).toBeNull();
   });
 
   it('still puts it in place of a yield in brackets', () => {

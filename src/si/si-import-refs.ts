@@ -131,7 +131,9 @@ const LOW = "a-zß-ÿĀ-ſ'’\\-";
 // and trying them all took seconds on a long hyphenated or accented one.
 const UP_ONLY = 'A-ZÀ-Þ';
 const SURNAME = `(?:(?:van|von|der|de|del|da|di|le|la|du|ten|ter)\\s)*[${UP}](?:[${LOW}]|[${UP_ONLY}][${LOW}]|\\s[${UP}][${LOW}])*`;
-const INITIALS = `(?:[${UP}][a-z]?\\s?\\.\\s?-?\\s?)+`;
+// (each space after an initial's dot can be read one way only: a long run of initials that is no
+// author then fails at once instead of trying every way to split its spaces)
+const INITIALS = `(?:[${UP}][a-z]?\\s?\\.(?:\\s?-\\s?|\\s{1,2})?)+`;
 const AUTHOR_SF = `${SURNAME},\\s?${INITIALS}(?:,?\\s?(?:Jr|Sr|II|III)\\.?)?`;
 const AUTHOR_IF = `${INITIALS}\\s?${SURNAME}(?![.\\w])`;
 const SEP = '(?:\\s?[;,]\\s?(?:and\\s|&\\s)?|\\s(?:and|&)\\s)';
