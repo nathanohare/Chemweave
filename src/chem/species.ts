@@ -15,7 +15,7 @@ import { groupFormula } from './label-tip';
 import { NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
-import { isStepArrow, itemFinder, plainMeasure, schemeItems, type Item } from './reaction';
+import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 
 export interface Species {
@@ -440,6 +440,8 @@ interface Memo {
   moved: boolean;
   /** What the arrows' text was worked out from, besides where the structures are. */
   atoms: number; bonds: number; style: Doc['style']; things: readonly object[];
+  /** The role reach (Settings ▸ Schemes) the arrows' text was worked out with: which text an arrow owns depends on it. */
+  limits: string;
   arrowText: Set<number>;
   read: Map<number, CaptionReading>;
 }
@@ -477,10 +479,12 @@ function arrowCaptions(doc: Doc, m: Measure): Set<number> {
 /** How a text box in this drawing is read. */
 export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReading {
   let s = memo.get(doc);
+  const limits = `${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
+  if (s && s.limits !== limits) s = undefined;
   if (s && s.version !== doc.version && onlyMoved(doc, s)) { s.version = doc.version; s.moved = true; }
   if (!s || s.version !== doc.version || (s.moved && !doc.editing)) {
     s = {
-      version: doc.version, moved: false, atoms: doc.atoms.size, bonds: doc.bonds.size, style: doc.style, things: thingsOf(doc),
+      version: doc.version, moved: false, atoms: doc.atoms.size, bonds: doc.bonds.size, style: doc.style, things: thingsOf(doc), limits,
       arrowText: arrowCaptions(doc, m ?? plainMeasure(doc)), read: new Map(),
     };
     memo.set(doc, s);
