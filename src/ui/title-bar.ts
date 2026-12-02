@@ -186,9 +186,18 @@ function putButtons(): void {
   }
 }
 
+/** The title bar's changes one after another: a second change made while the first is still asking the window to change would otherwise mix its calls in with the first's. */
+let titleBarWork: Promise<void> = Promise.resolve();
+
 /** Put the title bar where it goes. Only the desktop app has one; the web page leaves it alone. */
-export async function placeTitleBar(where: TitleBarPlace): Promise<void> {
+export function placeTitleBar(where: TitleBarPlace): Promise<void> {
   place = where;
+  const run = titleBarWork.then(() => applyTitleBar(where));
+  titleBarWork = run.catch(() => {});
+  return run;
+}
+
+async function applyTitleBar(where: TitleBarPlace): Promise<void> {
   const header = document.querySelector('header');
   document.querySelector('[data-cmd="title-bar-in-menu"]')?.setAttribute('aria-checked', String(where === 'app'));
   if (!isTauri() || !header) return;

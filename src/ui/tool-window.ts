@@ -35,6 +35,17 @@ export class ToolWindow {
   dismissed = false;
   /** The sheet the window was opened on (cells picked on another sheet carry its name). */
   home: string | null = null;
+  /** Asked before OK acts: a problem to show (the window stays open) when what it was opened for is no longer in front. */
+  guard: (() => string | null) | null = null;
+
+  /**
+   * Bind the window to the workbook it was opened for (and the sheet, which may no longer be in front
+   * but must still be there): OK and the buttons that ask `guard` give a problem once another workbook
+   * is shown, or the sheet was deleted.
+   */
+  bind(shown: () => unknown, book: { sheets: readonly unknown[] } | null | undefined, home: unknown = null): void {
+    this.guard = () => (shown() === book && (!home || book?.sheets.includes(home)) ? null : 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.');
+  }
 
   constructor(title: string, cls = '') {
     current?.close();
@@ -192,6 +203,8 @@ export class ToolWindow {
     this.form.addEventListener('submit', async (e) => {
       e.preventDefault();
       this.error(null);
+      const blocked = this.guard?.();
+      if (blocked) { this.error(blocked); return; }
       const problem = await onOk();
       if (typeof problem === 'string') this.error(problem);
       else if (problem !== false) this.close();

@@ -1,0 +1,21 @@
+Fixed: SI Project tables: a column fitting its text keeps a usable width when the typed columns fill the page, a wide picture in a merged cell takes room from the other columns instead of overflowing, and a picture changed in a table cell is measured again instead of keeping the old width.
+Fixed: SI Project tables: a citation next to a word is kept with it when the column is narrowed, and pasting a very tall table no longer slows down with every row.
+Fixed: SI Project Live Preview: a column border dragged in a merged cell, between narrow columns, on the page beside another one or twice before the preview redraws now moves the right widths, and General Information tables no longer offer a border that can't be dragged.
+Fixed: SI Project Live Preview: a change that couldn't be saved is no longer taken for saved, and a column resize made as another project's tab opens is dropped instead of being saved under that project.
+Fixed: SI Project read-only: text boxes can be selected and copied, the ribbon's Copy and Select All work in the rich text boxes, the cover page's buttons lock when a project becomes read-only while open, and Manuscript Check, Manage References, Page Setup and Styles open.
+Fixed: SI Project: Insert Spectra, Insert Files and Add NMR Report add their field only once the files are chosen, as one step of Undo, and keep the reports a new NMR field starts with.
+Fixed: SI Project cover page: the Extra text and General Information are saved again when a save failed, instead of being skipped as already saved.
+Fixed: SI Project: Keep Source Formatting keeps a pasted table's empty first cell, a Custom width cleared on an older project's figure goes back to the picture's own size, a far-out crop of a small picture keeps its last pixel, and a drawing that can't be saved no longer leaves the command waiting.
+Fixed: SI Project: the HRMS calculation line shows an isotope's mass number as a superscript, a ²⁹Si spectrum file is no longer taken for a proton spectrum, and an NMR range written with a minus sign is one range.
+Fixed: SI Project: Undo no longer takes away a file whose earlier contents could not be read, and replacing a long field in the Live Preview no longer freezes it.
+Fixed: SI Project: a project file too big for the web version, or a Word file with parts said to be huge, is refused before anything is unpacked, a web project with more files than the desktop app can open is refused when saving (one over what the web version can open again is saved, with a warning that it can't be reopened there), and an mzML file with its array settings in a group at the top is read.
+Fixed: SI Project import: a field the compound already has partly typed (a yield with only the percent) is kept, and an oversized HRMS formula no longer hangs the isotope pattern.
+Fixed: SI Project manuscript check: text read from a Word figure honors its centering and half-turn rotation.
+Fixed: SI Project: a flag, comment, dismissed finding or deletion made with no user name set says "Unnamed" instead of recording a blank name.
+Fixed: SI Project Live Preview: dragging a column border on a table set to AutoFit Window or shrunk to the text now moves it from the widths shown, and a column is held to the narrowest width instead of the drag being dropped.
+Fixed: SI Project tables: typed columns that leave less than the narrowest columns need no longer squeeze the others to nothing, and a table shrunk to the text stays inside it.
+Fixed: SI Project: a spectrum file named like a compound number (2h_IR.pdf, 2H-chromene IR.pdf) is no longer taken for a deuterium NMR spectrum.
+Fixed: SI Project: a Word paragraph pasted with Keep Source Formatting no longer starts with a stray tab, and a drawing in a table cell no longer slows AutoFit down.
+Fixed: SI Project: a failed save of an NMR report's text, a compound's references, an X-ray caption, a table cell or a scheme's conditions is tried again when the box is left.
+Fixed: Isotope pattern: an absurd atom count in the Analysis panel or a spreadsheet no longer hangs the app.
+Fixed: SI Project: a Word file too large to read says so instead of "damaged or locked", and Undo followed by Redo no longer deletes a file that could not be read while it was put back.

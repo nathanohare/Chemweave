@@ -5,15 +5,18 @@
 // tables, pictures, footnotes and endnotes, links, and the page's size and margins from
 // styles.xml. What ODT can't hold of ours (live fields, citations) is saved as the text it shows.
 
-import { strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import { strFromU8, strToU8, zipSync } from 'fflate';
 import * as rt from '../richtext';
+import { decideEverywhere } from '../document/revisions';
+import { CROP_PICTURE_NOTE, croppedPart, cuts } from './rtf';
+import { fromDataUrl } from '../render/images';
 import type { Contents, Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/document';
 import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
-import { isCovered } from '../table';
+import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf } from './min-max';
 
 const NS = {
@@ -118,7 +121,12 @@ class OdtReader {
   private warnings = new Set<string>();
   private page: Partial<DocText['page']> = {};
 
-  constructor(private files: Record<string, Uint8Array>) {}
+  /** Saved here (its meta.xml names this program as its generator): its tables as wide as they were made. */
+  private own: boolean;
+
+  constructor(private files: Record<string, Uint8Array>) {
+    this.own = !!files['meta.xml'] && /<meta:generator>Chemweave<\/meta:generator>/.test(strFromU8(files['meta.xml']));
+  }
 
   read(): { doc: DocText; warnings: string[] } {
     const parse = (name: string) => (this.files[name] ? new DOMParser().parseFromString(strFromU8(this.files[name]), 'application/xml') : null);
@@ -163,7 +171,8 @@ class OdtReader {
         const w = attr(kid(s, 'table-column-properties'), 'style', 'column-width');
         if (w) this.columnWidths.set(name, w);
       }
-      this.styles.set(name, {
+      // (by family as well as name: a paragraph style and a text style may share a name, ODF 1.3 Part 3 §16.2)
+      this.styles.set(styleKey(family, name), {
         name, family, parent: attr(s, 'style', 'parent-style-name') ?? undefined, display: attr(s, 'style', 'display-name') ?? undefined,
         text: textProps(kid(s, 'text-properties'), this.fonts), para: paraProps(kid(s, 'paragraph-properties')), listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
       });
@@ -190,17 +199,17 @@ class OdtReader {
   }
 
   /** A style's look with what it inherits (its parents', nearest last). */
-  private resolved(name: string | null | undefined): { text: TextProps; para: ParaProps; heading?: string; list?: string } {
-    const key = name ?? '';
+  private resolved(name: string | null | undefined, family: 'paragraph' | 'text'): { text: TextProps; para: ParaProps; heading?: string; list?: string } {
+    const key = styleKey(family, name ?? '');
     let got = this.resolvedCache.get(key);
-    if (!got) { got = this.resolve(name); this.resolvedCache.set(key, got); }
+    if (!got) { got = this.resolve(name, family); this.resolvedCache.set(key, got); }
     return got;
   }
 
-  private resolve(name: string | null | undefined): { text: TextProps; para: ParaProps; heading?: string; list?: string } {
+  private resolve(name: string | null | undefined, family: 'paragraph' | 'text'): { text: TextProps; para: ParaProps; heading?: string; list?: string } {
     const chain: OdStyle[] = [];
-    let cur = name ? this.styles.get(name) : undefined;
-    for (let n = 0; cur && n < 20; n++) { chain.unshift(cur); cur = cur.parent ? this.styles.get(cur.parent) : undefined; }
+    let cur = name ? this.styles.get(styleKey(family, name)) : undefined;
+    for (let n = 0; cur && n < 20; n++) { chain.unshift(cur); cur = cur.parent ? this.styles.get(styleKey(family, cur.parent)) : undefined; }
     const out = { text: {} as TextProps, para: {} as ParaProps, heading: undefined as string | undefined, list: undefined as string | undefined };
     for (const s of chain) {
       Object.assign(out.text, s.text);
@@ -217,7 +226,9 @@ class OdtReader {
         case 'p': case 'h': this.paragraph(el, ctx, into); break;
         case 'list': {
           const style = attr(el, 'text', 'style-name');
-          const kind: 'bullet' | 'number' = (style ? this.listKinds.get(style) : undefined) ?? ctx.list?.kind ?? 'bullet';
+          // (a list with no list style of its own takes its surrounding list's, else the one its
+          // paragraphs' style names, style:list-style-name: ODF 1.3 Part 3 §19.880 text:style-name, §19.509)
+          const kind: 'bullet' | 'number' = (style ? this.listKinds.get(style) : undefined) ?? ctx.list?.kind ?? this.paraListKind(el) ?? 'bullet';
           const level = ctx.list ? ctx.list.level + 1 : 0;
           for (const item of kids(el)) {
             if (item.localName !== 'list-item' && item.localName !== 'list-header') continue;
@@ -239,8 +250,20 @@ class OdtReader {
     }
   }
 
+  /** The list kind the style of a list's first item paragraph that names one gives, if any. */
+  private paraListKind(list: Element): 'bullet' | 'number' | undefined {
+    for (const item of kids(list)) {
+      if (item.localName !== 'list-item' && item.localName !== 'list-header') continue;
+      const p = kids(item).find((k) => k.localName === 'p' || k.localName === 'h');
+      const named = p ? this.resolved(attr(p, 'text', 'style-name'), 'paragraph').list : undefined;
+      const kind = named ? this.listKinds.get(named) : undefined;
+      if (kind) return kind;
+    }
+    return undefined;
+  }
+
   private paragraph(el: Element, ctx: { list: { kind: 'bullet' | 'number'; level: number; cont?: boolean } | null }, into?: { runs: TextRun[]; paras: ParaStyle[] }): void {
-    const look = this.resolved(attr(el, 'text', 'style-name'));
+    const look = this.resolved(attr(el, 'text', 'style-name'), 'paragraph');
     const level = el.localName === 'h' ? Number(attr(el, 'text', 'outline-level') ?? '1') : 0;
     const style = level ? headingId(level) : look.heading;
     const p = look.para;
@@ -297,7 +320,7 @@ class OdtReader {
       if (n.nodeType !== 1) continue;
       const c = n as Element;
       switch (c.localName) {
-        case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name')).text) }, out, link, cell); break;
+        case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name'), 'text').text) }, out, link, cell); break;
         case 'a': this.inline(c, look, out, attr(c, 'xlink', 'href') ?? undefined, cell); break;
         // (a damaged file can ask for any number of spaces: a thousand is more than any page holds)
         case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, Math.max(1, Number(attr(c, 'text', 'c') ?? '1')))) }); break;
@@ -335,10 +358,13 @@ class OdtReader {
     const colEls: Element[] = [];
     const collect = (e: Element) => { for (const k of kids(e)) { if (k.localName === 'table-column') colEls.push(k); else if (/^table-(header-)?columns$|^table-column-group$/.test(k.localName)) collect(k); } };
     collect(el);
+    // (no wider than Word's 63 columns, whatever a repeat count says; a table saved here, which
+    // sets out each of its columns, as wide as it was made)
+    const MAX_COLS = tableColumnLimit(this.own, colEls.length);
     for (const c of colEls) {
       const name = attr(c, 'table', 'style-name');
       const w = points(name ? this.columnWidths.get(name) : null);
-      const rep = Math.min(64, Number(attr(c, 'table', 'number-columns-repeated') ?? '1'));
+      const rep = Math.min(MAX_COLS - cols.length, Number(attr(c, 'table', 'number-columns-repeated') ?? '1') || 1);
       for (let i = 0; i < rep; i++) cols.push(w ?? 72);
     }
     const rows: TableCell[][] = [];
@@ -346,19 +372,51 @@ class OdtReader {
     const rowEls: { el: Element; head: boolean }[] = [];
     const collectRows = (e: Element, h: boolean) => { for (const k of kids(e)) { if (k.localName === 'table-row') rowEls.push({ el: k, head: h }); else if (k.localName === 'table-header-rows') collectRows(k, true); else if (k.localName === 'table-rows' || k.localName === 'table-row-group') collectRows(k, h); } };
     collectRows(el, false);
-    for (const r of rowEls) {
+    // (a cell or row written once for several the same, number-columns-repeated and number-rows-repeated,
+    // ODF 1.3 Part 3 §19.675 and §19.678: each one put in, up to as many as a table here holds)
+    const repeat = (e: Element, what: 'columns' | 'rows') => Math.max(1, Math.floor(Number(attr(e, 'table', `number-${what}-repeated`) ?? '1')) || 1);
+    // (empty rows repeated after the last with anything in it, as a spreadsheet writes the rest of
+    // its sheet, are left out: an empty row written once is kept)
+    const filled = (e: Element) => !!e.textContent?.trim() || e.getElementsByTagNameNS('*', 'frame').length > 0;
+    let last = rowEls.length - 1;
+    while (last >= 0 && repeat(rowEls[last].el, 'rows') > 1 && !filled(rowEls[last].el)) last--;
+    // (no more than a million cells, every row filled out to the widest so far: rows past that are
+    // left out, and said so)
+    let widest = cols.length;
+    // (and no more than so much text in all, counting each repeated copy: a few bytes repeating a
+    // long cell a million times would otherwise fill memory)
+    let room = MAX_TABLE_TEXT;
+    for (const r of rowEls.slice(0, last + 1)) {
+      if (rows.length >= rowsWithin(widest)) { this.warnings.add(LONG_TABLE_NOTE); break; }
+      if (room <= 0) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
       for (const c of kids(r.el)) {
-        if (c.localName === 'covered-table-cell') { row.push({ runs: [{ text: '' }] }); continue; }
+        // (cells past the last column left out: said so when they hold anything)
+        if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(wideTableNote(MAX_COLS)); continue; }
+        const times = Math.min(repeat(c, 'columns'), MAX_COLS - row.length);
+        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); continue; }
         if (c.localName !== 'table-cell') continue;
         const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
         this.blocks(kids(c), { list: null }, inner);
         const span = Number(attr(c, 'table', 'number-columns-spanned') ?? '1');
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
-        row.push({ runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
+        const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
+        const size = JSON.stringify(cell).length;
+        const fit = Math.max(1, Math.min(times, Math.floor(room / size)));
+        if (fit < times) this.warnings.add(LONG_TEXT_TABLE_NOTE);
+        for (let i = 0; i < fit; i++) row.push(i ? structuredClone(cell) : cell);
+        room -= fit * size;
       }
-      if (r.head) head++;
-      rows.push(row);
+      widest = Math.max(widest, row.length);
+      const weight = Math.max(1, JSON.stringify(row).length);
+      const byText = 1 + Math.max(0, Math.floor(room / weight));
+      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText));
+      if (times < repeat(r.el, 'rows')) this.warnings.add(times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
+      room -= Math.max(0, times - 1) * weight;
+      for (let i = 0; i < times; i++) {
+        if (r.head) head++;
+        rows.push(i ? structuredClone(row) : row);
+      }
     }
     const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
     while (cols.length < n) cols.push(72);
@@ -367,6 +425,14 @@ class OdtReader {
   }
 
 }
+
+/** The most text (as characters of its cells' data) a table read here holds, every repeated copy counted. */
+const MAX_TABLE_TEXT = 64_000_000;
+/** Said when a table's rows past MAX_TABLE_TEXT were left out. */
+const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
+
+/** A style's key: its family and name (styles of different families may share a name). */
+const styleKey = (family: string, name: string): string => `${family}\u0000${name}`;
 
 /** What a style sets (a switch set off as unset, so it overrides the paragraph style's), leaving out what it doesn't set. */
 function cleanText(t: TextProps): rt.RunStyle {
@@ -406,9 +472,18 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 
 // ---------------------------------------------------------------- writing
 
+/** Said when a picture whose data can't be read is left out of a saved OpenDocument file. */
+export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left out.';
+
 export interface OdtDeps {
   /** A drawing's picture: PNG bytes and its size in points. */
   picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
+  /** The part of a cropped picture left, as PNG; without it (or when it fails) a cropped picture is left out, never saved whole. */
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
+  /** An SVG picture as PNG, of this many pixels: a cropped SVG picture is drawn as PNG before it is cut down. */
+  svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** Told what was left out of the file (each note once), to say so when it is saved. */
+  warn?(note: string): void;
 }
 
 // (characters XML 1.0 can't hold are dropped, as in the Office files)
@@ -442,8 +517,8 @@ class OdtWriter {
     if (r.strike) p.push('style:text-line-through-style="solid"');
     if (r.sub) p.push('style:text-position="sub 58%"');
     if (r.sup) p.push('style:text-position="super 58%"');
-    if (r.color) p.push(`fo:color="${r.color}"`);
-    if (r.highlight) p.push(`fo:background-color="${r.highlight}"`);
+    if (r.color) p.push(`fo:color="${esc(r.color)}"`);
+    if (r.highlight) p.push(`fo:background-color="${esc(r.highlight)}"`);
     if (r.smallCaps) p.push('fo:font-variant="small-caps"');
     if (r.allCaps) p.push('fo:text-transform="uppercase"');
     if (!p.length) return null;
@@ -501,11 +576,18 @@ class OdtWriter {
       return `<text:note text:id="ftn${r.obj}" text:note-class="${o.end ? 'endnote' : 'footnote'}"><text:note-citation/><text:note-body>${body}</text:note-body></text:note>`;
     }
     if (o.kind === 'picture') {
-      const m = /^data:image\/(png|jpeg|jpg|gif|svg\+xml);base64,(.*)$/i.exec(o.src);
-      if (!m) return '';
-      const bin = atob(m[2]);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      // base64 or not, with or without parameters such as ;charset=utf-8 (a failed PDF page's stand-in has both)
+      let got: { mime: string; bytes: Uint8Array };
+      try { got = fromDataUrl(o.src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
+      const m = /^image\/(png|jpeg|jpg|gif|svg\+xml)$/i.exec(got.mime);
+      if (!m) { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
+      const bytes = got.bytes;
+      // cropped: only the part shown goes in the file (fo:clip would keep the rest in it, to be uncropped by anyone)
+      if (cuts(o.crop)) {
+        const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps);
+        if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
+        return this.image(part, 'png', o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
+      }
       return this.image(bytes, m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg'), o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
     }
     if (o.kind === 'drawing' && this.deps.picture) {
@@ -612,7 +694,7 @@ class OdtWriter {
     const t = this.t;
     const text = (s: ReturnType<typeof styleOf>) => {
       this.fonts.add(s.font);
-      return `<style:text-properties style:font-name="${esc(s.font)}" fo:font-size="${pt(s.size)}"${s.bold ? ' fo:font-weight="bold"' : ''}${s.italic ? ' fo:font-style="italic"' : ''}${s.color ? ` fo:color="${s.color}"` : ''}/>`;
+      return `<style:text-properties style:font-name="${esc(s.font)}" fo:font-size="${pt(s.size)}"${s.bold ? ' fo:font-weight="bold"' : ''}${s.italic ? ' fo:font-style="italic"' : ''}${s.color ? ` fo:color="${esc(s.color)}"` : ''}/>`;
     };
     const named = (name: string, display: string, s: ReturnType<typeof styleOf>, extra = '') =>
       `<style:style style:name="${name}" style:display-name="${esc(display)}" style:family="paragraph" style:parent-style-name="Standard"${extra}>${text(s)}</style:style>`;
@@ -647,6 +729,8 @@ function nsDecl(): string {
 
 /** The document as an OpenDocument text. */
 export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Array> {
+  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here)
+  t = decideEverywhere(t, true);
   const w = new OdtWriter(t, deps);
   const body = await w.body();
   const styles = w.stylesXml();
@@ -667,18 +751,12 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   ]);
 }
 
-/** A zip of files in this order, each compressed or stored as it is. */
+/** A zip of files in this order, each compressed or stored as it is. Every entry's sizes are in its
+ *  local header, with no data descriptor: LibreOffice refuses an OpenDocument file whose first entry,
+ *  the stored mimetype, uses one (ODF 1.3 Part 2, §3.3: the mimetype is "not compressed" and
+ *  readers find the media type at a fixed offset). */
 export function zipFiles(files: [string, Uint8Array, boolean][]): Uint8Array {
-  const chunks: Uint8Array[] = [];
-  const zip = new Zip((err, data) => { if (err) throw err; chunks.push(data); });
-  for (const [name, data, squeeze] of files) {
-    const f = squeeze ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
-    zip.add(f);
-    f.push(data, true);
-  }
-  zip.end();
-  const out = new Uint8Array(chunks.reduce((a, c) => a + c.length, 0));
-  let at = 0;
-  for (const c of chunks) { out.set(c, at); at += c.length; }
-  return out;
+  const entries: Record<string, [Uint8Array, { level: 0 | 6 }]> = {};
+  for (const [name, data, squeeze] of files) entries[name] = [data, { level: squeeze ? 6 : 0 }];
+  return zipSync(entries);
 }

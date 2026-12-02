@@ -196,7 +196,8 @@ export function untokenize(tokens: Token[]): string {
 
 export type Node =
   | { t: 'num'; v: number }
-  | { t: 'str'; v: string }
+  /** Text; `missing` marks an empty argument slot, as in ROUND(A1,), which is worked out as "" but counts as left out (unlike a written ""). */
+  | { t: 'str'; v: string; missing?: true }
   | { t: 'bool'; v: boolean }
   | { t: 'err'; v: string }
   | { t: 'ref'; v: RefToken; i?: number }
@@ -259,8 +260,8 @@ export function parseFormula(text: string): Node {
     const args: Node[] = [];
     if (peek()?.t === ')') { p++; return args; }
     for (;;) {
-      // an empty argument (as in ROUND(A1,)) counts as nothing
-      if (peek()?.t === ',' || peek()?.t === ')') args.push({ t: 'str', v: '' });
+      // an empty argument (as in ROUND(A1,)) counts as nothing; a written "" is text, not a left-out argument
+      if (peek()?.t === ',' || peek()?.t === ')') args.push({ t: 'str', v: '', missing: true });
       else args.push(expr(1));
       const sep = toks[p++];
       if (sep?.t === ')') break;
@@ -449,11 +450,17 @@ export function adjustRef(r: RefToken, home: string, ch: SheetChange): RefToken 
   // a block typed backwards (A10:A5) is the same block put in order
   if (r.b && pos(r.a) > pos(r.b)) r = { ...r, a: set(r.a, pos(r.b)), b: set(r.b, pos(r.a)) };
   if (ch.count > 0) {
+    // (as Excel does: a cell pushed off the sheet's last row or column becomes #REF!, and a block's far end stops at the edge)
+    const limit = (ch.axis === 'row' ? MAX_ROWS : MAX_COLS) - 1;
     const shift = (c: CellRef) => (pos(c) >= ch.at ? set(c, pos(c) + ch.count) : c);
-    if (r.kind === 'cell') return { ...r, a: shift(r.a) };
+    if (r.kind === 'cell') {
+      const a = shift(r.a);
+      return pos(a) > limit ? { ...r, broken: true } : { ...r, a };
+    }
     // a block grows when rows go in below its first row
-    const a = r.a, b = r.b!;
-    return { ...r, a: shift(a), b: pos(b) >= ch.at ? set(b, pos(b) + ch.count) : b };
+    const a = shift(r.a), b = r.b!;
+    if (pos(a) > limit) return { ...r, broken: true };
+    return { ...r, a, b: pos(b) >= ch.at ? set(b, Math.min(limit, pos(b) + ch.count)) : b };
   }
   const n = -ch.count, end = ch.at + n - 1;
   if (r.kind === 'cell') {
@@ -492,6 +499,11 @@ export function moveRefs(text: string, home: string, sheet: string, block: { r1:
 /** A formula's references that name no sheet, made to name this one (a formula cut and pasted onto another sheet keeps pointing where it did). */
 export function qualifyRefs(text: string, sheet: string): string {
   return mapRefs(text, (r) => (r.sheet === undefined ? { ...r, sheet } : r));
+}
+
+/** A formula after a sheet is deleted: what it pointed at on that sheet is #REF! (a new sheet of the same name is not what it meant). */
+export function breakSheetInFormula(text: string, name: string): string {
+  return mapRefs(text, (r) => (r.sheet !== undefined && r.sheet.toLowerCase() === name.toLowerCase() && !r.broken ? { ...r, broken: true } : r));
 }
 
 /** Rename a sheet in a formula's references. */

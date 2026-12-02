@@ -53,6 +53,8 @@ export interface NetGeo {
 }
 
 const MAX_LOOPS = 12;
+/** Most species visited while looking for the loops (see readNet). */
+const MAX_WALK = 20000;
 
 /**
  * Read the loops and branches that `links` make between `n` species. `meshes` names the pairs of
@@ -98,10 +100,14 @@ export function readNet(n: number, links: NetLink[], geo?: NetGeo, meshes?: [num
   const out: number[][] = Array.from({ length: n }, () => []);
   for (const li of coreLinks) out[links[li].from].push(li);
   const loops: NetLoop[] = [];
+  // (a bound on the walk: steps that branch and join again without closing loops have paths
+  // without number, and a cycle of loops never needs more than a few thousand)
+  let budget = MAX_WALK;
   for (const start of core) {
     const pathNodes: number[] = [start], pathLinks: number[] = [];
     const on = new Set([start]);
     const walk = (at: number): boolean => {
+      if (--budget < 0) return false;
       for (const li of out[at]) {
         const to = links[li].to;
         if (to === start) {
@@ -118,6 +124,8 @@ export function readNet(n: number, links: NetLink[], geo?: NetGeo, meshes?: [num
     if (!walk(start)) return null;
   }
   if (!loops.length) return null;
+  // every species left is on a loop (a step on its own, apart from the loops, is no branch of them)
+  if (core.some((v) => !loops.some((lp) => lp.nodes.includes(v)))) return null;
   // every step left is part of a loop, and the loops are no more than the steps can make by themselves
   const uses = new Map<number, number>();
   for (const lp of loops) for (const li of lp.links) uses.set(li, (uses.get(li) ?? 0) + 1);

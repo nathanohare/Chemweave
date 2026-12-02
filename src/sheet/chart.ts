@@ -11,7 +11,8 @@
 
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
-import { Range, colName, quoteSheet, keyOf } from './refs';
+import { Range, colName, quoteSheet, keyOf, parseCellRef } from './refs';
+import { readsAsFormula } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
 import type { FitKind } from './fit';
@@ -261,14 +262,18 @@ export function seenChartId(id: number): void {
 }
 export const newChartId = (): number => nextChartId++;
 
-/** Do two charts chart the same cells the same way (so our own copy of a chart can stand in for Excel's)? */
-export function sameChartData(a: Chart, b: Chart): boolean {
+/**
+ * Do two charts chart the same cells the same way (so our own copy of a chart can stand in for Excel's)?
+ * `fitOf` says which fits count as the same: by default only the same kind, but a chart read back from
+ * Excel has Excel's trendline in place of a chemistry fit (xlsx-chart.ts excelFitKind).
+ */
+export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => string = (f) => f?.kind ?? ''): boolean {
   // a chart of levels goes to Excel as bars of the same cells (xlsx-chart.ts): Excel draws no
   // Sankey chart or decomposition tree, and can't drill into a treemap
   const kindOf = (k: ChartKind) => (k === 'bar' || hasLevels(k) ? 'column' : k);
   if (kindOf(a.kind) !== kindOf(b.kind) || a.series.length !== b.series.length) return false;
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
-  return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && !!s.fit === !!b.series[i].fit && (s.fit?.kind ?? '') === (b.series[i].fit?.kind ?? ''));
+  return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && fitOf(s.fit) === fitOf(b.series[i].fit));
 }
 
 /** A reference to a block of cells on a sheet, as a chart keeps it ("=Sheet1!$B$2:$B$9"). */
@@ -545,9 +550,18 @@ export function niceTicks(lo: number, hi: number, want = 5, step?: number): { mi
 
 /** Ticks for a log axis: the powers of ten covering the range. */
 export function logTicks(lo: number, hi: number): { min: number; max: number; ticks: number[] } {
-  const a = Math.floor(Math.log10(Math.max(lo, 1e-300))), b = Math.ceil(Math.log10(Math.max(hi, 1e-300)));
+  // (a cell can hold Infinity: the range is that of the numbers there are, so an end that is not a number takes the other's value)
+  const ok = (x: number) => Number.isFinite(x) && x > 0;
+  if (!ok(hi)) hi = ok(lo) ? lo : 10;
+  if (!ok(lo)) lo = hi;
+  const a = Math.floor(Math.log10(Math.max(lo, 1e-300))), b = Math.ceil(Math.log10(hi));
+  // a very wide range (1e-300 to 1e300) is labeled at every few powers, not at hundreds of them
+  const step = Math.max(1, Math.ceil((Math.max(b, a + 1) - a) / 30));
   const ticks: number[] = [];
-  for (let e = a; e <= Math.max(b, a + 1); e++) ticks.push(Math.pow(10, e));
+  for (let e = a; e < Math.max(b, a + 1) + step; e += step) {
+    ticks.push(Math.pow(10, Math.min(e, 308)));
+    if (e >= Math.max(b, a + 1)) break;
+  }
   return { min: ticks[0], max: ticks[ticks.length - 1], ticks };
 }
 
@@ -596,4 +610,19 @@ export function titleWithLook(t: { title?: string; titleRuns?: TitleRun[] }, loo
 export function retitle(was: { title?: string; titleRuns?: TitleRun[] }, typed: string): { title?: string; titleRuns?: TitleRun[] } {
   if (typed.trim() === (was.title ?? '').trim()) return { title: was.title, titleRuns: was.titleRuns };
   return { title: typed.trim() || undefined, titleRuns: undefined };
+}
+
+/**
+ * Whether a series name typed in Add Series means a cell (=B2, $C$10, A1) rather than the name
+ * itself. C10, CO2 and B2 are both: such text is a cell only when written with = or $, when it
+ * can't be read as a chemical formula, or when that cell has something in it (`filled`, by
+ * 0-based row and column); otherwise it is the name as typed.
+ */
+export function seriesNameIsCell(text: string, filled: (row: number, col: number) => boolean): boolean {
+  const t = text.trim();
+  const bare = t.replace(/^=/, '');
+  const ref = parseCellRef(bare);
+  if (!ref) return false;
+  if (t.startsWith('=') || bare.includes('$') || !readsAsFormula(bare)) return true;
+  return filled(ref.row, ref.col);
 }

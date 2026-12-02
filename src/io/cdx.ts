@@ -635,17 +635,33 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
       break;
     }
     case 'bits16': case 'bits8': {
-      let bits = 0;
+      let bits = 0, plain = false;
       for (const word of v.split(/\s+/)) {
         const x = p.values![word];
+        // "Plain" beside other words (an OvalType of "Plain Dashed") adds no bit, where the property
+        // has no name for 0: the other words are kept, and "Plain" alone is still written as nothing
+        if (x === undefined && word === 'Plain') { plain = true; continue; }
         if (x === undefined) return null;
         bits |= x;
       }
+      if (plain && !bits) return null;
       if (p.kind === 'bits8') b.u8(bits); else b.u16(bits);
       break;
     }
   }
   return b.done();
+}
+
+/**
+ * A CDXML colour-table channel (0 to 1) as CDX's 16-bit number. One on the 8-bit grid, as far as
+ * four decimals hold it (older Chemweave builds wrote 0.4980 for 127: 0.00005 x 255 is under 0.015),
+ * goes as that 8-bit value x 257 (127 is 0x7F7F), so ChemDraw reads the same shade; any other keeps
+ * its 16 bits.
+ */
+function channel16(x: number): number {
+  const v = Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
+  const k = Math.round(v * 255);
+  return Math.abs(v * 255 - k) <= 0.015 ? k * 257 : Math.round(v * 65535);
 }
 
 function writeProp(out: Bytes, tag: number, data: ArrayLike<number>): void {
@@ -710,13 +726,16 @@ function writeText(out: Bytes, t: Element): void {
   const text = parts.join('');
   for (const wide of [false, true]) {
     const b = new Bytes();
-    b.u16(runs.length);
+    // a run's start is a 16-bit offset (CDX SDK, Text: "UINT16 starting offset"): a run starting past
+    // 65,535 can't be placed, so it joins the run before it rather than start at a wrapped offset
+    const starts: number[] = [];
     let at = 0;
-    parts.forEach((part, i) => {
-      b.u16(at);
-      b.bytes(styles[i]);
-      at += wide ? utf8.encode(part).length : [...part].length;
-    });
+    for (const part of parts) {
+      if (!starts.length || at <= 0xffff) starts.push(at);
+      at += wide ? utf8.encode(part).length : encode1252(part).length;
+    }
+    b.u16(starts.length);
+    starts.forEach((start, i) => { b.u16(start); b.bytes(styles[i]); });
     b.bytes(wide ? utf8.encode(text.replace(/\n/g, '\r')) : encode1252(text));
     writeProp(out, wide ? TAG_UTF8_TEXT : TAG_TEXT, b.done());
   }
@@ -784,7 +803,7 @@ export function cdxmlToCdx(xml: string): Uint8Array {
       const colors = kids(c).filter((k) => k.nodeName === 'color');
       const b = new Bytes();
       b.u16(colors.length);
-      for (const k of colors) for (const ch of ['r', 'g', 'b']) b.u16(Math.round(Math.max(0, Math.min(1, Number(k.getAttribute(ch) ?? 0))) * 65535));
+      for (const k of colors) for (const ch of ['r', 'g', 'b']) b.u16(channel16(Number(k.getAttribute(ch) ?? 0)));
       writeProp(out, TAG_COLORTABLE, b.done());
     } else if (c.nodeName === 'fonttable') {
       const fonts = kids(c).filter((k) => k.nodeName === 'font');
@@ -924,8 +943,28 @@ function readFontStyle(d: Uint8Array): { font: number; face: number; size: numbe
   return { font: v.getUint16(0, true), face: v.getUint16(2, true), size: v.getUint16(4, true), color: v.getUint16(6, true) };
 }
 
-function readObject(r: Reader, name: string, id: number): Node {
+/** What a whole CDX file's objects share while it is read: its fonts' character sets, by font id. */
+interface ReadContext { charsets: Map<number, number> }
+
+/** The TextDecoder label for a CDX character set that isn't Windows-1252 (null: read as Windows-1252). */
+const DECODER_LABELS: Record<number, string> = {
+  10000: 'macintosh', 932: 'shift_jis', 936: 'gbk', 949: 'euc-kr', 950: 'big5', 1250: 'windows-1250', 1251: 'windows-1251',
+  1253: 'windows-1253', 1254: 'windows-1254', 1255: 'windows-1255', 1256: 'windows-1256', 1257: 'windows-1257', 1258: 'windows-1258',
+};
+function decodeIn(bytes: Uint8Array, charset: number | undefined): string {
+  const label = charset === undefined ? undefined : DECODER_LABELS[charset];
+  if (label) {
+    try { return new TextDecoder(label).decode(bytes).replace(/\r/g, '\n'); } catch { /* not known to this browser: as Windows-1252 */ }
+  }
+  return decode1252(bytes);
+}
+
+function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { charsets: new Map() }): Node {
   const node: Node = { name, attrs: id ? [['id', String(id)]] : [], children: [] };
+  // a property given twice is one attribute (the later one), as XML allows each name once
+  const set = (k: string, v: string) => { const i = node.attrs.findIndex(([n]) => n === k); if (i >= 0) node.attrs[i] = [k, v]; else node.attrs.push([k, v]); };
+  // an object tag's value is read once its type is known, whichever order the two come in
+  let tagValue: { prop: Prop; d: Uint8Array } | null = null;
   let lineStarts: number[] | null = null;
   let single: Uint8Array | null = null, wide: Uint8Array | null = null;
   for (;;) {
@@ -933,7 +972,7 @@ function readObject(r: Reader, name: string, id: number): Node {
     if (tag === 0) break;
     if (tag & 0x8000) {
       const childId = r.u32();
-      const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId);
+      const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId, ctx);
       // an object of a kind not known here: what it holds is kept, in its place
       if (child.name) node.children.push(child);
       else node.children.push(...child.children.filter((c) => c.name !== 'represent'));
@@ -954,12 +993,12 @@ function readObject(r: Reader, name: string, id: number): Node {
       const s = readFontStyle(d);
       const pre = tag === TAG_LABELSTYLE ? 'Label' : 'Caption';
       if (s) {
-        if (s.font !== 0xffff) node.attrs.push([pre + 'Font', String(s.font)]);
+        if (s.font !== 0xffff) set(pre + 'Font', String(s.font));
         // a size of 0 is not set, and so is an object's face of 0, as ChemDraw's code reads them
         // (see writeObject); the document's face 0 is kept, as it differs from none in cdxml.ts
         const own = name !== 'CDXML';
-        if (s.size !== 0xffff && s.size !== 0) node.attrs.push([pre + 'Size', fmt(s.size / 20)]);
-        if (s.face !== 0xffff && !(own && s.face === 0)) node.attrs.push([pre + 'Face', String(s.face)]);
+        if (s.size !== 0xffff && s.size !== 0) set(pre + 'Size', fmt(s.size / 20));
+        if (s.face !== 0xffff && !(own && s.face === 0)) set(pre + 'Face', String(s.face));
       }
       continue;
     }
@@ -989,6 +1028,7 @@ function readObject(r: Reader, name: string, id: number): Node {
       const table: Node = { name: 'fonttable', attrs: [], children: [] };
       for (let i = 0; i < n && fr.left >= 6; i++) {
         const fid = fr.u16(), cs = fr.u16(), nl = fr.u16();
+        ctx.charsets.set(fid, cs);
         const fname = decode1252(fr.take(Math.min(nl, fr.left)));
         table.children.push({ name: 'font', attrs: [['id', String(fid)], ['charset', CHARSET_NAMES.get(cs) ?? 'iso-8859-1'], ['name', fname]], children: [] });
       }
@@ -1005,16 +1045,19 @@ function readObject(r: Reader, name: string, id: number): Node {
       // kept as it is, to be written back to CDX (G1-08)
       let hex = '';
       for (const x of d) hex += (x < 16 ? '0' : '') + x.toString(16);
-      node.attrs.push([CDX_KEEP + tag.toString(16).toUpperCase().padStart(4, '0'), hex.toUpperCase()]);
+      set(CDX_KEEP + tag.toString(16).toUpperCase().padStart(4, '0'), hex.toUpperCase());
       continue;
     }
-    let prop = kindFor(name, known[0], known[1]);
-    if (known[0] === 'Value' && name === 'objecttag') {
-      const type = node.attrs.find(([k]) => k === 'TagType')?.[1];
-      if (type === 'Double' || type === 'Long') prop = { ...prop, kind: type === 'Double' ? 'f64' : 'i32' };
-    }
+    const prop = kindFor(name, known[0], known[1]);
+    if (known[0] === 'Value' && name === 'objecttag') { tagValue = { prop, d }; continue; }
     const value = decodeValue(prop, d);
-    if (value !== null) node.attrs.push([known[0], value]);
+    if (value !== null) set(known[0], value);
+  }
+  if (tagValue) {
+    const type = node.attrs.find(([k]) => k === 'TagType')?.[1];
+    const prop = type === 'Double' || type === 'Long' ? { ...tagValue.prop, kind: type === 'Double' ? 'f64' as const : 'i32' as const } : tagValue.prop;
+    const value = decodeValue(prop, tagValue.d);
+    if (value !== null) set('Value', value);
   }
   // the text and its style runs become <s> children; the UTF-8 copy keeps every character
   const d = wide ?? single;
@@ -1025,7 +1068,8 @@ function readObject(r: Reader, name: string, id: number): Node {
     const runs = Array.from({ length: n }, (_, i) => ({ start: v.getUint16(2 + i * 10, true), style: readFontStyle(d.subarray(4 + i * 10, 12 + i * 10))! }));
     if (!runs.length) runs.push({ start: 0, style: { font: 0xffff, face: 0, size: 0xffff, color: 0xffff } });
     // single-byte runs start at character offsets (one byte each), UTF-8 runs at byte offsets
-    const piece = (a: number, b: number) => (wide ? new TextDecoder().decode(body.subarray(a, b)).replace(/\r/g, '\n') : decode1252(body.subarray(a, b)));
+    // (a single-byte text is in its font's character set: Cyrillic in a Windows-1251 font)
+    const piece = (a: number, b: number, font: number) => (wide ? new TextDecoder().decode(body.subarray(a, b)).replace(/\r/g, '\n') : decodeIn(body.subarray(a, b), ctx.charsets.get(font)));
     let text = '';
     runs.forEach((run, i) => {
       const s = run.style;
@@ -1034,12 +1078,12 @@ function readObject(r: Reader, name: string, id: number): Node {
       if (s.size !== 0xffff) attrs.push(['size', fmt(s.size / 20)]);
       if (s.color !== 0xffff) attrs.push(['color', String(s.color)]);
       if (s.face !== 0xffff) attrs.push(['face', String(s.face)]);
-      const part = piece(Math.min(run.start, body.length), i + 1 < runs.length ? Math.min(runs[i + 1].start, body.length) : body.length);
+      const part = piece(Math.min(run.start, body.length), i + 1 < runs.length ? Math.min(runs[i + 1].start, body.length) : body.length, s.font);
       node.children.push({ name: 's', attrs, children: [], text: part });
       text += part;
     });
     // LineStarts count UTF-8 bytes in CDXML; older CDX without the UTF-8 copy counts characters
-    if (lineStarts) node.attrs.push(['LineStarts', (wide ? lineStarts : charsToUtf8(text, lineStarts)).join(' ')]);
+    if (lineStarts) set('LineStarts', (wide ? lineStarts : charsToUtf8(text, lineStarts)).join(' '));
   }
   return node;
 }

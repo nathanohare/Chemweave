@@ -34,6 +34,31 @@ export interface Mapping {
 export class MappingError extends Error {}
 
 /**
+ * The pairing that carries the most bonds; of those that carry as many, the one that moves the
+ * atoms least (a symmetric structure paired either way round). The one that pairs more atoms wins
+ * when its atoms are about as close to their places as the other's (a lone ion carries no bond,
+ * and a pairing that leaves it out would move less for having less to move), not when it gets
+ * there by putting atoms far from where they were drawn.
+ */
+export function bestPairing(A: MScene, B: MScene, cands: NodeMap[]): NodeMap {
+  let pick: NodeMap = new Map();
+  let best = -1, bestMove = Infinity, bestRms = 0;
+  // how far off an atom may be, on average, for a pairing of more atoms to count as no worse: half a bond
+  const lens = [...A.bonds.values()].map((b) => { const p = A.nodes.get(b.b)?.p, q = A.nodes.get(b.e)?.p; return p && q ? Math.hypot(p.x - q.x, p.y - q.y) : 0; }).filter((l) => l > 0);
+  const comparable = 0.5 * (lens.length ? lens.reduce((s, l) => s + l, 0) / lens.length : 30);
+  for (const c of cands) {
+    if (!c.size) continue;
+    const n = matchBonds(A, B, c).size;
+    if (n < best) continue;
+    const move = motion(A, B, c);
+    const rms = Math.sqrt(move / c.size);
+    const take = n > best || (c.size === pick.size ? move < bestMove - 1e-6 : c.size > pick.size ? rms <= bestRms + comparable : bestRms > rms + comparable);
+    if (take) { best = n; pick = c; bestMove = move; bestRms = rms; }
+  }
+  return pick;
+}
+
+/**
  * The full pairing for one step. `equiv` says the two drawings are one molecule redrawn (an
  * equivalency sign), so they pair by connectivity first.
  */
@@ -90,16 +115,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         });
       }
     }
-    nmap = new Map();
-    let best = -1, bestMove = Infinity;
-    for (const c of cands) {
-      if (!c.size) continue;
-      // ties (a symmetric structure paired either way round) go to the pairing that moves atoms least
-      const n = matchBonds(A, B, c).size;
-      if (n < best) continue;
-      const move = motion(A, B, c);
-      if (n > best || move < bestMove - 1e-6) { best = n; nmap = c; bestMove = move; }
-    }
+    nmap = bestPairing(A, B, cands);
   }
   if (!(cfg.exact && cfg.pairs)) {
     // an atom that swapped sides while its group turned about a bond is only found once the turn is known
@@ -178,6 +194,9 @@ export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>):
     if (kekule?.has(ka)) continue;
     const a = A.bonds.get(ka), b = B.bonds.get(kb);
     if (!a || !b || !Number.isInteger(a.order) || !Number.isInteger(b.order)) continue;
+    // (an aromatic bond, dashed or in a circle ring, is no whole count of pairs: a Kekulé ring
+    // drawn again as aromatic makes and breaks no π bond)
+    if (a.aromatic || b.aromatic || a.delocal || b.delocal) continue;
     for (let i = b.order; i < a.order; i++) piLost.push([a.b, a.e]);
     for (let i = a.order; i < b.order; i++) piGained.push([b.b, b.e]);
   }

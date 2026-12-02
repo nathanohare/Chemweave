@@ -2,17 +2,19 @@
 // once (CDXML, CDX, molfile, SVG, PNG or a SMILES list), saved in a zip or a folder. Each record of
 // an SD file and each line of a SMILES file becomes a file of its own.
 
+import { flatten3D } from './molfile-3d';
 import { Doc } from '../model';
 import type { DocStyle } from '../style';
 import { readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
-import { toMolfile } from '../chem/molfile';
-import { chemFormatOf, readScene, sceneToDoc } from './chem-formats';
+import { smilesMolfile } from '../chem/molfile';
+import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-formats';
 import { allSpecies } from '../chem/species';
-import { recordPicture, pictureCanvas, canvasPng, pictureSvg } from '../render/picture';
+import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
+import { fxPicturesReady } from '../render/picture-fx';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -35,6 +37,23 @@ export interface BatchDeps {
   style: DocStyle;
   smilesToMol(smiles: string): Promise<string | null>;
   molToSmiles(molblock: string): Promise<string | null>;
+  /** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts); left out where there is no engine. */
+  flatten3D?(molblock: string): Promise<string | null>;
+}
+
+/**
+ * Where a record's "M  END" line ends, or -1 when it has none. The first three lines (the title, the
+ * program line and the comment) are passed over, so "M  END" written in a title doesn't end the record.
+ */
+export function molblockEnd(body: string): number {
+  let at = 0;
+  for (let i = 0; i < 3; i++) {
+    const nl = body.indexOf('\n', at);
+    if (nl < 0) return -1;
+    at = nl + 1;
+  }
+  const m = /^M {2}END/m.exec(body.slice(at));
+  return m ? at + m.index + 6 : -1;
 }
 
 /**
@@ -46,9 +65,9 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
   const out: { name: string; molblock: string }[] = [];
   // (a record's first line, its name, may be blank, so only the line ending after $$$$ goes)
   for (const body of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[ \t]*\n?/m)) {
-    const end = body.indexOf('M  END');
+    const end = molblockEnd(body);
     if (end < 0) { if (body.trim()) out.push({ name: body.split('\n')[0].trim(), molblock: '' }); continue; }
-    const molblock = body.slice(0, end + 6) + '\n';
+    const molblock = body.slice(0, end) + '\n';
     out.push({ name: molblock.split('\n')[0].trim(), molblock });
   }
   return out;
@@ -57,7 +76,8 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
 /** The lines of a SMILES file: the SMILES, then an optional name after a space or tab. */
 export function splitSmilesList(text: string): { name: string; smiles: string }[] {
   return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
-    .map((l) => { const m = /^(\S+)(?:\s+(.*))?$/.exec(l)!; return { smiles: m[1], name: (m[2] ?? '').trim() }; })
+    // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
+    .map((l) => { const m = /^(\S+)(?:\s+(\|[^|]*\|))?(?:\s+(.*))?$/.exec(l)!; return { smiles: m[2] ? `${m[1]} ${m[2]}` : m[1], name: (m[3] ?? '').trim() }; })
     .filter((x) => !/^smiles$/i.test(x.smiles));
 }
 
@@ -100,40 +120,56 @@ export async function freeBatchName(stem: string, ext: string, used: Set<string>
 const stemOf = (file: string) => file.replace(/\.[^.\\/]+$/, '');
 const extensionOf = (file: string) => /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
 
-function molDoc(molblock: string, style: DocStyle): Doc | null {
-  return sceneDoc('x.mol', molblock, style);
+function molDoc(molblock: string, style: DocStyle, fromFile = false): Doc | null {
+  return sceneDoc('x.mol', molblock, style, fromFile);
 }
 
 /** A molfile (V2000 or V3000), RXN, Marvin, Ketcher, CML or ChemDoodle file as a drawing, or null. */
-function sceneDoc(file: string, text: string, style: DocStyle): Doc | null {
+function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true): Doc | null {
   const fmt = chemFormatOf(file, text);
   const scene = fmt ? readScene(fmt, text) : null;
   if (!scene) return null;
   try {
-    const d = sceneToDoc(scene, style).doc;
+    const d = sceneToDoc(scene, style, null, { fromFile }).doc;
     return d.atoms.size ? d : null;
   } catch {
     return null;
   }
 }
 
+/** A 3-D molfile laid out flat by the engine, or the molfile as it is. */
+const flat = async (molblock: string, deps: BatchDeps, flatFailed: { n: number }): Promise<string> => {
+  if (!deps.flatten3D) return molblock;
+  const f = await flatten3D(molblock, { flatten3D: deps.flatten3D });
+  if (f.failed) flatFailed.n++;
+  return f.molblock;
+};
+
 /**
  * The drawings in one file: one for a drawing or molfile, one per record of an SD file or line of
  * a SMILES file. Records that can't be read are counted in `failed`.
  */
-export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number }> {
+export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number }> {
   const ext = extensionOf(file), stem = stemOf(file);
   const text = () => new TextDecoder().decode(bytes);
   const items: BatchItem[] = [];
   let failed = 0;
+  // (3-D structures the engine couldn't lay out flat: read as their x-y projection)
+  const flatFailed = { n: 0 };
   if (ext === 'cdx') items.push({ name: stem, doc: readCdxml(cdxToCdxml(bytes)).doc });
   else if (ext === 'cdxml') items.push({ name: stem, doc: readCdxml(text()).doc });
-  else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) { const d = sceneDoc(file, text(), deps.style); if (d) items.push({ name: stem, doc: d }); else failed++; }
-  else if (ext === 'sdf' || ext === 'sd') {
-    splitSdf(text()).forEach((r, i) => {
-      const d = molDoc(r.molblock, deps.style);
-      if (d) items.push({ name: r.name || `${stem}_${i + 1}`, doc: d }); else failed++;
-    });
+  else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
+    // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
+    const t = ext === 'mol' ? await flat(text(), deps, flatFailed) : text();
+    const d = sceneDoc(file, t, deps.style);
+    if (d) items.push({ name: stem, doc: d }); else failed++;
+  } else if (ext === 'sdf' || ext === 'sd') {
+    let i = 0;
+    for (const r of splitSdf(text())) {
+      i++;
+      const d = molDoc(await flat(r.molblock, deps, flatFailed), deps.style, true);
+      if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
+    }
   } else if (ext === 'smi' || ext === 'smiles') {
     let i = 0;
     for (const r of splitSmilesList(text())) {
@@ -143,27 +179,36 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
       if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
     }
   } else failed++;
-  return { items, failed };
+  return { items, failed, flatFailed: flatFailed.n };
 }
 
 /**
  * One drawing in the chosen format. Null when there is nothing to write (an empty drawing).
  * `keep`: SVG and PNG pictures keep the drawing inside, so Chemweave opens them again as it.
+ * `missed`: told how many cropped pictures were left out of an SVG because they couldn't be read.
  */
-export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false): Promise<Uint8Array | string | null> {
+export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false, missed?: (n: number) => void): Promise<Uint8Array | string | null> {
   const d = it.doc;
-  const own = () => { const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
+  const own = () => { if (holdsCroppedPicture(d)) return null; const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  // (pictures with effects still loading would go into a picture plain)
+  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
-    case 'mol': return d.atoms.size ? toMolfile(d, d.atoms.keys(), it.name, { species: allSpecies(d) }).molblock : null;
+    // (as Save As MOL writes it)
+    case 'mol': return d.atoms.size ? molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) }).molblock : null;
     case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
       const inside = keep ? own() : null;
-      return inside ? svgWithDrawing(pictureSvg(p), inside) : pictureSvg(p); }
+      // (cropped pictures cut down to the part shown)
+      const { svg, missed: n } = await pictureSvgToShare(p);
+      if (n) missed?.(n);
+      return inside ? svgWithDrawing(svg, inside) : svg; }
     case 'png': {
       const p = recordPicture(d, 4);
       if (!p) return null;
-      const { canvas, dpi: got } = pictureCanvas(d, p, dpi);
+      // (up to Export Picture's own limits, as a PNG saved from the drawing would be)
+      const { canvas, dpi: got } = pictureCanvas(d, p, dpi, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS });
       const png = pngWithDpi(new Uint8Array(await (await canvasPng(canvas)).arrayBuffer()), got);
       const inside = keep ? own() : null;
       return inside ? pngWithDrawing(png, inside) : png;
@@ -175,7 +220,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
   if (!d.atoms.size) return null;
-  const { molblock, unknownLabels } = toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d) });
+  const { molblock, unknownLabels } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
   if (unknownLabels.length) return null;
   const smi = await deps.molToSmiles(molblock).catch(() => null);
   return smi ? `${smi}\t${it.name}` : null;

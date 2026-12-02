@@ -17,7 +17,8 @@ import { ALIASES, ELECTRON, type Adduct } from './hrms';
 export function formulaCounts(formula: string): Map<string, number> | null {
   const f = ALIASES[formula] ?? formula;
   const counts = new Map<string, number>();
-  const re = /([A-Z][a-z]?)(\d*)/g;
+  // an element, or one labeled with its mass number: [13C]
+  const re = /(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g;
   let pos = 0;
   for (let g; (g = re.exec(f)); ) {
     if (g.index !== pos || !g[0]) return null;
@@ -25,6 +26,28 @@ export function formulaCounts(formula: string): Map<string, number> | null {
     counts.set(g[1], (counts.get(g[1]) ?? 0) + (g[2] ? Number(g[2]) : 1));
   }
   return pos === f.length && f.length > 0 ? counts : null;
+}
+
+/**
+ * Labels with no natural abundance that a compound is still labeled with, by their mass (u):
+ * tritium, radioactive and so not among an element's isotopes, weighs its own mass as a label
+ * rather than counting as 1H. Mass from AME2020 (Chinese Physics C 2021, 45, 030003), as NIST's
+ * "Atomic Weights and Isotopic Compositions" lists it: 3H 3.0160492779 u.
+ */
+const LABEL_ONLY: Record<string, number> = { '[3H]': 3.0160492779 };
+
+/**
+ * The isotopes of an element, or of a labeled one such as [13C] (the one isotope with that mass
+ * number, all of it). Undefined for an element not in the table or a mass number it has no isotope of
+ * (tritium, in LABEL_ONLY, is the one radioactive label weighed).
+ */
+export function isotopesOf(el: string): [number, number][] | undefined {
+  const known = ISOTOPES[el];
+  if (known) return known;
+  if (LABEL_ONLY[el] !== undefined) return [[LABEL_ONLY[el], 100]];
+  const m = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(el);
+  const hit = m && ISOTOPES[m[2]]?.find(([mass]) => Math.round(mass) === Number(m[1]));
+  return hit ? [[hit[0], 100]] : undefined;
 }
 
 /** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is. */
@@ -203,10 +226,33 @@ export interface IsotopePeak {
   mz: number;
   /** Height relative to the tallest peak, in % (the tallest is 100). */
   rel: number;
+  /** Mass units above the lightest isotopologue (0 is M, whether or not that peak is tall enough to be kept). */
+  k?: number;
 }
 
 /** Patterns already worked out (the Analysis panel asks again on every change). */
 const patterns = new Map<string, IsotopePeak[] | null>();
+
+/**
+ * Atoms labeled with a mass number in a SMILES ([13CH3], [18O-]) moved from their element's count to
+ * a count of their own ([13C]): a formula (C2H6O) can't say which atoms they are, SMILES can. Null when
+ * an isotope is labeled that the table doesn't have, such as 14C, so no pattern is given rather than a
+ * wrong one; tritium ([3H]) is weighed at its own mass. (An H labeled 2 is D in the formula already.)
+ */
+export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
+  const out = new Map(counts);
+  for (const m of smiles.matchAll(/\[(\d+)(as|se|[A-Z][a-z]?|[bcnops])/g)) {
+    const el = m[2][0].toUpperCase() + m[2].slice(1);
+    if (el === 'H' && m[1] === '2') continue;
+    const label = `[${m[1]}${el}]`;
+    if (!isotopesOf(label)) return null;
+    const have = out.get(el) ?? 0;
+    if (have < 1) continue;
+    if (have === 1) out.delete(el); else out.set(el, have - 1);
+    out.set(label, (out.get(label) ?? 0) + 1);
+  }
+  return out;
+}
 
 /**
  * The isotope pattern of an ion with these element counts and charge z, as a mass spectrometer
@@ -224,10 +270,14 @@ export function isotopePattern(counts: Map<string, number>, z: number, min = 0.1
   return all && all.filter((g) => g.rel >= min);
 }
 
+/** The most atoms of one element whose pattern is worked out (no molecule has more; a typo such as C2000000 would take minutes). */
+const PATTERN_MOST_ATOMS = 20_000;
+
 function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] | null {
+  for (const n of counts.values()) if (n > PATTERN_MOST_ATOMS) return null;
   let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0) };
   for (const [el, n] of counts) {
-    const iso = ISOTOPES[el];
+    const iso = isotopesOf(el);
     if (!iso) return null;
     if (n > 0) d = convolve(d, elementPeaks(iso, n));
   }
@@ -238,7 +288,7 @@ function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] |
   for (let k = 0; k < d.p.length; k++) {
     if (!d.p[k]) continue;
     const m = d.pm[k] / d.p[k];
-    out.push({ mz: (m - z * ELECTRON) / Math.abs(z), rel: (100 * d.p[k]) / max });
+    out.push({ mz: (m - z * ELECTRON) / Math.abs(z), rel: (100 * d.p[k]) / max, k });
   }
   return out;
 }
@@ -388,9 +438,14 @@ export function joback(json: string): JobackResult {
       if (dO) {
         const sO = nb[a].filter(([b, bo]) => bo === 1 && z[b] === 8 && !chg[b] && !done.has(b)).map(([b]) => b);
         const acid = sO.find((b) => terminal(b) && hs[b] === 1);
-        const ester = sO.find((b) => nb[b].length === 2 && hs[b] === 0 && nb[b].every(([c]) => z[c] === 6));
-        if (acid !== undefined && hs[a] === 0) add('-COOH', a, dO[0], acid);
-        else if (ester !== undefined && hs[a] === 0 && !inRing.has(a)) add('-COO- (ester)', a, dO[0], ester);
+        // a formyl C (H-C=O) takes an ester O only when its other carbon is no carbonyl without H,
+        // so a mixed formic anhydride gives the ester to the other acyl group whichever atom comes
+        // first, and formic anhydride (two formyls) is one ester and one aldehyde
+        const acyl = (c: number) => c !== a && !hs[c] && nb[c].some(([d, bo]) => bo === 2 && z[d] === 8 && terminal(d));
+        const ester = sO.find((b) => nb[b].length === 2 && hs[b] === 0 && nb[b].every(([c]) => z[c] === 6) && !(hs[a] && nb[b].some(([c]) => acyl(c))));
+        // formic acid and formates (H-C(=O)-O) are -COOH and -COO- too, not an aldehyde plus an O
+        if (acid !== undefined) add('-COOH', a, dO[0], acid);
+        else if (ester !== undefined && !inRing.has(a)) add('-COO- (ester)', a, dO[0], ester);
         else if (hs[a] >= 1 && !inRing.has(a)) add('O=CH- (aldehyde)', a, dO[0]);
         else add(inRing.has(a) ? '>C=O (ring)' : '>C=O', a, dO[0]);
         continue;
@@ -442,7 +497,8 @@ export function joback(json: string): JobackResult {
         else if (h === 2) add('-NH2', a);
         else if (h === 1) add(ring ? '>NH (ring)' : '>NH', a);
         else if (deg === 3 && !ring) add('>N-', a);
-        else return fail('Joback\'s method has no group for a ring N with three bonds (as in N-methylpiperidine).');
+        else if (deg === 3) return fail('Joback\'s method has no group for a ring N with three bonds (as in N-methylpiperidine).');
+        else return fail('Joback\'s method has no group for ammonia or an N like this one.');
         break;
       case 'S':
         if (deg === 1 && h === 1 && !doubles) add('-SH', a);
@@ -466,21 +522,36 @@ export function joback(json: string): JobackResult {
     return t;
   };
   const plus = (v: number | null, base: number) => (v === null ? null : base + v);
+  const positive = (v: number | null) => (v !== null && v > 0 ? v : null);
   const tb = 198 + sum('tb')!;
-  const tm = plus(sum('tm'), 122.5);
+  // (long perfluoro chains and polyenes drive the melting point sum below 0 K: no estimate)
+  const tmSum = sum('tm');
+  const tm = positive(plus(tmSum, 122.5));
   const sTc = sum('tc'), sPc = sum('pc');
   // all atoms, hydrogens included, for the critical pressure
   const atoms = z.filter((x) => x !== 1).length + hs.reduce((s, h, a) => s + (z[a] === 1 ? 0 : h), 0);
-  const tc = sTc === null ? null : tb / (0.584 + 0.965 * sTc - sTc * sTc);
-  const pc = sPc === null ? null : (0.113 + 0.0032 * atoms - sPc) ** -2;
+  // Both equations break down for large molecules. Tc/Tb is 1 / (0.584 + 0.965 S - S^2), whose
+  // bracket peaks at S = 0.4825 (about C26, Tc/Tb 1.224) and falls to 0 at S = 1.386, so past the
+  // peak Tc/Tb grows again, without bound (C72: Tc 30 000 K), and past the pole Tc turns
+  // negative; real Tc/Tb keeps falling with size (n-eicosane 1.25: Tc 768 K, Tb 616.9 K, CRC
+  // Handbook of Chemistry and Physics). Just past the peak the bracket is still near its top and
+  // the estimate sound, so it is kept while Tc/Tb is at most 1.25 (bracket at least 0.8, S up to
+  // 0.61, about C32), and left out beyond. Pc's bracket can approach 0 for many polar groups on
+  // few atoms: no estimate above 1000 bar, far beyond any real organic compound (water, 221 bar,
+  // is among the highest).
+  const dTc = sTc === null ? 0 : 0.584 + 0.965 * sTc - sTc * sTc;
+  const dPc = sPc === null ? 0 : 0.113 + 0.0032 * atoms - sPc;
+  const tc = sTc === null || !(dTc > 0) || (sTc > 0.965 / 2 && dTc < 0.8) ? null : tb / dTc;
+  const pc = sPc === null || !(dPc > 1000 ** -0.5) ? null : dPc ** -2;
   const [a, b, c, d] = (['cpa', 'cpb', 'cpc', 'cpd'] as const).map(sum);
   const T = 298.15;
   const cp = a === null || b === null || c === null || d === null ? null
     : a - 37.93 + (b + 0.21) * T + (c - 3.91e-4) * T * T + (d + 2.06e-7) * T * T * T;
   return {
     tb, tm, tc, pc, vc: plus(sum('vc'), 17.5), hf: plus(sum('hf'), 68.29), gf: plus(sum('gf'), 53.88), cp,
-    hvap: plus(sum('hvap'), 15.3), hfus: plus(sum('hfus'), -0.88), groups,
-    missing: tm === null ? 'No melting point: Joback\'s method has no value for an open-chain -N= group.' : undefined,
+    // long perfluoro chains drive the sums of these two below zero (C22F46: ΔHvap < 0): no estimate
+    hvap: positive(plus(sum('hvap'), 15.3)), hfus: positive(plus(sum('hfus'), -0.88)), groups,
+    missing: tmSum === null ? 'No melting point: Joback\'s method has no value for an open-chain -N= group.' : undefined,
   };
 }
 
@@ -494,25 +565,39 @@ function elementName(z: number): string {
 /**
  * Estimated water solubility, log10 of mol/L at 25 °C: Delaney's ESOL equation (J. Chem. Inf.
  * Comput. Sci. 2004, 44, 1000) with Wildman–Crippen logP in place of Daylight's. `ap` is the
- * fraction of heavy atoms that are aromatic. Typical error about 0.8 log units.
+ * fraction of heavy atoms that are aromatic. Typical error about 0.8 log units. Null above
+ * log10(55.5) = 1.74, the molarity of pure water, beyond any real solubility.
  */
-export function esolLogS(clogp: number, mw: number, rotb: number, ap: number): number {
-  return 0.16 - 0.63 * clogp - 0.0062 * mw + 0.066 * rotb - 0.74 * ap;
+export function esolLogS(clogp: number, mw: number, rotb: number, ap: number): number | null {
+  const s = 0.16 - 0.63 * clogp - 0.0062 * mw + 0.066 * rotb - 0.74 * ap;
+  // The equation is linear, so very polar large molecules (polyols, polyamines, salts drawn as
+  // ions, oligosaccharides) run far past anything real (+9 to +11). No solute reaches the molar
+  // concentration of pure water itself, 1000 / 18.015 = 55.5 mol/L: no estimate above that.
+  return s <= Math.log10(1000 / 18.015) ? s : null;
 }
 
 /**
  * Estimated vapour pressure (Pa) at temperature T from the normal boiling point: Lyman's
  * Antoine-type method (Handbook of Chemical Property Estimation Methods, 1990, ch. 14) with
  * Fishtine's factor `kf` for polar liquids. A solid (melting point above T) is corrected from the
- * subcooled liquid with Walden's rule (entropy of melting 56.5 J/mol·K).
+ * subcooled liquid with Walden's rule (entropy of melting 56.5 J/mol·K). Null outside the
+ * equation's range (a boiling point so high that T is below its constant c2, or a pressure too
+ * small to represent).
  */
-export function vapourPressure(tb: number, kf = 1, tm: number | null = null, T = 298.15): number {
+export function vapourPressure(tb: number, kf = 1, tm: number | null = null, T = 298.15): number | null {
   const R = 1.987;
   const c2 = -18 + 0.19 * tb;
+  // the equation holds only while T - c2 > 0 (Tb below about 1664 K at 25 °C); past that it gives
+  // an infinite or absurdly large pressure, so there is no estimate
+  if (!(T - c2 > 0) || !(tb - c2 > 0)) return null;
   const dsb = kf * (8.75 + R * Math.log(tb));
   let lnP = ((dsb * (tb - c2) ** 2) / (0.97 * R * tb)) * (1 / (tb - c2) - 1 / (T - c2));
   if (tm !== null && tm > T) lnP -= (56.5 * (tm - T)) / (8.314 * T);
-  return Math.exp(lnP) * 101325;
+  // in Pa, in log space so nothing underflows before the floor is checked; near the limit the
+  // pressure falls to 1e-300 Pa and below: far beneath anything measurable, where the method is
+  // pure extrapolation, so no estimate under 1e-30 Pa
+  const lnPa = lnP + Math.log(101325);
+  return Number.isFinite(lnPa) && lnPa > Math.log(1e-30) ? Math.exp(lnPa) : null;
 }
 
 /** Fishtine's factor for the most polar group present (1 for hydrocarbons and halides). */

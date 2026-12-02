@@ -26,6 +26,7 @@ import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
 import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu } from './ooxml';
+import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { drawingInEmf } from '../render/emf';
@@ -44,15 +45,15 @@ import {
 import { linkedHf } from '../document/sections';
 import { parseFieldInstr, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
-import { coveringCell, layoutTable } from '../table';
+import { coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
-import { wordTablePrint } from './native-print';
+import { wordTablePrint, chartPrintMatches } from './native-print';
 import { citationNumbers, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
 import { retypedDiagram } from '../design/diagrams';
-import { fmtText, revText } from '../document/revisions';
+import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
 import { linkFromTarget } from '../links';
 import { mathText, ommlToTex } from '../document/math';
@@ -67,6 +68,7 @@ import { elementXml, readKeptParts, type ContentControl, type KeptParts } from '
 import { cmlGuid, contentsSig } from './cml';
 import { GEOS, GEO_BY_ID } from '../design/geo';
 import { maxOf } from './min-max';
+import { cropFraction, cropKeeps } from '../render/crop';
 
 export interface DocxReadDeps {
   /**
@@ -238,7 +240,7 @@ interface WStyle { id: string; type: string; name: string; basedOn?: string; nex
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** The number's own bold and italic (w:lvl/w:rPr). */ r?: { bold?: boolean; italic?: boolean } }
 interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
 interface Ctx { base: RProps; pieces: Piece[]; cell: boolean }
-interface Field { instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number }
+interface Field { instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
@@ -261,10 +263,32 @@ function noKernOf(r: RProps): true | undefined {
 
 /** An on/off attribute that is there and on. */
 const yes = (v: string | null): boolean => v !== null && /^(1|true|on)$/i.test(v);
+/**
+ * How many of a picture's look bits may change while it is the same picture compressed again
+ * (png-hash): of the 256 written now, and of the 64 of a file saved before. (Measured on line
+ * drawings: benzene and cyclohexane drawn the same size differ in 5 of 64 bits but 21 of 256, and
+ * one picture made smaller and compressed again in 2 of 256.)
+ */
+const LOOK_BITS_CHANGED = 12, OLD_LOOK_BITS_CHANGED = 6;
 const merge = <T extends object>(...xs: (T | undefined)[]): T => Object.assign({}, ...xs.filter(Boolean)) as T;
+/**
+ * Run properties over the ones they are based on (a style's, the paragraph's…), the later winning.
+ * A double strikethrough turned off (dstrike false, with no strikethrough of its own) takes off the
+ * double one it is over, and leaves a single one (ECMA-376 Part 1, 17.3.2.9 and 17.3.2.37).
+ */
+function mergeR(...xs: (RProps | undefined)[]): RProps {
+  const out: RProps = {};
+  for (const x of xs) {
+    if (!x) continue;
+    const had = out.dstrike;
+    Object.assign(out, x);
+    if (x.dstrike === false && x.strike === undefined && had) { out.strike = false; out.dstrike = undefined; }
+  }
+  return out;
+}
 const round = (v: number, k = 100) => Math.round(v * k) / k;
-/** A table's gridSpan or gridBefore: Word allows 63 columns, so a damaged count is held to that. */
-const gridCount = (v: string | null, least: number): number => Math.min(63, Math.max(least, Math.trunc(Number(v ?? least)) || least));
+/** A table's gridSpan or gridBefore: Word allows 63 columns (`most`: a table made here, as wide as it was made), so a damaged count is held to that. */
+const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): number => Math.min(most, Math.max(least, Math.trunc(Number(v ?? least)) || least));
 
 class DocxReader {
   private pkg: PackageReader;
@@ -479,7 +503,10 @@ class DocxReader {
       const sid = Number(this.a(el, 'cryptAlgorithmSid'));
       const named = this.a(el, 'algorithmName');
       const alg = named ?? Object.keys(ALG_SIDS).find((k) => ALG_SIDS[k] === sid) ?? 'SHA-1';
-      Object.assign(p, { hash, salt, alg, spin: Number(this.a(el, 'cryptSpinCount') ?? this.a(el, 'spinCount')) || 100000 });
+      // (a spin count of 0 is one: only one not given, or not a count, is Word's 100000)
+      const spinText = this.a(el, 'cryptSpinCount') ?? this.a(el, 'spinCount');
+      const spin = spinText === null || spinText.trim() === '' ? NaN : Number(spinText);
+      Object.assign(p, { hash, salt, alg, spin: Number.isInteger(spin) && spin >= 0 ? spin : 100000 });
     }
     return p;
   }
@@ -624,7 +651,11 @@ class DocxReader {
         }
         // (one of the two is on at a time, 17.3.2.9: the later one read wins)
         case 'strike': out.strike = this.on(c); out.dstrike = undefined; break;
-        case 'dstrike': out.strike = this.on(c); out.dstrike = out.strike || undefined; break;
+        // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
+        // it is over, from a style, is taken off when the two are put together: mergeR)
+        case 'dstrike':
+          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { out.strike = false; out.dstrike = undefined; } else if (out.strike === undefined) out.dstrike = false;
+          break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
         // character spacing (twentieths of a point) and kerning taken off
@@ -837,7 +868,7 @@ class DocxReader {
       seen.add(s.id);
       list.unshift(s);
     }
-    return { p: mergeP(...list.map((s) => s.p)), r: merge<RProps>(...list.map((s) => s.r)) };
+    return { p: mergeP(...list.map((s) => s.p)), r: mergeR(...list.map((s) => s.r)) };
   }
 
   /** Character styles kept as styles here, met in the text. */
@@ -1384,7 +1415,7 @@ class DocxReader {
     this.manager ??= 'mendeley-cite';
     const id = this.nextId++;
     this.objects[id] = { kind: 'bib' };
-    const base = merge<RProps>(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
+    const base = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ps = cleanPara({ section: this.takeBreak() });
     this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
     return id;
@@ -1620,8 +1651,8 @@ class DocxReader {
     // a table cell's: its table style's settings come after the document's defaults, before the paragraph style (ECMA-376 part 1, 17.7.2)
     const tbl = this.cellLook;
     const p = mergeP(this.docDefaults.p, tbl?.p, ch.p, direct);
-    const base = merge<RProps>(this.docDefaults.r, tbl?.r, ch.r);
-    const mark = merge<RProps>(base, this.readRPr(kid(pPr, 'rPr')));
+    const base = mergeR(this.docDefaults.r, tbl?.r, ch.r);
+    const mark = mergeR(base, this.readRPr(kid(pPr, 'rPr')));
     return { style, p, direct, base, mark };
   }
 
@@ -1851,7 +1882,7 @@ class DocxReader {
     return rt.cleanStyle({
       font: r.font ?? WORD_FONT, size: r.size ?? WORD_SIZE, bold: r.bold, italic: r.italic, underline: r.underline,
       ukind: r.underline ? r.ukind : undefined, ucolor: r.underline ? r.ucolor : undefined,
-      strike: r.strike, dstrike: r.strike ? r.dstrike : undefined, smallCaps: r.smallCaps, allCaps: r.allCaps, cstyle: r.cstyle,
+      strike: r.strike, dstrike: r.strike && r.dstrike ? true : undefined, smallCaps: r.smallCaps, allCaps: r.allCaps, cstyle: r.cstyle,
       spacing: r.spacing, noKern: noKernOf(r), kernAt: r.kern && r.kern > 1 ? r.kern : undefined, noFill: r.noFill, transparency: r.transparency, outline: r.outline, outlineW: r.outlineW, shadow: r.shadow, wfx: r.wfx, wrx: r.wrx,
       lang: r.lang && r.lang.toLowerCase() !== (this.docDefaults.r.lang ?? 'en-US').toLowerCase() ? r.lang : undefined, noProof: r.noProof, raise: r.raise || undefined,
       color: r.color ?? undefined, highlight: r.highlight ?? undefined, formula: formula || undefined,
@@ -1870,10 +1901,19 @@ class DocxReader {
     return false;
   }
 
+  /** Whether text read now is deleted text (Word's w:del or w:moveFrom while it tracked changes). */
+  private revDeleted(): boolean {
+    return this.rev !== undefined && parseRev(this.rev)?.kind === 'del';
+  }
+
   private emitText(ctx: Ctx, text: string, r: RProps): void {
     if (!text) return;
     const top = this.fields[this.fields.length - 1];
-    if (!r.hidden && top?.cite !== undefined && top.phase === 'result') top.text += text;
+    // (text deleted while Word tracked changes is no longer part of a field's result: it keeps its
+    // mark in the text, but the result kept for the field is what Word shows once changes are accepted)
+    // (a field deleted whole keeps its result, so rejecting the deletion brings it back as it was)
+    const shown = !r.hidden && (!!top?.gone || !this.revDeleted());
+    if (shown && top?.cite !== undefined && top.phase === 'result') top.text += text;
     let props = r;
     if (r.font && /^symbol$/i.test(r.font)) {
       // text in the Symbol font: the Greek letters and signs it shows
@@ -1881,7 +1921,7 @@ class DocxReader {
       text = rt.fromSymbolFont(plain);
       props = { ...r, font: ctx.base.font };
     }
-    if (!r.hidden && (top?.ref || top?.form !== undefined || top?.kept !== undefined) && top.phase === 'result') top.text += text;
+    if (shown && (top?.ref || top?.form !== undefined || top?.kept !== undefined) && top.phase === 'result') top.text += text;
     if (this.swallowing()) { this.tocLook(text, r, ctx.base); return; }
     // (hidden text in a manager's bibliography being gathered is left out, as before)
     if (r.hidden) { if (!this.capture) this.hiddenText(ctx, text, props); return; }
@@ -2141,7 +2181,7 @@ class DocxReader {
         case 'sdt': {
           // a Mendeley Cite citation: its content control's tag holds the citation
           const m = !ctx.cell && !this.swallowing() ? readMendeleyTag(this.sdtTag(el)) : null;
-          const mid = m ? this.managedCite(m, ctx, merge<RProps>(ctx.base, this.readRPr(kid(kid(el, 'sdtContent'), 'r', 'rPr')))) : null;
+          const mid = m ? this.managedCite(m, ctx, mergeR(ctx.base, this.readRPr(kid(kid(el, 'sdtContent'), 'r', 'rPr')))) : null;
           if (mid !== null) {
             if (this.keepBib) this.keepCite(mid, runsText(kid(el, 'sdtContent')));
             break;
@@ -2188,10 +2228,10 @@ class DocxReader {
   }
 
   private run(el: Element, ctx: Ctx): void {
-    const r = merge<RProps>(ctx.base, this.readRPr(kid(el, 'rPr')));
+    const r = mergeR(ctx.base, this.readRPr(kid(el, 'rPr')));
     // a tracked formatting change: how the run looked before
     const change = kid(kid(el, 'rPr'), 'rPrChange');
-    this.fmt = change ? fmtText({ author: this.a(change, 'author') ?? '', date: this.a(change, 'date') ?? '', old: this.runStyle(merge<RProps>(ctx.base, this.readRPr(kid(change, 'rPr')))) }) : undefined;
+    this.fmt = change ? fmtText({ author: this.a(change, 'author') ?? '', date: this.a(change, 'date') ?? '', old: this.runStyle(mergeR(ctx.base, this.readRPr(kid(change, 'rPr')))) }) : undefined;
     try { this.runKids(el, ctx, r); } finally { this.fmt = undefined; }
   }
 
@@ -2258,7 +2298,7 @@ class DocxReader {
       const ff = kid(c, 'ffData');
       const outer = this.fields[this.fields.length - 1];
       if (outer?.phase === 'instr') outer.inner = true;
-      this.fields.push({ instr: '', phase: 'instr', swallow: false, text: '', props: r, done: false, ...(data ? { data } : {}), ...(ff ? { ff } : {}) });
+      this.fields.push({ instr: '', phase: 'instr', swallow: false, text: '', props: r, done: false, ...(this.revDeleted() ? { gone: true } : {}), ...(data ? { data } : {}), ...(ff ? { ff } : {}) });
     }
     else if (type === 'separate') {
       const f = this.fields[this.fields.length - 1];
@@ -2397,15 +2437,15 @@ class DocxReader {
       if (el.localName !== 'r') continue;
       const ks = kids(el);
       if (el !== own && ks.some((k) => k.localName === 'fldChar')) return undefined;
-      if (ks.some((k) => k.localName === 't')) return merge<RProps>(ctx.base, this.readRPr(kid(el, 'rPr')));
+      if (ks.some((k) => k.localName === 't')) return mergeR(ctx.base, this.readRPr(kid(el, 'rPr')));
     }
     return undefined;
   }
 
   private simpleField(el: Element, ctx: Ctx): void {
     const firstRun = kid(el, 'r');
-    const props = merge<RProps>(ctx.base, this.readRPr(kid(firstRun, 'rPr')));
-    const f: Field = { instr: this.a(el, 'instr') ?? '', phase: 'result', swallow: false, text: '', props, done: false };
+    const props = mergeR(ctx.base, this.readRPr(kid(firstRun, 'rPr')));
+    const f: Field = { instr: this.a(el, 'instr') ?? '', phase: 'result', swallow: false, text: '', props, done: false, ...(this.revDeleted() ? { gone: true } : {}) };
     this.fields.push(f);
     this.startField(f, ctx, el);
     this.inline(kids(el), ctx);
@@ -2801,7 +2841,7 @@ class DocxReader {
       const kept = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
-      const chosen = sizedBox(kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || print === got.print) ? freshBox(kept) : got.box, shown.w, shown.h);
+      const chosen = sizedBox(kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got)) ? freshBox(kept) : got.box, shown.w, shown.h);
       if (chosen !== got.box) rethemed(chosen.chart, (this.chartTheme ??= themeColorsOf(this.pkg, this.main)));
       if (chosen === got.box && got.partial) this.warn('chartParts');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w) : null;
@@ -2824,7 +2864,7 @@ class DocxReader {
       if (wordLook) this.warn('drawingCrop');
       // (the size it is shown at, uncropped)
       const c = wordLook?.crop;
-      const fullW = c ? shown.w / Math.max(0.01, 1 - c.l - c.r) : shown.w;
+      const fullW = c ? shown.w / cropFraction(c.l, c.r) : shown.w;
       const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
       const scale = Math.abs(natural.w - fullW) < 0.75 || m.w <= 0 ? undefined : round(fullW / m.w, 1e4);
       // a diagram's shapes may have been typed into in Word: their words go back into its text
@@ -2902,13 +2942,16 @@ class DocxReader {
     const tol = mine ? this.model?.pictureTol?.[Number(mine[1])] : undefined;
     if (fx?.bg && typeof tol === 'number' && tol > 0 && tol <= 1) fx.bg.tol = tol;
     const sr = kid(kid(pic, 'blipFill'), 'srcRect');
+    // a negative side (an inset, which srcRect allows) is read as 0 here: Document pictures and
+    // their writers (Word, OpenDocument, Rich Text, PDF) only cut, so an inset would need all of
+    // them changed; spreadsheet pictures draw insets (sheet-objects.ts, pictureCrop)
     const f = (k: string) => Math.max(0, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0);
     const crop = sr ? { l: f('l'), t: f('t'), r: f('r'), b: f('b') } : null;
     // turned and flipped (a:xfrm's rot in 60000ths of a degree)
     const xf = kid(kid(pic, 'spPr'), 'xfrm');
     const rot = (((Number(xf?.getAttribute('rot') ?? 0) / 60000 || 0) % 360) + 360) % 360;
     const turn = { ...(rot ? { rot: round(rot) } : {}), ...(yes(xf?.getAttribute('flipH') ?? null) ? { flipH: true } : {}), ...(yes(xf?.getAttribute('flipV') ?? null) ? { flipV: true } : {}) };
-    const more = { ...(crop && (crop.l || crop.t || crop.r || crop.b) && crop.l + crop.r < 0.99 && crop.t + crop.b < 0.99 ? { crop } : {}), ...(tidyFx(fx) ? { fx: tidyFx(fx) } : {}), ...alt, ...turn };
+    const more = { ...(crop && (crop.l || crop.t || crop.r || crop.b) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) ? { crop } : {}), ...(tidyFx(fx) ? { fx: tidyFx(fx) } : {}), ...alt, ...turn };
     this.picture(target, shown, r, ctx, look, float, more);
   }
 
@@ -2923,9 +2966,9 @@ class DocxReader {
   private wordLookOf(pic: Element | null, m: DocxModel['drawings'][number]): Omit<WordLook, 'print'> | null {
     if (!pic) return null;
     const sr = kid(pic, 'blipFill', 'srcRect');
-    const f = (k: string) => Math.max(0, Math.min(0.99, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0));
+    const f = (k: string) => Math.max(0, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0);
     const crop = { l: f('l'), t: f('t'), r: f('r'), b: f('b') };
-    const cropped = crop.l + crop.r < 0.99 && crop.t + crop.b < 0.99 && (crop.l || crop.t || crop.r || crop.b);
+    const cropped = cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) && (crop.l || crop.t || crop.r || crop.b);
     const got = readPictureFx(kid(pic, 'blipFill', 'blip'), null).fx;
     const fx = got ? tidyFx({ ...(got.bright ? { bright: got.bright } : {}), ...(got.contrast ? { contrast: got.contrast } : {}), ...(got.recolor ? { recolor: got.recolor } : {}), ...(got.alpha ? { alpha: got.alpha } : {}), ...(got.clear ? { clear: got.clear } : {}) }) : undefined;
     if (!cropped && !fx) return null;
@@ -2945,6 +2988,21 @@ class DocxReader {
       const svgPath = this.relTarget(rAttr(svg, 'embed'));
       const svgBytes = svgPath ? this.pkg.bytes(svgPath) : null;
       return !!svgBytes && bytesHash(svgBytes) === m.svg;
+    }
+    // a PNG alone, with other bytes: Word compressed it, or another picture was put in its place
+    // (Change Picture keeps the name and alt text). Its look tells them apart: compressed, nearly
+    // every bit of its average hash stays; another picture's, even of the same shape, doesn't
+    if (m.png !== undefined && bytes && m.ahash) {
+      const old = m.ahash.length === 16;
+      const now = old ? pngAverageHash(bytes) : pngLookHash(bytes);
+      if (now) return hashDistance(now, m.ahash) <= (old ? OLD_LOOK_BITS_CHANGED : LOOK_BITS_CHANGED);
+    }
+    // (a file saved before the look was kept, or a picture whose pixels can't be read here: Word
+    // compressing it keeps its shape, to a pixel each way, which another picture seldom has)
+    const px = m.png !== undefined && bytes && path ? imageSize(bytes, pictureMime(path, bytes) ?? '') : null;
+    if (px && px.w > 1 && px.h > 1 && m.w > 0 && m.h > 0) {
+      const k = m.w / m.h;
+      if (k < (px.w - 1) / (px.h + 1) || k > (px.w + 1) / (px.h - 1)) return false;
     }
     return m.alt !== undefined && m.alt.trim() === descr;
   }
@@ -3069,7 +3127,7 @@ class DocxReader {
    * the start of its first cell, or (files from before it) by its alt-text title.
    */
   private ourTableId(tbl: Element): number | null {
-    const first = kids(kids(tbl, 'tr')[0] ?? null).find((k) => k.localName === 'tc');
+    const first = kids(this.rowsOf(tbl)[0] ?? null).find((k) => k.localName === 'tc');
     for (const p of kids(first ?? null, 'p')) {
       for (const b of kids(p, 'bookmarkStart')) {
         const m = new RegExp(`^${TABLE_MARK}(\\d+)$`).exec(b.getAttributeNS(W_NS, 'name') ?? '');
@@ -3087,8 +3145,12 @@ class DocxReader {
     // comes back as its drawing, and a table inside a cell as a drawn table
     const ourId = this.ourTableId(tbl);
     if (!(ourId !== null && this.model?.tables?.[ourId])) { this.textTable(tbl); return; }
-    const rows = kids(tbl, 'tr');
+    const rows = this.rowsOf(tbl);
     let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
+    // (made here: as wide as it was made, past Word's 63 columns too, but no wider than the grid
+    // the file sets out, nor than OWN_MAX_COLS whatever the part says)
+    const made = this.model.tables[ourId].table?.cols;
+    const most = tableColumnLimit(true, Array.isArray(made) ? Math.min(made.length, cols.length) : 0);
     // the cells, each with how many grid columns it spans
     type Cell = { cell: TableCell; span: number; vmerge: boolean; borders: Element | null; fill?: string };
     const grid: Cell[][] = [];
@@ -3098,11 +3160,11 @@ class DocxReader {
       if (counting && kid(trPr, 'tblHeader') && this.on(kid(trPr, 'tblHeader'))) head++;
       else counting = false;
       const row: Cell[] = [];
-      const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0);
+      const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0, most);
       for (let i = 0; i < before; i++) row.push({ cell: { runs: [] }, span: 1, vmerge: false, borders: null });
       for (const tc of this.cellsOf(tr)) {
         const tcPr = kid(tc, 'tcPr');
-        const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1);
+        const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
         if (vmerge) this.warn('vmerge');
@@ -3111,7 +3173,13 @@ class DocxReader {
       }
       grid.push(row);
     }
-    const width = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
+    // (no wider than it was made, whatever a damaged or sparse file says: every row is filled out to it)
+    const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
+    const width = Math.min(most, widest);
+    if (widest > most) this.warnings.add(wideTableNote(most));
+    // (a wide table: no more than a million cells, every row filled out to the width)
+    if (width > WORD_MAX_COLS && grid.length > rowsWithin(width)) { grid.length = rowsWithin(width); this.warnings.add(LONG_TABLE_NOTE); }
+    if (cols.length > most) cols = cols.slice(0, most);
     if (cols.length < width) {
       // no grid given: the first row's cell widths
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
@@ -3185,8 +3253,10 @@ class DocxReader {
           if (theirs.paras) out.paras = theirs.paras; else delete out.paras;
           const align = theirs.align ?? table.align?.[ci];
           if (align && align !== (final.align?.[ci] ?? 'left')) out.align = align; else delete out.align;
+          // (shading taken off in Word is taken off here too, for a table whose shading was written as
+          // Word's: a file saved before that kept it only here)
           const fill = shades[ri]?.[ci];
-          if (fill) out.fill = fill;
+          if (fill) out.fill = fill; else if (mine.shd) delete out.fill;
           return out;
         }));
         final.size = table.size;
@@ -3203,7 +3273,7 @@ class DocxReader {
     }
     const jc = JUSTIFY[this.a(kid(tblPr, 'jc')) ?? 'left'] ?? 'left';
     const contents = this.deps.tableDrawing?.(final, this.drawingStyle) ?? this.tableDrawing(final);
-    const normal = merge<RProps>(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
+    const normal = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ctx: Ctx = { base: normal, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
     this.emitObject(ctx, { kind: 'drawing', contents }, normal);
     const np = mergeP(this.docDefaults.p, this.chain('paragraph', this.defaultPara).p);
@@ -3277,8 +3347,11 @@ class DocxReader {
     const outerNums = this.cellNums;
     this.cellNums = [];
     const tblPr = kid(tbl, 'tblPr');
-    const rows = kids(tbl, 'tr');
+    const rows = this.rowsOf(tbl);
     let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
+    // (Word's tables have at most 63 columns; one saved here, whose file has this program's own part,
+    // as wide as its grid, which sets out each of its columns)
+    const most = tableColumnLimit(!!this.model, cols.length);
     type Cell = { cell: TableCell; span: number; borders: Element | null; vm: 'restart' | 'continue' | null };
     const grid: Cell[][] = [];
     // heading rows: Repeat Header Rows on, or off as this program writes heading rows that don't repeat
@@ -3303,11 +3376,11 @@ class DocxReader {
         if (counting && th && this.on(th)) head++;
         else counting = false;
         const row: Cell[] = [];
-        const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0);
+        const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0, most);
         for (let i = 0; i < before; i++) row.push({ cell: { runs: [] }, span: 1, borders: null, vm: null });
         for (const tc of this.cellsOf(tr)) {
           const tcPr = kid(tc, 'tcPr');
-          const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1);
+          const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
           // merged down a column: the first cell starts it, the ones under it carry it on
           const vmEl = kid(tcPr, 'vMerge');
           const vm = !vmEl ? null : this.a(vmEl) === 'restart' ? 'restart' : 'continue';
@@ -3323,7 +3396,13 @@ class DocxReader {
         grid.push(row);
       }
     } finally { this.inCell = was; }
-    const width = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
+    // (no wider than that, whatever a damaged or sparse file says: every row is filled out to it)
+    const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
+    const width = Math.min(most, widest);
+    if (widest > most) this.warnings.add(wideTableNote(most));
+    // (a wide table: no more than a million cells, every row filled out to the width)
+    if (width > WORD_MAX_COLS && grid.length > rowsWithin(width)) { grid.length = rowsWithin(width); heights.length = Math.min(heights.length, grid.length); this.warnings.add(LONG_TABLE_NOTE); }
+    if (cols.length > most) cols = cols.slice(0, most);
     if (cols.length < width) {
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
       cols = Array.from({ length: width }, (_, i) => cols[i] ?? first[i] ?? 72);
@@ -3439,7 +3518,7 @@ class DocxReader {
     const direct = styleId && !linesOnly ? {} : readBorders(kid(tblPr, 'tblBorders'), this.a.bind(this));
     Object.assign(table, keepDirectBorders(table, direct, own, this.tableStyles));
     const jc = JUSTIFY[this.a(kid(tblPr, 'jc')) ?? 'left'] ?? 'left';
-    const normal = merge<RProps>(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
+    const normal = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ctx: Ctx = { base: normal, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
     this.emitObject(ctx, { kind: 'table', table }, normal);
     this.used.add(this.defaultPara);
@@ -3490,6 +3569,20 @@ class DocxReader {
     return { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }] };
   }
 
+  /** A table's rows (some sit inside content controls or custom XML, ECMA-376 17.5.2.30 and 17.5.1.5). */
+  private rowsOf(tbl: Element): Element[] {
+    const out: Element[] = [];
+    const walk = (el: Element | null) => {
+      for (const c of kids(el)) {
+        if (c.localName === 'tr') out.push(c);
+        else if (c.localName === 'sdt') walk(kid(c, 'sdtContent'));
+        else if (c.localName === 'customXml') walk(c);
+      }
+    };
+    walk(tbl);
+    return out;
+  }
+
   /** A row's cells (some sit inside content controls). */
   private cellsOf(tr: Element): Element[] {
     const out: Element[] = [];
@@ -3519,7 +3612,7 @@ class DocxReader {
           paras.push(cleanPara({ align: a === align ? undefined : a }));
         } else if (el.localName === 'tbl') {
           this.warn('nested');
-          for (const tr of kids(el, 'tr')) walk(this.cellsOf(tr).flatMap((c) => kids(c)));
+          for (const tr of this.rowsOf(el)) walk(this.cellsOf(tr).flatMap((c) => kids(c)));
         } else if (el.localName === 'sdt') walk(kids(kid(el, 'sdtContent')));
       }
     };
@@ -3718,7 +3811,7 @@ class DocxReader {
         const { base } = this.paraProps(pPr);
         for (const r of Array.from(p.getElementsByTagNameNS(this.W, 'r'))) {
           if (!kid(r, 't')) continue;
-          const own = merge<RProps>(base, this.readRPr(kid(r, 'rPr')));
+          const own = mergeR(base, this.readRPr(kid(r, 'rPr')));
           const size = own.size ?? WORD_SIZE;
           if ((own.font ?? WORD_FONT) !== zoneLook.font || (Math.abs(size - zoneLook.size) > 0.25 && Math.abs(size - zoneLook.normal) > 0.25) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base')) { rich = true; break; }
         }
@@ -3817,7 +3910,7 @@ class DocxReader {
     const linked = lk && this.wstyles.has(`character:${lk}`) ? lk : undefined;
     const ch = this.chain('paragraph', wordId);
     const p = mergeP(this.docDefaults.p, ch.p);
-    const r = merge<RProps>(this.docDefaults.r, ch.r);
+    const r = mergeR(this.docDefaults.r, ch.r);
     const size = r.size ?? WORD_SIZE;
     const dflt = defaultStyles()[ours];
     const next = ws?.next ? this.idMap.get(ws.next) : undefined;
@@ -3941,7 +4034,7 @@ class DocxReader {
     collect(this.objects, 0);
     collect(hf, 0);
     for (const [wordId, ours] of this.idMap) if (styles[ours] && !BUILT_IN_IDS[ours] && !inText.has(ours) && this.ownStyle(wordId, ours, styles.Normal)) delete styles[ours];
-    if (!out.length) out.push({ ps: {}, runs: [], mark: this.runStyle(merge<RProps>(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r)), style: 'Normal', contextual: false });
+    if (!out.length) out.push({ ps: {}, runs: [], mark: this.runStyle(mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r)), style: 'Normal', contextual: false });
     const runs: TextRun[] = [];
     out.forEach((p, i) => {
       if (i > 0) runs.push({ ...out[i - 1].mark, ...(out[i - 1].markRev ? { rev: out[i - 1].markRev } : {}), text: '\n' });

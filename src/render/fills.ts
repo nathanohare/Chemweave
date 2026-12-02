@@ -184,7 +184,7 @@ export function shapePolygons(s: Shape, ringPts?: Vec[]): Vec[][] {
     case 'geo':
       return flatten(moveSteps(shapeOutline(s, w, h).body, x, y)).filter((p) => p.length > 2);
     case 'rect': {
-      const r = s.rounded ? Math.min(s.radius ?? 3, w / 2, h / 2) : 0;
+      const r = s.rounded ? Math.max(0, Math.min(s.radius ?? 3, w / 2, h / 2)) : 0;
       if (!r) return [[{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]];
       const pts: Vec[] = [];
       const corner = (cx: number, cy: number, a0: number) => { for (let i = 0; i <= 6; i++) { const a = a0 + (i / 6) * (Math.PI / 2); pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) }); } };
@@ -331,19 +331,30 @@ function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
   return out;
 }
 
-/** A gradient out from the middle as rings of colour, the fill colour in the middle (`steps` of them, largest first). */
-export function radialBands(polys: Vec[][], from: string, to: string, steps = 32): { poly: Vec[]; color: string }[] {
+/**
+ * A gradient out from the middle as rings of colour, the fill colour in the middle (`steps` of them, largest first). Each
+ * band is the whole of the ellipse out to its edge, drawn over the one before it; with `rings` it is only its own ring, a
+ * `hole` cut where the next smaller one is (a translucent fill drawn the other way shows each band through every band
+ * under it, and the middle comes out nearly solid).
+ */
+export function radialBands(polys: Vec[][], from: string, to: string, steps = 32, rings = false): { poly: Vec[]; color: string; hole?: Vec[] }[] {
   if (!polys.length) return [];
   const b = bounds(polys);
   const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2, rx = ((b.x2 - b.x1) / 2) * Math.SQRT2, ry = ((b.y2 - b.y1) / 2) * Math.SQRT2;
-  const out: { poly: Vec[]; color: string }[] = [];
+  const out: { poly: Vec[]; color: string; hole?: Vec[] }[] = [];
+  const ellipse = (f: number) => Array.from({ length: 48 }, (_, j) => ({ x: cx + rx * f * Math.cos((2 * Math.PI * j) / 48), y: cy + ry * f * Math.sin((2 * Math.PI * j) / 48) }));
+  const area = (poly: Vec[]) => poly.reduce((t, u, i) => { const v = poly[(i + 1) % poly.length]; return t + u.x * v.y - v.x * u.y; }, 0);
   for (let i = steps - 1; i >= 0; i--) {
-    const f = (i + 1) / steps;
-    const ell = Array.from({ length: 48 }, (_, j) => ({ x: cx + rx * f * Math.cos((2 * Math.PI * j) / 48), y: cy + ry * f * Math.sin((2 * Math.PI * j) / 48) }));
+    const ell = ellipse((i + 1) / steps), inner = rings && i > 0 ? ellipse(i / steps) : null;
     const color = mix(from, to, i / Math.max(1, steps - 1));
     for (const p of polys) {
       const piece = clipConvex(p, ell);
-      if (piece.length > 2) out.push({ poly: piece, color });
+      if (piece.length <= 2) continue;
+      let hole = inner ? clipConvex(p, inner) : null;
+      if (hole && hole.length <= 2) hole = null;
+      // (the hole runs the other way round, so a fill that counts turns leaves it empty)
+      if (hole && area(hole) * area(piece) > 0) hole = [...hole].reverse();
+      out.push(hole ? { poly: piece, color, hole } : { poly: piece, color });
     }
   }
   return out;

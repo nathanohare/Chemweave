@@ -116,7 +116,7 @@ You can combine them as usual: `=1000*D2/MW(B2)` turns mg into mmol.
 
 `HAMMETT(structure, quantity, reference)` reads the groups off a drawn structure instead. The reference is the position they are counted from: `"wavy"` for a wavy bond on the ring carbon, `"star"`, or a diamond's number. The quantity is `"sigma"` (σm for meta groups, σp for para), `"sm"`, `"sp"`, `"sp+"`, `"sp-"`, `"F"`, `"R"` or `"group"`. Several groups add up. Ortho groups give #N/A, since Hammett σ has no ortho values, unless you add `"ortho=sp"`.
 
-`LOGS`, `PKA`, `PKAH`, `BP` and `MP` are estimates from the structure alone, for a first look. Where no rule covers the structure they give #N/A. For measured values, use the Compound data type or the Knowledge Base.
+`LOGS`, `PKA`, `PKAH`, `BP` and `MP` are estimates from the structure alone, for a first look. Where no rule covers the structure, or the estimate falls outside its method's range (`LOGS` above 55 mol/L, the molarity of water itself, as for long polyols, salts and oligosaccharides), they give #N/A. For measured values, use the Compound data type or the Knowledge Base.
 
 ## Formatting
 
@@ -281,7 +281,7 @@ To compare a measured HRMS isotope pattern with the calculated one:
 1. Put the compound in a cell: draw a structure, or type SMILES or a formula such as `C14H12BrNO`.
 2. With that cell selected, choose **Home** tab ▸ **Isotopes** (or **Insert ▸ Isotope Pattern…**, or the right-click menu).
 3. Fill in the window:
-   - **Compound:** the cell you are on, or a formula typed in.
+   - **Compound:** the cell you are on, or a formula typed in. Text such as `CO2` or `C10` that is both a cell and a formula is read as the formula unless that cell holds a structure or text; write `$CO$2` for the cell.
    - **Ion:** [M+H]+ to start; pick another or type any adduct ([M+Na]+, [M−H]−, [M+2H]2+…).
    - **List peaks down to:** 0.5% of the tallest peak; lower it to list more small peaks.
    - **Columns for the peaks found, with the error in ppm.**
@@ -289,7 +289,7 @@ To compare a measured HRMS isotope pattern with the calculated one:
 4. Click **Insert**. A table appears beside your data, with one row per peak (M, M+1, M+2…) and its calculated m/z and height.
 5. Type the m/z and heights from your spectrum into **Found m/z** and **Found (%)**. **Error (ppm)** fills itself in, and the chart's found peaks appear as you type.
 
-The **Ion** cell in the table can be changed (to `[M+Na]+`, say), and the calculated columns and chart follow. Change the structure and the table follows too.
+The **Ion** cell in the table can be changed (to `[M+Na]+`, say), and the calculated columns and chart follow. Change the structure and the masses and heights follow too; the list of peaks stays as it was made, so make the table again if the new compound needs other peaks.
 
 ## Dashboards
 

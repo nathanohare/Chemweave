@@ -107,7 +107,8 @@ describe('F025, F026: Batch Convert', () => {
   });
   it('into a folder, never writes over a file already there', () => {
     expect(b).toContain('const taken = (name: string) => pathExists(inFolder(name));');
-    expect(b).toContain('const name = await freeBatchName(o.stem, format, used, taken);');
+    // (each file is named and written as it is made, so a big batch is never all in memory: review of 2026-11-30)
+    expect(b).toContain('const name = await freeBatchName(it.name, format, used, taken);');
     expect(b).toContain("await freeBatchName('converted', 'smi', used, taken)");
     expect(b).not.toContain('`${folder}/converted.smi`');
   });
@@ -158,8 +159,9 @@ describe('F306, F307: the 3-D Model\'s Place on Page', () => {
   it('takes back the rotation only while it is still the last change', () => {
     const place = b.slice(b.indexOf("doc.edit('3-D Rotation'"));
     expect(place).toContain('const placed = doc.topStep, history = deckNow()?.historyLength;');
-    const undo = place.indexOf('editor.undo()');
-    expect(place.slice(0, undo)).toContain('if (!here.left() && doc.topStep === placed && deckNow()?.historyLength === history) {');
+    // (through undo(), which takes a slide deck's own history along; and only when the rotation made a step of its own)
+    const undo = place.indexOf('undo();');
+    expect(place.slice(0, undo)).toContain('if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {');
   });
   it('compares what the structure is, not its wedges or places, so a placed view can be placed again', () => {
     // a key built the way compoundKey builds it, on a drawing made here
@@ -276,7 +278,7 @@ describe('F315: Name to Structure skips a text box deleted during its lookup', (
 describe('F316: Copy as Molfile Text on an empty drawing says why instead of copying an empty molfile', () => {
   it('checks for atoms before copying', () => {
     const b = body('copyMolfile');
-    expect(b.indexOf('if (!atoms.length) { flash(WHY.copy);')).toBeLessThan(b.indexOf('toMolfile('));
+    expect(b.indexOf('if (!atoms.length) { flash(WHY.copy);')).toBeLessThan(b.indexOf('molfileToSave('));
   });
 });
 
@@ -321,7 +323,7 @@ describe('F324: Clear Timings and Clear Narration act on the slides picked where
 });
 
 describe('F325, F326: narration recorded while rehearsing', () => {
-  const b = block('presenter.onRehearsed = (r) => {', '\n  };\n');
+  const b = block('presenter.onRehearsed = (rec, shown) => {', '\n  };\n');
   it('is not put in a presentation closed while the recordings were read', () => {
     const closed = b.indexOf('if (!ws.tabs.some((t) => t.deck === d))');
     expect(closed).toBeGreaterThan(b.indexOf('await recordingToWav'));
@@ -406,12 +408,12 @@ describe('F335: changing Outline the Rest of a Group redraws', () => {
 describe('F336: a descriptor text box whose structure can\'t be weighed is not sent again and again', () => {
   it('the structure tried is remembered and skipped until it changes', () => {
     const b = body('refreshDescriptors', 'async function refreshDescriptors(');
-    expect(b.indexOf('if (descriptorFailed.get(drawing)?.get(c.id) === sig) continue;')).toBeLessThan(b.indexOf('await weighed(atoms)'));
+    expect(b.indexOf('if (descriptorFailed.get(drawing)?.get(c.id) === sig) continue;')).toBeLessThan(b.indexOf('await weighed(atoms, groups)'));
     // (only what the engine answered it can't weigh: not loaded yet, or stopped, is asked again)
     expect(b).toMatch(/if \(!r\) \{\n.*\n\s*if \(!refused\) continue;\n\s*const tried = descriptorFailed\.get\(drawing\)/);
     const w = body('weighed', 'async function weighed(');
     expect(w).toContain("if (!chem.ready || !atoms.size) return { r: null, refused: false };");
-    expect(w).toContain('{ r: null, refused: !!r }');
+    expect(w).toContain('{ r: null, refused: !!r, ex }');
   });
 });
 

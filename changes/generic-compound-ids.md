@@ -1,0 +1,1 @@
+Fixed: Canvas: Chemistry ▸ Labels and Numbers ▸ Number Compounds and Add ID Label no longer give a structure with R1 and the same structure with R2 (or Ar) one compound ID, and the ID label check no longer takes them for the same compound; copies with the same R group still share their ID, also when the group is written in another label (OR1 and a drawn O–R1, CO2R and COOR).

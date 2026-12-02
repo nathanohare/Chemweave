@@ -8,6 +8,8 @@ import type { BondDisplay, Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
 import { layerByDepth } from '../chem/crossing';
 import { redrawWedges, wedgeCentres } from '../chem/place3d';
+import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
+import { depthCentres } from '../chem/ring-views';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
   IDENT, apply, centroid, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, turnAbout,
@@ -159,6 +161,36 @@ function keepsWedges(pose: Pose, cues: DepthCues, ex: MolExport, L: number): boo
 const posOf = (doc: Doc, id: number): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, a.depth ?? 0]; };
 const median = (xs: number[]): number => { const s = [...xs].sort((p, q) => p - q); return s.length ? s[s.length >> 1] : 0; };
 
+/**
+ * Where each H-Dot's or H-Dash's hydrogen points at the start: from the 3-D shape's hydrogen (`hs`)
+ * when there is one, else straight out of the plane of the atom's neighbours, on the reader's side
+ * for a dot (depth grows toward the reader) and the far side for a dash.
+ */
+function hDotRefs(doc: Doc, ids: number[], start: V3[], hs?: Map<number, V3>): Map<number, { h: 'dot' | 'dash'; ref: V3 }> {
+  const out = new Map<number, { h: 'dot' | 'dash'; ref: V3 }>();
+  const at = new Map(ids.map((id, i) => [id, start[i]]));
+  for (const id of ids) {
+    const h = doc.atoms.get(id)?.hDot;
+    const p = at.get(id);
+    if (!h || !p) continue;
+    const toward = h === 'dot' ? 1 : -1;
+    const hp = hs?.get(id);
+    if (hp) {
+      const v: V3 = [hp[0] - p[0], hp[1] - p[1], hp[2] - p[2]];
+      if (Math.abs(v[2]) > 0.2 * Math.hypot(...v)) { out.set(id, { h, ref: v }); continue; }
+    }
+    const nb = doc.neighbors(id).map((n) => at.get(n.id)).filter((q): q is V3 => !!q);
+    if (nb.length < 2) continue;
+    const u: V3 = [nb[0][0] - p[0], nb[0][1] - p[1], nb[0][2] - p[2]], w: V3 = [nb[1][0] - p[0], nb[1][1] - p[1], nb[1][2] - p[2]];
+    const n: V3 = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const l = Math.hypot(...n);
+    if (l < 1e-9 || Math.abs(n[2]) < 0.2 * l) continue;
+    const k = Math.sign(n[2]) * toward;
+    out.set(id, { h, ref: [n[0] * k, n[1] * k, n[2] * k] });
+  }
+  return out;
+}
+
 /** One structure being turned: its atoms, where they start (x, y, depth), and how its wedges follow. */
 interface Piece {
   ids: number[];
@@ -168,7 +200,14 @@ interface Piece {
   centres: Set<number>;
   /** A flat sheet: the side facing the reader at the start, and its wedges as drawn. */
   normal?: V3;
-  wedges?: Map<number, BondDisplay>;
+  /** A flat sheet's stereo bonds: as drawn, and turned over for when the sheet is seen from behind. */
+  wedges?: Map<number, [BondDisplay, BondDisplay]>;
+  /**
+   * Ring-fusion H-Dots and H-Dashes, as drawn, with where each one's hydrogen points at the start
+   * (`ref`): turned over (dot for dash) when the turn takes that side from facing the reader to
+   * facing away, or back.
+   */
+  hDots?: Map<number, { h: 'dot' | 'dash'; ref: V3 }>;
   /** The real shape's hydrogens (start positions), by the drawn atom each is on: for a crowded centre's wedge. */
   hs?: Map<number, V3>;
   /** For the shape kept for this structure. */
@@ -181,9 +220,34 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
   const L = doc.style.bondLength || 14.4;
   const normal = facingNormal(start) ?? [0, 0, 1];
   const set = new Set(ids);
-  const wedges = new Map<number, BondDisplay>();
-  for (const b of doc.bonds.values()) if (set.has(b.a1) && set.has(b.a2) && (b.display === 'wedge' || b.display === 'hashWedge')) wedges.set(b.id, b.display);
-  return { ids, start, solid: offPlane(start, normal) > 0.25 * L, centres: wedgeCentres(doc, ids), normal, wedges };
+  // (every bond that says which way a stereocentre points: wedges, and plain bold, hashed or dashed
+  // bonds read for one, a ring's edge too where it is read for one: turnedOver)
+  const wedges = new Map<number, [BondDisplay, BondDisplay]>();
+  const rule = mirrorRule(doc);
+  for (const id of set) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a1 !== id || !set.has(b.a2)) continue;
+    const to = rule(b);
+    if (to !== b.display) wedges.set(b.id, [b.display, to]);
+  }
+  const centres = wedgeCentres(doc, ids);
+  // a drawing with depth (a chair, a 3-D template) shows its other centres by their depth: each
+  // is given its wedge as it turns, as a wedged one is (one whose own stereo bond is not a wedge
+  // keeps that bond), and the drawing is turned as a solid even when it lies nearly flat (a chair
+  // seen from above)
+  let byDepth = false;
+  if (ids.some((id) => doc.atoms.get(id)?.depth !== undefined)) {
+    // (the centres the drawing shows at rest, as the engine reads it: depthCentres)
+    for (const c of depthCentres(doc, set)) {
+      if (doc.atoms.get(c)?.depth === undefined) continue;
+      const bonds = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!);
+      if (bonds.some((b) => stereoAnchor(doc, b) === c)) continue;
+      if (bonds.every((b) => doc.atoms.get(b.a1 === c ? b.a2 : b.a1)?.depth !== undefined)) { centres.add(c); byDepth = true; }
+    }
+  }
+  const solid = byDepth || offPlane(start, normal) > 0.25 * L;
+  const hDots = hDotRefs(doc, ids, start);
+  return { ids, start, solid, centres, normal, wedges, ...(hDots.size ? { hDots } : {}) };
 }
 
 /**
@@ -230,10 +294,9 @@ function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece |
       if (!hs.has(id) && M[h]) hs.set(id, place(M[h]));
     }
   }
-  return { ids: pids, start, solid: true, centres: wedgeCentres(doc, pids), hs, key: structureKey(doc, ids) };
+  const hDots = hDotRefs(doc, pids, start, hs);
+  return { ids: pids, start, solid: true, centres: wedgeCentres(doc, pids), hs, key: structureKey(doc, ids), ...(hDots.size ? { hDots } : {}) };
 }
-
-const swapWedge = (d: BondDisplay): BondDisplay => (d === 'wedge' ? 'hashWedge' : d === 'hashWedge' ? 'wedge' : d);
 
 /** Structures being turned together about their common middle. */
 export class PerspectiveTurn {
@@ -271,7 +334,15 @@ export class PerspectiveTurn {
       } else if (piece.wedges?.size) {
         // a flat sheet seen from behind: what pointed towards the reader now points away
         const behind = apply(R, piece.normal!)[2] < 0;
-        for (const [bid, d] of piece.wedges) if (doc.bonds.has(bid)) doc.updateBond(bid, { display: behind ? swapWedge(d) : d });
+        for (const [bid, [d, turned]] of piece.wedges) if (doc.bonds.has(bid)) doc.updateBond(bid, { display: behind ? turned : d });
+      }
+      // an H-Dot's hydrogen turned to point away from the reader is an H-Dash, and back
+      for (const [id, { h, ref }] of piece.hDots ?? []) {
+        const z = apply(R, ref)[2];
+        if (doc.atoms.has(id) && Math.abs(z) > 1e-9) {
+          const want = Math.sign(z) === Math.sign(ref[2]) ? h : turnedHDot(h);
+          if (doc.atoms.get(id)!.hDot !== want) doc.updateAtom(id, { hDot: want });
+        }
       }
     }
     layerByDepth(doc, this.atomIds);

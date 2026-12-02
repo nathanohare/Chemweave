@@ -35,7 +35,7 @@ struct Walk<'a> {
     max_depth: usize,
     seen: usize,
     out: Vec<serde_json::Value>,
-    /// False once something was left out (too many files or entries, or folders below the depth limit).
+    /// False once something was left out (too many files or entries, folders below the depth limit, or a folder or entry that could not be read).
     complete: bool,
 }
 
@@ -46,10 +46,18 @@ impl<'a> Walk<'a> {
 
     /// List one folder, then (with `sub`) those inside it. False means stop everything (a limit was reached).
     fn run(&mut self, dir: &Path, depth: usize) -> bool {
-        let Ok(entries) = std::fs::read_dir(dir) else { return true };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            // a folder that can't be read is left out, so the list is not the whole story
+            self.complete = false;
+            return true;
+        };
         let mut dirs: Vec<PathBuf> = Vec::new();
         let mut files: Vec<(PathBuf, std::fs::Metadata)> = Vec::new();
-        for e in entries.flatten() {
+        for e in entries {
+            let Ok(e) = e else {
+                self.complete = false;
+                continue;
+            };
             self.seen += 1;
             if self.seen > self.max_seen {
                 self.complete = false;
@@ -60,12 +68,16 @@ impl<'a> Walk<'a> {
                 continue;
             }
             // (a link to a folder is not followed, so a folder that holds itself can't loop)
-            let Ok(kind) = e.file_type() else { continue };
+            let Ok(kind) = e.file_type() else {
+                self.complete = false;
+                continue;
+            };
             if kind.is_dir() {
                 dirs.push(e.path());
             } else if kind.is_file() && wanted(&e.path(), self.extensions) {
-                if let Ok(meta) = e.metadata() {
-                    files.push((e.path(), meta));
+                match e.metadata() {
+                    Ok(meta) => files.push((e.path(), meta)),
+                    Err(_) => self.complete = false,
                 }
             }
         }
@@ -134,6 +146,28 @@ pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Make (or empty) the temporary file `tmp` that will replace `target`, with the target's
+/// permissions where the system has them (Unix): a file only its owner could read stays so after
+/// a save, and is never readable by others even while it is written. A new target gets the usual ones.
+pub(crate) fn create_replacing(tmp: &Path, target: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mode = std::fs::metadata(target).ok().map(|m| m.permissions().mode() & 0o7777);
+        let f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode.map(|m| m & 0o777).unwrap_or(0o666)).open(tmp)?;
+        // (exactly the target's, whatever the umask, and a leftover file of that name too)
+        if let Some(m) = mode {
+            f.set_permissions(std::fs::Permissions::from_mode(m))?;
+        }
+        Ok(f)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        std::fs::File::create(tmp)
+    }
+}
+
 fn held_for_a_moment(e: &std::io::Error) -> bool {
     // Windows: 5 access denied, 32 sharing violation, 33 lock violation
     e.kind() == std::io::ErrorKind::PermissionDenied || (cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)))
@@ -147,24 +181,57 @@ fn plain(p: &Path) -> bool {
 /// Whether `from` and `to` are both inside one SI project's folder (a folder with a project.json):
 /// `root` when the page names it, else any folder above `from`.
 fn in_one_project(from: &Path, to: &Path, root: Option<&Path>) -> bool {
+    project_of_move(from, to, root).is_some()
+}
+
+/// The project folder `in_one_project` finds both paths in, if any.
+fn project_of_move<'a>(from: &'a Path, to: &Path, root: Option<&'a Path>) -> Option<&'a Path> {
     if !plain(from) || !plain(to) {
-        return false;
+        return None;
     }
     let holds = |dir: &Path| dir.join("project.json").is_file() && from != dir && to != dir && from.starts_with(dir) && to.starts_with(dir);
     match root {
-        Some(r) => plain(r) && holds(r),
-        None => from.ancestors().skip(1).any(holds),
+        Some(r) => (plain(r) && holds(r)).then_some(r),
+        None => from.ancestors().skip(1).find(|d| holds(d)),
     }
+}
+
+/// Whether the folder `p` (or, while it is not made yet, the deepest folder above it that is
+/// there) is really inside `project` once links are followed: a link or junction inside the
+/// project (a trash folder linked elsewhere) does not take a move out of it.
+fn really_inside(project: &Path, p: &Path) -> bool {
+    let Ok(top) = std::fs::canonicalize(project) else { return false };
+    p.ancestors().find(|a| a.symlink_metadata().is_ok()).and_then(|a| std::fs::canonicalize(a).ok()).is_some_and(|a| a.starts_with(&top))
 }
 
 /// SI projects (Chem SI Assistant's folders): move a file or folder, such as a deleted compound
 /// into the project's trash folder. Never writes over anything: `to` must not be there yet. Both
 /// must be inside the same project folder: nothing is ever moved into or out of a project here.
 #[tauri::command]
-pub fn si_move(from: String, to: String, root: Option<String>) -> Result<(), String> {
+pub fn si_move(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
+    // (the AI keys are never moved, as they are never read or written, for the page: by any name)
+    crate::ai::guard_key_file(&app, &from)?;
+    crate::ai::guard_key_file(&app, &to)?;
+    move_in_project(from, to, root)
+}
+
+/// `si_move` once the keys file is ruled out: the move itself.
+fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(), String> {
+    if crate::ai::is_key_file_name(&from) || crate::ai::is_key_file_name(&to) {
+        return Err("That file holds the AI keys and is kept by the app itself.".to_string());
+    }
+    if ends_in_separator(&from) || ends_in_separator(&to) {
+        return Err(format!("{from} was not moved: a name ends in a folder separator."));
+    }
     let (f, t) = (PathBuf::from(&from), PathBuf::from(&to));
-    if !in_one_project(&f, &t, root.as_deref().map(Path::new)) {
+    let Some(project) = project_of_move(&f, &t, root.as_deref().map(Path::new)) else {
         return Err(format!("{from} was not moved: it and {to} are not both inside one SI project's folder."));
+    };
+    // (the folders it leaves and goes to, with links followed: a trash folder that is a link to
+    // somewhere else would otherwise take the project's files out of it)
+    let inside = |x: &Path| x.parent().is_some_and(|d| really_inside(project, d));
+    if !inside(&f) || !inside(&t) {
+        return Err(format!("{from} was not moved: a folder on the way is a link to somewhere outside the SI project's folder."));
     }
     if !f.exists() {
         return Err(format!("{from} is not there (it may have been moved or deleted)."));
@@ -224,14 +291,43 @@ pub fn si_list_dir(path: String) -> Result<serde_json::Value, String> {
 /// undo holding folder (build/chemweave-undo) or one entry inside that (a project folder is one
 /// with a project.json).
 fn is_si_trash(p: &Path) -> bool {
+    is_si_trash_by(p, in_place)
+}
+
+/// `is_si_trash` by names, with `in_place` asked of each folder on the way down.
+fn is_si_trash_by(p: &Path, in_place: fn(&Path) -> bool) -> bool {
     let named = |x: &Path, n: &str| x.file_name().and_then(|f| f.to_str()) == Some(n);
     let project = |x: Option<&Path>| x.is_some_and(|d| d.join("project.json").is_file());
     if p.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
         return false;
     }
-    let trash = |x: &Path| named(x, "trash") && project(x.parent());
-    let holding = |x: &Path| named(x, "chemweave-undo") && x.parent().is_some_and(|b| named(b, "build") && project(b.parent()));
+    // (each folder on the way down from the project is the real folder of that name in its parent,
+    // not a link or junction to somewhere else, so deleting inside it stays inside the project)
+    let trash = |x: &Path| named(x, "trash") && project(x.parent()) && in_place(x);
+    let holding = |x: &Path| named(x, "chemweave-undo") && in_place(x) && x.parent().is_some_and(|b| named(b, "build") && in_place(b) && project(b.parent()));
     trash(p) || holding(p) || p.parent().is_some_and(|t| trash(t) || holding(t))
+}
+
+/// Whether a path the page sent ends in a folder separator ("a/b/"): the last name in it is then
+/// followed if it is a link, where without the separator the link itself is what is meant.
+pub(crate) fn ends_in_separator(path: &str) -> bool {
+    path.ends_with('/') || (cfg!(windows) && path.ends_with('\\'))
+}
+
+/// Whether the folder `x` is really where its path says, inside its parent: its full path once
+/// links are followed is its parent's full path and its own name. False for a link (or a Windows
+/// junction) to a folder elsewhere, and for anything that is not a folder.
+fn in_place(x: &Path) -> bool {
+    let (Some(parent), Some(name)) = (x.parent(), x.file_name()) else { return false };
+    let Ok(meta) = std::fs::symlink_metadata(x) else { return false };
+    if !meta.file_type().is_dir() {
+        return false;
+    }
+    // (the name compared without case: on Windows and macOS a folder made as "Trash" is "trash")
+    match (std::fs::canonicalize(x), std::fs::canonicalize(parent)) {
+        (Ok(full), Ok(up)) => full.parent() == Some(up.as_path()) && full.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)),
+        _ => false,
+    }
 }
 
 /// SI projects: Empty Trash, or remove one item from it, in the Trash window. Only the
@@ -239,6 +335,14 @@ fn is_si_trash(p: &Path) -> bool {
 #[tauri::command]
 pub fn si_remove_trash(path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
+    // ("trash/x/": the link x would be followed to the folder it points to and that emptied)
+    if ends_in_separator(&path) {
+        return Err(format!("not an SI project's Trash: {path}"));
+    }
+    // (a trash item that is not there: nothing to delete, as before the folders were checked)
+    if p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && is_si_trash_by(&p, |_| true) {
+        return Ok(());
+    }
     if !is_si_trash(&p) {
         return Err(format!("not an SI project's Trash: {path}"));
     }
@@ -320,6 +424,26 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_cannot_be_read_makes_the_list_incomplete() {
+        let root = std::env::temp_dir().join(format!("ci-list-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("top.cdxml"), "x").unwrap();
+        let exts = vec!["cdxml".to_string()];
+        let mut w = Walk::new(&exts, true);
+        w.run(&root, 0);
+        assert!(w.complete);
+        // (a folder that is missing, or is really a file, can't be listed either way)
+        let mut w = Walk::new(&exts, true);
+        assert!(w.run(&root.join("gone"), 1));
+        assert!(!w.complete);
+        let mut w = Walk::new(&exts, true);
+        assert!(w.run(&root.join("top.cdxml"), 1));
+        assert!(!w.complete);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn moves_stay_inside_one_project() {
         let root = std::env::temp_dir().join(format!("ci-si-move-{}", std::process::id()));
         let outside = std::env::temp_dir().join(format!("ci-si-move-out-{}", std::process::id()));
@@ -330,20 +454,27 @@ mod tests {
         let s = |p: PathBuf| p.to_string_lossy().into_owned();
         let from = root.join("sections").join("a").join("x.txt");
         let to = root.join("trash").join("e").join("x.txt");
-        assert!(si_move(s(from.clone()), s(to.clone()), Some(s(root.clone()))).is_err()); // no project.json yet
+        assert!(move_in_project(s(from.clone()), s(to.clone()), Some(s(root.clone()))).is_err()); // no project.json yet
         std::fs::write(root.join("project.json"), "{}").unwrap();
         // a file outside the project never moves in, by ".." or by its own path
         let sneaky = root.join("sections").join("a").join("..").join("..").join("..").join(outside.file_name().unwrap()).join("thesis.docx");
-        assert!(si_move(s(sneaky), s(root.join("trash").join("e").join("thesis.docx")), Some(s(root.clone()))).is_err());
-        assert!(si_move(s(outside.join("thesis.docx")), s(root.join("trash").join("thesis.docx")), None).is_err());
-        assert!(si_move(s(from.clone()), s(outside.join("x.txt")), Some(s(root.clone()))).is_err());
+        assert!(move_in_project(s(sneaky), s(root.join("trash").join("e").join("thesis.docx")), Some(s(root.clone()))).is_err());
+        assert!(move_in_project(s(outside.join("thesis.docx")), s(root.join("trash").join("thesis.docx")), None).is_err());
+        assert!(move_in_project(s(from.clone()), s(outside.join("x.txt")), Some(s(root.clone()))).is_err());
         assert!(outside.join("thesis.docx").exists() && from.exists());
-        si_move(s(from.clone()), s(to.clone()), Some(s(root.clone()))).unwrap();
+        move_in_project(s(from.clone()), s(to.clone()), Some(s(root.clone()))).unwrap();
         assert!(to.exists() && !from.exists());
-        si_move(s(to.clone()), s(from.clone()), None).unwrap(); // (an older page that names no root)
+        move_in_project(s(to.clone()), s(from.clone()), None).unwrap(); // (an older page that names no root)
         assert!(from.exists());
         std::fs::write(&to, "y").unwrap();
-        assert!(si_move(s(from.clone()), s(to), None).is_err()); // never writes over anything
+        assert!(move_in_project(s(from.clone()), s(to), None).is_err()); // never writes over anything
+        // the AI keys (a portable copy's data folder inside the project) are never moved, nor anything onto them
+        let keys = root.join("Chemweave Data").join("ai-keys.json");
+        std::fs::create_dir_all(keys.parent().unwrap()).unwrap();
+        std::fs::write(&keys, "{}").unwrap();
+        assert!(move_in_project(s(keys.clone()), s(root.join("sections").join("a").join("keys.txt")), Some(s(root.clone()))).is_err());
+        assert!(keys.exists());
+        assert!(move_in_project(s(from.clone()), s(root.join("trash").join("AI-Keys.json")), Some(s(root.clone()))).is_err());
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
     }
@@ -371,5 +502,70 @@ mod tests {
         si_remove_trash(root.join("build").join("chemweave-undo").to_string_lossy().into_owned()).unwrap();
         assert!(root.join("build").exists() && !root.join("build").join("chemweave-undo").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A trash, build or undo folder that is a link to a folder elsewhere is not the project's
+    /// own, so nothing is deleted through it (coordinators #161).
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_removed_through_a_linked_trash() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("ci-si-trash-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("project");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(outside.join("keep")).unwrap();
+        std::fs::write(outside.join("keep").join("data.txt"), "x").unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        // trash -> outside
+        symlink(&outside, root.join("trash")).unwrap();
+        assert!(si_remove_trash(s(&root.join("trash").join("keep"))).is_err());
+        assert!(si_remove_trash(s(&root.join("trash"))).is_err());
+        assert!(outside.join("keep").join("data.txt").exists());
+        // nor is a project's file moved out through it (deleting a compound moves it into the trash)
+        std::fs::write(root.join("c1.json"), "{}").unwrap();
+        assert!(move_in_project(s(&root.join("c1.json")), s(&root.join("trash").join("t9").join("c1.json")), Some(s(&root))).is_err());
+        assert!(root.join("c1.json").exists() && !outside.join("t9").exists());
+        // nor moved in from there
+        assert!(move_in_project(s(&root.join("trash").join("keep").join("data.txt")), s(&root.join("d.txt")), Some(s(&root))).is_err());
+        assert!(outside.join("keep").join("data.txt").exists());
+        std::fs::remove_file(root.join("trash")).unwrap();
+        // with a real trash the same move goes through
+        move_in_project(s(&root.join("c1.json")), s(&root.join("trash").join("t9").join("c1.json")), Some(s(&root))).unwrap();
+        assert!(root.join("trash").join("t9").join("c1.json").exists());
+        std::fs::remove_dir_all(root.join("trash")).unwrap();
+        // build -> outside, with outside/chemweave-undo/u1
+        std::fs::create_dir_all(outside.join("chemweave-undo").join("u1")).unwrap();
+        symlink(&outside, root.join("build")).unwrap();
+        assert!(si_remove_trash(s(&root.join("build").join("chemweave-undo").join("u1"))).is_err());
+        assert!(si_remove_trash(s(&root.join("build").join("chemweave-undo"))).is_err());
+        assert!(outside.join("chemweave-undo").join("u1").exists());
+        std::fs::remove_file(root.join("build")).unwrap();
+        // build/chemweave-undo -> outside
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        symlink(&outside, root.join("build").join("chemweave-undo")).unwrap();
+        assert!(si_remove_trash(s(&root.join("build").join("chemweave-undo").join("keep"))).is_err());
+        assert!(outside.join("keep").join("data.txt").exists());
+        // a project reached through a link of its own is still its own: its real trash empties
+        std::fs::remove_file(root.join("build").join("chemweave-undo")).unwrap();
+        let alias = base.join("alias");
+        symlink(&root, &alias).unwrap();
+        std::fs::create_dir_all(root.join("trash").join("t1")).unwrap();
+        si_remove_trash(s(&alias.join("trash").join("t1"))).unwrap();
+        assert!(!root.join("trash").join("t1").exists());
+        // an entry that is itself a link is removed as a link, leaving what it points to, and
+        // is never followed by naming it with a separator after it
+        symlink(outside.join("keep"), root.join("trash").join("t2")).unwrap();
+        assert!(si_remove_trash(format!("{}/", s(&root.join("trash").join("t2")))).is_err());
+        assert!(move_in_project(format!("{}/", s(&root.join("trash").join("t2"))), s(&root.join("t3")), Some(s(&root))).is_err());
+        assert!(outside.join("keep").join("data.txt").exists());
+        // a trash item already gone is nothing to delete; a missing path that is not trash is refused
+        si_remove_trash(s(&root.join("trash").join("gone"))).unwrap();
+        assert!(si_remove_trash(s(&root.join("sections").join("gone"))).is_err());
+        si_remove_trash(s(&root.join("trash").join("t2"))).unwrap();
+        assert!(outside.join("keep").join("data.txt").exists());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

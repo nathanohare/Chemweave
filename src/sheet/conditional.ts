@@ -85,6 +85,11 @@ export function seenCondFormatId(id: number): void {
   if (id >= nextId) nextId = id + 1;
 }
 
+/** A new id for a rule (one read from a file whose id another rule has). */
+export function newCondFormatId(): number {
+  return nextId++;
+}
+
 // ---------------------------------------------------------------- colours
 
 const hex = (c: string): [number, number, number] => {

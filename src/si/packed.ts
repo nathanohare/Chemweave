@@ -151,16 +151,23 @@ export class SiFiles {
 /** A working copy found at start: whether this run of the app made it, and the project's folder in it ("" when none). */
 export interface LeftOver { working: string; modified: number; mine: boolean; root: string }
 
+/** How old a working copy with no project folder and no note may get before it is deleted at start. */
+export const STRAY_COPY_DAYS = 14;
+
 /**
  * What becomes of a working copy found at start: left alone (this run made it: it may be opening
- * now, or it is open), deleted (nothing to recover: an unpack cut short, a linked document's
- * read-only copy, or a copy with every change saved), or offered back. A copy whose note is
- * missing or can't be read is offered rather than deleted: it may hold the only copy of changes.
+ * now, or it is open), deleted (its note says nothing is unsaved: a linked document's read-only
+ * copy, or a copy with every change saved), or offered back. A copy whose note is missing or
+ * can't be read is offered rather than deleted: it may hold the only copy of changes. One whose
+ * project folder isn't found can't be opened as a project, so it is left alone, unless its note
+ * says everything in it was saved, or it has no note at all (an unpack cut short, most likely)
+ * and its folder was last changed more than STRAY_COPY_DAYS ago (`now`, ms), so it isn't kept
+ * forever. A note that says changes are unsaved keeps it, however old.
  */
-export function recoveryAction(l: LeftOver, src: SiSource | null, open: ReadonlySet<string>): 'skip' | 'discard' | 'offer' {
+export function recoveryAction(l: LeftOver, src: SiSource | null, open: ReadonlySet<string>, now = Date.now()): 'skip' | 'discard' | 'offer' {
   if (l.mine || open.has(l.working)) return 'skip';
-  if (!l.root) return 'discard';
   if (src && !src.unsaved) return 'discard';
+  if (!l.root) return !src && l.modified > 0 && now - l.modified > STRAY_COPY_DAYS * 24 * 3600 * 1000 ? 'discard' : 'skip';
   return 'offer';
 }
 

@@ -5,6 +5,7 @@
 // What RTF can't hold of ours (live fields, citations, comments) is saved as the text it shows.
 
 import * as rt from '../richtext';
+import { decideEverywhere } from '../document/revisions';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { fieldTexts, styleOf, type DocObject, type DocText } from '../document/document';
 import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
@@ -13,9 +14,10 @@ import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
-import { coveringCell } from '../table';
+import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { listMarkers } from '../text/paragraphs';
 import { dataUrl, fromDataUrl } from '../render/images';
+import { cropFraction } from '../render/crop';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -125,7 +127,12 @@ class RtfReader {
   private rowMerges: { across?: 'first' | 'more'; down?: 'first' | 'more' }[][] = [];
   private cell: { runs: TextRun[]; paras: ParaStyle[] } = { runs: [], paras: [] };
 
-  constructor(private src: string) {}
+  /** Saved here (writeRtf names this program as the file's generator): its tables as wide as they were made. */
+  private own: boolean;
+
+  constructor(private src: string) {
+    this.own = src.includes('{\\*\\generator Chemweave;}');
+  }
 
   read(): { doc: DocText; warnings: string[] } {
     const s = this.src;
@@ -319,7 +326,8 @@ class RtfReader {
       case 'par': this.par(); return;
       case 'line': this.par(true); return;
       case 'tab': this.chars('\t'); return;
-      case 'page': if (st.dest === 'text') { if (this.b.hasText) this.par(); this.b.pendingBreak = true; } return;
+      // a page break after a table goes before the next paragraph, so the table is closed first
+      case 'page': if (st.dest === 'text') { if (this.b.hasText) this.par(); if (!this.ps.intbl) this.flushTable(); this.b.pendingBreak = true; } return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
         if (st.dest === 'text' && !this.note && !this.ps.intbl) { if (this.b.hasText) this.par(); this.flushTable(); this.b.pendingBreak = true; this.sectJust = true; }
@@ -461,8 +469,15 @@ class RtfReader {
 
   private flushTable(): void {
     if (!this.rows.length) return;
-    const n = Math.max(maxOf(this.rows.map((r) => r.length)), this.tableCols.length);
+    // (no wider than Word's 63 columns: every row is filled out to the widest, so one damaged row can't
+    // make every row huge; a table saved here as wide as its columns, each set out in the file)
+    const most = tableColumnLimit(this.own, this.tableCols.length);
+    const widest = Math.max(maxOf(this.rows.map((r) => r.length)), this.tableCols.length);
+    if (widest > most) this.warnings.add(wideTableNote(most));
+    const n = Math.min(most, widest);
     const cols = Array.from({ length: n }, (_, i) => this.tableCols[i] ?? 72);
+    // (a wide table: no more than a million cells, every row filled out to the width)
+    if (n > WORD_MAX_COLS && this.rows.length > rowsWithin(n)) { this.rows.length = rowsWithin(n); this.warnings.add(LONG_TABLE_NOTE); }
     const rows = this.rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] }));
     mergeCells(rows, this.rowMerges);
     const table: TableData = { cols, rows, head: 0, lines: 'grid' };
@@ -529,12 +544,44 @@ export interface RtfDeps {
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** A PNG of an SVG picture (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** The part of a cropped picture left, as PNG; without it (or when it fails) a cropped picture is left out, never saved whole. */
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
 
 /** Said when a picture can't be put in the RTF file. */
 export const RTF_PICTURE_NOTE = 'Some pictures in a format RTF can\'t hold were left out: save as .docx to keep them.';
+
+/** Said when a cropped picture can't be cut down to the part shown (the whole picture isn't saved, so what was cropped away stays out of the file). */
+/**
+ * The part of a cropped picture shown (`w` by `h` points), as PNG, or null when it can't be cut
+ * down. An SVG picture is drawn as PNG first (whole, at 300 dpi), as a picture to cut needs to be
+ * one the browser reads as a bitmap, which an SVG file isn't.
+ */
+export async function croppedPart(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, w: number, h: number,
+  deps: { cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>; svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array> }): Promise<Uint8Array | null> {
+  if (!deps.cropPicture) return null;
+  try {
+    if (/^image\/svg\+xml$/i.test(mime)) {
+      if (!deps.svgToPng) return null;
+      const fw = w / cropFraction(crop.l, crop.r), fh = h / cropFraction(crop.t, crop.b);
+      // (300 dpi, or less for a picture cropped to a sliver, so the whole one drawn stays a size a
+      // canvas can hold: at most 16,384 pixels a side and 16 million in all)
+      const k = Math.min(300 / 72, 16384 / Math.max(fw, fh, 1), Math.sqrt(16e6 / Math.max(1, fw * fh)));
+      const png = await deps.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(fw * k)), Math.max(1, Math.round(fh * k)));
+      return await deps.cropPicture(png, 'image/png', crop);
+    }
+    return await deps.cropPicture(bytes, mime, crop);
+  } catch {
+    return null;
+  }
+}
+
+export const CROP_PICTURE_NOTE = 'Some cropped pictures could not be cut down to the part shown and were left out: save as .docx to keep them.';
+
+/** A crop that cuts something off. */
+export const cuts = (c: { l: number; t: number; r: number; b: number } | undefined): c is { l: number; t: number; r: number; b: number } => !!c && (c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0);
 
 /** Text for RTF: its special characters escaped, characters past ASCII as cp1252 or \uN. */
 export function rtfText(t: string): string {
@@ -559,6 +606,8 @@ export function rtfText(t: string): string {
 
 /** The document as RTF. */
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
+  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here)
+  t = decideEverywhere(t, true);
   const w = new RtfWriter(t, deps);
   const body = await w.body();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n{\\*\\generator Chemweave;}\n` +
@@ -672,7 +721,7 @@ class RtfWriter {
       const inner = splitParagraphs(o.runs).map((rs) => rs.map((x) => (x.obj === undefined ? this.run(x, rs) : '')).join('')).join('\\par ');
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
     }
-    if (o.kind === 'picture') return await this.picture(o.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px);
+    if (o.kind === 'picture') return await this.picture(o.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px, o.crop);
     if (o.kind === 'drawing' && this.deps.picture) {
       const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
       if (pic) return this.pictureBytes(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1));
@@ -682,10 +731,16 @@ class RtfWriter {
   }
 
   /** A picture: PNG and JPEG as they are, others (GIF, BMP, WebP, SVG) as PNG when they can be made one. */
-  private async picture(src: string, w: number, h: number, px?: { w: number; h: number }): Promise<string> {
+  private async picture(src: string, w: number, h: number, px?: { w: number; h: number }, crop?: { l: number; t: number; r: number; b: number }): Promise<string> {
     let got: { mime: string; bytes: Uint8Array };
     try { got = fromDataUrl(src); } catch { this.deps.warn?.(RTF_PICTURE_NOTE); return ''; }
     const mime = got.mime.toLowerCase();
+    // cropped: only the part shown goes in the file (\piccrop would keep the rest in it, to be uncropped by anyone)
+    if (cuts(crop)) {
+      const part = await croppedPart(got.bytes, mime, crop, w, h, this.deps);
+      if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
+      return this.pictureBytes(part, 'png', w, h, px && { w: Math.max(1, Math.round(px.w * (1 - crop.l - crop.r))), h: Math.max(1, Math.round(px.h * (1 - crop.t - crop.b))) });
+    }
     if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') return this.pictureBytes(got.bytes, mime === 'image/png' ? 'png' : 'jpeg', w, h, px);
     let png: Uint8Array | null = null;
     try {

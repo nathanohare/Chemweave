@@ -5,6 +5,7 @@
 // Ctrl+B, Ctrl+I and Ctrl+U as in Word; Ctrl+= subscript, Ctrl+Shift+= superscript; typing
 // "@" offers the project's compounds to mention.
 
+import { startsAsCdxml } from '../io/cdxml-sniff';
 import { popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
@@ -203,7 +204,7 @@ export class SiRichBox {
       const plain = raw.replace(/\uFFFC/g, '');
       const html = e.clipboardData?.getData('text/html') ?? '';
       // a drawing or picture: a figure where the caret is (when the box's text can hold one)
-      if (multiline && this.host.pasteObject && ((!raw.trim() && !html.trim()) || /^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML[\s>]/i.test(plain) || this.host.holdsObject?.(e) === true)) {
+      if (multiline && this.host.pasteObject && ((!raw.trim() && !html.trim()) || startsAsCdxml(plain) || this.host.holdsObject?.(e) === true)) {
         const sel = getSelection();
         const at = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
         this.host.pasteObject(e, (p) => this.place(at, p));

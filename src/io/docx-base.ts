@@ -170,7 +170,7 @@ export interface DocxModel {
    * saves) and `alt` (its alt text as written), tell it from a picture changed in Word (Change
    * Picture) or copied in from another of our files under the same name.
    */
-  drawings: Record<number, { contents: Contents; w: number; h: number; png?: string; svg?: string; alt?: string; /** A figure's area (Insert > Figure): the picture is of all of it. */ frame?: FigureFrame; /** Saved as a ChemDraw object: a fingerprint of the CDX in it, so the drawing here is used only while the object holds that (not after it was changed in ChemDraw). */ cdx?: string; /** From a ChemDraw object (its program name): saved as one whatever structures are saved as. */ ole?: string; /** Made from a picture (Make Editable): the picture, to compare with and go back to. */ fromPicture?: FromPicture }>;
+  drawings: Record<number, { contents: Contents; w: number; h: number; png?: string; /** The PNG's look as written (png-hash: its average hash), to know it again after Word compressed it. */ ahash?: string; svg?: string; alt?: string; /** A figure's area (Insert > Figure): the picture is of all of it. */ frame?: FigureFrame; /** Saved as a ChemDraw object: a fingerprint of the CDX in it, so the drawing here is used only while the object holds that (not after it was changed in ChemDraw). */ cdx?: string; /** From a ChemDraw object (its program name): saved as one whatever structures are saved as. */ ole?: string; /** Made from a picture (Make Editable): the picture, to compare with and go back to. */ fromPicture?: FromPicture }>;
   /** Each shape's library outline (Insert > Shapes in a document), by its id ("Shape 3"): Word keeps those without a preset as custom shapes. */
   geos?: Record<number, string>;
   /**
@@ -178,7 +178,8 @@ export interface DocxModel {
    * of the table as written (native-print.ts: in files with one, used only while the text also
    * looks the same).
    */
-  tables: Record<number, { table: TableData; text: string; pr?: string }>;
+  /** `shd`: its cells' shading was written as Word's (files saved before that kept it only here). */
+  tables: Record<number, { table: TableData; text: string; pr?: string; shd?: boolean }>;
   /** The document's references and citation style (citations are ADDIN fields naming them). */
   references?: Reference[];
   /** The SI project the document is linked to (its compounds' IDs and labels are SI_FIELD fields). */

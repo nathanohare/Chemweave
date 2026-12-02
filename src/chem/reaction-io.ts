@@ -42,17 +42,106 @@ export function cxSmilesLeftOut(extras: string): string[] {
   return out;
 }
 
-/** The species of a reaction SMILES. CXSMILES extensions (|…|) are dropped. */
-export function splitReactionSmiles(text: string): ReactionParts<string> {
-  const t = text.trim().replace(/\s+\|.*\|$/, '');
-  const [r, a, p] = t.split('>');
-  const each = (s: string) => s.split('.').filter(Boolean);
-  return { reactants: each(r), agents: each(a), products: each(p) };
+/**
+ * The species of a reaction SMILES. A CXSMILES block after the reaction (|…|) has its enhanced
+ * stereo (a:, &n:, on:, with atom indices counted across the reaction in the order written:
+ * reactants, agents, products) given back to each species, which then reads as its own CXSMILES
+ * (C[C@H](N)C(=O)O |&1:1|): the inverse of reactionSmiles. Each species' and/or groups are
+ * numbered from 1. Fields with no place in one species (fragment groups f:, coordinates, labels…)
+ * are left out, and named in `leftOut` when it is given.
+ */
+export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
+  const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
+  const [r, a, p] = (m ? m[1] : text.trim()).split('>');
+  const each = (s: string | undefined) => (s ?? '').split('.').filter(Boolean);
+  const parts = { reactants: each(r), agents: each(a), products: each(p) };
+  if (!m) return parts;
+  // where each species' atoms start, counted across the reaction
+  const all = [...parts.reactants, ...parts.agents, ...parts.products];
+  const starts: number[] = [];
+  let total = 0;
+  for (const x of all) { starts.push(total); total += smilesAtomCount(x); }
+  const speciesOf = (i: number) => { let k = -1; while (k + 1 < starts.length && starts[k + 1] <= i) k++; return k; };
+  // each species' fields, in the order first met: its own group names and local atom indices
+  const own: { name: string; ids: number[] }[][] = all.map(() => []);
+  const names = all.map(() => new Map<string, string>());
+  const next = all.map(() => ({ '&': 0, o: 0 }));
+  const unmapped = new Set<string>();
+  const add = (name: string, i: number) => {
+    const k = speciesOf(i);
+    if (k < 0 || i >= total) { unmapped.add(name === 'a' ? 'a' : name[0]); return; }
+    let local = 'a';
+    if (name !== 'a') {
+      const kind = name[0] as '&' | 'o';
+      if (!names[k].has(name)) names[k].set(name, `${kind}${++next[k][kind]}`);
+      local = names[k].get(name)!;
+    }
+    let f = own[k].find((x) => x.name === local);
+    if (!f) own[k].push(f = { name: local, ids: [] });
+    f.ids.push(i - starts[k]);
+  };
+  // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
+  let field: string | null = null;
+  for (const tok of m[2].split(',')) {
+    const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
+    if (f) { field = f[1]; add(field, +f[2]); continue; }
+    if (field && /^\d+$/.test(tok)) { add(field, +tok); continue; }
+    field = null;
+    if (tok) unmapped.add(/^[^:]*/.exec(tok)![0] || tok);
+  }
+  let k = 0;
+  const back = (xs: string[]) => xs.map((x) => { const fs = own[k++]; return fs.length ? `${x} |${fs.map((f) => `${f.name}:${f.ids.join(',')}`).join(',')}|` : x; });
+  if (leftOut) leftOut.push(...unmapped);
+  return { reactants: back(parts.reactants), agents: back(parts.agents), products: back(parts.products) };
 }
 
-/** A reaction SMILES from each species' SMILES. */
+/** The atoms of a SMILES, in the order they are written: bracket atoms, the organic subset and *. */
+function smilesAtomCount(smiles: string): number {
+  return (smiles.match(/\[[^\]]*\]|Br|Cl|[BCNOPSFI]|[bcnops]|\*/g) ?? []).length;
+}
+
+/**
+ * A reaction SMILES from each species' SMILES. A species given as CXSMILES with enhanced stereo
+ * (C[C@H](N)C(=O)O |&1:1|, as the engine writes one with an and/or group) has its extras moved
+ * into one |…| block after the whole reaction, as ChemAxon's CXSMILES has it for reactions: atom
+ * indices counted across the reaction in the order written (reactants, agents, products), and each
+ * species' and/or groups numbered on, so two species' &1 don't become one group. Extras of any
+ * other kind are left out (the engine writes only enhanced stereo here).
+ */
 export function reactionSmiles(parts: ReactionParts<string>): string {
-  return `${parts.reactants.join('.')}>${parts.agents.join('.')}>${parts.products.join('.')}`;
+  let offset = 0;
+  const next = { '&': 0, o: 0 };
+  // (the fields in the order first met; one a: field for every absolute centre)
+  const fields: { name: string; ids: number[] }[] = [];
+  const side = (list: string[]) => list.map((t) => {
+    const cx = cxSmiles(t);
+    const smiles = cx ? cx.smiles : t.trim();
+    if (cx) {
+      // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
+      const own = new Map<string, string>();
+      let cur: number[] | null = null;
+      for (const tok of cx.extras.split(',')) {
+        const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
+        if (f) {
+          let name = 'a';
+          if (f[1] !== 'a') {
+            const kind = f[1][0] as '&' | 'o';
+            if (!own.has(f[1])) own.set(f[1], `${kind}${++next[kind]}`);
+            name = own.get(f[1])!;
+          }
+          let field = fields.find((x) => x.name === name);
+          if (!field) fields.push(field = { name, ids: [] });
+          cur = field.ids;
+          cur.push(+f[2] + offset);
+        } else if (cur && /^\d+$/.test(tok)) cur.push(+tok + offset);
+        else cur = null;
+      }
+    }
+    offset += smilesAtomCount(smiles);
+    return smiles;
+  }).join('.');
+  const r = side(parts.reactants), a = side(parts.agents), p = side(parts.products);
+  return `${r}>${a}>${p}${fields.length ? ` |${fields.map((x) => `${x.name}:${x.ids.join(',')}`).join(',')}|` : ''}`;
 }
 
 /** Is this text an RXN file? */
@@ -87,6 +176,7 @@ export function parseRxn(text: string): ReactionParts<string> | null {
     mols.push(lines.slice(start, i + 1).join('\n') + '\n');
     i++;
   }
-  if (mols.length < nr + np) return null;
+  // (every species the counts line names, agents too: a file cut short is not read as a smaller reaction)
+  if (mols.length < nr + np + na) return null;
   return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np, nr + np + na) };
 }

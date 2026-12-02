@@ -6,7 +6,7 @@
 
 import { cfbStreams } from './cfb';
 import { Workbook, CellStyle } from '../sheet/workbook';
-import { colName, quoteSheet, Range } from '../sheet/refs';
+import { colName, quoteSheets, Range } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
 import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
@@ -98,6 +98,13 @@ class StringReader {
   /** `cch` characters, 16-bit when `wide`; a CONTINUE part starts again with its own flags byte. */
   chars(cch: number, wide: boolean): string {
     let s = '';
+    // characters that start right where a CONTINUE record does: it starts with its own flags byte
+    // ([MS-XLS] 2.4.58 Continue, 2.5.293 XLUnicodeRichExtendedString)
+    if (cch > 0) {
+      if (this.bi > 0 && this.breaks[this.bi - 1] > this.at) this.bi = 0;
+      while (this.bi < this.breaks.length && this.breaks[this.bi] <= this.at) this.bi++;
+      if (this.bi > 0 && this.breaks[this.bi - 1] === this.at && this.at < this.d.length) wide = (this.d[this.at++] & 1) === 1;
+    }
     while (cch > 0) {
       if (this.bi > 0 && this.breaks[this.bi - 1] > this.at) this.bi = 0;
       while (this.bi < this.breaks.length && this.breaks[this.bi] <= this.at) this.bi++;
@@ -193,7 +200,7 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
     const x = world.xti[ixti];
     if (!x || x.first < 0 || x.last < 0 || x.first >= world.sheetNames.length) throw new Unreadable('external sheet');
     const a = world.sheetNames[x.first], b = world.sheetNames[Math.min(x.last, world.sheetNames.length - 1)];
-    return x.last !== x.first ? `${quoteSheet(a)}:${quoteSheet(b)}!` : `${quoteSheet(a)}!`;
+    return `${quoteSheets(a, b)}!`;
   };
   const BIN: Record<number, string> = { 0x03: '+', 0x04: '-', 0x05: '*', 0x06: '/', 0x07: '^', 0x08: '&', 0x09: '<', 0x0a: '<=', 0x0b: '=', 0x0c: '>=', 0x0d: '>', 0x0e: '<>', 0x0f: ' ', 0x10: ',', 0x11: ':' };
   const call = (name: string, n: number) => {

@@ -35,13 +35,18 @@ function start(): Promise<void> {
   return wasm;
 }
 
+/** Backgrounds already checked, so a color is tried once however many pictures use it. */
+const goodColors = new Set<string>();
+
 /** Refuses a background that isn't a color resvg can read, with words a person can act on. */
 export async function checkColor(color: string): Promise<void> {
+  if (goodColors.has(color)) return;
   await start();
   try {
     // (resvg reads the color only when it draws)
     const r = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', { background: color });
     try { r.render().free(); } finally { r.free(); }
+    goodColors.add(color);
   } catch {
     throw new Error(`"${color}" is not a color: give a name such as white, or #ffffff, or rgb(255, 255, 255).`);
   }

@@ -228,7 +228,7 @@ export class SiSchemePage {
         label: (ref) => (ref.startsWith(STRUCT) ? '[structure]' : this.host.label(ref)),
         mentionable: () => this.host.mentionable(),
         picture: (ref) => this.inlinePics.get(ref.slice(STRUCT.length)) ?? null,
-        changed: (t) => void this.act('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), false, true),
+        changed: (t) => void this.act('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), false, true).then((ok) => { if (!ok) rb.unsaved(); }),
       }, true, which === 'top' ? 'Conditions above' : 'Conditions below');
       rb.el.classList.add('si-scheme-cond', `si-cond-${which}`);
       const align = st[`${which}_align`] || this.layout[`${which}_align`];
@@ -329,11 +329,13 @@ export class SiSchemePage {
   }
 
   /** A change to the scheme, as one step of Undo called `label`. */
-  private async act(label: string, f: () => Promise<unknown>, redraw = false, quiet = false): Promise<void> {
-    try { await this.step(label, f); } catch (e) { this.host.flash(`The scheme could not be changed: ${e instanceof Error ? e.message : String(e)}`, 8000); }
-    if (redraw) { this.host.redraw(); return; }
+  private async act(label: string, f: () => Promise<unknown>, redraw = false, quiet = false): Promise<boolean> {
+    let ok = true;
+    try { await this.step(label, f); } catch (e) { ok = false; this.host.flash(`The scheme could not be changed: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+    if (redraw) { this.host.redraw(); return ok; }
     if (quiet) await this.drawPreview(); else await this.paint();
     this.host.chosen(this);
+    return ok;
   }
 
   /** What the selected box is: to grey out the Scheme tab's commands that don't apply. */

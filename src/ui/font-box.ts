@@ -16,6 +16,8 @@ export interface FontBoxHooks {
   changeCase(mode: rt.CaseMode): void;
   /** Documents: All Caps, shown without changing the text itself. */
   allCaps?(): void;
+  /** The color text has with none of its own (a slide's placeholder can have white or colored text); black when left out. */
+  defaultColor?(): string | undefined;
 }
 
 export interface FontBoxOptions {
@@ -77,7 +79,7 @@ export class FontBox {
     if (this.caps) this.caps.checked = !!s.allCaps;
     if (!this.fill || !this.fillColour || !this.see || !this.line || !this.lineColour || !this.lineW || !this.shadow) return;
     set(this.fill, s.noFill ? 'none' : 'solid');
-    set(this.fillColour, s.color ?? '#000000');
+    set(this.fillColour, s.color ?? this.hooks.defaultColor?.() ?? '#000000');
     set(this.see, String(Math.round((s.transparency ?? 0) * 100)));
     set(this.line, s.outline ? 'solid' : 'none');
     set(this.lineColour, s.outline ?? '#000000');
@@ -167,7 +169,12 @@ export class FontBox {
     section('Text Fill');
     this.fill = select([['solid', 'Solid fill'], ['none', 'No fill']], (v) => apply({ noFill: v === 'none' || undefined }));
     row('Fill', this.fill);
-    this.fillColour = colour((v) => apply({ color: v.toLowerCase() === '#000000' ? undefined : v }));
+    // (black is "no color of its own" only where the text is black without one: over white or
+    // colored default text, black is kept as the text's own color, as the ribbon's Font Color does)
+    this.fillColour = colour((v) => {
+      const base = this.hooks.defaultColor?.();
+      apply({ color: v.toLowerCase() === '#000000' && (!base || base.toLowerCase() === '#000000') ? undefined : v });
+    });
     row('Color', this.fillColour);
     this.see = num(5, 0, 100, (v) => apply({ transparency: v ? v / 100 : undefined }));
     row('Transparency (%)', this.see, 'How much shows through the letters: 0 is solid');

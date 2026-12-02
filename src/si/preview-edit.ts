@@ -4,10 +4,11 @@
 //
 // The text a field prints is its stored value, formatted: subscripts and superscripts, en
 // dashes in ranges, markup taken out, words the program adds around it. The two are lined up
-// character by character (a diff), so a change to the printed text is made at the same place in
-// the stored value; a change that touches only what the program added is refused.
+// character by character (a diff, of the stored value with its markers taken out), so a change
+// to the printed text is made at the same place in the stored value; a change that touches only
+// what the program added is refused.
 
-import { escapeMarkupLines, startsMarker } from './markup';
+import { escapeMarkupLines, plainWithPlaces, startsMarker } from './markup';
 import { editableSrc, parseSrc, type SourceSpan } from './source-map';
 
 /** What an edit of the preview's text at [start, end) is. */
@@ -87,6 +88,9 @@ function gapIn(spans: readonly SourceSpan[], start: number, end: number, joins?:
   return false;
 }
 
+/** The most changes (characters taken out and put in) in the middle of a text that are lined up one by one. */
+const LINE_UP_MOST = 2000;
+
 /**
  * A diff of `a` and `b` (Myers, O((n+m)·d)): for each character of `b`, the character of `a` it
  * is (-1 for one only in `b`). A run of characters taken out of `a` next to a run put in `b` is
@@ -94,6 +98,11 @@ function gapIn(spans: readonly SourceSpan[], start: number, end: number, joins?:
  * letter capitalized), so they still line up.
  */
 export function lineUp(a: string, b: string): number[] {
+  return lineUpMiddle(a, b).map;
+}
+
+/** `lineUp`, and, when the middle was too different to line up, the stretch [from, to) of `b` that was left. */
+function lineUpMiddle(a: string, b: string): { map: number[]; gaveUp: [number, number] | null } {
   const out = new Array<number>(b.length).fill(-1);
   // (what is the same at both ends lines up as it is: the diff is of the middle)
   let pre = 0;
@@ -102,14 +111,15 @@ export function lineUp(a: string, b: string): number[] {
   while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) { out[b.length - 1 - suf] = a.length - 1 - suf; suf++; }
   const A = a.slice(pre, a.length - suf), B = b.slice(pre, b.length - suf);
   const n = A.length, m = B.length;
-  if (!n || !m) return out;
+  if (!n || !m) return { map: out, gaveUp: null };
   const max = n + m, off = max + 1;
   const V = new Int32Array(2 * max + 3);
   V[off + 1] = 0;
   // each round's values before it (only the diagonals it can reach), to walk back
   const trace: { lo: number; v: Int32Array }[] = [];
   let D = -1;
-  for (let d = 0; d <= max && D < 0; d++) {
+  // (an edit past LINE_UP_MOST changes is a rewrite of the middle: it is not lined up, rather than held in memory round by round)
+  for (let d = 0; d <= Math.min(max, LINE_UP_MOST) && D < 0; d++) {
     trace.push({ lo: -d - 1, v: V.slice(off - d - 1, off + d + 2) });
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && V[off + k - 1] < V[off + k + 1]) ? V[off + k + 1] : V[off + k - 1] + 1;
@@ -119,6 +129,7 @@ export function lineUp(a: string, b: string): number[] {
       if (x >= n && y >= m) { D = d; break; }
     }
   }
+  if (D < 0) return { map: out, gaveUp: [pre, b.length - suf] };
   type Step = 0 | 1 | 2; // same, taken out of A, put in B
   const steps: Step[] = [];
   let x = n, y = m;
@@ -141,7 +152,20 @@ export function lineUp(a: string, b: string): number[] {
     while (s < steps.length && steps[s] !== 0) { if (steps[s] === 1) dels.push(i++); else ins.push(j++); s++; }
     for (let q = 0; q < ins.length && q < dels.length; q++) out[pre + ins[q]] = pre + dels[q];
   }
-  return out;
+  return { map: out, gaveUp: null };
+}
+
+/**
+ * For each character of a field's `printed` text, the character of the stored value `raw` it is
+ * (-1: one the program added). A markup value is lined up without its markers (found in one
+ * pass), so a long field with a great deal of formatting is lined up as one without; `gaveUp`
+ * is the stretch of `printed` that was too different from the stored text to be lined up.
+ */
+function lineUpStored(raw: string, printed: string, markup: boolean): { map: number[]; gaveUp: [number, number] | null } {
+  if (!markup) return lineUpMiddle(raw, printed);
+  const { plain, at } = plainWithPlaces(raw);
+  const { map, gaveUp } = lineUpMiddle(plain, printed);
+  return { map: map.map((j) => (j < 0 ? -1 : at[j])), gaveUp };
 }
 
 /** The printed text of a source: its spans' text in order, a paragraph's end between spans of different paragraphs. */
@@ -168,11 +192,17 @@ export function printedOf(text: string, spans: readonly SourceSpan[], src: strin
  * program added (they aren't in the stored value).
  */
 export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: boolean): string | null {
-  const map = lineUp(raw, printed);
+  const { map, gaveUp } = lineUpStored(raw, printed, markup);
   // every printed character changed must be one of the stored value's
   for (let i = pa; i < pb; i++) if (map[i] < 0) return null;
+  // (a place in text that is mostly rewritten is not known: refused, rather than put somewhere near it)
+  // (at the stretch's far end the character after is known: it goes before that one, not after the character before)
+  const atFarEnd = pb <= pa && !!gaveUp && gaveUp[0] < pa && pa === gaveUp[1];
+  if (pb <= pa && gaveUp && gaveUp[0] < pa && pa < gaveUp[1]) return null;
+  if (atFarEnd && !(pa < printed.length && map[pa] >= 0)) return null;
   let ra: number;
   if (pb > pa) ra = map[pa];
+  else if (atFarEnd) ra = map[pa];
   else {
     // typing at a place: after the stored character before it, or before the one after it
     let i = pa - 1;

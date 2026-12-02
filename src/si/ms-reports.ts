@@ -19,6 +19,7 @@
 // empty or still holds the value filled before (hrms.found_from = {file, mz}); a value typed
 // by hand is never changed, and a warning says when it differs from the reports'.
 
+import { zipEntryBytes } from '../io/ooxml';
 import { unzipSync, Inflate } from 'fflate';
 import type { Peak } from './chem';
 import { guarded, notAfter } from '../regex-behind';
@@ -37,6 +38,8 @@ export const MAX_FILE_BYTES = 400 * 1024 * 1024;
 const MAX_ARRAY_BYTES = 256 * 1024 * 1024;
 /** A sheet's XML (or the shared strings) unpacked, at most (a damaged or "zip bomb" workbook is not unpacked). */
 const XLSX_MAX_PART_BYTES = 200 * 1024 * 1024;
+/** All the sheets and the shared strings unpacked together, at most (as for an Office file: src/io/ooxml.ts). */
+const XLSX_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 const MAX_POINTS = 20_000_000;
 
 const PICTURE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.gif', '.svg'];
@@ -465,11 +468,15 @@ const NUMPRESS = ['MS:1002312', 'MS:1002313', 'MS:1002314', 'MS:1002746', 'MS:10
 
 export function readMzml(text: string): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], levels: (number | null)[] = [];
+  // (parameters kept once in a group at the top and named by the spectra and arrays that have them: MSConvert and others write the usual ones so)
+  const groups = new Map<string, string>();
+  for (const g of elements(text, 'referenceableParamGroup')) { const id = attr(g.attrs, 'id'); if (id) groups.set(id, g.inner); }
+  const withGroups = (part: string): string => part + [...part.matchAll(/<(?:[\w.-]+:)?referenceableParamGroupRef\s[^>]*?\bref\s*=\s*["']([^"']+)["']/g)].map((m) => groups.get(m[1]) ?? '').join('');
   for (const sp of elements(text, 'spectrum')) {
     const listAt = sp.inner.search(/<(?:[\w.-]+:)?binaryDataArrayList/);
     const own = listAt >= 0 ? sp.inner.slice(0, listAt) : sp.inner;
     let level: number | null = null, profile: boolean | null = null;
-    for (const p of elements(own, 'cvParam')) {
+    for (const p of elements(withGroups(own), 'cvParam')) {
       const acc = attr(p.attrs, 'accession');
       if (acc === MZML.level) level = Math.trunc(Number(attr(p.attrs, 'value') || 1));
       else if (acc === MZML.centroid) profile = false;
@@ -479,7 +486,7 @@ export function readMzml(text: string): ReportData {
     if (level !== null && level !== 1) continue;
     const arrays: { mz?: number[]; i?: number[] } = {};
     for (const bda of elements(sp.inner, 'binaryDataArray')) {
-      const accs = accessions(bda.inner);
+      const accs = accessions(withGroups(bda.inner));
       if (NUMPRESS.some((a) => accs.has(a))) throw new ReportReadError("This mzML file is compressed with MS-Numpress, which Chemweave can't read. Convert it again with MSConvert with Numpress switched off.");
       const bin = /<(?:[\w.-]+:)?binary(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?binary>/.exec(bda.inner);
       let raw = base64Bytes(bin ? bin[1] : '');
@@ -984,13 +991,22 @@ function excelNumber(text: string): string {
   return v !== Math.trunc(v) || text.includes('.') ? v.toFixed(8).replace(/0+$/, '').replace(/\.$/, '') : String(Math.trunc(v));
 }
 
+function xlsxPartWanted(name: string): boolean {
+  return name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name);
+}
+
 /** Every sheet of an .xlsx workbook as rows of cell texts (shared and inline strings resolved). */
 export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: number[]): string[][][] {
+  // (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are added up
+  // before anything is unpacked, and a file stating too much is refused)
+  let total = 0;
+  unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name)) total += zipEntryBytes(f); return false; } });
+  const tooLarge = () => new ReportReadError('This Excel file is too large to read here. Save the peak list as CSV and add that.');
+  if (total > XLSX_MAX_TOTAL_BYTES) throw tooLarge();
   const files = unzipSync(content, {
     filter: (f) => {
-      const wanted = f.name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(f.name);
-      // (fflate unpacks an entry into a buffer of its stated size, so a larger one stops there)
-      if (wanted && f.originalSize > XLSX_MAX_PART_BYTES) throw new ReportReadError('This Excel file is too large to read here. Save the peak list as CSV and add that.');
+      const wanted = xlsxPartWanted(f.name);
+      if (wanted && zipEntryBytes(f) > XLSX_MAX_PART_BYTES) throw tooLarge();
       return wanted;
     },
   });

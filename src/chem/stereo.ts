@@ -6,7 +6,8 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, isWedge, type StereoLabel } from '../model';
+import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
 import { labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
@@ -37,6 +38,191 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
   if (!stereoSense(b)) return null;
   if (isWedge(b.display) || b.display === 'wavy') return b.a1;
   return doc.degree(b.a1) < 3 && doc.degree(b.a2) >= 3 ? b.a2 : b.a1;
+}
+
+/**
+ * The atoms the chemistry engine can read a configuration for, from the structure's graph alone:
+ * a tetrahedral atom (four single bonds, or three and one hydrogen; not a nitrogen, which inverts)
+ * whose groups all differ, or whose two ring branches are alike (C1 and C4 of a
+ * 1,4-disubstituted cyclohexane, a decalin's ring fusion) when another such atom shares its ring
+ * system, so the two make cis and trans (IUPAC 2013 recommendations, P-93.5.1). Groups are told
+ * apart by refining each atom's element, label, charge, isotope, bonds and hydrogens by its
+ * neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107), so a methyl, the two branches of an
+ * adamantane bridgehead or quinuclidine's three arms count as alike. Labelled atoms (abbreviations)
+ * are never centres.
+ */
+export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<number> {
+  const ids = [...new Set(atoms)].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const nb: [number, number][][] = ids.map(() => []);
+  ids.forEach((id, i) => {
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (outsideValence(b)) continue;
+      const j = index.get(b.a1 === id ? b.a2 : b.a1);
+      if (j !== undefined) nb[i].push([j, b.order]);
+    }
+  });
+  const hs = ids.map((id, i) => {
+    const a = doc.atoms.get(id)!;
+    return a.label ? -1 : implicitHydrogens(a.z, nb[i].reduce((t, [, o]) => t + o, 0), a.charge ?? 0);
+  });
+  const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
+  let cls = relabel(ids.map((id, i) => { const a = doc.atoms.get(id)!; return `${a.z}|${a.label ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${nb[i].length}|${hs[i]}`; }));
+  for (;;) {
+    const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
+    if (new Set(next).size === new Set(cls).size) break;
+    cls = next;
+  }
+  // ring bonds: all but the bridges (Tarjan), and each atom's ring system
+  const order = new Array<number>(ids.length).fill(-1), low = new Array<number>(ids.length).fill(0);
+  const bridge = new Set<string>();
+  let t = 0;
+  for (let root = 0; root < ids.length; root++) {
+    if (order[root] >= 0) continue;
+    order[root] = low[root] = t++;
+    const stack: { v: number; from: number; k: number }[] = [{ v: root, from: -1, k: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.k < nb[top.v].length) {
+        const w = nb[top.v][top.k++][0];
+        if (w === top.from) continue;
+        if (order[w] >= 0) { low[top.v] = Math.min(low[top.v], order[w]); continue; }
+        order[w] = low[w] = t++;
+        stack.push({ v: w, from: top.v, k: 0 });
+        continue;
+      }
+      stack.pop();
+      const up = stack[stack.length - 1];
+      if (!up) continue;
+      low[up.v] = Math.min(low[up.v], low[top.v]);
+      if (low[top.v] > order[up.v]) { bridge.add(`${up.v},${top.v}`); bridge.add(`${top.v},${up.v}`); }
+    }
+  }
+  const inRing = (i: number, j: number) => !bridge.has(`${i},${j}`);
+  const system = ids.map((_, i) => i);
+  const find = (i: number): number => { while (system[i] !== i) { system[i] = system[system[i]]; i = system[i]; } return i; };
+  nb.forEach((list, i) => { for (const [j] of list) if (inRing(i, j)) system[find(i)] = find(j); });
+  // A tetrahedral centre as the engine reads one: carbon (or silicon, germanium) with four single
+  // bonds or three and a hydrogen; a quaternary N⁺; phosphorus or arsenic with three single bonds
+  // (its lone pair the fourth group), four (P⁺), or four with one =O or =S; sulfur or selenium with
+  // three, one of them =O (a sulfoxide), or all single as S⁺ (a sulfonium).
+  const tetrahedral = (i: number): boolean => {
+    const a = doc.atoms.get(ids[i])!;
+    const n = nb[i].length, ch = a.charge ?? 0;
+    const doubles = nb[i].filter(([, o]) => o !== 1);
+    const doubleTo = (zs: number[]) => doubles.length === 1 && doubles[0][1] === 2 && zs.includes(doc.atoms.get(ids[doubles[0][0]])!.z);
+    if (a.label || hs[i] < 0) return false;
+    switch (a.z) {
+      case 6: case 14: case 32: return ch === 0 && hs[i] <= 1 && n + hs[i] === 4 && !doubles.length;
+      case 7: return ch === 1 && hs[i] === 0 && n === 4 && !doubles.length;
+      case 15: case 33: return hs[i] === 0 && ((ch === 0 && n === 3 && !doubles.length) || (ch === 1 && n === 4 && !doubles.length) || (ch === 0 && n === 4 && doubleTo([8, 16, 34])));
+      case 16: case 34: return hs[i] === 0 && n === 3 && ((ch === 0 && doubleTo([8])) || (ch === 1 && !doubles.length));
+      default: return false;
+    }
+  };
+  const full = new Set<number>(), ring = new Set<number>();
+  ids.forEach((_, i) => {
+    if (!tetrahedral(i)) return;
+    const byClass = new Map<number, number[]>();
+    for (const [j] of nb[i]) byClass.set(cls[j], [...(byClass.get(cls[j]) ?? []), j]);
+    if (byClass.size === nb[i].length) { full.add(i); return; }
+    // one pair alike, both ring branches, and the rest different (a hydrogen or lone pair is one of the rest)
+    const pairs = [...byClass.values()].filter((l) => l.length > 1);
+    if (pairs.length === 1 && pairs[0].length === 2 && byClass.size === nb[i].length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
+  });
+  const out = new Set<number>([...full].map((i) => ids[i]));
+  for (const i of ring) {
+    const others = [...full, ...ring].filter((k) => k !== i && find(k) === find(i));
+    if (!others.length) continue;
+    // A bridgehead of a bridged ring system (norbornane, 2-oxabicyclo[2.2.2]octane: three ring
+    // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
+    // ring neighbour, beside the alike pair, another such atom bonded straight to it.
+    const ringNbrs = nb[i].filter(([j]) => inRing(i, j)).map(([j]) => j);
+    if (ringNbrs.length >= 3 && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
+    out.add(ids[i]);
+  }
+  return out;
+}
+
+/** The bonds of a drawing that are in a ring: all but its bridges (Tarjan's bridge finding). */
+export function ringBondIds(doc: Doc): Set<number> {
+  const order = new Map<number, number>(), low = new Map<number, number>();
+  const bridges = new Set<number>();
+  let t = 0;
+  for (const root of doc.atoms.keys()) {
+    if (order.has(root)) continue;
+    order.set(root, t); low.set(root, t); t++;
+    // (depth first, without recursion: each atom with the bond it came by and its bonds still to look at)
+    const stack: { atom: number; via: number; bonds: number[]; k: number }[] = [{ atom: root, via: -1, bonds: [...(doc.adj.get(root) ?? [])], k: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.k < top.bonds.length) {
+        const bid = top.bonds[top.k++];
+        if (bid === top.via) continue;
+        const o = doc.bonds.get(bid);
+        if (!o) continue;
+        const w = o.a1 === top.atom ? o.a2 : o.a1;
+        if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
+        order.set(w, t); low.set(w, t); t++;
+        stack.push({ atom: w, via: bid, bonds: [...(doc.adj.get(w) ?? [])], k: 0 });
+        continue;
+      }
+      stack.pop();
+      const up = stack[stack.length - 1];
+      if (!up) continue;
+      low.set(up.atom, Math.min(low.get(up.atom)!, low.get(top.atom)!));
+      if (low.get(top.atom)! > order.get(up.atom)!) bridges.add(top.via);
+    }
+  }
+  const out = new Set<number>();
+  for (const id of doc.bonds.keys()) if (!bridges.has(id)) out.add(id);
+  return out;
+}
+
+/** A display turned over: a wedge becomes a hashed wedge and back, a plain bold bond a plain hashed one and back, and a dashed one (read as away from the viewer) bold. */
+export function turnedDisplay(d: BondDisplay): BondDisplay {
+  if (d === 'bold') return 'hash';
+  if (d === 'hash' || d === 'dash') return 'bold';
+  return turnedOverWedge(d);
+}
+
+/**
+ * How a mirror image that means the same molecule draws each bond of a drawing (the rule made
+ * once for it; the drawing's structure must not change while it is used). A wedge is turned over
+ * (hashed and hollow too), and a plain bold, hashed or dashed single bond read for a stereocentre
+ * (stereoAnchor) that is not a ring bond. A ring's plain bold or hashed edge is turned over when
+ * the chemistry engine reads it as the wedge of a stereocentre (one it can read a configuration
+ * for, possibleStereocentres): kept as it was, the mirror image would invert that centre. On a
+ * ring atom with no configuration to keep (the front edge of a ring in perspective, a
+ * methylcyclohexane's C1) it stays as drawn. Any other bond stays as drawn.
+ */
+export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
+  let rings: Set<number> | null = null;
+  // possibleStereocentres for each structure asked about
+  const centres = new Map<number, Set<number>>();
+  const isCentre = (id: number) => {
+    let got = centres.get(id);
+    if (!got) {
+      const f = doc.fragmentOf(id);
+      got = possibleStereocentres(doc, f);
+      for (const x of f) centres.set(x, got);
+    }
+    return got.has(id);
+  };
+  return (b) => {
+    const at = stereoAnchor(doc, b);
+    if (at === null) return b.display;
+    if (isWedge(b.display)) return turnedDisplay(b.display);
+    rings ??= ringBondIds(doc);
+    if (!rings.has(b.id)) return turnedDisplay(b.display);
+    return stereoSense(b) !== 'either' && isCentre(at) ? turnedDisplay(b.display) : b.display;
+  };
+}
+
+/** A ring-fusion H drawn as a mark, in a mirror image that is the same molecule: toward you for away (H-Dot for H-Dash). */
+export function turnedHDot(h: 'dot' | 'dash'): 'dot' | 'dash' {
+  return h === 'dot' ? 'dash' : 'dot';
 }
 
 /** True when a structure could have a stereo label: a stereo bond, or a double bond with something on both ends. */
@@ -84,15 +270,17 @@ export const GENERIC_RULE: GenericRule = 'undecided';
  * either. Undefined groups are written as the superheavy element Og (see toMolfile) and ranked by
  * `generic`. For 'undecided' the labels are worked out again with the undefined groups standing
  * for groups of every rank (lighter than carbon, and each element of the structure with only
- * hydrogens or with the heaviest possible neighbours), and a label that changes is listed as
- * undecided instead.
+ * hydrogens or with the heaviest possible neighbours, and elements between those), and a label
+ * that changes is listed as undecided instead, as is every label at a centre carrying an undefined
+ * group itself. Both V2000 and V3000 molfiles (more than 999 atoms) are probed.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function stereoTags(RDKit: any, molblock: string, skip: readonly number[] = [], generic: GenericRule = GENERIC_RULE, groups: readonly [number, string][] = []): StereoTags {
   const high = readTags(RDKit, molblock, skip);
   if (generic === 'highest' || !high.ok) return high;
-  const runs = [high, ...probeBlocks(molblock, groups).map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
-  if (runs.length === 1) return high;
+  const table = readCtab(molblock);
+  if (!table || !table.atoms.some((a) => a.sym === 'Og')) return high;
+  const runs = [high, ...probeBlocks(table, groups).map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
   const atomLabels = new Map<number, Set<string>>();
   const bondLabels = new Map<string, Set<string>>();
   const key = (i: number, j: number) => (i < j ? `${i},${j}` : `${j},${i}`);
@@ -100,69 +288,172 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
     for (const [i, l] of r.atoms) (atomLabels.get(i) ?? atomLabels.set(i, new Set()).get(i)!).add(l);
     for (const [i, j, l] of r.bonds) (bondLabels.get(key(i, j)) ?? bondLabels.set(key(i, j), new Set()).get(key(i, j))!).add(l);
   });
+  // An undefined group on the stereocentre itself (or beside another group on one end of a double
+  // bond) can rank anywhere among its neighbours, between any two of them too, and swapping it
+  // with the one next to it in rank swaps the descriptor: such a label is always undecided, however
+  // the probes came out (they can't stand for every group in between).
+  const near = new Map<number, number[]>();
+  for (const b of table.bonds) {
+    (near.get(b.a) ?? near.set(b.a, []).get(b.a)!).push(b.b);
+    (near.get(b.b) ?? near.set(b.b, []).get(b.b)!).push(b.a);
+  }
+  const heavy = (i: number) => (near.get(i) ?? []).filter((j) => table.atoms[j]?.sym !== 'H');
+  const besideGeneric = (i: number) => heavy(i).some((j) => table.atoms[j]?.sym === 'Og');
+  const endUndecided = (i: number, other: number) => {
+    const subs = heavy(i).filter((j) => j !== other);
+    return subs.length >= 2 && subs.some((j) => table.atoms[j]?.sym === 'Og');
+  };
   const sameIn = (n: number, labels: Set<string>) => labels.size === 1 && n === runs.length;
   const atoms: [number, string][] = [], undecided: number[] = [];
   for (const [i, ls] of atomLabels) {
     const n = runs.filter((r) => r.atoms.some(([j]) => j === i)).length;
-    if (sameIn(n, ls)) atoms.push([i, [...ls][0]]); else undecided.push(i);
+    if (sameIn(n, ls) && !besideGeneric(i)) atoms.push([i, [...ls][0]]); else undecided.push(i);
   }
   const bonds: [number, number, string][] = [], undecidedBonds: [number, number][] = [];
   for (const [k, ls] of bondLabels) {
     const [i, j] = k.split(',').map(Number);
     const n = runs.filter((r) => r.bonds.some(([p, q]) => key(p, q) === k)).length;
-    if (sameIn(n, ls)) bonds.push([i, j, [...ls][0]]); else undecidedBonds.push([i, j]);
+    if (sameIn(n, ls) && !endUndecided(i, j) && !endUndecided(j, i)) bonds.push([i, j, [...ls][0]]); else undecidedBonds.push([i, j]);
   }
   return { ok: true, atoms, bonds, undecided, undecidedBonds };
 }
 
 /** Bonds an element makes, for the stand-ins below. */
 const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P: 3, S: 2, Se: 2, F: 1, Cl: 1, Br: 1, I: 1 };
+/** The stand-in elements in the CIP order (by atomic number), for the in-between probes. */
+const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'];
+
+/** A molfile's connection table, V2000 or V3000, and a way to write it again with atoms changed and added. */
+interface Ctab {
+  atoms: { sym: string; x: number; y: number }[];
+  bonds: { a: number; b: number; order: number }[];
+  /** The molfile with these atoms' elements changed, and these atoms (each on a single bond to atom `to`) added. */
+  write(sym: Map<number, string>, added: { x: number; y: number; sym: string; to: number }[]): string;
+}
+
+/** A bond type's order for counting valence (BIOVIA CTfile Formats: 4 aromatic; 5 to 8 queries, 9 coordination and 10 hydrogen take none). */
+const ctabOrder = (t: number) => (t >= 1 && t <= 3 ? t : t === 4 ? 1.5 : 0);
+
+/** Read a molfile's connection table, V2000 or V3000 (BIOVIA CTfile Formats); null when it can't be read. */
+function readCtab(molblock: string): Ctab | null {
+  const lines = molblock.split('\n');
+  if (lines[3]?.includes('V3000')) return readV3000(lines);
+  const na = parseInt(lines[3]?.slice(0, 3) ?? '', 10), nb = parseInt(lines[3]?.slice(3, 6) ?? '', 10);
+  if (!(na > 0) || !(nb >= 0) || lines.length < 4 + na + nb) return null;
+  const atoms = lines.slice(4, 4 + na).map((l) => ({ sym: l.slice(31, 34).trim(), x: parseFloat(l.slice(0, 10)), y: parseFloat(l.slice(10, 20)) }));
+  const bonds = lines.slice(4 + na, 4 + na + nb).map((l) => ({ a: parseInt(l.slice(0, 3), 10) - 1, b: parseInt(l.slice(3, 6), 10) - 1, order: ctabOrder(parseInt(l.slice(6, 9), 10)) }));
+  return {
+    atoms, bonds,
+    write(sym, added) {
+      const atomLines = lines.slice(4, 4 + na), bondLines = lines.slice(4 + na, 4 + na + nb);
+      for (const [k, e] of sym) atomLines[k] = atomLines[k].slice(0, 31) + e.padEnd(3) + atomLines[k].slice(34);
+      for (const p of added) {
+        atomLines.push(`${p.x.toFixed(4).padStart(10)}${p.y.toFixed(4).padStart(10)}${'0.0000'.padStart(10)} ${p.sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
+        bondLines.push(`${String(p.to + 1).padStart(3)}${String(atomLines.length).padStart(3)}  1  0`);
+      }
+      const counts = String(atomLines.length).padStart(3) + String(bondLines.length).padStart(3) + lines[3].slice(6);
+      return [...lines.slice(0, 3), counts, ...atomLines, ...bondLines, ...lines.slice(4 + na + nb)].join('\n');
+    },
+  };
+}
+
+/** A V3000 connection table ("M  V30" lines, a line ending in "-" going on to the next). */
+function readV3000(lines: string[]): Ctab | null {
+  const head = lines.slice(0, 4);
+  const body: string[] = [];
+  const tail: string[] = [];
+  let pending = '';
+  for (const l of lines.slice(4)) {
+    if (!l.startsWith('M  V30 ')) { if (pending) return null; tail.push(l); continue; }
+    if (tail.length) return null;
+    const t = pending + l.slice(7);
+    if (t.endsWith('-')) { pending = t.slice(0, -1); continue; }
+    pending = '';
+    body.push(t);
+  }
+  const at = (tag: string) => body.indexOf(tag);
+  const a0 = at('BEGIN ATOM'), a1 = at('END ATOM'), b0 = at('BEGIN BOND'), b1 = at('END BOND');
+  const ci = body.findIndex((t) => t.startsWith('COUNTS '));
+  if (a0 < 0 || a1 < a0 || ci < 0 || ci > a0 || (b0 >= 0) !== (b1 > b0) || (b0 >= 0 && b0 < a1)) return null;
+  const words = (t: string) => t.trim().split(/\s+/);
+  const atoms = body.slice(a0 + 1, a1).map((t) => { const w = words(t); return { sym: w[1], x: parseFloat(w[2]), y: parseFloat(w[3]) }; });
+  const bondRows = b0 >= 0 ? body.slice(b0 + 1, b1) : [];
+  const bonds = bondRows.map((t) => { const w = words(t); return { a: parseInt(w[2], 10) - 1, b: parseInt(w[3], 10) - 1, order: ctabOrder(parseInt(w[1], 10)) }; });
+  if (atoms.some((a) => !a.sym || !Number.isFinite(a.x)) || bonds.some((b) => !(b.a >= 0) || !(b.b >= 0))) return null;
+  return {
+    atoms, bonds,
+    write(sym, added) {
+      const atomRows = body.slice(a0 + 1, a1).map((t, k) => {
+        const e = sym.get(k);
+        if (!e) return t;
+        const w = words(t);
+        w[1] = e;
+        return w.join(' ');
+      });
+      const bondOut = [...bondRows];
+      for (const p of added) {
+        atomRows.push(`${atomRows.length + 1} ${p.sym} ${p.x.toFixed(4)} ${p.y.toFixed(4)} 0 0`);
+        bondOut.push(`${bondOut.length + 1} 1 ${p.to + 1} ${atomRows.length}`);
+      }
+      const cw = words(body[ci]);
+      cw[1] = String(atomRows.length); cw[2] = String(bondOut.length);
+      const out = body.slice(0, a0 + 1).map((t, k) => (k === ci ? cw.join(' ') : t));
+      out.push(...atomRows, 'END ATOM');
+      if (b0 >= 0) out.push(...body.slice(a1 + 1, b0));
+      if (bondOut.length) out.push('BEGIN BOND', ...bondOut, 'END BOND');
+      out.push(...body.slice(b0 >= 0 ? b1 + 1 : a1 + 1));
+      const wrapped = out.flatMap((t) => {
+        const parts: string[] = [];
+        let rest = t;
+        while (rest.length > 72) { parts.push(`M  V30 ${rest.slice(0, 72)}-`); rest = rest.slice(72); }
+        parts.push(`M  V30 ${rest}`);
+        return parts;
+      });
+      return [...head, ...wrapped, ...tail].join('\n');
+    },
+  };
+}
 
 /**
  * Copies of a molfile with its undefined-group stand-ins (Og) replaced by other groups: boron
- * (lighter than every common atom but H), and each element of the structure carrying hydrogens
- * (the lowest such group) or Og atoms (the highest). Stand-ins with the same label in `groups`
- * (molfile index, label) are the same group; different groups (R1, R2) also get copies where
- * each is the highest while the others are the lowest, and the other way round.
+ * (lighter than every common atom but H), each element of the structure carrying hydrogens (the
+ * lowest such group) or Og atoms (the highest), and an element between each two of those, so a
+ * group ranking between two of the structure's elements is tried too. Stand-ins with the same
+ * label in `groups` (molfile index, label) are the same group; different groups (R1, R2) also get
+ * copies where each is the highest while the others are the lowest, and the other way round.
+ * A stand-in's free places are counted from its bond orders, not its number of bonds.
  */
-function probeBlocks(molblock: string, groups: readonly [number, string][]): string[] {
-  const lines = molblock.split('\n');
-  const na = parseInt(lines[3]?.slice(0, 3) ?? '', 10), nb = parseInt(lines[3]?.slice(3, 6) ?? '', 10);
-  if (!(na > 0) || !(nb >= 0)) return [];
-  const sym = (k: number) => lines[4 + k].slice(31, 34).trim();
+function probeBlocks(table: Ctab, groups: readonly [number, string][]): string[] {
   const generic: number[] = [], elements = new Set<string>();
-  const degree = new Array<number>(na).fill(0);
-  for (let k = 0; k < na; k++) {
-    const e = sym(k);
-    if (e === 'Og') generic.push(k);
-    else if (PROBE_VALENCE[e]) elements.add(e);
-  }
+  const used = new Array<number>(table.atoms.length).fill(0);
+  table.atoms.forEach((a, k) => {
+    if (a.sym === 'Og') generic.push(k);
+    else if (PROBE_VALENCE[a.sym]) elements.add(a.sym);
+  });
   if (!generic.length) return [];
-  for (let k = 0; k < nb; k++) {
-    const l = lines[4 + na + k];
-    degree[parseInt(l.slice(0, 3), 10) - 1]++;
-    degree[parseInt(l.slice(3, 6), 10) - 1]++;
-  }
-  /** The molfile with generic atom k made `pick(k)`: an element and how many Og atoms to hang on it. */
+  for (const b of table.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+  // (an element between each two in the CIP order that the structure has, B counted as one)
+  const present = PROBE_ORDER.map((e, i) => (e === 'B' || elements.has(e) ? i : -1)).filter((i) => i >= 0);
+  for (let k = 1; k < present.length; k++) if (present[k] - present[k - 1] > 1) elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+  /** The molfile with each generic atom k made `pick(k)`: an element, and whether Og atoms fill its free places. */
   const build = (pick: (k: number) => { e: string; heavy: boolean }): string => {
-    const atomLines = lines.slice(4, 4 + na), bondLines = lines.slice(4 + na, 4 + na + nb);
+    const sym = new Map<number, string>();
+    const added: { x: number; y: number; sym: string; to: number }[] = [];
     for (const k of generic) {
       const { e, heavy } = pick(k);
-      const room = (PROBE_VALENCE[e] ?? 0) - degree[k];
+      const room = (PROBE_VALENCE[e] ?? 0) - Math.ceil(used[k] - 1e-6);
       if (e === 'Og' || room < 0) continue;
-      const l = atomLines[k];
-      atomLines[k] = l.slice(0, 31) + e.padEnd(3) + l.slice(34);
+      sym.set(k, e);
       if (!heavy) continue;
-      const x = parseFloat(l.slice(0, 10)), y = parseFloat(l.slice(10, 20));
+      const { x, y } = table.atoms[k];
       for (let m = 0; m < room; m++) {
         const ang = (2 * Math.PI * m) / room + 0.3;
-        atomLines.push(`${(x + 0.4 * Math.cos(ang)).toFixed(4).padStart(10)}${(y + 0.4 * Math.sin(ang)).toFixed(4).padStart(10)}${'0.0000'.padStart(10)} Og  0  0  0  0  0  0  0  0  0  0  0  0`);
-        bondLines.push(`${String(k + 1).padStart(3)}${String(atomLines.length).padStart(3)}  1  0`);
+        added.push({ x: x + 0.4 * Math.cos(ang), y: y + 0.4 * Math.sin(ang), sym: 'Og', to: k });
       }
     }
-    const counts = String(atomLines.length).padStart(3) + String(bondLines.length).padStart(3) + lines[3].slice(6);
-    return [...lines.slice(0, 3), counts, ...atomLines, ...bondLines, ...lines.slice(4 + na + nb)].join('\n');
+    return table.write(sym, added);
   };
+  const same = build(() => ({ e: 'Og', heavy: false }));
   const out = [build(() => ({ e: 'B', heavy: false }))];
   for (const e of elements) {
     out.push(build(() => ({ e, heavy: false })));
@@ -177,7 +468,7 @@ function probeBlocks(molblock: string, groups: readonly [number, string][]): str
       out.push(build((k) => (mine(k) ? { e: 'B', heavy: false } : { e: 'Og', heavy: false })));
     }
   }
-  return [...new Set(out)].filter((b) => b !== molblock);
+  return [...new Set(out)].filter((b) => b !== same);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

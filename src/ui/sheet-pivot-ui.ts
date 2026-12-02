@@ -16,7 +16,7 @@ import { readRef, newChartId, type Chart } from '../sheet/chart';
 import type { Value } from '../sheet/values';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource,
-  PIVOT_FN_LABELS, SHOW_AS_LABELS, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
+  PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
 import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange } from '../sheet/pivot-sheet';
 
@@ -141,6 +141,7 @@ export class SheetPivots {
     const block = R.r1 !== R.r2 || R.c1 !== R.c2 ? (s.clip(R) ?? R) : s.currentRegion(r, c);
     const w = new ToolWindow(chart ? 'Create PivotChart' : 'Create PivotTable');
     w.home = s.name;
+    w.bind(() => this.view.wb, this.wb, s);
     w.note('Choose the data that you want to analyze');
     const src = w.ref('Table/Range:', table ? table.name : s.value(block.r1, block.c1) === null && block.r1 === block.r2 ? '' : absText(block, null));
     const g = w.group(`Choose where you want the ${chart ? 'PivotChart' : 'PivotTable'} to be placed`);
@@ -325,7 +326,7 @@ export class SheetPivots {
           ...(used.has(f) ? [null, ['Remove Field', () => this.change(`Remove ${f}`, (p) => withoutField(p, f))] as [string, () => void]] : []),
         ]);
       });
-      if (pt.hidden[f]?.length) row.append(Object.assign(document.createElement('span'), { className: 'muted', textContent: ' (filtered)' }));
+      if (hiddenItems(pt, f).length) row.append(Object.assign(document.createElement('span'), { className: 'muted', textContent: ' (filtered)' }));
       list.append(row);
     }
     w.body.append(list);
@@ -392,7 +393,7 @@ export class SheetPivots {
       chip.type = 'button';
       chip.className = 'pivot-chip';
       chip.draggable = true;
-      chip.textContent = `${label}${area !== 'values' && pt.hidden[field]?.length ? ' ⏷' : ''} ▾`;
+      chip.textContent = `${label}${area !== 'values' && hiddenItems(pt, field).length ? ' ⏷' : ''} ▾`;
       chip.title = area === 'values' ? 'Click: Value Field Settings, move or remove' : 'Click: filter and sort its items, move or remove';
       chip.addEventListener('dragstart', (e) => { e.dataTransfer?.setData('text/x-pivot-field', JSON.stringify({ field, from: area, index: i })); });
       chip.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('text/x-pivot-field')) e.preventDefault(); });
@@ -436,14 +437,14 @@ export class SheetPivots {
     const c = this.current();
     if (!c) return;
     const items = fieldItems(src, field);
-    const hid = new Set(c.pt.hidden[field] ?? []);
+    const hid = new Set(hiddenItems(c.pt, field));
     if (items.length > 200) { this.host.flash(`${field} has ${items.length} different items: too many to list. Filter the source instead.`); return; }
     const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.text, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'OK', note: 'Clear the items to exclude from the report.' });
     if (!got) return;
     const hidden = items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.text);
     if (hidden.length === items.length) { this.host.flash('Keep at least one item checked.'); return; }
     this.change(`Filter ${field}`, (p) => {
-      const h = { ...p.hidden };
+      const h: Record<string, string[]> = Object.assign(Object.create(null), p.hidden);
       if (hidden.length) h[field] = hidden;
       else delete h[field];
       return { ...p, hidden: h };
@@ -513,6 +514,7 @@ export class SheetPivots {
     if (!c) return;
     const w = new ToolWindow('Change PivotTable Data Source');
     w.home = c.sheet.name;
+    w.bind(() => this.view.wb, this.wb, c.sheet);
     const src = w.ref('Table/Range:', c.pt.source.replace(/^=/, ''));
     w.actions('OK', () => {
       const text = src.value.trim();

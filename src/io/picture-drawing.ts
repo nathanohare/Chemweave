@@ -8,6 +8,7 @@
 // The drawing is our own CDXML, the same text File ▸ Save writes, so a picture opened again keeps
 // what a saved .cdxml keeps.
 
+import { doctypeEnd, startsAsCdxml } from './cdxml-sniff';
 import { zlibSync } from 'fflate';
 import { MOST_UNPACKED, inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
@@ -29,7 +30,7 @@ const latin1 = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
 /** zlib data unpacked, or null when it is damaged or would unpack to more than `most` bytes (inflate-capped.ts). */
 export const unzlibCapped = (data: Uint8Array, most?: number) => inflateCapped(data, most === undefined ? {} : { most });
 
-const looksLikeCdxml = (t: string) => /^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE[^>]*>\s*)?<CDXML\b/i.test(t);
+const looksLikeCdxml = startsAsCdxml;
 
 // ---------------------------------------------------------------- PNG
 
@@ -136,6 +137,9 @@ function base64(bytes: Uint8Array): string {
 
 /** The SVG with the drawing in a <metadata> element just inside its root element. */
 export function svgWithDrawing(svg: string, cdxml: string): string {
+  if (!/<svg\b/.test(svg)) return svg;
+  // (a picture that already holds one, as when an exported SVG is exported again, keeps only the new one)
+  svg = withoutDrawing(svg);
   // the root's start tag, with any ">" inside quoted attribute values skipped
   const open = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(svg);
   if (!open) return svg;
@@ -147,6 +151,17 @@ export function svgWithDrawing(svg: string, cdxml: string): string {
   // an empty root written <svg …/>: opened and closed around the metadata
   if (open[0].endsWith('/>')) return `${svg.slice(0, at - 2)}>${meta}</svg>${svg.slice(at)}`;
   return svg.slice(0, at) + meta + svg.slice(at);
+}
+
+/** The SVG without the drawing element of ours, wherever it sits in a <metadata> element (the other things in it stay; one left empty goes). */
+function withoutDrawing(svg: string): string {
+  const ours = /<(?:[\w.-]+:)?drawing\b[^>]*\bid=(["'])chemweave-drawing\1[^>]*>[^<]*<\/(?:[\w.-]+:)?drawing>/g;
+  return svg.replace(/<metadata(?:\s[^>]*[^>/])?\s*>[\s\S]*?<\/metadata>/g, (block) => {
+    if (!/chemweave-drawing/.test(block)) return block;
+    const open = /^<metadata(?:\s[^>]*)?>/.exec(block)![0];
+    const inner = block.slice(open.length, block.length - '</metadata>'.length).replace(ours, '');
+    return inner.trim() ? open + inner + '</metadata>' : '';
+  });
 }
 
 /** The drawing in an SVG made by svgWithDrawing (as CDXML text), or null when there is none. */
@@ -174,7 +189,10 @@ export function drawingInSvg(svg: string): string | null {
 // ---------------------------------------------------------------- PDF
 
 /**
- * The first CDXML file attached to a PDF (ours, or one another program attached), or null. Reads
+ * The latest CDXML file attached to a PDF (ours, or one another program attached), or null:
+ * the one furthest into the file, as a PDF saved again incrementally appends a replaced one.
+ * (One removed in an incremental save may still be found: telling that needs the PDF's
+ * cross-reference chain and catalog, which this byte scan doesn't follow.) Reads
  * the embedded file streams (ISO 32000-1, 7.11.4) directly: stream objects are never inside object
  * streams, so this finds them in files other programs saved again, unless the file is encrypted.
  */
@@ -188,7 +206,9 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
   // where the attached files' streams start: objects marked /Type /EmbeddedFile, then the objects
   // the file specifications' /EF entries name (/Type is optional on the stream, ISO 32000-1 table 44)
   const starts: number[] = [];
-  for (let i = text.indexOf('/EmbeddedFile'), k = 0; i >= 0 && k < MOST_CANDIDATES * 4; i = text.indexOf('/EmbeddedFile', i + 13), k++) {
+  // (from the end: a PDF saved again incrementally appends a changed attachment after the old one,
+  // and the candidates are capped, so the latest must be among those looked at)
+  for (let i = text.lastIndexOf('/EmbeddedFile'), k = 0; i >= 0 && k < MOST_CANDIDATES * 4; i = i > 0 ? text.lastIndexOf('/EmbeddedFile', i - 1) : -1, k++) {
     // (not /EmbeddedFiles, the name tree in the catalog)
     if (/[A-Za-z0-9]/.test(text[i + 13] ?? '')) continue;
     // (" obj" looked for only just before the name)
@@ -196,12 +216,20 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
     if (near >= 0) starts.push(Math.max(0, i - WINDOW) + near);
     if (starts.length >= MOST_CANDIDATES) break;
   }
-  const ef = /\/EF\s*<<[^>]{0,200}?\/U?F\s+(\d+)\s+(\d+)\s+R/g;
-  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES; m = ef.exec(text), n++) {
-    const at = objectAt(text, m[1], m[2]);
-    if (at >= 0) starts.push(at);
+  const ef = /\/EF\s*<<[^>]{0,200}?\/U?F\s+(\d{1,10})\s+(\d{1,5})\s+R/g;
+  // (the objects named, then where each is defined, found in one pass: a reference is then looked
+  // up, not searched for)
+  const wanted: string[] = [];
+  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) wanted.push(`${Number(m[1])} ${Number(m[2])}`);
+  if (wanted.length) {
+    const objects = objectsIn(text, new Set(wanted));
+    for (const key of new Set(wanted)) starts.push(...objects.get(key) ?? []);
   }
-  for (const objAt of starts) {
+  // (the latest first: a PDF saved again incrementally appends a changed attachment after the old
+  // one; and the earliest few too, so one in the original file is still tried behind many others)
+  const all = [...new Set(starts)].sort((a, b) => b - a);
+  const tried = all.length <= MOST_CANDIDATES + EARLIEST ? all : [...all.slice(0, MOST_CANDIDATES), ...all.slice(-EARLIEST)];
+  for (const objAt of tried) {
     const t = streamText(pdf, text, objAt);
     if (t && looksLikeCdxml(t)) return t;
   }
@@ -212,24 +240,65 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
 const MOST_CANDIDATES = 32;
 const WINDOW = 64 * 1024;
 
-/** Where object `n g` starts in the file (at " obj"), or -1. */
+/** Where object `n g` is last defined in the file (at " obj"), or -1 (for one stream's length). */
 function objectAt(text: string, n: string, g: string): number {
   const name = `${n} ${g} obj`;
-  for (let at = text.indexOf(name), k = 0; at >= 0 && k < 8; at = text.indexOf(name, at + 1), k++) {
+  for (let at = text.lastIndexOf(name), k = 0; at >= 0 && k < 8; at = at > 0 ? text.lastIndexOf(name, at - 1) : -1, k++) {
     if (at === 0 || /\s/.test(text[at - 1])) return at + n.length + g.length + 1;
   }
   return -1;
 }
 
+/** And this many more: the file's earliest attachments, behind its latest. */
+const EARLIEST = 8;
+/** The definitions of one object number kept: its first and its latest (an unpacked attachment can hold text that looks like one). */
+const MOST_DEFINITIONS = 4;
+
+/**
+ * Where each wanted object "n g" is defined in the file (at its " obj"), its last few definitions:
+ * a PDF saved again incrementally appends a changed object under the same number (ISO 32000-1,
+ * 7.5.6), and an attachment stored unpacked can have "5 0 obj" in its own text, so when the last
+ * isn't a drawing the ones before it are tried.
+ */
+function objectsIn(text: string, wanted: Set<string>): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  const digit = (c: string | undefined) => c !== undefined && c >= '0' && c <= '9';
+  // (each " obj" found by index, then its two numbers read backwards from it, each a few digits at
+  // most: a regular expression over a long run of digits is tried again at every one of them)
+  for (let at = text.indexOf(' obj'); at >= 0; at = text.indexOf(' obj', at + 4)) {
+    if (/[A-Za-z0-9_]/.test(text[at + 4] ?? '')) continue;
+    let i = at;
+    while (i > 0 && at - i < 5 && digit(text[i - 1])) i--;
+    const g = text.slice(i, at);
+    if (!g || digit(text[i - 1]) || text[i - 1] !== ' ') continue;
+    let j = i - 1;
+    while (j > 0 && i - 1 - j < 10 && digit(text[j - 1])) j--;
+    const n = text.slice(j, i - 1);
+    if (!n || digit(text[j - 1]) || (j > 0 && !/\s/.test(text[j - 1]))) continue;
+    const key = `${Number(n)} ${Number(g)}`;
+    if (!wanted.has(key)) continue;
+    const list = out.get(key) ?? [];
+    // (the first definition and the last few: an attachment's own text with many copies of
+    // "5 0 obj" can't push out the real object, which comes first unless it was replaced)
+    list.push(at);
+    if (list.length > MOST_DEFINITIONS) list.splice(1, 1);
+    out.set(key, list);
+  }
+  return out;
+}
+
 /** The stream of the object starting at `objAt` (at its " obj"), unpacked, as text; null when it has none or can't be read. */
 function streamText(pdf: Uint8Array, text: string, objAt: number): string | null {
-  const streamAt = text.indexOf('stream', objAt);
-  if (streamAt < 0 || streamAt - objAt > WINDOW) return null;
+  // (the keyword after the dictionary's closing >>, not the word "stream" inside a name or a string in it)
+  // (looked for in the window only, not on to the end of a big file)
+  const found = />>\s*stream(?:\r\n|\n|\r)/.exec(text.slice(objAt, objAt + WINDOW + 32));
+  if (!found) return null;
+  found.index += objAt;
+  const streamAt = found.index + found[0].indexOf('stream');
+  if (streamAt - objAt > WINDOW) return null;
   const dict = text.slice(objAt, streamAt);
   if (dict.includes('endobj')) return null;
-  let dataAt = streamAt + 6;
-  if (text[dataAt] === '\r') dataAt++;
-  if (text[dataAt] === '\n') dataAt++;
+  const dataAt = found.index + found[0].length;
   const length = streamLength(text, dict);
   const endAt = length !== null && text.startsWith('endstream', skipSpace(text, dataAt + length)) ? dataAt + length : text.indexOf('endstream', dataAt);
   if (endAt < 0) return null;
@@ -284,7 +353,7 @@ export function isPictureFile(b: Uint8Array, ext = ''): boolean {
   let pos = 0;
   for (;;) {
     while (pos < t.length && /\s/.test(t[pos])) pos++;
-    const end = t.startsWith('<?', pos) ? t.indexOf('?>', pos) + 2 : t.startsWith('<!--', pos) ? t.indexOf('-->', pos) + 3 : t.startsWith('<!DOCTYPE', pos) ? t.indexOf('>', pos) + 1 : -1;
+    const end = t.startsWith('<?', pos) ? t.indexOf('?>', pos) + 2 : t.startsWith('<!--', pos) ? t.indexOf('-->', pos) + 3 : t.startsWith('<!DOCTYPE', pos) ? doctypeEnd(t, pos) : -1;
     if (end <= pos) break;
     pos = end;
   }

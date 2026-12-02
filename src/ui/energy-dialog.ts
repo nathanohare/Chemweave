@@ -8,7 +8,7 @@ import { dialogChanged, markDialogChanged } from './outside-click';
 import { FONT_GROUPS } from '../fonts';
 import { bracketText, labelFromParts, labelParts, largestBarrier, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyBracket, type EnergyDash, type EnergyData, type EnergyLook, type EnergyPath, type EnergyPoint, type LabelPart, type GeomLook, type GeomView } from '../design/energy';
 import { askGeomView } from './geom-view-dialog';
-import { HARTREE, pickEnergy, readQmOutput, speciesName, type QmAtom, type QmResult } from '../chem/qm-output';
+import { HARTREE, isExcitedEnergy, pickEnergy, readQmOutput, speciesName, type QmAtom, type QmResult } from '../chem/qm-output';
 import { qmBonds, skeletonMolfile } from '../chem/qm-bonds';
 import type { Contents } from '../model';
 import { popupMenu } from './popup-menu';
@@ -499,25 +499,30 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       drawBrackets();
       redraw();
     });
-    // energies from files follow the axis: free energies for ΔG, enthalpies for ΔH, electronic energies for E
-    $<HTMLSelectElement>('select[name=quantity]').addEventListener('change', () => {
+    // energies from files follow the axis: free energies for ΔG, enthalpies for ΔH, electronic
+    // energies for E. As on import, one kind for every pathway: when a file lacks the kind chosen,
+    // no pathway changes over and the axis stays as it was (energies typed over a file's go with
+    // the axis as typed)
+    const quantitySel = $<HTMLSelectElement>('select[name=quantity]');
+    let quantityWas = quantitySel.value;
+    quantitySel.addEventListener('change', () => {
       read();
-      const kind = energyKind($<HTMLSelectElement>('select[name=quantity]').value);
+      const kind = energyKind(quantitySel.value);
       const note = $<HTMLParagraphElement>('.energy-import-note');
-      const missing = new Set<string>();
-      paths.forEach((_, j) => {
-        // (an energy typed over a file's has no energy of the file's left on it: it stays as typed)
-        const cells = rows.map((r) => r[j]).filter((c) => c?.ehs && c.eh !== undefined);
-        if (!cells.length) return;
-        if (cells.some((c) => c.ehs![kind] === undefined)) { for (const c of cells) if (c.ehs![kind] === undefined) missing.add(c.label || '?'); return; }
-        for (const c of cells) c.eh = c.ehs![kind];
-      });
+      // (an energy typed over a file's has no energy of the file's left on it: it stays as typed)
+      const cells = rows.flatMap((r) => paths.map((_, j) => r[j])).filter((c) => c?.ehs && c.eh !== undefined);
+      const missing = new Set(cells.filter((c) => c.ehs![kind] === undefined).map((c) => c.label || '?'));
+      if (missing.size) {
+        const wanted = quantitySel.value;
+        quantitySel.value = quantityWas;
+        note.hidden = false;
+        note.textContent = `${kind === 'G' ? 'No free energy' : kind === 'H' ? 'No enthalpy' : 'No electronic energy'} in the file for ${[...missing].join(', ')} (it needs a frequency job): the axis stays ${quantityWas} and the energies are unchanged, rather than show ${wanted} for some energies and not others.`;
+        return;
+      }
+      for (const c of cells) c.eh = c.ehs![kind];
+      quantityWas = quantitySel.value;
       relative();
       draw();
-      if (missing.size) {
-        note.hidden = false;
-        note.textContent = `${kind === 'G' ? 'No free energy' : kind === 'H' ? 'No enthalpy' : 'No electronic energy'} in the file for ${[...missing].join(', ')} (it needs a frequency job): the energies are unchanged.`;
-      }
       redraw();
     });
 
@@ -631,50 +636,74 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const list = reactionOrder([...(files.files ?? [])]);
       files.value = '';
       if (!list.length) return;
-      const got: QmResult[] = [], skipped: string[] = [];
+      const parsed: QmResult[] = [], skipped: string[] = [];
+      // (each file in its place in the reaction's order, null for one not read)
+      const inOrder: (QmResult | null)[] = [];
       for (const f of list) {
         const r = readQmOutput(await f.text(), f.name);
         const e = r && (r.free ?? r.scf);
-        if (r && e !== null) got.push(r); else skipped.push(f.name);
+        if (r && e !== null) parsed.push(r); else skipped.push(f.name);
+        inOrder.push(r && e !== null ? r : null);
       }
       const note = $<HTMLParagraphElement>('.energy-import-note');
       note.hidden = false;
-      if (!got.length) { note.textContent = `Nothing read: ${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.`; return; }
+      if (!parsed.length) { note.textContent = `Nothing read: ${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.`; return; }
       read();
-      const pick = pickEnergy(got);
+      const pick = pickEnergy(parsed);
+      const got = parsed.filter((r) => r[pick.kind] !== null);
+      const missingEnergy = parsed.filter((r) => r[pick.kind] === null).map((r) => r.name);
       const j = Math.min(lastPath(), paths.length - 1);
-      const cells = got.map((r): Cell => ({
+      const cellOf = (r: QmResult): Cell => ({
         label: speciesName(r), g: '', eh: pick.kind === 'free' ? r.free! : r.scf!,
         ehs: { ...(r.free !== null ? { G: r.free } : {}), ...(r.enthalpy !== null ? { H: r.enthalpy } : {}), ...(r.scf !== null ? { E: r.scf } : {}) },
         ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })) } : {}),
-      }));
+      });
       // a preset's made-up numbers go; a table being worked on keeps its other pathways
       const fresh = !editing && paths.length === 1;
-      if (fresh) rows = cells.map((c) => [c]);
+      if (fresh) rows = got.map((r) => [cellOf(r)]);
       else {
+        // (a file not read, or without the energy used, leaves its row empty, so the species after it
+        // stay level with the other pathways' species of the same step)
+        const used = inOrder.map((r) => (r && r[pick.kind] !== null ? r : null));
+        const cells = used.slice(0, used.map((r) => r !== null).lastIndexOf(true) + 1).map((r): Cell => (r ? cellOf(r) : { label: '', g: '' }));
         while (rows.length < cells.length) rows.push(paths.map(() => ({ label: '', g: '' })));
         rows.forEach((r, i) => { r[j] = cells[i] ?? { label: '', g: '' }; });
       }
+      // one kind of energy on the axis for every pathway: the axis's own when every file has it,
+      // else free energies when every file has one, else electronic energies (the pathways already
+      // there are changed over with the new ones, never left in another kind)
+      let kind: 'G' | 'H' | 'E' = pick.kind === 'free' ? 'G' : 'E', quantity = pick.quantity;
+      if (!fresh) {
+        const fromFiles = rows.flatMap((r) => r.filter((c) => c?.ehs && c.eh !== undefined));
+        const all = (k: 'G' | 'H' | 'E') => fromFiles.every((c) => c.ehs![k] !== undefined);
+        const now = $<HTMLSelectElement>('select[name=quantity]').value;
+        if (all(energyKind(now))) { kind = energyKind(now); quantity = now; } else { kind = all('G') ? 'G' : 'E'; quantity = kind === 'G' ? 'ΔG' : 'ΔE'; }
+        for (const c of fromFiles) if (c.ehs![kind] !== undefined) c.eh = c.ehs![kind];
+      }
+      $<HTMLSelectElement>('select[name=quantity]').value = quantity;
+      quantityWas = quantity;
       relative();
       draw();
-      $<HTMLSelectElement>('select[name=quantity]').value = pick.quantity;
       const theory = got.find((r) => r.theory)?.theory ?? '';
       const t = $<HTMLInputElement>('input[name=theory]');
-      if (!t.value.trim() && theory) t.value = theory + (pick.kind === 'free' ? '' : ' (electronic energies)');
+      if (!t.value.trim() && theory) t.value = theory + (kind === 'E' ? ' (electronic energies)' : '');
       const st = $<HTMLSelectElement>('select[name=structures]');
       if (got.some((r) => r.atoms.length) && !st.value) st.value = '3d';
       if (got.some((r) => r.imaginary === 1 && r.atoms.length)) $<HTMLInputElement>('input[name=distances]').checked = true;
+      // (the files without a free energy: an excited state's has none unless its own frequencies were worked out)
+      const noFree = got.filter((r) => r.free === null);
       const ts = got.filter((r) => r.imaginary === 1).length;
       const odd = got.filter((r) => (r.imaginary ?? 0) > 1).map((r) => r.name);
       const theories = new Set(got.map((r) => r.theory).filter(Boolean));
       note.textContent = [
-        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${pick.kind === 'free' ? 'free energies' : 'electronic energies (no frequency job in every file)'}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
+        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${kind === 'G' ? 'free energies' : kind === 'H' ? 'enthalpies' : `electronic energies (no frequency job${noFree.length && noFree.every(isExcitedEnergy) ? ' on the excited state' : ''} in every file${fresh ? '' : ' of every pathway'})`}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
         ts ? `${ts} transition state${ts > 1 ? 's' : ''} (one imaginary frequency) marked ‡.` : '',
         odd.length ? `More than one imaginary frequency: ${odd.join(', ')}.` : '',
         theories.size > 1 ? `The files use different levels of theory (${[...theories].join('; ')}).` : '',
         got.some((r) => r.unfinished) ? `Did not finish normally: ${got.filter((r) => r.unfinished).map((r) => r.name).join(', ')}.` : '',
         got.some((r) => r.missing) ? `The SCF energy is used for ${got.filter((r) => r.missing).map((r) => r.name).join(', ')}: no ${[...new Set(got.filter((r) => r.missing).map((r) => r.missing))].join(' or ')} energy could be read from it.` : '',
         ...got.filter((r) => r.note).map((r) => `${r.name}: ${r.note}`),
+        missingEnergy.length ? `No electronic energy in ${missingEnergy.join(', ')}.` : '',
         skipped.length ? `Not read: ${skipped.join(', ')}.` : '',
       ].filter(Boolean).join(' ');
       redraw();

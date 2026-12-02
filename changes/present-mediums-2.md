@@ -1,0 +1,6 @@
+Fixed: An audience window opened (or reopened) during a slide show shows every animation step the presenter has already shown, a step still playing included, and keeps its place in a custom show that shows a slide twice.
+Fixed: Timings, narration and ink kept at the end of a slide show, and the slide to carry on editing, go to the presentation that was shown and onto the slides they were made on, even when another presentation was opened, another show started, or slides were added or moved in the meantime; that presentation is marked as having unsaved changes.
+Fixed: Zooming with the mouse wheel or the + and - keys while looking round a canvas slide in the slide show zooms about the pointer, or the middle of the view, instead of a point off to the side, and stops moving at the nearest and furthest zoom.
+Fixed: Slides pasted from another presentation keep their citations pointing at their references, instead of showing [?].
+Fixed: Changes to a canvas slide's fills, lines, shape types, turns, paragraph alignment or text formatting made in PowerPoint are noticed when the file is opened again, instead of being replaced by the canvas as it was.
+Fixed: Undo and Redo while drawing a structure in a box over a presentation take back the box's drawing, not the slide's, and drawing in the box no longer adds steps to the slide's undo list.

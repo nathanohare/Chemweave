@@ -65,14 +65,14 @@ describe('the drawing inside a copied picture', () => {
     expect(withDrawing(png, ethanol())).toBe(png);
   });
 
-  it('pastes as the drawing, not a picture', () => {
+  it('pastes as the drawing, not a picture', async () => {
     const doc = pictureDrawing(withDrawing(picture(), ethanol()), 'image/x-emf')!;
     expect(doc.atoms.size).toBe(3);
     expect([...doc.atoms.values()].find((a) => a.charge === -1)?.z).toBe(8);
     expect(doc.captions.size).toBe(1);
     expect(pictureDrawing(picture(), 'image/x-emf')).toBeNull();
     // a picture from somewhere else, with nothing copied here yet
-    expect(isOwnPicture(new Uint8Array(24), 'image/png')).toBe(false);
+    expect(await isOwnPicture(new Uint8Array(24), 'image/png')).toBe(false);
   });
 });
 

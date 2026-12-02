@@ -8,6 +8,7 @@
 import { deflateSync } from 'fflate';
 import { inflateCapped } from '../io/inflate-capped';
 import { Item, Seg, ImageItem, outlineOfPrevious, parseColor } from './vector';
+import { cropFraction } from './crop';
 
 const UNIT = 100; // logical units per point
 const DEVICE_MM = 300; // reference device: 300 mm square at 0.1 mm per pixel
@@ -343,7 +344,7 @@ const MOST_PIXELS = 16e6;
 export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedPicture | null {
   if (!(px.w > 0 && px.h > 0) || px.rgba.length < px.w * px.h * 4 || !(it.w > 0 && it.h > 0)) return null;
   const c = it.crop ?? { l: 0, t: 0, r: 0, b: 0 };
-  const fw = Math.max(0.01, 1 - c.l - c.r), fh = Math.max(0.01, 1 - c.t - c.b);
+  const fw = cropFraction(c.l, c.r), fh = cropFraction(c.t, c.b);
   // the picture's own pixels a point, and the most kept
   const own = Math.max((px.w * fw) / it.w, (px.h * fh) / it.h);
   const a = ((it.rot ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
@@ -412,9 +413,11 @@ const DRAWING_MARK = new TextEncoder().encode('ChemIllustrator CDXML');
  * 2.3.3.1: programs that show the picture skip it). Word and PowerPoint keep the picture as it
  * was pasted, so the structure can come back when the picture is copied out of them again.
  */
-export function withDrawing(emf: Uint8Array, cdxml: string): Uint8Array {
+export function withDrawing(emf0: Uint8Array, cdxml: string): Uint8Array {
+  if (emf0.length < 88 || new DataView(emf0.buffer, emf0.byteOffset, emf0.byteLength).getUint32(0, true) !== 1 || new DataView(emf0.buffer, emf0.byteOffset, emf0.byteLength).getUint32(40, true) !== 0x464d4520) return emf0;
+  // a drawing already inside (a picture exported again) is replaced, not joined by a second
+  const emf = withoutDrawing(emf0);
   const v = new DataView(emf.buffer, emf.byteOffset, emf.byteLength);
-  if (emf.length < 88 || v.getUint32(0, true) !== 1 || v.getUint32(40, true) !== 0x464d4520) return emf;
   const packed = deflateSync(new TextEncoder().encode(cdxml), { level: 9 });
   const dataSize = DRAWING_MARK.length + 8 + packed.length;
   const size = 12 + Math.ceil(dataSize / 4) * 4;
@@ -433,6 +436,32 @@ export function withDrawing(emf: Uint8Array, cdxml: string): Uint8Array {
   // the header's file size and record count
   o.setUint32(48, out.length, true);
   o.setUint32(52, v.getUint32(52, true) + 1, true);
+  return out;
+}
+
+/** An EMF without the comment records withDrawing made (the header's size and record count made right), the same one when it has none. */
+function withoutDrawing(emf: Uint8Array): Uint8Array {
+  const v = new DataView(emf.buffer, emf.byteOffset, emf.byteLength);
+  const parts: Uint8Array[] = [];
+  let removed = 0, from = 0;
+  for (let at = v.getUint32(4, true); at + 12 <= emf.length;) {
+    const type = v.getUint32(at, true), size = v.getUint32(at + 4, true);
+    if (size < 12 || at + size > emf.length) break;
+    if (type === EMR_COMMENT && v.getUint32(at + 8, true) >= DRAWING_MARK.length && DRAWING_MARK.every((b, i) => emf[at + 12 + i] === b)) {
+      parts.push(emf.subarray(from, at));
+      from = at + size;
+      removed++;
+    }
+    at += size;
+  }
+  if (!removed) return emf;
+  parts.push(emf.subarray(from));
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  const o = new DataView(out.buffer);
+  o.setUint32(48, out.length, true);
+  o.setUint32(52, Math.max(0, v.getUint32(52, true) - removed), true);
   return out;
 }
 

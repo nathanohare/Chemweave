@@ -3,6 +3,9 @@
 // .xlsx as Excel's own drawing objects.
 
 import type { Chart } from './chart';
+import { safeColor } from '../render/css-string';
+import { cropFraction, cropKeeps } from '../render/crop';
+import { fromDataUrl } from '../render/images';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
 
@@ -30,6 +33,12 @@ export interface SheetObject {
   shape?: ShapeKind;
   /** Pictures: a data: URL (PNG, JPEG, GIF or BMP). */
   src?: string;
+  /**
+   * Pictures: how much is cut off each side, as fractions of the whole picture (Excel's Picture
+   * Format > Crop, a:srcRect); the rest is stretched over the object's box. A side may be
+   * negative: the picture is then inset from that side of the box (see pictureCrop).
+   */
+  crop?: { l: number; t: number; r: number; b: number };
   name?: string;
   /** Alt text. */
   descr?: string;
@@ -60,6 +69,47 @@ export function objectLook(o: SheetObject): { fill: string; line: string; lineW:
   if (o.kind === 'text') return { fill: o.fill ?? '#ffffff', line: o.line ?? '#000000', lineW: o.lineW ?? 0.75, color: o.color ?? '#000000' };
   if (o.kind === 'picture') return { fill: o.fill ?? 'none', line: o.line ?? 'none', lineW: o.lineW ?? 0.75, color: o.color ?? '#000000' };
   return { fill: lineish ? 'none' : o.fill ?? '#4472c4', line: o.line ?? (lineish ? '#4472c4' : '#2f528f'), lineW: o.lineW ?? (lineish ? 1.5 : 1), color: o.color ?? '#ffffff' };
+}
+
+/**
+ * A crop side may be from MOST_INSET (an inset of 100 times the picture) to 1 (the whole picture
+ * cut off). An axis with a side outside that is read as uncropped across that axis, so a hand-made
+ * pair such as l = 50, r = -49.5 (which keeps half the picture's width, but fifty widths to the
+ * left of the box) can't move the picture out of sight.
+ */
+const MOST_INSET = -100;
+
+/**
+ * A picture's crop when it cuts anything off and leaves something to show (less than the whole
+ * picture across and down); null otherwise. A side may be negative: the picture is then inset
+ * from that side of its box, with empty space between (srcRect, ECMA-376 Part 1 20.1.8.55, whose
+ * values are a:ST_Percentage, 20.1.10.40, which may be negative; Excel keeps them). Spreadsheet
+ * pictures draw an inset; Documents still read a negative side as 0 (docx-read) and Slides keep
+ * insets in a model of their own.
+ */
+export function pictureCrop(o: SheetObject): { l: number; t: number; r: number; b: number } | null {
+  const c = o.kind === 'picture' ? o.crop : undefined;
+  if (!c) return null;
+  const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= MOST_INSET && v <= 1;
+  const across = ok(c.l) && ok(c.r), down = ok(c.t) && ok(c.b);
+  const k = { l: across ? c.l : 0, t: down ? c.t : 0, r: across ? c.r : 0, b: down ? c.b : 0 };
+  if (!(k.l || k.t || k.r || k.b) || !cropKeeps(k.l, k.r) || !cropKeeps(k.t, k.b)) return null;
+  return k;
+}
+
+/**
+ * Where a cropped picture (`iw` × `ih` pixels) is drawn in a `w` × `h` box: the part of the
+ * picture taken (sx, sy, sw, sh) and where it goes (dx, dy, dw, dh). A cut side takes less of the
+ * picture; an inset (negative) side leaves part of the box empty instead.
+ */
+export function cropDrawRect(c: { l: number; t: number; r: number; b: number }, iw: number, ih: number, w: number, h: number):
+  { sx: number; sy: number; sw: number; sh: number; dx: number; dy: number; dw: number; dh: number } {
+  const across = cropFraction(c.l, c.r), down = cropFraction(c.t, c.b);
+  const sl = Math.max(0, c.l), st = Math.max(0, c.t), sw = cropFraction(sl, Math.max(0, c.r)), sh = cropFraction(st, Math.max(0, c.b));
+  return {
+    sx: sl * iw, sy: st * ih, sw: sw * iw, sh: sh * ih,
+    dx: ((sl - c.l) / across) * w, dy: ((st - c.t) / down) * h, dw: (sw / across) * w, dh: (sh / down) * h,
+  };
 }
 
 export function isLine(o: SheetObject): boolean {
@@ -126,15 +176,25 @@ export function objectSvg(o: SheetObject): string {
   const look = objectLook(o);
   const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const parts: string[] = [];
-  const lw = (look.lineW * 4) / 3;
-  if (o.kind === 'picture' && o.src) parts.push(`<image href="${esc(o.src)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`);
+  // (a file's colors only when they are colors, so none ends the attribute)
+  const fill = safeColor(look.fill) ?? 'none', line = safeColor(look.line) ?? 'none';
+  const lw = (Number(look.lineW) * 4) / 3;
+  if (o.kind === 'picture' && o.src) {
+    const c = pictureCrop(o);
+    if (!c) parts.push(`<image href="${esc(o.src)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`);
+    else {
+      // the whole picture drawn larger and moved, so only the part kept shows in the box
+      const W = o.w / cropFraction(c.l, c.r), H = o.h / cropFraction(c.t, c.b);
+      parts.push(`<svg x="0" y="0" width="${o.w}" height="${o.h}" overflow="hidden"><image href="${esc(o.src)}" x="${n(-c.l * W)}" y="${n(-c.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none"/></svg>`);
+    }
+  }
   const shape = o.kind === 'picture' ? 'rect' : o.shape ?? 'rect';
   if (o.kind !== 'picture' || look.line !== 'none') {
     const d = shapePath(shape, o.w, o.h, o.flipV);
     const lineish = isLine(o);
-    parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : look.fill}" stroke="${look.line}" stroke-width="${n(lw)}"/>`);
+    parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : fill}" stroke="${line}" stroke-width="${n(lw)}"/>`);
     const head = arrowHead(o, o.w, o.h, lw);
-    if (head) parts.push(`<path d="${head}" fill="${look.line}"/>`);
+    if (head) parts.push(`<path d="${head}" fill="${line}"/>`);
   }
   const rot = o.rot ? ` transform="rotate(${o.rot} ${o.w / 2} ${o.h / 2})"` : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible"><g${rot}>${parts.join('')}</g></svg>`;
@@ -147,13 +207,17 @@ function lineD(o: SheetObject): string {
 
 /** Bytes and type of a data: URL (pictures saved to .xlsx). */
 export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mime: string } | null {
-  const m = /^data:(image\/[a-z+.-]+);base64,(.*)$/i.exec(src);
-  if (!m) return null;
-  const mime = m[1].toLowerCase();
+  // read as every other writer reads them: parameters such as ;charset=utf-8, and data that is not base64
+  let got: { mime: string; bytes: Uint8Array };
+  try { got = fromDataUrl(src); } catch { return null; }
+  const { mime, bytes } = got;
+  if (!/^image\/[a-z+.-]+$/.test(mime)) return null;
+  // data that is not base64 is read as text (UTF-8): right for SVG, but a picture of raw bytes
+  // written that way (data:image/gif,GIF89a…) would come out as different, broken bytes, so it is
+  // left out, as it was before
+  const comma = src.indexOf(',');
+  if (mime !== 'image/svg+xml' && !/;\s*base64\s*$/i.test(src.slice(0, comma))) return null;
   const ext = mime === 'image/jpeg' ? 'jpeg' : mime === 'image/gif' ? 'gif' : mime === 'image/bmp' ? 'bmp' : mime === 'image/svg+xml' ? 'svg' : 'png';
-  const bin = atob(m[2]);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return { bytes, ext, mime };
 }
 

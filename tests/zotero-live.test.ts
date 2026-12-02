@@ -524,3 +524,46 @@ describe('Zotero\'s HTML and preferences', () => {
     expect(withFieldType('', 'Http')).toBe('');
   });
 });
+
+describe('Zotero\'s text for a citation kept from a Word file', () => {
+  it('is shown after Zotero sets it, even when the file\'s copy was kept for another order of references', async () => {
+    const host = await citedDocument();
+    const id = Number(Object.entries(host.t.objects).find(([, x]) => x.kind === 'cite')![0]);
+    // as read from a Word file: valid only while the document cites what it did then
+    const o0 = host.t.objects[id] as Extract<DocObject, { kind: 'cite' }>;
+    host.t = { ...host.t, objects: { ...host.t.objects, [id]: { ...o0, live: { ...o0.live, all: 'an order no longer true' } } } };
+    host.picks = id;
+    const z = fakeZotero([
+      () => ['Application.getActiveDocument', []],
+      () => ['Document.getDocumentData', [D]],
+      () => ['Document.canInsertField', [D, 'Http']],
+      () => ['Document.cursorInField', [D, 'Http']],
+      () => ['Document.getFields', [D, 'Http']],
+      () => ['Field.setText', [D, String(id), '<sup>(1)</sup>', false]],
+      () => ['Document.complete', [D]],
+    ]);
+    expect(await runZotero('addEditCitation', host, z.post)).toBe('done');
+    expect(citationTexts(host.t).get(id)).toBe('(1)');
+  });
+
+  it('is not kept for a citation whose code changes the items it cites and whose text Zotero does not set', async () => {
+    const host = await citedDocument();
+    const id = Number(Object.entries(host.t.objects).find(([, x]) => x.kind === 'cite')![0]);
+    host.picks = id;
+    const both = itemCode('cit1', [{ id: 1234, uris: [URI('ABCD1234')], itemData: FULMER }, { id: 77, uris: [URI('EFGH5678')], itemData: SMITH }], '1,2');
+    const z = fakeZotero([
+      () => ['Application.getActiveDocument', []],
+      () => ['Document.getDocumentData', [D]],
+      () => ['Document.canInsertField', [D, 'Http']],
+      () => ['Document.cursorInField', [D, 'Http']],
+      () => ['Document.getFields', [D, 'Http']],
+      () => ['Field.setCode', [D, String(id), both]],
+      () => ['Document.complete', [D]],
+    ]);
+    expect(await runZotero('addEditCitation', host, z.post)).toBe('done');
+    const o = host.t.objects[id] as Extract<DocObject, { kind: 'cite' }>;
+    expect(o.refs).toHaveLength(2);
+    expect(o.live?.text).toBeUndefined();
+    expect(citationTexts(host.t).get(id)).toBe('1,2');
+  });
+});

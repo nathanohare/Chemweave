@@ -434,10 +434,12 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     } else stroke(d);
   };
 
+  /** Where the record being played ends: a list of points never reads on into the records after it. */
+  let recEnd = bytes.length;
   const points = (o: number, n: number, short: boolean): [number, number][] => {
     const out: [number, number][] = [];
     const step = short ? 4 : 8;
-    for (let i = 0; i < n && o + i * step + step <= bytes.length; i++) {
+    for (let i = 0; i < n && o + i * step + step <= recEnd; i++) {
       const p = o + i * step;
       out.push(short ? [dv.getInt16(p, true), dv.getInt16(p + 2, true)] : [i32(p), i32(p + 4)]);
     }
@@ -533,14 +535,14 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const codes: number[] = [];
     for (let i = 0; i < n; i++) {
       const p = o + offString + (wide ? i * 2 : i);
-      if (p + (wide ? 2 : 1) > bytes.length) break;
+      if (p + (wide ? 2 : 1) > recEnd) break;
       codes.push(wide ? dv.getUint16(p, true) : bytes[p]);
     }
     const pdy = (options & 0x2000) !== 0;
     const dx: number[] = [];
     if (offDx) for (let i = 0; i < codes.length; i++) {
       const p = o + offDx + i * (pdy ? 8 : 4);
-      if (p + 4 > bytes.length) break;
+      if (p + 4 > recEnd) break;
       dx.push(i32(p));
     }
     const f = s.font;
@@ -598,7 +600,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     if (len < 32) return '';
     const count = u32(o + 8);
     let d = '';
-    for (let i = 0; i < count && o + 32 + i * 16 + 16 <= bytes.length; i++) {
+    for (let i = 0; i < count && o + 32 + i * 16 + 16 <= recEnd; i++) {
       const p = o + 32 + i * 16;
       d += deviceRect(i32(p), i32(p + 4), i32(p + 8), i32(p + 12));
     }
@@ -613,6 +615,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     if (size < 8 || off + size > bytes.length) break;
     const o = off;
     off += size;
+    recEnd = o + size;
     switch (type) {
       case 14: off = bytes.length; break; // EOF
       // ---- lines and shapes
@@ -643,7 +646,8 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       }
       case 7: case 8: case 90: case 91: { // PolyPolyline, PolyPolygon
         const short = type >= 90, closed = type === 8 || type === 91;
-        const polys = u32(o + 24), total = u32(o + 28);
+        // (the counts of points held by a damaged record can be more than the record has room for)
+        const polys = Math.min(u32(o + 24), Math.max(0, (size - 32) >> 2)), total = u32(o + 28);
         const all = points(o + 32 + polys * 4, total, short);
         let at = 0, d = '';
         for (let i = 0; i < polys; i++) {
@@ -663,7 +667,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         const kinds = o + 28 + n * (short ? 4 : 8);
         let d = '';
         for (let i = 0; i < pts.length; i++) {
-          const k = bytes[kinds + i] ?? 2;
+          const k = kinds + i < recEnd ? bytes[kinds + i] : 2;
           if ((k & 6) === 6) d += `M${P(...pts[i])}`;
           else if ((k & 6) === 4 && i + 2 < pts.length) { d += `${d ? '' : `M${P(...cp)}`}C${P(...pts[i])} ${P(...pts[i + 1])} ${P(...pts[i + 2])}`; i += 2; }
           else d += (d ? 'L' : `M${P(...cp)}L`) + P(...pts[i]);
@@ -714,7 +718,10 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         break;
       }
       case 41: { // AngleArc
-        const cx = i32(o + 8), cy = i32(o + 12), r = u32(o + 16), a0 = dv.getFloat32(o + 20, true), sweep = dv.getFloat32(o + 24, true);
+        const cx = i32(o + 8), cy = i32(o + 12), r = u32(o + 16), a0 = dv.getFloat32(o + 20, true), sweep0 = dv.getFloat32(o + 24, true);
+        // (a sweep that is not a number, or is many turns, is no arc to draw point by point: one turn at most)
+        if (!Number.isFinite(a0) || !Number.isFinite(sweep0)) break;
+        const sweep = Math.max(-360, Math.min(360, sweep0));
         const pts: [number, number][] = [];
         const n = Math.max(4, Math.ceil(Math.abs(sweep) / 5));
         for (let i = 0; i <= n; i++) { const a = ((a0 + (sweep * i) / n) * Math.PI) / 180; pts.push([cx + r * Math.cos(a), cy - r * Math.sin(a)]); }

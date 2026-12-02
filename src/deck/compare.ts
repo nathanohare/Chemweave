@@ -5,10 +5,15 @@
 // to insert, a slide only in this one is one to delete, and a matched slide that differs lists
 // what differs: its title, text, structures, pictures, charts, shapes, layout and notes.
 
-import type { Contents, Caption, Atom, Bond, Shape } from '../model';
+import type { Contents, Caption, Atom, Bond, Shape, Arrow } from '../model';
+import type { Anim, AnimTarget, Transition } from './animation';
 
 /** A slide as compared: its layout, what is on it, and its speaker notes. */
-export interface SlideView { layout: string; contents: Contents; notes: string }
+export interface SlideView {
+  layout: string; contents: Contents; notes: string;
+  /** Its transition, animations and whether it is hidden in the slide show (not given: not compared). */
+  show?: { transition?: Transition; anims?: Anim[]; hidden?: boolean };
+}
 
 export type SlideChange =
   /** A slide only in the other version: inserted after this deck's slide `after` (-1: at the start). */
@@ -70,11 +75,19 @@ function hashOf(s: string): string {
 /** Bond displays that run one way (a wedge's narrow end is its first atom): swapping the ends is a different bond. */
 const DIRECTED = new Set(['wedge', 'hashWedge', 'hollowWedge', 'wavyWedge', 'dative']);
 
+/** How far a wedge (+1) or hash (-1) bond takes its far atom toward the viewer, seen from its narrow end; 0 for any other bond. */
+const UP: Record<string, number> = { wedge: 1, hollowWedge: 1, hashWedge: -1 };
+
 /**
  * A structure's make-up, to tell structures apart: each atom's element or label, charge, isotope and
  * radical, and how the atoms are joined (each bond's order and kind, wedge or hash with its
  * direction), so that isomers and a wedge turned to a hash are different structures. Atoms are
  * told apart by their surroundings, a few steps out, as a Morgan or Weisfeiler-Lehman pass does.
+ * A wedged or hashed centre adds its hand (the parity of its neighbours in 3-D), folded into its
+ * atom so the centres' hands relative to each other count too: its mirror image, two of its
+ * substituents swapped or a diastereomer is a change, and the same molecule turned round, moved,
+ * drawn with longer or shorter bonds, flipped over with its wedges turned to hashes, or with its
+ * wedge on another bond of the same centre is not.
  */
 function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
   const byId = new Map<number, Atom>(c.atoms.map((a) => [a.id, a]));
@@ -102,21 +115,71 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
     const around = new Map<number, Bond[]>();
     for (const b of bonds) for (const id of [b.a1, b.a2]) around.set(id, [...(around.get(id) ?? []), b]);
     let sig = new Map<number, string>(frag.map((x) => [x.id, `${x.label ?? `${x.z}${x.charge ? `(${x.charge})` : ''}`}${x.isotope ? `^${x.isotope}` : ''}${x.radical ? `.${x.radical}` : ''}`]));
+    // (a wedge, a hollow wedge and a hash are plain bonds here: which way they point is in the hands worked out below, so the same molecule
+    // flipped over with its wedges turned to hashes, or with its wedge put on another bond of the same centre, has the same make-up)
+    const stereo = (b: Bond): boolean => UP[b.display] !== undefined;
     const edge = (b: Bond, from: number): string => {
       const other = from === b.a1 ? b.a2 : b.a1;
+      if (stereo(b)) return `${b.order}solid${sig.get(other)}`;
       const dir = DIRECTED.has(b.display) ? (from === b.a1 ? '>' : '<') : '';
       return `${b.order}${b.display}${dir}${sig.get(other)}`;
     };
     // until the atoms stop being told further apart (at most as many steps as there are atoms: a chain's two ends can be that far from what sets them apart)
-    let kinds = new Set(sig.values()).size;
-    for (let round = 0; round < frag.length; round++) {
-      const next = new Map<number, string>();
-      for (const x of frag) next.set(x.id, hashOf(`${sig.get(x.id)}(${(around.get(x.id) ?? []).map((b) => edge(b, x.id)).sort().join(',')})`));
-      sig = next;
-      const now = new Set(sig.values()).size;
-      if (now === kinds) break;
-      kinds = now;
+    const refine = () => {
+      let kinds = new Set(sig.values()).size;
+      for (let round = 0; round < frag.length; round++) {
+        const next = new Map<number, string>();
+        for (const x of frag) next.set(x.id, hashOf(`${sig.get(x.id)}(${(around.get(x.id) ?? []).map((b) => edge(b, x.id)).sort().join(',')})`));
+        sig = next;
+        const now = new Set(sig.values()).size;
+        if (now === kinds) break;
+        kinds = now;
+      }
+    };
+    refine();
+    // a wedged or hashed centre's hand: its neighbours in order of what they are (all told apart), each as a direction (a wedge's far atom out
+    // of the page, a hash's into it), and which way round they go in three dimensions (the sign of the parity; a mirror image goes the other
+    // way). Each hand is folded into its atom and the atoms told apart again, so the centres' hands relative to each other count (a
+    // diastereomer), and a centre whose neighbours were alike until then (round a ring) can get its own.
+    const signs = new Map<number, string>();
+    const flat = new Set<number>();
+    for (let pass = 0; pass < frag.length; pass++) {
+      let found = false;
+      for (const x of frag) {
+        if (signs.has(x.id) || flat.has(x.id)) continue;
+        const ring = around.get(x.id) ?? [];
+        if (ring.length < 3 || ring.length > 4 || !ring.some((b) => b.a1 === x.id && stereo(b))) continue;
+        const near = ring.map((b) => {
+          const n = byId.get(b.a1 === x.id ? b.a2 : b.a1)!;
+          // (each neighbour one step away: how long a bond is drawn says nothing about the hand)
+          const d = Math.hypot(n.x - x.x, n.y - x.y) || 1;
+          return { s: sig.get(n.id)!, v: [(n.x - x.x) / d, (n.y - x.y) / d, b.a1 === x.id ? UP[b.display] ?? 0 : 0] };
+        }).sort((p, q) => (p.s < q.s ? -1 : p.s > q.s ? 1 : 0));
+        // (neighbours that are alike make no hand, yet: either could be told as the other)
+        if (near.some((n, k) => k > 0 && n.s === near[k - 1].s)) continue;
+        const v = near.map((n) => n.v);
+        // three neighbours (a hydrogen not drawn): the volume they make with the centre; four: the one they make with each other
+        const [a, b, c] = v.length === 3 ? v : v.slice(1).map((p) => p.map((t, k) => t - v[0][k]));
+        const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        // (drawn so that no volume shows, a T or a cross: told by the way round instead, below)
+        if (Math.abs(det) <= 1e-3) { flat.add(x.id); continue; }
+        signs.set(x.id, det > 0 ? '+' : '-');
+        found = true;
+      }
+      if (!found) break;
+      sig = new Map(frag.map((x) => [x.id, signs.has(x.id) ? hashOf(`${sig.get(x.id)}@${signs.get(x.id)}`) : sig.get(x.id)!]));
+      refine();
     }
+    // a centre drawn flat: its neighbours as they go round it, with the wedged and hashed ones marked (a mirror image goes round the other way)
+    const turns = [...flat].map((id) => {
+      const x = byId.get(id)!;
+      const round = (around.get(id) ?? []).map((b) => {
+        const n = byId.get(b.a1 === id ? b.a2 : b.a1)!;
+        const mark = b.a1 === id && stereo(b) ? (UP[b.display] > 0 ? 'w' : 'h') : '';
+        return { turn: Math.atan2(n.y - x.y, n.x - x.x), tag: `${sig.get(n.id)}${mark}` };
+      }).sort((p, q) => p.turn - q.turn).map((e) => e.tag);
+      return `${sig.get(id)}@${round.map((_, k) => [...round.slice(k), ...round.slice(0, k)].join(',')).sort()[0]}`;
+    }).sort().join(';');
     // a double bond's two sides: the substituents on the same side of it (cis) or opposite sides (trans), when each end has substituents that differ
     const geometry = (b: Bond): string => {
       if (b.order !== 2) return '';
@@ -136,21 +199,44 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
     const atoms = frag.map((x) => sig.get(x.id)).sort().join(',');
     const joins = bonds.map((b) => {
       const p = sig.get(b.a1)!, q = sig.get(b.a2)!;
+      // (a wedge or hash from a centre with a hand is told by the hand: a plain bond here; from anywhere else, as drawn)
+      if (stereo(b) && signs.has(b.a1)) return [p, q].sort().join(`${b.order}solid`);
       return DIRECTED.has(b.display) ? `${p}${b.order}${b.display}>${q}` : `${[p, q].sort().join(`${b.order}${b.display}${geometry(b)}`)}`;
     }).sort().join(',');
-    out.push({ key: `${atoms}|${joins}`, x: frag.reduce((s, x) => s + x.x, 0) / frag.length, y: frag.reduce((s, x) => s + x.y, 0) / frag.length });
+    out.push({ key: `${atoms}|${joins}${turns ? `|${turns}` : ''}`, x: frag.reduce((s, x) => s + x.x, 0) / frag.length, y: frag.reduce((s, x) => s + x.y, 0) / frag.length });
   }
   return out;
 }
 
+/** Text for a value that does not depend on the order its fields were put in (so two decks that stored the same thing differently agree). */
+function stable(v: unknown): string {
+  return JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0))) : x));
+}
+
+/** Arrows as compared: what kind each is and the way it points (alike to within 15 degrees), with where its middle is and how long it is. */
+function arrowKeys(list: Arrow[]): { key: string; x: number; y: number; w: number; h: number; angle: number }[] {
+  return list.map((r) => {
+    // (numbers each deck gives its own things, and where things were last put, say nothing about the arrow itself; a curve's shape is in its own frame, so a moved arrow keeps it)
+    const { id: _i, tail, head, from: _f, to: _t, stack: _s, grp: _g, grpPath: _p, grpName: _n, piece: _c, name: _m, step: _st, reagentFor: _rf, morph: _mo, ole: _o, ppt: _pp, pin: _pi, ...look } = r;
+    return { key: stable(look), x: (tail.x + head.x) / 2, y: (tail.y + head.y) / 2, w: Math.hypot(head.x - tail.x, head.y - tail.y), h: 0, angle: Math.atan2(head.y - tail.y, head.x - tail.x) };
+  });
+}
+
+/** Whether two arrows point the same way, to within 15 degrees (a difference, not a bucket: two close angles never fall either side of an edge). */
+function sameWay(x: { angle: number }, y: { angle: number }): boolean {
+  let d = Math.abs(x.angle - y.angle) % (2 * Math.PI);
+  if (d > Math.PI) d = 2 * Math.PI - d;
+  return d <= Math.PI / 24;
+}
+
 /** The things on a slide that are compared by what they are: pictures (by their image), charts (by their data), other shapes. */
 function shapeKey(s: Shape): string {
-  if (s.chart) return `chart:${JSON.stringify(s.chart.chart)}:${JSON.stringify(s.chart.cells)}`;
+  if (s.chart) return `chart:${stable(s.chart.chart)}:${stable(s.chart.cells)}`;
   if (s.math) return `math:${s.math.tex}`;
   if (s.kind === 'picture') return `picture:${s.src?.length}:${s.src?.slice(-64)}`;
-  if (s.kind === 'table') return `table:${JSON.stringify(s.table)}`;
+  if (s.kind === 'table') return `table:${stable(s.table)}`;
   const { id: _i, x1: _a, y1: _b, x2: _c, y2: _d, z: _z, ...look } = s;
-  return `shape:${JSON.stringify(look)}`;
+  return `shape:${stable(look)}`;
 }
 
 const shapeName = (key: string) => (key.startsWith('chart:') ? 'Chart' : key.startsWith('math:') ? 'Equation' : key.startsWith('picture:') ? 'Picture' : key.startsWith('table:') ? 'Table' : 'Shape');
@@ -159,12 +245,12 @@ const shapeName = (key: string) => (key.startsWith('chart:') ? 'Chart' : key.sta
  * Take out what both lists have (by key), and say what is left: added, removed, or (paired in
  * order) changed; things in both that moved are counted.
  */
-function diffLists<T extends { key: string; x: number; y: number; w?: number; h?: number }>(a: T[], b: T[], name: (t: T) => string, changed: (x: T, y: T) => string, worded?: (t: T, how: 'added' | 'removed') => string): { lines: string[]; moved: number; resized: number } {
+function diffLists<T extends { key: string; x: number; y: number; w?: number; h?: number }>(a: T[], b: T[], name: (t: T) => string, changed: (x: T, y: T) => string, worded?: (t: T, how: 'added' | 'removed') => string, alike: (x: T, y: T) => boolean = () => true): { lines: string[]; moved: number; resized: number } {
   const left = [...b];
   const gone: T[] = [];
   let moved = 0, resized = 0;
   for (const x of a) {
-    const k = left.findIndex((y) => y.key === x.key);
+    const k = left.findIndex((y) => y.key === x.key && alike(x, y));
     if (k < 0) { gone.push(x); continue; }
     const y = left.splice(k, 1)[0];
     if (Math.hypot(x.x - y.x, x.y - y.y) > 2) moved++;
@@ -180,6 +266,20 @@ function diffLists<T extends { key: string; x: number; y: number; w?: number; h?
   return { lines, moved, resized };
 }
 
+/** What an animation's target is on its slide: the words, the look or the kind of thing, not the number it has there. */
+function targetKey(t: AnimTarget, c: Contents): string {
+  const para = t.para !== undefined ? `#${t.para}` : '';
+  if (t.kind === 'caption') { const x = c.captions.find((k) => k.id === t.id); return `caption ${x ? plain(x) : '?'}${para}`; }
+  if (t.kind === 'shape') { const x = c.shapes.find((k) => k.id === t.id); return `shape ${x ? shapeKey(x) : '?'}`; }
+  if (t.kind === 'arrow') { const x = c.arrows.find((k) => k.id === t.id); return `arrow ${x ? arrowKeys([x])[0].key : '?'}`; }
+  if (t.kind === 'atom') {
+    const x = c.atoms.find((k) => k.id === t.id);
+    return `atom${t.bond ? ' bond' : ''} ${x ? `${x.z}${x.label ?? ''}` : '?'}`;
+  }
+  // (a structure's highlight or a canvas keyframe: counted from the first on the slide)
+  return `${t.kind} ${t.id}`;
+}
+
 /** What differs between two versions of a slide, line by line (none when they are the same). */
 export function slideDifferences(a: SlideView, b: SlideView): string[] {
   const out: string[] = [];
@@ -187,11 +287,22 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   if (ta !== tb) out.push(ta && tb ? `Title changed: ${quote(ta)} → ${quote(tb)}` : tb ? `Title added: ${quote(tb)}` : `Title removed: ${quote(ta)}`);
   if (a.layout !== b.layout) out.push('Layout changed');
   // text (other than the title), and how it looks
-  const texts = (c: Contents) => c.captions.filter((x) => x.ph !== 'title' && plain(x)).map((x) => ({ key: plain(x), x: x.x, y: x.y, look: JSON.stringify(x.runs.map(({ text: _t, ...r }) => r)) }));
+  // (boxes in the order they stand, so two with the same words are paired by place, not by how they happen to be stored)
+  const texts = (c: Contents) => c.captions.filter((x) => x.ph !== 'title' && plain(x)).map((x) => ({ key: plain(x), x: x.x, y: x.y, look: JSON.stringify(x.runs.map(({ text: _t, ...r }) => r)) })).sort((p, q) => p.y - q.y || p.x - q.x);
   const ca = texts(a.contents), cb = texts(b.contents);
   const t = diffLists(ca, cb, (x) => `Text ${quote(x.key)}`, (x, y) => `Text changed: ${quote(x.key)} → ${quote(y.key)}`, (x, how) => `Text ${how}: ${quote(x.key)}`);
   out.push(...t.lines);
-  const restyled = ca.filter((x) => cb.some((y) => y.key === x.key && y.look !== x.look)).length;
+  // (text boxes with the same words are taken as they come: each one's own look is checked against another one's look, once)
+  let restyled = 0;
+  for (const key of new Set(ca.map((x) => x.key))) {
+    const left = cb.filter((y) => y.key === key).map((y) => y.look);
+    const unmatched: string[] = [];
+    for (const x of ca.filter((y) => y.key === key)) {
+      const k = left.indexOf(x.look);
+      if (k >= 0) left.splice(k, 1); else unmatched.push(x.look);
+    }
+    restyled += Math.min(unmatched.length, left.length);
+  }
   if (restyled) out.push(`Text formatting changed (${restyled} text box${restyled > 1 ? 'es' : ''})`);
   // structures
   const s = diffLists(structureKeys(a.contents), structureKeys(b.contents), () => 'Structure', () => 'Structure changed');
@@ -200,12 +311,28 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   const shapes = (c: Contents) => c.shapes.filter((x) => !x.ring && !x.pin).map((x) => ({ key: shapeKey(x), x: (x.x1 + x.x2) / 2, y: (x.y1 + x.y2) / 2, w: Math.abs(x.x2 - x.x1), h: Math.abs(x.y2 - x.y1) }));
   const sh = diffLists(shapes(a.contents), shapes(b.contents), (x) => shapeName(x.key), (x, y) => (shapeName(x.key) === shapeName(y.key) ? `${shapeName(x.key)} changed` : `${shapeName(x.key)} replaced by a ${shapeName(y.key).toLowerCase()}`));
   out.push(...sh.lines);
-  const arrows = (c: Contents) => c.arrows.length;
-  if (arrows(a.contents) !== arrows(b.contents)) out.push(`Arrows: ${arrows(a.contents)} → ${arrows(b.contents)}`);
-  const moved = t.moved + s.moved + sh.moved;
+  // arrows: how many, then each one's kind and the way it points (a reversed or restyled arrow is a changed one)
+  const na = a.contents.arrows.length, nb = b.contents.arrows.length;
+  let arrowMoved = 0, arrowResized = 0;
+  if (na !== nb) out.push(`Arrows: ${na} → ${nb}`);
+  else {
+    const ar = diffLists(arrowKeys(a.contents.arrows), arrowKeys(b.contents.arrows), () => 'Arrow', () => 'Arrow changed', undefined, sameWay);
+    out.push(...ar.lines);
+    arrowMoved = ar.moved; arrowResized = ar.resized;
+  }
+  const moved = t.moved + s.moved + sh.moved + arrowMoved;
   if (moved) out.push(`Moved: ${moved} thing${moved > 1 ? 's' : ''}`);
-  if (sh.resized) out.push(`Resized: ${sh.resized} thing${sh.resized > 1 ? 's' : ''}`);
+  const resized = sh.resized + arrowResized;
+  if (resized) out.push(`Resized: ${resized} thing${resized > 1 ? 's' : ''}`);
   if (a.notes.trim() !== b.notes.trim()) out.push('Speaker notes changed');
+  if (a.show && b.show) {
+    const trans = (x?: Transition) => JSON.stringify(x && x.kind !== 'none' ? x : null);
+    if (trans(a.show.transition) !== trans(b.show.transition)) out.push('Transition changed');
+    // (the animations by what they do and to what: the things they act on are named by numbers each deck gives its own, so each is looked up on its slide)
+    const effects = (x: Anim[] | undefined, c: Contents) => stable((x ?? []).map(({ target, trigger, ...r }) => ({ ...r, target: targetKey(target, c), trigger: trigger ? targetKey(trigger, c) : undefined })));
+    if (effects(a.show.anims, a.contents) !== effects(b.show.anims, b.contents)) out.push('Animations changed');
+    if (!!a.show.hidden !== !!b.show.hidden) out.push(b.show.hidden ? 'Slide hidden' : 'Slide no longer hidden');
+  }
   return out;
 }
 

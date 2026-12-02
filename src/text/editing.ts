@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
 import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
-import { trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
+import { parseRev, revText, trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
 import { linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
 import { paintParas, paintRange, paintRuns, paraLook, picksParagraph, runLook, type TextLook } from '../format-painter';
 
@@ -481,8 +481,49 @@ export class TextEditing {
     if (a === b) return;
     const runs = rt.changeCase(this.t.runs, a, b, mode);
     // nothing to change (no letters, or already in that case): no step of Undo
-    if (rt.plainText(runs) === this.text) return;
-    this.commit('case', { ...this.t, runs }, this.anchor, this.focus);
+    const before = this.text, after = rt.plainText(runs);
+    if (after === before) return;
+    const who = this.track?.();
+    if (!who) { this.commit('case', { ...this.t, runs }, this.anchor, this.focus); return; }
+    // tracked: each stretch of letters that changed is marked deleted, with its new case inserted
+    // after it, in one walk over the text (a long selection stays quick); text already marked
+    // deleted, and objects, are left as they are, and text that is itself a tracked insertion
+    // just takes the new case
+    const same = after.length === before.length;
+    const delRev = revText({ kind: 'del', ...who }), insRev = revText({ kind: 'ins', ...who });
+    const out: TextRun[] = [];
+    let at = 0, grow = 0, changed = false;
+    for (const r of this.t.runs) {
+      const len = r.text.length;
+      const x = Math.max(a, at), y = Math.min(b, at + len);
+      const rev = r.rev ? parseRev(r.rev) : null;
+      if (y <= x || r.obj !== undefined || rev?.kind === 'del') { out.push(r); at += len; continue; }
+      if (x > at) out.push({ ...r, text: r.text.slice(0, x - at) });
+      const old = r.text.slice(x - at, y - at);
+      // (a change of case that changes the length, ß to SS: the run's part on its own)
+      const now = same ? after.slice(x, y) : rt.plainText(rt.changeCase([{ ...r, text: old }], 0, old.length, mode));
+      if (now !== old) changed = true;
+      if (rev?.kind === 'ins') { out.push({ ...r, text: now }); grow += now.length - old.length; }
+      else if (!same) {
+        if (now === old) out.push({ ...r, text: old });
+        else { out.push({ ...r, text: old, rev: delRev }, { ...r, text: now, rev: insRev }); grow += now.length; }
+      } else {
+        for (let i = 0; i < old.length;) {
+          let j = i;
+          const differs = old[i] !== now[i];
+          while (j < old.length && (old[j] !== now[j]) === differs) j++;
+          if (differs) { out.push({ ...r, text: old.slice(i, j), rev: delRev }, { ...r, text: now.slice(i, j), rev: insRev }); grow += j - i; }
+          else out.push({ ...r, text: old.slice(i, j) });
+          i = j;
+        }
+      }
+      if (at + len > y) out.push({ ...r, text: r.text.slice(y - at) });
+      at += len;
+    }
+    if (!changed) return;
+    // the selection still covers the words, now with their old case before the new
+    const moved = (x: number) => (x >= b ? x + grow : x);
+    this.commit('case', { ...this.t, runs: rt.normalizeRuns(out) }, moved(this.anchor), moved(this.focus));
   }
 
   /** Clear Formatting: the selection back to plain text (or what is typed next, with nothing selected). */
@@ -492,7 +533,7 @@ export class TextEditing {
       this.onChange('selection');
       return;
     }
-    this.commit('style', { ...this.t, runs: rt.clearFormatting(this.t.runs, this.start, this.end) }, this.anchor, this.focus);
+    this.commit('style', { ...this.t, runs: this.restyled(rt.clearFormatting(this.t.runs, this.start, this.end)) }, this.anchor, this.focus);
   }
 
   /** Format Painter: the look of the selection (and of its paragraph, for a caret or whole paragraphs). */
@@ -508,7 +549,10 @@ export class TextEditing {
     const text = this.text;
     const [a, b] = paintRange(text, this.start, this.end);
     if (a === b && !look.para) return false;
-    const t: RichText = { ...this.t, runs: paintRuns(this.t.runs, a, b, look.run) };
+    // while changes are tracked, the look the text had is kept as a formatting change
+    const painted = paintRuns(this.t.runs, a, b, look.run);
+    const who = this.track?.();
+    const t: RichText = { ...this.t, runs: who && trackingFormatting() && b > a ? trackFormatting(this.t.runs, painted, a, b, who) : painted };
     if (look.para) t.paras = paintParas(this.t.paras, paraAt(text, a), paraAt(text, b), look.para);
     this.commit('Format Painter', t, this.anchor, this.focus);
     return true;
@@ -598,6 +642,12 @@ export class TextEditing {
   /** Change the paragraphs from `first` to `last`. */
   setParas(first: number, last: number, patch: Partial<ParaStyle>, kind: string | null): void {
     const paras = fitParas(this.t.paras, paraCount(this.text)).map((p, i) => (i < first || i > last ? p : cleanPara({ ...p, ...patch })));
+    this.commit(kind, { ...this.t, paras }, this.anchor, this.focus);
+  }
+
+  /** Change each of the paragraphs from `first` to `last` by its own patch, in one change (one relayout, one step to undo). */
+  setEachPara(first: number, last: number, patch: (p: ParaStyle, i: number) => Partial<ParaStyle>, kind: string | null): void {
+    const paras = fitParas(this.t.paras, paraCount(this.text)).map((p, i) => (i < first || i > last ? p : cleanPara({ ...p, ...patch(p, i) })));
     this.commit(kind, { ...this.t, paras }, this.anchor, this.focus);
   }
 
@@ -694,7 +744,7 @@ export class TextEditing {
     for (const [k, r] of this.t.runs.entries()) {
       const italic = !!r.italic;
       if (r.sub || r.sup) for (let i = 0; i < r.text.length; i++) looks.push({ pos: r.sub ? 'sub' : 'sup', italic });
-      else if (r.formula) for (const p of rt.formulaRunParts(this.t.runs, k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic });
+      else if (r.formula) for (const p of rt.formulaRunParts(this.t.runs, k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
       else for (let i = 0; i < r.text.length; i++) looks.push({ pos: 'base', italic });
     }
     this.lookCache = { t: this.t, looks };

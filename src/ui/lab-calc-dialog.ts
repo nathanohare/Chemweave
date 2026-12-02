@@ -115,6 +115,8 @@ export function showLabCalculator(start: CalcStart = {}): Promise<void> {
     purity.input.value = '100';
 
     let given: Given = 'mmol';
+    // the equivalents were typed (the amount follows them), not worked out from the amount typed
+    let equivTyped = false;
     const sources: [Box, Given][] = [[mass, 'mass'], [mmol, 'mmol'], [neat, 'volume'], [soln, 'solution']];
     const solveAmounts = () => {
       const src = sources.find(([, g]) => g === given)![0];
@@ -136,7 +138,7 @@ export function showLabCalculator(start: CalcStart = {}): Promise<void> {
       aNote.textContent = '';
     };
     for (const [b, g] of sources) {
-      b.input.addEventListener('input', () => { given = g; solveAmounts(); });
+      b.input.addEventListener('input', () => { given = g; equivTyped = false; solveAmounts(); });
       b.unit?.addEventListener('change', solveAmounts);
     }
     for (const b of [mw, density, molarity, purity]) {
@@ -145,14 +147,14 @@ export function showLabCalculator(start: CalcStart = {}): Promise<void> {
     }
     const fromEquiv = () => {
       const lim = read(limiting), e = read(equiv);
-      // no equivalents yet: the amount already typed gives them
-      if (lim !== undefined && e === undefined) { solveAmounts(); return; }
+      // no equivalents yet, or only those worked out from the amount typed: the amount gives them
+      if (lim !== undefined && (e === undefined || !equivTyped)) { solveAmounts(); return; }
       if (lim === undefined || e === undefined) return;
       given = 'mmol';
       write(mmol, lim * e);
       solveAmounts();
     };
-    equiv.input.addEventListener('input', fromEquiv);
+    equiv.input.addEventListener('input', () => { equivTyped = read(equiv) !== undefined; fromEquiv(); });
     limiting.input.addEventListener('input', fromEquiv);
     limiting.unit!.addEventListener('change', fromEquiv);
 

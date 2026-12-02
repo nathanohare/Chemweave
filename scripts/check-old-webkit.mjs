@@ -3,8 +3,8 @@
 // after a build (npm run build does): node scripts/check-old-webkit.mjs [folder]
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { isMain } from './is-main.mjs';
 
 /** What old WebKit can't read in a script: regex lookbehind, the v and d-less new flags, class static blocks. */
 const inTry = (node) => {
@@ -57,4 +57,4 @@ function main(dir) {
   console.log('Old WebKit check: the built scripts are readable by Safari 15.4.');
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main(process.argv[2] ?? 'dist');
+if (isMain(import.meta.url)) main(process.argv[2] ?? 'dist');

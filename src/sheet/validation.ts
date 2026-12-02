@@ -8,7 +8,7 @@
 
 import type { Sheet } from './workbook';
 import { Range, inRange, parseRange, rangeName } from './refs';
-import { Value, isError, readTyped, toText } from './values';
+import { Value, isError, readTyped, sigFigs15, toText } from './values';
 import { extent, type Arg } from './args';
 import { formatValue } from './numfmt';
 
@@ -56,6 +56,11 @@ export function seenValidationId(id: number): void {
   if (id >= nextId) nextId = id + 1;
 }
 
+/** A new id for a rule (one read from a file whose id another rule has). */
+export function newValidationId(): number {
+  return nextId++;
+}
+
 /** The rule on a cell (the first, if rules overlap, as Excel keeps only one per cell). */
 export function validationAt(list: Validation[], row: number, col: number): Validation | undefined {
   return list.find((v) => v.ranges.some((r) => inRange(r, row, col)));
@@ -101,8 +106,12 @@ export function readTime(text: string): number | null {
   const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(text.trim());
   if (!m) return null;
   let h = Number(m[1]);
-  if (m[4]) h = (h % 12) + (/pm/i.test(m[4]) ? 12 : 0);
-  if (h > 23 || Number(m[2]) > 59) return null;
+  if (Number(m[2]) > 59 || (m[3] !== undefined && Number(m[3]) > 59)) return null;
+  if (m[4]) {
+    // a 12-hour clock has hours up to 12 (25:00 AM is not a time); 0:30 AM is read as 12:30 AM, as it always was
+    if (h > 12) return null;
+    h = (h % 12) + (/pm/i.test(m[4]) ? 12 : 0);
+  } else if (h > 23) return null;
   return (h * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)) / 86400;
 }
 
@@ -119,7 +128,7 @@ export function limitNumber(kind: ValidationKind, text: string): number | null {
 /** A number from a file shown as the dialog would have it typed (a date as 2026-01-31). */
 export function limitText(kind: ValidationKind, n: number): string {
   if (kind === 'date' && Number.isInteger(n)) return formatValue(n, 'yyyy-mm-dd').text;
-  if (kind === 'time' && n >= 0 && n < 1) return formatValue(n, 'hh:mm').text;
+  if (kind === 'time' && n >= 0 && n < 1) return formatValue(n, Math.round(n * 86400) % 60 ? 'hh:mm:ss' : 'hh:mm').text;
   return String(n);
 }
 
@@ -174,8 +183,10 @@ function withinLimits(op: ValidationOp, x: number, [a, b]: [Limit, Limit], ignor
   return compare(op, x, a === EMPTY_LIMIT ? 0 : a, b === EMPTY_LIMIT ? 0 : b);
 }
 
-function compare(op: ValidationOp, x: number, a: number | null, b: number | null): boolean {
-  if (a === null) return false;
+function compare(op: ValidationOp, x0: number, a0: number | null, b0: number | null): boolean {
+  if (a0 === null) return false;
+  // every comparison to 15 significant figures, as Excel does: 0.1+0.2 equals 0.3 and is not above it
+  const x = sigFigs15(x0), a = sigFigs15(a0), b = b0 === null ? null : sigFigs15(b0);
   switch (op) {
     case 'between': return b !== null && x >= Math.min(a, b) && x <= Math.max(a, b);
     case 'notBetween': return b !== null && (x < Math.min(a, b) || x > Math.max(a, b));
@@ -186,6 +197,25 @@ function compare(op: ValidationOp, x: number, a: number | null, b: number | null
     case 'greaterThanOrEqual': return x >= a;
     default: return x <= a;
   }
+}
+
+/**
+ * For a list whose source is a block of cells: what each item shows, and the cell holding it (its sheet and place), so a pick can
+ * take the cell's own value (00123 the text, 12.5 the number) instead of reading the text shown again. Empty for any other source.
+ */
+export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHost): Map<string, { sheet: Sheet; row: number; col: number }> {
+  const out = new Map<string, { sheet: Sheet; row: number; col: number }>();
+  const src = (v.value1 ?? '').trim();
+  const ref = src.startsWith('=') ? splitRef(src) : null;
+  const s = ref ? (ref.sheet ? host.sheetNamed(ref.sheet) : sheet) : undefined;
+  if (!ref || !s) return out;
+  for (let r = ref.range.r1; r <= Math.min(ref.range.r2, s.lastRow); r++) {
+    for (let c = ref.range.c1; c <= Math.min(ref.range.c2, s.lastCol); c++) {
+      const t = s.shownText(r, c);
+      if (t !== '' && !out.has(t)) out.set(t, { sheet: s, row: r, col: c });
+    }
+  }
+  return out;
 }
 
 /** A sheet-qualified reference ("Sheet2!$A$1:$A$5" or "'Reagent list'!A:A"), split. */
@@ -279,23 +309,21 @@ export function passes(v: Validation, value: Value, shown: string, sheet: Sheet,
   const op = v.op ?? 'between';
   // Ignore Blank: an empty cell among the limits skips the limits; the type still counts
   // (as Excel 365 does: whole number between 1 and an empty cell turns 5.5 and text away)
-  let limits: [Limit, Limit] | null = null;
-  if (v.kind === 'whole' || v.kind === 'decimal' || v.kind === 'date' || v.kind === 'time' || v.kind === 'length') {
-    limits = limitsOf(v, host, row, col);
-  }
-  const ib = !v.noBlank;
   if (isError(value)) return false;
+  // (the limits, which may be formulas, are worked out only once the value is of the right type)
+  const limits = () => limitsOf(v, host, row, col);
+  const ib = !v.noBlank;
   switch (v.kind) {
     case 'whole':
-      return typeof value === 'number' && Number.isInteger(value) && withinLimits(op, value, limits!, ib);
+      return typeof value === 'number' && Number.isInteger(value) && withinLimits(op, value, limits(), ib);
     case 'decimal': case 'date':
-      return typeof value === 'number' && withinLimits(op, value, limits!, ib);
+      return typeof value === 'number' && withinLimits(op, value, limits(), ib);
     case 'time':
       // a time compares by its time of day
-      return typeof value === 'number' && withinLimits(op, value - Math.floor(value), limits!, ib);
+      return typeof value === 'number' && withinLimits(op, value - Math.floor(value), limits(), ib);
     case 'length':
       // the length of the value itself, not of how its number format shows it ($1,234.50 is 1234.5)
-      return withinLimits(op, plainText(value).length, limits!, ib);
+      return withinLimits(op, plainText(value).length, limits(), ib);
     case 'list': {
       // Excel matches list items without minding capitals
       let items = lists?.get(v);

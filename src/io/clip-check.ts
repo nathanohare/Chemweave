@@ -37,6 +37,14 @@ const oneOf = (...vals: string[]): Check => (v) => typeof v === 'string' && vals
 const orNull = (c: Check): Check => (v) => v === null || c(v);
 /** Times in milliseconds (a video's trim) may run past a million. */
 const LONG = new Set(['trimStart', 'trimEnd', 'length']);
+/**
+ * Object ids and the lists that name objects by id: read from a ChemDraw file they are the file's
+ * own ids, which may be any 32-bit number (CDX format: each object's ID is a UINT32), so a whole
+ * number up to 2^32 rather than a place within a million.
+ */
+// (a reaction step's atom pairs, 1,2-shifts and slides (MorphStep), and a text's object (TextRun.obj), too)
+const ID_KEYS = new Set(['id', 'a1', 'a2', 'reagentFor', 'shape', 'grp', 'grpPath', 'atoms', 'captions', 'arrows', 'shapes', 'ref', 'crossing', 'multi', 'ringOf', 'ring', 'bracketPair', 'pairs', 'shifts', 'slides', 'obj']);
+const MAX_ID = 2 ** 32;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
 /** Any value whose numbers are finite (JSON's 1e400 reads as Infinity), nested no more than 40 deep. */
@@ -55,7 +63,11 @@ function fits(v: unknown, s: Spec, key: string, depth: number): boolean {
   if (depth > 40) return false;
   if (typeof s === 'function') return s(v) && finite(v, depth);
   if (s === null) return finite(v, depth);
-  if (typeof s === 'number') return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= (LONG.has(key) ? 1e9 : MAX_PLACE);
+  if (typeof s === 'number') {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return false;
+    if (ID_KEYS.has(key) && Number.isInteger(v) && Math.abs(v) <= MAX_ID) return true;
+    return Math.abs(v) <= (LONG.has(key) ? 1e9 : MAX_PLACE);
+  }
   if (typeof s !== 'object') return typeof v === typeof s;
   if (Array.isArray(s)) {
     if (!Array.isArray(v)) return false;
@@ -159,6 +171,16 @@ const arrow = {
   pin: { tail: pin, head: pin }, bent: true, textLook, kind: oneOf('reaction', 'mechanism', 'plain'), name: '',
 } satisfies Record<keyof Arrow, Spec>;
 const L = 14.4;
+/**
+ * An energy diagram's settings as the presets have them, with a species' energy also null (a
+ * pathway with nothing in that column: EnergyPoint.g), which no preset happens to hold.
+ */
+function energySpec(): Spec {
+  const s = specimenOf({ ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data }, ...ENERGY_PRESETS.map((p) => p.data)) as { [k: string]: Spec };
+  const path = (s.paths as Spec[])[0] as { [k: string]: Spec };
+  const point = (path.points as Spec[])[0] as { [k: string]: Spec };
+  return { ...s, paths: [{ ...path, points: [{ ...point, g: orNull(num) }] }] };
+}
 const shape = {
   ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
   geo: '', adjust: { prst: '', gd: '' }, orbital: '', orb, text: orNull((v) => fits(v, { runs: [run], paras: [para] }, 'text', 1) && obj(v) && Array.isArray(v.runs)),
@@ -172,7 +194,8 @@ const shape = {
   zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
   hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie')), math, frame,
   editedOutside: true, madeLabels: null, cdObject: { kind: '', xml: '', box: [0] },
-  energy: specimenOf({ ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data }, ...ENERGY_PRESETS.map((p) => p.data)),
+  embed: { prog: '', part: oneOf('ole', 'package'), ext: (v) => typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v), data: '', name: '', icon: true },
+  energy: energySpec(),
   newman: null, torsion: null, smart: null,
   plate: specimenOf(newPlate('tlc', L), newPlate('gel', L), newPlate('mo', L), newPlate('crystal', L)),
   diagram: specimenOf(newDiagram('org', 'a\n\tb')), holder: { runs: [run] },
@@ -202,6 +225,8 @@ function inner(o: Obj): boolean {
   if (obj(o.table) && Array.isArray(o.table.rows) && !o.table.rows.every((row) => !Array.isArray(row) || row.every((c) => !obj(c) || Array.isArray(c.runs)))) return false;
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
+  // (an energy diagram's pathways each their species: one without them can't be drawn)
+  if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string')))) return false;
   return true;
 }
 

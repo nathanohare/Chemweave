@@ -1,0 +1,1 @@
+Fixed: Spreadsheet: a "" given as an argument, typed or from a cell holding ="", is now empty text rather than left out, so XLOOKUP(…, "") and FILTER(…, "") show a blank cell when nothing is found, REDUCE("", …) starts from empty text, and ROW(""), INDIRECT(…, "") and LEFT(text, "") no longer use their default. An empty slot, as in ROUND(A1,), still counts as left out.

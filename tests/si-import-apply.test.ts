@@ -97,6 +97,20 @@ describe('Import SI: writing into a project (as SI Assistant writes it)', () => 
     expect(idTableOf(p.section(data.id)).slice(3)).toEqual(['7', '8']);   // the unused IDs moved down
   });
 
+  it('keeps a field with only some of its boxes typed in, not replacing what was typed', async () => {
+    const { p } = await newProject();
+    const data = await p.addSection('data', 'Products');
+    await p.setIdTable(data.id, ['5a', '7', '8']);
+    const mine = await p.addCompound(data.id, undefined, 'My name');
+    // (only the percent typed: the yield is not "filled", but it is not empty)
+    valuesOf(mine).yield = { percent: '90' };
+    await p.addField(mine, { key: 'yield' });
+    const result = await A.applyPlan(p, I.analyse(threeCompounds()), 'si.pdf', { sectionId: data.id });
+    expect((valuesOf(mine).yield as Json).percent).toBe('90');
+    expect((valuesOf(mine).yield as Json).mass).toBeUndefined();
+    expect(result.merged['5a']).toContain('Yield');
+  });
+
   it('prints exactly as imported', async () => {
     const { p } = await newProject();
     const result = await A.applyPlan(p, I.analyse(threeCompounds()), 'si.pdf', { mode: A.PRINT_AS_IMPORTED });
@@ -135,7 +149,7 @@ describe('Import SI: a Word SI with sections, figures, tables and references', (
     await addSpectraSection(p);
     const res = await A.applyPlan(p, plan, 'Invented SI.docx');
     expect([res.general, res.references, res.figures, res.tables]).toEqual([true, 3, 1, 1]);
-    expect(res.cover).toEqual(['title', 'authors', 'affiliations']);
+    expect(res.cover).toEqual(['title', 'authors', 'author notes']);
     const s = p.settings;
     expect(s.title).toBe('Invented Esters: A Test SI');
     const authors = s.authors as Json[];

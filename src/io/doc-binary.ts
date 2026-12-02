@@ -45,7 +45,9 @@ function* sprms(b: Uint8Array, from: number, to: number): Generator<[number, num
     const sprm = b[at] | (b[at + 1] << 8);
     at += 2;
     const n = sprmSize(sprm, b, at);
-    if (at + n > to + 1) return;
+    // (`to` is where the list ends, not its last byte: an operand that runs past it is the next record's;
+    // one past the stream's end gives no size at all)
+    if (!(at + n <= to)) return;
     yield [sprm, at];
     at += n;
   }
@@ -328,12 +330,15 @@ class DocReader {
   /** A bin table (PlcBteChpx or PlcBtePapx) read through its FKP pages. */
   private bins<T>({ fc, lcb }: { fc: number; lcb: number }, parse: (b: Uint8Array, from: number, to: number) => T, kind: 'chp' | 'pap'): FcRun<T>[] {
     const t = this.tbl, wd = this.wd;
-    const n = (lcb - 4) / 8;
+    // (no more entries than the table stream holds, whatever a damaged header says; each page read once)
+    const n = Math.floor((Math.min(lcb, Math.max(0, t.length - fc)) - 4) / 8);
     const out: FcRun<T>[] = [];
+    const seen = new Set<number>();
     for (let i = 0; i < n; i++) {
       const pn = this.u32(t, fc + 4 * (n + 1) + 4 * i) & 0x3fffff;
       const page = pn * 512;
-      if (page + 512 > wd.length) continue;
+      if (page + 512 > wd.length || seen.has(page)) continue;
+      seen.add(page);
       const crun = wd[page + 511];
       for (let k = 0; k < crun; k++) {
         const from = this.u32(wd, page + 4 * k), to = this.u32(wd, page + 4 * (k + 1));
@@ -360,7 +365,8 @@ class DocReader {
     const out = new Map<number, DocObject>();
     if (!ref.lcb || !txt.lcb || !ccpFtn) return out;
     const t = this.tbl;
-    const n = (ref.lcb - 4) / 6;
+    // (no more notes than both tables hold, whatever a damaged header says)
+    const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
     for (let i = 0; i < n; i++) {
       const at = this.u32(t, ref.fc + 4 * i);
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
@@ -499,7 +505,7 @@ class DocReader {
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         if (code === 0x09) text = '\t';
         else if (code === 0x0b) text = ' ';
-        else if (code === 0x0c) { flushText(); if (this.b.hasText) this.b.endPara(this.paraStyle(lookup(pap, fc) ?? {})); this.b.pendingBreak = true; continue; }
+        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) this.b.endPara(this.paraStyle(lookup(pap, fc) ?? {})); this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;

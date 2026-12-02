@@ -138,6 +138,7 @@ const REAGENTS: SpeciesEntry[] = [
   { names: ['DCM', 'CH2Cl2'], smiles: 'ClCCl', name: 'dichloromethane', kind: 'reagent' },
   { names: ['DCE'], smiles: 'ClCCCl', name: '1,2-dichloroethane', kind: 'reagent' },
   { names: ['MeCN', 'CH3CN', 'ACN'], smiles: 'CC#N', name: 'acetonitrile', kind: 'reagent' },
+  { names: ['PhCN'], smiles: 'N#Cc1ccccc1', name: 'benzonitrile', kind: 'reagent' },
   { names: ['MeOH', 'CH3OH'], smiles: 'CO', name: 'methanol', kind: 'reagent' },
   { names: ['EtOH'], smiles: 'CCO', name: 'ethanol', kind: 'reagent' },
   { names: ['iPrOH', 'i-PrOH', 'IPA'], smiles: 'CC(C)O', name: 'propan-2-ol (isopropanol)', kind: 'reagent' },

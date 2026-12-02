@@ -5,7 +5,8 @@
 // about 50 atoms a side), and pairs chosen by hand in its pairing editor are kept, so fixing a pair
 // there fixes the map too.
 
-import type { Doc } from '../model';
+import { ELEMENT_WITH_H, type Doc } from '../model';
+import { SYMBOLS } from '../chem/elements';
 import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
@@ -41,6 +42,10 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
   const out: AtomMap = { numbers: new Map(), made: [], broken: [], steps: 0, unmatched: 0, errors: [] };
   const arrows = opts.arrow !== undefined ? [opts.arrow] : schemeOrder(doc, m);
   let next = 1;
+  /** Map numbers already in use, when mapping one step (its starting materials keep theirs). */
+  let inUse: Set<number> | null = null;
+  /** That step's products. */
+  let products: number[] = [];
   for (const arrow of arrows) {
     const plan = planOf(doc, { arrow, measure: m });
     const k = plan.kinds.indexOf('morph');
@@ -65,7 +70,20 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     out.steps++;
     const nmap = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
     const bmap = matchBonds(A, B, nmap);
-    for (const id of readingOrder(doc, start)) if (!out.numbers.has(id)) out.numbers.set(id, next++);
+    if (opts.arrow !== undefined && !inUse) {
+      // one step mapped again: its starting materials keep the numbers they have (from the step
+      // before, so the two still agree), and new ones go on from the highest number in the
+      // drawing, so none is given twice (a product the map leaves alone keeps its number, and the
+      // step after still has it)
+      inUse = new Set();
+      for (const a of doc.atoms.values()) if (a.mapNo) next = Math.max(next, a.mapNo + 1);
+      products = end;
+    }
+    for (const id of readingOrder(doc, start)) {
+      if (out.numbers.has(id)) continue;
+      const had = inUse ? doc.atoms.get(id)?.mapNo : undefined;
+      if (had && !inUse!.has(had)) { out.numbers.set(id, had); inUse!.add(had); } else out.numbers.set(id, next++);
+    }
     for (const [a, b] of nmap) {
       const n = out.numbers.get(Number(a));
       if (n !== undefined && !out.numbers.has(Number(b))) out.numbers.set(Number(b), n);
@@ -74,6 +92,14 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     const kept = new Set(bmap.values());
     for (const key of A.bonds.keys()) if (!bmap.has(key)) out.broken.push(Number(key));
     for (const key of B.bonds.keys()) if (!kept.has(key)) out.made.push(Number(key));
+  }
+  // a product atom the step's map leaves without a partner keeps the number it had (the step after
+  // pairs it by that number), unless the map gives that number to another atom now
+  const given = new Set(out.numbers.values());
+  for (const id of products) {
+    if (out.numbers.has(id)) continue;
+    const had = doc.atoms.get(id)?.mapNo;
+    if (had && !given.has(had)) { out.numbers.set(id, had); given.add(had); }
   }
   return out;
 }
@@ -93,11 +119,24 @@ function handPairs(A: MScene, B: MScene, pairs: [string, string][] | undefined):
 /** Atoms on one side times the other above which the animation's pairing is not worked out for a step. */
 const HINT_LIMIT = 50 * 50;
 
-const zOf = (doc: Doc) => (k: string) => doc.atoms.get(Number(k))?.z;
+/**
+ * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor 13C a
+ * carbon 12), or for a label that stands for any group (R, Ar, X) the label itself, so it is not
+ * taken for the carbon it is stored as.
+ */
+type Kind = number | string | undefined;
+/** Labels that stand for any group (R, R1, R', Ar, X, Het, Alk, Nu…), not for an atom. */
+const GENERIC = /^(?:R|Ar|X|Het|Alk|Hal|Nu|E|G|Q|L|M|Y|Z)\d*'*$/;
+const zOf = (doc: Doc) => (k: string): Kind => {
+  const a = doc.atoms.get(Number(k));
+  if (!a) return undefined;
+  if (a.label && GENERIC.test(a.label) && ELEMENT_WITH_H.exec(a.label)?.[1] !== SYMBOLS[a.z]) return `label:${a.label}`;
+  return a.isotope ? a.z + a.isotope / 1000 : a.z;
+};
 
-/** Only pairs of atoms of the same element. */
+/** Only pairs of atoms of the same element: those chosen by hand (a hydrogen with a deuterium, R with Ar) are the person's to make, so only the element is held to. */
 function sameElement(doc: Doc, m: NodeMap): NodeMap {
-  const z = zOf(doc);
+  const z = (k: string) => doc.atoms.get(Number(k))?.z;
   return new Map([...m].filter(([a, b]) => z(a) === z(b)));
 }
 
@@ -165,9 +204,13 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       if (frag.every((x) => m.has(x))) continue;
       const free = frag.filter((x) => !m.has(x));
       // every atom as a seed for a small structure; for a big one, the rarest element's atoms (a lone
-      // N or O rather than every carbon) and those the animation paired, to keep this quick
-      const count = new Map<number | undefined, number>();
-      for (const x of free) count.set(z(x), (count.get(z(x)) ?? 0) + 1);
+      // N or O rather than every carbon) and those the animation paired, to keep this quick. Rarest
+      // among the elements the products still have, so a lone Cl that leaves doesn't leave no seed
+      const inB = new Set<Kind>();
+      for (const y of B.nodes.keys()) if (!used.has(y)) inB.add(z(y));
+      const count = new Map<Kind, number>();
+      for (const x of free) if (inB.has(z(x))) count.set(z(x), (count.get(z(x)) ?? 0) + 1);
+      if (!count.size) continue;
       const rare = Math.min(...count.values());
       const big = free.length * B.nodes.size > 20000;
       const seeds = big ? free.filter((x) => count.get(z(x)) === rare || hint.has(x)).slice(0, 60) : free;
@@ -206,7 +249,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   }
   // an element with one atom left over on each side: those two
   const left = (sc: MScene, taken: (k: string) => boolean) => {
-    const by = new Map<number | undefined, string[]>();
+    const by = new Map<Kind, string[]>();
     for (const k of sc.nodes.keys()) if (!taken(k)) by.set(z(k), [...(by.get(z(k)) ?? []), k]);
     return by;
   };

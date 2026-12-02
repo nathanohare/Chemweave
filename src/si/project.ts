@@ -20,6 +20,7 @@
 // layout the folder already uses (pyjson.ts). Nothing here is user interface, so it is tested
 // directly (tests/si-project.test.ts).
 
+import { textBlockName } from './front-layout';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
 import { UNDO_HOLDING, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
@@ -293,6 +294,8 @@ export class SiProject {
   authorName: () => string = () => '';
   /** The name edits are recorded under: the lock's user, else the author's name. */
   private get who(): string { return this.lock?.user || this.authorName(); }
+  /** Who a record (a flag, a comment, a dismissal, a deletion) says made it: never blank, so a record of a project with no name set (the web version before Edit ▸ Settings has one) still names someone. */
+  private get byName(): string { return this.who || 'Unnamed'; }
   /** What the project is known by (linked documents, open tabs): its file, else its folder. */
   get key(): string { return this.file ?? this.folder.where; }
 
@@ -1374,7 +1377,7 @@ export class SiProject {
     const now = new Date();
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-`;
     const entry = join(TRASH_DIR, stamp + newId('t').slice(2));
-    const info: Json = { kind, name, item: nameOf(present[0]), deleted_at: localIso(now), deleted_by: this.who, ...extra };
+    const info: Json = { kind, name, item: nameOf(present[0]), deleted_at: localIso(now), deleted_by: this.byName, ...extra };
     if (present.length > 1) info.companions = present.slice(1).map(nameOf);
     await this.writeJson(join(entry, 'entry.json'), { ...info, pending: true });
     const done: [string, string][] = [];
@@ -1538,7 +1541,7 @@ export class SiProject {
     }
     if (flagged) {
       const old = isObj(flags[key]) ? flags[key] : {};
-      flags[key] = stamp ? { comment, by: stamp.by, at: stamp.at } : { comment, by: str(old.by) || this.who, at: str(old.at) || localIso(new Date()) };
+      flags[key] = stamp ? { comment, by: stamp.by, at: stamp.at } : { comment, by: str(old.by) || this.byName, at: str(old.at) || localIso(new Date()) };
     } else delete flags[key];
     await this.saveCompound(c);
     if (!flagged && this.flagFile.threads[anchor]) await this.changeFlagFile((f) => { delete f.threads[anchor]; });
@@ -1638,7 +1641,7 @@ export class SiProject {
    */
   async addFlagNote(on: { compound: string; field: string } | { section: string }, comment: string, flag: boolean): Promise<string> {
     this.checkWritable();
-    const rec: FlagRecord = { comment, by: this.who, at: localIso(new Date()), ...(flag ? {} : { flag: false as const }) };
+    const rec: FlagRecord = { comment, by: this.byName, at: localIso(new Date()), ...(flag ? {} : { flag: false as const }) };
     if ('compound' in on) {
       const c = this.compound(on.compound);
       const flags = flagsOf(c);
@@ -1657,7 +1660,7 @@ export class SiProject {
   async replyToFlag(anchor: string, text: string): Promise<void> {
     this.checkWritable();
     if (!text.trim()) return;
-    await this.changeFlagFile((f) => { threadOf(f, anchor).replies.push({ text: text.trim(), by: this.who, at: localIso(new Date()) }); });
+    await this.changeFlagFile((f) => { threadOf(f, anchor).replies.push({ text: text.trim(), by: this.byName, at: localIso(new Date()) }); });
   }
 
   /** Change a reply's text (`reply` its place), or the flag's own (`reply` null). */
@@ -1689,7 +1692,7 @@ export class SiProject {
     if (!at) return;
     this.flagFileToChange();
     // (`by`: who resolved it and when, in place of whoever has the project open: an AI assistant, src/si/live-si.ts)
-    const stamp = (): { by: string; at: string } => by ?? ({ by: this.who, at: localIso(new Date()) });
+    const stamp = (): { by: string; at: string } => by ?? ({ by: this.byName, at: localIso(new Date()) });
     if (done) {
       const open = this.openFlag(anchor);
       if (!open) return;
@@ -1749,7 +1752,7 @@ export class SiProject {
     this.checkWritable();
     const before = cloneJson(c.data.dismissed);
     if (!isObj(c.data.dismissed)) c.data.dismissed = {};
-    (c.data.dismissed as Json)[warning.key] = { fingerprint: warning.fingerprint, message: warning.message, reason: reason.trim(), by: this.who, at: localIso(new Date()) };
+    (c.data.dismissed as Json)[warning.key] = { fingerprint: warning.fingerprint, message: warning.message, reason: reason.trim(), by: this.byName, at: localIso(new Date()) };
     await this.saveDismissed(c, before);
   }
 
@@ -2129,7 +2132,7 @@ export class SiProject {
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-`;
     const entry = join(TRASH_DIR, stamp + newId('t').slice(2));
     const info: Json = {
-      kind: 'compound', name: compoundName(c) || 'unnamed compound', item: nameOf(c.folder), deleted_at: localIso(now), deleted_by: this.who,
+      kind: 'compound', name: compoundName(c) || 'unnamed compound', item: nameOf(c.folder), deleted_at: localIso(now), deleted_by: this.byName,
       compound_id: c.id, section_id: s.id, section_name: s.name, scheme_id: k?.id ?? '', original_index: index,
     };
     // A scheme page's box that showed it keeps a copy of its structure and picture.
@@ -2218,7 +2221,7 @@ export class SiProject {
       for (const r of refs) found.add(r);
       for (const r of found) at(r).compounds.push(c.id);
     }
-    const texts: [string, string][] = [['General Information', (await this.folder.readText('front/general_information.txt')) ?? '']];
+    const texts: [string, string][] = [[textBlockName(this.settings), (await this.folder.readText('front/general_information.txt')) ?? '']];
     for (const s of this.sections) {
       if (s.type === 'text') texts.push([s.name, await this.readSectionText(s)]);
       for (const gp of s.type === 'data' ? this.generalProcedures(s) : []) texts.push([str(gp.name) || 'a general procedure', await this.readGpText(s, str(gp.id))]);

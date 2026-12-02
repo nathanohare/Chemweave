@@ -17,7 +17,7 @@ import { Workbook } from '../src/sheet/workbook';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { writePivot } from '../src/sheet/pivot-sheet';
 import { SheetPivots } from '../src/ui/sheet-pivot-ui';
-import { SheetQueries } from '../src/ui/sheet-query-ui';
+import { SheetQueries, rememberFile } from '../src/ui/sheet-query-ui';
 import { rig, stubBrowser } from './review-batch12-harness';
 import { writeXlsx } from '../src/io/xlsx';
 import { ToolWindow } from '../src/ui/tool-window';
@@ -225,11 +225,10 @@ async function loadCsv(ui: SheetQueries, name: string, text: string): Promise<vo
   await ui.fromText();
   await submit(ToolWindow.open!.d);
 }
-/** Put a newer copy of a file where a refresh finds it (Get Data again, and its editor closed). */
+/** Put a newer copy of a file where a refresh of the workbook's first query finds it (as Change Source does). */
 async function replaceFile(ui: SheetQueries, name: string, text: string): Promise<void> {
-  files.next.push({ name, bytes: bytesOf(text) });
-  await ui.fromText();
-  ToolWindow.open?.close();
+  const wb = (ui as unknown as { wb: Workbook }).wb;
+  rememberFile(wb, wb.queries[0].id, name, bytesOf(text));
 }
 
 vi.setConfig({ testTimeout: 60000 });
@@ -250,9 +249,7 @@ describe('F261: Refresh All is one step, and the PivotTables read what the queri
       const labels = () => { const r = home.pivots[0].last!; const out: unknown[] = []; for (let i = r.r1 + 1; i <= r.r2; i++) out.push(`${home.value(i, 6)}=${home.value(i, 7)}`); return out; };
       expect(labels()).toEqual(['1=10', '2=20', 'Grand Total=30']);
       // a newer copy of the file: three rows, one of them new
-      files.next.push({ name: 'a.csv', bytes: bytesOf(CSV_A_GROWN) });
-      await queries.fromText();
-      ToolWindow.open?.close();
+      rememberFile(wb, wb.queries[0].id, 'a.csv', bytesOf(CSV_A_GROWN));
       wb.build(() => {});
       wb.edit('mark', () => {});
       await mode.refreshAll();

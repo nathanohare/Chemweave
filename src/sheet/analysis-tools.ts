@@ -281,7 +281,8 @@ export function regression(y: (number | null)[], xCols: (number | null)[][], o: 
   out.put(2, 0, 'Regression Statistics');
   out.style(2, 0, 2, 1, { italic: true, borders: { top: { style: 'medium' }, bottom: { style: 'thin' } } });
   const r2 = fit.r2;
-  const dfReg = k, dfRes = fit.df;
+  // (the regression's degrees of freedom are what the columns that were kept use, not the number given: a column that is a combination of the others is dropped)
+  const dfReg = n - (constant ? 1 : 0) - fit.df, dfRes = fit.df;
   const adj = constant ? 1 - (1 - r2) * (n - 1) / dfRes : 1 - (1 - r2) * n / dfRes;
   out.row(3, 0, ['Multiple R', orNA(Math.sqrt(r2))]);
   out.row(4, 0, ['R Square', orNA(r2)]);
@@ -383,7 +384,8 @@ export function anovaTwoNoRep(block: number[][], rowLabels: string[], colLabels:
   const rowMeans = block.map((r) => mean(r)), colMeans = Array.from({ length: C }, (_, j) => mean(block.map((r) => r[j])));
   const ssr = C * rowMeans.reduce((s, m) => s + (m - grand) ** 2, 0);
   const ssc = R * colMeans.reduce((s, m) => s + (m - grand) ** 2, 0);
-  const sst = devSq(all), sse = sst - ssr - ssc;
+  // (a sum of squares found by subtraction can come out a hair below 0 on exactly additive data: it is 0)
+  const sst = devSq(all), sse = Math.max(0, sst - ssr - ssc);
   const out = new Out();
   out.put(0, 0, 'Anova: Two-Factor Without Replication');
   out.row(2, 0, ['SUMMARY', 'Count', 'Sum', 'Average', 'Variance']);
@@ -444,7 +446,7 @@ export function anovaTwoRep(block: Value[][], perSample: number, alpha: number):
   const ssS = C * per * sampleMeans.reduce((s, m) => s + (m - grand) ** 2, 0);
   const ssC = S * per * colMeans.reduce((s, m) => s + (m - grand) ** 2, 0);
   const ssW = cells.flat().reduce((s, xs) => s + devSq(xs), 0);
-  const ssT = devSq(all), ssI = ssT - ssS - ssC - ssW;
+  const ssT = devSq(all), ssI = Math.max(0, ssT - ssS - ssC - ssW);
   const out = new Out();
   out.put(0, 0, 'Anova: Two-Factor With Replication');
   out.row(2, 0, ['SUMMARY', ...colLabels, 'Total']);
@@ -735,13 +737,14 @@ export function randomNumbers(dist: RandomDistribution, variables: number, count
   const nv = Math.max(1, Math.trunc(variables || 1));
   const out = new Out();
   if (dist.kind === 'patterned') {
-    if (!(dist.step > 0) || dist.to < dist.from) return 'Give a range from a smaller to a larger number, and a step above 0.';
+    if (![dist.from, dist.to, dist.step].every(Number.isFinite) || !(dist.step > 0) || dist.to < dist.from) return 'Give a range from a smaller to a larger number, and a step above 0.';
     const steps = Math.floor((dist.to - dist.from) / dist.step + 1e-9) + 1;
     if (nv * steps * Math.ceil(Math.max(1, dist.repeatEach)) * Math.ceil(Math.max(1, dist.repeatSeq)) > 1_000_000) return 'That is more than a million numbers.';
     const seq: number[] = [];
     for (let s = 0; s < Math.max(1, dist.repeatSeq); s++)
-      for (let x = dist.from; x <= dist.to + 1e-9 * Math.abs(dist.step); x += dist.step)
-        for (let e = 0; e < Math.max(1, dist.repeatEach); e++) seq.push(+x.toPrecision(15));
+      // (each value from its place in the series, not by adding the step to the last: at 1e16 adding 1 changes nothing and it would never end)
+      for (let i = 0; i < steps; i++)
+        for (let e = 0; e < Math.max(1, dist.repeatEach); e++) seq.push(+(dist.from + i * dist.step).toPrecision(15));
     for (let v = 0; v < nv; v++) seq.forEach((x, i) => out.put(i, v, x));
     return out.done();
   }
@@ -750,9 +753,9 @@ export function randomNumbers(dist: RandomDistribution, variables: number, count
   if (nv * n > 1_000_000) return 'That is more than a million numbers.';
   let draw: () => number;
   switch (dist.kind) {
-    case 'uniform': draw = () => dist.from + (dist.to - dist.from) * rnd(); break;
+    case 'uniform': if (![dist.from, dist.to].every(Number.isFinite)) return 'Give the range from a smaller to a larger number.'; draw = () => dist.from + (dist.to - dist.from) * rnd(); break;
     case 'normal': {
-      if (!(dist.sd >= 0)) return 'The standard deviation must be 0 or more.';
+      if (!(dist.sd >= 0) || !Number.isFinite(dist.sd) || !Number.isFinite(dist.mean)) return 'Give a mean, and a standard deviation of 0 or more.';
       draw = () => dist.mean + dist.sd * normInv(Math.min(1 - 1e-16, Math.max(1e-16, rnd())));
       break;
     }
@@ -763,6 +766,8 @@ export function randomNumbers(dist: RandomDistribution, variables: number, count
     case 'binomial': {
       if (!(dist.p >= 0 && dist.p <= 1) || !(dist.trials >= 1)) return 'Give a p value from 0 to 1 and 1 or more trials.';
       const t = Math.trunc(dist.trials);
+      // (each number is drawn trial by trial)
+      if (!Number.isFinite(t) || nv * n * t > 100_000_000) return 'That many trials would take too long: use fewer trials or numbers.';
       draw = () => { let k = 0; for (let i = 0; i < t; i++) if (rnd() < dist.p) k++; return k; };
       break;
     }
@@ -780,7 +785,7 @@ export function randomNumbers(dist: RandomDistribution, variables: number, count
     }
     case 'discrete': {
       const total = dist.probs.reduce((s, p) => s + p, 0);
-      if (!dist.values.length || dist.values.length !== dist.probs.length || Math.abs(total - 1) > 1e-9 || dist.probs.some((p) => p < 0))
+      if (!dist.values.length || dist.values.length !== dist.probs.length || !(Math.abs(total - 1) <= 1e-9) || dist.probs.some((p) => !(p >= 0)) || !dist.values.every(Number.isFinite))
         return 'The value and probability input range needs two columns: values, and their probabilities adding up to 1.';
       draw = () => {
         let u = rnd();

@@ -25,7 +25,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
-import { pastedTable, tableHtml, tableTsv } from '../io/table-clip';
+import { isStructureText, pastedTable, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
@@ -48,7 +48,8 @@ import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
 import { askReviewName } from './review-name';
@@ -58,7 +59,7 @@ import { chooseReferences } from './references-dialog';
 import { citeSuper, formatOf, type Reference } from '../document/references';
 import { replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
-import { dataUrl, fromDataUrl, imageSize } from '../render/images';
+import { croppedPixels, dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { CompareCard } from './doc-compare-card';
 import { canMakeEditable, drawingStyleOf, figureFor, isConvertedFigure, keptPicture, madeFrom, makeEditable as makeEditablePicture, measurePicture, pictureBack, readPicture, restyle, withLook, type Made, type MakeEditableHost } from './doc-make-editable';
 import { openConvertFigureWindow } from './convert-figure-dialog';
@@ -149,8 +150,10 @@ export interface DocModeHost {
   copyDrawing(contents: Contents, style: DocStyle): Promise<string>;
   /** Something other than a drawing was copied (so a paste elsewhere doesn't fall back on an old drawing). */
   copiedOther?(): void;
-  /** Put a picture (its image's URL) on the clipboard as a picture, for other programs and modes. */
-  copyPicture?(src: string): Promise<string>;
+  /** Put a picture (its image's URL) on the clipboard as a picture, for other programs and modes: only the part a crop leaves. */
+  copyPicture?(src: string, crop?: { l: number; t: number; r: number; b: number }): Promise<string>;
+  /** The number of the last drawing put on the clipboard (see DocPaste.own). */
+  lastCopyStamp?(): number;
   /** What a paste brings: a drawing (from ChemDraw or a drawing here), a picture, or text. */
   readPaste(e: ClipboardEvent | null): Promise<DocPaste>;
   /** A name or SMILES as a drawing. */
@@ -202,6 +205,8 @@ export interface DocModeHost {
 
 export interface DocPaste {
   drawing?: Contents;
+  /** The drawing is the last one copied here, read back: that copy's number (see DocHost.lastCopyStamp). */
+  own?: number;
   picture?: { bytes: Uint8Array; mime: string };
   html?: string;
   text?: string;
@@ -220,7 +225,7 @@ const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Commands that, in a text box, work on its text (others leave the box first). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|box-|find$|replace$|wrap-|para-tabs$)/;
+const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on
@@ -372,6 +377,8 @@ export class DocumentMode {
   private clip: (OwnCopy & { text: string }) | null = null;
   /** The pixel size of a picture copied here on its own (it goes out as a PNG): pasted back, it is the copy above. */
   private clipPicture: { w: number; h: number } | null = null;
+  /** A figure copied or cut on its own (as a drawing, for ChemDraw and Word): which copy that was, so pasting it back here brings the figure whole (its frame, picture and look). */
+  private clipFigure: { stamp: number; clip: OwnCopy } | null = null;
   /** Review > New Comment: comments beside the page. */
   readonly comments: DocComments;
   /** The original pictures beside figures converted from them (in the comment column). */
@@ -411,6 +418,7 @@ export class DocumentMode {
       file: () => this.file,
       run: (cmd) => this.run(cmd),
       focus: () => this.focus(),
+      hfChange: (change) => this.hfChange(change),
       editFigure: (id) => this.editFigure(id),
       picked: () => this.pickedObject() ?? (this.file?.box && !this.file.box.cell ? this.file.box.id : null),
       setScale: (id, k) => this.setScale(id, k),
@@ -505,6 +513,7 @@ export class DocumentMode {
       focus: () => this.focus(),
       si: () => this.host.si?.() ?? null,
       reveal: () => this.host.revealSide?.(),
+      stopBox: () => this.stopBox(),
     });
     this.siPanel = new DocSiPanel($('#msi-section'), $('#msi-body'), this.siUi, {
       file: () => this.file,
@@ -1714,16 +1723,24 @@ export class DocumentMode {
       const used = new Set<string>();
       for (const runs of splitParagraphs(f.t.runs)) {
         const text = runs.map((r) => r.text).join('');
-        const key = (sp ? 's' : '') + JSON.stringify(runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
+        // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
+        const read = proofedRuns(runs);
+        const key = (sp ? 's' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
         let got = this.checkCache.get(key);
         if (!got) {
-          const looks = runLooks(runs);
-          got = { spell: sp ? sp.misspelled(text) : [], issues: findIssues(text, (i) => looks[i] ?? { pos: 'base', italic: false }, leave) };
+          const kept = read.runs.map((r) => r.text).join('');
+          const looks = runLooks(read.runs);
+          got = { spell: sp ? sp.misspelled(kept) : [], issues: findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave) };
           this.checkCache.set(key, got);
         }
         used.add(key);
-        for (const [a, b] of got.spell) spell.push([a + at, b + at]);
-        for (const i of got.issues) issues.push({ ...i, start: i.start + at, end: i.end + at, edits: i.edits.map((e) => ({ ...e, start: e.start + at, end: e.end + at })) });
+        // (back to places in the paragraph with its deleted text)
+        const place = (a: number, b: number): [number, number] => { const [x, y] = proofedPlace(read.at, a, b); return [x + at, y + at]; };
+        for (const [a, b] of got.spell) spell.push(place(a, b));
+        for (const i of got.issues) {
+          const [start, end] = place(i.start, i.end);
+          issues.push({ ...i, start, end, edits: i.edits.map((e) => { const [s0, e0] = place(e.start, e.end); return { ...e, start: s0, end: e0 }; }) });
+        }
         at += text.length + 1;
       }
       if (this.checkCache.size > used.size * 2 + 500) for (const k of [...this.checkCache.keys()]) if (!used.has(k)) this.checkCache.delete(k);
@@ -2187,7 +2204,8 @@ export class DocumentMode {
       // text from a text box: as text only
       const ed = f.box.ed;
       if (ed.collapsed) return;
-      const sel = ed.selected();
+      // (as the markup view shows it, like the document's own text below)
+      const sel = shownOnly(ed.selected(), f.review);
       e.clipboardData.setData('text/plain', richToPlain(sel));
       e.clipboardData.setData('text/html', richToHtml(sel, { defaultSize: 11 }));
       if (cut) ed.replaceSelection([], undefined, 'cut');
@@ -2201,7 +2219,20 @@ export class DocumentMode {
       // a figure on its own goes as a drawing, for ChemDraw and Word
       const o = f.t.objects[picked];
       if (o.kind === 'drawing') {
-        void this.host.copyDrawing(o.contents, f.t.drawingStyle).then((m) => this.host.flash(m));
+        // (nothing drawn in it, so nothing is copied: and then nothing is cut, the figure with its frame and picture kept)
+        if (cut && emptyContents(o.contents)) { this.host.flash('There is nothing to copy.'); return; }
+        // kept here as the figure itself too: pasted back, it comes with its frame, picture and look
+        const sel = ed.selected();
+        const objects: Record<number, DocObject> = {};
+        const add = (id: number) => { const x = f.t.objects[id]; if (!x || objects[id]) return; objects[id] = x; for (const y of innerObjects(x)) add(y); };
+        for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
+        const clip: OwnCopy = { runs: sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; }), paras: sel.paras, objects, references: [], from: this.docKey(f) };
+        this.clipFigure = null;
+        void this.host.copyDrawing(o.contents, f.t.drawingStyle).then((m) => {
+          const stamp = this.host.lastCopyStamp?.() ?? 0;
+          if (stamp) this.clipFigure = { stamp, clip };
+          this.host.flash(m);
+        }, (err) => this.host.flash('Could not copy: ' + String(err) + (cut ? ' Undo puts the figure back.' : '')));
         if (cut) ed.replaceSelection([], undefined, 'cut');
         return;
       }
@@ -2209,23 +2240,32 @@ export class DocumentMode {
     // (anything else copied here: the last drawing copied isn't what a paste elsewhere should find)
     this.host.copiedOther?.();
     this.clipPicture = null;
+    this.clipFigure = null;
     const sel = ed.selected();
     const shown = fieldTexts(f.t);
+    // what other programs get is the text as it reads here: text marked deleted that the markup view hides is left out
+    const view = f.review;
+    const seen = (runs: TextRun[]) => shownOnly({ runs, paras: [] }, view).runs;
     // a table on its own goes as cells (tab-separated and an HTML table), for a sheet, a slide, Excel and Word
-    // (a table's cells without the structures in them, which other programs get no text for)
+    // (a table's cells without the structures in them, which other programs get no text for; fields
+    // in them, compound numbers, citations, cross-references, as the text they show)
+    const asText = (r: TextRun): TextRun | null => (r.obj === undefined ? r : shown.has(r.obj) ? { ...r, obj: undefined, text: shown.get(r.obj)! } : null);
     const tableOf = (id: number | undefined) => {
       const o = id === undefined ? undefined : f.t.objects[id];
-      return o?.kind === 'table' ? { ...o.table, rows: o.table.rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.filter((r) => r.obj === undefined) }))) } : null;
+      return o?.kind === 'table' ? { ...o.table, rows: o.table.rows.map((row) => row.map((c) => ({ ...c, runs: seen(c.runs).map(asText).filter((r): r is TextRun => r !== null) }))) } : null;
     };
     const lone = sel.runs.length === 1 && sel.runs[0].obj !== undefined ? f.t.objects[sel.runs[0].obj] : undefined;
     const table = lone ? tableOf(sel.runs[0].obj) : null;
     // fields show their text in other programs; figures are left out of plain text
-    const plainRuns = sel.runs.map((r) => (r.obj !== undefined ? { ...r, obj: undefined, text: shown.get(r.obj) ?? '' } : r));
-    const plain = table ? tableTsv(table) : richToPlain({ runs: plainRuns, paras: sel.paras });
+    // (the paragraphs' styles fitted to what is left)
+    const vis = shownOnly(sel, view);
+    const visible = vis.runs, visParas = vis.paras;
+    const plainRuns = visible.map((r) => (r.obj !== undefined ? { ...r, obj: undefined, text: shown.get(r.obj) ?? '' } : r));
+    const plain = table ? tableTsv(table) : richToPlain({ runs: plainRuns, paras: visParas });
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
-    const htmlRuns = sel.runs.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
-    e.clipboardData.setData('text/html', table ? tableHtml(table) : richToHtml({ runs: htmlRuns, paras: sel.paras }, { defaultSize: 11, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t) : null; } }));
+    const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
+    e.clipboardData.setData('text/html', table ? tableHtml(table) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t) : null; } }));
     const objects: Record<number, DocObject> = {};
     // with the structures in any table's cells
     const add = (id: number) => {
@@ -2246,8 +2286,9 @@ export class DocumentMode {
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
-      const px = lone.px ?? null;
-      void this.host.copyPicture(lone.src).then((m) => { this.clipPicture = px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
+      // (cropped: only what is shown, which is the size it comes back at)
+      const px = lone.px && lone.crop ? (({ w, h }) => ({ w, h }))(croppedPixels(lone.px.w, lone.px.h, lone.crop)) : lone.px ?? null;
+      void this.host.copyPicture(lone.src, lone.crop).then((m) => { this.clipPicture = px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
     }
     if (cut) ed.replaceSelection([], undefined, 'cut');
   }
@@ -2283,14 +2324,19 @@ export class DocumentMode {
     }
     if (own && !plain) { this.pasteOwn(own); return; }
     const got = await this.host.readPaste(e);
+    // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
+    if (this.file !== f) return;
     // from a menu (no paste event): the clipboard's text is still what was copied here last
-    if (!e && !plain && this.file === f && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
+    if (!e && !plain && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
     const ed = f.textEd;
     // the picture copied here last (copied as a PNG): the copy, with its crop, look and chart
     const cp = this.clipPicture, gp = got.picture;
     const gs = gp && cp && !plain && this.clip ? imageSize(gp.bytes, gp.mime) : null;
     if (gs && gs.w === cp!.w && gs.h === cp!.h) { this.pasteOwn(this.clip!); this.caretAfterPaste(); return; }
     // (Keep Text Only: a structure or picture copied with its text pastes as the text)
+    // a figure copied or cut here on its own, still what the clipboard holds: the figure itself, with its frame, picture and look
+    const cf = this.clipFigure;
+    if (got.drawing && !plain && got.own && cf && cf.stamp === got.own) { this.pasteOwn(cf.clip); this.caretAfterPaste(); return; }
     if (got.drawing && !plain) {
       // a pasted figure leaves the caret after it (as pasted text does), so typing doesn't replace it
       this.insertObject({ kind: 'drawing', contents: got.drawing }, 'Paste structure');
@@ -2300,14 +2346,25 @@ export class DocumentMode {
     if (got.picture && !plain && !got.text && !got.html && !html) { this.dropPicture(got.picture.bytes, got.picture.mime); this.caretAfterPaste(); return; }
     const h = plain ? '' : html || got.html || '';
     // cells (from a sheet, a slide's table, Excel or Word) become a table in the text
-    const cells = plain || f.box ? null : h ? (onlyTable(h) ? pastedTable(h, null) : null) : tsvTable(text0 || got.text || '');
-    if (cells) {
+    // (HTML of several tables and nothing else: each of them, one after another, as one paste)
+    const grids = plain || f.box ? null : h ? (onlyTable(h) ? tablesIn(h).map((x) => pastedTable(x, null)) : null) : [tsvTable(text0 || got.text || '')];
+    if (grids?.length && grids.every((g) => g)) {
       const N = styleOf(f.t, {});
-      const t0 = tableFromCells(cells, this.host.measure, N.size, { head: 0 });
-      // as wide as its text needs, up to the width of the text
-      const room = f.layout().textW, wide = t0.cols.reduce((a, b) => a + b, 0);
-      const k = wide > room ? room / wide : 1;
-      this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, 'Paste table', false);
+      const room = f.layout().textW;
+      let last = -1;
+      grids.forEach((cells, i) => {
+        const t0 = tableFromCells(cells!, this.host.measure, N.size, { head: 0 });
+        // as wide as its text needs, up to the width of the text
+        const wide = t0.cols.reduce((a, b) => a + b, 0);
+        const k = wide > room ? room / wide : 1;
+        // each table after the one before it, in an empty paragraph of its own
+        if (last >= 0) {
+          const at = objectOffsets(f.t.runs).get(last);
+          if (at !== undefined) { f.ed.replace(at + 1, at + 1, [{ ...f.ed.typingStyle(), text: '\n' }], undefined, null); f.ed.setCaret(at + 2, false); }
+        }
+        last = nextObjectId(f.t);
+        this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false);
+      });
       return;
     }
     const rich = h ? htmlToRich(h) : null;
@@ -2944,7 +3001,11 @@ export class DocumentMode {
       if (id !== null && f.t.objects[id]?.kind === 'index') { e.preventDefault(); void this.indexes.indexOptions(id); return; }
       if (id !== null && f.t.objects[id]?.kind === 'toa') { e.preventDefault(); void this.indexes.toaOptions(id); return; }
       if (id !== null && f.t.objects[id]?.kind === 'math') { e.preventDefault(); void this.editEquation(id); return; }
-      if (f.box?.cell && id !== null && id !== f.box.id && f.t.objects[id]?.kind === 'drawing') { e.preventDefault(); this.editFigure(id); return; }
+      if (f.box?.cell && id !== null && id !== f.box.id) {
+        // (a structure, a chart or an embedded file in the cell opens as it does in the text)
+        const here = f.t.objects[id];
+        if (here?.kind === 'drawing' || (here?.kind === 'picture' && (here.chart || here.embed))) { e.preventDefault(); this.editFigure(id); return; }
+      }
       // a word: the system's double-click (its own speed and distance) picks it when the clicks counted were too slow
       const word = (ed: TextEditing, o: number) => {
         if (!ed.collapsed) return;
@@ -3469,7 +3530,10 @@ export class DocumentMode {
   insertDrawing(contents: Contents): void {
     if (!this.file) return;
     this.insertObject({ kind: 'drawing', contents }, 'Insert structure');
-    const ed = this.file.ed;
+    // (in a table cell or header being typed in, its caret, as insertObject put the figure there;
+    // a text box's or note's figure goes in the body: the body's caret)
+    const f = this.file;
+    const ed = f.box && (f.box.cell || f.box.hf) ? f.box.ed : f.ed;
     ed.setCaret(ed.end, false);
     this.focus();
   }
@@ -3661,6 +3725,50 @@ export class DocumentMode {
     this.editChart(id);
   }
 
+  /**
+   * Take a figure out of the place that holds it, as the page's own Delete does: from the text, or
+   * from the text box, note or table cell it is in (typed into first, as a click there does), as a
+   * step of Undo of its own. False when it is somewhere this does not reach (a header or footer
+   * that is not open).
+   */
+  private deleteFigure(f: DocFile, id: number, label: string): boolean {
+    const del = (box: NonNullable<DocFile['box']>, at: number): void => {
+      // (its own step, and typing in the box afterwards starts another)
+      if (!box.hf) box.recorded = false;
+      box.ed.select(at, at + 1);
+      box.ed.replaceSelection([], undefined, label);
+      if (!box.hf) box.recorded = false;
+    };
+    const there = (ed: DocFile['ed']): number | undefined => objectOffsets(ed.t.runs).get(id);
+    // (true only when it is gone: a document that refuses changes keeps it)
+    // in the box being typed in (a table cell, a text box, a note or a header)
+    if (f.box) {
+      const b = f.box;
+      const at = there(b.ed);
+      if (at !== undefined) { del(b, at); return there(b.ed) === undefined; }
+    }
+    // in the text
+    const at = there(f.ed);
+    if (at !== undefined) {
+      this.stopBox();
+      f.ed.select(at, at + 1);
+      f.ed.replaceSelection([], undefined, label);
+      return there(f.ed) === undefined;
+    }
+    // in a table cell, a text box or a note: typed into, then taken out of its text
+    const cell = cellHolding(f.t, id);
+    const holder = cell ? null : Object.entries(f.t.objects).find(([, o]) => (o.kind === 'textbox' || o.kind === 'note') && o.runs.some((r) => r.obj === id));
+    if (cell) { if (!this.startCell(cell.id, cell.r, cell.c)) return false; }
+    else if (holder) { this.stopBox(); if (!this.startBox(Number(holder[0]))) return false; }
+    else return false;
+    const box = f.box;
+    const inside = box ? there(box.ed) : undefined;
+    // (a box opened for it that doesn't hold it after all is closed again)
+    if (!box || inside === undefined) { if (box) this.stopBox(); return false; }
+    del(box, inside);
+    return there(box.ed) === undefined;
+  }
+
   /** A chart's data and settings (double-click it), in the chart pane beside the page; it keeps the size it is shown at. */
   private editChart(id: number): void {
     const f = this.file!;
@@ -3694,9 +3802,7 @@ export class DocumentMode {
       },
       remove: () => {
         if (!obj()) return;
-        const at = objectOffsets(f.t.runs).get(id);
-        if (at !== undefined && !f.box) { f.ed.select(at, at + 1); f.ed.replaceSelection([], undefined, 'Delete chart'); }
-        else this.host.flash('Click the chart and press Delete to remove it.');
+        if (!this.deleteFigure(f, id, 'Delete chart')) this.host.flash('Click the chart and press Delete to remove it.');
         this.focus();
       },
       undo: () => { if (this.file === f) this.undo(false); },
@@ -4071,7 +4177,17 @@ export class DocumentMode {
         break;
       }
       case 'clear-formatting': case 'clear-char-formatting': {
-        if (f.box) { ed.setStyle({ bold: undefined, italic: undefined, underline: undefined, strike: undefined, smallCaps: undefined, allCaps: undefined, highlight: undefined, color: undefined, sub: undefined, sup: undefined, cstyle: undefined }); break; }
+        if (f.box) {
+          // as in the body (clearFormatting): a formula stays a formula, and a link keeps its link look
+          const plain: Partial<rt.RunStyle> = Object.fromEntries(rt.CLEARED.filter((k) => k !== 'formula').map((k) => [k, undefined]));
+          // (the runs in the selection, in the order setStyleEach visits them)
+          const hit: TextRun[] = [];
+          let at = 0;
+          for (const r of ed.t.runs) { if (Math.min(ed.end, at + r.text.length) > Math.max(ed.start, at)) hit.push(r); at += r.text.length; }
+          let k = 0;
+          ed.setStyleEach(() => { const r = ed.collapsed ? undefined : hit[k++]; return r?.link ? { ...plain, color: r.color, underline: r.underline } : plain; });
+          break;
+        }
         const [a, b] = ed.selectedParas();
         ed.update(clearFormatting(f.t, ed.start, ed.end, a, b, cmd === 'clear-char-formatting'), cmd === 'clear-formatting' ? 'Clear Formatting' : 'Clear text formatting');
         break;
@@ -5212,14 +5328,24 @@ export class DocumentMode {
   }
 
   /** An embedded object's file was saved in its program: take it back, with a new picture. */
+  private saveCount = new WeakMap<DocFile, Map<number, number>>();
   private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array): Promise<void> {
     const cur = f.t.objects[id];
     if (cur?.kind !== 'picture' || !cur.embed) return;
+    // (saves of one object are numbered as they start, and the latest started wins, whichever finishes first)
+    const counts = this.saveCount.get(f) ?? new Map<number, number>();
+    this.saveCount.set(f, counts);
+    const mine = (counts.get(id) ?? 0) + 1;
+    counts.set(id, mine);
     const embed = withFile(cur.embed, { name, bytes });
     if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return; }
     const pic = this.host.objectPicture && !embed.icon ? await this.host.objectPicture(name, bytes, !!embed.icon) : null;
     const now = f.t.objects[id];
     if (now?.kind !== 'picture' || !now.embed) return;
+    // (a save started after this one: that one is the newer file, and this one must not put its file over it)
+    if (counts.get(id) !== mine) return;
+    // (the object holds another file now: this one is out of date, and must not put its file over that one)
+    if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return; }
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     if (!pic || !pic.px) delete (next as { px?: unknown }).px;
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit object');
@@ -5309,7 +5435,7 @@ export class DocumentMode {
   }
 
   /** Put a table in the text as a paragraph of its own (after the caret's paragraph text), and type into its first cell. */
-  private insertTableObject(table: TableData, kind = 'Insert table', type = true): void {
+  private insertTableObject(table: TableData, kind: string | null = 'Insert table', type = true): void {
     const f = this.file!;
     const ed = f.ed;
     const id = nextObjectId(f.t);
@@ -5504,9 +5630,10 @@ export class DocumentMode {
       picked: () => (this.file === f ? this.pickedField('cite')?.id ?? this.pickedField('bib')?.id ?? null : null),
       canInsert: () => this.file === f && !(f.box && !f.box.cell),
       insert: (o, sup) => {
-        const before = f.ed.typingStyle();
+        // (the text typed in: the table cell's, when it is being typed in)
+        const before = f.textEd.typingStyle();
         const id = this.insertObject(o, kind() ?? 'Zotero', { sup: (sup ?? citeSuper(formatOf(f.t))) || undefined, sub: undefined });
-        f.ed.setStyle({ sup: before.sup });
+        f.textEd.setStyle({ sup: before.sup });
         return id;
       },
       ownParagraph: (id) => {
@@ -5866,15 +5993,29 @@ export class DocumentMode {
       start = c.start; end = c.end;
     }
     if (!all.some((x) => x.start < end && x.end > start)) { this.goToChange(true); return; }
+    if (this.decisionsLocked()) return;
     // the caret stays where the change was; what follows moved up by what was taken away
     ed.update(decide(ed.t, accept, start, end), accept ? 'Accept Change' : 'Reject Change', start, start);
     this.goToChange(true, start);
+  }
+
+  /**
+   * A protected document's tracked changes can't be accepted or rejected (Word turns the
+   * buttons off): rejecting reads the same once changes are set aside, so the edit guard alone
+   * would let it through. Says so and answers true when that is the case.
+   */
+  private decisionsLocked(): boolean {
+    const p = this.file?.t.protect;
+    if (!p) return false;
+    this.host.flash(PROTECT_REFUSED[p.edit], 6000);
+    return true;
   }
 
   private decideAll(accept: boolean): void {
     const f = this.file!;
     const n = countChanges(f.t);
     if (!n) { this.host.flash('There are no tracked changes in this document.'); return; }
+    if (this.decisionsLocked()) return;
     // text boxes and table cells too, so stop typing in one first (its text is about to change)
     if (f.box) this.stopBox();
     f.ed.update(decideEverywhere(f.t, accept), accept ? 'Accept all changes' : 'Reject all changes', f.ed.start, f.ed.start);
@@ -5886,7 +6027,7 @@ export class DocumentMode {
     const f = this.file!;
     const ed = f.textEd;
     const all = changesIn(ed.t.runs);
-    if (!all.length) { this.host.flash(f.box ? 'There are no tracked changes here. Click outside to see the rest of the document.' : countChanges(f.t) ? 'The other tracked changes are in text boxes or table cells: click into one to go through them.' : 'There are no tracked changes in this document.'); return; }
+    if (!all.length) { this.host.flash(f.box ? 'There are no tracked changes here. Click outside to see the rest of the document.' : countChanges(f.t) ? 'The other tracked changes are in text boxes, table cells, notes, headers or footers: click into one to go through them.' : 'There are no tracked changes in this document.'); return; }
     const at = from ?? (forward ? ed.end : ed.start);
     const c = forward ? all.find((x) => x.start >= at) ?? all[0] : [...all].reverse().find((x) => x.end <= at) ?? all[all.length - 1];
     ed.select(c.start, c.end);
@@ -6545,6 +6686,12 @@ export class DocumentMode {
 /** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
 interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string }
 
+/** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
+export function tablesIn(html: string): string[] {
+  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  return [...body.querySelectorAll('table')].filter((t) => !t.parentElement?.closest('table')).map((t) => t.outerHTML);
+}
+
 /** Is this pasted HTML a table and nothing more (cells copied), rather than text with a table in it? */
 export function onlyTable(html: string): boolean {
   if (!/<table[\s>]/i.test(html)) return false;
@@ -6556,6 +6703,8 @@ export function onlyTable(html: string): boolean {
 
 /** Tab-separated text with the same number of cells on every line (cells copied, with no HTML), as rows; else null. */
 export function tsvTable(text: string): ReturnType<typeof pastedTable> {
+  // (a molfile or CXSMILES with a tab in it is a structure's text, pasted as text, not cells)
+  if (isStructureText(text)) return null;
   const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
   const tabs = (l: string) => l.split('\t').length - 1;
   if (!tabs(lines[0]) || lines.some((l) => tabs(l) !== tabs(lines[0]))) return null;
@@ -6568,7 +6717,7 @@ function runLooks(runs: TextRun[]): CharLook[] {
   for (const [k, r] of runs.entries()) {
     const italic = !!r.italic;
     if (r.sub || r.sup) for (let i = 0; i < r.text.length; i++) looks.push({ pos: r.sub ? 'sub' : 'sup', italic });
-    else if (r.formula) for (const p of rt.formulaRunParts(runs, k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic });
+    else if (r.formula) for (const p of rt.formulaRunParts(runs, k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
     else for (let i = 0; i < r.text.length; i++) looks.push({ pos: 'base', italic });
   }
   return looks;

@@ -7,17 +7,18 @@ import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
-import { NICKNAMES, labelGraph, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto } from './templates';
 import { ligandByAbbr } from './ligands';
 
 /** Ligand abbreviations with a template, by the label written on the drawing. */
-const LIGAND_TEMPLATE: Record<string, string> = {
+// (no prototype: a label such as "constructor" names no template)
+const LIGAND_TEMPLATE: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   PPh3: 'pph3', PCy3: 'pcy3', PtBu3: 'ptbu3', 'P(t-Bu)3': 'ptbu3', XPhos: 'xphos', SPhos: 'sphos',
   dppe: 'dppe', dppp: 'dppp', dppf: 'dppf', BINAP: 'binap', Xantphos: 'xantphos', IMes: 'imes', IPr: 'ipr',
   CO: 'co', MeCN: 'mecn', NCMe: 'mecn', py: 'py', bpy: 'bipy', bipy: 'bipy', phen: 'phen', TMEDA: 'tmeda', tmeda: 'tmeda',
   en: 'en', acac: 'acac', Cp: 'cp', 'Cp*': 'cpstar', C6H6: 'benzene', COD: 'cod', cod: 'cod',
-};
+});
 
 /** The metal a label hangs from, when its only bond is to one. */
 function metalOf(doc: Doc, a: Atom): Atom | null {
@@ -99,12 +100,17 @@ export function placeFreeLigand(doc: Doc, t: Template, at: Vec, scale = 1, color
 export function labelSmiles(a: Atom, ext: number): string | null {
   if (!a.label) return null;
   if (a.group) return a.group;
+  // (Ar and Het are nicknames for a wildcard: any aryl or heteroaryl group, with nothing to draw out)
+  if (isGenericLabel(a.label)) return null;
   if (NICKNAMES[a.label]) return NICKNAMES[a.label];
   const g = labelGraph(a.label, ext);
   return g && g.atoms.length && !g.atoms.some((x) => x.dummy) ? miniSmiles(g) : null;
 }
 
-/** SMILES for a label's atoms, from its first atom. */
+/**
+ * SMILES for a label's atoms, from its first atom. A label in more than one piece (a salt written
+ * as one label, KOtBu or LiAlH4: the metal cation and the anion) has each piece, joined by dots.
+ */
 export function miniSmiles(g: MiniGraph): string {
   const nbrs = g.atoms.map(() => [] as { to: number; order: number }[]);
   for (const b of g.bonds) { nbrs[b.a].push({ to: b.b, order: b.order }); nbrs[b.b].push({ to: b.a, order: b.order }); }
@@ -129,7 +135,8 @@ export function miniSmiles(g: MiniGraph): string {
     order.push(i);
     for (const { to } of nbrs[i]) if (!seen[to]) { parent[to] = i; visit(to); }
   };
-  visit(0);
+  const roots: number[] = [];
+  for (let i = 0; i < g.atoms.length; i++) if (!seen[i]) { roots.push(i); visit(i); }
   const done = new Set<string>();
   for (const b of g.bonds) {
     if (parent[b.b] === b.a || parent[b.a] === b.b) continue;
@@ -151,7 +158,7 @@ export function miniSmiles(g: MiniGraph): string {
     });
     return s;
   };
-  return write(0);
+  return roots.map(write).join('.');
 }
 
 /**
@@ -339,11 +346,13 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
   const smi = labelSmiles(a, deg);
-  const g = smi ? labelGraph(a.label, deg) : null;
+  // (a contracted label is read by the group it keeps, as labelSmiles reads it, not by its text)
+  const g = smi ? atomLabelGraph(a, deg) : null;
   if (!smi || !g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy)) return null;
   const head = g.atoms[0];
   const sym = SYMBOLS[head.z];
-  if (!sym || !a.label.startsWith(sym) || a.label[sym.length] === 'H' || head.charge) return null;
+  if (!sym || head.charge) return null;
+  if (!a.group && (!a.label.startsWith(sym) || a.label[sym.length] === 'H')) return null;
   // a bond to a metal is a dative one, not counted against the atom's valence
   const outside = (doc.adj.get(a.id) ?? []).filter((bid) => {
     const b = doc.bonds.get(bid)!;

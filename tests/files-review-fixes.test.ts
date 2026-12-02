@@ -45,7 +45,9 @@ describe('Word tables', () => {
     const { doc } = await readDocx(zipSync(files));
     expect(performance.now() - t0).toBeLessThan(2000);
     const t = Object.values(doc.objects).find((o) => o.kind === 'table');
-    expect(t?.kind === 'table' && t.table.cols.length).toBe(64);
+    // (each count held to 63, and the table too: the 63 empty columns before the first row's cell
+    // and that cell would be 64, past what a Word table can have)
+    expect(t?.kind === 'table' && t.table.cols.length).toBe(63);
   }, 60_000);
 });
 

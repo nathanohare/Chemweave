@@ -330,7 +330,7 @@ describe('commands', () => {
     tab.sheetState = { pick: { kind: 'compound', id: c.id } };
     show(mode, tab);
     await tick(30);
-    expect(partInputs().every((i) => i.disabled)).toBe(true);
+    expect(partInputs().every((i) => i.readOnly)).toBe(true);
   });
 });
 

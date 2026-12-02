@@ -28,7 +28,7 @@ interface JsonMol {
 
 /** Hammett constants [σm, σp, σp⁻] (σp⁻ for a para group that takes a ring's lone pair). */
 export const SIGMA: Record<string, [number, number, number]> = {
-  Me: [-0.07, -0.17, -0.17], alkyl: [-0.07, -0.15, -0.15], aryl: [0.06, -0.01, 0.02], vinyl: [0.06, -0.04, 0.0],
+  Me: [-0.07, -0.17, -0.17], tBu: [-0.1, -0.2, -0.2], alkyl: [-0.07, -0.15, -0.15], aryl: [0.06, -0.01, 0.02], vinyl: [0.06, -0.04, 0.0],
   alkynyl: [0.21, 0.23, 0.53], CF3: [0.43, 0.54, 0.65], CCl3: [0.4, 0.46, 0.5],
   F: [0.34, 0.06, -0.03], Cl: [0.37, 0.23, 0.19], Br: [0.39, 0.23, 0.25], I: [0.35, 0.18, 0.27],
   OH: [0.12, -0.37, -0.37], OR: [0.12, -0.27, -0.26], OAr: [0.25, -0.03, -0.03], OCOR: [0.39, 0.31, 0.31],
@@ -97,6 +97,8 @@ export function estimatePka(json: string): PkaSite[] {
   const oxo = (a: number, el = 8) => nb[a].filter(([b, bo]) => bo === 2 && z[b] === el && deg(b) === 1).map(([b]) => b);
   const isCarbonyl = (c: number) => z[c] === 6 && !arom.has(c) && oxo(c).length === 1;
   const isSulfonyl = (s: number) => z[s] === 16 && oxo(s).length === 2;
+  /** A nitro or nitroso N (N=O, either form of NO2), not an N with an O single-bonded to it (R-O-N). */
+  const nitroOrNitroso = (b: number) => z[b] === 7 && oxo(b).length > 0;
   const sp3C = (c: number) => z[c] === 6 && !arom.has(c) && nb[c].every(([, bo]) => bo === 1);
   const aromNs = (r: number[]) => r.filter((a) => z[a] === 7 && arom.has(a)).length;
 
@@ -372,8 +374,17 @@ export function estimatePka(json: string): PkaSite[] {
       const dbl = nb[a].find(([b, bo]) => bo === 2 && z[b] === 6 && !arom.has(b));
       if (dbl && !heavy(a).some((b) => z[b] === 8 || z[b] === 7 || isCarbonyl(b) || isSulfonyl(b))) {
         const c = dbl[0];
-        const ns = heavy(c).filter((b) => b !== a && z[b] === 7);
+        // a cumulated C (carbodiimide R-N=C=N-R, ketenimine) is not an amidine or an imine
+        if (nb[c].some(([b, bo]) => b !== a && bo >= 2)) continue;
+        const ns = nb[c].filter(([b, bo]) => b !== a && z[b] === 7 && bo === 1).map(([b]) => b);
         const allN = [a, ...ns];
+        // an N-cyano or N-nitro amidine, guanidine or imine is hardly basic at all (cyanoguanidine
+        // pKb 14.4, so pKaH about -0.4: Güthner and Mertschenk, "Cyanamides", Ullmann's
+        // Encyclopedia of Industrial Chemistry, Wiley-VCH; nitroguanidines: Bonner and Lockhart,
+        // J. Chem. Soc. 1958, 3858): no estimate rather than one near guanidine's
+        // (an N-nitroso one likewise: N=O draws the lone pair away as NO2 does)
+        const cyano = (b: number) => z[b] === 6 && nb[b].some(([d, bo]) => bo === 3 && z[d] === 7);
+        if (allN.some((m) => heavy(m).some((b) => b !== c && (cyano(b) || nitroOrNitroso(b))))) continue;
         const acylated = allN.some((m) => heavy(m).some((b) => b !== c && (isCarbonyl(b) || isSulfonyl(b))));
         const aryl = allN.some((m) => heavy(m).some((b) => b !== c && arom.has(b)));
         if (ns.length >= 2) add(a, 'base', 13.6 - (acylated ? 5.6 : 0) - (aryl ? 2.8 : 0), 'guanidine N');
@@ -386,9 +397,13 @@ export function estimatePka(json: string): PkaSite[] {
         continue;
       }
       // hydroxylamines and hydrazines
-      if (deg(a) + hs[a] === 3 && nb[a].every(([, bo]) => bo === 1) && !heavy(a).some((b) => isCarbonyl(b) || isSulfonyl(b) || arom.has(b))) {
+      // not a nitramine or nitrosamine N (N-NO2, N-N=O), which is hardly basic, whatever else it
+      // carries (an N-hydroxy one, CN(O)N=O, is no hydroxylamine either)
+      if (deg(a) + hs[a] === 3 && nb[a].every(([, bo]) => bo === 1) && !heavy(a).some((b) => isCarbonyl(b) || isSulfonyl(b) || arom.has(b) || nitroOrNitroso(b))) {
         if (heavy(a).some((b) => z[b] === 8)) add(a, 'base', 5.9, 'hydroxylamine N');
-        else if (heavy(a).some((b) => z[b] === 7 && !arom.has(b) && !heavy(b).some(isCarbonyl))) add(a, 'base', 8.1, 'hydrazine N');
+        // nor is the NH2 on such an N (CN(N)N=O), any more than an acyl hydrazide's (the N=O draws
+        // on the other N as a C=O does); an N-alkoxy one (R-O-N-NH2) still is a hydrazine N
+        else if (heavy(a).some((b) => z[b] === 7 && !arom.has(b) && !heavy(b).some((d) => isCarbonyl(d) || nitroOrNitroso(d)) && !nitroOrNitroso(b))) add(a, 'base', 8.1, 'hydrazine N');
       }
     }
     // aromatic N with a lone pair in the ring's plane (pyridine-type)

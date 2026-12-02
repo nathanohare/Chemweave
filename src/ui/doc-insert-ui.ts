@@ -7,7 +7,7 @@ import * as rt from '../richtext';
 import type { TextEditing } from '../text/editing';
 import { paraAt } from '../text/paragraphs';
 import type { DocFile } from '../document/doc-file';
-import { COMPOUND, OBJECT_CHAR, fieldTexts, nextObjectId, objectOffsets, type DocObject, type DocText } from '../document/document';
+import { COMPOUND, OBJECT_CHAR, fieldTexts, flatRuns, innerObjects, nextObjectId, objectOffsets, type DocObject, type DocText } from '../document/document';
 import { DATE_FORMATS, FIELD_LIST, defaultPicture, fieldEnv, formatDate, type DocProps, type FieldCode, type FieldObj } from '../document/fields';
 import { COVER_PAGES, coverParas, insertCover, partFromSelection, removeCover, type QuickPart } from '../document/quick-parts';
 import { addBookmark, bookmarksOf, placeLink } from '../document/bookmarks';
@@ -265,8 +265,10 @@ export class DocInsertUI {
     const f = this.f;
     if (!f) return;
     const shown = fieldTexts(f.t);
-    const at = objectOffsets(f.t.runs);
-    const text = f.ed.text;
+    // (the text with each table's cells after the table, a break round each: captions in cells are offered too)
+    const lined = flatRuns(f.t, true);
+    const at = objectOffsets(lined);
+    const text = rt.plainText(lined);
     const shownByOffset = new Map([...at.entries()].map(([id, o]) => [o, shown.get(id)]));
     const short = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
     const targets: { value: string; label: string }[] = [];
@@ -290,10 +292,24 @@ export class DocInsertUI {
     this.host.focus();
     if (!got || this.f !== f) return;
     // the hidden bookmark and the field: one step of Undo
-    f.ed.together(() => this.putCrossReference(f, got, at, text));
+    f.ed.together(() => this.putCrossReference(f, got));
   }
 
-  private putCrossReference(f: DocFile, got: Record<string, string>, at: Map<number, number>, text: string): void {
+  /** The top-level table a caption in a table's cell (or in a table inside one) is in, or the id itself when it is in the text. */
+  private placeOf(f: DocFile, id: number): number {
+    const top = objectOffsets(f.t.runs);
+    if (top.has(id)) return id;
+    const holds = (table: number, seen = new Set<number>()): boolean => {
+      if (seen.has(table)) return false;
+      seen.add(table);
+      return innerObjects(f.t.objects[table]).some((i) => i === id || holds(i, seen));
+    };
+    for (const [table] of top) if (f.t.objects[table]?.kind === 'table' && holds(table)) return table;
+    return id;
+  }
+
+  private putCrossReference(f: DocFile, got: Record<string, string>): void {
+    const at = objectOffsets(f.t.runs), text = f.ed.text;
     const [kind, key] = [got.target.slice(0, 1), got.target.slice(2)];
     if (kind === 'c' && got.what === 'text') { this.host.insertObject({ kind: 'ref', target: Number(key) }, 'Insert cross-reference'); return; }
     // the place gets a hidden bookmark (as Word's _Ref ones) for the field to find it by
@@ -303,9 +319,11 @@ export class DocInsertUI {
       name = placed.link.slice(1);
       if (placed.t !== f.t) f.ed.update({ ...f.t, paras: placed.t.paras }, 'Bookmark');
     } else if (kind === 'c') {
-      const off = at.get(Number(key)) ?? 0;
+      // (a caption in a table's cell: the table's paragraph holds the bookmark, and the page is the table's)
+      const off = at.get(this.placeOf(f, Number(key))) ?? 0;
       const para = paraAt(text, off);
-      const have = f.t.paras[para]?.marks?.find((m) => m.startsWith('_Cap'));
+      const inCell = this.placeOf(f, Number(key)) !== Number(key);
+      const have = f.t.paras[para]?.marks?.find((m) => (inCell ? m === `_Cap${key}` : m.startsWith('_Cap')));
       name = have ?? `_Cap${key}`;
       if (!have) f.ed.update({ ...f.t, paras: addBookmark(f.t, para, name).paras }, 'Bookmark');
     }

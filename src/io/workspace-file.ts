@@ -3,6 +3,7 @@
 // moved or copied (to OneDrive, another computer) and still open; others by their full path.
 
 import type { FileType } from './files';
+import { dirName, joinPath, sepOf, windowsPath } from './path-name';
 
 export const WORKSPACE: FileType = { description: 'Chemweave workspace', extension: 'ciworkspace', mime: 'application/json' };
 
@@ -53,16 +54,10 @@ export function parseWorkspace(text: string): WorkspaceList {
 }
 
 /** The folder a file is in ("C:\Work\a.cdxml" → "C:\Work"). */
-export function folderOf(path: string): string {
-  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  return i <= 0 ? path.slice(0, i + 1) : path.slice(0, i);
-}
+export const folderOf = dirName;
 
 /** A file in a folder, joined with the folder's own kind of slash. */
-export function joinPath(folder: string, name: string): string {
-  const sep = folder.includes('\\') ? '\\' : '/';
-  return folder.endsWith(sep) ? folder + name : folder + sep + name;
-}
+export { joinPath };
 
 const isWindowsPath = (p: string) => /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('\\\\');
 
@@ -71,8 +66,9 @@ export function isAbsolute(p: string): boolean {
   return p.startsWith('/') || isWindowsPath(p);
 }
 
-function parts(p: string): string[] {
-  return p.split(/[\\/]+/).filter(Boolean);
+/** The pieces of a path; a backslash separates them only in a Windows path (on Mac and Linux it is part of a name). */
+function parts(p: string, win: boolean): string[] {
+  return p.split(win ? /[\\/]+/ : /\/+/).filter(Boolean);
 }
 
 /**
@@ -80,9 +76,9 @@ function parts(p: string): string[] {
  * it is in the workspace's folder or below it, otherwise the full path.
  */
 export function relativeTo(folder: string, path: string): string {
-  const win = isWindowsPath(folder) || isWindowsPath(path);
+  const win = windowsPath(folder) || windowsPath(path);
   const same = (a: string, b: string) => (win ? a.toLowerCase() === b.toLowerCase() : a === b);
-  const f = parts(folder), p = parts(path);
+  const f = parts(folder, win), p = parts(path, win);
   if (p.length <= f.length || !f.every((x, i) => same(x, p[i]))) return path;
   return p.slice(f.length).join('/');
 }
@@ -90,8 +86,7 @@ export function relativeTo(folder: string, path: string): string {
 /** The full path of a listed file. */
 export function resolveIn(folder: string, file: string): string {
   if (isAbsolute(file)) return file;
-  const sep = folder.includes('\\') ? '\\' : '/';
-  return joinPath(folder, parts(file).join(sep));
+  return joinPath(folder, parts(file, windowsPath(folder)).join(sepOf(folder)));
 }
 
 /** A file name not already taken (case ignored, as on Windows): "Untitled.cdxml", "Untitled (2).cdxml"… */

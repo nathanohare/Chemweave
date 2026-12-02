@@ -115,6 +115,11 @@ export class SlideComments {
 
   private change(list: PinnedComment[], label: string): void {
     const d = this.draft?.c.id;
+    // a comment still being written lives only here: moved, it stays where it was put; deleted, it goes
+    if (this.draft) {
+      const mine = list.find((c) => c.id === d);
+      this.draft = mine ? { slide: this.draft.slide, c: mine } : null;
+    }
     this.hooks.deck()?.setComments(list.filter((c) => c.id !== d), label);
   }
 
@@ -217,6 +222,8 @@ export class SlideComments {
     return {
       edit: (text, reply, runs) => {
         this.editing = null;
+        // (built again even when nothing changed: an edit left as it was, or Escaped, leaves its box in the card)
+        this.key = '';
         const d = this.draft;
         if (d && d.c.id === id) {
           this.draft = null;

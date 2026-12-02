@@ -30,9 +30,10 @@ import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
 import { themeXml } from './xlsx-view';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { fromDataUrl } from '../render/images';
+import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { BULLETS, fitParas, listInfo, paraCount, samePara, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { BOX_PAD, COL_GAP, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
+import { BOX_PAD, COL_GAP, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
@@ -72,6 +73,8 @@ export interface DocxDeps {
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** A picture Word can't hold (WebP) as PNG; null when it can't be read. Without it such pictures are left out. */
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
+  /** The part of a picture its cropping leaves, as PNG (for RTF and OpenDocument, which would otherwise hold the whole picture); null when it can't be read. */
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
   /**
    * A picture with its sharpening and Remove Background worked in, as PNG (Word keeps those
    * worked in, with the original beside it). Without it they are left off.
@@ -90,6 +93,8 @@ export interface DocxDeps {
    * ChemDraw); otherwise as pictures. One that came from a ChemDraw object goes back as one either way.
    */
   chemdrawObjects?: boolean;
+  /** Told what the saved file can't keep as it is here (each note once is the caller's to see to). */
+  warn?(note: string): void;
 }
 
 /** The namespaces of a part of the text (body, header, footer, notes). Word 2010's text effects (w14)
@@ -154,7 +159,19 @@ const JC: Record<Justify, string> = { left: 'left', center: 'center', right: 'ri
  * What a paragraph looks like apart from what is only its own (its line, page or column break
  * above, bookmarks, index entries).
  */
-const lineless = (p: ParaStyle): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined });
+const lineless = (p: ParaStyle): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, wpx: ownKeptless(p.wpx) });
+/**
+ * What is kept from Word on a paragraph, less what docx-read puts on a Word paragraph's first piece
+ * only: its kept list's marks (keptListMark) and its contextual spacing as read.
+ */
+const PIECE_KEYS = ['num', 'nk', 'nl', 'ni', 'nv', 'nr', 'nd', 'ctxA', 'ctxB'];
+function ownKeptless(wpx: string | undefined): string | undefined {
+  if (!wpx) return wpx;
+  let k: Record<string, string>;
+  try { k = JSON.parse(wpx) as Record<string, string>; } catch { return wpx; }
+  for (const key of PIECE_KEYS) delete k[key];
+  return Object.keys(k).length ? JSON.stringify(k) : undefined;
+}
 /**
  * Whether a paragraph carrying on the one before it after a line break (Shift+Enter), or a page or
  * column break inside the paragraph (Ctrl+Enter mid-line), goes in that Word paragraph: they look the same.
@@ -377,10 +394,16 @@ class DocxWriter {
       if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.shown)) this.tocTargets.add(e.para);
     }
     let foot = 0, end = 0;
-    for (const id of objectsInText(t.runs)) {
-      const o = t.objects[id];
-      if (o?.kind === 'note' && !this.noteIds.has(id)) this.noteIds.set(id, o.end ? ++end : ++foot);
-    }
+    // (the notes whose marks are in the text, in a table's cells or in a text box, in the order they come)
+    const walked = new Set<number>();
+    const walk = (ids: number[]) => {
+      for (const id of ids) {
+        const o = t.objects[id];
+        if (o?.kind === 'note' && !this.noteIds.has(id)) this.noteIds.set(id, o.end ? ++end : ++foot);
+        if ((o?.kind === 'table' || o?.kind === 'textbox') && !walked.has(id)) { walked.add(id); walk(innerObjects(o)); }
+      }
+    };
+    walk(objectsInText(t.runs));
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.bookmarks.set(o.target, `_Ref${100000000 + o.target}`);
     }
@@ -486,7 +509,7 @@ class DocxWriter {
     // (the file's own font table is written below, with the fonts embedded here added to it)
     const keptFonts = this.t.kept?.trees?.find((tr) => tr.type === DOCX_REL.fontTable && tr.from === 'main');
     const keptParts = keptFonts ? { ...this.t.kept, trees: this.t.kept!.trees!.filter((tr) => tr !== keptFonts) } : this.t.kept;
-    writeKeptParts(pkg, keptParts, { main, firstItem: 2, ownProps, replaceXml: changedCml(this.t) });
+    writeKeptParts(pkg, keptParts, { main, firstItem: 2, ownProps, replaceXml: changedCml(this.t, this.deps.warn) });
     // the free fonts the document uses go inside it, so it looks the same where they aren't installed
     const embed = await facesToEmbed(pkg.xmlTexts(), this.deps.fonts);
     if (embed.length || keptFonts) {
@@ -557,7 +580,7 @@ class DocxWriter {
     for (let p = 0; p < n; p++) {
       const runs = runsOf[p] ?? [];
       const ps = paras[p];
-      blockTo(ps.cc);
+      blockTo(this.unlinkedControl(ps.cc, runs.map((r) => r.obj)) ? undefined : ps.cc);
       const ending = endsSection.get(p);
       const sectXml = ending ? await this.section(main, ending, secs) : '';
       // a section ending with a table, contents or bibliography: an empty paragraph after it holds the section's properties
@@ -937,7 +960,7 @@ class DocxWriter {
     };
     this.noteWordGroups(runs);
     for (const r of runs) {
-      controlTo(r.cc);
+      controlTo(this.unlinkedControl(r.cc, [r.obj]) ? undefined : r.cc);
       linkTo(r.link);
       const move = this.moveEdges.get(r);
       if (move?.before) out.push(move.before);
@@ -1613,7 +1636,9 @@ class DocxWriter {
           `${kids}</wpg:wgp></a:graphicData></a:graphic>`;
       }
       const svg = pic.svg ? new TextEncoder().encode(pic.svg) : null;
-      this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), ...(svg ? { svg: bytesHash(svg) } : {}), ...(o.frame ? { frame: o.frame } : {}), ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
+      const png = bytesHash(pic.png);
+      const ahash = this.lookOf(png, pic.png);
+      this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png, ...(ahash ? { ahash } : {}), ...(svg ? { svg: bytesHash(svg) } : {}), ...(o.frame ? { frame: o.frame } : {}), ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
       blip = this.media(main, pic.png, 'png');
       if (svg) svgId = this.media(main, svg, 'svg');
       size = shownSize({ w: pic.w, h: pic.h }, o.scale ?? 1, this.textW);
@@ -1675,6 +1700,12 @@ class DocxWriter {
 
   private mediaCount = 0;
   private mediaFiles = new MediaFiles();
+  /** Each picture's look (png-hash), by its bytes' hash: worked out once a save for pictures used again. */
+  private looks = new Map<string, string | null>();
+  private lookOf(key: string, png: Uint8Array): string | null {
+    if (!this.looks.has(key)) this.looks.set(key, pngLookHash(png));
+    return this.looks.get(key)!;
+  }
   private media(from: string, bytes: Uint8Array, ext: string): string {
     let name = this.mediaFiles.find(bytes, ext);
     if (!name) {
@@ -1692,7 +1723,7 @@ class DocxWriter {
     const style = this.t.drawingStyle;
     const size = tab.size ?? style.captionSize;
     const font = style.captionFont || 'Arial';
-    const entry: DocxModel['tables'][number] = { table: tab, text: tableText(tab) };
+    const entry: DocxModel['tables'][number] = { table: tab, text: tableText(tab), shd: true };
     this.model.tables[id] = entry;
     const lw = Math.max(2, Math.min(96, Math.round(style.lineWidth * 8)));
     const line = `w:val="single" w:sz="${lw}" w:space="0" w:color="000000"`;
@@ -1734,7 +1765,9 @@ class DocxWriter {
         const tcBorders = tab.lines === 'acs' && lastHead && r < tab.rows.length - 1 ? `<w:tcBorders><w:bottom ${line}/></w:tcBorders>` : '';
         const text = cellPara(cell.runs, cell.paras, cellAlign(tab, r, c)).replace('</w:pPr>', `</w:pPr>${mark}`);
         mark = '';
-        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${tcBorders}</w:tcPr>${text}</w:tc>`);
+        // (its shading as Word's, so Word shows it and taking it off there takes it off here)
+        const shd = cell.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${hex6(cell.fill)}"/>` : '';
+        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${tcBorders}${shd}</w:tcPr>${text}</w:tc>`);
       }
       rows.push(`<w:tr>${r < tab.head ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cells.join('')}</w:tr>`);
     });
@@ -1762,7 +1795,7 @@ class DocxWriter {
     // a table style: Word's own (written in styles.xml), with the parts it picks out; else the lines themselves
     const styled = !!tab.style && !!(this.t.tableStyles?.[tab.style] ?? builtInStyle(tab.style));
     // (a floating table, its width, indent and AutoFit as Word had them; a table made here has fixed columns)
-    const tblPr = `<w:tblPr>${styled ? `<w:tblStyle w:val="${tab.style}"/>` : ''}${tableFloatXml(tab.float)}${tableWidthXml(tab)}<w:jc w:val="${align === 'right' ? 'right' : align === 'center' ? 'center' : 'left'}"/>` +
+    const tblPr = `<w:tblPr>${styled ? `<w:tblStyle w:val="${xml(tab.style!)}"/>` : ''}${tableFloatXml(tab.float)}${tableWidthXml(tab)}<w:jc w:val="${align === 'right' ? 'right' : align === 'center' ? 'center' : 'left'}"/>` +
       `${tab.indent ? `<w:tblInd w:w="${twips(tab.indent)}" w:type="dxa"/>` : ''}${styled ? '' : `<w:tblBorders>${borders}</w:tblBorders>`}${tab.autofit ? '' : '<w:tblLayout w:type="fixed"/>'}` +
       marginsXml('tblCellMar', tab.pad ?? DEFAULT_MARGINS) +
       // (its Table Style Options, kept with a table that has no style for when it gets one)
@@ -1854,6 +1887,16 @@ class DocxWriter {
   private hfParts = { header: 0, footer: 0 };
   /** Watermarks written so far (each shape needs its own id). */
   private watermarks = 0;
+  /** Chem4Word drawings written outside their control (c4wUnlinked), worked out once. */
+  private unlinkedMemo: Set<number> | null = null;
+  private get unlinked(): Set<number> { return (this.unlinkedMemo ??= c4wUnlinked(this.t)); }
+  /** Whether the content control `cc` is the Chem4Word control of a drawing taken out of it. */
+  private unlinkedControl(cc: string | undefined, objs: (number | undefined)[]): boolean {
+    const c = cc ? this.t.controls?.[cc] : undefined;
+    if (!c || !this.unlinked.size) return false;
+    const tag = /<w:tag w:val="([^"]*)"/.exec(c.head)?.[1];
+    return !!tag && objs.some((id) => { if (id === undefined || !this.unlinked.has(id)) return false; const o = this.t.objects[id]; return o?.kind === 'drawing' && o.c4w?.guid === tag; });
+  }
 
   /**
    * A section's properties: how it starts, its paper, margins, columns, page numbering and line
@@ -1977,7 +2020,9 @@ class DocxWriter {
     if (wm) {
       const first = out[0] ?? '';
       if (!first.startsWith('<w:p')) out.unshift(`<w:p>${wm}</w:p>`);
-      else out[0] = first.includes('</w:pPr>') ? first.replace('</w:pPr>', `</w:pPr>${wm}`) : first.replace(/^<w:p( [^>]*)?>/, (m) => m + wm);
+      // (after the paragraph's own properties, which come first in it: a '</w:pPr>' further on can
+      // be a paragraph's inside a text box in it)
+      else out[0] = /^<w:p(?: [^>]*)?><w:pPr[ >]/.test(first) ? first.replace('</w:pPr>', `</w:pPr>${wm}`) : first.replace(/^<w:p( [^>]*)?>/, (m) => m + wm);
     }
     const tag = kind === 'header' ? 'hdr' : 'ftr';
     const vml = wm ? ` xmlns:v="${V_NS}" xmlns:o="${O_NS}" xmlns:w10="${W10_NS}"` : '';
@@ -2455,7 +2500,9 @@ export function paraBorderXml(ps: ParaStyle, st?: Pick<NamedStyle, 'border' | 's
       const l = b[name];
       if (!l) return off(name);
       // (each side's own distance as Word had it, else the one used here)
-      const space = keptSpace[name] ?? (name === 'left' || name === 'right' ? BORDER_SPACE.x : BORDER_SPACE.y);
+      // (a whole number of points, ST_PointMeasure: anything else as kept is not written back)
+      const kept = Number(keptSpace[name]);
+      const space = keptSpace[name] !== undefined && Number.isFinite(kept) ? Math.max(0, Math.round(kept)) : (name === 'left' || name === 'right' ? BORDER_SPACE.x : BORDER_SPACE.y);
       return borderXml(name, l).replace('w:space="0"', `w:space="${space}"`);
     };
     out += `<w:pBdr>${side('top')}${side('left')}${side('bottom')}${side('right')}${side('between')}</w:pBdr>`;
@@ -2813,21 +2860,51 @@ export function hyphenXml(h: DocText['hyphen']): string {
 }
 
 /**
- * Chem4Word's CML parts to write afresh, by their place among the kept custom XML parts: those
- * whose structure was changed here (its drawing no longer matches the fingerprint taken when the
- * file was read). Unchanged structures keep their CML exactly as Chem4Word wrote it.
+ * Which copy of each Chem4Word structure keeps its link (its content control's tag, the GUID of its
+ * CML part): the copies still as read when there are any, else the first. Word copies a control
+ * with its tag, so copies share one CML part; a copy changed here differently from the one that
+ * keeps the link is written without Chem4Word's control (a picture there, its structure kept in
+ * this program's own part), so Chem4Word never shows the old chemistry for it.
  */
-function changedCml(t: DocText): Map<number, string> {
+export function c4wKeepers(t: DocText): Map<string, string> {
+  const keep = new Map<string, string>();
+  const objs = Object.values(t.objects).filter((o): o is Extract<DocObject, { kind: 'drawing' }> => o?.kind === 'drawing' && !!o.c4w);
+  // (copies that differ though each is as read, from a file saved before copies were split, can't
+  // be told apart from the CML: left linked as they were, and their CML as it is)
+  const asRead = new Map<string, Set<string>>();
+  for (const o of objs) if (contentsSig(o.contents) === o.c4w!.sig) asRead.set(o.c4w!.guid, (asRead.get(o.c4w!.guid) ?? new Set()).add(o.c4w!.sig));
+  const unclear = new Set([...asRead].filter(([, sigs]) => sigs.size > 1).map(([g]) => g));
+  for (const [g, sigs] of asRead) if (sigs.size === 1) keep.set(g, [...sigs][0]);
+  for (const o of objs) if (!keep.has(o.c4w!.guid) && !unclear.has(o.c4w!.guid)) keep.set(o.c4w!.guid, contentsSig(o.contents));
+  return keep;
+}
+
+/** The drawings (by object id) taken out of their Chem4Word control (c4wKeepers). */
+export function c4wUnlinked(t: DocText, keep = c4wKeepers(t)): Set<number> {
+  const out = new Set<number>();
+  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && keep.has(o.c4w.guid) && contentsSig(o.contents) !== keep.get(o.c4w.guid)) out.add(Number(id));
+  return out;
+}
+
+/**
+ * Chem4Word's CML parts to write afresh, by their place among the kept custom XML parts: those
+ * whose structure was changed here (the copy that keeps the link, c4wKeepers, no longer matches the
+ * fingerprint taken when the file was read). Unchanged structures keep their CML exactly as
+ * Chem4Word wrote it.
+ */
+function changedCml(t: DocText, warn?: (note: string) => void): Map<number, string> {
   const out = new Map<number, string>();
   const parts = t.kept?.xml ?? [];
   if (!parts.length) return out;
   const index = new Map<string, number>();
   parts.forEach((x, i) => { const g = cmlGuid(x.xml); if (g) index.set(g, i); });
+  const keep = c4wKeepers(t);
   for (const o of Object.values(t.objects)) {
     if (o?.kind !== 'drawing' || !o.c4w) continue;
     const i = index.get(o.c4w.guid);
-    if (i === undefined || out.has(i) || contentsSig(o.contents) === o.c4w.sig) continue;
-    out.set(i, writeCml(o.contents, o.c4w.guid, parts[i].xml));
+    const sig = contentsSig(o.contents);
+    if (i === undefined || out.has(i) || sig === o.c4w.sig || sig !== keep.get(o.c4w.guid)) continue;
+    out.set(i, writeCml(o.contents, o.c4w.guid, parts[i].xml, warn));
   }
   return out;
 }

@@ -230,7 +230,10 @@ export function violation(p: Problem, x: number[], g: number[]): number {
     else if (l.rel === '>=') v = Math.max(v, -gi);
     else v = Math.max(v, Math.abs(gi));
   });
-  for (let j = 0; j < p.n; j++) v = Math.max(v, p.lower[j] - x[j], x[j] - p.upper[j]);
+  for (let j = 0; j < p.n; j++) {
+    if (!Number.isFinite(x[j])) return Infinity;
+    v = Math.max(v, p.lower[j] - x[j], x[j] - p.upper[j]);
+  }
   return Math.max(0, v);
 }
 
@@ -274,6 +277,8 @@ function simplexEngine(p: Problem, ctr: Counter, base: { f: number; g: number[] 
   const scale = (v: number) => Math.max(1, Math.abs(v));
   const probe = x0.map((v, j) => v + (j % 3 === 0 ? 1.7 : j % 3 === 1 ? -0.6 : 2.3));
   const e = ctr.eval(probe);
+  // an error or a number out of range at the probe tells nothing about linearity (NaN passes every comparison)
+  if (!Number.isFinite(e.f) || e.g.some((v) => !Number.isFinite(v))) return { status: 'error', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
   const lin = (val: number, b0: number, row: number[]) => b0 + row.reduce((s, a, j) => s + a * (probe[j] - x0[j]), 0) - val;
   if (Math.abs(lin(e.f, base.f, c)) > 1e-6 * scale(e.f) || A.some((row, i) => Math.abs(lin(e.g[i], base.g[i], row)) > 1e-6 * scale(e.g[i]))) {
     return { status: 'notLinear', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
@@ -286,11 +291,15 @@ function simplexEngine(p: Problem, ctr: Counter, base: { f: number; g: number[] 
     if (r.status !== 'optimal') return { status: r.status, x: x0, f: NaN, g: [], evaluations: ctr.evaluations };
     return { status: 'optimal', x: r.x, f: f0 + r.value, g: [], evaluations: ctr.evaluations };
   };
-  const res = p.integer.some(Boolean) ? branchAndBound(p, ctr, (lo, hi) => relax(lo, hi)) : relax(p.lower, p.upper);
+  const res = p.integer.some(Boolean) ? branchAndBound(p, ctr, (lo, hi) => relax(lo, hi), true) : relax(p.lower, p.upper);
   if (res.status !== 'optimal' && res.status !== 'limit') return { ...res, x: x0, f: base.f, g: base.g };
   // the answer worked out on the sheet itself (and snapped to whole numbers where it should be)
   const x = res.x.map((v, j) => (p.integer[j] ? Math.round(v) : Math.abs(v) < 1e-12 ? 0 : v));
   const fin = ctr.eval(x);
+  // whole numbers snapped from the relaxation must still keep every limit
+  if (p.integer.some(Boolean) && !(Number.isFinite(fin.f) && violation(p, x, fin.g) <= Math.max(p.precision * 10, 1e-6))) {
+    return { status: 'infeasible', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
+  }
   return { status: res.status, x, f: fin.f, g: fin.g, evaluations: ctr.evaluations };
 }
 
@@ -352,20 +361,26 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
   /** Simplex iterations for the objective `obj` (costs by column); false when unbounded. */
   const run = (obj: number[], allowed: (k: number) => boolean): boolean => {
     for (let iter = 0; iter < 50000; iter++) {
-      // reduced costs
+      // reduced costs: a column enters when its reduced cost is below zero by more than rounding could account for,
+      // which is judged by the sizes of the numbers that made it (a fixed limit would stop a model with costs near
+      // 1e-10 at its start, and a limit set by the biggest cost anywhere would stop one with costs of 1e9 and 0.5)
       let enter = -1;
       for (let k = 0; k < W; k++) {
         if (!allowed(k) || basis.includes(k)) continue;
-        let rc = obj[k];
-        for (let i = 0; i < m; i++) rc -= obj[basis[i]] * T[i][k];
-        if (rc < -EPS) { enter = k; break; }
+        let rc = obj[k], size = Math.abs(obj[k]);
+        for (let i = 0; i < m; i++) { const t = obj[basis[i]] * T[i][k]; rc -= t; size += Math.abs(t); }
+        if (rc < -EPS * size) { enter = k; break; }
       }
       if (enter < 0) return true;
+      // the row that leaves: the least ratio; a number counts as positive when it is more than rounding of its column's own size
+      let colMax = 0;
+      for (let i = 0; i < m; i++) colMax = Math.max(colMax, Math.abs(T[i][enter]));
       let leave = -1, best = Infinity;
       for (let i = 0; i < m; i++) {
-        if (T[i][enter] > EPS) {
+        if (T[i][enter] > EPS * colMax) {
           const ratio = T[i][W] / T[i][enter];
-          if (ratio < best - EPS || (Math.abs(ratio - best) <= EPS && basis[i] < basis[leave])) { best = ratio; leave = i; }
+          const tie = Number.isFinite(best) && Math.abs(ratio - best) <= EPS * Math.max(Math.abs(ratio), Math.abs(best));
+          if (leave < 0 || (!tie && ratio < best) || (tie && basis[i] < basis[leave])) { best = ratio; leave = i; }
         }
       }
       if (leave < 0) return false;
@@ -380,12 +395,13 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
     run(obj1, () => true);
     let infeas = 0;
     for (let i = 0; i < m; i++) if (basis[i] >= nv + nSlack) infeas += T[i][W];
-    if (infeas > 1e-7 * Math.max(1, ...rows.map((r) => Math.abs(r.b)))) return { status: 'infeasible', x: [], value: NaN };
+    if (infeas > 1e-7 * Math.max(1e-300, ...rows.map((r) => Math.abs(r.b)))) return { status: 'infeasible', x: [], value: NaN };
     // artificials left in the basis at zero: pivot them out where a real column can take their place
     for (let i = 0; i < m; i++) {
       if (basis[i] < nv + nSlack) continue;
-      let k = 0;
-      while (k < nv + nSlack && Math.abs(T[i][k]) <= EPS) k++;
+      let k = 0, rowMax = 0;
+      for (let j = 0; j < nv + nSlack; j++) rowMax = Math.max(rowMax, Math.abs(T[i][j]));
+      while (k < nv + nSlack && Math.abs(T[i][k]) <= EPS * rowMax) k++;
       if (k < nv + nSlack) pivot(i, k);
     }
   }
@@ -433,8 +449,18 @@ function branchAndBound(p: Problem, ctr: Counter, relaxed: (lo: number[], hi: nu
       const x = r.x.map((v, j) => (p.integer[j] ? Math.round(v) : v));
       if (!recheck) { best = { ...r, x }; continue; }
       const at = ctr.eval(x);
-      best = { ...r, x, f: Number.isFinite(at.f) ? at.f : r.f, g: at.g };
-      continue;
+      if (Number.isFinite(at.f) && violation(p, x, at.g) <= Math.max(p.precision * 10, 1e-6)) {
+        best = { ...r, x, f: at.f, g: at.g };
+        continue;
+      }
+      // rounding broke a limit (or gave an error): branch on the variable that was rounded instead, if any
+      // was (not one only rounding noise away from a whole number, which a branch cannot tell apart)
+      far = 1e-9;
+      for (const j of ints) {
+        const d = Math.abs(r.x[j] - Math.round(r.x[j]));
+        if (d > far) { far = d; branch = j; }
+      }
+      if (branch < 0) continue;
     }
     const v = r.x[branch];
     const down = { lo: node.lo.slice(), hi: node.hi.slice(), start: r.x.slice() };

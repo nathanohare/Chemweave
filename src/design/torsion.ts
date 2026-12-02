@@ -10,10 +10,10 @@ import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { chordLocal, shapeBox } from '../objects';
-import { frameBox } from '../editor/frames';
+import { frameBox, frameMembers } from '../editor/frames';
 import { profileAt, type Extremum, type Profile } from '../chem/torsion-profile';
 import { norm180, norm360, type NewmanGroup } from '../chem/newman';
-import { drawEyeMark, drawNewman, newmanTextSize, type NewmanLook } from './newman';
+import { drawEyeMark, drawNewman, newmanTextSize, type NewmanCentre, type NewmanLook } from './newman';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
 
@@ -49,6 +49,8 @@ export interface TorsionData {
   look: NewmanLook;
   /** A boxed sawhorse of the molecule above the plot, with the eye looking down the bond (as in textbook figures). */
   sawhorse?: boolean;
+  /** The front and back atoms' elements, charges and isotopes, for the sawhorse's two atoms (not set: carbon). */
+  centres?: [NewmanCentre, NewmanCentre];
   /**
    * Where the projections at the maxima go: in one row above the plot ('rows', the usual), or each
    * just above its own peak ('follow'). The minima's are always in a row below the axis.
@@ -279,7 +281,7 @@ function drawSawhorseBox(doc: Doc, m: Measure, d: TorsionData, at: Vec, out: Tor
   // the most stable conformation, the one the reader compares the rest with
   const lowest = [...d.extrema].filter((e) => e.kind === 'min').sort((p, q) => p.energy - q.energy)[0];
   const v = idealView(d, lowest ? lowest.phi : 180);
-  const parts = drawNewman(doc, m, { kind: 'sawhorse', front: v.front, back: v.back, turn: v.turn, conformer: 0, source: 'angle', look: d.look }, { x: 0, y: 0 });
+  const parts = drawNewman(doc, m, { kind: 'sawhorse', front: v.front, back: v.back, turn: v.turn, conformer: 0, source: 'angle', look: d.look, ...(d.centres ? { centres: d.centres } : {}) }, { x: 0, y: 0 });
   // where the sawhorse put its two atoms (drawNewman: yaw 48°, pitch 32°, the atoms 1.35 bond lengths apart)
   const sep = 1.35 * L, yaw = (48 * Math.PI) / 180, pitch = (32 * Math.PI) / 180;
   const back = { x: sep * Math.sin(yaw), y: -sep * Math.cos(yaw) * Math.sin(pitch) };
@@ -320,6 +322,11 @@ export function torsionFrameOf(doc: Doc, kind: 'atom' | 'bond' | 'caption' | 'ar
     if (!s.torsion || !s.frame) continue;
     const f = s.frame;
     if ((kind === 'caption' && f.captions.includes(id)) || (kind === 'arrow' && f.arrows.includes(id)) || (kind === 'shape' && f.shapes.includes(id))) return s.id;
+    // (the sawhorse in the chart's box is a structure: its atoms and bonds belong to the chart too)
+    if (kind === 'atom' || kind === 'bond') {
+      const atom = kind === 'atom' ? id : doc.bonds.get(id)?.a1;
+      if (atom !== undefined && frameMembers(doc, f).atoms.has(atom)) return s.id;
+    }
   }
   return null;
 }

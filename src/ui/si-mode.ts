@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { textBlockName } from '../si/front-layout';
 import { markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
@@ -26,7 +27,7 @@ import type { CommentThread } from '../document/comments';
 import { freshBarrier, neighbourPage, pushBarrier, wheelPixels } from '../si/page-barrier';
 import { pageOf, pageSettings, storeHyphenation, storeWatermark } from '../si/page-setup';
 import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from './doc-tables-ui';
-import { PT_PER_CM, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
+import { PT_PER_CM, moveColumnBorder, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
 import { parseLength } from './doc-panel';
 import { siPreviewPrefs } from './mode-prefs';
 import { compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
@@ -45,7 +46,7 @@ import { fillListPickers } from './list-pickers';
 import { stepSize } from '../text/format';
 import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
-import { defaultsJson, captionText, headerParts, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
+import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, projectDefaultFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
@@ -80,13 +81,13 @@ import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
-import { addInfo } from './info-tip';
+import { addInfo, infoIcon } from './info-tip';
 import { computeLabels, type SiLabels } from '../si/labels';
 import { projectWarnings, type ProjectWarning } from '../si/project-warnings';
 import { openTrash } from './si-trash';
 import { compoundsUnder } from '../si/trash';
 import { saveSnapshot } from '../si/snapshot';
-import { journalOf } from '../si/journal';
+import { journalOf, type UndoStep } from '../si/journal';
 import { lookupName, PUBCHEM_PAGE } from '../si/pubchem-name';
 import { PASTE_TYPE_LABELS, guessPastedType, hasFluorine, keptLine, pastedStem } from '../si/spectrum-paste';
 import { FIXED_COLUMNS, sectionPath, availableColumns, buildRows, chosenColumns, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, isSplit, movedColumns, projectScope, sectionScope, setView, statusColors, storeStatusColors, summarize, summaryText, type DashboardFacts, type FixedColumn, type Row, type Scope } from '../si/dashboard';
@@ -270,11 +271,12 @@ const RIBBON = `
       <button role="tab" data-si-tab="dash" aria-selected="false" class="rb-context" hidden title="Shown on the Dashboard and on a Data section's page">Dashboard</button>
       <button role="tab" data-si-tab="scheme" aria-selected="false" class="rb-context" hidden title="Shown on a scheme page">Scheme</button>
       <button role="tab" data-si-tab="spectrum" aria-selected="false" class="rb-context" hidden title="Shown on a compound's spectra page">Spectrum</button>
+      <button role="tab" data-si-tab="cover" aria-selected="false" class="rb-context" hidden title="Shown while you are editing the cover page">Cover Page</button>
     </div>
   </div>
   <div class="rb-panel" data-si-panel="insert" hidden>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si="cover-page" data-ic="cover-page" title="Cover Page: the SI's title, authors, affiliations and date, on the project's page"><span class="rb-icon">▤</span>Cover Page</button>
+      <button class="rb-big" data-si="cover-page" data-ic="cover-page" title="Cover Page: the SI's title, authors, author notes and date, on the project's page"><span class="rb-icon">▤</span>Cover Page</button>
       <button class="rb-big" data-si-para="page-break" data-ic="page-break" title="Page Break: the paragraph the cursor is in, in the Live Preview, starts a new page (click again to take it off); kept every time the SI is compiled"><span class="rb-icon">⤓</span>Page Break</button>
     </div><div class="rb-label">Pages</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -320,7 +322,7 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
         <button data-si="add-author" title="Add an author to the cover page (on the project's page)">Author</button>
-        <button data-si="add-affiliation" title="Add an affiliation to the cover page, with the next free letter">Affiliation</button>
+        <button data-si="add-affiliation" title="Add an author note to the cover page (an affiliation, or a note such as &quot;These authors contributed equally&quot;), with the next free letter">Author Note</button>
       </div>
     </div><div class="rb-label">Cover Page</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -469,6 +471,9 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-fig="remove-figure" data-ic="delete" title="Take the figure and its caption out of the text (its picture stays in images/)"><span class="rb-icon">✕</span>Delete Figure</button>
     </div><div class="rb-label">Figure</div></div>
+  </div>
+  <div class="rb-panel" data-si-panel="cover" hidden>
+    <div class="rb-group"><div class="rb-row" data-si-cover-spacing></div><div class="rb-label">Spacing</div></div>
   </div>
   <div class="rb-panel" data-si-panel="attach" hidden>
     <div class="rb-group"><div class="rb-row">
@@ -915,6 +920,8 @@ export class SiMode {
     this.ribbon.setAttribute('aria-label', 'SI Project');
     this.ribbon.hidden = true;
     this.ribbon.innerHTML = RIBBON;
+    // what SI Project mode is, behind an "i" at the right of the tab row (where Canvas mode's warnings are)
+    this.ribbon.querySelector('.rb-tabs')!.append(infoIcon('SI Project mode builds a Supporting Information from its sections, compounds and references; the Live Preview shows it as it compiles. An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left, or the project’s name for its cover page, table of contents and text block.', 'si-mode-info'));
     // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
     fillListPickers(this.ribbon);
     this.viewState();
@@ -928,7 +935,7 @@ export class SiMode {
     // Bold, Italic… show whether the text being typed has them
     document.addEventListener('selectionchange', () => {
       if (this.ribbon.hidden || !this.typing || document.activeElement !== this.typing) return;
-      for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('.rb-font-group button[data-si-fmt]')) {
+      for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('button[data-si-fmt]')) {
         const c = b.dataset.siFmt!;
         if (['bold', 'italic', 'underline', 'subscript', 'superscript'].includes(c)) b.setAttribute('aria-pressed', String(document.queryCommandState(c)));
       }
@@ -937,7 +944,8 @@ export class SiMode {
     const docRibbon = document.querySelector('#doc-ribbon');
     if (docRibbon) docRibbon.after(this.ribbon); else document.body.prepend(this.ribbon);
     // (the ribbon's buttons leave the typing where it is: formatting and table commands act there)
-    this.ribbon.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('[data-si-fmt], [data-si-tbl], [data-si="symbol"], [data-si="spelling"], [data-si-scheme="align"], [data-si-scheme="insert-structure"], [data-si="paste"], [data-si="cut"], [data-si="copy"], [data-si="select-all"], [data-si-paint], [data-si-paste-menu], [data-si-font], button[data-si-para], [data-si-pv]')) e.preventDefault(); });
+    // (not while the ribbon is being edited with its gear: a press there starts dragging the button)
+    this.ribbon.addEventListener('mousedown', (e) => { if (!this.ribbon.classList.contains('rb-live') && (e.target as HTMLElement).closest('[data-si-fmt], [data-si-tbl], [data-si="symbol"], [data-si="spelling"], [data-si-scheme="align"], [data-si-scheme="insert-structure"], [data-si="paste"], [data-si="cut"], [data-si="copy"], [data-si="select-all"], [data-si-paint], [data-si-paste-menu], [data-si-font], button[data-si-para], [data-si-pv]')) e.preventDefault(); });
     this.ribbon.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('[data-si-paint]')) this.formatPainter(true); });
     // Table Design ▸ Borders: the pen, as Document mode's
     wirePen(this.penControls(), this.tableUI, () => this.activeTable?.refocus());
@@ -1077,6 +1085,13 @@ export class SiMode {
   private typingAt: Range | null = null;
 
   private showRibbonTab(name: string): void {
+    // (a tab hidden in Customize the Ribbon is not brought forward: the first tab showing is)
+    const want = this.ribbon.querySelector<HTMLElement>(`[data-si-tab="${name}"]`);
+    if (want?.classList.contains('rb-user-hidden')) {
+      const first = [...this.ribbon.querySelectorAll<HTMLElement>('.rb-tablist [data-si-tab]')].find((b) => !b.hidden && !b.classList.contains('rb-user-hidden'));
+      if (!first || first === want) return;
+      name = first.dataset.siTab!;
+    }
     for (const b of this.ribbon.querySelectorAll<HTMLElement>('[data-si-tab]')) b.setAttribute('aria-selected', String(b.dataset.siTab === name));
     for (const p of this.ribbon.querySelectorAll<HTMLElement>('[data-si-panel]')) p.hidden = p.dataset.siPanel !== name;
     if (name === 'layout') this.pageLookState();
@@ -1180,7 +1195,7 @@ export class SiMode {
 
   /** Review ▸ Show Comments and Show Resolved show whether they're on. */
   private commentState(): void {
-    const on = (cmd: string, v: boolean): void => { this.ribbon.querySelector(`[data-si="${cmd}"]`)?.setAttribute('aria-pressed', String(v)); };
+    const on = (cmd: string, v: boolean): void => { for (const b of this.ribbon.querySelectorAll(`[data-si="${cmd}"]`)) b.setAttribute('aria-pressed', String(v)); };
     on('show-comments', this.preview?.comments.shown ?? true);
     on('show-resolved', SiMode.showResolved);
   }
@@ -1202,7 +1217,7 @@ export class SiMode {
       const field = on.field;
       try { if (!fieldsOf(p.compound(on.compound)).some((e) => fieldDef(e)?.key === field)) on = { compound: on.compound, field: 'name' }; } catch { /* (gone: refused below) */ }
     }
-    if (!on) { this.host.flash('Click in a section’s or a compound’s text first: the cover page and General Information take no comments.'); return; }
+    if (!on) { this.host.flash('Click in a section’s or a compound’s text first: the cover page and the text block take no comments.'); return; }
     const where = 'compound' in on ? `${(() => { try { return compoundName(p.compound(on.compound)) || displayId(p.idReport(), on.compound); } catch { return 'the compound'; } })()} ▸ ${fieldDef({ key: on.field })?.label ?? on.field}` : (() => { try { return p.section(on.section).name; } catch { return 'the section'; } })();
     const asking = ask('New Comment', [
       { name: 'text', label: 'Comment', value: '', placeholder: 'e.g. @Alex Example, is this yield isolated?', type: 'textarea' },
@@ -1604,12 +1619,12 @@ export class SiMode {
     if (!x || !this.project) return;
     const st = this.msState(this.project);
     this.ribbon.querySelector<HTMLSelectElement>('select[data-si-ms="ms-filter"]')!.value = st.filter;
-    this.ribbon.querySelector<HTMLElement>('[data-si-ms="ms-dismissed"]')!.setAttribute('aria-pressed', String(st.showDismissed));
+    for (const b of this.ribbon.querySelectorAll('[data-si-ms="ms-dismissed"]')) b.setAttribute('aria-pressed', String(st.showDismissed));
   }
   private async msCommand(cmd: string, value = ''): Promise<void> {
     if (!this.msPage) return;
     await this.msPage.command(cmd, value);
-    if (cmd === 'ms-dismissed' && this.project) this.ribbon.querySelector<HTMLElement>('[data-si-ms="ms-dismissed"]')!.setAttribute('aria-pressed', String(this.msState(this.project).showDismissed));
+    if (cmd === 'ms-dismissed' && this.project) for (const b of this.ribbon.querySelectorAll('[data-si-ms="ms-dismissed"]')) b.setAttribute('aria-pressed', String(this.msState(this.project).showDismissed));
   }
   /** The last manuscript check's result, worked out once from what was read last time (for the tree's count and the Warnings page). */
   private msWarming = new WeakSet<SiProject>();
@@ -1631,6 +1646,13 @@ export class SiMode {
     this.attachPage = x;
     tab.hidden = !x;
     if (!x && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
+  }
+
+  /** The Cover Page tab: shown while the cover page is being edited (its accent draws the eye; it is not brought forward). */
+  private coverShown(on: boolean): void {
+    const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="cover"]')!;
+    tab.hidden = !on;
+    if (!on && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
   }
 
   private xrayShown(x: SiXrayPage | null): void {
@@ -1763,8 +1785,7 @@ export class SiMode {
     const st = f.state;
     w.value = st.width ? String(st.width) : '';
     // (Reset Picture only does something to a cropped or rotated picture)
-    const reset = this.ribbon.querySelector<HTMLButtonElement>('[data-si-fig="reset-picture"]');
-    if (reset) reset.disabled = !st.edited;
+    for (const reset of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-fig="reset-picture"]')) reset.disabled = !st.edited;
     this.figurePlaceState();
   }
 
@@ -1862,9 +1883,9 @@ export class SiMode {
     }
     const pg = this.ribbon.querySelector<HTMLElement>('.si-para-group');
     if (pg) { if (on) pg.removeAttribute('title'); else pg.title = SI_PARA_REASON; }
-    const brush = this.ribbon.querySelector<HTMLButtonElement>('[data-si-paint]');
-    if (brush) { brush.disabled = !on; if (!on) this.preview?.stopPainting(); }
-    paintCanRun(this.ribbon.querySelectorAll<HTMLButtonElement>('.rb-font-group button[data-si-fmt]'), 'siFmt', (c) => (SI_FONT_OFF.includes(c) ? (on ? null : SI_FONT_REASON) : undefined));
+    for (const brush of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-paint]')) brush.disabled = !on;
+    if (!on) this.preview?.stopPainting();
+    paintCanRun(this.ribbon.querySelectorAll<HTMLButtonElement>('button[data-si-fmt]'), 'siFmt', (c) => (SI_FONT_OFF.includes(c) ? (on ? null : SI_FONT_REASON) : undefined));
     if (on) {
       for (const el of this.ribbon.querySelectorAll<HTMLInputElement>('.rb-font-group input[data-si-fmt]')) {
         el.disabled = false;
@@ -1969,8 +1990,8 @@ export class SiMode {
   private previewParaState(): void {
     const pv = this.previewTyped;
     const list = pv?.paraValue('list');
-    this.ribbon.querySelector('[data-si-para="bullets"]')?.setAttribute('aria-pressed', String(list === 'bullet'));
-    this.ribbon.querySelector('[data-si-para="numbering"]')?.setAttribute('aria-pressed', String(list === 'number'));
+    for (const b of this.ribbon.querySelectorAll('[data-si-para="bullets"]')) b.setAttribute('aria-pressed', String(list === 'bullet'));
+    for (const b of this.ribbon.querySelectorAll('[data-si-para="numbering"]')) b.setAttribute('aria-pressed', String(list === 'number'));
     this.ruler?.update();
     if (this.paraBox?.box.open) this.paraBox.update();
     if (this.fontBox?.open) this.fontBox.refresh();
@@ -2877,6 +2898,8 @@ export class SiMode {
 
   /** The page drawn last (the live preview opened by hand stays open only on it). */
   private lastPick = '';
+  /** The project that page belonged to (two tabs can both show their cover page: the same pick of two projects). */
+  private lastPickProject: SiProject | null = null;
 
   /** The tree as last drawn: its project, and what its rows showed. */
   private treeFor: SiProject | null = null;
@@ -2885,8 +2908,10 @@ export class SiMode {
   // ---------------------------------------------------------------- pages
 
   private renderPage(): void {
-    const key0 = this.lastPick;
+    // (the same page of another project, after a switch of tabs, is not the page drawn again: key0 stays empty then)
+    const key0 = this.lastPickProject === this.project ? this.lastPick : '';
     this.lastPick = JSON.stringify(this.pick);
+    this.lastPickProject = this.project;
     // (a contextual tab open before stays open when the page drawn again has it)
     const keep = this.ribbon.querySelector<HTMLElement>('[data-si-tab][aria-selected="true"]')?.dataset.siTab ?? '';
     void this.commitAll(false);
@@ -2905,6 +2930,7 @@ export class SiMode {
     this.schemeShown(null);
     this.spectraShown(null);
     this.front = null;
+    this.coverShown(keep === 'cover' && this.pick.kind === 'project');
     // (the reference list's Edit and Delete act on the reference picked on the References page)
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si="ref-edit"], [data-si="ref-delete"]')) b.disabled = this.pick.kind !== 'references';
     this.msShown(null);
@@ -2937,16 +2963,11 @@ export class SiMode {
     this.lockFields(out);
     // (a project open read-only: every box on its page can be read and copied, none typed in; the
     // class keeps text boxes still being read locked once their text comes: si-rich.ts)
-    this.readOnlyWatch?.disconnect();
+    if (!p.readOnly) this.readOnlyWatch?.disconnect();
     if (p.readOnly) {
       out.classList.add('si-read-only');
       this.lockAll(out);
-      // (parts of a page drawn a moment later, a scheme's boxes or a table's cells, are locked as they come)
-      this.readOnlyWatch ??= new MutationObserver((records) => {
-        if (!this.project?.readOnly) return;
-        for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) this.lockAll(n);
-      });
-      this.readOnlyWatch.observe(this.page, { childList: true, subtree: true });
+      this.watchReadOnly();
     }
     this.mentionTip.hide();
     // (a page drawn again after a change made in one of its boxes (Tab out of an ID, a tick): the box the keys had moved on to keeps them, and
@@ -2981,20 +3002,22 @@ export class SiMode {
 
   private projectPage(out: HTMLElement): void {
     const p = this.project!;
+    const tab = this.tab;
     const card = el('div', 'si-card');
-    const h = el('h2', 'si-title', p.title);
-    addInfo(h, 'An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left.');
-    card.append(h);
+    card.append(el('h2', 'si-title', p.title));
+    // the file on a line of its own (a long path), then the project's facts on one line between separators
+    const file = el('div', 'si-facts-file');
+    file.append(el('span', 'si-facts-name', 'File'), el('span', 'si-facts-path', p.file ?? p.fileName ?? (p.readOnly ? 'Open read-only' : 'Not saved yet')));
+    card.append(file);
     const rows: [string, string][] = [
-      ['File', p.file ?? p.fileName ?? (p.readOnly ? 'Open read-only' : 'Not saved yet')],
       ['Journal style', String(p.settings.journal_style ?? 'ACS')],
       ['Sections', String(p.sections.length)],
       ['Compounds', String(p.compounds.length)],
       ['References', String(p.references.length)],
     ];
     if (p.savedBy) rows.push(['Last saved by', `version ${p.savedBy}`]);
-    const t = el('table', 'si-facts');
-    for (const [a, b] of rows) { const tr = el('tr'); tr.append(el('th', '', a), el('td', '', b)); t.append(tr); }
+    const t = el('div', 'si-facts');
+    for (const [a, b] of rows) { const f = el('span', 'si-fact'); f.append(el('span', 'si-facts-name', a), ' ', el('span', 'si-facts-value', b)); t.append(f); }
     card.append(t);
     if (!p.sections.length) card.append(el('p', 'muted', 'No sections yet: New Section makes one (a Data section holds compounds).'));
     out.append(card);
@@ -3003,16 +3026,31 @@ export class SiMode {
       flash: (m, ms) => this.host.flash(m, ms),
       label: this.label,
       mentionable: this.mentionable,
-      titleChanged: () => { if (this.tab) { this.tab.name = p.title; this.host.changed(); } this.renderTree(); },
+      // (the title is saved after a pause: by then another tab may be shown, so the tab renamed is this
+      // page's own, and the tree is drawn again only while this project is still the one shown)
+      titleChanged: () => {
+        if (tab && tab.si === p) { tab.name = p.title; this.host.changed(); }
+        if (this.project === p) this.renderTree();
+      },
       redraw: () => { this.shownKey = ''; this.refresh(); },
     });
     this.front = front;
     out.append(front.el);
+    // the Cover Page tab: its spacing boxes, shown while the cover page is being edited
+    this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]')?.replaceChildren(front.coverSpacing);
+    const cover = front.el.querySelector<HTMLElement>('.si-front-cover');
+    const into = (e: Event): void => {
+      if (this.front !== front) return;
+      // (shown, not brought forward: Home's formatting stays at hand for the extra text, and Insert after Insert ▸ Author)
+      this.coverShown(!!cover && cover.contains(e.target as Node));
+    };
+    out.addEventListener('focusin', into);
+    out.addEventListener('pointerdown', into);
     // (a read-only project's cover page: its buttons too (move, remove), as its boxes (renderPage))
     if (p.readOnly) for (const x of front.el.querySelectorAll<HTMLButtonElement>('button')) x.disabled = true;
   }
 
-  /** The front matter page shown (Insert ▸ Author and Affiliation add to it). */
+  /** The front matter page shown (Insert ▸ Author and Author Note add to it). */
   private front: SiFrontPage | null = null;
 
   /** The reference picked on the References page (the References tab's Edit and Delete act on it). */
@@ -3222,7 +3260,8 @@ export class SiMode {
       const textBox = new SiRichBox('', { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.writeGpText(id, v), false, undefined, () => textBox) }, true, 'The procedure as it prints under its heading: To a solution of {starting material} in…');
       this.boxes.push(textBox);
       textBox.el.dataset.src = gpSrc(s.id, id);
-      void p.readGpText(s, id).then((t) => textBox.set(t)).catch(() => { /* (shown empty) */ });
+      // (text that couldn't be read stays locked: typing into the empty box would save over the file)
+      textBox.load(p.readGpText(s, id));
       const sentLab = el('div', 'si-gp-label', 'Compound sentence');
       addInfo(sentLab, 'What each compound made by this procedure prints at the start of its procedure. {GP} is this procedure’s name; {scale}, {yield}, {product} and {purification} come from the compound’s fields; other {placeholders} are typed on the compound.');
       const sentence = new SiRichBox(partText(gp.sentence), { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.updateGeneralProcedure(id, { sentence: v }), false, undefined, () => sentence) }, false, 'Prepared according to {GP} from {starting material} ({scale}).');
@@ -4698,18 +4737,22 @@ export class SiMode {
    * double-clicked (that column fits its text again): the table's file changed, as one step of
    * Undo, the SI page drawn again with it. A change that changes nothing makes no step.
    */
-  private async resizeColumns(p: SiProject, ref: SiTableRef, change: { widths: number[] } | { fit: number }): Promise<void> {
+  private async resizeColumns(p: SiProject, ref: SiTableRef, change: { widths: number[]; shift?: { col: number; by: number } } | { fit: number }): Promise<void> {
     if (p !== this.project) return;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     const s = p.sections.find((x) => x.folder === ref.folder);
     if (!s) { this.host.flash('This table can’t be resized here: change its column widths on its section’s page (Table Layout ▸ Width).'); return; }
     // (what is being typed in the table on the SI page is saved first, then read back with the new widths)
     await this.commitAll();
+    // (another project's tab shown meanwhile: this change is not made under that one's Undo and queue)
+    if (p !== this.project) return;
     const apply = (t: Json): void => {
-      if ('widths' in change) setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM));
+      // (the border's move on the table as it is now: a drag made before the Preview was drawn from the one before leaves that one's widths)
+      if ('widths' in change) { if (change.shift) { const { col, by } = change.shift; const shown = change.widths.slice(); shown[col] -= by; if (col + 1 < shown.length) shown[col + 1] += by; moveColumnBorder(t, shown, col, by, this.tableTextWidth(s)); } else setColumnWidthsCm(t, change.widths.map((w) => w / PT_PER_CM)); }
       else setColumnWidthCm(t, change.fit, null, this.tableTextWidth(s));
     };
     const now = await p.readTable(s, ref.id);
+    if (p !== this.project) return;
     if (now) {
       const was = JSON.stringify(now);
       apply(now);
@@ -4746,14 +4789,20 @@ export class SiMode {
         if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
         // (one step of Undo; the SI page drawn again with the field's new value)
         const c = parseSrc(src)?.owner === 'c' ? p.compounds.find((x) => x.id === parseSrc(src)!.id) : undefined;
-        if (p !== this.project) { await this.change(p, 'Edit in Live Preview', () => a.write(text)); return; }
-        await this.act(() => a.write(text), true, c);
+        let done = false;
+        const save = async (): Promise<void> => { await a.write(text); done = true; };
+        if (p !== this.project) await this.change(p, 'Edit in Live Preview', save);
+        else await this.act(save, true, c);
+        // (act says what went wrong and goes on: the preview must not take the text for saved)
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
       },
       writeCustom: async (f, owner, label) => {
         const p = asProject(owner);
-        const save = async (): Promise<void> => { await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson(f(await readCustomTextToChange(p.folder)))); };
-        if (p !== this.project) { await this.change(p, label ?? 'Type in Live Preview', save); return; }
-        await this.act(save, false, undefined, undefined, label ?? 'Type in Live Preview');
+        let done = false;
+        const save = async (): Promise<void> => { await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson(f(await readCustomTextToChange(p.folder)))); done = true; };
+        if (p !== this.project) await this.change(p, label ?? 'Type in Live Preview', save);
+        else await this.act(save, false, undefined, undefined, label ?? 'Type in Live Preview');
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
       },
       writeFormat: async (fields, change, owner, what = 'Format') => {
         const p = asProject(owner);
@@ -4797,7 +4846,7 @@ export class SiMode {
     this.live.view = this.preview.view;
     // (Table Layout ▸ View Gridlines: faint lines on the tables' edges with no border)
     this.preview.view.gridlines = this.gridlines;
-    this.preview.onPainting = (on) => this.ribbon.querySelector('[data-si-paint]')?.setAttribute('aria-pressed', String(on));
+    this.preview.onPainting = (on) => { for (const b of this.ribbon.querySelectorAll('[data-si-paint]')) b.setAttribute('aria-pressed', String(on)); };
     this.preview.onScrollSettled = () => this.followPreview();
     this.preview.onCaret = () => this.previewParaState();
     const pv = this.preview;
@@ -4843,7 +4892,7 @@ export class SiMode {
     if (s.owner === 's') return 'the section’s text';
     if (s.owner === 'g') return 'the general procedure’s text';
     if (s.field === 'settings') return 'the title (Project Settings)';
-    return s.field === 'cover' ? 'the cover page’s extra text' : 'General Information';
+    return s.field === 'cover' ? 'the cover page’s extra text' : textBlockName(this.project?.settings ?? {});
   }
 
   /** Go to the field that makes some text: its page chosen, the field brought into view and lit up. */
@@ -5496,8 +5545,8 @@ export class SiMode {
     tab.hidden = !t;
     if (!t) { if (tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home'); return; }
     this.ribbon.querySelector<HTMLSelectElement>('select[data-si-dash="filter"]')!.value = filterOf(t.scope);
-    this.ribbon.querySelector<HTMLElement>('[data-si-dash="split"]')!.setAttribute('aria-pressed', String(isSplit(t.scope)));
-    this.ribbon.querySelector<HTMLElement>('[data-si-dash="compact"]')!.setAttribute('aria-pressed', String(isCompact(t.scope)));
+    for (const b of this.ribbon.querySelectorAll('[data-si-dash="split"]')) b.setAttribute('aria-pressed', String(isSplit(t.scope)));
+    for (const b of this.ribbon.querySelectorAll('[data-si-dash="compact"]')) b.setAttribute('aria-pressed', String(isCompact(t.scope)));
   }
 
   private async dashCommand(cmd: string, value = ''): Promise<void> {
@@ -5567,7 +5616,7 @@ export class SiMode {
   private placeOf(w: ProjectWarning): { id: string; name: string; open: (() => void) | null } {
     const p = this.project!;
     const [kind, id] = w.place;
-    if (kind === 'front') return { id: '', name: id === 'cover' ? 'Cover page' : 'General Information', open: () => this.go({ kind: 'project' }) };
+    if (kind === 'front') return { id: '', name: id === 'cover' ? 'Cover page' : textBlockName(this.project?.settings ?? {}), open: () => this.go({ kind: 'project' }) };
     if (kind === 'references') return { id: '', name: 'References', open: () => this.go({ kind: 'references' }) };
     if (kind === 'section') {
       const s = p.sections.find((x) => x.id === id);
@@ -5858,7 +5907,7 @@ export class SiMode {
       sel.value = nuc;
       sel.setAttribute('aria-label', 'Nucleus');
       sel.addEventListener('change', () => void this.act(() => { r.nucleus = sel.value; return save(); }, false, c));
-      const box = new SiRichBox(partText(r.text), { label: this.label, changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
+      const box = new SiRichBox(partText(r.text), { label: this.label, changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c, () => box) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
       this.boxes.push(box);
       const rm = el('button', 'si-mini', '✕');
       rm.type = 'button';
@@ -5876,7 +5925,7 @@ export class SiMode {
     const value = (v && typeof v === 'object' && !Array.isArray(v) ? v : { text: '', refs: [] }) as Json;
     const refs = Array.isArray(value.refs) ? (value.refs as string[]) : [];
     const live = (): Json => { const now = valuesOf(c).references; return (now && typeof now === 'object' && !Array.isArray(now) ? now : value) as Json; };
-    const box = new SiRichBox(partText(value.text), { label: this.label, changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c) }, false);
+    const box = new SiRichBox(partText(value.text), { label: this.label, changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c, () => box) }, false);
     this.boxes.push(box);
     body.append(box.el);
     const chips = el('div', 'si-chips');
@@ -5997,6 +6046,7 @@ export class SiMode {
     const j = journalOf(p.folder);
     let plan: Planned | null = null;
     let wrote = false;
+    let step: UndoStep | null = null;
     let failed: unknown = null;
     try {
       await this.change(p, label, async () => {
@@ -6009,13 +6059,15 @@ export class SiMode {
         const planned = planChange(op, { p, ids, objects: labels ? new Set(labels.byId.keys()) : null }, args, who);
         plan = planned;
         if (!planned.write) return;
-        const before = j?.changes;
+        // (whether a file was changed, not whether one was tried: a first write that failed changed nothing)
+        const before = j?.written;
+        step = j?.openStep ?? null;
         try {
           await planned.write();
           // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
           if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
         } finally {
-          wrote = !j || j.changes !== before;
+          wrote = !j || j.written !== before;
         }
       });
     } catch (e) {
@@ -6030,7 +6082,9 @@ export class SiMode {
       // (part written: taken back whole, as Undo would, leaving nothing to Redo; else said)
       let back = false;
       try {
-        back = !!j && await this.queued(p, () => p.whileSure(() => j.takeBack(label)));
+        // (this change's own step: the one before may have the same name, such as "Set Yield (Claude Code)")
+        const mine = step as UndoStep | null;
+        back = !!j && !!mine && await this.queued(p, () => p.whileSure(() => j.takeBack(mine)));
         if (back) await p.reload();
       } catch { back = false; }
       this.afterLiveChange(p, done, true);
@@ -6082,6 +6136,21 @@ export class SiMode {
     this.lockFields(this.page);
     this.page.querySelector('.si-sheet')?.classList.add('si-read-only');
     this.lockAll(this.page);
+    // (a page drawn before the project became read-only: its cover page's buttons, and the lock on what is drawn a moment later, as renderPage makes them)
+    if (this.front?.el.isConnected) for (const x of this.front.el.querySelectorAll<HTMLButtonElement>('button')) x.disabled = true;
+    // (the cover page's spacing boxes, on the ribbon's Cover Page tab, outside the page)
+    for (const x of this.ribbon.querySelectorAll<HTMLInputElement>('[data-si-cover-spacing] input')) x.disabled = true;
+    this.watchReadOnly();
+  }
+
+  /** Parts of a page drawn a moment later, a scheme's boxes or a table's cells, are locked as they come (a read-only project). */
+  private watchReadOnly(): void {
+    this.readOnlyWatch ??= new MutationObserver((records) => {
+      if (!this.project?.readOnly) return;
+      for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) this.lockAll(n);
+    });
+    // (observing the page again only sets its options: a disconnect first would drop the records queued and not yet looked at)
+    this.readOnlyWatch.observe(this.page, { childList: true, subtree: true });
   }
 
   /** Locks what is added to the page of a project open read-only (renderPage). */
@@ -6096,7 +6165,12 @@ export class SiMode {
       if (x instanceof HTMLTextAreaElement || (x instanceof HTMLInputElement && typed.has(x.getAttribute('type') ?? ''))) x.readOnly = true;
       else x.disabled = true;
     }
-    for (const x of [root, ...root.querySelectorAll<HTMLElement>('.si-rich, [contenteditable="true"]')]) if (x.matches('.si-rich, [contenteditable="true"]')) x.contentEditable = 'false';
+    for (const x of [root, ...root.querySelectorAll<HTMLElement>('.si-rich, [contenteditable="true"]')]) {
+      if (!x.matches('.si-rich, [contenteditable="true"]')) continue;
+      x.contentEditable = 'false';
+      // (a box that can be focused is one the ribbon's Copy and Select All know of: its text is read and copied)
+      if (x.matches('.si-rich') && !x.hasAttribute('tabindex')) x.tabIndex = 0;
+    }
   }
 
   /**
@@ -6122,7 +6196,12 @@ export class SiMode {
   /** A read-only project's fields can be read and copied, not changed. */
   private lockFields(root: HTMLElement): void {
     if (!this.project?.readOnly) return;
-    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-gp input, .si-gp button:not(.si-gp-view), .si-spectra-row input, .si-spectra-row select, .si-iddlg input, .si-iddlg button, .si-fielddlg input, .si-fielddlg button')) x.disabled = true;
+    // (text boxes read-only, not disabled: their text can still be selected and copied)
+    const typed = new Set(['text', 'search', 'number', 'email', 'url', 'tel', '']);
+    for (const x of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.si-fields input, .si-fields select, .si-fields .si-mini, .si-fields .si-x, .si-name-input, .si-gp input, .si-gp button:not(.si-gp-view), .si-spectra-row input, .si-spectra-row select, .si-iddlg input, .si-iddlg button, .si-fielddlg input, .si-fielddlg button')) {
+      if (x instanceof HTMLInputElement && typed.has(x.getAttribute('type') ?? '')) x.readOnly = true;
+      else x.disabled = true;
+    }
     for (const x of root.querySelectorAll<HTMLElement>('.si-fields .si-rich, .si-gp .si-rich')) x.contentEditable = 'false';
   }
 
@@ -6709,8 +6788,10 @@ export class SiMode {
     // (one at a time: Ctrl+Z held down never starts an Undo while another is putting files back)
     // (nothing is typed on the page until it is drawn again: its fields are of the project as it was before)
     this.undos++;
+    const spacing = this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]');
     this.page.inert = true;
-    const run = this.undoing.then(() => this.undoNow(redo)).finally(() => { if (--this.undos === 0) this.page.inert = false; });
+    if (spacing) spacing.inert = true;
+    const run = this.undoing.then(() => this.undoNow(redo)).finally(() => { if (--this.undos === 0) { this.page.inert = false; if (spacing) spacing.inert = false; } });
     this.undoing = run.then(() => {}, () => {});
     return run;
   }
@@ -6754,7 +6835,9 @@ export class SiMode {
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
   private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
-    'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse']);
+    'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
+    // (only take the person to a page or to the project's settings, which show read-only)
+    'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
 
   private async command(cmd: string): Promise<void> {
     const p = this.project;
@@ -6961,9 +7044,8 @@ export class SiMode {
       case 'add-spectra':
       case 'add-files': {
         if (!c) { this.host.flash('Select a compound first.'); return; }
-        const key = cmd === 'add-spectra' ? 'spectra' : 'files';
-        if (!fieldKeys(c).includes(key)) await p.addField(c, { key });
-        await this.addFiles(c, ALL_FIELDS.get(key)!);
+        // (the field is added with the files, as one step, once they are chosen: a cancelled window leaves nothing added)
+        await this.addFiles(c, ALL_FIELDS.get(cmd === 'add-spectra' ? 'spectra' : 'files')!);
         return;
       }
       case 'add-hrms-report': {
@@ -7015,11 +7097,14 @@ export class SiMode {
         return;
       case 'add-nmr-report': {
         if (!c) { this.host.flash('Select a compound first.'); return; }
-        const reports = (Array.isArray(valuesOf(c).nmr) ? valuesOf(c).nmr : []) as Json[];
-        const used = new Set(reports.map((r) => partText(r.nucleus)));
-        const nucleus = (['1H', '13C', '19F', '31P'] as const).find((n) => !used.has(n)) ?? '1H';
-        if (!fieldKeys(c).includes('nmr')) await p.addField(c, { key: 'nmr' });
-        await this.act(() => p.setValue(c, 'nmr', [...reports, { id: newId('r'), nucleus, label: '', text: '' }]));
+        // (the field is added and the report put with the reports it starts with, as one step: adding the field makes the usual ones)
+        await this.act(async () => {
+          if (!fieldKeys(c).includes('nmr')) await p.addField(c, { key: 'nmr' });
+          const reports = (Array.isArray(valuesOf(c).nmr) ? valuesOf(c).nmr : []) as Json[];
+          const used = new Set(reports.map((r) => partText(r.nucleus)));
+          const nucleus = (['1H', '13C', '19F', '31P'] as const).find((n) => !used.has(n)) ?? '1H';
+          await p.setValue(c, 'nmr', [...reports, { id: newId('r'), nucleus, label: '', text: '' }]);
+        });
         return;
       }
       case 'apply-fields': {
@@ -7107,7 +7192,8 @@ export class SiMode {
 
   /** The View tab's buttons pressed or not (Show/Hide ¶, Multiple Pages, Navigation Pane). */
   private viewState(): void {
-    const set = (cmd: string, on: boolean): void => { this.ribbon.querySelector(`[data-si="${cmd}"]`)?.setAttribute('aria-pressed', String(on)); };
+    // (every button for the command: a copy in a group of your own too)
+    const set = (cmd: string, on: boolean): void => { for (const b of this.ribbon.querySelectorAll(`[data-si="${cmd}"]`)) b.setAttribute('aria-pressed', String(on)); };
     set('show-marks', !!this.preview?.showMarks);
     set('view-multiple', !!this.preview?.multiplePages);
     set('nav-pane', !this.pane.classList.contains('si-tree-off'));
@@ -7116,8 +7202,7 @@ export class SiMode {
     if (ru) ru.checked = siPreviewPrefs.ruler;
     // (these change the Live Preview: not while it is off)
     for (const cmd of ['show-marks', 'view-multiple', 'view-ruler']) {
-      const b = this.ribbon.querySelector<HTMLButtonElement | HTMLInputElement>(`[data-si="${cmd}"]`);
-      if (b) b.disabled = !this.liveOn;
+      for (const b of this.ribbon.querySelectorAll<HTMLButtonElement | HTMLInputElement>(`[data-si="${cmd}"]`)) b.disabled = !this.liveOn;
     }
   }
 
@@ -7134,7 +7219,12 @@ export class SiMode {
       return;
     }
     if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
-    if (cmd === 'select-all') { document.execCommand('selectAll'); return; }
+    if (cmd === 'select-all') {
+      // (a box that can't be typed in, a read-only project's: its own text, as the browser selects the whole page there)
+      const box = this.typing;
+      if (box?.contentEditable === 'false') { const r = document.createRange(); r.selectNodeContents(box); const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(r); } else document.execCommand('selectAll');
+      return;
+    }
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
     const got = await this.clipboardRich();
@@ -7427,6 +7517,7 @@ export class SiMode {
     const files = await this.host.pickFiles(def.key === 'spectra' ? 'Spectra (PDF or pictures)' : 'Files (PDF or pictures)', ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'svg']);
     if (!files.length) return;
     await this.act(async () => {
+      if (!fieldKeys(c).includes(def.key)) await p.addField(c, { key: def.key });
       const list = (Array.isArray(valuesOf(c)[def.key]) ? valuesOf(c)[def.key] : (valuesOf(c)[def.key] = [])) as Json[];
       for (const f of files) {
         const name = await p.addAttachment(c, def.subdir || 'files', f.name, f.bytes);
@@ -7510,12 +7601,15 @@ export class SiMode {
   }
 }
 
-/** A formula with its numbers set low: C9H12O2 → C₉H₁₂O₂. */
-function formulaNode(f: string): Node {
+/** A formula with its numbers set low, and an isotope's mass number high: C9H12O2 → C₉H₁₂O₂, C8[13C]H10 → C₈¹³CH₁₀. */
+export function formulaNode(f: string): Node {
   const span = el('span', 'si-formula');
-  for (const part of f.split(/(\d+)/)) {
+  for (const part of f.split(/(\[\d+[A-Z][a-z]?\]|\d+)/)) {
     if (!part) continue;
-    if (/^\d+$/.test(part)) span.append(el('sub', '', part)); else span.append(document.createTextNode(part));
+    const iso = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(part);
+    if (iso) span.append(el('sup', '', iso[1]), document.createTextNode(iso[2]));
+    else if (/^\d+$/.test(part)) span.append(el('sub', '', part));
+    else span.append(document.createTextNode(part));
   }
   return span;
 }
@@ -7535,12 +7629,32 @@ function shortRef(r: Json): string {
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
 }
 
-/** "2b_13C.pdf" is a ¹³C NMR spectrum. */
-function guessSpectrum(name: string): string {
-  const m = /(?:^|[^0-9])(1H|13C|19F|31P|11B)(?:[^0-9]|$)/i.exec(name);
-  if (m) return m[1].toUpperCase();
+/**
+ * Whether a file name names a 2-D NMR experiment: COSY, HSQC, HMBC, HMQC, NOESY, ROESY, TOCSY,
+ * HOESY, DOSY, INADEQUATE or HETCOR (with g, ed, me or dqf before it, or AD after HSQC: gCOSY,
+ * edHSQC, HSQCAD, dqfCOSY), or "2D NMR" with a capital D (2d alone is a compound's number); a
+ * "1D NOESY" (or 1D TOCSY…) is a 1-D spectrum.
+ */
+function twoD(name: string): boolean {
+  if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
+  // (also run on from a nucleus: "15NHMBC")
+  const kinds = /(?:^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))(?:g|ed|me|dqf)?(?:cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor)(?:[^a-z0-9]|$)/gi;
+  for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
+    // (the text before it: "1D NOESY", "1D-TOCSY")
+    if (!/1D[\s_-]*$/i.test(name.slice(0, m.index + 1))) return true;
+    kinds.lastIndex = m.index + 1;
+  }
+  return false;
+}
+
+/** "2b_13C.pdf" is a ¹³C NMR spectrum; "2h_IR.pdf" an IR one (2h a compound's number); "3a_29Si{1H}.pdf" a ²⁹Si one (Other NMR). */
+export function guessSpectrum(name: string): string {
   if (/hplc|sfc/i.test(name)) return 'HPLC/SFC';
-  if (/\bir\b/i.test(name)) return 'IR';
+  if (/(?:^|[^a-z0-9])ir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
+  if (twoD(name)) return '2D NMR';
+  // (each nucleus in NUCLEI, standing on its own: 29Si, 15N, 2H… are NMR spectra of their own kind, not proton ones)
+  const seen = nucleiInFileName(name)[0];
+  if (seen) return (SPECTRUM_TYPES as readonly string[]).includes(seen) ? seen : 'Other NMR';
   return '1H';
 }
 

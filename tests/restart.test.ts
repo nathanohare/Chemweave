@@ -144,7 +144,7 @@ describe('the first start after the update', () => {
     // the app starts again with its one new drawing
     const b = workspace();
     const r = await reopenAfterRestart(b.ws, store, hooks());
-    expect(r).toEqual({ opened: 3, missing: [], moved: [], failed: [] });
+    expect(r).toEqual({ opened: 3, missing: [], moved: [], separate: [], failed: [], made: expect.any(Number) });
     const tabs = b.ws.tabs;
     expect(tabs.map((t) => [t.name, t.ref.kind === 'path' ? t.ref.path : null, t.dirty])).toEqual([
       ['saved.cdxml', '/w/saved.cdxml', false],
@@ -257,8 +257,17 @@ describe('a restart that goes wrong', () => {
     const r = await reopenAfterRestart(b.ws, store, hooks());
     expect(r?.gaveUp).toBe(true);
     expect(b.ws.tabs).toHaveLength(1);
-    // (left where it is, for the person to find)
-    expect(await restartWaiting(store)).toBe(true);
+    // set aside with its copies, for the person to find (and said only this once: the next start opens nothing)
+    expect(r?.aside).toMatch(/^restart\/given-up\//);
+    const aside = parseRestart(new TextDecoder().decode((await store.get(`${r!.aside}/tabs.json`))!))!;
+    expect(aside.tabs).toHaveLength(1);
+    expect(store.files.has(`${r!.aside}/${aside.tabs[0].copy}`)).toBe(true);
+    expect(await restartWaiting(store)).toBe(false);
+    expect(await reopenAfterRestart(workspace().ws, store, hooks())).toBeNull();
+    // (a later restart's tidying leaves it alone)
+    await keepForRestart(ws, store, hooks());
+    await forgetRestart(store);
+    expect(store.files.has(`${r!.aside}/${aside.tabs[0].copy}`)).toBe(true);
   });
 
   it('says why the update didn’t install, and holds AutoSave off a tab whose file has gone or was held off', async () => {

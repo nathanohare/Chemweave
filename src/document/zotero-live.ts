@@ -440,7 +440,8 @@ class DocStore implements ZoteroStore {
       return;
     }
     if (o.kind !== 'cite') return;
-    const live: CiteLive = { ...(o.live ?? {}), app: 'zotero', text: htmlText(html), for: refsKey(o.refs) };
+    // (Zotero's text is current now: any order kept from a Word file's copy no longer applies)
+    const live: CiteLive = { ...(o.live ?? {}), app: 'zotero', text: htmlText(html), for: refsKey(o.refs), all: undefined };
     this.setObject(id, { ...o, live });
     // raised as Zotero's style has it (superscript numbers)
     const sup = htmlSuper(html) || undefined;
@@ -463,8 +464,11 @@ class DocStore implements ZoteroStore {
     const t = this.t;
     const got = citationFromCode(code, t.references ?? []);
     if (!got) { this.setObject(id, { ...o, live: { ...(o.live ?? {}), app: 'zotero', code } }); return; }
+    // (a code that cites other items leaves the text Zotero set before out of date, and the order kept with it: they are worked out again until Zotero sets its text)
+    const changed = o.live?.for !== refsKey(got.ids);
     const live: CiteLive = {
       ...(o.live ?? {}), app: 'zotero', ...(got.id ? { id: got.id } : {}), code, for: refsKey(got.ids),
+      ...(changed ? { text: undefined, all: undefined } : {}),
       ...(Object.keys(got.items).length ? { items: got.items } : { items: undefined }),
     };
     this.host.change({ ...t, references: got.list, objects: { ...t.objects, [id]: { kind: 'cite', refs: got.ids, live } } });
