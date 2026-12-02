@@ -91,7 +91,8 @@ function insertAt(runs: Run[], index: number, t: string): Run[] {
   const out: Run[] = [];
   let pos = 0, done = false;
   for (const r of runs) {
-    if (!done && pos <= index && index <= pos + r.text.length) {
+    // (a mention or citation has no text of its own: it is never split, and is kept)
+    if (!done && !r.ref && pos <= index && index <= pos + r.text.length) {
       const cut = index - pos;
       out.push(but(r, { text: r.text.slice(0, cut) }), R(t), but(r, { text: r.text.slice(cut) }));
       done = true;
@@ -99,7 +100,7 @@ function insertAt(runs: Run[], index: number, t: string): Run[] {
     pos += r.text.length;
   }
   if (!done) out.push(R(t));
-  return out.filter((r) => r.text);
+  return out.filter((r) => r.text || r.ref);
 }
 
 // (the mass number may be typed with plain or superscript digits: "1H NMR" or "¹H NMR")

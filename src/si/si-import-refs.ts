@@ -123,7 +123,14 @@ const DOI = rx('(?:https?://\\s?(?:dx\\.)?doi\\.\\s?org/\\s?|doi:\\s*|DOI:?\\s*)
 const URL_RE = rx('https?://\\S+');
 const UP = 'A-ZÀ-ÞĀ-ſ';       // capitals (with accents)
 const LOW = "a-zß-ÿĀ-ſ'’\\-";
-const SURNAME = `(?:(?:van|von|der|de|del|da|di|le|la|du|ten|ter)\\s)*[${UP}][${LOW}]*(?:['’]?[${UP}][${LOW}]+)*(?:[\\s\\-][${UP}][${LOW}]+(?:['’]?[${UP}][${LOW}]+)*)*`;
+// After its capital, a surname goes on with small letters (accents, ' ’ - among them), a capital
+// with a small letter after it ("McDonald", "O'Brien", "Smith-Jones"), or a space and a capital
+// with a small letter after it ("Garcia Lopez"). Each character can be read in one way only: the
+// accented letters of U+0100 to U+017F are both capitals and small letters and "-" is a small
+// letter, so a pattern that let a part begin at any of them could split a long name in many ways,
+// and trying them all took seconds on a long hyphenated or accented one.
+const UP_ONLY = 'A-ZÀ-Þ';
+const SURNAME = `(?:(?:van|von|der|de|del|da|di|le|la|du|ten|ter)\\s)*[${UP}](?:[${LOW}]|[${UP_ONLY}][${LOW}]|\\s[${UP}][${LOW}])*`;
 const INITIALS = `(?:[${UP}][a-z]?\\s?\\.\\s?-?\\s?)+`;
 const AUTHOR_SF = `${SURNAME},\\s?${INITIALS}(?:,?\\s?(?:Jr|Sr|II|III)\\.?)?`;
 const AUTHOR_IF = `${INITIALS}\\s?${SURNAME}(?![.\\w])`;

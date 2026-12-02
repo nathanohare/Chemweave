@@ -605,13 +605,16 @@ function agreeYield(manuscript: string, si: string): boolean {
   return theirs.some((x) => sameYield(x, mine[0]));
 }
 
-/** Where a cell's value is, when it is a single number (so the SI's can replace it). */
+// (a number with a unit after it, as the scale in "quant. (1 mmol)", is no yield; "92% yield" is one)
+const AMOUNT_UNIT = /^\s*[A-Za-zµμ]/;
+
+/** Where a cell's value is, when it is a single number and no amount with a unit (so the SI's can replace it). */
 function valueAt(cell: TableCell, c: Ctx, col: Col, table: number, row: number, column: number): SiFinding['at'] | undefined {
   if (col !== 'yield' || cell.runs.some((r) => r.obj !== undefined)) return undefined;
   const text = textOf(cell.runs, c);
   // (with its sign and % sign: the SI's value comes with its own sign, or is "quant.")
   const m = /(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?/.exec(text);
-  if (!m || /\d/.test(text.slice(m.index + m[0].length))) return undefined;
+  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || (!m[0].endsWith('%') && AMOUNT_UNIT.test(text.slice(m.index + m[0].length)))) return undefined;
   return { table, row, col: column, start: m.index, end: m.index + m[0].length };
 }
 
@@ -667,7 +670,9 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   const found = yieldValues(f.si)[0];
   if (!found) return null;
   // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)
-  const here = cell.runs.map((r) => r.text).join('').slice(at.start, at.end);
+  const cellText = cell.runs.map((r) => r.text).join('');
+  const here = cellText.slice(at.start, at.end);
+  if (!here.endsWith('%') && AMOUNT_UNIT.test(cellText.slice(at.end))) return null;
   // (the text the check recorded may hold more than the value at this place: "quant. (99%)" has the place of 99%, so the value there is one of those it recorded, not only its first)
   const was = yieldValues(f.manuscript);
   if (!/^(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;
