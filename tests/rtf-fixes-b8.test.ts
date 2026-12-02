@@ -414,7 +414,7 @@ describe('RTF fixes (batch 8)', () => {
     expect(readRtf(latin1(out)).doc.runs.find((r) => r.link)?.link).toBe('file:///C:/Lab/notes.docx');
   });
 
-  it('writes a link without baking a colour and underline into its runs', async () => {
+  it('writes a link without baking a color and underline into its runs', async () => {
     const d = newDocument();
     const N = runStyleOf(d.styles.Normal);
     const t = docOf([{ runs: [{ ...N, link: 'https://example.org/', text: 'plain link' }, { ...N, text: ' ' }, { ...N, link: 'https://example.org/', color: '#c00000', text: 'red link' }] }]);
