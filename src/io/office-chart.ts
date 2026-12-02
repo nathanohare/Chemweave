@@ -4,7 +4,7 @@
 // puts the numbers it cached back into cells.
 
 import { Package, PackageReader, kids, NS, REL } from './ooxml';
-import { applyColorMods } from './dml-color';
+import { applyColorMods, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
@@ -96,7 +96,7 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; print: string; legacyPrint: string } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string> } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -108,8 +108,20 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   if (!got) return null;
   // (the print is of what the file says: the theme's colours below are only for showing it)
   const print = chartPrint(got.chart), legacyPrint = legacyChartPrint(got.chart);
-  if (theme) themeLook(got.chart, theme, clrMap);
-  return { box: boxFromCaches(got.chart, cachesOf(doc)), partial: got.partial, print, legacyPrint };
+  // (the chart's own color map, c:clrMapOvr in its chart space, wins over its slide's)
+  const own = chartColorMap(doc);
+  const map = own ? { ...clrMap, ...own } : clrMap;
+  if (theme) themeLook(got.chart, theme, map);
+  return { box: boxFromCaches(got.chart, cachesOf(doc)), partial: got.partial, print, legacyPrint, clrMap: map };
+}
+
+/** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */
+function chartColorMap(doc: Document): Record<string, string> | undefined {
+  const o = kids(kids(doc.documentElement, 'clrMapOvr')[0] ?? null, 'overrideClrMapping')[0];
+  if (!o) return undefined;
+  const map: Record<string, string> = {};
+  for (const a of Array.from(o.attributes)) if (!a.name.includes(':') && a.name !== 'xmlns') map[a.name] = a.value;
+  return Object.keys(map).length ? map : undefined;
 }
 
 /** A theme colour's name as a chart uses it (text and background) to the theme's own (dark 1, light 1…). */
@@ -130,7 +142,7 @@ export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: 
   for (const s of chart.series) {
     if (s.color || !s.scheme) continue;
     const name = /^<a:schemeClr val="([^"]+)"/.exec(s.scheme)?.[1];
-    const hex = name ? theme[clrMap?.[name] ?? CHART_CLR_MAP[name] ?? name] : undefined;
+    const hex = name ? themeColorHex(theme, name, clrMap, CHART_CLR_MAP) : undefined;
     if (!hex) continue;
     // (its changes, as written: <a:lumMod val="75000"/>…)
     const mods = [...s.scheme.slice(s.scheme.indexOf('>') + 1).matchAll(/<a:(\w+)(?: val="([^"]*)")?\/>/g)]

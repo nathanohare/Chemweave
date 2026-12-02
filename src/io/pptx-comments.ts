@@ -41,7 +41,9 @@ const UNITS = 8;
 function pointsOf(v: string | null | undefined, per: number): number {
   const t = (v ?? '').trim();
   if (!t) return 0;
-  return (/^-?\d+(\.\d+)?$/.test(t) ? Number(t) / per : emuOf(t) / 12700) || 0;
+  // (anything Number() reads, "+800" and "8e2" too, is a plain number; only a value with a unit goes through emuOf)
+  const n = Number(t);
+  return (Number.isFinite(n) ? n / per : emuOf(t) / 12700) || 0;
 }
 
 /** A date as PowerPoint writes it on a comment (no time zone letter: it is read as UTC here). */
