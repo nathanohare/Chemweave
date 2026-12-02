@@ -16606,6 +16606,16 @@ function rGroupNames(ids: Set<number>): string[] {
   return [...out].sort((p, q) => p.localeCompare(q, undefined, { numeric: true }));
 }
 
+/** rGroupNames and the element lists ([Cl, Br, I]): what makes a structure stand for several compounds, with no masses of its own. */
+function genericNames(ids: Set<number>): string[] {
+  const lists = new Set<string>();
+  for (const id of ids) {
+    const a = doc.atoms.get(id);
+    if (a?.label && isElementList(a.label)) lists.add(a.label.trim());
+  }
+  return [...rGroupNames(ids), ...[...lists].sort()];
+}
+
 let saidSelection = '';
 /** Tell screen readers what is selected: "Selected C6H5Br, 7 atoms". */
 function saySelection(results: FragmentResult[]): void {
@@ -16701,7 +16711,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   if (nameShown && results.some((r) => !r.error && r.smiles)) startNamerSoon();
   // measured bench values: looked up by themselves only when Settings ▸ Analysis says so (it sends the SMILES)
   // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
-  const anyGroup = (i: number) => !!rGroupNames(frags[i]).length || !!exports[i].generic.length;
+  const anyGroup = (i: number) => !!genericNames(frags[i]).length || !!exports[i].generic.length;
   if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
   if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
   saySelection(results);
@@ -16709,7 +16719,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   const firstAt = results.findIndex((r) => !r.error && r.formula);
   const first = firstAt >= 0 ? results[firstAt] : null;
   // its lines are the ones Settings ▸ Analysis (or the box's own settings) chose; a structure with R groups or repeat units has only its formula
-  const plain = first && !polymers[firstAt] && !rGroupNames(frags[firstAt]).length;
+  const plain = first && !polymers[firstAt] && !genericNames(frags[firstAt]).length;
   const firstBench = first && plain ? benchOf(first) : {};
   const boxRow = (key: string) => (first && plain ? ribbonRow(key, first, adductSel.value, prefs, firstBench) : null);
   analysisBox.set(first ? {
@@ -16717,11 +16727,11 @@ async function runAnalysis(force: boolean): Promise<void> {
     rows: prefs.ribbon.lines.map(boxRow),
     simple: boxRow(prefs.ribbon.simple),
   } : null);
-  panel.innerHTML = results.map((r, i) => polymers[i] ? polymerHtml(polymers[i]!) : analysisHtml(r, i, adductSel.value, { prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS, stereo: r.error ? '' : stereoSummary(frags[i]), unknown: exports[i].unknownLabels, electrons: frags[i].size ? electronsHtml(countElectrons(doc, frags[i].values().next().value!)) : '', rGroups: rGroupNames(frags[i]), name: r.error || !r.smiles || rGroupNames(frags[i]).length ? '' : nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }), pubchem: r.error || !r.smiles ? '' : pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i), cas: r.error || !r.smiles ? undefined : casHtml(casStateOf(r.smiles), i) })).join('');
+  panel.innerHTML = results.map((r, i) => polymers[i] ? polymerHtml(polymers[i]!) : analysisHtml(r, i, adductSel.value, { prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS, stereo: r.error ? '' : stereoSummary(frags[i]), unknown: exports[i].unknownLabels, electrons: frags[i].size ? electronsHtml(countElectrons(doc, frags[i].values().next().value!)) : '', rGroups: genericNames(frags[i]), name: r.error || !r.smiles || genericNames(frags[i]).length ? '' : nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }), pubchem: r.error || !r.smiles ? '' : pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i), cas: r.error || !r.smiles ? undefined : casHtml(casStateOf(r.smiles), i) })).join('');
   if (analysisCustomize) panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR);
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);
-  nmrPanel.attach(panel, results.map((r, i) => (!nmrOn || r.error || !r.smiles || polymers[i] || rGroupNames(frags[i]).length ? null : { molblock: exports[i].molblock, map: exports[i].map })));
+  nmrPanel.attach(panel, results.map((r, i) => (!nmrOn || r.error || !r.smiles || polymers[i] || genericNames(frags[i]).length ? null : { molblock: exports[i].molblock, map: exports[i].map })));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {
     const slot = frag.querySelector('.an-nmr-slot'), nmr = frag.querySelector(':scope > details.nmr');
