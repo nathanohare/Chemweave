@@ -139,22 +139,30 @@ describe('labels that clash', () => {
 
 describe('a pasted compound whose label a different compound already has', () => {
   /** A two-atom structure at x with label `text` under it; `z` its second atom's element (6 C, 8 O). */
-  function labelled(text: string, z = 6): Doc {
+  function labelled(text: string, z = 6, group?: string): Doc {
     const d = new Doc();
     d.edit('build', () => {
-      const a = d.addAtom(-6, 0), b = d.addAtom(6, 0, z);
+      const a = group ? d.addAtom(-6, 0, 0, { label: group }) : d.addAtom(-6, 0), b = d.addAtom(6, 0, z);
       d.addBond(a.id, b.id);
       d.addCaption({ x: -3, y: 14, runs: [{ text, bold: true }], justify: 'left' });
     });
     return d;
   }
   // (a stand-in for the engine: a structure's key is its molfile's element list, so C–C and C–O differ)
-  const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map((x) => ({ smiles: (x.molblock.match(/ [A-Z][a-z]? /g) ?? []).join('') })) });
+  // (a stand-in for the engine: a structure's key is its molfile below the header, so C–C and C–O differ, and so do R groups numbered apart)
+  const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map((x) => ({ smiles: x.molblock.split('\n').slice(3).join('\n') })) });
 
   it('names a label used here for a different compound, and not one used for the same compound', async () => {
     const here = labelled('1');
-    expect(await pastedLabelClashes(here, labelled('1', 8), plainMeasure(here), analyze)).toEqual(['1']);
-    expect(await pastedLabelClashes(here, labelled('1'), plainMeasure(here), analyze)).toEqual([]);
-    expect(await pastedLabelClashes(here, labelled('2', 8), plainMeasure(here), analyze)).toEqual([]);
+    expect(await pastedLabelClashes(here, labelled('1', 8), plainMeasure(here), plainMeasure(here), analyze)).toEqual(['1']);
+    expect(await pastedLabelClashes(here, labelled('1'), plainMeasure(here), plainMeasure(here), analyze)).toEqual([]);
+    expect(await pastedLabelClashes(here, labelled('2', 8), plainMeasure(here), plainMeasure(here), analyze)).toEqual([]);
+  });
+
+  it('tells R1 from R2 across the two drawings, and R1 from R1 not', async () => {
+    const here = labelled('1', 8, 'R1');
+    const r2 = labelled('1', 8, 'R2'), r1 = labelled('1', 8, 'R1');
+    expect(await pastedLabelClashes(here, r2, plainMeasure(here), plainMeasure(r2), analyze)).toEqual(['1']);
+    expect(await pastedLabelClashes(here, r1, plainMeasure(here), plainMeasure(r1), analyze)).toEqual([]);
   });
 });

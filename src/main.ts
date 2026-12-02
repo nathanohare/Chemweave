@@ -4034,7 +4034,10 @@ const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: t
  */
 async function labelsAllowPaste(src: Doc, what = 'pasted'): Promise<boolean> {
   if (!chem.ready) return true;
-  const clashes = await pastedLabelClashes(doc, src, editor.measure(), (mols) => chem.analyze(mols)).catch(() => [] as string[]);
+  // (the pasted drawing measured on its own: the editor's measure is the drawing here's, by atom id;
+  // an engine that doesn't answer within a few seconds doesn't hold up the paste)
+  const timeout = new Promise<string[]>((resolve) => window.setTimeout(() => resolve([]), 5000));
+  const clashes = await Promise.race([pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), (mols) => chem.analyze(mols)), timeout]).catch(() => [] as string[]);
   return askLabelClash(clashes, what);
 }
 
