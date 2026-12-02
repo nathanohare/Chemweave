@@ -1,0 +1,1 @@
+Fixed: SI Project: importing a Word Supporting Information file again keeps isotope labels in formulas, so a superscript 13 before C comes back as [13C] instead of being lost. Charges, footnote markers, units and NMR nuclei are unchanged.

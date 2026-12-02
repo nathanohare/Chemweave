@@ -16,6 +16,7 @@ import { writeMarkup, type Run, type VAlign } from './markup';
 import { docxProblem, errName, parseXml, pdfjsLib, pdfSpans, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
+import { labeledFormula } from './chem';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
 
 /** progress(done, total): false stops reading (the result then says it was stopped). */
@@ -128,6 +129,34 @@ export function mergeRuns(runs: Run[]): Run[] {
     out[k] = withText(out[k], rstrip(out[k].text));
   }
   return out.filter((r) => r.text);
+}
+
+/**
+ * A superscript mass number set directly before an element symbol ("¹³C" in C¹³CH5O2) is an
+ * isotope label, read as the bracketed form the rest of Chemweave writes and reads ("[13C]"), so
+ * flattening the runs to text no longer loses it. Other superscript digits stay as they are: a
+ * charge ("²⁺", not digits only), a footnote marker before a word ("¹Reaction": the symbol must
+ * not run into lowercase letters), a number or unit exponent, a mass number that is no isotope
+ * ("¹B"), a nucleus named in prose ("¹H NMR", "¹³C at 126 MHz", "¹³C{¹H}") and digits that follow a digit.
+ */
+export function isotopeLabels(runs: Run[]): Run[] {
+  const out: Run[] = [];
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i], next = runs[i + 1], prev = out[out.length - 1];
+    if (va(r) === 'super' && /^\d{1,3}$/.test(r.text) && next && va(next) !== 'super' && !(prev && va(prev) === 'normal' && /[\d{]$/.test(prev.text))) {
+      const m = /^([A-Z][a-z]?)(?![a-z])/.exec(next.text) ?? /^([A-Z])(?![a-z])/.exec(next.text);
+      // (what follows the symbol must run on as a formula does: "¹³C NMR", "¹³C at 126 MHz" and "¹³C{¹H}" are nuclei)
+      const rest = next.text.slice(m ? m[1].length : 0) + runs.slice(i + 2).map((x) => x.text).join('');
+      const formula = /^(?:[0-9A-Z(\[\])+−]|-(?!\s*NMR))/.test(rest) || (!rest && !!prev && /[A-Za-z0-9)]$/.test(prev.text));
+      if (m && formula) {
+        let ok = true;
+        try { labeledFormula(`[${r.text}${m[1]}]`); } catch { ok = false; }
+        if (ok) { out.push({ ...next, text: `[${r.text}${m[1]}]${next.text.slice(m[1].length)}` }); i++; continue; }
+      }
+    }
+    out.push(r);
+  }
+  return out;
 }
 
 const suffixOf = (name: string): string => { const m = /\.[^./\\]*$/.exec(name); return m ? m[0].toLowerCase() : ''; };
@@ -378,7 +407,7 @@ function docxParagraph(p: Element, styles: Styles): [Run[], number][] {
     }
   };
   walk(p);
-  return pieces.map((runs) => mergeRuns(runs)).filter((runs) => runs.length).map((runs) => [runs, level]);
+  return pieces.map((runs) => isotopeLabels(mergeRuns(runs))).filter((runs) => runs.length).map((runs) => [runs, level]);
 }
 
 /** `el`'s children with `local`, also inside content controls (not in nested tables). */
@@ -517,7 +546,7 @@ function lineRuns(L: Line): Run[] {
     out.push(R(text, !!s.bold, !!s.italic, valign));
     prev = s;
   }
-  return out;
+  return isotopeLabels(out);
 }
 
 export const linePlain = (L: Line): string => cleanSpace(lineRuns(L).map((r) => r.text).join(''));
