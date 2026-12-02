@@ -919,7 +919,11 @@ export interface Motion { ownItems?: boolean; transition?: Transition; anims?: A
  * relationships): saved back as they were while the notes still read `text`. Empty (no text
  * and no XML): the slide had a notes page with nothing on it, saved again as an empty one.
  */
-export interface NotesKept { text: string; xml: string; rels: KeptRel[] }
+/**
+ * A notes page's text body as PowerPoint had it, saved again while the notes' text (and their
+ * bold, italic and underlined words, `look`: notesLookKey's of them when read) are unchanged.
+ */
+export interface NotesKept { text: string; xml: string; rels: KeptRel[]; look?: string }
 const copyMotion = (m: Motion): Motion => ({
   ...(m.ownItems ? { ownItems: true } : {}),
   ...(m.transition ? { transition: { ...m.transition } } : {}),
@@ -1019,6 +1023,11 @@ function relinkSlides(d: Doc, f: (link: string) => string | null): void {
     if (sh.link) {
       const to = f(sh.link);
       if (to !== sh.link) patch.link = to ?? undefined;
+    }
+    // (a Summary Zoom's last slide too)
+    if (sh.zoom?.to) {
+      const to = f(sh.zoom.to);
+      if (to !== sh.zoom.to) { const { to: _, ...rest } = sh.zoom; patch.zoom = to ? { ...rest, to } : rest; }
     }
     // (text in a shape, and in a table's cells)
     if (sh.text) {
