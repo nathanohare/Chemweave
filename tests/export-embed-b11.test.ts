@@ -2,30 +2,33 @@
 //
 // Pictures exported from the Canvas keep the drawing inside (src/io/picture-drawing.ts):
 // 1. only what the picture shows goes inside (nothing hidden by the Selection Pane or Layers panel,
-//    only the selection for a picture of a selection);
-// 2. the drawing and the picture are taken before the Save As window opens, so a tab brought to
-//    the front while it is open can't change what is saved;
+//    nothing a frame drawn from data remembers of a hidden label, only the selection for a picture
+//    of a selection), on every path that sends a drawing to another program;
+// 2. the drawing, its picture and its name are taken before the Save As window opens, from a copy,
+//    because the window's drawing is one object that tabs swap their contents into;
 // 3. pasting a picture with a drawing inside offers Insert as Picture.
-// (main.ts runs the app when imported, so its functions are checked from their source, and
-// offerInsertAsPicture is run from its source with the rest of the app stubbed.)
+// (main.ts runs the app when imported, so where a check cannot be made any other way its functions are
+// checked from their source, and offerInsertAsPicture is run from its source with the app stubbed.)
 // The molecule is ethanol (CCO) and the notes are made-up words, not lab data.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import ts from 'typescript';
 import { Doc } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { drawingInSvg, svgWithDrawing } from '../src/io/picture-drawing';
 import { writeBatchItem } from '../src/io/batch-convert';
-import { readPasteEvent } from '../src/io/clipboard';
-import { embedDrawingOf } from '../src/io/picture-embed';
+import { readPasteEvent, embeddedForWord } from '../src/io/clipboard';
+import { embedDrawingOf, snapshotOf, takeForExport } from '../src/io/picture-embed';
+import { recordPicture } from '../src/render/picture';
+import { drawingInEmf } from '../src/render/emf';
 
 const L = ACS_1996.bondLength;
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
-/** The source of one top-level function of main.ts. */
-const fnSource = (head: string) => { const at = main.indexOf(head); expect(at).toBeGreaterThan(-1); return main.slice(at, main.indexOf('\n}\n', at) + 2); };
+/** The source of one top-level function of a file. */
+const fnSource = (head: string, text = main) => { const at = text.indexOf(head); expect(at, head).toBeGreaterThan(-1); return text.slice(at, text.indexOf('\n}\n', at) + 2); };
 
 /** Ethanol with a visible note, a hidden note and a hidden rectangle. */
 function drawing(): Doc {
@@ -41,14 +44,14 @@ function drawing(): Doc {
   });
   return d;
 }
+const hiddenCaption = (d: Doc) => [...d.captions.values()].find((c) => c.hidden)!;
 
 describe('only what the picture shows goes inside it', () => {
   it('leaves hidden notes and shapes out of the drawing kept for a picture, and keeps the rest', () => {
     const d = drawing();
     const part = embedDrawingOf(d);
     expect(part.atoms.size).toBe(3);
-    expect(part.captions.size).toBe(1);
-    expect([...part.captions.values()][0].runs[0].text).toBe('shown note');
+    expect([...part.captions.values()].map((c) => c.runs[0].text)).toEqual(['shown note']);
     expect([...part.shapes.values()].map((s) => s.name)).toEqual(['shown box']);
     // (the drawing itself is untouched)
     expect(d.captions.size).toBe(2);
@@ -64,51 +67,157 @@ describe('only what the picture shows goes inside it', () => {
     expect(part.shapes.size).toBe(0);
   });
 
+  it('keeps the page setup and guides of a whole drawing, as the file would', () => {
+    const d = drawing();
+    d.page = { w: 612, h: 792, name: 'Letter', grow: true } as never;
+    const part = embedDrawingOf(d);
+    expect(part.page).toMatchObject({ w: 612, h: 792, name: 'Letter' });
+    expect(part.style).toEqual(d.style);
+  });
+
+  it('lets go of an arrow glued to a hidden shape and drops a kept ChemDraw object that names a hidden note', () => {
+    const d = drawing();
+    const box = [...d.shapes.values()].find((s) => s.hidden)!;
+    d.bulk(() => {
+      d.addArrow({ tail: { x: 0, y: 200 }, head: { x: 50, y: 200 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, from: { shape: box.id, port: 0 } } as never);
+    });
+    d.kept = [{ xml: '<bracketedgroup/>', refs: { x: `c${hiddenCaption(d).id}` } }, { xml: '<other/>', refs: { x: 'a1' } }];
+    const part = embedDrawingOf(d);
+    expect([...part.arrows.values()][0].from).toBeUndefined();
+    expect(part.kept.map((k) => k.xml)).toEqual(['<other/>']);
+  });
+
+  it('forgets a hidden label in a frame drawn from data, in its labels, its data and its member list', () => {
+    const d = drawing();
+    const hid = hiddenCaption(d), shown = [...d.captions.values()].find((c) => !c.hidden)!;
+    d.bulk(() => {
+      // an energy diagram's frame (kept as data), holding both notes as its labels
+      d.addShape({ kind: 'rect', x1: -10, y1: 40, x2: 100, y2: 110, energy: { levels: [] }, madeLabels: [{ text: 'hidden note', runs: [{ text: 'hidden note' }] }, { text: 'shown note', runs: [{ text: 'shown note' }] }], frame: { atoms: [], captions: [hid.id, shown.id], arrows: [], shapes: [], padX: 4, padY: 4, fit: true } } as never);
+      // a plain fitted frame round the structure and the hidden note
+      d.addShape({ kind: 'rect', x1: -10, y1: -10, x2: 100, y2: 100, frame: { atoms: [1], captions: [hid.id], arrows: [], shapes: [], padX: 4, padY: 4, fit: true } } as never);
+    });
+    const part = embedDrawingOf(d);
+    const framed = [...part.shapes.values()].filter((s) => s.frame);
+    expect(framed).toHaveLength(2);
+    const energy = framed.find((s) => s.frame!.captions.includes(shown.id))!;
+    expect(energy.energy).toBeUndefined();
+    expect(energy.madeLabels).toBeUndefined();
+    expect(energy.frame!.captions).toEqual([shown.id]);
+    const plain = framed.find((s) => s !== energy)!;
+    expect(plain.frame!.captions).toEqual([]);
+    expect(plain.frame!.fit).toBe(true);
+    // (and nothing of the hidden words is written)
+    expect(writeCdxml(part, { own: true })).not.toContain('hidden note');
+  });
+
   it('a Batch Convert SVG keeps no hidden note in the drawing inside it', async () => {
     const svg = await writeBatchItem({ name: 'Ethanol', doc: drawing() } as never, 'svg', 300, true) as string;
     const inside = drawingInSvg(svg);
     expect(inside).not.toBeNull();
     expect(inside).not.toContain('hidden note');
     expect(inside).toContain('shown note');
-    // (and the hidden note isn't in the picture either)
     expect(svg).not.toContain('hidden note');
   });
+});
 
-  it('Export Picture, Export PDF and Copy as SVG all take the drawing from picture-embed.ts', () => {
-    for (const head of ['async function exportPicture(', 'async function exportPdf(', 'async function copySvgOfSelection(']) {
-      const src = fnSource(head);
-      expect(src, head).toContain('embedDrawingOf(');
-      expect(src, head).not.toMatch(/writeCdxml\(\s*(doc|extractDrawing)/);
-    }
+describe('the other paths that send a drawing to another program', () => {
+  // (text is measured on a canvas, which jsdom lacks: a stand-in that gives each letter a width)
+  const proto = HTMLCanvasElement.prototype as unknown as { getContext: unknown };
+  const realContext = proto.getContext;
+  beforeAll(() => {
+    const ctx: unknown = new Proxy({}, { get: (_, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 7, actualBoundingBoxDescent: 2 }) : () => ctx), set: () => true });
+    proto.getContext = () => ctx;
+  });
+  afterAll(() => { proto.getContext = realContext; });
+  it('the picture Word shows holds only what the picture shows, as does the CDXML sent back to it', () => {
+    const d = drawing();
+    const got = embeddedForWord(d, writeCdxml(d, { own: true }));
+    expect(got.cdxml).not.toContain('hidden note');
+    expect(got.cdxml).toContain('shown note');
+    const inEmf = drawingInEmf(got.picture);
+    expect(inEmf).not.toBeNull();
+    expect(inEmf).not.toContain('hidden note');
+  });
+  it('Ctrl+C puts only what is shown in the metafile, Embed Source and ChemDraw\'s copy, and all of it in the private formats', () => {
+    const src = fnSource('export async function copyDrawing(', readFileSync(join(__dirname, '..', 'src/io/clipboard.ts'), 'utf8').replace(/\r\n/g, '\n'));
+    expect(src).toContain('embedDrawingOf(doc, sel)');
+    expect(src).toContain('withDrawing(await pictureEmfWithPictures(pic), shownOwn)');
+    expect(src).toContain("['Embed Source', enc.encode(shownOwn)]");
+    expect(src).toContain('[OWN_FORMAT, enc.encode(own)]');
+    expect(src).toContain('[NATIVE_FORMAT, enc.encode(native)]');
+  });
+  it('a Slides file\'s structure pictures, a table cell\'s picture and a Word object\'s CDX take the drawing from picture-embed.ts', () => {
+    const pptx = readFileSync(join(__dirname, '..', 'src/io/pptx-write.ts'), 'utf8');
+    expect(fnSource('private async drawingJob(', pptx)).toContain('const part = embedDrawingOf(d, sel);');
+    expect(main).toContain("writeCdxml(embedDrawingOf(drawing), { name: 'picture.cdxml'");
+    expect(main).toContain('writeCdxml(embedDrawingOf(structureDoc(contents, style))');
   });
 });
 
 describe('the drawing and the picture are taken before the Save As window opens', () => {
-  const dialogAt = (src: string) => src.indexOf('await saveFileDialog(');
-  it('Export Picture writes the drawing and the bitmap first, and uses no live drawing after the window', () => {
+  const measure = undefined;
+  it('a tab brought to the front while the window is open changes neither the drawing inside nor the picture', () => {
+    const d = drawing();
+    const taken = takeForExport(d, { keep: true, cdxmlName: 'Ethanol.cdxml', margin: 4, measure });
+    const before = recordPicture(taken.snap, 4)!;
+    // (the window's drawing is one object that tabs swap their contents into: here another drawing comes in)
+    const other = new Doc();
+    other.style = { ...ACS_1996 };
+    other.bulk(() => { other.addAtom(0, 0); other.addCaption({ x: 0, y: 0, runs: [{ text: 'other tab', size: 10 }] }); });
+    d.restoreContents(other.contents());
+    expect(taken.inside).toContain('shown note');
+    expect(taken.inside).not.toContain('other tab');
+    expect(taken.snap.atoms.size).toBe(3);
+    expect(recordPicture(taken.snap, 4)!.box).toEqual(before.box);
+    expect(taken.pic!.box).toEqual(before.box);
+  });
+  it('a copy of the drawing is its own: changing the drawing afterwards does not change it', () => {
+    const d = drawing();
+    const snap = snapshotOf(d);
+    d.bulk(() => { for (const id of [...d.atoms.keys()]) { for (const b of [...d.bonds.keys()]) d.removeBond(b); d.removeAtom(id); } });
+    expect(snap.atoms.size).toBe(3);
+    expect(snap.bonds.size).toBe(2);
+  });
+  it('leaves the drawing out when it holds a cropped picture, but not when that picture is hidden', () => {
+    const withPicture = (hidden: boolean) => {
+      const d = drawing();
+      d.bulk(() => { d.addShape({ kind: 'picture', x1: 0, y1: 160, x2: 40, y2: 200, src: 'data:image/png;base64,AAAA', crop: { l: 0.1, t: 0, r: 0, b: 0 }, ...(hidden ? { hidden: true } : {}) } as never); });
+      return d;
+    };
+    const cropped = takeForExport(withPicture(false), { keep: true, cdxmlName: 'a.cdxml', margin: 4, measure });
+    expect(cropped.inside).toBeNull();
+    expect(cropped.note).toContain('cropped picture');
+    const hidden = takeForExport(withPicture(true), { keep: true, cdxmlName: 'a.cdxml', margin: 4, measure });
+    expect(hidden.inside).toContain('shown note');
+    expect(hidden.note).toBe('');
+  });
+  it('nothing is written when the drawing is not to be kept inside', () => {
+    expect(takeForExport(drawing(), { keep: false, cdxmlName: 'a.cdxml', margin: 4, measure }).inside).toBeNull();
+  });
+  it('Export Picture and Export PDF take their copy through takeForExport and keep no live drawing after the window', () => {
+    for (const head of ['async function exportPicture(', 'async function exportPdf(']) {
+      const src = fnSource(head);
+      const at = src.indexOf('await saveFileDialog(');
+      expect(src, head).toContain('takeForExport(doc,');
+      expect(src.indexOf('takeForExport(doc,'), head).toBeLessThan(at);
+      // (the name too: the tab's name is read before the window)
+      expect(src.slice(at), head).not.toMatch(/\btab\.name\b/);
+      expect(src.slice(at), head).not.toMatch(/\bdoc\b/);
+    }
+  });
+  it('Export Picture paints the bitmap after the window from the copy, and records a slide or design before it', () => {
     const src = fnSource('async function exportPicture(');
-    const at = dialogAt(src);
-    expect(at).toBeGreaterThan(-1);
-    expect(src.indexOf('embedDrawingOf(')).toBeGreaterThan(-1);
-    expect(src.indexOf('embedDrawingOf(')).toBeLessThan(at);
-    expect(src.indexOf('png(k)')).toBeLessThan(at);
-    expect(src.slice(at)).not.toMatch(/\bdoc\b/);
+    const at = src.indexOf('await saveFileDialog(');
+    expect(src.slice(at)).toContain('png(bitmapScale(');
+    expect(src.slice(0, at)).not.toContain('png(bitmapScale(');
+    expect(src.slice(0, at)).toContain('const recorded = ');
+    expect(src.slice(0, at)).toContain('snapshotOf(at.doc)');
   });
-  it('Export PDF writes the attached drawing first', () => {
-    const src = fnSource('async function exportPdf(');
-    const at = dialogAt(src);
-    expect(at).toBeGreaterThan(-1);
-    expect(src.indexOf('embedDrawingOf(')).toBeGreaterThan(-1);
-    expect(src.indexOf('embedDrawingOf(')).toBeLessThan(at);
-    // (the attachment is a value made before the window, not worked out again after it)
-    expect(src.slice(at)).not.toContain('attach()');
-    expect(src.slice(at)).not.toMatch(/\bdoc\b/);
-  });
-  it('Copy as SVG writes the drawing from the one it started with, not the tab in front after the wait', () => {
+  it('Copy as SVG writes the drawing before it waits for the picture', () => {
     const src = fnSource('async function copySvgOfSelection(');
-    const at = src.indexOf('await drawingSvgToShare(');
-    expect(at).toBeGreaterThan(-1);
-    expect(src.slice(at)).not.toMatch(/\bdoc\b/);
+    expect(src.indexOf('embedDrawingOf(doc, sel)')).toBeGreaterThan(-1);
+    expect(src.indexOf('embedDrawingOf(doc, sel)')).toBeLessThan(src.indexOf('await drawingSvgToShare('));
+    expect(src).not.toContain('drawn');
   });
 });
 
@@ -126,47 +235,85 @@ describe('pasting a picture with a drawing inside', () => {
     expect(got.picture?.mime).toBe('image/svg+xml');
     expect(new TextDecoder().decode(got.picture!.bytes)).toBe(svg);
   });
+  it('offers no picture for one that holds no drawing (a picture of something copied here)', () => {
+    const clip = readFileSync(join(__dirname, '..', 'src/io/clipboard.ts'), 'utf8');
+    const own = clip.split('\n').find((l) => l.includes('await isOwnPicture(bytes, mime)'))!;
+    expect(own).toContain("kind: 'drawing'");
+    expect(own).not.toContain('picture');
+  });
 
-  /** offerInsertAsPicture run against a made-up history (each step an object; undo() takes the last off). */
-  function setUp() {
-    const steps: object[] = [{}];
-    const doc = { get topStep() { return steps[steps.length - 1]; }, contentsKey: {}, canUndo: () => steps.length > 0 };
-    const state = { placed: [] as unknown[][], toast: null as null | { label: string; run: () => void }, front: 'drawing' };
+  const functions = () => ['function historyMark(', 'function stepsSinceMark(', 'function offerInsertAsPicture('].map((h) => fnSource(h)).join('\n');
+  /** The offer run against a made-up history (each step an object), the paste making `made` steps. */
+  function setUp(made: number, deckLength?: number) {
+    const steps: object[] = [{}, {}];
+    let contents = {};
+    const doc = {
+      get topStep() { return steps[steps.length - 1]; }, get contentsKey() { return contents; },
+      stepsSince: (t: object | undefined) => { const i = steps.lastIndexOf(t as object); return i < 0 ? -1 : steps.length - 1 - i; },
+    };
+    const state = { mode: 'drawing', deckLength, undone: 0, placed: [] as unknown[][], message: '', toast: null as null | (() => void) };
     const deps = {
       doc,
-      flash: (_m: string, _ms?: number, action?: { label: string; run: () => void }) => { if (action) state.toast = action; },
-      undo: () => { steps.pop(); },
+      flash: (m: string, _ms?: number, action?: { run: () => void }) => { state.message = m; if (action) state.toast = action.run; },
+      undo: () => { state.undone++; steps.pop(); if (state.deckLength !== undefined) state.deckLength--; },
       placePicture: (...a: unknown[]) => { state.placed.push(a); },
-      deckNow: () => null,
-      siActive: () => state.front === 'si',
-      sheetActive: () => state.front === 'sheet',
-      docActive: () => state.front === 'document',
+      deckNow: () => (state.deckLength === undefined ? null : { historyLength: state.deckLength }),
+      siActive: () => state.mode === 'si',
+      sheetActive: () => state.mode === 'sheet',
+      docActive: () => state.mode === 'document',
     };
-    const js = ts.transpileModule(fnSource('function offerInsertAsPicture('), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const offer = new Function(...Object.keys(deps), `${js}; return offerInsertAsPicture;`)(...Object.values(deps)) as (p: unknown, at: null, before: unknown) => void;
-    const before = steps[0];
-    steps.push({});
-    offer({ mime: 'image/png', bytes: new Uint8Array([1]) }, null, before);
-    return { steps, state };
+    const js = ts.transpileModule(functions(), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const run = new Function(...Object.keys(deps), `${js}; return { historyMark, offerInsertAsPicture };`)(...Object.values(deps)) as { historyMark: () => unknown; offerInsertAsPicture: (p: unknown, at: unknown, mark: unknown, note?: string) => void };
+    const mark = run.historyMark();
+    for (let i = 0; i < made; i++) steps.push({});
+    if (state.deckLength !== undefined) state.deckLength += made;
+    run.offerInsertAsPicture({ mime: 'image/png', bytes: new Uint8Array([1]) }, { x: 5, y: 6 }, mark, 'Renumbered.');
+    return { steps, state, swap: () => { contents = {}; } };
   }
 
-  it('offers Insert as Picture, which takes the paste back in one step and places the picture', () => {
-    const { steps, state } = setUp();
-    expect(state.toast?.label).toBe('Insert as Picture');
-    state.toast!.run();
-    expect(steps).toHaveLength(1);
+  for (const made of [1, 2, 5]) {
+    it(`takes back exactly the ${made} step${made > 1 ? 's' : ''} the paste made and places the picture where the drawing went`, () => {
+      const { steps, state } = setUp(made);
+      expect(state.message).toBe('Renumbered. Pasted the drawing kept inside the picture, ready to edit.');
+      state.toast!();
+      expect(state.undone).toBe(made);
+      expect(steps).toHaveLength(2);
+      expect(state.placed).toEqual([[new Uint8Array([1]), 'image/png', { x: 5, y: 6 }]]);
+    });
+  }
+  it('offers nothing when the paste made no step', () => {
+    const { state } = setUp(0);
+    expect(state.toast).toBeNull();
+  });
+  it('does nothing when something else has been done since the paste, or another tab is in front', () => {
+    const a = setUp(2);
+    a.steps.push({});
+    a.state.toast!();
+    expect(a.state.undone).toBe(0);
+    expect(a.state.placed).toHaveLength(0);
+    const b = setUp(2);
+    b.swap();
+    b.state.toast!();
+    expect(b.state.undone).toBe(0);
+    for (const mode of ['document', 'sheet', 'si']) {
+      const c = setUp(2);
+      c.state.mode = mode;
+      c.state.toast!();
+      expect(c.state.undone).toBe(0);
+    }
+  });
+  it('works in a presentation, whose slides share one history', () => {
+    const { state } = setUp(3, 10);
+    state.toast!();
+    expect(state.undone).toBe(3);
     expect(state.placed).toHaveLength(1);
-    expect(state.placed[0][1]).toBe('image/png');
   });
-  it('does nothing when something else has been done since the paste', () => {
-    const { steps, state } = setUp();
-    steps.push({});
-    state.toast!.run();
-    expect(steps).toHaveLength(3);
-    expect(state.placed).toHaveLength(0);
-  });
-  it('pasteFrom makes the offer after a picture\'s drawing is pasted', () => {
+  it('pasteFrom offers it only while this tab is in front, at the point the drawing went, and Insert Picture and drops share it', () => {
     const src = fnSource('async function pasteFrom(');
-    expect(src).toMatch(/if \(got\.picture && doc\.topStep !== before\) offerInsertAsPicture\(got\.picture/);
+    expect(src).toContain('if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, done.note);');
+    expect(src.indexOf('await keepPasteInside()')).toBeLessThan(src.indexOf('offerInsertAsPicture('));
+    const inside = fnSource('async function placeDrawingInside(');
+    expect(inside).toContain('picture: { mime, bytes }');
+    expect(inside).not.toContain('flash(');
   });
 });

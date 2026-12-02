@@ -18,6 +18,9 @@ import type { Selection } from '../editor/editor';
 import { plainText } from '../richtext';
 import { withoutHidden } from '../live/visible';
 import { extractDrawing } from './clipboard';
+import { writeCdxml } from './cdxml-write';
+import { fitsInside } from './picture-drawing';
+import { recordPicture, holdsCroppedPicture, type Picture } from '../render/picture';
 
 /**
  * An independent copy of the drawing as it is now (hidden things too, and the stereo labels the
@@ -84,4 +87,24 @@ function framePatch(part: Doc, s: Shape, hiddenCaptions: { id: number; x: number
     patch.madeLabels = undefined;
   }
   return patch;
+}
+
+/**
+ * What an export of the drawing takes before its Save As window opens: a copy of the drawing (the
+ * bitmap is painted from it after the window), the picture recorded from it, and the CDXML to go
+ * inside (null when `keep` is off, the drawing is too big to read back, or it holds a cropped
+ * picture, which the drawing keeps whole; `note` says which, ready for the message after Saved).
+ */
+export function takeForExport(doc: Doc, o: { keep: boolean; cdxmlName: string; margin: number; measure?: (t: string, size: number, family: string, style: string) => number }): { snap: Doc; pic: Picture | null; inside: string | null; note: string } {
+  const snap = snapshotOf(doc);
+  const pic = recordPicture(snap, o.margin);
+  if (!pic || !o.keep) return { snap, pic, inside: null, note: '' };
+  const part = embedDrawingOf(snap);
+  const text = writeCdxml(part, { name: o.cdxmlName, textMeasure: o.measure, own: true });
+  // (a drawing too big to read back, with large photos in it, is left out)
+  if (!fitsInside(text)) return { snap, pic, inside: null, note: ' without the drawing inside (it is too big)' };
+  // (a drawing with a cropped picture keeps the whole picture: left out, so the cropped-away part isn't in the file;
+  // asked of what goes inside, so a hidden picture does not count)
+  if (holdsCroppedPicture(part)) return { snap, pic, inside: null, note: ' without the drawing inside (it has a cropped picture, kept whole in the drawing)' };
+  return { snap, pic, inside: text, note: '' };
 }

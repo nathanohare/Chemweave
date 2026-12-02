@@ -129,7 +129,7 @@ import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
-import { embedDrawingOf, snapshotOf } from './io/picture-embed';
+import { embedDrawingOf, snapshotOf, takeForExport } from './io/picture-embed';
 import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, fitsInside, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
 import { SlideList } from './ui/slide-list';
 import { CanvasKeys } from './ui/canvas-keys';
@@ -166,7 +166,7 @@ import { DARK_PALETTES, darkPaletteNamed, readingPaletteToKeep, showDarkPage, ty
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -9527,18 +9527,15 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     })));
     if (!pages.length) { flash('Every slide is hidden, so there is nothing to put in a PDF. Right-click a slide ▸ Hide Slide to show it again.'); return; }
   } else {
-    const pic = recordPicture(doc, 18);
+    // a copy of the drawing, the picture recorded from it and the drawing to attach, before the Save As window opens, which
+    // another tab can come to the front during (picture-embed.ts). The drawing goes in as an attached file, so Chemweave
+    // opens the PDF again as the drawing: only what the PDF shows, and not with a cropped picture, which the drawing keeps whole.
+    const taken = takeForExport(doc, { keep: keepDrawingInPictures, cdxmlName: withExtension(name, 'cdxml'), margin: 18, measure: measureText });
+    const pic = taken.pic;
     if (!pic) { flash('There is nothing to put in a PDF yet.'); return; }
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
-    // the drawing goes in as an attached file, so Chemweave opens the PDF again as the drawing: a copy of what the PDF
-    // shows (picture-embed.ts), written now, before the Save As window opens, which another tab can come to the front
-    // during. Not with a cropped picture, which the drawing keeps whole (as Export Picture leaves it out).
-    if (keepDrawingInPictures) {
-      const part = embedDrawingOf(doc);
-      const cdxml = holdsCroppedPicture(part) ? null : writeCdxml(part, { name: withExtension(name, 'cdxml'), textMeasure: measureText, own: true });
-      attach = cdxml !== null && fitsInside(cdxml) ? [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(cdxml) }] : [];
-    }
+    if (taken.inside !== null) attach = [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(taken.inside) }];
   }
   watch?.hide();
   const target = await saveFileDialog(withExtension(name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
@@ -9712,6 +9709,16 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   const dpi = Math.max(30, Math.min(2400, Number(v.dpi) || 300));
   const clear = v.bg === 'clear';
   const CLEAR = 'rgba(0,0,0,0)';
+  // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
+  if (!deck) {
+    const keep = v.keep === 'true';
+    if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
+  }
+  // (TIFF and EPS pictures don't keep it)
+  const keepInside = !deck && keepDrawingInPictures && ['png', 'svg', 'emf'].includes(v.format);
+  const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
+  let inside: string | null = null;
+  let note = '';
   let w: number, h: number;
   let items: () => { items: Item[]; box: EmfBox };
   let png: (k: number) => HTMLCanvasElement;
@@ -9733,8 +9740,12 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       return c;
     };
   } else {
-    snap = snapshotOf(doc);
-    const pic = recordPicture(snap, 4);
+    // (a copy of the drawing, the picture recorded from it and what goes inside it, before the Save As window: picture-embed.ts)
+    const taken = takeForExport(doc, { keep: keepInside, cdxmlName: withExtension(name, 'cdxml'), margin: 4, measure: measureText });
+    snap = taken.snap;
+    inside = taken.inside;
+    note = taken.note;
+    const pic = taken.pic;
     if (!pic) { flash('There is nothing to export yet.'); return; }
     const b = pic.box;
     w = b.x2 - b.x1; h = b.y2 - b.y1;
@@ -9746,26 +9757,6 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       return pictureCanvas(snap!, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS, ...(clear ? {} : { background: '#ffffff' }) }).canvas;
     };
   }
-  // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
-  let inside: string | null = null;
-  if (!deck) {
-    const keep = v.keep === 'true';
-    if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
-  }
-  // (TIFF and EPS pictures don't keep it)
-  const keepInside = !deck && keepDrawingInPictures && ['png', 'svg', 'emf'].includes(v.format);
-  const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
-  // (the drawing to go inside and the recorded picture are made before the Save As window opens, and the
-  // bitmap is painted after it from the copy, so the window can wait and stay quick to open. Only what the
-  // picture shows goes inside: picture-embed.ts)
-  const part = keepInside ? embedDrawingOf(snap!) : null;
-  if (part) inside = writeCdxml(part, { name: withExtension(name, 'cdxml'), textMeasure: measureText, own: true });
-  let note = '';
-  // (a drawing too big to read back, with large photos in it, is left out, and the message says so)
-  if (inside && !fitsInside(inside)) { inside = null; note = ' without the drawing inside (it is too big)'; }
-  // (a drawing with a cropped picture keeps the whole picture: left out, so the cropped-away part isn't in the file;
-  // asked of what goes inside, so a picture that is hidden does not count)
-  if (inside && part && holdsCroppedPicture(part)) { inside = null; note = ' without the drawing inside (it has a cropped picture, kept whole in the drawing)'; }
   const recorded = type === SVG || type === EMF || type === EPS ? items() : null;
   const target = await saveFileDialog(withExtension(name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
