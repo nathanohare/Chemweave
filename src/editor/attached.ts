@@ -116,11 +116,14 @@ function bondToken(b: Bond, from: number): string {
   return b.display === 'hydrogen' ? `${b.order}h` : b.display === 'ionic' ? `${b.order}i` : `${b.order}`;
 }
 
+/** The most rounds atomRanks refines its ranks by (stereoSig takes 6). */
+const RANK_ROUNDS = 24;
+
 /**
  * Each atom of a structure told apart by what it is and where it sits: its own token refined by
- * its neighbours' and the bonds to them, round after round until no more atoms are told apart
- * (Morgan's method, J. Chem. Doc. 1965, 5, 107), without ids or positions. A neighbour outside
- * the structure counts as '?'. So o- and m-xylene, or a dative bond turned round, differ.
+ * its neighbours' and the bonds to them, round after round until no more atoms are told apart or
+ * RANK_ROUNDS rounds have gone (Morgan's method, J. Chem. Doc. 1965, 5, 107), without ids or
+ * positions. A neighbour outside the structure counts as '?'. So o- and m-xylene, or a dative bond turned round, differ.
  */
 function atomRanks(doc: Doc, atoms: Set<number>): Map<number, string> {
   let rank = new Map<number, string>();
@@ -135,7 +138,10 @@ function atomRanks(doc: Doc, atoms: Set<number>): Map<number, string> {
     links.set(id, out);
   }
   let classes = new Set(rank.values()).size;
-  for (let round = 0; round < rank.size; round++) {
+  // (at most RANK_ROUNDS rounds, so atoms are told apart by what is up to that many bonds away:
+  // a long chain would otherwise take one round for every two atoms, and this is worked out
+  // after every change)
+  for (let round = 0; round < Math.min(rank.size, RANK_ROUNDS); round++) {
     const next = new Map<number, string>();
     for (const [id, t] of rank) next.set(id, hashText(`${t}(${links.get(id)!.map((l) => `${l.o}${rank.get(l.n) ?? '?'}`).sort().join(',')})`));
     const now = new Set(next.values()).size;
@@ -168,7 +174,9 @@ function sigOf(doc: Doc, atoms: Set<number>, rank: Map<number, string>, more: re
       if (!bd) continue;
       orders.push(bondToken(bd, id));
       if (bd.a1 !== id) continue;
-      parts.push(`${r}~${rank.get(bd.a2) ?? '?'}~${bondToken(bd, id)}`);
+      // (ends in order, so a bond drawn the other way round is the same; a dative bond's token says its way)
+      const v = rank.get(bd.a2) ?? '?';
+      parts.push(`${bd.display === 'dative' || r < v ? `${r}~${v}` : `${v}~${r}`}~${bondToken(bd, id)}`);
     }
     parts.push(`${r}/${orders.sort().join(',')}`);
   }

@@ -52,7 +52,7 @@ import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { extractDrawing, insertDrawing } from '../io/clipboard';
-import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
+import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
 import { applySchemePlan, planCleanUp } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
@@ -3931,17 +3931,24 @@ export class Editor {
       // label for more, none for none), so the signs drawn always say the atom's charge
       if (atom && circled && atom.charge) {
         applyCharge(doc, atom.id, atom.charge + (kind === 'CirclePlus' ? 1 : -1), true, () => at);
+        // (the sign that shows it now, if any, is selected, as a symbol placed is)
+        for (const sg of ownSymbols(doc, doc.atoms.get(atom.id)!, CHARGE_SIGNS)) this.sel.shapes.add(sg.id);
         return;
       }
       // a radical cation or anion on an atom that already has a charge: the atom becomes a radical
       // and its charge changes by one; a charge of one is shown by the •+ or •− (its sign the new
-      // charge's), any other by a plain radical dot with the charge in the label
+      // charge's) alone, any other by one plain radical dot with the charge in the label
       if (atom && (kind === 'RadicalCation' || kind === 'RadicalAnion') && atom.charge) {
         const charge = atom.charge + (kind === 'RadicalCation' ? 1 : -1);
         applyCharge(doc, atom.id, charge, false, () => at);
+        const now = doc.atoms.get(atom.id)!;
         const one = Math.abs(charge) === 1;
+        const shown = ownSymbols(doc, now, one ? RADICAL_IONS : ['Electron']);
+        // (a •+ or •− shows the radical and the charge: no other sign or dot of the atom's stays)
+        if (one) for (const sg of [...ownSymbols(doc, now, CHARGE_SIGNS), ...(shown.length ? [] : ownSymbols(doc, now, ['Electron']))]) doc.removeShape(sg.id);
         const box = one ? { x1: at.x - 1.5, y1: at.y, x2: at.x + 1.5, y2: at.y } : { x1: at.x, y1: at.y, x2: at.x, y2: at.y };
-        this.sel.shapes.add(doc.addShape({ kind: 'symbol', symbol: one ? (charge > 0 ? 'RadicalCation' : 'RadicalAnion') : 'Electron', ...box }).id);
+        if (shown.length) for (const sg of shown) this.sel.shapes.add(sg.id);
+        else this.sel.shapes.add(doc.addShape({ kind: 'symbol', symbol: one ? (charge > 0 ? 'RadicalCation' : 'RadicalAnion') : 'Electron', ...box }).id);
         doc.updateAtom(atom.id, { radical: 'doublet', ...(one ? { hideCharge: true } : {}) });
         return;
       }
@@ -6385,7 +6392,7 @@ export class Editor {
   reactionRoles(arrowId: number): StepRoles | null {
     const r = this.doc.arrows.get(arrowId);
     // (an energy diagram's axis is an arrow, not a reaction step; nor is an MO diagram's or a torsion chart's)
-    if (!r || !isReactionArrow(r) || chartArrow(this.doc, arrowId)) return null;
+    if (!r || !isStepArrow(this.doc, r)) return null;
     const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength);
     // (only a row's first arrow, with nothing before it, can go on from the row above: the rest
     // need no other step, so one selected arrow doesn't work out every step in the drawing)
@@ -6976,7 +6983,7 @@ export class Editor {
       // the nearest reaction arrow, within four bond lengths of the things
       let best: { id: number; d: number } | null = null;
       for (const r of this.doc.arrows.values()) {
-        if (!isReactionArrow(r)) continue;
+        if (!isStepArrow(this.doc, r)) continue;
         const d = away(r);
         if (d <= 4 * bond && (!best || d < best.d)) best = { id: r.id, d };
       }
@@ -7009,7 +7016,7 @@ export class Editor {
   /** What a click at p would add: a reaction arrow, or a structure, caption or picture. */
   private linkTokenAt(p: Vec): { arrow: number } | { item: Item } | null {
     const h = this.hitTestNow(p);
-    if (h?.kind === 'arrow') { const r = this.doc.arrows.get(h.id); return r && isReactionArrow(r) ? { arrow: h.id } : null; }
+    if (h?.kind === 'arrow') { const r = this.doc.arrows.get(h.id); return r && isStepArrow(this.doc, r) ? { arrow: h.id } : null; }
     const find = this.schemeFinder();
     const ref = h?.kind === 'atom' ? 'a' + h.id : h?.kind === 'bond' ? 'a' + this.doc.bonds.get(h.id)?.a1 : h?.kind === 'caption' ? 'c' + h.id : h?.kind === 'shape' ? 's' + h.id : null;
     const it = ref ? find(ref) : this.schemeItems().find((x) => x.atoms.length && p.x >= x.box.x1 && p.x <= x.box.x2 && p.y >= x.box.y1 && p.y <= x.box.y2);
@@ -7658,6 +7665,10 @@ export class Editor {
         let at = id;
         doc.edit(a.attach ? 'Remove Attachment Point' : 'Attachment Point', () => { at = this.putAttachPoint(id, a.attach ? null : 'Numbered'); });
         this.lastEdited = at;
+        // (the point is selected, as Attachment Point selects it, and the keys go on from it, as
+        // after the bond keys: pressed again, the key takes it away)
+        this.selectOnly({ kind: 'atom', id: at });
+        if (doc.atoms.has(at)) this.setKeyHot({ kind: 'atom', id: at });
         this.changed();
         return true;
       }
@@ -8279,7 +8290,7 @@ export class Editor {
   private offerArrowText(): void {
     const id = [...this.sel.arrows][0];
     const r = id !== undefined ? this.doc.arrows.get(id) : undefined;
-    if (!r || !takesHelpers(r) || !schemePrefs.helpers) return;
+    if (!r || !takesHelpers(r, this.doc) || !schemePrefs.helpers) return;
     const until = performance.now() + Editor.HELPER_TIME;
     this.freshArrow = { id: r.id, until };
     setTimeout(() => { if (this.freshArrow?.until === until) { this.freshArrow = null; this.requestOverlay(); } }, Editor.HELPER_TIME + 20);
@@ -8306,7 +8317,7 @@ export class Editor {
     if (!schemePrefs.helpers || this.captionEd || this.textFirst && this.tool.kind !== 'arrow') return null;
     const L = this.doc.style.bondLength;
     for (const r of this.doc.arrows.values()) {
-      if (!takesHelpers(r)) continue;
+      if (!takesHelpers(r, this.doc)) continue;
       const fresh = this.freshArrow?.id === r.id;
       const shown = (s: ArrowSide) => fresh || this.helperHover?.id === r.id && this.helperHover.side === s;
       for (const side of ARROW_SIDES) {
@@ -8327,10 +8338,10 @@ export class Editor {
     const boxes: Rect[] = [];
     const f = this.freshArrow;
     const fr = f && performance.now() < f.until ? this.doc.arrows.get(f.id) : undefined;
-    if (fr && takesHelpers(fr)) for (const side of ARROW_SIDES) if (this.sidesFree(fr)[side]) boxes.push(helperBox(this.doc, fr, side, this.measure(), this.schemeItems()));
+    if (fr && takesHelpers(fr, this.doc)) for (const side of ARROW_SIDES) if (this.sidesFree(fr)[side]) boxes.push(helperBox(this.doc, fr, side, this.measure(), this.schemeItems()));
     const h = this.helperHover;
     const hr = h ? this.doc.arrows.get(h.id) : undefined;
-    if (h && hr && hr !== fr && takesHelpers(hr) && this.sidesFree(hr)[h.side]) boxes.push(helperBox(this.doc, hr, h.side, this.measure(), this.schemeItems()));
+    if (h && hr && hr !== fr && takesHelpers(hr, this.doc) && this.sidesFree(hr)[h.side]) boxes.push(helperBox(this.doc, hr, h.side, this.measure(), this.schemeItems()));
     if (!boxes.length) return;
     ctx.save();
     ctx.strokeStyle = colour;
@@ -8381,7 +8392,7 @@ export class Editor {
   /** The text above and below a reaction arrow and its Results line (the side panel's fields), as plain text, with how each lines up. */
   arrowSideText(id: number): (Record<ArrowSide, string> & { align: Record<ArrowSide, 'left' | 'center' | 'right'> }) | null {
     const r = this.doc.arrows.get(id);
-    if (!r || !isReactionArrow(r)) return null;
+    if (!r || !isStepArrow(this.doc, r)) return null;
     const t = arrowTexts(this.doc, this.measure(), r, this.schemeItems());
     const one = (cs: Caption[]) => (cs[0] ? plainText(cs[0].runs) : '');
     const align = { above: sideAlign(this.doc, r, 'above', t.above), below: sideAlign(this.doc, r, 'below', t.below), results: sideAlign(this.doc, r, 'results', t.results) };
@@ -8420,19 +8431,19 @@ export class Editor {
   }
 
   /** Show or hide the dashed text guides on the selected arrows (null: as usual, only on plain reaction arrows). */
-  setArrowGuides(ids: number[], on: boolean | null, byDefault?: (r: Arrow) => boolean): void {
+  setArrowGuides(ids: number[], on: boolean | null, byDefault?: (r: Arrow, doc: Doc) => boolean): void {
     this.doc.edit(on === false ? 'Hide Text Guides' : on === true ? 'Show Text Guides' : 'Reset Text Guides', () => {
       for (const id of ids) {
         const r = this.doc.arrows.get(id);
         if (!r) continue;
         const look = { ...r.textLook };
         // (an arrow that shows them or not by default anyway is put back to its default, each arrow on its own)
-        if (on === null || (byDefault && byDefault(r) === on)) delete look.guides; else look.guides = on;
+        if (on === null || (byDefault && byDefault(r, this.doc) === on)) delete look.guides; else look.guides = on;
         this.doc.updateArrow(id, { textLook: Object.keys(look).length ? look : undefined });
       }
     });
     // shown at once, as a new arrow's are
-    if (on && ids.length === 1) { const r = this.doc.arrows.get(ids[0]); if (r && takesHelpers(r)) { const until = performance.now() + Editor.HELPER_TIME; this.freshArrow = { id: r.id, until }; setTimeout(() => { if (this.freshArrow?.until === until) { this.freshArrow = null; this.requestOverlay(); } }, Editor.HELPER_TIME + 20); } }
+    if (on && ids.length === 1) { const r = this.doc.arrows.get(ids[0]); if (r && takesHelpers(r, this.doc)) { const until = performance.now() + Editor.HELPER_TIME; this.freshArrow = { id: r.id, until }; setTimeout(() => { if (this.freshArrow?.until === until) { this.freshArrow = null; this.requestOverlay(); } }, Editor.HELPER_TIME + 20); } }
     this.changed();
   }
 
@@ -10179,6 +10190,11 @@ function sameHit(a: Hit, b: Hit): boolean {
 
 export { MERGE_FRACTION, atomAt };
 
+/** The symbols that show a charge of one: circled, or a + or − moved off a label. */
+const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
+/** The radical cation and anion symbols. */
+const RADICAL_IONS = ['RadicalCation', 'RadicalAnion'];
+
 /**
  * Give an atom a charge, inside an edit. A charge of one goes in a circle (a ⊕ or ⊖ symbol at
  * `spot`, with the label leaving the sign out) when `circled` is chosen or the atom's charge is
@@ -10187,11 +10203,12 @@ export { MERGE_FRACTION, atomAt };
 export function applyCharge(doc: Doc, id: number, charge: number, circled: boolean, spot: (a: Atom, size: number) => Vec): void {
   const a = doc.atoms.get(id);
   if (!a) return;
-  const near = circledChargesOf(doc, a);
+  // (the atom's own signs: one beside a neighbour, nearer it, is the neighbour's and stays)
+  const near = ownSymbols(doc, a, CHARGE_SIGNS);
   // a radical cation's or anion's •+ or •− shows the charge too: with a charge of one it takes the
   // new sign where it is; with any other it gives way to a plain radical dot in the same place
   // (the atom stays a radical) and the charge shows in the label
-  const ions = a.hideCharge ? radicalIonsOf(doc, a) : [];
+  const ions = a.hideCharge ? ownSymbols(doc, a, RADICAL_IONS) : [];
   if (ions.length && Math.abs(charge) === 1) {
     for (const s of ions) doc.updateShape(s.id, { symbol: charge > 0 ? 'RadicalCation' : 'RadicalAnion' });
     for (const s of near) doc.removeShape(s.id);
@@ -10263,15 +10280,22 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   const ion = s.symbol === 'RadicalCation' || s.symbol === 'RadicalAnion';
   const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
   const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  // (a radical-ion symbol is its atom's whatever the charge now: one placed on an atom that had
-  // the other charge left it neutral, and taking it away gives that charge back with the radical)
-  const shows = (a: Atom) => (a.hideCharge && Math.sign(a.charge) === sign) || (ion && !!a.radical && a.charge === 0);
-  const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => shows(a) && (!ion || !!a.radical)).sort((p, q) => dist(p, c) - dist(q, c))[0];
-  if (!owner || !shows(owner)) return;
+  // the atom whose charge the sign shows (the nearest); failing that, for a radical-ion symbol, a
+  // radical whose charge is not of the sign's kind: in a drawing made before a radical ion placed
+  // on a charged atom was drawn as the + and − keys draw the new charge, the •+ or •− stayed
+  // whatever charge it left (an anion made neutral, −2 made −1), and taking it away gives the
+  // charge it took back
+  const showsCharge = (a: Atom) => !!a.hideCharge && Math.sign(a.charge) === sign;
+  const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign;
+  const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c));
+  const owner = pinned ? (showsCharge(pinned) || leftNeutral(pinned) ? pinned : undefined)
+    : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
+  if (!owner) return;
   const charge = owner.charge - sign;
-  const left = circledChargesOf(doc, owner).length + radicalIonsOf(doc, owner).length;
+  // (the atom's own signs and dots: a neighbour's, nearer it, show the neighbour's)
+  const left = ownSymbols(doc, owner, CHARGE_SIGNS).length + ownSymbols(doc, owner, RADICAL_IONS).length;
   // the radical goes too, unless another dot or radical-ion symbol still shows one
-  const dots = ion && !radicalIonsOf(doc, owner).length && !radicalDotsOf(doc, owner).length;
+  const dots = ion && !ownSymbols(doc, owner, [...RADICAL_IONS, 'Electron']).length;
   doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined, ...(dots ? { radical: undefined } : {}) });
 }
 

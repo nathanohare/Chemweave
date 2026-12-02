@@ -6,7 +6,7 @@
 // steps, mechanism arrows that bend the way the pointer swings, atoms that don't join multicentre
 // points or move with a picked frame into others, and the . key placed as the Attachment Point command.
 
-import { beforeAll, describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, type Atom } from '../src/model';
 import { Editor, removeShapeAndCharge } from '../src/editor/editor';
@@ -18,6 +18,9 @@ import { sheetTurn, stillMeans, type PerspectiveHost } from '../src/editor/persp
 import { toMolfile } from '../src/chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
 import { planCleanUp } from '../src/chem/scheme-layout';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { ENERGY_DEFAULTS } from '../src/design/energy';
+import { plainReactionArrow } from '../src/chem/arrow-text';
 import { POINTS } from '../src/editor/arrange';
 import { arcCenter, angleOf, fromAngle, add, sub } from '../src/geom';
 
@@ -93,6 +96,41 @@ describe('descriptor signatures', () => {
     expect(structureSig(o.doc, o.ids)).not.toBe(structureSig(m.doc, m.ids));
     // the same structure built again is the same
     expect(structureSig(o.doc, o.ids)).toBe(structureSig(xylene([1, 2]).doc, o.ids));
+    // p-xylene (1,4-) too, and 1,2,3- and 1,2,4-trimethylbenzene (hemimellitene and
+    // pseudocumene), isomers with the same atoms and bonds (same source)
+    const p = xylene([1, 4]);
+    expect(new Set([o, m, p].map((x) => structureSig(x.doc, x.ids))).size).toBe(3);
+    const t3 = xylene([1, 2, 3]), t4 = xylene([1, 2, 4]);
+    expect(structureSig(t3.doc, t3.ids)).not.toBe(structureSig(t4.doc, t4.ids));
+  });
+
+  it('are the same with a bond drawn the other way round', () => {
+    // ethanol, C–C–O, its C–C bond drawn from either end
+    const build = (flip: boolean) => {
+      const doc = new Doc();
+      doc.edit('Build', () => {
+        const c1 = doc.addAtom(0, 0).id, c2 = doc.addAtom(12.5, 7.2).id, o = doc.addAtom(25, 0, 8).id;
+        doc.updateAtom(o, { label: 'OH' });
+        doc.addBond(flip ? c2 : c1, flip ? c1 : c2);
+        doc.addBond(c2, o);
+      });
+      return { doc, ids: new Set(doc.atoms.keys()) };
+    };
+    const p = build(false), q = build(true);
+    expect(structureSig(p.doc, p.ids)).toBe(structureSig(q.doc, q.ids));
+  });
+
+  it('of a long chain are quick to work out', () => {
+    // a chain of 2000 carbons, drawn atom by atom (as a polymer might be)
+    const doc = new Doc();
+    doc.edit('Build', () => {
+      let last = doc.addAtom(0, 0).id;
+      for (let i = 1; i < 2000; i++) { const a = doc.addAtom(i * 12.5, i % 2 ? 7.2 : 0).id; doc.addBond(last, a); last = a; }
+    });
+    const ids = new Set(doc.atoms.keys());
+    const t0 = performance.now();
+    descriptorSig(doc, ids, POINTS, [], true);
+    expect(performance.now() - t0).toBeLessThan(1000);
   });
 
   it('tell a dative bond turned round', () => {
@@ -114,6 +152,15 @@ describe('descriptor signatures', () => {
     // a ring atom with a methyl and one without, in brackets with the same label and counts
     const group = (inner: number): RepeatGroup => ({ label: undefined as never, other: undefined as never, text: 'n', count: null, poly: [], spines: [], inner: [inner], crossing: [] });
     expect(descriptorSig(doc, ids, POINTS, [group(all[0])])).not.toBe(descriptorSig(doc, ids, POINTS, [group(all[1])]));
+  });
+
+  it('tell which bonds a repeat bracket crosses', () => {
+    const { doc, ids } = xylene([1, 3]);
+    // the first ring atom (with a methyl) in brackets that cross its bond to the methyl, or its
+    // bond to the next ring atom: the same atoms held, the same number of bonds crossed
+    const ring = [...ids].slice(0, 6), me = [...ids][6];
+    const group = (out: number): RepeatGroup => ({ label: undefined as never, other: undefined as never, text: 'n', count: null, poly: [], spines: [], inner: [ring[0]], crossing: [{ bond: doc.bondBetween(ring[0], out)!.id, inner: ring[0] }] as never });
+    expect(descriptorSig(doc, ids, POINTS, [group(me)])).not.toBe(descriptorSig(doc, ids, POINTS, [group(ring[1])]));
   });
 
   it('take up a signature saved the older way while the structure is as it was', () => {
@@ -195,12 +242,61 @@ describe('a circled charge clicked on an atom with a charge', () => {
     expect(signs(doc)).toEqual([]);
   });
 
+  it('selects the sign it leaves', () => {
+    const { doc, ed, id } = chargedN(2);
+    priv(ed).placeSymbol('CircleMinus', { kind: 'atom', id }, { x: 100, y: 100 });
+    expect(doc.atoms.get(id)!.charge).toBe(1);
+    const sign = [...doc.shapes.values()].find((x) => x.symbol === 'CirclePlus');
+    expect([...ed.sel.shapes]).toEqual([sign!.id]);
+  });
+
+  it('leaves a neighbour\'s sign beside it alone', () => {
+    const { doc, ed, id } = chargedN(1);
+    let o = 0, minus = 0;
+    doc.edit('Build', () => {
+      // N⊕–O⊖, as in a nitro group drawn with circled charges, O's sign within reach of N
+      doc.updateAtom(id, { hideCharge: true });
+      doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: 92, y1: 90, x2: 96.5, y2: 94.5 });
+      o = doc.addAtom(114.4, 100, 8).id;
+      doc.updateAtom(o, { label: 'O', charge: -1, hideCharge: true });
+      doc.addBond(id, o);
+      minus = doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: 106.75, y1: 91.75, x2: 111.25, y2: 96.25 }).id;
+    });
+    priv(ed).placeSymbol('CirclePlus', { kind: 'atom', id }, { x: 100, y: 100 });
+    expect(doc.atoms.get(id)!.charge).toBe(2);
+    expect(doc.shapes.has(minus)).toBe(true);
+    expect(doc.atoms.get(o)!.charge).toBe(-1);
+  });
+
   it('and a radical cation on an anion leaves a neutral radical, its dot drawn', () => {
     const { doc, ed, id } = chargedN(-1);
     priv(ed).placeSymbol('RadicalCation', { kind: 'atom', id }, { x: 100, y: 100 });
     const a = doc.atoms.get(id)!;
     expect(a.charge).toBe(0);
     expect(a.radical).toBe('doublet');
+    expect(signs(doc)).toEqual(['Electron']);
+  });
+
+  it('and a radical anion on +2 shown by two circled signs shows +1 once', () => {
+    const { doc, ed, id } = chargedN(2);
+    doc.edit('Build', () => {
+      doc.updateAtom(id, { hideCharge: true });
+      doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: 92, y1: 90, x2: 96.5, y2: 94.5 });
+      doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: 103.5, y1: 90, x2: 108, y2: 94.5 });
+    });
+    priv(ed).placeSymbol('RadicalAnion', { kind: 'atom', id }, { x: 100, y: 100 });
+    expect(doc.atoms.get(id)!.charge).toBe(1);
+    expect(signs(doc)).toEqual(['RadicalCation']);
+  });
+
+  it('and a radical cation on a radical cation leaves one dot', () => {
+    const { doc, ed, id } = chargedN(1);
+    doc.edit('Build', () => {
+      doc.updateAtom(id, { hideCharge: true, radical: 'doublet' });
+      doc.addShape({ kind: 'symbol', symbol: 'RadicalCation', x1: 98.5, y1: 92, x2: 101.5, y2: 92 });
+    });
+    priv(ed).placeSymbol('RadicalCation', { kind: 'atom', id }, { x: 100, y: 100 });
+    expect(doc.atoms.get(id)!.charge).toBe(2);
     expect(signs(doc)).toEqual(['Electron']);
   });
 });
@@ -221,6 +317,43 @@ describe('deleting a radical-ion sign that left its atom neutral', () => {
     expect(a.charge).toBe(-1);
     expect(a.hideCharge).toBeFalsy();
   });
+
+  it('gives back the charge it took from a −2 atom', () => {
+    // (as an earlier version left a •+ placed on a dianion: −1, shown by the •+)
+    const doc = new Doc();
+    let id = 0, s = 0;
+    doc.edit('Build', () => {
+      const a = doc.addAtom(100, 100, 7);
+      doc.updateAtom(a.id, { label: 'N', radical: 'doublet', charge: -1, hideCharge: true });
+      id = a.id;
+      s = doc.addShape({ kind: 'symbol', symbol: 'RadicalCation', x1: 104.5, y1: 92, x2: 107.5, y2: 92 }).id;
+    });
+    doc.edit('Delete', () => removeShapeAndCharge(doc, s));
+    const a = doc.atoms.get(id)!;
+    expect(a.charge).toBe(-2);
+    expect(a.hideCharge).toBeFalsy();
+    expect(a.radical).toBeUndefined();
+  });
+
+  it('takes the charge from the atom it shows, not a neutral radical nearer it', () => {
+    const doc = new Doc();
+    let n = 0, c = 0, s = 0;
+    doc.edit('Build', () => {
+      // a radical cation N•+ bonded to a neutral radical carbon, its sign nearer the carbon
+      const a = doc.addAtom(100, 100, 7);
+      doc.updateAtom(a.id, { label: 'N', radical: 'doublet', charge: 1, hideCharge: true });
+      n = a.id;
+      c = doc.addAtom(114.4, 100).id;
+      doc.updateAtom(c, { radical: 'doublet' });
+      doc.addBond(n, c);
+      s = doc.addShape({ kind: 'symbol', symbol: 'RadicalCation', x1: 106.5, y1: 96, x2: 109.5, y2: 96 }).id;
+    });
+    doc.edit('Delete', () => removeShapeAndCharge(doc, s));
+    expect(doc.atoms.get(n)!.charge).toBe(0);
+    expect(doc.atoms.get(n)!.radical).toBeUndefined();
+    expect(doc.atoms.get(c)!.charge).toBe(0);
+    expect(doc.atoms.get(c)!.radical).toBe('doublet');
+  });
 });
 
 describe('a preview on a page of its own', () => {
@@ -237,6 +370,13 @@ describe('a preview on a page of its own', () => {
     expect(own!.id).toBe(first);
     // a carbon in a chain has no label box
     expect(ed.pageMeasure(tmp).atomBoxes(own!)).toEqual([]);
+  });
+
+  it('is what an energy diagram\'s preview is laid out with', () => {
+    const { ed } = setup();
+    const spy = vi.spyOn(ed, 'pageMeasure');
+    const out = ed.energyPreview({ ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 200, h: 120, paths: [{ name: 'A', color: '#000000', points: [{ label: 'X', g: 0 }, { label: 'Y', g: 10 }] }], brackets: [] });
+    expect(spy).toHaveBeenCalledWith(out.doc);
   });
 });
 
@@ -269,6 +409,21 @@ describe('an arrow of a chart drawn in a frame', () => {
     const { ed } = setup(doc);
     expect(ed.reactionRoles(arrow)).toBeNull();
     expect(ed.sequenceRoles(arrow)).toBeNull();
+  });
+
+  it('has no step in a CDXML file, nor the side panel\'s arrow text', () => {
+    const { doc, arrow } = step();
+    // (the same arrow on its own is a step, and has the fields)
+    expect(writeCdxml(doc)).toContain('<step');
+    expect(setup(doc).ed.arrowSideText(arrow)).not.toBeNull();
+    doc.edit('Chart', () => {
+      doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: -10, x2: 1, y2: 10, filled: false, lineWidth: 0, color: '#000000', frame: { atoms: [], captions: [], arrows: [arrow], shapes: [], padX: 0, padY: 0 }, torsion: {} as never });
+    });
+    expect(writeCdxml(doc)).not.toContain('<step');
+    expect(setup(doc).ed.arrowSideText(arrow)).toBeNull();
+    // nor does it show text guides by default
+    expect(plainReactionArrow(doc.arrows.get(arrow)!)).toBe(true);
+    expect(plainReactionArrow(doc.arrows.get(arrow)!, doc)).toBe(false);
   });
 });
 
@@ -309,6 +464,21 @@ describe('dragging an atom', () => {
     expect(doc.atoms.has(a)).toBe(true);
     expect(doc.atoms.has(m)).toBe(true);
   });
+
+  it('that only moves with the chart frame round it does not join another atom', () => {
+    const { doc, ed, drag } = setup();
+    let a = 0, b = 0;
+    doc.edit('Build', () => {
+      // a torsional energy chart's sawhorse atom (pressed, it picks the chart) and an atom outside
+      a = doc.addAtom(100, 100).id;
+      b = doc.addAtom(160, 100).id;
+      doc.addShape({ kind: 'geo', geo: 'rect', x1: 80, y1: 80, x2: 120, y2: 120, filled: false, lineWidth: 0, color: '#000000', frame: { atoms: [a], captions: [], arrows: [], shapes: [], padX: 0, padY: 0 }, torsion: {} as never });
+    });
+    drag(doc.atoms.get(a)!, doc.atoms.get(b)!);
+    expect(ed.sel.atoms.has(a)).toBe(false);
+    expect(doc.atoms.has(a)).toBe(true);
+    expect(doc.atoms.has(b)).toBe(true);
+  });
 });
 
 describe('the . key', () => {
@@ -325,6 +495,10 @@ describe('the . key', () => {
     expect(a.z).toBe(6);
     const point = doc.neighbors(ring[0]).find((n) => n.attach);
     expect(point?.attach).toBe('Unspecified');
+    // the new point is selected, as the command selects it, and the keys go on from it (so .
+    // again takes it away, not another point)
+    expect([...ed.sel.atoms]).toEqual([point!.id]);
+    expect(priv(ed).keyHot).toEqual({ kind: 'atom', id: point!.id });
     expect(doc.atoms.size).toBe(7);
     // one step to undo
     doc.undo();

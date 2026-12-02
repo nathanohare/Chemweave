@@ -338,10 +338,15 @@ export function chartArrow(doc: Doc, arrowId: number): boolean {
   return false;
 }
 
+/** A reaction arrow (isReactionArrow) that is not part of a chart drawn in a frame (chartArrow): one that can be a reaction step. */
+export function isStepArrow(doc: Doc, r: Arrow): boolean {
+  return isReactionArrow(r) && !chartArrow(doc, r.id);
+}
+
 /** Every reaction arrow in the drawing, with its roles (a row's first arrow continuing from the row above). */
 export function reactionSteps(doc: Doc, items: Item[]): { arrow: Arrow; roles: StepRoles }[] {
   const all: { arrow: Arrow; roles: StepRoles }[] = [];
-  for (const r of doc.arrows.values()) if (isReactionArrow(r) && !chartArrow(doc, r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength) });
+  for (const r of doc.arrows.values()) if (isStepArrow(doc, r)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength) });
   linkRows(all, items, doc.style.bondLength);
   return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
 }
