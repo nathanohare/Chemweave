@@ -67,7 +67,7 @@ export class ChartGallery {
     } else {
       // (nothing in the selection, a blank sheet with everything selected say: example numbers,
       // never a chart of every row and column)
-      const used = s.clip(R);
+      const used = s.chartableIn(R);
       if (!used) return null;
       R = used;
     }

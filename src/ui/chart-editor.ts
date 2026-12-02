@@ -62,8 +62,7 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
 function chartsWhole(c: Chart, s: Sheet): boolean {
   // (a fitted line is a setting of the series, not which cells it charts: a chart with one still
   // takes new rows; chartFromRange makes none)
-  const cells = (x: Chart): Chart => ({ ...x, series: x.series.map(({ fit: _fit, ...rest }) => rest) });
-  return sameChartData(cells(c), chartFromRange(s, usedBlock(s), c.kind));
+  return sameChartData(c, chartFromRange(s, usedBlock(s), c.kind), () => '');
 }
 
 /** What a box charts and how, leaving out its size (which the page owns: dragging the chart's corners). */
@@ -501,7 +500,8 @@ class ChartPane {
         rows.push(out.join('\t'));
       }
       // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
-      void navigator.clipboard?.writeText(rows.length ? rows.join('\n') + '\n' : '').catch(() => {});
+      this.copied = rows.length ? rows.join('\n') + '\n' : '';
+      void navigator.clipboard?.writeText(this.copied).catch(() => {});
       if (k === 'x') wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
       return true;
     }
@@ -509,12 +509,16 @@ class ChartPane {
     return false;
   }
 
+  /** The text this pane's last Copy or Cut wrote (null: none yet). */
+  private copied: string | null = null;
+
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
-    // (text with no tab may be split at commas or semicolons, pasted from a CSV file say; a cell
-    // copied here with one in it is in quotes: paneCopyText)
-    const rows = parseDelimited(text, 'auto');
+    // (text with no tab may be split at commas or semicolons, pasted from a CSV file say; but text
+    // this pane's Copy wrote is split at tabs only, so a cell with a comma pastes back as one)
+    const eol = (t: string) => t.replace(/\r\n?/g, '\n');
+    const rows = parseDelimited(text, this.copied !== null && eol(text) === eol(this.copied) ? '\t' : 'auto');
     if (!rows.length) return;
     let width = 0;
     for (const x of rows) width = Math.max(width, x.length);
@@ -563,11 +567,10 @@ export const chartPoints = (c: Chart): { w: number; h: number } => ({ w: c.w / P
 
 /**
  * A cell's text as the Chart Pane's Copy writes it: in double quotes (its own doubled) when it holds
- * a tab, a line break, a comma or semicolon (which a paste of text with no tab splits at) or starts
- * with a quote, so it pastes back as one cell.
+ * a tab or a line break or starts with a quote, as Excel's copy does, so it pastes back as one cell.
  */
 export function paneCopyText(t: string): string {
-  return /[\t\n\r,;]/.test(t) || t.startsWith('"') ? `"${t.replace(/"/g, '""')}"` : t;
+  return /[\t\n\r]/.test(t) || t.startsWith('"') ? `"${t.replace(/"/g, '""')}"` : t;
 }
 
 /** The cells the Chart Pane's Copy and Cut take: as the sheet's own Copy (copyRange). */

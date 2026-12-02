@@ -264,36 +264,46 @@ export function usesChemistry(formula: string): boolean {
   return CHEM_FUNCTION.test(formula.replace(/"(?:[^"]|"")*"/g, '""'));
 }
 
-/** The names a formula uses (defined names, and LAMBDA names called as functions), in capitals. */
-function namesUsed(formula: string): string[] {
+/**
+ * The names a formula uses (defined names, and LAMBDA names called as functions), in capitals.
+ * `loose` when the formula couldn't be read and every word was taken instead.
+ */
+function namesUsed(formula: string): { names: string[]; loose: boolean } {
   try {
     const tokens = tokenize(formula);
-    // (a LET variable or LAMBDA parameter is the formula's own, not a defined name of that spelling)
-    const own = new Set<string>();
-    const open: { fn: string; arg: number }[] = [];
+    // (a LET variable or LAMBDA parameter is the formula's own only inside its LET or LAMBDA, from
+    // the argument after its value (LET) or after it (LAMBDA): elsewhere the spelling is a defined name)
+    const open: { fn: string; arg: number; own: Map<string, number> }[] = [];
+    const used: string[] = [];
+    const bare = (v: unknown) => String(v).toUpperCase().replace(/^_XLPM\./, '');
+    const local = (n: string) => open.some((f) => { const at = f.own.get(n); return at != null && f.arg > at + (f.fn === 'LET' ? 1 : 0); });
     let pendingFn = '';
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
-      if (t.t === 'fn') { pendingFn = String(t.v).toUpperCase().replace(/^_XLFN\./, '').replace(/^_XLPM\./, ''); continue; }
-      if (t.t === '(' || t.t === '{') { open.push({ fn: t.t === '(' ? pendingFn : '{', arg: 0 }); pendingFn = ''; continue; }
+      if (t.t === 'ws') continue;
+      if (t.t === 'fn') { pendingFn = String(t.v).toUpperCase().replace(/^_XLFN\./, ''); used.push(String(t.v).toUpperCase()); continue; }
+      if (t.t === '(' || t.t === '{') { open.push({ fn: t.t === '(' ? pendingFn : '{', arg: 0, own: new Map() }); pendingFn = ''; continue; }
       pendingFn = '';
       if (t.t === ')' || t.t === '}') { open.pop(); continue; }
       if (t.t === ',') { const top = open[open.length - 1]; if (top) top.arg++; continue; }
       if (t.t !== 'name') continue;
+      const n = bare(t.v);
       const top = open[open.length - 1];
-      if (!top) continue;
       // (the name alone in its argument: the next token, past spaces, ends the argument)
       let j = i + 1;
       while (tokens[j]?.t === 'ws') j++;
-      const alone = tokens[j]?.t === ',';
+      let k = i - 1;
+      while (tokens[k]?.t === 'ws') k--;
+      const alone = tokens[j]?.t === ',' && (tokens[k]?.t === ',' || tokens[k]?.t === '(');
       // LET(name1, value1, name2, value2, …, result); LAMBDA(param1, param2, …, body)
-      if (alone && ((top.fn === 'LET' && top.arg % 2 === 0) || top.fn === 'LAMBDA')) own.add(String(t.v).toUpperCase().replace(/^_XLPM\./, ''));
+      if (top && alone && ((top.fn === 'LET' && top.arg % 2 === 0) || top.fn === 'LAMBDA')) { top.own.set(n, top.arg); continue; }
+      if (!local(n)) used.push(String(t.v).toUpperCase());
     }
-    return tokens.flatMap((t) => (t.t === 'name' || t.t === 'fn' ? [String(t.v).toUpperCase()] : [])).filter((n) => !own.has(n.replace(/^_XLPM\./, '')));
+    return { names: used, loose: false };
   } catch {
     // a formula this program can't read (a name with its sheet, Data!Loc): every word outside its
     // text strings, so a chemistry name in it is still found
-    return (formula.replace(/"(?:[^"]|"")*"/g, '').match(/[A-Za-z_\\][\w.]*/g) ?? []).map((w) => w.toUpperCase());
+    return { names: (formula.replace(/"(?:[^"]|"")*"/g, '').match(/[A-Za-z_\\][\w.]*/g) ?? []).map((w) => w.toUpperCase()), loose: true };
   }
 }
 
@@ -308,14 +318,24 @@ export function chemistryTest(book: Workbook): (formula: string, sheet?: Sheet) 
   const has = new Set(book.names.map((n) => `${scope(n.sheet)}|${n.name.toUpperCase()}`));
   const which = (name: string, sheet: Sheet | undefined) => (sheet && has.has(`${scope(sheet)}|${name}`) ? `${scope(sheet)}|${name}` : `|${name}`);
   const chem = new Set<string>();
+  // (a word from a formula that couldn't be read may be any sheet's name of that spelling: it counts
+  // when any of them uses chemistry)
+  const chemSpelling = new Set<string>();
+  const isChem = (u: string, sheet: Sheet | undefined, loose: boolean) => chem.has(which(u, sheet)) || (loose && chemSpelling.has(u));
   const names = book.names.map((n) => ({ key: `${scope(n.sheet)}|${n.name.toUpperCase()}`, sheet: n.sheet, uses: namesUsed(n.formula), direct: usesChemistry(n.formula) }));
-  for (const n of names) if (n.direct) chem.add(n.key);
+  const add = (n: (typeof names)[number]) => { chem.add(n.key); chemSpelling.add(n.key.slice(n.key.indexOf('|') + 1)); };
+  for (const n of names) if (n.direct) add(n);
   // (each pass adds names that use one found; a chain of names ends within as many passes)
   for (let changed = chem.size > 0; changed;) {
     changed = false;
-    for (const n of names) if (!chem.has(n.key) && n.uses.some((u) => chem.has(which(u, n.sheet)))) { chem.add(n.key); changed = true; }
+    for (const n of names) if (!chem.has(n.key) && n.uses.names.some((u) => isChem(u, n.sheet, n.uses.loose))) { add(n); changed = true; }
   }
-  return (formula, sheet) => usesChemistry(formula) || (chem.size > 0 && namesUsed(formula).some((u) => chem.has(which(u, sheet))));
+  return (formula, sheet) => {
+    if (usesChemistry(formula)) return true;
+    if (!chem.size) return false;
+    const u = namesUsed(formula);
+    return u.names.some((x) => isChem(x, sheet, u.loose));
+  };
 }
 
 /** Does a conditional formatting rule's formula use chemistry? */
@@ -1898,7 +1918,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       // (a number or date typed there in Excel: as the cell shows it, not its stored value)
       const code = xfs[Number(c.getAttribute('s') ?? 0)]?.numFmt;
       const n = Number(v);
-      const shownNumber = () => (v.trim() === '' || !Number.isFinite(n) ? v : formatValue(date1904 && holdsDate(code, n) ? n + DAYS_1900_TO_1904 : n, code).text);
+      // (General keeps every digit, as this program typed it; a shown text with a comma, 1,234 say,
+      // would split into two items, so the number stays as stored then)
+      const shownNumber = () => {
+        if (v.trim() === '' || !Number.isFinite(n) || !code || /^general$/i.test(code)) return v;
+        const shown = formatValue(date1904 && holdsDate(code, n + DAYS_1900_TO_1904) ? n + DAYS_1900_TO_1904 : n, code).text;
+        return shown.includes(',') ? v : shown;
+      };
       const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
       let col = listCells.get(at.col);
       if (!col) listCells.set(at.col, (col = new Map()));
@@ -2323,10 +2349,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           else delete got.table.query;
         }
         const match = ms?.tables?.find((t) => t.name === got.table.name && sameRange(t.range, got.table.range) && t.range.r2 === got.table.range.r2);
-        const mine = match && !ourTableIds.has(match.id) ? match : undefined;
-        if (mine) { seenTableId(mine.id); ourTableIds.add(mine.id); }
-        else foreignTables.push(got.table);
-        tables.push(mine ? { ...got.table, id: mine.id, ...(mine.custom ? { custom: mine.custom } : {}), ...(got.table.style === 'none' && mine.style !== 'none' ? { style: mine.style } : {}) } : got.table);
+        // (a second table saved with an id already taken, on another sheet say, keeps what our copy
+        // says of it but is given a new id, as a table of Excel's is)
+        const dup = !!match && ourTableIds.has(match.id);
+        const mine = match;
+        const table = mine ? { ...got.table, id: mine.id, ...(mine.custom ? { custom: mine.custom } : {}), ...(got.table.style === 'none' && mine.style !== 'none' ? { style: mine.style } : {}) } : got.table;
+        if (mine && !dup) { seenTableId(mine.id); ourTableIds.add(mine.id); }
+        else foreignTables.push(table);
+        tables.push(table);
         const afr = got.autoFilter ? parseRange(got.autoFilter.getAttribute('ref') ?? '') : null;
         if (got.autoFilter && afr) {
           const conditions: Record<number, Condition> = {};
@@ -2340,7 +2370,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       // the sheet's one filter, from its tables' (each table has its buttons): ours where we saved it,
       // else one that filters something, else (a file not saved here) the first table's
       if (!filters.some((f) => f.s === s)) {
-        const ours = ms?.filter ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }) && !clearedInExcel(s, ms, ms.filter!, { range: x.range, conditions: x.conditions })) : undefined;
+        // (our filter where its rows are now, for which rows it hides)
+        const tf = ms?.filter ? moveFilter(ms.filter, mover) ?? ms.filter : null;
+        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions })) : undefined;
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
         if (pick) filters.push({ s, f: ours && ms?.filter ? ms.filter : { range: pick.range, conditions: pick.conditions } });
       }

@@ -83,9 +83,9 @@ export class SheetCharts {
     } else {
       // (an empty selection, a blank sheet with everything selected say, has nothing to chart:
       // never a chart of every row and column)
-      const used = s.clip(R);
-      R = used ?? { r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 };
+      const used = s.chartableIn(R);
       if (!used) { this.host.flash('Select the numbers to chart first (with their header row, and for a scatter chart the x column first).', 6000); return; }
+      R = used;
     }
     if (s.value(R.r1, R.c1) === null && R.r1 === R.r2 && R.c1 === R.c2) {
       this.host.flash('Select the numbers to chart first (with their header row, and for a scatter chart the x column first).', 6000);

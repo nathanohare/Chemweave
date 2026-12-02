@@ -119,6 +119,7 @@ describe('the Chart Pane (coordinators #517)', () => {
     paste(copied[0]);
     vi.advanceTimersByTime(1000);
     const cells = p.now!.cells;
+    expect(copied[0]).toBe('Run 1, repeat\n');
     expect(cells[2][0]).toBe('Run 1, repeat');
     expect(cells[2][1]).toBe(start.cells[2][1]);
   });
@@ -276,5 +277,63 @@ describe('Excel files (coordinators #562)', () => {
     const back = (await reopen(await saved(wb))).book.sheet;
     expect(back.tables).toHaveLength(2);
     expect(new Set(back.tables.map((t) => t.id)).size).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------- from the Claude reviews of the fixes above
+
+describe('the fixes above, as the reviews of them tried them', () => {
+  it('a sheet with only formatting far out, everything selected, charts nothing; one cell typed charts only that', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    s.setRangeStyle({ r1: 0, c1: 0, r2: 99, c2: 9 }, { fill: '#ffff00' });
+    const view = { sheet: s, wb, sel: { range: { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 }, active: { r: 0, c: 0 } }, clearOfCharts: (c: unknown) => c, pickChart: () => {}, focus: () => {} };
+    const g = new ChartGallery(() => view as never, () => {}) as unknown as { source(): { range: unknown } | null };
+    expect(g.source()).toBeNull();
+    wb.build(() => { s.setInput(0, 0, 'x'); s.setInput(1, 0, '1'); s.setInput(0, 1, 'y'); s.setInput(1, 1, '2'); });
+    expect(g.source()?.range).toEqual({ r1: 0, c1: 0, r2: 1, c2: 1 });
+  });
+
+  it('SD file: a note in the structure column under the header row leaves the data items their names', () => {
+    for (const frozen of [0, 1]) {
+      const wb = readSdf(`${ETHANOL}\n> <Yield>\n85\n\n$$$$\n`, 'compounds').book;
+      const s = wb.sheet;
+      wb.build(() => {
+        s.insertRows(1, 1);
+        s.setInput(0, 0, 'Compound');
+        s.setInput(1, 0, 'pending');
+        if (frozen) s.setFrozen(1, 0);
+      });
+      expect(parseSdf(sdfText(s, wb.drawingStyle))[0].data).toEqual([['Yield', '85']]);
+    }
+  });
+
+  it('a defined name used outside a LET or LAMBDA that has a variable of its spelling is still chemistry', () => {
+    const wb = new Workbook(['Sheet1']);
+    wb.names = [{ name: 'Mass', formula: '=MW("CCO")' }];
+    const chem = chemistryTest(wb);
+    for (const f of ['=LET(Mass,2,Mass*3)+Mass', '=Mass+LET(Mass,2,Mass*3)', '=LET(a,Mass,Mass,3,a)', '=LAMBDA(Mass,Mass*2)(3)+Mass', '=LET(Mass,2,Mass*3)+LET(y,Mass,y)', '=LET(Mass,Mass,Mass*2)', '=_xlfn.LAMBDA(_xlpm.Mass,_xlpm.Mass*2)(Mass)']) expect(chem(f, wb.sheet), f).toBe(true);
+    expect(chem('=LET(Mass,2,Mass*3)', wb.sheet)).toBe(false);
+    expect(chem('=LAMBDA(Mass,Mass*2)(3)', wb.sheet)).toBe(false);
+  });
+
+  it('a chemistry name of another sheet\'s, in a formula this program can\'t read, is still chemistry', () => {
+    const wb = new Workbook(['Sheet1', 'Sheet2']);
+    wb.names = [{ name: 'Mass', formula: '=MW("CCO")', sheet: wb.sheets[1] }];
+    expect(chemistryTest(wb)('=Sheet2!Mass*2', wb.sheets[0])).toBe(true);
+  });
+
+  it('a long number typed on the drop-down list sheet keeps every digit; one shown with a comma stays one item', async () => {
+    const wb = new Workbook(['Sheet1']);
+    const items = Array.from({ length: 60 }, (_, i) => `Reagent number ${i + 1}`).join(', ');
+    wb.edit('v', () => wb.sheet.setValidations([newValidation([{ r1: 0, c1: 0, r2: 9, c2: 0 }], { kind: 'list', value1: items })]));
+    const f = await saved(wb);
+    const n = [...strFromU8(f['xl/workbook.xml']).matchAll(/<sheet [^>]*name="([^"]+)"/g)].findIndex((m) => m[1] === 'Lists') + 1;
+    // Excel: A1 the number 123456789012 (General), A2 1234567 in format 3 (#,##0)
+    edit(f, 'xl/styles.xml', (t) => t.replace(/<cellXfs count="(\d+)">/, (_m, c) => `<cellXfs count="${Number(c) + 1}">`).replace('</cellXfs>', '<xf numFmtId="3" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/></cellXfs>'));
+    const xfCount = Number(/<cellXfs count="(\d+)"/.exec(strFromU8(f['xl/styles.xml']))![1]);
+    edit(f, `xl/worksheets/sheet${n}.xml`, (t) => t.replace(/<c r="A1"[^>]*>.*?<\/c>/, '<c r="A1"><v>123456789012</v></c>').replace(/<c r="A2"[^>]*>.*?<\/c>/, `<c r="A2" s="${xfCount - 1}"><v>1234567</v></c>`));
+    const list = (await reopen(f)).book.sheet.validations[0].value1!.split(',').map((x) => x.trim());
+    expect(list.slice(0, 3)).toEqual(['123456789012', '1234567', 'Reagent number 3']);
   });
 });

@@ -1771,8 +1771,9 @@ export class SheetMode {
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
       const was = s.cell(r, c)?.structure;
-      if (was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents)) return;
-      wb.edit(cell?.structure ? 'Change structure' : 'Draw structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
+      if (!(was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents))) {
+        wb.edit(cell?.structure ? 'Change structure' : 'Draw structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
+      }
       v.selectCell(r, c);
       v.focus();
     });
