@@ -557,15 +557,12 @@ function combine(a: Value, b: Value, op: Exclude<PasteOp, 'none'>): Value | null
 
 /**
  * The places (row and column in the target) Paste Special visits: every one for a small block;
- * for a large one (whole rows copied: 16,384 columns each) only those the copied block holds
- * something for and those of the target that hold something, since an empty place given an empty
- * one stays as it is.
+ * for a large one (a long column, whole rows copied: 16,384 columns each) only those the copied
+ * block holds something for and those of the target that hold something, since an empty place
+ * given an empty one stays as it is (with an operation too: empty added to empty is left empty).
  */
-function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined, target: Range, rows: number, cols: number, every: boolean): Generator<[number, number]> {
-  // (`every`: an operation, which turns an empty place given an empty one into a result, 0 for Add:
-  // every place up to two million, the same result as a small block; past that, a block of whole
-  // rows say, only the places that hold something, rather than billions of cells)
-  if (rows * cols <= 50_000 || (every && rows * cols <= 2_000_000)) {
+function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined, target: Range, rows: number, cols: number): Generator<[number, number]> {
+  if (rows * cols <= 50_000) {
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) yield [i, j];
     return;
   }
@@ -629,7 +626,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
     }
     return target;
   }
-  for (const [i, j] of pastePlaces(s, block, o.transpose, target, rows, cols, !!op)) {
+  for (const [i, j] of pastePlaces(s, block, o.transpose, target, rows, cols)) {
     {
       const si = o.transpose ? j : i, sj = o.transpose ? i : j;
       const from = block.cells[si]?.[sj];
@@ -656,13 +653,25 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + rowAt(si), col: block.origin.col + colAt(sj) }, { row: r, col: c });
         else if (block.origin) input = shiftFormula(input, r - (block.origin.row + rowAt(si)), c - (block.origin.col + colAt(sj)));
       }
+      // text from another program is typing: kept as text in a cell formatted as Text, and a number with a
+      // unit converted to the cell's unit, as a plain paste does (its own look stays on the cell)
+      let foreignStyle: CellStyle | undefined;
+      let foreignLook = false;
+      if (block.foreign && input && !op) {
+        const e = s.foreignEntry(r, c, input, old?.style);
+        input = e.input; foreignStyle = e.style; foreignLook = true;
+      }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
       // is passed over, so the destination keeps what it held, #378)
       if (op && (from?.structure || old?.structure)) continue;
       if (op) {
-        const combined = combineInputs(s, r, c, input, op);
-        if (combined === null) continue;
-        input = combined;
+        // (empty over empty stays empty, however big the block)
+        if (!input && !s.effectiveInput(r, c)) input = undefined;
+        else {
+          const combined = combineInputs(s, r, c, input, op);
+          if (combined === null) continue;
+          input = combined;
+        }
       }
       let style: CellStyle | undefined;
       switch (o.what) {
@@ -672,6 +681,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         default: style = old?.style;
       }
       if (op && (o.what === 'formulas' || o.what === 'values')) style = old?.style;
+      // (text from another program has no look of its own: the cell keeps its own, with the format a unit suggests)
+      if (foreignLook && o.what !== 'formulas-numfmt' && o.what !== 'values-numfmt') style = foreignStyle;
       const keepStructure = from?.structure && !op ? from.structure : undefined;
       const link = o.what === 'all' || o.what === 'no-borders' ? from?.link : old?.link;
       // Paste Special ▸ All keeps what a cell is: its rich text and Compound card when its text is
@@ -1112,21 +1123,25 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   }
   const to = f.copyTo;
   const width = L.c2 - L.c1 + 1;
-  // values as they show (formulas are worked out once, as Excel's copy does), with their formats
-  const copyRow = (from: number, row: number) => {
+  // the header and the rows that pass are read first, as they show (formulas are worked out once,
+  // as Excel's copy does), with their formats: the place copied to is cleared next, and where it
+  // meets the list, clearing first would copy blanks
+  const readRow = (from: number): Partial<Cell>[] => {
+    const line: Partial<Cell>[] = [];
     for (let j = 0; j < width; j++) {
       const col = L.c1 + j;
       const c: Cell | undefined = s.cell(from, col);
       const input = s.effectiveInput(from, col);
       const value = input?.startsWith('=') ? valueInput(s.value(from, col)) : input;
-      s.setCell(row, to.col + j, { input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link });
+      line.push({ input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link });
     }
+    return line;
   };
+  const lines = [readRow(L.r1), ...pass.map(readRow)];
   // what was in the place copied to before goes, down to the end of what is in use there
   const oldEnd = Math.max(s.lastRow, to.row);
   for (let r = to.row; r <= oldEnd; r++) for (let j = 0; j < width; j++) if (s.cell(r, to.col + j)) s.setCell(r, to.col + j, undefined);
-  copyRow(L.r1, to.row);
-  pass.forEach((r, i) => copyRow(r, to.row + 1 + i));
+  lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
   return { shown: pass.length, total };
 }
 
