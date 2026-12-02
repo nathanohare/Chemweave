@@ -1019,14 +1019,17 @@ class DocxReader {
     if (!out.some((p) => p.num || p.cellNums?.length)) return;
     const counters = new Map<string, (number | undefined)[]>(), pending = new Map<string, (number | undefined)[]>();
     const used = new Set<string>();
+    // (the last item counted began at a start override: Word's Restart Numbering, kept as restart beside its start number)
+    let began = false;
     const count = (nm: { id: string; abs: string; ilvl: number }) => {
+      began = false;
       const levels = this.levelsOf(nm.id) ?? [];
       const c = counters.get(nm.abs) ?? [], pend = pending.get(nm.abs) ?? [];
       counters.set(nm.abs, c);
       pending.set(nm.abs, pend);
       if (!used.has(nm.id)) { used.add(nm.id); for (const [l, v] of this.numOverrides.get(nm.id)?.starts ?? []) pend[l] = v; }
       const L = nm.ilvl;
-      if (pend[L] !== undefined) { c[L] = pend[L]; pend[L] = undefined; } else c[L] = c[L] === undefined ? levels[L]?.start ?? 0 : c[L]! + 1;
+      if (pend[L] !== undefined) { c[L] = pend[L]; pend[L] = undefined; began = true; } else c[L] = c[L] === undefined ? levels[L]?.start ?? 0 : c[L]! + 1;
       for (let m = L + 1; m < 9; m++) {
         const r = levels[m]?.restart;
         const after = r === undefined || r > m ? m : r;
@@ -1036,15 +1039,20 @@ class DocxReader {
     };
     // (in document order: a table's cells' items before what comes after the table)
     const inCells = new Map<TableCell, (number | undefined)[]>();
-    const word = out.map((p) => {
+    const cellBegan = new Map<TableCell, Set<number>>(), bodyBegan = new Set<number>();
+    const word = out.map((p, at) => {
       for (const e of p.cellNums ?? []) {
         const n = count(e.num);
         if (!e.at.cell) continue;
         const w = inCells.get(e.at.cell) ?? [];
         w[e.idx] = n;
         inCells.set(e.at.cell, w);
+        if (began) cellBegan.set(e.at.cell, (cellBegan.get(e.at.cell) ?? new Set()).add(e.idx));
       }
-      return p.num ? count(p.num) : undefined;
+      if (!p.num) return undefined;
+      const n = count(p.num);
+      if (began) bodyBegan.add(at);
+      return n;
     });
     // each cell's items numbered as Word numbers them (a list carries on from cell to cell)
     for (const [cell, w] of inCells) {
@@ -1054,7 +1062,7 @@ class DocxReader {
         const info = listInfo(ps);
         const i = ps.findIndex((q, j) => j >= from && q.list === 'number' && !q.cont && w[j] !== undefined && w[j]! >= 1 && info[j].n !== w[j]);
         if (i < 0) break;
-        ps[i] = cleanPara({ ...ps[i], startAt: w[i] });
+        ps[i] = cleanPara({ ...ps[i], startAt: w[i], restart: cellBegan.get(cell)?.has(i) });
         from = i + 1;
       }
     }
@@ -1065,7 +1073,7 @@ class DocxReader {
     for (let i = 0, fixes = 0; i < out.length && fixes < 2000; i++) {
       const p = out[i];
       if (!(p.ps.list === 'number' && !p.ps.cont && word[i] !== undefined && word[i]! >= 1 && info[i].n !== word[i])) continue;
-      p.ps = ps[i] = cleanPara({ ...p.ps, startAt: word[i] });
+      p.ps = ps[i] = cleanPara({ ...p.ps, startAt: word[i], restart: bodyBegan.has(i) });
       fixes++;
       let a = i, b = i + 1;
       while (a > 0 && ps[a - 1].list) a--;

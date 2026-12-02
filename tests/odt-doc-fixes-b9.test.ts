@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
 import { newDocument, type DocText } from '../src/document/document';
-import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
+import { ODT_CAPTION_NOTE, ODT_PICTURE_NOTE, readOdt, writeOdt, zipFiles } from '../src/io/odt';
 import { readDoc } from '../src/io/doc-binary';
 import { cfbStreams, writeCfb } from '../src/io/cfb';
 import { listInfo, listMarkers } from '../src/text/paragraphs';
@@ -18,10 +18,12 @@ import { Buf, makeDoc, sprm } from './doc-binary-maker';
 // ---------------------------------------------------------------- .doc lists
 
 /** An LVL ([MS-DOC] 2.9.150): its LVLF (28 bytes; iStartAt, nfc, no property bytes), then its number text. */
-function lvl(start: number, nfc: number): number[] {
+function lvl(start: number, nfc: number, text = '\x00.'): number[] {
   const b = new Buf();
   b.u32(start).u8(nfc).at(24).u8(0).u8(0).at(28);
-  b.u16(0);
+  // the number text (xst): its length, then characters; 0 stands for the level's own number
+  b.u16(text.length);
+  for (const ch of text) b.u16(ch.charCodeAt(0));
   return b.b;
 }
 
@@ -106,6 +108,62 @@ describe('Legacy .doc lists', () => {
     const info = listInfo(doc.paras);
     expect(info.map((i) => i.n)).toEqual([1, 1, 2, 2, 1]);
     expect(doc.paras.every((p) => p.list === 'number')).toBe(true);
+  });
+
+  it('starts again at the same number: lists of one item each, and two items that both start at 5', () => {
+    // each list override restarts level 1 at its start (LFOLVL with fStartAt), so Word shows 1, 1, 1 and 5, 5
+    const ones = docWithLists(
+      [{ text: 'A\r', pap: ilfo(1) }, { text: 'B\r', pap: ilfo(2) }, { text: 'C\r', pap: ilfo(3) }],
+      [{ lsid: 7, simple: true, levels: [lvl(1, ARABIC)] }],
+      [{ lsid: 7, starts: [[0, 1]] }, { lsid: 7, starts: [[0, 1]] }, { lsid: 7, starts: [[0, 1]] }],
+    );
+    expect(listMarkers(readDoc(ones).doc.paras)).toEqual(['1.', '1.', '1.']);
+    const fives = docWithLists(
+      [{ text: 'A\r', pap: ilfo(1) }, { text: 'B\r', pap: ilfo(2) }],
+      [{ lsid: 7, simple: true, levels: [lvl(1, ARABIC)] }],
+      [{ lsid: 7, starts: [[0, 5]] }, { lsid: 7, starts: [[0, 5]] }],
+    );
+    expect(listMarkers(readDoc(fives).doc.paras)).toEqual(['5.', '5.']);
+  });
+
+  it('counts a list on past a table in the middle of it', () => {
+    const inTable = sprm(0x2416, 1);
+    const rowEnd = [...sprm(0x2416, 1), ...sprm(0x2417, 1), ...sprm(0xd608, 4, 0, 1, 0, 0, 0x08, 0x07)];
+    const bytes = docWithLists(
+      [{ text: 'One\r', pap: ilfo(1) }, { text: 'Cell\x07', pap: inTable }, { text: '\x07', pap: rowEnd }, { text: 'Two\r', pap: ilfo(1) }],
+      [{ lsid: 7, simple: true, levels: [lvl(1, ARABIC)] }],
+      [{ lsid: 7 }],
+    );
+    const { doc } = readDoc(bytes);
+    expect(listMarkers(doc.paras)).toEqual(['1.', null, '2.']);
+  });
+
+  it('starts a list at 0, and holds a start that is negative or huge to the range Word allows', () => {
+    const at = (start: number) => listMarkers(readDoc(docWithLists([{ text: 'A\r', pap: ilfo(1) }, { text: 'B\r', pap: ilfo(1) }], [{ lsid: 7, simple: true, levels: [lvl(start >>> 0, ARABIC)] }], [{ lsid: 7 }])).doc.paras);
+    expect(at(0)).toEqual(['0.', '1.']);
+    expect(at(-5)).toEqual(['0.', '1.']);
+    expect(at(2_000_000_000)).toEqual(['32767.', '32768.']);
+  });
+
+  it('opens a level with no number as a paragraph, not a bullet', () => {
+    const bytes = docWithLists([{ text: 'Plain\r', pap: ilfo(1) }], [{ lsid: 7, simple: true, levels: [lvl(1, 255, '')] }], [{ lsid: 7 }]);
+    expect(readDoc(bytes).doc.paras[0].list).toBeUndefined();
+  });
+
+  it('opens upper and lower case Roman numerals and letters as the list is numbered', () => {
+    const marks = (nfc: number) => listMarkers(readDoc(docWithLists([{ text: 'A\r', pap: ilfo(1) }, { text: 'B\r', pap: ilfo(1) }], [{ lsid: 7, simple: true, levels: [lvl(1, nfc)] }], [{ lsid: 7 }])).doc.paras);
+    // [MS-DOC] MSONFC: 1 uppercase Roman, 2 lowercase Roman, 3 uppercase letters, 4 lowercase letters
+    expect(marks(1)).toEqual(['I.', 'II.']);
+    expect(marks(2)).toEqual(['i.', 'ii.']);
+    expect(marks(3)).toEqual(['A.', 'B.']);
+    expect(marks(4)).toEqual(['a.', 'b.']);
+  });
+
+  it('keeps the numbers of a numbered item cut by a page break', () => {
+    const bytes = docWithLists([{ text: 'One\x0cTwo\r', pap: ilfo(1) }, { text: 'Three\r', pap: ilfo(1) }], [{ lsid: 7, simple: true, levels: [lvl(1, ARABIC)] }], [{ lsid: 7 }]);
+    const { doc } = readDoc(bytes);
+    expect(doc.paras.map((p) => [p.list, !!p.cont])).toEqual([['number', false], ['number', true], ['number', false]]);
+    expect(listMarkers(doc.paras)).toEqual(['1.', null, '2.']);
   });
 
   it('keeps showing a list the file does not describe as bullets', () => {
@@ -304,5 +362,189 @@ describe('ODT page number fields', () => {
     expect(content).toContain('<text:page-count>1</text:page-count>');
     const back = readOdt(await writeOdt(t)).doc;
     expect(Object.values(back.objects).map((o) => o.kind === 'field' ? o.code : o.kind)).toEqual(['page', 'numpages']);
+  });
+});
+
+// ---------------------------------------------------------------- review fixes
+
+describe('ODT list numbering, review fixes', () => {
+  const NUMBERED = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>';
+  const items = (...xs: string[]) => xs.map((x) => `<text:list-item><text:p>${x}</text:p></text:list-item>`).join('');
+  const markers = (b: Uint8Array) => listMarkers(readOdt(b).doc.paras);
+  const N: ParaStyle = { list: 'number' };
+
+  it('starts again at the same number: lists of one item each, and two items that both start at 5', () => {
+    const one = (x: string) => `<text:list text:style-name="L1">${items(x)}</text:list>`;
+    expect(markers(odt(NUMBERED, one('A') + one('B') + one('C')))).toEqual(['1.', '1.', '1.']);
+    const five = '<text:list-item text:start-value="5"><text:p>X</text:p></text:list-item>';
+    expect(markers(odt(NUMBERED, `<text:list text:style-name="L1">${five}${five}</text:list>`))).toEqual(['5.', '5.']);
+  });
+
+  it('keeps such restarts through a save and open', async () => {
+    const t = paragraphs([['A', N], ['B', { ...N, restart: true }], ['C', { ...N, startAt: 5 }], ['D', { ...N, startAt: 5, restart: true }]]);
+    expect(listMarkers(t.paras)).toEqual(['1.', '1.', '5.', '5.']);
+    const back = readOdt(await writeOdt(t)).doc;
+    expect(listMarkers(back.paras)).toEqual(['1.', '1.', '5.', '5.']);
+  });
+
+  it('starts at 0 when an item says so', () => {
+    const body = '<text:list text:style-name="L1"><text:list-item text:start-value="0"><text:p>A</text:p></text:list-item><text:list-item><text:p>B</text:p></text:list-item></text:list>';
+    expect(markers(odt(NUMBERED, body))).toEqual(['0.', '1.']);
+  });
+
+  it('holds a huge start number to 32767, and never writes one in exponent form', async () => {
+    const body = '<text:list text:style-name="L1"><text:list-item text:start-value="1e300"><text:p>A</text:p></text:list-item></text:list>';
+    expect(markers(odt(NUMBERED, body))).toEqual(['32767.']);
+    const content = await contentOf(paragraphs([['A', { ...N, startAt: 1e300 }]]));
+    expect(content).toContain('text:start-value="32767"');
+    expect(content).not.toContain('e+');
+  });
+
+  it('does not count an item that holds only a list of the next level, so a level skipped keeps its numbers', async () => {
+    const body = '<text:list text:style-name="L1"><text:list-item><text:list><text:list-item><text:p>x</text:p></text:list-item></text:list></text:list-item>' + items('y') + '</text:list>';
+    expect(markers(odt(NUMBERED, body))).toEqual(['a.', '1.']);
+    const t = paragraphs([['x', { ...N, level: 1 }], ['y', N]]);
+    expect(listMarkers(t.paras)).toEqual(['a.', '1.']);
+    expect(listMarkers(readOdt(await writeOdt(t)).doc.paras)).toEqual(['a.', '1.']);
+  });
+
+  it('gives a list header\'s paragraph no number, and the first item after it is not made to start again', () => {
+    const body = `<text:list text:style-name="L1"><text:list-header><text:p>Heading</text:p></text:list-header>${items('A', 'B')}</text:list>`;
+    const d = readOdt(odt(NUMBERED, body)).doc;
+    expect(listMarkers(d.paras)).toEqual([null, '1.', '2.']);
+    expect(d.paras[1].startAt).toBeUndefined();
+  });
+
+  it('goes on counting in a nested list that says text:continue-numbering', () => {
+    const nested = (x: string, more: string) => `<text:list-item><text:p>${x}</text:p><text:list ${more}>${items(x.toLowerCase() + '1')}</text:list></text:list-item>`;
+    const body = `<text:list text:style-name="L1">${nested('A', '')}${nested('B', 'text:continue-numbering="true"')}</text:list>`;
+    expect(markers(odt(NUMBERED, body))).toEqual(['1.', 'a.', '2.', 'b.']);
+  });
+
+  it('keeps the last list of a footnote apart from the text\'s, for text:continue-numbering', () => {
+    const note = `<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:list text:style-name="L1">${items('N')}</text:list></text:note-body></text:note>`;
+    const body = `<text:list text:style-name="L1">${items('A', 'B')}</text:list><text:p>Text${note}</text:p><text:list text:style-name="L1" text:continue-numbering="true">${items('C')}</text:list>`;
+    expect(markers(odt(NUMBERED, body))).toEqual(['1.', '2.', null, '3.']);
+  });
+
+  it('writes lists in table cells and in notes as lists, and opens them again', async () => {
+    const cell = { runs: [{ text: 'One\nTwo\nPlain' }], paras: [N, { ...N, startAt: 4 }, {}] as ParaStyle[] };
+    const t = doc([{ text: 'See' }, { obj: 2, text: '￼' }, { text: '\n' }, { obj: 1, text: '￼' }], [{}, {}], {
+      1: { kind: 'table', table: { cols: [100], head: 0, lines: 'grid', rows: [[cell]] } },
+      2: { kind: 'note', runs: [{ text: 'First\nSecond' }], paras: [N, N] },
+    });
+    const content = await contentOf(t);
+    expect(content.match(/<text:list /g)?.length).toBe(2);
+    const back = readOdt(await writeOdt(t)).doc;
+    const tb = Object.values(back.objects).find((o) => o.kind === 'table');
+    expect(tb?.kind === 'table' && listMarkers(tb.table.rows[0][0].paras ?? [])).toEqual(['1.', '4.', null]);
+    const note = Object.values(back.objects).find((o) => o.kind === 'note');
+    expect(note?.kind === 'note' && listMarkers(note.paras ?? [])).toEqual(['1.', '2.']);
+  });
+});
+
+describe('ODT table titles and notes, review fixes', () => {
+  const grid = '<table:table-column/><table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>';
+  const tableOf = (d: DocText) => Object.values(d.objects).find((o) => o.kind === 'table');
+
+  it('reads a title and notes with a soft page break between them and the table', () => {
+    const body = `<text:p text:style-name="Table_20_Title">Table 1</text:p><text:soft-page-break/><table:table>${grid}</table:table><text:soft-page-break/><text:p text:style-name="Table_20_Notes">Note</text:p>`;
+    const d = readOdt(odt('', body)).doc;
+    const tb = tableOf(d);
+    expect(tb?.kind === 'table' && rt.plainText(tb.table.title ?? [])).toBe('Table 1');
+    expect(tb?.kind === 'table' && rt.plainText(tb.table.notes ?? [])).toBe('Note');
+    expect(rt.plainText(d.runs).replace(/￼/g, '#')).toBe('#');
+  });
+
+  it('opens thousands of title paragraphs that are not above a table without taking long', () => {
+    const body = '<text:p text:style-name="Table_20_Title">x</text:p>'.repeat(8000);
+    const bytes = odt('', body);
+    const t0 = Date.now();
+    const d = readOdt(bytes).doc;
+    // (it took 7.8 s when every paragraph looked ahead over the rest)
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(d.paras.length).toBe(8000);
+  });
+
+  it('keeps a page number in a title as its text, and says when it leaves out a picture or note', () => {
+    const note = '<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>n</text:p></text:note-body></text:note>';
+    const body = `<text:p text:style-name="Table_20_Title">Page <text:page-number text:select-page="current">3</text:page-number>${note}</text:p><table:table>${grid}</table:table>`;
+    const r = readOdt(odt('', body));
+    const tb = tableOf(r.doc);
+    expect(tb?.kind === 'table' && rt.plainText(tb.table.title ?? [])).toBe('Page 3');
+    expect(r.warnings).toContain(ODT_CAPTION_NOTE);
+  });
+
+  it('writes a page number in a title as its text, and says when it leaves out a picture or note', async () => {
+    const table = { cols: [100], head: 0, lines: 'grid' as const, rows: [[{ runs: [{ text: 'x' }] }]], title: [{ text: 'Page ' }, { obj: 2, text: '￼' }, { obj: 3, text: '￼' }] };
+    const t = doc([{ obj: 1, text: '￼' }], [{}], { 1: { kind: 'table', table }, 2: { kind: 'field', code: 'page' }, 3: { kind: 'note', runs: [{ text: 'n' }] } });
+    const warned: string[] = [];
+    const content = strFromU8(unzipSync(await writeOdt(t, { warn: (n) => warned.push(n) }))['content.xml']);
+    expect(content).toContain('Page 1');
+    expect(warned).toEqual([ODT_CAPTION_NOTE]);
+  });
+});
+
+describe('ODT page number fields, review fixes', () => {
+  it('leaves a fixed page number as the text it has', () => {
+    const body = '<text:p><text:page-number text:fixed="true">7</text:page-number></text:p>';
+    const d = readOdt(odt('', body)).doc;
+    expect(Object.values(d.objects)).toEqual([]);
+    expect(rt.plainText(d.runs)).toBe('7');
+  });
+
+  it('opens fields in Roman numerals or letters as fields of a document numbered that way', () => {
+    const body = '<text:p><text:page-number style:num-format="i">iv</text:page-number> <text:page-count style:num-format="i">ix</text:page-count></text:p>';
+    const d = readOdt(odt('', body)).doc;
+    expect(Object.values(d.objects).map((o) => o.kind === 'field' ? o.code : '')).toEqual(['page', 'numpages']);
+    expect(d.numFormat).toBe('lowerRoman');
+  });
+
+  it('keeps a field in another format than the document\'s, or one it does not know, as its text', () => {
+    const body = '<text:p><text:page-number style:num-format="i">iv</text:page-number> <text:page-number style:num-format="A">D</text:page-number> <text:page-number style:num-format="&#x0e01;">5</text:page-number></text:p>';
+    const d = readOdt(odt('', body)).doc;
+    expect(Object.values(d.objects).length).toBe(1);
+    expect(rt.plainText(d.runs).replace(/￼/g, '#')).toBe('# D 5');
+  });
+
+  it('writes the document\'s page number format on the fields, and reads it back', async () => {
+    const t = { ...doc([{ text: 'Page ' }, { obj: 1, text: '￼' }], [{}], { 1: { kind: 'field', code: 'page' } }), numFormat: 'upperRoman' as const };
+    const content = await contentOf(t);
+    expect(content).toContain('<text:page-number text:select-page="current" style:num-format="I">I</text:page-number>');
+    const back = readOdt(await writeOdt(t)).doc;
+    expect(back.numFormat).toBe('upperRoman');
+    expect(Object.values(back.objects).map((o) => o.kind === 'field' ? o.code : '')).toEqual(['page']);
+  });
+});
+
+describe('ODT pictures, review fixes', () => {
+  const picture = (src: string): DocText => doc([{ obj: 1, text: '￼' }], [{}], { 1: { kind: 'picture', src, w: 72, h: 36, px: { w: 1, h: 1 } } });
+  const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+
+  it('saves a WebP picture as PNG when it can be made one, and as it is when it can\'t', async () => {
+    const t = picture(`data:image/webp;base64,${b64(WEBP)}`);
+    const made = unzipSync(await writeOdt(t, { pictureToPng: async () => PNG_BYTES }));
+    expect(Object.keys(made).filter((k) => k.startsWith('Pictures/'))).toEqual(['Pictures/image1.png']);
+    expect(strFromU8(made['META-INF/manifest.xml'])).toContain('manifest:full-path="Pictures/image1.png" manifest:media-type="image/png"');
+    for (const deps of [{}, { pictureToPng: async () => null }]) {
+      const kept = unzipSync(await writeOdt(t, deps));
+      expect(Array.from(kept['Pictures/image1.webp'])).toEqual(Array.from(WEBP));
+    }
+  });
+
+  it('keeps a BMP picture as it is, whatever type name its data URL has', async () => {
+    for (const mime of ['image/bmp', 'image/x-ms-bmp', 'image/x-bmp']) {
+      const warned: string[] = [];
+      const files = unzipSync(await writeOdt(picture(`data:${mime};base64,${b64(BMP)}`), { warn: (n) => warned.push(n) }));
+      expect(warned).toEqual([]);
+      expect(Array.from(files['Pictures/image1.bmp'])).toEqual(Array.from(BMP));
+    }
+  });
+
+  it('does not take a file for a BMP because it starts with BM', () => {
+    const text = new TextEncoder().encode('BM is a text, not a picture, whatever it is called');
+    const r = readOdt(odt('', `<text:p>${frame('Pictures/a.bmp')}</text:p><text:p>${frame('Pictures/b')}</text:p>`, [['Pictures/a.bmp', text], ['Pictures/b', text]]));
+    expect(pictures(r.doc)).toEqual([]);
+    expect(r.warnings).toContain(ODT_PICTURE_NOTE);
   });
 });

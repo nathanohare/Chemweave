@@ -11,7 +11,7 @@ import type { DocObject, DocText } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf } from './min-max';
-import { ListCounter } from '../text/paragraphs';
+import { LIST_SCHEMES, ListCounter, ownSchemeId, type NumFormat } from '../text/paragraphs';
 
 export { isDoc } from './doc-sniff';
 
@@ -163,12 +163,35 @@ function lookup<T>(runs: FcRun<T>[], fc: number): T | undefined {
 const NO_CHP: Chp = {};
 
 /** One level of a list ([MS-DOC] 2.9.150 LVL): the number it starts at, and its number format (nfc). */
-interface ListLevel { start: number; nfc: number }
+interface ListLevel { start: number; nfc: number; /** The number text with its level placeholders as %1 to %9 (from the level's xst). */ text: string }
 /** A list's override ([MS-DOC] 2.9.131 LFO): the list it is of, and the levels it starts again or reformats. */
 interface ListOverride { lsid: number; levels: Map<number, { start?: number; lvl?: ListLevel }> }
 
 /** Word's number format for a bullet ([MS-DOC] 2.9.? MSONFC: msonfcBullet, 0x17); 0xFF is no number at all. */
 const NFC_BULLET = 0x17, NFC_NONE = 0xff;
+
+/** A level's number format here, from Word's nfc ([MS-DOC] MSONFC: 0 Arabic, 1 and 2 upper and lower Roman, 3 and 4 upper and lower letters); any other is shown in Arabic numbers. */
+const NFC_FORMAT: Record<number, NumFormat> = { 0: 'decimal', 1: 'upperRoman', 2: 'lowerRoman', 3: 'upperLetter', 4: 'lowerLetter' };
+
+/**
+ * The multilevel scheme a numbered list's levels make (its id, as docx-read's schemeFor works it
+ * out): one of the library's when the levels' formats and number text are its, else the list's own
+ * (kept in its id) with the levels' formats; none when it is the usual 1. a. i.
+ */
+function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
+  // (a level with no number placeholder in its text isn't one that can be worked out: the usual 1. a. i.)
+  if (!levels[at]?.text.includes('%')) return {};
+  const fmtOf = (l: ListLevel): NumFormat | null => (l.nfc === NFC_BULLET || l.nfc === NFC_NONE ? null : NFC_FORMAT[l.nfc] ?? 'decimal');
+  const same = (l: ListLevel | undefined, i: number, sc: (typeof LIST_SCHEMES)[number]) => !!l && fmtOf(l) === sc.levels[i].fmt && l.text === sc.levels[i].text;
+  const fits = LIST_SCHEMES.filter((sc) => same(levels[at], at, sc));
+  const whole = fits.find((sc) => levels.every((l, i) => !fmtOf(l) || i > 8 || same(l, i, sc)));
+  let id: string | null | undefined = whole?.id;
+  if (id === undefined && levels[at] && fmtOf(levels[at])) {
+    id = ownSchemeId(LIST_SCHEMES[0].levels.map((d, i) => { const l = levels[i], f = l && fmtOf(l); return l && f && l.text.includes('%') ? { fmt: f, text: l.text } : d; }));
+  }
+  id ??= fits[0]?.id;
+  return id ? { scheme: id } : {};
+}
 
 class DocReader {
   private wd: Uint8Array;
@@ -192,7 +215,7 @@ class DocReader {
   /** The numbers as the reader's own list counting gives them, to tell where Word's differ (a list starting at another number, or again). */
   private counter = new ListCounter();
   /** A list paragraph was cut at a page break: its second part goes on in the same item. */
-  private cutList = false;
+  private cutList: ParaStyle | null = null;
 
   constructor(streams: Map<string, Uint8Array>) {
     this.wd = streams.get('WordDocument')!;
@@ -232,11 +255,18 @@ class DocReader {
     const t = this.tbl;
     if (at + 28 > t.length) return null;
     // LVLF ([MS-DOC] 2.9.151): iStartAt (4 bytes), nfc (1) ... cbGrpprlChpx at 24, cbGrpprlPapx at 25
-    const start = this.u32(t, at) | 0;
+    // (a start from 0 to 32767, as Word's own limits: iStartAt is a signed 32-bit number, and a damaged file can give any)
+    const start = Math.max(0, Math.min(32767, this.u32(t, at) | 0));
     const nfc = t[at + 4];
     const body = 28 + t[at + 24] + t[at + 25];
     const cch = this.u16(t, at + body);
-    return { lvl: { start, nfc }, size: body + 2 + 2 * cch };
+    // the number text (xst): its characters 0 to 8 stand for the numbers of levels 1 to 9
+    let text = '';
+    for (let k = 0; k < Math.min(cch, 64); k++) {
+      const c = this.u16(t, at + body + 2 + 2 * k);
+      text += c < 9 ? `%${c + 1}` : String.fromCharCode(c);
+    }
+    return { lvl: { start, nfc, text }, size: body + 2 + 2 * cch };
   }
 
   /**
@@ -276,7 +306,7 @@ class DocReader {
         const n = t[base + 12];
         at += 4;
         for (let k = 0; k < n && at + 8 <= t.length; k++) {
-          const start = this.u32(t, at) | 0, flags = this.u32(t, at + 4);
+          const start = Math.max(0, Math.min(32767, this.u32(t, at) | 0)), flags = this.u32(t, at + 4);
           at += 8;
           const entry: { start?: number; lvl?: ListLevel } = {};
           if (flags & 0x10) entry.start = start;
@@ -298,14 +328,16 @@ class DocReader {
    * that level, the levels below starting again. A list override that starts a level again counts apart
    * from the list's other paragraphs. Null for a list the file doesn't describe (shown as bullets).
    */
-  private listItem(p: Pap): { kind: 'bullet' | 'number'; level: number; want: number } | null {
+  private listItem(p: Pap): { kind: 'bullet' | 'number' | 'none'; level: number; want: number; scheme?: string } | null {
     const o = p.ilfo !== undefined ? this.overrides[p.ilfo - 1] : undefined;
     const levels = o ? this.lists.get(o.lsid) : undefined;
     if (!o || !levels) return null;
     const level = Math.max(0, Math.min(8, p.level ?? 0));
     const over = o.levels.get(level);
     const lvl = over?.lvl ?? levels[Math.min(level, levels.length - 1)];
-    if (lvl.nfc === NFC_BULLET || lvl.nfc === NFC_NONE) return { kind: 'bullet', level, want: 0 };
+    if (lvl.nfc === NFC_BULLET) return { kind: 'bullet', level, want: 0 };
+    // (no number at all: a paragraph that is indented as a list item is, with nothing in front of it)
+    if (lvl.nfc === NFC_NONE) return { kind: 'none', level, want: 0 };
     const restarts = [...o.levels.values()].some((v) => v.start !== undefined);
     const key = restarts ? `lfo${p.ilfo}` : `lst${o.lsid}`;
     const seen = this.wordCount.get(key) ?? [];
@@ -313,7 +345,7 @@ class DocReader {
     seen[level] = want;
     seen.length = level + 1;
     this.wordCount.set(key, seen);
-    return { kind: 'number', level, want };
+    return { kind: 'number', level, want, ...schemeOfLevels(levels.map((l, i) => (o.levels.get(i)?.lvl ?? l)), Math.min(level, levels.length - 1)) };
   }
 
   private readFonts({ fc, lcb }: { fc: number; lcb: number }): void {
@@ -533,13 +565,19 @@ class DocReader {
       indent: p.list ? undefined : p.indent || undefined, firstLine: p.list ? undefined : p.firstLine || undefined, indentRight: p.indentRight || undefined,
       line: p.line, linePt: p.linePt, lineRule: p.lineRule, pageBreak: p.pageBreak,
     };
-    if (!p.list) { this.counter.step(ps); this.cutList = false; return ps; }
+    if (!p.list) { this.counter.step(ps); this.cutList = null; return ps; }
     // the rest of a list paragraph cut at a page break goes on in its item, with no number or bullet of its own
-    if (this.cutList) { this.cutList = false; return { ...ps, list: 'bullet', ...(p.level ? { level: p.level } : {}), cont: true }; }
+    if (this.cutList) { const was = this.cutList; this.cutList = null; return { ...ps, list: was.list, ...(was.level ? { level: was.level } : {}), ...(was.scheme ? { scheme: was.scheme } : {}), cont: true }; }
     const item = this.listItem(p);
-    const out: ParaStyle = { ...ps, list: item?.kind ?? 'bullet', ...(item ? (item.level ? { level: item.level } : {}) : p.level ? { level: p.level } : {}) };
-    // a number Word gives that counting here wouldn't (a list starting at another number, or again after other text)
-    if (item?.kind === 'number' && this.counter.clone().step(out).n !== item.want) out.startAt = item.want;
+    // (a level with no number is a paragraph of the text, as the standard's lists leave a level without one)
+    if (item?.kind === 'none') { this.counter.step(ps); return { ...ps, indent: p.indent || undefined, firstLine: p.firstLine || undefined }; }
+    const out: ParaStyle = { ...ps, list: item?.kind ?? 'bullet', ...(item ? (item.level ? { level: item.level } : {}) : p.level ? { level: p.level } : {}), ...(item?.scheme ? { scheme: item.scheme } : {}) };
+    // a number Word gives that counting here wouldn't (a list starting at another number, or again after other text,
+    // or again right after a list with the same start: the counting is checked again after it is set)
+    if (item?.kind === 'number' && this.counter.clone().step(out).n !== item.want) {
+      out.startAt = item.want;
+      if (this.counter.clone().step(out).n !== item.want) out.restart = true;
+    }
     this.counter.step(out);
     return out;
   }
@@ -564,6 +602,8 @@ class DocReader {
       const widths = Array.from({ length: n }, (_, i) => cols[i] ?? 72);
       const table: TableData = { cols: widths, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head: 0, lines: 'grid' };
       this.b.table({ kind: 'table', table });
+      // (a table ends a numbered list: what follows it counts again)
+      this.counter.step({});
       rows = [];
       cols = [];
     };
@@ -622,7 +662,7 @@ class DocReader {
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         if (code === 0x09) text = '\t';
         else if (code === 0x0b) text = ' ';
-        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; this.b.endPara(this.paraStyle(at)); this.cutList = !!at.list; } this.b.pendingBreak = true; continue; }
+        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = this.paraStyle(at); this.b.endPara(done); this.cutList = at.list && done.list ? done : null; } this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;
