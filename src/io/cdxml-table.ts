@@ -10,6 +10,7 @@
 
 import type { Justify, TableCell, TableData } from '../model';
 import { coveringCell } from '../table';
+import { kids } from './xml';
 
 export const TABLE_TAG = 'Chem Illustrator table';
 export const TABLE_PART_TAG = 'Chem Illustrator table part';
@@ -40,6 +41,12 @@ export interface TableTag {
 
 export interface Borders { left: number; top: number; bottom: number; right: number }
 
+/** Are the cells at `r - 1` and `r` in column `c` one joined cell? */
+function sameCell(t: TableData, above: number, below: number, c: number): boolean {
+  const a = coveringCell(t, above, c), b = coveringCell(t, below, c);
+  return a.r === b.r && a.c === b.c;
+}
+
 /** The width of each border of each cell (0 for none) for a table's lines. */
 export function tableBorders(t: TableData, lw: number): Borders[][] {
   const n = t.rows.length, m = t.cols.length;
@@ -62,8 +69,8 @@ export function tableBorders(t: TableData, lw: number): Borders[][] {
         const me = coveringCell(t, r, c), other = (rr: number, cc: number) => { const o = coveringCell(t, rr, cc); return o.r !== me.r || o.c !== me.c; };
         b.top = r === 0 || other(r - 1, c) ? lw : 0;
         b.bottom = r === n - 1 || other(r + 1, c) ? lw : 0;
-        b.left = c === 0 || owner(r, c) !== owner(r, c - 1) ? lw : 0;
-        b.right = c === m - 1 || owner(r, c) !== owner(r, c + 1) ? lw : 0;
+        b.left = c === 0 || other(r, c - 1) ? lw : 0;
+        b.right = c === m - 1 || other(r, c + 1) ? lw : 0;
       }
     }
     return out;
@@ -71,7 +78,8 @@ export function tableBorders(t: TableData, lw: number): Borders[][] {
   const head = Math.max(0, Math.min(t.head, n));
   for (let c = 0; c < m; c++) {
     out[0][c].top = lw;
-    if (head > 0 && head < n) out[head - 1][c].bottom = lw;
+    // (no rule runs through a cell merged down across the line under the headings)
+    if (head > 0 && head < n && !sameCell(t, head - 1, head, c)) out[head - 1][c].bottom = lw;
     out[n - 1][c].bottom = lw;
   }
   // a heading joined over several columns has a rule under it (ChemDraw's runs the cells' full width)
@@ -245,4 +253,28 @@ export function gridOf(cells: ReadCell[]): { rows: ReadCell[][]; cols: number[] 
   });
   const empty = (k: number, r: number): ReadCell => ({ x1: xs[k], y1: ys[r], x2: xs[k] + cols[k], y2: ys[r] + 10, cell: { runs: [] }, borders: { left: 0, top: 0, bottom: 0, right: 0 } });
   return { rows: rows.map((row, r) => row.map((c, k) => c ?? empty(k, r))), cols };
+}
+
+
+/** The parts of a table saved with its title, footnotes and joined cells' text: each caption tagged with its part. */
+export interface TableParts { title?: Element; notes?: Element; cells?: [string, Element][] }
+
+/** A group made of a table and its tagged title, footnotes and joined cells' text (and nothing else). */
+export function tableGroupOf(g: Element): ({ table: Element } & TableParts) | null {
+  let table: Element | null = null;
+  const parts: TableParts = {};
+  for (const ch of kids(g)) {
+    if (ch.nodeName === 'table' && !table) { table = ch; continue; }
+    const part = ch.nodeName === 't' ? kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_PART_TAG)?.getAttribute('Value') : null;
+    if (part === 'title' || part === 'notes') { parts[part] = ch; continue; }
+    const cell = part ? /^cell (\d+) (\d+)$/.exec(part) : null;
+    if (cell) { (parts.cells ??= []).push([`${cell[1]} ${cell[2]}`, ch]); continue; }
+    if (ch.nodeName !== 'objecttag') return null;
+  }
+  return table ? { table, ...parts } : null;
+}
+
+/** Is this group a table's own (the table and its parts), not a group of the drawing that has a table in it? */
+export function isTableGroup(g: Element): boolean {
+  return tableGroupOf(g) !== null;
 }

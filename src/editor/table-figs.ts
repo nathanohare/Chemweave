@@ -6,7 +6,7 @@
 
 import type { Doc, Entity, Shape, TableData } from '../model';
 import type { Rect, Vec } from '../geom';
-import { partAt, spanOf, type TableLayout } from '../table';
+import { cellMovedTo, partAt, spanOf, type TableLayout } from '../table';
 import { selectionBox, type Measure, type Selection } from './arrange';
 import { followPins, hasPins } from '../chem/pins';
 import { refitRingFills } from '../chem/ring-fill';
@@ -66,10 +66,15 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
     const oldT = was && was.kind === 'table' && was.table ? was.table : t;
     const oldAt = was && was.kind === 'table' ? { x: was.x1, y: was.y1 } : { x: s.x1, y: s.y1 };
     const movedNow = (f: Set<number>) => [...f].some((id) => before.has('a' + id));
-    const held = new Map([
-      ...inCells(doc, oldT, layoutOf(oldT), oldAt, frags, (f) => !movedNow(f)),
-      ...inCells(doc, t, lay, { x: s.x1, y: s.y1 }, frags, movedNow),
-    ]);
+    // (a row or column put in or taken out renumbers the cells: a structure that stayed put goes with its cell, not
+    // with the row and column number; one in a cell taken out is left where it is)
+    const kept = new Map<string, Set<number>>();
+    for (const [k, f] of inCells(doc, oldT, layoutOf(oldT), oldAt, frags, (f) => !movedNow(f))) {
+      const [r0, c0] = k.split(',').map(Number);
+      const to = cellMovedTo(oldT, t, r0, c0);
+      if (to) kept.set(`${to.r},${to.c}`, f);
+    }
+    const held = new Map([...kept, ...inCells(doc, t, lay, { x: s.x1, y: s.y1 }, frags, movedNow)]);
     // the room each cell needs now
     const pad = 0.15 * L;
     let next: TableData = t;

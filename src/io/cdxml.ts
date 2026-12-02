@@ -35,7 +35,7 @@ import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, TABLE_PART_TAG, applyTableTag, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, tableGroupOf, isTableGroup, type TableParts, applyTableTag, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -63,7 +63,6 @@ export interface ReadStats {
 }
 
 /** The captions grouped with a table: its title, footnotes, and the text of joined cells by "row column". */
-interface TableParts { title?: Element; notes?: Element; cells?: [string, Element][] }
 
 const num = (el: Element, name: string, def = 0): number => {
   const v = el.getAttribute(name);
@@ -923,20 +922,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const f of figs) readFragment(f);
   };
 
-  /** A group made of a table and its tagged title, footnotes and joined cells' text. */
-  const tableGroup = (g: Element): ({ table: Element } & TableParts) | null => {
-    let table: Element | null = null;
-    const parts: TableParts = {};
-    for (const ch of kids(g)) {
-      if (ch.nodeName === 'table' && !table) { table = ch; continue; }
-      const part = ch.nodeName === 't' ? kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_PART_TAG)?.getAttribute('Value') : null;
-      if (part === 'title' || part === 'notes') { parts[part] = ch; continue; }
-      const cell = part ? /^cell (\d+) (\d+)$/.exec(part) : null;
-      if (cell) { (parts.cells ??= []).push([`${cell[1]} ${cell[2]}`, ch]); continue; }
-      if (ch.nodeName !== 'objecttag') return null;
-    }
-    return table ? { table, ...parts } : null;
-  };
+  const tableGroup = tableGroupOf;
 
   /** The text of a label ChemDraw made from a cell's text: a fragment of one labelled node. */
   const labelText = (frag: Element): Element | null => {
@@ -1046,8 +1032,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (knots.length < 6 || knots.length % 3) { skip('curve'); return; }
     // (a filled or shaded curve with no heads is closed whether or not it says so: CDX SDK,
     // Curve_Type, filled 0x0080 and shaded 0x0100; ChemDraw fills the area its curve closes)
-    const fills = !!(type & (128 | 256)) || c.getAttribute('FillType') === 'Solid' || c.getAttribute('FillType') === 'Shaded';
-    if (type & 1 || (fills && !(type & (8 | 16 | 32 | 64)))) {
+    const fills = !!(type & (128 | 256)) || ['Solid', 'Shaded', 'Faded', 'FadedRadial'].includes(c.getAttribute('FillType') ?? '');
+    // (the Closed attribute says it too: CDX SDK, Curve Closed, kCDXProp_Closed; a file can have it with the CurveType bit left off)
+    const closedSays = ['yes', 'true'].includes((c.getAttribute('Closed') ?? '').toLowerCase());
+    if (type & 1 || (closedSays && !(type & (8 | 16 | 32 | 64))) || (fills && !(type & (8 | 16 | 32 | 64)))) {
       // a closed curve (a perspective ring's ellipse): a shape of its own, outlined as ChemDraw draws it
       const m = knots.length / 3, P = (i: number) => knots[3 * (i % m) + 1];
       const path = [P(0)];
@@ -1409,8 +1397,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
    * inside the outermost one gets its number.
    */
   const readGroups = () => {
+    // (a group holding a table among other things is a group of the drawing's own; only a table with its parts is the table's)
     const plain = (g: Element) => g.nodeName === 'group'
-      && !kids(g).some((k) => k.nodeName === 'table' || (k.nodeName === 'objecttag' && (k.getAttribute('Name') === GEO_TAG)));
+      && !isTableGroup(g) && !kids(g).some((k) => k.nodeName === 'objecttag' && (k.getAttribute('Name') === GEO_TAG));
     const numbers = new Map<Element, number>();
     const numberOf = (g: Element) => { let n = numbers.get(g); if (n === undefined) numbers.set(g, (n = numbers.size + 1)); return n; };
     const maps: Partial<Record<Kind, Map<number, { grp?: number; grpPath?: number[] }>>> = { a: doc.atoms, c: doc.captions, r: doc.arrows, s: doc.shapes };
