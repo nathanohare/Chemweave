@@ -565,18 +565,28 @@ export function readMzdata(text: string): ReportData {
 const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
 const numbersIn = (s: string): number[] => (s.match(NUMBER) ?? []).map(Number);
 
+/**
+ * The m/z values of an MGF file: each block's precursor (PEPMASS), and the peaks of a block that is
+ * a full scan: MSLEVEL=1, no precursor given, or peaks well above the precursor (its adducts, as a
+ * full scan has; the fragments of an MS/MS block all lie below a singly charged precursor). The
+ * peaks of an MS/MS block (MSLEVEL=2 or more, or none above its precursor) are fragments of it,
+ * never the molecular ion, so only its precursor is read.
+ */
 export function readMgf(text: string): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [];
-  let block: [number, number][] | null = null;
+  let block: [number, number][] | null = null, precursor: number | null = null, level = 0;
   for (const line of text.split(/\r\n?|\n/)) {
     const s = line.trim(), upper = s.toUpperCase();
-    if (upper === 'BEGIN IONS') block = [];
+    if (upper === 'BEGIN IONS') { block = []; precursor = null; level = 0; }
     else if (upper === 'END IONS') {
-      if (block?.length) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); }
+      const full = level ? level === 1 : precursor === null || !!block?.some(([m]) => m > precursor! + 2.5);
+      if (block?.length && full) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); }
       block = null;
     } else if (block && upper.startsWith('PEPMASS=')) {
       const n = numbersIn(s.slice(s.indexOf('=') + 1));
-      if (n.length) extra.push(n[0]);
+      if (n.length) { extra.push(n[0]); precursor = n[0]; }
+    } else if (block && upper.startsWith('MSLEVEL=')) {
+      level = Math.trunc(numbersIn(s.slice(s.indexOf('=') + 1))[0] ?? 0);
     } else if (block && s && (/\d/.test(s[0]) || s[0] === '.')) {
       const n = numbersIn(s);
       if (n.length >= 2) block.push([n[0], n[1]]);
@@ -803,6 +813,9 @@ const HEADER_MASS = guarded(new RegExp(
   String.raw`(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, 'gi'), (m, s) => m.index === 0 || !(m.groups!.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1]));
 const COLUMN_WORDS = /abund|intens|\bint\.?\b|formula|ppm|mda|\bdiff|error|\berr\b|\bdbe\b|\brdb|score|composition|\bion\b|height|area|delta|i-fit|relative|\brel\b|%|\bres\b|charge|adduct|species|\bz\b/i;
 
+// (columns of other values that can look like m/z, such as an intensity of 1234.567)
+const VALUE_COLUMN = /abund|intens|\bint\b|\bint\.|height|area|counts/gi;
+
 const inRange = (v: number): boolean => v >= MZ_RANGE[0] && v <= MZ_RANGE[1];
 const groupOf = (m: RegExpMatchArray): string => Object.entries(m.groups ?? {}).find(([, x]) => x !== undefined)?.[0] ?? '';
 
@@ -835,17 +848,25 @@ function textResult(kind: string, measured: number[], calculated: number[], plai
 export function parseReportText(text: string, kind = 'text report'): ReportData {
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   let columns: string[] | null = null;
-  let idle = 0;
+  let idle = 0, before = 0;
   for (const line of text.split(/\r\n?|\n/)) {
     const head = headerColumns(line);
-    if (head) { columns = head; idle = 0; continue; }
+    if (head) {
+      columns = head; idle = 0;
+      // (how many columns of values such as intensities come before the first m/z column)
+      const first = line.matchAll(HEADER_MASS).next().value?.index ?? 0;
+      before = (line.slice(0, first).match(VALUE_COLUMN) ?? []).length;
+      continue;
+    }
     const numbers = [...line.matchAll(MZ_TEXT)].map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
     if (!numbers.length) { if (line.trim() && ++idle > 3) columns = null; continue; }
     idle = 0;
     const labels = labeled(line, numbers);
     if (columns && numbers.length >= columns.length && !labels.some(Boolean)) {
-      numbers.slice(0, columns.length).forEach(([, v], k) => (columns![k] === 'calc' ? calculated : measured).push(v));
-      plain.push(...numbers.slice(columns.length).map(([, v]) => v));
+      // (a row whose leading intensities look like m/z has more numbers: those are left out)
+      const skip = Math.min(before, numbers.length - columns.length);
+      numbers.slice(skip, skip + columns.length).forEach(([, v], k) => (columns![k] === 'calc' ? calculated : measured).push(v));
+      plain.push(...numbers.slice(skip + columns.length).map(([, v]) => v));
       continue;
     }
     if (columns && numbers.length === 1 && columns.every((c) => c === 'meas') && !labels[0]) { measured.push(numbers[0][1]); continue; }

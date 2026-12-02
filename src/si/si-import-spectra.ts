@@ -215,10 +215,15 @@ export function typeOfEmf(data: Uint8Array): [string, string] {
 
 // ---------------------------------------------------------------------- Word
 
-/** What tells two structures apart: the InChIKey (also its first block, for a stereo-less drawing), else its pieces' SMILES. */
+/**
+ * What tells two structures apart: the InChIKey, else its pieces' SMILES. A drawing with no stereo
+ * (nor isotopes) also gives the key's first block, its connectivity; one with stereo does not, so an
+ * enantiomer never matches the other (the second block is the stereo and isotope layers, UHFFFAOY
+ * when there are none: IUPAC InChI Technical Manual, InChIKey).
+ */
 function structureKeys(f: MolFacts | null): string[] {
   if (!f) return [];
-  if (f.inchikey) return [f.inchikey, f.inchikey.slice(0, 14)];
+  if (f.inchikey) return f.inchikey.slice(15, 23) === 'UHFFFAOY' ? [f.inchikey, f.inchikey.slice(0, 14)] : [f.inchikey];
   const smiles = f.pieces.map((p) => p.smiles).sort().join('.');
   return smiles ? [smiles] : [];
 }

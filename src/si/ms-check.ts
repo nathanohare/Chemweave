@@ -18,7 +18,7 @@
 // (manuscript/dismissed.json, readable) and comes back when the values change. What was read is
 // kept in manuscript/check.json, file by file, and read again when a file changes.
 
-import { genericAtoms, mainSpecies, type MolFacts } from './chem';
+import { genericAtoms, mainSpecies, type MolFacts, type Piece } from './chem';
 import { eeWithUnit, partText } from './fields';
 import { plainMarkup } from './markup';
 import * as P from './ms-parse';
@@ -504,7 +504,7 @@ function msEeText(rec: Json): string {
 
 // ---------------------------------------------------------------- structures
 
-type Keys = [string, string, boolean, string];
+type Keys = [string, string, boolean, string, boolean];
 
 /** What the comparison of structures needs: the facts of molfiles or SMILES (RDKit, see chem.molFacts). */
 export type FactsOf = (mols: string[]) => Promise<(MolFacts | null)[]>;
@@ -513,18 +513,30 @@ const formulaOf = (info: { formula: string; charge: number }): string => info.fo
 
 const keysMemo = new Map<string, Keys | null>();
 
-/** (InChIKey, InChIKey of the main piece (counter-ions left out), more than one piece, formula of the main piece); null when it can't be read. */
+/**
+ * A piece that can be a salt's counter-ion: a charged piece (a salt is an assembly of cations and
+ * anions: IUPAC Gold Book, "salt"), or a common counter-ion or the acid of an acid addition salt
+ * drawn neutral (HCl, TfOH…: chem.COUNTER_ION_SMILES). A neutral solvent or second compound is none.
+ */
+const counterIonLike = (p: Piece): boolean => p.counterIon || p.info.charge !== 0;
+
+/**
+ * (InChIKey, InChIKey of the main piece (counter-ions left out), more than one piece, formula of
+ * the main piece (of the whole when the other pieces are no counter-ions), every other piece a
+ * counter-ion); null when it can't be read.
+ */
 async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
   if (keysMemo.has(mol)) return keysMemo.get(mol)!;
   let out: Keys | null = null;
   try {
     const [f] = await facts([mol]);
     if (f?.info && f.inchikey) {
-      if (f.pieces.length < 2) out = [f.inchikey, f.inchikey, false, formulaOf(f.info)];
+      if (f.pieces.length < 2) out = [f.inchikey, f.inchikey, false, formulaOf(f.info), true];
       else {
-        const main = f.pieces[mainSpecies(f.pieces)];
+        const k = mainSpecies(f.pieces), main = f.pieces[k];
         const [m] = await facts([main.smiles]);
-        out = [f.inchikey, m?.inchikey ?? '', true, formulaOf(main.info)];
+        const ions = f.pieces.every((p, j) => j === k || counterIonLike(p));
+        out = [f.inchikey, m?.inchikey ?? '', true, formulaOf(ions ? main.info : f.info), ions];
       }
     }
   } catch {
@@ -544,12 +556,15 @@ export async function compareStructures(facts: FactsOf | undefined, msSmiles: st
   if (!siMolblock || !facts) return ['', '', '', ''];
   const a = await keysOf(facts, msSmiles), b = await keysOf(facts, siMolblock);
   if (!a || !b) return ['', '', '', ''];
-  const [aWhole, aMain, aSalt, aF] = a, [bWhole, bMain, bSalt, bF] = b;
+  const [aWhole, aMain, aSalt, aF, aIons] = a, [bWhole, bMain, bSalt, bF, bIons] = b;
   if (!aWhole || !bWhole) return ['', '', '', ''];
   const f = fp(aWhole, bWhole);
   if (aWhole === bWhole) return ['same', f, aF, bF];
-  if (aMain === bMain && (aSalt || bSalt)) return ['salt', f, aF, bF];
-  if (aMain.slice(0, 14) === bMain.slice(0, 14)) return [aMain.slice(15, 23) === bMain.slice(15, 23) ? 'charge' : 'stereo', f, aF, bF];
+  // (compared by the main pieces only when the other pieces are counter-ions: a mixture with a
+  // neutral solvent or second compound is not the same compound as a salt)
+  const [x, y] = aIons && bIons ? [aMain, bMain] : [aWhole, bWhole];
+  if (aMain === bMain && (aSalt || bSalt) && aIons && bIons) return ['salt', f, aF, bF];
+  if (x.slice(0, 14) === y.slice(0, 14)) return [x.slice(15, 23) === y.slice(15, 23) ? 'charge' : 'stereo', f, aF, bF];
   return ['different', f, aF, bF];
 }
 
@@ -739,7 +754,8 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   };
 
   // --- structure
-  const structures: [string, string][] = mc.records.filter((r) => r.smiles).map((r) => [str(r.smiles), str(r.place)]);
+  // (every drawing, each structure and place once: the comparisons are remembered, so this is quick)
+  const structures: [string, string][] = [...new Map(mc.records.filter((r) => r.smiles).map((r): [string, [string, string]] => [JSON.stringify([str(r.smiles), str(r.place)]), [str(r.smiles), str(r.place)]])).values()];
   if (structures.length) {
     let molblock = '';
     try { molblock = await p.readStructure(c); } catch { molblock = ''; }
@@ -749,7 +765,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
     } else if (!molblock) {
       add('structure', `${label}: the ChemDraw file has a structure but the SI compound has none yet.`, NOTE, 'structure', '—', structures[0][1]);
     } else {
-      for (const [smiles, where] of structures.slice(0, 3)) {
+      for (const [smiles, where] of structures) {
         const [status, f, aF, bF] = await compareStructures(facts, smiles, molblock);
         const key = `structure:${P.idKey(label)}:${where}`;
         if (status === 'same') add('structure', `${label}: the structure agrees (${bF}).`, OK, aF, bF, where);

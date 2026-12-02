@@ -1092,7 +1092,7 @@ export class SiProject {
   async setFigureEntry(owner: SiSection | 'general', id: string, entry: Json): Promise<void> {
     this.checkWritable();
     if (owner === 'general') {
-      const data = await this.frontData();
+      const data = await this.frontDataToChange();
       const figs = isObj(data.figures) ? data.figures : (data.figures = {});
       figs[id] = entry;
       await this.writeJson('front/front.json', data);
@@ -1129,6 +1129,15 @@ export class SiProject {
     return got.ok && isObj(got.data) ? got.data : {};
   }
 
+  /** front/front.json to change and write back: an error when it is there but could not be read, so its figures are never written over. */
+  private async frontDataToChange(): Promise<Json> {
+    const got = await this.readJson('front/front.json');
+    if (!got.ok) throw new SiProjectError(`front/front.json (the figures of General Information) ${got.why}, so the figure was not added or changed. Mend the file, or restore it from a backup, and try again.`);
+    if (got.data === undefined) return {};
+    if (!isObj(got.data)) throw new SiProjectError('front/front.json (the figures of General Information) could not be read: it does not hold the figures, so the figure was not added or changed. Mend the file, or restore it from a backup, and try again.');
+    return got.data;
+  }
+
   /**
    * Store a picture as a new figure of a text (images/figure.png, under a name no picture there
    * has, with its vector original beside it when given); gives its id ("!figure{id}" in the text).
@@ -1136,6 +1145,8 @@ export class SiProject {
   async addTextFigure(owner: SiSection | 'general', bytes: Uint8Array, ext: string, opts: { vector?: Uint8Array | null; vectorExt?: string; label?: string; width?: number | null; stem?: string } = {}): Promise<string> {
     this.checkWritable();
     const folder = owner === 'general' ? 'front' : owner.folder;
+    // (read first: a damaged front.json stops it before the picture is stored)
+    const front = owner === 'general' ? await this.frontDataToChange() : null;
     const others: Record<string, Uint8Array> = {};
     const vext = (opts.vectorExt ?? '').toLowerCase().replace(/^\./, '');
     if (opts.vector && ['emf', 'pdf', 'cdxml', 'cdx'].includes(vext)) others[vext] = opts.vector;
@@ -1143,12 +1154,11 @@ export class SiProject {
     const id = newId('f');
     const entry: Json = { file: rel, label: (opts.label ?? '').trim() };
     if (opts.width) { entry.width = Math.round(opts.width * 100) / 100; markFloat(entry, 'width'); }
-    if (owner === 'general') {
-      const data = await this.frontData();
-      const figs = isObj(data.figures) ? data.figures : (data.figures = {});
+    if (front) {
+      const figs = isObj(front.figures) ? front.figures : (front.figures = {});
       figs[id] = entry;
-      await this.writeJson('front/front.json', data);
-    } else {
+      await this.writeJson('front/front.json', front);
+    } else if (owner !== 'general') {
       const figs = isObj(owner.data.figures) ? owner.data.figures : (owner.data.figures = {});
       figs[id] = entry;
       await this.saveSection(owner);
@@ -2214,9 +2224,17 @@ export class SiProject {
     const out = new Map<string, { compounds: string[]; texts: string[] }>();
     const at = (id: string) => { let u = out.get(id); if (!u) out.set(id, (u = { compounds: [], texts: [] })); return u; };
     const ids = (text: string): string[] => [...text.matchAll(/@cite\{([^}]*)\}/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean));
+    // (a compound's texts, its procedure, SI text, notes…, are kept in files of their own in its folder)
+    const textsIn = new Map<string, string[]>();
+    for (const [path, text] of this.texts) {
+      const dir = path.slice(0, path.lastIndexOf('/'));
+      const list = textsIn.get(dir);
+      if (list) list.push(text); else textsIn.set(dir, [text]);
+    }
     for (const c of this.compounds) {
       const v = valuesOf(c);
       const found = new Set(ids(JSON.stringify(v)));
+      for (const text of textsIn.get(c.folder) ?? []) for (const r of ids(text)) found.add(r);
       const refs = isObj(v.references) && Array.isArray(v.references.refs) ? v.references.refs.map(String) : [];
       for (const r of refs) found.add(r);
       for (const r of found) at(r).compounds.push(c.id);
