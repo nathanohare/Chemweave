@@ -36,8 +36,20 @@ export interface IonInfo {
   pattern: IsotopePeak[] | null;
 }
 
+/** Each analysis result's ions by adduct: the panel is drawn again often, and the result is the same until the structure changes. */
+const ions = new WeakMap<FragmentResult, Map<string, IonInfo | null>>();
+
 /** The ion of a structure for an adduct, or null when it can't be made (e.g. losing water from CH4). */
 export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
+  let byAdduct = ions.get(r);
+  if (!byAdduct) ions.set(r, (byAdduct = new Map()));
+  if (byAdduct.has(adductText)) return byAdduct.get(adductText)!;
+  const ion = makeIon(r, adductText);
+  byAdduct.set(adductText, ion);
+  return ion;
+}
+
+function makeIon(r: FragmentResult, adductText: string): IonInfo | null {
   let adduct: Adduct;
   try {
     adduct = parseAdduct(adductText);
