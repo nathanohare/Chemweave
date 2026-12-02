@@ -31,61 +31,102 @@ export const COORDGEN_RING_LIMIT = 36;
 
 /**
  * Whether some bond's smallest ring has more than `limit` atoms (a macrocycle that isn't made of
- * small fused rings): for each bond, the shortest way round from one end to the other without it.
+ * small fused rings): for each ring bond, the shortest way round from one end to the other without it.
  */
 export function hasMacrocycle(g: Graph, limit = COORDGEN_RING_LIMIT): boolean {
   const { n } = g;
   if (n <= limit) return false;
-  const adj: number[][] = Array.from({ length: n }, () => []);
-  for (const [a, b] of g.edges) {
-    if (a === b || a < 0 || b < 0 || a >= n || b >= n) continue;
-    adj[a].push(b);
-    adj[b].push(a);
-  }
+  const { adj, edges } = simpleGraph(g);
+  const bridge = bridgesOf(adj);
+  // where each breadth-first search has been: a stamp per search, so nothing is cleared between
+  // bonds (clearing an atom-sized array for every bond is quadratic in a file of many fragments)
+  const stamp = new Int32Array(n);
   const dist = new Int32Array(n);
-  for (const [a, b] of g.edges) {
-    if (a === b || a < 0 || b < 0 || a >= n || b >= n) continue;
+  let search = 0;
+  for (const [a, b] of edges) {
+    // a bond in no ring (a chain bond, or one joining two ring systems) has no way round at all
+    if (bridge.has(pairKey(a, b, n))) continue;
     // breadth first from a to b, not using the bond a–b, no further than `limit` − 1 steps (a way
     // round of limit − 1 bonds and the bond a–b make a ring of `limit` atoms, the largest allowed)
-    dist.fill(-1);
+    search++;
+    stamp[a] = search;
     dist[a] = 0;
-    let frontier = [a], found = -1;
-    while (frontier.length && found < 0) {
+    let frontier = [a], found = false;
+    while (frontier.length && !found) {
       const next: number[] = [];
       for (const v of frontier) {
         if (dist[v] >= limit - 1) continue;
         for (const w of adj[v]) {
-          if ((v === a && w === b) || dist[w] >= 0) continue;
+          if ((v === a && w === b) || stamp[w] === search) continue;
+          if (w === b) { found = true; break; }
+          stamp[w] = search;
           dist[w] = dist[v] + 1;
-          if (w === b) { found = dist[w]; break; }
           next.push(w);
         }
-        if (found >= 0) break;
+        if (found) break;
       }
       frontier = next;
     }
-    if (found >= 0) continue; // a ring of found + 1 atoms, small enough
-    // no way round within the limit: a chain bond (no ring at all), or a ring bigger than it
-    if (connectedWithout(adj, a, b)) return true;
+    // a ring bond with no way round within the limit: its smallest ring is bigger than it
+    if (!found) return true;
   }
   return false;
 }
 
-/** Whether a and b are still joined once the bond a–b is left out. */
-function connectedWithout(adj: number[][], a: number, b: number): boolean {
-  const seen = new Uint8Array(adj.length);
-  seen[a] = 1;
-  const todo = [a];
-  while (todo.length) {
-    const v = todo.pop()!;
-    for (const w of adj[v]) {
-      if ((v === a && w === b) || seen[w]) continue;
-      if (w === b) return true;
-      seen[w] = 1;
-      todo.push(w);
+/** The pair a–b as one number, the same whichever way round. */
+const pairKey = (a: number, b: number, n: number): number => (a < b ? a * n + b : b * n + a);
+
+/**
+ * A graph's neighbor lists and its bonds, each bond once: bonds to atoms that aren't there and
+ * bonds from an atom to itself are left out, and a bond written twice (a double bond as two lines)
+ * is one bond, not a ring.
+ */
+function simpleGraph(g: Graph): { adj: number[][]; edges: [number, number][] } {
+  const { n } = g;
+  const adj: number[][] = Array.from({ length: n }, () => []);
+  const edges: [number, number][] = [];
+  const seen = new Set<number>();
+  for (const [a, b] of g.edges) {
+    if (a === b || !(a >= 0 && b >= 0 && a < n && b < n)) continue;
+    const k = pairKey(a, b, n);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    adj[a].push(b);
+    adj[b].push(a);
+    edges.push([a, b]);
+  }
+  return { adj, edges };
+}
+
+/** The bonds in no ring (bridges, as `pairKey`s), by an iterative Tarjan walk. */
+function bridgesOf(adj: number[][]): Set<number> {
+  const n = adj.length;
+  const tin = new Int32Array(n).fill(-1), low = new Int32Array(n);
+  const bridge = new Set<number>();
+  let timer = 0;
+  for (let r = 0; r < n; r++) {
+    if (tin[r] >= 0) continue;
+    const stack: [number, number, number][] = [[r, -1, 0]];
+    tin[r] = low[r] = timer++;
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      const [v, parent] = top;
+      if (top[2] < adj[v].length) {
+        const w = adj[v][top[2]++];
+        // (the bond back to the parent is skipped; the neighbor lists have each bond once)
+        if (w === parent) continue;
+        if (tin[w] >= 0) low[v] = Math.min(low[v], tin[w]);
+        else { tin[w] = low[w] = timer++; stack.push([w, v, 0]); }
+      } else {
+        stack.pop();
+        if (parent >= 0) {
+          low[parent] = Math.min(low[parent], low[v]);
+          if (low[v] > tin[parent]) bridge.add(pairKey(parent, v, n));
+        }
+      }
     }
   }
-  return false;
+  return bridge;
 }
 
 /** A molfile or SMILES string's graph (null when it can't be read). */
@@ -97,29 +138,36 @@ export function graphOf(input: string): Graph | null {
 /** A structure's atoms (0…n−1) and bonds, enough to bound the engine's walk. */
 export interface Graph { n: number; edges: [number, number][] }
 
-/** The atoms and bonds of a V2000 or V3000 molfile; null when it can't be read this way. */
+/**
+ * The atoms and bonds of a V2000 or V3000 molfile; null when it can't be read this way. The atoms
+ * are the ones actually in the file, whatever its counts say (a small file may claim millions), and
+ * V3000 bonds name their atoms by the atoms' own IDs, which needn't run 1, 2, 3… without gaps.
+ */
 export function molfileGraph(text: string): Graph | null {
   const lines = text.split(/\r?\n/);
   const counts = lines[3] ?? '';
   if (/V3000/.test(counts)) {
-    let n = 0;
-    const edges: [number, number][] = [];
-    let inBonds = false;
+    const index = new Map<string, number>();
+    const bonds: [string, string][] = [];
+    let block = '';
     for (const l of lines) {
       if (!l.startsWith('M  V30')) continue;
       const f = l.slice(6).trim().split(/\s+/);
-      if (f[0] === 'COUNTS') n = Number(f[1]) || 0;
-      else if (f[0] === 'BEGIN' && f[1] === 'BOND') inBonds = true;
-      else if (f[0] === 'END' && f[1] === 'BOND') inBonds = false;
-      else if (inBonds && f.length >= 4) edges.push([Number(f[2]) - 1, Number(f[3]) - 1]);
+      if (f[0] === 'BEGIN' || f[0] === 'END') block = f[0] === 'BEGIN' ? f[1] ?? '' : '';
+      else if (block === 'ATOM' && f.length >= 2 && !index.has(f[0])) index.set(f[0], index.size);
+      else if (block === 'BOND' && f.length >= 4) bonds.push([f[2], f[3]]);
     }
-    return { n, edges };
+    // (a bond to an atom ID the file doesn't have is left out)
+    const edges = bonds.map(([a, b]): [number, number] => [index.get(a) ?? -1, index.get(b) ?? -1]);
+    return { n: index.size, edges };
   }
-  const n = Number(counts.slice(0, 3)), m = Number(counts.slice(3, 6));
-  if (!Number.isFinite(n) || !Number.isFinite(m)) return null;
+  const stated = Number(counts.slice(0, 3)), m = Number(counts.slice(3, 6));
+  if (!Number.isFinite(stated) || !Number.isFinite(m)) return null;
+  // no more atoms, nor bonds, than there are lines for them (a count can say 1e8 in three columns)
+  const n = Math.max(0, Math.min(Math.floor(stated), lines.length - 4));
   const edges: [number, number][] = [];
-  for (let k = 0; k < m; k++) {
-    const l = lines[4 + n + k] ?? '';
+  for (let k = 0; k < Math.min(m, lines.length - 4 - n); k++) {
+    const l = lines[4 + n + k];
     edges.push([Number(l.slice(0, 3)) - 1, Number(l.slice(3, 6)) - 1]);
   }
   return { n, edges };
@@ -161,39 +209,9 @@ export function smilesGraph(text: string): Graph {
 export function longestPathBound(g: Graph): number {
   const { n } = g;
   if (n <= 1) return n;
-  const adj: number[][] = Array.from({ length: n }, () => []);
-  for (const [a, b] of g.edges) {
-    if (a === b || a < 0 || b < 0 || a >= n || b >= n) continue;
-    adj[a].push(b);
-    adj[b].push(a);
-  }
-  // bridges, by an iterative Tarjan walk (each edge's way back counted once, so a double bond
-  // written twice is not a ring)
-  const tin = new Int32Array(n).fill(-1), low = new Int32Array(n);
-  const bridge = new Set<number>();
-  const key = (a: number, b: number): number => (a < b ? a * n + b : b * n + a);
-  let timer = 0;
-  for (let r = 0; r < n; r++) {
-    if (tin[r] >= 0) continue;
-    const stack: [number, number, number, boolean][] = [[r, -1, 0, false]];
-    tin[r] = low[r] = timer++;
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      const [v, parent] = top;
-      if (top[2] < adj[v].length) {
-        const w = adj[v][top[2]++];
-        if (w === parent && !top[3]) { top[3] = true; continue; }
-        if (tin[w] >= 0) low[v] = Math.min(low[v], tin[w]);
-        else { tin[w] = low[w] = timer++; stack.push([w, v, 0, false]); }
-      } else {
-        stack.pop();
-        if (parent >= 0) {
-          low[parent] = Math.min(low[parent], low[v]);
-          if (low[v] > tin[parent]) bridge.add(key(parent, v));
-        }
-      }
-    }
-  }
+  const { adj } = simpleGraph(g);
+  const bridge = bridgesOf(adj);
+  const key = (a: number, b: number): number => pairKey(a, b, n);
   // ring systems (joined without bridges) and their sizes
   const comp = new Int32Array(n).fill(-1);
   const size: number[] = [];

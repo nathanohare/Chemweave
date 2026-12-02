@@ -136,6 +136,48 @@ describe('2-D layouts for Clean Up (review F4-R04)', () => {
     expect(hasMacrocycle(smilesGraph(`c1ccc2c(c1)CCCCCCCCCCCCCCCCCCCCCCCCCCCC2`))).toBe(false);
     expect(hasMacrocycle(smilesGraph(`c1ccc2c(c1)${'C'.repeat(40)}2`))).toBe(true);
   });
+  it('reads only the atoms a molfile has, whatever its counts claim (coordinators #452)', () => {
+    // a three-atom V3000 file that says it has 50 million atoms and bonds
+    const v3 = ['', '  test', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 50000000 50000000 0 0 0',
+      'M  V30 BEGIN ATOM', 'M  V30 1 C 0 0 0 0', 'M  V30 2 C 1.3 0.75 0 0', 'M  V30 3 O 2.6 0 0 0', 'M  V30 END ATOM',
+      'M  V30 BEGIN BOND', 'M  V30 1 1 1 2', 'M  V30 2 1 2 3', 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END', ''].join('\n');
+    expect(molfileGraph(v3)).toEqual({ n: 3, edges: [[0, 1], [1, 2]] });
+    expect(tooDeep(v3)).toBe(false);
+    // a V2000 counts line can hold 1e8 in its three columns
+    const v2 = ['', '  test', '', '1e81e8  0  0  0  0  0  0  0  0999 V2000', '    0.0000    0.0000    0.0000 C   0  0', 'M  END', ''].join('\n');
+    const g = molfileGraph(v2)!;
+    expect(g.n).toBeLessThanOrEqual(3);
+    expect(g.edges.length).toBeLessThanOrEqual(3);
+  });
+  it('maps V3000 atom IDs that skip numbers, so a big ring numbered 2, 4, 6… is still found (coordinators #452)', () => {
+    const n = 40;
+    const lines = ['', '  test', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', `M  V30 COUNTS ${n} ${n} 0 0 0`, 'M  V30 BEGIN ATOM'];
+    for (let i = 0; i < n; i++) lines.push(`M  V30 ${2 * (i + 1)} C ${(50 * Math.cos((2 * Math.PI * i) / n)).toFixed(4)} ${(50 * Math.sin((2 * Math.PI * i) / n)).toFixed(4)} 0 0`);
+    lines.push('M  V30 END ATOM', 'M  V30 BEGIN BOND');
+    for (let i = 0; i < n; i++) lines.push(`M  V30 ${i + 1} 1 ${2 * (i + 1)} ${2 * (((i + 1) % n) + 1)}`);
+    lines.push('M  V30 END BOND', 'M  V30 END CTAB', 'M  END', '');
+    const g = molfileGraph(lines.join('\n'))!;
+    expect(g.n).toBe(n);
+    expect(g.edges.every(([a, b]) => a >= 0 && b >= 0)).toBe(true);
+    expect(hasMacrocycle(g)).toBe(true);
+    // and a bond to an ID that isn't there is left out, not taken for another atom
+    expect(molfileGraph(lines.join('\n').replace(`M  V30 1 1 2 4`, 'M  V30 1 1 2 999'))!.edges[0]).toEqual([0, -1]);
+  });
+  it('looks for macrocycles in a file of many small pieces without slowing down (coordinators #452)', () => {
+    // 50,000 cyclopropanes and 50,000 ethanes: 250,000 atoms in 100,000 pieces (clearing an
+    // atom-sized array for each of their bonds took nearly 5 s here; a stamp per search, well under 1 s)
+    const edges: [number, number][] = [];
+    let n = 0;
+    for (let k = 0; k < 50000; k++) { edges.push([n, n + 1], [n + 1, n + 2], [n + 2, n]); n += 3; }
+    for (let k = 0; k < 50000; k++) { edges.push([n, n + 1]); n += 2; }
+    const t0 = performance.now();
+    expect(hasMacrocycle({ n, edges })).toBe(false);
+    expect(longestPathBound({ n, edges })).toBe(3);
+    expect(performance.now() - t0).toBeLessThan(2500);
+    // a bond written twice is one bond, not a two-atom ring
+    expect(longestPathBound({ n: 2, edges: [[0, 1], [1, 0]] })).toBe(2);
+    expect(hasMacrocycle({ n: 40, edges: Array.from({ length: 39 }, (_, i) => [i, i + 1] as [number, number]).concat([[5, 6]]) })).toBe(false);
+  });
   it('gives no layouts for a long chain (which breaks the engine) and the classic one only for a big ring', () => {
     // a 900-atom chain broke set_new_coords ("memory access out of bounds")
     expect(ask({ type: 'layouts', id: 20, molblock: chain(900) })).toEqual({ type: 'layouts', id: 20, coords: [] });
