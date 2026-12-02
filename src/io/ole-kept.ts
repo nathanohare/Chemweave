@@ -171,8 +171,13 @@ export function oleIds(doc: Doc, sel: Selection): string {
 /** The most ids one object's tag may give (far more than any ChemDraw drawing has). */
 export const OLE_IDS_MOST = 200_000;
 
-/** The ids `oleIds` wrote, by kind (null when the tag can't be read, or gives too many). */
-export function readOleIds(tag: string): Record<RefKind, number[]> | null {
+/**
+ * The ids `oleIds` wrote, by kind (null when the tag can't be read, or gives too many). `most` is
+ * how many things of each kind the object really holds: a tag that names more than that is not
+ * one this object wrote (a small file can't make the reader do work in
+ * proportion to a number written in it), so it is refused before any run of ids is expanded.
+ */
+export function readOleIds(tag: string, most?: Partial<Record<RefKind, number>>): Record<RefKind, number[]> | null {
   let o: unknown;
   try { o = JSON.parse(tag); } catch { return null; }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
@@ -184,11 +189,14 @@ export function readOleIds(tag: string): Record<RefKind, number[]> | null {
     const runs = (o as Record<string, unknown>)[k];
     if (runs === undefined) continue;
     if (!Array.isArray(runs)) return null;
+    // (what this kind may hold: the object's own count, never more than the overall limit)
+    let room = Math.min(left, most?.[k] ?? Infinity);
     for (const r of runs) {
-      if (whole(r)) { if (--left < 0) return null; out[k].push(r); continue; }
+      if (whole(r)) { if (--left < 0 || --room < 0) return null; out[k].push(r); continue; }
       if (!Array.isArray(r) || r.length !== 2 || !whole(r[0]) || !whole(r[1]) || r[1] < r[0]) return null;
       left -= r[1] - r[0] + 1;
-      if (left < 0) return null;
+      room -= r[1] - r[0] + 1;
+      if (left < 0 || room < 0) return null;
       for (let id = r[0]; id <= r[1]; id++) out[k].push(id);
     }
   }

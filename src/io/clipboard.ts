@@ -14,7 +14,7 @@
 // page's clipboard gets a PNG (and the drawing in a web format where the browser takes one),
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
-import { startsAsCdxml } from './cdxml-sniff';
+import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
 import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
@@ -895,7 +895,7 @@ export function chemdrawObjectDrawing(object: Uint8Array): Doc | null {
 }
 
 /** Whether this text is SVG markup (which may have a drawing from here inside it). */
-const looksLikeSvgText = (text: string): boolean => /^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(text);
+const looksLikeSvgText = (text: string): boolean => startsAsSvg(text);
 
 /** SVG text with a drawing from here inside it: that drawing (null for any other text). */
 function svgTextDrawing(text: string): Doc | null {
