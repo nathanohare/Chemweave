@@ -9,15 +9,16 @@
 // drawing holds everything but what is hidden, with its page setup, guides and kept ChemDraw
 // source, so it opens as the file would except for the hidden things.
 //
-// Used by Export Picture, Export PDF, Copy as SVG, Batch Convert and the Slides file's structure
-// pictures, which all send a picture to another program. Chemweave's own private clipboard format
-// (copyDrawing) keeps everything, so a copy and paste in the app brings back hidden things too.
+// Used where the file is a picture: Export Picture, Export PDF, Copy as SVG, Batch Convert, the
+// metafile's own copy of the drawing on a Ctrl+C copy and in a Word object's picture, and a Slides
+// file's SVG. The editable drawing a person reopens (Embed Source, ChemDraw's copy, a Word object's
+// data, a Slides file's tag, Chemweave's own clipboard formats) keeps everything, hidden things too.
 
 import { Doc, DATA_FRAME_KINDS, type Shape } from '../model';
 import type { Selection } from '../editor/editor';
 import { plainText } from '../richtext';
 import { withoutHidden } from '../live/visible';
-import { extractDrawing } from './clipboard';
+import { extractDrawing } from './extract-drawing';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside } from './picture-drawing';
 import { recordPicture, holdsCroppedPicture, type Picture } from '../render/picture';

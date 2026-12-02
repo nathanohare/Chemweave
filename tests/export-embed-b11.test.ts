@@ -120,7 +120,7 @@ describe('only what the picture shows goes inside it', () => {
   });
 });
 
-describe('the other paths that send a drawing to another program', () => {
+describe('the editable drawing keeps hidden things, the picture does not', () => {
   // (text is measured on a canvas, which jsdom lacks: a stand-in that gives each letter a width)
   const proto = HTMLCanvasElement.prototype as unknown as { getContext: unknown };
   const realContext = proto.getContext;
@@ -129,28 +129,36 @@ describe('the other paths that send a drawing to another program', () => {
     proto.getContext = () => ctx;
   });
   afterAll(() => { proto.getContext = realContext; });
-  it('the picture Word shows holds only what the picture shows, as does the CDXML sent back to it', () => {
+  it('the drawing sent back to Word keeps hidden notes as data, and the picture Word shows holds none', () => {
     const d = drawing();
-    const got = embeddedForWord(d, writeCdxml(d, { own: true }));
-    expect(got.cdxml).not.toContain('hidden note');
-    expect(got.cdxml).toContain('shown note');
+    const full = writeCdxml(d, { own: true });
+    const got = embeddedForWord(d, full);
+    // (the object's data, which a double-click opens again: the whole drawing, as saved)
+    expect(got.cdxml).toBe(full);
+    expect(got.cdxml).toContain('hidden note');
+    // (the metafile's own copy of the drawing is a picture file's: only what is shown)
     const inEmf = drawingInEmf(got.picture);
     expect(inEmf).not.toBeNull();
+    expect(inEmf).toContain('shown note');
     expect(inEmf).not.toContain('hidden note');
   });
-  it('Ctrl+C puts only what is shown in the metafile, Embed Source and ChemDraw\'s copy, and all of it in the private formats', () => {
+  it('Ctrl+C keeps the whole drawing in Embed Source, ChemDraw\'s copy and the private formats, and only what is shown in the metafile', () => {
     const src = fnSource('export async function copyDrawing(', readFileSync(join(__dirname, '..', 'src/io/clipboard.ts'), 'utf8').replace(/\r\n/g, '\n'));
     expect(src).toContain('embedDrawingOf(doc, sel)');
     expect(src).toContain('withDrawing(await pictureEmfWithPictures(pic), shownOwn)');
-    expect(src).toContain("['Embed Source', enc.encode(shownOwn)]");
+    expect(src).toContain("['Embed Source', enc.encode(own)]");
+    expect(src).toContain('const cdxml = hasPictures(part) ? writeCdxml(part,');
     expect(src).toContain('[OWN_FORMAT, enc.encode(own)]');
     expect(src).toContain('[NATIVE_FORMAT, enc.encode(native)]');
   });
-  it('a Slides file\'s structure pictures, a table cell\'s picture and a Word object\'s CDX take the drawing from picture-embed.ts', () => {
+  it('a Word object\'s CDX and a table cell\'s CDXML keep the whole drawing, and a Slides file\'s SVG holds only what is shown', () => {
     const pptx = readFileSync(join(__dirname, '..', 'src/io/pptx-write.ts'), 'utf8');
-    expect(fnSource('private async drawingJob(', pptx)).toContain('const part = embedDrawingOf(d, sel);');
-    expect(main).toContain("writeCdxml(embedDrawingOf(drawing), { name: 'picture.cdxml'");
-    expect(main).toContain('writeCdxml(embedDrawingOf(structureDoc(contents, style))');
+    const job = fnSource('private async drawingJob(', pptx);
+    expect(job).toContain('const part = extractDrawing(d, sel);');
+    expect(job).toContain('svgWithDrawing(pic.svg, shownCdxml, box)');
+    expect(job).toContain('[TAG.cdxml]: cdxml');
+    expect(main).toContain("writeCdxml(drawing, { name: 'picture.cdxml'");
+    expect(main).toContain('cdxmlToCdx(writeCdxml(structureDoc(contents, style), {');
   });
 });
 

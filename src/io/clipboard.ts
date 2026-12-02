@@ -19,10 +19,9 @@ import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
-import { frameMembers } from '../editor/frames';
 import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Doc, applyBase, enhancedGroupsFor, type MorphStep, type TableData } from '../model';
+import { Doc, enhancedGroupsFor, type MorphStep, type TableData } from '../model';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { readCdxml } from './cdxml';
@@ -39,6 +38,8 @@ import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
+import { extractDrawing } from './extract-drawing';
+export { extractDrawing };
 import { croppedPixels, imageSize, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
@@ -73,93 +74,6 @@ export const nativeClipboard = isTauri() && /Windows/i.test(navigator.userAgent)
 
 // ---------------------------------------------------------------- copying part of a drawing
 
-/** The selected things (everything when `sel` is null) as a drawing of their own. */
-export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
-  if (sel) sel = withFrameMembers(doc, sel);
-  const out = new Doc();
-  out.style = { ...doc.style };
-  out.background = doc.background;
-  const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
-  const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
-  // a selected bond brings its atoms, and selected atoms bring the bonds between them
-  for (const id of bonds) {
-    const b = doc.bonds.get(id);
-    if (b) { atoms.add(b.a1); atoms.add(b.a2); }
-  }
-  // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
-  for (const id of [...atoms]) for (const m of doc.atoms.get(id)?.multi ?? []) atoms.add(m);
-  if (sel) for (const id of [...atoms]) for (const c of doc.centresOf.get(id) ?? []) {
-    const ca = doc.atoms.get(c);
-    if (ca?.multi?.every((m) => atoms.has(m)) && doc.neighbors(c).some((n) => atoms.has(n.id))) atoms.add(c);
-  }
-  if (sel) for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
-  let maxId = 0;
-  const seen = (id: number) => { if (id > maxId) maxId = id; };
-  out.bulk(() => {
-    for (const id of atoms) {
-      const a = doc.atoms.get(id);
-      if (!a) continue;
-      const copy = structuredClone(a);
-      if (copy.multi) copy.multi = copy.multi.filter((m) => atoms.has(m));
-      // (a variable attachment's ring, copied only with its ring; review F108)
-      if (copy.ringOf) { copy.ringOf = copy.ringOf.filter((m) => atoms.has(m)); if (copy.ringOf.length < 3) delete copy.ringOf; }
-      // (a turn step's pairing, with the pairs whose atoms are both copied)
-      if (copy.turnMorph) { const m = turnMorphFor(copy.turnMorph, (x) => (atoms.has(x) ? x : undefined)); if (m) copy.turnMorph = m; else delete copy.turnMorph; }
-      out.addAtom(a.x, a.y, a.z, copy);
-      seen(id);
-    }
-    for (const id of bonds) {
-      const b = doc.bonds.get(id);
-      if (b && out.atoms.has(b.a1) && out.atoms.has(b.a2)) { out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b)); seen(id); }
-    }
-    for (const id of sel ? sel.captions : doc.captions.keys()) {
-      const c = doc.captions.get(id);
-      if (!c) continue;
-      const copy = structuredClone(c);
-      if (copy.ph) {
-        // a slide's title or text becomes plain text, formatted as it looked on the slide
-        copy.runs = applyBase(copy.runs, doc.textStyles?.[copy.ph]);
-        delete copy.ph;
-        delete copy.boxH;
-      }
-      out.addCaption(copy);
-      seen(id);
-    }
-    for (const id of sel ? sel.arrows : doc.arrows.keys()) {
-      const r = doc.arrows.get(id);
-      if (r) { out.addArrow(structuredClone(r)); seen(id); }
-    }
-    // ring fills come along with their rings, picked or not
-    const shapes = new Set<number>(sel ? sel.shapes : doc.shapes.keys());
-    if (sel) for (const s of doc.shapes.values()) if (s.kind === 'ring' && s.ring?.length && s.ring.every((a) => atoms.has(a))) shapes.add(s.id);
-    for (const id of shapes) {
-      const s = doc.shapes.get(id);
-      // a placeholder for a picture from ChemDraw has no picture in it to copy
-      if (!s || s.picture) continue;
-      const copy = structuredClone(s);
-      // a ring fill copied without its ring keeps the ring's shape, where the atoms were
-      if (copy.kind === 'ring' && copy.ring && !copy.ring.every((a) => atoms.has(a))) {
-        copy.poly = copy.ring.every((a) => doc.atoms.has(a)) ? copy.ring.map((a) => { const at = doc.atoms.get(a)!; return { x: at.x, y: at.y }; }) : copy.poly;
-        delete copy.ring;
-      }
-      out.addShape(copy);
-      seen(id);
-    }
-  });
-  out.reserveIds(maxId);
-  // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
-  // they name: the CDXML writer points them at what is copied. A copy of part of the drawing takes
-  // only those naming something copied (ids stay the same in the copy)
-  const copied = (key: string) => {
-    const bare = key.startsWith('frag:') ? key.slice(5) : key;
-    const id = Number(bare.slice(1));
-    const m = ({ a: out.atoms, b: out.bonds, c: out.captions, r: out.arrows, s: out.shapes } as Record<string, Map<number, unknown>>)[bare[0]];
-    return !!m?.has(id);
-  };
-  out.kept = structuredClone(sel ? doc.kept.filter((k) => Object.values(k.refs).some(copied)) : doc.kept);
-  return out;
-}
-
 /**
  * The selected things a copy can't carry: stand-ins for pictures from a ChemDraw file that this
  * program can't show (the picture itself stays in the file). Cut leaves these where they are
@@ -167,24 +81,6 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
  */
 export function notCopied(doc: Doc, sel: Selection): number[] {
   return [...sel.shapes].filter((id) => !!doc.shapes.get(id)?.picture);
-}
-
-/**
- * A selection with what its frames hold: an energy diagram (or any framed group) picked by its
- * frame copies as the diagram, not as its invisible frame alone.
- */
-function withFrameMembers(doc: Doc, sel: Selection): Selection {
-  if (![...sel.shapes].some((id) => doc.shapes.get(id)?.frame)) return sel;
-  const out: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
-  const todo = [...sel.shapes];
-  while (todo.length) {
-    const f = doc.shapes.get(todo.pop()!)?.frame;
-    if (!f) continue;
-    const m = frameMembers(doc, f);
-    for (const k of ['atoms', 'bonds', 'captions', 'arrows'] as const) for (const id of m[k]) out[k].add(id);
-    for (const id of m.shapes) if (!out.shapes.has(id)) { out.shapes.add(id); todo.push(id); }
-  }
-  return out;
 }
 
 /** True when a drawing has nothing in it. */
