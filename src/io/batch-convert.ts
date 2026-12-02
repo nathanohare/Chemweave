@@ -191,7 +191,7 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
 export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false, missed?: (n: number) => void): Promise<Uint8Array | string | null> {
   const d = it.doc;
   // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
-  const own = () => { if (holdsCroppedPicture(d)) return null; const t = writeCdxml(embedDrawingOf(d), { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   // (pictures with effects still loading would go into a picture plain)
   if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {

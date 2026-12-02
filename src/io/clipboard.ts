@@ -38,6 +38,7 @@ import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg } from './picture-drawing';
+import { embedDrawingOf } from './picture-embed';
 import { croppedPixels, imageSize, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
@@ -636,6 +637,21 @@ export function embeddedPicture(doc: Doc, cdxml: string): Uint8Array {
   const pic = recordPicture(doc);
   return pic ? withDrawing(pictureEmf(pic), cdxml) : new Uint8Array();
 }
+
+/** Whether anything in a drawing is hidden from its picture (Selection Pane, Layers panel). */
+const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some((s) => s.hidden) || [...doc.captions.values()].some((c) => c.hidden);
+
+/**
+ * A drawing edited for Word, as the two things sent back to it: its CDXML (`cdxml`, as saved) and the picture Word shows
+ * with the drawing inside. Only what the picture shows goes in either (picture-embed.ts), as for a copy; a drawing with
+ * nothing hidden goes as it was saved.
+ */
+export function embeddedForWord(doc: Doc, cdxml: string): { cdxml: string; picture: Uint8Array } {
+  if (!holdsHidden(doc)) return { cdxml, picture: embeddedPicture(doc, cdxml) };
+  const shown = embedDrawingOf(doc);
+  const text = writeCdxml(shown, { name: 'Drawing.cdxml', textMeasure: measureText, own: true });
+  return { cdxml: text, picture: embeddedPicture(shown, text) };
+}
 /** The size in pixels of the picture of the last drawing copied (web pages), to know it again when it is pasted back. */
 let lastPictureSize: { w: number; h: number } | null = null;
 /** And a small sample of what it shows (MARK × MARK pixels, on white), to tell it from another picture of the same size. */
@@ -676,7 +692,13 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
   if (!pic) return 'There is nothing to copy.';
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
   const own = writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
-  const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
+  // What goes to other programs holds only what the picture shows (picture-embed.ts): the picture's drawing in Word's
+  // metafile, Embed Source and ChemDraw's copy. Chemweave's own private formats (NATIVE_FORMAT, OWN_FORMAT) and what a
+  // paste here reads back keep everything, so a copy and paste in the app brings hidden things back too.
+  const hidden = holdsHidden(doc);
+  const shown = hidden ? embedDrawingOf(doc, sel) : part;
+  const shownOwn = hidden ? writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : own;
+  const cdxml = hasPictures(shown) ? writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : shownOwn;
   lastCopy = own;
   lastPart = part;
   const native = nativeDrawingText(part);
@@ -694,7 +716,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
     const enc = new TextEncoder();
     // (photos and other pictures in the drawing go in the EMF too: an Office paste, and a pasted object's
     // picture, shows the metafile when there is one rather than the bitmap beside it)
-    const emf = withDrawing(await pictureEmfWithPictures(pic), own);
+    const emf = withDrawing(await pictureEmfWithPictures(pic), shownOwn);
     // the structures as text too, for an ELN, a search box or a text editor (after the pictures,
     // so Word and PowerPoint still paste the picture)
     const smiles = table ? null : await structureSmiles(part);
@@ -705,7 +727,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
       ...(smiles ? [['SMILES', enc.encode(smiles)], ['CF_UNICODETEXT', enc.encode(smiles)]] as [string, Uint8Array][] : []),
     ];
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
-    const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
+    const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(shownOwn)], ['Object Descriptor', objectSize(emf)]] : [];
     const block = packFormats([
       [NATIVE_FORMAT, enc.encode(native)],
       [OWN_FORMAT, enc.encode(own)],
@@ -997,7 +1019,8 @@ async function picturePasted(bytes: Uint8Array, mime: string): Promise<Pasted> {
   const inside = pictureDrawing(bytes, mime);
   if (inside) return { kind: 'drawing', doc: inside, picture: { mime, bytes } };
   const copy = lastCopy;
-  if (copy && await isOwnPicture(bytes, mime)) return { kind: 'drawing', doc: ownDrawing(copy), picture: { mime, bytes } };
+  // (a picture of something copied here, shapes or text with no drawing inside it: pasted as what was copied, with no picture to offer instead)
+  if (copy && await isOwnPicture(bytes, mime)) return { kind: 'drawing', doc: ownDrawing(copy) };
   return { kind: 'picture', mime, bytes };
 }
 

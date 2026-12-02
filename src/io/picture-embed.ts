@@ -1,29 +1,87 @@
-// What goes inside an exported picture so it opens again as a drawing (src/io/picture-drawing.ts):
-// only what the picture shows. Things hidden from it (Selection Pane and Layers panel) are drawn
-// nowhere in the picture, so they are not in the drawing kept inside it either: anyone with the
-// picture file can read that drawing. This is the one place that decides it (maintainer's
-// recommendation, to be confirmed): a picture of the selection holds only the selection, and one of
-// the whole drawing everything but what is hidden. Chemweave's own copy, which is meant for
-// pasting back here whole, is not made from it.
+// What goes inside an exported picture so it opens again as a drawing (src/io/picture-drawing.ts),
+// and what is kept of the drawing while a Save As window is open.
+//
+// Only what the picture shows goes inside. Things hidden from it (Selection Pane, Layers panel) are
+// drawn nowhere in the picture, so they are not in the drawing kept inside it either: anyone with the
+// picture file can read that drawing. This is the one place that decides it (the maintainer's
+// recommendation, to be confirmed; it is easy to take out: make embedDrawingOf return a copy of
+// the drawing as it is). A picture of the selection holds only the selection; a picture of the whole
+// drawing holds everything but what is hidden, with its page setup, guides and kept ChemDraw
+// source, so it opens as the file would except for the hidden things.
+//
+// Used by Export Picture, Export PDF, Copy as SVG, Batch Convert and the Slides file's structure
+// pictures, which all send a picture to another program. Chemweave's own private clipboard format
+// (copyDrawing) keeps everything, so a copy and paste in the app brings back hidden things too.
 
-import type { Doc } from '../model';
+import { Doc, DATA_FRAME_KINDS, type Shape } from '../model';
 import type { Selection } from '../editor/editor';
+import { plainText } from '../richtext';
+import { withoutHidden } from '../live/visible';
 import { extractDrawing } from './clipboard';
 
 /**
+ * An independent copy of the drawing as it is now (hidden things too, and the stereo labels the
+ * chemistry engine worked out), to draw a picture from after a window that may let another tab
+ * come to the front. The window's own drawing is one object that tabs swap their contents into.
+ */
+export function snapshotOf(doc: Doc): Doc {
+  const out = new Doc();
+  out.loadFrom(doc);
+  out.textStyles = doc.textStyles;
+  out.onlyHighlights = doc.onlyHighlights;
+  out.stereo = doc.stereo;
+  return out;
+}
+
+/**
  * A drawing of the things a picture of `sel` (the whole drawing when null) shows, a copy that is
- * the caller's to keep: the selected things, less any that are hidden. The drawing itself is not
+ * the caller's to keep: less any that are hidden, and less what a frame drawn from data (an energy
+ * diagram, TLC plate, Newman projection...) remembers of a hidden label. The drawing itself is not
  * changed.
  */
 export function embedDrawingOf(doc: Doc, sel: Selection | null = null): Doc {
-  const part = extractDrawing(doc, sel);
-  // (the ids of hidden things, as the kept ChemDraw objects name them: "c12", "s5")
-  const gone = new Set<string>();
+  const hiddenCaptions = [...doc.captions.values()].filter((c) => c.hidden);
+  const hiddenShapes = new Set([...doc.shapes.values()].filter((s) => s.hidden).map((s) => s.id));
+  // (nothing hidden, the usual case: no look through the whole drawing for it)
+  if (!hiddenCaptions.length && !hiddenShapes.size) return sel ? extractDrawing(doc, sel) : snapshotOf(doc);
+  const shown = withoutHidden(doc);
+  const part = sel ? extractDrawing(shown, sel) : shown;
+  const gone = new Set<string>([...hiddenCaptions.map((c) => `c${c.id}`), ...[...hiddenShapes].map((id) => `s${id}`)]);
+  const words = new Set(hiddenCaptions.map((c) => plainText(c.runs)).filter((t) => t));
+  // (a kept ChemDraw object that names a hidden thing is only meaningful with it)
+  part.kept = part.kept.filter((k) => !Object.values(k.refs).some((r) => gone.has(r.startsWith('frag:') ? r.slice(5) : r)));
   part.bulk(() => {
-    for (const s of [...part.shapes.values()]) if (s.hidden) { gone.add(`s${s.id}`); part.removeShape(s.id); }
-    for (const c of [...part.captions.values()]) if (c.hidden) { gone.add(`c${c.id}`); part.removeCaption(c.id); }
+    for (const s of [...part.shapes.values()]) {
+      const patch = framePatch(part, s, hiddenCaptions, hiddenShapes, words);
+      if (patch) part.updateShape(s.id, patch);
+    }
   });
-  // (a kept object that names a hidden thing is only meaningful with it)
-  if (gone.size) part.kept = part.kept.filter((k) => !Object.values(k.refs).some((r) => gone.has(r.startsWith('frag:') ? r.slice(5) : r)));
   return part;
+}
+
+/** What a frame's own data must lose for the hidden things, or null when it holds nothing of them. */
+function framePatch(part: Doc, s: Shape, hiddenCaptions: { id: number; x: number; y: number }[], hiddenShapes: Set<number>, words: Set<string>): Partial<Shape> | null {
+  const f = s.frame;
+  const data = DATA_FRAME_KINDS.some((k) => s[k] !== undefined);
+  if (!f && !data && !s.madeLabels) return null;
+  const patch: Partial<Shape> = {};
+  let touched = false;
+  if (f) {
+    touched = f.captions.some((id) => hiddenCaptions.some((c) => c.id === id)) || f.shapes.some((id) => hiddenShapes.has(id));
+    // (a frame that follows its members forgets the ones that are gone)
+    patch.frame = { ...f, atoms: f.atoms.filter((id) => part.atoms.has(id)), captions: f.captions.filter((id) => part.captions.has(id)), arrows: f.arrows.filter((id) => part.arrows.has(id)), shapes: f.shapes.filter((id) => part.shapes.has(id)) };
+  }
+  // (a label the frame drew from its data, hidden by hand: its words are in the frame's labels and data too; a frame
+  // with no list of members is told by the label's place)
+  if (s.madeLabels?.some((m) => words.has(m.text))) touched = true;
+  if (data && !touched) {
+    const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
+    touched = hiddenCaptions.some((c) => c.x >= x1 && c.x <= x2 && c.y >= y1 && c.y <= y2);
+  }
+  // (such a frame is left as the plain frame it draws: no data to draw it again from, and no labels to remember)
+  if (touched && (data || s.madeLabels)) {
+    for (const k of DATA_FRAME_KINDS) if (s[k] !== undefined) patch[k] = undefined;
+    patch.madeLabels = undefined;
+  }
+  return patch;
 }

@@ -26,6 +26,7 @@ import { layoutTable, cellAlign, spanOf, rowSpanOf, coveringCell, tableText, NOT
 import { PPT_STYLE_IDS, lookOf, slideCellLook, styledRuns, type CellLine, type Side } from '../deck/table-styles';
 import { savedBorders } from './cdxml-table';
 import { writeCdxml } from './cdxml-write';
+import { embedDrawingOf } from './picture-embed';
 import { REF_FIELDS, type RefKind } from './remap-refs';
 import { cdxmlToCdx } from './cdx';
 import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
@@ -1310,7 +1311,9 @@ class Writer {
    * as pictures of their own under it. `next` gives each its PowerPoint id.
    */
   private async drawingJob(path: string, d: Doc, sel: Selection, parts: SlideParts, anims: Anim[] | undefined, mark: (sel: Partial<Selection>, ...ids: number[]) => void, out: string[], next: () => number, spids: Map<string, number[]>): Promise<void> {
-    const part = extractDrawing(d, sel);
+    // (only what the picture shows goes inside it, in its tag, its SVG and the ChemDraw object: picture-embed.ts. A hidden
+    // text or shape is not part of a structure's picture: it is saved as a hidden shape of its own, as PowerPoint keeps one)
+    const part = embedDrawingOf(d, sel);
     // a ChemDraw object not changed here goes back as the file had it, picture and all
     const was = parts.chemdraw.get(sel);
     const keptOle = was && this.deck.oleKept?.get(was.id);
