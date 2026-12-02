@@ -204,8 +204,11 @@ interface Kept {
   stale: boolean;
   busy: boolean;
   timer: number;
-  /** Its journal's count of changed files just after an Undo or Redo (-1: none since). */
-  undoneAt: number;
+  /**
+   * Compounds whose HRMS values an Undo or Redo changed, with its journal's count of changed files
+   * just after it: their found m/z isn't filled again from the reports until something more changes.
+   */
+  undone: Map<string, number>;
 }
 
 /** The most pages of one spectrum file the live preview draws. */
@@ -850,7 +853,7 @@ export class SiMode {
   private kept(p: SiProject): Kept {
     let k = this.keptOf.get(p);
     if (!k) {
-      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), labels: null, projectWarnings: [], stale: true, busy: false, timer: 0, undoneAt: -1 };
+      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), labels: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
       this.keptOf.set(p, k);
       // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
       // previewed: the compounds' warnings again, once the compile is done with them (a section's
@@ -2226,7 +2229,10 @@ export class SiMode {
     for (const f of this.flushers) f();
     // (what was typed in the live preview: written in the queue by itself, after what is on its way, and waited for)
     const typed = preview ? this.preview?.flush() : undefined;
-    for (const b of [...this.boxes, ...(this.xrayPage?.boxes ?? []), ...(this.front?.boxes ?? []), ...(this.schemePage?.boxes ?? [])]) b.commit();
+    for (const b of [...this.boxes, ...(this.front?.boxes ?? [])]) b.commit();
+    // (and the X-ray and scheme pages' boxes saved when left: their ID, yield, name, table values)
+    this.xrayPage?.commit();
+    this.schemePage?.commit();
     const others: Promise<unknown>[] = [...this.tables.map((t) => t.commit()), ...this.figures.map((f) => f.settled())];
     if (this.front) others.push(this.front.settled());
     // (an Attachment section's heading and caption, saved when their box is left: still being typed)
@@ -2988,8 +2994,9 @@ export class SiMode {
         if ((back instanceof HTMLInputElement && (back.type === 'text' || back.type === 'search')) || back instanceof HTMLTextAreaElement) {
           try {
             // (characters typed before the page was drawn again are not lost)
-            // (not after a save that failed: the box shows what is saved, rather than saving the same text again and again)
-            if (wasText && back.value !== wasText.value && !this.redrawFailed) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
+            // (not in the box whose save just failed, with the text that failed: it shows what is saved, rather than saving the same text again and again)
+            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value;
+            if (wasText && back.value !== wasText.value && !failedHere) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
             // (the caret where it was in the same text, else at its end)
             const at = wasText && wasText.value === back.value && wasText.from !== null && wasText.to !== null ? [wasText.from, wasText.to] : [back.value.length, back.value.length];
             back.setSelectionRange(at[0], at[1]);
@@ -3964,6 +3971,18 @@ export class SiMode {
       up.title = 'Move up (the order they print in)';
       up.disabled = i === 0;
       up.addEventListener('click', () => void this.act(async () => {
+        if (p.readOnly) throw new SiProjectError('This SI project is open read-only.');
+        // (what is kept in memory changes only once it is saved: a save that fails leaves the page as it is)
+        const values = valuesOf(c);
+        const hadList = def.key in values, oldList = values[def.key];
+        const hadOrder = 'spectra_order' in c.data, oldOrder = c.data.spectra_order;
+        const save = async (): Promise<void> => {
+          try { await p.saveCompound(c); } catch (e) {
+            if (hadList) values[def.key] = oldList; else delete values[def.key];
+            if (hadOrder) c.data.spectra_order = oldOrder; else delete c.data.spectra_order;
+            throw e;
+          }
+        };
         if (def.key === 'spectra') {
           // (spectra print by type, or in the order set by hand: moved there, as the ribbon's Move Up does)
           const order = spectrumItems(c).map(([key, x]): [string, string] => [key, partText(x.file)]);
@@ -3971,25 +3990,25 @@ export class SiMode {
           let j = k - 1;
           while (j >= 0 && order[j][0] !== 'spectra') j--;
           if (k < 0 || j < 0) return;
-          if (p.readOnly) throw new SiProjectError('This SI project is open read-only.');
           [order[j], order[k]] = [order[k], order[j]];
           c.data.spectra_order = order;
-          await p.saveCompound(c);
+          await save();
           return;
         }
         const all = list();
         const k = all.findIndex((x) => x.file === file);
-        if (k > 0) {
-          [all[k - 1], all[k]] = [all[k], all[k - 1]];
-          // (an appendix file in an order set by hand moves there too)
-          const manual = c.data.spectra_order;
-          if (Array.isArray(manual) && !p.readOnly) {
-            const at = (f: unknown): number => manual.findIndex((e) => Array.isArray(e) && e[0] === def.key && e[1] === partText(f));
-            const a = at(all[k - 1].file), b = at(all[k].file);
-            if (a >= 0 && b >= 0) [manual[a], manual[b]] = [manual[b], manual[a]];
-          }
-          await p.setValue(c, def.key, all);
+        if (k <= 0) return;
+        const other = all[k - 1];
+        [all[k - 1], all[k]] = [all[k], all[k - 1]];
+        // (an appendix file in an order set by hand moves up there too, when it is after the other there)
+        if (Array.isArray(oldOrder)) {
+          const manual = [...oldOrder];
+          const at = (f: unknown): number => manual.findIndex((e) => Array.isArray(e) && e[0] === def.key && e[1] === partText(f));
+          const a = at(other.file), b = at(file);
+          if (a >= 0 && b > a) { [manual[a], manual[b]] = [manual[b], manual[a]]; c.data.spectra_order = manual; }
         }
+        values[def.key] = all;
+        await save();
       }));
       const del = el('button', 'si-mini', '✕');
       del.type = 'button';
@@ -4673,6 +4692,8 @@ export class SiMode {
       L.host.hidden = blank;
       L.empty.hidden = !blank;
       L.empty.textContent = !blank ? '' : spectra ? 'No spectra yet: add them in each compound’s Spectra field.' : 'Nothing to show yet.';
+      // (nothing shown: the next page chosen compiles again, rather than showing what the preview held before)
+      if (blank) L.shown = '';
       // the flags and comments, as cards beside the pages (Review ▸ Show Comments; resolved ones with Show Resolved)
       const flags = { anchors: new Map<number, string>(), labels: new Map<number, string>() };
       if (!spectra && !blank) doc = addFlagComments(doc, got.sources, got.blocks, p, { withResolved: SiMode.showResolved, anchors: flags.anchors, raw: true, labels: flags.labels });
@@ -5267,7 +5288,7 @@ export class SiMode {
       // filled again when the structure, adduct or M changed (or a file came back from the Trash)
       // (not straight after an Undo or Redo, which would put back the fill it took back, and Undo never get past it)
       const j = journalOf(p.folder);
-      const undone = !!j && this.kept(p).undoneAt === j.written;
+      const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
       if (!p.readOnly && !undone && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
         await this.act(async () => { if (await this.syncFound(c)) await p.saveCompound(c); }, false, c);
@@ -5987,20 +6008,24 @@ export class SiMode {
 
   // ---------------------------------------------------------------- commands
 
-  /** Run a change to the project, then show it; a problem is said, not thrown. */
+  /** A box's save starting now (bind): the box and the text it saves, for act() to know. */
+  private boxSaving: { input: HTMLInputElement; value: string } | null = null;
+  /** While the page is drawn again after a box's save that failed: that box and the text it could not save. */
+  private redrawFailed: { input: HTMLInputElement; value: string } | null = null;
+
   /**
+   * Run a change to the project, then show it; a problem is said, not thrown.
    * `f` must not wait for another `act` (or `commitAll`) itself: a project's changes run one
    * after another, each written before the next starts, so two saves of one file can't cross.
    * `only`: the change is to this compound's values alone (the other compounds aren't checked again).
    */
-  /** The page is being drawn again after a change that could not be saved. */
-  private redrawFailed = false;
-
   private act(f: () => Promise<unknown>, redraw = true, only?: SiCompound, typed?: () => SiRichBox, label = 'Edit'): Promise<void> {
     const p = this.project;
     if (!p) return Promise.resolve();
     const k = this.kept(p);
     const rev = p.revision;
+    const from = this.boxSaving;
+    this.boxSaving = null;
     const run = k.queue.then(async () => {
       const j = journalOf(p.folder);
       let failed = false;
@@ -6023,8 +6048,8 @@ export class SiMode {
       if (!only || failed) k.stale = true;
       if (this.project !== p) return;
       if (redraw || failed) this.shownKey = '';
-      this.redrawFailed = failed;
-      try { this.refresh(failed || redraw ? undefined : only); } catch (e) { console.error('SI page could not be drawn', e); } finally { this.redrawFailed = false; }
+      this.redrawFailed = failed ? from : null;
+      try { this.refresh(failed || redraw ? undefined : only); } catch (e) { console.error('SI page could not be drawn', e); } finally { this.redrawFailed = null; }
     });
     k.queue = run.then(() => {}, () => {});
     return k.queue;
@@ -6232,7 +6257,8 @@ export class SiMode {
       timer = 0;
       if (input.value === last) return;
       last = input.value;
-      save();
+      this.boxSaving = { input, value: input.value };
+      try { save(); } finally { this.boxSaving = null; }
     };
     if (live) input.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });
     input.addEventListener('change', flush);
@@ -6857,9 +6883,15 @@ export class SiMode {
       // (in the project's queue, with the folder read again: no change runs between the files put back and the page drawn from them;
       // the lock is checked once, before: a check that failed half-way would leave the step half put back)
       label = await this.queued(p, async () => {
+        const hrmsOf = (): Map<string, string> => new Map(p.compounds.map((c) => [c.id, JSON.stringify(valuesOf(c).hrms ?? null)]));
+        const before = hrmsOf();
         const got = await p.whileSure(() => (redo ? j.redo() : j.undo()));
         if (got !== null) {
           try { await p.reload(); } catch (e) { this.host.flash(`The project could not be read again: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+          // (a found m/z the step put back isn't filled again from the reports at once: Ctrl+Z goes on past a fill to the change that caused it)
+          const k = this.kept(p);
+          k.undone.clear();
+          for (const [id, v] of hrmsOf()) if (before.get(id) !== v) k.undone.set(id, j.written);
         }
         return got;
       });
@@ -6868,8 +6900,6 @@ export class SiMode {
       return;
     }
     if (label === null) { this.host.flash(redo ? 'Nothing to redo.' : 'Nothing to undo.'); return; }
-    // (the found m/z isn't filled again from the reports until something else changes: Ctrl+Z goes on past the fill to what caused it)
-    this.kept(p).undoneAt = j.written;
     this.forgetStructure(undefined, p);
     if (this.project !== p) return;
     this.shownKey = '';
@@ -7680,18 +7710,19 @@ function shortRef(r: Json): string {
 /**
  * Whether a file name names a 2-D NMR experiment: COSY, HSQC, HMBC, HMQC, NOESY, ROESY, TOCSY,
  * HOESY, DOSY, INADEQUATE or HETCOR (with g, ed, me or dqf before it, or AD after HSQC: gCOSY,
- * edHSQC, HSQCAD, dqfCOSY), or "2D NMR" with a capital D (2d alone is a compound's number); a
- * "1D NOESY" (or 1D TOCSY…, with a capital D) is a 1-D spectrum.
+ * edHSQC, HSQCAD, dqfCOSY), or "2D NMR" with a capital D (2d alone is a compound's number).
+ * COSY, HSQC, HMBC, HMQC and HETCOR are 2-D whatever is next to them ("1d_HSQC" is compound 1d's);
+ * the others are 1-D with "1D" (or "1d") just before or after them: "1D NOESY", "1d-tocsy", "NOESY_1D".
  */
 function twoD(name: string): boolean {
   if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
   // (also run on from a nucleus: "15NHMBC")
-  const kinds = /(?:^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))(?:g|ed|me|dqf)?(?:cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor)(?:[^a-z0-9]|$)/gi;
+  const kinds = /(^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))((?:g|ed|me|dqf)?(cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor))(?=[^a-z0-9]|$)/gi;
   for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
-    // (the text before it: "1D NOESY", "1D-TOCSY"; a "1D" standing on its own with a capital D, since
-    // "1d_HSQC", "11d_HMBC" and "S1d_COSY" are 2-D spectra of compound 1d, 11d or S1d)
-    if (!/(?:^|[^A-Za-z0-9])1D[\s_-]*$/.test(name.slice(0, m.index + 1))) return true;
-    kinds.lastIndex = m.index + 1;
+    if (/^(?:cosy|hsqc(?:ad)?|hmbc|hmqc|hetcor)$/i.test(m[3])) return true;
+    const start = m.index + m[1].length, end = start + m[2].length;
+    const oneD = /(?:^|[^a-z0-9])1d[\s_-]*$/i.test(name.slice(0, start)) || /^[\s_-]*1d(?:[^a-z0-9]|$)/i.test(name.slice(end));
+    if (!oneD) return true;
   }
   return false;
 }

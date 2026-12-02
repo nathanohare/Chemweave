@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { MemoryFolder } from '../src/si/folder';
-import { SiProject, SiProjectError, valuesOf, type Json, type SiCompound } from '../src/si/project';
+import { SiProject, SiProjectError, valuesOf, type Json, type SiCompound, type SiSection } from '../src/si/project';
 import { JournalFolder } from '../src/si/journal';
 import { SiMode, guessSpectrum } from '../src/ui/si-mode';
 import { SiPreview } from '../src/ui/si-preview';
@@ -18,6 +18,13 @@ import { spectrumItems } from '../src/si/spectra';
 import type { CustomText } from '../src/si/custom-text';
 
 type Any = Record<string, unknown>;
+
+// (the Live Preview's compile, replaced in one test by one that gives an empty SI)
+const stub = vi.hoisted(() => ({ compile: null as null | (() => Promise<unknown>) }));
+vi.mock('../src/si/compile-doc', async (orig) => {
+  const m = await orig<typeof import('../src/si/compile-doc')>();
+  return { ...m, compileSi: (...a: Parameters<typeof m.compileSi>) => (stub.compile ? stub.compile() : m.compileSi(...a)) };
+});
 
 const FIXTURE = join(__dirname, 'fixtures', 'si-example');
 async function openProject(): Promise<{ f: MemoryFolder; p: SiProject }> {
@@ -71,15 +78,18 @@ describe('Live Preview: new custom text emptied, then typed again before it was 
 
 describe('SI text: Enter on a figure caption line', () => {
   const host = { label: (r: string) => r, changed: () => {} };
+  // (what a browser leaves after Enter on a line: a copy of the line's div with its attributes, the caret in the second half)
+  const split = (box: SiRichBox, line: HTMLElement, atStart: boolean): void => {
+    const copy = line.cloneNode(false) as HTMLElement;
+    copy.append(document.createElement('br'));
+    if (atStart) line.before(copy); else line.after(copy);
+    getSelection()!.collapse(atStart ? line : copy, 0);
+    box.el.dispatchEvent(new InputEvent('input', { inputType: 'insertParagraph' }));
+  };
   it('leaves one paragraph holding the figure, not a copy of it (Enter at the end of the line)', () => {
     const box = new SiRichBox('Some text.\n!figure{f-1} The caption.', host, true);
     document.body.replaceChildren(box.el);
-    const cap = box.el.querySelector<HTMLElement>('[data-figure]')!;
-    // (what a browser leaves after Enter at the line's end: a copy of the line's div with its attributes, empty)
-    const copy = cap.cloneNode(false) as HTMLElement;
-    copy.append(document.createElement('br'));
-    cap.after(copy);
-    box.el.dispatchEvent(new InputEvent('input', { inputType: 'insertParagraph' }));
+    split(box, box.el.querySelector<HTMLElement>('[data-figure]')!, false);
     expect(box.el.querySelectorAll('[data-figure]')).toHaveLength(1);
     expect(box.text.match(/!figure\{/g) ?? []).toHaveLength(1);
     expect(box.text).toContain('!figure{f-1} The caption.');
@@ -87,13 +97,22 @@ describe('SI text: Enter on a figure caption line', () => {
   it('keeps the figure with its caption (Enter at the start of the line)', () => {
     const box = new SiRichBox('!table{t-1} The caption.', host, true);
     document.body.replaceChildren(box.el);
-    const cap = box.el.querySelector<HTMLElement>('[data-table]')!;
-    const copy = cap.cloneNode(false) as HTMLElement;
-    copy.append(document.createElement('br'));
-    cap.before(copy);
-    // (read without the input event too: the text as saved has the table once)
+    split(box, box.el.querySelector<HTMLElement>('[data-table]')!, true);
     expect(box.text.match(/!table\{/g) ?? []).toHaveLength(1);
     expect(box.text).toContain('!table{t-1} The caption.');
+  });
+  it('leaves a table, figure or picture the text names twice on purpose named twice after an edit', () => {
+    for (const k of ['table', 'figure', 'image']) {
+      const id = k === 'image' ? 'images/a.png' : `${k[0]}-1`;
+      const text = `!${k}{${id}} First.\nText.\n!${k}{${id}} Second.`;
+      const box = new SiRichBox(text, host, true);
+      document.body.replaceChildren(box.el);
+      // an edit elsewhere: a new line after "Text."
+      const mid = [...box.el.children][1] as HTMLElement;
+      split(box, mid, false);
+      expect(box.text.split(`!${k}{${id}}`).length - 1, k).toBe(2);
+      expect(box.text, k).toContain('Second.');
+    }
   });
 });
 
@@ -173,6 +192,39 @@ describe('HRMS: the found m/z filled from a report, and Undo', () => {
   }, 20000);
 });
 
+describe('HRMS: the fill held back after an Undo', () => {
+  it('is held back only for the compounds the Undo changed', async () => {
+    const { p } = await openProject();
+    const [c, d] = p.compounds.filter((x) => fieldKeysOf(x).includes('hrms'));
+    // (report values, as the instrument's report gives them: placeholders, no chemistry is worked out)
+    for (const x of [c, d]) {
+      Object.assign(valuesOf(x).hrms as Json, { found: '123.0801', found_from: { file: 'report.csv', mz: 123.0801 }, reports: [{ file: 'report.csv' }] });
+      await p.saveCompound(x);
+    }
+    const mode = makeMode();
+    const inner = mode as unknown as Any;
+    const match = (mz: number) => ({ mz, file: 'report.csv', peak: { mz, intensity: 100 }, ppm: 0, measured: true });
+    let now = match(123.0801);
+    inner.reportMatch = async () => now;
+    show(mode, p, { kind: 'compound', id: c.id });
+    await tick(50);
+    await mode.saved();
+    await (inner.act as (f: () => Promise<unknown>) => Promise<void>).call(mode, async () => { await p.setPart(c, 'name', 'text', 'Changed'); now = match(123.0900); });
+    await tick(100);
+    await mode.saved();
+    await mode.undo();
+    await tick(100);
+    await mode.saved();
+    const cur = (id: string): SiCompound => p.compounds.find((x) => x.id === id)!;
+    expect((valuesOf(cur(c.id)).hrms as Json).found).toBe('123.0801');
+    // another compound, whose reports now give another value, is filled when its page shows
+    show(mode, p, { kind: 'compound', id: d.id });
+    await tick(100);
+    await mode.saved();
+    expect((valuesOf(cur(d.id)).hrms as Json).found).toBe('123.0900');
+  }, 20000);
+});
+
 function fieldKeysOf(c: SiCompound): string[] {
   return (Array.isArray(c.data.fields) ? (c.data.fields as Json[]) : []).map((e) => String(e.key));
 }
@@ -199,10 +251,31 @@ describe('SI page: a save that fails', () => {
   }, 10000);
 });
 
+describe('SI page: a change that fails while another box is being typed in', () => {
+  it('leaves what was typed in that box, to be saved', async () => {
+    const { p } = await openProject();
+    const c = p.compounds[0];
+    const mode = makeMode();
+    show(mode, p, { kind: 'compound', id: c.id });
+    await tick(50);
+    const input = document.querySelectorAll<HTMLInputElement>('.si-page .si-parts input')[1];
+    const label = input.getAttribute('aria-label');
+    input.focus();
+    input.value = `${input.value}x`;
+    const typed = input.value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await (mode as unknown as { act(f: () => Promise<unknown>): Promise<void> }).act(async () => { throw new SiProjectError('Another change could not be saved.'); });
+    const again = [...document.querySelectorAll<HTMLInputElement>('.si-page .si-parts input')].find((x) => x.getAttribute('aria-label') === label)!;
+    expect(again.value).toBe(typed);
+  });
+});
+
 describe('Spectra: a 2-D spectrum of a compound numbered ...1d', () => {
   it('is a 2D NMR spectrum, and a "1D NOESY" is still a 1-D one', () => {
-    for (const n of ['1d_HSQC.pdf', '11d_HMBC.pdf', 'S1d_COSY.pdf', '1d-NOESY.pdf']) expect(guessSpectrum(n), n).toBe('2D NMR');
-    for (const n of ['3a 1D NOESY.pdf', '3a_1D-TOCSY.pdf', '1D NOESY 2b.pdf']) expect(guessSpectrum(n), n).toBe('1H');
+    // (COSY, HSQC, HMBC and HMQC are 2-D experiments, whatever is next to them)
+    for (const n of ['1d_HSQC.pdf', '11d_HMBC.pdf', 'S1d_COSY.pdf', '1D_HSQC.pdf', '3a_gCOSY.pdf', '1d_edHSQC.pdf', '3a_NOESY.pdf', '11d_NOESY.pdf']) expect(guessSpectrum(n), n).toBe('2D NMR');
+    // (NOESY, TOCSY and ROESY next to a "1D" marker, before or after, in either case, are 1-D)
+    for (const n of ['3a 1D NOESY.pdf', '3a_1D-TOCSY.pdf', '1D NOESY 2b.pdf', '1d_TOCSY.pdf', '1d_noesy.pdf', '1d tocsy.pdf', '1D_NOESY.pdf', '3a_NOESY_1D.pdf', '3a ROESY-1d.pdf']) expect(guessSpectrum(n), n).toBe('1H');
   });
 });
 
@@ -238,8 +311,43 @@ describe('Attachment section: the heading and caption still being typed', () => 
   });
 });
 
-describe('Crystal structure: the CCDC number in the automatic caption', () => {
-  it('follows a number typed in the table, shown and kept when Automatic caption is unticked', async () => {
+describe('Attachment section: a heading or caption that could not be saved', () => {
+  it('is not taken as saved, and is saved by the next Save', async () => {
+    const { p } = await openProject();
+    const s = await p.addSection('file', 'HPLC traces');
+    const mode = makeMode();
+    show(mode, p, { kind: 'section', id: s.id });
+    await vi.waitFor(() => expect(document.querySelector('.si-attach-fields input')).toBeTruthy(), { timeout: 3000 });
+    const caption = document.querySelectorAll<HTMLInputElement>('.si-attach-fields input')[1];
+    const spy = vi.spyOn(p, 'saveSection').mockRejectedValueOnce(new SiProjectError('It could not be saved.'));
+    caption.value = 'Traces at 254 nm.';
+    await mode.saved();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(s.data.caption ?? '').toBe('');
+    spy.mockRestore();
+    await mode.saved();
+    expect(s.data.caption).toBe('Traces at 254 nm.');
+    const saved = JSON.parse(new TextDecoder().decode(await p.folder.readBytes(`${s.folder}/section.json`) ?? new Uint8Array())) as Json;
+    expect(saved.caption).toBe('Traces at 254 nm.');
+  });
+});
+
+describe('Scheme page: its name still being typed', () => {
+  it('is saved by Save, without leaving the box', async () => {
+    const { p } = await openProject();
+    const k = p.schemes[0];
+    const mode = makeMode();
+    show(mode, p, { kind: 'scheme', id: k.id });
+    await vi.waitFor(() => expect(document.querySelector('input.si-scheme-name')).toBeTruthy(), { timeout: 3000 });
+    const name = document.querySelector<HTMLInputElement>('input.si-scheme-name')!;
+    name.focus();
+    name.value = 'Reduction of the ketones';
+    await mode.saved();
+    expect(p.scheme(k.id).data.name).toBe('Reduction of the ketones');
+  });
+});
+
+async function xrayPage(): Promise<{ p: SiProject; s: SiSection; page: SiXrayPage }> {
     const { p } = await openProject();
     const s = await p.addSection('xray', 'X-ray');
     // two carbon atoms 1.54 Å apart (the C–C single bond of ethane: CRC Handbook of Chemistry and
@@ -271,6 +379,12 @@ C2 C 0.654 0.5 0.5
     });
     document.body.append(page.el);
     await vi.waitFor(() => expect(page.el.querySelector('input[aria-label="CCDC deposition number"]')).toBeTruthy(), { timeout: 3000 });
+  return { p, s, page };
+}
+
+describe('Crystal structure: the CCDC number in the automatic caption', () => {
+  it('follows a number typed in the table, shown and kept when Automatic caption is unticked', async () => {
+    const { s, page } = await xrayPage();
     const ccdc = page.el.querySelector<HTMLInputElement>('input[aria-label="CCDC deposition number"]')!;
     // (a placeholder number)
     ccdc.value = '1234567';
@@ -281,6 +395,32 @@ C2 C 0.654 0.5 0.5
     auto.dispatchEvent(new Event('change'));
     await tick(50);
     expect(String(s.data.caption)).toContain('CCDC 1234567');
+  });
+  it('is left out of the caption shown when its row is left out of the table, as it prints', async () => {
+    const { s, page } = await xrayPage();
+    const ccdc = page.el.querySelector<HTMLInputElement>('input[aria-label="CCDC deposition number"]')!;
+    ccdc.value = '1234567';
+    ccdc.dispatchEvent(new Event('change'));
+    const tick0 = ccdc.closest('.si-xray-row')!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    tick0.checked = false;
+    tick0.dispatchEvent(new Event('change'));
+    expect(page.el.querySelector('.si-xray-caption')!.textContent).not.toContain('CCDC');
+    expect(s.data.table_hidden).toEqual(['ccdc']);
+  });
+  it('and the table width typed are saved by Save, without leaving the box', async () => {
+    const { s, page } = await xrayPage();
+    const ccdc = page.el.querySelector<HTMLInputElement>('input[aria-label="CCDC deposition number"]')!;
+    ccdc.focus();
+    ccdc.value = '1234567';
+    const width = page.el.querySelector<HTMLSelectElement>('select[aria-label="Table width"]')!;
+    width.value = 'pct';
+    width.dispatchEvent(new Event('change'));
+    const pct = page.el.querySelector<HTMLInputElement>('input[aria-label="Percent of the text width"]')!;
+    pct.value = '50';
+    (page as unknown as { commit(): void }).commit();
+    await tick(50);
+    expect((s.data.table_values as Json).ccdc).toBe('1234567');
+    expect(s.data.table_width).toBe(50);
   });
 });
 
@@ -302,5 +442,44 @@ describe('Spectra field: Move up with an order set by hand', () => {
     await tick(50);
     await mode.saved();
     expect(files()).toEqual(['a_1H.pdf', 'b_13C.pdf']);
+  });
+  it('never moves an appendix file down in an order set by hand', async () => {
+    const { p } = await openProject();
+    const c = p.compounds.find((x) => fieldKeysOf(x).includes('spectra'))!;
+    if (!fieldKeysOf(c).includes('files')) await p.addField(c, { key: 'files' });
+    valuesOf(c).spectra = [];
+    valuesOf(c).files = [{ file: 'x.pdf', placement: 'appendix' }, { file: 'y.pdf', placement: 'appendix' }];
+    c.data.spectra_order = [['files', 'y.pdf'], ['files', 'x.pdf']];
+    await p.saveCompound(c);
+    const files = (): string[] => spectrumItems(p.compounds.find((x) => x.id === c.id)!).map(([, i]) => String(i.file));
+    expect(files()).toEqual(['y.pdf', 'x.pdf']);
+    const mode = makeMode();
+    show(mode, p, { kind: 'compound', id: c.id });
+    await tick(50);
+    const row = [...document.querySelectorAll<HTMLElement>('.si-att')].find((r) => r.querySelector('.si-att-name')?.textContent === 'y.pdf')!;
+    [...row.querySelectorAll<HTMLButtonElement>('.si-att-tools button')].find((b) => b.textContent === '▲')!.click();
+    await tick(50);
+    await mode.saved();
+    // (y is first in the list now, and still first in print)
+    expect((valuesOf(p.compounds.find((x) => x.id === c.id)!).files as Json[]).map((x) => x.file)).toEqual(['y.pdf', 'x.pdf']);
+    expect(files()).toEqual(['y.pdf', 'x.pdf']);
+  });
+});
+
+describe('Live Preview: an SI that compiles to nothing', () => {
+  it('is not taken as shown, so the next page chosen compiles again', async () => {
+    const m = Object.create(SiMode.prototype) as Any;
+    const target = { kind: 'whole' };
+    const live = { host: document.createElement('div'), empty: document.createElement('div'), notice: document.createElement('div'), state: document.createElement('span'), shown: JSON.stringify(target) };
+    const proj = {};
+    Object.assign(m, {
+      liveBusy: false, tab: { si: proj }, liveOn: true, spectraAllFor: null, pick: { kind: 'project' }, liveStay: false, liveDirty: true, preview: null, live, liveAgain: false,
+      liveTarget: () => target, liveNode: () => null, pendingOf: async () => {}, liveHost: () => ({}), spectraNotice: () => {}, host: { siStyle: () => ({}) },
+    });
+    stub.compile = async () => ({ doc: { runs: [], objects: {}, hf: {} }, notes: [], custom: [], sources: [], blocks: [] });
+    try { await (m.liveUpdate as () => Promise<void>).call(m); } finally { stub.compile = null; }
+    expect(live.empty.hidden).toBe(false);
+    expect(live.host.hidden).toBe(true);
+    expect(live.shown).toBe('');
   });
 });

@@ -96,8 +96,15 @@ export class SiAttachmentPage {
     if (f) await this.use(f.name, f.bytes);
   }
 
+  /** `f` after this page's saves on their way (and before those that come after it): one save of section.json at a time. */
+  private queued(f: () => Promise<void>): Promise<void> {
+    this.saving = this.saving.then(f).catch(() => {});
+    return this.saving;
+  }
+
   /** Use a file: copied into the section's folder; the one it replaces goes to the Trash. */
-  async use(name: string, bytes: Uint8Array): Promise<void> {
+  use(name: string, bytes: Uint8Array): Promise<void> { return this.queued(() => this.useNow(name, bytes)); }
+  private async useNow(name: string, bytes: Uint8Array): Promise<void> {
     const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase();
     if (!ATTACHMENT_EXTS.includes(ext)) { this.host.flash(`${name} is not a PDF or a picture, so it can't be printed as a section.`, 6000); return; }
     try {
@@ -111,7 +118,8 @@ export class SiAttachmentPage {
   }
 
   /** Attachment ▸ Remove File: the file goes to the Trash (Project ▸ Trash puts it back). */
-  async remove(): Promise<void> {
+  remove(): Promise<void> { return this.queued(() => this.removeNow()); }
+  private async removeNow(): Promise<void> {
     const p = this.host.project;
     const file = str(this.s.data.file);
     if (!file) return;
@@ -138,12 +146,24 @@ export class SiAttachmentPage {
     this.host.redraw();
   }
 
-  /** Save the heading or caption (when it changed); its saves one after another. */
+  /**
+   * Save the heading or caption (when it differs from what is saved). A save that fails leaves
+   * the section as it was, so the box's text is still unsaved and is saved again at the next
+   * Save or change.
+   */
   private save(key: 'heading' | 'caption', value: string): Promise<void> {
-    if (this.host.project.readOnly || this.disposed || str(this.s.data[key]) === value) return this.saving;
-    this.s.data[key] = value;
-    this.saving = this.saving.then(() => this.host.project.saveSection(this.s)).catch((e) => { this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000); });
-    return this.saving;
+    if (this.host.project.readOnly || this.disposed) return this.saving;
+    return this.queued(async () => {
+      if (str(this.s.data[key]) === value) return;
+      const had = key in this.s.data, before = this.s.data[key];
+      this.s.data[key] = value;
+      try {
+        await this.host.project.saveSection(this.s);
+      } catch (e) {
+        if (had) this.s.data[key] = before; else delete this.s.data[key];
+        this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000);
+      }
+    });
   }
 
   /** Save the heading and caption still being typed (Save, Undo, another page chosen); done when their saves are written. */
