@@ -855,7 +855,8 @@ const groupOf = (m: RegExpMatchArray): string => Object.entries(m.groups ?? {}).
 
 // a table's intensity column (and, with scores and signals, the columns of other values a text table's header names)
 const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%/i;
-const VALUE_WORDS = new RegExp(`${INTENSITY_HEADER.source}|\\bscore|\\bsignal`, 'gi');
+// INTENSITY_HEADER's words plus score and signal; keep the two in step.
+const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
 
 /**
  * The mass column names in a header or a header cell, in order: [start, end, "calc" | "meas" | "plain"].
