@@ -27,7 +27,7 @@ import { isError, CellError, Value, maxOf } from '../sheet/values';
 import { isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
-import { parseDelimited, toDelimited } from '../sheet/csv';
+import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, structurePrint } from '../sheet/structure-doc';
 import { StructurePictures } from './structure-pictures';
@@ -2403,7 +2403,7 @@ export class SheetMode {
       }
     }
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
-      const rows = parseDelimited(got.text, 'auto');
+      const rows = parsePasted(got.text);
       const width = maxOf(rows.map((x) => x.length));
       block = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null, foreign: true };
     }

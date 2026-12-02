@@ -20,6 +20,7 @@ import { SheetCharts } from '../src/ui/sheet-chart-ui';
 import { ToolWindow } from '../src/ui/tool-window';
 import { cellPaintTarget } from '../src/format-painter';
 import { readSdf, sdfText, parseSdf } from '../src/io/sheet-files';
+import { parsePasted, rememberTabCopy } from '../src/sheet/csv';
 import { writeXlsx, readXlsx, chemistryTest, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook, makeStructure } from '../src/sheet/workbook';
 import { newValidation } from '../src/sheet/validation';
@@ -335,5 +336,21 @@ describe('the fixes above, as the reviews of them tried them', () => {
     edit(f, `xl/worksheets/sheet${n}.xml`, (t) => t.replace(/<c r="A1"[^>]*>.*?<\/c>/, '<c r="A1"><v>123456789012</v></c>').replace(/<c r="A2"[^>]*>.*?<\/c>/, `<c r="A2" s="${xfCount - 1}"><v>1234567</v></c>`));
     const list = (await reopen(f)).book.sheet.validations[0].value1!.split(',').map((x) => x.trim());
     expect(list.slice(0, 3)).toEqual(['123456789012', '1234567', 'Reagent number 3']);
+  });
+
+  it('a cell with a comma copied in the Chart Pane pastes on a sheet as one cell; the same text from elsewhere still splits', () => {
+    rememberTabCopy('Run 1, repeat\n');
+    expect(parsePasted('Run 1, repeat\r\n')).toEqual([['Run 1, repeat']]);
+    expect(parsePasted('a, b\n')[0]).toHaveLength(2);
+  });
+
+  it('a tool window whose sheet was deleted reads no sheet, not one given its name later', () => {
+    const wb = new Workbook(['Data', 'Other']);
+    const w = new ToolWindow('Descriptive Statistics');
+    w.home = wb.sheets[0];
+    wb.removeSheet(wb.sheets[0]);
+    wb.sheets[0].rename('Data');
+    expect(w.home).toBeNull();
+    w.close();
   });
 });
