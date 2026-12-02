@@ -165,30 +165,41 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       body.rows[choice.index]?.scrollIntoView({ block: 'nearest' });
       paint();
     };
-    const load = async () => {
+    /** Search again (`note`: why, said while it runs and after). */
+    const load = async (note = '') => {
       const ask = ++req;
       loading = true;
       paint();
-      status.textContent = choice.source === 'drawn' ? 'Building the shape the wedges draw…' : 'Searching conformers…';
+      status.textContent = (note ? note + ' ' : '') + (choice.source === 'drawn' ? 'Building the shape the wedges draw…' : 'Searching conformers…');
       try {
         if (choice.source === 'drawn') {
           const got = await host.drawn(choice.reversed);
           if (ask !== req || over) return;
           drawnConf = typeof got === 'string' ? null : got;
-          status.textContent = typeof got === 'string' ? got : '';
+          status.textContent = typeof got === 'string' ? got : note;
         } else {
           const got = await host.list(choice.reversed, choice.method, (t) => { if (ask === req && !over) status.textContent = t; });
           if (ask !== req || over) return;
           confs = got;
           if (choice.index >= confs.length) choice.index = 0;
-          status.textContent = confs.length ? '' : 'No conformers were found.';
+          status.textContent = confs.length ? note : 'No conformers were found.';
           setInfo(listInfo, `${confs.length} conformer${confs.length === 1 ? '' : 's'} looking down this bond, most stable first (${choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+'}). Tab in a preview: next conformer. Shift+Tab: previous.`);
         }
       } catch (e) {
         if (ask !== req || over) return;
         const msg = (e as Error)?.message ?? String(e);
         status.textContent = msg === 'stopped' ? '' : msg;
-        if (choice.source !== 'drawn' && choice.method === 'xtb') { choice.method = 'mmff'; methodSel.value = 'mmff'; }
+        // (what was found before, perhaps looking from the other end, is not this search's answer:
+        // nothing is shown or inserted for it)
+        if (choice.source === 'drawn') drawnConf = null; else confs = [];
+        if (choice.source !== 'drawn' && choice.method === 'xtb' && msg !== 'stopped') {
+          // xTB failed: the menu goes back to MMFF94s+, and MMFF94s+ is searched
+          choice.method = 'mmff';
+          methodSel.value = 'mmff';
+          fillList();
+          void load(`${msg.replace(/\.?$/, '.')} Using MMFF94s+ instead.`);
+          return;
+        }
       } finally {
         if (ask === req) loading = false;
       }
@@ -227,7 +238,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     turn.addEventListener('input', () => { choice.turn = Number(turn.value) || 0; turnOut.textContent = `${minusText(choice.turn)}°`; paint(); });
     turn.addEventListener('dblclick', () => { choice.turn = 0; turn.value = '0'; turnOut.textContent = '0°'; paint(); });
     const reverse = () => { choice.reversed = !choice.reversed; choice.index = 0; void load(); chartStale = true; if (tab === 'chart') { chartStale = false; chart?.open(true); } };
-    for (const b of form.querySelectorAll<HTMLButtonElement>('[data-act=swap]')) b.addEventListener('click', (e) => { e.stopPropagation(); reverse(); });
+    // (the Energy Chart tab's own Reverse Direction button calls reverse itself)
+    for (const b of form.querySelectorAll<HTMLButtonElement>('[data-page=proj] [data-act=swap]')) b.addEventListener('click', (e) => { e.stopPropagation(); reverse(); });
     sourceSel.addEventListener('change', () => { choice.source = sourceSel.value as NewmanChoice['source']; methodSel.disabled = choice.source === 'drawn'; void load(); });
     methodSel.addEventListener('change', () => { choice.method = methodSel.value as NewmanChoice['method']; choice.index = 0; void load(); });
     // a picture is selected by a click (or Space), and dragged out of the window onto the canvas

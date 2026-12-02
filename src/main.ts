@@ -7968,7 +7968,16 @@ const KB_IMPORTED_KEY = 'kb/imported-tables.json';
 const knowledgeBaseHost = {
   flash,
   canonical: async (smiles) => (chem.ready ? chem.canonical(smiles).catch(() => null) : null),
-  readImported: () => getText(keepStore(), KB_IMPORTED_KEY).catch(() => null),
+  // (rejects when tables are kept but couldn't be read: the window then never writes over them)
+  readImported: async () => {
+    const store = keepStore();
+    const text = await getText(store, KB_IMPORTED_KEY);
+    if (text !== null) return text;
+    // (the desktop store gives null both when nothing is kept and when a read failed)
+    const there = (await store.list('kb')).some((e) => !e.folder && e.name === 'imported-tables.json');
+    if (there) throw new Error('The imported tables could not be read.');
+    return null;
+  },
   writeImported: (json) => putText(keepStore(), KB_IMPORTED_KEY, json),
   pickTable: async () => {
     const f = await openBytesDialog('Tables (CSV or tab-separated)', [CSV], ['tsv', 'txt']).catch(async (e) => { await showError(String(e)); return null; });

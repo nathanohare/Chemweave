@@ -157,6 +157,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     bar.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-look]')) b.addEventListener('click', () => { typing()?.toggleLook(b.dataset.look as 'bold' | 'italic' | 'underline'); showState(); changed(); });
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-fmt]')) b.addEventListener('click', () => { typing()?.toggle(b.dataset.fmt as 'sub' | 'sup'); showState(); changed(); });
+    // a minus sign typed as − or – counts too, and a decimal comma
+    const num = (t: string) => { const v = parseFloat(t.replace(/[−–]/g, '-').replace(',', '.')); return t.trim() && isFinite(v) ? v : null; };
     let brackets: EnergyBracket[] = editing?.brackets ? editing.brackets.map((b) => ({ ...b })) : [];
     let rows: Cell[][] = [];
     /** Each row's place along the reaction coordinate, as typed ('' to space it evenly). */
@@ -194,6 +196,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'energy-structure';
+      b.dataset.s = String(j);
       const who = c?.label || `species ${i + 1}`;
       if (c?.drawn?.atoms.length) {
         const pic = document.createElement('canvas');
@@ -312,6 +315,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           const del = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', title: 'Remove this pathway' });
           del.addEventListener('click', () => {
             read(); paths.splice(j, 1); for (const r of rows) r.splice(j, 1);
+            // (the pathway last worked in keeps pointing at the same pathway)
+            lastJ = lastJ === j ? 0 : lastJ > j ? lastJ - 1 : lastJ;
+            if (lastName) lastName = lastName.j === j ? null : { ...lastName, j: lastName.j > j ? lastName.j - 1 : lastName.j };
             brackets = brackets.filter((b) => b.path !== j).map((b) => (b.path > j ? { ...b, path: b.path - 1 } : b));
             draw();
           });
@@ -340,11 +346,16 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           read();
           const [moved] = rows.splice(dragFrom, 1);
           rows.splice(i, 0, moved);
+          // (its Position goes with it, as a row deleted takes its Position away)
+          while (xs.length < rows.length) xs.push('');
+          const [mx] = xs.splice(dragFrom, 1);
+          xs.splice(i, 0, mx);
           // brackets follow their species
           const was = Array.from({ length: rows.length }, (_, k) => k);
           const [w] = was.splice(dragFrom, 1);
           was.splice(i, 0, w);
           brackets = brackets.map((b) => ({ ...b, from: was.indexOf(b.from), to: was.indexOf(b.to) }));
+          if (lastName) lastName = { ...lastName, i: was.indexOf(lastName.i) };
           dragFrom = null;
           draw();
           redraw();
@@ -369,6 +380,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           if (rows.length <= 2) return;
           rows.splice(i, 1);
           xs.splice(i, 1);
+          if (lastName) lastName = lastName.i === i ? null : { ...lastName, i: lastName.i > i ? lastName.i - 1 : lastName.i };
           brackets = brackets.filter((b) => b.from !== i && b.to !== i).map((b) => ({ ...b, from: b.from > i ? b.from - 1 : b.from, to: b.to > i ? b.to - 1 : b.to }));
           draw();
         });
@@ -395,7 +407,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         li.append(pick('from', b.from, rows.length, (k) => name(k, b.path), (v) => { b.from = v; }), ' to ', pick('to', b.to, rows.length, (k) => name(k, b.path), (v) => { b.to = v; }));
         const out = document.createElement('output');
         out.className = 'muted';
-        const g = (k: number) => { const v = parseFloat((rows[k]?.[b.path]?.g ?? '').replace(/[−–]/g, '-')); return isFinite(v) ? v : null; };
+        const g = (k: number) => num(rows[k]?.[b.path]?.g ?? '');
         const a = g(b.from), z = g(b.to);
         out.textContent = a === null || z === null || b.from === b.to ? 'select two species with energies'
           : bracketText({ quantity: $<HTMLSelectElement>('select[name=quantity]').value }, { label: name(b.from, b.path), g: a }, { label: name(b.to, b.path), g: z }, (v) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(Number($<HTMLInputElement>('input[name=digits]').value) || 0)).replace('^‡', '‡');
@@ -407,7 +419,14 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       });
     };
     let dragFrom: number | null = null;
+    /** Whether each 2-D layout was made for a transition state (its name with ‡). */
+    const flatTs = new WeakMap<object, boolean>();
+    /** The species name last typed in (row and pathway), and the pathway last worked in. */
+    let lastName: { i: number; j: number } | null = null;
+    let lastJ = 0;
     const load = (ps: EnergyPath[]) => {
+      // (a diagram's saved layouts were made for its names as they were)
+      for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, /‡/.test(q.label));
       paths = ps.map((p) => ({ name: p.name, ...(p.nameRich ? { nameRich: p.nameRich } : {}), color: p.color, ...(p.dash ? { dash: p.dash } : {}) }));
       const n = Math.max(...ps.map((p) => p.points.length));
       rows = Array.from({ length: n }, (_, i) => ps.map((p): Cell => {
@@ -437,6 +456,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     $<HTMLSelectElement>('select[name=unit]').value = look.unit;
     $<HTMLSelectElement>('select[name=style]').value = look.style;
     $<HTMLInputElement>('input[name=digits]').value = String(look.digits);
+    // (the brackets' rows, drawn with the table, say what they show with the axis and decimal places just set)
+    drawBrackets();
     $<HTMLInputElement>('input[name=w]').value = String(Math.round(editing?.w ?? size.w));
     $<HTMLInputElement>('input[name=h]').value = String(Math.round(editing?.h ?? size.h));
     $<HTMLInputElement>('input[name=values]').checked = look.values;
@@ -489,7 +510,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       read();
       // a first guess on the pathway last typed in: its largest climb, then first to last, then each step in turn
       const j = Math.min(lastPath(), paths.length - 1);
-      const gs = rows.map((r) => { const v = parseFloat((r[j]?.g ?? '').replace(/[−–]/g, '-')); return isFinite(v) ? v : null; });
+      const gs = rows.map((r) => num(r[j]?.g ?? ''));
       const at = gs.map((g, k) => (g === null ? -1 : k)).filter((k) => k >= 0);
       if (at.length < 2) return;
       const big = largestBarrier({ name: '', color: '', points: gs.map((g) => ({ label: '', g })) });
@@ -532,8 +553,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     form.querySelector('[data-act=cancel]')!.addEventListener('click', () => { d.close(); finish(null); });
     d.addEventListener('cancel', () => finish(null));
     d.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
-    // a minus sign typed as − or – counts too
-    const num = (t: string) => { const v = parseFloat(t.replace(/[−–]/g, '-').replace(',', '.')); return t.trim() && isFinite(v) ? v : null; };
     /** The diagram as the window has it now. */
     const gather = (): EnergyData => {
       read();
@@ -600,21 +619,39 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       }, 120);
     };
     form.addEventListener('input', redraw);
+    // the brackets' rows say what each will show as energies, species names and decimal places are typed
+    form.addEventListener('input', (e) => {
+      const t = e.target as HTMLElement;
+      if (!brackets.length || !(t.closest?.('.energy-table tbody') || (t as HTMLInputElement).name === 'digits')) return;
+      read();
+      drawBrackets();
+    });
     form.addEventListener('change', redraw);
     form.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('button')) redraw(); });
     // ‡ goes on the species name last typed in
-    let lastName: HTMLElement | null = null;
-    table.addEventListener('focusin', (e) => { const t = e.target as HTMLElement; if (t.dataset?.l !== undefined) lastName = t; });
+    // (kept by its place in the table, not by its element: the table is drawn again whenever a
+    // species or pathway is added, and its elements are new ones then)
+    table.addEventListener('focusin', (e) => {
+      const t = e.target as HTMLElement;
+      const ds = t.dataset ?? {};
+      // the pathway last worked in: by its name, a species' name, energy or structure, its color or line style
+      const j = ds.l ?? ds.g ?? ds.s ?? ds.p ?? ds.c ?? ds.d;
+      if (j !== undefined) lastJ = Number(j) || 0;
+      const tr = t.closest('tr');
+      if (ds.l !== undefined && tr && tr.parentElement === table.tBodies[0]) lastName = { i: (tr as HTMLTableRowElement).sectionRowIndex, j: Number(ds.l) || 0 };
+    });
     form.querySelector('[data-act=ddagger]')!.addEventListener('click', () => {
-      const t = lastName && lastName.isConnected ? lastName : table.querySelector<HTMLElement>('[data-l]');
+      const t = (lastName ? table.tBodies[0].rows[lastName.i]?.querySelector<HTMLElement>(`[data-l="${lastName.j}"]`) : null) ?? table.querySelector<HTMLElement>('[data-l]');
       const f = t ? fields.get(t) : undefined;
       if (!f) return;
       if (!f.text().endsWith('‡')) f.setParts([...f.parts(), { text: '‡' }]);
       f.el.focus();
+      // (a 2-D layout of its geometry is made again with the bonds a transition state has)
+      void ensureFlat().then(redraw);
       redraw();
     });
     // energies from files: relative to the pathway's first file, in the unit chosen
-    const lastPath = () => Number(lastName?.isConnected ? lastName.dataset.l : 0) || 0;
+    const lastPath = () => lastJ;
     const relative = () => {
       const unit = $<HTMLSelectElement>('select[name=unit]').value;
       const k = HARTREE[unit] ?? HARTREE['kcal/mol'];
@@ -626,10 +663,25 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         // the pathway's first file is the zero, even when its energy was typed over (its file's energy of that kind is still kept)
         const ref = rows.map((r) => r[j]?.eh ?? r[j]?.ehs?.[kind]).find((v) => v !== undefined);
         if (ref === undefined) return;
-        for (const r of rows) if (r[j]?.eh !== undefined) r[j].g = String(Math.round((r[j].eh! - ref) * k * 100) / 100);
+        // (to three decimals, the most the diagram can show)
+        for (const r of rows) if (r[j]?.eh !== undefined) r[j].g = String(Math.round((r[j].eh! - ref) * k * 1000) / 1000);
       });
     };
-    $<HTMLSelectElement>('select[name=unit]').addEventListener('change', () => { read(); relative(); draw(); });
+    // energies read from files are worked out again in the new unit; energies typed by hand stay as
+    // typed (they are often typed in the unit they were read in, and the unit chosen after), and
+    // the window says so
+    $<HTMLSelectElement>('select[name=unit]').addEventListener('change', () => {
+      read();
+      relative();
+      draw();
+      const typed = rows.some((r) => r.some((c) => c && c.eh === undefined && num(c.g) !== null));
+      const note = $<HTMLParagraphElement>('.energy-import-note');
+      if (typed) {
+        const unit = $<HTMLSelectElement>('select[name=unit]').value;
+        note.hidden = false;
+        note.textContent = `Energies typed by hand are kept as typed and now read as ${unit}; only energies read from files are converted. Type over any that were in another unit.`;
+      }
+    });
     const files = $<HTMLInputElement>('input[name=qm]');
     form.querySelector('[data-act=import]')!.addEventListener('click', () => files.click());
     files.addEventListener('change', async () => {
@@ -660,7 +712,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       });
       // a preset's made-up numbers go; a table being worked on keeps its other pathways
       const fresh = !editing && paths.length === 1;
-      if (fresh) rows = got.map((r) => [cellOf(r)]);
+      // (with the preset's rows go their positions and brackets)
+      if (fresh) { rows = got.map((r) => [cellOf(r)]); xs = []; brackets = []; }
       else {
         // (a file not read, or without the energy used, leaves its row empty, so the species after it
         // stay level with the other pathways' species of the same step)
@@ -727,12 +780,15 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const ensureFlat = async () => {
       if (!layout) return;
       const all2d = $<HTMLSelectElement>('select[name=structures]').value === '2d';
-      const wanted = (c: Cell) => c.geom?.length && !c.flat && (c.view?.style ? c.view.style === '2d' : all2d);
+      // (a layout made before the name gained or lost its ‡ lacks, or has, the bonds a transition
+      // state's drawing shows: it is made again)
+      const stale = (c: Cell) => !c.flat || (flatTs.has(c.flat) && flatTs.get(c.flat) !== /‡/.test(c.label));
+      const wanted = (c: Cell) => c.geom?.length && stale(c) && (c.view?.style ? c.view.style === '2d' : all2d);
       read();
       for (const c of rows.flat().filter(wanted)) await layoutOf(c).run;
       // (the table may have been read again meanwhile: each layout goes on the cells there now)
       read();
-      for (const c of rows.flat()) if (wanted(c)) { const f = layouts.get(c.geom!)?.get(/‡/.test(c.label))?.flat; if (f) c.flat = f; }
+      for (const c of rows.flat()) if (wanted(c)) { const ts = /‡/.test(c.label); const f = layouts.get(c.geom!)?.get(ts)?.flat; if (f) { c.flat = f; flatTs.set(f, ts); } }
     };
     $<HTMLSelectElement>('select[name=structures]').addEventListener('change', () => { void ensureFlat().then(redraw); });
     form.addEventListener('submit', async (e) => {
@@ -765,6 +821,8 @@ function stepRank(name: string): number | null {
     if (!m) continue;
     const n = m[2] ? Number(m[2]) : 1;
     const role = m[1];
+    // ("in" alone is the word, as in ts1_in_thf; an intermediate is in1, in2…)
+    if (role === 'in' && !m[2]) continue;
     if (/^(sm|r|re|reac|reactants?|start|starting|sub|substrates?)$/.test(role)) return -2;
     if (/^(rc|prc|prec|precomplex|rcomplex)$/.test(role)) return -1;
     if (/^(ts|tss)$/.test(role)) return 2 * n;

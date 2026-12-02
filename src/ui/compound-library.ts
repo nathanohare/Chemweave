@@ -10,7 +10,7 @@ import { addCloseX } from './window-x';
 import { splitPath } from '../io/path-name';
 import { sdTitle, sdValue } from '../io/sd-text';
 import {
-  compoundBySmiles, compoundText, compoundTitle, newId, parseTags, tagsOf,
+  compoundText, compoundTitle, newId, parseTags, tagsOf,
   type LibCompound, type LibraryData, type LibSpectrum,
 } from '../library/library';
 import type { Library } from '../library/library-store';
@@ -98,18 +98,26 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
   const compounds = lib.compounds.slice();
   const added: LibCompound[] = [], known: LibCompound[] = [];
   let filled = false;
+  // (looked up by SMILES and id once for the whole list: an SD file of thousands of records is not
+  // read once for each record; the first compound with a SMILES, as compoundBySmiles finds it)
+  const at = new Map<string, number>();
+  compounds.forEach((c, i) => { if (c.smiles && !at.has(c.smiles)) at.set(c.smiles, i); });
+  const taken = new Set(compounds.map((c) => c.id));
   for (const s of list) {
     if (!s.smiles) continue;
-    const had = compoundBySmiles({ ...lib, compounds }, s.smiles);
-    if (had) {
+    const i = at.get(s.smiles);
+    if (i !== undefined) {
+      const had = compounds[i];
       const fill = (!had.label && s.label) || (!had.name && s.name);
       const next = fill ? { ...had, label: had.label || s.label || '', name: had.name || s.name || '', modified: now } : had;
-      if (fill) { compounds[compounds.indexOf(had)] = next; filled = true; }
+      if (fill) { compounds[i] = next; filled = true; }
       known.push(next);
       continue;
     }
-    const c = newCompound(s, compounds.map((x) => x.id), now);
+    const c = newCompound(s, taken, now);
+    taken.add(c.id);
     if (from) c.files = [{ path: from, seen: now, ...(s.label ? { label: s.label } : {}) }];
+    at.set(s.smiles, compounds.length);
     compounds.push(c);
     added.push(c);
   }
@@ -283,9 +291,11 @@ export class CompoundLibraryWindow {
     this.tagSel.replaceChildren(new Option('Any tag', ''), ...tags.map(([t, n]) => new Option(`${t} (${n})`, t)));
     this.tagSel.value = this.tag;
     this.tagSel.disabled = !tags.length;
-    const known = new Set(data.compounds.map((c) => c.id));
-    for (const id of [...this.selected]) if (!known.has(id)) this.selected.delete(id);
     const list = this.shown();
+    // (a compound the search, tag or structure filter hides is not selected: Insert and Edit act on what is shown)
+    const showing = new Set(list.map((c) => c.id));
+    for (const id of [...this.selected]) if (!showing.has(id)) this.selected.delete(id);
+    if (this.anchor && !showing.has(this.anchor)) this.anchor = null;
     this.seen?.disconnect();
     // (pictures of compounds no longer there, or changed, are let go)
     const live = new Set(data.compounds.map((c) => `${c.id}@${c.modified}`));
@@ -355,7 +365,7 @@ export class CompoundLibraryWindow {
 
   private current(): LibCompound | null {
     const id = this.anchor && this.selected.has(this.anchor) ? this.anchor : [...this.selected][0];
-    return this.lib.now.compounds.find((c) => c.id === id) ?? null;
+    return this.shown().find((c) => c.id === id) ?? null;
   }
 
   private picked(): LibCompound[] {
@@ -363,11 +373,11 @@ export class CompoundLibraryWindow {
   }
 
   /** Keep structures; say what was added and what was there already. */
-  private keep(list: StructureIn[], from: string): void {
+  private keep(list: StructureIn[], from: string): ReturnType<typeof addStructures> | null {
     let res: ReturnType<typeof addStructures> | null = null;
     this.lib.change((l) => (res = addStructures(l, list, from)).lib);
     const r = res as ReturnType<typeof addStructures> | null;
-    if (!r) return;
+    if (!r) return null;
     this.query = null;
     this.selected = new Set([...r.added, ...r.known].map((c) => c.id));
     this.anchor = [...this.selected][0] ?? null;
@@ -376,6 +386,7 @@ export class CompoundLibraryWindow {
     this.host.flash(r.added.length
       ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library.${r.known.length ? ` ${r.known.length} ${r.known.length === 1 ? 'was' : 'were'} there already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.` : ''} Edit… gives ${r.added.length === 1 ? 'it' : 'each'} a name and notes.`
       : `${r.known.length === 1 ? 'This compound is' : 'These compounds are'} in your library already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.`, 7000);
+    return r;
   }
 
   private async addSelected(): Promise<void> {
@@ -421,22 +432,27 @@ export class CompoundLibraryWindow {
     const made = await this.host.fromMolfiles(recs.map((r) => r.molblock));
     const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k]) => keys.includes(k.toLowerCase()))?.[1].trim() ?? '';
     const list: StructureIn[] = [];
-    const extra = new Map<string, { cas: string; notes: string; synonyms: string[] }>();
+    const extra = new Map<string, { cas: string; notes: string; synonyms: string[]; tags: string[] }>();
     recs.forEach((r, i) => {
       const s = made[i];
       if (!s) return;
       const label = item(r, 'id', 'compound', 'compound id', 'number', 'no') || (r.title.length <= 12 ? r.title : '');
       const name = item(r, 'name', 'iupac name', 'common name') || (r.title.length > 12 ? r.title : '');
       list.push({ ...s, label: label || undefined, name: name || undefined });
-      extra.set(s.smiles, { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean) });
+      extra.set(s.smiles, { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) });
     });
-    this.keep(list, '');
-    // the CAS numbers, notes and other names of those just added
+    const got = this.keep(list, '');
+    // the CAS numbers, notes, other names and tags of those just added (by what was added, not by
+    // what is selected: a search may hide some of them)
+    const ids = new Set(got ? [...got.added, ...got.known].map((c) => c.id) : []);
     const now = Date.now();
     this.lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => {
       const x = extra.get(c.smiles);
-      if (!x || !this.selected.has(c.id) || c.cas || c.notes || c.synonyms.length) return c;
-      return { ...c, cas: x.cas, notes: x.notes, synonyms: x.synonyms, modified: now };
+      if (!x || !ids.has(c.id)) return c;
+      const details = !c.cas && !c.notes && !c.synonyms.length;
+      const tags = !c.tags.length && x.tags.length;
+      if (!details && !tags) return c;
+      return { ...c, ...(details ? { cas: x.cas, notes: x.notes, synonyms: x.synonyms } : {}), ...(tags ? { tags: x.tags } : {}), modified: now };
     }) }));
     const bad = made.filter((m) => !m).length;
     const notes = [

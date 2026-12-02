@@ -118,7 +118,7 @@ export interface KnowledgeBaseHost {
   flash(msg: string, ms?: number): void;
   /** The canonical SMILES of a structure, or null when it can't be read. */
   canonical(smiles: string): Promise<string | null>;
-  /** The tables imported before (JSON), or null. */
+  /** The tables imported before (JSON), or null when none are kept; rejects when they couldn't be read. */
   readImported(): Promise<string | null>;
   writeImported(json: string): Promise<void>;
   /** A text file the user picks (CSV or tab-separated), or null. */
@@ -206,6 +206,8 @@ export class KnowledgeBaseWindow {
   /** Still looking for the structures containing the one searched for. */
   private lookingInside = false;
   private searchToken = 0;
+  /** The SMILES of a structure drawn or selected to search for: searched as a structure even when it reads like a word (CCO). */
+  private structureText: string | null = null;
   /** Builds more rows of the table showing (as it is scrolled down). */
   private moreRows: ((n?: number) => void) | null = null;
   private loaded = false;
@@ -356,8 +358,29 @@ export class KnowledgeBaseWindow {
     } catch { /* a damaged file: start without imported tables */ }
   }
 
-  private async saveImported(): Promise<void> {
-    await this.host.writeImported(JSON.stringify(this.tables.filter((t) => t.personal), null, 1));
+  /**
+   * Change the imported tables kept on this computer: what is kept is read again first (another
+   * window or session may have imported or removed tables since this one read them), changed, and
+   * written back; this window's list then shows what is kept. Nothing is written when what is kept
+   * couldn't be read, so tables saved elsewhere are never written over. False when nothing was saved.
+   */
+  private async saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
+    let kept: KbTable[];
+    try {
+      const text = await this.host.readImported();
+      const got: unknown = text ? JSON.parse(text) : [];
+      if (!Array.isArray(got)) throw new Error('not a list');
+      kept = (got as KbTable[]).filter((t) => t && typeof t.id === 'string' && Array.isArray(t.rows) && Array.isArray(t.columns));
+    } catch {
+      this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left as they are). Try again.', 9000);
+      return false;
+    }
+    const next = change(kept);
+    await this.host.writeImported(JSON.stringify(next, null, 1));
+    // (a table this window shows already stays the same table, so what is showing stays put)
+    const mine = new Map(this.tables.filter((t) => t.personal).map((t) => [t.id, t]));
+    this.tables = [...this.tables.filter((t) => !t.personal), ...next.map((t) => mine.get(t.id) ?? { ...t, personal: true })];
+    return true;
   }
 
   /** The table list on the left, each with how many rows match the search. */
@@ -424,10 +447,11 @@ export class KnowledgeBaseWindow {
     this.containing = null;
     this.lookingInside = false;
     this.casCid = null;
-    if (looksLikeSmiles(q)) void this.smilesSearch(q, token);
+    const structure = (q !== '' && q === this.structureText) || looksLikeSmiles(q);
+    if (structure) void this.smilesSearch(q, token);
     if (isCas(q)) void this.casSearch(q, token);
     // (a structure moves to a table once its matches are in: its SMILES as words would match another table's)
-    if (!looksLikeSmiles(q)) this.jumpToMatches();
+    if (!structure) this.jumpToMatches();
     this.showList();
     this.showTable();
     // what was found starts at the top
@@ -576,6 +600,7 @@ export class KnowledgeBaseWindow {
     if (on) this.drawnGroup = got; else this.drawn = got;
     if (!this.d) return;
     this.search.value = r.smiles;
+    this.structureText = r.smiles.trim();
     this.searchChanged();
     this.search.focus();
   }
@@ -595,6 +620,7 @@ export class KnowledgeBaseWindow {
     if (!got) return;
     if (typeof got === 'string') { this.host.flash(got, 6000); return; }
     this.search.value = got.smiles;
+    this.structureText = got.smiles.trim();
     this.searchChanged();
     this.search.focus();
   }
@@ -1103,9 +1129,8 @@ export class KnowledgeBaseWindow {
     const id = `user-${Date.now().toString(36)}`;
     const t = parseUserTable(text, name || 'My table', id);
     if (!t) { this.host.flash('That table couldn\'t be read: the first line should name the columns, separated by tabs or commas.'); return; }
-    this.tables.push(t);
-    await this.saveImported();
-    this.current = t;
+    if (!(await this.saveImported((kept) => [...kept.filter((x) => x.id !== t.id), { ...t, personal: true }]))) return;
+    this.current = this.tables.find((x) => x.id === t.id) ?? this.tables[0];
     this.picked = {};
     this.sort = null;
     this.showList();
@@ -1118,8 +1143,8 @@ export class KnowledgeBaseWindow {
     if (!t.personal) return;
     const ok = await ask('Remove Table', [], { ok: 'Remove', note: `Remove ${prettyChem(t.title)} (${t.rows.length} rows) from this computer? The file it came from is not changed.` });
     if (!ok) return;
-    this.tables = this.tables.filter((x) => x !== t);
-    await this.saveImported();
+    if (!(await this.saveImported((kept) => kept.filter((x) => x.id !== t.id)))) return;
+    this.tables = this.tables.filter((x) => x !== t && x.id !== t.id);
     this.current = this.tables[0];
     // (the removed table's filters and sort mean nothing to the one now showing)
     this.picked = {};
