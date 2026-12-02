@@ -6,6 +6,8 @@
 // degree, smallest ring). Each further radius folds in the neighbours' codes from the radius
 // before, with the bond type, the way Morgan/ECFP environments grow one bond at a time.
 
+import { ISOTOPES } from '../analysis';
+
 /** cip and ez (CIP labels from the drawing) are read only by the shift networks' stereo features. */
 export interface EnvAtom { el: string; q: number; arom: boolean; h: number; cip?: string | null; /** mass number when one is set (0 or none: natural); not part of envCodes */ iso?: number }
 export interface EnvBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
@@ -82,18 +84,28 @@ export function envCodes(g: EnvGraph, maxRadius = MAX_RADIUS): string[][] {
   return codes;
 }
 
+/** The mass number of an element's most abundant isotope (12 for C, 19 for F), or 0 when none is known. */
+function naturalMass(el: string): number {
+  const iso = ISOTOPES[el];
+  if (!iso?.length) return 0;
+  return Math.round(iso.reduce((best, x) => (x[1] > best[1] ? x : best))[0]);
+}
+
 /**
  * Which atoms are alike for grouping (NMR rows, proton groups), given each atom's last envCode:
- * the code, with the isotopes around the atom folded in when the structure has any. envCodes
- * leaves isotopes out, as the shift tables are keyed without them; but the two CH2 of FCC[18F]
- * couple differently (19F only), so they must not be one group.
+ * the code, told apart further by the isotope labels within MAX_RADIUS bonds when the structure has
+ * any. envCodes leaves isotopes out, as the shift tables are keyed without them; but the two CH2 of
+ * FCC[18F] couple differently (19F only), so they must not be one group. A label naming the most
+ * abundant isotope ([19F], [12C]) counts as no label.
  */
 export function groupKeys(g: EnvGraph, last: string[]): string[] {
-  if (!g.atoms.some((a) => a.iso)) return last;
+  const mass = g.atoms.map((a) => (a.iso && a.iso !== naturalMass(a.el) ? a.iso : 0));
+  if (!mass.some((m) => m)) return last;
   const adj = adjacency(g);
-  let cur = g.atoms.map((a, i) => `${last[i]}@${a.iso || 0}`);
+  // (the isotopes alone, spread one bond a round, so atoms far from any label stay as they were)
+  let cur = mass.map(String);
   for (let r = 1; r <= MAX_RADIUS; r++) {
-    cur = cur.map((s, i) => hash52(`${s}(${adj[i].map(({ n }) => cur[n]).sort().join(',')})`));
+    cur = cur.map((s, i) => hash52(`${s}(${adj[i].map(({ n, bond }) => `${g.bonds[bond].o}${cur[n]}`).sort().join(',')})`));
   }
   return g.atoms.map((_, i) => `${last[i]}~${cur[i]}`);
 }

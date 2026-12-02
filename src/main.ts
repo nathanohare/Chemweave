@@ -241,7 +241,7 @@ import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenNote, is3D } from './io/molfile-3d';
-import { addMolfileRow, pastedRecords } from './io/sd-paste';
+import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
 import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
@@ -1648,7 +1648,9 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   let mb: string | null = text.includes('M  END') ? text : null;
   const here = sameDrawing('The pasted structure');
   // (an SD file's text: every record, in a row, as File ▸ Open reads them all)
-  let records = mb ? pastedRecords(mb) : null;
+  const sd = mb ? pastedRecords(mb) : null;
+  let records = sd?.records ?? null;
+  const sdNote = sd ? pastedRecordsNote(sd) : null;
   // a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept
   if (records?.some((r) => is3D(r))) {
     let failed = 0;
@@ -1683,13 +1685,15 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   let keep = false;
   try {
     const probe = new Doc();
-    probe.bulk(() => { addMolfileRow(probe, records ?? [mb!], 0, 0); });
+    // (several records always get group numbers of their own, so there is nothing to ask)
+    if (!records || records.length === 1) probe.bulk(() => { addMolfile(probe, mb!, 0, 0); });
     const pick = await askStereoGroups(doc, probe);
     // (Esc: nothing pasted, and the paste counts as done, so the text isn't pasted instead)
     if (pick === 'cancel') return true;
     keep = pick === 'keep';
   } catch { keep = false; }
   if (here.left()) return true;
+  if (sdNote) flash(sdNote, 8000);
   if (leftOut.length) flash(`Pasted the structure; its CXSMILES ${leftOut.join(', ')} are left out, as a drawing has no place for them.`, 6000);
   try {
     let ids: number[] = [];

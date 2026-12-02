@@ -1,18 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { protonGroups, type JGraph } from '../src/chem/nmr/coupling';
-import { envCodes } from '../src/chem/nmr/env';
+import { envCodes, groupKeys } from '../src/chem/nmr/env';
 import { nmrRows } from '../src/ui/nmr-panel';
 import type { NamerGraph } from '../src/chem/namer-graph';
 
 // FCC[18F]: F0–C1H2–C2H2–18F3. Only 19F couples to H here (19F is 100% of natural fluorine, spin
 // 1/2; 18F is spin 1 and short-lived: IUPAC, Nuclear spin properties, Pure Appl. Chem. 2001, 73,
-// 1795), so the CH2 next to 19F is split by it (2J(H,F) about 47 Hz, Pretsch, Structure
-// Determination of Organic Compounds, 4th ed., H-F couplings) and the CH2 next to 18F is not.
+// 1795). So the CH2 next to 19F has the large geminal H–F coupling (2J(H,F) 46.4 Hz in CH3F:
+// Pretsch, Structure Determination of Organic Compounds, 4th ed., H–F couplings) and the CH2 next
+// to 18F has only the smaller vicinal one to the far 19F. (The values compared are the app's own
+// table entries for the two kinds of coupling, told apart by size: geminal over 40 Hz.)
 const g: JGraph = {
   atoms: [{ el: 'F', arom: false, h: 0 }, { el: 'C', arom: false, h: 2 }, { el: 'C', arom: false, h: 2 }, { el: 'F', arom: false, h: 0, iso: 18 }],
   bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 2, v: 3, o: 1 }],
 };
-const last = () => envCodes({ atoms: g.atoms.map((a) => ({ ...a, q: 0 })), bonds: g.bonds }).map((c) => c[c.length - 1]);
+const env = (x: JGraph) => ({ atoms: x.atoms.map((a) => ({ ...a, q: 0 })), bonds: x.bonds });
+const last = () => envCodes(env(g)).map((c) => c[c.length - 1]);
 
 describe('isotope labels in NMR groups (coordinators #459)', () => {
   it('the two CH2 of FCC[18F] are two proton groups, the 19F one split by fluorine', () => {
@@ -29,6 +32,19 @@ describe('isotope labels in NMR groups (coordinators #459)', () => {
     const gr = protonGroups(rev, [NaN, 4.6, 4.6, NaN], [...codes].reverse());
     expect(gr.find((x) => x.atoms.includes(2))!.j.some((j) => j > 40)).toBe(true);
     expect(gr.find((x) => x.atoms.includes(1))!.j.some((j) => j > 40)).toBe(false);
+  });
+  it('a label naming the natural isotope ([19F]) is no label, and atoms far from a label group as before', () => {
+    const nat: JGraph = { ...g, atoms: g.atoms.map((a, i) => (i === 3 ? { ...a, iso: 19 } : { ...a })) };
+    expect(groupKeys(env(nat), last())).toEqual(last());
+    // a 16-carbon chain labeled 13C at one end: C7 and C8, 7 and 8 bonds from the label, stay one group
+    const n = 16;
+    const chain = { atoms: Array.from({ length: n }, (_, i) => ({ el: 'C', q: 0, arom: false, h: i === 0 || i === n - 1 ? 3 : 2, ...(i === 0 ? { iso: 13 } : {}) })),
+      bonds: Array.from({ length: n - 1 }, (_, i) => ({ u: i, v: i + 1, o: 1 })) };
+    const plain = envCodes(chain).map((c) => c[c.length - 1]);
+    const keys = groupKeys(chain, plain);
+    expect(keys[7]).toBe(keys[8]);
+    // and the ends differ: the labeled methyl and the plain one
+    expect(keys[0]).not.toBe(keys[n - 1]);
   });
   it('the table gives each CH2 a row of its own', () => {
     const ng = { atoms: g.atoms.map((a) => ({ ...a, q: 0, iso: a.iso ?? 0 })), bonds: g.bonds } as unknown as NamerGraph;
