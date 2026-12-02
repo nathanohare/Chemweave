@@ -53,8 +53,8 @@ export interface CompoundLibraryHost {
   numbered(): Promise<StructureIn[] | string>;
   /** A structure from a name or SMILES (with the name as its name, when it was one). */
   fromText(text: string): Promise<StructureIn | { error: string }>;
-  /** Structures from molfiles (an SD file's records). */
-  fromMolfiles(molfiles: string[]): Promise<(StructureIn | null)[]>;
+  /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed). */
+  fromMolfiles(molfiles: string[], notes?: string[]): Promise<(StructureIn | null)[]>;
   /** Put a compound into the file showing (with its number under it on a drawing or slide). Returns a message, or '' when done. */
   insert(c: LibCompound): string;
   /** What Insert puts it in ("the drawing", "the cell B4"), or null when it can't (nothing that takes a structure is showing). */
@@ -445,7 +445,8 @@ export class CompoundLibraryWindow {
     const { records: recs, truncated } = readSdRecords(f.text);
     if (!recs.length) { this.host.flash(`No structures were found in ${f.name}.${truncated ? ` ${truncatedNote(truncated)}` : ''}`, truncated ? 9000 : undefined); return; }
     this.host.flash(`Reading ${recs.length} structure${recs.length === 1 ? '' : 's'}…`, 20000);
-    const made = await this.host.fromMolfiles(recs.map((r) => r.molblock));
+    const flatNotes: string[] = [];
+    const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes);
     const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k]) => keys.includes(k.toLowerCase()))?.[1].trim() ?? '';
     const list: StructureIn[] = [];
     const extra = new Map<string, { cas: string; notes: string; synonyms: string[]; tags: string[] }>();
@@ -473,6 +474,7 @@ export class CompoundLibraryWindow {
     const bad = made.filter((m) => !m).length;
     const notes = [
       ...(bad ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
+      ...flatNotes,
       ...(truncated ? [truncatedNote(truncated)] : []),
     ];
     if (notes.length) this.host.flash(notes.join(' '), 9000);

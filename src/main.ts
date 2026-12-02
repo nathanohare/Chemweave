@@ -5389,9 +5389,16 @@ function picturesFor(style: DocStyle): StructurePictures {
 /** Twice the screen's pixels, so pictures stay sharp when Excel is zoomed in. */
 const FILE_PICTURE_SCALE = 2;
 
+/** Says how far laying out a big SD file's 3-D records has got (every 25 records, from 50 up). */
+function sdProgress(done: number, total: number): void {
+  if (total < 50 || (done % 25 && done !== total)) return;
+  flash(done === total ? 'Laid out the 3-D structures.' : `Laying out 3-D structures: ${done} of ${total}…`, done === total ? 2000 : 20000);
+}
+
 const sheetFiles: SheetFileDeps = {
   settled: () => sheetChem.settled(),
   flattenMolfile: (molblock) => flatten3D(molblock, chem),
+  progress: sdProgress,
   box: (s, style) => picturesFor(style).box(s),
   // the picture covers the cell as the grid shows it: its fill, and the structure where it sits
   picture: async (s, style, cell) => {
@@ -7955,19 +7962,21 @@ const compoundHost = {
     const smiles = chem.ready ? await molfileOrSmiles(text, (x) => chem.smilesToMol(x)).catch(() => null) : null;
     return smiles ? s : { ...s, name: text.trim() };
   },
-  fromMolfiles: async (mbs) => {
+  fromMolfiles: async (mbs, notes) => {
     const w = await weighMolfiles(mbs);
     // (a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it, one at a time; the record itself is what is kept)
     const drawn: string[] = [];
-    let flatFailed = 0;
+    const flatFailed: boolean[] = [];
+    const total = mbs.filter((mb) => is3D(mb)).length;
+    let done = 0;
     for (const mb of mbs) {
       const f = is3D(mb) ? await flatten3D(mb, chem) : null;
       drawn.push(f ? f.molblock : mb);
-      if (f?.failed) flatFailed++;
+      flatFailed.push(!!f?.failed);
+      if (f) sdProgress(++done, total);
     }
-    if (flatFailed) flash(flattenNote(flatFailed), 8000);
-    return mbs.map((mb, i) => {
+    const made = mbs.map((mb, i) => {
       const r = w[i];
       if (!r) return null;
       const d = new Doc();
@@ -7975,6 +7984,10 @@ const compoundHost = {
       try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true }); }); } catch { return null; }
       return { molfile: mb, smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: d.contents() };
     });
+    // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
+    const flatLost = made.filter((m, i) => m && flatFailed[i]).length;
+    if (flatLost) { if (notes) notes.push(flattenNote(flatLost)); else flash(flattenNote(flatLost), 8000); }
+    return made;
   },
   insert: (c) => insertCompound(c),
   insertsInto: () => compoundInsertsInto(),
