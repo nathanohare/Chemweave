@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
-import type { Doc } from '../src/model';
+import { Doc } from '../src/model';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" ?><!DOCTYPE CDXML SYSTEM "http://www.camsoft.com/xml/cdxml.dtd"><CDXML BoundingBox="0 0 200 100" LineWidth="0.6" BoldWidth="2" BondLength="14.4" LabelFont="3" LabelSize="10" LabelFace="96" CaptionFont="3" CaptionSize="10"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/></colortable><fonttable><font id="3" charset="iso-8859-1" name="Arial"/></fonttable><page id="1" BoundingBox="0 0 200 100" HeightPages="1" WidthPages="1">';
 const TAIL = '</page></CDXML>';
@@ -125,5 +125,170 @@ describe('caption justification and face of an opened file (issue 213, item 1)',
     const back = open(viaCdx(save(d)));
     expect(cap(back).justify).toBe('center');
     expect(cap(back).runs.some((r) => r.sup)).toBe(true);
+  });
+});
+
+/** A freehand curve through three points (two cubic segments), after the CurvePoints rule of the CDXML spec: a handle in, the point, a handle out. */
+const CURVE = '<curve id="2" BoundingBox="10 40 70 60" CurvePoints="10 50 10 50 20 40 30 40 40 50 50 60 60 60 70 50 70 50" CurveType="0" color="1"/>';
+const shapeOf = (d: Doc) => [...d.shapes.values()][0];
+const curvePoints = (s: string) => (xmlOf(s).getElementsByTagName('curve')[0]?.getAttribute('CurvePoints') ?? '').trim().split(/\s+/).map(Number);
+
+describe('a curve edited in an opened file (issue 213, item 2)', () => {
+  it('reads as one shape with two segments', () => {
+    expect(shapeOf(open(cdxml(CURVE))).geo?.startsWith('pen:')).toBe(true);
+  });
+  it('an unchanged curve is left exactly as the file had it', () => {
+    expect(curvePoints(save(open(cdxml(CURVE))))).toEqual([10, 50, 10, 50, 20, 40, 30, 40, 40, 50, 50, 60, 60, 60, 70, 50, 70, 50]);
+  });
+  it('a handle of the second segment moved is written', () => {
+    const d = open(cdxml(CURVE));
+    const s = shapeOf(d);
+    // the sixth number pair (the handle in before the last point) goes from (60,60) to (60,45), in the shape's own units
+    const n = s.geo!.slice(4).split(',').map(Number);
+    n[11] = Math.round(((45 - 40) / 20) * 10000);
+    d.bulk(() => d.updateShape(s.id, { geo: 'pen:' + n.join(',') }));
+    expect(curvePoints(save(d))[13]).toBeCloseTo(45, 1);
+    const back = shapeOf(open(save(d)));
+    expect(back.geo).toBe('pen:' + n.join(','));
+  });
+  it('a middle point moved with its handles is written', () => {
+    const d = open(cdxml(CURVE));
+    const s = shapeOf(d);
+    const n = s.geo!.slice(4).split(',').map(Number);
+    n[7] = 7500; // the middle point's y
+    d.bulk(() => d.updateShape(s.id, { geo: 'pen:' + n.join(',') }));
+    expect(curvePoints(save(d))[9]).toBeCloseTo(55, 1);
+  });
+  it('through CDX', () => {
+    const d = open(cdxml(CURVE));
+    const s = shapeOf(d);
+    const n = s.geo!.slice(4).split(',').map(Number);
+    n[11] = 2500;
+    d.bulk(() => d.updateShape(s.id, { geo: 'pen:' + n.join(',') }));
+    expect(shapeOf(open(viaCdx(save(d)))).geo).toBe('pen:' + n.join(','));
+  });
+  it('hostile: a curve with too few or odd points and a missing type is saved', () => {
+    const bad = cdxml('<curve id="2" CurvePoints="1 2 3"/><curve id="3" CurvePoints=""/><curve id="4" BoundingBox="0 0 1 1" CurvePoints="1 2 3 4 5 6 7 8 9 10"/>');
+    const d = open(bad);
+    expect(() => save(d)).not.toThrow();
+  });
+  it('hostile: a changed curve with an empty shape string does not fail', () => {
+    const d = open(cdxml(CURVE));
+    d.bulk(() => d.updateShape(shapeOf(d).id, { geo: 'pen:' }));
+    expect(() => save(d)).not.toThrow();
+  });
+});
+
+/** A closed curve (an ellipse-like loop of four points) and a plain rectangle graphic, neither with any text. */
+const LOOP = '<curve id="2" BoundingBox="20 20 60 50" CurvePoints="40 20 40 20 55 20 60 30 60 35 60 45 40 50 40 50 25 50 20 40 20 35 20 25 40 20 40 20 40 20" CurveType="1" Closed="yes" color="1"/>';
+const RECT = '<graphic id="2" BoundingBox="20 20 80 60" GraphicType="Rectangle" RectangleType="Plain" color="1"/>';
+const allText = (s: string) => [...xmlOf(s).getElementsByTagName('s')].map((e) => e.textContent).join('|');
+
+describe('text added to a shape of an opened file (issue 213, item 3)', () => {
+  it('a closed curve given text is written with the text', () => {
+    const d = open(cdxml(LOOP));
+    const s = shapeOf(d);
+    expect(s.kind).toBe('geo');
+    d.bulk(() => d.updateShape(s.id, { text: { runs: [{ text: 'Ethanol' }] } }));
+    expect(allText(save(d))).toContain('Ethanol');
+    expect(shapeOf(open(save(d))).text?.runs.map((r) => r.text).join('')).toBe('Ethanol');
+    // the plain curve it replaced is gone, so the shape is drawn once
+    expect(xmlOf(save(d)).getElementsByTagName('curve').length).toBe(1);
+  });
+  it('a freehand curve given text is written with the text', () => {
+    const d = open(cdxml(CURVE));
+    d.bulk(() => d.updateShape(shapeOf(d).id, { text: { runs: [{ text: 'Ethanol' }] } }));
+    expect(allText(save(d))).toContain('Ethanol');
+  });
+  it('hostile: text of nothing but a line break, or an empty run list, is written without failing', () => {
+    for (const text of [{ runs: [{ text: '' }] }, { runs: [] as { text: string }[] }, { runs: [{ text: '\n' }] }]) {
+      const d = open(cdxml(LOOP));
+      d.bulk(() => d.updateShape(shapeOf(d).id, { text }));
+      expect(() => open(save(d))).not.toThrow();
+    }
+  });
+  it('a rectangle has no place for text and is saved as it was', () => {
+    const d = open(cdxml(RECT));
+    d.bulk(() => d.updateShape(shapeOf(d).id, { text: { runs: [{ text: 'Ethanol' }] } }));
+    expect(() => open(save(d))).not.toThrow();
+  });
+  it('a design shape written by this program with no text is given text', () => {
+    const d0 = new Doc();
+    d0.bulk(() => d0.addShape({ kind: 'geo', geo: 'roundRect', x1: 10, y1: 10, x2: 70, y2: 40, filled: false }));
+    const once = open(save(d0));
+    expect(shapeOf(once).kind).toBe('geo');
+    expect(shapeOf(once).text).toBeUndefined();
+    once.bulk(() => once.updateShape(shapeOf(once).id, { text: { runs: [{ text: 'Ethanol' }] } }));
+    expect(allText(save(once))).toContain('Ethanol');
+    expect(shapeOf(open(save(once))).text?.runs[0].text).toBe('Ethanol');
+  });
+  it('through CDX', () => {
+    const d = open(cdxml(LOOP));
+    d.bulk(() => d.updateShape(shapeOf(d).id, { text: { runs: [{ text: 'Ethanol' }] } }));
+    expect(allText(viaCdx(save(d)))).toContain('Ethanol');
+  });
+});
+
+describe('a CDX file opened, edited and saved as CDX keeps the same edits (issue 213, sibling path)', () => {
+  const openCdx = (x: string) => open(viaCdx(x));
+  const saveCdx = (d: Doc) => open(viaCdx(writeCdxml(d, { name: 't.cdx', cdx: true })));
+  it('label marks and direction', () => {
+    const d = openCdx(ome());
+    d.bulk(() => d.updateAtom(label(d).id, { labelMarks: '.^.', just: 'left' }));
+    const back = saveCdx(d);
+    expect(label(back).labelMarks?.[1]).toBe('^');
+  });
+  it('caption justification and superscript', () => {
+    const d = openCdx(caption('Justification="Left"'));
+    const c = [...d.captions.values()][0];
+    d.bulk(() => d.updateCaption(c.id, { justify: 'right', runs: [{ text: 'Eth' }, { text: 'anol', sup: true }] }));
+    const back = [...saveCdx(d).captions.values()][0];
+    expect(back.justify).toBe('right');
+    expect(back.runs.some((r) => r.sup)).toBe(true);
+  });
+  it('a curve handle and text added to a closed curve', () => {
+    const d = openCdx(cdxml(CURVE));
+    const n = shapeOf(d).geo!.slice(4).split(',').map(Number);
+    n[11] = 2500;
+    d.bulk(() => d.updateShape(shapeOf(d).id, { geo: 'pen:' + n.join(',') }));
+    expect(shapeOf(saveCdx(d)).geo).toBe('pen:' + n.join(','));
+    const e = openCdx(cdxml(LOOP));
+    e.bulk(() => e.updateShape(shapeOf(e).id, { text: { runs: [{ text: 'Ethanol' }] } }));
+    expect(shapeOf(saveCdx(e)).text?.runs.map((r) => r.text).join('')).toBe('Ethanol');
+  });
+});
+
+describe('a closed curve edited in an opened file (issue 213, item 2)', () => {
+  it('a handle moved is written and read back', () => {
+    const d = open(cdxml(LOOP));
+    const s = shapeOf(d);
+    const n = s.geo!.slice(5).split(',').map(Number);
+    n[5] = 9000; // the second segment's second handle, y
+    d.bulk(() => d.updateShape(s.id, { geo: 'path:' + n.join(',') }));
+    const before = curvePoints(save(open(cdxml(LOOP))));
+    const after = curvePoints(save(d));
+    expect(after).not.toEqual(before);
+    expect(shapeOf(open(save(d))).geo).toBe('path:' + n.join(','));
+  });
+  it('a segment added is written', () => {
+    const d = open(cdxml(LOOP));
+    const s = shapeOf(d);
+    const n = s.geo!.slice(5).split(',').map(Number);
+    n.push(5000, 0, 2500, 0, 0, 0); // one more segment back round
+    d.bulk(() => d.updateShape(s.id, { geo: 'path:' + n.join(',') }));
+    expect(() => open(save(d))).not.toThrow();
+  });
+});
+
+describe('a curved arrow edited in an opened file (issue 213, sibling of item 2)', () => {
+  const ARROW = CURVE.replace('CurveType="0"', 'CurveType="8"');
+  it('a bend moved is written', () => {
+    const d = open(cdxml(ARROW));
+    const r = [...d.arrows.values()][0];
+    expect(r.bez?.length).toBeGreaterThan(1);
+    const bez = r.bez!.map((p, i) => (i === 3 ? { ...p, y: p.y + 5 } : p));
+    const before = curvePoints(save(open(cdxml(ARROW))));
+    d.bulk(() => d.updateArrow(r.id, { bez }));
+    expect(curvePoints(save(d))).not.toEqual(before);
   });
 });

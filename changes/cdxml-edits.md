@@ -1,0 +1,2 @@
+Fixed: Canvas: raising or lowering letters in a label of an opened ChemDraw file (a superscript or subscript made by hand) is now saved back into the file, where it used to be lost when the label's text stayed the same.
+Under the hood: tests check that label direction, caption justification, raised and lowered text, curve handles and text added to a shape of an opened ChemDraw file (CDXML and CDX) are written back.
