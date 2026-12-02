@@ -51,6 +51,8 @@ export interface FragmentResult {
   mw: number;
   charge: number;
   smiles: string;
+  /** No SMILES was written: the structure has a run of atoms too long for it (engine-guard.ts, tooDeep). */
+  tooDeep?: boolean;
   /** Properties, elemental analysis and estimates for the Analysis panel. */
   props?: PanelProps;
   error?: string;

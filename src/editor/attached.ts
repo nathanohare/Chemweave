@@ -211,6 +211,26 @@ function legacyStructureSig(doc: Doc, atoms: Set<number>, more: readonly string[
 }
 
 /**
+ * A structure exactly as it is drawn now, atom by atom and bond by bond by their ids (not where
+ * they are): any change to what is bonded to what changes it, a methyl moved from C2 to C3 of a
+ * pentane among them, which structureSig (each atom by its element and bond orders) can't tell
+ * apart. Positions, and so the stereochemistry drawn by them, are left to stereoSig.
+ */
+export function drawnGraphSig(doc: Doc, atoms: Set<number>): string {
+  const parts: string[] = [];
+  for (const id of [...atoms].sort((a, b) => a - b)) {
+    const a = doc.atoms.get(id);
+    if (!a) { parts.push(`${id}:gone`); continue; }
+    parts.push(`${id}:${a.z}:${a.charge}:${a.isotope || ''}:${a.label ?? ''}:${a.group ?? ''}:${a.radical ?? ''}:${a.multi ? 'multi' : ''}`);
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid);
+      if (b) parts.push(`${id}-${bid}:${b.a1}:${b.a2}:${b.order}:${b.display ?? ''}`);
+    }
+  }
+  return hashText(parts.join('|'));
+}
+
+/**
  * A structure's drawn stereochemistry, for a descriptor that shows its name ((R) or (S), (E) or
  * (Z)): structureSig leaves out wedges and positions, so a centre inverted (a wedge made a hash,
  * a structure flipped) would keep the old name. Atoms are told apart by their element, label,

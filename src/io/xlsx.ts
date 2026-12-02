@@ -458,6 +458,8 @@ export interface ModelCell {
   formula?: string;
   /** The last row and column of the array it spilled (its other cells were saved as values). */
   spill?: [number, number];
+  /** The values saved in those other cells, row by row (its own cell left out), to tell on opening which ones Excel changed. */
+  spillWrote?: Wrote[];
   /** Worked out by its property column. */
   computed?: true;
   /** Data > Data Types > Compound: the cell's card (Excel is given the compound's name). */
@@ -741,7 +743,9 @@ class Strings {
     this.count++;
     const pieces = chem ? chemPieces(text) : null;
     const chemRich = !!pieces && pieces.some((p) => p.pos !== 'base' || p.italic);
-    const fit = runs && runsOf({ input: text, runs }) ? runs : undefined;
+    // (the runs are the cell's, already checked against its typing: text that reads as a number, kept as text
+    // with an apostrophe, keeps its runs when they join to this text)
+    const fit = runs?.length && runs.map((r) => r.text).join('') === text ? runs : undefined;
     // (everything of the cell's look a run is written with: see runLook and runShown)
     const look = [style?.bold, style?.italic, style?.underline, style?.color, style?.size, style?.font, style?.strike, style?.pos, style?.underline ? style?.excel?.u : undefined];
     const key = fit ? '2' + JSON.stringify([text, chem, fit, ...look]) : chemRich ? '1' + JSON.stringify([text, ...look]) : '0' + text;
@@ -1006,6 +1010,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const pictureFor = new Map<string, string>();
     const drawingPath = `xl/drawings/drawing${drawingNo + 1}.xml`;
     const rowXml: string[] = [];
+    // the cells a chemistry formula spilled into, each with the formula's entry and its place in that entry's list of their values
+    const spillSlots = new Map<number, { entry: ModelCell; i: number }>();
     for (const r of [...byRow.keys()].sort((a, b) => a - b)) {
       const cells: string[] = [];
       // the row's empty cells a formatted block formats, put in among the others in column order
@@ -1046,6 +1052,12 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         else if (input?.startsWith('=') && chemHere(input)) {
           const sp = s.spills.get(k);
           entry = { r, c, wrote: null, fix, formula: input, ...(sp ? { spill: [sp.r2, sp.c2] as [number, number] } : {}) };
+          // (the values of the spilled cells are noted as each is written, below)
+          if (sp && (sp.r2 - sp.r1 + 1) * (sp.c2 - sp.c1 + 1) <= 100000) {
+            const width = sp.c2 - sp.c1 + 1;
+            entry.spillWrote = Array.from({ length: (sp.r2 - sp.r1 + 1) * width - 1 }, () => null);
+            for (let i = 0; i < entry.spillWrote.length; i++) spillSlots.set(keyOf(sp.r1 + Math.floor((i + 1) / width), sp.c1 + ((i + 1) % width)), { entry, i });
+          }
         } else if (input?.startsWith('=') && header === undefined) {
           const sp = s.spills.get(k);
           // a legacy array formula (Ctrl+Shift+Enter) goes back as one, over its block, unless something here is in its way
@@ -1099,6 +1111,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
             : `<c r="${ref}"${sAttr} t="s"><v>${strings.index(wrote, chem, wrote === v ? runsOf(cell) : undefined, style)}</v></c>`;
         }
         if (entry) entry.wrote = wrote;
+        const slot = spillSlots.get(k);
+        if (slot) slot.entry.spillWrote![slot.i] = wrote;
         if (standWrote) standWrote.push([k, wrote]);
         // (a rich value's cell holds the error Excel shows where it can't show the value)
         if (vm !== undefined && !f && typeof v === 'string' && FILE_ERRORS.includes(v)) body = `<c r="${ref}"${sAttr} t="e"><v>${v}</v></c>`;
@@ -2163,6 +2177,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           else if (t === 'd' && v) value = isoSerial(v);
           else if (v !== null && v !== '') value = Number(v);
           raw.set(keyOf(r, col), value);
+          // a formula's value as the file kept it, counted from 1900 here as the dates of constants are (a 1904 workbook holds them 1,462 lower)
+          const cachedValue = (): string | number | boolean => (typeof value === 'number' && date1904 && t !== 'd' && holdsDate(style?.numFmt, value + DAYS_1900_TO_1904) ? value + DAYS_1900_TO_1904 : (value as string | number | boolean));
           // a rich value's cell (a picture placed in it): its pointer, kept with the cell
           const vm = c.getAttribute('vm');
           if (vm !== null) {
@@ -2203,7 +2219,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
               if (v !== null && value !== null) {
                 let list = formulaValues.get(s);
                 if (!list) formulaValues.set(s, (list = new Map()));
-                list.set(keyOf(r, col), { v: value, ...(t === 'e' ? { error: true } : {}) });
+                list.set(keyOf(r, col), { v: cachedValue(), ...(t === 'e' ? { error: true } : {}) });
               } else unvalued++;
             }
           } else if (arrays.get(Math.floor(r / 16))?.some((a) => inRange(a.R, r, col) && !(a.r === r && a.c === col))) {
@@ -2211,7 +2227,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
             if (v !== null && value !== null) {
               let list = formulaValues.get(s);
               if (!list) formulaValues.set(s, (list = new Map()));
-              list.set(keyOf(r, col), { v: value, ...(t === 'e' ? { error: true } : {}) });
+              list.set(keyOf(r, col), { v: cachedValue(), ...(t === 'e' ? { error: true } : {}) });
             }
             if (style) s.setCell(r, col, { style });
             continue;
@@ -2544,6 +2560,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const contents = cdx && home ? (() => { try { return _deps?.readChemdraw?.(cdx, book.drawingStyle) ?? null; } catch { return null; } })() : null;
         if (!contents || !home || !contents.atoms.length) { keptOver.add(o); o.over = true; return true; }
         const [c, r] = home;
+        // text typed in the cell in Excel, apart from the object, is kept: the object stays over it, as it was kept
+        // (the maintainer: the edit made to the cell separately is not replaced by the object edited in ChemDraw)
+        // (a value of any kind, a number or TRUE too, or a formula, other than what was saved there)
+        const typedHere = raw.get(keyOf(r, c)) ?? null;
+        const formulaHere = !!s.cell(r, c)?.input?.startsWith('=');
+        if (mc && ((typedHere !== null && typedHere !== '' && !sameWrote(typedHere, mc.wrote)) || formulaHere)) { keptOver.add(o); o.over = true; return true; }
         s.setCell(r, c, { structure: makeStructure(contents), style: s.cell(r, c)?.style });
         restored.changed++;
         return false;
