@@ -36,16 +36,23 @@ export interface IonInfo {
   pattern: IsotopePeak[] | null;
 }
 
-/** Each analysis result's ions by adduct: the panel is drawn again often, and the result is the same until the structure changes. */
-const ions = new WeakMap<FragmentResult, Map<string, IonInfo | null>>();
+/**
+ * Ions already worked out, by what they are worked out from (the result's SMILES, element counts,
+ * exact mass and charge, and the adduct): every redraw of the panel analyzes the structure again,
+ * as new result objects, so they are found by content. Frozen, as each caller shares them.
+ */
+const ions = new Map<string, IonInfo | null>();
 
 /** The ion of a structure for an adduct, or null when it can't be made (e.g. losing water from CH4). */
 export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
-  let byAdduct = ions.get(r);
-  if (!byAdduct) ions.set(r, (byAdduct = new Map()));
-  if (byAdduct.has(adductText)) return byAdduct.get(adductText)!;
+  const counts = r.props ? Object.entries(r.props.counts).sort((a, b) => (a[0] < b[0] ? -1 : 1)) : null;
+  const key = JSON.stringify([r.smiles, counts, r.exact, r.charge, adductText]);
+  const kept = ions.get(key);
+  if (kept !== undefined) return kept;
   const ion = makeIon(r, adductText);
-  byAdduct.set(adductText, ion);
+  if (ion) { if (ion.pattern) Object.freeze(ion.pattern); Object.freeze(ion); }
+  if (ions.size >= 200) ions.clear();
+  ions.set(key, ion);
   return ion;
 }
 
