@@ -89,8 +89,12 @@ function runLook(v: Record<string, unknown>, from: OwnFrom): Record<string, unkn
   // or, from a document's own clipboard, to a place in the document
   if (v.link != null) {
     if (!isStr(v.link)) return null;
-    const place = v.link.startsWith('#');
-    if (place ? from === 'own' : LINK.test(v.link) || DRIVE.test(v.link) || !SCHEME.test(v.link)) out.link = v.link;
+    // (read as a browser reads an address: spaces and control characters at its ends, and tabs and
+    // line breaks anywhere in it, don't count, so " javascript:" or "java\tscript:" is that scheme)
+    // eslint-disable-next-line no-control-regex
+    const l = v.link.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
+    const place = l.startsWith('#');
+    if (place ? from === 'own' : LINK.test(l) || DRIVE.test(l) || !SCHEME.test(l)) out.link = v.link;
   }
   return out;
 }

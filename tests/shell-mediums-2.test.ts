@@ -16,14 +16,18 @@ import { Doc } from '../src/model';
 import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks, type Tab } from '../src/workspace';
 import { htmlToRich } from '../src/text/html';
-import { ownCopy } from '../src/text/own-copy';
-import { checkedOwn } from '../src/document/own-clip';
 import ts from 'typescript';
 import { plainText } from '../src/richtext';
 import { planOf } from '../src/morph/clip';
 import { schemeCopy } from '../src/morph/scheme-clip';
 import { withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
+
+// (modules new in this branch, loaded inside the tests that use them, so this file loads where they don't exist yet)
+const OWN_COPY = '../src/text/own-copy', OWN_CLIP = '../src/document/own-clip';
+const ownCopyModule = (): Promise<typeof import('../src/text/own-copy')> => import(/* @vite-ignore */ OWN_COPY);
+const ownClipModule = (): Promise<typeof import('../src/document/own-clip')> => import(/* @vite-ignore */ OWN_CLIP);
+
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** The text of a top-level function of main.ts, to its closing brace. */
@@ -65,7 +69,8 @@ describe('pasted HTML carrying our own copy of the text', () => {
 describe('own copies of text: what is kept from the clipboard', () => {
   const docMode = readFileSync(join(__dirname, '..', 'src/ui/doc-mode.ts'), 'utf8');
 
-  it('leaves out Word\'s and PowerPoint\'s own properties, which are written into a saved file as they are', () => {
+  it('leaves out Word\'s and PowerPoint\'s own properties, which are written into a saved file as they are', async () => {
+    const { ownCopy } = await ownCopyModule();
     const raw = { wrx: '{"a":"<w:b/></w:rPr><x>"}', wfx: '{}', pfx: '{}' };
     for (const from of ['html', 'own'] as const) {
       const r = ownCopy({ runs: [{ text: 'Example', bold: true, ...raw }], paras: [{ wpx: '{"a":"<"}', ppx: '{}', align: 'center' }] }, from)!;
@@ -76,18 +81,21 @@ describe('own copies of text: what is kept from the clipboard', () => {
     for (const k of ['wrx', 'wfx', 'pfx']) expect(pasted.runs[0]).not.toHaveProperty(k);
   });
 
-  it('a document\'s own clipboard type is checked unless it is the copy made here', () => {
+  it('a document\'s own clipboard type is checked unless it is the copy made here', async () => {
+    const { checkedOwn } = await ownClipModule();
     expect(docMode).toContain("own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));");
   });
 
-  it('a tracked formatting change keeps only a look that checks, and none comes from HTML', () => {
+  it('a tracked formatting change keeps only a look that checks, and none comes from HTML', async () => {
+    const { ownCopy } = await ownCopyModule();
     const good = 'Researcher|2026-01-01T00:00:00Z|{"bold":true,"size":12,"wrx":"<x>"}';
     expect(ownCopy({ runs: [{ text: 'Example', fmt: good }] }, 'own')!.runs[0].fmt).toBe('Researcher|2026-01-01T00:00:00Z|{"bold":true,"size":12}');
     expect(ownCopy({ runs: [{ text: 'Example', fmt: 'Researcher|2026-01-01T00:00:00Z|{"size":"big"}' }] }, 'own')).toBeNull();
     expect(ownCopy({ runs: [{ text: 'Example', fmt: good }] }, 'html')!.runs[0]).not.toHaveProperty('fmt');
   });
 
-  it('HTML copies bring no figure ids, no ids of the copying document\'s items, and links only to web, mail and file places', () => {
+  it('HTML copies bring no figure ids, no ids of the copying document\'s items, and links only to web, mail and file places', async () => {
+    const { ownCopy } = await ownCopyModule();
     const run = { text: 'Example', obj: 3, rev: 'ins|Researcher|2026-01-01T00:00:00Z', cmt: '2', cc: '1', cite: '4', cstyle: 'Strong' };
     expect(ownCopy({ runs: [run], paras: [{ cc: '1' }] }, 'html')).toEqual({ runs: [{ text: 'Example' }], paras: [{}] });
     // (comments never come with a copy: one that has them is made up)
@@ -100,14 +108,16 @@ describe('own copies of text: what is kept from the clipboard', () => {
     expect(link('#chapter')).toBeUndefined();
   });
 
-  it('brings a number out of its range into it, instead of dropping the copy', () => {
+  it('brings a number out of its range into it, instead of dropping the copy', async () => {
+    const { ownCopy } = await ownCopyModule();
     const r = ownCopy({ runs: [{ text: 'a', size: 1e308 }, { text: 'b', size: -3 }], paras: [{ line: 500, list: 'number', startAt: 5e9, level: 1e9 }] }, 'html')!;
     expect(r.runs.map((x) => x.size)).toEqual([4000, 0.5]);
     // (132 is the largest line spacing multiple Word's Paragraph box takes)
     expect(r.paras[0]).toEqual({ line: 132, list: 'number', startAt: 2_147_483_647, level: 8 });
   });
 
-  it('rebuilds a numbering look and a frame from the settings they have', () => {
+  it('rebuilds a numbering look and a frame from the settings they have', async () => {
+    const { ownCopy } = await ownCopyModule();
     const r = ownCopy({ runs: [{ text: 'a' }], paras: [{ numLook: { bold: true, extra: '<x>' }, frame: { w: 100, gap: 9, align: 'left', wrap: 'square', more: 1 } }] }, 'html')!;
     expect(r.paras[0]).toEqual({ numLook: { bold: true }, frame: { w: 100, gap: 9, align: 'left', wrap: 'square' } });
   });
@@ -120,33 +130,60 @@ describe('own copies of text: second review', () => {
     expect(r.runs.every((x) => x.text.length > 0)).toBe(true);
   });
 
-  it('leaves out hidden text\'s mark, which is only ever set while text is laid out', () => {
+  it('leaves out hidden text\'s mark, which is only ever set while text is laid out', async () => {
+    const { ownCopy } = await ownCopyModule();
     for (const from of ['html', 'own'] as const) expect(ownCopy({ runs: [{ text: 'Example', hide: true }] }, from)!.runs[0], from).toEqual({ text: 'Example' });
   });
 
-  it('HTML copies bring no bookmarks, index entries or table-of-authorities entries; a document\'s own copy keeps them', () => {
+  it('HTML copies bring no bookmarks, index entries or table-of-authorities entries; a document\'s own copy keeps them', async () => {
+    const { ownCopy } = await ownCopyModule();
     const para = { marks: ['Intro'], xe: [{ main: 'ethanol' }], ta: [{ short: 'Example v. Example', cat: 1 }] };
     expect(ownCopy({ runs: [{ text: 'Example' }], paras: [para] }, 'html')!.paras[0]).toEqual({});
     expect(ownCopy({ runs: [{ text: 'Example' }], paras: [para] }, 'own')!.paras[0]).toEqual(para);
   });
 
-  it('keeps links to files by their paths, as links to files are written (links.ts)', () => {
+  it('keeps links to files by their paths, as links to files are written (links.ts)', async () => {
+    const { ownCopy } = await ownCopyModule();
     const link = (l: string) => ownCopy({ runs: [{ text: 'Example', link: l }] }, 'html')!.runs[0].link;
     for (const path of ['C:\\Example Lab\\si.pdf', 'C:/Example Lab/si.pdf', './si.pdf', '/home/jdoe/si.pdf', 'file:///home/jdoe/si.pdf']) expect(link(path), path).toBe(path);
     for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'vbscript:x']) expect(link(bad), bad).toBeUndefined();
   });
 });
 
+describe('links with spaces or control characters before their scheme', () => {
+  it('are read as a browser reads them: " javascript:" is javascript:', async () => {
+    const { ownCopy } = await ownCopyModule();
+    for (const from of ['html', 'own'] as const) {
+      const link = (l: string) => ownCopy({ runs: [{ text: 'Example', link: l }] }, from)!.runs[0].link;
+      for (const bad of [' javascript:alert(1)', '\tjavascript:alert(1)', '\u0001javascript:alert(1)', 'java\tscript:alert(1)', 'java\nscript:alert(1)', ' data:text/html,x']) expect(link(bad), JSON.stringify(bad)).toBeUndefined();
+      expect(link(' https://example.org/')).toBe(' https://example.org/');
+    }
+  });
+});
+
+describe('Add to Compound Library (Chemistry menu)', () => {
+  it('takes the file and the structures before waiting for the library to load', () => {
+    const b = body('async function addToCompoundLibrary(');
+    const tab = b.indexOf('const t = ws.mainOf(ws.active);'), read = b.indexOf('selectedForLibrary()'), wait = b.indexOf('await useLibrary()');
+    expect(tab).toBeGreaterThan(-1);
+    expect(read).toBeGreaterThan(-1);
+    expect(tab).toBeLessThan(wait);
+    expect(read).toBeLessThan(wait);
+  });
+});
+
 describe('a document\'s own clipboard type from another window or program', () => {
   const base = { runs: [{ text: 'Example \uFFFC' }], paras: [] };
-  it('leaves out figures and fields that are not objects of a known kind, instead of failing the paste', () => {
+  it('leaves out figures and fields that are not objects of a known kind, instead of failing the paste', async () => {
+    const { checkedOwn } = await ownClipModule();
     const got = checkedOwn({ ...base, objects: { 1: null, 2: { kind: 'table' }, 3: { kind: 'nonsense' }, 4: { kind: 'math', tex: 'x^2' }, x: { kind: 'math', tex: 'y' } }, references: [null, 5, { title: 'No id' }, { id: 'r1', title: 'Example' }] })!;
     expect(got).not.toBeNull();
     expect(got.objects).toEqual({ 4: { kind: 'math', tex: 'x^2' } });
     expect(got.references!.map((r) => r.id)).toEqual(['r1']);
   });
 
-  it('checks the text inside text boxes, notes and table cells as the text itself', () => {
+  it('checks the text inside text boxes, notes and table cells as the text itself', async () => {
+    const { checkedOwn } = await ownClipModule();
     const runs = [{ text: 'Example', size: -5, wrx: '{"a":"<x>"}', cmt: '1' }];
     const cell = { runs, paras: [{ wpx: '{}' }] };
     const got = checkedOwn({ ...base, objects: {
@@ -165,13 +202,15 @@ describe('a document\'s own clipboard type from another window or program', () =
     expect(got.objects[4]).toBeUndefined();
   });
 
-  it('takes at most 10,000 figures and fields', () => {
+  it('takes at most 10,000 figures and fields', async () => {
+    const { checkedOwn } = await ownClipModule();
     const objects: Record<number, unknown> = {};
     for (let i = 0; i < 10_050; i++) objects[i] = { kind: 'math', tex: 'x' };
     expect(Object.keys(checkedOwn({ ...base, objects })!.objects)).toHaveLength(10_000);
   });
 
-  it('is not a copy without its text and objects', () => {
+  it('is not a copy without its text and objects', async () => {
+    const { checkedOwn } = await ownClipModule();
     expect(checkedOwn({ runs: [{ text: 5 }], paras: [], objects: {} })).toBeNull();
     expect(checkedOwn({ runs: [], paras: [], objects: [] })).toBeNull();
     expect(checkedOwn(null)).toBeNull();

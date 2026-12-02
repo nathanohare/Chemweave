@@ -7942,11 +7942,13 @@ const compoundWindow = madeLater(async (): Promise<CompoundLibraryWindow> => new
 /** Chemistry > Compound Library > Add Selected to Compound Library. */
 async function addToCompoundLibrary(): Promise<void> {
   finishTyping();
-  const lib = await useLibrary();
-  // (the file the structures are read from, as they are read: another tab may be showing once they are weighed)
+  // (the file the structures are read from, before anything is waited for: another tab may be showing by then)
   const t = ws.mainOf(ws.active);
   const from = t.ref.kind === 'path' ? t.ref.path : '';
-  const got = await selectedForLibrary();
+  // (the structures too: they are read as this starts, before the library is loaded)
+  const reading = selectedForLibrary();
+  const lib = await useLibrary();
+  const got = await reading;
   if (typeof got === 'string') { flash(got, 6000); return; }
   const { addStructures } = await import('./ui/compound-library');
   let res: ReturnType<typeof addStructures> | null = null;

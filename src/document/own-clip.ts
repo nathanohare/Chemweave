@@ -1,149 +1,180 @@
 // A document's own clipboard type (text, figures and fields copied in a document) as it comes back
 // from the clipboard when it isn't the copy this window made: another window, another program or a
-// page can write it. Its text is checked as text/own-copy.ts checks it; each figure and field is
-// rebuilt from the settings it must have and the plain ones it may have, its text checked the same
-// way, and one that doesn't read so is left out (its place in the text goes with it, as for a figure
-// that isn't there: pasteOwn). Settings that tie a figure to a Word file (its kept Word properties,
-// a Chem4Word or ChemDraw object, Zotero's live fields) or place it on the page are left out: a
-// pasted figure sits in the text.
+// page can write it. Its text is checked as text/own-copy.ts checks it. Each figure and field is
+// rebuilt from the settings it has that the program knows, each of its kind (a number brought into
+// a sane range; a setting of the wrong kind left out), its text checked the same way; one without
+// what it must have is left out (its place in the text goes with it, as for a figure that isn't
+// there: pasteOwn). Settings kept only to write a Word file back as it was (Word's own figure
+// properties, a Chem4Word or ChemDraw object, Word's picture changes) and Zotero's live fields are
+// left out.
 
-import type { ParaStyle, TableCell, TableData, TextRun } from '../model';
+import type { ParaStyle, TextRun } from '../model';
 import type { DocObject } from './document';
 import { cleanRef, type Reference } from './references';
 import { ownCopy } from '../text/own-copy';
-import { soundContents } from '../io/clip-check';
+import { soundChart, soundContents } from '../io/clip-check';
 
 /** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
 export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string }
 
 /** The most figures and fields, and references, a copy may bring. */
 const MAX_OBJECTS = 10_000, MAX_REFS = 10_000;
-/** The longest text setting kept (a field's name, an equation's TeX, a picture is longer: its own limit). */
-const MAX_STR = 100_000, MAX_PICTURE = 50_000_000;
+/** The longest text setting kept, and the longest picture or embedded file (as a data URL). */
+const MAX_STR = 100_000, MAX_DATA = 50_000_000;
+/** Places and lengths, in points: far beyond any page. */
+const FAR = 1e6;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isStr = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_STR;
-const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const isEnum = <T extends string>(v: unknown, of: readonly T[]): v is T => typeof v === 'string' && (of as readonly string[]).includes(v);
 
-/** Settings of `v` copied to `out` when they are of their kind (others left out). */
-function plain(v: Obj, out: Obj, kinds: Record<string, 'str' | 'bool' | [number, number]>): Obj {
-  for (const [k, t] of Object.entries(kinds)) {
-    const x = v[k];
-    if (t === 'str' ? isStr(x) : t === 'bool' ? typeof x === 'boolean' : isNum(x)) out[k] = Array.isArray(t) ? clamp(x as number, t[0], t[1]) : x;
+/**
+ * What a setting must be: a number (brought into its range), a whole number, text, true or false,
+ * one of some words, a list of one kind, an object of known settings (`need`: those it must have),
+ * null or a kind, or a check of its own (undefined: not one).
+ */
+type Spec =
+  | { num: [number, number] } | { int: [number, number] } | 'str' | 'data' | 'bool'
+  | { oneOf: readonly string[] } | { list: Spec; max?: number } | { obj: Record<string, Spec>; need?: string[] }
+  | { orNull: Spec } | { make: (v: unknown) => unknown };
+
+const num = (lo = -FAR, hi = FAR): Spec => ({ num: [lo, hi] });
+const int = (lo: number, hi: number): Spec => ({ int: [lo, hi] });
+const oneOf = (...of: string[]): Spec => ({ oneOf: of });
+const list = (of: Spec, max = 10_000): Spec => ({ list: of, max });
+const obj = (o: Record<string, Spec>, ...need: string[]): Spec => ({ obj: o, need });
+const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v));
+
+/** `v` rebuilt by `s`: undefined when it isn't of its kind. */
+function rebuild(v: unknown, s: Spec, depth = 0): unknown {
+  if (depth > 20) return undefined;
+  if (s === 'str') return typeof v === 'string' && v.length <= MAX_STR ? v : undefined;
+  if (s === 'data') return typeof v === 'string' && v.length <= MAX_DATA ? v : undefined;
+  if (s === 'bool') return typeof v === 'boolean' ? v : undefined;
+  if ('num' in s) return typeof v === 'number' && !Number.isNaN(v) ? clamp(v, s.num) : undefined;
+  if ('int' in s) return typeof v === 'number' && !Number.isNaN(v) ? clamp(Math.round(v), s.int) : undefined;
+  if ('oneOf' in s) return typeof v === 'string' && s.oneOf.includes(v) ? v : undefined;
+  if ('orNull' in s) return v === null ? null : rebuild(v, s.orNull, depth + 1);
+  if ('make' in s) return s.make(v) ?? undefined;
+  if ('list' in s) {
+    if (!Array.isArray(v) || v.length > (s.max ?? 10_000)) return undefined;
+    const out: unknown[] = [];
+    for (const x of v) { const y = rebuild(x, s.list, depth + 1); if (y === undefined) return undefined; out.push(y); }
+    return out;
   }
-  return out;
-}
-
-/** Runs and paragraph styles of an object's own text, checked; null when they don't read so. */
-function text(runs: unknown, paras: unknown): { runs: TextRun[]; paras?: ParaStyle[] } | null {
-  const t = ownCopy({ runs, ...(paras != null ? { paras } : {}) }, 'own');
-  return t ? { runs: t.runs, ...(paras != null ? { paras: t.paras } : {}) } : null;
-}
-
-const FIGURE: Record<string, 'str' | 'bool' | [number, number]> = { scale: [0.01, 100], alt: 'str', rot: [-360, 360], flipH: 'bool', flipV: 'bool' };
-
-function cell(v: unknown, cols: number): TableCell | null {
-  if (!isObj(v)) return null;
-  const t = text(v.runs, v.paras);
-  if (!t) return null;
-  const out: Obj = { ...t };
-  plain(v, out, { span: [1, cols], rowSpan: [1, 10_000], fill: 'str' });
-  if (isEnum(v.align, ['left', 'center', 'right', 'justify'] as const)) out.align = v.align;
-  if (isEnum(v.valign, ['center', 'bottom'] as const)) out.valign = v.valign;
-  return out as unknown as TableCell;
-}
-
-function table(v: unknown): TableData | null {
-  if (!isObj(v) || !Array.isArray(v.cols) || !Array.isArray(v.rows)) return null;
-  const n = v.cols.length;
-  if (!n || n > 1000 || v.rows.length > 10_000 || !v.cols.every(isNum)) return null;
-  const rows: TableCell[][] = [];
-  for (const row of v.rows) {
-    // (every row holds a cell for each column, those under a spanning cell too)
-    if (!Array.isArray(row) || row.length !== n) return null;
-    const cells = row.map((c) => cell(c, n));
-    if (cells.some((c) => !c)) return null;
-    rows.push(cells as TableCell[]);
+  if (!isObj(v)) return undefined;
+  const out: Obj = {};
+  for (const [k, ks] of Object.entries(s.obj)) {
+    if (v[k] === undefined) continue;
+    const y = rebuild(v[k], ks, depth + 1);
+    // (a setting of the wrong kind is left out; one the object must have leaves it out)
+    if (y !== undefined) out[k] = y;
   }
-  const out: Obj = { cols: v.cols.map((w) => clamp(w as number, 0, 100_000)), rows, head: isNum(v.head) ? clamp(Math.floor(v.head), 0, rows.length) : 0, lines: isEnum(v.lines, ['acs', 'grid', 'none'] as const) ? v.lines : 'grid' };
-  plain(v, out, { lineW: [0, 100], size: [0.5, 4000], style: 'str', noRepeat: 'bool' });
-  if (Array.isArray(v.align) && v.align.length === n && v.align.every((a) => isEnum(a, ['left', 'center', 'right', 'justify'] as const))) out.align = [...v.align];
-  for (const k of ['title', 'notes'] as const) {
-    if (v[k] == null) continue;
-    const t = text(v[k], null);
-    if (!t) return null;
-    out[k] = t.runs;
-  }
-  return out as unknown as TableData;
+  return (s.need ?? []).every((k) => out[k] !== undefined) ? out : undefined;
 }
 
-/** A text box's place: as copied when it reads as one, else in the paragraph it is pasted into, at its left. */
-function float(v: unknown): Obj {
-  if (!isObj(v) || !isEnum(v.wrap, ['square', 'topBottom', 'behind', 'front'] as const) || !isNum(v.x) || !isNum(v.y)) return { wrap: 'square', x: 0, y: 0 };
-  const out: Obj = { wrap: v.wrap, x: clamp(v.x, -100_000, 100_000), y: clamp(v.y, -100_000, 100_000) };
-  plain(v, out, { gap: [0, 1000], gapTop: [0, 1000], gapBottom: [0, 1000], gapRight: [0, 1000] });
-  if (isEnum(v.side, ['bothSides', 'left', 'right'] as const)) out.side = v.side;
-  if (isEnum(v.xFrom, ['margin', 'page'] as const)) out.xFrom = v.xFrom;
-  if (isEnum(v.yFrom, ['para', 'margin', 'page'] as const)) out.yFrom = v.yFrom;
-  if (isEnum(v.align, ['left', 'center', 'right'] as const)) out.align = v.align;
-  return out;
-}
+/** Runs and paragraph styles of an object's own text, checked as the copy's text is. */
+const runs: Spec = { make: (v) => ownCopy({ runs: v }, 'own')?.runs };
+const paras: Spec = { make: (v) => (Array.isArray(v) ? ownCopy({ runs: [], paras: v }, 'own')?.paras : undefined) };
 
-/** One figure or field rebuilt from what it must and may have; null when it doesn't read as one. */
+const box = obj({ x: num(), y: num(), w: num(), h: num() }, 'x', 'y', 'w', 'h');
+const size = obj({ w: num(0), h: num(0) }, 'w', 'h');
+const sides = obj({ l: num(), t: num(), r: num(), b: num() }, 'l', 't', 'r', 'b');
+/** A figure's frame and shadow (FigureLook). */
+const figureLook = obj({ frame: num(0, 1000), frameColor: 'str', shadow: oneOf('soft', 'hard') });
+/** A floating figure's place (Float). */
+const float = obj({
+  wrap: oneOf('square', 'topBottom', 'behind', 'front'), side: oneOf('bothSides', 'left', 'right'), x: num(), y: num(),
+  xFrom: oneOf('margin', 'page'), yFrom: oneOf('para', 'margin', 'page'), align: oneOf('left', 'center', 'right'),
+  gap: num(0, 1000), gapTop: num(0, 1000), gapBottom: num(0, 1000), gapRight: num(0, 1000), z: int(-FAR, FAR), group: int(0, FAR),
+  name: 'str', hidden: 'bool', inline: 'bool', effect: sides,
+}, 'wrap', 'x', 'y');
+const crop = obj({ l: num(0, 1), t: num(0, 1), r: num(0, 1), b: num(0, 1) }, 'l', 't', 'r', 'b');
+const point = list(num(), 2);
+/** A picture's corrections and colors (PictureFx). */
+const fx = obj({
+  bright: num(-1, 1), contrast: num(-1, 1), sharpen: num(-1, 1), alpha: num(0, 1), clear: 'str', shape: 'str',
+  recolor: { make: (v) => rebuild(v, isObj(v) && v.kind === 'bw' ? obj({ kind: oneOf('bw'), level: num(0, 1) }, 'kind') : isObj(v) && v.kind === 'tint' ? obj({ kind: oneOf('tint'), dark: 'str', light: 'str' }, 'kind', 'dark', 'light') : obj({ kind: oneOf('grey', 'sepia', 'washout') }, 'kind')) },
+  bg: obj({ tol: num(0, 255), keep: list(point), drop: list(point) }),
+});
+/** A file embedded in a Word document (Embedded): its extension names its part, so letters and digits only. */
+const embed = obj({
+  prog: 'str', part: oneOf('ole', 'package'), ext: { make: (v) => (typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v) ? v : undefined) },
+  data: 'data', name: 'str', icon: 'bool',
+}, 'prog', 'part', 'ext', 'data');
+const pictureSrc: Spec = { make: (v) => (typeof v === 'string' && v.length <= MAX_DATA && /^data:image\//i.test(v) ? v : undefined) };
+const picture = obj({
+  kind: oneOf('picture'), src: pictureSrc, w: num(1), h: num(1), px: size, scale: num(0.01, 100), look: figureLook, float,
+  chart: { make: (v) => (soundChart(v) ? v : undefined) }, crop, fx, embed, alt: 'str', rot: num(-360, 360), flipH: 'bool', flipV: 'bool',
+}, 'kind', 'src', 'w', 'h');
+/** What a structure made from a picture (Make Editable) keeps of it (FromPicture). */
+const fromPicture = obj({
+  picture, at: box, style: oneOf('match', 'default'),
+  look: obj({ bondLength: num(0), lineWidth: { orNull: num(0) }, labelSize: { orNull: num(0) }, preset: 'str' }, 'bondLength'),
+  parts: list({ make: (v) => rebuild(v, isObj(v) && typeof v.molblock === 'string'
+    ? obj({ box, molblock: 'str' }, 'molblock')
+    : obj({ box, frame: box, graph: obj({ symbols: list('str'), coords: list(point), edges: list(list(num())), confidence: num(0, 1) }, 'symbols', 'coords', 'edges', 'confidence') }, 'graph', 'frame')) }),
+  px: size,
+  texts: list(obj({ words: list(obj({ t: 'str', box: list(num(), 4), c: num() }, 't', 'box', 'c')), base: num() }, 'words', 'base')),
+  trace: obj({ on: 'bool', opacity: num(0, 1), tint: oneOf('original', 'gray', 'blue', 'red') }, 'on', 'opacity', 'tint'),
+}, 'picture', 'at', 'style');
+const drawing = obj({
+  kind: oneOf('drawing'), contents: { make: (v) => soundContents(v) }, scale: num(0.01, 100), look: figureLook, float, alt: 'str',
+  frame: box, rot: num(-360, 360), flipH: 'bool', flipV: 'bool', fromPicture,
+}, 'kind', 'contents');
+const textbox = obj({
+  kind: oneOf('textbox'), runs, paras, w: num(1), h: num(1), fill: 'str', look: figureLook, wfill: 'str', geo: 'str',
+  // (a text box floats: one whose place doesn't read goes at the left of the paragraph it is pasted into)
+  float: { make: (v) => rebuild(v, float) ?? { wrap: 'square', x: 0, y: 0 } },
+}, 'kind', 'runs', 'w', 'float');
+const line = obj({ style: oneOf('none', 'single', 'double', 'dotted', 'dashed'), w: num(0, 1000), color: 'str', word: 'str' }, 'style', 'w', 'color');
+const margins = obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }, 'top', 'bottom', 'left', 'right');
+const justify = oneOf('left', 'center', 'right', 'justify');
+const cell = obj({
+  runs, paras, align: justify, span: int(1, 1000), rowSpan: int(1, 10_000), fill: 'str', valign: oneOf('center', 'bottom'),
+  fig: size, borders: obj({ top: line, bottom: line, left: line, right: line }),
+  pad: obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }),
+}, 'runs');
+const tableData = obj({
+  cols: list(num(0), 1000), rows: list(list(cell, 1000)), head: int(0, 10_000), lines: oneOf('acs', 'grid', 'none'), lineW: num(0, 100),
+  edges: list(list(obj({ left: num(), top: num(), bottom: num(), right: num() }, 'left', 'top', 'bottom', 'right'), 1000)), edgesKey: 'str',
+  align: list(justify, 1000), size: num(0.5, 4000), title: runs, notes: runs, style: 'str',
+  look: obj({ header: 'bool', total: 'bool', bandRows: 'bool', firstCol: 'bool', lastCol: 'bool', bandCols: 'bool' }),
+  pad: margins, rowH: list({ orNull: obj({ h: num(0), exact: 'bool' }, 'h') }), noRepeat: 'bool',
+  width: { make: (v) => (v === 'auto' ? v : rebuild(v, obj({ pct: num(0, 1000) }, 'pct'))) }, indent: num(), autofit: 'bool',
+  float: obj({ hFrom: oneOf('text', 'margin', 'page'), vFrom: oneOf('text', 'margin', 'page'), x: num(), y: num(),
+    xAlign: oneOf('left', 'center', 'right', 'inside', 'outside'), yAlign: oneOf('top', 'center', 'bottom', 'inside', 'outside', 'inline'),
+    left: num(0), right: num(0), top: num(0), bottom: num(0), noOverlap: 'bool' }),
+}, 'cols', 'rows', 'head', 'lines');
+const table: Spec = { make: (v) => {
+  const t = rebuild(v, tableData) as { cols: number[]; rows: unknown[][]; head: number } | undefined;
+  // (every row holds a cell for each column, those under a spanning cell too)
+  if (!t || !t.cols.length || t.rows.some((r) => r.length !== t.cols.length)) return undefined;
+  return { ...t, head: Math.min(t.head, t.rows.length) };
+} };
+
+/** Each kind of figure and field, and what it is rebuilt from. */
+const KINDS: Record<string, Spec> = {
+  drawing, picture, textbox,
+  table: obj({ kind: oneOf('table'), table }, 'kind', 'table'),
+  note: obj({ kind: oneOf('note'), end: 'bool', runs, paras, lead: 'str' }, 'kind', 'runs'),
+  seq: obj({ kind: oneOf('seq'), name: 'str', si: { make: (v) => (isObj(v) && Object.values(v).every((x) => typeof x === 'string' && x.length <= MAX_STR) ? { ...v } : undefined) } }, 'kind', 'name'),
+  ref: obj({ kind: oneOf('ref'), target: int(-1, Number.MAX_SAFE_INTEGER) }, 'kind', 'target'),
+  cite: obj({ kind: oneOf('cite'), refs: list('str', 1000) }, 'kind', 'refs'),
+  bib: obj({ kind: oneOf('bib') }, 'kind'),
+  toc: obj({ kind: oneOf('toc'), levels: int(1, 9), look: list({ orNull: obj({ font: 'str', size: num(0.5, 4000), bold: 'bool', italic: 'bool' }) }, 9), noLinks: 'bool' }, 'kind', 'levels'),
+  tof: obj({ kind: oneOf('tof'), name: 'str' }, 'kind', 'name'),
+  math: obj({ kind: oneOf('math'), tex: 'str' }, 'kind', 'tex'),
+  field: obj({ kind: oneOf('field'), code: oneOf('date', 'time', 'createdate', 'savedate', 'printdate', 'author', 'title', 'subject', 'keywords', 'company', 'filename', 'page', 'numpages', 'ref', 'pageref', 'abovebelow', 'word', 'hidden'), format: 'str', target: 'str', instr: 'str', text: 'str' }, 'kind', 'code'),
+  index: obj({ kind: oneOf('index'), cols: int(1, 4), right: 'bool', letters: 'bool' }, 'kind'),
+  toa: obj({ kind: oneOf('toa'), cat: int(0, 1000), passim: 'bool' }, 'kind', 'cat'),
+  form: obj({ kind: oneOf('form'), type: oneOf('text', 'check', 'drop'), name: 'str', value: 'str', checked: 'bool', items: list('str', 1000), help: 'str' }, 'kind', 'type'),
+  si: obj({ kind: oneOf('si'), what: oneOf('id', 'label', 'page'), key: 'str', text: 'str' }, 'kind', 'what', 'key', 'text'),
+};
+
+/** One figure or field rebuilt from what it has (see the top of this file); null when it doesn't read as one. */
 export function ownObject(v: unknown): DocObject | null {
-  if (!isObj(v)) return null;
-  switch (v.kind) {
-    case 'drawing': {
-      const contents = soundContents(v.contents);
-      return contents ? (plain(v, { kind: 'drawing', contents }, FIGURE) as unknown as DocObject) : null;
-    }
-    case 'picture': {
-      if (typeof v.src !== 'string' || v.src.length > MAX_PICTURE || !/^data:image\//i.test(v.src) || !isNum(v.w) || !isNum(v.h)) return null;
-      const out: Obj = { kind: 'picture', src: v.src, w: clamp(v.w, 1, 100_000), h: clamp(v.h, 1, 100_000) };
-      if (isObj(v.px) && isNum(v.px.w) && isNum(v.px.h)) out.px = { w: clamp(Math.round(v.px.w), 1, 1e6), h: clamp(Math.round(v.px.h), 1, 1e6) };
-      if (isObj(v.crop) && [v.crop.l, v.crop.t, v.crop.r, v.crop.b].every(isNum)) out.crop = { l: clamp(v.crop.l as number, 0, 1), t: clamp(v.crop.t as number, 0, 1), r: clamp(v.crop.r as number, 0, 1), b: clamp(v.crop.b as number, 0, 1) };
-      return plain(v, out, FIGURE) as unknown as DocObject;
-    }
-    case 'textbox': {
-      const t = text(v.runs, v.paras);
-      if (!t || !isNum(v.w)) return null;
-      const out: Obj = { kind: 'textbox', ...t, w: clamp(v.w, 1, 100_000), float: float(v.float) };
-      return plain(v, out, { h: [1, 100_000], fill: 'str', geo: 'str' }) as unknown as DocObject;
-    }
-    case 'note': {
-      const t = text(v.runs, v.paras);
-      return t ? (plain(v, { kind: 'note', ...t }, { end: 'bool', lead: 'str' }) as unknown as DocObject) : null;
-    }
-    case 'table': {
-      const t = table(v.table);
-      return t ? { kind: 'table', table: t } : null;
-    }
-    case 'seq': {
-      if (!isStr(v.name)) return null;
-      const out: Obj = { kind: 'seq', name: v.name };
-      if (isObj(v.si) && Object.values(v.si).every(isStr)) out.si = { ...v.si };
-      return out as unknown as DocObject;
-    }
-    case 'ref': return Number.isSafeInteger(v.target) ? { kind: 'ref', target: v.target as number } : null;
-    case 'cite': return Array.isArray(v.refs) && v.refs.length <= 1000 && v.refs.every(isStr) ? { kind: 'cite', refs: [...v.refs] } : null;
-    case 'bib': return { kind: 'bib' };
-    case 'toc': return isNum(v.levels) ? (plain(v, { kind: 'toc', levels: clamp(Math.round(v.levels), 1, 9) }, { noLinks: 'bool' }) as unknown as DocObject) : null;
-    case 'tof': return isStr(v.name) ? { kind: 'tof', name: v.name } : null;
-    case 'math': return isStr(v.tex) ? { kind: 'math', tex: v.tex } : null;
-    case 'index': return plain(v, { kind: 'index' }, { cols: [1, 4], right: 'bool', letters: 'bool' }) as unknown as DocObject;
-    case 'toa': return isNum(v.cat) ? (plain(v, { kind: 'toa', cat: clamp(Math.round(v.cat), 0, 1000) }, { passim: 'bool' }) as unknown as DocObject) : null;
-    case 'form': {
-      if (!isEnum(v.type, ['text', 'check', 'drop'] as const)) return null;
-      const out = plain(v, { kind: 'form', type: v.type }, { name: 'str', value: 'str', checked: 'bool', help: 'str' });
-      if (Array.isArray(v.items) && v.items.length <= 1000 && v.items.every(isStr)) out.items = [...v.items];
-      return out as unknown as DocObject;
-    }
-    case 'si': return isEnum(v.what, ['id', 'label', 'page'] as const) && isStr(v.key) && isStr(v.text) ? { kind: 'si', what: v.what, key: v.key, text: v.text } : null;
-    default: return null;
-  }
+  if (!isObj(v) || typeof v.kind !== 'string' || !Object.hasOwn(KINDS, v.kind)) return null;
+  return (rebuild(v, KINDS[v.kind]) as DocObject | undefined) ?? null;
 }
 
 /**
