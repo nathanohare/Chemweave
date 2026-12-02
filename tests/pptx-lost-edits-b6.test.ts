@@ -38,11 +38,17 @@ function edited(bytes: Uint8Array, edit: (parts: Record<string, string>) => void
 
 const docOf = (c: Contents) => { const d = new Doc(); d.restoreContents(c); return d; };
 
-/** The slide's element (p:sp, p:cxnSp, p:graphicFrame) named `name`, changed by `fix`. */
+/** The slide's first element (p:sp, p:cxnSp, p:graphicFrame) whose name starts with `name`, changed by `fix`. */
 function onElement(parts: Record<string, string>, name: string, fix: (el: string) => string): void {
-  const m = new RegExp(`<p:(sp|cxnSp|graphicFrame)><p:nv\\w+><p:cNvPr id="\\d+" name="${name}"[\\s\\S]*?</p:\\1>`).exec(parts[S]);
-  expect(m, name).not.toBeNull();
-  parts[S] = parts[S].replace(m![0], fix(m![0]));
+  const xml = parts[S];
+  const at = xml.indexOf(` name="${name}`);
+  expect(at, name).toBeGreaterThan(-1);
+  const start = Math.max(...['<p:sp>', '<p:cxnSp>', '<p:graphicFrame>'].map((t) => xml.lastIndexOf(t, at)));
+  const tag = /^<p:(\w+)>/.exec(xml.slice(start))![1];
+  const close = `</p:${tag}>`;
+  const end = xml.indexOf(close, at) + close.length;
+  const el = xml.slice(start, end);
+  parts[S] = xml.slice(0, start) + fix(el) + xml.slice(end);
 }
 
 describe('speaker notes PowerPoint formatted', () => {
@@ -82,7 +88,7 @@ describe('a PowerPoint text box whose frame is written another way', () => {
       d.bulk(() => { d.addCaption({ x: 50, y: 40, justify: 'left', runs: [{ text: 'Moved words' }], wrap: 200 }); });
       // PowerPoint's own text box (no tag of ours), its frame at 50 pt, 40 pt written as `off`
       const file = edited(await save(d), (parts) => {
-        onElement(parts, 'TextBox \\d+', (sp) => sp.replace(/<p:custDataLst>[\s\S]*?<\/p:custDataLst>/, '').replace(/<a:off x="-?\d+" y="-?\d+"\/>/, off));
+        onElement(parts, 'TextBox ', (sp) => sp.replace(/<p:custDataLst>[\s\S]*?<\/p:custDataLst>/, '').replace(/<a:off x="-?\d+" y="-?\d+"\/>/, off));
       });
       const read = readPptx(file).slides[0].contents;
       const c = read.captions[0];
@@ -103,7 +109,7 @@ describe('an elbow connector moved in PowerPoint', () => {
     d.bulk(() => { d.addArrow({ ...ELBOW }); });
     // moved 100 pt right and 20 pt down (1 pt = 12,700 EMU)
     const file = edited(await save(d), (parts) => {
-      onElement(parts, 'Elbow Connector \\d+', (el) => el.replace(/<a:off x="(-?\d+)" y="(-?\d+)"\/>/, (_, x: string, y: string) => `<a:off x="${Number(x) + 1270000}" y="${Number(y) + 254000}"/>`));
+      onElement(parts, 'Elbow Connector ', (el) => el.replace(/<a:off x="(-?\d+)" y="(-?\d+)"\/>/, (_, x: string, y: string) => `<a:off x="${Number(x) + 1270000}" y="${Number(y) + 254000}"/>`));
     });
     const r = readPptx(file).slides[0].contents.arrows[0];
     expect(r.elbow).toBe(true);
@@ -117,7 +123,7 @@ describe('an elbow connector moved in PowerPoint', () => {
     const d = new Doc();
     d.bulk(() => { d.addArrow({ ...ELBOW }); });
     const file = edited(await save(d), (parts) => {
-      onElement(parts, 'Elbow Connector \\d+', (el) => el.replace('<a:xfrm>', '<a:xfrm flipH="1">'));
+      onElement(parts, 'Elbow Connector ', (el) => el.replace('<a:xfrm>', '<a:xfrm flipH="1">'));
     });
     const r = readPptx(file).slides[0].contents.arrows[0];
     expect(r.tail.x).toBeCloseTo(200, 1);
@@ -130,7 +136,7 @@ describe('an elbow connector moved in PowerPoint', () => {
     const d = new Doc();
     d.bulk(() => { d.addArrow({ ...ELBOW }); });
     const file = edited(await save(d), (parts) => {
-      onElement(parts, 'Elbow Connector \\d+', (el) => el.replace('<a:xfrm>', '<a:xfrm rot="5400000">'));
+      onElement(parts, 'Elbow Connector ', (el) => el.replace('<a:xfrm>', '<a:xfrm rot="5400000">'));
     });
     // turned a quarter clockwise about the frame's middle (125, 330)
     const r = readPptx(file).slides[0].contents.arrows[0];
@@ -154,7 +160,7 @@ describe('text realigned in a shape in PowerPoint', () => {
     const d = new Doc();
     d.bulk(() => { d.addShape({ kind: 'geo', geo: 'rect', x1: 300, y1: 100, x2: 400, y2: 160, text: { runs: [{ text: 'Inside' }] } }); });
     const file = edited(await save(d), (parts) => {
-      onElement(parts, 'Rectangle \\d+', (sp) => sp.replace('algn="ctr"', 'algn="r"').replace('anchor="ctr"', 'anchor="b"'));
+      onElement(parts, 'Rectangle ', (sp) => sp.replace('algn="ctr"', 'algn="r"').replace('anchor="ctr"', 'anchor="b"'));
     });
     const sh = readPptx(file).slides[0].contents.shapes[0];
     expect(sh.text?.runs.map((r) => r.text).join('')).toBe('Inside');
@@ -226,7 +232,7 @@ describe('a table row PowerPoint left alone', () => {
   it('gets no height of its own from a height PowerPoint measured a little differently, or none', async () => {
     // PowerPoint's own measure of the same text, 1 pt taller; and a row with no height written
     const file = edited(await save(table()), (parts) => {
-      onElement(parts, 'Table \\d+', (el) => el.replace(/<a:tr h="(\d+)">/, (_, h: string) => `<a:tr h="${Number(h) + 12700}">`).replace(/(<\/a:tr>)<a:tr h="\d+">/, '$1<a:tr>'));
+      onElement(parts, 'Table ', (el) => el.replace(/<a:tr h="(\d+)">/, (_, h: string) => `<a:tr h="${Number(h) + 12700}">`).replace(/(<\/a:tr>)<a:tr h="\d+">/, '$1<a:tr>'));
     });
     const t = readPptx(file).slides[0].contents.shapes.find((s) => s.kind === 'table')!.table!;
     expect(t.rowH).toBeUndefined();
