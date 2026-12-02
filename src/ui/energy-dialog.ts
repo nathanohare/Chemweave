@@ -38,6 +38,21 @@ export function energyKind(quantity: string): 'G' | 'H' | 'E' {
   return /^ΔG/.test(quantity) ? 'G' : /^ΔH/.test(quantity) ? 'H' : 'E';
 }
 
+/**
+ * A number as typed in the window, or null: a minus written − or – counts, a decimal comma
+ * ("1,5" is 1.5), and thousands written with commas or spaces beside a decimal point ("1,234.5",
+ * "1 234.5"; and "1.234,5" or "1 234,5" with a decimal comma).
+ */
+export function energyNumber(t: string): number | null {
+  let s = t.trim().replace(/[−–]/g, '-').replace(/(\d)[ \u00a0\u202f](?=\d{3}(?!\d))/g, '$1');
+  const comma = s.lastIndexOf(','), point = s.lastIndexOf('.');
+  if (comma >= 0 && point >= 0) s = point > comma ? s.replace(/,/g, '') : s.replace(/\./g, '').replace(',', '.');
+  else if ((s.match(/,/g) ?? []).length > 1) s = s.replace(/,/g, '');
+  else s = s.replace(',', '.');
+  const v = parseFloat(s);
+  return s && isFinite(v) ? v : null;
+}
+
 /** The File geometries choice as the diagram's settings: none, 3-D in a look, or 2-D. */
 function structuresOf(v: string): Pick<EnergyData, 'structures' | 'look3d'> {
   if (v === '2d') return { structures: '2d' };
@@ -135,9 +150,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
     // (a field's change redraws the preview, as typing in the form does)
     const changed = () => form.dispatchEvent(new Event('input'));
+    /** A species' name changed: a 2-D layout made for it with or without ‡ is made again (set below). */
+    let relayoutSoon = (): void => {};
     /** A name's field: its words as drawn (bold, italic, positions), with formulas' digits dropping as typed. */
     const nameField = (text: string, rich: LabelPart[] | undefined, label: string, placeholder = '') => {
-      const f: RichField = new RichField(labelParts(text, rich), { label, placeholder, looks: true, chem: () => true, done: () => changed(), onState: (x) => { if (x === active) showState(); changed(); },
+      const f: RichField = new RichField(labelParts(text, rich), { label, placeholder, looks: true, chem: () => true, done: () => { changed(); relayoutSoon(); }, onState: (x) => { if (x === active) showState(); changed(); relayoutSoon(); },
         // Enter in a name presses Insert (Redraw), as it does in the window's other boxes
         keys: (e) => { if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return false; changed(); form.requestSubmit(); return true; } });
       f.el.classList.add('mo-rich', 'energy-rich');
@@ -159,7 +176,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-look]')) b.addEventListener('click', () => { typing()?.toggleLook(b.dataset.look as 'bold' | 'italic' | 'underline'); showState(); changed(); });
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-fmt]')) b.addEventListener('click', () => { typing()?.toggle(b.dataset.fmt as 'sub' | 'sup'); showState(); changed(); });
     // a minus sign typed as − or – counts too, and a decimal comma
-    const num = (t: string) => { const v = parseFloat(t.replace(/[−–]/g, '-').replace(',', '.')); return t.trim() && isFinite(v) ? v : null; };
+    const num = energyNumber;
     let brackets: EnergyBracket[] = editing?.brackets ? editing.brackets.map((b) => ({ ...b })) : [];
     let rows: Cell[][] = [];
     /** Each row's place along the reaction coordinate, as typed ('' to space it evenly). */
@@ -632,6 +649,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       }, 120);
     };
     form.addEventListener('input', redraw);
+    // a ‡ typed into or out of a species' name: its 2-D layout is made again for the preview (a moment after typing stops)
+    let relayout: ReturnType<typeof setTimeout> | null = null;
+    relayoutSoon = () => {
+      if (!layout) return;
+      if (relayout) clearTimeout(relayout);
+      relayout = setTimeout(() => { relayout = null; void ensureFlat().then(redraw); }, 300);
+    };
     // the brackets' rows say what each will show as energies, species names and decimal places are typed
     form.addEventListener('input', (e) => {
       const t = e.target as HTMLElement;
@@ -829,15 +853,15 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 /** Where a species' file name puts it along a reaction (rc, ts1, int1, ts2, pc, p…), or null when the name doesn't say. */
 function stepRank(name: string): number | null {
   const words = name.replace(/\.[a-z0-9]+$/i, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  for (let k = words.length - 1; k >= 0; k--) {
+  // the role word nearest the start of the name: the species comes first and what was done to it
+  // after (ts1_in_thf is TS1, in_thf an intermediate, sm_thf the starting material)
+  for (let k = 0; k < words.length; k++) {
     const m = /^([a-z]+)(\d*)$/.exec(words[k]);
     if (!m) continue;
     // (its number glued on, in1, or as the next word, in_1)
     const digits = m[2] || (/^\d+$/.test(words[k + 1] ?? '') ? words[k + 1] : '');
     const n = digits ? Number(digits) : 1;
     const role = m[1];
-    // ("in" alone is the word, as in ts1_in_thf; an intermediate is in1 or in_1)
-    if (role === 'in' && !digits) continue;
     if (/^(sm|r|re|reac|reactants?|start|starting|sub|substrates?)$/.test(role)) return -2;
     if (/^(rc|prc|prec|precomplex|rcomplex)$/.test(role)) return -1;
     if (/^(ts|tss)$/.test(role)) return 2 * n;

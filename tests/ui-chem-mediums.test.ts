@@ -700,3 +700,65 @@ describe('Knowledge Base: a structure drawn to search for, typed over', () => {
     closeKb();
   }, 60000);
 });
+
+// ---- After the third review --------------------------------------------------------------------
+
+describe('Knowledge Base: Physical Constants vapor pressures', () => {
+  it('each carries the temperature its source gives, in a column of its own', async () => {
+    const { constantsRow, PHYSICAL_CONSTANTS } = await import('../src/kb/compounds');
+    // water: 17.5 mm Hg at 20 °C (CRC Handbook of Chemistry and Physics, Vapor Pressure of Water)
+    const rec = { name: 'Water', cid: 962, formula: 'H2O', mw: 18.015, smiles: 'O', vp: { text: '17.5 mm Hg at 20 °C', source: 'HSDB' }, bp: null, mp: null, density: null, flash: null };
+    const row = constantsRow(rec as never);
+    expect(row.vp).toBe('17.5');
+    expect(row.vpAt).toBe(20);
+    expect(constantsRow({ ...rec, vp: { text: '17.5 mm Hg', source: 'HSDB' } } as never).vpAt).toBeNull();
+    const cols = PHYSICAL_CONSTANTS.columns;
+    expect(cols.find((c) => c.key === 'vp')!.label).not.toContain('25 °C');
+    expect(cols.find((c) => c.key === 'vp')!.numeric).toBe(true);
+    expect(cols.find((c) => c.key === 'vpAt')).toBeDefined();
+  });
+});
+
+describe('Energy Diagram: file names without numbers', () => {
+  it('a bare "in" is an intermediate, and the role nearest the start counts', () => {
+    const names = ['p_thf.log', 'in_thf.log', 'sm_thf.log'].map((name) => ({ name }));
+    expect(reactionOrder(names).map((f) => f.name)).toEqual(['sm_thf.log', 'in_thf.log', 'p_thf.log']);
+  });
+});
+
+describe('Energy Diagram: numbers typed with thousands separators', () => {
+  it('reads commas and spaces between digit groups beside a decimal point or comma', async () => {
+    const { energyNumber } = await import('../src/ui/energy-dialog');
+    expect(energyNumber('1,5')).toBe(1.5);
+    expect(energyNumber('−2,25')).toBe(-2.25);
+    expect(energyNumber('1,234.5')).toBe(1234.5);
+    expect(energyNumber('1 234.5')).toBe(1234.5);
+    expect(energyNumber('1.234,5')).toBe(1234.5);
+    expect(energyNumber('1 234,5')).toBe(1234.5);
+    expect(energyNumber('1,234,567')).toBe(1234567);
+    expect(energyNumber('')).toBeNull();
+    expect(energyNumber('abc')).toBeNull();
+  });
+});
+
+describe('Energy Diagram: ‡ typed by hand after a 2-D layout', () => {
+  it('lays the geometry out again for the preview, before Insert', async () => {
+    const geom = [{ el: 'C', x: 0, y: 0, z: 0 }, { el: 'C', x: 1.54, y: 0, z: 0 }, { el: 'O', x: 2.97, y: 0, z: 0 }];
+    const layout = vi.fn(async (mb: string) => {
+      const n = Number(mb.split('\n')[3].slice(0, 3));
+      return Array.from({ length: n }, (_, k): [number, number] => [k + 0.5, 1]);
+    });
+    const got = askEnergy(base([{ name: '', color: '#000000', points: [{ label: 'TS', g: 0, geom, flat: [[9, 9], [9, 9], [9, 9]] }, { label: 'P', g: -5 }] }], { structures: '2d' }), { w: 300, h: 180 }, undefined, layout);
+    await tick();
+    const d = energyWindow();
+    const name = d.querySelector<HTMLElement>('.energy-table tbody [data-l="0"]')!;
+    name.focus();
+    name.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: '‡', bubbles: true, cancelable: true }));
+    await tick(450);
+    expect(layout).toHaveBeenCalled();
+    submit(d);
+    const out = (await got)!;
+    // (where the caret puts it is the field's business: the name now marks a transition state)
+    expect(out.paths[0].points[0].label).toContain('‡');
+  });
+});

@@ -4,6 +4,7 @@
 
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
+import { readPressureAt } from '../chem/bench';
 
 /** A value as its source gives it, with the source's short name. */
 export interface Sourced { text: string; source: string }
@@ -324,6 +325,8 @@ const rowLinks = (row: Record<string, Cell>): KbSource[] => {
 /** A Physical Constants row. */
 export function constantsRow(r: CompoundRecord): Record<string, Cell> {
   const vp = r.vp ? vpMmHg(r.vp.text) : null;
+  // the temperature its source measured it at (null when it doesn't say)
+  const vpAt = r.vp && vp !== null && vp <= 760 ? readPressureAt([r.vp.text])?.at ?? null : null;
   const mp = tempCell(r.mp?.text), bp = tempCell(r.bp?.text, 'bp'), density = densityCell(r.density?.text), flash = tempCell(r.flash?.text, 'flash');
   const src = [['mp', r.mp], ['bp', r.bp], ['density', r.density], ['flash point', r.flash], ['VP', r.vp]].filter(([, v]) => v).map(([k, v]) => `${k} ${(v as { source: string }).source}`).join('; ');
   return {
@@ -331,7 +334,7 @@ export function constantsRow(r: CompoundRecord): Record<string, Cell> {
     mp: mp?.value ?? null, bp: bp?.value ?? null, density: density?.value ?? null, flash: flash?.value ?? null,
     mpNote: mp?.note ?? null, bpNote: bp?.note ?? null, densityNote: density?.note ?? null, flashNote: flash?.note ?? null,
     bpEstimate: bp?.estimate ? 1 : null,
-    vp: vp === null ? null : vp > 760 ? 'gas' : sig(vp), smiles: r.smiles, sources: src || null,
+    vp: vp === null ? null : vp > 760 ? 'gas' : sig(vp), vpAt: vpAt === null ? null : Math.round(vpAt), smiles: r.smiles, sources: src || null,
   };
 }
 
@@ -348,7 +351,8 @@ export const PHYSICAL_CONSTANTS: KbTable = {
     { key: 'bp', label: 'bp (°C)', numeric: true, note: 'bpNote', estimate: 'bpEstimate' },
     { key: 'density', label: 'Density (g/mL)', numeric: true, note: 'densityNote' },
     { key: 'flash', label: 'Flash point (°C)', numeric: true, note: 'flashNote' },
-    { key: 'vp', label: 'VP (mmHg, ~25 °C)', numeric: true },
+    { key: 'vp', label: 'VP (mmHg)', numeric: true, info: 'Vapor pressure, at the temperature in the next column, as the source gives it (empty: the source doesn\'t say; most are near 25 °C).' },
+    { key: 'vpAt', label: 'VP at (°C)', numeric: true, narrow: true },
     { key: 'sources', label: 'Sources' },
   ],
   rows: COMPOUND_RECORDS.map(constantsRow).sort((a, b) => String(a.name).localeCompare(String(b.name))),
