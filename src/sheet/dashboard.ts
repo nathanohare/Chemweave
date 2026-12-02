@@ -406,6 +406,23 @@ function mapRefs(d: Dashboard, fn: (f: string) => string): Dashboard {
 }
 
 export const mapDashboardRefs = mapRefs;
+
+/**
+ * A table renamed: the tiles that read it follow (a tile's source names its table; left behind, the
+ * tile would show nothing and its slicers would stop filtering the other tiles). `names` maps the
+ * old name, in lower case, to the new one. The same object comes back when no tile reads one.
+ */
+export function renameTableInDashboard(d: Dashboard, names: Map<string, string>): Dashboard {
+  let changed = false;
+  const tiles = d.tiles.map((t): Tile => {
+    if (t.kind === 'text' || t.kind === 'chart' || !t.source?.table) return t;
+    const to = names.get(t.source.table.toLowerCase());
+    if (to === undefined || to === t.source.table) return t;
+    changed = true;
+    return { ...t, source: { ...t.source, table: to } } as Tile;
+  });
+  return changed ? { ...d, tiles } : d;
+}
 export const adjustDashboard = (d: Dashboard, home: string, ch: SheetChange): Dashboard => mapRefs(d, (f) => adjustFormula(f, home, ch));
 export const renameInDashboard = (d: Dashboard, from: string, to: string): Dashboard => mapRefs(d, (f) => renameSheetInFormula(f, from, to));
 

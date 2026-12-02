@@ -45,6 +45,7 @@ import { SheetValidation } from './sheet-validation-ui';
 import { SheetData } from './sheet-data-ui';
 import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
+import { nameProblem } from '../sheet/names';
 import { cellMarks } from '../sheet/print-marks';
 import { pasteSpecial, goToSpecial, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
@@ -597,7 +598,10 @@ export class SheetMode {
       const t = table();
       const v = name.value.trim().replace(/\s+/g, '_');
       if (!t || !v) return;
-      if (!/^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(v)) { this.host.flash('A table name starts with a letter and has no spaces (Excel\'s rule).'); name.value = t.name; return; }
+      // (Excel's rules for a name: a letter or _ first, and nothing that reads as a cell, such as
+      // Run1 or R1C1, which a PivotTable's source would read as cells)
+      const problem = nameProblem(v);
+      if (problem) { this.host.flash(problem.replace(/^A name/, 'A table name')); name.value = t.name; return; }
       // (a table's name is the workbook's: another table, on any sheet, or a defined name, may not have it)
       if (tableNames(this.book!).some((n) => n.toLowerCase() === v.toLowerCase() && !(n === t.name))) { this.host.flash(`The name ${v} is already used in this workbook: a table needs a name of its own.`); name.value = t.name; return; }
       this.formatting.setTable(t, { name: v }, 'Rename table');

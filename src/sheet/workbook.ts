@@ -15,7 +15,7 @@ import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
-import { Dashboard, mapDashboardRefs } from './dashboard';
+import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
 import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
@@ -1347,17 +1347,28 @@ export class Sheet {
   setTables(list: TableDef[]): void {
     // a table renamed (Table Design ▸ Table Name): the query that loads into it keeps loading into
     // it, as in Excel (its link is the table's name; left behind, Refresh would find no table and
-    // only stamp the time, leaving the data as it was). Both go in the same recorded edit. A
-    // query left pointing at the name the table now has (its own table gone: it loaded nowhere)
+    // only stamp the time, leaving the data as it was). The PivotTables and dashboard tiles that
+    // read it by name follow too, as in Excel. All go in the same recorded edit.
+    // A query left pointing at the name the table now has (its own table gone: it loaded nowhere)
     // is made a connection only, so two queries never load into one table
     const renamed = new Map<string, string>();
-    if (this.wb.queries.length) {
-      for (const t of list) {
-        const was = this.tables.find((x) => x.id === t.id);
-        if (was && was.name !== t.name && was.name.toLowerCase() !== t.name.toLowerCase()) renamed.set(was.name.toLowerCase(), t.name);
-      }
+    const spelled = new Map<string, string>();
+    const byId = new Map(this.tables.map((x) => [x.id, x]));
+    for (const t of list) {
+      const was = byId.get(t.id);
+      if (!was || was.name === t.name) continue;
+      spelled.set(was.name.toLowerCase(), t.name);
+      if (was.name.toLowerCase() !== t.name.toLowerCase()) renamed.set(was.name.toLowerCase(), t.name);
     }
     this.assign('tables', list);
+    // (a name another table still has, as a file with the same table name twice can have, stays
+    // that table's: its users are left alone)
+    if (spelled.size) {
+      for (const s of this.wb.sheets) for (const t of s.tables) {
+        const k = t.name.toLowerCase();
+        if (spelled.has(k) && spelled.get(k)!.toLowerCase() !== k) spelled.delete(k);
+      }
+    }
     if (renamed.size && this.wb.queries.some((q) => q.table)) {
       const taken = new Set([...renamed.values()].map((n) => n.toLowerCase()));
       this.wb.setQueries(this.wb.queries.map((q) => {
@@ -1367,6 +1378,7 @@ export class Sheet {
         return taken.has(key) ? { ...q, table: null } : q;
       }));
     }
+    if (spelled.size) this.wb.renameTableUsers(spelled);
   }
 
   setCharts(list: Chart[]): void {
@@ -2629,6 +2641,29 @@ export class Workbook {
     const before = this.customViews;
     this.customViews = list.slice();
     this.record({ sheet: null, field: 'customViews', key: 0, before, after: this.customViews });
+  }
+
+  /**
+   * A table renamed (`names`: old name in lower case to new name): the PivotTables whose source is
+   * the table's name, on any sheet, and the dashboard tiles that read it follow.
+   */
+  renameTableUsers(names: Map<string, string>): void {
+    for (const s of this.sheets) {
+      if (s.pivots.length) {
+        const ps = s.pivots.map((p) => {
+          const text = p.source.trim(), eq = text.startsWith('=');
+          const to = names.get((eq ? text.slice(1) : text).trim().toLowerCase());
+          if (to === undefined) return p;
+          const source = eq ? '=' + to : to;
+          return source === p.source ? p : { ...p, source };
+        });
+        if (ps.some((p, i) => p !== s.pivots[i])) s.setPivots(ps);
+      }
+      if (s.dashboard) {
+        const d = renameTableInDashboard(s.dashboard, names);
+        if (d !== s.dashboard) s.setDashboard(d);
+      }
+    }
   }
 
   /** Change the queries (Data > Get Data), as one recorded change. */
