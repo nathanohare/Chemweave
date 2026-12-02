@@ -1,0 +1,11 @@
+Fixed: SI Project: text you type in the Live Preview where no field is, take out and type again before it is saved, is now saved.
+Fixed: SI Project: pressing Enter on a figure's or table's caption line in a section's text no longer makes a second copy of the figure or table.
+Fixed: SI Project: the Font and Font Size boxes on the Home tab can be clicked into and typed in again for text selected in the Live Preview.
+Fixed: SI Project: the Live Preview shows the whole SI again after visiting a Spectra page that has no spectra, instead of staying on "No spectra yet".
+Fixed: SI Project: when a change (such as a new structure) makes Chemweave fill a compound's HRMS found m/z from its report again, the first Undo takes back that fill and the next Undo takes back the change itself; before, the fill came straight back after each Undo, so the change could not be undone. A fill that an Undo took back is made again after the next change to the project.
+Fixed: SI Project: a change that can't be saved is no longer tried again and again while its box is still selected; that box shows what is saved, and text typed in other boxes is kept.
+Fixed: SI Project: a COSY, HSQC, HMBC, HMQC or HETCOR spectrum file is always taken as a 2D NMR spectrum, also for a compound numbered like 1d ("1d_HSQC"); a NOESY, TOCSY or ROESY file with "1D" or "1d" just before or after it ("1D NOESY", "NOESY_1D") is a 1D one.
+Fixed: SI Project: a table or figure named twice in a section's text gets one editor, so edits to it are no longer lost to a second copy.
+Fixed: SI Project: Save now includes what is still being typed in an Attachment section's heading or caption, a crystal structure's data table values and table width, and a scheme's name, ID labels and yields; an Attachment heading or caption that could not be saved is saved again at the next Save.
+Fixed: SI Project: a crystal structure's automatic caption follows a CCDC number typed in its data table, and leaves it out when that row is left out of the table, as it prints; unticking Automatic caption keeps the caption as shown.
+Fixed: SI Project: Move Up on a spectrum in a compound's Spectra field now moves it in the order the spectra print in, also when that order was set by hand.

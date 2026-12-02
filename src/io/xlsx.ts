@@ -30,7 +30,7 @@ import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { DefinedName, isBuiltInName } from '../sheet/names';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { readTyped, isError, CellError, Value } from '../sheet/values';
-import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
+import { DAYS_1900_TO_1904, holdsDate, formatValue } from '../sheet/numfmt';
 import { PROPERTIES } from '../sheet/properties';
 import { ISOTOPE_FUNCTIONS } from '../sheet/isotopes';
 import { CHEM_FUNCTIONS } from '../sheet/fn-chem';
@@ -264,14 +264,46 @@ export function usesChemistry(formula: string): boolean {
   return CHEM_FUNCTION.test(formula.replace(/"(?:[^"]|"")*"/g, '""'));
 }
 
-/** The names a formula uses (defined names, and LAMBDA names called as functions), in capitals. */
-function namesUsed(formula: string): string[] {
+/**
+ * The names a formula uses (defined names, and LAMBDA names called as functions), in capitals.
+ * `loose` when the formula couldn't be read and every word was taken instead.
+ */
+function namesUsed(formula: string): { names: string[]; loose: boolean } {
   try {
-    return tokenize(formula).flatMap((t) => (t.t === 'name' || t.t === 'fn' ? [String(t.v).toUpperCase()] : []));
+    const tokens = tokenize(formula);
+    // (a LET variable or LAMBDA parameter is the formula's own only inside its LET or LAMBDA, from
+    // the argument after its value (LET) or after it (LAMBDA): elsewhere the spelling is a defined name)
+    const open: { fn: string; arg: number; own: Map<string, number> }[] = [];
+    const used: string[] = [];
+    const bare = (v: unknown) => String(v).toUpperCase().replace(/^_XLPM\./, '');
+    const local = (n: string) => open.some((f) => { const at = f.own.get(n); return at != null && f.arg > at + (f.fn === 'LET' ? 1 : 0); });
+    let pendingFn = '';
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t.t === 'ws') continue;
+      if (t.t === 'fn') { pendingFn = String(t.v).toUpperCase().replace(/^_XLFN\./, ''); used.push(String(t.v).toUpperCase()); continue; }
+      if (t.t === '(' || t.t === '{') { open.push({ fn: t.t === '(' ? pendingFn : '{', arg: 0, own: new Map() }); pendingFn = ''; continue; }
+      pendingFn = '';
+      if (t.t === ')' || t.t === '}') { open.pop(); continue; }
+      if (t.t === ',') { const top = open[open.length - 1]; if (top) top.arg++; continue; }
+      if (t.t !== 'name') continue;
+      const n = bare(t.v);
+      const top = open[open.length - 1];
+      // (the name alone in its argument: the next token, past spaces, ends the argument)
+      let j = i + 1;
+      while (tokens[j]?.t === 'ws') j++;
+      let k = i - 1;
+      while (tokens[k]?.t === 'ws') k--;
+      const alone = tokens[j]?.t === ',' && (tokens[k]?.t === ',' || tokens[k]?.t === '(');
+      // LET(name1, value1, name2, value2, …, result); LAMBDA(param1, param2, …, body)
+      if (top && alone && ((top.fn === 'LET' && top.arg % 2 === 0) || top.fn === 'LAMBDA')) { top.own.set(n, top.arg); continue; }
+      if (!local(n)) used.push(String(t.v).toUpperCase());
+    }
+    return { names: used, loose: false };
   } catch {
     // a formula this program can't read (a name with its sheet, Data!Loc): every word outside its
     // text strings, so a chemistry name in it is still found
-    return (formula.replace(/"(?:[^"]|"")*"/g, '').match(/[A-Za-z_\\][\w.]*/g) ?? []).map((w) => w.toUpperCase());
+    return { names: (formula.replace(/"(?:[^"]|"")*"/g, '').match(/[A-Za-z_\\][\w.]*/g) ?? []).map((w) => w.toUpperCase()), loose: true };
   }
 }
 
@@ -279,16 +311,31 @@ function namesUsed(formula: string): string[] {
  * A test for formulas that use chemistry, directly or through a defined name (=MolWt with MolWt
  * standing for =MW(A1)), followed name by name: Excel can't work those out either.
  */
-export function chemistryTest(book: Workbook): (formula: string) => boolean {
+export function chemistryTest(book: Workbook): (formula: string, sheet?: Sheet) => boolean {
+  // (a name used on a sheet is that sheet's own name of the spelling, else the workbook's: each is
+  // kept by its sheet's place, '' for the workbook)
+  const scope = (sheet: Sheet | undefined) => (sheet ? String(book.sheets.indexOf(sheet)) : '');
+  const has = new Set(book.names.map((n) => `${scope(n.sheet)}|${n.name.toUpperCase()}`));
+  const which = (name: string, sheet: Sheet | undefined) => (sheet && has.has(`${scope(sheet)}|${name}`) ? `${scope(sheet)}|${name}` : `|${name}`);
   const chem = new Set<string>();
-  const names = book.names.map((n) => ({ name: n.name.toUpperCase(), uses: namesUsed(n.formula), direct: usesChemistry(n.formula) }));
-  for (const n of names) if (n.direct) chem.add(n.name);
+  // (a word from a formula that couldn't be read may be any sheet's name of that spelling: it counts
+  // when any of them uses chemistry)
+  const chemSpelling = new Set<string>();
+  const isChem = (u: string, sheet: Sheet | undefined, loose: boolean) => chem.has(which(u, sheet)) || (loose && chemSpelling.has(u));
+  const names = book.names.map((n) => ({ key: `${scope(n.sheet)}|${n.name.toUpperCase()}`, sheet: n.sheet, uses: namesUsed(n.formula), direct: usesChemistry(n.formula) }));
+  const add = (n: (typeof names)[number]) => { chem.add(n.key); chemSpelling.add(n.key.slice(n.key.indexOf('|') + 1)); };
+  for (const n of names) if (n.direct) add(n);
   // (each pass adds names that use one found; a chain of names ends within as many passes)
   for (let changed = chem.size > 0; changed;) {
     changed = false;
-    for (const n of names) if (!chem.has(n.name) && n.uses.some((u) => chem.has(u))) { chem.add(n.name); changed = true; }
+    for (const n of names) if (!chem.has(n.key) && n.uses.names.some((u) => isChem(u, n.sheet, n.uses.loose))) { add(n); changed = true; }
   }
-  return (formula) => usesChemistry(formula) || (chem.size > 0 && namesUsed(formula).some((u) => chem.has(u)));
+  return (formula, sheet) => {
+    if (usesChemistry(formula)) return true;
+    if (!chem.size) return false;
+    const u = namesUsed(formula);
+    return u.names.some((x) => isChem(x, sheet, u.loose));
+  };
 }
 
 /** Does a conditional formatting rule's formula use chemistry? */
@@ -433,6 +480,12 @@ export interface ModelSheet {
   /** Columns formatted as chemistry. */
   chemCols: number[];
   filter: Filter | null;
+  /**
+   * The filter hid rows when saved. A filter Excel can't write (a substructure) goes to Excel with
+   * no conditions, as Excel writes one after Clear Filter; Clear Filter also shows every row, so
+   * rows no longer hidden say it was cleared there.
+   */
+  filterHid?: true;
   /** Rows grown to fit (Excel is given them as set heights), with their heights in pixels: they keep fitting here. */
   autoRows?: [number, number][];
   /** Rows Excel had fitted itself (given back to it as set heights), with their heights in pixels: fitted rows again here. */
@@ -845,11 +898,14 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const chemFormula = chemistryTest(book);
   for (let si = 0; si < book.sheets.length; si++) {
     const own = book.sheets[si];
+    /** The sheet's formulas use chemistry (its own names first, then the workbook's). */
+    const chemHere = (f: string) => chemFormula(f, own);
     // a dashboard goes to Excel as a stand-in sheet of charts and cells
     const standIn = own.dashboard ? dashboardStandIn(book, own) : null;
     const s = standIn?.sheet ?? own;
     const path = `xl/worksheets/sheet${si + 1}.xml`;
     const ms: ModelSheet = { name: s.name, id: si + 1, cells: [], defs: [...s.colDefs].map(([col, def]) => ({ col, def })), chemCols: [], filter: s.filter };
+    if (s.filter && hidesRows(s, s.filter)) ms.filterHid = true;
     if (s.condFormats.length) ms.condFormats = s.condFormats;
     // (a query table's part is in the file already)
     if (s.tables.length) ms.tables = s.tables.map(({ query: _query, ...t }) => t);
@@ -984,7 +1040,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         const input = s.effectiveInput(r, c);
         if (cell?.structure) entry = { r, c, wrote: null, fix, structure: cell.structure.contents, ...(cell.structure.source && structurePrint(cell.structure.contents) === cell.structure.source.print ? { source: { molblock: cell.structure.source.molblock } } : {}) };
         else if (s.defAt(r, c)) entry = { r, c, wrote: null, fix, computed: true };
-        else if (input?.startsWith('=') && chemFormula(input)) {
+        else if (input?.startsWith('=') && chemHere(input)) {
           const sp = s.spills.get(k);
           entry = { r, c, wrote: null, fix, formula: input, ...(sp ? { spill: [sp.r2, sp.c2] as [number, number] } : {}) };
         } else if (input?.startsWith('=') && header === undefined) {
@@ -1173,7 +1229,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       filterNames.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${si}" hidden="1">${xml(quoteSheet(s.name))}!${absRef(R)}</definedName>`);
     }
     // (rules whose formulas use chemistry stay out of Excel's copy, kept in ours: see cfLeftOut)
-    const cfOut = s.condFormats.filter((cf) => cfUsesChemistry(cf, chemFormula));
+    const cfOut = s.condFormats.filter((cf) => cfUsesChemistry(cf, chemHere));
     if (cfOut.length) ms.cfLeftOut = cfOut.map((cf) => cf.id);
     const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)), (l) => styles.dxf(l));
     const tableIds: string[] = [];
@@ -1194,7 +1250,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         ? Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => {
           const input = s.effectiveInput(R.r2, R.c1 + i);
           if (!input) return null;
-          return input.startsWith('=') ? (chemFormula(input) ? null : { formula: input }) : s.shownText(R.r2, R.c1 + i);
+          return input.startsWith('=') ? (chemHere(input) ? null : { formula: input }) : s.shownText(R.r2, R.c1 + i);
         })
         : null;
       const tpath = `xl/tables/table${tableNo}.xml`;
@@ -1291,7 +1347,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const vid = pkg.relate(sheetRels, NOTES_REL.vml, `../drawings/vmlDrawing${vmlNo}.vml`);
       drawingXml += `<legacyDrawing r:id="${vid}"/>`;
     }
-    const dvOut = standIn ? [] : s.validations.filter((v) => validationUsesChemistry(v, chemFormula));
+    const dvOut = standIn ? [] : s.validations.filter((v) => validationUsesChemistry(v, chemHere));
     if (dvOut.length) { ms.validationsLeftOut = dvOut; ms.validationsLeftOutAt = dvOut.map((v) => s.validations.indexOf(v)); }
     const dvXml = standIn ? '' : validationsXml(s.validations.filter((v) => !dvOut.includes(v)), (f) => excelFunctionNames(f, book.excelPrefixes), longList, book.date1904 ? DAYS_1900_TO_1904 : 0);
     // links (Insert > Link): a place in the workbook as Excel's location, anything else through a relationship
@@ -1859,7 +1915,17 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       const at = parseCellRef(c.getAttribute('r') ?? '');
       if (!at) continue;
       const t = c.getAttribute('t'), v = kid(c, 'v')?.textContent ?? '';
-      const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : v;
+      // (a number or date typed there in Excel: as the cell shows it, not its stored value)
+      const code = xfs[Number(c.getAttribute('s') ?? 0)]?.numFmt;
+      const n = Number(v);
+      // (General keeps every digit, as this program typed it; a shown text with a comma, 1,234 say,
+      // would split into two items, so the number stays as stored then)
+      const shownNumber = () => {
+        if (v.trim() === '' || !Number.isFinite(n) || !code || /^general$/i.test(code)) return v;
+        const shown = formatValue(date1904 && holdsDate(code, n + DAYS_1900_TO_1904) ? n + DAYS_1900_TO_1904 : n, code).text;
+        return shown.includes(',') ? v : shown;
+      };
+      const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
       let col = listCells.get(at.col);
       if (!col) listCells.set(at.col, (col = new Map()));
       col.set(at.row, text);
@@ -1932,6 +1998,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const filters: { s: Sheet; f: Filter }[] = [];
   /** Tables made in Excel: given ids once every saved table's id is known (so none is shared). */
   const foreignTables: TableDef[] = [];
+  // (a table id our copy gives once only: a file saved with two tables of one id, before ids were
+  // kept apart, gives the second a new one)
+  const ourTableIds = new Set<number>();
   // (PivotTables and data tables made or changed in Excel: their ids too, once every saved one is known)
   const foreignPivots: PivotTable[] = [];
   const foreignDataTables: DataTable[] = [];
@@ -2237,7 +2306,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
-          if (i >= 0 && filterAsExcel(mine, filters[i].f)) filters[i].f = mine;
+          if (i >= 0 && filterAsExcel(mine, filters[i].f) && !clearedInExcel(s, ms, mine, filters[i].f)) filters[i].f = mine;
         }
       }
 
@@ -2279,10 +2348,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (queryHolds(got.table, tableColumnNames(heads))) keptQueries.add(r.target);
           else delete got.table.query;
         }
-        const mine = ms?.tables?.find((t) => t.name === got.table.name && sameRange(t.range, got.table.range) && t.range.r2 === got.table.range.r2);
-        if (mine) seenTableId(mine.id);
-        else foreignTables.push(got.table);
-        tables.push(mine ? { ...got.table, id: mine.id, ...(mine.custom ? { custom: mine.custom } : {}), ...(got.table.style === 'none' && mine.style !== 'none' ? { style: mine.style } : {}) } : got.table);
+        const match = ms?.tables?.find((t) => t.name === got.table.name && sameRange(t.range, got.table.range) && t.range.r2 === got.table.range.r2);
+        // (a second table saved with an id already taken, on another sheet say, keeps what our copy
+        // says of it but is given a new id, as a table of Excel's is)
+        const dup = !!match && ourTableIds.has(match.id);
+        const mine = match;
+        const table = mine ? { ...got.table, id: mine.id, ...(mine.custom ? { custom: mine.custom } : {}), ...(got.table.style === 'none' && mine.style !== 'none' ? { style: mine.style } : {}) } : got.table;
+        if (mine && !dup) { seenTableId(mine.id); ourTableIds.add(mine.id); }
+        else foreignTables.push(table);
+        tables.push(table);
         const afr = got.autoFilter ? parseRange(got.autoFilter.getAttribute('ref') ?? '') : null;
         if (got.autoFilter && afr) {
           const conditions: Record<number, Condition> = {};
@@ -2296,7 +2370,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       // the sheet's one filter, from its tables' (each table has its buttons): ours where we saved it,
       // else one that filters something, else (a file not saved here) the first table's
       if (!filters.some((f) => f.s === s)) {
-        const ours = ms?.filter ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions })) : undefined;
+        // (our filter where its rows are now, for which rows it hides)
+        const tf = ms?.filter ? moveFilter(ms.filter, mover) ?? ms.filter : null;
+        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions })) : undefined;
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
         if (pick) filters.push({ s, f: ours && ms?.filter ? ms.filter : { range: pick.range, conditions: pick.conditions } });
       }
@@ -2809,6 +2885,20 @@ function unescapeWildcards(t: string): string | null {
     out += ch;
   }
   return out;
+}
+
+/** Rows under a filter's header row hidden now. */
+function hidesRows(s: Sheet, f: Filter): boolean {
+  for (const r of s.hiddenRows.keys()) if (r > f.range.r1 && r <= f.range.r2) return true;
+  return false;
+}
+
+/**
+ * Was our filter, one Excel was given with no conditions (a substructure), cleared in Excel? Excel's
+ * copy then says the same as the one it was given, but the rows ours hid are shown again.
+ */
+function clearedInExcel(s: Sheet, ms: ModelSheet, ours: Filter, excel: Filter): boolean {
+  return !!ms.filterHid && Object.keys(excel.conditions).length === 0 && Object.keys(ours.conditions).length > 0 && !hidesRows(s, ours);
 }
 
 /**
