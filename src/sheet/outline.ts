@@ -291,8 +291,13 @@ export function removeSubtotals(s: Sheet, R: Range): Range {
 export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | string {
   if (R.r2 <= R.r1) return 'Subtotal needs a table with a header row and rows of data under it.';
   if (!o.cols.length) return 'Select at least one column to add a subtotal to.';
+  // each data row's text in the By column, read before old subtotal rows go: the shown values are
+  // worked out again only after the whole edit, so once rows are deleted they no longer line up
+  // with the cells (#371); the rows left are these, in this order
+  const kept: string[] = [];
+  if (o.replace) for (let r = R.r1 + 1; r <= R.r2; r++) if (!isSubtotalRow(s, r, R)) kept.push(s.shownText(r, o.by));
   let T = o.replace ? removeSubtotals(s, R) : { ...R };
-  const key = (r: number) => s.shownText(r, o.by);
+  const key = (r: number) => (o.replace ? kept[r - T.r1 - 1] ?? '' : s.shownText(r, o.by));
   const fnName = SUBTOTAL_FUNCTIONS.find(([, n]) => n === o.fn)?.[0] ?? 'Total';
   const label = (v: string) => (o.fn === 9 ? `${v} Total` : `${v} ${fnName}`);
   const deepest = maxOf([...s.rowLevels.entries()].filter(([r]) => r > T.r1 && r <= T.r2).map(([, v]) => v), 0);

@@ -23,7 +23,7 @@ import {
   TYPE_NAMES, FILTER_NAMES, DELIMITERS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
   rawTable, firstSteps, runSteps, stepName, splitCount, sourceText,
 } from '../sheet/query';
-import { queryTable, queryOfTable, resultRange, addedColumns, loadProblem, wouldCover, writeResult, fitWidths, DATE_FORMAT } from '../sheet/query-sheet';
+import { queryTable, queryOfTable, resultRange, addedColumns, loadProblem, wouldCover, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
 import { openBytesDialog, readPath, type FileType } from '../io/files';
 import { baseName, windowsPath } from '../io/path-name';
 import { decodeText } from '../io/sheet-files';
@@ -191,7 +191,7 @@ export async function runQuery(q: Query): Promise<QTable> {
   return res.table;
 }
 
-const TYPE_BADGE: Record<ColType, string> = { any: 'ABC 123', text: 'ABC', number: '1.2', whole: '123', percent: '%', date: 'Date', logical: 'T/F' };
+const TYPE_BADGE: Record<ColType, string> = { any: 'ABC 123', text: 'ABC', number: '1.2', whole: '123', percent: '%', date: 'Date', datetime: 'Date/Time', logical: 'T/F' };
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -205,6 +205,7 @@ function shown(v: Value, type: ColType): string {
   if (v === null) return '';
   if (isError(v)) return 'Error';
   if (type === 'date' && typeof v === 'number') return formatValue(v, DATE_FORMAT).text;
+  if (type === 'datetime' && typeof v === 'number') return formatValue(v, DATETIME_FORMAT).text;
   if (type === 'percent' && typeof v === 'number') return formatValue(v, '0.00%').text;
   return formatValue(v, undefined).text;
 }

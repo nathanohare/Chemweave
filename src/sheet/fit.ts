@@ -48,22 +48,47 @@ export const isTemperatureFit = (k: FitKind): boolean => k === 'arrhenius' || k 
 export const R_GAS = 8.314462618;
 const KB = 1.380649e-23, H_PLANCK = 6.62607015e-34;
 
-/** Solve a small linear system by Gaussian elimination with pivoting (null when singular). */
-function solve(a: number[][], b: number[]): number[] | null {
-  const n = b.length;
-  const m = a.map((row, i) => [...row, b[i]]);
-  for (let col = 0; col < n; col++) {
-    let piv = col;
-    for (let r = col + 1; r < n; r++) if (Math.abs(m[r][col]) > Math.abs(m[piv][col])) piv = r;
-    if (Math.abs(m[piv][col]) < 1e-300) return null;
-    [m[col], m[piv]] = [m[piv], m[col]];
-    for (let r = 0; r < n; r++) {
-      if (r === col) continue;
-      const f = m[r][col] / m[col][col];
-      for (let k = col; k <= n; k++) m[r][k] -= f * m[col][k];
+/**
+ * Least squares of a tall system A·c ≈ b by Householder QR, which keeps the precision the normal
+ * equations (AᵀA, whose condition number is A's squared) lose. Null when a column depends on the
+ * others.
+ */
+function leastSquaresQR(a: number[][], b: number[]): number[] | null {
+  const m = a.length, n = a[0]?.length ?? 0;
+  if (m < n) return null;
+  const r = a.map((row) => [...row]);
+  const y = [...b];
+  const norms = Array.from({ length: n }, (_, j) => Math.sqrt(r.reduce((t, row) => t + row[j] * row[j], 0)));
+  for (let k = 0; k < n; k++) {
+    let alpha = 0;
+    for (let i = k; i < m; i++) alpha += r[i][k] * r[i][k];
+    alpha = Math.sqrt(alpha);
+    // a column with nothing left once the earlier ones are taken out has no coefficient of its own
+    if (alpha <= 1e-12 * (norms[k] || 1)) return null;
+    if (r[k][k] > 0) alpha = -alpha;
+    const v = new Array<number>(m).fill(0);
+    v[k] = r[k][k] - alpha;
+    for (let i = k + 1; i < m; i++) v[i] = r[i][k];
+    const vv = v.reduce((t, x) => t + x * x, 0);
+    if (vv === 0) continue;
+    for (let j = k; j < n; j++) {
+      let dot = 0;
+      for (let i = k; i < m; i++) dot += v[i] * r[i][j];
+      const f = (2 * dot) / vv;
+      for (let i = k; i < m; i++) r[i][j] -= f * v[i];
     }
+    let dot = 0;
+    for (let i = k; i < m; i++) dot += v[i] * y[i];
+    const f = (2 * dot) / vv;
+    for (let i = k; i < m; i++) y[i] -= f * v[i];
   }
-  return m.map((row, i) => row[n] / row[i]);
+  const c = new Array<number>(n).fill(0);
+  for (let k = n - 1; k >= 0; k--) {
+    let t = y[k];
+    for (let j = k + 1; j < n; j++) t -= r[k][j] * c[j];
+    c[k] = t / r[k][k];
+  }
+  return c.every(Number.isFinite) ? c : null;
 }
 
 /** Polynomial least squares of a degree; `intercept` fixes the value at x = 0. */
@@ -87,19 +112,14 @@ function centredPolyFit(xs: number[], ys: number[], degree: number, intercept?: 
   if (intercept !== undefined) distinct.delete(0);
   if (distinct.size < terms) return null;
   const m = intercept === undefined && xs.length ? xs.reduce((a, x) => a + x, 0) / xs.length : 0;
-  const s = Math.max(...xs.map((x) => Math.abs(x - m))) || 1;
+  // (a loop, not Math.max(...xs): a spread of 130 000 points overflows the stack)
+  let s = 0;
+  for (const x of xs) s = Math.max(s, Math.abs(x - m));
+  if (!(s > 0) || !Number.isFinite(s)) s = 1;
   const ts = xs.map((x) => (x - m) / s);
-  const a = Array.from({ length: terms }, () => new Array<number>(terms).fill(0));
-  const b = new Array<number>(terms).fill(0);
-  for (let i = 0; i < ts.length; i++) {
-    const y = ys[i] - (intercept ?? 0);
-    for (let j = 0; j < terms; j++) {
-      const pj = Math.pow(ts[i], j + start);
-      b[j] += pj * y;
-      for (let k = 0; k < terms; k++) a[j][k] += pj * Math.pow(ts[i], k + start);
-    }
-  }
-  const c = solve(a, b);
+  // solved by QR on the design matrix, not by the normal equations (whose condition number is its square)
+  const a = ts.map((t) => Array.from({ length: terms }, (_, j) => Math.pow(t, j + start)));
+  const c = leastSquaresQR(a, ys.map((y) => y - (intercept ?? 0)));
   if (!c) return null;
   const d = intercept === undefined ? c : [intercept, ...c];
   // in x: Σ dⱼ ((x − m)/s)ʲ = Σ dⱼ s⁻ʲ Σₖ C(j, k) xᵏ (−m)ʲ⁻ᵏ
@@ -111,6 +131,7 @@ function centredPolyFit(xs: number[], ys: number[], degree: number, intercept?: 
       binom = (binom * (j - k)) / (k + 1);
     }
   }
+  if (!coef.every(Number.isFinite)) return null;
   return { coef, centred: { m, s, d } };
 }
 

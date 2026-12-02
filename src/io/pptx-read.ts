@@ -64,7 +64,7 @@ import { mediaMime } from '../deck/media';
 import { readChart, rethemed } from './office-chart';
 import { freshBox, sameBoxData, sizedBox, type ChartBox } from '../sheet/chart-box';
 import { cleanLook, type RunLook } from '../sheet/rich-text';
-import { NOTE_BULLET, notesLookOf, type NotesLook } from '../deck/notes-look';
+import { NOTE_BULLET, notesCharLooks, notesLookOf, type NotesLook } from '../deck/notes-look';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { canvasTag, readCanvasTag, withCameraMoves, type CanvasData } from '../deck/canvas';
 import { slidePrint, type CanvasKeep } from '../deck/canvas-export';
@@ -3403,7 +3403,12 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
       const c = JSON.parse(keep) as CanvasKeep;
       // the canvas's keyframes as a tag gives them, so only sound ones come back
       const canvas = c?.canvas ? readCanvasTag(canvasTag(c.canvas)) : null;
-      if (canvas && c.contents && Array.isArray(c.contents.atoms)) k = { ...c, canvas, notes: typeof c.notes === 'string' ? c.notes : '' };
+      if (canvas && c.contents && Array.isArray(c.contents.atoms)) {
+        const { notesLook: nl, ...rest } = c;
+        const notes = typeof c.notes === 'string' ? c.notes : '';
+        // (the notes' formatting only while it is for these notes)
+        k = { ...rest, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') && nl.runs.reduce((n, r) => n + r.text.length, 0) === notes.length ? { notesLook: nl } : {}) };
+      }
     }
     return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...(k ? { keep: k } : {}) };
   } catch {
@@ -3445,7 +3450,25 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
       ...(keep.hideGraphics ? { hideGraphics: true } : {}), ...(keep.hidden ? { hidden: true } : {}),
       // (the comments on every keyframe slide of the canvas, numbered afresh: each slide's start from 0; coordinators #232)
       ...(slides.slice(i, j).some((x) => x.comments?.length) ? { comments: slides.slice(i, j).flatMap((x) => x.comments ?? []).map((c, k) => ({ ...c, id: k })) } : {}), ...(s.hf ? { hf: s.hf } : {}),
+      // (what the first slide carries for the canvas slide as it was: its references, their look and
+      // list, its Zotero links and its own layout items)
+      ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}), ...(s.zotero ? { zotero: s.zotero } : {}),
+      ...(s.ownItems ? { ownItems: true } : {}),
     });
+    // its notes, as kept, with their formatting; or as PowerPoint has them, when their text or formatting
+    // was changed there (a file's notes are read without the spaces they end in, and with \n line breaks)
+    const last = out[out.length - 1];
+    const trimmed = keep.notes.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+    const keptLook = keep.notesLook ?? (s.notes === keep.notes ? s.notesLook : undefined);
+    const looks = (t: string, l: NotesLook | undefined) => JSON.stringify(notesCharLooks(t, l).slice(0, s.notes.length));
+    if (s.notes !== trimmed || looks(keep.notes, keep.notesLook) !== looks(s.notes, s.notesLook)) {
+      last.notes = s.notes;
+      if (s.notesLook) last.notesLook = s.notesLook; else delete last.notesLook;
+      if (s.notesKept) last.notesKept = s.notesKept;
+    } else {
+      if (keptLook) last.notesLook = keptLook;
+      if (s.notesKept) last.notesKept = s.notesKept;
+    }
     i = j;
   }
   return { slides: out, place, edited, joined };

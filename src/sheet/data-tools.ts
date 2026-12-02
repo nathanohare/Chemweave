@@ -437,14 +437,15 @@ export function addDate(serial: number, n: number, unit: SeriesOptions['unit'] =
     return (dateSerial(ty, tm, Math.min(day, daysInMonth(ty, tm))) ?? whole) + time;
   }
   if (unit === 'weekday') {
-    let out = whole;
-    const dir = Math.sign(n);
-    for (let left = Math.abs(Math.round(n)); left > 0; ) {
-      out += dir;
-      const wd = serialParts(out).weekday;
-      if (wd !== 0 && wd !== 6) left--;
-    }
-    return out + time;
+    // counted in whole weeks, not day by day (a long series asks for every item from the start):
+    // a weekend start moves as if from the Friday before when going on, the Monday after going back
+    const steps = Math.abs(Math.round(n)), dir = Math.sign(n);
+    if (!steps) return whole + time;
+    const sinceMonday = (serialParts(whole).weekday + 6) % 7;
+    const weekend = sinceMonday >= 5;
+    const monday = whole - sinceMonday + (weekend && dir < 0 ? 7 : 0);
+    const at = (weekend ? (dir < 0 ? 0 : 4) : sinceMonday) + dir * steps;
+    return monday + 7 * Math.floor(at / 5) + (((at % 5) + 5) % 5) + time;
   }
   return serial + n;
 }
@@ -617,7 +618,10 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + si, col: block.origin.col + sj }, { row: r, col: c });
         else if (block.origin) input = shiftFormula(input, r - (block.origin.row + si), c - (block.origin.col + sj));
       }
-      if (op && !from?.structure) {
+      // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
+      // is passed over, so the destination keeps what it held, #378)
+      if (op && (from?.structure || old?.structure)) continue;
+      if (op) {
         const combined = combineInputs(s, r, c, input, op);
         if (combined === null) continue;
         input = combined;
