@@ -15,7 +15,7 @@ import { groupFormula } from './label-tip';
 import { NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
-import { isReactionArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
+import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 
 export interface Species {
@@ -468,7 +468,7 @@ function arrowCaptions(doc: Doc, m: Measure): Set<number> {
   if (!doc.arrows.size) return out;
   let items: Item[] | null = null;
   for (const r of doc.arrows.values()) {
-    if (!isReactionArrow(r)) continue;
+    if (!isStepArrow(doc, r)) continue;
     // one pass over the drawing for all the arrows
     const t = arrowTexts(doc, m, r, items ??= schemeItems(doc, m));
     for (const c of [...t.above, ...t.below]) out.add(c.id);
