@@ -277,3 +277,11 @@ export function soundContents(c: unknown): Contents | null {
   got.bonds = got.bonds.filter((b) => have.has(b.a1) && have.has(b.a2) && b.a1 !== b.a2);
   return got as unknown as Contents;
 }
+
+/**
+ * Whether a chart's box (a document picture's chart, ChartBox) is sound: its chart and its data
+ * sheet's cells there, and every value of the kind a new chart's is, as a canvas chart is checked.
+ */
+export function soundChart(v: unknown): boolean {
+  return obj(v) && obj(v.chart) && Array.isArray(v.cells) && v.cells.every((r) => Array.isArray(r) && r.every(str)) && fits(v, shape.chart, 'chart', 0);
+}

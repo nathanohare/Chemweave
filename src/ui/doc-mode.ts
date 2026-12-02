@@ -25,6 +25,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
+import { checkedOwn, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
@@ -56,7 +57,7 @@ import { askReviewName } from './review-name';
 import { askEquation } from './equation-dialog';
 import { askStructureFromName } from './structure-from-name';
 import { chooseReferences } from './references-dialog';
-import { citeSuper, formatOf, type Reference } from '../document/references';
+import { citeSuper, formatOf } from '../document/references';
 import { replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
 import { croppedPixels, dataUrl, fromDataUrl, imageSize } from '../render/images';
@@ -375,6 +376,8 @@ export class DocumentMode {
   private finder: DocFind;
   /** The last copy made here: pasting the same text back brings its figures and fields too (and the references its citations cite). */
   private clip: (OwnCopy & { text: string }) | null = null;
+  /** The own clipboard type as the last copy made here wrote it (the same text pasted back is that copy, taken as it is). */
+  private clipJson: string | null = null;
   /** The pixel size of a picture copied here on its own (it goes out as a PNG): pasted back, it is the copy above. */
   private clipPicture: { w: number; h: number } | null = null;
   /** A figure copied or cut on its own (as a drawing, for ChemDraw and Word): which copy that was, so pasting it back here brings the figure whole (its frame, picture and look). */
@@ -2286,7 +2289,8 @@ export class DocumentMode {
     const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
     const from = this.docKey(f);
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from };
-    try { e.clipboardData.setData('application/x-' + OWN_KIND, JSON.stringify({ runs, paras: sel.paras, objects, references, from })); } catch { /* not every browser allows own types */ }
+    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects, references, from });
+    try { e.clipboardData.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
@@ -2309,7 +2313,8 @@ export class DocumentMode {
     let own: OwnCopy | null = null;
     try {
       const j = e?.clipboardData?.getData('application/x-' + OWN_KIND);
-      if (j) own = JSON.parse(j);
+      // (written by another window, another program or a page: its text checked first)
+      if (j) own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));
     } catch { own = null; }
     const html = e?.clipboardData?.getData('text/html') ?? '';
     const text0 = e?.clipboardData?.getData('text/plain') ?? '';
@@ -6687,8 +6692,6 @@ export class DocumentMode {
   }
 }
 
-/** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
-interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string }
 
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {
