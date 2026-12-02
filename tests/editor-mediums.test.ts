@@ -262,6 +262,9 @@ describe('a circled charge clicked on an atom with a charge', () => {
       doc.addBond(id, o);
       minus = doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: 106.75, y1: 91.75, x2: 111.25, y2: 96.25 }).id;
     });
+    // (not stuck to their atoms, as signs read from a file may be)
+    doc.edit('Unpin', () => { for (const x of doc.shapes.values()) doc.updateShape(x.id, { pin: undefined }); });
+    expect(doc.shapes.get(minus)!.pin).toBeUndefined();
     priv(ed).placeSymbol('CirclePlus', { kind: 'atom', id }, { x: 100, y: 100 });
     expect(doc.atoms.get(id)!.charge).toBe(2);
     expect(doc.shapes.has(minus)).toBe(true);
@@ -472,11 +475,12 @@ describe('dragging an atom', () => {
       // a torsional energy chart's sawhorse atom (pressed, it picks the chart) and an atom outside
       a = doc.addAtom(100, 100).id;
       b = doc.addAtom(160, 100).id;
-      doc.addShape({ kind: 'geo', geo: 'rect', x1: 80, y1: 80, x2: 120, y2: 120, filled: false, lineWidth: 0, color: '#000000', frame: { atoms: [a], captions: [], arrows: [], shapes: [], padX: 0, padY: 0 }, torsion: {} as never });
+      doc.addShape({ kind: 'geo', geo: 'rect', x1: 80, y1: 80, x2: 120, y2: 120, filled: false, lineWidth: 0, color: '#000000', frame: { atoms: [a], captions: [], arrows: [], shapes: [], padX: 0, padY: 0, fit: true }, torsion: {} as never });
     });
     drag(doc.atoms.get(a)!, doc.atoms.get(b)!);
     expect(ed.sel.atoms.has(a)).toBe(false);
-    expect(doc.atoms.has(a)).toBe(true);
+    // (it moved, with the chart, but stays an atom of its own)
+    expect(doc.atoms.get(a)!.x).toBeGreaterThan(150);
     expect(doc.atoms.has(b)).toBe(true);
   });
 });
