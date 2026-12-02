@@ -240,7 +240,7 @@ export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: numb
 
 /** Whether bytes start as a BMP: "BM", then a header whose reserved fields (bytes 6 to 9) are zero. */
 export function isBmp(b: Uint8Array): boolean {
-  return b[0] === 0x42 && b[1] === 0x4d && b.length > 26 && !b[6] && !b[7] && !b[8] && !b[9];
+  return b[0] === 0x42 && b[1] === 0x4d && !b[6] && !b[7] && !b[8] && !b[9];
 }
 
 /** Whether bytes are a molfile or SD file: its fourth line is the counts line, ending V2000 or V3000. */

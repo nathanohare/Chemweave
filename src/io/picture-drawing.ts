@@ -393,7 +393,7 @@ export function drawingInPicture(bytes: Uint8Array): string | null {
 export function isPictureFile(b: Uint8Array, ext = ''): boolean {
   if (isPng(b) || isPdf(b) || isEmf(b)) return true;
   const at = (s: string, i = 0) => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
-  if ((b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || (at('GIF8') && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61 && !looksLikeMolfile(b)) || (isBmp(b) && !looksLikeMolfile(b)) || (at('RIFF') && at('WEBP', 8)) || at('II*\0') || at('MM\0*')) return true;
+  if ((b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || (at('GIF8') && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61 && !looksLikeMolfile(b)) || (isBmp(b) && b.length > 26 && !looksLikeMolfile(b)) || (at('RIFF') && at('WEBP', 8)) || at('II*\0') || at('MM\0*')) return true;
   if (ext === 'svg') return true;
   // the XML declaration, comments and a DOCTYPE skipped one by one (no pattern that can backtrack), then <svg
   return startsAsSvg(new TextDecoder().decode(b.subarray(0, 65536)));
