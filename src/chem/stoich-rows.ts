@@ -24,8 +24,9 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   // rows drawn with an R group or an element list stand for several compounds: the engine weighs
   // only their core, so they get no formula or weight (left for the person to type)
   const generic = new Set<StoichRow>();
-  const read = (row: StoichRow, ex: { molblock: string; map: number[] }, atoms: Iterable<number> = []) => {
-    if (genericNamesOf(doc, atoms).length) generic.add(row);
+  // (the molfile's own wildcard atoms, an unlabeled * too, or a label the drawing reads as generic)
+  const read = (row: StoichRow, ex: { molblock: string; map: number[]; generic?: unknown[] }, atoms: Iterable<number> = []) => {
+    if (ex.generic?.length || genericNamesOf(doc, atoms).length) generic.add(row);
     at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row);
   };
   for (const w of members) {
@@ -66,7 +67,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     if (!one || one.error) return;
     if (generic.has(rows[r])) {
       rows[r].generic = true;
-      if (!rows[r].name) rows[r].name = `${one.formula} (core only)`;
+      if (!rows[r].name) rows[r].name = one.formula ? `${one.formula} (core only)` : 'Generic structure';
       return;
     }
     Object.assign(rows[r], { formula: one.formula, mw: one.mw });

@@ -137,9 +137,11 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
   wb.edit('Stoichiometry table', () => {
     STOICH_HEADINGS.forEach((h, c) => sh.setInput(0, c, h));
     sh.patchStyle({ r1: 0, c1: 0, r2: 0, c2: STOICH_HEADINGS.length - 1 }, { bold: true });
-    // the reference row (sheet row index): the first starting material with a weight, else the first row with one
-    const first = rows.findIndex((r) => r.role === 'Starting material' && r.mw);
-    const refRow = (first >= 0 ? first : rows.findIndex((r) => r.mw)) + 1;
+    // the reference row (sheet row index): the first starting material with a weight or drawn with an
+    // R group (its weight typed by hand), else the first row with a weight, else the first drawn with one
+    const sm = rows.findIndex((r) => r.role === 'Starting material' && (r.mw || r.generic));
+    const weighed = rows.findIndex((r) => r.mw);
+    const refRow = (sm >= 0 ? sm : weighed >= 0 ? weighed : rows.findIndex((r) => r.generic)) + 1;
     rows.forEach((r, i) => {
       const y = i + 1, n = y + 1;
       sh.setInput(y, 0, r.name);
@@ -152,8 +154,11 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       if (!r.mw) {
         // a species the engine couldn't read (Rh(acac)(CO)2, dioxane): its weight is typed in by
         // hand, and the row works out as the others do once it is (and its equivalents, if not written)
-        if (r.equiv !== undefined) sh.setInput(y, 4, String(r.equiv));
-        sh.setInput(y, 5, `=IF(E${n}="","",E${n}*$F$${refRow + 1})`);
+        if (y === refRow) { sh.setInput(y, 4, '1'); sh.setInput(y, 5, String(mmol)); }
+        else {
+          if (r.equiv !== undefined) sh.setInput(y, 4, String(r.equiv));
+          sh.setInput(y, 5, `=IF(E${n}="","",E${n}*$F$${refRow + 1})`);
+        }
         sh.setInput(y, 6, `=IF(OR(D${n}="",F${n}=""),"",${mass})`);
         sh.setInput(y, 10, `=IF(F${n}="","",IF(AND(G${n}="",NOT(${solution})),"",${volume}))`);
         return;

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Caption } from '../src/model';
 import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
+import { stoichiometryBook } from '../src/chem/stoichiometry';
 import type { StepMember } from '../src/chem/species';
 
 /** A stand-in for the chemistry engine: each structure's "formula" is its count of atoms (no chemistry is checked here). */
@@ -107,5 +108,33 @@ describe('Stoichiometry Table rows drawn with R groups or element lists (coordin
     const [row] = await stoichRows(plain, [{ role: 'Product', atoms: labeled(plain, 'OMe'), species: [] }], analyze);
     // (the stand-in weighs 10 a molfile atom: OMe is written out as O and C, so three atoms)
     expect([row.mw, row.generic]).toEqual([30, undefined]);
+  });
+});
+
+describe('Stoichiometry Table with rows drawn with R groups (coordinators #652, reviews)', () => {
+  // weights of benzaldehyde and sodium borohydride as typed or worked out (any numbers do: the
+  // table's arithmetic is checked, not chemistry)
+  it('takes an R-group starting material as the reference row, its weight typed by hand', () => {
+    const wb = stoichiometryBook([
+      { role: 'Starting material', name: 'ArCHO', generic: true },
+      { role: 'Reagent', name: 'NaBH4', formula: 'BH4Na', mw: 37.83, equiv: 1.5 },
+      { role: 'Product', name: 'ArCH2OH', generic: true },
+    ], 2);
+    const sh = wb.sheets[0];
+    const v = (r: number, c: number) => Number(sh.value(r, c));
+    expect([v(1, 4), v(1, 5)]).toEqual([1, 2]);
+    expect([v(2, 4), v(2, 5)]).toEqual([1.5, 3]);
+  });
+
+  it('works out a table of R-group rows only once their weights are typed', () => {
+    const wb = stoichiometryBook([
+      { role: 'Starting material', name: 'R–Br', generic: true },
+      { role: 'Product', name: 'R–OH', generic: true },
+    ], 2);
+    const sh = wb.sheets[0];
+    wb.edit('Weights', () => { sh.setInput(1, 3, '106.12'); sh.setInput(2, 3, '108.14'); sh.setInput(2, 4, '1'); });
+    expect(Number(sh.value(1, 5))).toBe(2);
+    expect(Number(sh.value(1, 6))).toBeCloseTo(212.24, 2);
+    expect(Number(sh.value(2, 5))).toBe(2);
   });
 });

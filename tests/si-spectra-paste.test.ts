@@ -238,6 +238,10 @@ describe('the guess for a compound with fluorine whose 1H report is typed (#891)
     expect(hasFluorine('C2HF3O2')).toBe(true);
     expect(hasFluorine('C10H10Fe')).toBe(false);
     expect(hasFluorine('C8H9ClO')).toBe(false);
+    // an ¹⁸F label is another nucleus (no ¹⁹F spectrum); [19F] and natural F are ¹⁹F (coordinators #651)
+    expect(hasFluorine('C6H5[18F]')).toBe(false);
+    expect(hasFluorine('C6H5[19F]')).toBe(true);
+    expect(hasFluorine('C6H4F[18F]')).toBe(true);
     expect(hasFluorine('')).toBe(false);
   });
 
