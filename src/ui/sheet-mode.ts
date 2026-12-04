@@ -87,6 +87,7 @@ import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
 
+
 /** The most SMILES strings drawn from one paste. */
 const PASTED_SMILES_MAX = 500;
 
@@ -1522,7 +1523,13 @@ export class SheetMode {
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
     // structures sort by their weight, which may still be being worked out
-    if (this.columnHasStructures(s, col, t.data)) { this.book!.recalc(); await this.chem.settled(); }
+    if (this.columnHasStructures(s, col, t.data)) {
+      this.book!.recalc();
+      await this.chem.settled();
+      // (a failed engine gives every structure an error: sorted by those, the rows would only be shuffled)
+      const why = this.chem.failure();
+      if (why) { this.host.flash(`${why} The rows were not sorted, because the structures' weights could not be calculated.`, 10000); return; }
+    }
     // (the sheet may have changed meanwhile: the sort is of the sheet it was asked on)
     if (!this.editSheet(s, descending ? 'Sort Largest to Smallest' : 'Sort Smallest to Largest', (sh) => sh.sort(t.data, [{ col, descending }]))) return;
     const what = s.cell(t.data.r1, col)?.structure ? ' (structures by molecular weight)' : '';
@@ -1943,6 +1950,24 @@ export class SheetMode {
   }
 
   /**
+   * A molecule the chemistry engine reads (#BUSY! while it works), waited for. Undefined after saying
+   * that the engine has failed, which it does at once, with the engine's own words, not after a wait.
+   */
+  private async readByEngine<T>(ask: () => T | CellError | null): Promise<T | CellError | null | undefined> {
+    const down = () => { const why = this.chem.failure(); if (why) this.host.flash(why, 10000); return !!why; };
+    if (down()) return undefined;
+    let m = ask();
+    if (m && isError(m) && m.code === '#BUSY!') {
+      // (a slow engine is waited for, not given up on: a failed one answers every question with its error)
+      this.host.flash('Calculating the pattern…', 2000);
+      await this.chem.settled();
+      if (down()) return undefined;
+      m = ask();
+    }
+    return m;
+  }
+
+  /**
    * Insert > Sheet > Isotope Pattern…: a table of an ion's isotope peaks (calculated, with columns for the
    * peaks found and their error in ppm) and a chart of them as a mass spectrum.
    */
@@ -1962,7 +1987,7 @@ export class SheetMode {
     if (!got) return;
     // (a formula with real subscripts, C₁₀H₁₂N₂O as the messages write it, is the same formula)
     const text = got.source.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
-    if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
+    if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C₁₀H₁₂N₂O.', 6000); return; }
     // (a cell counts as filled only with a structure or text, or a formula still being worked out:
     // a number or another error is no compound)
     const cellRef = isotopeCell(text, (rr, cc) => holdsCompound(s.value(rr, cc), !!s.cell(rr, cc)?.structure));
@@ -1985,8 +2010,8 @@ export class SheetMode {
         // the structure's formula, to know how many peaks to list
         const cell = s.cell(rr, cc);
         const ask1 = () => (cell?.structure ? this.chem.structure(cell.structure) : typeof val === 'string' && val ? this.chem.smiles(val) : null);
-        let m = ask1();
-        if (m && isError(m) && m.code === '#BUSY!') { await this.chem.settled(); m = ask1(); }
+        const m = await this.readByEngine(ask1);
+        if (m === undefined) return;
         if (!m || isError(m)) { this.host.flash(`${text} has no structure, SMILES or formula the isotope pattern can read.`, 6000); return; }
         iso = { mol: m };
       }
@@ -1994,23 +2019,23 @@ export class SheetMode {
       this.host.flash(`"${text}" has no atoms.`, 6000);
       return;
     } else if (readsAsFormula(text, anyElement)) {
-      // (any element: TcO2 is a formula, and is then told it has no isotope pattern)
-      source = `"${text.replace(/"/g, '')}"`;
+      // (any element: TcO2 is a formula, and is then told it has no isotope pattern. Typed here: the
+      // table's own Compound cell holds it, and the peaks read that cell, so editing it changes them)
+      source = '';
       compound = text;
       iso = { formula: text };
     } else {
       // SMILES typed here (C1NO1), read as ISOMZ("C1NO1") reads it (#373)
-      // (CXSMILES has a space before its |…| part: only a quote can't go in the formulas)
-      const ask1 = () => (text.includes('"') ? null : this.chem.smiles(text));
-      let m = ask1();
-      if (m && isError(m) && m.code === '#BUSY!') { await this.chem.settled(); m = ask1(); }
+      const ask1 = () => this.chem.smiles(text);
+      const m = await this.readByEngine(ask1);
+      if (m === undefined) return;
       if (!m || isError(m)) {
         this.host.flash(`"${text}" is not a cell, a formula or SMILES. Write a cell such as B2, a formula such as C₁₀H₁₂N₂O (each element once), or SMILES.`, 8000);
         return;
       }
-      source = `"${text}"`;
-      // its formula, as for a cell holding SMILES: the ring digits of C1NO1 are no counts to lower
-      compound = `=FORMULA(${source})`;
+      // the SMILES is the table's own Compound cell, which the peaks read (ring digits are no counts, C1NO1: #373)
+      source = '';
+      compound = text;
       iso = { mol: m };
     }
     const ion = got.ion.trim() || '[M+H]+';
@@ -2027,7 +2052,7 @@ export class SheetMode {
       return true;
     };
     while (!free(col) && col < MAX_COLS - width) col++;
-    const t = isotopeTable({ sheet: s.name, at: { row: region.r1, col }, source, compound, ion, peaks, found, chart: got.chart as IsotopeChartKind });
+    const t = isotopeTable({ sheet: s.name, at: { row: region.r1, col }, source, compound, compoundStyle: source ? undefined : { chem: readsAsFormula(text) }, ion, peaks, found, chart: got.chart as IsotopeChartKind });
     // the sheet it was asked on, even if another is showing now (the chemistry engine may have
     // taken a while): the free cells were found there
     const shown = v.sheet === s;
@@ -2536,18 +2561,21 @@ export class SheetMode {
     const R = s.clip(v.sel.range);
     if (!R) return null;
     const out: string[] = [];
-    let busy = false;
+    let busy = false, errors = false;
     for (const k of s.keysIn(R)) {
       const st = s.cells.get(k)?.structure;
       if (!st) continue;
       const p = this.chem.structure(st);
-      if (isError(p)) { busy ||= (p as CellError).code === '#BUSY!'; continue; }
+      if (isError(p)) { if ((p as CellError).code === '#BUSY!') busy = true; else errors = true; continue; }
       out.push((p as MolProps).smiles);
     }
     if (busy) {
       await this.chem.settled();
       return this.copySmiles();
     }
+    // (a failed engine could not read the structures: say so, rather than copy some of them)
+    const why = errors ? this.chem.failure() : undefined;
+    if (why) { this.host.flash(`${why} No SMILES were copied.`, 10000); return null; }
     return out.length ? out.join('\n') : null;
   }
 
@@ -2731,6 +2759,13 @@ export class SheetMode {
       await this.chem.settled();
       // (the sheet or the column may have changed meanwhile)
       if (this.view.sheet !== s || !s.colDefs.has(col)) return;
+    }
+    // (a failed engine leaves errors where the values should be: keeping those would replace the formulas with error text)
+    const down = this.chem.failure();
+    if (down) {
+      for (let r = s.colDefs.get(col)!.firstRow; r <= s.lastDataRow; r++) {
+        if (isError(s.values.get(keyOf(r, col)))) { this.host.flash(`${down} The formulas were kept, because their values could not be calculated.`, 10000); return; }
+      }
     }
     const d = s.colDefs.get(col)!;
     let errors = 0, unfinished = 0;
