@@ -1,0 +1,20 @@
+Fixed: Spreadsheet: Fill ▸ Series now requires a non-empty step value and accepts date stop values such as 2026-01-31.
+Fixed: Spreadsheet: typing a formula in the formula bar and clicking a cell now inserts that cell's reference instead of committing the formula.
+Fixed: Spreadsheet: Analysis tools, PivotTables, Text to Columns, Advanced Filter, Fitted Line in Cells, Insert Data, Isotope Pattern, Structure from Name, Insert Property Columns, Format as Table and Get Data now refuse to write past the edge of a sheet instead of wrapping into other cells.
+Fixed: Spreadsheet: choosing `#N/A` (or another error code) or text starting with an apostrophe from a data validation drop-down list now keeps it as plain text.
+Changed: Spreadsheet: Get Data ▸ From Workbook now previews each sheet or table lazily (up to 20 rows) when opened in the Navigator.
+Fixed: Spreadsheet: the structure side panel and property formulas no longer report molecular formula, molecular weight, exact mass or HRMS for structures containing wildcard (`*`) atoms.
+Fixed: Spreadsheet: canceling the Query Editor after choosing Change Source… no longer replaces the browser's cached file for later refreshes.
+Fixed: Spreadsheet: a delayed paste or Paste Special now writes into the sheet and selection where it was invoked, even if you switch sheets while the clipboard is being read.
+Fixed: Spreadsheet: pasting a block the same size as a multi-cell selection now anchors at the selection's top-left cell even when the selection was dragged upward or leftward.
+Fixed: Spreadsheet: pressing Ctrl+Enter with multiple cells selected now fills all selected cells even when the active cell's text was not edited.
+Fixed: Spreadsheet: Copy as SMILES now outputs structures in row-by-row order and skips hidden rows and columns.
+Changed: Spreadsheet: Print Preview now reuses row and column position caches across pages instead of rebuilding them for every page.
+Fixed: Spreadsheet: color swatches in the spreadsheet ribbon, conditional formatting list, dashboards and color picker now ignore invalid CSS color values from files.
+Fixed: Spreadsheet: pressing Enter or Tab inside a multi-cell selection now skips the interior cells of merged blocks instead of allowing hidden typing there.
+Fixed: Spreadsheet: chart marker sizes (and related chart size fields) no longer accept negative values, and drawing a chart no longer throws an error if a negative marker size is encountered.
+Fixed: Spreadsheet: PivotTable Grand Totals for Rows and Grand Totals for Columns in the Fields pane now match Excel's convention and the ribbon's Grand Totals menu.
+Fixed: Spreadsheet: live conditional-formatting previews no longer alter the sheet's saved rule list, preventing AutoSave from saving temporary preview rules.
+Fixed: Spreadsheet: in split panes, cell editors, notes and filter buttons now check the right and bottom bounds of each pane so they appear in the visible pane instead of off-screen.
+Fixed: Spreadsheet: switching to a non-sheet tab while a filter waits for chemistry calculations no longer causes an error.
+Fixed: Spreadsheet: Insert Property Columns now escapes quotes in a typed HRMS adduct so the generated formula stays valid.

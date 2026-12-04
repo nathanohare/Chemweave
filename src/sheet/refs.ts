@@ -78,6 +78,9 @@ export function rangeName(r: Range): string {
 
 export const inRange = (r: Range, row: number, col: number): boolean => row >= r.r1 && row <= r.r2 && col >= r.c1 && col <= r.c2;
 
+/** Whether a range lies inside the sheet's bounds (0..MAX_ROWS-1, 0..MAX_COLS-1). */
+export const fitsOnSheet = (r: Range): boolean => r.r1 >= 0 && r.c1 >= 0 && r.r2 < MAX_ROWS && r.c2 < MAX_COLS;
+
 export const rangesOverlap = (a: Range, b: Range): boolean => a.r1 <= b.r2 && b.r1 <= a.r2 && a.c1 <= b.c2 && b.c1 <= a.c2;
 
 export const sameRange = (a: Range, b: Range): boolean => a.r1 === b.r1 && a.c1 === b.c1 && a.r2 === b.r2 && a.c2 === b.c2;

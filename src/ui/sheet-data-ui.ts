@@ -8,14 +8,15 @@ import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
-import { Range, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
+import { Range, fitsOnSheet, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsOverwrites, removeDuplicates, applyAdvancedFilter, showAllRows,
+  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
 import { readTyped, maxOf } from '../sheet/values';
+import { readDateTime } from '../sheet/dates';
 import { WildcardTooLong } from '../sheet/fn-criteria';
 
 export interface DataUiHost {
@@ -472,10 +473,14 @@ export class SheetData {
     trend.box.addEventListener('change', sync);
     sync();
     w.onOk(() => {
-      const st = Number(step.value);
-      const sp = stop.value.trim() === '' ? undefined : Number(stop.value);
+      const stepText = step.value.trim();
+      const st = stepText === '' ? NaN : Number(stepText);
+      const stopText = stop.value.trim();
+      const stopNum = stopText === '' ? undefined : Number(stopText);
+      const stopDate = stopText !== '' && !Number.isFinite(stopNum) ? readDateTime(stopText, type.value() !== 'date') : null;
+      const sp = stopText === '' ? undefined : Number.isFinite(stopNum) ? stopNum : stopDate ? stopDate.value : NaN;
       if (!step.disabled && !Number.isFinite(st)) return 'The step value must be a number.';
-      if (sp !== undefined && !Number.isFinite(sp)) return 'The stop value must be a number (or left empty).';
+      if (sp !== undefined && !Number.isFinite(sp)) return 'The stop value must be a number or a date (or left empty).';
       const o: SeriesOptions = { by: by.value(), type: type.value(), unit: unit.value(), step: Number.isFinite(st) ? st : 1, stop: sp, trend: !trend.box.disabled && trend.box.checked };
       if (R.r1 === R.r2 && R.c1 === R.c2 && sp === undefined && o.type !== 'auto') return 'With one cell selected, give a stop value (or select the cells to fill first).';
       if (typeof s.value(R.r1, R.c1) !== 'number' && o.type !== 'auto') return `The series starts from ${cellName(R.r1, R.c1)}: type a number (or a date) there first.`;
@@ -614,6 +619,8 @@ export class SheetData {
       if (o.mode === 'fixed' && !o.breaks!.length) return 'Enter where to break each line (character positions from the start, such as 10, 18).';
       const at = readCell(dest.value);
       if (!at) return `"${dest.value}" isn't a cell (for example $B$2).`;
+      const outRange = textToColumnsRange(s, R, o, at);
+      if (outRange && !fitsOnSheet(outRange)) return 'The split columns do not fit on the sheet: choose a destination further up or to the left.';
       const go = () => {
         let n = 0;
         this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) }));
@@ -870,6 +877,12 @@ export class SheetData {
       if (dest && copyMeetsList(dest, L)) return 'Copy the rows somewhere clear of the list.';
       let got = { shown: 0, total: 0 };
       try {
+        if (dest) {
+          const pass = advancedRows(s, { list: L, criteria: C, unique: unique.box.checked, copyTo: dest });
+          if (!fitsOnSheet({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 })) {
+            return 'The copied rows do not fit on the sheet: choose a cell further up or to the left.';
+          }
+        }
         this.host.edit('Advanced Filter', (sh) => { got = applyAdvancedFilter(sh, { list: L, criteria: C, unique: unique.box.checked, copyTo: dest }); },
           dest ? () => ({ r1: dest.row, c1: dest.col, r2: dest.row + got.shown, c2: dest.col + L.c2 - L.c1 }) : undefined);
       } catch (e) {
