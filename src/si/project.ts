@@ -158,6 +158,10 @@ export const compoundName = (c: SiCompound): string => {
   const n = valuesOf(c).name;
   return isObj(n) ? partText(n.text).trim() : '';
 };
+/** The fields taken off the page on purpose that aren't on it now (their values and flags are set aside). */
+export const offPage = (c: SiCompound): Set<string> => new Set(removedFieldsOf(c).map((e) => e.key).filter((k) => !fieldKeys(c).includes(k)));
+/** The keys of a compound's own flags on fields its page shows (not those set aside with a removed field). */
+export const pageFlagKeys = (c: SiCompound): string[] => { const off = offPage(c); return Object.keys(flagsOf(c)).filter((k) => !off.has(k)); };
 /** The name the SI prints: none while the Name field is taken off the page on purpose (the name itself is kept). */
 export const printedName = (c: SiCompound): string => (!fieldKeys(c).includes('name') && removedFieldsOf(c).some((e) => e.key === 'name') ? '' : compoundName(c));
 export const idOverride = (c: SiCompound): string => str(c.data.id_override).trim() || (typeof c.data.id_override === 'number' ? String(c.data.id_override) : '');
@@ -1305,9 +1309,13 @@ export class SiProject {
     await this.folder.writeText(join(found.section.folder, GP_DIR, `${safeFilename(gpId)}.txt`), text);
   }
 
-  /** The compounds made by a general procedure (they keep the choice when it is deleted, with a warning). */
+  /**
+   * The compounds made by a general procedure (they keep the choice when it is deleted, with a
+   * warning). Not a compound whose Experimental procedure field is off its page: it prints no
+   * "Prepared according to…" sentence, so it doesn't use the procedure.
+   */
   gpUsers(gpId: string): SiCompound[] {
-    return this.compounds.filter((c) => { const v = valuesOf(c).procedure; return isObj(v) && v.gp === gpId; });
+    return this.compounds.filter((c) => { const v = valuesOf(c).procedure; return isObj(v) && v.gp === gpId && fieldKeys(c).includes('procedure'); });
   }
 
   /** Move a general procedure (its text) to the Trash, where SI Assistant can restore it. */
@@ -1679,7 +1687,7 @@ export class SiProject {
         for (const a of kept.get(`s:${s.id}`) ?? []) add(a, this.flagFile.notes[a] ?? null);
         for (const c of s.type === 'data' ? compoundsOf(s) : []) {
           // (the flags of a field taken off the page on purpose are set aside with it: not counted, nor printed as comments, until it is added back)
-          const off = new Set(removedFieldsOf(c).map((e) => e.key).filter((k) => !fieldKeys(c).includes(k)));
+          const off = offPage(c);
           for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r && !off.has(key)) add(compoundAnchor(c.id, key), r); }
           for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && at.kind === 'compound' && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
         }
@@ -2287,12 +2295,14 @@ export class SiProject {
     const ids = (text: string): string[] => [...text.matchAll(/@cite\{([^}]*)\}/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean));
     for (const c of this.compounds) {
       const v = valuesOf(c);
-      const found = new Set(ids(JSON.stringify(v)));
+      // (only the fields on the page: a field taken off isn't printed, so what it cites isn't cited)
+      const on = new Set(fieldKeys(c));
+      const found = new Set(ids(JSON.stringify(Object.fromEntries(Object.entries(v).filter(([k]) => on.has(k))))));
       for (const e of fieldsOf(c)) {
         const def = fieldDef(e);
         if (def?.kind === 'richtext') for (const r of ids(this.compoundText(c, def.key))) found.add(r);
       }
-      const refs = isObj(v.references) && Array.isArray(v.references.refs) ? v.references.refs.map(String) : [];
+      const refs = on.has('references') && isObj(v.references) && Array.isArray(v.references.refs) ? v.references.refs.map(String) : [];
       for (const r of refs) found.add(r);
       for (const r of found) at(r).compounds.push(c.id);
     }
