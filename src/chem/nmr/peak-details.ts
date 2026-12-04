@@ -1,9 +1,9 @@
 export const MULT_WORD = /^(?:(br\.?|broad|app\.?|apparent|ap)\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|m|[dtq]{2,5})(?![a-z])/i;
 
-/** A leading lowercase multiplicity glued to an atom count, as in "s3H". */
+/** A leading multiplicity glued to an atom count, as in "s3H" or "S3H". */
 export function compactMultiplicity(details: string): string {
   const token = MULT_WORD.exec(details)?.[0] ?? '';
-  return /[a-z]$/.test(token) && /^\d+(?:\.\d+)?\s*[HC]\b/.test(details.slice(token.length)) ? token : '';
+  return /[a-z]$/i.test(token) && /^\d+(?:\.\d+)?\s*[HC]\b/.test(details.slice(token.length)) ? token : '';
 }
 
 /** Read a count on its own, after a compact multiplicity, or after x in "2x1H". */

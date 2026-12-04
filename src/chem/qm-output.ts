@@ -117,8 +117,11 @@ const POST_SCF: { route: RegExp; name: string; key: string; re: RegExp }[] = [
  */
 const OTHER_CORR = /\b(cisd|cid|bd|eom-?\w*|sac-ci|mp5|ccd|lccd|cepa\w*|dlpno\w*|lpno\w*|cbs-\w+|g[1-4]\w*|w1\w*|casmp2|caspt2|mrci)\b/i;
 const CORR_LINE = /E\(CORR\)=|E2\([^)]*\)\s*=|EUMP2 =|EUMP3=|UMP4\(|CCSD\(T\)=|QCISD\(T\)=|ONIOM: extrapolated/i;
-/** Composite methods: "CBS-QB3 (0 K)=", "G4(0 K)=", and their own "Enthalpy=" and "Free Energy=". */
-const COMPOSITE = /^((?:ro)?cbs-qb3|cbs-4m|cbs-4o|cbs-lq|cbs-apno|g4mp2|g4|g3mp2b3|g3mp2|g3b3|g3|g2mp2|g2|g1|w1u|w1bd|w1ro)(?=$|[=(/])/i;
+/**
+ * Composite methods: "CBS-QB3 (0 K)=", "G4(0 K)=", and their own "Enthalpy=" and "Free Energy="
+ * (the CBS-4M, CBS-Q, CBS-QB3 and CBS-APNO keywords: Gaussian 16 User's Reference, CBS Methods).
+ */
+const COMPOSITE = /^((?:ro)?cbs-qb3|cbs-q|cbs-4m|cbs-4o|cbs-lq|cbs-apno|g4mp2|g4|g3mp2b3|g3mp2|g3b3|g3|g2mp2|g2|g1|w1u|w1bd|w1ro)(?=$|[=(/])/i;
 /**
  * Whether a log has the "E2(METHOD) =" line of a double hybrid named `method` (any R, U or RO in
  * front left off). Looks at each "E2(" in turn rather than copying the whole log to compare
@@ -400,6 +403,10 @@ function readGaussianJob(text: string, name: string): QmResult {
       else if (scfJob && method && hasE2Line(text, method)) missing = method.toUpperCase();
     }
   }
+  // a method whose energy couldn't be read: no enthalpy or free energy either, since a frequency
+  // job's are at a lower level than the method asked for (the diagram then uses SCF energies and
+  // says so)
+  if (missing) enthalpy = free = null;
   // the last frequency job: the negative frequencies it lists
   let imaginary: number | null = null;
   const freqAt = text.lastIndexOf('Harmonic frequencies');

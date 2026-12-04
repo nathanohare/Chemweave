@@ -781,13 +781,16 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const st = $<HTMLSelectElement>('select[name=structures]');
       if (got.some((r) => r.atoms.length) && !st.value) st.value = '3d';
       if (got.some((r) => r.imaginary === 1 && r.atoms.length)) $<HTMLInputElement>('input[name=distances]').checked = true;
-      // (the files without a free energy: an excited state's has none unless its own frequencies were worked out)
-      const noFree = got.filter((r) => r.free === null);
+      // (the files without a free energy: an excited state's has none unless its own frequencies were
+      // worked out; a file whose method's energy couldn't be read has none either, and is said below)
+      const noFree = got.filter((r) => r.free === null && !r.missing);
+      // (no such file but energies all the same: a file of another pathway has no free energy)
+      const noFreqJob = noFree.length > 0 || !got.some((r) => r.free === null);
       const ts = got.filter((r) => r.imaginary === 1).length;
       const odd = got.filter((r) => (r.imaginary ?? 0) > 1).map((r) => r.name);
       const theories = new Set(got.map((r) => r.theory).filter(Boolean));
       note.textContent = [
-        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${kind === 'G' ? 'free energies' : kind === 'H' ? 'enthalpies' : `electronic energies${missing.length ? '' : ` (no frequency job${noFree.length && noFree.every(isExcitedEnergy) ? ' on the excited state' : ''} in every file${fresh ? '' : ' of every pathway'})`}`}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
+        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${kind === 'G' ? 'free energies' : kind === 'H' ? 'enthalpies' : `electronic energies${!noFreqJob ? '' : ` (no frequency job${noFree.length && noFree.every(isExcitedEnergy) ? ' on the excited state' : ''} in every file${fresh ? '' : ' of every pathway'})`}`}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
         ts ? `${ts} transition state${ts > 1 ? 's' : ''} (one imaginary frequency) marked ‡.` : '',
         odd.length ? `More than one imaginary frequency: ${odd.join(', ')}.` : '',
         theories.size > 1 ? `The files use different levels of theory (${[...theories].join('; ')}).` : '',

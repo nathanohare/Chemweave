@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { checkData, parsePeakLists } from '../src/chem/nmr/check';
 import type { JGraph } from '../src/chem/nmr/coupling';
+import { peakCount } from '../src/chem/nmr/peak-details';
 import { multipletHalfWidth, predictSpectrum } from '../src/chem/nmr/spectrum';
 import { gaussianTheory, readQmOutput } from '../src/chem/qm-output';
 import { multiplicity, peaks, protonCount } from '../src/si/nmr';
@@ -47,6 +48,20 @@ it('keeps only the SCF fallback when the composite summary is missing', () => {
   expect(readQmOutput(gaussianLog('G3MP2B3'))).toMatchObject({ theory: '', scf: -1, enthalpy: null, free: null, missing: 'G3MP2B3' });
 });
 
+it.each([
+  ['cbs-q', 'CBS-Q'],
+  ['ccsd/cc-pvdz freq', 'CCSD'],
+  ['cisd/cc-pvdz freq', 'CISD'],
+])('drops the lower-level enthalpy and free energy when the %s energy is missing', (route, method) => {
+  // (the log has the frequency job's sums but not the method's own energy)
+  expect(readQmOutput(gaussianLog(route))).toMatchObject({ scf: -1, enthalpy: null, free: null, missing: method });
+});
+
+it('reads CBS-Q as a composite method', () => {
+  expect(readQmOutput(gaussianLog('CBS-Q', [' CBS-Q (0 K)= -4.0', ' CBS-Q Enthalpy= -5.0 CBS-Q Free Energy= -6.0'])))
+    .toMatchObject({ theory: 'CBS-Q', energyFrom: 'CBS-Q (0 K)', scf: -4, enthalpy: -5, free: -6 });
+});
+
 it.each(['G4,NoSymm', 'NoSymm,G4', 'G4=(NoOpt)'])('labels a Gaussian route containing %s', (route) => {
   expect(gaussianTheory(`#p ${route}`)).toBe('G4');
   expect(readQmOutput(gaussianLog(route, [' G4(0 K)= -4.0']))).toMatchObject({ theory: 'G4', scf: -4, energyFrom: 'G4 (0 K)' });
@@ -66,6 +81,16 @@ it('counts compact ethyl acetate integrals in Check Data and SI Project', () => 
   expect(protonCount(report)).toBe(8);
   expect(peaks(report).map(multiplicity)).toEqual(['q', 's', 't']);
   expect(protonCount('δ 2.05 (s, C3H)')).toBe(0);
+});
+
+it('reads a capitalized compact multiplicity as in "(S3H)" and "(D3H)"', () => {
+  // (the same ethyl acetate peaks as above, Organometallics 2010, 29, 2176–2179, Table 1; the
+  // capitals are constructed for this test)
+  expect(peakCount('S3H', 'H')).toBe(3);
+  expect(peakCount('D3H', 'H')).toBe(3);
+  const report = '1H NMR (400 MHz, CDCl3) δ 2.05 (S3H), 1.26 (T3H)';
+  expect(parsePeakLists(report)[0].peaks.map((p) => p.n)).toEqual([3, 3]);
+  expect(protonCount(report)).toBe(6);
 });
 
 it('covers both resolved vinyl multiplets in the spectrum label and hit test', () => {
