@@ -38,6 +38,8 @@ export interface IonInfo {
 
 /** The ion of a structure for an adduct, or null when it can't be made (e.g. losing water from CH4). */
 export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
+  // a wildcard atom (*) stands for any atom: no one formula, so no ion or pattern
+  if (r.props?.unknownAtoms) return null;
   let adduct: Adduct;
   try {
     adduct = parseAdduct(adductText);
@@ -67,7 +69,7 @@ export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
 
 /** Elemental analysis numbers for a structure, Hill order. */
 export function analysisPercents(r: FragmentResult): { el: string; pct: number }[] | null {
-  if (!r.props) return null;
+  if (!r.props || r.props.unknownAtoms) return null;
   return elementalAnalysis(new Map(Object.entries(r.props.counts)), r.props.weights);
 }
 

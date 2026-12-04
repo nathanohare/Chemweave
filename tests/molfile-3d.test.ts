@@ -10,6 +10,8 @@ import { readScene, sceneToDoc, molfileToSave } from '../src/io/chem-formats';
 import { readSheetFile } from '../src/io/sheet-files';
 import { readBatchFile } from '../src/io/batch-convert';
 import { Doc } from '../src/model';
+import { graphOf } from '../src/chem/engine-guard';
+import { smilesMolblock } from '../src/chem/smiles-molfile';
 
 function molfile(title: string, atoms: [number, number, number, string][], bonds: [number, number, number][], o: { dim?: string; extra?: string[] } = {}): string {
   const f = (v: number) => v.toFixed(4).padStart(10);
@@ -189,3 +191,149 @@ describe('SD files', () => {
     }
   });
 });
+
+describe('outside reviews of #920', () => {
+  // a V3000 molfile (BIOVIA CTfile Formats, V3000 CTAB) from atom rows "el x y z" and bond rows "type a b [CFG=n]"
+  const v3 = (atoms: string[], bonds: string[], dim = '') => ['x', `  test${dim ? '              ' + dim : ''}`, '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB',
+    `M  V30 COUNTS ${atoms.length} ${bonds.length} 0 0 0`, 'M  V30 BEGIN ATOM', ...atoms.map((a, i) => `M  V30 ${i + 1} ${a} 0`), 'M  V30 END ATOM',
+    'M  V30 BEGIN BOND', ...bonds.map((b, i) => `M  V30 ${i + 1} ${b}`), 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END', ''].join('\n');
+  // the tetrahedral C(CH3)(OH)F above, with its H left out (0.48 in z), beside a flat 2-butene
+  const centre = ['C 0 0 0', 'C 1.45 0 0.48', 'O -0.72 1.25 0.48', 'F -0.72 -1.25 0.48', 'C 5 0 0', 'C 6.34 0 0', 'C 4.25 1.2 0', 'C 7.09 1.2 0'];
+  const bonds = (cfg: string) => ['1 1 2', '1 1 3', '1 1 4', `2 5 6${cfg}`, '1 5 7', '1 6 8'];
+
+  it('a crossed "either" double bond (CFG=2 on a double bond) is not a wedge, so the 3-D centre beside it is still read', async () => {
+    const mol = v3(centre, bonds(' CFG=2'));
+    expect(is3D(mol)).toBe(true);
+    const r = await flatten3D(mol, engine);
+    expect(r.flattened).toBe(true);
+    const doc = sceneToDoc(readScene('mol', r.molblock)!, new Doc().style, null, { fromFile: true }).doc;
+    expect([...doc.bonds.values()].some((b) => b.display === 'wedge' || b.display === 'hashWedge')).toBe(true);
+    // a wavy single bond (CFG=2 on a single bond, V2000's stereo 4) is still a drawing's own mark
+    expect(is3D(v3(centre, ['1 1 2 CFG=2', '1 1 3', '1 1 4', '2 5 6', '1 5 7', '1 6 8']))).toBe(false);
+  });
+
+  it('reads z from a V3000 atom line continued on the next line (a line ending in "-")', () => {
+    const mol = v3(centre.slice(0, 4), bonds('').slice(0, 3)).replace(/^(M {2}V30 \d+ [A-Z][a-z]? \S+ \S+) (\S+ 0)$/gm, '$1 -\nM  V30 $2');
+    expect(mol).toContain('-\nM  V30 0.48 0');
+    expect(is3D(mol)).toBe(true);
+  });
+
+  it('flattens a molfile with old Mac line ends (CR alone)', async () => {
+    const r = await flattenFile(alanine(1).replace(/\n/g, '\r'), 'mol', (m) => flatten3D(m, engine));
+    expect(r).toMatchObject({ flattened: 1, failed: 0 });
+    // L-alanine: PubChem CID 5950, isomeric SMILES C[C@@H](C(=O)O)N
+    expect(drawnSmiles(r.text)).toBe(canon('C[C@@H](C(=O)O)N'));
+  });
+
+  it('trusts no count larger than the file: a damaged counts line is read quickly', () => {
+    const bad = alanine(1).split('\n');
+    bad[3] = '1e8' + bad[3].slice(3);
+    const t = performance.now();
+    expect(is3D(bad.join('\n'))).toBe(false);
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+
+  it('keeps a hydrogen with an atom-map number', async () => {
+    const mapped = alanine(1).split('\n');
+    // (the H's atom-atom mapping number, columns 61-63 of its atom line: CTfile Formats, V2000 atom block)
+    mapped[5] = mapped[5].slice(0, 60) + '  7' + mapped[5].slice(63);
+    const r = await flatten3D(mapped.join('\n'), engine);
+    expect(r.flattened).toBe(true);
+    const back = RDKit.get_mol(r.molblock);
+    try { expect(back.get_smiles()).toContain(':7]'); } finally { back.delete(); }
+  });
+
+  // the engine, with its CoordGen layout failing: by throwing, or by saying it failed and leaving the 3-D coordinates
+  const failingCoordGen = (how: 'throw' | 'false') => ({
+    get_mol: (s: string) => {
+      const m = RDKit.get_mol(s);
+      const own = m.set_new_coords.bind(m);
+      m.set_new_coords = (coordGen: boolean) => { if (!coordGen) return own(false); if (how === 'throw') throw new Error('CoordGen failed'); return false; };
+      return m;
+    },
+  });
+  for (const how of ['throw', 'false'] as const) {
+    it(`tries the other layout when CoordGen ${how === 'throw' ? 'throws' : 'fails'}`, async () => {
+      const r = (respond(failingCoordGen(how), { type: 'flatten3D', id: 1, molblock: alanine(1) }) as { molblock: string | null }).molblock;
+      expect(r).not.toBeNull();
+      // (laid out flat: the header says 2D, not the conformer's 3D)
+      expect(r!.split('\n')[1].slice(20, 22)).toBe('2D');
+      expect(drawnSmiles(r!)).toBe(canon('C[C@@H](C(=O)O)N'));
+    });
+  }
+});
+
+describe('second reviews of the #920 fixes', () => {
+  const L = () => canon('C[C@@H](C(=O)O)N'); // L-alanine: PubChem CID 5950
+
+  it('lays out a CR-only molfile on every path, not only when a file is opened', async () => {
+    const cr = alanine(1).replace(/\n/g, '\r');
+    // paste, the command line and Batch Convert hand the molfile to flatten3D itself
+    const r = await flatten3D(cr, engine);
+    expect(r).toMatchObject({ flattened: true, failed: false });
+    expect(drawnSmiles(r.molblock)).toBe(L());
+    const deps = { style: new Doc().style, smilesToMol: async () => null, molToSmiles: async () => null, flatten3D: engine.flatten3D };
+    const { items } = await readBatchFile('l.mol', new TextEncoder().encode(cr), deps);
+    expect(canon(canon(molfileToSave(items[0].doc, [...items[0].doc.atoms.keys()]).molblock))).toBe(L());
+    // CR-only with one LF at the very end, through a file open
+    const f = await flattenFile(alanine(1).trimEnd().replace(/\n/g, '\r') + '\n', 'mol', (m) => flatten3D(m, engine));
+    expect(f).toMatchObject({ flattened: 1, failed: 0 });
+    expect(drawnSmiles(f.text)).toBe(L());
+  });
+
+  it('the engine guard reads a CR-only molfile, and a V3000 bond continued on the next line', () => {
+    const cr = alanine(1).replace(/\n/g, '\r');
+    expect(graphOf(cr)).toEqual({ n: 7, edges: [[0, 1], [0, 2], [0, 3], [3, 4], [3, 5], [0, 6]] });
+    const v3 = ['x', '  test', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 2 1 0 0 0', 'M  V30 BEGIN ATOM',
+      'M  V30 1 C 0 0 0 0', 'M  V30 2 O 1.3 0 0 0', 'M  V30 END ATOM', 'M  V30 BEGIN BOND', 'M  V30 1 1 1 -', 'M  V30 2', 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END', ''].join('\n');
+    expect(graphOf(v3)).toEqual({ n: 2, edges: [[0, 1]] });
+  });
+
+  it('reads counts written to the left of their columns ("7  6  0 …")', () => {
+    const left = alanine(1).split('\n');
+    left[3] = '7  6 ' + left[3].slice(6);
+    expect(left[3].slice(0, 6)).toBe('7  6  ');
+    expect(is3D(left.join('\n'))).toBe(true);
+  });
+
+  it('keeps deuterium atoms ([2H]C([2H])O stays methanol-d2)', async () => {
+    // methanol-d2 with its two D atoms off the plane (V2000 M  ISO: atoms 3 and 4 are mass 2)
+    const mol = molfile('methanol-d2', [[0, 0, 0, 'C'], [1.43, 0, 0, 'O'], [-0.36, 1.03, 0, 'H'], [-0.36, -0.51, 0.89, 'H'], [-0.36, -0.51, -0.89, 'H']],
+      [[1, 2, 1], [1, 3, 1], [1, 4, 1], [1, 5, 1]], { extra: ['M  ISO  2   4   2   5   2'] });
+    const r = await flatten3D(mol, engine);
+    expect(r.flattened).toBe(true);
+    const back = RDKit.get_mol(r.molblock);
+    try { expect(canon(back.get_smiles())).toBe(canon('[2H]C([2H])O')); } finally { back.delete(); }
+  });
+
+  // an engine whose CoordGen layout fails (says so, or throws), counting the molecules it frees
+  const withCoordGen = (how: 'false' | 'throw') => {
+    const freed = { n: 0 };
+    const rdkit = {
+      get_mol: (s: string, o?: string) => {
+        const m = o === undefined ? RDKit.get_mol(s) : RDKit.get_mol(s, o);
+        const own = m.set_new_coords.bind(m), del = m.delete.bind(m);
+        m.set_new_coords = (coordGen: boolean) => { if (!coordGen) return own(false); if (how === 'throw') throw new Error('CoordGen failed'); return false; };
+        m.delete = () => { freed.n++; del(); };
+        return m;
+      },
+    };
+    return { rdkit, freed };
+  };
+
+  it('Clean Up\'s layouts leave out a layout the engine says failed', () => {
+    const { rdkit, freed } = withCoordGen('false');
+    const r = respond(rdkit, { type: 'layouts', id: 1, molblock: alanine(1) } as never) as { coords: [number, number][][] };
+    expect(r.coords).toHaveLength(1);
+    expect(freed.n).toBe(1);
+  });
+
+  it('a SMILES is laid out by the classic layout when CoordGen throws', () => {
+    const { rdkit, freed } = withCoordGen('throw');
+    const mb = smilesMolblock(rdkit, 'C[C@@H](C(=O)O)N');
+    expect(mb).toContain('M  END');
+    expect(drawnSmiles(mb!)).toBe(L());
+    expect(freed.n).toBe(1);
+  });
+});
+

@@ -40,6 +40,9 @@ import { besideIn, bothLive, type SplitPair } from './ui/split-screen';
 /** Design is a deck of one page (a TOC graphic, poster or diagram) with design tools. */
 export type Mode = 'drawing' | 'slides' | 'sheet' | 'document' | 'design' | 'si';
 
+/** How long opening a file waits for the same file's earlier open to finish before opening it anyway. */
+const OPEN_WAIT_MS = 30_000;
+
 export interface Tab {
   id: number;
   mode: Mode;
@@ -679,16 +682,42 @@ export class Workspace {
     return this.openBytes(f.bytes, f.name, f.ref);
   }
 
-  /** Open a file's contents (picked, dropped, or given) in a tab of its own. */
+  /** Files on disk being opened now (their tabs come once the file is read), by path. */
+  private opening = new Map<string, Promise<boolean>>();
+
+  /**
+   * Open a file's contents (picked, dropped, or given) in a tab of its own. The same file opened
+   * again while it is still being read (a sheet, a document, a 3-D molfile the engine lays out)
+   * waits for that and goes to its tab, so one file never gets two tabs.
+   */
   async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name): Promise<boolean> {
+    // (a workspace or an SI project opens others, and makes no tab of its own: not held)
+    const ext = extensionOf(file);
+    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file);
+    for (const [path, run] of this.opening) {
+      if (!samePath(path, ref.path)) continue;
+      // (waited for at most OPEN_WAIT_MS: an open that never ends doesn't hold every later one)
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const settled = await Promise.race([run.then(() => true, () => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); })]);
+      clearTimeout(timer);
+      return settled ? this.openBytes(bytes, name, ref, file) : this.openBytesNow(bytes, name, ref, file);
+    }
+    const run = this.openBytesNow(bytes, name, ref, file);
+    this.opening.set(ref.path, run);
+    try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
+  }
+
+  private async openBytesNow(bytes: Uint8Array, name: string, ref: FileRef, file: string): Promise<boolean> {
     // the same file again: go to its tab
     // (as the computer compares paths: on Windows, another spelling of the path in capitals is the same file)
-    const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
-    if (same) {
+    const alreadyOpen = (): boolean => {
+      const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
+      if (!same) return false;
       this.activate(same);
       if (same.dirty) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
       return true;
-    }
+    };
+    if (alreadyOpen()) return true;
     this.notTheFile = false;
     const ext = extensionOf(file);
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)

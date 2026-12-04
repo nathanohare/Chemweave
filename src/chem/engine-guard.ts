@@ -90,8 +90,25 @@ function connectedWithout(adj: number[][], a: number, b: number): boolean {
 
 /** A molfile or SMILES string's graph (null when it can't be read). */
 export function graphOf(input: string): Graph | null {
-  const molfile = /\n/.test(input) && /M {2}END|V[23]000/.test(input);
+  const molfile = /[\r\n]/.test(input) && /M {2}END|V[23]000/.test(input);
   return molfile ? molfileGraph(input) : smilesGraph(input);
+}
+
+/**
+ * A V3000 molfile's lines with each continued line joined to the next: a line ending in "-" goes on
+ * in the next "M  V30" line (BIOVIA CTfile Formats, V3000 general syntax).
+ */
+export function joinV3000(lines: string[]): string[] {
+  const joined: string[] = [];
+  let carry = '';
+  for (const l of lines) {
+    const body = carry ? carry + l.replace(/^M {2}V30 ?/, '') : l;
+    if (/^M {2}V30 .*-[ \t]*$/.test(l)) { carry = body.replace(/-[ \t]*$/, ''); continue; }
+    joined.push(body);
+    carry = '';
+  }
+  if (carry) joined.push(carry);
+  return joined;
 }
 
 /** A structure's atoms (0…n−1) and bonds, enough to bound the engine's walk. */
@@ -99,13 +116,13 @@ export interface Graph { n: number; edges: [number, number][] }
 
 /** The atoms and bonds of a V2000 or V3000 molfile; null when it can't be read this way. */
 export function molfileGraph(text: string): Graph | null {
-  const lines = text.split(/\r?\n/);
+  const lines = text.split(/\r\n?|\n/);
   const counts = lines[3] ?? '';
   if (/V3000/.test(counts)) {
     let n = 0;
     const edges: [number, number][] = [];
     let inBonds = false;
-    for (const l of lines) {
+    for (const l of joinV3000(lines)) {
       if (!l.startsWith('M  V30')) continue;
       const f = l.slice(6).trim().split(/\s+/);
       if (f[0] === 'COUNTS') n = Number(f[1]) || 0;
