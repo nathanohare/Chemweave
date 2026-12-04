@@ -1,0 +1,191 @@
+// @vitest-environment jsdom
+//
+// Chem4Word CML round trips (src/io/cml.ts): names kept per molecule, a singlet carbene, large documents.
+// Chemistry values, from outside sources:
+// - methylene (carbene) :CH2 has a singlet and a triplet state, spinMultiplicity 1 and 3 in the CML
+//   schema (xml-cml.org, atom attribute spinMultiplicity; IUPAC Gold Book, "carbene", "singlet state");
+// - imidazol-2-ylidene, an N-heterocyclic carbene: a ring carbon between two N with no hydrogen
+//   (Arduengo et al., J. Am. Chem. Soc. 1991, 113, 361);
+// - ethanol C2H6O (PubChem CID 702), nine atoms with its hydrogens.
+import { describe, it, expect } from 'vitest';
+import { readCml, writeCml } from '../src/io/cml';
+import type { Contents } from '../src/model';
+
+const NS = 'xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"';
+const doc = (body: string) => `<?xml version="1.0" encoding="utf-8"?><cml:cml ${NS}><c4w:customXmlPartGuid>g1</c4w:customXmlPartGuid>${body}</cml:cml>`;
+const atom = (id: number, z: number, x: number, y: number, more: object = {}) => ({ id, x, y, z, label: null, charge: 0, isotope: 0, just: 'auto', ...more });
+const bond = (id: number, a1: number, a2: number, order = 1, display = 'solid') => ({ id, a1, a2, order, display, dpos: 'auto' });
+const contents = (atoms: object[], bonds: object[]) => ({ atoms, bonds, captions: [], arrows: [], shapes: [] } as unknown as Contents);
+const namesIn = (text: string) => [...text.matchAll(/<cml:molecule id="m\d+">((?:<cml:(?:name|label)[^>]*>[^<]*<\/cml:(?:name|label)>)*)/g)].map((m) => m[1].replace(/<[^>]*>/g, '') || null);
+
+/** A chiral centre with four neighbors, the wedge on the first or the second (mirror images), at an offset. */
+const centre = (dx: number, wedgeFirst: boolean) => contents(
+  [atom(1, 6, dx, 0), atom(2, 6, dx - 20, 0), atom(3, 8, dx, 20), atom(4, 6, dx + 20, 0), atom(5, 9, dx, -20)],
+  [bond(10, 1, 2, 1, wedgeFirst ? 'wedge' : 'solid'), bond(11, 1, 3, 1, wedgeFirst ? 'solid' : 'wedge'), bond(12, 1, 4), bond(13, 1, 5)]);
+const merge = (a: Contents, b: Contents): Contents => {
+  const off = 100;
+  return contents([...a.atoms, ...b.atoms.map((x) => ({ ...x, id: x.id + off }))], [...a.bonds, ...b.bonds.map((x) => ({ ...x, id: x.id + off, a1: x.a1 + off, a2: x.a2 + off }))]);
+};
+const withNames = (...n: string[]) => doc(n.map((s, i) => `<cml:molecule id="m${i + 1}"><cml:name>${s}</cml:name><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0"/></cml:atomArray></cml:molecule>`).join(''));
+
+describe('CML names and labels per molecule', () => {
+  it('keeps each stereoisomer\'s own name through a write and read back', () => {
+    const c = merge(centre(0, true), centre(500, false));
+    const first = writeCml(c, 'g1');
+    // Chem4Word's names go in beside each molecule
+    const named = first.replace(/<cml:molecule id="m1">/, '<cml:molecule id="m1"><cml:name>(R)-form</cml:name>').replace(/<cml:molecule id="m2">/, '<cml:molecule id="m2"><cml:name>(S)-form</cml:name>');
+    expect(namesIn(writeCml(readCml(named)!, 'g1', named))).toEqual(['(R)-form', '(S)-form']);
+    // the molecules in the other order in the drawing: each name follows its own molecule
+    const swapped = writeCml(merge(centre(0, false), centre(500, true)), 'g1', named);
+    expect(namesIn(swapped)).toEqual(['(S)-form', '(R)-form']);
+  });
+  it('keeps the label of each of two identical molecules, in order', () => {
+    const one = contents([atom(1, 6, 0, 0), atom(2, 8, 20, 0)], [bond(3, 1, 2)]);
+    const c = merge(one, one);
+    const old = writeCml(c, 'g1').replace('<cml:molecule id="m1">', '<cml:molecule id="m1"><cml:label>first</cml:label>').replace('<cml:molecule id="m2">', '<cml:molecule id="m2"><cml:label>second</cml:label>');
+    expect(namesIn(writeCml(readCml(old)!, 'g1', old))).toEqual(['first', 'second']);
+    // a molecule added later takes no label from them
+    const three = writeCml(merge(c, one).atoms.length ? contents([...c.atoms, atom(201, 6, 800, 0), atom(202, 8, 820, 0)], [...c.bonds, bond(203, 201, 202)]) : c, 'g1', old);
+    expect(namesIn(three)).toEqual(['first', 'second', null]);
+  });
+});
+
+describe('CML spin states', () => {
+  it('reads a singlet carbene back as a singlet', () => {
+    const c = contents([atom(1, 6, 0, 0, { radical: 'singlet' })], []);
+    const text = writeCml(c, 'g1');
+    expect(text).toContain('spinMultiplicity="1"');
+    expect(readCml(text)!.atoms[0].radical).toBe('singlet');
+  });
+  it('reads a triplet carbene and an ordinary carbon with a stated singlet spin of one electron pair as before', () => {
+    expect(readCml(writeCml(contents([atom(1, 6, 0, 0, { radical: 'triplet' })], []), 'g1'))!.atoms[0].radical).toBe('triplet');
+    const plain = readCml(doc('<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="O" x2="20" y2="0" spinMultiplicity="1"/></cml:atomArray><cml:bondArray><cml:bond atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule>'))!;
+    expect(plain.atoms[1].radical).toBeUndefined();
+  });
+});
+
+describe('CML singlet carbenes, only where the valences say so', () => {
+  const one = (h: number, extra = '') => doc(`<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1" hydrogenCount="${h}"${extra}/></cml:atomArray></cml:molecule>`);
+  it('does not read spinMultiplicity 1 as a singlet on a carbon with one hydrogen, or a charged one', () => {
+    // :CH2 uses two valences with its pair (IUPAC Gold Book, "carbene"); CH with spin 1 is an ordinary carbon's mark, not a carbene
+    expect(readCml(one(2))!.atoms[0].radical).toBe('singlet');
+    expect(readCml(one(1))!.atoms[0].radical).toBeUndefined();
+    expect(readCml(one(2, ' formalCharge="1"'))!.atoms[0].radical).toBeUndefined();
+  });
+  it('keeps an N-heterocyclic carbene carbon drawn with aromatic bonds a singlet through a write and read back', () => {
+    // imidazol-2-ylidene: C2 between two N in a five-membered ring, a carbene with no hydrogen (Arduengo, J. Am. Chem. Soc. 1991, 113, 361)
+    const ring = [atom(1, 6, 0, 0, { radical: 'singlet' }), atom(2, 7, 20, 10), atom(3, 6, 12, 30), atom(4, 6, -12, 30), atom(5, 7, -20, 10)];
+    const c = contents(ring, [bond(11, 1, 2, 1.5), bond(12, 2, 3, 1.5), bond(13, 3, 4, 1.5), bond(14, 4, 5, 1.5), bond(15, 5, 1, 1.5)]);
+    expect(readCml(writeCml(c, 'g1'))!.atoms.find((a) => a.x === 0 && a.y === 0)!.radical).toBe('singlet');
+  });
+  it('reads a singlet in a plain CML file (the app\'s other CML reader) only on a carbon with two valences', async () => {
+    const { readScene } = await import('../src/io/chem-formats');
+    const atomsOf = (text: string) => readScene('cml', text)!.mols[0].atoms;
+    const cml = (h: number) => `<cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1" hydrogenCount="${h}"/></atomArray></molecule></cml>`;
+    expect(atomsOf(cml(2))[0].rad).toBe(1);
+    expect(atomsOf(cml(1))[0].rad).toBeUndefined();
+    // imidazol-2-ylidene drawn with aromatic bonds: the carbene carbon (no hydrogen, two aromatic bonds) is a singlet, an aromatic CH is not
+    const ring = (h: number) => `<cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1" hydrogenCount="${h}"/><atom id="a2" elementType="N" x2="20" y2="10"/><atom id="a3" elementType="C" x2="12" y2="30"/><atom id="a4" elementType="C" x2="-12" y2="30"/><atom id="a5" elementType="N" x2="-20" y2="10"/></atomArray><bondArray>`
+      + ['a1 a2', 'a2 a3', 'a3 a4', 'a4 a5', 'a5 a1'].map((r) => `<bond atomRefs2="${r}" order="A"/>`).join('') + '</bondArray></molecule></cml>';
+    expect(atomsOf(ring(0))[0].rad).toBe(1);
+    expect(atomsOf(ring(1))[0].rad).toBeUndefined();
+  });
+});
+
+describe('CML large documents', () => {
+  it('writes and reads two thousand molecules within a few seconds', () => {
+    const n = 2000;
+    const atoms: object[] = [], bonds: object[] = [];
+    for (let i = 0; i < n; i++) { atoms.push(atom(2 * i + 1, 6, i * 40, 0), atom(2 * i + 2, 8, i * 40 + 20, 0)); bonds.push(bond(100000 + i, 2 * i + 1, 2 * i + 2)); }
+    const c = contents(atoms, bonds);
+    const t0 = performance.now();
+    const old = writeCml(c, 'g1');
+    const back = readCml(old)!;
+    const again = writeCml(back, 'g1', old);
+    const ms = performance.now() - t0;
+    expect(back.atoms.length).toBe(2 * n);
+    expect(again.split('<cml:molecule ').length - 1).toBe(n);
+    expect(ms).toBeLessThan(4000);
+  });
+  it('writes one large molecule of twelve thousand atoms over its earlier CML within a few seconds', () => {
+    const n = 12000;
+    const atoms = Array.from({ length: n }, (_, i) => `<cml:atom id="a${i}" elementType="C" x2="${i * 20}" y2="0"/>`).join('');
+    const bonds = Array.from({ length: n - 1 }, (_, i) => `<cml:bond atomRefs2="a${i} a${i + 1}" order="S"/>`).join('');
+    const old = doc(`<cml:molecule id="m1"><cml:atomArray>${atoms}</cml:atomArray><cml:bondArray>${bonds}</cml:bondArray></cml:molecule>`);
+    const c = readCml(old)!;
+    const t0 = performance.now();
+    const out = writeCml(c, 'g1', old);
+    expect(performance.now() - t0).toBeLessThan(4000);
+    expect(out.split('<cml:atom ').length - 1).toBe(n);
+  }, 60000);
+  it('keeps names for a document of many identical molecules', () => {
+    const n = 3000;
+    const body = Array.from({ length: n }, (_, i) => `<cml:molecule id="m${i + 1}"><cml:name>n${i}</cml:name><cml:atomArray><cml:atom id="a1" elementType="C" x2="${i * 40}" y2="0"/></cml:atomArray></cml:molecule>`).join('');
+    const old = doc(body);
+    const t0 = performance.now();
+    const out = writeCml(readCml(old)!, 'g1', old);
+    expect(performance.now() - t0).toBeLessThan(4000);
+    expect(namesIn(out).slice(0, 3)).toEqual(['n0', 'n1', 'n2']);
+    expect(namesIn(out)[n - 1]).toBe(`n${n - 1}`);
+  });
+});
+
+// ---- command line: SD records with data fields ----
+// Ethanol C2H6O, nine atoms (PubChem CID 702: 2 C, 6 H, 1 O). The hydrogens are listed first, so
+// taking them out or moving them last would renumber every atom. Data fields numbered by atom are
+// written in several layouts; the values are made up, only the atoms they are numbered by matter.
+const ETHANOL_ATOMS: [number, number, number, string][] = [
+  [2.6, 1.9, 0.3, 'H'], [2.05, 1.35, 0.2, 'O'], [1.52, 0, 0, 'C'], [0, 0, 0.1, 'C'],
+  [1.9, -0.5, 0.9, 'H'], [1.9, -0.5, -0.9, 'H'], [-0.4, 1.0, 0.2, 'H'], [-0.4, -0.5, 0.9, 'H'], [-0.4, -0.5, -0.8, 'H'],
+];
+const ETHANOL_BONDS = [[1, 2], [2, 3], [3, 4], [3, 5], [3, 6], [4, 7], [4, 8], [4, 9]];
+const ethanolSd = (fields: string, dim = '3D') => ['ethanol', `  test              ${dim}`, '', `${String(ETHANOL_ATOMS.length).padStart(3)}${String(ETHANOL_BONDS.length).padStart(3)}  0  0  0  0  0  0  0  0999 V2000`,
+  ...ETHANOL_ATOMS.map(([x, y, z, s]) => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}${(dim === '3D' ? z : 0).toFixed(4).padStart(10)} ${s.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
+  ...ETHANOL_BONDS.map(([a, b]) => `${String(a).padStart(3)}${String(b).padStart(3)}  1  0`), 'M  END', fields, '$$$$', ''].join('\n');
+const elementsOf = (record: string) => { const n = Number(record.split('\n')[3].slice(0, 3)); return record.split('\n').slice(4, 4 + n).map((l) => l.slice(31, 34).trim()); };
+const bytes = (t: string) => new TextEncoder().encode(t);
+const FIELD_SETS: Record<string, string> = {
+  'dense, numbered': '> <PARTIAL_CHARGES>\n9\n' + ETHANOL_ATOMS.map((_, i) => `${i + 1} 0.${i + 1}`).join('\n') + '\n\n> <CAS>\n64-17-5\n',
+  // PubChem-style: the count is the rows listed, not the atoms, and atoms with no row are skipped
+  'sparse, count of rows': '> <PUBCHEM_MMFF94_PARTIAL_CHARGES>\n3\n2 -0.7\n3 0.1\n9 0.04\n',
+  'rows out of order': '> <Q>\n9\n' + [9, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => `${i} 0.${i}`).join('\n') + '\n',
+  'nine lines of text': '> <SYNONYMS>\n' + ['ethanol', 'ethyl alcohol', 'grain alcohol', 'EtOH', 'methylcarbinol', 'hydroxyethane', 'ethyl hydrate', 'drinking alcohol', 'spirits'].join('\n') + '\n',
+  'one line of numbers': '> <Q>\n0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1\n',
+};
+
+describe('command line: SD records with data fields', () => {
+  for (const [what, fields] of Object.entries(FIELD_SETS)) {
+    it(`writes the record's atoms in the record's order and the fields as read (${what})`, async () => {
+      const { readDrawings, sdFile } = await import('../src/cli/ops');
+      const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(fields)));
+      const w = sdFile(drawings);
+      expect(elementsOf(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+      expect((w.data as string).split('M  END\n')[1]).toBe(fields + '\n$$$$\n');
+      expect(w.notes).toEqual([]);
+    });
+  }
+  it('keeps the numbering of a flat record with explicit hydrogens too', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'], '2D')));
+    expect(elementsOf(sdFile(drawings).data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+  });
+  it('draws the record as before for other outputs: no hydrogens gained', async () => {
+    const { readDrawings, writeDrawing } = await import('../src/cli/ops');
+    const withFields = (await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])))).drawings[0];
+    const without = (await readDrawings('e.sdf', bytes(ethanolSd('')))).drawings[0];
+    expect(withFields.doc.atoms.size).toBe(3);
+    for (const fmt of ['svg', 'cdxml', 'mol'] as const) {
+      const a = (await writeDrawing(withFields, fmt)).data, b = (await writeDrawing(without, fmt)).data;
+      expect(a).toEqual(b);
+    }
+  });
+  it('says so when the drawing changed and the atoms cannot be kept in the record\'s order', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
+    const hydrogen = [...drawings[0].doc.atoms.values()].find((a) => a.z === 1) ?? [...drawings[0].doc.atoms.values()][0];
+    drawings[0].doc.begin('Delete'); drawings[0].doc.removeAtom(hydrogen.id); drawings[0].doc.commit();
+    const w = sdFile(drawings);
+    expect(w.notes.join(' ')).toMatch(/numbered by atom may no longer match/);
+    expect((w.data as string).split('M  END\n')[1]).toBe(FIELD_SETS['dense, numbered'] + '\n$$$$\n');
+  });
+});

@@ -247,7 +247,20 @@ export class OutlineView {
     }
     const caret = body.selectionStart, collapsed = caret === body.selectionEnd;
     const moved = lines.map((l) => (e.shiftKey ? l.replace(/^\t/, '') : `\t${l}`)).join('\n');
-    body.value = v.slice(0, start) + moved + v.slice(end);
+    // each line keeps its own words' looks (subscripts, bold), its tab added or taken off before them
+    const all = body.charLooks;
+    const looks = all.slice(0, start);
+    let p = start;
+    lines.forEach((l, k) => {
+      if (k) looks.push(all[p++] ?? {});
+      if (e.shiftKey && l.startsWith('\t')) p++;
+      else if (!e.shiftKey) looks.push({});
+      const n = e.shiftKey && l.startsWith('\t') ? l.length - 1 : l.length;
+      for (let q = 0; q < n; q++) looks.push(all[p + q] ?? {});
+      p += n;
+    });
+    for (let q = end; q < all.length; q++) looks.push(all[q]);
+    body.setValueLooks(v.slice(0, start) + moved + v.slice(end), looks);
     // the caret moves with its line's text; several lines stay picked
     if (collapsed && lines.length === 1) { const p = Math.max(start, caret + moved.length - (end - start)); body.setSelectionRange(p, p); }
     else body.setSelectionRange(start, start + moved.length);

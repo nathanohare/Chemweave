@@ -230,9 +230,17 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   const p = k + (constant ? 1 : 0);
   // design matrix columns: the x's, then a column of ones
   const col = (j: number, i: number): number => (j < k ? xs[i][j] : 1);
-  // centred data when there is a constant keeps the sums well conditioned
-  const my = constant ? y.reduce((s, v) => s + v, 0) / n : 0;
-  const mx = Array.from({ length: k }, (_, j) => (constant ? xs.reduce((s, r) => s + r[j], 0) / n : 0));
+  // centred data when there is a constant keeps the sums well conditioned; the means are taken
+  // from the first value on (a sum of values near 1E15 is not exact, their differences are)
+  const meanOf = (at: (i: number) => number): number => {
+    if (!n) return 0;
+    const first = at(0);
+    let d = 0;
+    for (let i = 1; i < n; i++) d += at(i) - first;
+    return first + d / n;
+  };
+  const my = constant ? meanOf((i) => y[i]) : 0;
+  const mx = Array.from({ length: k }, (_, j) => (constant ? meanOf((i) => xs[i][j]) : 0));
   const X = (j: number, i: number) => xs[i][j] - mx[j];
   // normal equations of the centred x's (the intercept follows from the means)
   const A: number[][] = Array.from({ length: k }, (_, a) => Array.from({ length: k }, (_, b) => { let s = 0; for (let i = 0; i < n; i++) s += X(a, i) * X(b, i); return s; }));
@@ -243,11 +251,20 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   const dropped = new Array<boolean>(k).fill(false);
   // a column is collinear when what is left of it, once the columns before it are taken out, is
   // a vanishing part of its own sum of squares (judged against itself, not the largest column:
-  // time in seconds beside its cube differ by 1e14 in scale and are still independent); and a
-  // column that doesn't vary (every x 0.1) is one when its spread is nothing beside its size
-  const raw = Array.from({ length: k }, (_, j) => xs.reduce((s, r) => s + r[j] * r[j], 0));
+  // time in seconds beside its cube differ by 1e14 in scale and are still independent); and, with
+  // an intercept, a column that doesn't vary is one: its values differ by no more than rounding
+  // does (a few steps between neighbouring numbers of its size, or 1E-15 where values are small:
+  // 1.0001 - 1 is not 0.0001 to better than that). A column that varies a little round a large
+  // value (1E14 + 0, 1, 2…) is still a column.
+  const ulp = (a: number): number => (a > 0 ? 2 ** (Math.floor(Math.log2(a)) - 52) : 0);
+  const constantColumn = (j: number): boolean => {
+    if (!constant) return false;
+    let lo = Infinity, hi = -Infinity, big = 0;
+    for (let i = 0; i < n; i++) { const v = xs[i][j]; if (v < lo) lo = v; if (v > hi) hi = v; big = Math.max(big, Math.abs(v)); }
+    return hi - lo <= Math.max(8 * ulp(big), 1e-15);
+  };
   for (let c = 0; c < k; c++) {
-    if (!(A[c][c] > 1e-24 * raw[c]) || Math.abs(M[c][c]) <= 1e-12 * A[c][c]) { dropped[c] = true; continue; }
+    if (!(A[c][c] > 0) || constantColumn(c) || Math.abs(M[c][c]) <= 1e-12 * A[c][c]) { dropped[c] = true; continue; }
     const piv = M[c][c];
     for (let j = 0; j < k; j++) { M[c][j] /= piv; inv[c][j] /= piv; }
     for (let r = 0; r < k; r++) {

@@ -56,6 +56,22 @@ export function gridOf(ms: ModelSheet, sheet: string): Grid | null {
     if (m.formula) refsOf(m.formula);
   }
   for (const c of ms.chemCols) cols.add(c);
+  // (rules left out of Excel's copy for their chemistry: their ends, so they move with their cells;
+  // whole columns and whole rows stay whole)
+  const ends = (r: { r1: number; c1: number; r2: number; c2: number }) => {
+    if (!(r.r1 === 0 && r.r2 >= MAX_ROWS - 1)) { rows.add(r.r1); rows.add(r.r2); }
+    if (!(r.c1 === 0 && r.c2 >= MAX_COLS - 1)) { cols.add(r.c1); cols.add(r.c2); }
+  };
+  const out = new Set(ms.cfLeftOut ?? []);
+  for (const cf of ms.condFormats ?? []) {
+    if (!out.has(cf.id)) continue;
+    cf.ranges.forEach(ends);
+    if (cf.rule.kind === 'formula') refsOf(cf.rule.formula.startsWith('=') ? cf.rule.formula : '=' + cf.rule.formula);
+  }
+  for (const v of ms.validationsLeftOut ?? []) {
+    v.ranges.forEach(ends);
+    for (const t of [v.value1, v.value2]) if (t && (t.trim().startsWith('=') || v.kind === 'custom')) refsOf('=' + t.trim().replace(/^=/, ''));
+  }
   if (ms.filter) {
     // (its first and last rows, so rows put in or taken out inside it in Excel move its end too)
     rows.add(ms.filter.range.r1);
@@ -312,10 +328,26 @@ export function restoreSheet(
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });
       // the array it spilled was saved as values: the formula fills those cells again
+      // (only a cell holding one of the values saved there, whichever place it is in now, so a sort or a
+      // row put in among them in Excel still lets the formula fill them: a value that isn't one of them
+      // was typed in Excel, and is kept, blocking the spill as it would in Excel, the maintainer's decision)
       if (x.spill) {
-        for (let r = p.r; r <= p.r + x.spill[0] - x.r; r++) for (let c = p.c; c <= p.c + x.spill[1] - x.c; c++) {
+        const left = new Map<string, number>();
+        for (const w of x.spillWrote ?? []) if (w !== null && w !== '') left.set(valueKey(w), (left.get(valueKey(w)) ?? 0) + 1);
+        // down and across to where the block's last cell is now (rows put in among them move it)
+        const r2 = Math.max(p.r + x.spill[0] - x.r, m.row(x.spill[0]) ?? 0), c2 = Math.max(p.c + x.spill[1] - x.c, m.col(x.spill[1]) ?? 0);
+        for (let r = p.r; r <= r2; r++) for (let c = p.c; c <= c2; c++) {
           const y = s.cell(r, c);
-          if ((r !== p.r || c !== p.c) && y?.input && !y.input.startsWith('=')) s.setCell(r, c, { style: y.style });
+          if ((r === p.r && c === p.c) || !y?.input || y.input.startsWith('=')) continue;
+          // (a file saved before the values were noted has no list: those cells are cleared, as they were)
+          if (x.spillWrote) {
+            const v = raw.get(keyOf(r, c)) ?? null;
+            const key = v === null || v === '' ? '' : valueKey(v);
+            const n = left.get(key) ?? 0;
+            if (!n) continue;
+            left.set(key, n - 1);
+          }
+          s.setCell(r, c, { style: y.style });
         }
       }
     } else s.setCell(p.r, p.c, { ...cur, style });

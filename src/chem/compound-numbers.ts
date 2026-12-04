@@ -78,7 +78,17 @@ export function idText(style: IdStyle, start: number, k: number, prefix = '', su
 
 /** Where to start, read from what was typed: 3, c or iii (as fits the style). */
 export function parseIdStart(text: string, style: IdStyle): number | null {
-  const t = text.trim();
+  const n = idStart(text.trim(), style);
+  // (a number past a billion isn't a start: far past it, counting on is no longer exact, two
+  // compounds getting one ID, and at 310 digits it never ends; nor is a roman numeral past MMMCMXCIX)
+  if (n === null || !Number.isSafeInteger(n) || n > ID_START_MOST) return null;
+  return (style === 'roman' || style === 'ROMAN') && n > ROMAN_MOST ? null : n;
+}
+/** The largest place Number Compounds starts counting from: start + count stays exact far beyond it. */
+export const ID_START_MOST = 1e9;
+/** The largest roman numeral written with the usual seven letters: MMMCMXCIX. */
+export const ROMAN_MOST = 3999;
+function idStart(t: string, style: IdStyle): number | null {
   if (/^\d+$/.test(t)) return Number(t);
   if (style === 'roman' || style === 'ROMAN') return fromRoman(t);
   if ((style === 'lower' || style === 'upper') && /^[a-z]+$/i.test(t)) {
@@ -92,6 +102,8 @@ export function parseIdStart(text: string, style: IdStyle): number | null {
 export interface NumberPlan {
   /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre). */
   labels: { item: Item; text: string; caption?: number; at: Vec }[];
+  /** The last number counted to (start, plus one for each new ID after the first). */
+  last: number;
 }
 
 /** The numbers to give the structures among `atoms` (all of them when empty). */
@@ -156,7 +168,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     if (text === undefined) { text = fresh(); if (k) given.set(k, text); }
     out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: it.box.y2 + 0.3 * bond } });
   }
-  return { labels: out };
+  return { labels: out, last: opts.start + Math.max(0, next - 1) };
 }
 
 /**
@@ -192,11 +204,11 @@ export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promi
  * it is, so each group is given a number, shared by all the structures keyed together and written
  * as its "*" atom's isotope ([1*], [2*]): a structure with R1 is then not the same as one with R2,
  * while copies, and the same group written in another label (OR1 and O–R1), still are.
+ * `genericKeys`: shared by calls whose keys are compared (two drawings), so R1 is the same number in both.
  */
-export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols): Promise<Map<number, string>> {
+export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols, genericKeys = new Map<string, number>()): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   const list = [...frags].filter((f) => f.size);
-  const genericKeys = new Map<string, number>();
   const mols = list.map((f) => { const ex = toMolfile(doc, f, '', { genericKeys }); return { molblock: ex.molblock, map: ex.map }; });
   if (!mols.length) return out;
   const res = await analyze(mols).catch(() => null);
@@ -221,4 +233,42 @@ export function nextNumber(doc: Doc, m: Measure): number {
     for (const c of caps) { const k = labelNumber(plainText(doc.captions.get(c.caption!)!.runs)); if (k !== null) max = Math.max(max, k); }
   }
   return max + 1;
+}
+
+/** Each compound label in a drawing with the structures (their atoms) it is under; captions marked to ignore warnings are left out. */
+function labelledStructures(doc: Doc, m: Measure): Map<string, number[][]> {
+  const out = new Map<string, number[][]>();
+  for (const [it, caps] of labelsOf(schemeItems(doc, m), new Set(), doc, doc.style.bondLength)) {
+    for (const c of caps) {
+      const cap = c.caption === undefined ? undefined : doc.captions.get(c.caption);
+      const text = cap && !cap.ignoreWarnings ? plainText(cap.runs).trim() : '';
+      // (only labels with a compound number, 2, 2a or (±)-2: a short caption such as "Me" or "rt" is no label to warn about)
+      if (text && labelNumber(text) !== null && it.atoms.length) out.set(text, [...(out.get(text) ?? []), it.atoms]);
+    }
+  }
+  return out;
+}
+
+/**
+ * The compound labels a drawing about to be pasted (`src`, measured with `mSrc`) shares with the drawing it goes into
+ * where the structures under them are different compounds (their keys, structureKeys, differ), in
+ * the pasted drawing's order. A label under the same compound on both sides is fine; a structure
+ * that can't be read is left out rather than guessed at.
+ */
+export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: Measure, analyze: AnalyzeMols): Promise<string[]> {
+  // (the pasted drawing first: most pastes carry no labels, and the drawing here isn't looked at then)
+  const pasted = labelledStructures(src, mSrc);
+  if (!pasted.size) return [];
+  const here = labelledStructures(doc, m);
+  const shared = [...pasted.keys()].filter((t) => here.has(t));
+  if (!shared.length) return [];
+  const frags = (side: Map<string, number[][]>) => shared.flatMap((t) => side.get(t)!).map((atoms) => new Set(atoms));
+  // (one numbering of R groups for both, so R1 here and R1 pasted are the same group)
+  const generic = new Map<string, number>();
+  const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic), structureKeys(src, frags(pasted), analyze, generic)]);
+  return shared.filter((t) => {
+    const a = new Set(here.get(t)!.map((s) => hereKeys.get(s[0])).filter(Boolean));
+    const b = pasted.get(t)!.map((s) => pastedKeys.get(s[0])).filter(Boolean);
+    return a.size > 0 && b.some((k) => !a.has(k));
+  });
 }

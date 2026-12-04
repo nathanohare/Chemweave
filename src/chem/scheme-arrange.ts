@@ -8,7 +8,7 @@ import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { arrowFrame, inFrame, interpretArrow, isReactionArrow, isStep, itemFinder, schemeItems, type Item } from './reaction';
+import { arrowFrame, inFrame, interpretArrow, isStep, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
 import { labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { arrowMid, sweepThrough } from '../objects';
@@ -109,7 +109,8 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   // the steps of the selected arrows
   const steps: { arrow: Arrow; roles: StepRoles }[] = [];
   for (const r of doc.arrows.values()) {
-    if (!(all || scope.arrows.has(r.id)) || !isReactionArrow(r)) continue;
+    // (an arrow of a chart drawn in a frame, an energy or MO diagram's axis, is not a step)
+    if (!(all || scope.arrows.has(r.id)) || !isStepArrow(doc, r)) continue;
     // roles kept with the arrow (by hand, by an earlier arrangement or tidy, or from the file) stay,
     // as long as what they name is still there, so a scheme can be rearranged again and again
     // (roles that lost what they named, as a step saved in a picture of its own, are worked out again from where things are)

@@ -1,0 +1,3 @@
+Fixed: Canvas: pasting the text of an SD file with several structures pastes them all side by side (up to 100, saying how to get the rest and how many records could not be read), not only the first.
+Fixed: NMR: two groups of hydrogens that differ only in a nearby isotope label (the two CH₂ of FCH₂CH₂¹⁸F) now get rows and multiplets of their own, so each gets its own couplings whatever order the atoms were drawn in.
+Under the hood: the check that files are unpacked only within size limits now takes a name filter as a size check only in the zip readers that add up and check the sizes first, and counts each of their other unpacking calls.

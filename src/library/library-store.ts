@@ -14,6 +14,11 @@ export interface LibraryPlace {
   read(): Promise<string | null>;
   write(text: string): Promise<void>;
   readFile(name: string): Promise<Uint8Array | null>;
+  /**
+   * As readFile, but null only when there is no such file: one that is there but can't be read
+   * (locked, a cloud file not downloaded) throws. Without it, readFile is taken to throw so.
+   */
+  findFile?(name: string): Promise<Uint8Array | null>;
   writeFile(name: string, data: Uint8Array): Promise<void>;
   /** Delete an attachment (a PDF taken off its reference). */
   removeFile(name: string): Promise<void>;
@@ -72,6 +77,14 @@ export function storePlace(store: KeepStore): LibraryPlace {
     read: () => getText(store, 'library/library.json'),
     write: (text) => putText(store, 'library/library.json', text),
     readFile: async (name) => (isAttachmentName(name) ? store.get(`library/attachments/${name}`) : null),
+    // (the desktop app's store reads a file it can't read as missing: whether it is there is asked on its own, so it throws then)
+    async findFile(name) {
+      if (!isAttachmentName(name)) return null;
+      if (isTauri() && !(await invoke<boolean>('path_found', { path: joinPath(joinPath(joinPath(await store.where(), 'library'), 'attachments'), name) }))) return null;
+      const got = await store.get(`library/attachments/${name}`);
+      if (!got && isTauri()) throw new Error(`${name} is in your library's folder but could not be read`);
+      return got;
+    },
     writeFile: async (name, data) => store.put(`library/attachments/${attachment(name)}`, data),
     removeFile: async (name) => { if (isAttachmentName(name)) await store.remove(`library/attachments/${name}`); },
     where: async () => `${await store.where()} (library)`,
@@ -98,6 +111,13 @@ export function folderPlace(folder: string): LibraryPlace {
       if (!isAttachmentName(name)) return null;
       try { return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path: joinPath(pdfs, name) })); } catch { return null; }
     },
+    async findFile(name) {
+      if (!isAttachmentName(name)) return null;
+      const path = joinPath(pdfs, name);
+      // (a folder that can't be looked at, a share gone or one it may not read, throws: it is not "no file")
+      if (!(await invoke<boolean>('path_found', { path }))) return null;
+      return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path }));
+    },
     async writeFile(name, data) {
       const path = joinPath(pdfs, attachment(name));
       await invoke('make_folder', { path: pdfs });
@@ -108,6 +128,13 @@ export function folderPlace(folder: string): LibraryPlace {
     where: async () => file,
     filePath: async (name) => (isPdfName(name) ? joinPath(pdfs, name) : null),
   };
+}
+
+/** Whether `part` is the first part of `whole` (or all of it). */
+function isStartOf(part: Uint8Array, whole: Uint8Array): boolean {
+  if (part.length > whole.length) return false;
+  for (let i = 0; i < part.length; i++) if (part[i] !== whole[i]) return false;
+  return true;
 }
 
 /** Where this computer keeps its library: the app's store, or a folder (kept in the app's store, as it belongs to this computer). */
@@ -177,10 +204,38 @@ export class Library {
     this.tell();
   }
 
-  /** Keep it somewhere else from now on: what is there is merged with what is here. */
+  /**
+   * Keep it somewhere else from now on: what is there is merged with what is here, and the PDFs
+   * attached here are copied there. The PDFs here are never deleted. A PDF already there is kept
+   * when it is the same file, or a whole PDF of its own (another computer's copy for the same
+   * reference); an empty one, or the start of this one (a copy cut short), is written over. If a PDF
+   * here can't be read, one there can't be read, or one can't be written, the library stays where
+   * it was and this rejects, saying which.
+   */
   async moveTo(place: LibraryPlace): Promise<void> {
     await this.flush();
     await this.load();
+    const from = this.place;
+    const find = (p: LibraryPlace, name: string) => (p.findFile ? p.findFile(name) : p.readFile(name));
+    const failed: string[] = [];
+    const names = new Set(this.data.references.map((r) => r.pdf).filter(isAttachmentName));
+    for (const name of names) {
+      try {
+        const bytes = await find(from, name);
+        // (one not here already is not lost by the move)
+        if (!bytes) continue;
+        const there = await find(place, name);
+        if (there && there.length && !isStartOf(there, bytes)) continue;
+        if (there && there.length === bytes.length) continue;
+        await place.writeFile(name, bytes);
+      } catch {
+        failed.push(name);
+      }
+    }
+    if (failed.length) {
+      const list = failed.slice(0, 5).join(', ') + (failed.length > 5 ? ` and ${failed.length - 5} more` : '');
+      throw new Error(`Your library was not moved, because ${failed.length === 1 ? 'a PDF' : `${failed.length} PDFs`} could not be copied to the new place (${list}): a PDF that can't be read here, a file of the same name there that can't be read, or a folder that can't be written stops the move. It is still kept where it was, with all its PDFs.`);
+    }
     this.place = place;
     let there = emptyLibrary();
     try { there = parseLibrary(await place.read()); } catch { /* a new place */ }

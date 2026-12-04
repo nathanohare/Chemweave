@@ -7,7 +7,22 @@ import { cfbStreams, isCfb } from './cfb';
 /** Points to English Metric Units, Office's measure (12,700 to the point). */
 export const EMU = 12700;
 export const emu = (pt: number): number => Math.round(pt * EMU);
-export const fromEmu = (v: string | number | null | undefined): number => Number(v ?? 0) / EMU;
+export const fromEmu = (v: string | number | null | undefined): number => emuOf(v) / EMU;
+
+/** EMU per unit of a universal measure (ECMA-376 Part 1, 22.9.2.15 ST_UniversalMeasure). */
+const PER_UNIT: Record<string, number> = { mm: 36000, cm: 360000, in: 914400, pt: 12700, pc: 152400, pi: 152400 };
+
+/**
+ * A coordinate or length in EMU: a whole number of them, or a universal measure ("2.5in",
+ * "12pt"), as ECMA-376's Strict schema allows for ST_Coordinate (Part 1, 20.1.10.16; other
+ * programs may write it in any file), though PowerPoint writes EMU. NaN for anything else.
+ */
+export function emuOf(v: string | number | null | undefined): number {
+  if (typeof v === 'number') return v;
+  const t = (v ?? '0').trim();
+  const m = /^(-?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/.exec(t);
+  return m ? Math.round(Number(m[1]) * PER_UNIT[m[2]]) : Number(t);
+}
 
 export const NS = {
   a: 'http://schemas.openxmlformats.org/drawingml/2006/main',
@@ -220,6 +235,16 @@ const MB = 1024 * 1024;
 const MAX_PART = 256 * MB, MAX_UNPACKED = 1024 * MB;
 
 /**
+ * The most bytes a zip entry unpacks to, as fflate unpacks it: a stored entry (method 0) is copied
+ * at its packed size whatever its listed unpacked size says, and a deflated one into a buffer of its
+ * listed unpacked size. Many listed entries can point at the same stored data, so the listed
+ * unpacked size alone can be 0 for each of many large copies.
+ */
+export function zipEntryBytes(f: { size: number; originalSize: number }): number {
+  return Math.max(f.size, f.originalSize);
+}
+
+/**
  * Unpack an Office or OpenDocument file (a zip). A small hostile or damaged zip can hold parts that
  * unpack to gigabytes, so the sizes in the zip's own list of contents are checked first, and a
  * file over the limits is refused before anything is unpacked (no part is unpacked past its listed size).
@@ -234,7 +259,7 @@ export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
   }
   let total = 0, largest = 0;
   try {
-    unzipSync(bytes, { filter: (f) => { total += f.originalSize; largest = Math.max(largest, f.originalSize); return false; } });
+    unzipSync(bytes, { filter: (f) => { const n = zipEntryBytes(f); total += n; largest = Math.max(largest, n); return false; } });
   } catch {
     throw new Error('This file is damaged, or it is not an Office file (its contents can\'t be unpacked).');
   }

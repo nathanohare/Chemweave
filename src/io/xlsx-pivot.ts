@@ -286,7 +286,14 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
  * read): the writer leaves the others out. Anything else Excel changed makes them differ.
  */
 export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, string[]>): boolean {
-  const key = (p: PivotTable) => JSON.stringify([p.name, p.at, p.rows, p.cols, p.filters, p.values.map((v) => [v.field, v.fn, v.showAs ?? 'normal'])]);
+  // (with what Excel can change and its file says: the layout, subtotals, grand totals, where the
+  // values go, the sort, the text for empty cells and the value fields' names)
+  const axisOf = (p: PivotTable) => new Set([...p.rows, ...p.cols, ...p.filters]);
+  const key = (p: PivotTable) => JSON.stringify([
+    p.name, p.at, p.rows, p.cols, p.filters, p.values.map((v) => [v.field, v.fn, v.showAs ?? 'normal', v.name && v.name !== valueCaption({ ...v, name: undefined }) ? v.name : '']),
+    // (a PivotTable with no field on an axis: its file says no layout or subtotals)
+    axisOf(p).size ? [p.layout, p.subtotals] : null, p.grandRows, p.grandCols, !!p.valuesOnRows && p.values.length > 1, [...new Set(p.descending ?? [])].filter((f) => axisOf(p).has(f)).sort(), p.emptyText ?? null,
+  ]);
   if (key(a) !== key(b)) return false;
   // the source
   const block = (p: PivotTable) => {

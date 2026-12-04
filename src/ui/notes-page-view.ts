@@ -94,7 +94,14 @@ export class NotesPageView {
       ta.style.fontSize = `${size}px`;
       at(ta, L.notes);
       // (the words left as they were keep their bold, italic and underlining)
-      const typed = () => { if (ta.value !== s.notes) d.setNotes(ta.value, i, notesLookOf(ta.value, spliceLooks(s.notes, ta.value, notesCharLooks(s.notes, s.notesLook)))); };
+      // (only what was typed in the box is written: a note Undo changed meanwhile is not written back)
+      const box = { slide: s, seen: s.notes };
+      this.boxes.set(ta, box);
+      const typed = () => {
+        const k = d.slides.indexOf(s);
+        if (ta.value !== box.seen && ta.value !== s.notes && k >= 0) d.setNotes(ta.value, k, notesLookOf(ta.value, spliceLooks(s.notes, ta.value, notesCharLooks(s.notes, s.notesLook))));
+        box.seen = ta.value;
+      };
       ta.addEventListener('change', typed);
       ta.addEventListener('blur', typed);
       const label = document.createElement('div');
@@ -114,6 +121,25 @@ export class NotesPageView {
     };
     paintSome();
   }
+
+  /**
+   * The notes shown made what the slides now hold (Undo and Redo change a note without changing
+   * the slides' list, so the pages aren't built again): a page left showing an undone note would
+   * write it back when its box loses focus.
+   */
+  sync(): void {
+    const d = this.hooks.deck();
+    if (!this.shown || !d) return;
+    this.el.querySelectorAll<HTMLTextAreaElement>('textarea.np-notes').forEach((ta) => {
+      const box = this.boxes.get(ta);
+      // (a box being typed in keeps what is typed)
+      if (!box || ta.value !== box.seen || !d.slides.includes(box.slide)) return;
+      if (ta.value !== box.slide.notes) ta.value = box.seen = box.slide.notes;
+    });
+  }
+
+  /** Each notes box's slide, and the note it last showed or wrote. */
+  private boxes = new WeakMap<HTMLTextAreaElement, { slide: Deck['slides'][number]; seen: string }>();
 
   /** Which building of the pages is current (the pictures of an older one stop being painted when a newer begins). */
   private round = 0;

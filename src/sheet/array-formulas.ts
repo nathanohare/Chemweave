@@ -8,6 +8,7 @@
 import { parseFormula, tokenize, untokenize, type Node, type Token } from './formula';
 import { liftedArgs, FUNCTION_NAMES } from './evaluate';
 import { notAfter } from '../regex-behind';
+import { maskParts } from './formula-parts';
 
 /** Functions that only work in Excel with dynamic arrays. */
 const DYNAMIC_FUNCTIONS = new Set(['FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUENCE', 'RANDARRAY', 'LET', 'LAMBDA', 'MAP', 'REDUCE', 'SCAN',
@@ -227,14 +228,14 @@ function topLevelComma(toks: { t: string; v?: unknown }[]): boolean {
 
 /**
  * A formula (without its =) from a file, in this program's spelling: prefixes taken off,
- * ANCHORARRAY(A1) as A1#, SINGLE(x) as @x. Text in quotes is left as it is.
+ * ANCHORARRAY(A1) as A1#, SINGLE(x) as @x. Text in quotes, quoted sheet names and table
+ * references are left as they are.
  */
 export function readFileFormula(text: string): string {
-  return '=' + text.split(/("(?:[^"]|"")*")/).map((part, i) => {
-    if (i % 2) return part;
-    let f = part.replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
-    f = f.replace(/\bANCHORARRAY\(\s*((?:'(?:[^']|'')+'|[A-Za-z0-9_.]+)?!?\$?[A-Za-z]{1,3}\$?\d+)\s*\)/gi, '$1#');
-    // (SINGLE itself, not a name ending in it: A.SINGLE(1) stays)
-    return f.replace(notAfter(/SINGLE\(/gi, /[\w.]/), '@(');
-  }).join('');
+  const { masked, unmask } = maskParts(text);
+  let f = masked.replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
+  f = f.replace(/\bANCHORARRAY\(\s*((?:\u0001\d+\u0002|[A-Za-z0-9_.]+)?!?\$?[A-Za-z]{1,3}\$?\d+)\s*\)/gi, '$1#');
+  // (SINGLE itself, not a name ending in it: A.SINGLE(1) stays)
+  f = f.replace(notAfter(/SINGLE\(/gi, /[\w.]/), '@(');
+  return '=' + unmask(f);
 }
