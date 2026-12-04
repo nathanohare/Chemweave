@@ -4,13 +4,14 @@
 // by a part of a structure drawn as a query. The panel on the right shows what the selected
 // cell holds and how its value was worked out.
 
+import { clipboardChemistryText } from '../chem/text-molfile';
 import { dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange } from '../sheet/workbook';
-import { Range, MAX_ROWS, MAX_COLS, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
@@ -27,9 +28,9 @@ import { isError, CellError, Value, maxOf } from '../sheet/values';
 import { anyElement, isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
-import { parseDelimited, toDelimited } from '../sheet/csv';
+import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
-import { isBlankDrawing } from '../sheet/structure-doc';
+import { isBlankDrawing, structurePrint } from '../sheet/structure-doc';
 import { StructurePictures } from './structure-pictures';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
@@ -44,6 +45,7 @@ import { SheetValidation } from './sheet-validation-ui';
 import { SheetData } from './sheet-data-ui';
 import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
+import { nameProblem } from '../sheet/names';
 import { cellMarks } from '../sheet/print-marks';
 import { pasteSpecial, goToSpecial, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
@@ -596,7 +598,10 @@ export class SheetMode {
       const t = table();
       const v = name.value.trim().replace(/\s+/g, '_');
       if (!t || !v) return;
-      if (!/^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(v)) { this.host.flash('A table name starts with a letter and has no spaces (Excel\'s rule).'); name.value = t.name; return; }
+      // (Excel's rules for a name: a letter or _ first, and nothing that reads as a cell, such as
+      // Run1 or R1C1, which a PivotTable's source would read as cells)
+      const problem = nameProblem(v);
+      if (problem) { this.host.flash(problem.replace(/^A name/, 'A table name')); name.value = t.name; return; }
       // (a table's name is the workbook's: another table, on any sheet, or a defined name, may not have it)
       if (tableNames(this.book!).some((n) => n.toLowerCase() === v.toLowerCase() && !(n === t.name))) { this.host.flash(`The name ${v} is already used in this workbook: a table needs a name of its own.`); name.value = t.name; return; }
       this.formatting.setTable(t, { name: v }, 'Rename table');
@@ -1374,6 +1379,11 @@ export class SheetMode {
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
     if (!kind) { const b = this.ribbon.querySelector('[data-sh=insert]')!.getBoundingClientRect(); this.insertMenu(b.left, b.bottom + 2); return; }
     const n = kind === 'row' ? Math.min(R.r2, R.r1 + 999) - R.r1 + 1 : Math.min(R.c2, R.c1 + 199) - R.c1 + 1;
+    // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
+    if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
+      this.host.flash(SHIFT_OFF_SHEET, 8000);
+      return;
+    }
     this.edit(kind === 'row' ? 'Insert Sheet Rows' : 'Insert Sheet Columns', (s) => (kind === 'row' ? s.insertRows(R.r1, n) : s.insertCols(R.c1, n)));
   }
 
@@ -1768,7 +1778,12 @@ export class SheetMode {
     }
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       if (!contents || this.book !== wb) return;
-      wb.edit(cell?.structure ? 'Change structure' : 'Draw structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
+      // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
+      // record it was read from, one that couldn't be drawn included)
+      const was = s.cell(r, c)?.structure;
+      if (!(was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents))) {
+        wb.edit(cell?.structure ? 'Change structure' : 'Draw structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
+      }
       v.selectCell(r, c);
       v.focus();
     });
@@ -1788,10 +1803,12 @@ export class SheetMode {
     if (R.c1 === R.c2) {
       for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
         const val = s.values.get(keyOf(r, R.c1));
-        if (typeof val === 'string' && val.trim() && !s.cell(r, R.c1)?.structure) texts.push({ r, c: R.c1, text: val.trim() });
+        if (typeof val === 'string' && val.trim() && !s.cell(r, R.c1)?.structure) texts.push({ r, c: R.c1, text: clipboardChemistryText(val) });
       }
     }
     if (texts.length) {
+      // (the structures go in a column of their own beside the names: not when that pushes cells off the sheet)
+      if (s.insertLosesData('col', R.c1 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
       // a header (a word over names) is left alone when the column has several names
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
@@ -1840,7 +1857,7 @@ export class SheetMode {
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) return;
     const res = await this.host.toStructure(text, wb.drawingStyle, !inColumn);
     // still the same text in the same cell (nothing typed over it meanwhile)
-    if ('error' in res || this.book !== wb || s.values.get(keyOf(r, c)) !== text || s.cell(r, c)?.structure) return;
+    if ('error' in res || this.book !== wb || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
     // not through edit(): that would end typing begun in the next cell meanwhile
     wb.edit('Structure from typing', () => s.setStructure(r, c, res.contents), this.view.place());
     this.view.refresh();
@@ -2098,6 +2115,7 @@ export class SheetMode {
     const ref = cellName(first, col);
     const headStyle = header >= 0 ? s.styleAt(header, col) : undefined;
     const hm = hammett?.columns ?? [];
+    if (s.insertLosesData('col', at, props.length + hm.length)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.edit(props.length + hm.length > 1 ? 'Insert property columns' : 'Insert property column', (sh) => {
       sh.insertCols(at, props.length + hm.length);
       props.forEach((p, i) => {
@@ -2399,7 +2417,7 @@ export class SheetMode {
       }
     }
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
-      const rows = parseDelimited(got.text, 'auto');
+      const rows = parsePasted(got.text);
       const width = maxOf(rows.map((x) => x.length));
       block = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null, foreign: true };
     }

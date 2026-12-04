@@ -21,7 +21,11 @@ export interface CellNote extends CommentThread {
    * From an Excel file: the ids of a threaded comment and of its replies (in order), written back
    * so that every save names them the same (new ones get ids of their own).
    */
-  tcIds?: { id: string; replies: string[] };
+  tcIds?: {
+    id: string; replies: string[];
+    /** The ids of the people who wrote the comment and each reply, as the file's list of people has them (two people can share a name). */
+    person?: string; replyPeople?: (string | undefined)[];
+  };
 }
 
 /** A note copied (for the undo history and pasting). */

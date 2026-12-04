@@ -13,6 +13,7 @@ import {
 import { writeResult, queryTable, resultRange, loadProblem, wouldCover } from '../src/sheet/query-sheet';
 import { fieldName, type CompoundCard } from '../src/sheet/compound';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { newTable } from '../src/sheet/table-styles';
 
 const CSV = 'Entry,Catalyst,Temp,Yield,Date\n1,Pd(OAc)2,80,72%,2026-10-01\n2,Pd2(dba)3,100,85%,2026-10-02\n3,NiCl2,80,,2026-10-03\n';
 
@@ -192,6 +193,10 @@ describe('the Compound data type', () => {
     wb.edit('x', () => {
       s.setCompound(0, 0, card);
       s.setInput(0, 1, '=FIELDVALUE(A1,"Molecular weight")');
+      // (the query loads into a table of its name, as a query saved loading into a table does: one
+      // whose table is missing is read back as a connection only)
+      s.setInput(3, 0, 'Name'); s.setInput(4, 0, 'aspirin');
+      s.setTables([{ ...newTable({ r1: 3, c1: 0, r2: 4, c2: 0 }, []), name: 'Screen' }]);
       wb.setQueries([{ id: 7, name: 'Screen', source: { kind: 'text', file: 'C:\\data\\screen.csv', delimiter: ',' }, steps: [{ op: 'promoteHeaders' }], table: 'Screen' }]);
     });
     const bytes = await writeXlsx(wb, pictures);

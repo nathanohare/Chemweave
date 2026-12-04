@@ -10,12 +10,12 @@
 // generated text exactly as typed.
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
-import { eeWithUnit, fieldDef, partText, type FieldDef } from './fields';
-import { fieldKeys, fieldsOf, valuesOf, compoundName, type Json, type SiCompound, type SiProject } from './project';
+import { eeWithUnit, fieldDef, hrmsFormulaStyle, partText, type FieldDef } from './fields';
+import { fieldKeys, fieldsOf, valuesOf, printedName, type Json, type SiCompound, type SiProject } from './project';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, printedIonLabel } from './checks';
-import { ChemError, type MolFacts } from './chem';
+import { ChemError, parseAdduct, type MolFacts } from './chem';
 import { nameRuns } from './chem-names';
-import { R, but, chargeRuns, formatChemistry, formatNmr, formulaRuns, plain, type Leave } from './format';
+import { R, but, chargeRuns, formatChemistry, formatNmr, formulaRuns, ionFormulaRuns, plain, type Leave } from './format';
 import { DEFAULT_GP_SENTENCE, autoValues, fillSentence, purificationSentence, usesPurification } from './procedures';
 import { compoundSrc, tag } from './source-map';
 import { after } from '../regex-behind';
@@ -88,18 +88,19 @@ function linkSpan(runs: Run[], from: number, to: number, link: string): Run[] {
 
 /** `text` put in at character `index`. */
 function insertAt(runs: Run[], index: number, t: string): Run[] {
-  const out: Run[] = [];
-  let pos = 0, done = false;
-  for (const r of runs) {
-    if (!done && pos <= index && index <= pos + r.text.length) {
-      const cut = index - pos;
-      out.push(but(r, { text: r.text.slice(0, cut) }), R(t), but(r, { text: r.text.slice(cut) }));
-      done = true;
-    } else out.push(r);
+  // (the last run the place is in or at the end of: so text put in where a mention or citation
+  // stands, as at the ")" after "CDCl₃, @cite{1}", goes after it, not between it and its text)
+  let pos = 0, at = -1;
+  runs.forEach((r, i) => {
+    if (!r.ref && pos <= index && index <= pos + r.text.length) at = i;
     pos += r.text.length;
-  }
-  if (!done) out.push(R(t));
-  return out.filter((r) => r.text);
+  });
+  if (at < 0) return [...runs, R(t)].filter((r) => r.text || r.ref);
+  const start = runs.slice(0, at).reduce((n, r) => n + r.text.length, 0);
+  const r = runs[at];
+  const cut = index - start;
+  // (a mention or citation has no text of its own: it is never split, and is kept)
+  return [...runs.slice(0, at), but(r, { text: r.text.slice(0, cut) }), R(t), but(r, { text: r.text.slice(cut) }), ...runs.slice(at + 1)].filter((x) => x.text || x.ref);
 }
 
 // (the mass number may be typed with plain or superscript digits: "1H NMR" or "¹H NMR")
@@ -153,7 +154,8 @@ export function hrmsSentence(p: SiProject, c: SiCompound, facts: MolFacts | null
   }
   if (result) {
     const peak = result.matched && !outOfTolerance(result) ? result.matched : monoisotopic(result);
-    runs = [...runs, R(' calcd for '), ...formulaRuns(peak.formula), R(` ${peak.mz.toFixed(4)}`)];
+    // (C12H12N, C12H12N⁺ or [C12H12N]⁺, as Project Settings ▸ Output ▸ HRMS formula says)
+    runs = [...runs, R(' calcd for '), ...ionFormulaRuns(peak.formula, parseAdduct(result.adduct), hrmsFormulaStyle(p.settings)), R(` ${peak.mz.toFixed(4)}`)];
     if (found !== null) runs.push(R('; found '), R(found.toFixed(4), { src: at('found') }));
   } else if (found !== null) runs.push(R(' found '), R(found.toFixed(4), { src: at('found') }));
   else return [];
@@ -305,7 +307,8 @@ function partsSentence(c: SiCompound, def: FieldDef, o: BlockOptions): Run[] {
 
 /** The title: "Name (2a)." in bold, or "Compound 2a." */
 export function compoundTitle(c: SiCompound, displayId: string): Run[] {
-  const name = compoundName(c);
+  // (not the name of a page whose Name field was taken off on purpose: its name is kept, not printed)
+  const name = printedName(c);
   const own = compoundSrc(c.id, 'name');
   // the name with its conventional italics (N-, tert-, (E)-…, or as typed with *…*)
   return name ? [...tag(nameRuns(name, { bold: true }), compoundSrc(c.id, 'name', 'text')), R(` (${displayId}).`, { bold: true, src: own })] : [R(`Compound ${displayId}.`, { bold: true, src: own })];

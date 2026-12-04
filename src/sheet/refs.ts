@@ -126,3 +126,6 @@ export function quoteSheets(a: string, b: string): string {
   const qa = quoteSheet(a), qb = quoteSheet(b);
   return qa === a && qb === b ? `${a}:${b}` : `'${`${a}:${b}`.replace(/'/g, "''")}'`;
 }
+
+/** What a command that inserts rows or columns says when it would push cells with something in them off the sheet (Excel's own refusal, in plain words). */
+export const SHIFT_OFF_SHEET = 'To prevent possible loss of data, Chemweave cannot shift nonblank cells off of the worksheet. Clear or move the cells at the end of the sheet first.';
