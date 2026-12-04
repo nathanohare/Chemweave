@@ -169,7 +169,7 @@ function atomFieldsV3000(atoms: MAtom[]): string | null {
 const oneLine = (t: string) => t.replace(/[\r\n\t\f\v\u2028\u2029]+/g, ' ');
 
 /** Each atom's bonds, as indices into `bonds` in order: for S-groups' bonds without going through every bond per group. */
-export function bondsByAtomIndex(bonds: readonly MBond[]): Map<number, number[]> {
+export function bondsByAtomIndex(bonds: readonly { a: number; b: number }[]): Map<number, number[]> {
   const out = new Map<number, number[]>();
   const put = (i: number, k: number) => { const l = out.get(i); if (l) l.push(k); else out.set(i, [k]); };
   bonds.forEach((b, k) => { put(b.a, k); if (b.b !== b.a) put(b.b, k); });
@@ -774,7 +774,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     for (const b of bonds) {
       if ((b.stereo !== 1 && b.stereo !== 6) || map[b.a] < 0 || atoms[b.a].enh || flagOf.has(map[b.a])) continue;
       const frag = doc.fragmentOf(map[b.a]);
-      const first = Math.min(...frag);
+      // (no spread into Math.min: a structure of a few hundred thousand atoms would overflow the stack)
+      let first = Infinity;
+      for (const k of frag) if (k < first) first = k;
       for (const k of frag) flagOf.set(k, { flag: 'Absolute', frag: first });
     }
   }
@@ -812,12 +814,24 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     let nextAnd = 0;
     for (const t of atoms) if (t.enh?.type === 'and') nextAnd = Math.max(nextAnd, t.enh.group ?? 1);
     const andOf = new Map<number, EnhancedStereo>();
+    // (each structure's first atom, worked out once for all its atoms: not again for each wedge in it)
+    const firstOf = new Map<number, number>();
+    const fragOf = (id: number) => {
+      let first = firstOf.get(id);
+      if (first === undefined) {
+        const frag = doc.fragmentOf(id);
+        first = Infinity;
+        for (const k of frag) if (k < first) first = k;
+        for (const k of frag) firstOf.set(k, first);
+      }
+      return first;
+    };
     for (const b of bonds) {
       if ((b.stereo !== 1 && b.stereo !== 6) || map[b.a] < 0 || atoms[b.a].enh) continue;
       const f = flagOf.get(map[b.a]);
       if (f?.flag === 'Absolute') atoms[b.a] = { ...atoms[b.a], enh: { type: 'abs' } };
       else if (!f) {
-        const frag = Math.min(...doc.fragmentOf(map[b.a]));
+        const frag = fragOf(map[b.a]);
         if (!andOf.has(frag)) andOf.set(frag, { type: 'and', group: ++nextAnd });
         atoms[b.a] = { ...atoms[b.a], enh: andOf.get(frag)! };
       }

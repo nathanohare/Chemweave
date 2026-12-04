@@ -29,7 +29,7 @@ import { Doc, enhancedGroupsFor, keepOnPage, shiftDrawing, type Arrow, type Bond
 import type { DocStyle } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, SYMBOLS } from '../chem/elements';
 import { statedHLabel } from '../chem/hydrogen-count';
-import { molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
+import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts } from '../chem/reaction-io';
 import { placeSpecies, readSpecies } from '../chem/species';
@@ -177,12 +177,7 @@ function bondSums(bonds: readonly FBond[]): Map<number, number> {
 }
 
 /** Each atom's bonds, as indices into `bonds` in their order there. */
-function bondsByAtom(bonds: readonly FBond[]): Map<number, number[]> {
-  const out = new Map<number, number[]>();
-  const put = (i: number, k: number) => { const l = out.get(i); if (l) l.push(k); else out.set(i, [k]); };
-  bonds.forEach((b, k) => { put(b.a, k); if (b.b !== b.a) put(b.b, k); });
-  return out;
-}
+const bondsByAtom = (bonds: readonly FBond[]): Map<number, number[]> => bondsByAtomIndex(bonds);
 
 /** The indices of the bonds touching any of these atoms, each once, in order (byAtom from bondsByAtom). */
 function bondIndicesAt(byAtom: Map<number, number[]>, ids: Iterable<number>): number[] {
@@ -1950,7 +1945,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
   groups.forEach((g, k) => {
     const inG = new Set(g.atoms);
     const near = bondIndicesAt(byAtom, inG);
-    const bonded = near.some((k) => inG.has(m.bonds[k].a) !== inG.has(m.bonds[k].b));
+    const bonded = near.some((j) => inG.has(m.bonds[j].a) !== inG.has(m.bonds[j].b));
     lines.push(`${indent}  <molecule molID="${id}_${k + 1}" id="sg${first}_${k + 1}" role="SuperatomSgroup" title="${att(g.label)}">`, `${indent}    <atomArray>`);
     g.atoms.forEach((i, j) => lines.push(atomXml(m.atoms[i], i, `${indent}      `, j === 0 && bonded ? ' sgroupAttachmentPoint="1"' : '')));
     lines.push(`${indent}    </atomArray>`);
