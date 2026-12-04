@@ -105,6 +105,25 @@ describe('hypervalent halogens in a condensed label', () => {
     }
   });
 
+  // The aryl iodine(III) reagents' heavy atoms, from their names (IUPAC Nomenclature of Organic
+  // Chemistry, 2013: tolyl C7H7, mesityl 2,4,6-trimethylphenyl C9H11, pentafluorophenyl C6F5,
+  // naphthyl C10H7, acetate C2H3O2; (dichloroiodo)benzene C6H5ICl2, CRC Handbook). On a structure
+  // each still reads, so its I and halogens count in the formula and mass.
+  it('aryl iodine(III) labels other than Ph, and PhICl2 with two bonds, read on a structure', () => {
+    const cases: [string, number, string][] = [
+      ['ArICl2', 1, 'Cl2I'], ['TolICl2', 1, 'C7Cl2I'], ['TolIF2', 1, 'C7F2I'], ['MesI(OAc)2', 1, 'C13IO4'],
+      ['C6F5ICl2', 1, 'C6Cl2F5I'], ['NpICl2', 1, 'C10Cl2I'], ['ArI(OAc)2', 1, 'C4IO4'], ['PhICl2', 2, 'C6Cl2I'],
+    ];
+    for (const [label, ext, heavy] of cases) {
+      const g = labelGraph(label, ext);
+      expect(g, label + ext).not.toBeNull();
+      const n = new Map<string, number>();
+      for (const a of g!.atoms) if (!a.dummy) n.set(SYMBOLS[a.z], (n.get(SYMBOLS[a.z]) ?? 0) + 1);
+      expect([...n].sort(([x], [y]) => x < y ? -1 : 1).map(([el, k]) => el + (k > 1 ? k : '')).join(''), label + ext).toBe(heavy);
+      expect(around(g!, find(g!, 53)).length, label + ext).toBe(3);
+    }
+  });
+
   // (Dichloroiodo)benzene, CRC Handbook of Chemistry and Physics: both Cl atoms bond to iodine.
   // The same dichloroiodanyl group on a structure is written ICl2 or I(Cl)2.
   it('connects each parenthesized chloride directly to iodine', () => {

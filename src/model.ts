@@ -18,7 +18,7 @@ import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
 import { AROMATIC_CHALCOGENS, GROUP_LIKE, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
 import { labelGraph, NICKNAMES } from './chem/labels';
-import { aromaticBondInRing, systemKekule } from './chem/aromatic';
+import { aromaticBondInRing, forgetAromaticRings, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
 
@@ -2034,6 +2034,7 @@ export class Doc {
     this.version = version;
     this.boundsMemo = null;
     this.nhMemo = null;
+    forgetAromaticRings(this);
   }
 
   /** Give up the step being made: what it changed goes back as it was, with nothing to undo or redo. */

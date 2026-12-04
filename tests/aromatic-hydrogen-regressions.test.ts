@@ -2,7 +2,7 @@
 
 import { expect, it } from 'vitest';
 import { Doc, PARTIAL } from '../src/model';
-import { kekulize } from '../src/chem/aromatic';
+import { aromaticBondInRing, kekulize } from '../src/chem/aromatic';
 import { implicitHydrogens } from '../src/chem/elements';
 import { toMolfile } from '../src/chem/molfile';
 import { readMol } from '../src/chem/axial';
@@ -120,4 +120,58 @@ it('keeps a typed NH on a ring cation in the alternating bonds', () => {
   const orders = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!.order).sort();
   expect(orders(ids[0])).toEqual([1, 2]);
   expect(orders(ids[3])).toEqual([1, 2]);
+});
+
+// Pyrazinium again (IUPAC Gold Book, "onium compounds"; pyrazine C4H4N2, NIST Chemistry WebBook),
+// with the charge typed in the label ("NH+", "NMe+") rather than set on the atom: still the other N
+// has no H, and the cation keeps its ring double bond.
+it('keeps a ring cation whose charge is typed in its label in the alternating bonds', () => {
+  for (const label of ['NH+', 'NMe+']) {
+    const { doc, ids } = aromaticRing([7, 6, 6, 7, 6, 6], true);
+    doc.edit('Label', () => doc.updateAtom(ids[0], { label }));
+    expect(doc.atoms.get(ids[0])!.charge, label).toBe(0);
+    expect(doc.hasRingNH(ids[3]), label).toBe(false);
+    expect(implicitHydrogens(7, doc.valenceSum(ids[3]), 0), label).toBe(0);
+  }
+});
+
+// Pyrrole C4H5N has its H on N (NIST Chemistry WebBook). Asking whether a ring N has its H after
+// a change looks at that ring's own atoms, not at every atom of a large drawing.
+it('asks about a ring NH after a change without walking the whole drawing', () => {
+  const doc = new Doc();
+  const nitrogens = doc.edit('Draw', () => Array.from({ length: 400 }, (_, r) => {
+    const ids = [7, 6, 6, 6, 6].map((z, i) => doc.addAtom(200 * r + 30 * Math.cos(2 * Math.PI * i / 5), 30 * Math.sin(2 * Math.PI * i / 5), z).id);
+    ids.forEach((id, i) => doc.addBond(id, ids[(i + 1) % 5], 1.5));
+    return ids[0];
+  }));
+  expect(doc.hasRingNH(nitrogens[0])).toBe(true);
+  const get = doc.adj.get.bind(doc.adj);
+  let looks = 0;
+  doc.adj.get = (id: number) => { looks++; return get(id); };
+  for (let r = 0; r < 10; r++) {
+    doc.edit('Move', () => doc.updateAtom(nitrogens[399], { x: 200 * 399 + 30 + r }));
+    expect(doc.hasRingNH(nitrogens[r])).toBe(true);
+  }
+  // (ten questions about five-atom rings, in a drawing of 2000 atoms: fewer looks in all than
+  // one pass over the drawing would take)
+  expect(looks).toBeLessThan(doc.atoms.size);
+});
+
+// Pyrrole's ring bonds are in a ring (NIST Chemistry WebBook, pyrrole C4H5N). What was worked out
+// during a step that was given up, with the change counter put back (Doc.restoreVersion), is not
+// kept for a later version with the same number.
+it('forgets ring bonds worked out in a step that was given up', () => {
+  const { doc, ids, bonds } = aromaticRing([7, 6, 6, 6, 6]);
+  const other = doc.edit('Draw', () => doc.addAtom(200, 0).id);
+  const version = doc.version;
+  doc.begin('Save');
+  doc.updateBond(bonds[0], { order: 1 });
+  const during = doc.version;
+  expect(aromaticBondInRing(doc, bonds[2])).toBe(false);
+  doc.abandon();
+  doc.restoreVersion(version);
+  for (let x = 201; doc.version < during; x++) doc.edit('Move', () => doc.updateAtom(other, { x }));
+  expect(doc.version).toBe(during);
+  expect(aromaticBondInRing(doc, bonds[2])).toBe(true);
+  expect(doc.hasRingNH(ids[0])).toBe(true);
 });

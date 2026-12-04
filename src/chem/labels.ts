@@ -1162,17 +1162,18 @@ class LabelBuilder {
     // (the I is added next, as the chain goes on: the halogens after it bond to it)
     this.hyper = this.g.atoms.length;
     if (b === 0) {
-      // In the phenyl SMILES, atom 3 is opposite the carbon holding the iodine.
+      // In the phenyl SMILES, atom 3 is opposite the carbon holding the iodine. Other aryls (Tol,
+      // Mes, C6F5, Np, Ar) have no one such carbon and attach at their atom 0, as before.
       const smiles = 'tok' in aryl && aryl.tok.kind === 'nick' ? NICKNAMES[aryl.tok.text] : undefined;
-      this.arylAttachment = smiles === NICKNAMES.Ph ? 3 : -1;
+      this.arylAttachment = smiles === NICKNAMES.Ph ? 3 : 0;
     }
     return true;
   }
 
   /** The hypervalent I a label's ligands go on (PhICl2), or −1. */
   private hyper = -1;
+  /** The aryl atom a PhICl2-type label bonds to the structure by, when it has one bond (or 0). */
   private arylAttachment = 0;
-  private unreadable = false;
 
   private setCharge(i: number, text: string): void {
     if (i >= 0 && text) this.g.atoms[i].charge = signedCharge(text);
@@ -1288,10 +1289,7 @@ class LabelBuilder {
   private group(it: GroupItem): void {
     const sub = new LabelBuilder(0);
     sub.seq(it.group);
-    if (sub.unreadable || !sub.attachAryl(this.backbone >= 0 ? 1 : this.ext)) {
-      this.unreadable = true;
-      return;
-    }
+    sub.attachAryl(this.backbone >= 0 ? 1 : this.ext);
     const n = sub.g.atoms.length;
     if (!n) return;
     // C(O)Me, P(O)Ph2, S(O)Me: a bare O or S in brackets is double bonded to the atom before (an
@@ -1323,19 +1321,21 @@ class LabelBuilder {
     this.setCharge(this.backbone, it.charge);
   }
 
-  private attachAryl(ext: number): boolean {
+  /**
+   * PhICl2 with one bond to the structure bonds by its para carbon (atom 3 moved to atom 0); with
+   * none, or with more than its one H allows, it keeps atom 0, as other aryls do.
+   */
+  private attachAryl(ext: number): void {
     const at = this.arylAttachment;
-    if (!ext || !at) return true;
-    if (ext !== 1 || at < 0) return false;
+    if (ext !== 1 || !at) return;
     [this.g.atoms[0], this.g.atoms[at]] = [this.g.atoms[at], this.g.atoms[0]];
     const swap = (i: number) => i === 0 ? at : i === at ? 0 : i;
     for (const b of this.g.bonds) { b.a = swap(b.a); b.b = swap(b.b); }
     this.body.delete(at);
-    return true;
   }
 
   finish(): MiniGraph | null {
-    if (this.unreadable || !this.attachAryl(this.ext)) return null;
+    this.attachAryl(this.ext);
     if (!this.g.atoms.length && this.pendingH) {
       // "H" on its own is a hydrogen atom, "H2" a hydrogen molecule, "H+" a proton, "H−" hydride
       const n = this.pendingH, q = this.pendingCharge;

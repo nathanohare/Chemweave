@@ -2,10 +2,10 @@
 // `circle`, so they draw as single lines round a circle; turning the circle off puts alternating
 // single and double bonds back (a Kekulé structure).
 
-import { isMetalAtom, outsideValence, type Doc } from '../model';
+import { isMetalAtom, outsideValence, type Bond, type Doc } from '../model';
 import { labelOverValent } from './labels';
 import { implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
-import { ringBondIds } from './stereo';
+import { atomCharge } from '../label-charge';
 import type { Vec } from '../geom';
 
 const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(',');
@@ -455,8 +455,9 @@ function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[]): Map<number, 
       const room = other + k < 4 && (!a.label || !labelOverValent(a.label, other + k + 1, a.charge).length);
       role = !a.charge && room ? 'must' : 'none';
     } else if (a.label && a.label !== SYMBOLS[a.z]) {
-      // (an N⁺ or P⁺ labeled NH or NMe, as in pyridinium, still takes a double bond when its label has room)
-      const cation = a.charge > 0 && (a.z === 7 || a.z === 15);
+      // (an N⁺ or P⁺ labeled NH or NMe, as in pyridinium, still takes a double bond when its label
+      // has room, whether the charge is the atom's or typed in the label, "NH+")
+      const cation = atomCharge(a) > 0 && (a.z === 7 || a.z === 15);
       role = cation && other + k < 4 && !labelOverValent(a.label, other + k + 1, a.charge).length ? 'must' : 'none';
     }
     else if (a.radical) role = 'free';
@@ -699,20 +700,66 @@ export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[]): { do
   return { doubles, nh };
 }
 
-const aromaticRings = new WeakMap<Doc, { version: number; bonds: Set<number> }>();
+/** A 1½ bond counted in an aromatic ring: not to a metal, and not drawn outside valence. */
+function ringAromatic(doc: Doc, o: Bond): boolean {
+  return o.order === 1.5 && !outsideValence(o) && !isMetalAtom(doc.atoms.get(o.a1)) && !isMetalAtom(doc.atoms.get(o.a2));
+}
 
-/** Is this 1½ bond in a ring of counted 1½ bonds between non-metals? */
+const aromaticRings = new WeakMap<Doc, { version: number; inRing: Map<number, boolean> }>();
+
+/** Forget what aromaticBondInRing worked out for this drawing (Doc.restoreVersion). */
+export function forgetAromaticRings(doc: Doc): void {
+  aromaticRings.delete(doc);
+}
+
+/**
+ * Is this 1½ bond in a ring of counted 1½ bonds between non-metals? Worked out for the bond's own
+ * ring system the first time one of its bonds is asked about in each version of the drawing, so
+ * asking after each change to a large drawing looks only at that system.
+ */
 export function aromaticBondInRing(doc: Doc, bondId: number): boolean {
   const b = doc.bonds.get(bondId);
-  if (!b || b.order !== 1.5) return false;
-  let cached = aromaticRings.get(doc);
-  if (cached?.version !== doc.version) {
-    const bonds = ringBondIds(doc, (o) => o.order === 1.5 && !outsideValence(o)
-      && !isMetalAtom(doc.atoms.get(o.a1)) && !isMetalAtom(doc.atoms.get(o.a2)));
-    cached = { version: doc.version, bonds };
-    aromaticRings.set(doc, cached);
+  if (!b || !ringAromatic(doc, b)) return false;
+  let memo = aromaticRings.get(doc);
+  if (memo?.version !== doc.version) {
+    memo = { version: doc.version, inRing: new Map() };
+    aromaticRings.set(doc, memo);
   }
-  return cached.bonds.has(bondId);
+  if (!memo.inRing.has(bondId)) for (const [id, ring] of systemRingBonds(doc, b.a1)) memo.inRing.set(id, ring);
+  return memo.inRing.get(bondId) ?? false;
+}
+
+/**
+ * Each counted 1½ bond joined to atom `root` through such bonds, and whether it is in a ring of
+ * them: all but the bridges (Tarjan's bridge finding, as ringBondIds, over this system alone).
+ */
+function systemRingBonds(doc: Doc, root: number): Map<number, boolean> {
+  const out = new Map<number, boolean>();
+  const order = new Map<number, number>([[root, 0]]), low = new Map<number, number>([[root, 0]]);
+  let t = 1;
+  // (depth first, without recursion: each atom with the bond it came by and its bonds still to look at)
+  const stack: { atom: number; via: number; bonds: number[]; k: number }[] = [{ atom: root, via: -1, bonds: doc.adj.get(root) ?? [], k: 0 }];
+  while (stack.length) {
+    const top = stack[stack.length - 1];
+    if (top.k < top.bonds.length) {
+      const bid = top.bonds[top.k++];
+      if (bid === top.via) continue;
+      const o = doc.bonds.get(bid);
+      if (!o || !ringAromatic(doc, o)) continue;
+      if (!out.has(bid)) out.set(bid, true);
+      const w = o.a1 === top.atom ? o.a2 : o.a1;
+      if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
+      order.set(w, t); low.set(w, t); t++;
+      stack.push({ atom: w, via: bid, bonds: doc.adj.get(w) ?? [], k: 0 });
+      continue;
+    }
+    stack.pop();
+    const up = stack[stack.length - 1];
+    if (!up) continue;
+    low.set(up.atom, Math.min(low.get(up.atom)!, low.get(top.atom)!));
+    if (low.get(top.atom)! > order.get(up.atom)!) out.set(top.via, false);
+  }
+  return out;
 }
 
 /**
