@@ -16,7 +16,7 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
 import { labelGraph, NICKNAMES } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
@@ -2821,11 +2821,11 @@ export class Doc {
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += b.order;
       else { own += b.order; if (b.order === 1.5) aromatic++; }
     }
-    // an uncharged O, S, Se or Te between two aromatic bonds gives the ring a lone pair, so its
-    // aromatic bonds count as single bonds (thiophene's S, not SH); a charged one (a thiopyrylium
-    // S⁺) is one of the ring's double bonds, as for carbon. One with a single 1.5 bond is a
-    // delocalized carboxylate or nitro O, not in a ring: that bond counts in full (no OH).
-    if (a && aromatic === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) own -= 1;
+    // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
+    // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
+    // 2-thienyl anion's (its S brings the lone pair), keeps a double bond. A single 1.5 bond still counts in full.
+    if (a && !a.label && (aromaticCarbonIon(a.z, a.charge, aromatic) && this.inOddAromaticRing(atomId)
+      || aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
     // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
     // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
     else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
@@ -2921,6 +2921,31 @@ export class Doc {
       out.push(f);
     }
     return out;
+  }
+
+  /**
+   * Whether an atom's smallest ring through one of its aromatic (1.5) bonds has an odd number of
+   * atoms and no other π-donor: a carbocyclic ion like cyclopentadienide or tropylium, where the
+   * charged carbon brings the ring's lone pair or empty orbital. In a ring with another donor (a
+   * thiophene's S, a furan's O, a pyrrole's or N-methylimidazole's N–R, a B, or another charged
+   * atom) that atom brings it instead, and the charged carbon keeps its place in a double bond.
+   */
+  inOddAromaticRing(atomId: number): boolean {
+    for (const bid of this.adj.get(atomId) ?? []) {
+      if (this.bonds.get(bid)!.order !== 1.5) continue;
+      const ring = this.ringThroughBond(bid);
+      if (ring) return ring.length % 2 === 1 && !ring.some((id) => id !== atomId && this.ringDonor(id));
+    }
+    return false;
+  }
+
+  /** Whether a ring atom can give an aromatic ring two π electrons or an empty orbital (see inOddAromaticRing). */
+  private ringDonor(id: number): boolean {
+    const a = this.atoms.get(id);
+    if (!a) return false;
+    if (a.label || a.charge || a.z === 5) return true;
+    if (AROMATIC_CHALCOGENS.has(a.z)) return true;
+    return (a.z === 7 || a.z === 15) && this.countedBonds(id).length >= 3;
   }
 
   /** Smallest ring through a bond (atom ids in order), or null. Used to place double bonds. */

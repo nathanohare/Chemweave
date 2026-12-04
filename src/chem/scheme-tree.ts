@@ -159,7 +159,9 @@ export function readTree(n: number, links: TreeLink[], centres?: Vec[], flow?: V
     for (let i = 0; i < n; i++) {
       if (seen.has(i) || ins[i].some((li) => !seen.has(links[li].from))) continue;
       const r = run(i);
+      // (a species with no steps at all is straight on only because it goes nowhere: a route with steps comes first)
       const better = start === undefined ? true
+        : (down[i] > 0) !== (down[start] > 0) ? down[i] > 0
         : known && Math.abs(r - startRun) > BEND ? r > startRun
         : down[i] !== down[start] ? down[i] > down[start]
         : !known && Math.abs(r - startRun) > 0.02 ? r > startRun

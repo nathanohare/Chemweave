@@ -63,8 +63,9 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   let m = /^\[([^\[\]]+)\]\s*(\d*[+-]+\d*)$/.exec(t);
   if (m) { const q = chargeOf(m[2]); return Number.isNaN(q) ? null : { body: m[1], charge: q }; }
   // SO4 2−, BF4 ^−, PF6(−)
-  m = /^(.*?\S)(?:\s+\^?|\^|\()(\d*[+-]+\d*)\)?$/.exec(t);
-  if (m && (!m[0].includes('(') || m[0].endsWith(')'))) { const q = chargeOf(m[2]); if (!Number.isNaN(q)) return { body: unbracket(m[1]), charge: q }; }
+  // (a bracket round the charge only with its closing one; brackets in the formula itself are its own: B(C6F5)4 −)
+  m = /^(.*?\S)(\s+\^?|\^|\()(\d*[+-]+\d*)(\)?)$/.exec(t);
+  if (m && (m[2] === '(') === (m[4] === ')')) { const q = chargeOf(m[3]); if (!Number.isNaN(q)) return { body: unbracket(m[1]), charge: q }; }
   // Fe3+, Cu2+: one element with its charge
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
   if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
@@ -146,7 +147,9 @@ function readSalt(body: string): Species | null {
     // (and at least one of each: Na0Cl0 is nothing)
     if (n > MAX_SALT_COUNT || m > MAX_SALT_COUNT || n < 1 || m < 1) continue;
     const halide = HALIDES.has(rest) ? { names: [rest], smiles: `[${rest}-]`, name: `${rest === 'F' ? 'fluor' : rest === 'Cl' ? 'chlor' : rest === 'Br' ? 'brom' : 'iod'}ide`, kind: 'anion' as const } : null;
-    const anion = halide ?? lookUp(rest, 0) ?? lookUp(rest, -1);
+    // (a name read two ways is the anion here: NaTFA is sodium trifluoroacetate, not TFA the acid)
+    const plain = lookUp(rest, 0);
+    const anion = halide ?? (plain?.kind === 'anion' ? plain : null) ?? lookUp(rest, -1);
     const cat = FIXED_CATIONS[c] ? null : lookUp(c, 1);
     if (!anion || anion.kind !== 'anion' || (!FIXED_CATIONS[c] && !cat)) continue;
     const ga = entryGraph(anion);

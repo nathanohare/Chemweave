@@ -85,20 +85,25 @@ const MAX_VALENCE: Record<number, number> = {
 
 /**
  * How many bonds an atom's bonds add up to for valence: single 1, double 2, triple 3. Aromatic
- * (1.5) bonds count as drawn alternating: a ring carbon gets one double bond among them (benzene
- * C–R makes 4), while N, O, S, P, Se and B may instead give a lone pair (pyrrole N–R makes 3).
+ * (1.5) bonds count as drawn alternating. Neutral ring carbons usually get one double bond,
+ * while a charged carbon (as in cyclopentadienide or tropylium) or a lone-pair donor may not.
  */
-export function valenceOfBonds(orders: Iterable<number>, z = 6): number {
+export function valenceOfBonds(orders: Iterable<number>, z = 6, charge = 0): number {
   let sum = 0, arom = 0;
   for (const o of orders) {
     if (o === 1.5) arom++;
     else sum += o;
   }
   if (!arom) return sum;
-  return sum + arom + (LONE_PAIR_DONORS.has(z) ? 0 : 1);
+  return sum + arom + (LONE_PAIR_DONORS.has(z) || aromaticCarbonIon(z, charge, arom) ? 0 : 1);
 }
 
-const LONE_PAIR_DONORS = new Set([5, 7, 8, 15, 16, 34]);
+export const LONE_PAIR_DONORS: ReadonlySet<number> = new Set([5, 7, 8, 15, 16, 34, 52]);
+
+/** A singly charged ring carbon can contribute a lone pair or an empty orbital to the ring. */
+export function aromaticCarbonIon(z: number, charge: number, aromaticBonds: number): boolean {
+  return z === 6 && Math.abs(charge) === 1 && aromaticBonds >= 2;
+}
 
 /** Fewest bonds an element normally makes (with its hydrogens), adjusted for charge; undefined if not checked. */
 export function minValence(z: number, charge = 0): number | undefined {
