@@ -2030,7 +2030,8 @@ export class SheetMode {
     // the sheet it was asked on, even if another is showing now (the chemistry engine may have
     // taken a while): the free cells were found there
     const shown = v.sheet === s;
-    const chart = t.chart ? (shown ? v.clearOfCharts(t.chart) : t.chart) : null;
+    // (clear of the charts on that sheet; placed by the rows and columns showing, as near as they tell)
+    const chart = t.chart ? v.clearOfCharts(t.chart, s) : null;
     const range = { r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 };
     const fill = (sh: Sheet) => {
       for (const x of t.cells) {
@@ -2465,16 +2466,18 @@ export class SheetMode {
     const wb = this.book;
     if (!s || !wb) return;
     v.commitEdit();
+    // (the cell asked for: reading the clipboard can take a while, and another sheet be showing by then)
+    const at = v.sel.active;
     const read = await this.readBlock(e);
     if (!read) return;
     const { got, fromClip, block } = read;
-    const { r, c } = v.sel.active;
+    const { r, c } = !block && got.drawing ? at : v.sel.active;
     if (!block && got.drawing) {
       if (isBlankDrawing(got.drawing)) { this.host.flash('There is nothing to paste.'); return; }
       const m = s.mergeAt(r, c);
       const rr = m?.r1 ?? r, cc = m?.c1 ?? c;
       if (s.colDefs.has(cc) && rr >= s.colDefs.get(cc)!.firstRow) { this.host.flash('This column calculates a property: paste structures into the column of structures.'); return; }
-      this.edit('Paste structure', (sh) => sh.setStructure(rr, cc, got.drawing!));
+      if (!this.editSheet(s, 'Paste structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
       this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.`);
       return;
     }
