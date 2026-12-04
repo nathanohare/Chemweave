@@ -740,6 +740,26 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
   }
 
+  // An H-Dot or H-Dash (a ring-fusion carbon's hydrogen toward or away from the reader, as the
+  // Ring-fusion H setting says) is written as the hydrogen it stands for implies: the carbon's
+  // three bonds drawn, one of them a hash for a dot (the hydrogen up) or a wedge for a dash, so
+  // cis- and trans-decalin drawn with them are two molecules (IUPAC 2006 recommendations,
+  // Graphical representation of stereochemical configuration, Pure Appl. Chem. 78, 1897–1970: with
+  // three bonds drawn and one hashed, the hydrogen not drawn is toward the reader). The bond is one to an atom that isn't
+  // itself marked, so it describes this carbon only. A carbon whose stereo a wedge already gives
+  // keeps that wedge only.
+  for (const id of ids) {
+    const a = doc.atoms.get(id)!;
+    const k = attach.get(id);
+    if (!a.hDot || k === undefined || map[k] !== id || atoms[k].sym !== 'C' || atoms[k].charge || atoms[k].rad) continue;
+    const mine = bonds.filter((b) => b.a === k || b.b === k);
+    if (mine.length !== 3 || mine.some((b) => b.order !== 1 || b.endpts) || mine.some((b) => b.a === k && b.stereo)) continue;
+    const marked = (i: number) => map[i] >= 0 && !!doc.atoms.get(map[i])?.hDot;
+    const pick = mine.find((b) => !b.stereo && !marked(b.a === k ? b.b : b.a));
+    if (!pick) continue;
+    if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
+    pick.stereo = a.hDot === 'dot' ? 6 : 1;
+  }
   if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;

@@ -12,6 +12,7 @@ import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
+import { repeatGroups, expandNumbered } from '../chem/polymer';
 import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
@@ -517,9 +518,12 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
   const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : structureSets(doc);
   const out: StructureInfo[] = [];
+  const groups = repeatGroups(doc);
   for (const ids of sets) {
-    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)
-    const ex = smilesMolfile(doc, ids);
+    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept), with each
+    // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
+    const x = groups.length ? expandNumbered(doc, ids, groups) : null;
+    const ex = x ? smilesMolfile(x.doc, x.ids) : smilesMolfile(doc, ids);
     const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
     const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r || r.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r?.error ?? 'Could not read this structure.' }); continue; }

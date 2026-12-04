@@ -1,0 +1,3 @@
+Fixed: Command line and MCP server: a structure with a numbered repeat group, such as CH3–[CH2CH2]3–CH3, is described as the whole molecule (octane), with the formula, mass and SMILES the Analysis panel gives.
+Fixed: Files: an H-Dot or H-Dash on a ring-fusion carbon is saved to MOL and SD files and sent to the chemistry engine as its stereochemistry, so cis- and trans-decalin drawn with them are no longer the same molecule.
+Fixed: Canvas: a label written backwards with groups in brackets, such as (MeO)3Si or (EtO)3Si on a bond to its right, joins each group through its O, as Si(OMe)3 does, not through its methyl.
