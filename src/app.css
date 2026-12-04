@@ -6380,41 +6380,67 @@ body.menus-in-file .rb-file { display: inline-block; }
 /* the page: under the title row, over the ribbon and the work */
 #backstage { position: fixed; z-index: 28; top: var(--bs-top, 32px); left: 0; right: 0; bottom: 0; display: flex; background: var(--panel); color: var(--text); }
 #backstage[hidden] { display: none; }
-.bs-nav { display: flex; flex-direction: column; gap: 1px; width: 168px; flex: none; padding: 6px 0; background: color-mix(in srgb, var(--text) 7%, var(--panel)); border-right: 1px solid var(--line); }
-.bs-nav button { display: block; width: 100%; padding: 7px 20px; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; font-size: var(--fs-md); }
-.bs-nav button:hover { background: var(--accent-soft); }
-.bs-nav button[aria-current='page'] { background: var(--accent-soft); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.bs-nav { display: flex; flex-direction: column; width: 164px; flex: none; padding: 6px 0; overflow-y: auto; overflow-x: hidden; background: color-mix(in srgb, var(--text) 7%, var(--panel)); border-right: 1px solid var(--line); }
+.bs-nav-main, .bs-nav-menus { display: flex; flex-direction: column; gap: 1px; }
+/* the other menus (Edit to Chemistry): a second, smaller group under File's sections */
+.bs-nav-menus { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
+.bs-nav-head { padding: 2px 16px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.bs-nav .bs-nav-menus button { padding: 4px 16px 4px 41px; font-size: var(--fs-sm); }
+.bs-nav-foot { margin-top: auto; padding-top: 4px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+.bs-nav button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 16px; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; font-size: var(--fs-md); }
+.bs-nav button.bs-foot-btn { padding: 6px 16px; font-size: var(--fs-sm); color: var(--muted); }
+.bs-nav .bs-ic { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; color: var(--muted); }
+.bs-nav button:hover { background: var(--accent-soft); color: var(--text); }
+.bs-nav button[aria-current='page'] { background: var(--accent-soft); color: var(--accent); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.bs-nav button[aria-current='page'] .bs-ic { color: var(--accent); }
 .bs-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html.touch-ui .bs-nav button { min-height: 40px; }
 /* the ribbon under the page is out of reach (and out of the keys' way) while it shows */
 body.backstage-open .ribbon { visibility: hidden; }
-.bs-nav .bs-back { width: 36px; height: 30px; margin: 0 0 6px 10px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
-/* the chosen menu, as a page: its parts in columns, each submenu under its name */
-.bs-pane { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 14px 20px; }
-.menu.bs-page { position: static; z-index: auto; max-height: none; min-width: 0; translate: none !important; display: block; column-width: 250px; column-gap: 20px; padding: 0; overflow: visible; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-.menu.bs-page button { width: 100%; break-inside: avoid; }
-.menu.bs-page hr { break-after: avoid; }
-.menu.bs-page .submenu { display: block; break-inside: avoid; margin: 4px 0 6px; }
-.menu.bs-page .submenu[hidden] { display: none; }
-.menu.bs-page .menu.sub { position: static; display: flex; max-height: none; min-width: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-.menu.bs-page button.has-sub { pointer-events: none; color: var(--muted); font-size: var(--fs-xs, 11px); font-weight: 600; text-transform: none; background: transparent; }
-.menu.bs-page button.has-sub::after { content: none; }
-/* every command in the page starts at the same place, ticked or not (the menus keep room for a tick) */
-.menu.bs-page button:not([role='menuitemcheckbox'], [role='menuitemradio']) { padding-left: calc(8px + 1.2em); }
-.menu.bs-page { max-width: 1180px; }
-/* a narrow window (a phone, a tablet upright): the menus' names run along the top and the page is one column */
+.bs-nav .bs-back { width: 32px; height: 28px; margin: 0 0 6px 12px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); }
+/* the chosen section's options on the right: vertical scroll only, never horizontal overflow */
+.bs-pane { flex: 1 1 auto; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 18px; display: flex; flex-direction: column; gap: 10px; }
+.bs-sec-head { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.bs-sec-title { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xl); font-weight: 600; color: var(--text); }
+.menu.bs-page { position: static; z-index: auto; max-height: none; min-width: 0; max-width: 960px; translate: none !important; display: flex; flex-direction: column; gap: 10px; padding: 0; overflow: visible; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+/* a group's name sits just over its commands */
+.bs-grp-head { margin: 2px 0 -6px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
+.bs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(186px, 1fr)); gap: 6px; }
+.menu.bs-page button.bs-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 0; height: auto; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-tab); background: color-mix(in srgb, var(--text) 3%, var(--panel)); color: var(--text); text-align: left; white-space: normal; }
+.menu.bs-page button.bs-card:hover:not([aria-disabled='true']), .menu.bs-page button.bs-card:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.bs-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-tab); overflow: hidden; background: var(--panel); }
+.menu.bs-page button.bs-row-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; height: auto; padding: 5px 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--text); text-align: left; white-space: normal; }
+.menu.bs-page button.bs-row-btn:last-child { border-bottom: 0; }
+.menu.bs-page button.bs-row-btn:hover:not([aria-disabled='true']), .menu.bs-page button.bs-row-btn:focus-visible { background: var(--accent-soft); }
+/* a command that cannot run now: greyed as in the menus, still in reach of the keys (can-run.ts) */
+.menu.bs-page button[aria-disabled='true'] { cursor: default; }
+.menu.bs-page button[aria-disabled='true'] > :is(.bs-item-title, .bs-key) { color: var(--muted); opacity: 0.7; }
+.bs-item-title { min-width: 0; font-size: var(--fs-md); color: var(--text); }
+/* in a list with ticks, every name starts at the same place, ticked or not (the menus keep room for a tick) */
+.bs-list.has-checks > button:not([role='menuitemcheckbox'], [role='menuitemradio']) > .bs-item-title { padding-left: 1.2em; }
+.menu.bs-page kbd.bs-key { flex: none; font-size: var(--fs-xs); color: var(--muted); font-family: var(--mono-font); }
+.bs-recent-wrap .recent-files { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-tab); overflow: hidden; }
+.bs-recent-wrap .recent-files[hidden] { display: none; }
+.bs-recent-wrap .recent-files > button { display: flex; align-items: baseline; justify-content: flex-start; gap: 10px; width: 100%; max-width: none; padding: 5px 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; white-space: nowrap; overflow: hidden; }
+.bs-recent-wrap .recent-files > button > small { min-width: 0; }
+.bs-recent-wrap .recent-files > button:last-child { border-bottom: 0; color: var(--muted); }
+/* Clear Recent Files stands apart from the files */
+.bs-recent-wrap .recent-files > hr { flex: none; height: 4px; margin: 0; border: 0; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--text) 5%, var(--panel)); }
+.bs-recent-wrap .recent-files > button:has(+ hr) { border-bottom: 1px solid var(--line); }
+/* a narrow window (a phone, a tablet upright): the sections wrap along the top, all in view, and the options scroll underneath */
 @media (max-width: 640px) {
   #backstage { flex-direction: column; }
-  .bs-nav { flex-direction: row; width: auto; padding: 0 4px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
-  .bs-nav button { width: auto; flex: none; padding: 7px 10px; }
+  .bs-nav { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 1px 0; width: auto; padding: 2px 4px; overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
+  .bs-nav-main, .bs-nav-menus, .bs-nav-foot { display: contents; }
+  .bs-nav-head, .bs-nav .bs-ic { display: none; }
+  .bs-nav button, .bs-nav button.bs-foot-btn, .bs-nav .bs-nav-menus button { width: auto; flex: none; padding: 5px 8px; font-size: var(--fs-sm); white-space: nowrap; }
   .bs-nav button[aria-current='page'] { box-shadow: inset 0 -3px 0 var(--accent); }
-  .bs-nav .bs-back { margin: 0 4px 0 0; align-self: center; }
-  .bs-pane { padding: 8px 10px; }
-  .menu.bs-page { columns: 1; }
-  .menu.bs-page button { white-space: normal; }
+  .bs-nav .bs-back { margin: 0 4px 0 0; flex: none; }
+  .bs-pane { padding: 10px 12px; }
+  .bs-grid { grid-template-columns: 1fr; }
 }
 /* Focus View hides the ribbon, and with it the File tab: the menu bar shows instead, so the menus stay a click away */
 body.menus-in-file.focus-view header > .menu-wrap > button { display: inline-block; }
-html.touch-ui .bs-nav button { min-height: 40px; }
 
 /* ---- the web app's one row (no title row): Quick Access, the file tabs and Search in the ribbon's row of tabs */
 body.one-row:not(.focus-view) > header { display: none; }

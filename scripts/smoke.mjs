@@ -342,7 +342,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.waitForTimeout(300);
 
-  step('the File tab opens every menu as a page, and Esc closes it');
+  step('the File tab opens the single-column File view, with every menu, with zero overflow, and Esc closes it');
   if (!(await page.evaluate(() => document.body.classList.contains('menus-in-file')))) fail('the web app starts with the menu bar showing, not the menus in the File tab');
   if (await page.locator('header > .menu-wrap > button').first().isVisible()) fail('the menu bar shows while the menus are in the File tab');
   await page.locator('.canvas-ribbon .rb-file').click();
@@ -354,18 +354,40 @@ try {
       b.click();
       const m = document.querySelector('.menu.bs-page');
       const items = m ? [...m.querySelectorAll('button[data-cmd]')].filter((x) => x.getClientRects().length) : [];
-      // the page scrolls down when it is long; columns that run past the window's right edge would hide commands
+      // the page scrolls down when it is long; nothing may run past the window's right edge
       const pane = document.querySelector('#backstage .bs-pane');
       const off = items.filter((x) => x.getBoundingClientRect().right > innerWidth + 0.5).length;
       out.push({ name: b.textContent.trim(), shown: !!m && !m.hidden && pane.contains(m), items: items.length, off, wide: pane.scrollWidth > pane.clientWidth + 1 });
     }
     return out;
   });
-  if (pages.length < 7) fail(`the File tab lists ${pages.length} menus, not File, Edit, View, Insert, Format, Chemistry and Help`);
+  const names = pages.map((p) => p.name).join(', ');
+  if (names !== 'New, Open, Save, Save As, Export, Print, Share, Settings, Edit, View, Insert, Format, Chemistry, Help') fail(`the File view lists ${names}, not New, Open, Save, Save As, Export, Print, Share, Settings, the Edit to Chemistry menus and Help`);
   for (const p of pages) {
-    if (!p.shown || !p.items) fail(`the File tab's ${p.name} page shows no commands`);
-    else if (p.off || p.wide) fail(`the File tab's ${p.name} page runs off a 1280 × 720 window (${p.off} commands off it)`);
+    if (!p.shown || !p.items) fail(`the File view's ${p.name} section shows no commands`);
+    else if (p.off || p.wide) fail(`the File view's ${p.name} section runs off a 1280 × 720 window (${p.off} commands off it)`);
   }
+  // the list of sections never runs past the window either, in a wide window or a phone's (it wraps there)
+  const navFits = () => page.evaluate(() => {
+    const nav = document.querySelector('#backstage .bs-nav');
+    const btns = [...nav.querySelectorAll('button')];
+    const seen = (sel) => { const r = nav.querySelector(sel)?.getBoundingClientRect(); return !!r && r.width > 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight; };
+    return {
+      wide: nav.scrollWidth > nav.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth + 1,
+      off: btns.filter((b) => b.getBoundingClientRect().right > innerWidth + 0.5).length,
+      back: seen('.bs-back'), help: seen('.bs-nav-foot button'),
+      paneWide: (() => { const p = document.querySelector('#backstage .bs-pane'); return p.scrollWidth > p.clientWidth + 1; })(),
+    };
+  });
+  for (const [w, h] of [[1280, 720], [640, 700], [375, 667]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForTimeout(200);
+    const f = await navFits();
+    if (f.wide || f.off || f.paneWide) fail(`the File view runs off a ${w} × ${h} window (${f.off} sections off it)`);
+    if (!f.back || !f.help) fail(`the File view's Back or Help is out of sight in a ${w} × ${h} window`);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(200);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(100);
   if (await page.evaluate(() => !document.getElementById('backstage').hidden)) fail('Esc did not close the File tab');
