@@ -1496,8 +1496,9 @@ class LabelBuilder {
     }
     let open = 0, tail = 0, head = -1;
     for (let i = 0; i < n; i++) { const o = sub.open(i); open += o; if (o > 0) { tail = i; if (head < 0) head = i; } }
-    // (read backwards, the group is joined by its last free atom and a chain goes on from its first)
-    const [join, end] = it.rev && head >= 0 ? [tail, head] : [0, tail];
+    // (read backwards after an atom, the group is joined to it by its last free atom and a chain
+    // goes on from its first; one that starts the label is joined to the structure as written)
+    const [join, end] = it.rev && b >= 0 && head >= 0 ? [tail, head] : [0, tail];
     // (CH2)3 links a chain; (OH)2, (CH3)2, (Ph)3 and (Cl)2 branch from the atom before.
     const chain = !it.hang && (b < 0 || (open >= 2 && !(n === 1 && oneBond(only.z))));
     if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();

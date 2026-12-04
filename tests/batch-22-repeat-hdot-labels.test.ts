@@ -49,6 +49,12 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     // (the drawing's own atoms are counted, as drawn)
     expect(s.atoms).toBe(4);
   }, 30000);
+  it('gives no formula or SMILES for a numbered group too big to draw out, rather than one unit\'s', async () => {
+    const [s] = await structures(butane('5000'));
+    expect(s.smiles).toBeNull();
+    expect(s.formula).toBe('');
+    expect(s.error).toMatch(/numbered repeat group/);
+  }, 30000);
   it('leaves a count of 1 and a polymer\'s n as drawn', async () => {
     for (const label of ['1', 'n']) expect((await structures(butane(label)))[0].formula, label).toBe('C4H10');
   }, 30000);
@@ -108,6 +114,28 @@ describe('H-Dot and H-Dash at a ring fusion in a molfile (chemweavecoordinators 
   });
 });
 
+describe('H-Dot with the three bonds within half a turn', () => {
+  it('reads the same whichever order the bonds were drawn in, and as a hydrogen drawn on a wedge', () => {
+    // C with F, Cl and Br at 30°, 90° and 150° (a bridgehead drawn in perspective); the H toward
+    // the reader is the same molecule as the H drawn on a wedge (BIOVIA CTfile Formats, V2000 bond
+    // block: stereo 1, up, from the first atom)
+    const at = (deg: number) => ({ x: 14 * Math.cos(deg * Math.PI / 180), y: -14 * Math.sin(deg * Math.PI / 180) });
+    const build = (order: number[], h: 'dot' | 'wedge') => {
+      const doc = new Doc();
+      doc.edit('d', () => {
+        const c = doc.addAtom(0, 0);
+        const sub = [[9, 30], [17, 90], [35, 150]];
+        for (const i of order) { const p = at(sub[i][1]); doc.addBond(c.id, doc.addAtom(p.x, p.y, sub[i][0]).id, 1); }
+        if (h === 'dot') doc.updateAtom(c.id, { hDot: 'dot' });
+        else { const p = at(270); const hh = doc.addAtom(p.x, p.y, 1); doc.addBond(c.id, hh.id, 1, 'wedge'); }
+      });
+      return doc;
+    };
+    const want = smilesOf(build([0, 1, 2], 'wedge'));
+    for (const order of [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 1, 0]]) expect(smilesOf(build(order, 'dot')), order.join('')).toBe(canonical(want));
+  });
+});
+
 /** The label's atoms by element, and each bond as the two elements it joins, sorted. */
 function shape(label: string): { first: number; bonds: string[] } {
   const g = labelGraph(label, 1)!;
@@ -128,6 +156,16 @@ describe('a label read backwards with bracketed groups (chemweavecoordinators #6
     const g = labelGraph('(MeOCH2)2N', 1)!;
     const onN = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => (b.a === 0 ? b.b : b.a));
     expect(onN.map((i) => g.bonds.filter((b) => b.a === i || b.b === i).length)).toEqual([2, 2]);
+  });
+  it('joins a chain group that starts the label to the structure as written', () => {
+    // Br(CH2CH2)2 is a 4-bromobutyl group: the structure's bond on the CH2 at the far end from Br
+    for (const [label, end] of [['Br(CH2CH2)2', 35], ['HO(CH2CH2)2', 8], ['F3C(CF2CF2)2', 9]] as const) {
+      const g = labelGraph(label, 1)!;
+      const deg = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i).filter((b) => g.atoms[b.a === i ? b.b : b.a].z === 6).length;
+      expect(g.atoms[0].z, label).toBe(6);
+      expect(deg(0), label).toBe(1);
+      expect(g.atoms.some((a) => a.z === end), label).toBe(true);
+    }
   });
   it('keeps (HO)2B and (i-Pr)2N as before', () => {
     expect(shape('(HO)2B')).toEqual({ first: 5, bonds: ['5-8', '5-8'] });

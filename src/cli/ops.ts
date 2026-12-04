@@ -525,6 +525,13 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const x = groups.length ? expandNumbered(doc, ids, groups) : null;
     const ex = x ? smilesMolfile(x.doc, x.ids) : smilesMolfile(doc, ids);
     const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
+    // (a numbered group that can't be drawn out, too big or with no one way to repeat, would give
+    // the numbers of one unit: none are given, rather than wrong ones)
+    const numbered = (g: (typeof groups)[number]) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id));
+    if ((x ? x.left : groups).some(numbered)) {
+      out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out (too many atoms, or no one way to repeat it), so its formula, mass and SMILES aren\'t given.' });
+      continue;
+    }
     const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r || r.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r?.error ?? 'Could not read this structure.' }); continue; }
     // (a structure with a run of atoms too long for SMILES (the engine says so with no SMILES) has none, but still has its formula and mass)
