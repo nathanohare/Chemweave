@@ -17,8 +17,8 @@ import { frameBox, frameMembers } from '../editor/frames';
 import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
-import { arrowFrame, type Item } from './reaction';
-import { prefsOf, spacing } from './scheme-layout';
+import { arrowFrame, schemeItems, type Item } from './reaction';
+import { labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatPrefs, restyleSmart, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt, sweepThrough } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
@@ -312,6 +312,16 @@ export function makeSmart(doc: Doc, m: Measure, sel: Selection, data?: Partial<S
     atoms: [...sel.atoms], captions: [...sel.captions], arrows: [...sel.arrows],
     shapes: [...sel.shapes].filter((id) => !doc.shapes.get(id)?.frame), padX: 0, padY: 0, fit: true,
   };
+  // a selected structure's compound number (a short caption just under it, or an ID label tied to
+  // it) goes with it, picked or not, as Catalytic Cycle takes it, unless another Smart Scheme has it
+  if (f.atoms.length) {
+    const atoms = new Set(f.atoms), caps = new Set(f.captions);
+    for (const sh of doc.shapes.values()) if (sh.smart && sh.frame) for (const c of sh.frame.captions) caps.add(c);
+    for (const [st, ls] of labelsOf(schemeItems(doc, m), new Set(), doc, doc.style.bondLength)) {
+      if (!st.atoms.some((a) => atoms.has(a))) continue;
+      for (const l of ls) if (l.caption !== undefined && !caps.has(l.caption)) { caps.add(l.caption); f.captions.push(l.caption); }
+    }
+  }
   // the reagent arrows of a cycle's steps go with them
   const mine = new Set(f.arrows);
   for (const r of doc.arrows.values()) if (r.reagentFor !== undefined && mine.has(r.reagentFor) && !mine.has(r.id)) f.arrows.push(r.id);

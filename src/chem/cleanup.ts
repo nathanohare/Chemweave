@@ -373,18 +373,24 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
 function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
   const c = centroid([...o.pos.values()]);
   // (everything drawn on an atom, not only its element: a flip that swaps two labels, charges,
-  // mass numbers, radicals, shown carbons, H-Dots, colors or numbers is another picture)
+  // mass numbers, radicals, shown carbons, H-Dots, colors or numbers is another picture, and so is
+  // one that swaps two labels' direction, stacking, face, font, size or raised characters, a shown
+  // R/S label or a charge left to a circled symbol)
   const out = [...o.pos].map(([id, p]) => {
     const a = doc.atoms.get(id);
     const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
       a.color ?? '', a.highlight ?? '', a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
-      a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null]) : 'a0';
+      a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null,
+      a.label ? [a.just, a.stacked ?? '', !!a.centred, a.face ?? 0, a.font ?? '', a.labelMarks ?? ''] : 0,
+      a.s ?? 1, !!a.hideCharge, a.showStereo ? a.stereoLabel?.text ?? '' : 0]) : 'a0';
     return { kind, p: sub(p, c) };
   });
+  // (and a bond's color, width, second line, highlight and shown E/Z label, besides its order and look)
   for (const [id, d] of o.displays) {
     const b = doc.bonds.get(id)!;
     const p = o.pos.get(b.a1)!, r = o.pos.get(b.a2)!;
-    out.push({ kind: `b${b.order}${d}`, p: sub(mul(add(p, r), 0.5), c) });
+    const style = JSON.stringify([b.color ?? '', b.s ?? 1, b.line2 ?? '', b.highlight ?? '', b.showStereo ? b.stereoLabel?.text ?? '' : 0]);
+    out.push({ kind: `b${b.order}${d}${style}`, p: sub(mul(add(p, r), 0.5), c) });
   }
   return out;
 }
@@ -428,10 +434,15 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots:
     if (!ni.length || !nj.length || ni.length > 2 || nj.length > 2) continue;
     const ri = Math.min(...ni), rj = Math.min(...nj);
     const sense = (pos: Vec[]) => {
+      // (each neighbour's distance off the bond's line, against a twentieth of the bond's length:
+      // worked out along the bond's direction, not by the squared length, which runs out of range
+      // on a very short or very long bond)
       const axis = sub(pos[j], pos[i]);
-      const a = cross(axis, sub(pos[ri], pos[i])), c = cross(axis, sub(pos[rj], pos[i]));
       const l = Math.hypot(axis.x, axis.y);
-      return Math.abs(a) < 0.05 * l * l || Math.abs(c) < 0.05 * l * l ? 0 : Math.sign(a) * Math.sign(c);
+      if (!(l > 0) || !Number.isFinite(l)) return 0;
+      const u = { x: axis.x / l, y: axis.y / l };
+      const a = cross(u, sub(pos[ri], pos[i])), c = cross(u, sub(pos[rj], pos[i]));
+      return Math.abs(a) < 0.05 * l || Math.abs(c) < 0.05 * l ? 0 : Math.sign(a) * Math.sign(c);
     };
     const was = sense(before), now = sense(after);
     if (!now || was === now) continue;
@@ -462,12 +473,16 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots:
     const other = sideOf(j, i);
     const [pivot, move] = side.length <= other.length ? [i, side] : [j, other];
     const p0 = after[pivot], axis = sub(after[pivot === i ? j : i], p0);
-    const k = 1 / (axis.x * axis.x + axis.y * axis.y);
+    // (across the bond's direction, not divided by its squared length, which runs out of range on
+    // a structure drawn very small or very large)
+    const l = Math.hypot(axis.x, axis.y);
+    if (!(l > 0) || !Number.isFinite(l)) continue;
+    const u = { x: axis.x / l, y: axis.y / l };
     for (const a of move) {
       if (a === i || a === j) continue;
       const d = sub(after[a], p0);
-      const t = (d.x * axis.x + d.y * axis.y) * k;
-      after[a] = add(p0, sub(mul(axis, 2 * t), d));
+      const t = d.x * u.x + d.y * u.y;
+      after[a] = add(p0, sub(mul(u, 2 * t), d));
     }
   }
   // stereocentres: the handedness the wedges give, before and after
@@ -1092,48 +1107,57 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
     for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
     const span = edges.map(([a, b]) => cellSpan(pos.get(a)!, pos.get(b)!, size));
     const cells = new Map<string, number[]>();
+    let grid = true;
     for (const [i, bounds] of span.entries()) {
-      const ok = visitCells(bounds, (k) => {
+      grid = visitCells(bounds, (k) => {
         const l = cells.get(k);
         if (l) l.push(i); else cells.set(k, [i]);
       });
-      if (!ok) return { score: 0, pairs: [] };
+      if (!grid) break;
     }
-    for (const [k, list] of cells) {
+    const tryPair = (i: number, j: number) => {
+      const [a, b] = edges[i], [c, d] = edges[j];
+      if (a === c || a === d || b === c || b === d) return;
+      if (ringBonds.has(key(a, b)) && ringBonds.has(key(c, d))) return;
+      if (segmentsCross(pos.get(a)!, pos.get(b)!, pos.get(c)!, pos.get(d)!)) found.push({ i, j, add: L, pair: ringBonds.has(key(a, b)) ? [c, a] : [a, c] });
+    };
+    // (where the grid can't hold the drawing, coordinates too large to number its squares, every
+    // pair is looked at, rather than counting no crossings at all)
+    if (!grid) for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) tryPair(i, j);
+    else for (const [k, list] of cells) {
       if (list.length < 2) continue;
       const [cx, cy] = k.split(',').map(Number);
       for (let u = 0; u < list.length; u++) for (let w = u + 1; w < list.length; w++) {
         const i = Math.min(list[u], list[w]), j = Math.max(list[u], list[w]);
         // (each pair once: in the first square both cover)
         if (Math.max(span[i][0], span[j][0]) !== cx || Math.max(span[i][1], span[j][1]) !== cy) continue;
-        const [a, b] = edges[i], [c, d] = edges[j];
-        if (a === c || a === d || b === c || b === d) continue;
-        if (ringBonds.has(key(a, b)) && ringBonds.has(key(c, d))) continue;
-        if (segmentsCross(pos.get(a)!, pos.get(b)!, pos.get(c)!, pos.get(d)!)) found.push({ i, j, add: L, pair: ringBonds.has(key(a, b)) ? [c, a] : [a, c] });
+        tryPair(i, j);
       }
     }
   }
   const crossings = found.length;
   const where = new Map<string, number[]>();
   const cellOf = (p: Vec) => [Math.floor(p.x / reach), Math.floor(p.y / reach)];
-  ids.forEach((id, i) => {
+  // (the same where the atoms' squares can't be numbered: every pair of atoms is looked at)
+  const indexable = reach > 0 && ids.every((id) => { const p = pos.get(id)!; return Math.abs(p.x / reach) < Number.MAX_SAFE_INTEGER && Math.abs(p.y / reach) < Number.MAX_SAFE_INTEGER; });
+  const tryAtoms = (i: number, j: number) => {
+    const p = pos.get(ids[i])!, q = pos.get(ids[j])!;
+    if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) return;
+    const near = labelled[ids[i]] && labelled[ids[j]] ? reach : L * 0.8;
+    const d = dist(p, q);
+    if (d < near && !g.nbr[ids[i]].includes(ids[j])) found.push({ i, j, add: near - d, pair: [ids[i], ids[j]] });
+  };
+  if (!indexable) for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) tryAtoms(i, j);
+  else ids.forEach((id, i) => {
     const [x, y] = cellOf(pos.get(id)!);
     const k = x + ',' + y;
     const l = where.get(k);
     if (l) l.push(i); else where.set(k, [i]);
   });
-  for (let i = 0; i < ids.length; i++) {
-    const p = pos.get(ids[i])!;
-    const [x, y] = cellOf(p);
+  if (indexable) for (let i = 0; i < ids.length; i++) {
+    const [x, y] = cellOf(pos.get(ids[i])!);
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      for (const j of where.get(x + dx + ',' + (y + dy)) ?? []) {
-        if (j <= i) continue;
-        const q = pos.get(ids[j])!;
-        if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) continue;
-        const near = labelled[ids[i]] && labelled[ids[j]] ? reach : L * 0.8;
-        const d = dist(p, q);
-        if (d < near && !g.nbr[ids[i]].includes(ids[j])) found.push({ i, j, add: near - d, pair: [ids[i], ids[j]] });
-      }
+      for (const j of where.get(x + dx + ',' + (y + dy)) ?? []) if (j > i) tryAtoms(i, j);
     }
   }
   const order = (x: { i: number; j: number }, y: { i: number; j: number }) => x.i - y.i || x.j - y.j;

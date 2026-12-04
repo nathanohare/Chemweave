@@ -1,0 +1,93 @@
+// Clean Up and Smart Scheme leftovers (coordinators #663): Clean Up Options keeps a flip that
+// differs only in how a label or bond is styled; Convert to Smart Scheme takes a structure's
+// compound number with it when only the structure is selected; a Smart Scheme format with an
+// arrow or arrowhead of no length is not read in.
+//
+// The zigzags are made-up test drawings (methoxy groups on a CH2, as dimethoxymethane, PubChem
+// CID 8020); ethane (PubChem CID 6324) stands in for each species of a scheme.
+
+import { describe, expect, it } from 'vitest';
+import { Doc, type Atom, type Bond } from '../src/model';
+import { cleanUpOptions } from '../src/chem/cleanup';
+import { plainMeasure } from '../src/chem/reaction';
+import { makeSmart } from '../src/chem/smart-scheme';
+import { cleanFormat } from '../src/chem/smart-format';
+import { plainText } from '../src/richtext';
+
+/** X–C–X drawn as a zigzag that looks the same flipped left to right, each end set as given. */
+function zigzag(left: Partial<Atom>, right: Partial<Atom>, leftBond: Partial<Bond> = {}, rightBond: Partial<Bond> = {}): { doc: Doc; ids: number[] } {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  const ids: number[] = [];
+  doc.bulk(() => {
+    const a = doc.addAtom(100 - (Math.sqrt(3) * L) / 2, 100, 8, { label: 'OMe', ...left });
+    const b = doc.addAtom(100, 100 - L / 2);
+    const c = doc.addAtom(100 + (Math.sqrt(3) * L) / 2, 100, 8, { label: 'OMe', ...right });
+    ids.push(a.id, b.id, c.id);
+    const b1 = doc.addBond(a.id, b.id, 1), b2 = doc.addBond(b.id, c.id, 1);
+    doc.updateBond(b1.id, leftBond);
+    doc.updateBond(b2.id, rightBond);
+  });
+  return { doc, ids };
+}
+const flips = (doc: Doc, ids: number[]) => cleanUpOptions(doc, new Set(ids)).map((o) => o.label).filter((l) => /Flipped left to right/.test(l));
+
+describe('Clean Up Options: flips that differ only in style', () => {
+  it('drops a flip that is the same picture', () => {
+    const { doc, ids } = zigzag({}, {});
+    expect(flips(doc, ids)).toEqual([]);
+  });
+  const cases: [string, Partial<Atom>, Partial<Atom>, Partial<Bond>?, Partial<Bond>?][] = [
+    ['a label run the other way', { just: 'left' }, { just: 'right' }],
+    ['a stacked label', { stacked: 'down' }, {}],
+    ['a centred label', { centred: true }, {}],
+    ['a bold label', { face: 1 }, {}],
+    ['a label in another font', { font: 'Courier New' }, {}],
+    ['a label at another size', { s: 1.5 }, {}],
+    ['a label with a raised character', { labelMarks: '=^=' }, {}],
+    ['a charge left to a circled symbol', { charge: -1, hideCharge: true }, { charge: -1 }],
+    ['a shown R/S label', { showStereo: true, stereoLabel: { text: '(R)', dx: 0, dy: 0, size: 8 } }, {}],
+    ['a colored bond', {}, {}, { color: '#FF0000' }],
+    ['a wider bond', {}, {}, { s: 2 }],
+    ['a highlighted bond', {}, {}, { highlight: '#FFFF00' }],
+  ];
+  for (const [what, left, right, lb, rb] of cases) {
+    it(`keeps a flip that swaps ${what} with a plain one`, () => {
+      const { doc, ids } = zigzag(left, right, lb, rb);
+      expect(flips(doc, ids)).toEqual(['Flipped left to right']);
+    });
+  }
+});
+
+describe('Convert to Smart Scheme with only the structures selected', () => {
+  it('takes each structure\'s compound number into the scheme', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    const made = doc.edit('Draw', () => {
+      const species = [0, 1].map((i) => {
+        const x = i * 10 * L;
+        const a = doc.addAtom(x, 0), b = doc.addAtom(x + L, 0);
+        doc.addBond(a.id, b.id);
+        const c = doc.addCaption({ x: x + L / 2, y: 0.9 * L, runs: [{ text: String(i + 1) }], justify: 'center' });
+        return { atoms: [a.id, b.id], caption: c.id };
+      });
+      const r = doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, tail: { x: 2.5 * L, y: 0 }, head: { x: 8.5 * L, y: 0 } });
+      return { species, arrow: r.id };
+    });
+    const sel = { atoms: new Set(made.species.flatMap((s) => s.atoms)), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set([made.arrow]), shapes: new Set<number>() };
+    for (const b of doc.bonds.values()) sel.bonds.add(b.id);
+    let id: number | null = null;
+    doc.edit('Convert to Smart Scheme', () => { id = makeSmart(doc, m, sel); });
+    expect(id).not.toBeNull();
+    const frame = doc.shapes.get(id!)!.frame!;
+    expect(frame.captions.map((c) => plainText(doc.captions.get(c)!.runs)).sort()).toEqual(['1', '2']);
+  });
+});
+
+describe('Smart Scheme format read from a file', () => {
+  it('leaves out an arrow or arrowhead of no length, keeping one with a length', () => {
+    expect(cleanFormat({ headLength: 0, arrowLength: 0, structGap: 0 })).toEqual({ structGap: 0 });
+    expect(cleanFormat({ headLength: 6, arrowLength: 40 })).toEqual({ headLength: 6, arrowLength: 40 });
+  });
+});
