@@ -1144,6 +1144,7 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
         && (s.charge || 0) === (x.charge || 0) && (s.radical ?? '') === (x.radical ?? '')
         && (s.attach ?? '') === (x.attach ?? '') && (s.attachNum ?? 0) === (x.attachNum ?? 0)
         && (s.hDot ?? '') === (x.hDot ?? '') && !!s.variable === !!x.variable
+        && (s.group ?? '') === (x.group ?? '') && (s.mapNo ?? 0) === (x.mapNo ?? 0)
         && sameData(s.enhStereo, x.enhStereo)
         && near(s.x, x.x) && near(s.y, x.y));
       if (y) { copies.set(x.id, y.id); matchedAtoms.add(y.id); }
@@ -1153,6 +1154,7 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
       const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
       const y = a1 !== undefined && a2 !== undefined ? d.bondBetween(a1, a2) : undefined;
       if (y && y.order === b.order && y.display === b.display && y.line2 === b.line2
+        && (y.a1 === a1 ? (y.beginAttach ?? 0) === (b.beginAttach ?? 0) && (y.endAttach ?? 0) === (b.endAttach ?? 0) : (y.beginAttach ?? 0) === (b.endAttach ?? 0) && (y.endAttach ?? 0) === (b.beginAttach ?? 0))
         && (y.a1 === a1 || (!isWedge(b.display) && b.display !== 'dative'))) {
         matchedBonds.add(y.id);
       } else {

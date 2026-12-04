@@ -16309,7 +16309,9 @@ function nmrSolventMenu(): void {
 async function findCasChosen(): Promise<void> {
   const f = chosenStructures()[0];
   if (!f) { flash(WHY.structure); return; }
-  const r = await weigh(f);
+  const { r: whole } = await weighed(f);
+  if (whole?.partial) { flash('Part of the structure is undefined (an R group or a list of elements), so there is no one compound to look up.', 6000); return; }
+  const r = whole;
   if (!r?.smiles) { flash('Couldn\'t read that structure to look it up.'); return; }
   showAnalysisList();
   const got = await findCas(r.smiles, casStates.get(r.smiles)?.kind === 'none' || casStates.get(r.smiles)?.kind === 'error');
@@ -16341,7 +16343,9 @@ async function lookUpOnPubChem(smiles: string): Promise<void> {
 async function lookUpChosen(): Promise<void> {
   const f = chosenStructures()[0];
   if (!f) { flash(WHY.structure); return; }
-  const r = await weigh(f);
+  const { r: whole } = await weighed(f);
+  if (whole?.partial) { flash('Part of the structure is undefined (an R group or a list of elements), so there is no one compound to look up.', 6000); return; }
+  const r = whole;
   if (!r?.smiles) { flash('Couldn\'t read that structure to look it up.'); return; }
   showAnalysisList();
   await lookUpOnPubChem(r.smiles);
@@ -16430,12 +16434,7 @@ function chosenStructures(): Set<number>[] {
   return out;
 }
 
-/** The analysis result for looking up a defined compound. */
-async function weigh(atoms: Set<number>): Promise<FragmentResult | null> {
-  const { r } = await weighed(atoms);
-  return r?.partial ? null : r;
-}
-/** As weigh, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
+/** A structure's analysis as the Analysis panel takes it, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
 async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: FragmentResult | null; refused: boolean; ex?: AnalysisExport }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
   // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
@@ -16542,7 +16541,7 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
       made.push(c.id);
     });
   });
-  if (!made.length) { flash(undefinedOnly ? 'Part of the structure is undefined, so it has only a formula to attach. Turn on Formula under Attached Descriptors in Settings ▸ Analysis.' : 'Couldn\'t calculate the formula of that structure.', undefinedOnly ? 7000 : undefined); return; }
+  if (!made.length) { flash(undefinedOnly ? 'Part of the structure is undefined, so it has only a formula to attach. Turn on Formula under Attached descriptors in Settings ▸ Analysis.' : 'Couldn\'t calculate the formula of that structure.', undefinedOnly ? 7000 : undefined); return; }
   editor.clearSelection();
   for (const id of made) editor.sel.captions.add(id);
   editor.changed();
@@ -16587,8 +16586,17 @@ async function refreshDescriptors(): Promise<void> {
           continue;
         }
         if (!now?.attach) continue;
+        const runs = descriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name);
+        // (nothing left to show, as for a structure made undefined with Formula off: the caption keeps its
+        // last text rather than going blank, and isn't asked again until the structure changes)
+        if (!runs.some((x) => x.text.trim())) {
+          const tried = descriptorFailed.get(drawing) ?? new Map<number, string>();
+          tried.set(c.id, sig);
+          descriptorFailed.set(drawing, tried);
+          continue;
+        }
         descriptorFailed.get(drawing)?.delete(c.id);
-        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs: descriptorRuns(r, now.attach!.show ?? newDescriptors(), now.attach!.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name), attach: { ...now.attach!, sig } }));
+        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig } }));
         editor.changed();
       }
     } while (descriptorAgain);

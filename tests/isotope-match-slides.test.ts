@@ -85,7 +85,7 @@ describe('isotopes in slide matching (coordinators #390)', () => {
     expect(d.slides[1].ownItems).toBeUndefined();
     expect(d.host.contents()).toEqual(after);
   });
-  it.each(['change its attachment point', 'change its stereo group'])('Lock Layout Items keeps a structure after you %s (cross-check of the outside-review fixes)', (how) => {
+  it.each(['change its attachment point', 'change its stereo group', 'give it a map number'])('Lock Layout Items keeps a structure after you %s (cross-check of the outside-review fixes)', (how) => {
     // Bromoethane, CH3CH2Br (PubChem CID 6332), with a wavy attachment point on the CH3 end
     const d = Deck.blank(new Doc());
     d.attach();
@@ -108,7 +108,8 @@ describe('isotopes in slide matching (coordinators #390)', () => {
     const star = atoms.find((a) => a.attach)!, c2 = atoms.find((a) => a.z === 6 && a.x > 110)!;
     d.host.edit('Edit', () => {
       if (how === 'change its attachment point') d.host.updateAtom(star.id, { attach: 'Unspecified', attachNum: 1 });
-      else d.host.updateAtom(c2.id, { enhStereo: { type: 'or', group: 1 } });
+      else if (how === 'change its stereo group') d.host.updateAtom(c2.id, { enhStereo: { type: 'or', group: 1 } });
+      else d.host.updateAtom(c2.id, { mapNo: 3 });
     });
     const before = d.host.contents();
     expect(d.setOwnItems([1], false)).toBe(1);
