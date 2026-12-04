@@ -5,7 +5,7 @@
 // (src/cli/ops.ts) and the app (opening a molfile or SD file, pasting one, Batch Convert, a
 // molfile typed into a structure cell) do the same.
 
-import { joinV3000 } from '../chem/engine-guard';
+import { joinV3000, v2000Lines } from '../chem/engine-guard';
 
 /** The atoms' z values and whether the bonds carry wedges, as a molfile gives them. */
 function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean } {
@@ -28,11 +28,12 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
       if (part === 'BOND' && (/\bCFG=[13]\b/.test(l) || (/\bCFG=2\b/.test(l) && f[3] === '1'))) wedged = true;
     }
   } else {
-    // (the counts are whole numbers in three columns, and there can't be more rows than lines)
-    const count = (t: string | undefined) => (/^\s*\d+\s*$/.test(t ?? '') ? Number(t) : 0);
-    const na = Math.min(count(lines[3]?.slice(0, 3)), lines.length), nb = Math.min(count(lines[3]?.slice(3, 6)), lines.length);
-    for (let i = 0; i < na; i++) zs.push(Number(lines[4 + i]?.slice(20, 30)));
-    for (let i = 0; i < nb; i++) if (/^[146]$/.test((lines[4 + na + i] ?? '').slice(9, 12).trim())) wedged = true;
+    // (only the atom and bond lines the file has, however many its counts line claims; a damaged
+    // counts line, not whole numbers in its three columns, reads as no atoms)
+    const whole = /^\s*\d+\s*$/.test(lines[3]?.slice(0, 3) ?? '');
+    const table = (whole ? v2000Lines(lines) : null) ?? { atoms: [], bonds: [] };
+    for (const l of table.atoms) zs.push(Number(l.slice(20, 30)));
+    for (const l of table.bonds) if (/^[146]$/.test(l.slice(9, 12).trim())) wedged = true;
   }
   return { header3D, zs: zs.filter(Number.isFinite), wedged };
 }

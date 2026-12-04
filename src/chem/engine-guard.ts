@@ -162,7 +162,7 @@ const V2000_BOND = /^[ \d]{2}\d[ \d]{2}\d/;
 
 /**
  * The atom and bond lines of a V2000 molfile (split into lines); null for a V3000 file or a counts
- * line that isn't numbers. The atoms are as many as the counts line says, but no more than the file
+ * line that isn't numbers (a blank one reads as no atoms and no bonds). The atoms are as many as the counts line says, but no more than the file
  * has lines before "M  END" (a count can say 1e8 in three columns). The atom lines' contents aren't
  * checked: the engine reads lines whose coordinates are oddly written (a blank field, a wider
  * number), and a reader bounding its work by them counts too many rather than too few. The bonds
