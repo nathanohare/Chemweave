@@ -3,21 +3,23 @@
 // Clean Up, chairs and catalytic cycles: a Ring Flip of a chair drawn turned on the page, a ring
 // fused onto a cycle's shared stretch, a large chain that curls round, a 3-D fusion next to an
 // exocyclic =CH2, a chair redraw with a variable attachment, Clean Up of a variable attachment,
-// a species box that covers a whole arc, compound numbers of a cycle's structures, and Clean Up
-// options that differ only by their labels or charges. No chemistry values are checked here:
-// only geometry (which bonds are axial, where things are drawn) and which options are offered.
+// a species box that covers a whole arc, compound numbers in Smart Schemes, and Clean Up options
+// that differ only by a visible atom mark.
 
-import { describe, expect, it } from 'vitest';
-import { Doc, type BondDisplay } from '../src/model';
+import { describe, expect, it, vi } from 'vitest';
+import { Doc, type BondDisplay, type Caption } from '../src/model';
 import { stepRing, viewNow, viewRingOf, type RingStep, type ViewRing } from '../src/chem/ring-views';
 import { readNet, layoutNet, type NetLink } from '../src/chem/cycle-net';
 import { cleanUp, cleanUpOptions, cleanUpWays, type CleanAtom, type CleanBond } from '../src/chem/cleanup';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 import { fusions3d } from '../src/chem/fuse3d';
 import { plainMeasure } from '../src/chem/reaction';
-import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
+import { blankCycle, CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 import { chemRuns } from '../src/text/chemtext';
 import { plainText } from '../src/richtext';
+import { readMolfile, writeMolFile } from '../src/io/chem-formats';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
 
 const vrOf = (doc: Doc, ring: number[]): ViewRing => {
   const got = viewRingOf(doc, ring);
@@ -177,6 +179,30 @@ describe('Chair redraw of a ring with a variable attachment', () => {
     const got = viewRingOf(doc, ring);
     expect('why' in got).toBe(true);
   });
+
+  it('writes the chair stereo wedges to MOL when its depths are missing', () => {
+    // cis-Cyclohexane-1,2-diol (PubChem CID 92903). Its two OH groups are on the same face
+    // of the ring (IUPAC 2013 Recommendations, P-93.5.1.1).
+    const { doc, ring } = flatRing([[0, 'wedge'], [1, 'wedge']]);
+    const subs = vrOf(doc, ring).subs;
+    doc.edit('Draw substituents', () => {
+      for (const s of subs) doc.updateAtom(s.first, { z: 8 });
+    });
+    expect(step(doc, ring, 'chair')).toBe('chair');
+    doc.edit('Make legacy drawing', () => {
+      for (const atom of doc.atoms.values()) doc.updateAtom(atom.id, { depth: undefined });
+      const mid = doc.centreOf({ multi: ring })!;
+      const c = doc.addAtom(mid.x, mid.y, 0, { multi: ring.slice(2, 4), ringOf: ring, variable: true });
+      doc.addBond(c.id, doc.addAtom(mid.x + 3 * doc.style.bondLength, mid.y).id);
+    });
+    expect(viewRingOf(doc, ring)).toHaveProperty('why');
+    const mol = readMolfile(writeMolFile(doc).text)!;
+    expect(mol.bonds.some((b) => b.attach === 'any')).toBe(true);
+    const wedges = mol.bonds.filter((b) => b.stereo === 'wedge' || b.stereo === 'hash');
+    expect(wedges).toHaveLength(2);
+    expect(wedges.map((b) => mol.atoms[b.b].sym)).toEqual(['O', 'O']);
+    expect(wedges[0].stereo).toBe(wedges[1].stereo);
+  });
 });
 
 describe('Chair redraw of a ring that shares an atom with a ring bonded to a metal', () => {
@@ -201,14 +227,55 @@ describe('Chair redraw of a ring that shares an atom with a ring bonded to a met
 });
 
 describe('Clean Up of a variable attachment', () => {
-  it('keeps its group a bond away from the point in the middle of the ring', () => {
-    const { doc, ring, v, cl } = variableAttachment(true, 1.1);
+  it.each([true, false])('keeps the group outside the ring (stored ring: %s)', (hasRing) => {
+    // Chlorobenzene (PubChem CID 7964), drawn with an unspecified attachment position.
+    const { doc, ring, v, cl, L } = variableAttachment(true, 1.1);
+    doc.edit('Place attachment', () => {
+      doc.updateAtom(v, { ringOf: hasRing ? ring : undefined });
+      doc.updateAtom(cl, { x: 198, y: 200 });
+    });
     const w = cleanUpWays(doc, new Set([...ring, v, cl]))[0];
     doc.edit('Clean Up', () => { for (const [id, p] of w.moves) doc.updateAtom(id, { x: p.x, y: p.y }); });
-    const r0 = doc.atoms.get(ring[0])!, r1 = doc.atoms.get(ring[1])!;
-    const bond = Math.hypot(r0.x - r1.x, r0.y - r1.y);
-    const a = doc.atoms.get(v)!, b = doc.atoms.get(cl)!;
-    expect(Math.hypot(a.x - b.x, a.y - b.y) / bond).toBeCloseTo(1, 1);
+    const pts = ring.map((id) => doc.atoms.get(id)!);
+    const mid = { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+    const radius = Math.max(...pts.map((p) => Math.hypot(p.x - mid.x, p.y - mid.y)));
+    const group = doc.atoms.get(cl)!;
+    expect(Math.hypot(group.x - mid.x, group.y - mid.y)).toBeGreaterThan(radius + L / 2);
+    // (a point on one ring edge, from a file: the group is on that edge's side, its bond not across the ring)
+    const at = doc.atoms.get(v)!;
+    if (!hasRing) expect(Math.hypot(group.x - at.x, group.y - at.y)).toBeLessThan(Math.hypot(group.x - mid.x, group.y - mid.y));
+  });
+});
+
+describe('Clean Up of a group between two variable attachments', () => {
+  it('keeps the group near both rings instead of pushing it past the far one', () => {
+    // Diphenylmethane (PubChem CID 7580), each phenyl drawn with an unspecified attachment position.
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const rings: number[][] = [];
+    const points: number[] = [];
+    let ch2 = 0;
+    doc.bulk(() => {
+      for (const cx of [200, 200 + 10 * L]) {
+        const ring: number[] = [];
+        for (let k = 0; k < 6; k++) {
+          const t = ((k * 60 + 30) * Math.PI) / 180;
+          ring.push(doc.addAtom(cx + L * Math.cos(t), 200 + L * Math.sin(t)).id);
+        }
+        ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], k % 2 ? 1 : 2));
+        rings.push(ring);
+        points.push(doc.addAtom(cx, 200, 0, { multi: [ring[0], ring[1]], variable: true, ringOf: [...ring] } as never).id);
+      }
+      ch2 = doc.addAtom(200 + 5 * L, 200).id;
+      for (const p of points) doc.addBond(p, ch2, 1);
+    });
+    const w = cleanUpWays(doc, new Set([...rings.flat(), ...points, ch2]))[0];
+    doc.edit('Clean Up', () => { for (const [id, p] of w.moves) doc.updateAtom(id, { x: p.x, y: p.y }); });
+    const at = (id: number) => doc.atoms.get(id)!;
+    const span = Math.hypot(at(points[0]).x - at(points[1]).x, at(points[0]).y - at(points[1]).y);
+    for (const p of points) {
+      expect(Math.hypot(at(ch2).x - at(p).x, at(ch2).y - at(p).y)).toBeLessThanOrEqual(span);
+    }
   });
 });
 
@@ -234,6 +301,26 @@ describe('a catalytic cycle laid out round a species box larger than the loop', 
     expect(inBig(p.at[1])).toBe(false);
     expect(inBig(p.at[2])).toBe(false);
   });
+
+  it.each([false, true])('fits a single closed loop around an oversized species (counterclockwise: %s)', (anticlockwise) => {
+    const doc = new Doc();
+    const caps = doc.edit('Draw species', () => ['A', 'B', 'C'].map((text, k) =>
+      doc.addCaption({ x: k * 400, y: 0, runs: [{ text }], justify: 'center' }).id));
+    const m = {
+      ...plainMeasure(doc),
+      captionBox(c: Caption) {
+        const h = c.id === caps[0] ? 150 : 10;
+        return { x1: c.x - h, y1: c.y - h, x2: c.x + h, y2: c.y + h };
+      },
+    };
+    buildCycle(doc, m, blankCycle(3), { names: 'none', reagentArrows: false, anticlockwise }, { x: 600, y: 600 },
+      caps.map((caption) => ({ atoms: [], caption })));
+    const big = doc.captions.get(caps[0])!;
+    for (const id of caps.slice(1)) {
+      const c = doc.captions.get(id)!;
+      expect(Math.max(Math.abs(c.x - big.x), Math.abs(c.y - big.y))).toBeGreaterThan(160);
+    }
+  });
 });
 
 describe('Insert Catalytic Cycle with selected structures', () => {
@@ -253,6 +340,39 @@ describe('Insert Catalytic Cycle with selected structures', () => {
       const c = [...doc.captions.values()].find((x) => plainText(x.runs) === String(i + 1))!;
       expect(Math.hypot(c.x - (a.x + b.x) / 2, c.y - (a.y + b.y) / 2)).toBeLessThan(3 * L);
     });
+  });
+
+  it('moves the compound numbers with a new catalytic cycle', () => {
+    // Ethane (PubChem CID 6324) stands in for each selected structure.
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const species = doc.edit('Draw structures', () => [0, 1, 2].map((i) => {
+      const x = i * 80;
+      const a = doc.addAtom(x, 0), b = doc.addAtom(x + L, 0);
+      doc.addBond(a.id, b.id);
+      const c = doc.addCaption({ x: x + L / 2, y: 0.9 * L, runs: [{ text: String(i + 1) }], justify: 'center' });
+      return { atoms: [a.id, b.id], caption: c.id };
+    }));
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const editor = new Editor(doc, new Renderer(document.createElement('canvas'), document.createElement('canvas')), document.createElement('div'));
+    context.mockRestore();
+    const m = plainMeasure(doc);
+    Object.assign(editor, { measure: () => m, fullMeasure: () => m, requestScene: () => {}, requestOverlay: () => {} });
+    editor.sel.atoms = new Set(species.flatMap((s) => s.atoms));
+    const positions = () => species.map(({ caption }) => { const { x, y } = doc.captions.get(caption)!; return { x, y }; });
+    const original = positions();
+    const at = { x: 400, y: 400 };
+    editor.insertCycle(blankCycle(3), { names: 'none', reagentArrows: false }, at);
+    const frame = [...doc.shapes.values()].find((s) => s.smart)?.frame;
+    expect(frame?.captions).toEqual(expect.arrayContaining(species.map((s) => s.caption)));
+    const inserted = positions();
+    expect(editor.nudge(37, -21)).toBe(true);
+    expect(positions()).toEqual(inserted.map(({ x, y }) => ({ x: x + 37, y: y - 21 })));
+    expect(doc.undo()).toBe(true);
+    expect(positions()).toEqual(inserted);
+    expect(doc.undo()).toBe(true);
+    expect(positions()).toEqual(original);
+    expect(doc.shapes.size).toBe(0);
   });
 });
 
@@ -280,5 +400,18 @@ describe('Clean Up options', () => {
       doc.updateAtom(ids[0], { radical: 'doublet' });
     });
     expect(cleanUpOptions(doc, new Set(ids)).map((o) => o.label)).toContain('Flipped left to right');
+  });
+
+  it('keeps a flip that swaps two numbered attachment diamonds', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    doc.edit('Draw attachment points', () => {
+      const a = doc.addAtom(-Math.sqrt(3) * L / 2, 0, 0, { attach: 'Diamond', attachNum: 1 });
+      const b = doc.addAtom(0, -L / 2);
+      const c = doc.addAtom(Math.sqrt(3) * L / 2, 0, 0, { attach: 'Diamond', attachNum: 2 });
+      doc.addBond(a.id, b.id);
+      doc.addBond(b.id, c.id);
+    });
+    expect(cleanUpOptions(doc, new Set(doc.atoms.keys())).map((o) => o.label)).toContain('Flipped left to right');
   });
 });

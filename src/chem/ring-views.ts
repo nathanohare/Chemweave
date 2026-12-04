@@ -119,8 +119,9 @@ export interface ViewRing {
  * The one six-membered ring of single bonds the selection is about: all its atoms selected, or
  * else the only such ring in the selected structure. Null (with why) when there is none, or
  * when the ring is fused or bridged (its substituents join up again), which can't change shape.
+ * A stand-in can read the faces of a ring that has a variable attachment.
  */
-export function viewRingOf(doc: Doc, atoms: Iterable<number>): { ring: ViewRing } | { why: string } {
+export function viewRingOf(doc: Doc, atoms: Iterable<number>, { allowVariableAttachment = false } = {}): { ring: ViewRing } | { why: string } {
   const sel = new Set(atoms);
   if (!sel.size) return { why: 'Select a cyclohexane ring first.' };
   const sixRings = (bonds: Iterable<number>, into: Map<string, number[]>) => {
@@ -162,7 +163,7 @@ export function viewRingOf(doc: Doc, atoms: Iterable<number>): { ring: ViewRing 
   const inPicked = new Set(picked);
   const over = picked.flatMap((id) => (doc.centresOf.get(id) ?? []).map((c) => doc.atoms.get(c)).filter((c) => !!c?.multi && c.multi.every((x) => inPicked.has(x))));
   if (over.some((c) => !c!.variable)) return { why: 'This ring is bonded to a metal through its middle.' };
-  if (over.length) return { why: 'A ring with a variable attachment keeps its shape: only a ring on its own can be redrawn.' };
+  if (!allowVariableAttachment && over.length) return { why: 'A ring with a variable attachment keeps its shape: only a ring on its own can be redrawn.' };
   // the ring's own order: lowest id first, then towards its lower-id neighbour
   const start = picked.indexOf(Math.min(...picked));
   let ring = [...picked.slice(start), ...picked.slice(0, start)];
@@ -727,7 +728,7 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
         if (!ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1) || nearlyHexagon(doc, r)) continue;
         const rough = fitView(doc, { ring: r, subs: [] });
         if (rough.view === 'flat' || rough.misfit >= FITS) continue;
-        const got = viewRingOf(doc, r);
+        const got = viewRingOf(doc, r, { allowVariableAttachment: true });
         if (!('ring' in got)) { kept.push(r); continue; }
         const vr = got.ring;
         const fit = fitView(doc, vr);

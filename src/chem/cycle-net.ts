@@ -9,7 +9,7 @@
 // Scheme's order is, so a cycle drawn by an older version (or by hand) is the same thing.
 // This file is geometry only (no drawing), so it can be tested by itself.
 
-import type { Vec } from '../geom';
+import type { Rect, Vec } from '../geom';
 import { add, fromAngle, mul, sub } from '../geom';
 
 export interface NetLink { from: number; to: number }
@@ -347,6 +347,19 @@ export function crowdedLinks(loops: { nodes: number[]; links: number[] }[], join
   return out;
 }
 
+/** The open part of a circular step, with its signed span measured from a0. */
+export function arcBetweenBoxes(c: Vec, radius: number, a0: number, span: number, first: Rect, last: Rect): { s: number; e: number } {
+  const inside = (r: Rect, p: Vec) => p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2;
+  const steps = 200;
+  const a1 = a0 + span;
+  // A box that covers the whole arc leaves no length for a step.
+  let s = a1, e = a0;
+  for (let j = 0; j <= steps; j++) { const t = a0 + (span * j) / steps; if (!inside(first, add(c, fromAngle(t, radius)))) { s = t; break; } }
+  for (let j = 0; j <= steps; j++) { const t = a1 - (span * j) / steps; if (!inside(last, add(c, fromAngle(t, radius)))) { e = t; break; } }
+  if (Math.sign(span) * (e - s) < 0) { const m = (s + e) / 2; return { s: m, e: m }; }
+  return { s, e };
+}
+
 /** Where each species and step of a net goes: the first loop round the origin. */
 export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: NetOptions): NetPlace {
   const { bond, gap } = opts;
@@ -358,22 +371,13 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
   const angles: Map<number, number>[] = net.loops.map(() => new Map());
   const size = (i: number) => Math.hypot(sizes.boxes[i].w, sizes.boxes[i].h);
   const box = (i: number, c: Vec) => ({ x1: c.x - sizes.boxes[i].w / 2 - gap, y1: c.y - sizes.boxes[i].h / 2 - gap, x2: c.x + sizes.boxes[i].w / 2 + gap, y2: c.y + sizes.boxes[i].h / 2 + gap });
-  const inside = (r: { x1: number; y1: number; x2: number; y2: number }, p: Vec) => p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2;
   const chord = new Set<number>(), crowded = new Set<number>(), moved = new Set<number>();
 
   /** Where the arc from species a (at angle a0) to b (at a1) leaves a's box and reaches b's, on a circle round c. */
   const ends = (c: Vec, R: number, a: number, a0: number, b: number, a1: number, sign: number, pa?: Vec, pb?: Vec) => {
     const span = turn(a0, a1, sign) || TAU;
     const ba = box(a, pa ?? add(c, fromAngle(a0, R))), bb = box(b, pb ?? add(c, fromAngle(a1, R)));
-    const steps = 200;
-    // (a box that covers the whole arc leaves none of it: the start at the arc's far end, and the
-    // end at its near end, so the arc has no length and the loop is made larger)
-    let s = a0 + sign * span, e = a0;
-    for (let j = 0; j <= steps; j++) { const t = a0 + sign * (span * j) / steps; if (!inside(ba, add(c, fromAngle(t, R)))) { s = t; break; } }
-    for (let j = 0; j <= steps; j++) { const t = a0 + sign * span - sign * (span * j) / steps; if (!inside(bb, add(c, fromAngle(t, R)))) { e = t; break; } }
-    // (the two boxes between them cover it all: no length either, at the middle of what they share)
-    if (sign * (e - s) < 0) { const m = (s + e) / 2; return { s: m, e: m }; }
-    return { s, e };
+    return arcBetweenBoxes(c, R, a0, sign * span, ba, bb);
   };
   /** Whether every arc of a loop has room, its species at these angles on a circle of radius R. */
   const roomy = (li: number, R: number, sign: number, ang: (k: number) => number | null, straight?: Set<number>): boolean => {

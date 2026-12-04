@@ -8,8 +8,11 @@
 // where the structure was. Ring systems that can't be made of regular polygons (bridged
 // rings such as norbornane) keep their drawn shape, resized.
 
-import { Vec, add, sub, mul, dist, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
+import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
 import { Doc, turnedOverWedge, type Bond, type BondDisplay } from '../model';
+import { hasAttachDiamond } from '../render/atom-marks';
+import { ringsThroughBond } from './aromatic';
+import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
 import { stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength } from './chemgeom';
@@ -103,7 +106,7 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   const starts = seeds.filter((m) => ids.every((id) => m.has(id))).map((m) => ids.map((id) => m.get(id)!));
   const ways: CleanUpWay[] = [];
   let held = false;
-  const hold = haptoHold(doc, ids, index, bonds);
+  const hold = haptoHold(doc, ids, index, bonds, L);
   for (const out of cleanUpVariants(atoms, bonds, L, starts)) {
     hold(out);
     const hDots: [number, 'dot' | 'dash'][] = [];
@@ -127,9 +130,11 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
  * on that metal (ferrocene's second Cp) is moved to its middle. Rings tied into one piece (an
  * ansa-metallocene's, by their bridge) can't each be moved: the metal's piece goes where it fits
  * them best, and each ring's middle is put at its ring.
+ * A variable attachment's group also needs room beyond its ring.
  */
-function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: CleanBond[]): (out: Vec[]) => void {
+function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: CleanBond[], L: number): (out: Vec[]) => void {
   const centres: [number, number[]][] = [];
+  const variableRims = new Map<number, number[]>();
   ids.forEach((id, i) => {
     const a = doc.atoms.get(id)!;
     // (a variable attachment sits at the middle of its whole ring, as the drawing puts it, not
@@ -137,13 +142,28 @@ function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: C
     // (or of its atoms, when the whole ring isn't being cleaned up)
     const ring = a.multi && a.ringOf?.filter((r) => doc.atoms.has(r));
     const m = ring && ring.length > 2 && ring.every((r) => index.has(r)) ? ring : a.multi;
-    if (m?.length && m.every((r) => index.has(r))) centres.push([i, m.map((r) => index.get(r)!)]);
+    if (!m?.length || !m.every((r) => index.has(r))) return;
+    centres.push([i, m.map((r) => index.get(r)!)]);
+    if (!a.variable) return;
+    // MOL and some CDXML files carry the attachment atoms without a separate ring.
+    const rim = ring && ring.length > 2 ? ring : (doc.adj.get(m[0]) ?? [])
+      .flatMap((id) => ringsThroughBond(doc, id, FILL_MAX_RING))
+      .filter((r) => m.every((id) => r.includes(id))).sort((a, b) => a.length - b.length)[0] ?? m;
+    variableRims.set(i, rim);
   });
   if (!centres.length) return () => {};
   // the pieces the layout works on: atoms joined by bonds
   const up = ids.map((_, i) => i);
   const find = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
   for (const [a, b] of bonds) up[find(a)] = find(b);
+  const variableGroups = new Map<number, { centre: number; rim: number[] }[]>();
+  for (const [centre, rim] of variableRims) {
+    const piece = find(centre);
+    if (rim.some((id) => index.has(id) && find(index.get(id)!) === piece)) continue;
+    const anchors = variableGroups.get(piece) ?? [];
+    anchors.push({ centre, rim });
+    variableGroups.set(piece, anchors);
+  }
   return (out) => {
     const placed = new Set<number>();
     const shift = (piece: number, dx: number, dy: number) => {
@@ -167,6 +187,34 @@ function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: C
       // both pieces placed: the ring's middle goes to the ring, so the ring stays on its metal
       out[c] = midOf(ring);
     }
+    // Move each independently laid-out variable group together, with its points still on their rings.
+    const point = (id: number) => { const i = index.get(id); return i === undefined ? doc.atoms.get(id)! : out[i]; };
+    for (const [piece, anchors] of variableGroups) {
+      const members = ids.map((_, i) => i).filter((i) => find(i) === piece);
+      if (members.some((i) => { const a = doc.atoms.get(ids[i])!; return a.multi && !a.variable; })) continue;
+      const group = members.filter((i) => !doc.atoms.get(ids[i])!.multi);
+      // (a group joined to two rings, as a CH2 between two such points, can't be pushed past
+      // both: it stays where the layout put it)
+      if (anchors.length !== 1) continue;
+      const c = anchors[0].centre;
+      const bond = bonds.find(([a, b]) => a === c || b === c);
+      if (!bond || !group.length) continue;
+      const origin = out[c];
+      const first = out[bond[0] === c ? bond[1] : bond[0]];
+      // A point on one edge of its ring (read from a file) sends the group out past that edge,
+      // not across the ring; a point at the ring's middle keeps the direction of the layout.
+      const rimMid = centroid(anchors[0].rim.map(point));
+      const dir = dist(origin, rimMid) > 0.1 * L ? fromAngle(angleOf(sub(origin, rimMid))) : fromAngle(angleOf(sub(first, origin)));
+      const near = group.reduce((min, i) => Math.min(min, dot(sub(out[i], origin), dir)), Infinity);
+      const far = anchors.reduce((max, { rim }) => {
+        const pts = rim.map(point), mid = centroid(pts);
+        const radius = pts.reduce((r, p) => Math.max(r, dist(p, mid)), 0);
+        return Math.max(max, dot(sub(mid, origin), dir) + radius);
+      }, -Infinity);
+      const extra = far + 0.8 * L - near;
+      if (extra > 0 && Number.isFinite(extra)) for (const i of group) out[i] = add(out[i], mul(dir, extra));
+    }
+    if (variableGroups.size) for (const [c, ring] of centres) out[c] = midOf(ring);
   };
 }
 
@@ -329,7 +377,8 @@ function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
   const out = [...o.pos].map(([id, p]) => {
     const a = doc.atoms.get(id);
     const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
-      a.color ?? '', a.highlight ?? '', a.attach ?? '', a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null]) : 'a0';
+      a.color ?? '', a.highlight ?? '', a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
+      a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null]) : 'a0';
     return { kind, p: sub(p, c) };
   });
   for (const [id, d] of o.displays) {
@@ -1005,6 +1054,22 @@ function placeComponent(g: Graph, orig: Vec[], keep: boolean[], labelled: boolea
 
 // ------------------------------------------------------------------ crowding
 
+type CellSpan = [x1: number, y1: number, x2: number, y2: number];
+const cellKey = (x: number, y: number) => x + ',' + y;
+
+function cellSpan(p: Vec, q: Vec, size: number): CellSpan {
+  return [Math.floor(Math.min(p.x, q.x) / size), Math.floor(Math.min(p.y, q.y) / size),
+    Math.floor(Math.max(p.x, q.x) / size), Math.floor(Math.max(p.y, q.y) / size)];
+}
+
+/** A bond covers at most nine cells, even after a branch turns. */
+function visitCells(span: CellSpan, visit: (key: string) => void): boolean {
+  const [x1, y1, x2, y2] = span;
+  if (!span.every(Number.isSafeInteger) || x2 - x1 > 2 || y2 - y1 > 2) return false;
+  for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) visit(cellKey(x, y));
+  return true;
+}
+
 /**
  * How badly atoms that aren't bonded sit on top of each other (0 when none are too close). Two
  * labels need more room than two bare carbons.
@@ -1025,18 +1090,15 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
     // (squares at least as wide as any bond is wide or tall, so a bond covers four at most)
     let size = reach;
     for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
-    const span = edges.map(([a, b]) => {
-      const p = pos.get(a)!, q = pos.get(b)!;
-      return [Math.floor(Math.min(p.x, q.x) / size), Math.floor(Math.min(p.y, q.y) / size), Math.floor(Math.max(p.x, q.x) / size), Math.floor(Math.max(p.y, q.y) / size)];
-    });
+    const span = edges.map(([a, b]) => cellSpan(pos.get(a)!, pos.get(b)!, size));
     const cells = new Map<string, number[]>();
-    span.forEach(([x1, y1, x2, y2], i) => {
-      for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) {
-        const k = x + ',' + y;
+    for (const [i, bounds] of span.entries()) {
+      const ok = visitCells(bounds, (k) => {
         const l = cells.get(k);
         if (l) l.push(i); else cells.set(k, [i]);
-      }
-    });
+      });
+      if (!ok) return { score: 0, pairs: [] };
+    }
     for (const [k, list] of cells) {
       if (list.length < 2) continue;
       const [cx, cy] = k.split(',').map(Number);
@@ -1101,7 +1163,8 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
   // up to √2. Every square a bond covers is looked in, so this only bounds the work)
   let size = reach;
   for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
-  const cellKey = (x: number, y: number) => x + ',' + y;
+  const indexable = (p: Vec) => Math.abs(p.x / reach) < Number.MAX_SAFE_INTEGER && Math.abs(p.y / reach) < Number.MAX_SAFE_INTEGER;
+  if (!(reach > 0) || !Number.isFinite(size) || !ids.every((id) => indexable(pos.get(id)!))) return;
   for (let round = 0; round < 6; round++) {
     const now = crowding(g, pos, ids, labelled, L, ringBonds);
     if (!now.pairs.length) return;
@@ -1113,12 +1176,11 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
     const atomGrid = new Map<string, number[]>();
     for (const id of ids) { const p = pos.get(id)!; const k = cellKey(Math.floor(p.x / reach), Math.floor(p.y / reach)); const l = atomGrid.get(k); if (l) l.push(id); else atomGrid.set(k, [id]); }
     const edgeGrid = new Map<string, number[]>();
-    const edgeCells = (p: Vec, q: Vec, visit: (k: string) => void) => {
-      for (let x = Math.floor(Math.min(p.x, q.x) / size); x <= Math.floor(Math.max(p.x, q.x) / size); x++) {
-        for (let y = Math.floor(Math.min(p.y, q.y) / size); y <= Math.floor(Math.max(p.y, q.y) / size); y++) visit(cellKey(x, y));
-      }
-    };
-    edges.forEach(([a, b], i) => edgeCells(pos.get(a)!, pos.get(b)!, (k) => { const l = edgeGrid.get(k); if (l) l.push(i); else edgeGrid.set(k, [i]); }));
+    const edgeCells = (p: Vec, q: Vec, visit: (k: string) => void) => visitCells(cellSpan(p, q, size), visit);
+    for (const [i, [a, b]] of edges.entries()) {
+      const ok = edgeCells(pos.get(a)!, pos.get(b)!, (k) => { const l = edgeGrid.get(k); if (l) l.push(i); else edgeGrid.set(k, [i]); });
+      if (!ok) return;
+    }
     /**
      * The crossings among a branch's own bonds (its atoms at `at`). Turned or mirrored, the branch
      * keeps them, but a pair of bonds that lie on top of each other can be read as crossing or
@@ -1127,11 +1189,15 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
     const within = (sideEdges: number[], at: (a: number) => Vec): number => {
       if (sideEdges.length < 2) return 0;
       const ends = sideEdges.map((i) => [at(edges[i][0]), at(edges[i][1])]);
-      const span = ends.map(([p, q]) => [Math.floor(Math.min(p.x, q.x) / size), Math.floor(Math.min(p.y, q.y) / size), Math.floor(Math.max(p.x, q.x) / size), Math.floor(Math.max(p.y, q.y) / size)]);
+      const span = ends.map(([p, q]) => cellSpan(p, q, size));
       const cells = new Map<string, number[]>();
-      span.forEach(([x1, y1, x2, y2], k) => {
-        for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) { const c = cellKey(x, y); const l = cells.get(c); if (l) l.push(k); else cells.set(c, [k]); }
-      });
+      for (const [k, bounds] of span.entries()) {
+        const ok = visitCells(bounds, (c) => {
+          const l = cells.get(c);
+          if (l) l.push(k); else cells.set(c, [k]);
+        });
+        if (!ok) return Infinity;
+      }
       let sc = 0;
       for (const [c, list] of cells) {
         if (list.length < 2) continue;
@@ -1172,7 +1238,7 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
         const [a, b] = edges[i];
         const p = inSide.has(a) ? at(a) : pos.get(a)!, q = inSide.has(b) ? at(b) : pos.get(b)!;
         const seen = new Set<number>();
-        edgeCells(p, q, (k) => {
+        const ok = edgeCells(p, q, (k) => {
           for (const j of edgeGrid.get(k) ?? []) {
             if (seen.has(j)) continue;
             seen.add(j);
@@ -1183,6 +1249,7 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
             if (i < j ? segmentsCross(p, q, r, t) : segmentsCross(r, t, p, q)) sc += L;
           }
         });
+        if (!ok) return Infinity;
       }
       return sc;
     };
@@ -1202,12 +1269,14 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
           // mirroring a branch turns its stereocentres over and, for a double bond, swaps cis/trans
           if (g.order(from, to) !== 2 && !side.some((a) => keep[a])) {
             const axis = sub(pos.get(to)!, pf);
-            const k = 1 / (axis.x * axis.x + axis.y * axis.y);
-            tries.push([(p: Vec) => {
-              const d = sub(p, pf);
-              const t = (d.x * axis.x + d.y * axis.y) * k;
-              return add(pf, sub(mul(axis, 2 * t), d));
-            }, 0]);
+            const length = Math.hypot(axis.x, axis.y);
+            if (length > 0 && Number.isFinite(length)) {
+              const unit = { x: axis.x / length, y: axis.y / length };
+              tries.push([(p: Vec) => {
+                const d = sub(p, pf);
+                return add(pf, sub(mul(unit, 2 * dot(d, unit)), d));
+              }, 0]);
+            }
           }
           const inSide = new Set(side);
           const sideEdges = [...new Set(side.flatMap((a) => edgesAt.get(a) ?? []))];
@@ -1215,6 +1284,7 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
           const before = across(inSide, sideEdges, here) + within(sideEdges, here);
           for (const [f, cost] of tries) {
             const to2 = new Map(side.map((a) => [a, f(pos.get(a)!)]));
+            if (side.some((a) => !indexable(to2.get(a)!))) continue;
             const there = (a: number) => to2.get(a) ?? pos.get(a)!;
             const sc = now.score - before + across(inSide, sideEdges, there) + within(sideEdges, there) + cost;
             // (a score worked out by difference can be off by rounding, so one near the best so

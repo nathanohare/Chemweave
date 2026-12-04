@@ -213,6 +213,7 @@ export { STEP_NAMES, shortName } from './step-names';
 import { shortName } from './step-names';
 
 export interface BuiltCycle {
+  /** The cycle's text, including existing species captions and compound numbers moved with it. */
   captions: number[];
   arrows: number[];
   /** The box round all of it. */
@@ -233,11 +234,8 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
   const L = doc.style.bondLength;
   const made: BuiltCycle = { captions: [], arrows: [], box: null };
   doc.edit('Catalytic Cycle', () => {
-    const caption = (text: string, x: number, y: number): Caption => {
-      const c = doc.addCaption({ x, y, runs: chemRuns(text), justify: 'center' });
-      made.captions.push(c.id);
-      return c;
-    };
+    const caption = (text: string, x: number, y: number): Caption =>
+      doc.addCaption({ x, y, runs: chemRuns(text), justify: 'center' });
     const arrowLook = (): Omit<Arrow, 'id' | 'tail' | 'head'> => ({
       headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0,
       headLength: doc.style.lineWidth * 10, headWidth: doc.style.lineWidth * 2.5,
@@ -353,6 +351,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
       moveScope(doc, scope, d);
       made.box = { x1: b.x1 + d.x, y1: b.y1 + d.y, x2: b.x2 + d.x, y2: b.y2 + d.y };
     }
+    made.captions = [...scope.captions];
   });
   made.captions = made.captions.filter((id) => doc.captions.has(id));
   made.arrows = made.arrows.filter((id) => doc.arrows.has(id));
