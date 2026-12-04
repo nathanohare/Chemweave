@@ -93,8 +93,8 @@ describe('Toolboxes and Ribbon preview (G5-16)', () => {
     const c = toolboxPreview('classic', 'off', { ribbon: [svg(), svg()], tools: [svg()] });
     expect(c.querySelector('.tbp-panel')!.classList.contains('tbp-classic')).toBe(true);
     expect([...c.querySelectorAll('.tbp-name')].map((n) => n.textContent)).toEqual(['Clipboard', 'Font']);
-    // the real Canvas ribbon's tabs (there is no Draw tab; review R10)
-    expect([...c.querySelectorAll('.tbp-tabs span')].map((n) => n.textContent)).toEqual(['Home', 'Insert', 'Chemistry']);
+    // the real Canvas ribbon's tabs (Home, Insert, Arrange; no Draw tab)
+    expect([...c.querySelectorAll('.tbp-tabs span')].map((n) => n.textContent)).toEqual(['Home', 'Insert', 'Arrange']);
     expect(c.querySelectorAll('.tbp-group')[0].querySelectorAll('.tbp-row')).toHaveLength(2);
     const s = toolboxPreview('simple', 'off', { ribbon: [svg()], tools: [] });
     expect(s.querySelectorAll('.tbp-name')).toHaveLength(0);

@@ -173,7 +173,8 @@ describe('where the Perspective tools are', () => {
     expect(g).toBeTruthy();
     const names = g.items.map((it) => ('tool' in it ? `tool:${it.tool}` : 'cmd' in it ? `cmd:${it.cmd}` : ''));
     expect(names).toEqual(expect.arrayContaining(['tool:perspective', 'tool:perspective-3d', 'cmd:turn-3d', 'cmd:flatten-3d']));
-    // (the Arrange tab is gone: Home's Arrange group has Align, Rotate, Order and Focal Point as flyouts)
-    expect(CANVAS_TABS.some((t) => t.id === 'arrange')).toBe(false);
+    // Option B Canvas tabs: Arrange is its own tab (no Draw tab, since Drawing Tools floats)
+    expect(CANVAS_TABS.some((t) => t.id === 'arrange')).toBe(true);
+    expect(CANVAS_TABS.some((t) => t.id === 'draw')).toBe(false);
   });
 });
