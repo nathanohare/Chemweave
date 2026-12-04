@@ -21,7 +21,7 @@ import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRang
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
-import { CellError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
+import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
 import { unitEntry } from './units';
 
 /** Typing that starts as a number (the only kind that can carry a unit). */
@@ -544,6 +544,8 @@ export class Sheet {
   values = new Map<number, Value>();
   /** The formula each formula cell works out (its own, or its property column's). */
   formulas = new Map<number, string>();
+  /** Calculated cells that read a chemistry engine failure, even when they display a fallback. */
+  chemistryFailures = new Map<number, ChemistryEngineError>();
   /** The last row and column in use (−1 when the sheet is empty). */
   lastRow = -1;
   lastCol = -1;
@@ -566,6 +568,13 @@ export class Sheet {
 
   value(row: number, col: number): Value {
     return this.values.get(keyOf(row, col)) ?? null;
+  }
+
+  /** The engine failure a cell's result depends on, including cells filled by a spill. */
+  chemistryFailureAt(key: number): ChemistryEngineError | undefined {
+    const failure = this.chemistryFailures.get(this.spillOwner.get(key) ?? key);
+    const value = this.values.get(key);
+    return failure ?? (value instanceof ChemistryEngineError ? value : undefined);
   }
 
   /** The property column a cell is in, when it works out the column's formula (nothing typed over it). */
@@ -2902,6 +2911,7 @@ export class Workbook {
       s.values = new Map();
       s.valuesGen++;
       s.formulas = new Map();
+      s.chemistryFailures.clear();
       lastSpills.set(s, s.spills);
       s.spills = new Map();
       s.spillOwner = new Map();
@@ -3089,9 +3099,11 @@ export class Workbook {
       for (const i of list) {
         const n = g.nodes[i];
         const before = n.s.values.get(n.key);
+        const beforeFailure = n.s.chemistryFailures.get(n.key);
         this.evaluateNode(n);
         const after = n.s.values.get(n.key);
         if (!(before === after || (isError(before) && isError(after) && before.code === after.code))) changed = true;
+        if (beforeFailure !== n.s.chemistryFailures.get(n.key)) changed = true;
       }
       if (!changed) break;
     }
@@ -3217,6 +3229,7 @@ export class Workbook {
     const moved = this.spillsMoved;
     for (const s of sheets) {
       undo.push(journal(s.values));
+      undo.push(journal(s.chemistryFailures));
       const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted);
       undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; });
     }
@@ -3224,6 +3237,7 @@ export class Workbook {
     this.forgetRunningSums();
     try {
       for (const i of inputs) {
+        i.s.chemistryFailures.delete(i.key);
         if (i.value === null) i.s.values.delete(i.key);
         else i.s.values.set(i.key, i.value);
       }
@@ -3280,7 +3294,7 @@ export class Workbook {
    */
   private workOutDataTables(): void {
     if (!this.sheets.some((s) => s.dataTables.length)) return;
-    const results: { s: Sheet; key: number; v: Value }[] = [];
+    const results: { s: Sheet; key: number; v: Value; failure?: ChemistryEngineError }[] = [];
     for (const s of this.sheets) {
       for (const t of s.dataTables) {
         const input = (ref: string | undefined) => {
@@ -3299,11 +3313,16 @@ export class Workbook {
           const inputs: { s: Sheet; key: number; value: Value }[] = [];
           if (rowIn !== null && dc.rowValue) inputs.push({ s, key: rowIn, value: s.values.get(keyOf(dc.rowValue.row, dc.rowValue.col)) ?? null });
           if (colIn !== null && dc.colValue) inputs.push({ s, key: colIn, value: s.values.get(keyOf(dc.colValue.row, dc.colValue.col)) ?? null });
-          results.push({ s, key, v: this.whatIf(inputs, () => s.values.get(fk) ?? 0) });
+          const result = this.whatIf(inputs, () => ({ v: s.values.get(fk) ?? 0, failure: s.chemistryFailureAt(fk) }));
+          results.push({ s, key, ...result });
         }
       }
     }
-    for (const x of results) x.s.values.set(x.key, x.v);
+    for (const x of results) {
+      x.s.values.set(x.key, x.v);
+      if (x.failure) x.s.chemistryFailures.set(x.key, x.failure);
+      else x.s.chemistryFailures.delete(x.key);
+    }
     this.workOutReaders(results);
     for (const s of new Set(results.map((x) => x.s))) s.valuesGen++;
   }
@@ -3369,6 +3388,8 @@ export class Workbook {
 
   /** Set when working out a formula moved where its array spills. */
   private spillsMoved = false;
+  /** The first chemistry failure read by the formula being worked out. */
+  private chemistryRead: ChemistryEngineError | null | undefined;
 
   private evaluateNode(n: FormulaNode): void {
     if (n.link) return;
@@ -3379,6 +3400,8 @@ export class Workbook {
     let v: Value | CellError;
     const had = spillState(s, n.key);
     if (had) this.unspill(s, n.key);
+    const previousChemistryRead = this.chemistryRead;
+    this.chemistryRead = null;
     try {
       if (tree instanceof CellError) v = tree;
       else if (n.def) v = evaluate(tree, host);
@@ -3392,6 +3415,10 @@ export class Workbook {
       // one formula that fails outright shows an error in its cell rather than stopping every other
       v = ERR.value(`This formula could not be calculated (${(e as Error).message})`);
     }
+    const failure = this.chemistryRead;
+    this.chemistryRead = previousChemistryRead;
+    if (failure) s.chemistryFailures.set(n.key, failure);
+    else if (s.chemistryFailures.size) s.chemistryFailures.delete(n.key);
     if (spillState(s, n.key) !== had) this.spillsMoved = true;
     s.values.set(n.key, v === null ? 0 : v);
   }
@@ -3468,7 +3495,7 @@ export class Workbook {
   /** Names being worked out (a name that uses itself is an error, not a hang). */
   private namesBusy = new Set<DefinedName>();
   /** Which molecule each cell of a block holds, kept while the sheets are worked out (DUPLICATE asks once per row). */
-  private identityCache = new Map<string, (string | CellError | null)[][]>();
+  private identityCache = new Map<string, { rows: (string | CellError | null)[][]; failure?: ChemistryEngineError }>();
   /**
    * Running totals down columns that hold no formulas (so SUM(A$1:An) in every row reads the
    * column once instead of once per row), by sheet, then column and first row. Cleared wherever
@@ -3496,12 +3523,22 @@ export class Workbook {
     return m.has(col);
   }
 
+  private observeChemistry<T>(value: T): T {
+    if (this.chemistryRead === null && value instanceof ChemistryEngineError) this.chemistryRead = value;
+    return value;
+  }
+
+  private formulaValue(s: Sheet | undefined, key: number): Value {
+    if (this.chemistryRead === null) this.observeChemistry(s?.chemistryFailureAt(key));
+    return s?.values.get(key) ?? null;
+  }
+
   private hostFor(home: Sheet): EvalHost {
     let h = this.hosts.get(home);
     if (h) return h;
     const sheetOf = (name: string | undefined) => (name === undefined ? home : this.sheetNamed(name));
     h = {
-      value: (sheet, row, col) => sheetOf(sheet)?.values.get(keyOf(row, col)) ?? null,
+      value: (sheet, row, col) => this.formulaValue(sheetOf(sheet), keyOf(row, col)),
       block: (sheet, r) => {
         const s = sheetOf(sheet);
         if (!s) return [[ERR.ref()]];
@@ -3509,7 +3546,7 @@ export class Workbook {
         const out: Value[][] = [];
         for (let row = r.r1; row <= r2; row++) {
           const line: Value[] = [];
-          for (let col = r.c1; col <= c2; col++) line.push(s.values.get(keyOf(row, col)) ?? null);
+          for (let col = r.c1; col <= c2; col++) line.push(this.formulaValue(s, keyOf(row, col)));
           out.push(line);
         }
         return out.length ? out : [[null]];
@@ -3540,7 +3577,7 @@ export class Workbook {
             e.sums.push(sum);
           }
         }
-        return e.err && e.errAt <= k ? e.err : e.sums[k];
+        return e.err && e.errAt <= k ? this.observeChemistry(e.err) : e.sums[k];
       },
       subtotalSkip: (sheet, row, col, hidden) => {
         const s = sheetOf(sheet);
@@ -3583,25 +3620,26 @@ export class Workbook {
       },
       hammett: (src, ref) => {
         if (!this.chem?.hammett) return ERR.busy();
-        if ('smiles' in src) return this.chem.hammett(src.smiles.trim(), ref);
-        const c = sheetOf(src.sheet)?.cell(src.row, src.col);
-        if (c?.structure) return this.chem.hammett(c.structure, ref);
-        const v = sheetOf(src.sheet)?.values.get(keyOf(src.row, src.col));
-        return typeof v === 'string' ? this.chem.hammett(v.trim(), ref) : ERR.value('A structure or SMILES was wanted');
+        if ('smiles' in src) return this.observeChemistry(this.chem.hammett(src.smiles.trim(), ref));
+        const s = sheetOf(src.sheet);
+        const c = s?.cell(src.row, src.col);
+        if (c?.structure) return this.observeChemistry(this.chem.hammett(c.structure, ref));
+        const v = this.formulaValue(s, keyOf(src.row, src.col));
+        return typeof v === 'string' ? this.observeChemistry(this.chem.hammett(v.trim(), ref)) : ERR.value('A structure or SMILES was wanted');
       },
       hasStructure: (sheet, row, col) => !!sheetOf(sheet)?.cell(row, col)?.structure,
       molecule: (src) => {
         if (!this.chem) return ERR.busy();
-        if ('smiles' in src) return src.smiles.trim() ? this.chem.smiles(src.smiles.trim()) : null;
+        if ('smiles' in src) return src.smiles.trim() ? this.observeChemistry(this.chem.smiles(src.smiles.trim())) : null;
         const s = sheetOf(src.sheet);
         if (!s) return ERR.ref();
         const c = s.cell(src.row, src.col);
-        if (c?.structure) return this.chem.structure(c.structure);
-        const v = s.values.get(keyOf(src.row, src.col)) ?? null;
+        if (c?.structure) return this.observeChemistry(this.chem.structure(c.structure));
+        const v = this.formulaValue(s, keyOf(src.row, src.col));
         if (v === null || v === '') return null;
         if (isError(v)) return v;
         if (typeof v !== 'string') return ERR.value('A number where a structure or SMILES was wanted');
-        return this.chem.smiles(v.trim());
+        return this.observeChemistry(this.chem.smiles(v.trim()));
       },
       identities: (sheet, r) => {
         const s = sheetOf(sheet);
@@ -3609,18 +3647,23 @@ export class Workbook {
         const r2 = Math.min(r.r2, s.lastRow), c2 = Math.min(r.c2, s.lastCol);
         const key = `${s.name}|${r.r1}|${r.c1}|${r2}|${c2}`;
         const got = this.identityCache.get(key);
-        if (got) return got;
+        if (got) {
+          this.observeChemistry(got.failure);
+          return got.rows;
+        }
         const out: (string | CellError | null)[][] = [];
+        let failure: ChemistryEngineError | undefined;
         for (let row = r.r1; row <= r2; row++) {
           const line: (string | CellError | null)[] = [];
           for (let col = r.c1; col <= c2; col++) {
             // a structure, or text that reads as SMILES (a heading doesn't, and counts as none)
             const m = h!.molecule({ sheet: s.name, row, col });
+            failure ??= m instanceof ChemistryEngineError ? m : s.chemistryFailureAt(keyOf(row, col));
             line.push(m === null ? null : isError(m) ? (m.code === '#BUSY!' ? m : null) : m.inchikey || m.smiles);
           }
           out.push(line);
         }
-        this.identityCache.set(key, out);
+        this.identityCache.set(key, { rows: out, failure });
         return out;
       },
     };

@@ -162,11 +162,144 @@ export function hrmsSpecies(facts: MolFacts | null, value: Json): HrmsSpecies | 
   if (facts.pieces.length <= 1) return { info: facts.info, manual: false, choices: null, key: '', automatic: null };
   const choices: [string, string, MolInfo][] = [['whole', `Whole structure (${chem.speciesLabel(facts.info)})`, facts.info]];
   facts.pieces.forEach((p, k) => choices.push([pieceKey(p, k), chem.speciesLabel(p.info), p.info]));
-  const automatic = choices[1 + chem.mainSpecies(facts.pieces)];
+  let automatic = choices[1 + chem.mainSpecies(facts.pieces)];
+  // [M−Br]+ and the like for a salt drawn with its counter-ion: M is the whole salt as drawn, which
+  // loses that drawn piece (never an atom of the compound itself: the aryl Br of a
+  // 4-bromobenzylpyridinium bromide stays)
+  if (drawnCounterIonLoss(facts, partText(value.adduct))) {
+    // (a neutral piece drawn beside the salt that is neither the compound nor the counter-ion taken
+    // away, such as the water of a hydrate, is left out of M: the ion seen has none)
+    const extra = saltExtras(facts, partText(value.adduct));
+    if (!extra.size) automatic = choices[0];
+    else {
+      const counts: chem.Counts = new Map(facts.info.counts);
+      for (const [k, n] of extra) { const left = (counts.get(k) ?? 0) - n; if (left) counts.set(k, left); else counts.delete(k); }
+      const info = chem.infoFromCounts(counts, facts.info.charge);
+      automatic = ['', `The salt without ${chem.hillFormula(extra)} (${chem.speciesLabel(info)})`, info];
+    }
+  }
   let key = String(value.species ?? '');
   let chosen = choices.find((c) => c[0] === key);
   if (!chosen) { key = ''; chosen = automatic; }
   return { info: chosen[2], manual: false, choices, key, automatic };
+}
+
+// ---- salts that lose a counter-ion drawn with them ([M−Br]+, [M−OTf]+, [M−2Br]2+…)
+
+/** What an adduct only takes away ({Br: 1} for [M−Br]+); null when it adds anything, takes nothing away or can't be read. */
+function adductLosses(adduct: string): chem.Counts | null {
+  return adductLoss(adduct)?.loss ?? null;
+}
+function adductLoss(adduct: string): { loss: chem.Counts; charge: number; multimer: number } | null {
+  let a: chem.Adduct;
+  try { a = chem.parseAdduct(adduct.trim() || '[M+H]+'); } catch (e) { if (e instanceof ChemError) return null; throw e; }
+  const out: chem.Counts = new Map();
+  for (const [k, n] of a.delta) { if (n > 0) return null; if (n < 0) out.set(k, -n); }
+  return out.size ? { loss: out, charge: a.charge, multimer: a.multimer } : null;
+}
+
+const timesCounts = (c: chem.Counts, n: number): chem.Counts => new Map([...c].map(([k, v]) => [k, v * n]));
+
+/** Every piece but the compound itself (the automatic M) added up, each as many times as drawn. */
+function counterIonTotal(pieces: chem.Piece[]): chem.Counts {
+  const main = chem.mainSpecies(pieces);
+  const total: chem.Counts = new Map();
+  pieces.forEach((p, i) => { if (i !== main) for (const [k, v] of p.info.counts) total.set(k, (total.get(k) ?? 0) + v * (p.copies ?? 1)); });
+  return total;
+}
+
+/**
+ * True when the adduct takes away whole pieces drawn in the structure: [M−Br]+ with a Br⁻ drawn
+ * beside the cation, [M−2Br]2+ with two of them, or [M−BF4]+ with BF₄⁻ drawn in parts (BF₃ and F⁻,
+ * all the pieces but the compound together). M is then the whole salt as drawn.
+ */
+export function drawnCounterIonLoss(facts: MolFacts | null, adduct: string): boolean {
+  const got = adductLoss(adduct);
+  if (!facts?.info || !got || facts.pieces.length < 2) return false;
+  const { loss, charge, multimer } = got;
+  // (the ion's charge must be what taking those pieces off leaves: [M−Br]+, [M−2Br]2+, never [M−Br]−;
+  // a cluster [2M−Br]+ of a neutral salt is the same)
+  const leaves = (removed: number): boolean => charge === multimer * (facts.info?.charge ?? 0) - removed;
+  for (const p of facts.pieces) for (let n = 1; n <= (p.copies ?? 1); n++) if (chem.sameFormula(timesCounts(p.info.counts, n), loss) && leaves(n * p.info.charge)) return true;
+  const main = chem.mainSpecies(facts.pieces);
+  const othersCharge = facts.pieces.reduce((t, p, i) => (i === main ? t : t + p.info.charge * (p.copies ?? 1)), 0);
+  return chem.sameFormula(counterIonTotal(facts.pieces), loss) && leaves(othersCharge);
+}
+
+/**
+ * The neutral pieces that are neither the compound nor a counter-ion, nor taken away by the adduct
+ * (the water of a hydrate drawn beside a salt), added up; empty when there are none, or the adduct
+ * takes away every piece but the compound (a counter-ion drawn in parts).
+ */
+function saltExtras(facts: MolFacts, adduct: string): chem.Counts {
+  const loss = adductLosses(adduct);
+  const out: chem.Counts = new Map();
+  if (!loss || chem.sameFormula(counterIonTotal(facts.pieces), loss)) return out;
+  const main = chem.mainSpecies(facts.pieces);
+  facts.pieces.forEach((p, i) => {
+    if (i === main || p.info.charge || p.counterIon) return;
+    if ([...Array(p.copies ?? 1)].some((_x, n) => chem.sameFormula(timesCounts(p.info.counts, n + 1), loss))) return;
+    for (const [k, v] of p.info.counts) out.set(k, (out.get(k) ?? 0) + v * (p.copies ?? 1));
+  });
+  return out;
+}
+
+/** The usual counter-ions by formula (Hill order) → how an adduct names them, with their charge. */
+const NAMED_IONS: [string, string, number][] = [
+  ['F', 'F', -1], ['Cl', 'Cl', -1], ['Br', 'Br', -1], ['I', 'I', -1], ['BF4', 'BF4', -1], ['PF6', 'PF6', -1],
+  ['SbF6', 'SbF6', -1], ['AsF6', 'AsF6', -1], ['ClO4', 'ClO4', -1], ['NO3', 'NO3', -1], ['CF3SO3', 'OTf', -1],
+  ['C2F6NO4S2', 'NTf2', -1], ['CH3SO3', 'OMs', -1], ['C7H7SO3', 'OTs', -1], ['C2F3O2', 'CF3CO2', -1],
+  ['C32H12BF24', 'BArF', -1], ['C24H20B', 'BPh4', -1],
+  ['Li', 'Li', 1], ['Na', 'Na', 1], ['K', 'K', 1], ['Rb', 'Rb', 1], ['Cs', 'Cs', 1], ['NH4', 'NH4', 1],
+];
+let ionNames: Map<string, [string, number]> | null = null;
+const namedIon = (counts: chem.Counts): [string, number] | undefined => {
+  ionNames ??= new Map(NAMED_IONS.map(([f, name, z]) => [chem.hillFormula(chem.labeledFormula(f)), [name, z]]));
+  return ionNames.get(chem.hillFormula(counts));
+};
+
+/**
+ * The counter-anion ("Br⁻", "2Br⁻", "OTf⁻") an adduct such as [M−Br]+ takes away when the structure
+ * has no such piece drawn; '' when it is drawn, or the adduct takes away no common counter-anion.
+ */
+export function counterIonMissing(facts: MolFacts | null, adduct: string): string {
+  const loss = adductLosses(adduct);
+  if (!facts?.info || !loss || drawnCounterIonLoss(facts, adduct)) return '';
+  for (let n = 1; n <= 3; n++) {
+    if ([...loss.values()].some((v) => v % n)) continue;
+    const ion = namedIon(new Map([...loss].map(([k, v]) => [k, v / n])));
+    if (ion && ion[1] < 0) return `${n > 1 ? n : ''}${ion[0]}⁻`;
+  }
+  return '';
+}
+
+/**
+ * For a salt drawn with its counter-ion(s), the adduct that names them: [M−Br]+ for a pyridinium
+ * bromide, [M−2Br]2+ for a dibromide, [M−BF4]+ for BF₄⁻ drawn as BF₃ and F⁻, [M−Na]− for a sodium
+ * carboxylate. Null when the structure is not such a salt: one piece, charges that don't add up to
+ * zero, or other pieces that aren't one common counter-ion.
+ */
+export function suggestedSaltAdduct(facts: MolFacts | null): string | null {
+  if (!facts?.info || facts.info.charge || facts.pieces.length < 2) return null;
+  const main = chem.mainSpecies(facts.pieces);
+  // (two copies of the compound, as a dication's sulfate: which ion is seen is not clear)
+  if ((facts.pieces[main].copies ?? 1) !== 1) return null;
+  const others = facts.pieces.filter((_p, i) => i !== main);
+  let name: string, n: number, z: number;
+  if (others.length > 1) {
+    // (a counter-ion drawn in parts, BF₄⁻ as BF₃ and F⁻: named by them all together)
+    const ion = namedIon(counterIonTotal(facts.pieces));
+    const charge = others.reduce((t, p) => t + p.info.charge * (p.copies ?? 1), 0);
+    if (!ion || !charge || charge !== ion[1]) return null;
+    [name, n, z] = [ion[0], 1, -charge];
+  } else {
+    const o = others[0];
+    if (!o.info.charge || !o.counterIon) return null;
+    n = o.copies ?? 1;
+    name = o.name ?? namedIon(o.info.counts)?.[0] ?? chem.hillFormula(o.info.counts);
+    z = -o.info.charge * n;
+  }
+  return `[M−${n > 1 ? n : ''}${name}]${Math.abs(z) > 1 ? Math.abs(z) : ''}${z > 0 ? '+' : '−'}`;
 }
 
 // ---- how the ion is printed (SI Assistant SPEC §13f.3)
@@ -243,6 +376,9 @@ export function hrmsTolerance(settings: Json): number {
   return Number.isFinite(n) && n > 0 ? n : 5;
 }
 
+/** How the problem of a typed cation M formula with a counter-ion loss begins (its own warning key). */
+const TYPED_CATION = 'The typed M formula';
+
 /** [result, problem] for a compound's HRMS field (problem '' when none). */
 export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts | null): [HrmsResult | null, string] {
   if (!fieldKeys(c).includes('hrms')) return [null, ''];
@@ -250,6 +386,15 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
   let sp: HrmsSpecies | null;
   try { sp = hrmsSpecies(facts, value); } catch (e) { if (e instanceof StructureError) return [null, e.message]; if (e instanceof ChemError) return [null, `HRMS formula: ${e.message}`]; throw e; }
   if (!sp) return [null, ''];
+  const adduct = partText(value.adduct);
+  // (typed with its charge, or the drawn compound's own formula without one)
+  const main = facts?.pieces.length ? facts.pieces[chem.mainSpecies(facts.pieces)] : null;
+  if (sp.manual && (sp.info.charge || (main && chem.sameFormula(sp.info.counts, main.info.counts))) && drawnCounterIonLoss(facts, adduct)) {
+    // (the typed M is the compound without its counter-ion, and the adduct takes that away again)
+    let r: HrmsResult | null = null;
+    try { r = hrmsCalc(sp.info, adduct, partText(value.found), hrmsTolerance(project.settings)); } catch (e) { if (!(e instanceof ChemError)) throw e; }
+    return [r, `${TYPED_CATION} (${chem.speciesLabel(sp.info)}) is the compound without its counter-ion, but ${chem.adductDisplay(adduct)} takes the counter-ion away from M. Clear the M formula box (the structure's own counter-ion is then used), or choose [M]⁺.`];
+  }
   let r: HrmsResult;
   try { r = hrmsCalc(sp.info, partText(value.adduct), partText(value.found), hrmsTolerance(project.settings)); } catch (e) { if (e instanceof ChemError) return [null, e.message]; throw e; }
   if (outOfTolerance(r)) return [r, `HRMS error ${pySigned1(r.ppm!)} ppm is outside the ±${pyG(r.tolerance)} ppm tolerance.`];
@@ -407,6 +552,12 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   // a generic atom (R, X…): kept, but no formula or masses
   if (facts && !facts.info && keys.has('structure') && facts.generic.length) out.push(w('structure', 'structure', genericStructureMessage(facts.generic), GENERIC_STRUCTURE_KEY, later(facts.generic)));
 
+  // charges that don't add up to zero: usually a salt drawn without its counter-ion, which then
+  // can't be named in the HRMS adduct ([M−Br]⁺)
+  if (info?.charge && keys.has('structure')) {
+    out.push(w('structure', 'structure', `The structure's charges add up to ${info.charge > 0 ? '+' : '−'}${Math.abs(info.charge)}, not zero. If it is a salt, draw its counter-ion (such as Br⁻) beside it: it is then part of the structure shown in the SI and named in the HRMS adduct ([M−Br]⁺).`, 'structure:charge', later(smiles)));
+  }
+
   // 1. HRMS
   if (keys.has('hrms')) {
     const value = obj(values.hrms);
@@ -420,10 +571,14 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const old: Fp = salt === null ? later(smiles, value, tol) : '';
     if (unreadable !== null) out.push(w('hrms', 'hrms', `HRMS formula: ${unreadable}`, 'hrms:formula-unreadable', f, old));
     const [, problem] = compoundHrms(project, c, facts);
-    if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem, 'hrms:ppm', f, old));
+    if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
+    const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, partText(value.adduct));
+    if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(partText(value.adduct))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
     if (sp) {
       const hint = chargedAdductHint(sp.info, partText(value.adduct));
       if (hint) out.push(w('hrms', 'hrms', hint, 'hrms:charged', f, old));
+      // a piece chosen as M while the adduct takes away a drawn counter-ion: its atoms are taken from that piece
+      if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, partText(value.adduct))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(partText(value.adduct))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose [M]⁺.`, 'hrms:chosen-piece', f, old));
       if (sp.manual && info) {
         let auto: HrmsSpecies | null = null;
         try { auto = hrmsSpecies(facts, { ...value, formula: '' }); } catch { auto = null; }

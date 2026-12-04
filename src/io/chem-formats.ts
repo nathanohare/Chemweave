@@ -198,9 +198,11 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   const vals = new Map<number, number>();
   for (let i = 0; i < na; i++) {
     const l = lines[start + 4 + i];
-    if (l === undefined) return null;
+    if (l === undefined || l.startsWith('M  ')) return null;
+    const sym = l.slice(31, 34).trim();
+    if (!sym) return null;
     const ccc = parseInt(l.slice(36, 39), 10) || 0;
-    const a: FAtom = { sym: l.slice(31, 34).trim() || 'C', x: parseFloat(l.slice(0, 10)) || 0, y: parseFloat(l.slice(10, 20)) || 0 };
+    const a: FAtom = { sym, x: parseFloat(l.slice(0, 10)) || 0, y: parseFloat(l.slice(10, 20)) || 0 };
     // the old charge column: 1 = +3, 2 = +2, 3 = +1, 4 = doublet radical, 5 = −1, 6 = −2, 7 = −3
     if (ccc >= 1 && ccc <= 7 && ccc !== 4) a.charge = 4 - ccc;
     if (ccc === 4) a.rad = 2;
@@ -214,7 +216,10 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   const bonds: FBond[] = [];
   for (let i = 0; i < nb; i++) {
     const l = lines[start + 4 + na + i];
-    if (l === undefined) return null;
+    // (a record cut short: the next record, a blank line or a property line where a bond should be)
+    if (l === undefined || l.startsWith('M  ') || l.startsWith('$$$$') || !l.trim()) return null;
+    const ends = [parseInt(l.slice(0, 3), 10), parseInt(l.slice(3, 6), 10)];
+    if (ends.some((n) => !Number.isFinite(n))) return null;
     const b = bondOf(parseInt(l.slice(0, 3), 10) - 1, parseInt(l.slice(3, 6), 10) - 1, parseInt(l.slice(6, 9), 10), parseInt(l.slice(9, 12), 10) || 0, false);
     if (b && atoms[b.a] && atoms[b.b]) bonds.push(b);
   }
@@ -331,7 +336,8 @@ function v3Lines(lines: string[], from: number): { words: string[][]; end: numbe
   let i = from, cur = '';
   for (; i < lines.length; i++) {
     const l = lines[i];
-    if (!l.startsWith('M  V30 ')) { if (l.startsWith('M  END')) break; continue; }
+    // (the next SD record: a record cut short before its M  END ends here)
+    if (!l.startsWith('M  V30 ')) { if (l.startsWith('M  END') || l.startsWith('$$$$')) break; continue; }
     const body = l.slice(7);
     // a connection table ends at END CTAB (in an RXN file the next one follows)
     if (body.trim() === 'END CTAB') break;
@@ -362,11 +368,12 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   const listOf = (v: string | undefined) => (v ? v.replace(/[()]/g, '').trim().split(/\s+/).slice(1) : []).map((id) => index.get(id) ?? -1).filter((k) => k >= 0);
   let block = '';
   let chiral = false;
+  let counted: number[] = [];
   for (const w of words) {
     if (w[0] === 'BEGIN') { block = w[1]; continue; }
     if (w[0] === 'END') { block = ''; continue; }
     // COUNTS na nb nsg n3d chiral
-    if (w[0] === 'COUNTS') { chiral = w[5] === '1'; continue; }
+    if (w[0] === 'COUNTS') { chiral = w[5] === '1'; counted = [parseInt(w[1], 10), parseInt(w[2], 10)]; continue; }
     if (block === 'COLLECTION') {
       // enhanced stereo (BIOVIA CTfile V3000 collections): MDLV30/STEABS, STERACn (and), STERELn (or)
       const m = /^MDLV30\/STE(ABS|RAC|REL)(\d*)$/.exec(w[0] ?? '');
@@ -410,9 +417,16 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
       sup.push({ atoms: listOf(v3Field(w.slice(3), 'ATOMS')), label: v3Field(w.slice(3), 'LABEL') ?? '', ...(v3Field(w.slice(3), 'ESTATE') === 'E' ? { expanded: true } : {}) });
     }
   }
+  // (a record cut short inside its atom or bond block, with no END ATOM or END BOND: no structure)
+  if (block === 'ATOM' || block === 'BOND') return null;
+  // (or cut between its blocks: fewer atoms or bond lines than its COUNTS line says)
+  let bondLines = 0, blk = '';
+  for (const w of words) { if (w[0] === 'BEGIN' || w[0] === 'END') blk = w[0] === 'BEGIN' ? w[1] : ''; else if (blk === 'BOND') bondLines++; }
+  if (atoms.length < (counted[0] || 0) || bondLines < (counted[1] || 0)) return null;
   hFromValence(atoms, bonds, vals);
   const mol: FMol = { atoms, bonds, ...(name ? { name } : {}), ...(chiral ? { chiral } : {}), ...(ours && !chiral ? { absAsFlags: true } : {}) };
-  return { mol: keepSup ? withSup(mol, sup) : contract(mol, sup, ours), end: end + 1 };
+  // (stopped at the next record's $$$$, not an M  END: that line is the record's end, not skipped)
+  return { mol: keepSup ? withSup(mol, sup) : contract(mol, sup, ours), end: lines[end]?.startsWith('$$$$') ? end : end + 1 };
 }
 
 /** A superatom S-group as read: its atoms, label, and whether the file shows it expanded. */

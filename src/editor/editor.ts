@@ -7688,10 +7688,17 @@ export class Editor {
       case 'select': this.selectOnly({ kind: 'atom', id }); return true;
       case 'clear':
         doc.edit('Delete', () => {
-          // the radical dot, radical-ion symbol or circled charge drawn beside it goes with what it showed
-          const signs = [...radicalDotsOf(doc, a), ...radicalIonsOf(doc, a), ...(a.hideCharge ? circledChargesOf(doc, a) : [])];
-          for (const s of signs) doc.removeShape(s.id);
-          if (a.label || a.z !== 6 || a.charge || a.attach || a.radical || a.isotope || signs.length) doc.updateAtom(id, { label: null, z: 6, charge: 0, hideCharge: undefined, isotope: 0, fileLabel: false, attach: undefined, attachNum: undefined, group: undefined, radical: undefined, hByRule: undefined });
+          // the radical dot, radical-ion symbol or circled charge drawn beside it goes with what it showed:
+          // only one that shows this atom's radical or charge (stuck to it, or with no atom nearer it: a
+          // radical cation's sign sits on its own atom, within reach of its neighbours)
+          const owns = (sh: Shape, has: (x: Atom) => boolean) => has(a) && (sh.pin ? sh.pin.on === 'atom' && sh.pin.ref[0] === a.id : nearestTo(doc, sh) === a.id);
+          const signs = [
+            ...radicalDotsOf(doc, a).filter((sh) => owns(sh, (x) => !!x.radical)),
+            ...radicalIonsOf(doc, a).filter((sh) => owns(sh, (x) => !!x.radical && !!x.hideCharge && !!x.charge)),
+            ...circledChargesOf(doc, a).filter((sh) => owns(sh, (x) => !!x.hideCharge && !!x.charge)),
+          ];
+          for (const sh of signs) doc.removeShape(sh.id);
+          if (a.label || a.z !== 6 || a.charge || a.attach || a.radical || a.isotope) doc.updateAtom(id, { label: null, z: 6, charge: 0, hideCharge: undefined, isotope: 0, fileLabel: false, attach: undefined, attachNum: undefined, group: undefined, radical: undefined, hByRule: undefined });
           else doc.removeAtom(id);
         });
         break;
@@ -10343,12 +10350,18 @@ export function typedGroup(text: string): boolean {
   return GROUP_LIKE.has(t) && isBuiltInNickname(t);
 }
 
-/** The charge signs (⊕, ⊖, or + and − moved off a label) beside an atom: within most of a bond length of it. */
+/** The atom nearest a shape's middle, within most of a bond length of it, or undefined. */
+function nearestTo(doc: Doc, s: Shape): number | undefined {
+  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+  return [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c))[0]?.id;
+}
+
+/** The charge signs (⊕, ⊖, or + and − moved off a label) beside an atom: within most of a bond length of it, and nearer it than any other atom. */
 export function circledChargesOf(doc: Doc, a: Atom): Shape[] {
   const L = doc.style.bondLength;
-  // stuck to this atom, or (not stuck to any) beside it
+  // stuck to this atom, or (not stuck to any) beside it and nearest it
   return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'].includes(s.symbol ?? '')
-    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L));
+    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L && nearestTo(doc, s) === a.id));
 }
 
 /** Is (x, y) inside the loop (closed from its last point back to its first)? Even-odd rule. */

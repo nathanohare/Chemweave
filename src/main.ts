@@ -78,7 +78,7 @@ import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analy
 import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
-import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, type RowMass } from './chem/rgroup';
+import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
@@ -241,6 +241,7 @@ import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
+import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
 import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
@@ -477,6 +478,8 @@ function applyModeColours(mode: Parameters<typeof applyModeColoursOnly>[0], c: M
   editor.requestScene();
 }
 const chem = new ChemClient(document.baseURI);
+/** What to say when the engine can't answer: why it failed when it has (restart Chemweave), else that it is still loading. */
+const engineDownText = (retry = ' try again in a moment'): string => (chem.error && !chem.ready ? chem.error : `The chemistry engine is still loading${retry ? `;${retry}` : ''}.`);
 // a copy carries its structures' SMILES as text too, once the chemistry engine is there
 setSmilesMaker((molblock) => (chem.ready ? chem.molToSmiles(molblock).catch(() => null) : Promise.resolve(null)));
 // (the engine stopped on a structure or hung, and was restarted: say so where the user looks)
@@ -1646,11 +1649,22 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c);
   let mb: string | null = text.includes('M  END') ? text : null;
   const here = sameDrawing('The pasted structure');
+  // (an SD file's text: every record, in a row, as File ▸ Open reads them all)
+  const sd = mb ? pastedRecords(mb) : null;
+  let records = sd?.records ?? null;
+  const sdNote = sd ? pastedRecordsNote(sd) : null;
   // a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept
-  if (mb && is3D(mb)) {
-    const f = await flatten3D(mb, chem);
-    mb = f.molblock;
-    if (f.failed) flash(flattenNote(1), 8000);
+  if (records?.some((r) => is3D(r))) {
+    let failed = 0;
+    const flat: string[] = [];
+    for (const r of records) {
+      if (!is3D(r)) { flat.push(r); continue; }
+      const f = await flatten3D(r, chem);
+      flat.push(f.molblock);
+      if (f.failed) failed++;
+    }
+    records = flat;
+    if (failed) flash(flattenNote(failed), 8000);
   }
   // (a CXSMILES keeps its enhanced stereo, coordinates and labels; what a drawing can't hold is said)
   const cx = mb ? null : cxSmiles(text);
@@ -1667,23 +1681,26 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (here.left()) return true;
   if (!mb && told) return true;
   if (!mb) { if (!quiet) flash('Paste a SMILES string or a molfile.'); return false; }
+  const molblocks = records ?? [mb];
   const leftOut = cx ? cxSmilesLeftOut(cx.extras) : [];
   // (a V3000 or CXSMILES stereo group number the drawing already uses: renumber it or keep it, as the person picks)
   let keep = false;
   try {
     const probe = new Doc();
-    probe.bulk(() => { addMolfile(probe, mb!, 0, 0); });
+    // (several records always get group numbers of their own, so there is nothing to ask)
+    if (molblocks.length === 1) probe.bulk(() => { addMolfile(probe, molblocks[0], 0, 0); });
     const pick = await askStereoGroups(doc, probe);
     // (Esc: nothing pasted, and the paste counts as done, so the text isn't pasted instead)
     if (pick === 'cancel') return true;
     keep = pick === 'keep';
   } catch { keep = false; }
   if (here.left()) return true;
+  if (sdNote) flash(sdNote, 8000);
   if (leftOut.length) flash(`Pasted the structure; its CXSMILES ${leftOut.join(', ')} are left out, as a drawing has no place for them.`, 6000);
   try {
     let ids: number[] = [];
     doc.edit('Paste', () => {
-      ids = addMolfile(doc, mb!, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
+      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
@@ -3364,7 +3381,7 @@ async function nameToMolfile(name: string): Promise<{ mb: string; attach: number
   if (cas) return casToMolfile(cas.kind === 'typo' ? { error: casTypoMessage(cas) } : await structureForCas(cas.cas, casDeps()));
   const r = await names.read(name);
   namesReady = true;
-  if (!chem.ready) return { error: 'The chemistry engine is still loading; try again in a moment.' };
+  if (!chem.ready) return { error: engineDownText() };
   if (!r.ok) {
     const why = r.message.trim().replace(/([^.])$/, '$1.');
     const failed = (more: string): NameError => ({ ...unreadableName(name, why), details: `${why}${more ? ' ' + more : ''}` });
@@ -3402,7 +3419,7 @@ function casDeps(): CasDeps {
 /** A CAS RN's structure as a laid-out molfile, or why not. */
 async function casToMolfile(got: { smiles: string; note: string } | { error: string }): Promise<{ mb: string; attach: number[]; warnings: string[] } | NameError> {
   if ('error' in got) return { error: got.error };
-  if (!chem.ready) return { error: 'The chemistry engine is still loading; try again in a moment.' };
+  if (!chem.ready) return { error: engineDownText() };
   const mb = await chem.smilesToMol(got.smiles).catch(() => null);
   if (!mb) return { error: `The CAS RN was found, but its structure could not be drawn (${got.smiles}).` };
   return { mb, attach: [], warnings: [got.note] };
@@ -5397,6 +5414,8 @@ function sdProgress(done: number, total: number): void {
 
 const sheetFiles: SheetFileDeps = {
   settled: () => sheetChem.settled(),
+  busy: () => sheetChem.busy,
+  failure: () => sheetChem.failure(),
   flattenMolfile: (molblock) => flatten3D(molblock, chem),
   box: (s, style) => picturesFor(style).box(s),
   // the picture covers the cell as the grid shows it: its fill, and the structure where it sits
@@ -5543,7 +5562,10 @@ const ws: Workspace = new Workspace(doc, {
   sheets: {
     // (progress only for a file being opened: Find in Files and other readers in the background stay quiet)
     read: async (bytes, name) => (await import('./io/sheet-files')).readSheetFile(bytes, name, { ...sheetFiles, progress: sdProgress }),
-    write: async (book, name) => (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles),
+    write: async (book, name) => {
+      book.chem ??= sheetChem;
+      return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles);
+    },
   },
   documents: {
     read: async (bytes, name) => (await import('./io/doc-files')).readDocumentFile(bytes, name, docRead),
@@ -8161,7 +8183,7 @@ const findHost = {
     return { smiles: got[0].smiles, ...(got[0].label ? { label: got[0].label } : {}) };
   },
   toSmiles: async (text) => {
-    if (!chem.ready) return { error: 'The chemistry engine is still loading; try again in a moment.' };
+    if (!chem.ready) return { error: engineDownText() };
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
     const d = structureDoc(r.contents, ACS_1996);
@@ -9987,7 +10009,7 @@ function sheetKey(e: KeyboardEvent): boolean {
 async function textToStructure(text: string, style: DocStyle, smilesOnly = false): Promise<{ contents: Contents; notes: string[] } | { error: string }> {
   const t = text.trim();
   if (!t) return { error: 'Type a name or SMILES.' };
-  if (!chem.ready) return { error: 'The chemistry engine is still loading; try again in a moment.' };
+  if (!chem.ready) return { error: engineDownText() };
   let got: { mb: string; attach: number[]; warnings: string[] } | null = null;
   let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s));
   // (a molfile typed or pasted in whose stereo is given only by 3-D coordinates is laid out flat with it kept)
@@ -10388,9 +10410,10 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   paste: () => sheetMode.paste(null),
   'select-all': () => sheetMode.selectAll(),
   'copy-smiles': async () => {
-    if (!chem.ready) { flash('The chemistry engine is still loading.'); return; }
+    if (!chem.ready) { flash(engineDownText('')); return; }
     const smiles = await sheetMode.copySmiles();
-    if (!smiles) { flash('Select cells with structures in them to copy their SMILES.'); return; }
+    // (copySmiles has said why when the engine failed)
+    if (!smiles) { if (!chem.error) flash('Select cells with structures in them to copy their SMILES.'); return; }
     const n = smiles.split('\n').length;
     await copyText(smiles, n > 1 ? `Copied ${n} SMILES, one per line.` : 'Copied SMILES: ' + smiles);
   },
@@ -16843,12 +16866,8 @@ async function rGroupTable(): Promise<void> {
     // (a compound with a label left that could be anything, R, Ar, OAr, has no one formula or mass, #366;
     // a plain attachment point, with no label, is no such group)
     const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length && !mols[i].generic.some(([, l]) => l));
-    const res = await chem.analyze(mols.map((m) => ({ molblock: m.molblock, map: m.map }))).catch(() => null);
+    masses = await rowMasses(mols, ok, (sent) => chem.analyze(sent.map((m) => ({ molblock: m.molblock, map: m.map }))));
     if (here.left()) return;
-    masses = rows.map((_, i) => {
-      const x = res?.results[i];
-      return ok[i] && x && !x.error ? { formula: x.formula, mw: x.mw, exact: x.exact } : null;
-    });
   }
   if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }
   const t = tableFromCells(rGroupCells(labels, rows, masses, cols), textMeasure, doc.style.captionSize);

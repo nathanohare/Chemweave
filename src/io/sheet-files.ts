@@ -10,8 +10,8 @@ import type { DocStyle } from '../style';
 import { addMolfile, writeMolFile } from './chem-formats';
 import { Workbook, Sheet, makeStructure } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
-import { keyOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
-import { isError, CellError, readTyped } from '../sheet/values';
+import { keyOf, colOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
+import { isError, CellError, ChemistryEngineError, readTyped } from '../sheet/values';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
@@ -23,6 +23,9 @@ import { sdHeader, sdTitle, sdValue } from './sd-text';
 export interface SheetFileDeps extends XlsxPictures {
   /** Waits until every structure's properties (and SMILES) are worked out. */
   settled(): Promise<void>;
+  busy?(): boolean;
+  /** Why the chemistry engine cannot work anything out (it failed to load or stopped for good), or undefined. */
+  failure?(): string | undefined;
   /** An SD record's 3-D structure laid out flat with its stereochemistry kept (src/io/molfile-3d.ts); left out where there is no engine. */
   flattenMolfile?(molblock: string): Promise<Flattened>;
   /** How far laying out an SD file's 3-D records has got (`done` of `total`), for a big file's progress. */
@@ -59,12 +62,38 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
 /** Save a workbook in the format its name ends with. */
 export async function writeSheetFile(book: Workbook, name: string, deps: SheetFileDeps): Promise<Uint8Array | string> {
   const ext = extOf(name);
+  const sd = ext === 'sdf' || ext === 'sd';
   // structures' SMILES (and property columns) must be worked out before saving
   book.recalc();
-  await deps.settled();
-  book.recalc();
+  // (bounded: a formula that asks the engine something new on every recalculation can't hold a save forever)
+  for (let round = 0; round < 20; round++) {
+    await deps.settled();
+    book.recalc();
+    if (!deps.busy?.()) break;
+  }
+  // only while the engine can't work anything out: one structure it skipped while it works is that
+  // cell's own error, saved as the error it is, not a reason to refuse the whole file
+  if (!deps.failure?.()) {
+    if (ext === 'csv') return '\ufeff' + csvText(book.sheet);
+    if (sd) return sdfText(book.sheet, book.drawingStyle);
+    return writeXlsx(book, deps, { macros: ext === 'xlsm' });
+  }
+  const sheets = ext === 'csv' || sd ? [book.sheet] : book.sheets;
+  for (const s of sheets) {
+    const failed = s.chemistryFailures.values().next().value;
+    if (failed) throw new Error(`${deps.failure?.() ?? failed.detail} The file was not saved because some chemistry results could not be calculated.`);
+  }
+  if (ext === 'csv' || sd) {
+    const s = book.sheet;
+    const molCol = sd ? structureColumn(s) : -1;
+    for (const [key, cell] of s.cells) {
+      if (!cell.structure || colOf(key) === molCol) continue;
+      const failed = s.values.get(key);
+      if (failed instanceof ChemistryEngineError) throw new Error(`${deps.failure?.() ?? failed.detail} The file was not saved because some structures could not be written as SMILES. Saving as .xlsx keeps the drawn structures.`);
+    }
+  }
   if (ext === 'csv') return '﻿' + csvText(book.sheet);
-  if (ext === 'sdf' || ext === 'sd') return sdfText(book.sheet, book.drawingStyle);
+  if (sd) return sdfText(book.sheet, book.drawingStyle);
   return writeXlsx(book, deps, { macros: ext === 'xlsm' });
 }
 
