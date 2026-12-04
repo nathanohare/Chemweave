@@ -7,7 +7,7 @@
 // and a list as its items ("Pd(OAc)2,PdCl2") or a reference to cells holding them ("=$H$2:$H$9").
 
 import type { Sheet } from './workbook';
-import { Range, inRange, parseRange, rangeName } from './refs';
+import { Range, MAX_COLS, MAX_ROWS, colIndex, inRange, normRange, parseCellRef, rangeName } from './refs';
 import { Value, isError, readTyped, sigFigs15, toText } from './values';
 import { extent, type Arg } from './args';
 import { formatValue } from './numfmt';
@@ -139,7 +139,7 @@ export interface ValidationHost {
   formulaAt(formula: string, home: { row: number; col: number }, row: number, col: number): Value;
   sheetNamed(name: string): Sheet | undefined;
   /** A list's source that isn't a plain reference (a defined name, =OFFSET(…)) worked out with its block kept whole. */
-  formulaArg?(formula: string, home: { row: number; col: number }): Arg;
+  formulaArg?(formula: string, home: { row: number; col: number }, row?: number, col?: number): Arg;
 }
 
 const homeOf = (v: Validation) => ({ row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 });
@@ -203,12 +203,29 @@ function compare(op: ValidationOp, x0: number, a0: number | null, b0: number | n
  * For a list whose source is a block of cells: what each item shows, and the cell holding it (its sheet and place), so a pick can
  * take the cell's own value (00123 the text, 12.5 the number) instead of reading the text shown again. Empty for any other source.
  */
-export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHost): Map<string, { sheet: Sheet; row: number; col: number }> {
+export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHost, row?: number, col?: number): Map<string, { sheet: Sheet; row: number; col: number }> {
   const out = new Map<string, { sheet: Sheet; row: number; col: number }>();
   const src = (v.value1 ?? '').trim();
-  const ref = src.startsWith('=') ? splitRef(src) : null;
-  const s = ref ? (ref.sheet ? host.sheetNamed(ref.sheet) : sheet) : undefined;
-  if (!ref || !s) return out;
+  if (!src.startsWith('=')) return out;
+  const home = homeOf(v);
+  const tr = row ?? home.row, tc = col ?? home.col;
+  const ref = splitRef(src, tr - home.row, tc - home.col);
+  if (!ref) {
+    const got = host.formulaArg?.(src, home, tr, tc);
+    if (got !== null && got !== undefined && typeof got === 'object' && 'block' in got && got.at) {
+      const s = got.sheet ? host.sheetNamed(got.sheet) : sheet;
+      if (!s) return out;
+      const h = Math.min(extent(got).h, Math.max(0, s.lastRow - got.at.r + 1));
+      const w = Math.min(extent(got).w, Math.max(0, s.lastCol - got.at.c + 1));
+      for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
+        const t = s.shownText(got.at.r + i, got.at.c + j);
+        if (t !== '' && !out.has(t)) out.set(t, { sheet: s, row: got.at.r + i, col: got.at.c + j });
+      }
+    }
+    return out;
+  }
+  const s = ref.sheet ? host.sheetNamed(ref.sheet) : sheet;
+  if (!ref.range || !s) return out;
   for (let r = ref.range.r1; r <= Math.min(ref.range.r2, s.lastRow); r++) {
     for (let c = ref.range.c1; c <= Math.min(ref.range.c2, s.lastCol); c++) {
       const t = s.shownText(r, c);
@@ -218,35 +235,61 @@ export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHos
   return out;
 }
 
-/** A sheet-qualified reference ("Sheet2!$A$1:$A$5" or "'Reagent list'!A:A"), split. */
-function splitRef(text: string): { sheet?: string; range: Range } | null {
+/** A sheet-qualified reference ("Sheet2!$A$1:$A$5" or "'Reagent list'!A:A"), split and shifted by (dr, dc) for relative parts. */
+function splitRef(text: string, dr = 0, dc = 0): { sheet?: string; range: Range | null; fixed: boolean } | null {
   const t = text.trim().replace(/^=/, '');
   const m = /^(?:'((?:[^']|'')+)'|([^'!]+))!(.+)$/.exec(t);
   const sheet = m ? (m[1] ?? m[2]).replace(/''/g, "'") : undefined;
   const ref = m ? m[3] : t;
   // whole columns ($H:$H) reach to the end of what's in use
-  const col = /^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$/.exec(ref);
-  const range = col ? parseRange(`${col[1]}1:${col[2]}1048576`) : parseRange(ref);
-  return range ? { sheet, range } : null;
+  const col = /^(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})$/.exec(ref);
+  if (col) {
+    const a = colIndex(col[2]), b = colIndex(col[4]);
+    if (a < 0 || b < 0) return null;
+    const c1 = a + (col[1] ? 0 : dc), c2 = b + (col[3] ? 0 : dc);
+    const fixed = !!col[1] && !!col[3];
+    if (c1 < 0 || c2 < 0 || c1 >= MAX_COLS || c2 >= MAX_COLS) return { sheet, range: null, fixed };
+    return { sheet, range: normRange({ r1: 0, c1, r2: MAX_ROWS - 1, c2 }), fixed };
+  }
+  const parts = ref.split(':');
+  if (parts.length > 2) return null;
+  const p = parseCellRef(parts[0]), q = parseCellRef(parts[1] ?? parts[0]);
+  if (!p || !q) return null;
+  const r1 = p.row + (p.absRow ? 0 : dr), c1 = p.col + (p.absCol ? 0 : dc);
+  const r2 = q.row + (q.absRow ? 0 : dr), c2 = q.col + (q.absCol ? 0 : dc);
+  const fixed = p.absRow && p.absCol && q.absRow && q.absCol;
+  if (r1 < 0 || c1 < 0 || r2 < 0 || c2 < 0 || r1 >= MAX_ROWS || r2 >= MAX_ROWS || c1 >= MAX_COLS || c2 >= MAX_COLS) {
+    return { sheet, range: null, fixed };
+  }
+  return { sheet, range: normRange({ r1, c1, r2, c2 }), fixed };
+}
+
+/** Does this list rule produce the same items for every cell in its range (safe to cache across cells)? */
+function isFixedList(v: Validation): boolean {
+  const src = (v.value1 ?? '').trim();
+  if (!src.startsWith('=')) return true;
+  return splitRef(src)?.fixed === true;
 }
 
 /** The items of a list rule, as the drop-down shows them (cells' items as they show). */
-export function listItems(v: Validation, sheet: Sheet, host: ValidationHost): string[] {
-  return readList(v, sheet, host) ?? [];
+export function listItems(v: Validation, sheet: Sheet, host: ValidationHost, row?: number, col?: number): string[] {
+  const home = homeOf(v);
+  return readList(v, sheet, host, row ?? home.row, col ?? home.col) ?? [];
 }
 
 /**
  * The items of a list rule, or null when its source can't be worked out here (a formula this
  * program can't follow): such a rule lets values through rather than turning every one away.
  */
-function readList(v: Validation, sheet: Sheet, host: ValidationHost): string[] | null {
+function readList(v: Validation, sheet: Sheet, host: ValidationHost, row: number, col: number): string[] | null {
   const src = (v.value1 ?? '').trim();
   if (!src) return [];
   if (!src.startsWith('=')) return src.split(',').map((x) => x.trim()).filter((x) => x !== '');
-  const ref = splitRef(src);
-  if (!ref) return formulaList(src, v, sheet, host);
+  const home = homeOf(v);
+  const ref = splitRef(src, row - home.row, col - home.col);
+  if (!ref) return formulaList(src, v, sheet, host, row, col);
   const s = ref.sheet ? host.sheetNamed(ref.sheet) : sheet;
-  if (!s) return [];
+  if (!s || !ref.range) return [];
   const out: string[] = [];
   const R = ref.range;
   for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
@@ -259,9 +302,9 @@ function readList(v: Validation, sheet: Sheet, host: ValidationHost): string[] |
 }
 
 /** A list whose source is a defined name (=Catalysts, the usual way in Excel) or a formula (=OFFSET(…)): the cells it names, as they show. */
-function formulaList(src: string, v: Validation, sheet: Sheet, host: ValidationHost): string[] | null {
+function formulaList(src: string, v: Validation, sheet: Sheet, host: ValidationHost, row: number, col: number): string[] | null {
   if (!host.formulaArg) return null;
-  const got = host.formulaArg(src, homeOf(v));
+  const got = host.formulaArg(src, homeOf(v), row, col);
   if (got !== null && typeof got === 'object' && 'block' in got) {
     const s = got.sheet ? host.sheetNamed(got.sheet) : sheet;
     const out: string[] = [];
@@ -326,8 +369,9 @@ export function passes(v: Validation, value: Value, shown: string, sheet: Sheet,
       return withinLimits(op, plainText(value).length, limits(), ib);
     case 'list': {
       // Excel matches list items without minding capitals
-      let items = lists?.get(v);
-      if (items === undefined) { items = readList(v, sheet, host); lists?.set(v, items); }
+      const fixed = isFixedList(v);
+      let items = fixed ? lists?.get(v) : undefined;
+      if (items === undefined) { items = readList(v, sheet, host, row, col); if (fixed) lists?.set(v, items); }
       return items === null || inList(items, value, shown);
     }
     case 'custom': {

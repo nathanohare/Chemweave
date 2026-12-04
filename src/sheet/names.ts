@@ -6,6 +6,7 @@
 import type { Sheet } from './workbook';
 import { tokenize, untokenize } from './formula';
 import { Range, parseRange, quoteSheet, colName } from './refs';
+import { boundNameTokens } from './array-formulas';
 
 export interface DefinedName {
   name: string;
@@ -72,10 +73,12 @@ export function refersTo(sheet: string, r: Range): string {
 export function renameInFormula(formula: string, from: string, to: string, calls = true): string {
   let toks;
   try { toks = tokenize(formula.startsWith('=') ? formula.slice(1) : formula); } catch { return formula; }
+  let bound: Set<number>;
+  try { bound = boundNameTokens(toks); } catch { bound = new Set(); }
   const low = from.toLowerCase();
   let changed = false;
-  const out = toks.map((t) => {
-    if ((t.t === 'name' || (calls && t.t === 'fn')) && t.v.toLowerCase() === low) { changed = true; return to; }
+  const out = toks.map((t, i) => {
+    if (!bound.has(i) && (t.t === 'name' || (calls && t.t === 'fn')) && t.v.toLowerCase() === low) { changed = true; return to; }
     return t.t === 'ref' ? untokenize([t]) : t.s;
   });
   return changed ? (formula.startsWith('=') ? '=' : '') + out.join('') : formula;

@@ -32,7 +32,10 @@ export function dateSerial(y: number, m: number, d: number): number | null {
   y = Math.trunc(y); m = Math.trunc(m); d = Math.trunc(d);
   const months = y * 12 + (m - 1);
   const Y = Math.floor(months / 12), M = months - Y * 12;
-  let first = (Date.UTC(Y, M, 1) - EPOCH) / DAY_MS;
+  const dt = new Date(0);
+  dt.setUTCFullYear(Y, M, 1);
+  let first = (dt.getTime() - EPOCH) / DAY_MS;
+  if (!Number.isFinite(first)) return null;
   // before 1 March 1900 Excel's count is one lower (it has no 30 December 1899 to start from)
   if (first < 61) first -= 1;
   const n = first + d - 1;
@@ -43,7 +46,9 @@ export function dateSerial(y: number, m: number, d: number): number | null {
 /** Days in a month of a year (Excel's February 1900 has 29). */
 export function daysInMonth(y: number, m: number): number {
   if (y === 1900 && m === 2) return 29;
-  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, m, 0);
+  return dt.getUTCDate();
 }
 
 /** Today's day number, in the computer's own time zone. */
@@ -162,9 +167,21 @@ export function formulaDateFormat(formula: string): string | undefined {
   const m = /^=\s*([A-Za-z.]+)\s*\(/.exec(formula);
   if (!m) return undefined;
   const fn = m[1].toUpperCase();
+  if (fn !== 'NOW' && fn !== 'TODAY' && fn !== 'DATE' && fn !== 'TIME') return undefined;
+  // only when the whole formula is that call (not =TODAY()-A1 or =DATE(...)-DATE(...))
+  let depth = 1, inStr = false, inQuote = false, i = m[0].length;
+  for (; i < formula.length && depth > 0; i++) {
+    const ch = formula[i];
+    if (inStr) { if (ch === '"') { if (formula[i + 1] === '"') i++; else inStr = false; } continue; }
+    if (inQuote) { if (ch === "'") { if (formula[i + 1] === "'") i++; else inQuote = false; } continue; }
+    if (ch === '"') inStr = true;
+    else if (ch === "'") inQuote = true;
+    else if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+  }
+  if (depth !== 0 || formula.slice(i).trim() !== '') return undefined;
   if (fn === 'NOW') return 'm/d/yyyy h:mm';
   // (EDATE, WORKDAY, DATEVALUE and the like give plain numbers in Excel until formatted)
   if (fn === 'TODAY' || fn === 'DATE') return 'm/d/yyyy';
-  if (fn === 'TIME') return 'h:mm AM/PM';
-  return undefined;
+  return 'h:mm AM/PM';
 }

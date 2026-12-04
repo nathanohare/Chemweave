@@ -310,6 +310,15 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     }
     return got;
   };
+  const baseCache = new Map<string, Value>();
+  const baseTotal = (vi: number, fi: number, fn: PivotFn, r: Line, c: Line): Value => {
+    const key = `${vi}\u0002${r.path.join(SEP)}\u0002${c.path.join(SEP)}`;
+    if (baseCache.has(key)) return baseCache.get(key)!;
+    const got = summarise(fn, recsFor(r, c).map((x) => x[fi] ?? null));
+    baseCache.set(key, got);
+    return got;
+  };
+  const allLine: Line = { path: [], kind: 'grand' };
   const valueAt = (rl: Line, cl: Line): Value => {
     if (rl.kind === 'header') return null;
     const vi = rl.value ?? cl.value ?? 0;
@@ -321,9 +330,9 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     const v = summarise(vf.fn, recs.map((r) => r[fi] ?? null));
     const show = vf.showAs ?? 'normal';
     if (show === 'normal' || typeof v !== 'number') return v;
-    const total = (r: Line, c: Line) => summarise(vf.fn, recsFor(r, c).map((x) => x[fi] ?? null));
-    const all: Line = { path: [], kind: 'grand' };
-    const base = show === 'percentOfTotal' ? total(all, all) : show === 'percentOfRow' ? total(rl, all) : total(all, cl);
+    const base = show === 'percentOfTotal' ? baseTotal(vi, fi, vf.fn, allLine, allLine)
+      : show === 'percentOfRow' ? baseTotal(vi, fi, vf.fn, rl, allLine)
+        : baseTotal(vi, fi, vf.fn, allLine, cl);
     return typeof base === 'number' && base !== 0 ? v / base : divZero();
   };
 

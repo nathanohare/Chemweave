@@ -131,7 +131,7 @@ function blockOf(host: EvalHost, sheet: string | undefined, range: Range): Block
 function unary(a: Arg, f: (x: number) => number): Arg {
   const one = (v: Value): Value => {
     const x = toNumber(v);
-    return isError(x) ? x : f(x);
+    return isError(x) ? x : tidyValue(f(x));
   };
   return isMulti(a) ? lift([a], ([v]) => one(v)) : one(scalar(a));
 }
@@ -208,14 +208,13 @@ function binary(op: string, a: Value, b: Value): Value {
   if (isError(x)) return x;
   if (isError(y)) return y;
   switch (op) {
-    case '+': return x + y;
-    case '-': return x - y;
-    case '*': return x * y;
-    case '/': return y === 0 ? ERR.div0() : x / y;
+    case '+': return tidyValue(x + y);
+    case '-': return tidyValue(x - y);
+    case '*': return tidyValue(x * y);
+    case '/': return y === 0 ? ERR.div0() : tidyValue(x / y);
     case '^': {
       if (x === 0 && y === 0) return ERR.num('0 to the power 0');
-      const r = Math.pow(x, y);
-      return Number.isFinite(r) ? r : ERR.num();
+      return tidyValue(Math.pow(x, y));
     }
   }
   return ERR.value();
@@ -230,7 +229,7 @@ const agg = (f: (xs: number[]) => Value): Fn => (args) => {
 
 const num1 = (f: (x: number) => Value): Fn => (args) => {
   const x = toNumber(scalar(args[0]));
-  return isError(x) ? x : f(x);
+  return isError(x) ? x : tidyValue(f(x));
 };
 
 /** CEILING and FLOOR: a number taken to a multiple of the significance (0.3 to a multiple of 0.1 is 0.3, not 0.30000000000000004). */
@@ -247,7 +246,21 @@ const toMultiple = (round: (q: number) => number): Fn => (args) => {
 
 /** Round half away from zero to `digits` places, without binary fractions getting in the way (2.675 → 2.68, as Excel gives). */
 export function roundTo(x: number, digits: number, mode: 'near' | 'up' | 'down' = 'near'): number {
-  const k = Math.pow(10, Math.trunc(digits));
+  if (x === 0 || !Number.isFinite(x)) return x === 0 ? 0 : x;
+  const d = Math.trunc(digits);
+  const e = Math.floor(Math.log10(Math.abs(x)));
+  // past the 15-17 significant digits a double holds, x is already rounded to that place
+  if (d > 324 || d >= 17 - e) return x;
+  if (d < -308) return mode === 'up' ? Math.sign(x) * Infinity : 0;
+  if (Math.abs(d) > 300) {
+    const d1 = Math.trunc(d / 2), d2 = d - d1;
+    const k1 = Math.pow(10, d1), k2 = Math.pow(10, d2);
+    const s = Number(((Math.abs(x) * k1) * k2).toPrecision(15));
+    const r = mode === 'near' ? Math.round(s) : mode === 'up' ? Math.ceil(s) : Math.floor(s);
+    const out = ((Math.sign(x) * r) / k1) / k2;
+    return out === 0 ? 0 : Number(out.toPrecision(15));
+  }
+  const k = Math.pow(10, d);
   const s = Number((Math.abs(x) * k).toPrecision(15));
   const r = mode === 'near' ? Math.round(s) : mode === 'up' ? Math.ceil(s) : Math.floor(s);
   const out = (Math.sign(x) * r) / k;
@@ -256,10 +269,10 @@ export function roundTo(x: number, digits: number, mode: 'near' | 'up' | 'down' 
 
 const roundFn = (mode: 'near' | 'up' | 'down'): Fn => (args) => {
   const x = toNumber(scalar(args[0]));
-  const d = args.length > 1 ? toNumber(scalar(args[1])) : 0;
+  const d = optNumber(args, 1, 0);
   if (isError(x)) return x;
   if (isError(d)) return d;
-  return roundTo(x, d, mode);
+  return tidyValue(roundTo(x, d, mode));
 };
 
 const median = (xs: number[]): Value => {
@@ -409,7 +422,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     min: 1, max: 2,
     fn: (args) => {
       const x = toNumber(scalar(args[0]));
-      const b = args.length > 1 ? toNumber(scalar(args[1])) : 10;
+      const b = optNumber(args, 1, 10);
       if (isError(x)) return x;
       if (isError(b)) return b;
       if (x <= 0 || b <= 0 || b === 1) return ERR.num();
@@ -607,6 +620,7 @@ const LIFTED: Record<string, number> = {
   ROUND: 2, ROUNDUP: 2, ROUNDDOWN: 2, INT: 1, ABS: 1, SQRT: 1, EXP: 1, LN: 1, LOG10: 1, LOG: 2, POWER: 2, MOD: 2, NOT: 1,
   LEN: 1, UPPER: 1, LOWER: 1, TRIM: 1, LEFT: 2, RIGHT: 2, MID: 3, FIND: 3, SEARCH: 3, SUBSTITUTE: 4, REPLACE: 4, TEXT: 2, VALUE: 1,
   CONCATENATE: 255, ISBLANK: 1, ISNUMBER: 1, ISTEXT: 1, ISERROR: 1, ISNA: 1,
+  VLOOKUP: 1, HLOOKUP: 1, LOOKUP: 1, MATCH: 1, XMATCH: 1, XLOOKUP: 1,
   ...DATE_LIFTED,
 };
 
@@ -629,8 +643,11 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   IFERROR: (argNodes, host) => {
     if (argNodes.length !== 2) return ERR.value('IFERROR needs 2 arguments');
     const a = evalNode(argNodes[0], host);
-    if (isMulti(a)) return lift([a, evalNode(argNodes[1], host)], ([x, y]) => (isError(x) && x.code !== '#BUSY!' ? y : x));
-    const v = scalar(a);
+    if (isMulti(a)) return lift([a, evalNode(argNodes[1], host)], ([x, y]) => {
+      const tx = tidyValue(x);
+      return isError(tx) && tx.code !== '#BUSY!' ? y : tx;
+    });
+    const v = tidyValue(scalar(a));
     return isError(v) && v.code !== '#BUSY!' ? evalNode(argNodes[1], host) : v;
   },
   IFNA: (argNodes, host) => {
@@ -897,7 +914,8 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     if (BY_REFERENCE.has(name) && a.t === 'ref' && a.v.kind === 'cell' && !isBlock(v) && !isError(v)) return { block: [[v]], h: 1, w: 1 } as Block;
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
-    if ((i === 0 || i === 2) && RANGE_FIRST.has(name) && a.t === 'ref' && a.v.kind === 'cell' && !a.v.broken && !isBlock(v)) {
+    // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
+    if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && a.t === 'ref' && a.v.kind === 'cell' && !a.v.broken && (a.v.sheet === undefined || host.hasSheet(a.v.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: a.v.a.row, c: a.v.a.col }, ...(a.v.sheet !== undefined ? { sheet: a.v.sheet } : {}) } as Block;
     }
     return v;
@@ -911,10 +929,11 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     const rest = args.slice(k);
     return lift(args.slice(0, k), (vals) => {
       const r = def.fn(markEmptySlots([...vals, ...rest], slots), host);
-      return isMulti(r) ? ERR.calc('An array where one value was wanted') : scalar(r);
+      return isMulti(r) ? ERR.calc('An array where one value was wanted') : tidyValue(scalar(r));
     });
   }
-  return def.fn(args, host);
+  const res = def.fn(args, host);
+  return isBlock(res) ? res : tidyValue(res);
 }
 
 /** MW(B2), FORMULA("CCO"), HRMS(B2,"[M+Na]+")…: the first argument is a structure cell or SMILES. */
@@ -938,6 +957,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
   if (mol === null) return '';
   if (isError(mol)) return mol;
   const extra: Value[] = argNodes.slice(1).map((a) => scalar(evalNode(a, host)));
+  for (const x of extra) if (isError(x)) return x;
   return propertyValue(name, mol, extra);
 }
 

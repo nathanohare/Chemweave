@@ -47,12 +47,14 @@ function sparklineSvg(s: Sheet, g: SparklineGroup, it: Sparkline, w: number, h: 
     const sh = src?.sheet ? wb.sheetNamed(src.sheet) : s;
     if (!src || !sh) return [];
     const out: (number | null)[] = [];
-    for (let r = src.range.r1; r <= src.range.r2; r++) {
+    const r2 = Math.min(src.range.r2, sh.lastRow), c2 = Math.min(src.range.c2, sh.lastCol);
+    for (let r = src.range.r1; r <= r2; r++) {
       if (!g.hidden && sh.hiddenRows.has(r)) continue;
-      for (let c = src.range.c1; c <= src.range.c2; c++) {
+      for (let c = src.range.c1; c <= c2; c++) {
         if (!g.hidden && sh.hiddenCols.has(c)) continue;
         const v = sh.values.get(keyOf(r, c));
         out.push(typeof v === 'number' ? v : typeof v === 'boolean' ? Number(v) : null);
+        if (out.length >= 10_000) return out;
       }
     }
     return out;
