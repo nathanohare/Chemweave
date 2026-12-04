@@ -1934,7 +1934,8 @@ export class SheetMode {
     for (let r = R.r1; r <= R.r2 && n < 2000; r++) {
       if (s.hiddenRows.has(r)) continue;
       const line: string[] = [];
-      for (let c = R.c1; c <= R.c2 && n < 2000; c++, n++) line.push(this.cellText(s, r, c));
+      // (a value standing in for a chemistry result the engine couldn't work out, such as IFERROR's 0, goes as its error)
+      for (let c = R.c1; c <= R.c2 && n < 2000; c++, n++) { const failed = s.chemistryFailureAt(keyOf(r, c)); line.push(failed ? failed.code : this.cellText(s, r, c)); }
       rows.push(line);
     }
     const text = toDelimited(rows, '\t').trim();
