@@ -27,8 +27,10 @@ const STICK_RADIUS = 0.1;
 /** Lines: the ball (Å) of an atom with no line to another (a lone ion). */
 export const WIRE_LONE_RADIUS = 0.2;
 
+const own = <T>(rec: Record<string, T> | undefined, key: string): T | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
+
 /** An element's colour as drawn (for the atom list's dots). */
-export const elementColour = (el: string): string => COLOURS[el] ?? '#b0b0b0';
+export const elementColour = (el: string): string => own(COLOURS, el) ?? '#b0b0b0';
 
 /** Element colours (as in Jmol/CPK, a little darker for print). */
 const COLOURS: Record<string, string> = {
@@ -124,12 +126,16 @@ export const defaultView = (): XView => ({
 
 /** Whether an atom is labelled (when labels are on): as chosen, else every atom but hydrogen. */
 export function labelled(v: XView, a: { label: string; el: string }): boolean {
-  return v.labelAtoms?.[a.label] ?? !isH(a.el);
+  return own(v.labelAtoms, a.label) ?? !isH(a.el);
 }
 
 /** A label as written: "C12A", or "C(12A)" (the element in front, the number in brackets). */
-export function labelText(label: string, style: XView['labelStyle']): string {
+export function labelText(label: string, style: XView['labelStyle'], el?: string): string {
   if (style !== 'paren') return label;
+  if (el && label.toLowerCase().startsWith(el.toLowerCase())) {
+    const rest = label.slice(el.length);
+    return rest && !rest.startsWith('(') ? `${label.slice(0, el.length)}(${rest})` : label;
+  }
   const m = /^([A-Z][a-z]?)(.+)$/.exec(label);
   return m && !m[2].startsWith('(') ? `${m[1]}(${m[2]})` : label;
 }
@@ -264,7 +270,7 @@ export function crystalShapes(c: CrystalSpec, v: XView): XShape[] {
   if (v.style === 'stick' || v.style === 'wire') { const shownSet = new Set(keep); for (const [p, q] of c.bonds) if (shownSet.has(p) && shownSet.has(q)) { stuck.add(p); stuck.add(q); } }
   for (const i of keep) {
     const a = c.atoms[i], s = screen.get(i)!;
-    const colour = v.colour ? COLOURS[a.el] ?? '#b0b0b0' : '#ffffff';
+    const colour = v.colour ? own(COLOURS, a.el) ?? '#b0b0b0' : '#ffffff';
     const hyd = isH(a.el);
     // lines: an atom with none (a lone ion, F⁻ coming in) a small ball, or it would not show
     if (v.style === 'wire' && stuck.has(i)) { radius.set(i, 0); outline.set(i, 0); continue; }
@@ -272,16 +278,16 @@ export function crystalShapes(c: CrystalSpec, v: XView): XShape[] {
       const rad = WIRE_LONE_RADIUS;
       radius.set(i, rad);
       outline.set(i, rad);
-      out.push({ kind: 'ball', depth: s[2], centre: pt(s), axes: [rad * scale, rad * scale], angle: 0, fill: v.colour ? COLOURS[a.el] ?? '#808080' : '#000000', stroke: v.colour ? COLOURS[a.el] ?? '#808080' : '#000000', width: 0, atom: i });
+      out.push({ kind: 'ball', depth: s[2], centre: pt(s), axes: [rad * scale, rad * scale], angle: 0, fill: v.colour ? own(COLOURS, a.el) ?? '#808080' : '#000000', stroke: v.colour ? own(COLOURS, a.el) ?? '#808080' : '#000000', width: 0, atom: i });
       continue;
     }
     if (v.style !== 'ortep' || hyd) {
-      let rad = hyd && v.style !== 'ball' ? H_RADIUS : Math.max(0.15, 0.38 * (COVALENT[a.el] ?? 1) + 0.05);
+      let rad = hyd && v.style !== 'ball' ? H_RADIUS : Math.max(0.15, 0.38 * (own(COVALENT, a.el) ?? 1) + 0.05);
       if (hyd && v.style === 'ball') rad = 0.17;
       // sticks: each atom a cap as wide as its sticks; space-filling: its van der Waals sphere
       // (an atom with no sticks, as at either end of a bond being made, a small ball)
       if (v.style === 'stick') rad = stuck.has(i) ? STICK_RADIUS : 0.28;
-      if (v.style === 'fill') rad = VDW[a.el] ?? 2.0;
+      if (v.style === 'fill') rad = own(VDW, a.el) ?? 2.0;
       radius.set(i, rad);
       outline.set(i, v.style === 'stick' ? 0 : rad);
       out.push({ kind: v.style !== 'ortep' || v.colour ? 'ball' : 'ellipse', depth: s[2] + (v.style === 'stick' ? 2e-3 : 0), centre: pt(s), axes: [rad * scale, rad * scale], angle: 0, fill: colour, stroke: v.style === 'stick' ? colour : '#000000', width: v.style === 'stick' ? 0 : hyd ? 0.5 : 0.6, atom: i });
@@ -334,7 +340,7 @@ export function crystalShapes(c: CrystalSpec, v: XView): XShape[] {
       // two halves in their atoms' colours (black when not in colour)
       const mid: V3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
       for (const [p, q, k] of [[a, mid, i], [mid, b, j]] as [V3, V3, number][]) {
-        out.push({ kind: 'polyline', depth: (p[2] + q[2]) / 2, points: [pt(p), pt(q)], fill: 'none', stroke: v.colour ? COLOURS[c.atoms[k].el] ?? '#808080' : '#000000', width: BOND_WIDTH * 1.4 * scale, atoms: [i, j] });
+        out.push({ kind: 'polyline', depth: (p[2] + q[2]) / 2, points: [pt(p), pt(q)], fill: 'none', stroke: v.colour ? own(COLOURS, c.atoms[k].el) ?? '#808080' : '#000000', width: BOND_WIDTH * 1.4 * scale, atoms: [i, j] });
       }
       continue;
     }
@@ -388,7 +394,7 @@ function stick(a: V3, b: V3, scale: number, c: CrystalSpec, i: number, j: number
   const mid: V3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
   const out: XShape[] = [];
   for (const [s, e, k, half] of [[a, mid, i, 0], [mid, b, j, 1]] as [V3, V3, number, 0 | 1][]) {
-    const colour = v.colour ? COLOURS[c.atoms[k].el] ?? '#b0b0b0' : '#ffffff';
+    const colour = v.colour ? own(COLOURS, c.atoms[k].el) ?? '#b0b0b0' : '#ffffff';
     const p0 = pt(s), p1 = pt(e);
     const d = [p1[0] - p0[0], p1[1] - p0[1]];
     const len = Math.hypot(d[0], d[1]);
@@ -420,7 +426,7 @@ function labels(c: CrystalSpec, keep: number[], screen: Map<number, V3>, radius:
   const all = v.labelPlace ?? 'open';
   const gap = v.labelGap ?? 2.5;
   const size = v.labelSize;
-  const text = new Map(which.map((i) => [i, labelText(c.atoms[i].label, v.labelStyle)]));
+  const text = new Map(which.map((i) => [i, labelText(c.atoms[i].label, v.labelStyle, c.atoms[i].el)]));
   const width = (t: string) => 0.58 * size * t.length, height = 0.72 * size;
   const rad = (i: number) => (radius.get(i) ?? 0.3) * scale;
   // the offset (text start on its baseline) of a label `dist` from its atom's edge in direction `angle` (y up)
@@ -433,10 +439,10 @@ function labels(c: CrystalSpec, keep: number[], screen: Map<number, V3>, radius:
   const offsets = new Map<number, [number, number]>();
   const fixed = new Set<number>();
   for (const i of which) {
-    const dragged = v.labelOffsets[c.atoms[i].label];
+    const dragged = own(v.labelOffsets, c.atoms[i].label);
     if (dragged) { offsets.set(i, dragged); fixed.add(i); continue; }
     const t = text.get(i)!;
-    const place = v.labelSides?.[c.atoms[i].label] ?? all;
+    const place = own(v.labelSides, c.atoms[i].label) ?? all;
     if (place !== 'auto') fixed.add(i);
     if (place === 'open' || place === 'auto') offsets.set(i, along(i, openAngle(i, nbr.get(i) ?? [], screen), gap));
     else if (place === 'right') offsets.set(i, along(i, 0, gap));
@@ -451,7 +457,7 @@ function labels(c: CrystalSpec, keep: number[], screen: Map<number, V3>, radius:
     const [x, y] = pt(screen.get(i)!);
     const off = offsets.get(i)!;
     const t = text.get(i)!;
-    if (v.leaders && (v.labelSides?.[c.atoms[i].label] ?? all) !== 'center') {
+    if (v.leaders && (own(v.labelSides, c.atoms[i].label) ?? all) !== 'center') {
       // a leader where the label's box is well clear of the atom: from the atom's edge to the box's
       const box = { x0: x + off[0] - 1, y0: y + off[1] - height - 1, x1: x + off[0] + width(t) + 1, y1: y + off[1] + 0.25 * size + 1 };
       const near: [number, number] = [Math.min(box.x1, Math.max(box.x0, x)), Math.min(box.y1, Math.max(box.y0, y))];

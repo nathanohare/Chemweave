@@ -550,7 +550,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
         const tall = question ? Math.min(0.88 * laneH, 1.45 * stepH) : stepH;
         const cx = headW + (k + 0.5) * colW, cy = (s.lane + 0.5) * laneH;
         shapeAt.push(shapes.length);
-        shapes.push({ geo: question ? 'fcDecision' : terminal ? 'fcTerminator' : box, box: R(cx - stepW / 2, cy - tall / 2, stepW, tall), role: 'item', head: { ...s.item, text: s.words }, lines: kidsOf(s.item), tone: s.lane });
+        shapes.push({ geo: question ? 'fcDecision' : terminal ? 'fcTerminator' : box, box: R(cx - stepW / 2, cy - tall / 2, stepW, tall), role: 'item', head: sliceItem(s.item, s.words, true), lines: kidsOf(s.item), tone: s.lane });
       });
       // an arrow from each step to the next, right side to left side, bent where it changes lane
       for (let k = 1; k < steps.length; k++) {
@@ -590,7 +590,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
       rows.forEach((it, k) => {
         const y = scaleH + k * rowH, tone = toneOf.get(it) ?? 0;
         const indent = Math.min(it.depth * indentStep, nameW / 2);
-        shapes.push({ geo: 'rect', box: R(indent, y, nameW - indent, rowH), role: 'label', head: { ...it, text: parsed[k]?.name ?? it.text }, tone, align: 'left', sizeCap: Math.max(6, 0.34 * rowH) });
+        shapes.push({ geo: 'rect', box: R(indent, y, nameW - indent, rowH), role: 'label', head: sliceItem(it, parsed[k]?.name ?? it.text), tone, align: 'left', sizeCap: Math.max(6, 0.34 * rowH) });
         const own = spans[k];
         const s = own ?? summary(k);
         if (!s) return;
@@ -639,7 +639,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
       bars.forEach((b, j) => {
         const y = lineY - g / 2 - (track[j] + 1) * (barH + gap);
         const x = xAt(b.s.from);
-        shapes.push({ geo: box, box: R(x, y, Math.max(2, Math.min(xAt(b.s.to), w) - x), barH), role: 'item', head: { ...b.it, text: parsed[b.k]!.name }, lines: kidsOf(b.it), tone: b.k, group: 'bars', sizeCap: Math.max(6, 0.42 * barH) });
+        shapes.push({ geo: box, box: R(x, y, Math.max(2, Math.min(xAt(b.s.to), w) - x), barH), role: 'item', head: sliceItem(b.it, parsed[b.k]!.name), lines: kidsOf(b.it), tone: b.k, group: 'bars', sizeCap: Math.max(6, 0.42 * barH) });
       });
       // milestones: diamonds on the line, named under the tick words in two staggered rows
       const pins = placed.filter((p) => p.s.point).sort((a, b) => a.s.from - b.s.from);
@@ -650,7 +650,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
         shapes.push({ geo: 'diamond', box: R(Math.min(Math.max(0, x - gem / 2), w - gem), lineY - gem / 2, gem, gem), role: 'item', tone: p.k });
         const y = capTop + (j % 2) * (capH + g / 4);
         lines.push({ tail: { x, y: lineY + gem / 2 }, head: { x, y }, tone: p.k, light: true });
-        shapes.push({ geo: 'rect', box: R(Math.min(Math.max(0, x - capW / 2), w - capW), y, capW, capH), role: 'label', head: { ...p.it, text: parsed[p.k]!.name }, lines: kidsOf(p.it), tone: p.k, valign: 'top', sizeCap: Math.max(6, Math.min(0.32 * capH, 0.055 * h)) });
+        shapes.push({ geo: 'rect', box: R(Math.min(Math.max(0, x - capW / 2), w - capW), y, capW, capH), role: 'label', head: sliceItem(p.it, parsed[p.k]!.name), lines: kidsOf(p.it), tone: p.k, valign: 'top', sizeCap: Math.max(6, Math.min(0.32 * capH, 0.055 * h)) });
       });
       // lines with no date are listed in the top left corner, so nothing typed goes missing
       const undated = items.filter((_, k) => !spans[k]);
@@ -850,6 +850,27 @@ function layoutParts(d: DiagramData): DiagramLaid {
 
 /** An item made up for words that aren't a line of the outline (a lane's name, an axis mark). */
 const plainItem = (text: string): DiagramItem => ({ text, kids: [], n: 0, depth: 0 });
+
+/** An item narrowed to a slice of its text (`words`), keeping the rich pieces that fall in it. */
+function sliceItem(it: DiagramItem, words: string, fromEnd = false): DiagramItem {
+  if (words === it.text) return it;
+  if (!it.parts?.length) return { ...it, text: words };
+  const at = fromEnd ? it.text.lastIndexOf(words) : it.text.indexOf(words);
+  if (at < 0) return { ...it, text: words, parts: undefined };
+  const start = shownText(it.text.slice(0, at)).length;
+  const end = start + shownText(words).length;
+  const parts: LabelPart[] = [];
+  let pos = 0;
+  for (const p of it.parts) {
+    const next = pos + p.text.length;
+    if (next > start && pos < end) {
+      const chunk = p.text.slice(Math.max(0, start - pos), Math.min(p.text.length, end - pos));
+      if (chunk) parts.push({ ...p, text: chunk });
+    }
+    pos = next;
+  }
+  return { ...it, text: words, parts: parts.length ? parts : undefined };
+}
 
 /**
  * A swimlane line split into its lane and its step, from "Lane: step"; the step may be empty, and
@@ -1684,6 +1705,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     const listed = [...now.frame!.atoms].sort((p, q) => p - q);
     if (anchors.join() !== listed.join()) doc.updateShape(frame.id, { frame: { ...now.frame!, atoms: anchors } });
     const slots = itemSlots(now, (id) => doc.shapes.get(id));
+    const movedCaps = new Set<number>();
     for (const [line, atoms] of held) {
       const room = slots.get(line)?.room;
       const b = room ? selectionBox(doc, justAtoms(atoms), m) : null;
@@ -1691,6 +1713,13 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
       const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2, dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
       if (Math.hypot(dx, dy) < 0.01) continue;
       doc.moveAtoms(atoms, dx, dy);
+      for (const c of doc.captions.values()) {
+        if (movedCaps.has(c.id) || now.frame!.captions.includes(c.id)) continue;
+        if (c.attach?.atoms.some((id) => atoms.has(id))) {
+          doc.updateCaption(c.id, { x: c.x + dx, y: c.y + dy });
+          movedCaps.add(c.id);
+        }
+      }
       shifted = true;
     }
   }

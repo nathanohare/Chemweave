@@ -7183,6 +7183,7 @@ function setSlideSize(size: { w: number; h: number }, fit: SizeFit = 'centre'): 
   const d = deckNow();
   if (!d) return;
   finishTyping();
+  if (d.inMasterView) closeMasterView();
   d.setSize(size, fit);
   editor.fit();
 }

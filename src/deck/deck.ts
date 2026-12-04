@@ -14,7 +14,7 @@ import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableData, applyBase, isWedge } from '../model';
+import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -698,6 +698,9 @@ export const DATE_FORMATS: { id: DateFormat; name: string }[] = [
   { id: 'datetime13', name: '3:45:12 PM' },
 ];
 
+/** A valid PowerPoint date format id (`datetime1` to `datetime13`), falling back to `datetime1`. */
+export const safeDateFormat = (f: string | undefined): DateFormat => (f && /^datetime([1-9]|1[0-3])$/.test(f) ? f as DateFormat : 'datetime1');
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -1051,9 +1054,12 @@ function relinkSlides(d: Doc, f: (link: string) => string | null): void {
 /** A keyframe after scaleContents: its middle where the drawing under it went, as many slide widths wide as the drawing under it now takes. */
 function scaleKeyframe(key: Keyframe, from: SlideSize, to: SlideSize, k: number): Keyframe {
   const r = keyRect(key, from);
-  const mx = to.w / 2 + ((r.x1 + r.x2) / 2 - from.w / 2) * k, my = to.h / 2 + ((r.y1 + r.y2) / 2 - from.h / 2) * k;
+  const mapX = (x: number) => to.w / 2 + (x - from.w / 2) * k;
+  const mapY = (y: number) => to.h / 2 + (y - from.h / 2) * k;
+  const mx = mapX((r.x1 + r.x2) / 2), my = mapY((r.y1 + r.y2) / 2);
   const zoom = clampZoom(((r.x2 - r.x1) * k) / to.w);
-  return { ...key, x: mx - (to.w * zoom) / 2, y: my - (to.h * zoom) / 2, zoom };
+  const spot = key.spot ? { x1: mapX(key.spot.x1), y1: mapY(key.spot.y1), x2: mapX(key.spot.x2), y2: mapY(key.spot.y2) } : undefined;
+  return { ...key, x: mx - (to.w * zoom) / 2, y: my - (to.h * zoom) / 2, zoom, ...(spot ? { spot } : {}) };
 }
 
 
@@ -1118,7 +1124,17 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
  * what it shows (its picture, design shape, symbol, text, media), not its look (a copy may be
  * restyled, and a file saved and opened again gives it fields in another order).
  */
-const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.video?.src ?? '', s.geo ?? '', s.symbol ?? '', s.bracket ?? '', s.text?.runs.map((r) => r.text).join('') ?? '']);
+const tableKey = (t: TableData | undefined) => t ? [
+  t.rows.map((row) => row.map((c) => [c.runs.map((r) => r.text).join(''), c.span ?? 1, c.rowSpan ?? 1])),
+  t.title?.map((r) => r.text).join('') ?? '',
+  t.notes?.map((r) => r.text).join('') ?? '',
+] : null;
+const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.video?.src ?? '', s.geo ?? '', s.symbol ?? '', s.bracket ?? '', s.text?.runs.map((r) => r.text).join('') ?? '', tableKey(s.table)]);
+const arrowKey = (a: Arrow): string => JSON.stringify([
+  a.headStyle, a.tailStyle, a.headType, a.line, a.noGo, a.noGoKind ?? '',
+  !!a.dipole, a.equilibrium, a.shaftSpacing ?? 0, +a.sweep.toFixed(4), !!a.elbow,
+  a.bez?.map((p) => [+p.x.toFixed(3), +p.y.toFixed(3)]) ?? null,
+]);
 
 /**
  * The copies of the master's and layout's items on a slide's drawing taken off (Lock Layout
@@ -1133,7 +1149,7 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     // same bounds (a full-slide picture over a full-slide background) is not one
     for (const x of c.shapes) { const key = itemKey(x); const y = [...d.shapes.values()].find((s) => near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2) && itemKey(s) === key); if (y) d.removeShape(y.id); }
     for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) d.removeCaption(y.id); }
-    for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y)); if (y) d.removeArrow(y.id); }
+    for (const x of c.arrows) { const key = arrowKey(x); const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y) && arrowKey(s) === key); if (y) d.removeArrow(y.id); }
     // Match atoms and bonds before removing anything. A structure is removed as a whole.
     const slideAtoms = [...d.atoms.values()];
     const copies = new Map<number, number>();
@@ -1298,7 +1314,7 @@ export class Deck {
     this.host.swap(this.current.doc);
     this.attached = true;
     this.host.onCommit = () => this.noteSlideEdit();
-    this.host.onAmend = () => { this.edits++; if (this.view) this.syncView(); this.onChange(); };
+    this.host.onAmend = () => { this.redoList.length = 0; this.edits++; if (this.view) this.syncView(); this.onChange(); };
     // a step taken back as if never made goes from the deck's history too
     this.host.onDrop = () => {
       const last = this.undoList[this.undoList.length - 1];
@@ -2064,7 +2080,8 @@ export class Deck {
     // layout items: unlocked deck-wide, every slide has its own copies (locked again, the copies go)
     const ownBefore = slides.map((s) => !!s.ownItems);
     const ownAfter = slides.map((_, i) => (after.itemsUnlocked ? ownBefore[i] || hasItems(after, laysAfter[i]) : before.itemsUnlocked ? false : ownBefore[i]));
-    const changed = slides.map((_, i) => i).filter((i) => restyle || laysBefore[i] !== laysAfter[i] || ownBefore[i] !== ownAfter[i] || look(before, laysBefore[i]) !== look(after, laysAfter[i]));
+    const refit = slides.map((_, i) => laysBefore[i] !== laysAfter[i] || look(before, laysBefore[i]) !== look(after, laysAfter[i]));
+    const changed = slides.map((_, i) => i).filter((i) => restyle || refit[i] || ownBefore[i] !== ownAfter[i]);
     const use = (m: Master, lays: LayoutId[], own: boolean[]) => {
       this.master = m;
       slides.forEach((s, k) => { s.layout = lays[k]; if (own[k]) s.ownItems = true; else delete s.ownItems; });
@@ -2076,7 +2093,7 @@ export class Deck {
         const d = this.docOf(i);
         d.bulk(() => {
           if (restyle) applyStyle(d, after.drawing, 'restyle');
-          this.fitPlaceholders(d, slides[i].layout, after, { master: before, layout: laysBefore[i] });
+          if (refit[i]) this.fitPlaceholders(d, slides[i].layout, after, { master: before, layout: laysBefore[i] });
           if (ownAfter[i] && !ownBefore[i]) copyItems(d, after, laysAfter[i]);
           else if (ownBefore[i] && !ownAfter[i]) dropItems(d, before, laysBefore[i]);
         });
@@ -2206,6 +2223,7 @@ export class Deck {
    */
   setSize(size: SlideSize, how: SizeFit = 'centre'): void {
     if (size.w === this.size.w && size.h === this.size.h) return;
+    if (this.view) this.closeMasterView();
     const old = { ...this.size };
     const k = how === 'centre' ? 1 : how === 'fit' ? Math.min(size.w / old.w, size.h / old.h) : Math.max(size.w / old.w, size.h / old.h);
     const all = this.slides.map((_, i) => i);

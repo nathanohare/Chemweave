@@ -1,0 +1,466 @@
+// @vitest-environment jsdom
+// Regression tests for Slides and Design code-review findings (bugs 1-6, 9-28).
+
+import { describe, it, expect } from 'vitest';
+import { Doc, type TableData } from '../src/model';
+import { Deck, WIDE, STANDARD, defaultMaster } from '../src/deck/deck';
+import { buildSteps, expandParas, newAnim, pathPoints, readMediaTiming, readTiming } from '../src/deck/animation';
+import { newCanvas, withCameraMoves } from '../src/deck/canvas';
+import { keyframeDoc } from '../src/deck/canvas-export';
+import { mediaMime } from '../src/deck/media';
+import { handoutMasterXml, notesMasterXml, readMasterHF } from '../src/deck/notes-pages';
+import { layoutMath, mathSvg } from '../src/document/math';
+import { plainMeasure } from '../src/chem/reaction';
+import { newDiagram, putDiagram, refitDiagramStructures } from '../src/design/diagrams';
+import { drawnPieces, putEnergy, type EnergyData } from '../src/design/energy';
+import { fromAtoms, mixOf, moCounts, type MoLevel } from '../src/design/mo';
+import { drawNewman, NEWMAN_LOOK } from '../src/design/newman';
+import { spotRows } from '../src/design/plates';
+import { POSTERS } from '../src/design/templates-posters';
+import { axisMarks } from '../src/design/timescale';
+import { drawTorsion, idealView, type TorsionData } from '../src/design/torsion';
+import { crystalShapes, defaultView, elementColour, labelText, type CrystalSpec } from '../src/design/xray';
+import { norm360 } from '../src/chem/newman';
+
+const parseXml = (src: string): Element => new DOMParser().parseFromString(src, 'application/xml').documentElement;
+
+const P_NS = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
+
+describe('Slides animation & timing fixes', () => {
+  it('imports a second by-paragraph animation (exit after entrance) on the same text box', () => {
+    const paraPar = (id: number, cls: 'entr' | 'exit', preset: number, st: number) =>
+      `<p:par><p:cTn id="${id}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst>` +
+      `<p:par><p:cTn id="${id + 1}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
+      `<p:par><p:cTn id="${id + 2}" presetID="${preset}" presetClass="${cls}" presetSubtype="0" fill="hold" nodeType="clickEffect">` +
+      `<p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
+      `<p:animEffect transition="${cls === 'exit' ? 'out' : 'in'}" filter="fade"><p:cBhvr><p:cTn id="${id + 3}" dur="500"/>` +
+      `<p:tgtEl><p:spTgt spid="5"><p:txEl><p:pRg st="${st}" end="${st}"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:animEffect>` +
+      `</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>`;
+    const xml = `<p:sld ${P_NS}><p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" nodeType="tmRoot"><p:childTnLst>` +
+      `<p:seq><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>` +
+      paraPar(10, 'entr', 10, 0) + paraPar(20, 'entr', 10, 1) +
+      paraPar(30, 'exit', 10, 0) + paraPar(40, 'exit', 10, 1) +
+      `</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>` +
+      `<p:bldLst><p:bldP spid="5" grpId="0" build="p"/></p:bldLst></p:timing></p:sld>`;
+    const anims = readTiming(parseXml(xml), (spid) => (spid === 5 ? { kind: 'caption', id: 1 } : null), () => {});
+    expect(anims.length).toBe(2);
+    expect(anims[0]).toMatchObject({ effect: 'fade', byPara: true });
+    expect(anims[0].exit).toBeFalsy();
+    expect(anims[1]).toMatchObject({ effect: 'fade', exit: true, byPara: true });
+  });
+
+  it('parses percentage media volumes and ignores invalid values without producing NaN', () => {
+    const xml = `<p:sld ${P_NS}><p:timing><p:tnLst><p:par><p:cTn id="1" nodeType="tmRoot"><p:childTnLst>` +
+      `<p:video><p:cMediaNode vol="50%"><p:cTn id="2"/><p:tgtEl><p:spTgt spid="7"/></p:tgtEl></p:cMediaNode></p:video>` +
+      `<p:video><p:cMediaNode vol="not-a-number"><p:cTn id="3"/><p:tgtEl><p:spTgt spid="8"/></p:tgtEl></p:cMediaNode></p:video>` +
+      `</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing></p:sld>`;
+    const map = readMediaTiming(parseXml(xml));
+    expect(map.get(7)?.vol).toBeCloseTo(0.5, 6);
+    expect(map.get(8)?.vol).toBeUndefined();
+  });
+
+  it('parses motion paths containing scientific-notation coordinates', () => {
+    const pts = pathPoints('M 0 0 L 1.04167E-6 0.25 L 0.5 -2.5e-3 E');
+    expect(pts.length).toBe(3);
+    expect(pts[1].x).toBeCloseTo(1.04167e-6, 9);
+    expect(pts[1].y).toBeCloseTo(0.25, 6);
+    expect(pts[2].x).toBeCloseTo(0.5, 6);
+    expect(pts[2].y).toBeCloseTo(-2.5e-3, 6);
+  });
+
+  it('preserves delay across paragraphs when a by-paragraph animation starts with previous', () => {
+    const a = { ...newAnim({ kind: 'caption', id: 1 }, 'fade'), start: 'with' as const, delay: 1, byPara: true };
+    const expanded = expandParas([a], () => ['First', 'Second', 'Third']);
+    expect(expanded.map((x) => x.delay)).toEqual([1, 1, 1]);
+    expect(buildSteps(expanded)[0].items.map((it) => it.start)).toEqual([1, 1, 1]);
+    // "after" still waits the delay only before the first paragraph
+    const after = expandParas([{ ...a, start: 'after' as const }], () => ['First', 'Second']);
+    expect(after.map((x) => x.delay)).toEqual([1, 0]);
+  });
+});
+
+describe('Deck & Slide Master fixes', () => {
+  it('keeps edited table copies and edited-in-place arrows when locking layout items', () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    const table: TableData = {
+      cols: [60, 60],
+      rows: [[{ runs: [{ text: 'Col 1' }] }, { runs: [{ text: 'Col 2' }] }]],
+      head: 1,
+      lines: 'acs',
+    };
+    const itemsDoc = new Doc();
+    itemsDoc.bulk(() => {
+      itemsDoc.addShape({ kind: 'table', x1: 40, y1: 40, x2: 160, y2: 80, color: '#000000', table });
+      itemsDoc.addArrow({
+        tail: { x: 40, y: 120 }, head: { x: 140, y: 120 },
+        headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
+        noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 3,
+      });
+    });
+    deck.setMaster({ ...deck.master, items: itemsDoc.contents() });
+    deck.setOwnItems([0], true);
+    const tabShape = [...host.shapes.values()].find((s) => s.kind === 'table')!;
+    const arrow = [...host.arrows.values()][0]!;
+    host.edit('Edit copies', () => {
+      host.updateShape(tabShape.id, {
+        table: { ...tabShape.table!, rows: [[{ runs: [{ text: 'Changed' }] }, { runs: [{ text: 'Col 2' }] }]] },
+      });
+      host.updateArrow(arrow.id, { line: 'dashed' });
+    });
+    deck.setOwnItems([0], false);
+    expect([...host.shapes.values()].some((s) => s.id === tabShape.id)).toBe(true);
+    expect([...host.arrows.values()].some((r) => r.id === arrow.id)).toBe(true);
+  });
+
+  it('scales Keyframe.spot when resizing slides', () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    const c = newCanvas();
+    c.keys[0].spot = { x1: 100, y1: 100, x2: 300, y2: 200 };
+    deck.setCanvas(c);
+    // WIDE (960x540) -> STANDARD (720x540) with 'fit' gives k = 0.75
+    deck.setSize(STANDARD, 'fit');
+    const spot = deck.slides[0].canvas!.keys[0].spot!;
+    expect(spot.x1).toBeCloseTo(75, 5);
+    expect(spot.y1).toBeCloseTo(142.5, 5);
+    expect(spot.x2).toBeCloseTo(225, 5);
+    expect(spot.y2).toBeCloseTo(217.5, 5);
+  });
+
+  it('closes Master View before resizing slides so real slides are resized', () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    let atomId = 0;
+    host.edit('Atom', () => { atomId = host.addAtom(480, 270, 6).id; });
+    deck.openMasterView();
+    expect(deck.inMasterView).toBe(true);
+    deck.setSize(STANDARD, 'centre');
+    expect(deck.inMasterView).toBe(false);
+    expect(deck.size).toEqual(STANDARD);
+    expect(deck.docOf(0).atoms.get(atomId)!.x).toBeCloseTo(360, 5);
+    expect(deck.docOf(0).atoms.get(atomId)!.y).toBeCloseTo(270, 5);
+  });
+
+  it('clears deck redoList when the slide drawing amends its top undo step', () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    let a1 = 0;
+    host.edit('First', () => { a1 = host.addAtom(50, 50, 6).id; });
+    host.edit('Second', () => { host.addAtom(100, 50, 6); });
+    expect(deck.undo()).toBe(true);
+    expect(deck.canRedo()).toBe(true);
+    host.amend(() => { host.updateAtom(a1, { x: 80 }); });
+    expect(deck.canRedo()).toBe(false);
+    expect(deck.redo()).toBe(false);
+  });
+
+  it('does not reset moved placeholders or re-add deleted ones on a drawing-style-only applyMaster', () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    const title = [...host.captions.values()].find((c) => c.ph === 'title')!;
+    const sub = [...host.captions.values()].find((c) => c.ph === 'subtitle')!;
+    const movedX = title.x + 55, movedY = title.y + 30;
+    host.edit('Move title & delete subtitle', () => {
+      host.updateCaption(title.id, { x: movedX, y: movedY });
+      host.removeCaption(sub.id);
+    });
+    deck.applyMaster({ ...deck.master, drawing: { ...deck.master.drawing, bondLength: 24 } });
+    expect(host.captions.get(title.id)!.x).toBeCloseTo(movedX, 5);
+    expect(host.captions.get(title.id)!.y).toBeCloseTo(movedY, 5);
+    expect([...host.captions.values()].some((c) => c.ph === 'subtitle')).toBe(false);
+  });
+
+  it('keeps captions whose anchor is outside a keyframe view when their text extends into it', () => {
+    const doc = new Doc();
+    doc.bulk(() => {
+      doc.addCaption({
+        x: -60, y: 100,
+        runs: [{ text: 'Long caption extending well inside the keyframe', size: 18 }],
+        justify: 'left',
+      });
+    });
+    const out = keyframeDoc(doc, { x1: 0, y1: 0, x2: 400, y2: 300 }, { w: 400, h: 300 });
+    expect(out.captions.size).toBe(1);
+  });
+
+  it('handles non-array moves in a crafted canvas tag without throwing', () => {
+    expect(() => withCameraMoves([], '{"moves":{}}')).not.toThrow();
+    expect(withCameraMoves([], '{"moves":{}}')).toEqual([]);
+    expect(withCameraMoves([], '{"moves":"bad"}')).toEqual([]);
+  });
+});
+
+describe('Security, escaping & prototype-key fixes', () => {
+  it('escapes color in mathSvg so crafted color strings cannot break SVG XML', () => {
+    const box = layoutMath('\\frac{a}{b}', 16, 'Arial', (t, s) => t.length * s * 0.5);
+    const svg = mathSvg(box, 'Arial', '#000"/><script/>');
+    expect(svg).not.toContain('<script');
+    const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    expect(parsed.getElementsByTagName('parsererror').length).toBe(0);
+  });
+
+  it('whitelists dateFormat in notesMasterXml, handoutMasterXml and readMasterHF', () => {
+    const m = defaultMaster();
+    m.notesHF = { header: '', footer: '', date: true, pageNumbers: true, dateFormat: 'datetime1"/><injected/>' as never };
+    const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    const ns = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+    const grp = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
+    for (const xml of [notesMasterXml(m, WIDE, head, ns, grp, 'lang="en-US"'), handoutMasterXml(m, WIDE, head, ns, grp, 'lang="en-US"')]) {
+      expect(xml).not.toContain('<injected');
+      expect(xml).toContain('type="datetime1"');
+      const parsed = new DOMParser().parseFromString(xml, 'application/xml');
+      expect(parsed.getElementsByTagName('parsererror').length).toBe(0);
+    }
+    const badMaster = parseXml(`<p:notesMaster ${ns}><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="dt"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:fld type="datetime99"><a:t>d</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notesMaster>`);
+    expect(readMasterHF(badMaster)?.dateFormat).toBe('datetime1');
+  });
+
+  it('rejects Object.prototype keys in mediaMime and xray lookups', () => {
+    expect(mediaMime('clip.constructor')).toBeNull();
+    expect(mediaMime('clip.toString')).toBeNull();
+    expect(elementColour('constructor')).toBe('#b0b0b0');
+    expect(typeof elementColour('valueOf')).toBe('string');
+    const spec: CrystalSpec = {
+      name: 'test',
+      atoms: [{ label: 'toString', el: 'constructor', xyz: [0, 0, 0], u: [0.02, 0.02, 0.02, 0, 0, 0], mol: 0 }],
+      bonds: [],
+      view: { ...defaultView(), style: 'ball' },
+    };
+    const shapes = crystalShapes(spec, spec.view);
+    const ball = shapes.find((s) => s.kind === 'ball')!;
+    expect(ball.fill).toBe('#b0b0b0');
+  });
+});
+
+describe('Design, Diagrams & Chemistry fixes', () => {
+  it('moves attached captions when refitDiagramStructures re-centers a held structure', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    let fid = 0;
+    doc.edit('Diagram', () => { fid = putDiagram(doc, m, newDiagram('process', 'Step 1\nStep 2'), { x: 0, y: 0 }); });
+    const frame = doc.shapes.get(fid)!;
+    const itemShape = frame.frame!.shapes.map((id) => doc.shapes.get(id)!).find((s) => s.text)!;
+    const cx = (itemShape.x1 + itemShape.x2) / 2, cy = (itemShape.y1 + itemShape.y2) / 2;
+    let a1 = 0, a2 = 0, cid = 0;
+    doc.edit('Place structure + caption', () => {
+      a1 = doc.addAtom(cx + 8, cy + 6, 6).id;
+      a2 = doc.addAtom(cx + 18, cy + 6, 6).id;
+      doc.addBond(a1, a2, 1, 'solid');
+      cid = doc.addCaption({
+        x: cx + 13, y: cy + 16, runs: [{ text: '1a' }], justify: 'center',
+        attach: { atoms: [a1, a2], side: 'below', gap: 6, shift: 0, role: 'label' },
+      }).id;
+    });
+    const x0 = doc.atoms.get(a1)!.x, y0 = doc.atoms.get(a1)!.y;
+    const cx0 = doc.captions.get(cid)!.x, cy0 = doc.captions.get(cid)!.y;
+    doc.edit('Refit', () => refitDiagramStructures(doc, new Map([['a' + a1, null], ['a' + a2, null]]), m));
+    const dx = doc.atoms.get(a1)!.x - x0, dy = doc.atoms.get(a1)!.y - y0;
+    expect(Math.hypot(dx, dy)).toBeGreaterThan(1);
+    expect(doc.captions.get(cid)!.x).toBeCloseTo(cx0 + dx, 4);
+    expect(doc.captions.get(cid)!.y).toBeCloseTo(cy0 + dy, 4);
+  });
+
+  it('keeps decimal-comma Rf values intact in TLC spotRows', () => {
+    const rows = spotRows('0,45 faint, 0,62');
+    expect(rows.length).toBe(2);
+    expect(rows[0]).toMatchObject({ rf: '0.45', strength: 'faint' });
+    expect(rows[1]).toMatchObject({ rf: '0.62' });
+  });
+
+  it('treats multicentre complexes as a single piece and replaces them cleanly on energy redraw', () => {
+    const src = new Doc();
+    src.bulk(() => {
+      const ring: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        const ang = (i * 2 * Math.PI) / 5;
+        ring.push(src.addAtom(Math.cos(ang) * 14, Math.sin(ang) * 14, 6).id);
+      }
+      for (let i = 0; i < 5; i++) src.addBond(ring[i], ring[(i + 1) % 5], 1, 'solid');
+      const mid = src.addAtom(0, 0, 0, { multi: ring }).id;
+      const fe = src.addAtom(0, -24, 26).id;
+      src.addBond(mid, fe, 1, 'solid');
+    });
+    const complex = src.contents();
+    expect(drawnPieces(complex).length).toBe(1);
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const data: EnergyData = {
+      paths: [{ name: 'Path', color: '#000000', points: [{ label: 'CpFe', g: 0, drawn: complex }, { label: 'Prod', g: -5 }] }],
+      quantity: 'ΔG', unit: 'kcal/mol', style: 'levels', values: true, digits: 1,
+      axis: true, barrier: false, w: 200, h: 120,
+    };
+    let fid = 0;
+    doc.edit('Draw', () => { fid = putEnergy(doc, m, data, { x: 0, y: 0 }); });
+    expect(doc.atoms.size).toBe(7);
+    // redraw with the same complex: no duplicate atoms
+    doc.edit('Redraw', () => { putEnergy(doc, m, data, { x: 0, y: 0 }, fid); });
+    expect(doc.atoms.size).toBe(7);
+    // redraw with the complex removed: all 7 atoms removed cleanly
+    const cleared: EnergyData = { ...data, paths: [{ name: 'Path', color: '#000000', points: [{ label: 'CpFe', g: 0 }, { label: 'Prod', g: -5 }] }] };
+    doc.edit('Clear', () => { putEnergy(doc, m, cleared, { x: 0, y: 0 }, fid); });
+    expect(doc.atoms.size).toBe(0);
+  });
+
+  it('does not double-idealize torsion chart Newman insets when source dihedral is off 60°', () => {
+    const data: TorsionData = {
+      profile: { a0: 2, a: [2], b: [0] },
+      extrema: [{ phi: 180, energy: 0, kind: 'min' }],
+      front: [
+        { atom: 1, angle: 0, label: 'CH3', size: 3 },
+        { atom: 2, angle: 120, label: 'H', size: 1 },
+        { atom: 3, angle: 240, label: 'H', size: 1 },
+      ],
+      back: [
+        { atom: 4, angle: 25, label: 'CH3', size: 3 },
+        { atom: 5, angle: 145, label: 'H', size: 1 },
+        { atom: 6, angle: 265, label: 'H', size: 1 },
+      ],
+      phi0: 25, a: 1, d: 4,
+      unit: 'kcal/mol', insets: 'all', names: 'textbook', barriers: false,
+      barrierColor: '#1a56db', digits: 1, w: 240, h: 120,
+      look: { ...NEWMAN_LOOK, ideal: true }, sawhorse: false,
+    };
+    const doc = new Doc();
+    const parts = drawTorsion(doc, plainMeasure(doc), data, { x: 0, y: 0 });
+    const circle = parts.shapes.map((id) => doc.shapes.get(id)!).find((s) => s.kind === 'oval' && s.fillColor === '#ffffff')!;
+    const cx = (circle.x1 + circle.x2) / 2, cy = (circle.y1 + circle.y2) / 2, R = (circle.x2 - circle.x1) / 2;
+    const backLines = parts.shapes.map((id) => doc.shapes.get(id)!)
+      .filter((s) => s.kind === 'line' && Math.abs(Math.hypot(s.x1 - cx, s.y1 - cy) - R) < 1.5);
+    expect(backLines.length).toBe(3);
+    const angles = backLines.map((s) => norm360((Math.atan2(s.x2 - s.x1, -(s.y2 - s.y1)) * 180) / Math.PI));
+    // At phi = 180° (antiperiplanar), one back bond must point straight down at 180° (not shifted by 25° to 155°)
+    expect(angles.some((a) => Math.abs(a - 180) < 1)).toBe(true);
+  });
+
+  it('keeps planar 2-group centres at 180° and never merges distorted 3-group centres in idealView', () => {
+    const planar = idealView({
+      front: [{ atom: 1, angle: 0, label: 'O', size: 2 }, { atom: 2, angle: 180, label: 'H', size: 1 }],
+      back: [{ atom: 3, angle: 0, label: 'CH3', size: 3 }, { atom: 4, angle: 120, label: 'H', size: 1 }, { atom: 5, angle: 240, label: 'H', size: 1 }],
+      a: 1, d: 3,
+    }, 180);
+    expect(planar.front.map((g) => g.angle)).toEqual([0, 180]);
+    const distorted = idealView({
+      front: [{ atom: 1, angle: 0, label: 'CH3', size: 3 }, { atom: 2, angle: 170, label: 'H', size: 1 }, { atom: 3, angle: 178, label: 'H', size: 1 }],
+      back: [{ atom: 4, angle: 180, label: 'CH3', size: 3 }, { atom: 5, angle: 60, label: 'H', size: 1 }, { atom: 6, angle: 300, label: 'H', size: 1 }],
+      a: 1, d: 4,
+    }, 180);
+    expect(new Set(distorted.front.map((g) => g.angle)).size).toBe(3);
+  });
+
+  it('recognises Unicode asterisk and homonuclear parity labels (σ_u, π_g) as antibonding in mixOf', () => {
+    // Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed. (Pearson, 2014), Ch. 5:
+    // σ_g and π_u are bonding; σ_u and π_g (and * / ∗) are antibonding, so filled pairs give bond order 0.
+    const sigmaLevels: MoLevel[] = [
+      { column: 'left', label: '1s', e: 0.5, n: 1, electrons: 2 },
+      { column: 'right', label: '1s', e: 0.5, n: 1, electrons: 2 },
+      { column: 'middle', label: 'σ_{g}', e: 0.2, n: 1, electrons: 2, from: '1s' },
+      { column: 'middle', label: 'σ_{u}', e: 0.8, n: 1, electrons: 2, from: '1s' },
+    ];
+    expect(mixOf(sigmaLevels, sigmaLevels[3])!.bonding).toBe(false);
+    expect(moCounts(sigmaLevels).bondOrder).toBe(0);
+    const piLevels: MoLevel[] = [
+      { column: 'left', label: '2p', e: 0.5, n: 2, electrons: 4 },
+      { column: 'right', label: '2p', e: 0.5, n: 2, electrons: 4 },
+      { column: 'middle', label: 'π_{u}', e: 0.2, n: 2, electrons: 4, from: '2p' },
+      { column: 'middle', label: 'π_{g}', e: 0.8, n: 2, electrons: 4, from: '2p' },
+    ];
+    expect(mixOf(piLevels, piLevels[3])!.bonding).toBe(false);
+    expect(moCounts(piLevels).bondOrder).toBe(0);
+    const unicodeStar: MoLevel = { column: 'middle', label: 'σ\u2217', e: 0.8, n: 1, electrons: 2, from: '1s' };
+    expect(mixOf([sigmaLevels[0], sigmaLevels[1], unicodeStar], unicodeStar)!.bonding).toBe(false);
+  });
+
+  it('gives closed-shell noble gases (Ne, Ar) bond order 0 in heteronuclear MO diagrams', () => {
+    // Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed. (Pearson, 2014), §5.2-5.3:
+    // filled 2s2 2p6 (Ne) and 3s2 3p6 (Ar) shells do not form covalent bonds with Be or Na (bond order 0).
+    expect(moCounts(fromAtoms('Be', 'Ne')!.levels).bondOrder).toBe(0);
+    expect(moCounts(fromAtoms('Na', 'Ar')!.levels).bondOrder).toBe(0);
+    expect(moCounts(fromAtoms('Ne', 'Ne')!.levels).bondOrder).toBe(0);
+  });
+
+  it('does not emit step axisMarks below axis.lo', () => {
+    const marks = axisMarks({ unit: 'step', showYear: false, stepWord: 'Step', lo: 1.5, hi: 4.5 }, 10);
+    expect(marks.every((mk) => mk.at >= 1.5 && mk.at < 4.5)).toBe(true);
+    expect(marks.map((mk) => mk.at)).toEqual([2, 3, 4]);
+  });
+
+  it('preserves rich formatting after splitting lane or date in swimlane, Gantt and dated timeline', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const swim = newDiagram('swimlane', 'Lab: Filter H2O', {
+      rich: { '1': [{ text: 'Lab: ' }, { text: 'Filter', italic: true }, { text: ' H' }, { text: '2', sub: true }, { text: 'O' }] },
+    });
+    let id1 = 0, id2 = 0, id3 = 0;
+    doc.edit('Swim', () => { id1 = putDiagram(doc, m, swim, { x: 0, y: 0 }); });
+    const swimRuns = doc.shapes.get(id1)!.frame!.shapes.map((id) => doc.shapes.get(id)!).flatMap((s) => s.text?.runs ?? []);
+    expect(swimRuns.some((r) => r.text.includes('Filter') && r.italic)).toBe(true);
+
+    const gantt = newDiagram('gantt', 'Catalyst test: Day 1 - Day 3', {
+      rich: { '1': [{ text: 'Catalyst', bold: true }, { text: ' test: Day 1 - Day 3' }] },
+    });
+    doc.edit('Gantt', () => { id2 = putDiagram(doc, m, gantt, { x: 0, y: 200 }); });
+    const ganttRuns = doc.shapes.get(id2)!.frame!.shapes.map((id) => doc.shapes.get(id)!).flatMap((s) => s.text?.runs ?? []);
+    expect(ganttRuns.some((r) => r.text.includes('Catalyst') && r.bold)).toBe(true);
+
+    const tl = newDiagram('dated-timeline', 'Synthesis: 1 Mar - 5 Mar\nMilestone: 6 Mar', {
+      rich: {
+        '1': [{ text: 'Synthesis', italic: true }, { text: ': 1 Mar - 5 Mar' }],
+        '2': [{ text: 'Milestone', bold: true }, { text: ': 6 Mar' }],
+      },
+    });
+    doc.edit('Timeline', () => { id3 = putDiagram(doc, m, tl, { x: 0, y: 400 }); });
+    const tlRuns = doc.shapes.get(id3)!.frame!.shapes.map((id) => doc.shapes.get(id)!).flatMap((s) => s.text?.runs ?? []);
+    expect(tlRuns.some((r) => r.text.includes('Synthesis') && r.italic)).toBe(true);
+    expect(tlRuns.some((r) => r.text.includes('Milestone') && r.bold)).toBe(true);
+  });
+
+  it('numbers storyboard poster panels left-to-right, top-to-bottom', () => {
+    const story = POSTERS.find((p) => p.id === 'poster-story')!;
+    const nums = story.boxes.filter((b) => b.name?.startsWith('Number '))
+      .sort((a, b) => Math.round(a.y) - Math.round(b.y) || a.x - b.x);
+    expect(nums.map((b) => b.text)).toEqual(['1', '2', '3', '4', '5', '6']);
+    const group = POSTERS.find((p) => p.id === 'poster-group')!;
+    const quadHeadings = group.boxes.filter((b) => b.name?.startsWith('Heading: Research area'));
+    const quadNums = group.boxes.filter((b) => b.name?.startsWith('Number ') && Number(b.text) <= 4);
+    for (const h of quadHeadings) {
+      const badge = quadNums.find((q) => Math.abs(q.y - h.y) < 5 && Math.abs(q.x - h.x) < 200)!;
+      const expected = h.text!.endsWith('one') ? '1' : h.text!.endsWith('two') ? '2' : h.text!.endsWith('three') ? '3' : '4';
+      expect(badge.text).toBe(expected);
+    }
+  });
+
+  it('treats sawhorse substituent Ar as aryl (carbon, z=6) rather than argon (z=18)', () => {
+    const doc = new Doc();
+    drawNewman(doc, plainMeasure(doc), {
+      kind: 'sawhorse',
+      front: [{ atom: 1, angle: 0, label: 'Ar', size: 6 }, { atom: 2, angle: 120, label: 'H', size: 1 }, { atom: 3, angle: 240, label: 'H', size: 1 }],
+      back: [{ atom: 4, angle: 180, label: 'CH3', size: 3 }, { atom: 5, angle: 60, label: 'H', size: 1 }, { atom: 6, angle: 300, label: 'H', size: 1 }],
+      turn: 0, conformer: 0, source: 'angle', look: NEWMAN_LOOK,
+    }, { x: 100, y: 100 });
+    const ar = [...doc.atoms.values()].find((a) => a.label === 'Ar');
+    expect(ar).toBeDefined();
+    expect(ar!.z).toBe(6);
+    expect([...doc.atoms.values()].some((a) => a.z === 18)).toBe(false);
+  });
+
+  it('splits SHELX uppercase labels using the atom element in C(1) label style', () => {
+    expect(labelText('CL1', 'paren', 'Cl')).toBe('CL(1)');
+    expect(labelText('BR2A', 'paren', 'Br')).toBe('BR(2A)');
+    expect(labelText('CA1', 'paren', 'C')).toBe('C(A1)');
+    expect(labelText('CA1', 'paren', 'Ca')).toBe('CA(1)');
+    const spec: CrystalSpec = {
+      name: 'shelx',
+      atoms: [{ label: 'CL1', el: 'Cl', xyz: [0, 0, 0], u: [0.02, 0.02, 0.02, 0, 0, 0], mol: 0 }],
+      bonds: [],
+      view: { ...defaultView(), style: 'ball', labelStyle: 'paren' },
+    };
+    const txt = crystalShapes(spec, spec.view).find((s) => s.kind === 'text')!;
+    expect(txt.text).toBe('CL(1)');
+  });
+});

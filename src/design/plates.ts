@@ -131,7 +131,7 @@ export interface SpotRow {
 /** A lane's text as rows of spots (the words after each number read as parseMarks reads them). */
 export function spotRows(text: string): SpotRow[] {
   const out: SpotRow[] = [];
-  for (const part of text.split(/[,;\n]+/)) {
+  for (const part of decimalPoints(text).split(/[,;\n]+/)) {
     const words = part.trim().split(/\s+/).filter(Boolean);
     if (!words.length) continue;
     const r: SpotRow = { rf: words[0], strength: '', size: '', streak: false, color: '' };
