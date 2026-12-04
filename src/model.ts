@@ -17,7 +17,7 @@ import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
 import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
-import { labelGraph, NICKNAMES } from './chem/labels';
+import { atomLabelGraph, labelGraph, NICKNAMES } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
@@ -2929,12 +2929,14 @@ export class Doc {
    * charged carbon brings the ring's lone pair or empty orbital. In a ring with another donor (a
    * thiophene's S, a furan's O, a pyrrole's or N-methylimidazole's N–R, a B, or another charged
    * atom) that atom brings it instead, and the charged carbon keeps its place in a double bond.
+   * At a fusion carbon each of its aromatic bonds' rings is looked at, so the answer doesn't depend
+   * on the order its bonds were drawn in; rings of up to 9 (cyclononatetraenide) are found.
    */
   inOddAromaticRing(atomId: number): boolean {
     for (const bid of this.adj.get(atomId) ?? []) {
       if (this.bonds.get(bid)!.order !== 1.5) continue;
-      const ring = this.ringThroughBond(bid);
-      if (ring) return ring.length % 2 === 1 && !ring.some((id) => id !== atomId && this.ringDonor(id));
+      const ring = this.ringThroughBond(bid, 9);
+      if (ring && ring.length % 2 === 1 && !ring.some((id) => id !== atomId && this.ringDonor(id))) return true;
     }
     return false;
   }
@@ -2943,7 +2945,13 @@ export class Doc {
   private ringDonor(id: number): boolean {
     const a = this.atoms.get(id);
     if (!a) return false;
-    if (a.label || a.charge || a.z === 5) return true;
+    // (a label stands for its first atom here: a ring carbon labeled CMe or CH is a carbon, as drawn
+    // without its label; a labeled N, O or B, or a label that can't be read, brings a pair or orbital)
+    if (a.label) {
+      const head = atomLabelGraph(a, 1)?.atoms[0];
+      return !head || head.dummy || head.z !== 6 || !!head.charge || !!a.charge;
+    }
+    if (a.charge || a.z === 5) return true;
     if (AROMATIC_CHALCOGENS.has(a.z)) return true;
     return (a.z === 7 || a.z === 15) && this.countedBonds(id).length >= 3;
   }

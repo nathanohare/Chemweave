@@ -96,7 +96,10 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
   // metals: no valence check (how many ligands a metal holds varies too much)
   const metal = isMetalAtom(a);
   if (metal && !a.label) { if (isotope) out.push(isotope); return out; }
-  const z = a.label ? 6 : a.z;
+  // (a label's 1½ bonds count as its first atom's would: a ring N labeled NH gives the ring its pair,
+  // as pyrrole's N does, rather than taking a double bond as a carbon would)
+  const head = a.label ? atomLabelGraph(a, 1)?.atoms[0] : undefined;
+  const z = a.label ? (head && !head.dummy ? head.z : 6) : a.z;
   // (a charge lets a ring carbon go without a double bond only in an odd-sized carbocyclic ring: cyclopentadienide, not a phenyl anion or a 2-thienyl anion)
   const bonds = valenceOfBonds(orders, z, a.label || !a.charge || !doc.inOddAromaticRing(a.id) ? 0 : a.charge);
   // a label giving a metal a lone pair or π-bond (PPh3, NH3, COD) takes no valence from it
