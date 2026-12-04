@@ -16,7 +16,7 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
 import { labelGraph, NICKNAMES } from './chem/labels';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
@@ -2785,11 +2785,11 @@ export class Doc {
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += b.order;
       else { own += b.order; if (b.order === 1.5) aromatic++; }
     }
-    // an uncharged O, S, Se or Te between two aromatic bonds gives the ring a lone pair, so its
-    // aromatic bonds count as single bonds (thiophene's S, not SH); a charged one (a thiopyrylium
-    // S⁺) is one of the ring's double bonds, as for carbon. One with a single 1.5 bond is a
-    // delocalized carboxylate or nitro O, not in a ring: that bond counts in full (no OH).
-    if (a && aromatic === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) own -= 1;
+    // A neutral ring chalcogen or a charged carbon in an odd-sized ring (cyclopentadienide,
+    // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's keeps a
+    // double bond. A single 1.5 bond still counts in full.
+    if (a && !a.label && (aromaticCarbonIon(a.z, a.charge, aromatic) && this.inOddAromaticRing(atomId)
+      || aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
       const room = metalBondRoom(a.z, own, a.charge, rad);
       if (room !== undefined) toMetal = Math.min(toMetal, room);
@@ -2865,6 +2865,16 @@ export class Doc {
       out.push(f);
     }
     return out;
+  }
+
+  /** Whether an atom's smallest ring through one of its aromatic (1.5) bonds has an odd number of atoms. */
+  inOddAromaticRing(atomId: number): boolean {
+    for (const bid of this.adj.get(atomId) ?? []) {
+      if (this.bonds.get(bid)!.order !== 1.5) continue;
+      const ring = this.ringThroughBond(bid);
+      if (ring) return ring.length % 2 === 1;
+    }
+    return false;
   }
 
   /** Smallest ring through a bond (atom ids in order), or null. Used to place double bonds. */

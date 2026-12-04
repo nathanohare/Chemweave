@@ -74,20 +74,21 @@ export function restyleSmart(
   frameId: number,
   f: SmartFormat | undefined,
   parts: { species: number[]; conditions: number[] },
+  resultsSize = f?.textSize,
 ): void {
   if (!f) return;
   const fr = doc.shapes.get(frameId)?.frame;
   if (!fr) return;
-  const text = (ids: number[], size: number | undefined) => {
+  const text = (ids: number[], size: number | undefined, sizeForResults = size) => {
     for (const id of ids) {
       const c = doc.captions.get(id);
       if (!c) continue;
-      const runs = styledRuns(c.runs, f.font, size);
+      const runs = styledRuns(c.runs, f.font, c.results ? sizeForResults : size);
       if (!same(runs, c.runs)) doc.updateCaption(id, { runs });
     }
   };
   text(parts.species, f.speciesSize);
-  text(parts.conditions, f.textSize);
+  text(parts.conditions, f.textSize, resultsSize);
   for (const id of fr.arrows) {
     const r = doc.arrows.get(id);
     if (!r) continue;
@@ -112,7 +113,7 @@ export function formatDefaults(doc: Doc): Required<SmartFormat> {
     font: st.captionFont,
     speciesSize: st.captionSize,
     textSize: st.arrowTextSize ?? p.textSize ?? st.captionSize,
-    arrowWidth: st.lineWidth,
+    arrowWidth: st.arrowWidth ?? st.lineWidth,
     headType: 'solid',
     headLength: Math.round(st.lineWidth * 10 * 10) / 10,
     arrowLength: Math.round((p.arrowLength ?? SPACING.minArrow * L) * 10) / 10,

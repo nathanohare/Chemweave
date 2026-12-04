@@ -7,11 +7,36 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
-import { cleanSmart, formatSmart, insertSlot, makeSmart, readSmart } from '../src/chem/smart-scheme';
+import { arrangeSmart, cleanSmart, formatSmart, insertSlot, makeSmart, readSmart } from '../src/chem/smart-scheme';
 import { cleanFormat, formatDefaults } from '../src/chem/smart-format';
 import type { Selection } from '../src/editor/arrange';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { cdxToCdxml, cdxmlToCdx } from '../src/io/cdx';
 
 const sel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+
+function schemeWithResults(free = false) {
+  const doc = new Doc();
+  const m = plainMeasure(doc);
+  return doc.edit('Draw Scheme', () => {
+    const s = sel();
+    const start = doc.addCaption({ x: 50, y: 100, runs: [{ text: 'Start', size: 12 }], justify: 'center' });
+    const end = doc.addCaption({ x: 175, y: 100, runs: [{ text: 'End', size: 12 }], justify: 'center' });
+    const condition = doc.addCaption({ x: 112, y: 83, runs: [{ text: 'Condition', size: 11 }], justify: 'center' });
+    const results = doc.addCaption({ x: 112, y: 117, runs: [{ text: 'Result', size: 8 }], justify: 'center', results: true });
+    const r = doc.addArrow({
+      tail: { x: 80, y: 100 }, head: { x: 145, y: 100 }, sweep: 0,
+      headStyle: 'full', tailStyle: 'none', headType: 'solid', headLength: 6, headWidth: 1.5,
+      line: 'solid', noGo: false, equilibrium: false, lineWidth: 1,
+      step: { reactants: [`c${start.id}`], products: [`c${end.id}`], above: [`c${condition.id}`], below: [`c${results.id}`], manual: true },
+    });
+    for (const c of [start, end, condition, results]) s.captions.add(c.id);
+    s.arrows.add(r.id);
+    const id = makeSmart(doc, m, s, { layout: 'line', free })!;
+    return { doc, m, id, condition: condition.id, results: results.id };
+  });
+}
 
 function suzuki() {
   const doc = new Doc();
@@ -69,6 +94,41 @@ describe('Smart Scheme format', () => {
     expect(doc.shapes.get(id)!.smart!.fmt).toEqual({ arrowWidth: 2 });
   });
 
+  it.each([false, true])('restores the Results text size when clearing the scheme size (free: %s)', (free) => {
+    const { doc, m, id, condition, results } = schemeWithResults(free);
+    doc.edit('Drawing Style', () => { doc.style = { ...doc.style, arrowTextSize: 11, resultsTextSize: 8 }; });
+    doc.edit('Format Smart Scheme', () => { expect(formatSmart(doc, m, id, { textSize: 15 })).toBe(true); });
+    const size = (c: number) => doc.captions.get(c)?.runs[0].size;
+    expect(size(condition)).toBe(15);
+    expect(size(results)).toBe(15);
+
+    doc.edit('Clear Text Size', () => { expect(formatSmart(doc, m, id, undefined)).toBe(true); });
+    expect(size(condition)).toBe(11);
+    expect(size(results)).toBe(8);
+    doc.undo();
+    expect(size(condition)).toBe(15);
+    expect(size(results)).toBe(15);
+  });
+
+  it.each([false, true])('discards zero text sizes and arrow width from a saved scheme (CDX: %s)', (binary) => {
+    const { doc, id } = schemeWithResults();
+    doc.edit('Set File Data', () => {
+      doc.updateShape(id, { smart: { layout: 'line', fmt: { speciesSize: 0, textSize: 0, arrowWidth: 0, textGap: 0 } } });
+    });
+    const xml = writeCdxml(doc);
+    const back = readCdxml(binary ? cdxToCdxml(cdxmlToCdx(xml)) : xml).doc;
+    const frame = [...back.shapes.values()].find((s) => s.smart)!;
+    expect(frame.smart?.fmt).toEqual({ textGap: 0 });
+    const m = plainMeasure(back);
+    back.edit('Arrange Smart Scheme', () => { expect(arrangeSmart(back, m, frame.id)).toBe(true); });
+    const t = texts(back, m, frame.id);
+    expect(t.species).toHaveLength(2);
+    expect(t.conditions).toHaveLength(2);
+    expect(t.arrows).toHaveLength(1);
+    for (const c of [...t.species, ...t.conditions]) for (const r of c.runs) expect(r.size ?? back.style.captionSize).toBeGreaterThan(0);
+    expect(t.arrows[0].lineWidth ?? back.style.lineWidth).toBeGreaterThan(0);
+  });
+
   it('a wider gap to the species makes the cycle larger', () => {
     const a = suzuki(), b = suzuki();
     const g = formatDefaults(b.doc).structGap;
@@ -81,5 +141,14 @@ describe('Smart Scheme format', () => {
     expect(cleanFormat({ font: ' Inter ', speciesSize: 11, headType: 'zigzag', textGap: -3, structGap: 'x' })).toEqual({ font: 'Inter', speciesSize: 11 });
     expect(cleanFormat({})).toBeUndefined();
     expect(cleanSmart({ layout: 'line', fmt: { arrowWidth: 1 } })).toEqual({ layout: 'line', fmt: { arrowWidth: 1 } });
+  });
+});
+
+describe('the Smart Scheme Line field back at its default', () => {
+  it('shows the reaction-arrow width, not the bond line width', () => {
+    // (a style setting, not chemistry: reaction arrows drawn 1.5 pt wide while bonds are 0.6 pt)
+    const doc = new Doc();
+    doc.style = { ...doc.style, lineWidth: 0.6, arrowWidth: 1.5 };
+    expect(formatDefaults(doc).arrowWidth).toBe(1.5);
   });
 });

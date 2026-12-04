@@ -31,6 +31,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem
 import { statedHLabel } from '../chem/hydrogen-count';
 import { molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
+import { rxnV2000Counts } from '../chem/reaction-io';
 import { placeSpecies, readSpecies } from '../chem/species';
 import { kekulize, labelGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
@@ -576,10 +577,9 @@ export function readRxnFile(text: string): FScene | null {
       }
     }
   } else {
-    const counts = lines[head + 4] ?? '';
-    const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
-    const na = parseInt(counts.slice(6, 9), 10) || 0;
-    if (!Number.isFinite(nr) || !Number.isFinite(np)) return null;
+    const counts = rxnV2000Counts(lines[head + 4] ?? '');
+    if (!counts) return null;
+    const { nr, np, na } = counts;
     let i = head + 5, k = 0;
     while (i < lines.length) {
       if (!lines[i].startsWith('$MOL')) { i++; continue; }
@@ -590,7 +590,7 @@ export function readRxnFile(text: string): FScene | null {
       k++;
       i = got.end;
     }
-    if (k < nr + np) return null;
+    if (k < nr + np + na) return null;
   }
   // (every program's molecules are kept where they stand, as this program's are, unless the file
   // gives them no usable places: the maintainer, 2026-11-23, F7b Needs Owner 1)

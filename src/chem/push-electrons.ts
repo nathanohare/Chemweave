@@ -13,7 +13,7 @@ import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
-import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from './elements';
+import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
 import { groupNumber } from './electrons';
 import { headEnd, isAtomSymbol, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
@@ -118,12 +118,12 @@ function electronsOf(doc: Doc, id: number): Electrons | null {
   }
   let bonds = valenceOfBonds(orders, a.z);
   const h = hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
-  // an atom with bonds drawn aromatic either gives the ring a lone pair (furan's O, the pyrrolide N−,
-  // pyrrole's N–R: those bonds count one each) or one of its double bonds (pyridine's N, a pyrylium
-  // O+, N-methylpyridinium, a pyridine N-oxide's N: one more); its electrons tell which, as they must
-  // pair up (all but a radical's one)
+  // Pair the remaining electrons, apart from a radical's one. The default already includes
+  // a double bond for non-donors, so the alternative for those atoms is one fewer bond.
   const unpaired = a.radical === 'doublet' ? 1 : 0;
-  if (orders.some((o) => o === 1.5) && Math.abs(v - a.charge - bonds - h - unpaired) % 2 === 1) bonds += 1;
+  if (orders.includes(1.5) && Math.abs(v - a.charge - bonds - h - unpaired) % 2 === 1) {
+    bonds += LONE_PAIR_DONORS.has(a.z) ? 1 : -1;
+  }
   return { v, h, bonds, nb: v - a.charge - bonds - h };
 }
 

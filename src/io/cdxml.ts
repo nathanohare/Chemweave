@@ -25,6 +25,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem
 import { addNicknames, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
+import { cleanSmart } from '../chem/smart-scheme';
 import { DEG } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
@@ -2282,6 +2283,11 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(saved)) {
     if (k === 'id') continue;
+    if (k === 'smart') {
+      const smart = cleanSmart(v);
+      if (smart) out.smart = smart;
+      continue;
+    }
     const want = GEO_KINDS[k];
     if (want && (typeof v !== want || (want === 'number' && !Number.isFinite(v as number)))) continue;
     if (k === 'poly' && !(Array.isArray(v) && v.every((p) => p && typeof p.x === 'number' && typeof p.y === 'number'))) continue;

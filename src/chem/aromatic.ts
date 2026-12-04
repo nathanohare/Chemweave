@@ -4,7 +4,7 @@
 
 import { isMetalAtom, outsideValence, type Doc } from '../model';
 import { labelOverValent } from './labels';
-import { implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
+import { AROMATIC_CHALCOGENS, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import type { Vec } from '../geom';
 
 const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(',');
@@ -172,7 +172,8 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   if (free.length !== 1) return false;
   const a = doc.atoms.get(free[0])!;
   // (the atom gives the ring a lone pair: an N⁺R₂ or an SO₂ has none to give)
-  if (n === 5) return a.charge < 0 || ([7, 8, 15, 16, 34].includes(a.z) && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
+  const donor = a.z === 7 || a.z === 15 || AROMATIC_CHALCOGENS.has(a.z);
+  if (n === 5) return a.charge < 0 || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
   return a.charge > 0;
 }
 

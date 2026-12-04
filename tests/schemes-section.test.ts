@@ -13,8 +13,11 @@ import { Doc, type Arrow, type Doc as DocType } from '../src/model';
 import { interpretArrow, plainMeasure, reactionSteps, schemeItems, setRoleLimits } from '../src/chem/reaction';
 import { endPointToward, pairOwner, pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { circleRings } from '../src/chem/aromatic';
+import { atomWarnings } from '../src/chem/warnings';
 import { readSpecies } from '../src/chem/species';
 import { parseRxn } from '../src/chem/reaction-io';
+import { readScene } from '../src/io/chem-formats';
 import { DEFAULT_SCHEME_PREFS, setSchemePrefs, withSchemePrefs } from '../src/chem/scheme-layout';
 import { applyArrange, planArrange, type Scope } from '../src/chem/scheme-arrange';
 import { readTree } from '../src/chem/scheme-tree';
@@ -113,6 +116,73 @@ describe('curved arrows and the next intermediate', () => {
       expect(errors.length).toBeGreaterThan(0);
       expect(reading.issues.some((i) => i.level === 'error' && i.atoms.includes(ids.n))).toBe(true);
     }
+  });
+
+  // OpenStax Organic Chemistry, “Aromatic Ions”: the charged carbon has three sigma bonds,
+  // including one to H, with a lone pair in cyclopentadienide and an empty orbital in tropylium.
+  // For H⁺ and OH⁻, see the same textbook's “Acids and Bases: The Lewis Definition.”
+  it.each([
+    { name: 'cyclopentadienyl anion', n: 5, charge: -1 },
+    { name: 'tropylium', n: 7, charge: 1 },
+  ])('counts the charged carbon and retains its H in $name', ({ n, charge }) => {
+    for (const explicit of [true, false]) {
+      const doc = new Doc();
+      const { c, other } = doc.edit('Draw Ring', () => {
+        const ring = Array.from({ length: n }, (_, k) => {
+          const angle = k * 2 * Math.PI / n;
+          return doc.addAtom(100 + L * Math.cos(angle), 100 + L * Math.sin(angle), 6, { charge: k === 0 ? charge : 0 }).id;
+        });
+        for (let k = 0; k < n; k++) doc.addBond(ring[k], ring[(k + 1) % n], 1.5);
+        const c = ring[0];
+        if (explicit) doc.addBond(c, doc.addAtom(100 + 2 * L, 100, 1).id, 1);
+        const other = charge < 0 ? doc.addAtom(100 + 4 * L, 100, 1, { charge: 1 }) : doc.addAtom(100 + 4 * L, 100, 8, { charge: -1 });
+        return { c, other: other.id };
+      });
+      expect(atomWarnings(doc, doc.atoms.get(c)!)).toEqual([]);
+      if (charge < 0) push(doc, atomEnd(c), atomEnd(other));
+      else push(doc, atomEnd(other), atomEnd(c));
+      const { reading, errors } = readArrows(doc);
+      expect(errors).toEqual([]);
+      expect(reading.after.get(c)).toMatchObject({ charge: 0, h: explicit ? 0 : 1 });
+    }
+  });
+
+  it.each([
+    { name: 'phenyl anion', charge: -1 },
+    { name: 'phenyl cation', charge: 1 },
+  ])('gives the charged carbon of a $name drawn with a circle no hydrogen', ({ charge }) => {
+    // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed. (Oxford University Press, 2012),
+    // ch. 22 (aryl cations) and ch. 9 (aryllithiums): the charged carbon of C6H5+ or C6H5- keeps its
+    // place in the ring's six pi electrons, its empty orbital or lone pair in the plane, with no H
+    const doc = new Doc();
+    const c = doc.edit('Draw Ring', () => {
+      const ring = Array.from({ length: 6 }, (_, k) => {
+        const angle = k * Math.PI / 3;
+        return doc.addAtom(100 + L * Math.cos(angle), 100 + L * Math.sin(angle), 6, { charge: k === 0 ? charge : 0 }).id;
+      });
+      for (let k = 0; k < 6; k++) doc.addBond(ring[k], ring[(k + 1) % 6], 1.5);
+      return ring[0];
+    });
+    expect(doc.valenceSum(c)).toBe(3);
+    expect(atomWarnings(doc, doc.atoms.get(c)!)).toEqual([]);
+  });
+
+  it('keeps both lone pairs on tellurium when tellurophene is drawn with a circle', () => {
+    // PubChem, “Tellurophene,” 2D structure: neutral Te has two single bonds.
+    // The IUPAC periodic table places Te in group 16, so that leaves four nonbonding electrons.
+    const doc = new Doc();
+    const { te, h1, h2 } = doc.edit('Draw Ring', () => {
+      const ring = Array.from({ length: 5 }, (_, k) => {
+        const angle = k * 2 * Math.PI / 5;
+        return doc.addAtom(100 + L * Math.cos(angle), 100 + L * Math.sin(angle), k === 0 ? 52 : 6).id;
+      });
+      for (let k = 0; k < ring.length; k++) doc.addBond(ring[k], ring[(k + 1) % ring.length], k === 1 || k === 3 ? 2 : 1);
+      expect(circleRings(doc, [])).toBe(1);
+      return { te: ring[0], h1: doc.addAtom(100 + 3 * L, 100 - L, 1, { charge: 1 }).id, h2: doc.addAtom(100 + 3 * L, 100 + L, 1, { charge: 1 }).id };
+    });
+    push(doc, atomEnd(te), atomEnd(h1));
+    push(doc, atomEnd(te), atomEnd(h2));
+    expect(readArrows(doc).errors).toEqual([]);
   });
 
   it('pyrrole\'s N with a methyl on it still has its lone pair in the ring: no complaint from one arrow it gives', () => {
@@ -228,10 +298,12 @@ describe('species read from text', () => {
 });
 
 describe('reactions as text', () => {
-  it('an RXN file with a negative count is not read', () => {
-    const mol = '\n  x\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END';
-    expect(parseRxn(`$RXN\n\n  x\n\n -1  2\n$MOL${mol}\n$MOL${mol}\n`)).toBeNull();
-    expect(parseRxn(`$RXN\n\n  x\n\n  1 -1\n$MOL${mol}\n$MOL${mol}\n`)).toBeNull();
+  it.each([' -1  2', '  1 -1', '  1  1 -1', '  1  1  1'])('rejects a negative or incomplete V2000 RXN count line (%s)', (counts) => {
+    const mol = '$MOL\n\n  test\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n';
+    const rxn = `$RXN\n\n  test\n\n${counts}\n${mol}${mol}`;
+    expect(readScene('rxn', rxn.replace(counts, '  1  1'))?.mols.map((m) => m.role)).toEqual(['reactant', 'product']);
+    expect(parseRxn(rxn)).toBeNull();
+    expect(readScene('rxn', rxn)).toBeNull();
   });
 });
 
@@ -355,12 +427,32 @@ describe('Smart Schemes', () => {
     }
     const read = readSmart(doc, m, id)!;
     expect(read.net?.loops[1].own).toEqual([]);
+    const [first, extra] = read.net!.loops;
+    const kept = read.links[first.links[0]].arrow;
+    const dropped = read.links[extra.links.find((k) => !first.links.includes(k))!].arrow;
+    const { shared, own, outside } = doc.edit('Assign Conditions', () => {
+      const shared = caption(doc, 'Shared condition', 400, 390);
+      const own = caption(doc, 'Loop condition', 400, 400);
+      const outside = caption(doc, 'Outside condition', 400, 410);
+      const frame = doc.shapes.get(id)!.frame!;
+      doc.updateShape(id, { frame: { ...frame, captions: [...frame.captions, shared, own] } });
+      doc.updateArrow(kept.id, { step: { ...kept.step!, inside: [...(kept.step!.inside ?? []), `c${shared}`], manual: true } });
+      doc.updateArrow(dropped.id, { step: { ...dropped.step!, inside: [...(dropped.step!.inside ?? []), `c${shared}`, `c${own}`, `c${outside}`], manual: true } });
+      return { shared, own, outside };
+    });
     const arrows = doc.arrows.size;
     doc.edit('remove loop', () => { expect(removeLoop(doc, m, id, 1)).toBe(true); });
     expect(doc.arrows.size).toBe(arrows - 1);
+    expect(doc.captions.has(own)).toBe(false);
+    expect(doc.captions.has(shared)).toBe(true);
+    expect(doc.captions.has(outside)).toBe(true);
+    expect(doc.arrows.get(kept.id)?.step?.inside).toContain(`c${shared}`);
     const after = readSmart(doc, m, id)!;
     expect(after.net).toBeUndefined();
     expect(after.chain && after.closed).toBe(true);
+    doc.undo();
+    expect(doc.captions.has(own)).toBe(true);
+    expect(doc.arrows.has(dropped.id)).toBe(true);
   });
 
   it('the + buttons on the steps two loops share sit on their curved arrows', () => {

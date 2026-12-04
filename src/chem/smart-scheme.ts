@@ -9,7 +9,7 @@
 // again and the scheme is laid out again, the conditions going with their arrows. A species moved
 // by hand keeps its new place, and the arrows to and from it follow it.
 
-import type { Arrow, Caption, Doc, Entity, Frame, Shape, StepRoles, TextRun } from '../model';
+import type { Arrow, Caption, Doc, Entity, Frame, StepRoles, TextRun } from '../model';
 import { arcCenter, type Rect, type Vec } from '../geom';
 import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
@@ -439,9 +439,7 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
   // a cycle laid out in a line or rows loses the step from the last species back to the first
   if (data.layout !== 'cycle' && read.closed && read.links.length === read.slots.length) {
     const l = read.links[read.links.length - 1];
-    for (const it of [...l.above, ...l.below, ...l.inside, ...l.plusses]) removeItem(doc, it);
-    for (const r of [...doc.arrows.values()]) if (r.reagentFor === l.arrow.id) doc.removeArrow(r.id);
-    doc.removeArrow(l.arrow.id);
+    dropSteps(doc, frameId, read, [l]);
   }
   // a cycle laid out again (a species added, removed or made a structure) keeps its middle where it was:
   // the middle of the circle its curved step arrows lie on
@@ -561,10 +559,13 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
   if (was?.font !== undefined && clean?.font === undefined) back.font = st.captionFont;
   if (was?.speciesSize !== undefined && clean?.speciesSize === undefined) back.speciesSize = st.captionSize;
   if (was?.textSize !== undefined && clean?.textSize === undefined) back.textSize = st.arrowTextSize ?? prefsOf(doc).textSize ?? st.captionSize;
-  if (was?.arrowWidth !== undefined && clean?.arrowWidth === undefined) back.arrowWidth = st.lineWidth;
+  if (was?.arrowWidth !== undefined && clean?.arrowWidth === undefined) back.arrowWidth = st.arrowWidth ?? st.lineWidth;
   if (was?.headType !== undefined && clean?.headType === undefined) back.headType = 'solid';
   if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.lineWidth * 10;
-  if (Object.keys(back).length) restyleSmart(doc, frameId, back, smartParts(read));
+  if (Object.keys(back).length) {
+    const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
+    restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
+  }
   if (smartIsFree(data, read)) { restyleSmart(doc, frameId, data.fmt, smartParts(read)); return true; }
   return arrangeSmart(doc, m, frameId) || true;
 }
@@ -673,11 +674,35 @@ function meshPairs(read: SmartRead, more: [number, number][] = []): [number, num
   return [...pairs, ...more];
 }
 
-/** Take a step away: its arrow, its conditions and its small in and out arrows. */
-function dropStep(doc: Doc, l: SmartLink, remove: (d: Doc, it: Item) => void = removeItem): void {
-  for (const it of [...l.above, ...l.below, ...l.inside, ...l.plusses]) remove(doc, it);
-  for (const r of [...doc.arrows.values()]) if (r.reagentFor === l.arrow.id) doc.removeArrow(r.id);
-  doc.removeArrow(l.arrow.id);
+/** Take steps and species away, keeping anything used by a surviving step or outside the frame. */
+function dropSteps(doc: Doc, frameId: number, read: SmartRead, dropped: SmartLink[], gone: ReadonlySet<number> = new Set()): void {
+  const mem = frameMembers(doc, doc.shapes.get(frameId)!.frame!);
+  const dead = new Set(dropped.map((l) => l.arrow.id));
+  const linkIds = new Set(read.links.map((l) => l.arrow.id));
+  const kept = new Set<string>();
+  const stepItems = (l: SmartLink) => [...l.above, ...l.below, ...l.inside, ...l.plusses];
+  for (const l of read.links) if (!dead.has(l.arrow.id)) for (const it of stepItems(l)) kept.add(it.ref);
+  read.slots.forEach((s, k) => {
+    if (!gone.has(k)) for (const it of [...s.items, ...s.labels]) kept.add(it.ref);
+  });
+  // A step outside this scheme can also name one of its items, by any atom of a structure.
+  for (const r of doc.arrows.values()) {
+    const s = r.step;
+    if (!s || linkIds.has(r.id)) continue;
+    for (const ref of [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? []), ...(s.plusses ?? [])]) kept.add(ref);
+  }
+  const removeOwn = (it: Item) => {
+    if (kept.has(it.ref) || it.atoms.some((a) => !mem.atoms.has(a) || kept.has(`a${a}`))) return;
+    if (it.caption !== undefined && !mem.captions.has(it.caption)) return;
+    if (it.shape !== undefined && !mem.shapes.has(it.shape)) return;
+    removeItem(doc, it);
+  };
+  for (const l of dropped) {
+    for (const it of stepItems(l)) removeOwn(it);
+    doc.removeArrow(l.arrow.id);
+  }
+  for (const r of doc.arrows.values()) if (r.reagentFor !== undefined && dead.has(r.reagentFor)) doc.removeArrow(r.id);
+  for (const k of gone) for (const it of [...read.slots[k].items, ...read.slots[k].labels]) removeOwn(it);
 }
 
 /** Whether slot `k` of a cycle of several loops can be taken out by itself (a species two loops share, or one a branch hangs from, can't). */
@@ -694,42 +719,23 @@ export function canRemoveSlot(read: SmartRead, k: number): boolean {
 /** Take slot `k` out, with the step leading on from it (or into it, for the last). The scheme is laid out again. Call inside an edit. */
 export function removeSlot(doc: Doc, m: Measure, frameId: number, k: number): boolean {
   const read = readSmart(doc, m, frameId);
-  // (a frame that is gone, or no longer a Smart Scheme's, has nothing to remove: readSmart said so)
-  const frame = doc.shapes.get(frameId)?.frame;
-  if (!read || !frame) return false;
-  // only what is in the scheme's frame goes: a caption near it that isn't (read as its label, or
-  // as a step's condition) stays
-  const mem = frameMembers(doc, frame);
-  const removeOwn = (d: Doc, it: Item) => {
-    if (it.atoms.length && !it.atoms.every((a) => mem.atoms.has(a))) return;
-    if (it.caption !== undefined && !mem.captions.has(it.caption)) return;
-    if (it.shape !== undefined && !mem.shapes.has(it.shape)) return;
-    removeItem(d, it);
-  };
+  if (!read || !read.slots[k] || !canRemoveSlot(read, k)) return false;
   if (read.net || read.tree) {
-    if (!read.slots[k] || !canRemoveSlot(read, k)) return false;
     const into = read.links.find((l) => l.to === k), out = read.links.find((l) => l.from === k);
-    const gone = read.slots[k];
-    for (const it of [...gone.items, ...gone.labels]) removeOwn(doc, it);
-    const pairs = meshPairs(read)?.filter(([a, b]) => a !== (out ?? into)!.arrow.id && b !== (out ?? into)!.arrow.id);
+    const drop = (out ?? into)!;
+    const pairs = meshPairs(read)?.filter(([a, b]) => a !== drop.arrow.id && b !== drop.arrow.id);
     // the step out of it goes, and the step into it leads on to the next species (at the end of a branch its one step goes)
-    if (into && out) { dropStep(doc, out, removeOwn); doc.updateArrow(into.arrow.id, { step: roles(read.slots[into.from], read.slots[out.to], into) }); }
-    else dropStep(doc, (into ?? out)!, removeOwn);
+    dropSteps(doc, frameId, read, [drop], new Set([k]));
+    if (into && out) doc.updateArrow(into.arrow.id, { step: roles(read.slots[into.from], read.slots[out.to], into) });
     arrangeSmart(doc, m, frameId, undefined, pairs);
     return true;
   }
-  if (!read.chain || read.slots.length <= 2 || !read.slots[k]) return false;
   const { slots, links, closed } = read;
-  const gone = slots[k];
-  for (const it of [...gone.items, ...gone.labels]) removeOwn(doc, it);
   // the step out of it goes; the last species of a line has none, so the step into it goes
-  const drop = links.findIndex((l) => l.from === k) >= 0 ? links.findIndex((l) => l.from === k) : links.findIndex((l) => l.to === k);
+  let drop = links.findIndex((l) => l.from === k);
+  if (drop === -1) drop = links.findIndex((l) => l.to === k);
   const l = links[drop];
-  if (l) {
-    for (const it of [...l.above, ...l.below, ...l.inside, ...l.plusses]) removeOwn(doc, it);
-    for (const r of [...doc.arrows.values()]) if (r.reagentFor === l.arrow.id) doc.removeArrow(r.id);
-    doc.removeArrow(l.arrow.id);
-  }
+  dropSteps(doc, frameId, read, l ? [l] : [], new Set([k]));
   const nextSlots = slots.filter((_, i) => i !== k);
   const nextLinks = links.filter((_, i) => i !== drop);
   relink(doc, nextSlots, nextLinks, closed);
@@ -1138,13 +1144,13 @@ export function removeLoop(doc: Doc, m: Measure, frameId: number, loop: number):
   }
   for (const t of net.tails) if (gone.has(t.at)) for (const x of t.slots) gone.add(x);
   const pairs = meshPairs(read)!;
-  const dead = new Set<number>();
   // its steps go too, with the species they join: and a step of its own between two species it
   // shares (a loop fused to another with no species of its own is only that step)
   const kept = new Set(net.loops.flatMap((lp, i) => (loopsGone.has(i) ? [] : lp.links)));
   const ownLinks = new Set([...loopsGone].flatMap((i) => net.loops[i].links).filter((li) => !kept.has(li)));
-  read.links.forEach((l, li) => { if (gone.has(l.from) || gone.has(l.to) || ownLinks.has(li)) { dead.add(l.arrow.id); dropStep(doc, l); } });
-  for (const k of gone) for (const it of [...read.slots[k].items, ...read.slots[k].labels]) removeItem(doc, it);
+  const dropped = read.links.filter((l, li) => gone.has(l.from) || gone.has(l.to) || ownLinks.has(li));
+  const dead = new Set(dropped.map((l) => l.arrow.id));
+  dropSteps(doc, frameId, read, dropped, gone);
   for (const li of loopsGone) { const id = middles[li]; if (id !== undefined && doc.captions.has(id)) doc.removeCaption(id); }
   arrangeSmart(doc, m, frameId, undefined, pairs.filter(([a, b]) => !dead.has(a) && !dead.has(b)), true);
   return true;
@@ -1214,8 +1220,8 @@ export function removeBranch(doc: Doc, m: Measure, frameId: number, run: number)
   if (!read || !tree || !tree.runs[run] || tree.runs[run].parent === undefined) return false;
   const gone = new Set<number>();
   for (const i of runsUnder(tree, run)) for (const k of tree.runs[i].slots) gone.add(k);
-  for (const l of read.links) if (gone.has(l.from) || gone.has(l.to)) dropStep(doc, l);
-  for (const k of gone) for (const it of [...read.slots[k].items, ...read.slots[k].labels]) removeItem(doc, it);
+  const dropped = read.links.filter((l) => gone.has(l.from) || gone.has(l.to));
+  dropSteps(doc, frameId, read, dropped, gone);
   arrangeSmart(doc, m, frameId);
   return true;
 }
@@ -1684,12 +1690,6 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     }
   }
   return { boxes, adds };
-}
-
-/** A Smart Scheme from a file: the frame's members are found again from where they lie (ids change), its data cleaned. */
-export function smartShapeLook(s: Shape): Shape {
-  const smart = cleanSmart(s.smart);
-  return smart ? { ...s, smart } : { ...s, smart: undefined };
 }
 
 /** Text boxes that are a Smart Scheme's species, for "Read as" and other per-caption checks. */

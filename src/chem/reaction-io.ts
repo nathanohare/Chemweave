@@ -157,15 +157,22 @@ export function rxnBlock(parts: ReactionParts<string>, name = ''): string {
   return `$RXN\n${name}\n      Chemweave\n\n${counts}\n` + [...parts.reactants, ...parts.products, ...parts.agents].map(mol).join('');
 }
 
+/** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional. */
+export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number } | null {
+  const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
+  const na = parseInt(counts.slice(6, 9), 10) || 0;
+  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || na < 0) return null;
+  return { nr, np, na };
+}
+
 /** The molfiles of an RXN file (V2000), or null when it can't be read. */
 export function parseRxn(text: string): ReactionParts<string> | null {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   let i = lines.findIndex((l) => l.startsWith('$RXN'));
   if (i < 0 || lines[i].includes('V3000')) return null;
-  const counts = lines[i + 4] ?? '';
-  const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
-  const na = parseInt(counts.slice(6, 9), 10) || 0;
-  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || na < 0) return null;
+  const counts = rxnV2000Counts(lines[i + 4] ?? '');
+  if (!counts) return null;
+  const { nr, np, na } = counts;
   i += 5;
   const mols: string[] = [];
   while (i < lines.length) {
