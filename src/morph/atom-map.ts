@@ -164,8 +164,14 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   /** The product-side atoms that same() pairs with x, in drawing order. */
   const partnersOf = (x: string): string[] => {
     const out = new Set<string>();
-    for (const t of sameKeys(x)) for (const y of byKindB.get(t) ?? []) if (!out.has(y) && same(x, y)) out.add(y);
-    return [...out].sort((p, q) => orderB.get(p)! - orderB.get(q)!);
+    let from = 0;
+    for (const t of sameKeys(x)) {
+      const before = out.size;
+      for (const y of byKindB.get(t) ?? []) if (!out.has(y) && same(x, y)) out.add(y);
+      if (out.size > before) from++;
+    }
+    // (one bucket is in drawing order already: a plain atom's two keys hold the same atoms)
+    return from > 1 ? [...out].sort((p, q) => orderB.get(p)! - orderB.get(q)!) : [...out];
   };
   /**
    * For a group label and a plain atom: how many of the atoms the label's own atom is bonded to in

@@ -35,7 +35,7 @@ function mapCarbons(n: number, a: (i: number) => number, b: (i: number) => numbe
 }
 
 describe('Map Atoms: many different kinds of atom', () => {
-  it('compares no atoms of different kinds when none pairs', arial(() => {
+  it('compares almost no atoms of different kinds when none pairs', arial(() => {
     // mass numbers 1000 + i on one side and 5000 + i on the other: nothing alike (300 × 300 = 90,000 comparisons before)
     const { m, compared } = mapCarbons(300, (i) => 1000 + i, (i) => 5000 + i);
     expect(m.size).toBe(0);
