@@ -3,7 +3,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { girolamiDensity, ringKinds, DENSITY_SMARTS, type DensityGroups } from './density';
-import { formulaFromJson, countsFromJson, hillFormula } from './formula';
+import { formulaFromJson, countsFromJson, hillFormula, hasUnknownAtoms } from './formula';
 import { SYMBOLS } from './elements';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
@@ -22,7 +22,10 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     return { error: input.includes('M  END') ? 'Could not read this structure (check valences).' : 'Not a structure or a SMILES string.' };
   }
   try {
-    const { formula, charge } = formulaFromJson(mol.get_json());
+    const json = mol.get_json();
+    const parsed = JSON.parse(json);
+    const { formula, charge } = formulaFromJson(parsed);
+    const unknownAtoms = hasUnknownAtoms(parsed);
     const d = JSON.parse(mol.get_descriptors());
     let inchikey = '';
     try {
@@ -31,13 +34,12 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     } catch {
       inchikey = '';
     }
-    const json = mol.get_json();
     let jb: JobackResult | null = null, pka: PkaSite[] = [];
     try { jb = joback(json); } catch { jb = null; }
     try { pka = estimatePka(json); } catch { pka = []; }
     const acid = pka.find((p) => p.kind === 'acid'), base = pka.find((p) => p.kind === 'base');
     return {
-      formula, charge, mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
+      formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
       clogp: d.CrippenClogP, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
       logS: esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) ?? undefined,
       bp: jb?.tb ?? null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,
@@ -48,6 +50,17 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
 }
 
 /**
+ * A query's SMILES read as SMARTS, with the hydrogen counts of its bracket atoms left out: in
+ * SMARTS [nH], [C@H] or [NH3+] asks for those hydrogens, so indole's [nH] would not find
+ * N-methylindole. An atom of hydrogen itself ([H], [2H]) and elements whose symbol starts with H
+ * (Hg, Hf, Ho, He) are kept as they are.
+ */
+export function querySmarts(smiles: string): string {
+  return smiles.replace(/\[(\d*)([A-Z][a-z]?|[a-z]{1,2}|\*)(@*)(H\d*)?([^\]]*)\]/g, (all, iso: string, sym: string, chir: string, h: string | undefined, rest: string) =>
+    h === undefined || sym === 'H' ? all : `[${iso}${sym}${chir}${rest}]`);
+}
+
+/**
  * Substructure search, as a drawn query is usually meant: the query's atoms, bonds, charges and
  * rings must all be there, and anything may be attached to them. The query is written as SMILES
  * and read back as SMARTS, so its implicit hydrogens become open places.
@@ -55,7 +68,7 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
 export function substructureMatches(RDKit: any, query: string, mols: string[]): { results: (boolean | null)[]; error?: string } {
   const qm = RDKit.get_mol(query);
   if (!qm || !qm.is_valid()) { qm?.delete?.(); return { results: mols.map(() => null), error: 'Could not read the structure searched for.' }; }
-  const smarts = qm.get_smiles();
+  const smarts = querySmarts(qm.get_smiles());
   qm.delete();
   const q = RDKit.get_qmol(smarts);
   if (!q || !q.is_valid()) { q?.delete?.(); return { results: mols.map(() => null), error: 'Could not search for this structure.' }; }
@@ -105,7 +118,7 @@ export function structureLibrary(RDKit: any, mols: string[]): StructureLibrary {
 export function libraryMatches(RDKit: any, L: StructureLibrary, query: string): { results: number[]; error?: string } {
   const qm = RDKit.get_mol(query);
   if (!qm || !qm.is_valid()) { qm?.delete?.(); return { results: [], error: 'Could not read the structure searched for.' }; }
-  const smarts = qm.get_smiles();
+  const smarts = querySmarts(qm.get_smiles());
   qm.delete();
   const q = RDKit.get_qmol(smarts);
   if (!q || !q.is_valid()) { q?.delete?.(); return { results: [], error: 'Could not search for this structure.' }; }
@@ -144,6 +157,8 @@ export interface PanelProps {
   pka: PkaSite[];
   /** Estimated density as a liquid or solid, g/mL (Girolami); null when it can't be estimated. */
   density: number | null;
+  /** The structure has a wildcard (*) or other atom of no known element: no ion, isotope pattern or elemental analysis. */
+  unknownAtoms?: boolean;
 }
 
 const weightCache = new Map<string, number>();
@@ -165,8 +180,9 @@ export function atomicWeight(RDKit: any, el: string): number | undefined {
 /** The extra properties of a molecule (a molfile or SMILES) for the Analysis panel. */
 export function panelProps(RDKit: any, mol: any): PanelProps {
   const json = mol.get_json();
+  const parsedJson = JSON.parse(json);
   const d = JSON.parse(mol.get_descriptors());
-  const counts = countsFromJson(json);
+  const counts = countsFromJson(parsedJson);
   const weights: Record<string, number> = {};
   for (const el of Object.keys(counts)) {
     const w = atomicWeight(RDKit, el);
@@ -194,6 +210,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   }
   return {
     density,
+    ...(hasUnknownAtoms(parsedJson) ? { unknownAtoms: true } : {}),
     counts, weights, clogp: d.CrippenClogP, mr: d.CrippenMR, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
     logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,

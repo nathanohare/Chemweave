@@ -9,7 +9,7 @@ import type { Rect, Vec } from '../geom';
 import { add, dot, mul, sub } from '../geom';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
-import { arrowFrame, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
+import { arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
 import { plainText } from '../richtext';
 import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../style';
 import type { ArrowTextSide, Caption } from '../model';
@@ -292,7 +292,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
   const all: Step[] = [];
   for (const r of doc.arrows.values()) {
     // (curved arrows, arcs or Bézier curves, as round a catalytic cycle, are laid out by Chemistry > Reactions and Schemes > Arrange Scheme)
-    if ((ids && !ids.has(r.id)) || r.sweep || r.bez?.length) continue;
+    // (nor is an arrow of a chart drawn in a frame: an energy diagram's, an MO diagram's axis)
+    if ((ids && !ids.has(r.id)) || r.sweep || r.bez?.length || chartArrow(doc, r.id)) continue;
     if (isReactionArrow(r)) all.push({ arrow: r, roles: rolesFor(r, items, bond) });
     // a resonance or retrosynthetic arrow: lined up with the structures it joins, but not a step
     else if (isSequenceArrow(r)) all.push({ arrow: r, roles: interpretArrow(r, items, bond), plain: true });

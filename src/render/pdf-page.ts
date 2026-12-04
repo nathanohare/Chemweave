@@ -315,6 +315,44 @@ export interface PdfPageReader {
   close(): void;
 }
 
+/** Each PDF's page sizes, by its length and 64-bit fingerprint (pdfPageStandIns), the oldest forgotten past this many. */
+const sizesKept = new Map<string, Promise<{ w: number; h: number }[] | null>>();
+const SIZES_MOST = 2000;
+/** A blank picture: a stand-in page is never shown, only laid out. */
+const BLANK = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+
+/**
+ * A PDF's pages (or its first `most`) as blank stand-ins of their own sizes, nothing drawn: enough
+ * to lay a compiled SI out and number its pages, as a manuscript linked to it needs, at the cost of
+ * reading the file's page sizes once (pdfPages draws every page). Null when it can't be read.
+ */
+export async function pdfPageStandIns(bytes: Uint8Array, most?: number, open: (bytes: Uint8Array) => Promise<PdfPageReader | null> = openPdf): Promise<PdfPagePicture[] | null> {
+  const key = `${bytes.length}:${fingerprint64(bytes)}`;
+  let got = sizesKept.get(key);
+  if (!got) {
+    got = (async () => {
+      const r = await open(bytes);
+      if (!r) return null;
+      try {
+        const out: { w: number; h: number }[] = [];
+        // (a page whose size can't be read keeps its place, at A4 as failedPage does)
+        for (let n = 1; n <= r.count; n++) out.push(await r.size(n).catch(() => ({ w: 595, h: 842 })));
+        return out;
+      } finally {
+        r.close();
+      }
+    })();
+    sizesKept.set(key, got);
+    // (the PDF reader failing to load is tried again next time; a file that can't be opened is kept as null)
+    got.catch(() => sizesKept.delete(key));
+    while (sizesKept.size > SIZES_MOST) sizesKept.delete(sizesKept.keys().next().value!);
+  }
+  const sizes = await got;
+  if (!sizes) return null;
+  const last = most && most > 0 ? Math.min(sizes.length, most) : sizes.length;
+  return sizes.slice(0, last).map((z) => ({ src: BLANK, w: z.w, h: z.h, px: { w: Math.max(1, Math.round(z.w)), h: Math.max(1, Math.round(z.h)) }, of: sizes.length }));
+}
+
 /** The PDF opened for drawing its pages one at a time; null when the file can't be read. */
 export async function openPdf(bytes: Uint8Array): Promise<PdfPageReader | null> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');

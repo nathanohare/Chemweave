@@ -99,8 +99,9 @@ export function methylState(doc: Doc, ids: Iterable<number>): 'none' | 'hidden' 
 
 /**
  * H atoms that can go without losing anything: on a carbon, by a plain single bond, with no
- * charge, isotope or colour of their own. Hydrogens on stereo (wedged or hashed) bonds and on
- * N, O and other heteroatoms stay, as they say something the drawing would otherwise not.
+ * charge, isotope, atom-map number or colour of their own. Hydrogens on stereo (wedged or
+ * hashed) bonds and on N, O and other heteroatoms stay, as they say something the drawing would
+ * otherwise not.
  */
 export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
   const out = new Set<number>();
@@ -111,7 +112,7 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
     for (const h of hs) {
       const ha = doc.atoms.get(h)!;
       if (ha.label && ha.label !== 'H') continue;
-      if (ha.charge || ha.isotope || ha.color || doc.degree(h) !== 1) continue;
+      if (ha.charge || ha.isotope || ha.color || ha.mapNo || doc.degree(h) !== 1) continue;
       const bid = [...(doc.adj.get(h) ?? [])][0];
       const b = doc.bonds.get(bid)!;
       if (b.order !== 1 || b.display !== 'solid') continue;

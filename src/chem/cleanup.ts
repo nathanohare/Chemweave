@@ -8,8 +8,11 @@
 // where the structure was. Ring systems that can't be made of regular polygons (bridged
 // rings such as norbornane) keep their drawn shape, resized.
 
-import { Vec, add, sub, mul, dist, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
+import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
 import { Doc, turnedOverWedge, type Bond, type BondDisplay } from '../model';
+import { hasAttachDiamond } from '../render/atom-marks';
+import { ringsThroughBond } from './aromatic';
+import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
 import { stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength } from './chemgeom';
@@ -103,7 +106,7 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   const starts = seeds.filter((m) => ids.every((id) => m.has(id))).map((m) => ids.map((id) => m.get(id)!));
   const ways: CleanUpWay[] = [];
   let held = false;
-  const hold = haptoHold(doc, ids, index, bonds);
+  const hold = haptoHold(doc, ids, index, bonds, L);
   for (const out of cleanUpVariants(atoms, bonds, L, starts)) {
     hold(out);
     const hDots: [number, 'dot' | 'dash'][] = [];
@@ -127,18 +130,40 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
  * on that metal (ferrocene's second Cp) is moved to its middle. Rings tied into one piece (an
  * ansa-metallocene's, by their bridge) can't each be moved: the metal's piece goes where it fits
  * them best, and each ring's middle is put at its ring.
+ * A variable attachment's group also needs room beyond its ring.
  */
-function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: CleanBond[]): (out: Vec[]) => void {
+function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: CleanBond[], L: number): (out: Vec[]) => void {
   const centres: [number, number[]][] = [];
+  const variableRims = new Map<number, number[]>();
   ids.forEach((id, i) => {
-    const m = doc.atoms.get(id)!.multi;
-    if (m?.length && m.every((r) => index.has(r))) centres.push([i, m.map((r) => index.get(r)!)]);
+    const a = doc.atoms.get(id)!;
+    // (a variable attachment sits at the middle of its whole ring, as the drawing puts it, not
+    // of the atoms it may be on)
+    // (or of its atoms, when the whole ring isn't being cleaned up)
+    const ring = a.multi && a.ringOf?.filter((r) => doc.atoms.has(r));
+    const m = ring && ring.length > 2 && ring.every((r) => index.has(r)) ? ring : a.multi;
+    if (!m?.length || !m.every((r) => index.has(r))) return;
+    centres.push([i, m.map((r) => index.get(r)!)]);
+    if (!a.variable) return;
+    // MOL and some CDXML files carry the attachment atoms without a separate ring.
+    const rim = ring && ring.length > 2 ? ring : (doc.adj.get(m[0]) ?? [])
+      .flatMap((id) => ringsThroughBond(doc, id, FILL_MAX_RING))
+      .filter((r) => m.every((id) => r.includes(id))).sort((a, b) => a.length - b.length)[0] ?? m;
+    variableRims.set(i, rim);
   });
   if (!centres.length) return () => {};
   // the pieces the layout works on: atoms joined by bonds
   const up = ids.map((_, i) => i);
   const find = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
   for (const [a, b] of bonds) up[find(a)] = find(b);
+  const variableGroups = new Map<number, { centre: number; rim: number[] }[]>();
+  for (const [centre, rim] of variableRims) {
+    const piece = find(centre);
+    if (rim.some((id) => index.has(id) && find(index.get(id)!) === piece)) continue;
+    const anchors = variableGroups.get(piece) ?? [];
+    anchors.push({ centre, rim });
+    variableGroups.set(piece, anchors);
+  }
   return (out) => {
     const placed = new Set<number>();
     const shift = (piece: number, dx: number, dy: number) => {
@@ -162,6 +187,34 @@ function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: C
       // both pieces placed: the ring's middle goes to the ring, so the ring stays on its metal
       out[c] = midOf(ring);
     }
+    // Move each independently laid-out variable group together, with its points still on their rings.
+    const point = (id: number) => { const i = index.get(id); return i === undefined ? doc.atoms.get(id)! : out[i]; };
+    for (const [piece, anchors] of variableGroups) {
+      const members = ids.map((_, i) => i).filter((i) => find(i) === piece);
+      if (members.some((i) => { const a = doc.atoms.get(ids[i])!; return a.multi && !a.variable; })) continue;
+      const group = members.filter((i) => !doc.atoms.get(ids[i])!.multi);
+      // (a group joined to two rings, as a CH2 between two such points, can't be pushed past
+      // both: it stays where the layout put it)
+      if (anchors.length !== 1) continue;
+      const c = anchors[0].centre;
+      const bond = bonds.find(([a, b]) => a === c || b === c);
+      if (!bond || !group.length) continue;
+      const origin = out[c];
+      const first = out[bond[0] === c ? bond[1] : bond[0]];
+      // A point on one edge of its ring (read from a file) sends the group out past that edge,
+      // not across the ring; a point at the ring's middle keeps the direction of the layout.
+      const rimMid = centroid(anchors[0].rim.map(point));
+      const dir = dist(origin, rimMid) > 0.1 * L ? fromAngle(angleOf(sub(origin, rimMid))) : fromAngle(angleOf(sub(first, origin)));
+      const near = group.reduce((min, i) => Math.min(min, dot(sub(out[i], origin), dir)), Infinity);
+      const far = anchors.reduce((max, { rim }) => {
+        const pts = rim.map(point), mid = centroid(pts);
+        const radius = pts.reduce((r, p) => Math.max(r, dist(p, mid)), 0);
+        return Math.max(max, dot(sub(mid, origin), dir) + radius);
+      }, -Infinity);
+      const extra = far + 0.8 * L - near;
+      if (extra > 0 && Number.isFinite(extra)) for (const i of group) out[i] = add(out[i], mul(dir, extra));
+    }
+    if (variableGroups.size) for (const [c, ring] of centres) out[c] = midOf(ring);
   };
 }
 
@@ -319,7 +372,15 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
 /** What an option looks like: its atoms and bond middles about its centre, each with what it is. */
 function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
   const c = centroid([...o.pos.values()]);
-  const out = [...o.pos].map(([id, p]) => ({ kind: `a${doc.atoms.get(id)?.z ?? 0}`, p: sub(p, c) }));
+  // (everything drawn on an atom, not only its element: a flip that swaps two labels, charges,
+  // mass numbers, radicals, shown carbons, H-Dots, colors or numbers is another picture)
+  const out = [...o.pos].map(([id, p]) => {
+    const a = doc.atoms.get(id);
+    const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
+      a.color ?? '', a.highlight ?? '', a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
+      a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null]) : 'a0';
+    return { kind, p: sub(p, c) };
+  });
   for (const [id, d] of o.displays) {
     const b = doc.bonds.get(id)!;
     const p = o.pos.get(b.a1)!, r = o.pos.get(b.a2)!;
@@ -993,41 +1054,93 @@ function placeComponent(g: Graph, orig: Vec[], keep: boolean[], labelled: boolea
 
 // ------------------------------------------------------------------ crowding
 
+type CellSpan = [x1: number, y1: number, x2: number, y2: number];
+const cellKey = (x: number, y: number) => x + ',' + y;
+
+function cellSpan(p: Vec, q: Vec, size: number): CellSpan {
+  return [Math.floor(Math.min(p.x, q.x) / size), Math.floor(Math.min(p.y, q.y) / size),
+    Math.floor(Math.max(p.x, q.x) / size), Math.floor(Math.max(p.y, q.y) / size)];
+}
+
+/** A bond covers at most nine cells, even after a branch turns. */
+function visitCells(span: CellSpan, visit: (key: string) => void): boolean {
+  const [x1, y1, x2, y2] = span;
+  if (!span.every(Number.isSafeInteger) || x2 - x1 > 2 || y2 - y1 > 2) return false;
+  for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) visit(cellKey(x, y));
+  return true;
+}
+
 /**
  * How badly atoms that aren't bonded sit on top of each other (0 when none are too close). Two
  * labels need more room than two bare carbons.
  */
 function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: boolean[], L: number, ringBonds?: Set<string>): { score: number; pairs: [number, number][] } {
   const reach = L * 1.15;
-  let score = 0;
-  const pairs: [number, number][] = [];
+  // Only things in the same or neighbouring squares of a grid can be close or cross: each pair
+  // is looked at only there, not every pair of the whole structure (which made Clean Up of a large
+  // chain that curls round take tens of seconds: this is asked for every way of moving a branch).
+  // What is found is put in the order the pairs come in the lists, and added up in that order,
+  // so the result is the same as looking at every pair.
+  const found: { i: number; j: number; add: number; pair: [number, number] }[] = [];
   // a substituent's bond crossing another bond counts as badly as two atoms on top of each other
   if (ringBonds) {
     const inSet = new Set(ids);
     const edges: [number, number][] = [];
     for (const a of ids) for (const b of g.nbr[a]) if (a < b && inSet.has(b)) edges.push([a, b]);
-    for (let i = 0; i < edges.length; i++) {
-      const [a, b] = edges[i];
-      const pa = pos.get(a)!, pb = pos.get(b)!;
-      for (let j = i + 1; j < edges.length; j++) {
-        const [c, d] = edges[j];
+    // (squares at least as wide as any bond is wide or tall, so a bond covers four at most)
+    let size = reach;
+    for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
+    const span = edges.map(([a, b]) => cellSpan(pos.get(a)!, pos.get(b)!, size));
+    const cells = new Map<string, number[]>();
+    for (const [i, bounds] of span.entries()) {
+      const ok = visitCells(bounds, (k) => {
+        const l = cells.get(k);
+        if (l) l.push(i); else cells.set(k, [i]);
+      });
+      if (!ok) return { score: 0, pairs: [] };
+    }
+    for (const [k, list] of cells) {
+      if (list.length < 2) continue;
+      const [cx, cy] = k.split(',').map(Number);
+      for (let u = 0; u < list.length; u++) for (let w = u + 1; w < list.length; w++) {
+        const i = Math.min(list[u], list[w]), j = Math.max(list[u], list[w]);
+        // (each pair once: in the first square both cover)
+        if (Math.max(span[i][0], span[j][0]) !== cx || Math.max(span[i][1], span[j][1]) !== cy) continue;
+        const [a, b] = edges[i], [c, d] = edges[j];
         if (a === c || a === d || b === c || b === d) continue;
         if (ringBonds.has(key(a, b)) && ringBonds.has(key(c, d))) continue;
-        if (segmentsCross(pa, pb, pos.get(c)!, pos.get(d)!)) { score += L; pairs.push(ringBonds.has(key(a, b)) ? [c, a] : [a, c]); }
+        if (segmentsCross(pos.get(a)!, pos.get(b)!, pos.get(c)!, pos.get(d)!)) found.push({ i, j, add: L, pair: ringBonds.has(key(a, b)) ? [c, a] : [a, c] });
       }
     }
   }
+  const crossings = found.length;
+  const where = new Map<string, number[]>();
+  const cellOf = (p: Vec) => [Math.floor(p.x / reach), Math.floor(p.y / reach)];
+  ids.forEach((id, i) => {
+    const [x, y] = cellOf(pos.get(id)!);
+    const k = x + ',' + y;
+    const l = where.get(k);
+    if (l) l.push(i); else where.set(k, [i]);
+  });
   for (let i = 0; i < ids.length; i++) {
     const p = pos.get(ids[i])!;
-    for (let j = i + 1; j < ids.length; j++) {
-      const q = pos.get(ids[j])!;
-      if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) continue;
-      const near = labelled[ids[i]] && labelled[ids[j]] ? reach : L * 0.8;
-      const d = dist(p, q);
-      if (d < near && !g.nbr[ids[i]].includes(ids[j])) { score += near - d; pairs.push([ids[i], ids[j]]); }
+    const [x, y] = cellOf(p);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const j of where.get(x + dx + ',' + (y + dy)) ?? []) {
+        if (j <= i) continue;
+        const q = pos.get(ids[j])!;
+        if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) continue;
+        const near = labelled[ids[i]] && labelled[ids[j]] ? reach : L * 0.8;
+        const d = dist(p, q);
+        if (d < near && !g.nbr[ids[i]].includes(ids[j])) found.push({ i, j, add: near - d, pair: [ids[i], ids[j]] });
+      }
     }
   }
-  return { score, pairs };
+  const order = (x: { i: number; j: number }, y: { i: number; j: number }) => x.i - y.i || x.j - y.j;
+  const sorted = [...found.slice(0, crossings).sort(order), ...found.slice(crossings).sort(order)];
+  let score = 0;
+  for (const f of sorted) score += f.add;
+  return { score, pairs: sorted.map((f) => f.pair) };
 }
 
 /**
@@ -1038,9 +1151,108 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
 function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: boolean[], ringBonds: Set<string>, L: number): void {
   const ids = [...pos.keys()];
   if (ids.length > 600) return;
+  const reach = L * 1.15;
+  const inSet = new Set(ids);
+  const edges: [number, number][] = [];
+  for (const a of ids) for (const b of g.nbr[a]) if (a < b && inSet.has(b)) edges.push([a, b]);
+  const edgesAt = new Map<number, number[]>();
+  edges.forEach(([a, b], i) => { for (const x of [a, b]) { const l = edgesAt.get(x); if (l) l.push(i); else edgesAt.set(x, [i]); } });
+  const ringEdge = edges.map(([a, b]) => ringBonds.has(key(a, b)));
+  // (squares at least as wide as any bond is wide or tall as drawn now, so a bond covers a few at
+  // most, nine once a branch is turned: its length stays the same, its width or height can grow by
+  // up to √2. Every square a bond covers is looked in, so this only bounds the work)
+  let size = reach;
+  for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
+  const indexable = (p: Vec) => Math.abs(p.x / reach) < Number.MAX_SAFE_INTEGER && Math.abs(p.y / reach) < Number.MAX_SAFE_INTEGER;
+  if (!(reach > 0) || !Number.isFinite(size) || !ids.every((id) => indexable(pos.get(id)!))) return;
   for (let round = 0; round < 6; round++) {
     const now = crowding(g, pos, ids, labelled, L, ringBonds);
     if (!now.pairs.length) return;
+    // A branch turned or mirrored about the atom it hangs from moves as one piece with that atom
+    // (distances and crossings within it stay as they were), so a try changes only what is
+    // between the branch and the rest: that is all that is worked out for it, found through a
+    // grid of where the rest is now. (Working out the whole structure's crowding for every try
+    // made Clean Up of a large chain that curls round take a minute and more.)
+    const atomGrid = new Map<string, number[]>();
+    for (const id of ids) { const p = pos.get(id)!; const k = cellKey(Math.floor(p.x / reach), Math.floor(p.y / reach)); const l = atomGrid.get(k); if (l) l.push(id); else atomGrid.set(k, [id]); }
+    const edgeGrid = new Map<string, number[]>();
+    const edgeCells = (p: Vec, q: Vec, visit: (k: string) => void) => visitCells(cellSpan(p, q, size), visit);
+    for (const [i, [a, b]] of edges.entries()) {
+      const ok = edgeCells(pos.get(a)!, pos.get(b)!, (k) => { const l = edgeGrid.get(k); if (l) l.push(i); else edgeGrid.set(k, [i]); });
+      if (!ok) return;
+    }
+    /**
+     * The crossings among a branch's own bonds (its atoms at `at`). Turned or mirrored, the branch
+     * keeps them, but a pair of bonds that lie on top of each other can be read as crossing or
+     * not either way by rounding, so they are counted afresh, as scoring the whole would.
+     */
+    const within = (sideEdges: number[], at: (a: number) => Vec): number => {
+      if (sideEdges.length < 2) return 0;
+      const ends = sideEdges.map((i) => [at(edges[i][0]), at(edges[i][1])]);
+      const span = ends.map(([p, q]) => cellSpan(p, q, size));
+      const cells = new Map<string, number[]>();
+      for (const [k, bounds] of span.entries()) {
+        const ok = visitCells(bounds, (c) => {
+          const l = cells.get(c);
+          if (l) l.push(k); else cells.set(c, [k]);
+        });
+        if (!ok) return Infinity;
+      }
+      let sc = 0;
+      for (const [c, list] of cells) {
+        if (list.length < 2) continue;
+        const [cx, cy] = c.split(',').map(Number);
+        for (let u = 0; u < list.length; u++) for (let w = u + 1; w < list.length; w++) {
+          const k1 = list[u], k2 = list[w];
+          // (each pair once: in the first square both cover)
+          if (Math.max(span[k1][0], span[k2][0]) !== cx || Math.max(span[k1][1], span[k2][1]) !== cy) continue;
+          const i = sideEdges[k1], j = sideEdges[k2];
+          const [a, b] = edges[i], [cc, d] = edges[j];
+          if (a === cc || a === d || b === cc || b === d) continue;
+          if (ringEdge[i] && ringEdge[j]) continue;
+          // (in the order the whole count takes them, so rounding goes the same way)
+          const [f, g2] = i < j ? [k1, k2] : [k2, k1];
+          if (segmentsCross(ends[f][0], ends[f][1], ends[g2][0], ends[g2][1])) sc += L;
+        }
+      }
+      return sc;
+    };
+    /** The crowding between a branch (its atoms at `at`) and the atoms and bonds not in it. */
+    const across = (inSide: Set<number>, sideEdges: number[], at: (a: number) => Vec): number => {
+      let sc = 0;
+      for (const a of inSide) {
+        const p = at(a);
+        const cx = Math.floor(p.x / reach), cy = Math.floor(p.y / reach);
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+          for (const b of atomGrid.get(cellKey(cx + dx, cy + dy)) ?? []) {
+            if (inSide.has(b)) continue;
+            const q = pos.get(b)!;
+            if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) continue;
+            const near = labelled[a] && labelled[b] ? reach : L * 0.8;
+            const d = dist(p, q);
+            if (d < near && !g.nbr[a].includes(b)) sc += near - d;
+          }
+        }
+      }
+      for (const i of sideEdges) {
+        const [a, b] = edges[i];
+        const p = inSide.has(a) ? at(a) : pos.get(a)!, q = inSide.has(b) ? at(b) : pos.get(b)!;
+        const seen = new Set<number>();
+        const ok = edgeCells(p, q, (k) => {
+          for (const j of edgeGrid.get(k) ?? []) {
+            if (seen.has(j)) continue;
+            seen.add(j);
+            const [c, d] = edges[j];
+            if (inSide.has(c) || inSide.has(d) || a === c || a === d || b === c || b === d) continue;
+            if (ringEdge[i] && ringEdge[j]) continue;
+            const r = pos.get(c)!, t = pos.get(d)!;
+            if (i < j ? segmentsCross(p, q, r, t) : segmentsCross(r, t, p, q)) sc += L;
+          }
+        });
+        if (!ok) return Infinity;
+      }
+      return sc;
+    };
     let best: Map<number, Vec> | null = null, bestScore = now.score - 1e-6;
     for (const [u, v] of now.pairs.slice(0, 4)) {
       for (const [x, y] of pathBonds(g, u, v)) {
@@ -1057,18 +1269,32 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
           // mirroring a branch turns its stereocentres over and, for a double bond, swaps cis/trans
           if (g.order(from, to) !== 2 && !side.some((a) => keep[a])) {
             const axis = sub(pos.get(to)!, pf);
-            const k = 1 / (axis.x * axis.x + axis.y * axis.y);
-            tries.push([(p: Vec) => {
-              const d = sub(p, pf);
-              const t = (d.x * axis.x + d.y * axis.y) * k;
-              return add(pf, sub(mul(axis, 2 * t), d));
-            }, 0]);
+            const length = Math.hypot(axis.x, axis.y);
+            if (length > 0 && Number.isFinite(length)) {
+              const unit = { x: axis.x / length, y: axis.y / length };
+              tries.push([(p: Vec) => {
+                const d = sub(p, pf);
+                return add(pf, sub(mul(unit, 2 * dot(d, unit)), d));
+              }, 0]);
+            }
           }
+          const inSide = new Set(side);
+          const sideEdges = [...new Set(side.flatMap((a) => edgesAt.get(a) ?? []))];
+          const here = (a: number) => pos.get(a)!;
+          const before = across(inSide, sideEdges, here) + within(sideEdges, here);
           for (const [f, cost] of tries) {
-            const moved = new Map(pos);
-            for (const a of side) moved.set(a, f(pos.get(a)!));
-            const sc = crowding(g, moved, ids, labelled, L, ringBonds).score + cost;
-            if (sc < bestScore) { bestScore = sc; best = moved; }
+            const to2 = new Map(side.map((a) => [a, f(pos.get(a)!)]));
+            if (side.some((a) => !indexable(to2.get(a)!))) continue;
+            const there = (a: number) => to2.get(a) ?? pos.get(a)!;
+            const sc = now.score - before + across(inSide, sideEdges, there) + within(sideEdges, there) + cost;
+            // (a score worked out by difference can be off by rounding, so one near the best so
+            // far, or better, is worked out whole: near-ties then break as they always did)
+            if (sc < bestScore + 1e-6 * L) {
+              const moved = new Map(pos);
+              for (const [a, p] of to2) moved.set(a, p);
+              const whole = crowding(g, moved, ids, labelled, L, ringBonds).score + cost;
+              if (whole < bestScore) { bestScore = whole; best = moved; }
+            }
           }
         }
       }

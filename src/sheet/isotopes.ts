@@ -10,8 +10,9 @@ import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, ty
 export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
 import { withoutCharge } from '../chem/formula';
-import { CellError, ERR, type Value } from './values';
-import { colIndex } from './refs';
+import { CellError, ERR, isError, type Value } from './values';
+import { colIndex, parseCellRef } from './refs';
+import { elementNumber } from '../chem/elements';
 import type { MolProps } from './properties';
 
 export const ISOTOPE_FUNCTIONS: Record<string, { label: string; help: string }> = {
@@ -19,27 +20,46 @@ export const ISOTOPE_FUNCTIONS: Record<string, { label: string; help: string }> 
   ISOABUND: { label: 'Isotope peak height (%)', help: 'Height of a peak of the isotope pattern as % of the tallest: ISOABUND(B2,"[M+H]+",2)' },
 };
 
+/** Any element, with or without a mass number ([13C]), including those with no stable isotope (T, Tc): for telling a formula from a cell. */
+export const anyElement = (el: string): boolean => elementNumber(el.replace(/^\[\d+|\]$/g, '')) !== undefined;
+
+/** Whether a cell named in Insert ▸ Isotope Pattern holds a compound: a structure or text, or a
+ *  formula still being worked out (#BUSY!), which will give one; a number or another error is none. */
+export function holdsCompound(v: Value | undefined, structure: boolean): boolean {
+  return structure || (typeof v === 'string' && v !== '') || (isError(v) && v.code === '#BUSY!');
+}
+
 /**
  * Does this text read as a molecular formula rather than SMILES? A formula names each element
  * once, with counts (CO2, C10H12N2O, CH2Cl2, C8H11N4O2+), so SMILES such as CCO or C1CCCCC1
  * (which repeat an element) are left as SMILES. A formula needs a number or an H in it, so CN
  * and CO stay SMILES too.
  */
-export function readsAsFormula(text: string): boolean {
+export function readsAsFormula(text: string, known: (el: string) => boolean = (el) => !!isotopesOf(el)): boolean {
   const t = text.trim();
   const m = /^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)(\s+\d+)?([+\-−])?$/.exec(t);
   if (!m) return false;
   const seen = new Set<string>();
   for (const g of m[1].matchAll(/(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g)) {
-    if (seen.has(g[1]) || !isotopesOf(g[1])) return false;
+    if (seen.has(g[1]) || !known(g[1])) return false;
     seen.add(g[1]);
   }
+  // (C0 has no atom: no formula; C10H0 is one)
+  if (noAtoms(t)) return false;
   // (the mass number of a labeled atom is no count: [3H]OC is SMILES, [13C]H4 a formula)
   const bare = m[1].replace(/\[[^\]]*\]/g, ' ');
   // text SMILES can't be is the formula: an element outside SMILES's organic subset with no
   // brackets (Na[37Cl]) or a charge outside the brackets ([37Cl]-)
   const notSmiles = !!m[2] || !!m[3] || [...bare.matchAll(/[A-Z][a-z]?/g)].some((g) => !/^(?:B|C|N|O|P|S|F|Cl|Br|I)$/.test(g[0]));
   return (/\d/.test(bare) || seen.has('H') || notSmiles) && !ringSmiles(t);
+}
+
+/** Is this text written as a formula whose every count is 0 (C0, C0H0), so it has no atom? */
+export function noAtoms(text: string): boolean {
+  const t = text.trim();
+  if (!/^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)(\s+\d+)?([+\-−])?$/.test(t)) return false;
+  const counts = [...t.matchAll(/(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g)].map((g) => g[1]);
+  return counts.length > 0 && counts.every((c) => c !== '' && Number(c) === 0);
 }
 
 /**
@@ -79,7 +99,11 @@ function ringSmiles(t: string): boolean {
 export function isotopeCell(text: string, filled: (row: number, col: number) => boolean): RegExpExecArray | null {
   const m = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(text.trim());
   if (!m) return null;
-  if (text.includes('$') || !readsAsFormula(text)) return m;
+  // no cell past the sheet's edges (C0, XFE2, A2000000): such text is a formula or nothing
+  // (leading zeros are no digits of the row: C00000010 is C10)
+  if (!parseCellRef(`${m[1].toUpperCase()}${m[2].replace(/^0+(?=\d)/, '')}`)) return null;
+  // (TcO2 and T2 are formulas, though no isotope pattern can be worked out for them)
+  if (text.includes('$') || !readsAsFormula(text, anyElement)) return m;
   const row = Number(m[2]) - 1, col = colIndex(m[1].toUpperCase());
   return row >= 0 && col >= 0 && filled(row, col) ? m : null;
 }
@@ -108,6 +132,8 @@ const kept = new Map<string, IsotopePeak[] | null>();
 export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (IsotopePeak | undefined)[]; adduct: Adduct } | CellError {
   let counts: Map<string, number> | null, charge: number;
   if ('mol' in src) {
+    // a wildcard (*, R) stands for any atom: there is no one formula, so no isotope pattern (a SMILES with * is caught here too)
+    if (src.mol.unknownAtoms || src.mol.smiles?.includes('*')) return ERR.value('This structure has a wildcard or unknown atom (*), so it has no isotope pattern');
     // the formula ends with its charge (C4H12N2 2+ for a dication, C8H11N4O2+ for a cation), so drop
     // exactly that: the count before a single + belongs to the last element
     counts = formulaCounts(withoutCharge(src.mol.formula, src.mol.charge));
@@ -119,6 +145,7 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
   } else {
     const f = formulaWithCharge(src.formula);
     if (!f) return ERR.value(`"${src.formula}" is not a formula Chemweave can read`);
+    if (![...f.counts.values()].some((n) => n > 0)) return ERR.value(`"${src.formula}" has no atoms`);
     counts = f.counts;
     charge = f.charge;
   }
@@ -141,7 +168,12 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
     if (kept.size > 2000) kept.clear();
     kept.set(key, list);
   }
-  if (!list) return ERR.value('This structure has an element the isotope pattern doesn\'t know');
+  if (!list) {
+    // (named: tritium and elements with no stable isotope, such as Tc, have no natural pattern)
+    const odd = [...ion.keys()].filter((e) => !/^\d/.test(e) && !isotopesOf(e));
+    if (odd.length) return ERR.value(`There is no isotope pattern for ${odd.join(', ')}: ${odd.length > 1 ? 'these elements have' : 'this element has'} no stable isotopes found in nature`);
+    return ERR.value('This structure has an element the isotope pattern doesn\'t know');
+  }
   // place each peak at its nominal offset from the lightest isotopologue, M (z = 2: half a unit of m/z apart);
   // for a very large molecule that one is too small to be kept, and the first peak left is then M+1 or more
   const peaks: (IsotopePeak | undefined)[] = [];

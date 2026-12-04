@@ -11,6 +11,7 @@
 //   the program's citations (@cite{r-…}); numbers with no reference are left as they are.
 
 import { blankRef, cleanRef, type Reference } from '../document/references';
+import { elementNumber } from '../chem/elements';
 import { finditer, fullmatch, isDigit, isUpper, isSpace, match, rx, search, split, strip, rstrip, sub } from './py';
 
 export interface ImportedReference {
@@ -122,8 +123,17 @@ const DOI = rx('(?:https?://\\s?(?:dx\\.)?doi\\.\\s?org/\\s?|doi:\\s*|DOI:?\\s*)
 const URL_RE = rx('https?://\\S+');
 const UP = 'A-ZÀ-ÞĀ-ſ';       // capitals (with accents)
 const LOW = "a-zß-ÿĀ-ſ'’\\-";
-const SURNAME = `(?:(?:van|von|der|de|del|da|di|le|la|du|ten|ter)\\s)*[${UP}][${LOW}]*(?:['’]?[${UP}][${LOW}]+)*(?:[\\s\\-][${UP}][${LOW}]+(?:['’]?[${UP}][${LOW}]+)*)*`;
-const INITIALS = `(?:[${UP}][a-z]?\\s?\\.\\s?-?\\s?)+`;
+// After its capital, a surname goes on with small letters (accents, ' ’ - among them), a capital
+// with a small letter after it ("McDonald", "O'Brien", "Smith-Jones"), or a space and a capital
+// with a small letter after it ("Garcia Lopez"). Each character can be read in one way only: the
+// accented letters of U+0100 to U+017F are both capitals and small letters and "-" is a small
+// letter, so a pattern that let a part begin at any of them could split a long name in many ways,
+// and trying them all took seconds on a long hyphenated or accented one.
+const UP_ONLY = 'A-ZÀ-Þ';
+const SURNAME = `(?:(?:van|von|der|de|del|da|di|le|la|du|ten|ter)\\s)*[${UP}](?:[${LOW}]|[${UP_ONLY}][${LOW}]|\\s[${UP}][${LOW}])*`;
+// (each space after an initial's dot can be read one way only: a long run of initials that is no
+// author then fails at once instead of trying every way to split its spaces)
+const INITIALS = `(?:[${UP}][a-z]?\\s?\\.(?:\\s?-\\s?|\\s{1,2})?)+`;
 const AUTHOR_SF = `${SURNAME},\\s?${INITIALS}(?:,?\\s?(?:Jr|Sr|II|III)\\.?)?`;
 const AUTHOR_IF = `${INITIALS}\\s?${SURNAME}(?![.\\w])`;
 const SEP = '(?:\\s?[;,]\\s?(?:and\\s|&\\s)?|\\s(?:and|&)\\s)';
@@ -310,7 +320,20 @@ const NOT_BEFORE = rx('(?:(?:[A-Za-z]|[a-zµμ]?m|[kM]?Hz|[kmµμ]?[gL]|[mµμ]?
  */
 const notAfter = (before: string): boolean =>
   /(?:^|[^A-Za-z0-9])10$/.test(before) || (/sp$/.test(before) && !/[a-z]sp$/.test(before))
-  || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || /_\{[^{}]*\}$/.test(before);
+  || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || (/_\{[^{}]*\}$/.test(before) && !formulaCount(before));
+
+/**
+ * A subscript that is a formula's count: digits after an element's symbol or a closing bracket
+ * (CDCl_{3}, Na_{2}, Fe(CN)_{6}), after which a superscript number can be a citation. Any other
+ * subscript (t_{2g}, e_{g}, d_{xy}, [α]_{D}, k_{obs}, x_{1}) labels what the superscript counts.
+ */
+function formulaCount(before: string): boolean {
+  const m = /(?:(?:^|[^A-Za-z])([A-Z][a-z]?)|[A-Z][a-z]?([A-Z][a-z]?)|[)\]])_\{\d+\}$/.exec(before);
+  if (!m) return false;
+  const sym = m[1] ?? m[2];
+  // (T alone is a term symbol or a time, T_{1}, not tritium)
+  return sym === undefined || (sym !== 'T' && elementNumber(sym) !== undefined);
+}
 
 /** Words after a bracketed pair that make it a reaction's order ("[3,3] sigmatropic", "[1,2] shift", "[2,3] Wittig"), not a citation. */
 const REACTION_ORDER = /^\s+(?:sigmatropic|shifts?|rearrangements?|migrations?|cycloadditions?|annulations?|dipolar|electrocycli[cz]\w*|cyclizations?|hydride|alkyl|aryl|Wittig|Brook|Stevens|Meisenheimer|Claisen|Cope)\b/i;

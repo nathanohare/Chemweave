@@ -16,8 +16,9 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, isMetal, isMetalLabel, leadingMetal, metalBondRoom, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
 import { labelGraph, NICKNAMES } from './chem/labels';
+import { aromaticBondInRing, forgetAromaticRings, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
 
@@ -142,6 +143,8 @@ export interface Atom {
    * NH2 on a carbon). Means something only with fileLabel; a label typed here is read as written.
    */
   hByRule?: boolean;
+  /** An NH or PH label added by Circle Rings or specified by typing. */
+  ringH?: 'circle' | 'explicit';
   /** The charge is drawn by a separate circled-charge symbol, so the label leaves it out. */
   hideCharge?: boolean;
   /** Numbers after R groups are superscripts (R¹ rather than R₁); false keeps them down. Not set: R1, R12… go up, as the preferences say. */
@@ -262,6 +265,30 @@ export function isMetalAtom(a: Atom | undefined): boolean {
   if (!a || a.multi || a.attach) return false;
   // (abbreviations that start like a metal are groups: MOM, Allyl, Ind)
   return a.label ? !NICKNAMES[a.label] && metalLabel(a.label) : isMetal(a.z);
+}
+
+/**
+ * Which ring N (or P) atoms drawn between two aromatic (1½) bonds carry an H, for the aromatic
+ * ring system holding `start` (its atoms joined by counted 1½ bonds between non-metals): true for
+ * each such N with one (pyrrole's, indole's N1), false for one without (pyridine's, imidazole's
+ * N3), from the system's Kekulé structure (systemKekule, which also says how tautomers are
+ * settled). A system with no Kekulé structure gives none an H, as before.
+ */
+function ringNH(doc: Doc, start: number): Map<number, boolean> {
+  const atoms = [start];
+  const seen = new Set(atoms);
+  const todo = new Set<number>();
+  for (let k = 0; k < atoms.length; k++) for (const bid of doc.adj.get(atoms[k]) ?? []) {
+    if (!aromaticBondInRing(doc, bid)) continue;
+    todo.add(bid);
+    const b = doc.bonds.get(bid)!;
+    const o = b.a1 === atoms[k] ? b.a2 : b.a1;
+    if (!seen.has(o)) { seen.add(o); atoms.push(o); }
+  }
+  const sys = systemKekule(doc, todo, atoms);
+  const out = new Map<number, boolean>();
+  for (const id of atoms) out.set(id, !!sys?.nh.has(id));
+  return out;
 }
 
 /**
@@ -691,6 +718,12 @@ export interface ParaStyle {
    * (Restart Numbering): an item whose startAt the item before it at its level doesn't share.
    */
   startAt?: number;
+  /**
+   * Documents: the numbering starts again at this item, at its startAt (1 when not given), even where
+   * the item before it at its level has the same startAt (a list that follows another one directly,
+   * or two items that both start at 5).
+   */
+  restart?: boolean;
   /**
    * Documents: lines round the paragraph (Home > Borders), as Word's paragraph borders. Paragraphs
    * one after another with the same borders share one box, with `between` drawn between them.
@@ -2000,6 +2033,8 @@ export class Doc {
   restoreVersion(version: number): void {
     this.version = version;
     this.boundsMemo = null;
+    this.nhMemo = null;
+    forgetAromaticRings(this);
   }
 
   /** Give up the step being made: what it changed goes back as it was, with nothing to undo or redo. */
@@ -2484,6 +2519,7 @@ export class Doc {
     if (!a) return;
     this.touch('a', id);
     const n = { ...a, ...patch, id };
+    if (n.label !== a.label && !('ringH' in patch)) delete n.ringH;
     // a contracted label's group belongs to the label it was made with: new label text (typed,
     // replaced, pasted or set in the Properties pane) stands for what it says, not the old group (#351)
     // (the mass number it kept was the group's attachment atom's: [13CH2]CC contracted as a label, #351)
@@ -2790,11 +2826,59 @@ export class Doc {
     // S⁺) is one of the ring's double bonds, as for carbon. One with a single 1.5 bond is a
     // delocalized carboxylate or nitro O, not in a ring: that bond counts in full (no OH).
     if (a && aromatic === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) own -= 1;
+    // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
+    // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
+    else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
       const room = metalBondRoom(a.z, own, a.charge, rad);
       if (room !== undefined) toMetal = Math.min(toMetal, room);
+      // an anion next to a saturated onium (the C⁻ of a phosphonium ylide, Pd–CH₂⁻–P⁺Me₃, or the N⁻ of
+      // an iminophosphorane) gives the metal its lone pair: an L donor like PR₃ (Miessler, Fischer and
+      // Tarr, Inorganic Chemistry, 5th ed., section 13.3.1, Table 13.1), so the bond takes none of its
+      // valence and it keeps its hydrogens (CH₂, not CH). An onium with a multiple bond (the N⁺ of an
+      // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
+      if (a.charge < 0 && givesPairToMetal(a.z, a.charge, this.metalOrders(atomId), this.nextToOnium(atomId))) toMetal = 0;
     }
     return own + toMetal + rad;
+  }
+
+  /**
+   * Does this unlabeled ring N (or P) between two aromatic bonds carry an H, as pyrrole's does and
+   * pyridine's doesn't (see systemKekule)? Worked out once per ring system for each version of the drawing.
+   */
+  hasRingNH(atomId: number): boolean {
+    if (this.nhMemo?.version !== this.version) this.nhMemo = { version: this.version, nh: new Map() };
+    const memo = this.nhMemo.nh;
+    if (!memo.has(atomId)) {
+      const found = ringNH(this, atomId);
+      memo.set(atomId, false);
+      for (const [id, h] of found) memo.set(id, h);
+    }
+    return memo.get(atomId)!;
+  }
+
+  private nhMemo: { version: number; nh: Map<number, boolean> } | null = null;
+
+  /** An atom's bonds that count (not dative, ionic or partial): to whom, their order, and whether to a metal. */
+  private countedBonds(atomId: number): { other: number; order: number; metal: boolean }[] {
+    return (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => {
+      const other = b.a1 === atomId ? b.a2 : b.a1;
+      return { other, order: b.order, metal: isMetalAtom(this.atoms.get(other)) };
+    });
+  }
+
+  private metalOrders(atomId: number): number[] {
+    return this.countedBonds(atomId).filter((b) => b.metal).map((b) => b.order);
+  }
+
+  /** Whether an atom is bonded to a saturated onium drawn as an element (chem/elements.ts, saturatedOnium). */
+  private nextToOnium(atomId: number): boolean {
+    return this.countedBonds(atomId).some(({ other, metal }) => {
+      const n = this.atoms.get(other);
+      if (metal || !n || n.label) return false;
+      const bs = this.countedBonds(other);
+      return saturatedOnium(n.z, n.charge, bs.map((b) => b.order), bs.some((b) => b.metal));
+    });
   }
 
   bondOrderSum(atomId: number): number {

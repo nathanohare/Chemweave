@@ -122,6 +122,18 @@ function parseLine(line: string): Paragraph {
   return p;
 }
 
+/** How many characters a paragraph's heading, object or alignment marker takes at its start ("# ", "!figure{f1} "), as parseLine reads it; 0 when it has none. */
+export function markerLength(line: string): number {
+  let i = 0;
+  const m = ALIGN.exec(line);
+  if (m) i = m[0].length;
+  const rest = line.slice(i);
+  const o = OBJECT.exec(rest);
+  if (o) return i + o[0].length;
+  for (let level = MAX_HEADING; level > 0; level--) { const prefix = '#'.repeat(level) + ' '; if (rest.startsWith(prefix)) return i + prefix.length; }
+  return i;
+}
+
 /**
  * The text of stored markup with its markers taken out, and where each of its characters is in
  * the stored text (`at[i]`: the place of `plain[i]`; an escaped character is at its own place,
@@ -138,13 +150,7 @@ export function plainWithPlaces(text: string): { plain: string; at: number[] } {
     // (a "\r" before a line's end is not part of the text, as parseMarkup reads it; one at the very end is)
     const line = li < lines.length - 1 && rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
     if (base) put('\n', base - 1);
-    let i = 0;
-    const m = ALIGN.exec(line);
-    if (m) i = m[0].length;
-    const rest = line.slice(i);
-    const o = OBJECT.exec(rest);
-    if (o) i += o[0].length;
-    else for (let level = MAX_HEADING; level > 0; level--) { const prefix = '#'.repeat(level) + ' '; if (rest.startsWith(prefix)) { i += prefix.length; break; } }
+    let i = markerLength(line);
     let valign = false;
     const n = line.length;
     while (i < n) {

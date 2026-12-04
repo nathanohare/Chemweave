@@ -47,15 +47,18 @@ export interface WorkerLike {
 
 interface Pending { settle: (r: ChemResponse) => void; msg: ChemRequest }
 
+/** An input error, with a flag when the client had to stand in for the engine's answer. */
+export type ChemistryInputError = { error: string; engineFailed?: true };
+
 type Batch = Extract<ChemRequest, { mols: unknown[] }>;
 /** Requests over a list of structures, each answered in `results` in order, and what stands in for a structure left out. */
 const STAND_IN: Partial<Record<ChemRequest['type'], (message: string) => unknown>> = {
   analyze: (message) => ({ formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: message }),
   smiles: (message) => ({ smiles: '', error: message }),
   stereo: () => ({ ok: false, atoms: [], bonds: [] }),
-  props: (message) => ({ error: message }),
+  props: (message) => ({ error: message, engineFailed: true }),
   siFacts: (message) => ({ info: null, generic: [], pieces: [], uniqueCarbons: 0, hTotal: 0, hExch: 0, error: message }),
-  hammett: (message) => ({ error: message }),
+  hammett: (message) => ({ error: message, engineFailed: true }),
   common: () => null,
   substructure: () => null,
 };
@@ -295,13 +298,13 @@ export class ChemClient {
     return r.molblock;
   }
 
-  /** The engine's own 2-D layouts of a molfile (atoms in the same order; y down, in bond lengths). */
   /** A 3-D molfile laid out flat with its stereochemistry kept (null when the engine can't read it). */
-  async flatten3D(molblock: string): Promise<string | null> {
-    const r = await this.request<Extract<ChemResponse, { type: 'flatten3D' }>>((id) => ({ type: 'flatten3D', id, molblock }));
+  async flatten3D(molblock: string, keepHs?: boolean): Promise<string | null> {
+    const r = await this.request<Extract<ChemResponse, { type: 'flatten3D' }>>((id) => ({ type: 'flatten3D', id, molblock, ...(keepHs ? { keepHs } : {}) }));
     return r.molblock;
   }
 
+  /** The engine's own 2-D layouts of a molfile (atoms in the same order; y down, in bond lengths). */
   async layouts(molblock: string): Promise<[number, number][][]> {
     const r = await this.request<Extract<ChemResponse, { type: 'layouts' }>>((id) => ({ type: 'layouts', id, molblock }));
     return r.coords;
@@ -314,7 +317,7 @@ export class ChemClient {
   }
 
   /** Sheet properties for molecules given as molfiles or SMILES. */
-  async props(mols: string[]): Promise<(MolProps | { error: string })[]> {
+  async props(mols: string[]): Promise<(MolProps | ChemistryInputError)[]> {
     const r = await this.request<Extract<ChemResponse, { type: 'props' }>>((id) => ({ type: 'props', id, mols }));
     return r.results;
   }
@@ -348,7 +351,7 @@ export class ChemClient {
   }
 
   /** The Hammett groups at a core's marked positions in each molecule (SMILES or molfiles). */
-  async hammett(core: string, mols: string[]): Promise<HammettResult[]> {
+  async hammett(core: string, mols: string[]): Promise<(HammettResult | ChemistryInputError)[]> {
     const r = await this.request<Extract<ChemResponse, { type: 'hammett' }>>((id) => ({ type: 'hammett', id, core, mols }));
     return r.results;
   }

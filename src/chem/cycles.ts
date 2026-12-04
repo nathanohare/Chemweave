@@ -11,6 +11,8 @@ import type { Rect, Vec } from '../geom';
 import { chemRuns } from '../text/chemtext';
 import { selectionBox, type Measure } from '../editor/arrange';
 import { applyArrange, planArrange, type Scope } from './scheme-arrange';
+import { schemeItems } from './reaction';
+import { labelsOf } from './scheme-layout';
 
 /** One step, from a species to the next: its name, short and in full, and what comes in and goes out. */
 export interface CycleStep { short: string; name: string; inn: string; out: string }
@@ -211,6 +213,7 @@ export { STEP_NAMES, shortName } from './step-names';
 import { shortName } from './step-names';
 
 export interface BuiltCycle {
+  /** The cycle's text, including existing species captions and compound numbers moved with it. */
   captions: number[];
   arrows: number[];
   /** The box round all of it. */
@@ -231,11 +234,8 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
   const L = doc.style.bondLength;
   const made: BuiltCycle = { captions: [], arrows: [], box: null };
   doc.edit('Catalytic Cycle', () => {
-    const caption = (text: string, x: number, y: number): Caption => {
-      const c = doc.addCaption({ x, y, runs: chemRuns(text), justify: 'center' });
-      made.captions.push(c.id);
-      return c;
-    };
+    const caption = (text: string, x: number, y: number): Caption =>
+      doc.addCaption({ x, y, runs: chemRuns(text), justify: 'center' });
     const arrowLook = (): Omit<Arrow, 'id' | 'tail' | 'head'> => ({
       headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0,
       headLength: doc.style.lineWidth * 10, headWidth: doc.style.lineWidth * 2.5,
@@ -327,12 +327,23 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
     const j1 = joins.find((j) => j.to === 0 && j.kind !== 'beside');
     const startAngle = !j1 ? -Math.PI / 2 : j1.kind === 'mesh' ? -turn(j1.a + 0.5) : j1.kind === 'share' ? -turn(j1.a) : -turn(j1.a + ((j1.span ?? 2) - 1) / 2);
     const meshes = joins.flatMap((j): [number, number][] => (j.kind === 'mesh' && stepArrows[j.to]?.[j.a] !== undefined && stepArrows[j.loop]?.[j.b] !== undefined ? [[stepArrows[j.to][j.a], stepArrows[j.loop][j.b]]] : []));
+    // a selected structure's compound number (a short caption just under it, or an ID label tied
+    // to it), as it is before the layout: Arrange Scheme moves it along with its structure, and
+    // it is moved to the cycle's place with the rest
+    const numbers = new Set<number>();
+    if (scope.atoms.size) {
+      for (const [s, ls] of labelsOf(schemeItems(doc, m), new Set(), doc, L)) {
+        if (!s.atoms.some((a) => scope.atoms.has(a))) continue;
+        for (const l of ls) if (l.caption !== undefined && !scope.captions.has(l.caption)) numbers.add(l.caption);
+      }
+    }
     const plan = planArrange(doc, m, scope, { kind: 'cycle', anticlockwise: !!look.anticlockwise, reagentArrows: look.reagentArrows, start: refs[0][0], startAngle, meshes });
     if (plan) {
       const added = applyArrange(doc, m, plan, 'Catalytic Cycle');
       made.arrows.push(...added);
       for (const id of added) scope.arrows.add(id);
     }
+    for (const id of numbers) scope.captions.add(id);
     // the whole thing, with its middle where it was asked for
     const b = selectionBox(doc, scopeSel(scope), m);
     if (b) {
@@ -340,6 +351,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
       moveScope(doc, scope, d);
       made.box = { x1: b.x1 + d.x, y1: b.y1 + d.y, x2: b.x2 + d.x, y2: b.y2 + d.y };
     }
+    made.captions = [...scope.captions];
   });
   made.captions = made.captions.filter((id) => doc.captions.has(id));
   made.arrows = made.arrows.filter((id) => doc.arrows.has(id));

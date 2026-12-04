@@ -128,6 +128,31 @@ export function vector(a: Arg): Vec | null {
   return null;
 }
 
+/**
+ * Two arguments' values side by side, cell for cell in reading order over each one's full size
+ * (empty past the cells a block holds, so a range cut to the rows in use still lines up with one
+ * that isn't), as SLOPE, CORREL and paired T.TEST read them: `each` is called with each pair
+ * (returning false stops). False when the two hold a different number of cells. Only the stretch
+ * where either holds a cell is gone through.
+ */
+export function pairedValues(a: Arg, b: Arg, each: (x: Value, y: Value) => boolean): boolean {
+  const size = (x: Arg) => (isBlock(x) ? x.h * x.w : 1);
+  if (size(a) !== size(b)) return false;
+  const nth = (x: Arg, k: number): Value => (isBlock(x) ? at(x, Math.floor(k / x.w), k % x.w) : k === 0 ? x : null);
+  // the cells either holds: the same shape (the usual case) goes row by row over the rows and
+  // columns held, so a wide range with two columns in use doesn't walk every empty column
+  if (isBlock(a) && isBlock(b) && a.h === b.h && a.w === b.w) {
+    const rows = Math.min(a.h, Math.max(a.block.length, b.block.length));
+    const cols = Math.min(a.w, Math.max(maxOf(a.block.map((r) => r.length), 0), maxOf(b.block.map((r) => r.length), 0)));
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) if (each(at(a, i, j), at(b, i, j)) === false) return true;
+    return true;
+  }
+  const held = (x: Arg) => (isBlock(x) ? Math.min(x.h, x.block.length) * x.w : 1);
+  const n = Math.min(size(a), Math.max(held(a), held(b)));
+  for (let k = 0; k < n; k++) if (each(nth(a, k), nth(b, k)) === false) return true;
+  return true;
+}
+
 /** Every value of an argument, row by row (only the cells a block holds). */
 export function flat(a: Arg): Value[] {
   return isBlock(a) ? a.block.flat() : [a];
@@ -166,14 +191,20 @@ export const omitted = (args: Arg[], i: number): boolean => i >= args.length || 
 
 /** Optional number argument i, `dflt` when left out. */
 export function optNumber(args: Arg[], i: number, dflt: number): number | CellError {
-  return omitted(args, i) ? dflt : toNumber(scalar(args[i]));
+  if (omitted(args, i)) return dflt;
+  // a written "" (or a "" from a cell) is text, not a number: #VALUE! as in Excel, so MATCH(x, r, "")
+  // is neither the default (sorted) match nor read as 0 (exact)
+  const v = scalar(args[i]);
+  return v === '' ? ERR.value('"" is not a number') : toNumber(v);
 }
 
 /** Optional TRUE/FALSE argument i: `dflt` when missing; an empty slot is FALSE, as Excel reads VLOOKUP(x,A:B,2,). */
 export function optBool(args: Arg[], i: number, dflt: boolean): boolean | CellError {
   if (i >= args.length) return dflt;
+  if (omitted(args, i)) return false;
+  // a blank cell is FALSE; a written "" is text, not TRUE or FALSE (#VALUE!), as in Excel
   const v = scalar(args[i]);
-  return v === '' || v === null ? false : toBool(v);
+  return v === null ? false : toBool(v);
 }
 
 /** Argument i as a number. */

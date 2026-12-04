@@ -704,10 +704,15 @@ function hasDoubleIn(doc: Doc, id: number, ring: number[]): boolean {
   return (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 1.5 && ring.includes(b.a1 === id ? b.a2 : b.a1); });
 }
 
-/** A plain end atom (an unlabelled carbon with one bond), as on a chair's axial and equatorial bonds. */
+/**
+ * A plain end atom (an unlabelled carbon on one single bond), as on a chair's axial and
+ * equatorial bonds. An exocyclic =CH2 is not one: taken into the new ring it would bring its
+ * double bond with it.
+ */
 function isStub(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
-  return !!a && a.z === 6 && !a.label && (doc.adj.get(id)?.length ?? 0) === 1;
+  const bonds = doc.adj.get(id) ?? [];
+  return !!a && a.z === 6 && !a.label && bonds.length === 1 && doc.bonds.get(bonds[0])?.order === 1;
 }
 
 function isNeighbourOfShared(doc: Doc, id: number, p: number, q: number): boolean {

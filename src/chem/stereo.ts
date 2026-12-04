@@ -63,9 +63,10 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
       if (j !== undefined) nb[i].push([j, b.order]);
     }
   });
-  const hs = ids.map((id, i) => {
+  const hs = ids.map((id) => {
     const a = doc.atoms.get(id)!;
-    return a.label ? -1 : implicitHydrogens(a.z, nb[i].reduce((t, [, o]) => t + o, 0), a.charge ?? 0);
+    // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H)
+    return a.label ? -1 : implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0);
   });
   const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
   let cls = relabel(ids.map((id, i) => { const a = doc.atoms.get(id)!; return `${a.z}|${a.label ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${nb[i].length}|${hs[i]}`; }));

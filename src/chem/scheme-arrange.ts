@@ -8,11 +8,11 @@ import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { arrowFrame, inFrame, interpretArrow, isReactionArrow, isStep, itemFinder, schemeItems, type Item } from './reaction';
+import { arrowFrame, inFrame, interpretArrow, isStep, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
 import { labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { arrowMid, sweepThrough } from '../objects';
-import { crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
+import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
 import { layoutTree, readTree, type Tree } from './scheme-tree';
 
 /**
@@ -109,7 +109,8 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   // the steps of the selected arrows
   const steps: { arrow: Arrow; roles: StepRoles }[] = [];
   for (const r of doc.arrows.values()) {
-    if (!(all || scope.arrows.has(r.id)) || !isReactionArrow(r)) continue;
+    // (an arrow of a chart drawn in a frame, an energy or MO diagram's axis, is not a step)
+    if (!(all || scope.arrows.has(r.id)) || !isStepArrow(doc, r)) continue;
     // roles kept with the arrow (by hand, by an earlier arrangement or tidy, or from the file) stay,
     // as long as what they name is still there, so a scheme can be rearranged again and again
     // (roles that lost what they named, as a step saved in a picture of its own, are worked out again from where things are)
@@ -532,7 +533,6 @@ class Layout {
     for (const i of path) reach = Math.max(reach, size(i) / 2);
     const cen = { x: this.origin.x + R + reach, y: this.origin.y + R + reach };
     const boxAt = (i: number, c: Vec): Rect => { const b = nodes[i].box, w = width(b) / 2, h = height(b) / 2; return { x1: c.x - w - g, y1: c.y - h - g, x2: c.x + w + g, y2: c.y + h + g }; };
-    const inside = (r: Rect, p: Vec) => p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2;
     // how far a caption reaches along the radius at angle a (half its box, seen that way)
     const radial = (it: Item, a: number) => { const d = fromAngle(a, 1); return Math.abs(d.x) * width(it.box) / 2 + Math.abs(d.y) * height(it.box) / 2; };
     const middle = this.sh.loose.length === 1 ? Math.hypot(width(this.sh.loose[0].box), height(this.sh.loose[0].box)) / 2 : 0;
@@ -540,11 +540,7 @@ class Layout {
     const ends = (k: number) => {
       const a0 = angle(k), a1 = angle(k + 1);
       const ba = boxAt(path[k], add(cen, fromAngle(a0, R))), bb = boxAt(path[(k + 1) % N], add(cen, fromAngle(a1, R)));
-      const steps = 200;
-      let s = a0, e = a1;
-      for (let j = 0; j <= steps; j++) { const t = a0 + ((a1 - a0) * j) / steps; if (!inside(ba, add(cen, fromAngle(t, R)))) { s = t; break; } }
-      for (let j = 0; j <= steps; j++) { const t = a1 - ((a1 - a0) * j) / steps; if (!inside(bb, add(cen, fromAngle(t, R)))) { e = t; break; } }
-      return { s, e };
+      return arcBetweenBoxes(cen, R, a0, a1 - a0, ba, bb);
     };
     // grow the circle until every arc has room
     for (let tries = 0; tries < 20; tries++) {

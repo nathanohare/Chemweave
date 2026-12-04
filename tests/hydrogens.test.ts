@@ -93,3 +93,16 @@ describe('Terminal methyls as CH3 or Me', () => {
     expect(methylState(doc, [])).toBe('CH3');
   });
 });
+
+describe('H atoms with an atom-map number (outside review of #920)', () => {
+  it('stay when the hydrogens are hidden: the map pairs them with an atom across a reaction', () => {
+    const { doc, c2 } = ethanol();
+    doc.edit('a', () => addExplicitHydrogens(doc, [c2]));
+    const hs = doc.neighbors(c2).filter((n) => n.z === 1).map((n) => n.id);
+    expect(hs).toHaveLength(2);
+    doc.edit('m', () => { doc.atoms.get(hs[0])!.mapNo = 7; });
+    expect(removableHydrogens(doc, [])).toEqual([hs[1]]);
+    doc.edit('t', () => toggleExplicitHydrogens(doc, []));
+    expect(doc.atoms.get(hs[0])?.mapNo).toBe(7);
+  });
+});

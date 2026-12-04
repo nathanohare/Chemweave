@@ -8,12 +8,14 @@ import type { DocStyle } from '../style';
 import { readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
+import { embedDrawingOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-formats';
 import { allSpecies } from '../chem/species';
-import { recordPicture, pictureCanvas, canvasPng, pictureSvg } from '../render/picture';
+import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
+import { fxPicturesReady } from '../render/picture-fx';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -136,12 +138,11 @@ function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true):
   }
 }
 
-/** A 3-D molfile laid out flat by the engine, or the molfile as it is. */
-const flat = async (molblock: string, deps: BatchDeps, flatFailed: { n: number }): Promise<string> => {
-  if (!deps.flatten3D) return molblock;
+/** A 3-D molfile laid out flat by the engine (or as it is), and whether the engine couldn't. */
+const flat = async (molblock: string, deps: BatchDeps): Promise<{ molblock: string; failed: boolean }> => {
+  if (!deps.flatten3D) return { molblock, failed: false };
   const f = await flatten3D(molblock, { flatten3D: deps.flatten3D });
-  if (f.failed) flatFailed.n++;
-  return f.molblock;
+  return { molblock: f.molblock, failed: f.failed };
 };
 
 /**
@@ -159,15 +160,17 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
   else if (ext === 'cdxml') items.push({ name: stem, doc: readCdxml(text()).doc });
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
     // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
-    const t = ext === 'mol' ? await flat(text(), deps, flatFailed) : text();
-    const d = sceneDoc(file, t, deps.style);
-    if (d) items.push({ name: stem, doc: d }); else failed++;
+    const f = ext === 'mol' ? await flat(text(), deps) : { molblock: text(), failed: false };
+    const d = sceneDoc(file, f.molblock, deps.style);
+    // (a record that can't be read is said once, as unreadable, not also as not laid out flat)
+    if (d) { items.push({ name: stem, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
   } else if (ext === 'sdf' || ext === 'sd') {
     let i = 0;
     for (const r of splitSdf(text())) {
       i++;
-      const d = molDoc(await flat(r.molblock, deps, flatFailed), deps.style, true);
-      if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
+      const f = await flat(r.molblock, deps);
+      const d = molDoc(f.molblock, deps.style, true);
+      if (d) { items.push({ name: r.name || `${stem}_${i}`, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
     }
   } else if (ext === 'smi' || ext === 'smiles') {
     let i = 0;
@@ -184,10 +187,14 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
 /**
  * One drawing in the chosen format. Null when there is nothing to write (an empty drawing).
  * `keep`: SVG and PNG pictures keep the drawing inside, so Chemweave opens them again as it.
+ * `missed`: told how many cropped pictures were left out of an SVG because they couldn't be read.
  */
-export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false): Promise<Uint8Array | string | null> {
+export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false, missed?: (n: number) => void): Promise<Uint8Array | string | null> {
   const d = it.doc;
-  const own = () => { const t = writeCdxml(d, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
+  const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+  // (pictures with effects still loading would go into a picture plain)
+  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
@@ -195,11 +202,15 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     case 'mol': return d.atoms.size ? molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) }).molblock : null;
     case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
       const inside = keep ? own() : null;
-      return inside ? svgWithDrawing(pictureSvg(p), inside) : pictureSvg(p); }
+      // (cropped pictures cut down to the part shown)
+      const { svg, missed: n } = await pictureSvgToShare(p);
+      if (n) missed?.(n);
+      return inside ? svgWithDrawing(svg, inside) : svg; }
     case 'png': {
       const p = recordPicture(d, 4);
       if (!p) return null;
-      const { canvas, dpi: got } = pictureCanvas(d, p, dpi);
+      // (up to Export Picture's own limits, as a PNG saved from the drawing would be)
+      const { canvas, dpi: got } = pictureCanvas(d, p, dpi, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS });
       const png = pngWithDpi(new Uint8Array(await (await canvasPng(canvas)).arrayBuffer()), got);
       const inside = keep ? own() : null;
       return inside ? pngWithDrawing(png, inside) : png;
