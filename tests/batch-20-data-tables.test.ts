@@ -1,7 +1,7 @@
 // Data tables (What-If Analysis) whose results are read by INDIRECT or OFFSET, or by another data
 // table (coordinators #658). The values are worked by hand from the formulas in each test.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
 import { newDataTableId, type DataTable } from '../src/sheet/what-if';
 
@@ -54,5 +54,27 @@ describe('a data table whose formula reads another data table\'s results', () =>
     // C3 = B1*10: the first table's results are 10 and 20, so H3 is 30*F1
     wb.edit('change', () => s.setInput(2, 2, '=B1*10'));
     expect([s.value(3, 7), s.value(4, 7)]).toEqual([30, 60]);
+  });
+
+  it('follows a chain of three listed last to first, trying each result once', () => {
+    // K1 is the third table's input; M3 = SUM(H4:H5)*K1 = 24*K1; 1 and 2 tried in L4:L5
+    const { wb, s } = book({ ...FIRST, ...SECOND, K1: '1', M3: '=SUM(H4:H5)*K1', L4: '1', L5: '2' });
+    const third = (): DataTable => ({ id: newDataTableId(), ref: { r1: 3, c1: 12, r2: 4, c2: 12 }, colInput: '=$K$1' });
+    const tries = vi.spyOn(wb, 'whatIf');
+    wb.edit('table', () => s.setDataTables([third(), second(), first()]));
+    expect([s.value(3, 12), s.value(4, 12)]).toEqual([24, 48]);
+    // (six result cells, each tried once)
+    expect(tries).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('data tables that don\'t read each other', () => {
+  it('try each result cell once', () => {
+    // F1 is the second table's input; H3 = F1*3; 1 and 2 tried in G4:G5
+    const { wb, s } = book({ ...FIRST, F1: '1', H3: '=F1*3', G4: '1', G5: '2' });
+    const tries = vi.spyOn(wb, 'whatIf');
+    wb.edit('table', () => s.setDataTables([first(), { id: newDataTableId(), ref: { r1: 3, c1: 7, r2: 4, c2: 7 }, colInput: '=$F$1' }]));
+    expect([s.value(3, 2), s.value(4, 2), s.value(3, 7), s.value(4, 7)]).toEqual([3, 5, 3, 6]);
+    expect(tries).toHaveBeenCalledTimes(4);
   });
 });
