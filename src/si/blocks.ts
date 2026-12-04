@@ -11,7 +11,7 @@
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
 import { eeWithUnit, fieldDef, partText, type FieldDef } from './fields';
-import { fieldKeys, fieldsOf, valuesOf, compoundName, type Json, type SiCompound, type SiProject } from './project';
+import { fieldKeys, fieldsOf, valuesOf, compoundName, removedFieldsOf, type Json, type SiCompound, type SiProject } from './project';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, printedIonLabel } from './checks';
 import { ChemError, type MolFacts } from './chem';
 import { nameRuns } from './chem-names';
@@ -306,7 +306,8 @@ function partsSentence(c: SiCompound, def: FieldDef, o: BlockOptions): Run[] {
 
 /** The title: "Name (2a)." in bold, or "Compound 2a." */
 export function compoundTitle(c: SiCompound, displayId: string): Run[] {
-  const name = compoundName(c);
+  // (not the name of a page whose Name field was taken off on purpose: its name is kept, not printed)
+  const name = removedFieldsOf(c).some((e) => e.key === 'name') ? '' : compoundName(c);
   const own = compoundSrc(c.id, 'name');
   // the name with its conventional italics (N-, tert-, (E)-…, or as typed with *…*)
   return name ? [...tag(nameRuns(name, { bold: true }), compoundSrc(c.id, 'name', 'text')), R(` (${displayId}).`, { bold: true, src: own })] : [R(`Compound ${displayId}.`, { bold: true, src: own })];
