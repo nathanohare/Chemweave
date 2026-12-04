@@ -158,28 +158,44 @@ export function joinV3000(lines: string[]): string[] {
   return joined;
 }
 
-const V2000_BOND = /^[ \d]{2}\d[ \d]{2}\d/;
+/** A whole number in a fixed-width field: digits only, with spaces before or after them. */
+const FIELD_INT = /^ *\d+ *$/;
 
 /**
- * The atom and bond lines of a V2000 molfile (split into lines); null for a V3000 file or a counts
- * line that isn't numbers (a blank one reads as no atoms and no bonds). The atoms are as many as the counts line says, but no more than the file
- * has lines before "M  END" (a count can say 1e8 in three columns). The atom lines' contents aren't
- * checked: the engine reads lines whose coordinates are oddly written (a blank field, a wider
- * number), and a reader bounding its work by them counts too many rather than too few. The bonds
- * start after those atoms, as many as the counts line says, and stop at the first line that doesn't
- * start with two atom numbers.
+ * A V2000 bond line's two atom numbers (columns 1–3 and 4–6, BIOVIA CTfile Formats), or null when
+ * either field isn't a whole number from 1 up, with spaces before or after it. An atom line (a
+ * decimal point in its first six columns), a date or a property line isn't one.
+ */
+export function v2000BondEnds(line: string): [number, number] | null {
+  const a = line.slice(0, 3), b = line.slice(3, 6);
+  if (!FIELD_INT.test(a) || !FIELD_INT.test(b)) return null;
+  const ends: [number, number] = [parseInt(a, 10), parseInt(b, 10)];
+  return ends[0] >= 1 && ends[1] >= 1 ? ends : null;
+}
+
+/**
+ * The atom and bond lines of a V2000 molfile (split into lines), or null for V3000 or an
+ * unreadable atom count. A blank count reads as zero. The atom scan stops at "M  END" or
+ * the end of the file, even if the counts line claims 1e8 atoms. Every line in that range
+ * counts as an atom because the engine accepts some unusually written coordinates.
+ * The bonds start after those atoms and stop at the first line that isn't a bond between two of
+ * them: after as many as the bond count says when it is a whole number, and otherwise (a damaged
+ * count, such as "1x" or "???") wherever the bond lines end.
  */
 export function v2000Lines(lines: readonly string[]): { atoms: string[]; bonds: string[] } | null {
   const counts = lines[3] ?? '';
   if (/V3000/.test(counts)) return null;
-  const stated = Number(counts.slice(0, 3)), m = Number(counts.slice(3, 6));
-  if (!Number.isFinite(stated) || !Number.isFinite(m)) return null;
+  const stated = Number(counts.slice(0, 3));
+  if (!Number.isFinite(stated)) return null;
+  const bondField = counts.slice(3, 6);
+  const m = FIELD_INT.test(bondField) ? parseInt(bondField, 10) : /^ *$/.test(bondField) ? 0 : Infinity;
   let n = 0;
   while (n < stated && 4 + n < lines.length && !lines[4 + n].startsWith('M  END')) n++;
   const bonds: string[] = [];
-  for (let k = 0; k < m; k++) {
-    const l = lines[4 + n + k] ?? '';
-    if (!V2000_BOND.test(l)) break;
+  for (let k = 0; k < m && 4 + n + k < lines.length; k++) {
+    const l = lines[4 + n + k];
+    const ends = v2000BondEnds(l);
+    if (!ends || ends[0] > n || ends[1] > n) break;
     bonds.push(l);
   }
   return { atoms: lines.slice(4, 4 + n), bonds };
@@ -223,7 +239,10 @@ export function molfileGraph(text: string): Graph | null {
   const table = v2000Lines(lines);
   if (!table) return null;
   const n = table.atoms.length;
-  const edges = table.bonds.map((l): [number, number] => [Number(l.slice(0, 3)) - 1, Number(l.slice(3, 6)) - 1]);
+  const edges = table.bonds.map((l): [number, number] => {
+    const [a, b] = v2000BondEnds(l)!;
+    return [a - 1, b - 1];
+  });
   return { n, edges };
 }
 

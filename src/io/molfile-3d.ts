@@ -28,8 +28,7 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
       if (part === 'BOND' && (/\bCFG=[13]\b/.test(l) || (/\bCFG=2\b/.test(l) && f[3] === '1'))) wedged = true;
     }
   } else {
-    // (only the atom and bond lines the file has, however many its counts line claims; a damaged
-    // counts line, not whole numbers in its three columns, reads as no atoms)
+    // (require a whole decimal atom count and read only the atom and bond lines the file has)
     const whole = /^\s*\d+\s*$/.test(lines[3]?.slice(0, 3) ?? '');
     const table = (whole ? v2000Lines(lines) : null) ?? { atoms: [], bonds: [] };
     for (const l of table.atoms) zs.push(Number(l.slice(20, 30)));
