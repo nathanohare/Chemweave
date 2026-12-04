@@ -785,7 +785,7 @@ Buttons put text under the structure:
 
 Everything they insert is ordinary text you can change.
 
-A structure with R groups (R1, R2, X, Ar, also inside labels such as OR1) shows only its core: the formula is written C7H5O·R (core only), with no masses, since R could be anything. **R-Group Table…** calculates each compound.
+A structure with R groups (R1, R2, X, Ar, also inside labels such as OR1) shows only its core: the formula is written C7H5O·R (core only), with no masses, since R could be anything. **R-Group Table…** calculates each compound. A structure with an element list such as [Cl, Br, I] shows no masses either, since it stands for several compounds; **Expand Generic Structure…** draws each one.
 
 ### Electron Count in the Side Panel
 

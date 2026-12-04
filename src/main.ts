@@ -9530,7 +9530,7 @@ function labCalculator(): void {
   const last = lastAnalysis;
   const picked = editor.sel.atoms;
   const r = last && last.shown === doc.contentsKey
-    ? last.results.find((x, i) => !x.error && x.mw > 0 && (!picked.size || [...picked].some((id) => last.frags[i].has(id))))
+    ? last.results.find((x, i) => !x.error && !x.partial && x.mw > 0 && (!picked.size || [...picked].some((id) => last.frags[i].has(id))))
     : undefined;
   void showLabCalculator(r ? { mw: r.mw, label: r.formula } : {});
 }
@@ -16138,9 +16138,9 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const pieces = res.map((r) => {
     const atoms = r.atoms.map((i) => doc.atoms.get(ex.map[i])).filter((a): a is Atom => !!a);
     const c = atoms.length ? { x: atoms.reduce((s, a) => s + a.x, 0) / atoms.length, y: atoms.reduce((s, a) => s + a.y, 0) / atoms.length } : p;
-    const runs = fragmentRuns(r.formula, r.exact);
-    const w = Math.max(measureText(r.formula, size, font), measureText(r.exact.toFixed(4), size, font));
-    return { r, c, runs, w };
+    const runs = fragmentRuns(r.formula, r.partial ? null : r.exact);
+    const w = Math.max(...runs.map((run) => measureText(run.text.trim(), size, font)));
+    return { c, runs, w };
   });
   const all = [...frag].map((id) => doc.atoms.get(id)!);
   const box = { x1: Math.min(...all.map((a) => a.x)) - size * 0.5, y1: Math.min(...all.map((a) => a.y)) - size * 0.5, x2: Math.max(...all.map((a) => a.x)) + size * 0.5, y2: Math.max(...all.map((a) => a.y)) + size * 0.5 };
@@ -16151,7 +16151,8 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   });
   editor.changed();
   const ring = res.length === 1 ? ' The bonds broken are in a ring, so the structure stays in one piece.' : '';
-  flash(`Broke ${cuts.length} bond${cuts.length === 1 ? '' : 's'}: ${res.map((r) => `${r.formula} ${r.exact.toFixed(4)}`).join(', ')}.${ring}`);
+  const summary = pieces.map(({ runs }) => runs.map((run) => run.text.trim()).filter(Boolean).join(' ')).join(', ');
+  flash(`Broke ${cuts.length} bond${cuts.length === 1 ? '' : 's'}: ${summary}.${ring}`);
 }
 
 // ---------------------------------------------------------------- analysis (background chemistry)
@@ -16239,7 +16240,7 @@ async function editLabCalc(id: string | null): Promise<void> {
   changeAnalysisPrefs((q) => placeCalc(q, got));
 }
 /** The structure last analysed, for previews of lab calculations and descriptors. */
-const analysisSample = () => lastAnalysis?.results.find((r) => !r.error && r.mw > 0) ?? null;
+const analysisSample = () => lastAnalysis?.results.find((r) => !r.error && !r.partial && r.mw > 0) ?? null;
 /** Settings ▸ Analysis works on the same settings as the panel's Customize, so the two always agree. */
 const analysisHost: AnalysisSettingsHost = {
   prefs: analysisPrefs,
@@ -16331,7 +16332,9 @@ function nmrSolventMenu(): void {
 async function findCasChosen(): Promise<void> {
   const f = chosenStructures()[0];
   if (!f) { flash(WHY.structure); return; }
-  const r = await weigh(f);
+  const { r: whole } = await weighed(f);
+  if (whole?.partial) { flash('Part of the structure is undefined (an R group or a list of elements), so there is no one compound to look up.', 6000); return; }
+  const r = whole;
   if (!r?.smiles) { flash('Couldn\'t read that structure to look it up.'); return; }
   showAnalysisList();
   const got = await findCas(r.smiles, casStates.get(r.smiles)?.kind === 'none' || casStates.get(r.smiles)?.kind === 'error');
@@ -16363,7 +16366,9 @@ async function lookUpOnPubChem(smiles: string): Promise<void> {
 async function lookUpChosen(): Promise<void> {
   const f = chosenStructures()[0];
   if (!f) { flash(WHY.structure); return; }
-  const r = await weigh(f);
+  const { r: whole } = await weighed(f);
+  if (whole?.partial) { flash('Part of the structure is undefined (an R group or a list of elements), so there is no one compound to look up.', 6000); return; }
+  const r = whole;
   if (!r?.smiles) { flash('Couldn\'t read that structure to look it up.'); return; }
   showAnalysisList();
   await lookUpOnPubChem(r.smiles);
@@ -16452,11 +16457,7 @@ function chosenStructures(): Set<number>[] {
   return out;
 }
 
-/** A structure's formula and masses from the chemistry engine (null when it can't be worked out). */
-async function weigh(atoms: Set<number>): Promise<FragmentResult | null> {
-  return (await weighed(atoms)).r;
-}
-/** As weigh, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
+/** A structure's analysis as the Analysis panel takes it, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
 async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: FragmentResult | null; refused: boolean; ex?: AnalysisExport }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
   // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
@@ -16466,13 +16467,13 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
   const res = await chem.analyze([{ molblock: ex.molblock, map: ex.map }]).catch(() => null);
   const r = res?.results[0];
   if (!r || r.error) return { r: null, refused: !!r, ex };
-  // (a polymer's n stays the one unit here, as before)
+  // A defined polymer still supplies the one unit here.
   const w = await withUnits(ex, r);
-  return { r: !w || w.polymer ? r : w.r, refused: false, ex };
+  return { r: !w || (w.polymer && !w.r.partial) ? r : w.r, refused: false, ex };
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
-type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]> };
+type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]>; names: string[] };
 
 /**
  * A structure as the Analysis panel and Attach Descriptors weigh it: its ion text boxes in, and
@@ -16482,15 +16483,16 @@ type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [nu
  */
 function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]): AnalysisExport {
   const species = { species: placeSpecies(doc, ions, editor.measure()) };
+  const names = genericNames(f);
   const x = expandNumbered(doc, f, groups);
-  if (!x) return { ...toMolfile(doc, f, '', species), left: groups.filter((g) => g.inner.some((id) => f.has(id))) };
+  if (!x) return { ...toMolfile(doc, f, '', species), left: groups.filter((g) => g.inner.some((id) => f.has(id))), names };
   const ex = toMolfile(x.doc, x.ids, '', species);
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const at = new Map(ex.map.map((id, k) => [id, k]));
   const moved = new Map<number, [number, number]>();
   for (const [bond, [p, q]] of x.moved) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
-  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved };
+  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names };
 }
 
 /**
@@ -16500,6 +16502,7 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
  * name, CAS number and NMR) of the single unit is not offered for the molecule.
  */
 async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boolean = () => false): Promise<ReturnType<typeof withRepeats> | null> {
+  if (ex.names.length) r = { ...r, partial: true };
   if (!ex.left.length || r.error) return { r };
   const index = new Map<number, number>();
   ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
@@ -16512,7 +16515,7 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boo
     if (stale()) return null;
     const at = index.get(g.inner[0]);
     const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
-    if (unit) units.push({ text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw });
+    if (unit) units.push({ text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial });
   }
   const w = withRepeats(r, units);
   return !w.polymer && ex.left.some((g) => g.count !== null && g.count > 1) ? { r: { ...w.r, smiles: '' } } : w;
@@ -16520,7 +16523,7 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boo
 
 /** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */
 async function descriptorName(ex: AnalysisExport | undefined, r: FragmentResult | null): Promise<string | null> {
-  if (!r?.smiles || !ex) return null;
+  if (!r?.smiles || r.partial || !ex) return null;
   if (ex.generic.length) return null;
   if (!namer.ready) flash('Loading the naming engine (first time only)…', 15000);
   const s = await nameOf(r.smiles, ex.molblock).catch(() => null);
@@ -16547,22 +16550,25 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
   if (here.left()) return;
   const names = show.includes('name') ? await Promise.all(weighedAll.map((w) => descriptorName(w.ex, w.r))) : [];
   if (here.left()) return;
+  let undefinedOnly = false;
   doc.edit('Attach Descriptors', () => {
     frags.forEach((f, i) => {
       const r = weighedAll[i].r;
       if (!r) return;
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
+      // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off)
+      if (!runs.some((x) => x.text.trim())) { undefinedOnly = true; return; }
       const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: sigs[i] }, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });
   });
-  if (!made.length) { flash('Couldn\'t calculate the formula of that structure.'); return; }
+  if (!made.length) { flash(undefinedOnly ? 'Part of the structure is undefined, so it has only a formula to attach. Turn on Formula under Attached descriptors in Settings ▸ Analysis.' : 'Couldn\'t calculate the formula of that structure.', undefinedOnly ? 7000 : undefined); return; }
   editor.clearSelection();
   for (const id of made) editor.sel.captions.add(id);
   editor.changed();
-  flash('Attached the formula and masses. They follow the structure and update when it changes; choose what they show in the Style panel.', 7000);
+  flash('Attached descriptors. They follow the structure and update when it changes. Choose what they show in the Style panel.', 7000);
 }
 
 let descriptorBusy = false, descriptorAgain = false;
@@ -16603,8 +16609,17 @@ async function refreshDescriptors(): Promise<void> {
           continue;
         }
         if (!now?.attach) continue;
+        const runs = descriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name);
+        // (nothing left to show, as for a structure made undefined with Formula off: the caption keeps its
+        // last text rather than going blank, and isn't asked again until the structure changes)
+        if (!runs.some((x) => x.text.trim())) {
+          const tried = descriptorFailed.get(drawing) ?? new Map<number, string>();
+          tried.set(c.id, sig);
+          descriptorFailed.set(drawing, tried);
+          continue;
+        }
         descriptorFailed.get(drawing)?.delete(c.id);
-        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs: descriptorRuns(r, now.attach!.show ?? newDescriptors(), now.attach!.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name), attach: { ...now.attach!, sig } }));
+        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig } }));
         editor.changed();
       }
     } while (descriptorAgain);
@@ -16627,6 +16642,16 @@ function rGroupNames(ids: Set<number>): string[] {
     if (a) for (const t of anyGroupNames(a)) out.add(t);
   }
   return [...out].sort((p, q) => p.localeCompare(q, undefined, { numeric: true }));
+}
+
+/**
+ * rGroupNames and the element lists of two or more elements ([Cl, Br, I], as Expand Generic
+ * Structure takes them; [Pd] is one metal): what makes a structure stand for several compounds,
+ * with no masses of its own.
+ */
+function genericNames(ids: Set<number>): string[] {
+  const lists = new Set(genericSites(doc, ids).flatMap((s) => (s.kind === 'list' ? [s.label] : [])));
+  return [...rGroupNames(ids), ...[...lists].sort()];
 }
 
 let saidSelection = '';
@@ -16724,7 +16749,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   if (nameShown && results.some((r) => !r.error && r.smiles)) startNamerSoon();
   // measured bench values: looked up by themselves only when Settings ▸ Analysis says so (it sends the SMILES)
   // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
-  const anyGroup = (i: number) => !!rGroupNames(frags[i]).length || !!exports[i].generic.length;
+  const anyGroup = (i: number) => !!results[i].partial || !!exports[i].generic.length;
   if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
   if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
   saySelection(results);
@@ -16732,7 +16757,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   const firstAt = results.findIndex((r) => !r.error && r.formula);
   const first = firstAt >= 0 ? results[firstAt] : null;
   // its lines are the ones Settings ▸ Analysis (or the box's own settings) chose; a structure with R groups or repeat units has only its formula
-  const plain = first && !polymers[firstAt] && !rGroupNames(frags[firstAt]).length;
+  const plain = first && !polymers[firstAt] && !first.partial;
   const firstBench = first && plain ? benchOf(first) : {};
   const boxRow = (key: string) => (first && plain ? ribbonRow(key, first, adductSel.value, prefs, firstBench) : null);
   analysisBox.set(first ? {
@@ -16740,17 +16765,29 @@ async function runAnalysis(force: boolean): Promise<void> {
     rows: prefs.ribbon.lines.map(boxRow),
     simple: boxRow(prefs.ribbon.simple),
   } : null);
-  panel.innerHTML = results.map((r, i) => polymers[i] ? polymerHtml(polymers[i]!) : analysisHtml(r, i, adductSel.value, { prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS, stereo: r.error ? '' : stereoSummary(frags[i]), unknown: exports[i].unknownLabels, electrons: frags[i].size ? electronsHtml(countElectrons(doc, frags[i].values().next().value!)) : '', rGroups: rGroupNames(frags[i]), name: r.error || !r.smiles || rGroupNames(frags[i]).length ? '' : nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }), pubchem: r.error || !r.smiles ? '' : pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i), cas: r.error || !r.smiles ? undefined : casHtml(casStateOf(r.smiles), i) })).join('');
+  panel.innerHTML = results.map((r, i) => {
+    const p = polymers[i], ex = exports[i], ids = frags[i];
+    if (p) return polymerHtml(p, ex.names);
+    const lookup = !r.error && !!r.smiles && !r.partial;
+    return analysisHtml(r, i, adductSel.value, {
+      prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
+      stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
+      electrons: ids.size ? electronsHtml(countElectrons(doc, ids.values().next().value!)) : '',
+      name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
+      pubchem: lookup ? pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i) : '',
+      cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,
+    });
+  }).join('');
   if (analysisCustomize) panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR);
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);
-  nmrPanel.attach(panel, results.map((r, i) => (!nmrOn || r.error || !r.smiles || polymers[i] || rGroupNames(frags[i]).length ? null : { molblock: exports[i].molblock, map: exports[i].map })));
+  nmrPanel.attach(panel, results.map((r, i) => (!nmrOn || r.error || !r.smiles || polymers[i] || r.partial ? null : { molblock: exports[i].molblock, map: exports[i].map })));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {
     const slot = frag.querySelector('.an-nmr-slot'), nmr = frag.querySelector(':scope > details.nmr');
     if (slot && nmr) slot.replaceWith(nmr);
   }
-  void showSiCards(results.map((r, i) => (r.error || polymers[i] ? '' : r.smiles)), seq);
+  void showSiCards(results.map((r, i) => (r.error || polymers[i] || r.partial ? '' : r.smiles)), seq);
   updatePanels();
 }
 
