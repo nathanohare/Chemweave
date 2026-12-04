@@ -1,10 +1,11 @@
 // The command line's figure tools after the outside review: reversed arrows, chart titles and Word
 // figure transforms in comparisons, matching in crowded drawings, bond and step checks for Newman
-// projections and torsion charts, the dihedral asked for, and gel marker units.
+// projections and torsion charts, the dihedral asked for, gel marker units, and a settings file
+// kept when the output is a hard link to it.
 //
 // Every drawing and file here is built in the test.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
@@ -14,6 +15,7 @@ import { norm180 } from '../src/chem/newman';
 import { layoutNewman } from '../src/design/newman';
 import { addFigure } from '../src/cli/figures';
 import { compareDrawings, compareObjects, drawnObjects, type DrawnObject } from '../src/cli/compare';
+import { writeNew } from '../src/cli/files';
 import { run } from '../src/cli/main';
 import { modelInWorker } from '../src/cli/model3d-node';
 import { svgPng } from '../src/cli/png';
@@ -51,6 +53,23 @@ it('returns exit code 1 for a reversed reaction arrow', async () => {
     writeFileSync(original, arrow(false));
     writeFileSync(copy, arrow(true));
     expect(await run(['compare', original, copy])).toBe(1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('protects a hard-linked settings file when forcing an overwrite', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chemweave-output-'));
+  try {
+    const input = join(dir, 'settings.json'), alias = join(dir, 'gel.cdxml'), output = join(dir, 'output.cdxml');
+    const settings = JSON.stringify({ lanes: [{ label: 'A' }] });
+    writeFileSync(input, settings);
+    linkSync(input, alias);
+    expect(await run(['figure', 'gel', input, '-o', alias, '--force'])).toBe(1);
+    expect(readFileSync(input, 'utf8')).toBe(settings);
+    writeFileSync(output, 'old content');
+    await writeNew(output, 'new', { overwrite: true, inputs: [input] });
+    expect(readFileSync(output, 'utf8')).toBe('new');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
