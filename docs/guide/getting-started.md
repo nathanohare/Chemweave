@@ -136,23 +136,23 @@ In a canvas, the **Home** tab holds everyday essentials: **Clipboard** (Paste, C
 
 ### The toolbox on the left
 
-In a canvas, the drawing tools run down the left side: select, eraser, bonds, then text, arrows, mechanism symbols, brackets, shapes and mass fragmentation, then rings and templates. A button with a small arrow in its corner holds a set of related tools: click the corner, click the button a second time, or right-click it to see them all. Rest the mouse on any button to see its name and shortcut key. [Canvas](drawing.md) explains each tool.
+In a canvas, the **Drawing Tools** toolbox floats flush at the top left of the page: select, eraser, bonds, then text, arrows, mechanism symbols, brackets, shapes and mass fragmentation, then rings and templates. Any group on the Canvas ribbon can also be dragged onto the canvas (or popped out with **↗** or right-click ▸ **Float**) as a four-cells-wide icon toolbox, docked flush to an edge, or collapsed to a vertical-title strip. A button with a small arrow in its corner holds a set of related tools: click the corner, click the button a second time, or right-click it to see them all. Rest the mouse on any button to see its name and shortcut key. [Canvas](drawing.md) explains each tool.
 
 ### The side panel on the right
 
-The **Side Panel** changes with what you are doing. To start with it floats at the top right of the drawing, as a single row when nothing is selected, and opens when you select something. It is a toolbox like the others, so it can be docked at an edge of the window instead (see [Toolboxes](drawing.md#toolboxes)).
+The **Side Panel** holds the properties of what you are working on. To start with it floats at the top right of the drawing, as a single row when nothing is selected, and opens when you select something. It is a toolbox like the others, so it can be docked at an edge of the window instead (see [Toolboxes](drawing.md#toolboxes)).
 
 - **Style** is its main section: the style of whatever is selected (line widths, colors, fonts, fills, and the settings of a single atom or bond).
 - In a canvas, **Analysis** is also a tab of the Side Panel (click the **Analysis** box on [the ribbon](#the-ribbon) to switch straight to it), while **Warnings** stays in its box on the ribbon.
 - In a presentation or a design they are sections of the side panel, turned on with the **Warnings** and **Analysis** boxes on the ribbon's **View** tab (presentations) or **Page** tab (designs). Other sections, such as Animation and Comments beside a slide, show when they are in use.
 
-The panel's header is one row: its sections as tabs, the padlock and the **×**. With one section showing, the header names it and what is selected ("Style: 2 Captions"); with nothing selected the panel is just that row. When several sections are showing (Style, Animation and Comments beside a slide, say), click a tab to switch between them. Tabs with no room are listed under **»**.
+The panel's header is one row: its sections as tabs, the padlock and the collapse button. With one section showing, the header names it and what is selected ("Style: 2 Captions"); with nothing selected the panel is just that row. When several sections are showing (Style, Animation and Comments beside a slide, say), click a tab to switch between them. Tabs with no room are listed under **»**.
 
 - **Stack a section** so it always shows: drag its tab down into the panel (or right-click the tab ▸ **Stack Below**). It sits under the tabs with its own heading; click the heading to collapse or expand it.
 - **Reorder**: drag a tab sideways, or a stacked heading up or down. Drag a stacked heading back up to the header row to make it a tab again.
 - Each kind of tab (canvas, presentation, spreadsheet, document, design) keeps its own arrangement. **View ▸ Toolboxes ▸ Reset Toolboxes** puts it back.
 
-The **×** at the top of the panel closes it all the way to give the drawing more room (also **View ▸ Side Panel**). Each kind of tab remembers this on its own, so you can keep the panel folded in spreadsheets and open in canvases. In a window narrower than about 1,200 pixels the panel folds automatically so the drawing keeps its room, and opens again when the window is widened; **›** still opens it while the window is narrow.
+In Canvas and Design tabs, **›** at the top of the panel collapses it to a slim vertical strip flush against the right edge showing **‹** and its section names (click any section on the strip to reopen straight to it); in Document, Spreadsheet and Presentation tabs **×** closes it all the way (also **View ▸ Side Panel**). Each kind of tab remembers this on its own, so you can keep the panel folded in spreadsheets and open in canvases. In a window narrower than about 1,200 pixels the panel folds automatically so the drawing keeps its room, and opens again when the window is widened.
 
 **View ▸ Focus View** (Ctrl+Shift+F1) hides the toolboxes, the side panel and the ribbon at once, to give the page the whole window on a laptop; the same key brings them back. In Presentation, Spreadsheet, Document and Design tabs, **View ▸ Toolboxes ▸ One Column Outside Canvas** shows the toolboxes docked at the side in one narrow column.
 

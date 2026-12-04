@@ -98,6 +98,8 @@ export interface SideHooks {
   mode(): string;
   get(mode: string): SideLayout;
   set(mode: string, layout: SideLayout): void;
+  /** Expand the Side Panel when a collapsed strip button is clicked. */
+  unfold?(): void;
 }
 
 /** What sits in a heading beside its title without needing a row of its own under the tabs. */
@@ -111,6 +113,8 @@ export class SideSections {
   readonly tabs: HTMLDivElement;
   /** The » button that lists the tabs with no room. */
   readonly more: HTMLButtonElement;
+  /** Vertical section strip shown when the Side Panel is collapsed to the right edge. */
+  readonly rail: HTMLDivElement;
   private observer: MutationObserver | null = null;
   private resizes: ResizeObserver | null = null;
   private seen = new Set<string>();
@@ -120,6 +124,7 @@ export class SideSections {
   private dragged = false;
   private hiddenTabs: string[] = [];
   private tabsKey = '';
+  private railKey = '';
   private fitKey = '';
 
   constructor(private content: HTMLElement, private hooks: SideHooks) {
@@ -136,6 +141,16 @@ export class SideSections {
     this.more.setAttribute('aria-haspopup', 'menu');
     this.more.hidden = true;
     this.more.addEventListener('click', () => this.moreMenu());
+
+    this.rail = document.createElement('div');
+    this.rail.className = 'ss-rail';
+    this.rail.addEventListener('click', (e) => {
+      const btn = (e.target as Element).closest<HTMLButtonElement>('button');
+      if (!btn) return;
+      const sec = btn.dataset.sec;
+      if (sec) this.show(sec);
+      this.hooks.unfold?.();
+    });
 
     this.tabs.addEventListener('click', (e) => {
       if (this.dragged) return;
@@ -202,11 +217,13 @@ export class SideSections {
     this.refresh();
   }
 
-  /** Put the tabs in the panel's header row, after its title, with the panel's × at the end. */
+  /** Put the tabs in the panel's header row, after its title, with the panel's × at the end, and attach the collapsed rail. */
   mount(head: HTMLElement, close: HTMLElement): void {
     const title = head.querySelector('.tb-title');
     if (this.tabs.parentElement !== head) (title ?? head.firstElementChild)?.after(this.tabs, this.more);
     if (close.parentElement !== head || head.lastElementChild !== close) head.append(close);
+    const box = head.closest<HTMLElement>('.toolbox');
+    if (box && this.rail.parentElement !== box) box.append(this.rail);
     this.refresh();
   }
 
@@ -320,9 +337,39 @@ export class SideSections {
     if (want.some((s, i) => have[i] !== s)) for (const s of want) this.content.append(s);
 
     this.fillTabs(tabs, active, byId);
+    this.fillRail([...tabs, ...stacked], active, byId);
     // nothing to show under the header: the panel is its header row alone
     const body = !!want.length && want.some((s) => !(s.classList.contains('empty') && s.classList.contains('ss-tabbed')));
     this.content.closest('.toolbox')?.classList.toggle('ss-bare', !body);
+  }
+
+  private fillRail(ids: string[], active: string | null, byId: Map<string, HTMLElement>): void {
+    const items = ids.map((id) => {
+      const sec = byId.get(id)!;
+      const name = this.titleOf(sec)?.textContent?.trim() || id;
+      return { id, name };
+    });
+    const key = items.map((it) => `${it.id}:${it.name}:${it.id === active ? '1' : '0'}`).join('\n');
+    if (this.railKey === key) return;
+    this.railKey = key;
+    this.rail.replaceChildren();
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'ss-rail-open';
+    openBtn.textContent = '‹';
+    openBtn.title = 'Expand Side Panel (Ctrl+Alt+B)';
+    openBtn.setAttribute('aria-label', 'Expand Side Panel');
+    this.rail.append(openBtn);
+    for (const it of items) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `ss-rail-btn${it.id === active ? ' active' : ''}`;
+      b.dataset.sec = it.id;
+      b.textContent = it.name;
+      b.title = `Open ${it.name} in the Side Panel`;
+      b.setAttribute('aria-label', `Open ${it.name} in the Side Panel`);
+      this.rail.append(b);
+    }
   }
 
   private fillTabs(tabs: string[], active: string | null, byId: Map<string, HTMLElement>): void {

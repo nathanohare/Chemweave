@@ -3,7 +3,6 @@
 // and commands. Unlocked, a toolbox is dragged by its title to float anywhere, or to an edge of
 // the drawing to dock there. Where each one is, and what is in your own, is kept with the settings.
 
-import { isTauri } from '@tauri-apps/api/core';
 import { enter } from './motion';
 import { BOX_COLS, fullCols } from './toolbox-defaults';
 import { showContextMenu, topMenuEntry, type MenuItem } from './context-menu';
@@ -153,16 +152,11 @@ export const NOT_IN_TOOLBOX_MENU: readonly string[] = ['details', 'smart'];
 export const CONTEXT_BOXES = ['schemes', 'diagrams', 'tables', 'biopolymers', 'perspective'] as const;
 export type ContextBox = (typeof CONTEXT_BOXES)[number];
 
-/** The web version (not the desktop app). */
-function webToolboxes(): boolean {
-  try { return !isTauri(); } catch { return true; }
-}
-
 export function defaultToolboxes(): ToolboxState {
   const places: Record<string, BoxPlace> = {};
-  TOOLBOX_IDS.forEach((id, i) => { places[id] = { shown: id === 'main', dock: id === 'main' ? 'left' : 'float', x: 110 + i * 24, y: 90 + i * 64 }; });
-  // the web app's Drawing Tools float at the top left of the drawing, with no dock beside it (maintainer, 2026-11-25)
-  if (webToolboxes()) places.main = { ...places.main, dock: 'float', x: 70, y: 90, corner: 'left' };
+  TOOLBOX_IDS.forEach((id, i) => { places[id] = { shown: id === 'main', dock: 'float', x: 110 + i * 24, y: 90 + i * 64 }; });
+  // the Drawing Tools toolbox is always floating at the top left of the drawing, never docked or on the ribbon
+  places.main = { shown: true, dock: 'float', x: 0, y: 90, corner: 'left' };
   // the side panel (Style, Warnings, Analysis) is always shown, floating at the top right of the drawing to start with
   places.details = { shown: true, dock: 'float', x: 900, y: 90, corner: true };
   // the Smart Scheme species list floats beside its scheme until docked (then it is a toolbox, at the right to start with)
@@ -210,6 +204,8 @@ export function parseToolboxes(raw: unknown): ToolboxState {
       };
     }
   }
+  // Drawing Tools is always floating (older settings that docked it start floating flush at the top left)
+  if (s.places.main.dock !== 'float') s.places.main = { ...s.places.main, dock: 'float', x: 0, y: 90, corner: 'left' };
   // settings saved while the side panel started docked at the right: it floats there now, once (U4,
   // #633). Docked again after that move (sideFloats is then saved as true), it stays docked (S87)
   if (r.sideFloats !== true && s.places.details.dock === 'right') s.places.details = { ...s.places.details, dock: 'float', corner: true };
@@ -607,23 +603,35 @@ export class Toolboxes {
         this.docks[place.dock].append(f);
       }
     }
-    // the docks keep the order the toolboxes are listed in
+    // the docks keep the order the toolboxes are listed in, with floated ribbon groups after them
     const order = boxIds(st);
+    const rank = (id: string) => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
     for (const d of Object.values(this.docks)) {
       const kids = [...d.children] as HTMLElement[];
-      kids.sort((a, b) => order.indexOf(a.dataset.id!) - order.indexOf(b.dataset.id!)).forEach((k) => d.append(k));
+      kids.sort((a, b) => rank(a.dataset.id!) - rank(b.dataset.id!)).forEach((k) => d.append(k));
     }
     this.keepOnScreen();
     this.hooks.rendered?.();
   }
 
-  /** Put a floating toolbox at the top right of the drawing (where the side panel starts). */
+  /** Put a floating toolbox at the top left (Drawing Tools, flush with the edge) or top right (Side Panel). */
   private toCorner(f: HTMLElement): void {
     const w = this.workRect();
     const id = [...this.frames].find(([, g]) => g === f)?.[0];
     const left = id ? this.hooks.get().places[id]?.corner === 'left' : false;
-    f.style.left = `${left ? Math.round(w.left + 6) : Math.max(w.left, Math.round(w.right - f.offsetWidth - 6))}px`;
-    f.style.top = `${Math.round(w.top + 6)}px`;
+    const collapsedSide = id === 'details' && f.classList.contains('collapsed');
+    const leftDockW = left ? (this.docks.left?.offsetWidth ?? 0) : 0;
+    const rightDockW = !left ? (this.docks.right?.offsetWidth ?? 0) : 0;
+    f.style.left = `${left ? Math.round(w.left + leftDockW) : Math.max(w.left, Math.round(w.right - rightDockW - f.offsetWidth - (collapsedSide ? 0 : 6)))}px`;
+    f.style.top = `${Math.round(left || collapsedSide ? w.top : w.top + 6)}px`;
+  }
+
+  /** Re-place corner-anchored floating toolboxes (Drawing Tools and the Side Panel) after dock or fold changes. */
+  placeCorners(): void {
+    const st = this.hooks.get();
+    for (const [id, f] of this.frames) {
+      if (f.classList.contains('floating') && f.isConnected && f.offsetWidth && st.places[id]?.corner) this.toCorner(f);
+    }
   }
 
   /** Show or hide a toolbox (View > Toolboxes). */
@@ -813,8 +821,9 @@ export class Toolboxes {
   /** The toolbox's own menu: dock it, float it, lock it or all of them, hide it. */
   private menu(def: ToolboxDef, x: number, y: number): void {
     const st = this.hooks.get();
+    const dockChoices: MenuItem[] = def.id === 'main' ? [] : [...DOCKS.map((d) => ({ cmd: `tbx:${d}`, label: DOCK_LABEL[d] })), null];
     const items: MenuItem[] = [
-      ...DOCKS.map((d) => ({ cmd: `tbx:${d}`, label: DOCK_LABEL[d] })), null,
+      ...dockChoices,
       { cmd: 'tbx:lock', label: boxLocked(st, def.id) ? `Unlock ${def.title}` : `Lock ${def.title}` },
       { cmd: 'tbx:lock-all', label: st.locked ? 'Unlock All Toolboxes' : 'Lock All Toolboxes' },
       { cmd: 'tbx:fold', label: (this.hooks.folded?.(def.id) ?? st.places[def.id]?.collapsed) ? 'Expand' : 'Collapse' },
@@ -830,7 +839,7 @@ export class Toolboxes {
         else if (what === 'hide') this.toggle(def.id, false);
         else if (what === 'fold') this.fold(def.id);
         else if (what === 'customize') this.hooks.customize(def.id);
-        else if (DOCKS.includes(what as Dock)) {
+        else if (def.id !== 'main' && DOCKS.includes(what as Dock)) {
           const r = this.frames.get(def.id)?.getBoundingClientRect();
           this.place(def.id, what === 'float' && r ? { dock: 'float', x: Math.round(r.left + 24), y: Math.round(r.top + 24), corner: undefined } : { dock: what as Dock, corner: undefined });
         }
@@ -867,8 +876,8 @@ export class Toolboxes {
       f.style.left = `${m.clientX - dx}px`;
       f.style.top = `${m.clientY - dy}px`;
       const w = work.getBoundingClientRect();
-      // (Ctrl held: it floats wherever it is let go, even at an edge)
-      target = dropTarget(m.clientX, m.clientY, w, undefined, m.ctrlKey || m.metaKey);
+      // Drawing Tools always floats; other toolboxes dock near an edge unless Ctrl/Meta is held
+      target = id === 'main' ? 'float' : dropTarget(m.clientX, m.clientY, w, undefined, m.ctrlKey || m.metaKey);
       for (const [d, el] of Object.entries(this.docks)) el.classList.toggle('drop', d === target);
     };
     const up = (ev?: Event) => {
@@ -877,7 +886,10 @@ export class Toolboxes {
       window.removeEventListener('pointercancel', up);
       for (const el of Object.values(this.docks)) el.classList.remove('drop');
       f.classList.remove('dragging');
-      if (!moved) return;
+      if (!moved) {
+        if (f.classList.contains('collapsed') && f.classList.contains('vertical') && id !== 'details') this.fold(id, false);
+        return;
+      }
       // a drag the system cancelled: the toolbox goes back where it was
       if (ev?.type === 'pointercancel') { this.render(); return; }
       const fr = f.getBoundingClientRect();

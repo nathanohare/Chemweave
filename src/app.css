@@ -354,21 +354,26 @@ label.check { display: inline-flex; align-items: center; gap: 4px; color: var(--
 .toolbox:not(.vertical).locked:not(.floating):not(.collapsed) { flex-direction: row; align-items: stretch; }
 .toolbox:not(.vertical).locked:not(.floating):not(.collapsed) > .tb-tab { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; flex: none; width: 16px; padding-top: 2px; border-right: 1px solid var(--line); }
 .toolbox:not(.vertical).locked:not(.floating):not(.collapsed) > .tb-body { flex: 1 1 auto; min-width: 0; }
-/* folded down a side, a box is a slim strip of its buttons, the open arrow first */
-.toolbox.vertical.collapsed:not(.floating):not([data-id='details']) > .tb-head { contain: none; flex-direction: column; flex-wrap: nowrap; width: 22px; align-items: center; }
-.toolbox.vertical.collapsed:not(.floating) > .tb-head > .tb-title { display: none; }
-.toolbox.vertical.collapsed:not(.floating) > .tb-head > .tb-fold { order: -1; font-size: var(--fs-lg); }
+/* folded down a side, a box collapses to a slim strip with its expand arrow and rotated vertical title */
+.toolbox.vertical.collapsed:not(.floating):not([data-id='details']) { width: 24px; padding: 4px 2px; align-items: center; }
+.toolbox.vertical.collapsed:not(.floating):not([data-id='details']) > .tb-tab { display: none !important; }
+.toolbox.vertical.collapsed:not(.floating):not([data-id='details']) > .tb-head { contain: none; display: flex; flex-direction: column; flex-wrap: nowrap; width: 20px; align-items: center; gap: 4px; cursor: pointer; }
+.toolbox.vertical.collapsed:not(.floating):not([data-id='details']) > .tb-head > :is(.tb-grip, .tb-lock, .tb-close, .tb-dock-ribbon, .tb-info) { display: none; }
+.toolbox.vertical.collapsed:not(.floating):not([data-id='details']) > .tb-head > .tb-fold { order: -2; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-md); line-height: 1; display: inline-grid; place-items: center; }
+.toolbox.vertical.collapsed:not(.floating):not([data-id='details']) > .tb-head > .tb-fold:hover { color: var(--text); background: var(--accent-soft); }
+.toolbox.vertical.collapsed:not(.floating):not([data-id='details']) > .tb-head > .tb-title { display: block; order: -1; flex: 0 0 auto; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; overflow: visible; text-overflow: clip; font-size: var(--fs-xs); font-weight: 600; color: var(--text); line-height: 1.2; padding: 4px 0; }
 .toolbox.locked > .tb-head { cursor: default; }
+.toolbox.vertical.collapsed.locked > .tb-head { cursor: pointer; }
 .toolbox.locked:not(.floating) + .toolbox { padding-top: 6px; }
 /* docked down a side, the title bar takes the toolbox's width rather than widening it: the name on its own line */
-.toolbox.vertical:not(.floating) > .tb-head, .toolbox.floating.upright:not(.collapsed) > .tb-head { contain: inline-size; flex-wrap: wrap; row-gap: 0; }
+.toolbox.vertical:not(.floating):not(.collapsed):not(.rg-toolbox) > .tb-head, .toolbox.floating.upright:not(.collapsed) > .tb-head { contain: inline-size; flex-wrap: wrap; row-gap: 0; }
 /* older WebKit (macOS 12) ignores that containment: a head of no width of its own, stretched to the box, adds none either */
 @supports not (contain: inline-size) {
-  .toolbox.vertical:not(.floating) > .tb-head, .toolbox.floating.upright:not(.collapsed) > .tb-head { width: 0; min-width: 100%; }
+  .toolbox.vertical:not(.floating):not(.collapsed):not(.rg-toolbox) > .tb-head, .toolbox.floating.upright:not(.collapsed) > .tb-head { width: 0; min-width: 100%; }
   html:not(.touch-ui) .toolbox.toolbox.floating.upright:not(.collapsed) > .tb-head { min-width: 100%; }
   html:not(.touch-ui) .toolbox.floating.upright:not(.collapsed) { min-width: 66px; }
 }
-.toolbox.vertical:not(.floating) > .tb-head > .tb-title, .toolbox.floating.upright:not(.collapsed) > .tb-head > .tb-title { order: -1; flex-basis: 100%; white-space: normal; line-height: 1.2; }
+.toolbox.vertical:not(.floating):not(.collapsed):not(.rg-toolbox) > .tb-head > .tb-title, .toolbox.floating.upright:not(.collapsed) > .tb-head > .tb-title { order: -1; flex-basis: 100%; white-space: normal; line-height: 1.2; }
 /* two columns wide: the grip, padlock, fold and close fit on one line under the title (and still have
    their room when the box is one column wide) */
 html:not(.touch-ui) .toolbox.upright:not(.collapsed) > .tb-head { column-gap: 2px; min-width: 64px; }
@@ -4081,7 +4086,7 @@ body:not(.mode-window) .rb-tabs button.rb-context[aria-selected='true'] { backgr
    in split view */
 #structure-start, .structure-more, .structure-fold { display: none; }
 /* (the button alone doesn't keep the left dock open when every toolbox has moved off it) */
-#dock-left:not(:has(> :not(#structure-start, .structure-more, .structure-fold))) { display: none; }
+#dock-left:not(.drop):not(:has(> :not(#structure-start, .structure-more, .structure-fold))) { display: none; }
 body:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) #dock-left:has(> #structure-start) { display: flex; }
 body:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) .toolbox[data-id='main'] { display: none; }
 body:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) :is(#structure-start, .structure-more) {
@@ -4437,8 +4442,15 @@ body:is(.slides-mode, .design-mode):not(.show-warnings-pane) #warnings-section,
 body:is(.slides-mode, .design-mode):not(.show-analysis-pane) #analysis-section { display: none; }
 /* Canvas: Warnings live in the ribbon's box, while Analysis has both its ribbon summary box and its full Side Panel tab */
 body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode) #side-content > #warnings-section { display: none; }
-/* the side panel closes all the way (no strip): the button at the bottom right, View > Side Panel or Ctrl+Alt+B bring it back */
-.toolbox[data-id="details"].collapsed { display: none; }
+/* in Office modes the side panel closes all the way; in Canvas and Design it collapses to a flush vertical strip (.ss-rail) */
+.ss-rail { display: none; }
+body:is(.slides-mode, .sheet-mode, .doc-mode, .si-mode) .toolbox[data-id="details"].collapsed { display: none; }
+body:not(.slides-mode, .sheet-mode, .doc-mode, .si-mode) .toolbox[data-id="details"].collapsed { display: flex; flex-direction: column; align-items: center; width: 26px; min-width: 26px; max-width: 26px; padding: 4px 2px; border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; overflow: hidden; }
+body:not(.slides-mode, .sheet-mode, .doc-mode, .si-mode) .toolbox[data-id="details"].collapsed > :not(.ss-rail) { display: none !important; }
+body:not(.slides-mode, .sheet-mode, .doc-mode, .si-mode) .toolbox[data-id="details"].collapsed > .ss-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; }
+@media (max-width: 560px), (max-height: 360px) {
+  body:not(.slides-mode, .sheet-mode, .doc-mode, .si-mode) .toolbox[data-id="details"].collapsed { display: none; }
+}
 .dock-v > .toolbox[data-id='details'] { position: relative; }
 #status-side { display: inline-grid; place-items: center; width: 26px; height: 22px; padding: 0; margin-left: 4px; border: 1px solid transparent; background: none; color: var(--muted); }
 #status-side:hover { color: var(--text); border-color: var(--line); }
@@ -6352,6 +6364,173 @@ body:not(.one-row) .ribbon > .rb-tabs { flex-wrap: wrap; row-gap: 0; }
   footer { flex-wrap: wrap; row-gap: 0; justify-content: flex-end; }
   footer > #hint, footer #slide-zoom-range, footer > #go-buttons { display: none; }
 }
+
+/* Floatable Canvas ribbon groups, 4-cell icon toolboxes, flush overlay edge docks, and the Side Panel strip */
+.toolbox[data-id='main'].floating { padding: 3px 4px 4px; }
+.toolbox[data-id='main'].floating[style*='left: 0px'] { border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+
+/* Canvas mode: docked toolboxes sit flush to the screen edge, add no outer padding, overlay the canvas, and stack vertically */
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) :is(#dock-left, #dock-right, #dock-top, #dock-bottom) {
+  grid-area: canvas;
+  z-index: 24;
+  padding: 0;
+  gap: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  pointer-events: none;
+}
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) #dock-left { justify-self: start; align-self: stretch; flex-direction: column; flex-wrap: nowrap; align-items: flex-start; max-height: 100%; overflow-y: auto; }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) #dock-right { justify-self: end; align-self: stretch; flex-direction: column; flex-wrap: nowrap; align-items: flex-end; max-height: 100%; overflow-y: auto; }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) #dock-top { align-self: start; justify-self: stretch; flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) #dock-bottom { align-self: end; justify-self: stretch; flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) :is(#dock-left, #dock-right, #dock-top, #dock-bottom) > .toolbox {
+  pointer-events: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 3px 4px 4px;
+  margin: 0;
+  box-shadow: 0 3px 10px rgb(0 0 0 / 0.12);
+}
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) #dock-left > .toolbox { border-left: 0; border-radius: 0 var(--r-panel) var(--r-panel) 0; }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) #dock-right > .toolbox { border-right: 0; border-radius: var(--r-panel) 0 0 var(--r-panel); }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) #dock-top > .toolbox { border-top: 0; border-radius: 0 0 var(--r-panel) var(--r-panel); }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) #dock-bottom > .toolbox { border-bottom: 0; border-radius: var(--r-panel) var(--r-panel) 0 0; }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) :is(#dock-left, #dock-right) > .toolbox + .toolbox { margin-top: -1px; }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) :is(#dock-left, #dock-right, #dock-top, #dock-bottom).drop {
+  pointer-events: auto;
+  background: var(--accent-soft);
+  outline: 2px dashed var(--accent);
+  outline-offset: -3px;
+}
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) :is(#dock-left, #dock-right).drop { min-width: 42px; }
+body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode, .si-mode) :is(#dock-top, #dock-bottom).drop { min-height: 36px; }
+
+/* Ribbon group pop-out button, recall chip, and drag-return highlight */
+.canvas-ribbon .rb-group { position: relative; }
+.canvas-ribbon .rb-group > .rb-popout-btn {
+  position: absolute;
+  bottom: 1px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity var(--m-short) var(--ease-out);
+}
+.canvas-ribbon .rb-group:hover > .rb-popout-btn,
+.canvas-ribbon .rb-group > .rb-popout-btn:focus-visible { opacity: 1; }
+.canvas-ribbon .rb-group > .rb-popout-btn:hover { background: var(--accent-soft); color: var(--accent); }
+.canvas-ribbon.cr-simple .rb-group > .rb-popout-btn,
+.canvas-ribbon .rb-group.rb-folded > .rb-popout-btn,
+.canvas-ribbon .rb-group.rb-is-floated > :is(.rb-row, .rb-launch, .rb-popout-btn, .rb-fold-btn) { display: none !important; }
+.canvas-ribbon.cr-classic .rb-group:hover > .rb-label,
+.canvas-ribbon.cr-classic .rb-group:has(> .rb-launch) > .rb-label { padding: 0 14px; }
+.canvas-ribbon .rb-group > .rb-recall-chip {
+  flex: 1 1 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  margin: auto 2px;
+  padding: 0 8px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--r-control);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.canvas-ribbon .rb-group > .rb-recall-chip[hidden] { display: none; }
+.canvas-ribbon .rb-group > .rb-recall-chip:hover { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); border-style: solid; }
+#canvas-ribbon.rb-drop-return { outline: 2px dashed var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent-soft) 55%, var(--panel)); }
+
+/* Floated 4-cells-wide icon-only ribbon group toolboxes (.rg-toolbox) */
+.rg-toolbox { gap: 3px; }
+.rg-toolbox:not(.collapsed) > .tb-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 3px; min-height: 18px; }
+.rg-toolbox:not(.collapsed) > .tb-head > .tb-title { flex: 1 1 auto; font-weight: 600; color: var(--text); }
+.rg-toolbox > .tb-head > :is(.tb-dock-ribbon, .tb-fold) {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  font-size: var(--fs-sm);
+  line-height: 1;
+}
+.rg-toolbox > .tb-head > :is(.tb-dock-ribbon, .tb-fold):hover { background: var(--accent-soft); color: var(--text); }
+.rg-toolbox.collapsed > .tb-body.rg-cells { display: none !important; }
+.toolbox.rg-toolbox:not(.collapsed) > .tb-body.rg-cells,
+.toolbox.rg-toolbox.vertical:not(.collapsed) > .tb-body.rg-cells:has(> .tb-cmd) {
+  display: grid;
+  grid-template-columns: repeat(var(--rg-cols, 4), var(--tbw, 28px));
+  gap: var(--tbg, 1px);
+  width: max-content;
+  padding: 0;
+}
+.rg-toolbox .rg-cell {
+  width: var(--tbw, 28px);
+  height: var(--tbh, 28px);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-xs);
+  line-height: 1;
+  white-space: nowrap;
+}
+.rg-toolbox .rg-cell:hover { background: var(--accent-soft); border-color: var(--line); }
+.rg-toolbox .rg-cell[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.rg-toolbox .rg-cell svg { width: 18px; height: 18px; color: var(--accent); }
+
+/* Collapsed Side Panel right-edge vertical strip (.ss-rail) */
+.ss-rail-open {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-md);
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+}
+.ss-rail-open:hover { background: var(--accent-soft); color: var(--text); }
+.ss-rail-btn {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  padding: 6px 2px;
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.ss-rail-btn:hover { background: var(--accent-soft); color: var(--text); }
+.ss-rail-btn.active { color: var(--text); border-left: 2px solid var(--accent); }
 
 /* Developer ▸ Inspect Element (src/ui/ui-inspector.ts) and Annotate Window (src/ui/annotate-window.ts).
    The box-model shades follow the colors browsers use for Inspect Element (margin, border, padding,

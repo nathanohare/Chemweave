@@ -167,4 +167,27 @@ describe('the tabs in the header row', () => {
     expect(sec('anim-section').classList.contains('ss-stacked')).toBe(false);
     expect(tabs(ss)).toContain('Animation');
   });
+
+  it('builds a vertical section strip (.ss-rail) on the toolbox that expands and switches to the clicked section', () => {
+    document.body.innerHTML = `<section class="toolbox" data-id="details"><div class="tb-head"><span class="tb-grip">⋮⋮</span><span class="tb-title">Side Panel</span><button class="tb-lock"></button></div><div class="tb-body"><div id="side-content">
+      <section id="style-section"><h2>Style</h2><p>a</p></section>
+      <section id="analysis-section"><h2>Analysis</h2><p>b</p></section>
+    </div></div></section><button id="side-fold">›</button>`;
+    let layout: SideLayout = {};
+    let unfolded = 0;
+    const ss = new SideSections(document.getElementById('side-content')!, {
+      mode: () => 'drawing',
+      get: () => layout,
+      set: (_, l) => { layout = l; },
+      unfold: () => { unfolded++; },
+    });
+    ss.mount(document.querySelector('.tb-head')!, document.getElementById('side-fold')!);
+    const rail = document.querySelector<HTMLElement>('.toolbox[data-id="details"] > .ss-rail');
+    expect(rail).not.toBeNull();
+    const btns = [...rail!.querySelectorAll<HTMLButtonElement>('.ss-rail-btn')];
+    expect(btns.map((b) => b.textContent)).toEqual(['Style', 'Analysis']);
+    btns[1]!.click();
+    expect(unfolded).toBe(1);
+    expect(layout.active).toBe('analysis-section');
+  });
 });

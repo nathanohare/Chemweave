@@ -30,6 +30,7 @@ import { ICONS } from './icons';
 import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
 import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
+import { RibbonFloatManager } from './ui/ribbon-float';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
@@ -922,6 +923,8 @@ function moTemplate(cmd: string, molecule?: string): PlateData {
   return spec ? { ...plate, mo: { ...spec, labelBack: 'white' } } : plate;
 }
 
+let ribbonFloat: RibbonFloatManager | null = null;
+
 const canvasRibbon = new CanvasRibbon({
   // (a template pane's ready-made MO diagram is put on the page as MO Diagram puts its own, in one step)
   command: (cmd, arg) => {
@@ -943,6 +946,9 @@ const canvasRibbon = new CanvasRibbon({
   fontDialog: (anchor) => canvasFont?.openFontDialog?.(anchor),
   pasteMenu: (r) => pasteOptions(r),
   itemMenu: (cmd, r) => { if (cmd === 'distribute-h' || cmd === 'distribute-v') distributeMenu(r); },
+  floatGroup: (key, at) => ribbonFloat?.floatGroup(key, at),
+  returnGroup: (key) => ribbonFloat?.returnGroup(key),
+  groupMenu: (key, name, x, y) => ribbonFloat?.openRibbonGroupMenu(key, name, x, y),
 }, $('#sheet-ribbon'));
 refreshDistributeTips();
 const analysisBox = new AnalysisBox(() => openAnalysisInSidePanel());
@@ -5758,7 +5764,9 @@ function enterTab(tab: Tab, opened: boolean): void {
   applyModeColours(tab.mode, modeColours);
   for (const el of document.querySelectorAll<HTMLElement>('.slides-only')) el.hidden = !slides;
   showMasterView();
-  canvasRibbon.show(!deck && !sheet && !words && !design && !siTab);
+  const showCanvasRibbon = !deck && !sheet && !words && !design && !siTab;
+  canvasRibbon.show(showCanvasRibbon);
+  ribbonFloat?.setCanvasVisible(showCanvasRibbon);
   fileChecksKey = '';
   placeProblemsBox();
   // another tab: back to Normal view
@@ -9986,7 +9994,9 @@ function showSheetParts(): void {
   // split screen: the canvas beside a document or sheet has the keys, so the Canvas ribbon shows in place of theirs
   const canvasKeys = !!ws.pane && splitDrawing && !cellEdit;
   if (canvasKeys) for (const el of document.querySelectorAll<HTMLElement>('#doc-ribbon, #sheet-ribbon')) el.hidden = true;
-  canvasRibbon.show(ws.active.mode === 'drawing' || canvasKeys);
+  const showCanvasNow = ws.active.mode === 'drawing' || canvasKeys;
+  canvasRibbon.show(showCanvasNow);
+  ribbonFloat?.setCanvasVisible(showCanvasNow);
   // another file's tab: the File tab's page closes (its menus were for the last one), and a ribbon made since (an SI project's) gets its File tab
   if (backstage?.isOpen) backstage.close(false);
   if (menusInFile) { addFileTabs(() => openBackstage()); placeOneRow(); }
@@ -13160,7 +13170,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'toolbox-templates': () => toolboxes.toggle('templates'),
   'toolbox-colours': () => toolboxes.toggle('colours'),
   'toolbox-highlight': () => toolboxes.toggle('highlight'),
-  'toolbox-text': () => toolboxes.toggle('text'),
+  'toolbox-text': () => { if (ws.active.mode === 'drawing' && ribbonFloat) ribbonFloat.toggleGroup('home:font'); else toolboxes.toggle('text'); },
   'toolbox-guides': () => toolboxes.toggle('guides'),
   'toolbox-custom': () => toolboxes.toggle('custom'),
   'toolbox-schemes': () => { contextBoxes.byHand('schemes'); },
@@ -13175,7 +13185,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'customize-ribbon': () => ribbonEditor.open(RIBBON_OF_MODE[ws.active.mode]),
   'export-settings': () => void exportSettings(),
   'import-settings': () => void importSettingsFile(),
-  'reset-toolboxes': () => { toolboxes.reset(); flash('Toolboxes reset: Drawing Tools docked at the left, the others hidden, all open and locked.', 6000); },
+  'reset-toolboxes': () => { ribbonFloat?.resetAll(); toolboxes.reset(); flash('Toolboxes reset: Drawing Tools at the top left, the others hidden, all open and locked.', 6000); },
   'lock-toolboxes': () => { toolboxes.setLocked(!toolboxState.locked); flash(toolboxState.locked ? 'Toolboxes locked.' : 'Toolboxes unlocked: drag one by its title to an edge of the drawing to dock it, or anywhere else to float.', 6000); },
   'add-frame': () => editor.addFrame() || flash(WHY.frame),
   'fill-rings': () => {
@@ -18634,6 +18644,7 @@ const sideSections = new SideSections(sideContent, {
   mode: () => ws.active.mode,
   get: (mode) => toolboxState.sideLayout?.[mode] ?? {},
   set: (mode, layout) => { toolboxState = { ...toolboxState, sideLayout: { ...toolboxState.sideLayout, [mode]: layout } }; storeSettings(); },
+  unfold: () => { if (sideIsFolded()) command('fold-side'); },
 });
 
 /** The highlight looks as buttons: one click gives the selection that look. */
@@ -19078,9 +19089,13 @@ function tickToolboxes(): void {
 function placeSidePanel(): void {
   const folded = sideIsFolded();
   $('.toolbox[data-id="details"]')?.classList.toggle('collapsed', folded);
+  toolboxes?.placeCorners();
   const fold = sideFold();
-  fold.textContent = '×';
-  fold.title = 'Close the side panel (Ctrl+Alt+B, or the panel button at the bottom right, opens it again)';
+  const stripMode = ws.active.mode === 'drawing' || ws.active.mode === 'design';
+  fold.textContent = stripMode ? '›' : '×';
+  fold.title = stripMode
+    ? 'Collapse the side panel to a strip (Ctrl+Alt+B)'
+    : 'Close the side panel (Ctrl+Alt+B, or the panel button at the bottom right, opens it again)';
   fold.setAttribute('aria-label', fold.title);
 }
 sideFold().addEventListener('click', () => command('fold-side'));
@@ -19146,7 +19161,8 @@ function fillToolboxMenu(): void {
     have.delete(id);
     b.hidden = false;
     b.querySelector('span')!.textContent = `Toolbox: ${boxTitle(toolboxState, id, BOX_TITLES[id])}`;
-    b.setAttribute('aria-checked', String(!!toolboxState.places[id]?.shown));
+    const shown = id === 'text' && ws.active.mode === 'drawing' ? !!ribbonFloat?.isFloated('home:font') : !!toolboxState.places[id]?.shown;
+    b.setAttribute('aria-checked', String(shown));
     if (at) at.after(b); else menu.prepend(b);
     at = b;
   }
@@ -20137,9 +20153,63 @@ const textRibbonNow = () => (ws.active.mode === 'slides' ? slideText : ws.active
 // the Text Formatting toolbox is the typing bar, and so are the Canvas ribbon's Home tab's Font and
 // Paragraph groups: with either showing, the bar above the text hides (with the ribbon collapsed or on
 // another tab, it shows as before)
-CaptionEditor.barElsewhere = () => toolboxes.isShown('text') || (!canvasRibbon.el.hidden && !ribbonCollapsed() && canvasRibbon.tab === 'home');
-CaptionEditor.miniBar = () => !canvasRibbon.el.hidden && !toolboxes.isShown('text') && (ribbonCollapsed() || canvasRibbon.tab !== 'home');
-CaptionEditor.onState = () => { textRibbonNow()?.refresh(); textToolbox?.refresh(); canvasFont?.refresh(); };
+const fontFloated = () => !!ribbonFloat?.isFloated('home:font');
+CaptionEditor.barElsewhere = () => toolboxes.isShown('text') || fontFloated() || (!canvasRibbon.el.hidden && !ribbonCollapsed() && canvasRibbon.tab === 'home');
+CaptionEditor.miniBar = () => !canvasRibbon.el.hidden && !toolboxes.isShown('text') && !fontFloated() && (ribbonCollapsed() || canvasRibbon.tab !== 'home');
+CaptionEditor.onState = () => { textRibbonNow()?.refresh(); textToolbox?.refresh(); canvasFont?.refresh(); ribbonFloat?.refreshState(); };
+ribbonFloat = new RibbonFloatManager({
+  ribbonEl: () => canvasRibbon.el,
+  work: () => $('#work'),
+  command: (cmd, arg) => {
+    if (cmd === 'mo-diagram' && arg) { finishTyping(); editor.putPlateAt(moTemplate(cmd, arg), pasteCentre(), undefined, deckNow()?.size); return; }
+    command(cmd);
+  },
+  pickTool: (name) => pickTool(name),
+  hasTool: (name) => name in TOOLS,
+  icon: (it) => ('cmd' in it ? commandIcon(it.cmd) ?? RIBBON_ONLY_ICONS[it.cmd] ?? ICONS[it.cmd] : ICONS[it.tool]),
+  runFormat: (id) => {
+    chargeNote.text = '';
+    const map = (): Parameters<typeof textToolboxHooks.format>[0] | null => {
+      switch (id) {
+        case 'bold': case 'italic': case 'underline': case 'strike': case 'sub': case 'sup': case 'formula':
+          return { kind: 'toggle', key: id };
+        case 'charges': return { kind: 'charges' };
+        case 'stereo': return { kind: 'stereo' };
+        case 'grow': return { kind: 'grow', by: 1 };
+        case 'shrink': return { kind: 'grow', by: -1 };
+        case 'clear': return { kind: 'clear' };
+        case 'align-left': return { kind: 'align', j: 'left' };
+        case 'align-center': return { kind: 'align', j: 'center' };
+        case 'align-right': return { kind: 'align', j: 'right' };
+        case 'align-justify': return { kind: 'align', j: 'justify' };
+        case 'bullet': case 'number': return { kind: 'list', list: id };
+        case 'outdent': return { kind: 'indent', by: -1 };
+        case 'indent': return { kind: 'indent', by: 1 };
+        default: return null;
+      }
+    };
+    const f = map();
+    if (!f) return;
+    const ok = textToolboxHooks.format(f);
+    if (chargeNote.text) flash(chargeNote.text, 6000);
+    else if (!ok) flash('Click into some text, or select a caption or text box, first.');
+    textToolboxHooks.back();
+  },
+  isFormatActive: (id) => {
+    const s = textToolboxHooks.look();
+    if (!s) return false;
+    const st = s.style ?? {};
+    if (id === 'bold' || id === 'italic' || id === 'underline' || id === 'strike' || id === 'sub' || id === 'sup' || id === 'formula') return !!st[id];
+    if (id.startsWith('align-')) return s.align === id.slice(6);
+    if (id === 'bullet' || id === 'number') return s.list === id;
+    return false;
+  },
+  isCommandChecked: (cmd) => (cmd === 'show-roles' ? editor.showAllRoles : cmd === 'show-focal-points' ? editor.showFocal
+    : cmd === 'nmr-marks' ? document.querySelector('#analysis-section .nmr-marks')?.getAttribute('aria-pressed') === 'true' : undefined),
+  syncRibbon: (floated) => { canvasRibbon.setFloatedGroups(floated); CaptionEditor.syncActiveBar(); fitRibbons(); },
+  onLayoutChanged: () => { toolboxes.placeCorners(); fitTools(); fillToolboxMenu(); },
+});
+ribbonFloat.setCanvasVisible(!canvasRibbon.el.hidden);
 // the Smart Scheme pane: the selected scheme's species, beside it
 const smartPane = new SmartPane({
   doc: () => editor.doc,
@@ -20206,7 +20276,7 @@ const buildHint = new BuildHint({
 });
 editor.onOverlay = () => { smartPane.place(); buildHint.place(); };
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
-editor.onChange = () => { welcomeWatch?.(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); ribbonFloat?.refreshState(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)

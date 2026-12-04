@@ -7,11 +7,15 @@
 import { DIAGRAM_THUMBS } from './diagram-thumbs';
 import { closeRibbonFlyout } from './ribbon-flyout';
 
+/** How a command appears on the ribbon itself; floating the group always shows the full command set as icon cells. */
+export type RibbonSize = 'large' | 'small' | 'hidden';
+
 /** A command button (data-cmd, run as the menus run it). */
 export interface RibbonCmd {
   cmd: string;
   label: string;
   major?: boolean;
+  ribbonSize?: RibbonSize;
   tip?: string;
   /** A small ▾ on the button opens its options (CanvasRibbonHost.itemMenu). */
   menu?: boolean;
@@ -23,7 +27,7 @@ export interface RibbonCmd {
   check?: boolean;
 }
 /** A drawing tool's button. */
-export interface RibbonTool { tool: string; label: string; major?: boolean; tip?: string }
+export interface RibbonTool { tool: string; label: string; major?: boolean; ribbonSize?: RibbonSize; tip?: string }
 /** One button of the ribbon: a command or a tool. */
 export type RibbonButton = RibbonCmd | RibbonTool;
 /** What a flyout holds: buttons, a heading over the ones after it, or a line between (null). */
@@ -58,14 +62,102 @@ export interface RibbonGroup {
 }
 export interface RibbonTab { id: string; title: string; groups: RibbonGroup[]; contextual?: boolean }
 
-const c = (cmd: string, label: string, major = false): RibbonCmd => ({ cmd, label, major });
+/** Standard floated-group grid width (4 icon cells wide) and maximum cell count before splitting (24 cells = 4 × 6). */
+export const FLOAT_GRID_COLS = 4;
+export const MAX_FLOAT_CELLS = 24;
+
+const c = (cmd: string, label: string, major = false): RibbonCmd => ({ cmd, label, major, ribbonSize: major ? 'large' : 'small' });
+const h = (cmd: string, label: string, tip?: string): RibbonCmd => ({ cmd, label, ribbonSize: 'hidden', ...(tip ? { tip } : {}) });
 /** A picture in a template pane. */
-const t = (cmd: string, label: string, thumb: string, tip: string, arg?: string): RibbonCmd => ({ cmd, label, thumb, tip, ...(arg ? { arg } : {}) });
+const t = (cmd: string, label: string, thumb: string, tip: string, arg?: string): RibbonCmd => ({ cmd, label, ribbonSize: 'small', thumb, tip, ...(arg ? { arg } : {}) });
 export const isFlyout = (it: RibbonItem): it is RibbonFlyout => 'fly' in it;
 /** A command that is on or off. */
-const onOff = (cmd: string, label: string): RibbonCmd => ({ cmd, label, check: true });
-/** Every button of a group, those in its flyouts too. */
-export const buttonsOf = (g: RibbonGroup): RibbonButton[] => g.items.flatMap((it) => (isFlyout(it) ? it.items.filter((x): x is RibbonButton => !!x && !('head' in x)) : [it]));
+const onOff = (cmd: string, label: string): RibbonCmd => ({ cmd, label, ribbonSize: 'small', check: true });
+const isHiddenOnRibbon = (it: RibbonButton): boolean => it.ribbonSize === 'hidden';
+/** Every ribbon-shown button of a group, those in its flyouts too (excludes `ribbonSize: 'hidden'` toolbox-only commands). */
+export const buttonsOf = (g: RibbonGroup): RibbonButton[] =>
+  g.items.flatMap((it) => (isFlyout(it) ? it.items.filter((x): x is RibbonButton => !!x && !('head' in x) && !isHiddenOnRibbon(x)) : isHiddenOnRibbon(it) ? [] : [it]));
+
+/** Stable identifier for a Canvas ribbon group (`tabId:slug`). */
+export const groupKey = (tabId: string, name: string): string =>
+  `${tabId}:${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+
+/** One icon cell in a floated ribbon group toolbox. */
+export interface GroupFloatCell {
+  /** Command (`cmd:name`), tool (`tool:name`), or inline text action (`fmt:name`). */
+  kind: 'cmd' | 'tool' | 'fmt';
+  id: string;
+  label: string;
+  tip?: string;
+  arg?: string;
+  /** Custom inner HTML (for example FONT_LOOK glyphs) when not using a 24×24 command/tool SVG. */
+  html?: string;
+  keepsTyping?: boolean;
+}
+
+const SPECIAL_GROUP_CELLS: Record<'clipboard' | 'font' | 'paragraph' | 'favorites', readonly GroupFloatCell[]> = {
+  clipboard: [
+    { kind: 'cmd', id: 'paste', label: 'Paste', tip: 'Paste (Ctrl+V)' },
+    { kind: 'cmd', id: 'cut', label: 'Cut', tip: 'Cut (Ctrl+X)' },
+    { kind: 'cmd', id: 'copy', label: 'Copy', tip: 'Copy (Ctrl+C)' },
+    { kind: 'cmd', id: 'format-painter', label: 'Format Painter', tip: 'Format Painter (Ctrl+Shift+C)' },
+    { kind: 'cmd', id: 'paste-smiles', label: 'Paste SMILES', tip: 'Paste SMILES from clipboard' },
+    { kind: 'cmd', id: 'copy-smiles', label: 'Copy as SMILES', tip: 'Copy selected structure as SMILES' },
+    { kind: 'cmd', id: 'copy-svg', label: 'Copy as SVG', tip: 'Copy selection as SVG vector graphic' },
+    { kind: 'cmd', id: 'select-all', label: 'Select All', tip: 'Select All (Ctrl+A)' },
+  ],
+  font: [
+    { kind: 'fmt', id: 'bold', label: 'Bold', tip: 'Bold (Ctrl+B)', keepsTyping: true },
+    { kind: 'fmt', id: 'italic', label: 'Italic', tip: 'Italic (Ctrl+I)', keepsTyping: true },
+    { kind: 'fmt', id: 'underline', label: 'Underline', tip: 'Underline (Ctrl+U)', keepsTyping: true },
+    { kind: 'fmt', id: 'strike', label: 'Strikethrough', tip: 'Strikethrough', keepsTyping: true },
+    { kind: 'fmt', id: 'sub', label: 'Subscript', tip: 'Subscript (Ctrl+=)', keepsTyping: true },
+    { kind: 'fmt', id: 'sup', label: 'Superscript', tip: 'Superscript (Ctrl+Shift+=)', keepsTyping: true },
+    { kind: 'fmt', id: 'formula', label: 'Formula Style', tip: 'Formula Style (subscripts in formulas)', keepsTyping: true },
+    { kind: 'fmt', id: 'charges', label: 'Raise Charge Digits', tip: 'Raise Charge Digits (Fe2+ → Fe²⁺)', keepsTyping: true },
+    { kind: 'fmt', id: 'stereo', label: 'Stereo Italics', tip: 'Stereo Italics ((R), (S), (E), (Z))', keepsTyping: true },
+    { kind: 'fmt', id: 'grow', label: 'Increase Font Size', tip: 'Increase Font Size', keepsTyping: true },
+    { kind: 'fmt', id: 'shrink', label: 'Decrease Font Size', tip: 'Decrease Font Size', keepsTyping: true },
+    { kind: 'fmt', id: 'clear', label: 'Clear All Formatting', tip: 'Clear All Formatting', keepsTyping: true },
+  ],
+  paragraph: [
+    { kind: 'fmt', id: 'align-left', label: 'Align Left', tip: 'Align Left', keepsTyping: true },
+    { kind: 'fmt', id: 'align-center', label: 'Center', tip: 'Center', keepsTyping: true },
+    { kind: 'fmt', id: 'align-right', label: 'Align Right', tip: 'Align Right', keepsTyping: true },
+    { kind: 'fmt', id: 'align-justify', label: 'Justify', tip: 'Justify', keepsTyping: true },
+    { kind: 'fmt', id: 'bullet', label: 'Bullets', tip: 'Bullets', keepsTyping: true },
+    { kind: 'fmt', id: 'number', label: 'Numbering', tip: 'Numbering', keepsTyping: true },
+    { kind: 'fmt', id: 'outdent', label: 'Decrease Indent', tip: 'Decrease Indent (Shift+Tab)', keepsTyping: true },
+    { kind: 'fmt', id: 'indent', label: 'Increase Indent', tip: 'Increase Indent (Tab)', keepsTyping: true },
+  ],
+  favorites: [
+    { kind: 'cmd', id: 'save-favorite', label: 'Save Format as Favorite…', tip: 'Save the selection\'s style as a Format Favorite' },
+    { kind: 'cmd', id: 'favorites-dialog', label: 'Format Favorites…', tip: 'Manage and apply Format Favorites' },
+  ],
+};
+
+/** Full unified command list for `g` when floated into a 4-cell-wide toolbox (includes `ribbonSize: 'hidden'` items). */
+export function allGroupCommands(g: RibbonGroup): GroupFloatCell[] {
+  if (g.special) return [...SPECIAL_GROUP_CELLS[g.special]];
+  if (g.gallery === 'favorites') return [...SPECIAL_GROUP_CELLS.favorites];
+  const all = g.items.flatMap((it) => (isFlyout(it) ? it.items.filter((x): x is RibbonButton => !!x && !('head' in x)) : [it]));
+  return all.map((b) =>
+    'tool' in b
+      ? { kind: 'tool', id: b.tool, label: b.label, tip: b.tip ?? b.label, keepsTyping: g.keepsTyping }
+      : { kind: 'cmd', id: b.cmd, label: b.label, tip: b.tip ?? b.label, arg: b.arg, keepsTyping: g.keepsTyping },
+  );
+}
+
+/** Split an oversized group's cells into chunks of at most `maxCells` (default 24 = 4 × 6). */
+export function splitGroupCommands(title: string, cells: readonly GroupFloatCell[], maxCells = MAX_FLOAT_CELLS): { index: number; title: string; cells: GroupFloatCell[] }[] {
+  if (cells.length <= maxCells) return [{ index: 0, title, cells: [...cells] }];
+  const out: { index: number; title: string; cells: GroupFloatCell[] }[] = [];
+  for (let i = 0; i < cells.length; i += maxCells) {
+    const idx = out.length;
+    out.push({ index: idx, title: idx === 0 ? title : `${title} (${idx + 1})`, cells: cells.slice(i, i + maxCells) });
+  }
+  return out;
+}
 
 /** Fixed tabs of the Canvas ribbon (Option B): Home, Insert, Arrange, Chemistry, View. */
 export const CANVAS_TABS: RibbonTab[] = [
@@ -75,7 +167,12 @@ export const CANVAS_TABS: RibbonTab[] = [
       { name: 'Font', items: [], special: 'font' },
       { name: 'Paragraph', items: [], special: 'paragraph' },
       { name: 'Format Favorites', items: [], gallery: 'favorites' },
-      { name: 'Clean Up', items: [c('smart-clean', 'Smart Clean', true), c('number-compounds', 'Number Compounds', true)] },
+      { name: 'Clean Up', items: [
+        c('smart-clean', 'Smart Clean', true),
+        c('number-compounds', 'Number Compounds', true),
+        h('clean-up', 'Clean Up Structure'),
+        h('clean-up-reaction', 'Clean Up Reaction'),
+      ] },
     ],
   },
   {
@@ -244,7 +341,15 @@ export interface CanvasRibbonHost {
   pasteMenu(at: DOMRect): void;
   /** A button's ▾ (RibbonItem.menu): its options, under the button. */
   itemMenu?(cmd: string, at: DOMRect): void;
+  /** Undock a Canvas ribbon group (`key = tabId:slug`) into a floating toolbox, optionally at `(x, y)`. */
+  floatGroup?(key: string, at?: { x: number; y: number }): void;
+  /** Return a floated Canvas ribbon group (`key = tabId:slug`) back to its ribbon slot. */
+  returnGroup?(key: string): void;
+  /** Right-click context menu on a Canvas ribbon group (`key`, `name`, pointer coordinates). */
+  groupMenu?(key: string, name: string, x: number, y: number): void;
 }
+
+const POPOUT_SVG = '<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5h5v5M9.5 2.5l-6 6"/></svg>';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
 
@@ -314,6 +419,18 @@ export class CanvasRibbon {
     place.before(this.el);
     // the buttons run the same commands as the menus, or pick their tool
     this.el.addEventListener('click', (e) => {
+      const pop = (e.target as HTMLElement).closest<HTMLButtonElement>('button.rb-popout-btn');
+      if (pop && this.el.contains(pop) && pop.dataset.rgKey) {
+        e.stopPropagation();
+        host.floatGroup?.(pop.dataset.rgKey);
+        return;
+      }
+      const recall = (e.target as HTMLElement).closest<HTMLButtonElement>('button.rb-recall-chip');
+      if (recall && this.el.contains(recall) && recall.dataset.rgKey) {
+        e.stopPropagation();
+        host.returnGroup?.(recall.dataset.rgKey);
+        return;
+      }
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-cmd], button[data-cr-tool]');
       if (!b || !this.el.contains(b)) return;
       if (b.classList.contains('rb-launch') && b.dataset.cmd === 'font-dialog' && host.fontDialog) {
@@ -329,6 +446,16 @@ export class CanvasRibbon {
       if (b.dataset.crTool) host.pickTool(b.dataset.crTool);
       else if (b.dataset.cmd && !b.closest('.cr-body-end, .cr-tab-end')) host.command(b.dataset.cmd, b.dataset.arg);
     });
+    // right-click on a ribbon group (its label, frame, or recall chip) offers Float / Return to Ribbon
+    this.el.addEventListener('contextmenu', (e) => {
+      if (!host.groupMenu) return;
+      if ((e.target as HTMLElement).closest('button[data-cmd], button[data-cr-tool], input, select, .rb-fly-menu')) return;
+      const gEl = (e.target as HTMLElement).closest<HTMLElement>('.rb-group[data-rg-key]');
+      if (!gEl || !this.el.contains(gEl)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      host.groupMenu(gEl.dataset.rgKey!, gEl.dataset.rgName ?? 'Group', e.clientX, e.clientY);
+    });
   }
 
   private panel(tab: RibbonTab): HTMLDivElement {
@@ -339,12 +466,15 @@ export class CanvasRibbon {
     p.setAttribute('role', 'tabpanel');
     const text: Partial<Record<'font' | 'paragraph', HTMLElement>> = {};
     for (const g of tab.groups) {
-      const items = g.items.filter((it) => !('tool' in it) || this.host.hasTool(it.tool));
-      if (!items.length && !g.gallery && !g.special) continue;
+      const visibleItems = g.items.filter((it) => (isFlyout(it) || !isHiddenOnRibbon(it)) && (!('tool' in it) || this.host.hasTool(it.tool)));
+      if (!visibleItems.length && !g.gallery && !g.special) continue;
+      const key = groupKey(tab.id, g.name);
       const group = document.createElement('div');
       group.className = 'rb-group';
+      group.dataset.rgKey = key;
+      group.dataset.rgName = g.name;
       if (g.name === 'Look Up') group.classList.add('rb-open-last');
-      if (g.items.length && g.items.every(isFlyout)) group.classList.add('rb-fold-late');
+      if (visibleItems.length && visibleItems.every(isFlyout)) group.classList.add('rb-fold-late');
       if (g.keepsTyping) {
         group.dataset.keepsTyping = '';
         group.addEventListener('mousedown', (e) => {
@@ -366,11 +496,54 @@ export class CanvasRibbon {
         host.dataset.favoritesGallery = '';
         row.append(host);
       }
-      for (const it of items) row.append(isFlyout(it) ? this.flyout(it) : this.button(it));
+      for (const it of visibleItems) row.append(isFlyout(it) ? this.flyout(it) : this.button(it));
+
+      const recall = document.createElement('button');
+      recall.type = 'button';
+      recall.className = 'rb-recall-chip';
+      recall.dataset.rgKey = key;
+      recall.hidden = true;
+      recall.title = `Return ${g.name} to the ribbon`;
+      recall.setAttribute('aria-label', `Return ${g.name} to the ribbon`);
+      recall.innerHTML = `<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 9.5h-5v-5M2.5 9.5l6-6"/></svg><span>${esc(g.name)}</span>`;
+
       const label = document.createElement('div');
       label.className = 'rb-label';
       label.textContent = g.name;
-      group.append(row, label);
+      label.title = `Drag ${g.name} onto the canvas to float it as a toolbox (or right-click ▸ Float)`;
+
+      const popBtn = document.createElement('button');
+      popBtn.type = 'button';
+      popBtn.className = 'rb-popout-btn';
+      popBtn.dataset.rgKey = key;
+      popBtn.title = `Float ${g.name} as a toolbox`;
+      popBtn.setAttribute('aria-label', `Float ${g.name}`);
+      popBtn.innerHTML = POPOUT_SVG;
+
+      group.append(row, recall, label, popBtn);
+      // dragging the group label (or group background) onto the canvas undocks the group into a floating toolbox
+      group.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || !this.host.floatGroup || group.classList.contains('rb-is-floated')) return;
+        if ((e.target as HTMLElement).closest('button, input, select, label, .rb-fly-menu')) return;
+        const startX = e.clientX, startY = e.clientY;
+        const move = (ev: PointerEvent) => {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 8) return;
+          const rr = this.el.getBoundingClientRect();
+          if (ev.clientY > rr.bottom + 8) {
+            cleanup();
+            this.host.floatGroup?.(key, { x: Math.max(8, ev.clientX - 56), y: Math.max(Math.round(rr.bottom + 6), ev.clientY - 12) });
+          }
+        };
+        const cleanup = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', cleanup);
+          window.removeEventListener('pointercancel', cleanup);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', cleanup);
+        window.addEventListener('pointercancel', cleanup);
+      });
+
       // the Font group's ⬊ launcher opens the Canvas Font dialog (Strikethrough, Raise Charge Digits, Stereo Italics, Indents, Spacing)
       if (g.special === 'font') {
         const launch = document.createElement('button');
@@ -598,5 +771,16 @@ export class CanvasRibbon {
     // (the Analysis summary box stays at the right end of whichever tab is open)
     this.panels.get(id)!.append(this.bodyEnd);
     this.el.dispatchEvent(new CustomEvent('cr-tab', { detail: id }));
+  }
+
+  /** Sync which Canvas ribbon groups are currently floated out as toolboxes (showing their recall chips). */
+  setFloatedGroups(floated: ReadonlySet<string>): void {
+    for (const g of this.el.querySelectorAll<HTMLElement>('.rb-group[data-rg-key]')) {
+      const key = g.dataset.rgKey!;
+      const isOut = floated.has(key);
+      g.classList.toggle('rb-is-floated', isOut);
+      const recall = g.querySelector<HTMLElement>(':scope > .rb-recall-chip');
+      if (recall) recall.hidden = !isOut;
+    }
   }
 }

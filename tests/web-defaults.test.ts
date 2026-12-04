@@ -47,27 +47,27 @@ describe('the web version\'s defaults', () => {
 });
 
 describe('the web version\'s Drawing Tools', () => {
-  it('start floating at the top left of the drawing, with no dock beside them', async () => {
+  it('start floating flush at the top left of the drawing, with no dock beside them', async () => {
     const { parseSettings } = await import('../src/settings');
     const s = parseSettings('{}');
-    expect(s.toolboxes.places.main).toMatchObject({ shown: true, dock: 'float', corner: 'left' });
+    expect(s.toolboxes.places.main).toMatchObject({ shown: true, dock: 'float', x: 0, corner: 'left' });
   });
 
-  it('move there once from the dock where they used to start; after that, wherever they are put stays', async () => {
+  it('always float (never dock to an edge), while keeping any chosen floating coordinates', async () => {
     const { parseSettings, settingsText } = await import('../src/settings');
     const docked = { toolboxes: { places: { main: { shown: true, dock: 'left', x: 0, y: 0 } } } };
     const moved = parseSettings(JSON.stringify({ ...docked, webLook: 1 }));
     expect(moved.toolboxes.places.main).toMatchObject({ dock: 'float', corner: 'left' });
-    // docked again by hand: saved with the mark, it stays docked
-    moved.toolboxes.places.main = { ...moved.toolboxes.places.main, dock: 'left', corner: undefined };
-    expect(parseSettings(settingsText(moved)).toolboxes.places.main.dock).toBe('left');
-    // (one put somewhere else, such as the top, was a choice: it stays)
-    expect(parseSettings(JSON.stringify({ toolboxes: { places: { main: { shown: true, dock: 'top', x: 0, y: 0 } } } })).toolboxes.places.main.dock).toBe('top');
+    // moved onto the canvas by hand: its floating coordinates stay across reloads
+    moved.toolboxes.places.main = { ...moved.toolboxes.places.main, dock: 'float', x: 140, y: 180, corner: undefined };
+    expect(parseSettings(settingsText(moved)).toolboxes.places.main).toMatchObject({ dock: 'float', x: 140, y: 180 });
+    // an older settings file that saved dock: 'top' or 'left' migrates cleanly to floating
+    expect(parseSettings(JSON.stringify({ toolboxes: { places: { main: { shown: true, dock: 'top', x: 0, y: 0 } } } })).toolboxes.places.main.dock).toBe('float');
   });
-  it('stays docked by hand after a reload: the app saves the mark it reads (review of #781: it saved 1, so the move ran on every start)', async () => {
+  it('saves WEB_LOOK in main.ts so saved preferences are never re-migrated on start (review of #781)', async () => {
     const { parseSettings, WEB_LOOK } = await import('../src/settings');
-    const docked = { toolboxes: { places: { main: { shown: true, dock: 'left', x: 0, y: 0 } } } };
-    expect(parseSettings(JSON.stringify({ ...docked, webLook: WEB_LOOK })).toolboxes.places.main.dock).toBe('left');
+    const customFloat = { toolboxes: { places: { main: { shown: true, dock: 'float', x: 220, y: 160 } } } };
+    expect(parseSettings(JSON.stringify({ ...customFloat, webLook: WEB_LOOK })).toolboxes.places.main).toMatchObject({ dock: 'float', x: 220, y: 160 });
     // main.ts writes the settings file itself (currentSettings): it must save WEB_LOOK, never a number of its own
     const { readFileSync } = await import('node:fs');
     const main = readFileSync('src/main.ts', 'utf8');
@@ -77,7 +77,7 @@ describe('the web version\'s Drawing Tools', () => {
 });
 
 describe('the desktop app\'s defaults', () => {
-  it('start in Dark Gray with the Classic ribbon', async () => {
+  it('start in Dark Gray with the Classic ribbon and floating Drawing Tools', async () => {
     vi.resetModules();
     vi.doMock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: async () => null }));
     const { parseSettings } = await import('../src/settings');
@@ -87,9 +87,9 @@ describe('the desktop app\'s defaults', () => {
     // the desktop app keeps its menu bar
     expect(s.menusInFile).toBe(false);
     expect(parseSettings(JSON.stringify({ menusInFile: true })).menusInFile).toBe(true);
-    // the Drawing Tools stay docked at the left, and saved ones are never moved
-    expect(s.toolboxes.places.main).toMatchObject({ dock: 'left' });
-    expect(parseSettings(JSON.stringify({ toolboxes: { places: { main: { shown: true, dock: 'left', x: 0, y: 0 } } } })).toolboxes.places.main.dock).toBe('left');
+    // Drawing Tools always floats at the top left in both desktop and web
+    expect(s.toolboxes.places.main).toMatchObject({ dock: 'float', x: 0, corner: 'left' });
+    expect(parseSettings(JSON.stringify({ toolboxes: { places: { main: { shown: true, dock: 'left', x: 0, y: 0 } } } })).toolboxes.places.main.dock).toBe('float');
     // the desktop app's saved choices are never moved
     const kept = parseSettings(JSON.stringify({ appTheme: 'light', canvasRibbon: 'classic' }));
     expect(kept.appTheme).toBe('light');
