@@ -49,9 +49,13 @@ export function guessPastedType(c: SiCompound, fluorinated = false): SpectrumTyp
   return 'Other';
 }
 
-/** Whether a formula ("C8H9FO") has fluorine: an F not followed by a small letter (Fe, Fr… aren't). */
+/**
+ * Whether a formula ("C8H9FO") has ¹⁹F: an F not followed by a small letter (Fe, Fr… aren't), as
+ * found in nature (all ¹⁹F) or labeled [19F]; an [18F] label is another nucleus.
+ */
 export function hasFluorine(formula: string): boolean {
-  return /F(?![a-z])/.test(formula);
+  // (Hill formulas write a label in brackets: C6H5[18F])
+  return /F(?![a-z])/.test(formula.replace(/\[(\d+)F\]/g, (_: string, mass: string) => (mass === '19' ? 'F' : '')));
 }
 
 /** What was kept, in one plain line (shown after the paste). */
