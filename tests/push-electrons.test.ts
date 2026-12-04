@@ -207,6 +207,25 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(onBr.length).toBe(1);
   });
 
+  it('keeps lone pairs drawn as bars, and draws the new ones as bars too (coordinators #589)', () => {
+    const { doc, o, c, br } = sn2();
+    doc.edit('pairs', () => {
+      for (const [dx, dy] of [[-0.3, 0], [0, -0.3], [0, 0.3]]) {
+        const x = 100 + dx * L, y = 100 + dy * L;
+        doc.addShape({ kind: 'symbol', symbol: 'LonePairBar', x1: x - 1.12, y1: y, x2: x + 1.12, y2: y });
+      }
+    });
+    push(doc, atom(o), atom(c));
+    push(doc, bond(doc, c, br), atom(br));
+    const { out, errors } = run(doc);
+    expect(errors).toEqual([]);
+    const bars = [...out.shapes.values()].filter((s) => s.symbol === 'LonePairBar');
+    const centre = (s: { x1: number; y1: number; x2: number; y2: number }) => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
+    expect(bars.filter((s) => dist(centre(s), out.atoms.get(o)!) < 0.6 * L)).toHaveLength(2);
+    expect(bars.filter((s) => dist(centre(s), out.atoms.get(br)!) < 0.7 * L)).toHaveLength(1);
+    expect([...out.shapes.values()].some((s) => s.symbol === 'LonePair')).toBe(false);
+  });
+
   /** Lone pairs drawn round an atom, `spots` in bond lengths from it. */
   function drawPairs(doc: Doc, id: number, spots: number[][]) {
     const a = doc.atoms.get(id)!;

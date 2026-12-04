@@ -294,7 +294,12 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   out.style = { ...doc.style };
   const L = doc.style.bondLength;
   const symbols = symbolsByAtom(doc, atoms);
-  const showsPairs = [...symbols.values()].some((l) => l.some((s) => s.symbol === 'LonePair'));
+  // (lone pairs drawn as two dots or as bars: the product's are drawn the way the step's are, bars
+  // when every one drawn is a bar)
+  const isPair = (s: Shape) => s.symbol === 'LonePair' || s.symbol === 'LonePairBar';
+  const drawnPairs = [...symbols.values()].flatMap((l) => l.filter(isPair));
+  const showsPairs = drawnPairs.length > 0;
+  const pairLook: 'LonePair' | 'LonePairBar' = showsPairs && drawnPairs.every((s) => s.symbol === 'LonePairBar') ? 'LonePairBar' : 'LonePair';
   let maxId = 0;
   for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of doc[k].keys()) maxId = Math.max(maxId, id);
   out.reserveIds(maxId);
@@ -377,7 +382,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const list = symbols.get(id) ?? [];
       const was = doc.atoms.get(id)!, now = out.atoms.get(id)!;
       const x = reading.after.get(id);
-      const pairs = list.filter((s) => s.symbol === 'LonePair');
+      const pairs = list.filter(isPair);
       if (!x) {
         // unchanged: the same symbols, where they were round it (turned with its structure)
         const ang = turned.get(id) ?? 0;
@@ -404,12 +409,13 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const nPairs = pairs.length || (showsPairs && dnA > 0) ? Math.max(0, Math.floor(drawn / 2)) : 0;
       const circle = now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
       const taken: Vec[] = [];
-      const put = (kind: 'LonePair' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number) => {
+      const put = (kind: 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number) => {
         const { dir, at } = symbolSpot(out, pm, id, taken, size);
         taken.push(at);
         const n = perp(dir);
-        const half = kind === 'LonePair' ? 1.12 : kind === 'Electron' ? 0 : size / 2;
-        const box = kind === 'LonePair'
+        const two = kind === 'LonePair' || kind === 'LonePairBar';
+        const half = two ? 1.12 : kind === 'Electron' ? 0 : size / 2;
+        const box = two
           ? { x1: at.x - n.x * half, y1: at.y - n.y * half, x2: at.x + n.x * half, y2: at.y + n.y * half }
           : { x1: at.x - half, y1: at.y - half, x2: at.x + half, y2: at.y + half };
         // stuck to its atom, so it can be picked and moves with it
@@ -418,7 +424,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         if (pin) out.updateShape(sh.id, { pin });
       };
       if (circle) put(circle, 4.5);
-      for (let i = 0; i < nPairs; i++) put('LonePair', 2.6);
+      for (let i = 0; i < nPairs; i++) put(pairLook, 2.6);
       for (let i = 0; i < nDots; i++) put('Electron', 1.4);
     }
   });

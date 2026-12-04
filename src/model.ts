@@ -292,6 +292,26 @@ function ringNH(doc: Doc, start: number): Map<number, boolean> {
 }
 
 /**
+ * Whether the aromatic ring system holding `start` (atoms joined by 1½ bonds in rings) is all plain
+ * carbons, and an odd number of them: one of them then has no double bond in a Kekulé structure.
+ */
+function oddCarbonSystem(doc: Doc, start: number): boolean {
+  const atoms = [start];
+  const seen = new Set(atoms);
+  for (let k = 0; k < atoms.length; k++) {
+    const a = doc.atoms.get(atoms[k]);
+    if (!a || a.z !== 6 || a.label) return false;
+    for (const bid of doc.adj.get(atoms[k]) ?? []) {
+      if (!aromaticBondInRing(doc, bid)) continue;
+      const b = doc.bonds.get(bid)!;
+      const o = b.a1 === atoms[k] ? b.a2 : b.a1;
+      if (!seen.has(o)) { seen.add(o); atoms.push(o); }
+    }
+  }
+  return atoms.length % 2 === 1;
+}
+
+/**
  * Does a label stand for a metal? A label read as a group is one when the atom it is bonded by is
  * a metal (PdCl2, SnBu3, Ti(OiPr)3), or when the metal written first is in it (L2PdCl2, Cs2CO3,
  * LiNMe2); not when its text only starts like one: PtBu2 is a P with two tert-butyls, NiPr2 an N
@@ -2829,6 +2849,12 @@ export class Doc {
     // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
     // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
     else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
+    // and a ring C⁻ or C⁺ between two aromatic bonds with nothing else on it, in a ring system of
+    // an odd number of carbons (cyclopentadienide's, tropylium's, indenide's), is the atom left
+    // without a double bond in its Kekulé structures: its bonds count as single, so it keeps its H
+    // (C₅H₅⁻, C₇H₇⁺), as the molfile writer draws it. In an even system (a phenyl anion, C₆H₅⁻)
+    // it takes a double bond and has no H, as before.
+    else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && a.z === 6 && Math.abs(a.charge) === 1 && oddCarbonSystem(this, atomId)) own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
       const room = metalBondRoom(a.z, own, a.charge, rad);
       if (room !== undefined) toMetal = Math.min(toMetal, room);
