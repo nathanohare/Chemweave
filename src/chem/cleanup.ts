@@ -269,7 +269,7 @@ export function looksTangled(doc: Doc, f: Set<number>): boolean {
 export interface CleanUpOption {
   pos: Map<number, Vec>;
   displays: Map<number, BondDisplay>;
-  /** What it is, for the Clean Up Options window ("Best fit", "Layout 2", "Turned 30° left"…). */
+  /** What it is, for the Clean Up Options window ("Best fit", "Layout 2", "Rotated 30° left"…). */
   label: string;
   /** The stereo bonds among them, turned over in a mirror image (see mirrorRule). */
   stereo?: Set<number>;
@@ -284,8 +284,8 @@ export interface CleanUpOption {
 }
 
 const CLEAN_UP_TURNS = [
-  { deg: 30, mirror: false, label: 'Turned 30° left' },
-  { deg: -30, mirror: false, label: 'Turned 30° right' },
+  { deg: 30, mirror: false, label: 'Rotated 30° left' },
+  { deg: -30, mirror: false, label: 'Rotated 30° right' },
   { deg: 0, mirror: true, label: 'Flipped left to right' },
   { deg: 180, mirror: true, label: 'Flipped top to bottom' },
 ];
