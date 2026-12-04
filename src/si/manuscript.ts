@@ -14,7 +14,7 @@ import { bookmarksOf } from '../document/bookmarks';
 import { COMPOUND, OBJECT_CHAR, fieldTexts, nextObjectId, type DocObject, type DocText, type SiFieldWhat } from '../document/document';
 import type { TableCell, TextRun } from '../model';
 import type { SiTarget } from './compile-doc';
-import { valuesOf, compoundName, type SiProject } from './project';
+import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
 import { partText } from './fields';
 import * as C from './ms-check';
 import { isQuant, isRacemic } from './ms-parse';
@@ -711,14 +711,16 @@ export function siDataOf(p: SiProject): Map<string, SiData> {
   const part = (v: unknown, k: string): string => (v && typeof v === 'object' && !Array.isArray(v) ? partText((v as Record<string, unknown>)[k]).trim() : '');
   for (const c of p.compounds) {
     const v = valuesOf(c);
+    // (only fields on the compound's page: one taken off isn't in the SI, so there is nothing to compare)
+    const on = new Set(fieldKeys(c));
     const d: SiData = {};
-    const y = part(v.yield, 'percent');
+    const y = on.has('yield') ? part(v.yield, 'percent') : '';
     if (y) d.yield = y;
-    const ee = part(v.ee, 'value');
+    const ee = on.has('ee') ? part(v.ee, 'value') : '';
     if (ee) d.ee = ee;
-    const dr = part(v.dr, 'value');
+    const dr = on.has('dr') ? part(v.dr, 'value') : '';
     if (dr) d.dr = dr;
-    const name = compoundName(c);
+    const name = printedName(c);
     if (name) d.name = name;
     out.set(c.id, d);
   }

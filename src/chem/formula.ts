@@ -3,12 +3,12 @@
 import { SYMBOLS } from './elements';
 
 /** Hill-order formula (carbon, hydrogen, then alphabetical; alphabetical if no carbon) and net charge. */
-export function formulaFromJson(json: string | { defaults?: { atom?: { z?: number; impHs?: number } }; molecules: { atoms: { z?: number }[] }[] }): { formula: string; charge: number } {
+export function formulaFromJson(json: string | { defaults?: { atom?: { z?: number; impHs?: number } }; molecules: { atoms: { z?: number }[] }[] }): { formula: string; charge: number; labeled: boolean } {
   const j = typeof json === 'string' ? JSON.parse(json) : json;
   const defs = j.defaults?.atom ?? {};
   const mol = j.molecules[0];
   const counts = new Map<string, number>();
-  let charge = 0;
+  let charge = 0, labeled = false;
   const bump = (s: string, n: number) => counts.set(s, (counts.get(s) ?? 0) + n);
   for (const a of mol.atoms) {
     const z = a.z ?? defs.z ?? 6;
@@ -16,6 +16,8 @@ export function formulaFromJson(json: string | { defaults?: { atom?: { z?: numbe
     charge += a.chg ?? 0;
     if (h) bump('H', h);
     if (z === 0) continue; // R groups and other "any atom" labels are left out
+    // an atom with a mass number ([13C]) other than D, which the formula already tells apart
+    if (a.isotope && !(z === 1 && a.isotope === 2)) labeled = true;
     bump(z === 1 && a.isotope === 2 ? 'D' : SYMBOLS[z] ?? '?', 1);
   }
   const keys = [...counts.keys()];
@@ -29,7 +31,7 @@ export function formulaFromJson(json: string | { defaults?: { atom?: { z?: numbe
   });
   let formula = keys.map((k) => k + (counts.get(k)! > 1 ? counts.get(k) : '')).join('');
   if (charge) formula += chargeText(charge);
-  return { formula, charge };
+  return { formula, charge, labeled };
 }
 
 /**
