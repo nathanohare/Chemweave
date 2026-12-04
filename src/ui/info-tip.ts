@@ -19,8 +19,10 @@ function clearTimers(): void {
 }
 
 /** Whether the "i" is still on screen: not removed, hidden, or inside a panel folded away by CSS. */
+// (inert: shut behind the File view; visibility hidden counts too, as on the ribbon behind File)
 const anchorShown = (icon: HTMLElement): boolean =>
-  icon.isConnected && !icon.closest('[hidden]') && (typeof icon.checkVisibility !== 'function' || icon.checkVisibility());
+  icon.isConnected && !icon.closest('[hidden], [inert]')
+  && (typeof icon.checkVisibility !== 'function' || icon.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true } as CheckVisibilityOptions));
 
 export function closeTip(): void {
   clearTimers();
@@ -40,6 +42,8 @@ function outside(e: Event): void {
 
 function onKey(e: KeyboardEvent): void {
   if (e.key === 'Escape' && open) {
+    // (a tip whose "i" has gone lets the key through to whatever is on screen now)
+    if (!anchorShown(open.icon)) { closeTip(); return; }
     e.stopPropagation();
     e.preventDefault();
     closeTip();
@@ -70,7 +74,8 @@ function placeTip(icon: HTMLElement, pinned: boolean): void {
   open = { icon, pop, pinned };
   // the tip goes when its "i" does: a section switched, a panel closed or folded, a window closed
   anchorObserver = new MutationObserver(() => { if (!anchorShown(icon)) closeTip(); });
-  anchorObserver.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style', 'open'] });
+  // (the whole page: a window removed without closing takes its "i" with it)
+  anchorObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'inert', 'class', 'style', 'open'] });
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', onKey, true);
 }

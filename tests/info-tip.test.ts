@@ -184,4 +184,33 @@ describe('info tips', () => {
     expect(d.querySelector('.info-pop')).toBeNull();
     d.remove();
   });
+  it('a pinned tip closes when the File view shuts the page behind it', async () => {
+    const pane = document.createElement('div');
+    pane.innerHTML = '<h3>Analysis</h3>';
+    document.body.append(pane);
+    const i = addInfo(pane.querySelector('h3'), 'What the selection contains.')!;
+    i.click();
+    expect(document.querySelector('.info-pop')).not.toBeNull();
+    pane.setAttribute('inert', '');
+    await Promise.resolve();
+    expect(document.querySelector('.info-pop')).toBeNull();
+    expect(i.getAttribute('aria-expanded')).toBe('false');
+    pane.remove();
+  });
+
+  it('a pinned tip closes when its window is removed without closing', async () => {
+    const d = document.createElement('dialog');
+    d.innerHTML = '<h3>Margins</h3>';
+    document.body.append(d);
+    d.showModal();
+    const i = addInfo(d.querySelector('h3'), 'Space around the page.')!;
+    i.click();
+    d.remove();
+    await Promise.resolve();
+    expect(i.getAttribute('aria-expanded')).toBe('false');
+    // (Escape is no longer held by a tip that has gone)
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    document.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(false);
+  });
 });
