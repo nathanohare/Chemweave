@@ -105,20 +105,14 @@ export function isGenericLabel(label: string): boolean {
   return !!m && m[0] === label;
 }
 
-/** Whether the label spells the atom's own element, as with Ar made by Text to Atom. */
-export function isElementLabel(a: { label?: string | null; group?: string; z?: number }): boolean {
-  return !!a.label && !a.group && a.z !== undefined && a.label === SYMBOLS[a.z];
-}
-
 /**
  * The groups that could be anything in an atom's label, for the Analysis panel: R, R1 or Ar in
  * OR1 or OAr (#366). A contracted label stands for its own group whatever its name reads as, so it
  * counts, by its whole label, only when that group has a wildcard atom in it (O* contracted as OR1).
  */
-export function anyGroupNames(a: { label: string | null; group?: string; z?: number }): string[] {
+export function anyGroupNames(a: { label: string | null; group?: string }): string[] {
   if (!a.label) return [];
   if (a.group) return a.group.includes('*') ? [a.label] : [];
-  if (isElementLabel(a)) return [];
   if (isGenericLabel(a.label)) return [a.label];
   return tokenize(a.label).filter((t) => t.kind === 'generic' || (t.kind === 'nick' && isGenericLabel(t.text))).map((t) => t.text);
 }
