@@ -98,6 +98,19 @@ export function formulaRuns(formula: string): Run[] {
 }
 
 /**
+ * The ion's formula after "calcd for", as Project Settings ▸ Output ▸ HRMS formula says: "plain"
+ * C₁₂H₁₂N, "charge" C₁₂H₁₂N⁺ or "brackets" [C₁₂H₁₂N]⁺, the charge as superscript with the radical
+ * dot of [M]⁺• kept (C₈H₁₀O⁺•). Plain when the adduct can't be read.
+ */
+export function ionFormulaRuns(formula: string, adduct: { charge: number; radical: boolean } | null, style: string): Run[] {
+  const runs = formulaRuns(formula);
+  if ((style !== 'charge' && style !== 'brackets') || !adduct?.charge) return runs;
+  const z = adduct.charge;
+  const charge = (Math.abs(z) > 1 ? String(Math.abs(z)) : '') + (z > 0 ? '+' : '−') + (adduct.radical ? '•' : '');
+  return mergeRuns([...(style === 'brackets' ? [R('['), ...runs, R(']')] : runs), R(charge, { valign: 'super' })]);
+}
+
+/**
  * An adduct like "[M+H]+" or "[M]+." with the charge as superscript (the radical as •). Atom counts
  * in the brackets are subscripted ([M+NH4]⁺ → NH₄, [M−BF4]⁺ → BF₄); a number of molecules or pieces
  * is not ([2M+Na]⁺, [M+2H]²⁺, [M−2Br]²⁺), as SI Assistant's charge_runs.

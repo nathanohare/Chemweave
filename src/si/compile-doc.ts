@@ -20,7 +20,7 @@ import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { CITE, MENTION, parseMarkup, citationsOf, type Paragraph, type Run } from './markup';
-import { fieldKeys, valuesOf, compoundName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
+import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
 import { fieldDef, partText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
@@ -1008,7 +1008,7 @@ class Compiler {
     const placed = st && st.float ? st : null;
     if (placed?.top === 'title') this.pendingFloat = { o: placed.o, compound: c.id };
     this.para(block.title, { style: this.compoundStyle(level, this.lists.compounds), marks: [compoundBookmark(c.id)] }, where);
-    this.targets.push({ key: c.id, kind: 'compound', label: id, caption: name, mark: compoundBookmark(c.id) });
+    this.targets.push({ key: c.id, kind: 'compound', label: id, caption: printedName(c), mark: compoundBookmark(c.id) });
     if (placed?.top === 'below') this.pendingFloat = { o: placed.o, compound: c.id };
     else if (st && !placed) {
       this.structures.push({ obj: this.b.object(st.o), key: structureKey(c.id), compound: c.id });

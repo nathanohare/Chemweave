@@ -48,7 +48,7 @@ import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
-import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, projectDefaultFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
+import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
@@ -76,7 +76,7 @@ import type { Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
-import { allWarnings, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ID_KEY, ION_LABEL_KEY, printedIonLabel, type SiWarning } from '../si/checks';
+import { allWarnings, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
@@ -238,6 +238,8 @@ const ICON: Record<string, string> = {
   check: '<path d="M4 12.5l5 5 11-11"/>',
   warn: '<path d="M12 3 22 20H2z"/><path d="M12 9.5v5M12 17.2v.3"/>',
   flag: '<path d="M5 21V3.5M5 4h11l-2 4 2 4H5"/>',
+  remove: '<circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/>',
+  add: '<path d="M12 6v12M6 12h12"/>',
   open: '<circle cx="12" cy="12" r="5"/>',
   chev: '<path d="M8 10l4 4 4-4"/>',
   si: '<path d="M6.5 2.75h8l4.5 4.5v12.5a1.5 1.5 0 0 1-1.5 1.5h-11a1.5 1.5 0 0 1-1.5-1.5v-15.5a1.5 1.5 0 0 1 1.5-1.5z"/><text x="12" y="17.2" font-size="7.2" font-weight="700" text-anchor="middle" stroke="none" fill="currentColor">SI</text>',
@@ -321,6 +323,7 @@ const RIBBON = `
       </div>
       <div class="rb-col">
         <button data-si="add-field" title="Add a field (melting point, Rf, IR, optical rotation…, or a custom one) to the selected compound, or to the selected section's list of fields">Field…</button>
+        <button data-si="remove-field" title="Remove a field from the selected compound only (HRMS for a known compound, say): it isn't printed, counted or warned about, and what was typed in it is kept to add back">Remove Field…</button>
         <button data-si="new-gp" title="A new general procedure in the selected Data section (or the selected compound's): its text prints once at the start of the section, and its compounds get its sentence">General Procedure</button>
       </div>
     </div><div class="rb-label">Compound Data</div></div>
@@ -2464,7 +2467,9 @@ export class SiMode {
     let warnings: SiWarning[] = [];
     try { warnings = allWarnings(p, c, report, facts, this.kept(p).reportMatches.get(c.id) ?? null, this.kept(p).labels).filter((w) => !isDismissed(c, w)); } catch { /* (shown as none) */ }
     const v = valuesOf(c);
-    const part = (key: string, sub: string): string => { const x = v[key]; return x && typeof x === 'object' && !Array.isArray(x) ? partText((x as Json)[sub]).trim() : ''; };
+    // (only fields on the compound's page: a removed one isn't in the SI)
+    const on = new Set(fieldKeys(c));
+    const part = (key: string, sub: string): string => { const x = on.has(key) ? v[key] : undefined; return x && typeof x === 'object' && !Array.isArray(x) ? partText((x as Json)[sub]).trim() : ''; };
     const pct = part('yield', 'percent'), mass = part('yield', 'mass'), unit = part('yield', 'mass_unit');
     const yieldText = [pct ? `${pct}%` : '', mass ? `(${mass} ${unit || 'mg'})` : ''].filter(Boolean).join(' ');
     const state = part('physical_state', 'text');
@@ -2476,7 +2481,7 @@ export class SiMode {
     }
     return {
       tab, compoundId: c.id, project: p.title, section: (() => { try { return p.section(c.sectionId).name; } catch { return ''; } })(),
-      id: displayId(report, c.id), name: compoundName(c), filled: k.filled, total: k.total, missing: k.missing,
+      id: displayId(report, c.id), name: printedName(c), filled: k.filled, total: k.total, missing: k.missing,
       warnings: warnings.map((w) => w.message), yieldText: [yieldText, state].filter(Boolean).join(' · '), hrms,
     };
   }
@@ -2753,7 +2758,7 @@ export class SiMode {
     const compoundRow = (c: SiCompound, depth: number): void => {
       const k = p.completion(c);
       // (SI Assistant's flags and the ones left in the Live Preview)
-      const flagged = Object.keys(flagsOf(c)).length > 0 || flagInside.has(c.id);
+      const flagged = pageFlagKeys(c).length > 0 || flagInside.has(c.id);
       const active = this.activeWarnings(c);
       const tip = active.map((w) => w.message).join('\n').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
       const icon = flagged ? `<span class="si-st flag" title="Flagged for checking">${svg('flag')}</span>` : active.length ? `<span class="si-st warn" title="${tip}">${svg('warn')}</span>`
@@ -3532,7 +3537,8 @@ export class SiMode {
     if (!this.sameStructure(p, c, mol!)) { this.host.flash('The structure changed (or another project is showing) meanwhile, so PubChem’s name was not used. Look it up again.', 8000); return; }
     // (said only when the name was written: a save that failed has said so)
     let done = false;
-    await this.act(async () => { await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: got.name, from_pubchem: { cid: got.cid, name: got.name, stereo: got.status === 'found' } }); done = true; });
+    // (a Name field taken off the page comes back with the name asked for, in the same step)
+    await this.act(async () => { if (!fieldKeys(c).includes('name')) await p.addField(c, { key: 'name' }); await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: got.name, from_pubchem: { cid: got.cid, name: got.name, stereo: got.status === 'found' } }); done = true; });
     if (done) this.host.flash(got.message, 6000);
   }
 
@@ -3575,7 +3581,7 @@ export class SiMode {
       if (!p.compounds.includes(c) || (await p.readStructure(c).catch(() => '')) !== mol) { why = 'The structure changed while it was being named, so the name was not used.'; continue; }
       if (!got.ok) { why = got.message; continue; }
       const v = valuesOf(c).name;
-      await this.act(async () => { await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }); named++; });
+      await this.act(async () => { if (!fieldKeys(c).includes('name')) await p.addField(c, { key: 'name' }); await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }); named++; });
     }
     if (todo.length === 1) this.host.flash(named ? 'Named from its structure; you can change the name.' : why || 'No name found.', named ? 3000 : 6000);
     else this.host.flash(`Named ${named} of ${todo.length} compounds${named < todo.length ? '; the others have no name the namer could confirm' : ''}.`, 6000);
@@ -3821,7 +3827,9 @@ export class SiMode {
     // area alone, before Notes, so a spectrum can be pasted in; the first one pasted adds the field to the page. Not
     // marked required, nor its kept spectra listed, as the page doesn't count or print them until then; none on a
     // project open read-only, where nothing can be pasted)
-    let spectraRow = required.has('spectra') && !fieldKeys(c).includes('spectra') && !p.readOnly ? ALL_FIELDS.get('spectra') : undefined;
+    // (nor when the person took the Spectra field off this page on purpose)
+    const removed = removedFieldsOf(c);
+    let spectraRow = required.has('spectra') && !fieldKeys(c).includes('spectra') && !removed.some((e) => e.key === 'spectra') && !p.readOnly ? ALL_FIELDS.get('spectra') : undefined;
     for (const e of fieldsOf(c)) {
       const def = fieldDef(e);
       if (!def || def.kind === 'structure') continue;
@@ -3831,6 +3839,25 @@ export class SiMode {
     if (spectraRow) card.append(this.fieldRow(c, spectraRow, false, true));
     const unknown = fieldsOf(c).filter((e) => !fieldDef(e)).map((e) => e.key);
     if (unknown.length) card.append(el('p', 'muted si-note', `Kept as they are (made by a newer version): ${unknown.join(', ')}.`));
+    // the fields taken off this page: each one click from coming back, with what was typed in it
+    const back = removed.map((e) => fieldDef(e)).filter((d): d is FieldDef => !!d && !fieldKeys(c).includes(d.key));
+    if (back.length) {
+      const line = el('div', 'si-removed');
+      const lab = el('span', 'si-removed-label', 'Removed:');
+      addInfo(lab, 'Fields taken off this compound’s page only: they aren’t printed, counted or warned about, and Apply Default Fields leaves them off. Click one to add it back with what was typed in it.');
+      line.append(lab);
+      for (const d of back) {
+        const b = el('button', 'si-chip si-chip-btn si-removed-btn');
+        b.type = 'button';
+        b.innerHTML = svg('add', 11);
+        b.append(...fieldLabelNodes(d.label));
+        b.title = `Add ${d.label} back to this compound’s page`;
+        b.disabled = p.readOnly;
+        b.addEventListener('click', () => void this.act(() => p.addField(c, { key: d.key }), true, undefined, undefined, 'Add Field'));
+        line.append(b);
+      }
+      card.append(line);
+    }
     out.append(card);
   }
 
@@ -3850,11 +3877,27 @@ export class SiMode {
     }
   }
 
+  /** The field last typed in or clicked on a compound page (Remove Field… offers it first). */
+  private lastField: { compound: string; key: string } | null = null;
+
+  /** Take a field off one compound's page, as one step of Undo. */
+  private async removeField(c: SiCompound, def: FieldDef): Promise<void> {
+    const p = this.project;
+    if (!p) return;
+    if (p.readOnly) { this.host.flash('This project is open read-only.'); return; }
+    let done = false;
+    await this.act(async () => { await p.removeField(c, def.key); done = true; }, true, undefined, undefined, 'Remove Field');
+    // (not when it could not be saved: the reason is on the screen)
+    if (done) this.host.flash(`Removed ${def.label} from this compound only. What was typed in it is kept: Undo, or click it on the Removed line, to add it back.`);
+  }
+
   /** `pasteOnly`: an attachments field the page lacks, shown as its empty paste area only. */
   private fieldRow(c: SiCompound, def: FieldDef, required: boolean, pasteOnly = false): HTMLElement {
     const p = this.project!;
     const row = el('div', 'si-field');
     row.dataset.key = def.key;
+    // (the field Remove Field… on the ribbon offers first)
+    row.addEventListener('focusin', () => { this.lastField = { compound: c.id, key: def.key }; });
     const lab = el('div', 'si-flabel');
     lab.append(...fieldLabelNodes(def.label.replace(/ \(private, never printed\)$/, '')));
     if (required) lab.append(el('span', 'si-req', '*'));
@@ -3877,6 +3920,16 @@ export class SiMode {
       if (got) await this.act(() => p.setFlag(c, def.key, true, got.comment.trim()), true, undefined, undefined, 'Flag Field');
     });
     row.append(lab, body, flag);
+    // Remove Field: this compound only (Notes stays on every page; a paste area alone has no field to take off)
+    if (def.removable !== false && !pasteOnly && !p.readOnly) {
+      const x = el('button', 'si-flag si-fremove');
+      x.type = 'button';
+      x.innerHTML = svg('remove');
+      x.title = `Remove ${def.label} from this compound only (what was typed in it is kept: add it back from the Removed line)`;
+      x.setAttribute('aria-label', `Remove ${def.label} from this compound`);
+      x.addEventListener('click', () => void this.removeField(c, def));
+      row.append(x);
+    } else row.append(el('span'));
     if (def.kind === 'parts') this.partsEditor(body, c, def);
     if (def.key === 'hrms') this.hrmsExtra(body, c);
     else if (def.kind === 'richtext' || def.kind === 'notes') {
@@ -4107,7 +4160,8 @@ export class SiMode {
     this.paintReports(c);
     // M is: only for a structure in pieces (a salt)
     const sel = calc.parentElement?.querySelector<HTMLSelectElement>('.si-species select');
-    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '' }); } catch { return null; } })();
+    // (with the adduct: [M−Br]+ makes the automatic M the whole salt as drawn)
+    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '', adduct: value.adduct ?? '' }); } catch { return null; } })();
     if (sel) {
       const cell = sel.closest<HTMLElement>('.si-species')!;
       cell.hidden = !auto?.choices;
@@ -4158,6 +4212,19 @@ export class SiMode {
     }
     const label = printedIonLabel(p.settings, facts, value);
     if (label.trim() !== adduct.trim()) calc.append(`; printed as ${adductDisplay(label)}`);
+    // a salt drawn with its counter-ion, still on [M+H]+: offer the adduct that names it ([M−Br]⁺), never set by itself
+    const salt = !sp.manual && (sp.key === '' || sp.key === 'whole') && adduct.trim() === '[M+H]+' && !p.readOnly ? suggestedSaltAdduct(facts) : null;
+    if (salt) {
+      const use = el('button', 'si-link', `Use ${adductDisplay(salt)}`);
+      use.title = `A salt drawn with its counter-ion is usually reported as ${adductDisplay(salt)}: M is then the whole salt as drawn, which loses that counter-ion.`;
+      use.addEventListener('click', () => void this.act(async () => {
+        await p.setPart(c, 'hrms', 'adduct', salt);
+        const box = calc.parentElement?.querySelector<HTMLInputElement>('input[aria-label="HRMS Adduct"]');
+        if (box) box.value = salt;
+        if (await this.syncFound(c)) await p.saveCompound(c);
+      }, false, c));
+      calc.append(' ', use);
+    }
     const shownPeaks = r.peaks.filter((x) => x.abundance >= 5).slice(0, 6);
     addInfo(calc, `Isotope pattern (m/z): ${shownPeaks.map((x) => `${x.mz.toFixed(4)} (${x.abundance.toFixed(1)}%)`).join(', ')}`);
   }
@@ -5941,17 +6008,20 @@ export class SiMode {
   }
 
   private autoScale(c: SiCompound): string {
-    const v = valuesOf(c).scale as Json | undefined;
+    // (none from a field off the page: the printed sentence doesn't use it either)
+    const v = (fieldKeys(c).includes('scale') ? valuesOf(c).scale : undefined) as Json | undefined;
     const n = v ? partText(v.value).trim() : '';
     return n ? `${n} ${partText(v!.unit).trim() || 'mmol'}` : '';
   }
   private autoYield(c: SiCompound): string {
-    const v = valuesOf(c).yield as Json | undefined;
+    // (none from a field off the page: the printed sentence doesn't use it either)
+    const v = (fieldKeys(c).includes('yield') ? valuesOf(c).yield : undefined) as Json | undefined;
     const n = v ? partText(v.percent).trim() : '';
     return n ? `${n}%` : '';
   }
   private autoPurification(c: SiCompound): string {
-    const v = valuesOf(c).purification as Json | undefined;
+    // (none from a field off the page: the printed sentence doesn't use it either)
+    const v = (fieldKeys(c).includes('purification') ? valuesOf(c).purification : undefined) as Json | undefined;
     if (!v || !partText(v.method).trim()) return '';
     const inside = [partText(v.phase).trim(), partText(v.eluent).trim()].filter(Boolean).join(', ');
     return partText(v.method).trim() + (inside ? ` (${inside})` : '');
@@ -7094,7 +7164,7 @@ export class SiMode {
       case 'cite-library': await this.citeFromLibrary(this.pick.kind === 'references' ? null : c); return;
       case 'ref-doi': case 'ref-new': case 'ref-import': case 'ref-edit': case 'ref-delete': await this.references(cmd); return;
       case 'name-pubchem': await this.nameFromPubChem(c); return;
-      case 'structure-to-name': await this.structureToName(c ? [c] : data ? compoundsOf(data).filter((x) => !compoundName(x)) : []); return;
+      case 'structure-to-name': await this.structureToName(c ? [c] : data ? compoundsOf(data).filter((x) => !compoundName(x) && !offPage(x).has('name')) : []); return;
       case 'add-field': {
         // the selected compound gets the field; a Data section picked gets it on its list of fields
         if (!c && data && this.pick.kind === 'section') {
@@ -7108,8 +7178,20 @@ export class SiMode {
           return;
         }
         if (!c) { this.host.flash('Select a compound, or a Data section to change its list of fields.'); return; }
-        const got = await this.chooseField(fieldKeys(c), (Array.isArray(c.data.fields) ? (c.data.fields as FieldEntry[]) : []).map((e) => (e && typeof e === 'object' ? e.custom?.label ?? '' : '')));
+        const got = await this.chooseField(fieldKeys(c), (Array.isArray(c.data.fields) ? (c.data.fields as FieldEntry[]) : []).map((e) => (e && typeof e === 'object' ? e.custom?.label ?? '' : '')), removedFieldsOf(c).filter((e) => e.custom && !fieldKeys(c).includes(e.key)));
         if (got) await this.act(() => p.addField(c, got));
+        return;
+      }
+      case 'remove-field': {
+        if (!c) { this.host.flash('Select a compound first.'); return; }
+        if (p.readOnly) { this.host.flash('This project is open read-only.'); return; }
+        const can = fieldsOf(c).map((e) => fieldDef(e)).filter((d): d is FieldDef => !!d && d.removable !== false && d.kind !== 'structure');
+        if (!can.length) { this.host.flash('This compound has no fields to remove.'); return; }
+        const last = this.lastField?.compound === c.id ? this.lastField.key : '';
+        const first = can.find((d) => d.key === last) ?? can[0];
+        const got = await ask('Remove Field', [{ name: 'key', label: 'Field', value: first.key, options: can.map((d) => ({ value: d.key, label: d.label })) }], { ok: 'Remove', note: 'For this compound only. What was typed in it is kept, to add back from the Removed line under its fields.' });
+        const def = got && can.find((d) => d.key === got.key);
+        if (def) await this.removeField(c, def);
         return;
       }
       case 'add-stored': {
@@ -7386,13 +7468,18 @@ export class SiMode {
   }
 
   /** Pick one of the library's fields (or make one), leaving out those the page has. */
-  private async chooseField(have: string[], haveLabels: string[] = []): Promise<FieldEntry | null> {
+  /** `removed`: custom fields taken off this compound's page, offered to come back as they were. */
+  private async chooseField(have: string[], haveLabels: string[] = [], removed: FieldEntry[] = []): Promise<FieldEntry | null> {
     const options = [...CORE_FIELDS, ...LIBRARY_FIELDS].filter((f) => !have.includes(f.key) && f.kind !== 'structure').map((f) => ({ value: f.key, label: f.label }));
+    options.push(...removed.map((e) => ({ value: e.key, label: e.custom?.label || e.key })));
     options.push({ value: '+custom', label: 'A custom field…' });
     const got = await ask('Add Field', [{ name: 'key', label: 'Field', value: options[0]?.value ?? '+custom', options }], { ok: 'Add' });
     if (!got) return null;
+    const own = removed.find((e) => e.key === got.key);
+    if (own) return { key: own.key, custom: { ...own.custom } };
     if (got.key !== '+custom') return { key: got.key };
-    return this.askCustomField(have, haveLabels);
+    // (a new custom field never takes the name or key of one taken off this page: that one comes back with its own value)
+    return this.askCustomField([...have, ...removed.map((e) => e.key)], [...haveLabels, ...removed.map((e) => e.custom?.label ?? '')]);
   }
 
   /** A field of the person's own: its name and kind asked for; null when canceled or the name is taken. */

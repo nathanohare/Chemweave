@@ -3,12 +3,21 @@
 // Insert ▸ Isotope Pattern reading CO2 as a formula, isotope labels in the Analysis panel's
 // pattern, and a size limit on compressed pictures in CDXML.
 
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi, afterEach } from 'vitest';
+import { rig, stubBrowser } from './review-batch12-harness';
+
+const dialog: { answer: Record<string, string> | null } = { answer: null };
+vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<typeof import('../src/ui/ask')>()), ask: async () => dialog.answer }));
 import { createRequire } from 'node:module';
 import { zlibSync } from 'fflate';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { isotopeCell } from '../src/sheet/isotopes';
+import { join, sep } from 'node:path';
+import { holdsCompound, isotopeCell, isotopeValue, noAtoms, readsAsFormula } from '../src/sheet/isotopes';
+import { propertyValue } from '../src/sheet/properties';
+import { infoFromCounts, ionMz as siIonMz, isotopePattern as siPattern, monoisotopicPeak } from '../src/si/chem';
+import { formulaFromJson } from '../src/chem/formula';
+import { itemsToEmf } from '../src/render/emf';
+import { VecPath } from '../src/render/vector';
 import { panelProps } from '../src/chem/props';
 import { ionInfo } from '../src/ui/analysis-panel';
 import { readCdxml } from '../src/io/cdxml';
@@ -37,6 +46,33 @@ describe('Isotope Pattern: a cell or a formula', () => {
     expect(isotopeCell('AB12', none)).not.toBeNull();
     expect(isotopeCell('C10H12N2O', none)).toBeNull();
   });
+  it('reads a formula with a zero count, and a row written with leading zeros', () => {
+    // C10H0 and CH4O0 are formulas (an element counted 0 is left out); only every count 0 is none
+    expect(readsAsFormula('C10H0')).toBe(true);
+    expect(readsAsFormula('CH4O0')).toBe(true);
+    expect(noAtoms('C0')).toBe(true);
+    expect(noAtoms('C10H0')).toBe(false);
+    // C00000010 is C10
+    expect(isotopeCell('C00000010', () => true)).not.toBeNull();
+  });
+  it('reads no cell past the sheet\'s edges, and C0 as no formula', () => {
+    // a sheet has columns A to XFD and rows 1 to 1048576 (as Excel): XFE2 is no cell, so it never
+    // stands for another one (XFD1); nor is row 0 or row 2000000
+    const all = () => true;
+    for (const t of ['XFE2', '$XFE$2', 'C0', '$C$0', 'A2000000']) expect(isotopeCell(t, all), t).toBeNull();
+    expect(isotopeCell('XFD1048576', all)).not.toBeNull();
+    // C0 has no atom in it: no formula either, so the dialog says so rather than inserting a proton
+    expect(readsAsFormula('C0')).toBe(false);
+    expect(isotopeValue('ISOMZ', { formula: 'C0' }, '[M+H]+', 0)).toBeInstanceOf(CellError);
+  });
+  it('counts a cell whose formula is still being worked out as holding a compound', () => {
+    // =FORMULA(A1) in C10, still #BUSY!: C10 is that cell, not ten carbons
+    expect(holdsCompound(new CellError('#BUSY!'), false)).toBe(true);
+    expect(holdsCompound('CCO', false)).toBe(true);
+    expect(holdsCompound(null, true)).toBe(true);
+    expect(holdsCompound(12, false)).toBe(false);
+    expect(holdsCompound(new CellError('#VALUE!'), false)).toBe(false);
+  });
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -60,7 +96,7 @@ describe('isotope labels in the Analysis panel pattern', () => {
     const plain = ion('CC(=O)O'), c13 = ion('[13CH3]C(=O)O'), o18 = ion('CC(=O)[18OH]');
     expect(c13.pattern![0].mz - plain.pattern![0].mz).toBeCloseTo(1.003355, 4);
     expect(o18.pattern![0].mz - plain.pattern![0].mz).toBeCloseTo(2.004245, 4);
-    // [1-13C]acetic acid [M+H]+, C(13C)H5O2+: 12 + 13.003355 + 5 × 1.007825 + 2 × 15.994915
+    // [2-13C]acetic acid (the methyl carbon labeled) [M+H]+, C(13C)H5O2+: 12 + 13.003355 + 5 × 1.007825 + 2 × 15.994915
     // − 0.000549 (electron) = 62.0318 u, from the same AME2020 masses
     expect(c13.pattern![0].mz).toBeCloseTo(62.0318, 3);
   });
@@ -73,6 +109,106 @@ describe('isotope labels in the Analysis panel pattern', () => {
     // deuterium is counted as D, and keeps its pattern: CD3COOH [M+H]+ starts 3 × 1.006277 u
     // (2H − 1H, AME2020) above acetic acid's
     expect(ion('[2H]C([2H])([2H])C(=O)O').pattern![0].mz - ion('CC(=O)O').pattern![0].mz).toBeCloseTo(3 * 1.006277, 4);
+  });
+});
+
+describe('isotope labels the SMILES alone does not settle', () => {
+  const frag = (smi: string, over: Partial<FragmentResult> = {}): FragmentResult => {
+    const m = RDKit.get_mol(smi);
+    const p = panelProps(RDKit, m);
+    const exact = JSON.parse(m.get_descriptors()).exactmw as number;
+    const labeled = formulaFromJson(m.get_json()).labeled;
+    m.delete();
+    return { formula: '', exact, mw: 0, charge: 0, smiles: smi, ...(labeled ? { labeled } : {}), props: p, ...over };
+  };
+  it('gives no pattern for a labeled structure that has no SMILES (too long, or a repeat group)', () => {
+    // the labels can't be placed, and natural abundance would start the pattern at the wrong mass
+    expect(frag('[13CH3]CC').labeled).toBe(true);
+    expect(ionInfo(frag('[13CH3]CC', { smiles: '' }), '[M+H]+')!.pattern).toBeNull();
+    // unlabeled, or labeled only with D (which the formula tells apart): the pattern stays
+    expect(frag('CCC').labeled ?? false).toBe(false);
+    expect(frag('[2H]CC').labeled ?? false).toBe(false);
+    expect(ionInfo(frag('CCC', { smiles: '' }), '[M+H]+')!.pattern).not.toBeNull();
+  });
+  // the sheet's HRMS() for a SMILES, with its properties from RDKit as the sheet's engine gives them
+  const hrms = (smi: string, ion: string) => {
+    const p = molProps(RDKit, smi);
+    if ('error' in p) throw new Error(p.error);
+    const v = propertyValue('HRMS', p as MolProps, [ion]);
+    return v instanceof CellError ? v.code : v;
+  };
+  it('takes what an adduct loses over all its parts, whatever order they are written in', () => {
+    // CT3OH (methanol-d3 with tritium): [M+H-H2O]+ and [M-H2O+H]+ are both CT3+, 12 + 3 x
+    // 3.0160492779 (3H) - 0.000548579909 = 21.0475993 u (AME2020; electron CODATA 2018): the one
+    // H lost is the OH's, not a 3H
+    for (const a of ['[M+H-H2O]+', '[M-H2O+H]+']) {
+      expect(ionInfo(frag('[3H]C([3H])([3H])O'), a)!.mz, a).toBeCloseTo(21.0475993, 4);
+      expect(hrms('[3H]C([3H])([3H])O', a), a).toBeCloseTo(21.0475993, 4);
+    }
+  });
+  it('the sheet\'s HRMS takes labeled atoms in a loss as the panel does', () => {
+    // C[18OH] [M+H-H2O]+ and C[81Br] [M-Br]+ are CH3+, 15.0229265 u; [13CH4] [M-CH3]+ is H+,
+    // 1.00782503223 - 0.000548579909 = 1.0072765 u; C[18OH] [2M+H-2H2O]+ (C2H9[18O]2 less 2 H2O)
+    // loses both 18O, leaving C2H5+, 2 x 12 + 5 x 1.00782503223 - 0.000548579909 = 29.0385766 u
+    // (AME2020)
+    expect(hrms('C[18OH]', '[M+H-H2O]+')).toBeCloseTo(15.0229265, 4);
+    expect(hrms('C[81Br]', '[M-Br]+')).toBeCloseTo(15.0229265, 4);
+    expect(hrms('[13CH4]', '[M-CH3]+')).toBeCloseTo(1.0072765, 4);
+    expect(hrms('C[18OH]', '[2M+H-2H2O]+')).toBeCloseTo(29.0385766, 4);
+  });
+  it('gives no m/z when the ion loses atoms of a label that can\'t be placed', () => {
+    // 15O has no stable mass in the table, and with no SMILES the labels can't be placed: which
+    // atoms leave can't be told, so no m/z rather than the unlabeled one
+    expect(ionInfo(frag('C[15OH]'), '[M+H-H2O]+')).toBeNull();
+    expect(ionInfo(frag('C[15OH]'), '[M+H]+')!.pattern).toBeNull();
+    expect(ionInfo(frag('[13CH3]CO', { smiles: '' }), '[M+H-H2O]+')).toBeNull();
+    expect(hrms('C[15OH]', '[M+H-H2O]+')).toBe('#N/A');
+  });
+  it('keeps the m/z when the ion loses no atom of the element a label can\'t be weighed for', () => {
+    // [14CH3]C(=O)O: 14C has no stable mass in the table (no pattern), but losing H or H2O takes no
+    // carbon, so the m/z stands. From AME2020 (Chinese Physics C 2021, 45, 030003): 12C 12, 14C
+    // 14.0032419884, 1H 1.00782503223, 16O 15.99491461957 u; electron 0.000548579909 u (CODATA 2018).
+    // [M-H]-, C(14C)H3O2-: 12 + 14.0032419884 + 3 x 1.00782503223 + 2 x 15.99491461957
+    // + 0.000548579909 = 61.0170949 u. [M+H-H2O]+, C(14C)H3O+: 12 + 14.0032419884
+    // + 3 x 1.00782503223 + 15.99491461957 - 0.000548579909 = 45.0210831 u
+    for (const [a, mz] of [['[M-H]-', 61.0170949], ['[M+H-H2O]+', 45.0210831]] as const) {
+      const ion = ionInfo(frag('[14CH3]C(=O)O'), a)!;
+      expect(ion, a).not.toBeNull();
+      expect(ion.mz, a).toBeCloseTo(mz, 4);
+      expect(ion.pattern, a).toBeNull();
+      expect(hrms('[14CH3]C(=O)O', a), a).toBeCloseTo(mz, 4);
+    }
+    // losing a carbon ([M-CH3]+) can't be weighed: which carbon left can't be told
+    expect(ionInfo(frag('[14CH3]C(=O)O'), '[M-CH3]+')).toBeNull();
+  });
+  it('takes D in a loss once the unlabeled H are gone', () => {
+    // D2O [M-H]- is OD-: 15.99491461957 + 2.01410177812 + 0.000548579909 = 18.0095650 u (AME2020)
+    const ion = ionInfo(frag('[2H]O[2H]'), '[M-H]-')!;
+    expect(ion.mz).toBeCloseTo(18.009565, 4);
+    expect(ion.pattern![0].mz).toBeCloseTo(18.009565, 4);
+  });
+  it('the SI checks take labeled atoms in a loss too', () => {
+    // C[18OH] [M+H-H2O]+ is CH3+, 15.0229265 u (AME2020), and no error
+    const info = infoFromCounts(new Map([['C', 1], ['H', 4], ['18O', 1]]));
+    expect(siIonMz(info, '[M+H-H2O]+').mz).toBeCloseTo(15.0229265, 4);
+    expect(siPattern(info, '[M+H-H2O]+').length).toBeGreaterThan(0);
+    expect(monoisotopicPeak(info, '[M+H-H2O]+').mz).toBeCloseTo(15.0229265, 4);
+  });
+  it('lets a loss take a labeled atom when that is all there is', () => {
+    // [M+H-H2O]+ of C[18OH] is CH3+: 12 + 3 x 1.00782503223 - 0.000548579909 (electron) =
+    // 15.0229265 u (AME2020, Chinese Physics C 2021, 45, 030003; electron CODATA 2018), as the
+    // 18O leaves with the water
+    const ion = ionInfo(frag('C[18OH]'), '[M+H-H2O]+')!;
+    expect(ion.mz).toBeCloseTo(15.0229265, 4);
+    expect(ion.pattern).not.toBeNull();
+    expect(ion.pattern![0].mz).toBeCloseTo(15.0229265, 4);
+    // an unlabeled one is unchanged: CH3OH [M+H-H2O]+ is CH3+ too
+    expect(ionInfo(frag('CO'), '[M+H-H2O]+')!.mz).toBeCloseTo(15.0229265, 4);
+  });
+  it('reads a label on an aromatic tellurium', () => {
+    // [130Te]tellurophene [M+H]+, C4H5(130Te)+: 4 x 12 + 5 x 1.00782503223 + 129.906222748 (130Te)
+    // - 0.000548579909 = 182.9447993 u (AME2020)
+    expect(ionInfo(frag('c1cc[130te]c1'), '[M+H]+')!.pattern![0].mz).toBeCloseTo(182.9447993, 3);
   });
 });
 
@@ -116,6 +252,21 @@ describe('compressed pictures in CDXML', () => {
     const doc = readCdxml(xml).doc;
     for (const s of doc.shapes.values()) expect(s.src?.startsWith('data:image/x-emf') ?? false).toBe(false);
   });
+  it('shows a packed picture below the limit, and not the same picture padded past it', () => {
+    // a real, drawable EMF (a line), packed: shown; the same with 40 MB of padding after its end
+    // record, which unpacks past the 32 MB limit: left out (an uncapped unpack would show it)
+    const p = new VecPath();
+    p.moveTo(10, 10); p.lineTo(40, 10);
+    const emf = itemsToEmf([{ kind: 'path', segs: p.segs, stroke: { color: '#000000', width: 0.6, cap: 'round', join: 'round' } }], { x1: 0, y1: 0, x2: 60, y2: 20 });
+    const padded = new Uint8Array(40 * 1024 * 1024);
+    padded.set(emf);
+    const shown = (bytes: Uint8Array) => {
+      const xml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><embeddedobject id="9" BoundingBox="10 10 110 60" CompressedEnhancedMetafile="${hex(zlibSync(bytes, { level: 1 }))}"/></page></CDXML>`;
+      return [...readCdxml(xml).doc.shapes.values()].some((s) => s.src?.startsWith('data:image/x-emf') ?? false);
+    };
+    expect(shown(emf)).toBe(true);
+    expect(shown(padded)).toBe(false);
+  }, 30000);
   it('unpacks files only through a capped inflater', () => {
     // fflate's unzlibSync/inflateSync/gunzipSync/unzipSync/decompressSync with no output buffer
     // unpack whatever a file holds, on the UI thread. Code that reads files from anywhere uses
@@ -138,9 +289,11 @@ describe('compressed pictures in CDXML', () => {
       'src/si/unpack-memory.ts': { why: 'SI project zips: the entries and stated sizes are counted and refused over the limit before unpacking', plain: 0 },
     };
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : d.name.endsWith('.ts') ? [join(dir, d.name)] : []));
-    for (const f of files('src')) {
+    for (const path of files('src')) {
+      // (the lists are written with /, as on every system but Windows)
+      const f = path.split(sep).join('/');
       if (f in OWN) continue;
-      const src = readFileSync(f, 'utf8');
+      const src = readFileSync(path, 'utf8');
       let plain = 0;
       for (const m of src.matchAll(/\b(unzlibSync|inflateSync|gunzipSync|decompressSync|unzipSync)\(([^)]*)\)/g)) {
         // (with an output buffer, or in a zip reader listed above that checks its sizes first: a
@@ -153,4 +306,29 @@ describe('compressed pictures in CDXML', () => {
       }
     }
   });
+});
+
+describe('Insert ▸ Isotope Pattern on a cell still being worked out', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  it('waits for the cell\'s value instead of saying it has no compound', async () => {
+    stubBrowser();
+    const r = rig();
+    // the engine answers only when let go, so C10 (=FORMULA(A1)) is #BUSY! when the dialog reads it
+    let letGo!: () => void;
+    const gate = new Promise<void>((res) => { letGo = res; });
+    // ethanol, C2H6O (as RDKit gives it)
+    const props = { formula: 'C2H6O', charge: 0, mw: 46.069, exact: 46.0418648, smiles: 'CCO', inchikey: '', clogp: 0, tpsa: 0, hbd: 0, hba: 0, rotb: 0 };
+    r.priv.chem.engine = { ready: true, props: async (m: string[]) => { await gate; return m.map(() => props); }, substructure: async () => ({ results: [] }) };
+    const s = r.wb.sheets[0];
+    r.wb.edit('t', () => { s.setInput(0, 0, 'CCO'); s.setInput(9, 2, '=FORMULA(A1)'); });
+    expect(s.value(9, 2)).toBeInstanceOf(CellError);
+    dialog.answer = { source: 'C10', ion: '[M+H]+', min: '0.5', found: 'false', chart: 'none' };
+    const done = r.priv.isotopePattern() as Promise<void>;
+    await new Promise((res) => setTimeout(res, 20));
+    letGo();
+    await done;
+    expect(r.flashes.some((f) => /no structure, SMILES or formula/.test(f))).toBe(false);
+    const inputs = [...Array(30).keys()].flatMap((rr) => [...Array(12).keys()].map((cc) => s.cell(rr, cc)?.input ?? ''));
+    expect(inputs.some((t) => t.includes('$C$10'))).toBe(true);
+  }, 30000);
 });
