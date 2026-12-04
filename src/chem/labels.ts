@@ -879,6 +879,8 @@ export interface MiniAtom {
   hCount?: number;
   /** Mass number (2 for D, 3 for T); 0 or undefined = natural. */
   iso?: number;
+  /** Radical, as a molfile's (1 singlet, 2 doublet, 3 triplet), where it is compared (sameGroupGraph); 0 or undefined = none. */
+  rad?: number;
   /**
    * For a dummy atom read from a label: the group it stands for (R1 of OR1, R of CO2R and of each
    * R of NR2, Ar of OAr), so the same group is the same however the label is written.
@@ -1122,7 +1124,7 @@ export function sameGroupGraph(a: MiniGraph, b: MiniGraph, attachment?: number, 
     return edges;
   };
   const keys = (g: MiniGraph, edges: Map<number, number>[], head?: number) => g.atoms.map((at, i) =>
-    `${i === head}:${at.dummy ? '*' : at.z}:${at.charge}:${at.iso ?? 0}:${at.hCount ?? '?'}:${[...edges[i].values()].sort().join(',')}`);
+    `${i === head}:${at.dummy ? '*' : at.z}:${at.charge}:${at.iso ?? 0}:${at.rad ?? 0}:${at.hCount ?? '?'}:${[...edges[i].values()].sort().join(',')}`);
   const matches = (ab: MiniBond[], bb: MiniBond[]): boolean => {
     const left = adjacency(ab), right = adjacency(bb);
     if (!left || !right) return false;
@@ -1162,14 +1164,34 @@ export function sameGroupGraph(a: MiniGraph, b: MiniGraph, attachment?: number, 
   return (forms ?? kekuleForms(a, attachment === undefined ? undefined : 0)).some((ak) => matches(ak, bk));
 }
 
+/**
+ * Pairs of nickname SMILES already compared (sameNicknameSmiles), as "a NUL b": a file names the
+ * same group on every atom that carries it, and a large group takes a while to compare.
+ */
+const SAME_NICKNAME = new Map<string, boolean>();
+
 /** Nickname SMILES are rooted at their first atom, where they bond to the drawing. */
 function sameNicknameSmiles(a: string, b: string): boolean {
   if (a === b) return true;
+  const key = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
+  let same = SAME_NICKNAME.get(key);
+  if (same === undefined) {
+    same = compareNicknameSmiles(a, b);
+    // (a long session of files is not kept forever)
+    if (SAME_NICKNAME.size >= 1000) SAME_NICKNAME.clear();
+    SAME_NICKNAME.set(key, same);
+  }
+  return same;
+}
+
+function compareNicknameSmiles(a: string, b: string): boolean {
   // The abbreviation reader does not retain stereo directions.
   if (/[@\/\\]/.test(a) || /[@\/\\]/.test(b)) return false;
-  // (different sizes are different groups: checked before any Kekulé structures are worked out)
+  // (different sizes or elements are different groups: checked before any Kekulé structures are worked out)
   const ga = parseSmiles(a), gb = parseSmiles(b);
   if (ga.atoms.length !== gb.atoms.length || ga.bonds.length !== gb.bonds.length || ga.atoms.length > MAX_LABEL_ATOMS) return false;
+  const kinds = (g: MiniGraph) => g.atoms.map((at) => `${at.dummy ? '*' : at.z}/${at.charge}/${at.iso ?? 0}`).sort().join(',');
+  if (kinds(ga) !== kinds(gb)) return false;
   const graph = (g: MiniGraph): MiniGraph => {
     const used = g.atoms.map((_, i) => i === 0 ? 1 : 0);
     for (const { a, b, order } of kekuleForms(g, 0, 1)[0]) { used[a] += order; used[b] += order; }
