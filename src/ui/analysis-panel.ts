@@ -3,7 +3,7 @@
 
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
-import { parseAdduct, ionMz, type Adduct } from '../chem/hrms';
+import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { ionCounts, isotopePattern, elementalAnalysis, labeledIon, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
 import { chargeText, hillFormula, withoutCharge } from '../chem/formula';
@@ -47,8 +47,12 @@ const ions = new Map<string, IonInfo | null>();
 export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
   // a wildcard atom (*) stands for any atom: no one formula, so no ion or pattern
   if (r.props?.unknownAtoms) return null;
+  // (by the adduct as it is read, without its spaces; one too long to read, from an imported
+  // drawing's tag say, is no ion and is not kept, so its text isn't held on to)
+  const adductKey = adductText.replace(/\s+/g, '');
+  if (adductKey.length > MAX_ADDUCT_LENGTH) return null;
   const counts = r.props ? Object.entries(r.props.counts).sort((a, b) => (a[0] < b[0] ? -1 : 1)) : null;
-  const key = JSON.stringify([r.smiles, counts, r.exact, r.charge, !!r.labeled, adductText]);
+  const key = JSON.stringify([r.smiles, counts, r.exact, r.charge, !!r.labeled, adductKey]);
   const kept = ions.get(key);
   if (kept !== undefined) return kept;
   const ion = makeIon(r, adductText);
