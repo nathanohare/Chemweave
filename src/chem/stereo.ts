@@ -146,8 +146,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   return out;
 }
 
-/** The bonds of a drawing that are in a ring: all but its bridges (Tarjan's bridge finding). */
-export function ringBondIds(doc: Doc): Set<number> {
+/** The accepted bonds in rings of other accepted bonds (Tarjan's bridge finding). */
+export function ringBondIds(doc: Doc, accept: (b: Bond) => boolean = () => true): Set<number> {
   const order = new Map<number, number>(), low = new Map<number, number>();
   const bridges = new Set<number>();
   let t = 0;
@@ -162,7 +162,7 @@ export function ringBondIds(doc: Doc): Set<number> {
         const bid = top.bonds[top.k++];
         if (bid === top.via) continue;
         const o = doc.bonds.get(bid);
-        if (!o) continue;
+        if (!o || !accept(o)) continue;
         const w = o.a1 === top.atom ? o.a2 : o.a1;
         if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
         order.set(w, t); low.set(w, t); t++;
@@ -177,7 +177,7 @@ export function ringBondIds(doc: Doc): Set<number> {
     }
   }
   const out = new Set<number>();
-  for (const id of doc.bonds.keys()) if (!bridges.has(id)) out.add(id);
+  for (const [id, b] of doc.bonds) if (!bridges.has(id) && accept(b)) out.add(id);
   return out;
 }
 

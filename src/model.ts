@@ -18,7 +18,7 @@ import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
 import { AROMATIC_CHALCOGENS, GROUP_LIKE, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
 import { labelGraph, NICKNAMES } from './chem/labels';
-import { systemKekule } from './chem/aromatic';
+import { aromaticBondInRing, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
 
@@ -143,6 +143,8 @@ export interface Atom {
    * NH2 on a carbon). Means something only with fileLabel; a label typed here is read as written.
    */
   hByRule?: boolean;
+  /** An NH or PH label added by Circle Rings or specified by typing. */
+  ringH?: 'circle' | 'explicit';
   /** The charge is drawn by a separate circled-charge symbol, so the label leaves it out. */
   hideCharge?: boolean;
   /** Numbers after R groups are superscripts (R¹ rather than R₁); false keeps them down. Not set: R1, R12… go up, as the preferences say. */
@@ -273,15 +275,11 @@ export function isMetalAtom(a: Atom | undefined): boolean {
  * settled). A system with no Kekulé structure gives none an H, as before.
  */
 function ringNH(doc: Doc, start: number): Map<number, boolean> {
-  const ring = (bid: number) => {
-    const b = doc.bonds.get(bid)!;
-    return b.order === 1.5 && !outsideValence(b) && !isMetalAtom(doc.atoms.get(b.a1)) && !isMetalAtom(doc.atoms.get(b.a2));
-  };
   const atoms = [start];
   const seen = new Set(atoms);
   const todo = new Set<number>();
   for (let k = 0; k < atoms.length; k++) for (const bid of doc.adj.get(atoms[k]) ?? []) {
-    if (!ring(bid)) continue;
+    if (!aromaticBondInRing(doc, bid)) continue;
     todo.add(bid);
     const b = doc.bonds.get(bid)!;
     const o = b.a1 === atoms[k] ? b.a2 : b.a1;
@@ -2514,6 +2512,7 @@ export class Doc {
     if (!a) return;
     this.touch('a', id);
     const n = { ...a, ...patch, id };
+    if (n.label !== a.label && !('ringH' in patch)) delete n.ringH;
     // a contracted label's group belongs to the label it was made with: new label text (typed,
     // replaced, pasted or set in the Properties pane) stands for what it says, not the old group (#351)
     // (the mass number it kept was the group's attachment atom's: [13CH2]CC contracted as a label, #351)

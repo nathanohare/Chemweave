@@ -180,6 +180,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     bare: { v: true, alone: true },
     // (a ChemDraw label that gave no hydrogen count: its N is an amine's, as ChemDraw reads it)
     hByRule: { v: true, with: { label: 'N', z: 7, fileLabel: true } },
+    // (an NH typed on a ring N: it means something only with its label)
+    ringH: { v: 'explicit', with: { label: 'NH', z: 7 } },
     hideCharge: { v: true, with: { charge: 1, label: 'NMe3' } },
     supDigits: { v: false, with: { label: 'R1' } },
     labelMarks: { v: '^==', with: { label: 'OMe' } },

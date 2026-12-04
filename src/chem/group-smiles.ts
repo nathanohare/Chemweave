@@ -2,9 +2,10 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { SYMBOLS, implicitHydrogens } from './elements';
+import { SYMBOLS, implicitHydrogens, valenceOfBonds } from './elements';
 import { atomLabelGraph, kekulize, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
+import { aromaticBondInRing } from './aromatic';
 
 /** Atoms written without brackets when they have no charge, isotope or fixed hydrogens. */
 const PLAIN = new Set(['B', 'C', 'N', 'O', 'P', 'S', 'F', 'Cl', 'Br', 'I']);
@@ -13,6 +14,7 @@ const PLAIN = new Set(['B', 'C', 'N', 'O', 'P', 'S', 'F', 'Cl', 'Br', 'I']);
 export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph | null {
   const g: MiniGraph = { atoms: [], bonds: [] };
   const index = new Map<number, number>();
+  const orderOf = (b: Bond) => b.order === 4 || (b.order === 1.5 && !aromaticBondInRing(doc, b.id)) ? 1 : b.order;
   const order = [start, ...[...ids].filter((id) => id !== start)];
   for (const id of order) {
     const a = doc.atoms.get(id);
@@ -20,7 +22,9 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
     index.set(id, g.atoms.length);
     if (a.label) {
       // a label inside the group: its own atoms, joined where the label's first atom is
-      const inner = doc.neighbors(id).filter((n) => ids.has(n.id)).length + (id === start ? 1 : 0);
+      const inner = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)
+        .filter((b) => !outsideValence(b) && (id === start || ids.has(b.a1 === id ? b.a2 : b.a1)))
+        .map(orderOf));
       // (a contracted label by its own group, whatever nicknames this session has)
       const lg = atomLabelGraph(a, inner);
       if (!lg) return null;
@@ -33,7 +37,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
   }
   for (const b of doc.bonds.values()) {
     if (!ids.has(b.a1) || !ids.has(b.a2) || outsideValence(b)) continue;
-    g.bonds.push({ a: index.get(b.a1)!, b: index.get(b.a2)!, order: b.order === 4 ? 1 : b.order });
+    g.bonds.push({ a: index.get(b.a1)!, b: index.get(b.a2)!, order: orderOf(b) });
   }
   return g;
 }

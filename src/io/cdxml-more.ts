@@ -71,6 +71,7 @@ export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: 
   if (seen !== null) {
     const l: Record<string, unknown> = {};
     if (a.asTyped && a.label) { l.asTyped = true; l.label = a.label; }
+    if (a.ringH && a.label) { l.ringH = a.ringH; l.label = a.label; }
     if (a.labelMarks !== undefined && a.labelMarks !== look.marks) l.marks = a.labelMarks;
     if (a.supDigits !== undefined && a.supDigits !== look.supDigits) l.supDigits = a.supDigits;
     // a direction set by hand that the file can't say (it is the way the label runs by itself)
@@ -92,6 +93,12 @@ export function atomMoreIn(a: Atom, v: Record<string, unknown>, seen: string | n
     if ((l.just === 'left' || l.just === 'right') && !a.fixedDir) a.just = l.just;
     // typed on its own, it is shown just as typed until it is bonded (Doc.addBond)
     if (l.asTyped === true && typeof l.label === 'string' && !bonded) { a.asTyped = true; a.label = l.label; delete a.fileLabel; }
+    if (bonded && (l.ringH === 'circle' || l.ringH === 'explicit') && typeof l.label === 'string') {
+      a.ringH = l.ringH;
+      a.label = l.label;
+      delete a.fileLabel;
+      delete a.hByRule;
+    }
   }
   stereoIn(a, v.stereo);
 }

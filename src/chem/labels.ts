@@ -944,10 +944,17 @@ export function kekulize(g: MiniGraph): MiniBond[] {
   // atoms that need one double bond: aromatic carbons, nitrogens without H as in pyridine (not
   // one with three bonds, as in an N-substituted pyrrole), and N+ with three as in pyridinium
   const degree = g.atoms.map(() => 0);
-  for (const b of g.bonds) { degree[b.a]++; degree[b.b]++; }
+  const used = g.atoms.map(() => 0);
+  for (const b of g.bonds) {
+    degree[b.a]++; degree[b.b]++;
+    const order = b.order === 1.5 ? 1 : b.order;
+    used[b.a] += order;
+    used[b.b] += order;
+  }
   const needs = (i: number) => {
     const a = g.atoms[i];
-    if (a.z === 6 || a.z === 5) return true;
+    if (a.z === 6) return used[i] + (a.hCount ?? 0) < (maxValence(a.z, a.charge) ?? Infinity);
+    if (a.z === 5) return true;
     if (a.z !== 7 && a.z !== 15) return false;
     const n = degree[i] + (a.hCount ?? 0);
     return a.charge === 1 ? n === 3 : a.charge === 0 && !a.hCount && n < 3;
@@ -1142,16 +1149,23 @@ class LabelBuilder {
    * metal, B, Si, Sn or a C written out (PdIPh, Bu3SnIPh, CHICl2, CH2IPh): there the I is the
    * atom before's, as before.
    */
-  private hypervalentAfter(b: number, z: number, rest: Item[]): boolean {
+  private hypervalentAfter(b: number, z: number, rest: Item[], aryl: Item): boolean {
     if (z !== 53 || !hypervalentLigands(rest, 1) || !this.heads.has(b) || this.body.has(b)) return false;
     if (this.open(b) - 1 >= ligandBonds(rest[0])) return false;
     // (the I is added next, as the chain goes on: the halogens after it bond to it)
     this.hyper = this.g.atoms.length;
+    if (b === 0) {
+      // In the phenyl SMILES, atom 3 is opposite the carbon holding the iodine.
+      const smiles = 'tok' in aryl && aryl.tok.kind === 'nick' ? NICKNAMES[aryl.tok.text] : undefined;
+      this.arylAttachment = smiles === NICKNAMES.Ph ? 3 : -1;
+    }
     return true;
   }
 
   /** The hypervalent I a label's ligands go on (PhICl2), or −1. */
   private hyper = -1;
+  private arylAttachment = 0;
+  private unreadable = false;
 
   private setCharge(i: number, text: string): void {
     if (i >= 0 && text) this.g.atoms[i].charge = signedCharge(text);
@@ -1241,7 +1255,7 @@ class LabelBuilder {
           else if (r === 0) this.backbone = last;
         }
       } else if (oneBond(z) && z !== 1 && n === 1 && b >= 0 && order === 1 && (!oneBond(this.g.atoms[b].z) || b === this.hyper) && !(oxoNext && this.g.atoms[b].z === 8) && !twiceNext
-        && !(prev && isArylItem(prev) && this.hypervalentAfter(b, z, items.slice(k + 1)))) {
+        && !(prev && isArylItem(prev) && this.hypervalentAfter(b, z, items.slice(k + 1), prev))) {
         // a single Cl, Br or F makes its one bond and the label goes on from the atom before it
         // (NClMe, CHClBr, CH2ClOH, PClPh), unless an O follows an O, as on the Cl of OClO3 (the oxo
         // branch above), or an I after an aryl holds what follows (PhICl2, hypervalentAfter). Each
@@ -1267,6 +1281,10 @@ class LabelBuilder {
   private group(it: GroupItem): void {
     const sub = new LabelBuilder(0);
     sub.seq(it.group);
+    if (sub.unreadable || !sub.attachAryl(this.backbone >= 0 ? 1 : this.ext)) {
+      this.unreadable = true;
+      return;
+    }
     const n = sub.g.atoms.length;
     if (!n) return;
     // C(O)Me, P(O)Ph2, S(O)Me: a bare O or S in brackets is double bonded to the atom before (an
@@ -1283,8 +1301,8 @@ class LabelBuilder {
     }
     let open = 0, tail = 0;
     for (let i = 0; i < n; i++) { const o = sub.open(i); open += o; if (o > 0) tail = i; }
-    // (CH2)3 and (CH2CH2O)n are links in a chain; (OH)2, (CH3)2 and (Ph)3 hang off the atom before
-    const chain = !it.hang && (open >= 2 || this.backbone < 0);
+    // (CH2)3 links a chain; (OH)2, (CH3)2, (Ph)3 and (Cl)2 branch from the atom before.
+    const chain = !it.hang && (b < 0 || (open >= 2 && !(n === 1 && oneBond(only.z))));
     if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();
     for (let r = 0; r < it.count; r++) {
       const off = this.g.atoms.length;
@@ -1298,7 +1316,19 @@ class LabelBuilder {
     this.setCharge(this.backbone, it.charge);
   }
 
+  private attachAryl(ext: number): boolean {
+    const at = this.arylAttachment;
+    if (!ext || !at) return true;
+    if (ext !== 1 || at < 0) return false;
+    [this.g.atoms[0], this.g.atoms[at]] = [this.g.atoms[at], this.g.atoms[0]];
+    const swap = (i: number) => i === 0 ? at : i === at ? 0 : i;
+    for (const b of this.g.bonds) { b.a = swap(b.a); b.b = swap(b.b); }
+    this.body.delete(at);
+    return true;
+  }
+
   finish(): MiniGraph | null {
+    if (this.unreadable || !this.attachAryl(this.ext)) return null;
     if (!this.g.atoms.length && this.pendingH) {
       // "H" on its own is a hydrogen atom, "H2" a hydrogen molecule, "H+" a proton, "H−" hydride
       const n = this.pendingH, q = this.pendingCharge;
@@ -1319,6 +1349,7 @@ function terminal(it: Item): boolean {
     // (HO)2B, (MeO)3Si: groups that hang off the atom after them
     const b = new LabelBuilder(0);
     b.seq(it.group);
+    if (b.g.atoms.length === 1 && oneBond(b.g.atoms[0].z)) return true;
     let open = 0;
     for (let i = 0; i < b.g.atoms.length; i++) open += b.open(i);
     return open <= 1;
@@ -1446,8 +1477,8 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     return [o(1), units[0][0], o(second.tok.count - 1)];
   }
   if (hal === 'I' && second && !isBond(second) && ('group' in second ? second.count > 1 : second.tok.count > 1) && hypervalentLigands([second], 1)) return items;
-  // PhICl2, PhIO2, PhI(OAc)2 on a structure: the ligands after the I are its own, so it reads
-  // forwards as it does on its own
+  // Build the aryl group and then the iodine with its ligands. The builder places the external
+  // bond once the whole group is built.
   if (units.length >= 3 && units[0].length === 1 && isArylItem(first) && el(units[1], 'I') && hypervalentLigands(units.slice(2).flat(), 1)) return items;
   // O2C and S2 written first: a carboxyl or the like read from its C (O2C, O2CH). With more after
   // the C or S (O2CMe, O2CPh, O2SMe) it is an ester's O written forwards, –O–C(=O)Me: one O

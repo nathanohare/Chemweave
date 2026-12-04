@@ -485,9 +485,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const seen15 = new Set<number>();
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
-    // (so is a ring of 1½ bonds with an N the drawing gives an H, pyrrole's: RDKit can't place it
-    // from aromatic bonds alone; written out, that N has single bonds, as the drawing has it)
-    if (a.label || charged.has(id) || (!a.charge && !((a.z === 7 || a.z === 15) && doc.hasRingNH(id)))) continue;
+    // Write alternating bonds where a label or the ring rules specify which atom carries H.
+    // Carbon labels can also use valence that would otherwise go to a ring double bond.
+    const needsKekule = a.label
+      ? !a.group && (a.z === 6 || labelHydrogens(a.label, 7) === 1 || labelHydrogens(a.label, 15) === 1)
+      : a.charge || ((a.z === 7 || a.z === 15) && doc.hasRingNH(id));
+    if (charged.has(id) || !needsKekule) continue;
     const start = (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5 && !kekule.has(bid) && !seen15.has(bid));
     if (!start.length) continue;
     const part = new Set<number>();
@@ -581,7 +584,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (the bonds the label makes to the rest, dative ones left out)
     let own = 0;
     if (a.label) {
-      own = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => b.order));
+      own = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => kekule.get(b.id) ?? b.order));
       // (a CO on a metal: carbon monoxide to the engine, and in a file M–C≡O as drawn, not a formyl group)
       const carbonyl = !a.group && isCarbonylLabel(a.label) && toMetal(id);
       g = carbonyl && files ? CARBONYL_AS_DRAWN : carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own);

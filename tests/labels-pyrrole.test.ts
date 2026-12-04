@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { labelGraph, type MiniGraph } from '../src/chem/labels';
+import { labelGraph, labelOverValent, type MiniGraph } from '../src/chem/labels';
 import { implicitHydrogens, SYMBOLS } from '../src/chem/elements';
 import { addExplicitHydrogens } from '../src/chem/hydrogens';
 import { kekuleDoubles } from '../src/chem/aromatic';
@@ -94,10 +94,25 @@ describe('hypervalent halogens in a condensed label', () => {
       const g = labelGraph(label, 1)!;
       const i = find(g, 53);
       expect(around(g, i), label).toEqual(['6', ...ligands].sort());
+      // IUPAC Blue Book (2013), substituted benzenes: an additional substituent
+      // replaces a ring hydrogen and carbon keeps four bonds.
+      expect(around(g, 0), label).toEqual(['6', '6']);
+      expect(labelOverValent(label, 1), label).toEqual([]);
       // (every atom bonded: no Cl left loose)
       const seen = new Set([0]);
       for (let grew = true; grew;) { grew = false; for (const b of g.bonds) if (seen.has(b.a) !== seen.has(b.b)) { seen.add(b.a); seen.add(b.b); grew = true; } }
       expect(seen.size, label).toBe(g.atoms.length);
+    }
+  });
+
+  // (Dichloroiodo)benzene, CRC Handbook of Chemistry and Physics: both Cl atoms bond to iodine.
+  // The same dichloroiodanyl group on a structure is written ICl2 or I(Cl)2.
+  it('connects each parenthesized chloride directly to iodine', () => {
+    for (const [label, ext, neighbors] of [['I(Cl)2', 1, ['17', '17']], ['PhI(Cl)2', 0, ['17', '17', '6']], ['PhI(Cl)2', 1, ['17', '17', '6']]] as const) {
+      const g = labelGraph(label, ext)!;
+      const iodine = find(g, 53);
+      expect(around(g, iodine), label).toEqual(neighbors);
+      g.atoms.forEach((a, i) => { if (a.z === 17) expect(around(g, i), label).toEqual(['53']); });
     }
   });
 
@@ -438,6 +453,24 @@ describe('the H on a ring N drawn with aromatic bonds', () => {
       pb.push([o, o + 1], [o + 1, o + 2], [o + 2, o + 3], [o + 3, o + 4], [o + 4, o], [o + 4, o + 5], [o + 5, (o + 7) % 24]);
     }
     for (const shift of [0, 5, 13]) cases.push(['porphine ' + shift, shuffled(pz2, pb, shift), 'C20H14N4']);
+    for (const [name, doc, formula] of cases) {
+      const r = engine(doc);
+      expect(r === 'INVALID' ? r : r.formula, name).toBe(formula);
+    }
+  });
+
+  // The same lactams (formulas as above, CRC Handbook; NIST WebBook) with the C=O oxygen styled,
+  // which keeps "O" as its label: it is still the lactam's C=O.
+  it('lactams whose C=O oxygen carries a plain "O" label keep their NH', () => {
+    const exo = (doc: Doc, on: number) => { const x = doc.addAtom(0, -30, 8, { label: 'O' }); doc.addBond(on, x.id, 2); };
+    const purine: [number, number][] = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [4, 6], [6, 7], [7, 8], [8, 3]];
+    const pz = [7, 6, 7, 6, 6, 6, 7, 6, 7];
+    const cases: [string, Doc, string][] = [
+      ['guanine', shuffled(pz, purine, 0, (d, ids) => { exo(d, ids[5]); const n = d.addAtom(0, -30, 7); d.addBond(ids[1], n.id, 1); }), 'C5H5N5O'],
+      ['hypoxanthine', shuffled(pz, purine, 0, (d, ids) => exo(d, ids[5])), 'C5H4N4O'],
+      ['xanthine', shuffled(pz, purine, 0, (d, ids) => { exo(d, ids[5]); exo(d, ids[1]); }), 'C5H4N4O2'],
+      ['2-pyridone', shuffled([7, 6, 6, 6, 6, 6], ring6, 0, (d, ids) => exo(d, ids[1])), 'C5H5NO'],
+    ];
     for (const [name, doc, formula] of cases) {
       const r = engine(doc);
       expect(r === 'INVALID' ? r : r.formula, name).toBe(formula);
