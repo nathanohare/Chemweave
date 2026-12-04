@@ -520,6 +520,20 @@ describe('Canvas UI redesign review fixes', () => {
     expect(pages[pages.length - 1]).toContain('18.');
   });
 
+  it('paginates by the wrapped height of a long heading as well as the summary', () => {
+    // (placeholder text, not chemistry)
+    const items: CalcHistoryItem[] = Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      kind: 'solution',
+      heading: `Solution (${'Example compound with a long name '.repeat(3).trim()})`,
+      summary: 'Short summary',
+      detail: '',
+    }));
+    const pages = formatHistoryPrintPages(items);
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    expect(pages[0]).not.toContain('white-space:nowrap;">Solution');
+  });
+
   it('Guided mode clears stale amounts and disables saving when Equiv or Limiting is cleared', () => {
     // NaCl: MW 58.44 g/mol (PubChem CID 5234) — 1 mmol × 2 equiv = 2 mmol = 116.9 mg.
     const pane = new LabCalculatorPane({ look: 'guided' });
@@ -579,6 +593,30 @@ describe('Canvas UI redesign review fixes', () => {
     const out = (await pending)!;
     expect(out.paths[0].points.map((p) => p.g)).toEqual([0, null, 30]);
     expect(out.paths[1].points.map((p) => p.g)).toEqual([0, 25, -20]);
+  });
+
+  it('Energy bulk table takes one value with a stray line break around it as a plain paste', async () => {
+    // (placeholder energies for a drawing, not chemistry)
+    const start: EnergyData = {
+      ...ENERGY_DEFAULTS,
+      quantity: 'ΔH',
+      unit: 'kJ/mol',
+      w: 240,
+      h: 160,
+      paths: [{ name: 'Path 1', color: '#c00000', points: [{ label: 'A', g: 0 }, { label: 'I', g: 10 }, { label: 'TS‡', g: 30 }] }],
+    };
+    const pending = askEnergy(start, { w: 240, h: 160 });
+    await tick(3);
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.energy-dialog.energy-studio')!;
+    const gCell = dlg.querySelector<HTMLElement>('.energy-table tbody [data-g="0"]')!;
+    const pasteEvt = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvt, 'clipboardData', { value: { getData: () => '\n5\n' } });
+    gCell.dispatchEvent(pasteEvt);
+    expect(pasteEvt.defaultPrevented).toBe(false);
+
+    dlg.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    const out = (await pending)!;
+    expect(out.paths[0].points.map((p) => p.g)).toEqual([0, 10, 30]);
   });
 
   it('Gantt outline editing keeps subtask indentation on paste', async () => {

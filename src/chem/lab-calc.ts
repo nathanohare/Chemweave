@@ -121,7 +121,8 @@ const PRINT_TABLE_MAX_PT = 620;
 
 function estimatePrintRowPt(it: CalcHistoryItem): number {
   const hasPic = Boolean(it.picture && it.picture.startsWith('data:image/svg+xml'));
-  const headPt = 16 + (hasPic ? 38 : 0);
+  // the heading wraps at about 28 characters in its 160 pt column
+  const headPt = Math.max(1, Math.ceil(it.heading.length / 28)) * 14 + (hasPic ? 38 : 0);
   const sumLines = Math.max(1, Math.ceil(it.summary.length / 52));
   const detLines = it.detail ? Math.max(1, Math.ceil(it.detail.length / 62)) : 0;
   const bodyPt = sumLines * 16 + (detLines ? 2 + detLines * 13 : 0);
@@ -155,7 +156,7 @@ export function formatHistoryPrintPages(items: readonly CalcHistoryItem[], perPa
         : '';
       return `<tr>
         <td style="padding:6pt 8pt 6pt 0;color:#555;vertical-align:top;white-space:nowrap;">${n}.</td>
-        <td style="padding:6pt 10pt 6pt 0;font-weight:600;vertical-align:top;white-space:nowrap;">${escHtml(it.heading)}${picCell}</td>
+        <td style="padding:6pt 10pt 6pt 0;font-weight:600;vertical-align:top;width:160pt;overflow-wrap:anywhere;">${escHtml(it.heading)}${picCell}</td>
         <td style="padding:6pt 0;vertical-align:top;">
           <div style="font-weight:500;">${escHtml(it.summary)}</div>
           ${it.detail ? `<div style="font-size:8.5pt;color:#555;margin-top:1.5pt;">${escHtml(it.detail)}</div>` : ''}

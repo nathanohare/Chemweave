@@ -1653,6 +1653,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (!norm.includes('\n') && !norm.includes('\t')) return false;
       const lines = norm.split('\n');
       if (!lines.length || lines.every((l) => !l.trim() && !l.includes('\t'))) return false;
+      // one value with stray line breaks around it (copied from a document) is a plain paste
+      if (!norm.includes('\t') && lines.filter((l) => l.trim()).length <= 1) return false;
       read();
       const splitLine = (ln: string): string[] => {
         if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
