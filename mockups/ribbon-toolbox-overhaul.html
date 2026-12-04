@@ -942,6 +942,14 @@
   .edge-dock.left { left: 0; }
   .edge-dock.right { right: 0; flex-direction: row-reverse; }
 
+  .docked-stack {
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 100%;
+    overflow-y: auto;
+  }
   .docked-box {
     pointer-events: auto;
     background: var(--panel);
@@ -949,16 +957,20 @@
     box-shadow: var(--shadow-sm);
     display: flex;
     flex-direction: column;
+    flex-shrink: 0;
   }
   .edge-dock.left .docked-box {
     border-left: 0;
     border-top: 0;
+    border-radius: 0 var(--r-panel) var(--r-panel) 0;
+  }
+  .edge-dock.left .docked-box:first-child {
     border-radius: 0 0 var(--r-panel) 0;
   }
   .edge-dock.right .docked-box {
     border-right: 0;
     border-top: 0;
-    border-radius: 0 0 0 var(--r-panel);
+    border-radius: var(--r-panel) 0 0 var(--r-panel);
   }
   .strip-stack {
     pointer-events: auto;
@@ -967,6 +979,50 @@
     gap: 1px;
     padding: 0;
   }
+
+  /* ---- Ribbon Right-End 3-Line Analysis Box (S55) ---- */
+  .rb-analysis-wrap {
+    margin-left: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 0 4px 0 8px;
+    border-left: 1px solid var(--line);
+    flex-shrink: 0;
+    min-width: 156px;
+  }
+  .rb-analysis-btn {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 2px 7px;
+    border: 1px solid transparent;
+    border-radius: var(--r-ctrl);
+    background: var(--panel-alt);
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
+    font: 400 10.5px/1.2 inherit;
+  }
+  .rb-analysis-btn:hover {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  .rb-an-formula {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.01em;
+  }
+  .rb-an-line {
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 10px;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .rb-an-muted { color: var(--muted); }
   .collapsed-strip {
     width: 24px;
     padding: 9px 0;
@@ -1705,23 +1761,24 @@
     theme: 'light',
     viewport: 'desktop', // desktop | compact | web
     scene: 'home',       // home | other-tabs | floating | docked | side-panel | file-view
-    tabOption: 'B',      // A (4 tabs S83/S53) | B (5 tabs + ctx) | C (6 tabs + ctx)
+    tabOption: 'B',      // Locked: Option B (Home, Insert, Arrange, Chemistry, View + contextual Table/Text)
     activeTab: 'home',
     selection: 'molecule', // molecule | text | table
-    floatLook: 'hybrid',   // icon | labeled | hybrid
-    floatCols: 2,          // 1 | 2 | 4
+    floatLook: 'icon',     // Locked: icon-only grid
+    floatCols: 4,          // Locked: 4 cells wide (Drawing Tools stays 2x12)
     floatedGroups: new Set(), // ribbon group ids currently floated out
-    toolboxLabelOverride: {}, // per-toolbox hybrid toggle
+    toolboxLabelOverride: {},
     sideExpanded: true,
     sideTab: 'style',
     dockedState: {
-      cleanup: 'expanded',  // expanded | collapsed
-      arrange: 'collapsed',
+      cleanup: 'expanded',  // expanded | collapsed (stacked vertically)
+      arrange: 'expanded',
       drawing: 'collapsed',
     },
     fileSection: 'new',
     fontDialogOpen: false,
     favPopOpen: false,
+    analysisPopOpen: false,
     ctxMenu: null, // { x, y, groupId, groupName }
   };
 
@@ -2246,7 +2303,23 @@
     `;
   }
 
-  // ---- Docked & Collapsed Toolboxes (Scene 4) ----
+  // ---- Ribbon Right-End 3-Line Analysis Box (S55, kept on ribbon) ----
+  function renderRibbonAnalysisBox() {
+    return `
+      <div class="rb-analysis-wrap">
+        <button class="rb-analysis-btn" id="analysis-pop-trigger" type="button" title="Analysis readout for Aspirin (2) — click for full breakdown">
+          <span class="rb-an-formula">C₉H₈O₄</span>
+          <span class="rb-an-line"><span class="rb-an-muted">MW</span> 180.16 · <span class="rb-an-muted">Exact</span> 180.0423</span>
+          <span class="rb-an-line"><span class="rb-an-muted">m/z [M+H]⁺</span> 181.0495</span>
+        </button>
+        <div class="rb-g-foot">
+          <span class="rb-g-name">Analysis ▾</span>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---- Docked & Collapsed Toolboxes (Scene 4 — expanded boxes stack vertically) ----
   function renderDockedLeft() {
     if (state.scene !== 'docked') return '';
     const strips = [];
@@ -2260,7 +2333,7 @@
         </button>
       `);
     } else {
-      const cells = DRAWING_TOOLS.slice(0, 16).map(t => `<button class="tb-cell ${t.active ? 'active' : ''}" type="button" title="${t.label}">${t.icon}${t.fly ? '<span class="fly-tri"></span>' : ''}</button>`).join('');
+      const cells = DRAWING_TOOLS.slice(0, 12).map(t => `<button class="tb-cell ${t.active ? 'active' : ''}" type="button" title="${t.label}">${t.icon}${t.fly ? '<span class="fly-tri"></span>' : ''}</button>`).join('');
       expanded.push(`
         <div class="docked-box">
           <div class="tb-head">
@@ -2306,6 +2379,7 @@
         <div class="docked-box">
           <div class="tb-head">
             <span class="tb-title">Arrange</span>
+            <button class="tb-hbtn" type="button" title="Lock">${I.lock}</button>
             <button class="tb-hbtn" data-toggle-dock="arrange" type="button" title="Collapse to vertical strip">${I.collapse}</button>
           </div>
           <div class="tb-grid cols-2">${cells}</div>
@@ -2315,19 +2389,19 @@
 
     return `
       ${strips.length ? `<div class="strip-stack">${strips.join('')}</div>` : ''}
-      ${expanded.join('')}
+      ${expanded.length ? `<div class="docked-stack">${expanded.join('')}</div>` : ''}
     `;
   }
 
-  // ---- Side Panel (Expanded or Collapsed Right-Edge Rail) ----
+  // ---- Side Panel (Expanded or Collapsed Right-Edge Rail — Style, Layers, Warnings only) ----
   function renderSidePanel() {
     const shouldShow = state.scene === 'home' || state.scene === 'side-panel' || state.scene === 'other-tabs' || state.scene === 'docked';
     if (!shouldShow) return '';
+    if (state.sideTab === 'analysis') state.sideTab = 'style';
 
     if (!state.sideExpanded) {
       const railTabs = [
         { id: 'style', label: 'Style' },
-        { id: 'analysis', label: 'Analysis' },
         { id: 'layers', label: 'Layers' },
         { id: 'warnings', label: 'Warnings (1)' },
       ];
@@ -2382,21 +2456,6 @@
           </div>
         </div>
       `;
-    } else if (state.sideTab === 'analysis') {
-      bodyHtml = `
-        <div class="sp-sec">
-          <div class="sp-sec-head">
-            <span class="sp-sec-title">Live Analysis <button class="info-i" type="button">i<span class="tip-pop">Moved from the ribbon body to the Side Panel so the ribbon stays verb-only and the Side Panel owns live values.</span></button></span>
-            <span class="sp-sub">Aspirin (2)</span>
-          </div>
-          <div class="val-row"><span class="prop-k">Formula</span><span class="val-num">C₉H₈O₄</span></div>
-          <div class="val-row"><span class="prop-k">Exact Mass</span><span class="val-num">180.0423</span></div>
-          <div class="val-row"><span class="prop-k">Mol. Weight</span><span class="val-num">180.16</span></div>
-          <div class="val-row"><span class="prop-k">m/z [M+H]⁺</span><span class="val-num">181.0495</span></div>
-          <div class="val-row"><span class="prop-k">m/z [M+Na]⁺</span><span class="val-num">203.0315</span></div>
-          <div class="val-row"><span class="prop-k">Elemental</span><span class="val-num" style="font-size:10.5px">C 60.00, H 4.48, O 35.52%</span></div>
-        </div>
-      `;
     } else if (state.sideTab === 'layers') {
       bodyHtml = `
         <div class="sp-sec">
@@ -2422,7 +2481,6 @@
         <div class="sp-header">
           <div class="sp-tabs">
             <button class="sp-tab ${state.sideTab === 'style' ? 'active' : ''}" data-sp-tab="style" type="button">Style</button>
-            <button class="sp-tab ${state.sideTab === 'analysis' ? 'active' : ''}" data-sp-tab="analysis" type="button">Analysis</button>
             <button class="sp-tab ${state.sideTab === 'layers' ? 'active' : ''}" data-sp-tab="layers" type="button">Layers</button>
             <button class="sp-tab ${state.sideTab === 'warnings' ? 'active' : ''}" data-sp-tab="warnings" type="button">Warn (1)</button>
           </div>
@@ -2552,9 +2610,29 @@
     `;
   }
 
-  // ---- Render Popups (Font Dialog Launcher, Format Favorites Popout, Right-Click Group Menu) ----
+  // ---- Render Popups (Font Dialog Launcher, Format Favorites Popout, Analysis Dropdown, Right-Click Group Menu) ----
   function renderPopups() {
     let html = '';
+    if (state.analysisPopOpen) {
+      html += `
+        <div class="cw-pop" style="right:10px; top:142px; width:246px; padding:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;font-weight:600">
+            <span>Analysis — Aspirin (2)</span>
+            <button class="tb-hbtn" id="close-analysis-pop" type="button">×</button>
+          </div>
+          <div class="val-row"><span class="prop-k">Formula</span><span class="val-num">C₉H₈O₄</span></div>
+          <div class="val-row"><span class="prop-k">Exact Mass</span><span class="val-num">180.0423</span></div>
+          <div class="val-row"><span class="prop-k">Mol. Weight</span><span class="val-num">180.16</span></div>
+          <div class="val-row"><span class="prop-k">m/z [M+H]⁺</span><span class="val-num">181.0495</span></div>
+          <div class="val-row"><span class="prop-k">m/z [M+Na]⁺</span><span class="val-num">203.0315</span></div>
+          <div class="val-row"><span class="prop-k">Elemental</span><span class="val-num" style="font-size:10.5px">C 60.00, H 4.48, O 35.52%</span></div>
+          <div style="display:flex;gap:6px;margin-top:8px">
+            <button class="btn-secondary" style="flex:1;font-size:11px;padding:4px 6px" type="button">Copy Values</button>
+            <button class="btn-primary" style="flex:1;font-size:11px;padding:4px 6px" type="button">Paste to Canvas</button>
+          </div>
+        </div>
+      `;
+    }
     if (state.favPopOpen) {
       html += `
         <div class="cw-pop" style="left:470px; top:142px; width:212px; padding:8px;">
@@ -2619,17 +2697,11 @@
     const bar = document.getElementById('scene-options');
     if (state.scene === 'home') {
       bar.innerHTML = `
-        <span>Try clicking <b>↗</b> on any group, right-clicking a group ▸ <b>Float</b>, clicking <b>⬊</b> on Font, or opening <b>Format Favorites ▾</b>.</span>
+        <span>Try clicking <b>↗</b> on any group, right-clicking a group ▸ <b>Float</b>, clicking <b>⬊</b> on Font, <b>Format Favorites ▾</b>, or <b>Analysis ▾</b> on the right.</span>
       `;
     } else if (state.scene === 'other-tabs') {
       bar.innerHTML = `
-        <label>Tab Layout Option:
-          <select id="opt-tab-layout">
-            <option value="A" ${state.tabOption === 'A' ? 'selected' : ''}>Option A: 4 tabs (S83/S53, no contextual)</option>
-            <option value="B" ${state.tabOption === 'B' ? 'selected' : ''}>Option B: 5 tabs + contextual Table/Text (no Draw)</option>
-            <option value="C" ${state.tabOption === 'C' ? 'selected' : ''}>Option C: 6 tabs (adds Draw) + contextual Table/Text</option>
-          </select>
-        </label>
+        <span class="deck-badge">Picked: Option B — Home, Insert, Arrange, Chemistry, View + Contextual Table / Text</span>
         <label>Selection:
           <select id="opt-selection">
             <option value="molecule" ${state.selection === 'molecule' ? 'selected' : ''}>Molecule (Aspirin)</option>
@@ -2640,30 +2712,18 @@
       `;
     } else if (state.scene === 'floating') {
       bar.innerHTML = `
-        <label>Floating Look (Open):
-          <select id="opt-float-look">
-            <option value="icon" ${state.floatLook === 'icon' ? 'selected' : ''}>Icon-only grid</option>
-            <option value="labeled" ${state.floatLook === 'labeled' ? 'selected' : ''}>Icon + compact labels</option>
-            <option value="hybrid" ${state.floatLook === 'hybrid' ? 'selected' : ''}>Hybrid (icon-only + per-box Aa toggle)</option>
-          </select>
-        </label>
-        <label>Grid Width:
-          <select id="opt-float-cols">
-            <option value="1" ${state.floatCols === 1 ? 'selected' : ''}>1 cell wide</option>
-            <option value="2" ${state.floatCols === 2 ? 'selected' : ''}>2 cells wide</option>
-            <option value="4" ${state.floatCols === 4 ? 'selected' : ''}>4 cells wide</option>
-          </select>
-        </label>
+        <span class="deck-badge">Picked: Icon-Only · 4 Cells Wide (Drawing Tools 2×12)</span>
+        <span>Hover any icon for command tooltip; click <b>↙</b> to return a floated group to its ribbon slot.</span>
       `;
     } else if (state.scene === 'docked') {
-      bar.innerHTML = `<span>Click any docked toolbox's <b>◂</b> or vertical strip on the left edge to expand/collapse live. Zero white left strip!</span>`;
+      bar.innerHTML = `<span>Expanded docked toolboxes stack <b>vertically</b> flush against the left edge. Click <b>◂</b> or any vertical strip to expand/collapse live.</span>`;
     } else if (state.scene === 'side-panel') {
       bar.innerHTML = `
         <button class="scene-tab ${state.sideExpanded ? 'active' : ''}" id="sp-mode-exp" type="button">Expanded Panel</button>
         <button class="scene-tab ${!state.sideExpanded ? 'active' : ''}" id="sp-mode-col" type="button">Collapsed Vertical Rail</button>
       `;
     } else if (state.scene === 'file-view') {
-      bar.innerHTML = `<span>Switch between <b>Desktop 1240×700</b>, <b>Compact 1024×700</b>, and <b>Web 1024×700</b> above to verify zero overflow.</span>`;
+      bar.innerHTML = `<span>Approved: single-column 8-item File view. Switch between <b>Desktop 1240×700</b>, <b>Compact 1024×700</b>, and <b>Web 1024×700</b> above.</span>`;
     }
   }
 
@@ -2672,31 +2732,31 @@
       home: [
         '<span class="note-tag">DECIDED #6</span><strong>Slimmed Home Tab:</strong> Large Paste + stacked Cut/Copy/Format Painter; narrow Font &amp; Size + Clear Formatting; B/I/U/x₂/x²/Formula/Color; no A⁺/A⁻ buttons (shortcuts kept).',
         '<span class="note-tag">DECIDED #6</span><strong>Moved Off Home:</strong> Strikethrough, Raise Charge Digits, Stereo Italics, and Indents live in the <b>⬊ Font dialog launcher</b>; Link moved to Insert; smaller Format Favorites popout.',
-        '<span class="note-tag">DECIDED #1 &amp; #2</span><strong>Float Any Group:</strong> Every ribbon group has a <b>↗</b> pop-out icon and right-click ▸ Float, collapsing to a slim recall chip. Drawing Tools always floats with zero stray left white strip.',
+        '<span class="note-tag">DECIDED</span><strong>Analysis Stays on Ribbon (S55):</strong> Live 3-line Analysis readout stays pinned at the far right of the Canvas ribbon (click for full breakdown) and is removed from the Side Panel.',
       ],
       'other-tabs': [
-        '<span class="note-tag open">OPEN OPTION</span><strong>Tab Layout Options A / B / C:</strong> Compare current 4-tab S83/S53 (Option A) against 5-tab + contextual Table/Text (Option B) and 6-tab with Draw (Option C).',
+        '<span class="note-tag">PICKED: OPTION B</span><strong>5 Fixed Tabs + Contextual Tabs:</strong> Home, Insert, Arrange, Chemistry, View (no Draw tab since Drawing Tools floats), plus contextual <b>Table</b> and <b>Text</b> tabs on selection.',
         '<span class="note-tag">DEDUPE</span><strong>Text Formatting Dedupe:</strong> Switch Selection to <b>Caption / Typing Text</b> while on Chemistry/Insert to see the compact inline mini-bar appear only when Home/Font is not visible.',
-        '<span class="note-tag">DECIDED #7</span><strong>Verbs vs Values:</strong> The 3-line Analysis readout moved off the ribbon into the Side Panel; Lab Calculator &amp; Warnings stay compact at the right of the tab row (S89/S56).',
+        '<span class="note-tag">S55 / S89</span><strong>Persistent Right-End Utilities:</strong> Analysis stays on the ribbon body across every tab; Lab Calculator and Warnings sit at the right end of the tab row.',
       ],
       floating: [
-        '<span class="note-tag">DECIDED #3</span><strong>Floating = Full Set:</strong> Floating Home ▸ Font expands to all 14 commands (including Strikethrough, Raise Charge Digits, Stereo Italics, Symbols, Indents), retiring the separate Text Formatting toolbox.',
-        '<span class="note-tag">DECIDED #4</span><strong>Grid-Cell Sizing:</strong> Standard widths of <b>1, 2, or 4 cells</b> (Drawing Tools stays 2×12 per S48); max 24 cells per toolbox before oversized groups split cleanly (shown on Structure).',
-        '<span class="note-tag open">OPEN OPTION</span><strong>Labels vs Icon-Only:</strong> Switch between Icon-only grid, Icon + compact labels, and Hybrid (icon-only default with per-toolbox <b>Aa</b> toggle in the title bar).',
+        '<span class="note-tag">PICKED</span><strong>Icon-Only, 4 Cells Wide:</strong> Floated ribbon groups use a crisp <b>4-cell-wide icon-only</b> grid (labels in tooltips) with a 24-cell cap before splitting; Drawing Tools stays 2×12 (S48).',
+        '<span class="note-tag">DECIDED #3</span><strong>Floating = Full Set:</strong> Floating Home ▸ Font expands to all 14 text commands (including Strikethrough, Raise Charge Digits, Stereo Italics, Symbols, Indents), retiring the separate Text Formatting toolbox.',
+        '<span class="note-tag">DECIDED #1</span><strong>Recall Chip + Return Button:</strong> Floating a group collapses its ribbon slot to a slim recall chip; click the chip or the toolbox\'s <b>↙</b> button (or drag back) to re-dock.',
       ],
       docked: [
-        '<span class="note-tag">DECIDED #5</span><strong>Flush Edge Overlays:</strong> Docked toolboxes sit flush against the window edge with <b>0 px outer padding</b> and overlay the canvas (no canvas resize jump).',
-        '<span class="note-tag">FIXED</span><strong>No Stray White Strip:</strong> Removing <code>#dock-left</code>\'s 6 px padding, panel fill, and right border eliminates the white vertical gutter beside the Drawing toolbox.',
-        '<span class="note-tag">DECIDED #5</span><strong>Vertical Title Strips:</strong> Clicking <b>◂</b> collapses any docked toolbox to a 24 px edge strip with a rotated vertical title; clicking the strip restores it.',
+        '<span class="note-tag">PICKED</span><strong>Vertical Stack When Expanded:</strong> Multiple expanded docked toolboxes stack <b>vertically</b> along the edge (Clean Up above Arrange) instead of side-by-side horizontally, preserving canvas width.',
+        '<span class="note-tag">FIXED</span><strong>Zero Stray White Strip:</strong> Docked toolboxes sit flush at 0 px outer padding and overlay the canvas directly (no gutter or layout shift).',
+        '<span class="note-tag">DECIDED #5</span><strong>Vertical Title Strips:</strong> Clicking <b>◂</b> collapses any docked toolbox to a 24 px edge strip with a rotated vertical title; clicking the strip restores it to the vertical stack.',
       ],
       'side-panel': [
-        '<span class="note-tag">DECIDED #7</span><strong>Unified Side Panel:</strong> Style pane is now the primary tab alongside Analysis, Layers, and Warnings. All controls represent live selection <b>values</b>, never ribbon verbs.',
-        '<span class="note-tag">DECIDED #7</span><strong>Right-Edge Vertical Rail:</strong> Collapsing the Side Panel leaves a flush 24 px vertical rail with clickable section tabs (Style, Analysis, Layers, Warnings) to open straight to any section.',
+        '<span class="note-tag">PICKED</span><strong>Style, Layers &amp; Warnings Only:</strong> Analysis stays on the ribbon (removed from the Side Panel). Style pane is the primary section for live selection values.',
+        '<span class="note-tag">DECIDED #7</span><strong>Right-Edge Vertical Rail:</strong> Collapsing the Side Panel leaves a flush 24 px vertical rail with clickable section tabs (Style, Layers, Warnings) to open straight to any section.',
         '<span class="note-tag">S61</span><strong>"i" Info Tooltips:</strong> Helper text sits behind 10 px "i" badges beside section headers — zero wasted vertical height.',
       ],
       'file-view': [
-        '<span class="note-tag">DECIDED #8</span><strong>Single-Column File View:</strong> Strictly New, Open, Save, Save As, Export, Print, Share, Settings (with Back arrow at top and compact Help &amp; About at bottom), options on the right.',
-        '<span class="note-tag">DECIDED #8</span><strong>Zero Overflow on Compact &amp; Web:</strong> Tested at 1024×700 Desktop and Web viewports — responsive auto-fill option cards and clean internal scroll, zero clipped rows.',
+        '<span class="note-tag">APPROVED</span><strong>Single-Column File View:</strong> Strictly New, Open, Save, Save As, Export, Print, Share, Settings (with Back arrow at top and compact Help &amp; About at bottom), options on the right.',
+        '<span class="note-tag">DECIDED #8</span><strong>Zero Overflow on Compact &amp; Web:</strong> Verified at 1024×700 Desktop and Web viewports — responsive auto-fill option cards and clean internal scroll, zero clipped rows.',
       ],
     };
     document.getElementById('deck-notes').innerHTML = (notesByScene[state.scene] || []).map(n => `<div class="note-card">${n}</div>`).join('');
@@ -2716,7 +2776,7 @@
       chrome.innerHTML = '<button class="win-btn" type="button" title="Minimize">─</button><button class="win-btn" type="button" title="Maximize">□</button><button class="win-btn" type="button" title="Close">×</button>';
     }
 
-    // Tabs
+    // Tabs (Option B locked)
     const { base, ctx } = getTabsForOption();
     const allTabs = [...base, ...ctx];
     if (!allTabs.some(t => t.id === state.activeTab)) state.activeTab = 'home';
@@ -2726,8 +2786,8 @@
       base.map(t => `<button class="rb-tab ${state.activeTab === t.id ? 'active' : ''}" data-rb-tab="${t.id}" type="button">${t.label}</button>`).join('') +
       (ctx.length ? `<div class="rb-ctx-wrap">${ctx.map(t => `<button class="rb-tab ctx ${state.activeTab === t.id ? 'active' : ''}" data-rb-tab="${t.id}" type="button">${t.label}</button>`).join('')}</div>` : '');
 
-    // Ribbon body
-    document.getElementById('rb-body').innerHTML = renderRibbonBody();
+    // Ribbon body + persistent right-end 3-line Analysis box (S55)
+    document.getElementById('rb-body').innerHTML = renderRibbonBody() + renderRibbonAnalysisBox();
 
     // Selection visual + inline mini-bar (Text Formatting dedupe demo)
     const selBox = document.getElementById('sel-box');
@@ -2754,14 +2814,14 @@
       floatHtml += renderDrawingToolbox(10, 10);
     }
     if (state.scene === 'floating') {
-      floatHtml += renderFloatedGroupBox('font', 96, 14);
-      floatHtml += renderFloatedGroupBox('structure', 392, 14);
-      floatHtml += renderFloatedGroupBox('arrange', 690, 14);
+      floatHtml += renderFloatedGroupBox('font', 94, 14, 4);
+      floatHtml += renderFloatedGroupBox('structure', 248, 14, 4);
+      floatHtml += renderFloatedGroupBox('arrange', 402, 14, 4);
     } else {
-      let fx = 96;
+      let fx = 94;
       state.floatedGroups.forEach(gid => {
-        floatHtml += renderFloatedGroupBox(gid, fx, 14);
-        fx += 210;
+        floatHtml += renderFloatedGroupBox(gid, fx, 14, 4);
+        fx += 154;
       });
     }
     document.getElementById('floating-layer').innerHTML = floatHtml;
@@ -2794,6 +2854,7 @@
     state.scene = scene;
     state.fontDialogOpen = false;
     state.favPopOpen = false;
+    state.analysisPopOpen = false;
     state.ctxMenu = null;
 
     if (scene === 'home') {
@@ -2805,7 +2866,7 @@
     } else if (scene === 'other-tabs') {
       state.activeTab = 'chemistry';
       state.sideExpanded = true;
-      state.sideTab = 'analysis';
+      state.sideTab = 'style';
       state.floatedGroups = new Set();
     } else if (scene === 'floating') {
       state.activeTab = 'home';
@@ -2833,7 +2894,7 @@
 
   function bindDynamicEvents() {
     document.querySelectorAll('[data-rb-tab]').forEach(btn => {
-      btn.onclick = () => { state.activeTab = btn.dataset.rbTab; state.ctxMenu = null; state.favPopOpen = false; render(); };
+      btn.onclick = () => { state.activeTab = btn.dataset.rbTab; state.ctxMenu = null; state.favPopOpen = false; state.analysisPopOpen = false; render(); };
     });
     document.querySelectorAll('[data-float]').forEach(btn => {
       btn.onclick = (e) => {
@@ -2873,15 +2934,13 @@
       btn.onclick = () => { state.fontDialogOpen = true; render(); };
     });
     const favBtn = document.getElementById('fav-pop-trigger');
-    if (favBtn) favBtn.onclick = () => { state.favPopOpen = !state.favPopOpen; render(); };
+    if (favBtn) favBtn.onclick = () => { state.favPopOpen = !state.favPopOpen; state.analysisPopOpen = false; render(); };
 
-    document.querySelectorAll('[data-toggle-lbl]').forEach(btn => {
-      btn.onclick = () => {
-        const id = btn.dataset.toggleLbl;
-        state.toolboxLabelOverride[id] = !state.toolboxLabelOverride[id];
-        render();
-      };
-    });
+    const anBtn = document.getElementById('analysis-pop-trigger');
+    if (anBtn) anBtn.onclick = () => { state.analysisPopOpen = !state.analysisPopOpen; state.favPopOpen = false; render(); };
+    const closeAn = document.getElementById('close-analysis-pop');
+    if (closeAn) closeAn.onclick = () => { state.analysisPopOpen = false; render(); };
+
     document.querySelectorAll('[data-toggle-dock]').forEach(btn => {
       btn.onclick = () => {
         const k = btn.dataset.toggleDock;
@@ -2917,21 +2976,13 @@
       if (el) el.onclick = () => { state.ctxMenu = null; render(); };
     });
 
-    const optTab = document.getElementById('opt-tab-layout');
-    if (optTab) optTab.onchange = () => { state.tabOption = optTab.value; render(); };
     const optSel = document.getElementById('opt-selection');
     if (optSel) optSel.onchange = () => {
       state.selection = optSel.value;
-      if (state.tabOption !== 'A') {
-        if (state.selection === 'table') state.activeTab = 'ctx-table';
-        else if (state.selection === 'text') state.activeTab = 'chemistry';
-      }
+      if (state.selection === 'table') state.activeTab = 'ctx-table';
+      else if (state.selection === 'text') state.activeTab = 'chemistry';
       render();
     };
-    const optLook = document.getElementById('opt-float-look');
-    if (optLook) optLook.onchange = () => { state.floatLook = optLook.value; render(); };
-    const optCols = document.getElementById('opt-float-cols');
-    if (optCols) optCols.onchange = () => { state.floatCols = Number(optCols.value); render(); };
 
     const spExp = document.getElementById('sp-mode-exp');
     if (spExp) spExp.onclick = () => { state.sideExpanded = true; render(); };
@@ -2978,8 +3029,8 @@
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (state.fontDialogOpen || state.favPopOpen || state.ctxMenu) {
-        state.fontDialogOpen = false; state.favPopOpen = false; state.ctxMenu = null; render();
+      if (state.fontDialogOpen || state.favPopOpen || state.analysisPopOpen || state.ctxMenu) {
+        state.fontDialogOpen = false; state.favPopOpen = false; state.analysisPopOpen = false; state.ctxMenu = null; render();
       } else if (state.scene === 'file-view') {
         applySceneDefaults('home');
       }
