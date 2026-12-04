@@ -85,7 +85,7 @@ describe('slide themes renamed', () => {
     const d = Deck.blank(host);
     d.attach();
     // a deck saved before the rename: its master keeps the old name
-    d.setMaster({ ...applyTemplate(d.master, SLIDE_TEMPLATES.find((x) => x.id === 'oxford')!), template: 'Oxford' });
+    d.setMaster({ ...applyTemplate(d.master, SLIDE_TEMPLATES.find((x) => x.id === 'oxford')!), template: 'Oxford', templateCustom: undefined });
     const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ layout: s.layout, doc: d.docOf(i), notes: s.notes })) }, opts);
     expect(strFromU8(unzipSync(bytes)['ppt/theme/theme1.xml'])).toContain('name="Academic Navy"');
     expect(readPptx(bytes).master.template).toBe('Academic Navy');

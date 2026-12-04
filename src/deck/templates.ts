@@ -125,10 +125,11 @@ export const SLIDE_TEMPLATES: SlideTemplate[] = [
 /** Names templates had before (a deck saved then keeps the old name in its master): the name now. */
 const FORMER_TEMPLATE_NAMES: Record<string, string> = { Oxford: 'Academic Navy', 'Cambridge Blue': 'Sage Green' };
 
-/** A template name as stored in a master, under the name the template has now. */
-export function templateName(name: string): string;
-export function templateName(name: string | undefined): string | undefined;
-export function templateName(name: string | undefined): string | undefined {
+/** The saved template name, updated for renamed built-in templates. */
+export function templateName(name: string, custom?: boolean): string;
+export function templateName(name: string | undefined, custom?: boolean): string | undefined;
+export function templateName(name: string | undefined, custom = false): string | undefined {
+  if (custom) return name;
   return name !== undefined && Object.prototype.hasOwnProperty.call(FORMER_TEMPLATE_NAMES, name) ? FORMER_TEMPLATE_NAMES[name] : name;
 }
 
@@ -144,6 +145,7 @@ export function applyTemplate(m: Master, t: SlideTemplate): Master {
     // a template's background is a colour: it takes the place of a picture or gradient on every slide
     fill: undefined,
     template: t.name,
+    templateCustom: t.group === 'Mine',
     // and its look takes the place of a PowerPoint template's artwork and theme
     art: undefined,
   };

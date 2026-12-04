@@ -829,7 +829,8 @@ class Writer {
     const masterRel = pkg.relate(P, REL.slideMaster, 'slideMasters/slideMaster1.xml');
     // a PowerPoint template's own theme (its artwork's colors and styles refer to it), else ours
     const keptTheme = deck.master.art?.theme ? this.keptTheme(deck.master) : null;
-    pkg.add('ppt/theme/theme1.xml', keptTheme ?? theme(deck.master, templateName(deck.master.template) || 'Chemweave'), CT.theme);
+    const themeName = templateName(deck.master.template, deck.master.templateCustom) || 'Chemweave';
+    pkg.add('ppt/theme/theme1.xml', keptTheme ?? theme(deck.master, themeName), CT.theme);
     if (keptTheme) this.artIds.theme = true;
     pkg.relate('ppt/slideMasters/slideMaster1.xml', REL.theme, '../theme/theme1.xml');
     // layouts first, so the master can list them

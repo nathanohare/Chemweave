@@ -3,6 +3,7 @@
 // which are far from their prediction, which predicted signals are missing, and which measured
 // peaks belong to nothing (with the solvent or impurity they may be).
 
+import { charBefore } from '../../regex-behind';
 import { MULT_WORD, peakCount } from './peak-details';
 
 export type CheckNucleus = '1H' | '13C';
@@ -85,6 +86,16 @@ export interface CheckResult {
 
 const NUM = String.raw`-?\d+(?:\.\d+)?`;
 const DASH = String.raw`\s*[-–—−]\s*`;
+// A shift starts outside a label or other number.
+const NON_SHIFT_PREFIX = /[\p{L}\p{N}_.]/u;
+
+/** Whether the number at `at` belongs to a label or another number (C1, H₁₂), so is not a shift. A δ
+ *  (or δH, δC) right before it starts a shift, as in "δ7.30 (d, 2H), δ6.85 (d, 2H)". */
+function inLabel(body: string, at: number): boolean {
+  const c = charBefore(body, at);
+  if (c === 'δ' || ((c === 'H' || c === 'C') && charBefore(body, at - 1) === 'δ')) return false;
+  return NON_SHIFT_PREFIX.test(c);
+}
 
 /**
  * What ends a peak list: another nucleus's NMR list, or the data an SI paragraph goes on with
@@ -100,7 +111,7 @@ export const plainDigits = (t: string): string => t
   // (only a mass number before an element (¹³C, ³¹P, ²H) and a count after a letter (CDCl₃, d₆): a
   // superscript footnote mark after a shift, as in "7.26¹", must not run into the number)
   .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Z])/g, (r) => [...r].map((c) => String(SUPER_DIGITS.indexOf(c))).join(''))
-  .replace(/(?<=[A-Za-z-])[₀-₉]+/g, (r) => [...r].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
+  .replace(/([A-Za-z-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
 
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export function parsePeakLists(text: string): MeasuredList[] {
@@ -140,11 +151,14 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   }
   let body = head ? text.slice(head.index + head[0].length) : text;
   const delta = body.search(/δ/);
-  if (delta >= 0) body = body.slice(delta + 1);
-  body = body.replace(/^\s*[HC](?![a-z])/, '').replace(/^[\s:=(ppm)]+/, '');
+  // Accept compact δH and δC headings while keeping leading atom labels intact.
+  if (delta >= 0) body = body.slice(delta + 1).replace(/^[HC](?=-?\d)/, '');
+  body = body.replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   if (nuc === '1H') {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*\\(([^)]*)\\)`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
+      // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
+      if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       const a = Number(m[1]), b = m[2] !== undefined ? Number(m[2]) : a;
       if (a > 20 || b > 20) continue;
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...readParen(m[3], nuc) };
@@ -153,6 +167,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   } else {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*\\(([^)]*)\\))?`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
+      // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
+      if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       if (!m[1].includes('.') && !m[3]) continue; // bare integers are not shifts (years, counts)
       const a = Number(m[1]), b = m[2] !== undefined ? Number(m[2]) : a;
       if (a < -50 || a > 260) continue;

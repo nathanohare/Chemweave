@@ -25,8 +25,8 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
   return new Promise((resolve) => {
     let mine = mine0.map((t) => ({ ...t }));
     let changed = false;
-    // (a deck saved before a template was renamed keeps the old name: it is still that template)
-    const inUse = templateName(m.template);
+    // (a deck saved before a built-in template was renamed keeps the old name)
+    const inUse = templateName(m.template, m.templateCustom);
     const d = document.createElement('dialog');
     d.className = 'ask template-gallery slide-templates';
     const h = document.createElement('h2');
@@ -76,14 +76,15 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'tg-card';
-      if (inUse === t.name) b.classList.add('current');
+      const current = inUse === t.name && (m.templateCustom === undefined || m.templateCustom === (t.group === 'Mine'));
+      if (current) b.classList.add('current');
       const c = document.createElement('canvas');
       c.className = 'tg-thumb';
       const look = applyTemplate(m, t);
       paintTemplate(c, look, size, W, H);
       repaint.push(() => paintTemplate(c, look, size, W, H));
       const name = document.createElement('strong');
-      name.textContent = t.name + (inUse === t.name ? ' (in use)' : '') + (defaultId === t.id ? ' · for new presentations' : '');
+      name.textContent = t.name + (current ? ' (in use)' : '') + (defaultId === t.id ? ' · for new presentations' : '');
       const fonts = document.createElement('span');
       fonts.className = 'muted tg-size';
       fonts.textContent = t.titleFont === t.bodyFont ? t.titleFont : `${t.titleFont} and ${t.bodyFont}`;

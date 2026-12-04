@@ -13,7 +13,7 @@ import { watchRibbonTabs } from './ui/ribbon-glide';
 import './old-webkit';
 // the menus made from the command list, before anything looks for their items
 import { pctToSlider, sliderToPct } from './ui/zoom-slider';
-import { infoFromAttrs, infoTipsOnOpen } from './ui/info-tip';
+import { hideWithTips, infoFromAttrs, infoTipsOnOpen } from './ui/info-tip';
 import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, type Side as SplitSide } from './ui/split-screen';
 import './commands/menus';
 // every mode's Font group, the same controls in the same order (G5-26), before anything looks for them
@@ -10613,7 +10613,7 @@ function finishCellStructure(keep: boolean): void {
   document.body.classList.remove('floating-drawing', 'boxed-drawing');
   $('#drawing-backdrop').hidden = true;
   $<HTMLDivElement>('#drawing-backdrop').style.backgroundImage = '';
-  $('#structure-bar').hidden = true;
+  hideWithTips($('#structure-bar'));
   const sheet = ws.active.mode === 'sheet';
   const words = ws.active.mode === 'document';
   const siTab = ws.active.mode === 'si';

@@ -209,6 +209,8 @@ export interface Master {
   titleSlide?: { background: string; titleColor: string; textColor: string; footerColor?: string; fill?: Background };
   /** The template's name, when one was used (Design > Templates). */
   template?: string;
+  /** Whether the template came from Custom Themes. Older files carry only its name. */
+  templateCustom?: boolean;
   /** Layouts changed or made in the slide master: built-in ones (by their own ids) as edited, then new ones in the order shown. */
   layouts?: LayoutDef[];
   /** A PowerPoint template's own artwork and theme, kept from the file the deck was opened from (see TemplateArt). */

@@ -5,6 +5,8 @@
 /** The tip on screen: `pinned` when clicked (stays until a click elsewhere or Escape). */
 let open: { icon: HTMLElement; pop: HTMLElement; pinned: boolean } | null = null;
 let showTimer = 0;
+/** The "i" whose tip `showTimer` will show. */
+let showing: HTMLElement | null = null;
 let hideTimer = 0;
 
 /** How long the pointer rests on an "i" before its tip shows, and lingers after leaving. */
@@ -15,6 +17,7 @@ function clearTimers(): void {
   clearTimeout(showTimer);
   clearTimeout(hideTimer);
   showTimer = hideTimer = 0;
+  showing = null;
 }
 
 export function closeTip(): void {
@@ -25,6 +28,12 @@ export function closeTip(): void {
   open = null;
   document.removeEventListener('pointerdown', outside, true);
   document.removeEventListener('keydown', onKey, true);
+}
+
+/** Hide `el`, closing its "i" tip if one is open (a keyboard shortcut can hide it with no click elsewhere). */
+export function hideWithTips(el: HTMLElement): void {
+  if ((open && el.contains(open.icon)) || (showing && el.contains(showing))) closeTip();
+  el.hidden = true;
 }
 
 function outside(e: Event): void {
@@ -83,11 +92,13 @@ function showSoon(icon: HTMLElement, delay: number): void {
   if (open?.icon === icon) return;
   if (open?.pinned) return; // a pinned tip stays until dismissed
   clearTimeout(showTimer);
+  showing = icon;
   showTimer = window.setTimeout(() => placeTip(icon, false), delay);
 }
 
 function hideSoon(icon: HTMLElement): void {
   clearTimeout(showTimer);
+  showing = null;
   if (open?.icon !== icon || open.pinned) return;
   clearTimeout(hideTimer);
   hideTimer = window.setTimeout(closeTip, HOVER_HIDE_MS);

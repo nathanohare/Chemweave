@@ -454,8 +454,10 @@ class Reader {
     if (ours) {
       try {
         const { artIds, print, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
-        // (a template renamed since the file was saved: its name now)
-        this.ourMaster = typeof rest.template === 'string' ? { ...rest, template: templateName(rest.template) } : rest;
+        // (a built-in template renamed since the file was saved: its name now)
+        this.ourMaster = typeof rest.template === 'string'
+          ? { ...rest, template: templateName(rest.template, rest.templateCustom) }
+          : rest;
         this.artIds = artIds && typeof artIds === 'object' ? artIds : null;
         this.masterPrint = print && typeof print === 'object' ? print : null;
       } catch { /* use PowerPoint's master */ }
