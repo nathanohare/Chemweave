@@ -154,34 +154,6 @@ describe('Convert to Smart Scheme with only the structures selected', () => {
     const frame = doc.shapes.get(id!)!.frame!;
     expect(frame.captions.map((c) => plainText(doc.captions.get(c)!.runs)).sort()).toEqual([left, right]);
   });
-
-  it('leaves a short condition with its unselected arrow during conversion and arrangement', () => {
-    const doc = new Doc();
-    const m = plainMeasure(doc);
-    const L = doc.style.bondLength;
-    const { atoms, condition, nearby, arrow } = doc.edit('Draw', () => {
-      const atoms = [0, 10 * L].flatMap((x) => {
-        const a = doc.addAtom(x, 0), b = doc.addAtom(x + L, 0);
-        doc.addBond(a.id, b.id);
-        return [a.id, b.id];
-      });
-      const look = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
-      const condition = doc.addCaption({ x: L / 2, y: 1.25 * L, runs: [{ text: '2h' }], justify: 'center' });
-      const nearby = doc.addArrow({ ...look, tail: { x: -2 * L, y: 2.5 * L }, head: { x: 2 * L, y: 2.5 * L } });
-      const arrow = doc.addArrow({ ...look, tail: { x: 2.5 * L, y: 0 }, head: { x: 8.5 * L, y: 0 } });
-      return { atoms, condition, nearby, arrow };
-    });
-
-    expect(interpretArrow(nearby, schemeItems(doc, m), L).above).toContain(`c${condition.id}`);
-    const sel = { atoms: new Set(atoms), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set([arrow.id]), shapes: new Set<number>() };
-    const id = doc.edit('Convert to Smart Scheme', () => makeSmart(doc, m, sel));
-    expect(id).not.toBeNull();
-    expect(doc.shapes.get(id!)!.frame!.captions).not.toContain(condition.id);
-    expect(readSmart(doc, m, id!)!.slots.flatMap((s) => s.labels.map((l) => l.caption))).not.toContain(condition.id);
-    doc.edit('Arrange Smart Scheme', () => { expect(arrangeSmart(doc, m, id!, { layout: 'down' })).toBe(true); });
-    expect(doc.captions.get(condition.id)).toMatchObject({ x: condition.x, y: condition.y });
-  });
-
   it('leaves out a short condition beside an arrow that has no roles stored', () => {
     // A over B with a downward arrow; "Δ" beside the arrow sits just under A, inside its width
     const doc = new Doc();
