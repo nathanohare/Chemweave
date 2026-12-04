@@ -87,13 +87,15 @@ export interface CheckResult {
 const NUM = String.raw`-?\d+(?:\.\d+)?`;
 const DASH = String.raw`\s*[-–—−]\s*`;
 // A shift starts outside a label or other number.
-const NON_SHIFT_PREFIX = /[\p{L}\p{N}_.]/u;
+const NON_SHIFT_PREFIX = /[\p{L}\p{N}_]/u;
 
 /** Whether the number at `at` belongs to a label or another number (C1, H₁₂), so is not a shift. A δ
  *  (or δH, δC) right before it starts a shift, as in "δ7.30 (d, 2H), δ6.85 (d, 2H)". */
 function inLabel(body: string, at: number): boolean {
   const c = charBefore(body, at);
   if (c === 'δ' || ((c === 'H' || c === 'C') && charBefore(body, at - 1) === 'δ')) return false;
+  // (a point ends a number only after a digit, as in 1.2.3; "ca.2.5" and "(s, 3H).1.25" are shifts)
+  if (c === '.') return /\d/.test(charBefore(body, at - 1));
   return NON_SHIFT_PREFIX.test(c);
 }
 

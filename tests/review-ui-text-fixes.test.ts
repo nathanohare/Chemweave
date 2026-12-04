@@ -49,6 +49,13 @@ describe('Check Data', () => {
     expect(values('1H NMR (400 MHz, CDCl3) δH7.26 (s, 1H), δH0.00 (s, 12H)')).toEqual([7.26, 0]);
     expect(values('13C NMR (101 MHz, CDCl3) δ C1 (77.16), C2 (0.0)')).toEqual([77.16, 0]);
   });
+
+  it('reads a shift written right after a point', () => {
+    // (same reference shifts: CHCl3 7.26, TMS 0)
+    const values = (text: string) => parsePeakLists(text).flatMap((l) => l.peaks.map((p) => p.value));
+    expect(values('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), ca.0.00 (s, 12H)')).toEqual([7.26, 0]);
+    expect(values('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).0.00 (s, 12H)')).toEqual([7.26, 0]);
+  });
 });
 
 describe('custom slide themes', () => {
@@ -105,7 +112,7 @@ it('runs Rotate Left 90° when Enter accepts Rotate 90 Counterclockwise', () => 
     expect(right).not.toHaveBeenCalled();
     const find = (direction: string) => searchCommands(items, 'Rotate 90 ' + direction).map((item) => item.id);
     expect(find('Clockwise')).toEqual(['cmd:rotate-cw']);
-    for (const direction of ['Counter-clockwise', 'Counter-cl', 'Counter-', 'Anticlockwise']) {
+    for (const direction of ['Counter-clockwise', 'Counter clockwise', 'Counter cl', 'Counter-cl', 'Counter-', 'Anticlockwise']) {
       expect(find(direction)).toEqual(['cmd:rotate-ccw']);
     }
   } finally {
