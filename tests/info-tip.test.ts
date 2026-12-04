@@ -2,8 +2,9 @@
 // UI rule 2 (maintainer, 2026-11-02): help text sits behind an "i" beside its header, never on a line
 // of its own.
 import { describe, expect, it, vi } from 'vitest';
-import { addInfo, foldIntoInfo, infoFromAttrs, setInfo } from '../src/ui/info-tip';
+import { addInfo, closeTip, foldIntoInfo, infoFromAttrs, setInfo } from '../src/ui/info-tip';
 import { ask } from '../src/ui/ask';
+import { FloatBox } from '../src/ui/float-box';
 
 // jsdom has no showModal
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
@@ -137,5 +138,79 @@ describe('info tips', () => {
     expect(d.querySelector('h2 .info-icon')?.getAttribute('data-tip')).toBe('The color of each kind of cell.');
     expect(d.querySelector('p.muted')).toBeNull();
     d.querySelector<HTMLButtonElement>('.ask-buttons button')!.click();
+  });
+
+  it('a pinned tip closes when its floating panel closes', async () => {
+    const panel = new FloatBox('Charts', () => {});
+    panel.show();
+    const i = addInfo(panel.el.querySelector('.fb-title'), 'Chart settings.')!;
+    i.click();
+    expect(document.querySelector('.info-pop')).not.toBeNull();
+    panel.close();
+    await Promise.resolve();
+    expect(document.querySelector('.info-pop')).toBeNull();
+    expect(i.getAttribute('aria-expanded')).toBe('false');
+    closeTip();
+  });
+
+  it('a pinned tip closes when the toolbox it is in folds up', async () => {
+    const box = document.createElement('div');
+    box.className = 'toolbox';
+    box.innerHTML = '<div class="tb-body"><label>Line Width</label></div>';
+    document.body.append(box);
+    const i = addInfo(box.querySelector('label'), 'Width of new bonds.')!;
+    // (jsdom lays nothing out: the browser's checkVisibility() sees `.toolbox.collapsed > .tb-body { display: none }`)
+    i.checkVisibility = () => !i.closest('.collapsed');
+    i.click();
+    box.classList.add('selected');
+    await Promise.resolve();
+    expect(document.querySelector('.info-pop')).not.toBeNull();
+    box.classList.add('collapsed');
+    await Promise.resolve();
+    expect(document.querySelector('.info-pop')).toBeNull();
+    box.remove();
+  });
+
+  it('a pinned tip in a window closes when its section is hidden', async () => {
+    const d = document.createElement('dialog');
+    d.innerHTML = '<section><h3>Margins</h3></section>';
+    document.body.append(d);
+    d.showModal();
+    const i = addInfo(d.querySelector('h3'), 'Space around the page.')!;
+    i.click();
+    expect(d.querySelector('.info-pop')).not.toBeNull();
+    d.querySelector('section')!.hidden = true;
+    await Promise.resolve();
+    expect(d.querySelector('.info-pop')).toBeNull();
+    d.remove();
+  });
+  it('a pinned tip closes when the File view shuts the page behind it', async () => {
+    const pane = document.createElement('div');
+    pane.innerHTML = '<h3>Analysis</h3>';
+    document.body.append(pane);
+    const i = addInfo(pane.querySelector('h3'), 'What the selection contains.')!;
+    i.click();
+    expect(document.querySelector('.info-pop')).not.toBeNull();
+    pane.setAttribute('inert', '');
+    await Promise.resolve();
+    expect(document.querySelector('.info-pop')).toBeNull();
+    expect(i.getAttribute('aria-expanded')).toBe('false');
+    pane.remove();
+  });
+
+  it('a pinned tip closes when its window is removed without closing', async () => {
+    const d = document.createElement('dialog');
+    d.innerHTML = '<h3>Margins</h3>';
+    document.body.append(d);
+    d.showModal();
+    const i = addInfo(d.querySelector('h3'), 'Space around the page.')!;
+    i.click();
+    d.remove();
+    await Promise.resolve();
+    expect(i.getAttribute('aria-expanded')).toBe('false');
+    // (Escape is no longer held by a tip that has gone)
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    document.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(false);
   });
 });

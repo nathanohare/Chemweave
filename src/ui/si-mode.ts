@@ -137,8 +137,8 @@ export interface SiModeHost {
   molfileOf(c: Contents): { molblock: string | null; problem?: string };
   /** A picture (SVG markup) of a molfile's structure, drawn in the house style. */
   pictureOf(molfile: string): string | null;
-  /** Formula and masses. */
-  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number } | null>;
+  /** Formula and masses, with a flag for isotope labels omitted from the formula. */
+  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean } | null>;
   smiles(molfile: string): Promise<string | null>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
@@ -867,7 +867,7 @@ export class SiMode {
   private tables: SiTableEditor[] = [];
   private figures: SiFigureEditor[] = [];
   private shownKey = '';
-  private analyzed = new Map<string, { formula: string; mw: number; exact: number } | null>();
+  private analyzed = new Map<string, Awaited<ReturnType<SiModeHost['analyze']>>>();
   /** What is kept for each project open (two projects in two tabs never share any of it). */
   private keptOf = new WeakMap<SiProject, Kept>();
   private kept(p: SiProject): Kept {
@@ -7598,9 +7598,15 @@ export class SiMode {
       if (files) { main = { ext: 'svg', bytes: new TextEncoder().encode(files.svg) }; how = 'svg'; }
     }
     if (!main) { this.host.flash('The clipboard has no spectrum. Copy the spectrum in Mnova (or a PDF or picture) first, then paste.', 6000); return; }
-    // (fluorine in the structure, from the formula its page worked out already: never waited for here)
+    // (fluorine in the structure, from the formula its page worked out already; that formula drops
+    // isotope labels, so a labeled structure's is taken from its facts, which keep them: [18F])
     const mol = p.hasStructure(c) ? await p.readStructure(c).catch(() => null) : null;
-    const formula = mol === null ? '' : this.analyzed.get(mol)?.formula ?? '';
+    const analyzed = mol === null ? undefined : this.analyzed.get(mol);
+    let formula = analyzed?.formula ?? '';
+    if (mol !== null && analyzed?.labeled) {
+      formula = (await this.cachedFacts([mol]))[0]?.info?.formula ?? '';
+      if (this.project !== p || !p.compounds.includes(c)) return;
+    }
     const guess = guessPastedType(c, hasFluorine(formula));
     const type = await askChoice<string>(`Paste Spectrum into ${this.idOf(c)}`, 'What kind of spectrum is it? (Enter takes the outlined guess.)',
       [...SPECTRUM_TYPES.map((t) => ({ value: t as string, label: PASTE_TYPE_LABELS[t], primary: t === guess })), { value: '', label: 'Cancel' }], '');
