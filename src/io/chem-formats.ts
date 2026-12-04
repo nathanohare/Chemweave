@@ -32,7 +32,7 @@ import { statedHLabel } from '../chem/hydrogen-count';
 import { molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { placeSpecies, readSpecies } from '../chem/species';
-import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, sameGroupGraph, type MiniGraph } from '../chem/labels';
+import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
@@ -489,7 +489,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     if (reading && !sameGroupBonds(reading, mol, g.atoms, crossing.length ? head : undefined)) continue;
     // nor one whose atoms carry a mass number or a radical the label doesn't say (a 13C or a radical
     // in an "OMe" group): the label's atom would drop them, so the group stays drawn out
-    if (!ours && reading && !sameMarks(reading, g.atoms.map((k) => mol.atoms[k]), ext)) continue;
+    if (reading && !sameMarks(reading, g.atoms.map((k) => mol.atoms[k]), ext)) continue;
     const was = mol.atoms[head];
     // the group's charge less what the label's text says (PPh3 with +, CO2 with −; review F1d-R02)
     const own = reading?.atoms.reduce((t, a) => t + a.charge, 0) ?? 0;
@@ -521,14 +521,25 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[]): MiniGraph
  * Kekulé structures matches the label's.
  */
 function sameGroupBonds(g: MiniGraph, mol: FMol, ids: number[], head?: number): boolean {
-  if (new Set(ids).size !== ids.length) return false;
+  // (a group bigger than any label is read into, with hydrogens drawn as atoms besides, is not
+  // that label: no need to look further)
+  if (ids.length > MAX_LABEL_ATOMS * 4 || new Set(ids).size !== ids.length) return false;
   // as drawn first (H2, HBF4), then with the plain hydrogens on both sides left aside
   return [false, true].some((noH) => sameGroupAtoms(g, mol, ids, head, noH));
 }
 
 function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | undefined, noH: boolean): boolean {
   const generic = (sym: string) => /^(\*|R#?|R\d*|A|Q|X|Du)$/.test(sym);
+  // the label's own atoms, with its plain hydrogens left aside as the file's are
+  const keep = g.atoms.map((a, k) => !noH || k === 0 || !(a.z === 1 && !a.iso && !a.dummy));
+  const at = new Map<number, number>();
+  keep.forEach((y, k) => { if (y) at.set(k, at.size); });
   const kept = noH ? ids.filter((k) => k === head || !(mol.atoms[k]?.sym === 'H' && !mol.atoms[k]?.iso)) : ids;
+  // (different atom counts or elements: not the label, before any Kekulé structures are worked out)
+  if (kept.length !== at.size) return false;
+  // charges are matched atom by atom when the label's text has them (C[NH3+], N=[N+]=[N-]); a label
+  // without them takes the group's charge as a whole (PPh3 with +)
+  const charged = g.atoms.some((a) => a.charge);
   const indices = new Map(kept.map((k, i) => [k, i]));
   const atoms: MiniGraph['atoms'] = [];
   for (const k of kept) {
@@ -537,11 +548,16 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
     if (!a || (a.label && !generic(a.sym))) return false;
     const z = generic(a.sym) ? 0 : elementNumber(a.sym);
     if (z === undefined) return false;
-    atoms.push({ z, dummy: z === 0, charge: 0, aromatic: false });
+    // (each atom's mass number, so a 13C on another carbon of the group is not the label's)
+    atoms.push({ z, dummy: z === 0, charge: charged ? a.charge ?? 0 : 0, aromatic: false, ...(a.iso ? { iso: a.iso } : {}) });
   }
+  const label: MiniGraph = { atoms: g.atoms.filter((_, k) => keep[k]).map(({ z, dummy, charge, iso }) => ({ z, dummy, charge, aromatic: false, ...(iso ? { iso } : {}) })), bonds: [] };
+  const elements = (xs: MiniGraph['atoms']) => xs.map((a) => (a.dummy ? 0 : a.z)).sort((u, v) => u - v).join(',');
+  if (elements(atoms) !== elements(label.atoms)) return false;
+  const inGroup = new Set(ids);
   const bonds: MiniGraph['bonds'] = [];
   for (const b of mol.bonds) {
-    if (!ids.includes(b.a) || !ids.includes(b.b)) continue;
+    if (!inGroup.has(b.a) || !inGroup.has(b.b)) continue;
     if (b.dative || b.hbond || b.endpts?.length || (b.order === 1 && b.stereo)) return false;
     const a = indices.get(b.a), c = indices.get(b.b);
     if (a === undefined || c === undefined) continue;
@@ -549,11 +565,9 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
   }
   // the label's Kekulé structures, worked out with its hydrogens and charges (an NH in a pyrrole
   // takes no double bond), then its plain hydrogens left aside as the file's are
-  const keep = g.atoms.map((a, k) => !noH || k === 0 || !(a.z === 1 && !a.iso && !a.dummy));
-  const at = new Map<number, number>();
-  keep.forEach((y, k) => { if (y) at.set(k, at.size); });
   const strip = (bs: MiniGraph['bonds']) => bs.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ a: at.get(b.a)!, b: at.get(b.b)!, order: b.order }));
-  const label: MiniGraph = { atoms: g.atoms.filter((_, k) => keep[k]).map(({ z, dummy }) => ({ z, dummy, charge: 0, aromatic: false })), bonds: strip(g.bonds) };
+  label.bonds = strip(g.bonds);
+  if (label.bonds.length !== bonds.length) return false;
   const forms = kekuleForms(g, head === undefined ? undefined : 0).map(strip);
   return sameGroupGraph(label, { atoms, bonds }, head === undefined ? undefined : indices.get(head), forms);
 }
@@ -658,14 +672,20 @@ const kids = (el: Element, name: string): Element[] => Array.from(el.children).f
 const below = (el: Element | Document, name: string): Element[] => Array.from(el.getElementsByTagNameNS('*', name));
 const num = (s: string | null | undefined) => { const v = parseFloat(s ?? ''); return Number.isFinite(v) ? v : 0; };
 
+/** The most atoms contracted Marvin groups add to a molecule when expanded, and how deep they nest. */
+const MAX_GROUP_ATOMS = 20000;
+const MAX_GROUP_DEPTH = 32;
+interface GroupBudget { left: number; depth: number; memo: Map<Element, { child: FMol; ids: Map<string, FAtom> }> }
+
 /**
  * The atoms and bonds of a CML-style molecule element (MRV and CML share it): atomArray with
  * atom children or with space-separated arrays (atomID, elementType, x2, y2…), bondArray with
  * bond children. A contracted Marvin group uses its label when the label reads as the child
  * structure. Otherwise the child atoms take its place.
  */
-function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol {
+function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: GroupBudget = { left: MAX_GROUP_ATOMS, depth: 0, memo: new Map() }): FMol {
   const atoms: FAtom[] = [];
+  const idOf: string[] = [];
   const bonds: FBond[] = [];
   const index = new Map<string, number>();
   const groupTitle = new Map<string, { title: string; el: Element }>();
@@ -721,6 +741,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
         const mv = parseInt(r.mrvValence ?? '', 10);
         if (mv >= 0) vals.set(atoms.length, mv);
         index.set(id, atoms.length);
+        idOf[atoms.length] = id;
         byId?.set(id, a);
         atoms.push(a);
       }
@@ -746,15 +767,38 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
   };
   addAtoms(m);
   addBonds(m);
-  // Marvin keeps a contracted group's structure in a child molecule.
+  // Marvin keeps a contracted group's structure in a child molecule. (Each child is read once,
+  // however many atoms name it, and the atoms groups add are capped: groups nested in groups that
+  // share a child would otherwise multiply, review of #979.)
+  const keepLabel = (i: number, el: Element) => {
+    // the label keeps the group's charge, less what its text says (review F1d-R02)
+    const net = kids(el, 'atomArray').flatMap((arr) => atomRows(arr)).reduce((t, r) => t + (parseInt(r.formalCharge ?? '', 10) || 0), 0);
+    const ext = bonds.reduce((t, b) => t + (b.a === i || b.b === i ? Math.round(b.order) : 0), 0);
+    const own = (labelAsWritten(atoms[i].sym, ext, [])?.atoms ?? []).reduce((t, a) => t + (a.charge ?? 0), 0);
+    if (net - own) atoms[i].charge = (atoms[i].charge ?? 0) + net - own;
+  };
   for (const [i, ref] of groupOf) {
     const el = groupTitle.get(ref)!.el;
-    const childIds = new Map<string, FAtom>();
-    const child = cmlMolecule(el, mrv, childIds);
-    placeless += child.leftOut ?? 0;
-    if (!child.atoms.length) continue;
     const rows = kids(el, 'atomArray').flatMap((arr) => atomRows(arr));
-    const attachment = rows.find((r) => Number(r.sgroupAttachmentPoint) > 0) ?? rows[0];
+    // (an atom's sgroupAttachmentPoint is 1, 2 or "both"; newer files list them in an AttachmentPointArray)
+    const listed = kids(el, 'AttachmentPointArray').flatMap((arr) => kids(arr, 'attachmentPoint'));
+    const points = Math.max(listed.length, rows.reduce((t, r) => t + (r.sgroupAttachmentPoint === 'both' ? 2 : Number(r.sgroupAttachmentPoint) > 0 ? 1 : 0), 0));
+    // A group with more than one attachment point (a linker between two parts) stays its label, as
+    // it was read before: which outside bond goes to which of its atoms is not worked out here.
+    if (points > 1 || ctx.depth >= MAX_GROUP_DEPTH) { keepLabel(i, el); continue; }
+    let read = ctx.memo.get(el);
+    if (!read) {
+      const ids = new Map<string, FAtom>();
+      ctx.depth++;
+      read = { child: cmlMolecule(el, mrv, ids, ctx), ids };
+      ctx.depth--;
+      ctx.memo.set(el, read);
+      placeless += read.child.leftOut ?? 0;
+    }
+    const { child, ids: childIds } = read;
+    if (!child.atoms.length) continue;
+    const attachment = rows.find((r) => Number(r.sgroupAttachmentPoint) > 0)
+      ?? rows.find((r) => listed.some((p) => p.getAttribute('atom') === (r.id ?? r.atomID))) ?? rows[0];
     const first = childIds.get(attachment?.id ?? attachment?.atomID ?? '') ?? child.atoms[0];
     const head = child.atoms.indexOf(first);
     const placeholder = atoms[i];
@@ -770,11 +814,16 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
       if (net - own) placeholder.charge = (placeholder.charge ?? 0) + net - own;
       continue;
     }
+    // (no attachment atom found, or past the cap: the label stays)
+    if (head < 0 || child.atoms.length - 1 > ctx.left) { keepLabel(i, el); continue; }
+    ctx.left -= child.atoms.length - 1;
     // Put the group's attachment atom at the placeholder so its outer bonds still lead there.
     const base = atoms.length;
     const indexOf = (k: number) => k === head ? i : base + k - (k > head ? 1 : 0);
     atoms[i] = { ...first, x: placeholder.x, y: placeholder.y, ...(placeholder.map ? { map: placeholder.map } : {}) };
     if (placeholder.charge) atoms[i].charge = (first.charge ?? 0) + placeholder.charge;
+    // (the atom put in the placeholder's place is the one its id names now: a group around this one finds it)
+    byId?.set(idOf[i], atoms[i]);
     const valence = parseInt(attachment?.mrvValence ?? '', 10);
     if (valence >= 0 && !(parseInt(attachment?.hydrogenCount ?? '', 10) >= 0)) {
       const used = bondSum(child.bonds, head) + bondSum(crossing, i);
