@@ -2,9 +2,10 @@
 // `circle`, so they draw as single lines round a circle; turning the circle off puts alternating
 // single and double bonds back (a Kekulé structure).
 
-import { isMetalAtom, outsideValence, type Doc } from '../model';
+import { isMetalAtom, outsideValence, type Bond, type Doc } from '../model';
 import { labelOverValent } from './labels';
 import { AROMATIC_CHALCOGENS, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
+import { atomCharge } from '../label-charge';
 import type { Vec } from '../geom';
 
 const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(',');
@@ -198,7 +199,7 @@ export function circleRings(doc: Doc, bonds: Iterable<number>): number {
     }
   }
   for (const r of rings) for (const id of ringBonds(doc, r)) doc.updateBond(id, { order: 1.5, circle: true });
-  for (const id of nh) doc.updateAtom(id, { label: SYMBOLS[doc.atoms.get(id)!.z] + 'H' });
+  for (const id of nh) doc.updateAtom(id, { label: SYMBOLS[doc.atoms.get(id)!.z] + 'H', ringH: 'circle' });
   return rings.length;
 }
 
@@ -209,8 +210,8 @@ export function circleRing(doc: Doc, ring: number[]): void {
 
 /**
  * Put alternating single and double bonds back in circled rings among these bonds (all, when
- * empty). Every carbon gets one double bond; N, O, S and charged atoms may go without (pyrrole
- * NH, furan O), and no atom is given more bonds than it can have. Returns how many rings
+ * empty). A carbon with room for a double bond gets one; N, O, S and charged atoms may go
+ * without (pyrrole NH, furan O). Returns how many rings
  * changed, or −1 when no such pattern exists.
  */
 export function kekulize(doc: Doc, bonds: Iterable<number>): number {
@@ -224,7 +225,7 @@ export function kekulize(doc: Doc, bonds: Iterable<number>): number {
     if (todo.has(id)) continue;
     todo.add(id);
     const b = doc.bonds.get(id)!;
-    for (const a of [b.a1, b.a2]) for (const n of doc.adj.get(a) ?? []) { const o = doc.bonds.get(n)!; if (o.circle && o.order === 1.5 && !todo.has(n)) stack.push(n); }
+    for (const a of [b.a1, b.a2]) for (const n of doc.adj.get(a) ?? []) { if (doc.bonds.get(n)?.circle && !todo.has(n) && aromaticBondInRing(doc, n)) stack.push(n); }
   }
   // (strict: an atom takes a double bond only when it has room for one, so a neutral ring O is
   // never left trivalent)
@@ -233,10 +234,10 @@ export function kekulize(doc: Doc, bonds: Iterable<number>): number {
   const paired = new Set([...chosen].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }));
   const atoms = [...new Set([...todo].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }))];
   for (const id of todo) doc.updateBond(id, { order: chosen.has(id) ? 2 : 1, circle: undefined });
-  // an NH label written when the ring was circled goes back to an automatic one
+  // The labels added by Circle Rings can go back to automatic hydrogens.
   for (const id of atoms) {
     const a = doc.atoms.get(id)!;
-    if (a.label === SYMBOLS[a.z] + 'H' && !paired.has(id) && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) === 1) doc.updateAtom(id, { label: null });
+    if (a.ringH === 'circle' && a.label === SYMBOLS[a.z] + 'H' && !paired.has(id) && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) === 1) doc.updateAtom(id, { label: null });
   }
   return rings.length;
 }
@@ -321,6 +322,14 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false): Set<
   for (let k = 0; k < comps.length; k++) {
     // (in the order the atoms come, as before: the same pattern is found)
     part = atoms.filter((a) => comp.get(a) === k);
+    // a system with a ring N that may carry an H (pyrrole, imidazole) is given the pattern the
+    // drawing shows its H with (Doc.valenceSum), so a file written from it agrees
+    // (one it finds no structure for is left to the search below, as before)
+    const sys = systemKekule(doc, todo, part);
+    if (sys) {
+      for (const bid of sys.doubles) { const b = doc.bonds.get(bid)!; chosen.add(bid); paired.set(b.a1, b.a2); paired.set(b.a2, b.a1); }
+      continue;
+    }
     steps = 0;
     const r = solve(0);
     if (r === false) return null;
@@ -416,24 +425,342 @@ function maximumMatching(adj: number[][]): number[] {
   return match;
 }
 
-/** Is this 1½ bond in a ring of 1½ bonds (can a1 be reached from a2 along other 1½ bonds)? */
-export function aromaticBondInRing(doc: Doc, bondId: number): boolean {
-  const b = doc.bonds.get(bondId);
-  if (!b || b.order !== 1.5) return false;
-  const seen = new Set<number>([b.a2]);
-  const stack = [b.a2];
-  while (stack.length) {
-    const id = stack.pop()!;
+/**
+ * What an atom of an aromatic ring system does in a Kekulé structure of it: 'must' take one double
+ * bond (a neutral carbon, N⁺ or O⁺ with room for one); 'none' (a saturated carbon, an N with a
+ * third bond, as in N-methylpyrrole, a ring O or S between two aromatic bonds, an anion, B, an
+ * "NH" written by hand); 'nh' (an unlabeled neutral ring N or P with just its two ring bonds: a
+ * double bond, as in pyridine, or an H, as in pyrrole); 'pair' (such an N whose lone pair goes to a
+ * metal or a dative bond, or one labeled "N": a double bond where it can); 'free' (anything else,
+ * a ring S with three aromatic bonds among them: either).
+ */
+type KekuleRole = 'must' | 'none' | 'nh' | 'pair' | 'free';
+
+function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[]): Map<number, KekuleRole> {
+  const roles = new Map<number, KekuleRole>();
+  for (const id of atoms) {
+    const a = doc.atoms.get(id)!;
+    let k = 0, other = 0, extra = false, double = false;
     for (const bid of doc.adj.get(id) ?? []) {
-      if (bid === bondId) continue;
-      const o = doc.bonds.get(bid)!;
-      if (o.order !== 1.5) continue;
-      const n = o.a1 === id ? o.a2 : o.a1;
-      if (n === b.a1) return true;
-      if (!seen.has(n)) { seen.add(n); stack.push(n); }
+      const b = doc.bonds.get(bid)!;
+      if (todo.has(bid)) k++;
+      else if (b.display === 'dative') extra = true;
+      else if (outsideValence(b)) continue;
+      else if (isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) extra = true;
+      else { other += b.order === 1.5 ? 1 : b.order; if (b.order >= 2) double = true; }
+    }
+    let role: KekuleRole = 'free';
+    // (an atom with a double bond already, a quinone's C=O or a ring bond drawn double, needs none)
+    if (double && a.z === 6) role = 'none';
+    else if (a.z === 6 && !a.group) {
+      const room = other + k < 4 && (!a.label || !labelOverValent(a.label, other + k + 1, a.charge).length);
+      role = !a.charge && room ? 'must' : 'none';
+    } else if (a.label && a.label !== SYMBOLS[a.z]) {
+      // (an N⁺ or P⁺ labeled NH or NMe, as in pyridinium, still takes a double bond when its label
+      // has room, whether the charge is the atom's or typed in the label, "NH+")
+      const cation = atomCharge(a) > 0 && (a.z === 7 || a.z === 15);
+      role = cation && other + k < 4 && !labelOverValent(a.label, other + k + 1, a.charge).length ? 'must' : 'none';
+    }
+    else if (a.radical) role = 'free';
+    else if (a.z === 7 || a.z === 15) {
+      if (a.charge > 0) role = 4 - other - k >= 1 ? 'must' : 'none';
+      else if (a.charge < 0) role = 'none';
+      else if (k === 2 && other === 0) role = extra || a.label ? 'pair' : 'nh';
+      else role = 3 - other - k >= 1 ? 'free' : 'none';
+    } else if (a.z === 8 || a.z === 16 || a.z === 34 || a.z === 52) {
+      if (a.charge > 0) role = 3 - other - k >= 1 ? 'must' : 'none';
+      // (a neutral one between two aromatic bonds gives the ring its lone pair, as furan's O; one
+      // with more, as some files have, may take a double bond as before)
+      else role = !a.charge && k === 2 && other === 0 ? 'none' : 'free';
+    } else if (a.z === 5) role = 'none';
+    roles.set(id, role);
+  }
+  return roles;
+}
+
+/** The shortest path between two atoms along these bonds, not through `avoid`: its atoms, `from` first (null if none). */
+function ringPath(doc: Doc, todo: Set<number>, from: number, to: number, avoid: number): number[] | null {
+  const prev = new Map<number, number>([[from, -1]]);
+  const q = [from];
+  for (let h = 0; h < q.length; h++) {
+    const x = q[h];
+    if (x === to) {
+      const path: number[] = [];
+      for (let c = x; c !== -1; c = prev.get(c)!) path.push(c);
+      return path.reverse();
+    }
+    for (const bid of doc.adj.get(x) ?? []) {
+      if (!todo.has(bid)) continue;
+      const b = doc.bonds.get(bid)!;
+      const o = b.a1 === x ? b.a2 : b.a1;
+      if (o === avoid || prev.has(o)) continue;
+      prev.set(o, x);
+      q.push(o);
     }
   }
-  return false;
+  return null;
+}
+
+/**
+ * Perfect matchings of a graph, kept as edges are taken away one at a time (Edmonds' blossom
+ * method: J. Edmonds, "Paths, trees, and flowers", Can. J. Math. 1965, 17, 449–467). `cut(a, b)`
+ * takes an edge out for good, `drop(a, b)` two vertices with all their edges; each tries to mend the
+ * matching with one augmenting path and says whether it could (if not, nothing is changed).
+ */
+function blossomMatcher(adj: number[][]) {
+  const n = adj.length;
+  const match = maximumMatching(adj);
+  const gone = new Set<string>(), dropped = new Array<boolean>(n).fill(false);
+  const edge = (a: number, b: number) => (a < b ? a + ',' + b : b + ',' + a);
+  const ok = (a: number, b: number) => !dropped[a] && !dropped[b] && !gone.has(edge(a, b));
+  const p = new Array<number>(n).fill(-1), base = new Array<number>(n).fill(0);
+  const used = new Array<boolean>(n).fill(false), blossom = new Array<boolean>(n).fill(false);
+  const lca = (a: number, b: number) => {
+    const seen = new Array<boolean>(n).fill(false);
+    for (;;) { a = base[a]; seen[a] = true; if (match[a] < 0) break; a = p[match[a]]; }
+    for (;;) { b = base[b]; if (seen[b]) return b; b = p[match[b]]; }
+  };
+  const markPath = (v: number, b: number, child: number) => {
+    while (base[v] !== b) {
+      blossom[base[v]] = blossom[base[match[v]]] = true;
+      p[v] = child; child = match[v]; v = p[match[v]];
+    }
+  };
+  // an augmenting path from `root` (unmatched) to another unmatched vertex, applied; false if none
+  const augment = (root: number): boolean => {
+    used.fill(false); p.fill(-1);
+    for (let i = 0; i < n; i++) base[i] = i;
+    used[root] = true;
+    const q = [root];
+    for (let h = 0; h < q.length; h++) {
+      const v = q[h];
+      for (const to of adj[v]) {
+        if (!ok(v, to) || base[v] === base[to] || match[v] === to) continue;
+        if (to === root || (match[to] >= 0 && p[match[to]] >= 0)) {
+          const cur = lca(v, to);
+          blossom.fill(false);
+          markPath(v, cur, to); markPath(to, cur, v);
+          for (let i = 0; i < n; i++) if (blossom[base[i]]) { base[i] = cur; if (!used[i]) { used[i] = true; q.push(i); } }
+        } else if (p[to] < 0) {
+          p[to] = v;
+          if (match[to] < 0) {
+            for (let u = to; u >= 0;) { const pv = p[u], ppv = match[pv]; match[u] = pv; match[pv] = u; u = ppv; }
+            return true;
+          }
+          used[match[to]] = true; q.push(match[to]);
+        }
+      }
+    }
+    return false;
+  };
+  const saved = () => match.slice();
+  const restore = (m: number[]) => { for (let i = 0; i < n; i++) match[i] = m[i]; };
+  return {
+    match,
+    perfect: () => match.every((m, i) => m >= 0 || dropped[i]),
+    cut(a: number, b: number): boolean {
+      gone.add(edge(a, b));
+      if (match[a] !== b) return true;
+      const before = saved();
+      match[a] = match[b] = -1;
+      if (augment(a)) return true;
+      gone.delete(edge(a, b)); restore(before); return false;
+    },
+    drop(a: number, b: number): boolean {
+      const before = saved();
+      dropped[a] = dropped[b] = true;
+      const loose = [match[a], match[b]].filter((w) => w >= 0 && w !== a && w !== b);
+      match[a] = match[b] = -1;
+      for (const w of loose) match[w] = -1;
+      if (!loose.length || (augment(loose[0]) && match[loose[1]] >= 0)) return true;
+      dropped[a] = dropped[b] = false; restore(before); return false;
+    },
+  };
+}
+
+/**
+ * A Kekulé structure for one aromatic ring system (`atoms`, joined by the 1½ bonds `todo`) that
+ * has a ring N or P that may carry an H (pyrrole's, indole's, imidazole's): the bonds to make
+ * double, and the N that carry an H. Undefined when the system has no such N (the caller's own
+ * pattern is used), null when it has no Kekulé structure.
+ *
+ * Every 'must' atom (kekuleRoles) gets a double bond. Then, one at a time, while a structure is
+ * still left: an N next to a ring carbon with a C=O out of the ring keeps its H (the lactam NH of
+ * 2-pyridone, guanine, xanthine, benzimidazolone), and so does an N in a five-membered ring of
+ * carbons fused only to small rings (pyrrole, indole, carbazole, pyrrolopyrroles), or joined
+ * through one-atom bridges to others that did not keep theirs (porphine's two NH, on opposite rings). The other N take a
+ * double bond where they can, as many as can, so the rest have as few NH as the system allows
+ * (imidazole one, pyridine none). Which N those are is decided one N at a time, the N least
+ * suited to an H first; the sets of atoms a matching can cover form a matroid, so this gives the
+ * best order. Suited first: an N in a five-membered ring (purine's 9H, not 1H or 3H); then one
+ * bonded to an atom shared by two rings (1H-indazole, 1H-benzotriazole); then one bonded to both
+ * an N and a C (1H-1,2,4-triazole, 1H-1,2,3-triazole, 1H-tetrazole); then one with more N two
+ * bonds away (purine's N9, not N7); then the N drawn first (lowest id). A 'pair' N takes a
+ * double bond before any 'nh' one. Each step is one augmenting-path search of a blossom
+ * matching, without recursion. The drawing (Doc.valenceSum) and the files written from it
+ * (toMolfile, through kekuleDoubles) both use this, so they agree on which N has the H.
+ */
+export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[]): { doubles: Set<number>; nh: Set<number> } | null | undefined {
+  const roles = kekuleRoles(doc, todo, atoms);
+  const near = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid)).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; });
+  // an N between two 1½ bonds that are in a ring through it (not O≈N≈O, an open chain)
+  const ring = new Map<number, number[]>();
+  for (const id of atoms) {
+    if (roles.get(id) !== 'nh') continue;
+    const ends = near(id);
+    const path = ends.length === 2 ? ringPath(doc, todo, ends[0], ends[1], id) : null;
+    if (!path) roles.set(id, 'free');
+    else ring.set(id, path);
+  }
+  if (!ring.size) return undefined;
+  const verts = atoms.filter((id) => roles.get(id) !== 'none');
+  const n = verts.length;
+  const index = new Map(verts.map((a, i) => [a, i]));
+  // the system doubled: each atom and its copy (n + i), each atom that may go without a double
+  // bond joined to its own copy, so a perfect matching is a Kekulé structure
+  const adj: number[][] = Array.from({ length: 2 * n }, () => []);
+  const bondOf = new Map<string, number>();
+  for (let i = 0; i < n; i++) {
+    for (const bid of doc.adj.get(verts[i]) ?? []) {
+      if (!todo.has(bid)) continue;
+      const b = doc.bonds.get(bid)!;
+      const j = index.get(b.a1 === verts[i] ? b.a2 : b.a1);
+      if (j === undefined || j <= i) continue;
+      adj[i].push(j); adj[j].push(i); adj[i + n].push(j + n); adj[j + n].push(i + n);
+      bondOf.set(i + ',' + j, bid);
+    }
+    if (roles.get(verts[i]) !== 'must') { adj[i].push(i + n); adj[i + n].push(i); }
+  }
+  const m = blossomMatcher(adj);
+  if (!m.perfect()) return null;
+  // the order the N are suited to an H, best first
+  const fusion = (id: number) => near(id).length >= 3;
+  const key = (id: number): number[] => {
+    const ns = near(id);
+    const z = ns.map((x) => doc.atoms.get(x)!.z);
+    const n2 = new Set(ns.flatMap((x) => near(x)).filter((y) => y !== id && !ns.includes(y) && doc.atoms.get(y)!.z === 7)).size;
+    return [ring.get(id)!.length + 1 <= 5 ? 0 : 1, ns.some(fusion) ? 0 : 1, z.includes(7) && z.includes(6) ? 0 : 1, -n2, id];
+  };
+  const keys = new Map([...ring.keys()].map((id) => [id, key(id)]));
+  const suited = [...ring.keys()].sort((x, y) => { const p = keys.get(x)!, q = keys.get(y)!; for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return p[i] - q[i]; return 0; });
+  const nh = new Set<number>();
+  // 1. a lactam N, or an N in a five-membered ring of carbons, keeps its H while a structure is left
+  const oxo = (id: number) => doc.atoms.get(id)!.z === 6 && (doc.adj.get(id) ?? []).some((bid) => {
+    const b = doc.bonds.get(bid)!;
+    const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+    return !todo.has(bid) && b.order === 2 && (o.z === 8 || o.z === 16) && (!o.label || o.label === SYMBOLS[o.z]);
+  });
+  // (a five-membered ring of carbons whose other aromatic bonds all lead into rings fused to it, as
+  // in indole, carbazole and pyrrolopyrroles)
+  const fusedOnly = (members: number[]) => members.every((r) => near(r).every((x) => {
+    if (members.includes(x)) return true;
+    let front = [x];
+    const seen = new Set([r, x]);
+    for (let d = 0; d < 3; d++) {
+      const next: number[] = [];
+      for (const y of front) for (const w of near(y)) {
+        if (members.includes(w) && w !== r) return true;
+        if (!seen.has(w) && !members.includes(w)) { seen.add(w); next.push(w); }
+      }
+      front = next;
+    }
+    return front.some((y) => near(y).some((w) => members.includes(w) && w !== r));
+  }));
+  // (pyrroles joined only through one-atom bridges, as in porphine, dipyrrins and corroles,
+  // alternate: one next to a pyrrole that kept its H, two bonds from it, is left to the
+  // fewest-NH rule, so porphine has its two NH on opposite rings)
+  const kept: number[][] = [];
+  const nextToKept = (members: number[]) => kept.some((k) => members.some((a) => near(a).some((b) => k.includes(b) || near(b).some((c) => c !== a && k.includes(c)))));
+  const keeps = (id: number) => {
+    if (near(id).some(oxo)) return true;
+    const members = [id, ...ring.get(id)!];
+    if (members.length !== 5 || !members.slice(1).every((x) => doc.atoms.get(x)!.z === 6)) return false;
+    if (fusedOnly(members)) return true;
+    if (nextToKept(members)) return false;
+    kept.push(members);
+    return true;
+  };
+  for (const id of suited) {
+    if (!keeps(id)) continue;
+    if (m.drop(index.get(id)!, index.get(id)! + n)) nh.add(id);
+    else if (kept.length && kept[kept.length - 1][0] === id) kept.pop();
+  }
+  // 2. the rest take a double bond while one is left, least suited to an H first
+  const order = [
+    ...verts.filter((id) => roles.get(id) === 'pair'),
+    ...[...suited].reverse().filter((id) => !nh.has(id)),
+    ...verts.filter((id) => roles.get(id) === 'free'),
+  ];
+  for (const id of order) { const i = index.get(id)!; m.cut(i, i + n); }
+  const doubles = new Set<number>();
+  for (let i = 0; i < n; i++) {
+    const j = m.match[i];
+    if (j > i && j < n) doubles.add(bondOf.get(i + ',' + j)!);
+    if (roles.get(verts[i]) === 'nh' && (nh.has(verts[i]) || j === i + n)) nh.add(verts[i]);
+  }
+  return { doubles, nh };
+}
+
+/** A 1½ bond counted in an aromatic ring: not to a metal, and not drawn outside valence. */
+function ringAromatic(doc: Doc, o: Bond): boolean {
+  return o.order === 1.5 && !outsideValence(o) && !isMetalAtom(doc.atoms.get(o.a1)) && !isMetalAtom(doc.atoms.get(o.a2));
+}
+
+const aromaticRings = new WeakMap<Doc, { version: number; inRing: Map<number, boolean> }>();
+
+/** Forget what aromaticBondInRing worked out for this drawing (Doc.restoreVersion). */
+export function forgetAromaticRings(doc: Doc): void {
+  aromaticRings.delete(doc);
+}
+
+/**
+ * Is this 1½ bond in a ring of counted 1½ bonds between non-metals? Worked out for the bond's own
+ * ring system the first time one of its bonds is asked about in each version of the drawing, so
+ * asking after each change to a large drawing looks only at that system.
+ */
+export function aromaticBondInRing(doc: Doc, bondId: number): boolean {
+  const b = doc.bonds.get(bondId);
+  if (!b || !ringAromatic(doc, b)) return false;
+  let memo = aromaticRings.get(doc);
+  if (memo?.version !== doc.version) {
+    memo = { version: doc.version, inRing: new Map() };
+    aromaticRings.set(doc, memo);
+  }
+  if (!memo.inRing.has(bondId)) for (const [id, ring] of systemRingBonds(doc, b.a1)) memo.inRing.set(id, ring);
+  return memo.inRing.get(bondId) ?? false;
+}
+
+/**
+ * Each counted 1½ bond joined to atom `root` through such bonds, and whether it is in a ring of
+ * them: all but the bridges (Tarjan's bridge finding, as ringBondIds, over this system alone).
+ */
+function systemRingBonds(doc: Doc, root: number): Map<number, boolean> {
+  const out = new Map<number, boolean>();
+  const order = new Map<number, number>([[root, 0]]), low = new Map<number, number>([[root, 0]]);
+  let t = 1;
+  // (depth first, without recursion: each atom with the bond it came by and its bonds still to look at)
+  const stack: { atom: number; via: number; bonds: number[]; k: number }[] = [{ atom: root, via: -1, bonds: doc.adj.get(root) ?? [], k: 0 }];
+  while (stack.length) {
+    const top = stack[stack.length - 1];
+    if (top.k < top.bonds.length) {
+      const bid = top.bonds[top.k++];
+      if (bid === top.via) continue;
+      const o = doc.bonds.get(bid);
+      if (!o || !ringAromatic(doc, o)) continue;
+      if (!out.has(bid)) out.set(bid, true);
+      const w = o.a1 === top.atom ? o.a2 : o.a1;
+      if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
+      order.set(w, t); low.set(w, t); t++;
+      stack.push({ atom: w, via: bid, bonds: doc.adj.get(w) ?? [], k: 0 });
+      continue;
+    }
+    stack.pop();
+    const up = stack[stack.length - 1];
+    if (!up) continue;
+    low.set(up.atom, Math.min(low.get(up.atom)!, low.get(top.atom)!));
+    if (low.get(top.atom)! > order.get(up.atom)!) out.set(top.via, false);
+  }
+  return out;
 }
 
 /**

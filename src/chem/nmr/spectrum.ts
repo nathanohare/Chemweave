@@ -3,7 +3,7 @@
 // are single lines; larger coupled groups are split into clusters that fit the quality setting's
 // size limit, with the couplings between clusters kept to first order.
 
-import { MULT_OPTS, partnerCount, predictCouplings, protonGroups, type JGraph, type ProtonGroup } from './coupling';
+import { MULT_OPTS, isVinylCH2, partnerCount, predictCouplings, protonGroups, protonPartners, type JGraph, type ProtonGroup } from './coupling';
 import { lorentzian, mergeLines, transitions, type LineList } from './spin';
 import type { ProtonJ } from './karplus';
 
@@ -144,6 +144,12 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
   // a group's first-order multiplet, for n of its protons (all of them by default)
   const firstOrderGroup = (gr: ProtonGroup, n = gr.n) => {
     const rep = gr.atoms[0], same = new Set(gr.atoms);
+    // a terminal =CH2: half its protons with the trans coupling, half with the cis one (each
+    // proton has only one of them), as the NMR table gives them
+    if (isVinylCH2(g, cs, rep, same)) {
+      for (const k of ['trans', 'cis'] as const) push(firstOrder(gr.shift * sf, protonPartners(g, cs, rep, same, k), n / 2, width));
+      return;
+    }
     const partners: [number, number][] = [];
     for (const c of cs) {
       if (c.a !== rep && c.b !== rep) continue;
@@ -157,6 +163,16 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     // fast: each group as its first-order multiplet
     for (const gr of groups) if (!gr.atoms.some(isF)) firstOrderGroup(gr);
     return { sf, lines: sorted(HZ, INT, W, sf), groups };
+  }
+  // The resolved CH2 shifts extend the displayed multiplet beyond the coupling width alone.
+  for (const gr of groups) {
+    let offset = 0;
+    for (const atom of gr.atoms) {
+      if (!split.has(atom) || !gap[atom]) continue;
+      const hi = shiftOf({ atom, k: 0 }), lo = shiftOf({ atom, k: 1 });
+      offset = Math.max(offset, Math.abs(hi - gr.shift), Math.abs(lo - gr.shift));
+    }
+    if (offset) gr.reach = (gr.reach ?? 0) + offset * sf;
   }
   // Clusters of atoms simulated together. The H on one atom share a shift and couplings, so the
   // simulation treats them as one composite particle; a cluster's size is the dimension of its
