@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { Doc, type Caption } from '../src/model';
+import { readMolfile } from '../src/io/chem-formats';
 import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
 import { stoichiometryBook } from '../src/chem/stoichiometry';
 import type { StepMember } from '../src/chem/species';
@@ -108,6 +109,44 @@ describe('Stoichiometry Table rows drawn with R groups or element lists (coordin
     const [row] = await stoichRows(plain, [{ role: 'Product', atoms: labeled(plain, 'OMe'), species: [] }], analyze);
     // (the stand-in weighs 10 a molfile atom: OMe is written out as O and C, so three atoms)
     expect([row.mw, row.generic]).toEqual([30, undefined]);
+  });
+
+  it('keeps the generic starting material as the reference after failed analysis', async () => {
+    const doc = new Doc();
+    const members: StepMember[] = [
+      { role: 'Starting material', atoms: labeled(doc, 'R'), species: [] },
+      { role: 'Conditions', atoms: [], cap: caption(doc, 'MeOH'), species: [] },
+    ];
+    // Methanol (CH4O, 32.04 g/mol): PubChem CID 887.
+    const oneError: StoichAnalyze = async () => ({
+      results: [{ formula: '', mw: 0, error: 'Unreadable' }, { formula: 'CH4O', mw: 32.04 }],
+    });
+    for (const failed of [oneError, async () => null]) {
+      const rows = await stoichRows(doc, members, failed);
+      expect(rows[0]).toEqual({ role: 'Starting material', name: 'Generic structure', generic: true });
+      const sh = stoichiometryBook(rows, 2).sheet;
+      expect([sh.value(1, 4), sh.value(1, 5)]).toEqual([1, 2]);
+    }
+  });
+
+  it('keeps the formula and weight of argon typed as Ar', async () => {
+    // Argon, atomic number 18: NIST Periodic Table. Argon molar mass (39.948 g/mol): NIST Chemistry WebBook.
+    const doc = new Doc();
+    const [argon, aryl] = doc.edit('Build', () => [
+      doc.addAtom(0, 0, 18, { asTyped: true, label: 'Ar' }).id,
+      doc.addAtom(40, 0, 6, { label: 'Ar' }).id,
+    ]);
+    const symbols: (string | undefined)[] = [];
+    const rows = await stoichRows(doc, [
+      { role: 'Starting material', atoms: [argon], species: [] },
+      { role: 'Product', atoms: [aryl], species: [] },
+    ], async (mols) => {
+      symbols.push(...mols.map((m) => readMolfile(m.molblock)?.atoms[0]?.sym));
+      return { results: [{ formula: 'Ar', mw: 39.948 }, { formula: '', mw: 0 }] };
+    });
+    expect(rows[0]).toEqual({ role: 'Starting material', name: 'Ar', formula: 'Ar', mw: 39.948 });
+    expect(rows[1].generic).toBe(true);
+    expect(symbols[0]).toBe('Ar');
   });
 });
 

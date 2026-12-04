@@ -7,7 +7,11 @@
 // The project is the made-up example in tests/fixtures/si-example; the pasted "spectra" are tiny
 // made-up PDFs.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Doc } from '../src/model';
+import { formulaFromJson } from '../src/chem/formula';
+import { toMolfile } from '../src/chem/molfile';
 import { askChoice } from '../src/ui/ask';
+import { infoFromCounts } from '../src/si/chem';
 import { fieldKeys, valuesOf, SiProject, type Json } from '../src/si/project';
 import { JournalFolder } from '../src/si/journal';
 import { guessPastedType, hasFluorine } from '../src/si/spectrum-paste';
@@ -38,14 +42,15 @@ const FLUORO_FILE = `${DATA_DIR}/c-e2e36085_1-4-fluorophen/compound.json`;
 const pdf = (): { kind: 'picture'; mime: string; bytes: Uint8Array } => ({ kind: 'picture', mime: 'application/pdf', bytes: new TextEncoder().encode('%PDF-1.4 made-up spectrum') });
 
 /** The example project with the fluorine compound's compound.json changed as an AI import might write it. */
-async function openImported(edit: (data: Json) => void, over: Record<string, unknown> = {}, at: { id: string; file: string; readOnly?: boolean } = { id: FLUORO, file: FLUORO_FILE }) {
+async function openImported(edit: (data: Json) => void, over: Record<string, unknown> = {}, at: { id: string; file: string; readOnly?: boolean; structure?: string } = { id: FLUORO, file: FLUORO_FILE }) {
   const f = exampleFolder();
   const data = JSON.parse(new TextDecoder().decode(f.files.get(at.file)!)) as Json;
   edit(data);
   f.files.set(at.file, new TextEncoder().encode(JSON.stringify(data, null, 2)));
   const p = await SiProject.open(new JournalFolder(f), { readOnly: at.readOnly });
+  if (at.structure !== undefined) await p.setStructure(p.compound(at.id), at.structure);
   // (the chemistry engine stood in for: the formula of 1-(4-fluorophenyl)ethan-1-ol, C8H9FO, as PubChem gives it)
-  const mode = makeMode({ readClipboard: async () => pdf(), analyze: async () => ({ formula: 'C8H9FO', mw: 140.15, exact: 140.0637 }), ...over });
+  const mode = makeMode({ readClipboard: async () => pdf(), analyze: async () => ({ formula: 'C8H9FO', mw: 140.15, exact: 140.0637, labeled: false }), ...over });
   const tab = tabOf(p);
   tab.sheetState = { pick: { kind: 'compound', id: at.id } };
   show(mode, tab);
@@ -247,11 +252,38 @@ describe('the guess for a compound with fluorine whose 1H report is typed (#891)
 
   it('on a chlorine compound pasted three times goes 1H, 13C, then Other', async () => {
     // (the chemistry engine stood in for: C8H9ClO, 1-(4-chlorophenyl)ethan-1-ol, as PubChem gives it)
-    const { c, mode } = await openImported(noSpectraYet, { analyze: async () => ({ formula: 'C8H9ClO', mw: 156.61, exact: 156.0342 }) }, CHLORO);
+    const { c, mode } = await openImported(noSpectraYet, { analyze: async () => ({ formula: 'C8H9ClO', mw: 156.61, exact: 156.0342, labeled: false }) }, CHLORO);
     spectraList()!.focus();
     for (let i = 0; i < 3; i++) await ctrlV(mode);
     expect(guesses).toEqual(['1H', '13C', 'Other']);
     expect((valuesOf(c).spectra as Json[]).map((s) => s.type)).toEqual(['1H', '13C', 'Other']);
+  });
+
+  it.each([[18, 'Other'], [19, '19F']] as const)('uses the drawn isotope for fluorine-%i when pasting a spectrum', async (isotope, guess) => {
+    // Fluoromethane (CH3F): NIST Chemistry WebBook, SRD 69. Fluorine-18 and fluorine-19:
+    // NUBASE2020, Chinese Physics C 45 (2021), 030001.
+    const doc = new Doc();
+    const molblock = doc.edit('Build', () => {
+      const carbon = doc.addAtom(0, 0, 6);
+      const fluorine = doc.addAtom(20, 0, 9, { isotope });
+      doc.addBond(carbon.id, fluorine.id, 1);
+      return toMolfile(doc, doc.atoms.keys()).molblock;
+    });
+    const quick = formulaFromJson(JSON.stringify({ molecules: [{ atoms: [{ z: 6, impHs: 3 }, { z: 9, isotope }] }] }));
+    const info = infoFromCounts(new Map([['C', 1], ['H', 3], [`${isotope}F`, 1]]));
+    const facts = { info, generic: [], pieces: [], uniqueCarbons: 1, hTotal: 3, hExch: 0 };
+    const { c, mode } = await openImported((data) => {
+      const v = data.values as Json;
+      v.nmr = [];
+      v.spectra = [];
+    }, {
+      analyze: async () => ({ ...quick, mw: info.mw, exact: info.exact }),
+      siFacts: async (mols: string[]) => mols.map((mol) => mol.trimEnd() === molblock.trimEnd() ? facts : null),
+    }, { id: FLUORO, file: FLUORO_FILE, structure: molblock });
+    spectraList()!.focus();
+    for (let i = 0; i < 3; i++) await ctrlV(mode);
+    expect(guesses).toEqual(['1H', '13C', guess]);
+    expect((valuesOf(c).spectra as Json[]).map((s) => s.type)).toEqual(['1H', '13C', guess]);
   });
 });
 

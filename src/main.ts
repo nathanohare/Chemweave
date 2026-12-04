@@ -10601,7 +10601,7 @@ function loadSiMode(): Promise<SiMode> {
       analyze: async (mol) => {
         const got = await chem.analyze([{ molblock: mol, map: [] }]);
         const f = got.results[0];
-        return f && !f.error ? { formula: f.formula, mw: f.mw, exact: f.exact } : null;
+        return f && !f.error ? { formula: f.formula, mw: f.mw, exact: f.exact, labeled: !!f.labeled } : null;
       },
       smiles: (mol) => chem.molToSmiles(mol),
       editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),

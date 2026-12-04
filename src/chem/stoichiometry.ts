@@ -180,15 +180,15 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       sh.setInput(g.conditions, 1, conditions);
       sh.patchStyle({ r1: g.conditions, c1: 0, r2: g.conditions, c2: 0 }, { bold: true });
     }
-    // the yield, from the first product
-    const p = rows.findIndex((r) => r.role === 'Product' && r.mw);
-    if (p >= 0 && rows.length) {
+    // the first product with a calculated or hand-entered weight supplies the yield
+    const p = rows.findIndex((r) => r.role === 'Product' && (r.mw || r.generic));
+    if (p >= 0) {
       const pr = p + 2;
       const iso = `D${g.isolated + 1}`;
       sh.setInput(g.isolated, 0, 'Product isolated (mg)');
       // (from the product's own theoretical mass, not column G: a purity typed on its row doesn't change the yield)
       sh.setInput(g.yield, 0, 'Yield (%)');
-      sh.setInput(g.yield, 3, `=IF(${iso}="","",100*${iso}/(F${pr}*D${pr}))`);
+      sh.setInput(g.yield, 3, `=IF(OR(${iso}="",F${pr}="",D${pr}=""),"",100*${iso}/(F${pr}*D${pr}))`);
       sh.patchStyle({ r1: g.yield, c1: 3, r2: g.yield, c2: 3 }, { numFmt: '0.0' });
     }
     sh.patchStyle({ r1: 1, c1: 3, r2: rows.length, c2: 3 }, { numFmt: '0.00' });
