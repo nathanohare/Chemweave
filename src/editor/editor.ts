@@ -66,7 +66,7 @@ import { setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type Met
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
-import { circleRing, circleRings, kekulize } from '../chem/aromatic';
+import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
@@ -7859,6 +7859,11 @@ export class Editor {
       // (one heavy atom only: C2H3 and O2H are labels of their own, not a C or an O)
       if (hTok && heavy && heavy.count === 1) {
         const hz = elementNumber(heavy.text)!;
+        // A typed ring NH or PH fixes which atom carries the hydrogen.
+        if (hTok.count === 1 && (hz === 7 || hz === 15) && own.some((b) => aromaticBondInRing(doc, b.id))) {
+          doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined, ringH: 'explicit' });
+          return;
+        }
         const bos = doc.valenceSum(id);
         const a = doc.atoms.get(id)!;
         if (hasImplicitH(hz) && implicitHydrogens(hz, bos, a.charge) === hTok.count) {
@@ -10326,7 +10331,8 @@ export function ownSymbols(doc: Doc, a: Atom, kinds: string[]): Shape[] {
     if (s.pin) return true;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     const mine = dist(c, a);
-    return ![...doc.atomsNear(c, 0.8 * L)].some((o) => o.id !== a.id && dist(c, o) < mine);
+    // (a multicentre point or a point of attachment is not an atom, so a sign beside it is still this one's)
+    return ![...doc.atomsNear(c, 0.8 * L)].some((o) => o.id !== a.id && !o.multi && !o.attach && dist(c, o) < mine);
   });
 }
 

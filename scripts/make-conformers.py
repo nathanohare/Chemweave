@@ -1091,8 +1091,10 @@ def fused():
     smi = 'C1C2CC3CC1CC(C2)C3'
     atoms, bonds, xyz = mol3d(smi)
     add(G, 'adamantane-3d', 'Adamantane', smi, atoms, bonds, lattice_pics(xyz, bonds)[0])
-    # twistane: along the page like a ring system
-    smi = 'C1CC2CC3CC1CC2C3'
+    # twistane, tricyclo[4.4.0.0³,⁸]decane (PubChem CID 5460768): ring atoms 1 to 10 with the
+    # bonds 1–6 and 3–8, every ring a twist-boat; drawn along the page like a ring system.
+    # (C1CC2CC3CC1CC2C3, used here before, is tricyclo[4.3.1.0³,⁸]decane: protoadamantane.)
+    smi = 'C12CC3CCC1CC3CC2'
     atoms, bonds, xyz = mol3d(smi)
     add(G, 'twistane', 'Twistane', smi, atoms, bonds, oblique_pics(xyz, bonds, list(range(len(atoms))), prefer=wide_pic, tilts=(0, 15, 30))[0])
     # cubane: the front face square on, seen a little from the right and above (the usual cube)

@@ -18,8 +18,9 @@ import { strokeWidthPx } from '../recognise/measure';
 import { partPixels, schemeParts } from '../recognise/leftover';
 import { withoutFrames } from '../recognise/frames';
 import { findArrows, rubOut, type ReadLine } from '../recognise/scheme-extras';
-import { fromDataUrl, showableSrc } from '../render/images';
+import { fromDataUrl } from '../render/images';
 import { cropFraction } from '../render/crop';
+import { drawnPixels, isDrawnPicture } from './drawn-pixels';
 import { decodePicture } from './import-structures';
 
 type Picture = Extract<DocObject, { kind: 'picture' }>;
@@ -48,7 +49,7 @@ export async function pictureForReading(o: Picture): Promise<{ p: Pixels; ptPerP
   try { got = fromDataUrl(o.src); } catch { return null; }
   // the reader works on up to 2000 pixels: more is only slower. A drawing (a metafile, as ChemDraw
   // pastes into Word, or SVG) is drawn at 300 dpi for it
-  let p = /^image\/(svg|x-emf)/.test(got.mime) ? await vectorPixels(o, 2000) : await decodePicture(got.bytes, got.mime, 2000);
+  let p = isDrawnPicture(got.mime) ? await vectorPixels(o, got, 2000) : await decodePicture(got.bytes, got.mime, 2000);
   if (!p) return null;
   // (only the part the crop leaves showing: what it hides is never read)
   p = shownPart(p, o.crop);
@@ -57,31 +58,14 @@ export async function pictureForReading(o: Picture): Promise<{ p: Pixels; ptPerP
 }
 
 /** A drawn picture (SVG, or EMF shown as SVG) as pixels, at 300 dpi of its size on the page, the longer side at most `most`. */
-async function vectorPixels(o: Picture, most: number): Promise<Pixels | null> {
-  const src = showableSrc(o.src);
-  if (!src) return null;
-  try {
-    const img = new Image();
-    img.src = src;
-    await img.decode();
-    // o.w × o.h is the part left after cropping; the whole image (that is drawn here, then cropped) is larger by what was cut off
-    const cr = o.crop;
-    // (with no size, the image's own is already the whole image)
-    const w0 = o.w ? o.w / cropFraction(cr?.l ?? 0, cr?.r ?? 0) : img.naturalWidth * 0.75;
-    const h0 = o.h ? o.h / cropFraction(cr?.t ?? 0, cr?.b ?? 0) : img.naturalHeight * 0.75;
-    const k = Math.min(300 / 72, most / Math.max(1, w0, h0));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(w0 * k));
-    c.height = Math.max(1, Math.round(h0 * k));
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(img, 0, 0, c.width, c.height);
-    const d = g.getImageData(0, 0, c.width, c.height);
-    return { width: d.width, height: d.height, data: d.data };
-  } catch {
-    return null;
-  }
+function vectorPixels(o: Picture, got: { mime: string; bytes: Uint8Array }, most: number): Promise<Pixels | null> {
+  // o.w × o.h is the part left after cropping; the whole image (that is drawn here, then cropped) is larger by what was cut off
+  const cr = o.crop;
+  // (with no size, the image's own is already the whole image)
+  return drawnPixels(got.bytes, got.mime, most, (own) => ({
+    w: o.w ? o.w / cropFraction(cr?.l ?? 0, cr?.r ?? 0) : own.w * 0.75,
+    h: o.h ? o.h / cropFraction(cr?.t ?? 0, cr?.b ?? 0) : own.h * 0.75,
+  }));
 }
 
 /** The readings kept, as the structure maker takes them. */

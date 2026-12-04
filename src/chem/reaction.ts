@@ -359,8 +359,10 @@ export function reactionSteps(doc: Doc, items: Item[]): { arrow: Arrow; roles: S
  * the roles given (copies, never an arrow's stored ones).
  */
 export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Item[], bond = 30): void {
-  const boxOf = new Map(items.map((it) => [it.ref, it.box]));
-  const startsOf = new Set(steps.flatMap(({ roles }) => roles.reactants));
+  // (a stored role can name a structure by any of its atoms, not only the one its ref has)
+  const find = itemFinder(items);
+  const boxOf = (ref: string) => find(ref)?.box;
+  const startsOf = new Set(steps.flatMap(({ roles }) => roles.reactants.map((ref) => find(ref) ?? ref)));
   const y = (r: Arrow) => (r.tail.y + r.head.y) / 2;
   const across = (r: Arrow) => Math.abs(r.head.x - r.tail.x) > 2 * Math.abs(r.head.y - r.tail.y);
   for (const st of steps) {
@@ -368,7 +370,8 @@ export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Ite
     // (roles set by hand are kept as set: a starting material taken out stays out)
     if (roles.manual || roles.reactants.length || !roles.products.length || !across(arrow)) continue;
     // (the row above lies wholly above this row: its arrows over the top of this arrow's products)
-    const top = Math.min(...roles.products.map((ref) => boxOf.get(ref)?.y1 ?? Infinity), Math.min(arrow.tail.y, arrow.head.y));
+    const top = Math.min(...roles.products.map((ref) => boxOf(ref)?.y1 ?? Infinity), Math.min(arrow.tail.y, arrow.head.y));
+    const mine = new Set(roles.products.map((ref) => find(ref) ?? ref));
     // the row above: the nearest arrows higher up, and the rightmost product there that leads nowhere
     let best: { ref: string; dy: number; x: number; h: number } | null = null;
     for (const o of steps) {
@@ -376,8 +379,8 @@ export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Ite
       const dy = y(arrow) - y(o.arrow);
       if (dy <= 0 || y(o.arrow) >= top) continue;
       for (const ref of o.roles.products) {
-        const b = boxOf.get(ref);
-        if (!b || startsOf.has(ref) || roles.products.includes(ref)) continue;
+        const it = find(ref), b = it?.box;
+        if (!it || !b || startsOf.has(it) || mine.has(it)) continue;
         if (!best || dy < best.dy - 1 || (Math.abs(dy - best.dy) <= 1 && b.x2 > best.x)) best = { ref, dy, x: b.x2, h: b.y2 - b.y1 };
       }
     }
@@ -386,7 +389,7 @@ export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Ite
     if (best.dy > Math.max(6 * bond, 2.5 * best.h + 3 * bond)) continue;
     if (best.x <= Math.min(arrow.tail.x, arrow.head.x)) continue;
     st.roles = { ...roles, reactants: [best.ref] };
-    startsOf.add(best.ref);
+    startsOf.add(find(best.ref) ?? best.ref);
   }
 }
 

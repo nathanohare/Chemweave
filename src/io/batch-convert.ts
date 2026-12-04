@@ -138,12 +138,11 @@ function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true):
   }
 }
 
-/** A 3-D molfile laid out flat by the engine, or the molfile as it is. */
-const flat = async (molblock: string, deps: BatchDeps, flatFailed: { n: number }): Promise<string> => {
-  if (!deps.flatten3D) return molblock;
+/** A 3-D molfile laid out flat by the engine (or as it is), and whether the engine couldn't. */
+const flat = async (molblock: string, deps: BatchDeps): Promise<{ molblock: string; failed: boolean }> => {
+  if (!deps.flatten3D) return { molblock, failed: false };
   const f = await flatten3D(molblock, { flatten3D: deps.flatten3D });
-  if (f.failed) flatFailed.n++;
-  return f.molblock;
+  return { molblock: f.molblock, failed: f.failed };
 };
 
 /**
@@ -161,15 +160,17 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
   else if (ext === 'cdxml') items.push({ name: stem, doc: readCdxml(text()).doc });
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
     // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
-    const t = ext === 'mol' ? await flat(text(), deps, flatFailed) : text();
-    const d = sceneDoc(file, t, deps.style);
-    if (d) items.push({ name: stem, doc: d }); else failed++;
+    const f = ext === 'mol' ? await flat(text(), deps) : { molblock: text(), failed: false };
+    const d = sceneDoc(file, f.molblock, deps.style);
+    // (a record that can't be read is said once, as unreadable, not also as not laid out flat)
+    if (d) { items.push({ name: stem, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
   } else if (ext === 'sdf' || ext === 'sd') {
     let i = 0;
     for (const r of splitSdf(text())) {
       i++;
-      const d = molDoc(await flat(r.molblock, deps, flatFailed), deps.style, true);
-      if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
+      const f = await flat(r.molblock, deps);
+      const d = molDoc(f.molblock, deps.style, true);
+      if (d) { items.push({ name: r.name || `${stem}_${i}`, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
     }
   } else if (ext === 'smi' || ext === 'smiles') {
     let i = 0;

@@ -3556,6 +3556,9 @@ export class Workbook {
       sumColumn: (sheet, col, r1, r2) => {
         const s = sheetOf(sheet);
         if (!s || this.colHasFormulas(s, col)) return undefined;
+        // a data table's results are worked out too, and may stand in for a failed chemistry result:
+        // a range over them is read cell by cell, the rest of the column keeps its running total
+        for (const t of s.dataTables) if (col >= t.ref.c1 && col <= t.ref.c2 && r1 <= t.ref.r2 && r2 >= t.ref.r1) return undefined;
         r2 = Math.min(r2, s.lastRow);
         if (r2 < r1) return 0;
         let bySheet = this.running.get(s);

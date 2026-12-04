@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Contents } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
-import { addBranch, arrangeSmart, branchSpots, fanSteps, insertSlot, layoutFits, makeSmart, readSmart, refitSmart, removeBranch, removeSlot, reverseStep, setSlotText, slotName, smartIsFree, smartIsTidy, smartLayoutOf, smartMarks } from '../src/chem/smart-scheme';
+import { addBranch, arrangeSmart, branchSpots, fanSteps, insertSlot, layoutFits, makeSmart, readSmart, refitSmart, removeBranch, removeSlot, reverseStep, setSlotText, setStepText, stepToHolder, slotName, smartIsFree, smartIsTidy, smartLayoutOf, smartMarks } from '../src/chem/smart-scheme';
 import type { Selection } from '../src/editor/arrange';
 import * as rt from '../src/richtext';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -154,6 +154,54 @@ describe('branches on a Smart Scheme in a line', () => {
     expect(after.routes).toBeUndefined();
     expect(readSmart(doc, m, id)!.chain).toBe(true);
     expect(readSmart(doc, m, id)!.slots.map((sl) => slotName(doc, sl))).toEqual(['A', 'B', 'C']);
+  });
+
+  it.each(['branch', 'species', 'layout'] as const)('preserves a shared caption when dropping a step by %s', (mode) => {
+    const { doc, m, id } = line();
+    if (mode === 'branch') doc.edit('Add Branch', () => addBranch(doc, m, id, 1, 'out', 'D'));
+    if (mode === 'layout') doc.edit('Cycle Layout', () => arrangeSmart(doc, m, id, { layout: 'cycle' }));
+    const read = readSmart(doc, m, id)!;
+    const slot = slotOf(doc, m, id, mode === 'branch' ? 'D' : 'C');
+    const kept = read.links[0].arrow;
+    const dropped = (mode === 'layout' ? read.links[read.links.length - 1] : read.links.find((l) => l.to === slot)!).arrow;
+    const shared = doc.edit('Assign Conditions', () => {
+      const cap = doc.addCaption({ x: 60, y: -15, runs: [{ text: 'Shared condition' }], justify: 'center' });
+      const frame = doc.shapes.get(id)!.frame!;
+      doc.updateShape(id, { frame: { ...frame, captions: [...frame.captions, cap.id] } });
+      doc.updateArrow(kept.id, { step: { ...kept.step!, above: [`c${cap.id}`], manual: true } });
+      doc.updateArrow(dropped.id, { step: { ...dropped.step!, inside: [`c${cap.id}`], manual: true } });
+      return cap.id;
+    });
+    doc.edit('Remove Step', () => {
+      if (mode === 'branch') expect(removeBranch(doc, m, id, read.tree!.runs.findIndex((r) => r.slots.includes(slot)))).toBe(true);
+      else if (mode === 'species') expect(removeSlot(doc, m, id, slot)).toBe(true);
+      else expect(arrangeSmart(doc, m, id, { layout: 'line' })).toBe(true);
+    });
+    expect(doc.arrows.has(dropped.id)).toBe(false);
+    expect(doc.captions.has(shared)).toBe(true);
+    expect(doc.arrows.get(kept.id)?.step?.above).toContain(`c${shared}`);
+  });
+
+  it.each(['cleared', 'made a placeholder'] as const)('keeps a caption another step shares when one step\'s conditions are %s', (how) => {
+    const { doc, m, id } = line();
+    const read = readSmart(doc, m, id)!;
+    const [first, second] = read.links.map((l) => l.arrow);
+    const shared = doc.edit('Assign Conditions', () => {
+      const cap = doc.addCaption({ x: 60, y: -15, runs: [{ text: 'Shared condition' }], justify: 'center' });
+      const frame = doc.shapes.get(id)!.frame!;
+      doc.updateShape(id, { frame: { ...frame, captions: [...frame.captions, cap.id] } });
+      doc.updateArrow(first.id, { step: { ...first.step!, above: [`c${cap.id}`], manual: true } });
+      doc.updateArrow(second.id, { step: { ...second.step!, above: [`c${cap.id}`], manual: true } });
+      return cap.id;
+    });
+    const k = readSmart(doc, m, id)!.links.findIndex((l) => l.arrow.id === second.id);
+    doc.edit('Edit Conditions', () => {
+      if (how === 'cleared') expect(setStepText(doc, m, id, k, 'above', '')).toBe(true);
+      else expect(stepToHolder(doc, m, id, k, 'above')).not.toBeNull();
+    });
+    expect(doc.arrows.get(second.id)?.step?.above ?? []).not.toContain(`c${shared}`);
+    expect(doc.captions.has(shared)).toBe(true);
+    expect(doc.arrows.get(first.id)?.step?.above).toContain(`c${shared}`);
   });
 
   it('turns a step round, but not when the steps would then lead round in a loop', () => {

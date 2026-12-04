@@ -14,6 +14,9 @@ import { isotopeMassOf } from '../si/isotope-masses';
 /** Mass of the electron, u (CODATA 2018). */
 export const ELECTRON = 0.000548579909065;
 
+/** The longest adduct read, not counting spaces: no adduct is this long. */
+export const MAX_ADDUCT_LENGTH = 100;
+
 /** Monoisotopic masses (u) of the elements that make up adducts and losses. */
 export const MONOISOTOPIC: Record<string, number> = {
   H: 1.00782503223, D: 2.01410177812, Li: 7.0160034366, B: 11.00930536, C: 12, N: 14.00307400443, O: 15.99491461957,
@@ -82,7 +85,7 @@ export interface Adduct {
  */
 export function parseAdduct(text: string): Adduct {
   // (no adduct is this long: a cap keeps a long run of raised digits from slowing the reading below)
-  if (text.replace(/\s+/g, '').length > 100) throw new Error(`“${text.slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
+  if (text.replace(/\s+/g, '').length > MAX_ADDUCT_LENGTH) throw new Error(`“${text.slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   // (a charge raised as ⁺ ⁻ ² … is read as + − 2 …)
   const raised: Record<string, string> = { '⁺': '+', '⁻': '-', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
   const plain = (d: string) => d.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!);

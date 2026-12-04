@@ -1,0 +1,3 @@
+Fixed: Knowledge Base: Physical Constants shows a vapor pressure below 0.001 mmHg in powers of ten with raised digits (9.8 × 10⁻¹¹) instead of 0, sorts it by its size and pastes it into a sheet as a number.
+Fixed: Canvas: File ▸ Import ▸ Import Structures from Picture and Paste Picture as Structure read SVG and EMF (Windows metafile) pictures, as Make Editable does, in the browser and the desktop app; a metafile that can't be drawn gets a message saying so.
+Fixed: Canvas: Import Structures from Picture reads a selected picture flipped or rotated the way it is shown, so a picture flipped with Rotate ▸ Flip Horizontal no longer gives the mirror-image structure.

@@ -151,6 +151,37 @@ export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (mo
   return { text: out.join(''), flattened, failed };
 }
 
+/**
+ * Each molfile laid out flat where it is 3-D, one at a time (as in flattenFile), with
+ * `progress(done, total)` after each 3-D one. A flat molfile makes no trip to the engine.
+ */
+export async function flattenEach(molblocks: string[], flatten: (molblock: string) => Promise<Flattened>, progress?: (done: number, total: number) => void): Promise<Flattened[]> {
+  const threeD = molblocks.map((mb) => is3D(mb));
+  const total = threeD.filter(Boolean).length;
+  const out: Flattened[] = [];
+  let done = 0;
+  for (let i = 0; i < molblocks.length; i++) {
+    if (!threeD[i]) { out.push({ molblock: molblocks[i], flattened: false, failed: false }); continue; }
+    out.push(await flatten(molblocks[i]));
+    progress?.(++done, total);
+  }
+  return out;
+}
+
+/**
+ * flattenNote for the records the engine couldn't lay out flat, counting only those that were then
+ * read (`read(i)`): a record that couldn't be read at all is said once, as unreadable.
+ */
+export function flattenNoteFor(results: Flattened[], read: (i: number) => boolean): string {
+  return flattenNote(results.filter((f, i) => f.failed && read(i)).length);
+}
+
+/** What to show while a big file's 3-D structures are laid out (every 25 of them, from 50 up), or null. */
+export function flattenProgressNote(done: number, total: number): string | null {
+  if (total < 50 || (done % 25 && done !== total)) return null;
+  return done === total ? `Read ${total} 3-D structures.` : `Laying out 3-D structures: ${done} of ${total}…`;
+}
+
 /** What to say when 3-D structures couldn't be laid out flat (their stereochemistry is read as drawn), or ''. */
 export function flattenNote(failed: number): string {
   return failed ? `${failed === 1 ? 'A 3-D structure' : `${failed} 3-D structures`} couldn't be laid out flat by the chemistry engine, so ${failed === 1 ? 'its' : 'their'} stereochemistry may be lost.` : '';

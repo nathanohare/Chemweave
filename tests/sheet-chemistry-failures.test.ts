@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { writeSheetFile } from '../src/io/sheet-files';
 import { Doc } from '../src/model';
 import { SheetChem, type ChemEngine } from '../src/sheet/sheet-chem';
+import { newDataTableId } from '../src/sheet/what-if';
+import { keyOf } from '../src/sheet/refs';
 import { Workbook } from '../src/sheet/workbook';
 import { rig, settleFrames, stubBrowser } from './review-batch12-harness';
 
@@ -78,6 +80,27 @@ it('refuses a fallback value derived from a failed calculation on another sheet'
   await chem.settled();
   expect(wb.sheet.value(0, 0)).toBe(0);
   await expect(writeSheetFile(wb, 'Example.csv', fileDeps(chem))).rejects.toThrow(/Restart Chemweave/);
+});
+
+it('marks a sum of a data table whose results stand in for failed calculations', async () => {
+  // a one-input data table along a row: its formulas in B3:B4, the values tried in C2:D2, its results in C3:D4
+  const wb = new Workbook();
+  const chem = failedChemistry(wb);
+  const s = wb.sheet;
+  wb.edit('Set up the data table', () => {
+    s.setInput(0, 0, methane);
+    s.setInput(2, 1, '=IFERROR(MW(A1),0)');
+    s.setInput(3, 1, '=IFERROR(MW(A1),0)*2');
+    s.setInput(1, 2, methane);
+    s.setInput(1, 3, methane);
+    s.setDataTables([{ id: newDataTableId(), ref: { r1: 2, c1: 2, r2: 3, c2: 3 }, rowInput: '=$A$1' }]);
+  });
+  // (the sum in another column, so the results' column holds no formula of its own)
+  wb.edit('Sum the results', () => s.setInput(5, 5, '=SUM(C3:C4)'));
+  await chem.settled();
+  wb.recalc();
+  expect(s.value(5, 5)).toBe(0);
+  expect(s.chemistryFailureAt(keyOf(5, 5))).toBeDefined();
 });
 
 it('saves ordinary spreadsheet errors during an engine outage', async () => {

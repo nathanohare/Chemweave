@@ -173,7 +173,7 @@ export function pinSymbol(doc: Doc, s: Shape): Pin | undefined {
   if (s.kind !== 'symbol' || !ON_ATOM.has(s.symbol ?? '')) return undefined;
   const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
   let best: number | null = null, bestD = 0.7 * doc.style.bondLength;
-  for (const a of doc.atomsNear(c, bestD)) { const d = dist(a, c); if (d < bestD && !a.multi) { bestD = d; best = a.id; } }
+  for (const a of doc.atomsNear(c, bestD)) { const d = dist(a, c); if (d < bestD && !a.multi && !a.attach) { bestD = d; best = a.id; } }
   return best === null ? undefined : makePin(doc, 'atom', [best], c, shapeAxis(s)) ?? undefined;
 }
 

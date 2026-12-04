@@ -206,6 +206,9 @@ const isDigit = (c: string): boolean => c >= '0' && c <= '9';
 const isLetter = (c: string): boolean => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 const isLower = (c: string): boolean => c >= 'a' && c <= 'z';
 
+/** Two-letter words a file name puts right before a nucleus (written in capitals or small letters, not "Si", silicon). */
+const PREFIX_WORDS = new Set(['SI', 'si']);
+
 /**
  * The NMR nuclei a spectrum's file name names, the one it is most likely a spectrum of first:
  * one followed by "NMR" or a brace, then the first. A nucleus is one of NUCLEI in any case
@@ -218,7 +221,8 @@ const isLower = (c: string): boolean => c >= 'a' && c <= 'z';
  *   "1H,1H,2H,2H-perfluorooctanol";
  * - "2h" in small letters (a compound's number) unless "NMR" or a brace follows it directly or
  *   after a space;
- * - a compound's number at the start ("13c_…", "11b_…", "2H_…"): used only when nothing else is named.
+ * - a compound's number at the start or right after "SI" ("13c_…", "batch_SI11b_…", "2H_…"): used
+ *   only when nothing else is named.
  */
 export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {}): string[] {
   // (superscript mass numbers, ²⁹Si{¹H}, as plain ones; no longer than a file name can be, so text from a project file is read quickly)
@@ -231,14 +235,21 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
     if (j - i > 3) continue;
     // (the letters before: a separator, a brace, a compound's letter after its number ("3a13C") or a word ("NMR13C"); not an element in a formula)
     const before = i > 0 ? stem[i - 1] : '';
+    // (where the name starts, for a compound's number: the stem's start, or right after an "SI" word: "SI13c_1H", "batch_SI13c_1H")
+    let start = i === 0;
     // (after a formula's last element, "CHCO2H": its count, never a hydrogen nucleus; after a word, COSY13C or POCl31P, a nucleus)
     let afterFormula = false;
     if (isLetter(before)) {
       let k = i;
       while (k > 0 && isLetter(stem[k - 1])) k--;
       const run = stem.slice(k, i);
-      afterFormula = /^(?:[A-Z][a-z]?)+$/.test(run) && [...run.matchAll(/[A-Z][a-z]?/g)].every((e) => ELEMENT_SYMBOLS.has(e[0]));
-      if (!(run.length >= 3 || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
+      // ("SI", Supporting Information, is a word too, though it also reads as S and I: "SI13C"; only on its
+      // own, at the start or after a separator, not run on from a formula: "C6H5SI13C", "Me3si13C")
+      // (any letter or digit before it, a subscript one too, "C₆H₅SI13C", is a formula's)
+      const prefix = PREFIX_WORDS.has(run) && (k === 0 || !/[\p{L}\p{N}]/u.test(stem[k - 1]));
+      afterFormula = !prefix && /^(?:[A-Z][a-z]?)+$/.test(run) && [...run.matchAll(/[A-Z][a-z]?/g)].every((e) => ELEMENT_SYMBOLS.has(e[0]));
+      if (!(run.length >= 3 || prefix || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
+      if (prefix) start = true;
     }
     for (const len of [2, 1]) {
       const el = stem.slice(j, j + len);
@@ -265,7 +276,7 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
         const second = !!other && other !== '1H' && other !== '2H';
         if (hydrogen && !second && (/^-[A-Za-z0-9]/.test(rest) || rest.startsWith(',') || (before === '(' && rest.startsWith(')')))) break;
         if (len === 1 && isLower(el) && n === '2H') break;
-        if (i === 0 && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
+        if (start && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
       }
       if (!opts.lenient && n === '2H' && isLower(el) && !/^\s*(?:nmr|\{)/i.test(rest)) break;
       hits.push({ at: i, n, named, braced: before === '{', weak });
