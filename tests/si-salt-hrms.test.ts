@@ -77,6 +77,14 @@ describe('adducts that take away a counter-ion', () => {
     expect(counterIonMissing(f, '[M−Br]+')).toBe('');
   });
 
+  it('give 248.0069 for the bromobenzyl salt’s [M−Br]+, the aryl Br kept', () => {
+    const f = facts(BROMOBENZYL_BROMIDE);
+    const sp = hrmsSpecies(f, { adduct: '[M−Br]+' })!;
+    const mono = monoisotopic(hrmsCalc(sp.info, '[M−Br]+', '', 5));
+    expect(mono.formula).toBe('C12H11BrN');
+    expect(mono.mz).toBeCloseTo(248.0069, 4);
+  });
+
   it('take two drawn copies, and not more than are drawn', () => {
     const f = facts('[Br-].[Br-].c1cc[n+](C[n+]2ccccc2)cc1');
     expect(drawnCounterIonLoss(f, '[M−2Br]2+')).toBe(true);
@@ -207,4 +215,59 @@ describe('in a project', () => {
     expect(none).not.toContain('hrms:counter-ion');
   });
 
+
+  it('warns when a chosen piece meets a drawn counter-ion loss', async () => {
+    const { p, c, f } = await salt(BROMOBENZYL_BROMIDE, { adduct: '[M−Br]+' });
+    const cation = hrmsSpecies(f, {})!.choices!.find((x) => x[0] !== 'whole' && x[2].charge > 0)![0];
+    await p.setValue(c, 'hrms', { adduct: '[M−Br]+', species: cation });
+    expect(allWarnings(p, c, p.idReport(), f).map((x) => x.key)).toContain('hrms:chosen-piece');
+  });
+
+  it('still gives the calculated m/z with a typed cation formula (a warning, not a block)', async () => {
+    const { p, c, f } = await salt(`[Br-].${BENZYL}`, { adduct: '[M−Br]+', formula: 'C12H12N+' });
+    const [r, problem] = compoundHrms(p, c, f);
+    expect(problem).toContain('Clear the M formula box');
+    expect(r).toBeNull();   // (C12H12N has no Br to take away: no m/z can be worked out)
+  });
+
+  it('says the same for the compound’s own formula typed without its charge, under its own key', async () => {
+    const { p, c, f } = await salt(BROMOBENZYL_BROMIDE, { adduct: '[M−Br]+', formula: 'C12H11BrN' });
+    expect(compoundHrms(p, c, f)[1]).toContain('Clear the M formula box');
+    const keys = allWarnings(p, c, p.idReport(), f).map((x) => x.key);
+    expect(keys).toContain('hrms:typed-cation');
+    expect(keys).not.toContain('hrms:ppm');
+  });
 });
+
+describe('unusual adducts', () => {
+  it('read an adduct named like a built-in property as an error, not a crash', () => {
+    expect(() => parseAdduct('[M+constructor]+')).toThrow(/can't|not/);
+    expect(drawnCounterIonLoss(facts(`[Br-].${BENZYL}`), '[M-toString]+')).toBe(false);
+  });
+
+  it('need the charge that taking the pieces off leaves', () => {
+    const f = facts(`[Br-].${BENZYL}`);
+    expect(drawnCounterIonLoss(f, '[M−Br]−')).toBe(false);
+    expect(drawnCounterIonLoss(f, '[M−Br]2+')).toBe(false);
+    expect(drawnCounterIonLoss(facts('[Br-].[Br-].c1cc[n+](C[n+]2ccccc2)cc1'), '[M−2Br]+')).toBe(false);
+  });
+
+  it('read TFA added as the acid and taken away as the anion', () => {
+    // trifluoroacetic acid C2HF3O2, trifluoroacetate C2F3O2
+    expect(parseAdduct('[M+TFA−H]−').delta).toEqual(parseAdduct('[M+C2HF3O2−H]−').delta);
+    expect(parseAdduct('[M−TFA]+').delta).toEqual(parseAdduct('[M−C2F3O2]+').delta);
+  });
+
+  it('leave the water of a hydrate drawn beside the salt out of M', () => {
+    const f = facts(`O.[Br-].${BENZYL}`);
+    const sp = hrmsSpecies(f, { adduct: '[M−Br]+' })!;
+    const mono = monoisotopic(hrmsCalc(sp.info, '[M−Br]+', '', 5));
+    expect(mono.formula).toBe('C12H12N');
+    expect(mono.mz).toBeCloseTo(170.0964, 4);
+  });
+
+  it('suggest nothing for two copies of the compound', () => {
+    expect(suggestedSaltAdduct(facts('C[n+]1ccccc1.C[n+]1ccccc1.[O-]S(=O)(=O)[O-]'))).toBeNull();
+  });
+});
+

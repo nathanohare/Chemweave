@@ -4160,7 +4160,7 @@ export class SiMode {
     const label = printedIonLabel(p.settings, facts, value);
     if (label.trim() !== adduct.trim()) calc.append(`; printed as ${adductDisplay(label)}`);
     // a salt drawn with its counter-ion, still on [M+H]+: offer the adduct that names it ([M−Br]⁺), never set by itself
-    const salt = !sp.manual && adduct.trim() === '[M+H]+' && !p.readOnly ? suggestedSaltAdduct(facts) : null;
+    const salt = !sp.manual && (sp.key === '' || sp.key === 'whole') && adduct.trim() === '[M+H]+' && !p.readOnly ? suggestedSaltAdduct(facts) : null;
     if (salt) {
       const use = el('button', 'si-link', `Use ${adductDisplay(salt)}`);
       use.title = `A salt drawn with its counter-ion is usually reported as ${adductDisplay(salt)}: M is then the whole salt as drawn, which loses that counter-ion.`;
