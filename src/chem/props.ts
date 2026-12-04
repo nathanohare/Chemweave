@@ -50,6 +50,17 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
 }
 
 /**
+ * A query's SMILES read as SMARTS, with the hydrogen counts of its bracket atoms left out: in
+ * SMARTS [nH], [C@H] or [NH3+] asks for those hydrogens, so indole's [nH] would not find
+ * N-methylindole. An atom of hydrogen itself ([H], [2H]) and elements whose symbol starts with H
+ * (Hg, Hf, Ho, He) are kept as they are.
+ */
+export function querySmarts(smiles: string): string {
+  return smiles.replace(/\[(\d*)([A-Z][a-z]?|[a-z]{1,2}|\*)(@*)(H\d*)?([^\]]*)\]/g, (all, iso: string, sym: string, chir: string, h: string | undefined, rest: string) =>
+    h === undefined || sym === 'H' ? all : `[${iso}${sym}${chir}${rest}]`);
+}
+
+/**
  * Substructure search, as a drawn query is usually meant: the query's atoms, bonds, charges and
  * rings must all be there, and anything may be attached to them. The query is written as SMILES
  * and read back as SMARTS, so its implicit hydrogens become open places.
@@ -57,7 +68,7 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
 export function substructureMatches(RDKit: any, query: string, mols: string[]): { results: (boolean | null)[]; error?: string } {
   const qm = RDKit.get_mol(query);
   if (!qm || !qm.is_valid()) { qm?.delete?.(); return { results: mols.map(() => null), error: 'Could not read the structure searched for.' }; }
-  const smarts = qm.get_smiles();
+  const smarts = querySmarts(qm.get_smiles());
   qm.delete();
   const q = RDKit.get_qmol(smarts);
   if (!q || !q.is_valid()) { q?.delete?.(); return { results: mols.map(() => null), error: 'Could not search for this structure.' }; }
@@ -107,7 +118,7 @@ export function structureLibrary(RDKit: any, mols: string[]): StructureLibrary {
 export function libraryMatches(RDKit: any, L: StructureLibrary, query: string): { results: number[]; error?: string } {
   const qm = RDKit.get_mol(query);
   if (!qm || !qm.is_valid()) { qm?.delete?.(); return { results: [], error: 'Could not read the structure searched for.' }; }
-  const smarts = qm.get_smiles();
+  const smarts = querySmarts(qm.get_smiles());
   qm.delete();
   const q = RDKit.get_qmol(smarts);
   if (!q || !q.is_valid()) { q?.delete?.(); return { results: [], error: 'Could not search for this structure.' }; }
