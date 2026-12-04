@@ -2,7 +2,49 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 182 versions and 867 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 183 versions and 874 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+
+## 0.1.347 (2026-12-04)
+
+### Added
+
+- Command line: make figure objects without opening the window (TLC plates, gels, MO diagrams, energy diagrams, torsional energy charts, Newman projections, crystal structures from a CIF file and charts), each the same object the Insert commands make, and equations from LaTeX, kept as a picture that holds its LaTeX. AI assistants can make them too. ([#913](https://github.com/nathanohare/Chemweave/pull/913))
+- Command line: set a structure's chiral flag and enhanced stereo groups (absolute, AND and OR groups on chosen atoms, numbered as in the structure's molfile; a 3-D molfile's hydrogen atoms, left out when it is laid flat, are not counted). ([#913](https://github.com/nathanohare/Chemweave/pull/913))
+- Command line: save a drawing as a PowerPoint or Word file (with the same pictures, ChemDraw objects, alt text and fonts the app puts in), or as a V3000 molfile, SD file or RXN file, and read the drawings back out of PowerPoint and Word files, slide by slide. ([#913](https://github.com/nathanohare/Chemweave/pull/913))
+- Command line: compare a drawing with a copy another program saved, object by object, to see which came back the same, changed, lost, added, or as something else (a TLC plate back as loose shapes); the exit code says if they differ. Reversed one-headed arrows, chart title, axis, font and series changes, moved crystal atoms, and figures resized, rotated or flipped in Word are changes. ([#913](https://github.com/nathanohare/Chemweave/pull/913))
+- Command line: list a drawing's objects with their kinds and places, and write the CDXML sampler and a figure sampler into a folder for testing other programs. ([#913](https://github.com/nathanohare/Chemweave/pull/913))
+
+### Changed
+
+- Files: the File view now uses a single left column (New, Open, Save, Save As, Export, Print, Share and Settings, then the Edit, View, Insert, Format and Chemistry menus, and Help) with the chosen section's commands on the right, which scroll vertically without overflowing narrow windows. ([#1032](https://github.com/nathanohare/Chemweave/pull/1032))
+- Menus, ribbons, dialogs, tooltips, and status messages across Canvas, Document, Presentation, Spreadsheet, Design, and SI Project use clearer, more concise standard wording and consistent American spelling. ([#1039](https://github.com/nathanohare/Chemweave/pull/1039))
+- Standalone helper notes in many dialogs and Side Panel sections are now behind info ("i") tooltips beside their headings. ([#1039](https://github.com/nathanohare/Chemweave/pull/1039))
+- Most ribbon buttons in Canvas, Document, Presentation, Spreadsheet, and Design drop their trailing ellipses (the SI Project ribbon keeps them), and ribbon field labels use Title Case, such as Header Rows, Column Width, Distribute Columns, and Reset Colors. ([#1039](https://github.com/nathanohare/Chemweave/pull/1039))
+- Rotate Right 90° and Rotate Left 90° (Office's names) are now used everywhere, including the Edit menu, and Insert ▸ Structure from Name or SMILES has that one name in menus, ribbons, shortcuts, and Undo. Search Commands finds Rotate Left 90° for counterclockwise (or counter-clockwise) and Rotate Right 90° for clockwise. The user toolbox is named Custom Toolbox throughout. ([#1039](https://github.com/nathanohare/Chemweave/pull/1039))
+- Many dialogs and notices name their action on the confirming button (such as Save, Close, Dismiss, Replace, Insert, or Keep Solution) instead of OK. The drawing bar in Document and Spreadsheet mode now finishes a structure with Apply, and its "i" tip closes when the structure is applied or canceled. ([#1039](https://github.com/nathanohare/Chemweave/pull/1039))
+- Chemistry text uses IUPAC typography: italic m/z, J, R/S, E/Z, Ra/Sa, P/M, and Rf; superscript isotopes (¹H, ¹³C) and Fsp³; subscript T₁, IC₅₀, L₂, and CDCl₃; and true minus signs. Copy as SI Text in the NMR pane writes ¹H, ¹³C, and CDCl₃, and Check NMR Data reads that text back. ([#1039](https://github.com/nathanohare/Chemweave/pull/1039))
+- A kept version opened from Version History is named with a US-style date, such as "Report (Dec 4, 14.05).docx"; the dot between hour and minute keeps the name valid as a Windows file name. ([#1039](https://github.com/nathanohare/Chemweave/pull/1039))
+- The citation-style previews, DOI examples, and diagram timeline sample use fictional or generic examples. The Oxford and Cambridge Blue slide themes are now Academic Navy and Sage Green, and presentations saved with the old names still show their theme as in use. A custom theme keeps its own name, even one called Oxford or Cambridge Blue. ([#1039](https://github.com/nathanohare/Chemweave/pull/1039))
+
+### Fixed
+
+- Compound Library: importing or opening an SD file no longer lays out, or counts in its progress, 3-D records that couldn't be read. ([#1028](https://github.com/nathanohare/Chemweave/pull/1028))
+- SI Project: a compound labeled with ¹⁸F, ³²P or ¹⁰B is no longer asked for a ¹⁹F, ³¹P or ¹¹B NMR spectrum, told its large couplings may be to fluorine or phosphorus, or offered ¹⁹F first when a spectrum is pasted. ([#1028](https://github.com/nathanohare/Chemweave/pull/1028))
+- Canvas: the Stoichiometry Table leaves the formula and weight of a starting material, reagent or product drawn with an R group or an element list for you to type, instead of filling in its core's; a product's yield is worked out once its weight and equivalents are typed, and such a starting material is still the row the others are counted from. ([#1028](https://github.com/nathanohare/Chemweave/pull/1028))
+- Canvas: lone pairs drawn as a bar (Drawn as: Bar) now work like ones drawn as two dots: curved arrows start at them, they move with their atom, and Draw Next Intermediate turns them with their structure, keeps each atom's bars or dots, and draws new lone pairs as bars when every pair in the step is a bar. ([#1029](https://github.com/nathanohare/Chemweave/pull/1029))
+- SI Project: an mzML or mzXML report with many packed data arrays stops unpacking once the whole file's arrays reach 4 GB, not only when one array is too large. ([#1029](https://github.com/nathanohare/Chemweave/pull/1029))
+- Canvas: Check Arrows and Draw Next Intermediate now stop with a message when a step would bond an atom of an aromatic ring (drawn with a circle or aromatic bonds) to four or more atoms, as in protonating cyclopentadienide, instead of drawing a ring that stays aromatic. Draw the starting ring with single and double bonds to go on. ([#1029](https://github.com/nathanohare/Chemweave/pull/1029))
+- A pinned "i" tip now closes when the floating panel, folded toolbox or window section it belongs to closes or is hidden, instead of staying on screen. ([#1032](https://github.com/nathanohare/Chemweave/pull/1032))
+- Canvas: Check NMR Data no longer reads the number of an atom label, such as C1 or H1, in a pasted peak list as a shift. ([#1039](https://github.com/nathanohare/Chemweave/pull/1039))
+- Files: Chemweave recognizes 3-D structures in molfiles and SD files even when the bond count is damaged. ([#1023](https://github.com/nathanohare/Chemweave/pull/1023))
+- Files: a wedged drawing with slight depth variation keeps its layout even when its bond count is damaged. ([#1023](https://github.com/nathanohare/Chemweave/pull/1023))
+- Files: when a molfile's bond count isn't a whole number (for example "1.5"), the checks of whether it is 3-D, its R groups and its heavy atoms read the bond lines that follow the atoms (up to 999) instead of guessing a count from it. ([#1023](https://github.com/nathanohare/Chemweave/pull/1023))
+- Files: lines that aren't bonds (an atom line with a very large coordinate, a date, negative or zero atom numbers, numbers out of their columns, or a bond to an atom the file hasn't got) are no longer read as bonds when checking whether a molfile is 3-D or how large it is. ([#1023](https://github.com/nathanohare/Chemweave/pull/1023))
+
+### Under the hood
+
+- Chemistry: the molfile readers for generic atoms, NMR heavy atoms, axial chirality, label expansion, stereo labels and 3-D detection read only the atom and bond lines a file has, however many its counts line claims, and stereo labels find a V3000 bond's atoms by their IDs, which may skip numbers. ([#1023](https://github.com/nathanohare/Chemweave/pull/1023))
+- Canvas: Map Atoms is faster on reaction steps with many unmatched atom labels or isotopes, or with many different group labels attached through the same element. ([#1026](https://github.com/nathanohare/Chemweave/pull/1026))
 
 ## 0.1.341 (2026-12-04)
 
