@@ -110,7 +110,8 @@ export function sweepPart(part: number): void {
           if (state(f) !== after) problems.push(`${cmd}: redo did not bring the change back`);
         }
         expect(problems).toEqual([]);
-        // the sweep really ran commands that change things (more than 20 in each case over all the parts)
+        // the sweep really ran commands that change things: at least a SWEEP_PARTS-th of 21 in this
+        // part, so more than 20 in each case over all the parts, as the single sweep required
         expect(changed).toBeGreaterThanOrEqual(Math.ceil(21 / SWEEP_PARTS));
       }, 600000);
     }

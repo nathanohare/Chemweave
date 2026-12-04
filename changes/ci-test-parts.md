@@ -1,1 +1,1 @@
-Under the hood: Checks: the unit tests run in four parts split by each test file's time, the Document undo sweep is split in four, and start-up and redraw timing runs beside the benchmark timing, so a pull request's checks finish in about half the time.
+Under the hood: the automatic checks on each proposed change run the app's tests in four parts of about equal length instead of two uneven halves, and time start-up beside the other speed checks, so they finish several minutes sooner.

@@ -5,7 +5,8 @@
 // tests/undo-document-sweep-<n>.test.ts so the parts run side by side; a few known cases are
 // checked on their own here.
 import { describe, it, expect, beforeAll } from 'vitest';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fresh, state, steps, addMissingDom, SWEEP_PARTS } from './undo-document-sweep';
 import * as rt from '../src/richtext';
 
@@ -15,6 +16,11 @@ describe('Document: the sweep over every command', () => {
   it('has a test file for each of its parts, so no command is left out', () => {
     const files = readdirSync(__dirname).filter((f) => /^undo-document-sweep-\d+\.test\.ts$/.test(f)).sort();
     expect(files).toEqual(Array.from({ length: SWEEP_PARTS }, (_, i) => `undo-document-sweep-${i + 1}.test.ts`).sort());
+    // and each runs the part its name says (a copied file running another's part would leave one out)
+    for (let n = 1; n <= SWEEP_PARTS; n++) {
+      const src = readFileSync(join(__dirname, `undo-document-sweep-${n}.test.ts`), 'utf8');
+      expect([...src.matchAll(/sweepPart\((\d+)\)/g)].map((m) => Number(m[1]))).toEqual([n]);
+    }
   });
 });
 

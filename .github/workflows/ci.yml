@@ -18,8 +18,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # the unit tests, split in four parts that run side by side (each about 4 min instead of two
-  # halves of 5 to 11). The parts are split by each file's time on a Checks machine
+  # the unit tests, split in four parts that run side by side (about 3 to 5 min each, where the two
+  # halves they replace took 5 to 11). The parts are split by each file's time on a Checks machine
   # (tests/setup/timed-sequencer.ts, times in tests/setup/test-times.json, refreshed with
   # `node scripts/test-times.mjs --run <run id>`), not by count, so no part draws all the slow files.
   # They include the UI text check (tests/ui-text-lint.test.ts, scripts/lint-ui-text.mjs), the
@@ -51,7 +51,8 @@ jobs:
           key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
       - run: node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs
       # with the schemas required, a missing download fails here instead of skipping the check
-      - run: npx vitest run --shard=${{ matrix.part }}/4
+      # (the count of parts comes from the matrix, so the two can't disagree and leave files out)
+      - run: npx vitest run --shard=${{ matrix.part }}/${{ strategy.job-total }}
         env:
           OOXML_SCHEMAS_REQUIRED: '1'
 
@@ -127,8 +128,8 @@ jobs:
   # the work behind each mode (bench/core.bench.ts), timed for this pull request and for the branch
   # it merges into on the same machine: fails when a measure gets more than 40% slower. Skipped
   # when the pull request changes only the guide, tests or other text that can't change the timings.
-  # Start-up and redraw are timed by the job after this one, on a machine of their own, so the two
-  # run side by side; each compares both versions on its own machine.
+  # Start-up and redraw are timed by the speed-startup job below, on a machine of its own, side by
+  # side with this one; each compares both versions on its own machine.
   speed:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

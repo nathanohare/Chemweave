@@ -45,10 +45,11 @@ export function merge(old, fresh, exists) {
 function main(args) {
   const fresh = {};
   if (args[0] === '--run') {
+    if (!/^\d+$/.test(args[1] ?? '')) { console.error('Usage: node scripts/test-times.mjs --run <run id>'); process.exit(1); }
     const repo = process.env.GITHUB_REPOSITORY ?? 'nathanohare/Chemweave';
     const gh = (path) => execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1 << 28 });
     const jobs = JSON.parse(gh(`repos/${repo}/actions/runs/${args[1]}/jobs?per_page=100`)).jobs;
-    for (const job of jobs.filter((j) => /^tests \(\d+\/\d+\)$/.test(j.name))) Object.assign(fresh, timesFromLog(gh(`repos/${repo}/actions/jobs/${job.id}/logs`)));
+    for (const job of jobs.filter((j) => /^tests \(\d+\/\d+\)$/.test(j.name) && (j.steps ?? []).some((st) => /vitest run/.test(st.name)))) Object.assign(fresh, timesFromLog(gh(`repos/${repo}/actions/jobs/${job.id}/logs`)));
   } else {
     for (const file of args) Object.assign(fresh, timesFromReport(JSON.parse(readFileSync(file, 'utf8'))));
   }

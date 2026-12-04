@@ -1,7 +1,6 @@
 /// <reference types="vitest/config" />
 import colorMixFallback from './scripts/color-mix-fallback.mjs';
 import { defineConfig, type Plugin } from 'vite';
-import TimedSequencer from './tests/setup/timed-sequencer';
 
 // The web version (GitHub Pages) has no server to send a Content-Security-Policy header, so its
 // pages carry one of their own: only the app's own scripts run (nothing written into a file the
@@ -99,6 +98,6 @@ export default defineConfig({
   // Tests run on UTC, as on the Checks machines, so tests with clock times (Word comment dates)
   // give the same answer on a computer in any time zone. A test about time zones sets its own.
   // The real-file suites (tests/real-files.ts) are counted when skipped, and the count printed at the end.
-  // the parts of the Checks workflow's tests (--shard) are split by each file's time (tests/setup/timed-sequencer.ts)
-  test: { env: { TZ: 'UTC' }, globalSetup: ['tests/setup/real-files-summary.ts'], sequence: { sequencer: TimedSequencer } },
+  // (vitest.config.ts adds the test sequencer, so the app's builds never load tests/)
+  test: { env: { TZ: 'UTC' }, globalSetup: ['tests/setup/real-files-summary.ts'] },
 });
