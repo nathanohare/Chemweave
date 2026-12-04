@@ -47,6 +47,7 @@ describe('Clean Up Options: flips that differ only in style', () => {
     ['a label with a raised character', { labelMarks: '=^=' }, {}],
     ['a charge left to a circled symbol', { charge: -1, hideCharge: true }, { charge: -1 }],
     ['a shown R/S label', { showStereo: true, stereoLabel: { text: '(R)', dx: 0, dy: 0, size: 8 } }, {}],
+    ['an R group with its number raised', { label: 'R1', supDigits: true }, { label: 'R1', supDigits: false }],
     ['an R/S label typed by hand', { stereoLabel: { text: '(R)', dx: 0, dy: 0, size: 8, manual: true } }, {}],
     ['a colored bond', {}, {}, { color: '#FF0000' }],
     ['a wider bond', {}, {}, { s: 2 }],
@@ -105,6 +106,29 @@ describe('Convert to Smart Scheme with only the structures selected', () => {
     expect(id).not.toBeNull();
     const frame = doc.shapes.get(id!)!.frame!;
     expect(frame.captions.map((c) => plainText(doc.captions.get(c)!.runs)).sort()).toEqual(['1', '2']);
+  });
+
+  it('leaves out a short condition beside an arrow that has no roles stored', () => {
+    // A over B with a downward arrow; "Δ" beside the arrow sits just under A, inside its width
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    const made = doc.edit('Draw', () => {
+      const atoms = [0, 1].flatMap((i) => {
+        const y = i * 8 * L;
+        const a = doc.addAtom(0, y), b = doc.addAtom(L, y);
+        doc.addBond(a.id, b.id);
+        return [a.id, b.id];
+      });
+      const heat = doc.addCaption({ x: 0.7 * L, y: 1.1 * L, runs: [{ text: 'Δ' }], justify: 'center' });
+      const r = doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, tail: { x: L / 2, y: 1.5 * L }, head: { x: L / 2, y: 6.5 * L } });
+      return { atoms, arrow: r.id, heat: heat.id };
+    });
+    const sel = { atoms: new Set(made.atoms), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set([made.arrow]), shapes: new Set<number>() };
+    let id: number | null = null;
+    doc.edit('Convert to Smart Scheme', () => { id = makeSmart(doc, m, sel); });
+    expect(id).not.toBeNull();
+    expect(doc.shapes.get(id!)!.frame!.captions).not.toContain(made.heat);
   });
 
   it('leaves out a short caption that is already a step\'s conditions', () => {

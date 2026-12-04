@@ -384,7 +384,7 @@ function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
     const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
       a.color ?? '', a.highlight ?? '', a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
       a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null,
-      drawn ? [a.just, a.stacked ?? '', !!a.centred, a.face ?? 0, a.font ?? '', a.label ? a.labelMarks ?? '' : '', a.s ?? 1] : 0,
+      drawn ? [a.just, a.stacked ?? '', !!a.centred, a.face ?? 0, a.font ?? '', a.label ? a.labelMarks ?? '' : '', a.s ?? 1, a.supDigits ?? null, !!a.stackedLoose] : 0,
       !!a.charge && !!a.hideCharge, atomStereoText(a, doc.stereo) ?? '']) : 'a0';
     return { kind, p: sub(p, c) };
   });
@@ -392,7 +392,7 @@ function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
   for (const [id, d] of o.displays) {
     const b = doc.bonds.get(id)!;
     const p = o.pos.get(b.a1)!, r = o.pos.get(b.a2)!;
-    const style = JSON.stringify([b.color ?? '', b.s ?? 1, b.order === 2 ? b.line2 ?? '' : '', b.highlight ?? '', bondStereoText(b, doc.stereo) ?? '']);
+    const style = JSON.stringify([b.color ?? '', b.s ?? 1, b.order === 2 ? b.line2 ?? '' : '', b.order === 1.5 ? [!!b.circle, !!b.plain] : 0, b.highlight ?? '', bondStereoText(b, doc.stereo) ?? '']);
     out.push({ kind: `b${b.order}${d}${style}`, p: sub(mul(add(p, r), 0.5), c) });
   }
   return out;

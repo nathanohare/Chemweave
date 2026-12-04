@@ -306,6 +306,9 @@ export function partsRuns(parts: TextPart[], like?: TextRun, ownLooks = false): 
 
 const partsPlain = (parts: TextPart[]) => parts.map((p) => p.text).join('');
 
+/** Text that is a compound number: 2, 12b, 3′, (±)-4, ent-5. */
+const COMPOUND_NUMBER = /^(?:\([^()]{1,3}\)-|ent-)?\d{1,4}[a-z]{0,2}['′″]*$/;
+
 /** Put a new Smart Scheme round the selection. Returns the frame's id, or null when there is no scheme there. Call inside an edit. */
 export function makeSmart(doc: Doc, m: Measure, sel: Selection, data?: Partial<SmartData>): number | null {
   const f: Frame = {
@@ -322,7 +325,15 @@ export function makeSmart(doc: Doc, m: Measure, sel: Selection, data?: Partial<S
     for (const r of doc.arrows.values()) if (r.step) for (const list of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) list.forEach(ref);
     for (const [st, ls] of labelsOf(schemeItems(doc, m), new Set(), doc, doc.style.bondLength)) {
       if (!st.atoms.some((a) => atoms.has(a))) continue;
-      for (const l of ls) if (l.caption !== undefined && !caps.has(l.caption)) { caps.add(l.caption); f.captions.push(l.caption); }
+      for (const l of ls) {
+        if (l.caption === undefined || caps.has(l.caption)) continue;
+        // (an ID label tied to the structure, or text that reads as a compound number: 2, 2a, 3′,
+        // (±)-4; not a short condition such as Δ or rt beside an arrow that has no roles stored yet)
+        const c = doc.captions.get(l.caption);
+        if (!c || (c.attach?.role !== 'label' && !COMPOUND_NUMBER.test(plainText(c.runs).trim()))) continue;
+        caps.add(l.caption);
+        f.captions.push(l.caption);
+      }
     }
   }
   // the reagent arrows of a cycle's steps go with them
