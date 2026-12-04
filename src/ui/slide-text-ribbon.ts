@@ -134,6 +134,7 @@ export class SlideTextRibbon {
         look: () => hooks.look()?.style ?? null,
         apply: (patch) => run({ kind: 'style', patch }),
         changeCase: (mode) => run({ kind: 'case', mode }),
+        defaultColor: () => hooks.look()?.defaultColor,
       });
       this.fontBox.toggle(launch);
     });

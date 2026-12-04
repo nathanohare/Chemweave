@@ -48,6 +48,8 @@ export interface TextBarState {
   link: boolean;
   /** The font of text without its own. */
   defaultFont?: string;
+  /** The color of text without its own (a slide's placeholder can have white or colored text); black when left out. */
+  defaultColor?: string;
 }
 
 export interface TextBarOps {
@@ -263,7 +265,13 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   const color = d.createElement('input');
   color.type = 'color';
   color.setAttribute('aria-label', FONT_LOOK.color.title);
-  color.addEventListener('change', () => { run({ kind: 'style', patch: { color: color.value.toLowerCase() === '#000000' ? undefined : color.value } }); after(); });
+  // (black is "no color of its own" only where the text is black without one: over white or colored
+  // default text, black is kept as the text's own color)
+  color.addEventListener('change', () => {
+    const base = ops.state()?.defaultColor;
+    run({ kind: 'style', patch: { color: color.value.toLowerCase() === '#000000' && (!base || base.toLowerCase() === '#000000') ? undefined : color.value } });
+    after();
+  });
   colorBox.appendChild(color);
   g.appendChild(colorBox);
   inputs.color = color;
@@ -363,7 +371,7 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
     inputs.font.placeholder = st.font === undefined ? s?.defaultFont ?? 'Font' : '';
     show('size', st.size !== undefined ? r2(st.size) : '');
     inputs.size.placeholder = st.size === undefined ? '—' : '';
-    show('color', st.color ?? '#000000');
+    show('color', st.color ?? (s?.defaultColor && /^#[0-9a-f]{6}$/i.test(s.defaultColor) ? s.defaultColor : '#000000'));
     show('line', num.line);
     show('before', num.before);
     show('after', num.after);

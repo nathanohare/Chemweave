@@ -89,9 +89,12 @@ export function changeColor(kind: 'break' | 'form', t: number, colors: ChangeCol
   return on > 0 ? css(mix(BLACK, c, on)) : undefined;
 }
 
-/** The part of the drawing the scheme takes: its structures, and the arrows, text and lines among them. */
+/**
+ * The part of the drawing the scheme takes: its structures (those above and below its arrows too,
+ * which stay as drawn), and the arrows, text and lines among them.
+ */
 export function schemeCopy(doc: Doc, plan: Plan): Doc {
-  const atoms = new Set(plan.groups.flat());
+  const atoms = new Set([...plan.groups.flat(), ...(plan.still ?? [])]);
   const out = new Doc();
   out.style = { ...doc.style };
   out.background = doc.background;

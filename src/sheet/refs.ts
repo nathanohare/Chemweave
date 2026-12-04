@@ -118,3 +118,14 @@ export function quoteSheet(name: string): string {
   const bare = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) && !parseCellRef(name) && !/^R(\d+)?C(\d+)?$|^[RC]$/i.test(name) && !/^(true|false)$/i.test(name);
   return bare ? name : `'${name.replace(/'/g, "''")}'`;
 }
+
+/** The sheet part of a 3-D reference from sheet a through sheet b, as Excel writes it: Sheet1:Sheet3, or 'My data:Other'
+ * quoted as a whole when either name needs quotes (Excel can't read 'My data':'Other'). */
+export function quoteSheets(a: string, b: string): string {
+  if (a === b) return quoteSheet(a);
+  const qa = quoteSheet(a), qb = quoteSheet(b);
+  return qa === a && qb === b ? `${a}:${b}` : `'${`${a}:${b}`.replace(/'/g, "''")}'`;
+}
+
+/** What a command that inserts rows or columns says when it would push cells with something in them off the sheet (Excel's own refusal, in plain words). */
+export const SHIFT_OFF_SHEET = 'To prevent possible loss of data, Chemweave cannot shift nonblank cells off of the worksheet. Clear or move the cells at the end of the sheet first.';

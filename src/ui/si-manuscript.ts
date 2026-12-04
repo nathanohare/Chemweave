@@ -6,7 +6,7 @@
 // (they come back when the values change). The commands are on the contextual Manuscript Check
 // tab of the ribbon.
 
-import { markFilesTaken } from './window-drop';
+import { dropFailureMessage, markFilesTaken, readDropped } from './window-drop';
 import type { SiCompound, SiProject } from '../si/project';
 import type { MolFacts } from '../si/chem';
 import {
@@ -91,7 +91,12 @@ export class SiManuscriptPage {
       // (the window's own drop handler opens files as documents: not for files added here)
       e.preventDefault();
       markFilesTaken(e);
-      void Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))).then((got) => this.add(got));
+      void readDropped(files).then(({ got, failed }) => {
+        // (the files that could be read are added; the others are named in one message)
+        const why = dropFailureMessage(failed);
+        if (why) this.host.flash(why, 8000);
+        return this.add(got);
+      });
     });
     this.draw();
     void this.start();

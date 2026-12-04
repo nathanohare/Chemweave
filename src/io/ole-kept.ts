@@ -3,10 +3,11 @@
 // that aren't read here, and the picture is ChemDraw's own, so a drawing of it here could only
 // come close.
 
-import { Doc, enhancedGroupsFor, type Arrow, type Caption, type Shape } from '../model';
+import { Doc, enhancedGroupsFor, type Arrow, type Atom, type Caption, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { extractDrawing } from './clipboard';
 import { bytesHash } from './ooxml';
+import { MOST_UNPACKED } from './inflate-capped';
 import { REF_FIELDS, remapField, remapFrames, remapStep, type IdOf, type RefKind } from './remap-refs';
 import type { Selection } from '../editor/arrange';
 
@@ -113,6 +114,25 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec, renumber 
   return all;
 }
 
+/** An atom's AND or OR group (type and number as a number), or null for none, abs or a type we don't know. */
+function stereoGroupOf(a: Atom): { type: 'and' | 'or'; group: number } | null {
+  const e = a.enhStereo;
+  return e && (e.type === 'and' || e.type === 'or') ? { type: e.type, group: Number(e.group ?? 1) } : null;
+}
+
+/**
+ * The AND and OR group labels (`&1`, `or2`) that drawing `src` (or these atoms) uses and `doc`
+ * already uses too, AND groups first, each in number order: put in as they are, the two would be
+ * one group (insertDrawing and addMolfile give them free numbers unless told to keep them).
+ */
+export function sharedStereoGroups(doc: Doc, src: Doc | Iterable<Atom>): string[] {
+  const key = (g: { type: 'and' | 'or'; group: number }) => `${g.type}:${g.group}`;
+  const used = new Set<string>();
+  for (const a of doc.atoms.values()) { const g = stereoGroupOf(a); if (g) used.add(key(g)); }
+  const out = new Map<string, { type: 'and' | 'or'; group: number }>();
+  for (const a of src instanceof Doc ? src.atoms.values() : src) { const g = stereoGroupOf(a); if (g && used.has(key(g))) out.set(key(g), g); }
+  return [...out.values()].sort((x, y) => (x.type === y.type ? x.group - y.group : x.type === 'and' ? -1 : 1)).map((g) => `${g.type === 'and' ? '&' : 'or'}${g.group}`);
+}
 
 /** What each thing of a drawing merged into another became there, by kind (old id → new id). */
 export type MergedIds = Record<RefKind, Map<number, number>>;
@@ -152,8 +172,13 @@ export function oleIds(doc: Doc, sel: Selection): string {
 /** The most ids one object's tag may give (far more than any ChemDraw drawing has). */
 export const OLE_IDS_MOST = 200_000;
 
-/** The ids `oleIds` wrote, by kind (null when the tag can't be read, or gives too many). */
-export function readOleIds(tag: string): Record<RefKind, number[]> | null {
+/**
+ * The ids `oleIds` wrote, by kind (null when the tag can't be read, or gives too many). `most` is
+ * how many things of each kind the object really holds: a tag that names more than that is not
+ * one this object wrote (a small file can't make the reader do work in
+ * proportion to a number written in it), so it is refused before any run of ids is expanded.
+ */
+export function readOleIds(tag: string, most?: Partial<Record<RefKind, number>>): Record<RefKind, number[]> | null {
   let o: unknown;
   try { o = JSON.parse(tag); } catch { return null; }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
@@ -165,11 +190,14 @@ export function readOleIds(tag: string): Record<RefKind, number[]> | null {
     const runs = (o as Record<string, unknown>)[k];
     if (runs === undefined) continue;
     if (!Array.isArray(runs)) return null;
+    // (what this kind may hold: the object's own count, never more than the overall limit)
+    let room = Math.min(left, most?.[k] ?? Infinity);
     for (const r of runs) {
-      if (whole(r)) { if (--left < 0) return null; out[k].push(r); continue; }
+      if (whole(r)) { if (--left < 0 || --room < 0) return null; out[k].push(r); continue; }
       if (!Array.isArray(r) || r.length !== 2 || !whole(r[0]) || !whole(r[1]) || r[1] < r[0]) return null;
       left -= r[1] - r[0] + 1;
-      if (left < 0) return null;
+      room -= r[1] - r[0] + 1;
+      if (left < 0 || room < 0) return null;
       for (let id = r[0]; id <= r[1]; id++) out[k].push(id);
     }
   }
@@ -254,6 +282,7 @@ export function svgWithDrawing(svg: string, cdxml: string, box: string): string 
 
 /** The drawing inside a structure's SVG saved here, if any. */
 export function drawingInSvg(svg: Uint8Array): { cdxml: string; box: string } | null {
+  if (svg.length > MOST_UNPACKED) return null;
   const text = new TextDecoder().decode(svg);
   if (!text.includes(SVG_NS)) return null;
   try {

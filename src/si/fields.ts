@@ -53,7 +53,20 @@ export type CustomType = 'short_text' | 'long_text' | 'number_unit' | 'file';
 export const AMOUNT_UNITS = ['mmol', 'µmol', 'mol'] as const;
 export const MASS_UNITS = ['mg', 'g', 'µg'] as const;
 export const IONIZATION_METHODS = ['ESI', 'APCI', 'EI', 'CI', 'APPI', 'DART', 'FAB', 'MALDI'] as const;
-export const ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M]+•', '[M−H]+', '[M−H]−', '[M+Cl]−', '[M+HCOO]−'] as const;
+// ([M−H]+: a hydride lost; [M−Br]+ and the like: a salt drawn with its counter-ion that has lost it,
+// M being the whole salt as drawn)
+export const ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M]+•', '[M−H]+',
+  '[M−Cl]+', '[M−Br]+', '[M−I]+', '[M−BF4]+', '[M−PF6]+', '[M−OTf]+', '[M−OTs]+', '[M−NTf2]+',
+  '[M−H]−', '[M+Cl]−', '[M+HCOO]−'] as const;
+/** How the HRMS "calcd for" formula prints (Project Settings ▸ Output ▸ HRMS formula): key → what the choice shows. */
+export const HRMS_FORMULA_KEY = 'hrms_formula_style';
+export const HRMS_FORMULA_STYLES = { plain: 'C₁₂H₁₂N', charge: 'C₁₂H₁₂N⁺', brackets: '[C₁₂H₁₂N]⁺' } as const;
+export type HrmsFormulaStyle = keyof typeof HRMS_FORMULA_STYLES;
+/** The project's HRMS formula style ("plain" unless it says otherwise). */
+export const hrmsFormulaStyle = (settings: Record<string, unknown> | null | undefined): HrmsFormulaStyle => {
+  const v = settings?.[HRMS_FORMULA_KEY];
+  return v === 'charge' || v === 'brackets' ? v : 'plain';
+};
 export const NUCLEI = ['1H', '13C', '19F', '31P', '11B', '15N', '29Si', '2H', '77Se', '119Sn', '195Pt'] as const;
 export const SPECTRUM_TYPES = ['1H', '13C', '19F', '31P', '11B', 'Other NMR', '2D NMR', 'HPLC/SFC', 'IR', 'Other'] as const;
 export const SPECTRUM_TYPE_LABELS: Record<string, string> = { '1H': '¹H NMR', '13C': '¹³C NMR', '19F': '¹⁹F NMR', '31P': '³¹P NMR', '11B': '¹¹B NMR' };

@@ -9,6 +9,7 @@ import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
 import { fitParas, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
 import { COMPOUND, fieldTexts, styleOf, type DocText, type NamedStyle, type TocLook } from './document';
+import { parseRev } from './revisions';
 
 export interface TocEntry {
   /** 1 for Heading 1, and so on. */
@@ -32,8 +33,9 @@ export function tocEntries(t: DocText, levels = 3): TocEntry[] {
   paras.forEach((ps, p) => {
     const level = styleOf(t, ps).outline;
     if (!level || level > levels) return;
-    // figures and fields in a heading are left out; a line break is a space
-    const text = (runs[p] ?? []).filter((r) => r.obj === undefined).map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
+    // figures and fields in a heading are left out, and so is text marked deleted (the heading as
+    // it will read, as Word's update has it); a line break is a space
+    const text = (runs[p] ?? []).filter((r) => r.obj === undefined && parseRev(r.rev)?.kind !== 'del').map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
     if (!text) return;
     // a numbered heading's number comes too
     const num = ps.list === 'number' ? (lists ??= listInfo(paras))[p]?.marker : null;
@@ -153,6 +155,8 @@ export function tofEntries(t: DocText, name: string, shown: Map<number, string> 
   const runs = splitParagraphs(t.runs);
   const out: TocEntry[] = [];
   runs.forEach((pr, p) => {
+    // (text marked deleted left out, as for the contents: the caption as it will read)
+    pr = pr.filter((r) => parseRev(r.rev)?.kind !== 'del');
     const seq = pr.find((r) => {
       const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
       return o?.kind === 'seq' && o.name !== COMPOUND && (!name || o.name === name);

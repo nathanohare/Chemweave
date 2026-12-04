@@ -5,24 +5,32 @@
 // (src/cli/ops.ts) and the app (opening a molfile or SD file, pasting one, Batch Convert, a
 // molfile typed into a structure cell) do the same.
 
+import { joinV3000 } from '../chem/engine-guard';
+
 /** The atoms' z values and whether the bonds carry wedges, as a molfile gives them. */
 function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean } {
-  const lines = mol.replace(/\r\n?/g, '\n').split('\n');
+  const lines = mol.split(/\r\n?|\n/);
   // (the header's second line: columns 21-22 are the dimensional code, "2D" or "3D"; CTfile Formats, header block)
   const header3D = (lines[1] ?? '').slice(20, 22) === '3D';
   const zs: number[] = [];
   let wedged = false;
   if (/V3000/.test(lines[3] ?? '')) {
     let part = '';
-    for (const l of lines) {
+    // (a V3000 line ending in "-" goes on in the next "M  V30" line; the atoms end at M  END)
+    for (const l of joinV3000(lines.slice(4))) {
+      if (l.startsWith('M  END')) break;
       const f = l.trim().split(/\s+/);
       if (f[0] !== 'M' || f[1] !== 'V30') continue;
       if (f[2] === 'BEGIN' || f[2] === 'END') { part = f[2] === 'BEGIN' ? f[3] : ''; continue; }
       if (part === 'ATOM' && /^\d+$/.test(f[2]) && f.length > 6) zs.push(Number(f[6]));
-      if (part === 'BOND' && /\bCFG=[123]\b/.test(l)) wedged = true;
+      // (CFG=1 and 3 are wedges; CFG=2 is a wavy single bond, but on a double bond the crossed "either"
+      // bond, V2000's stereo 3, which says nothing about the atoms' depth)
+      if (part === 'BOND' && (/\bCFG=[13]\b/.test(l) || (/\bCFG=2\b/.test(l) && f[3] === '1'))) wedged = true;
     }
   } else {
-    const na = Number(lines[3]?.slice(0, 3)), nb = Number(lines[3]?.slice(3, 6));
+    // (the counts are whole numbers in three columns, and there can't be more rows than lines)
+    const count = (t: string | undefined) => (/^\s*\d+\s*$/.test(t ?? '') ? Number(t) : 0);
+    const na = Math.min(count(lines[3]?.slice(0, 3)), lines.length), nb = Math.min(count(lines[3]?.slice(3, 6)), lines.length);
     for (let i = 0; i < na; i++) zs.push(Number(lines[4 + i]?.slice(20, 30)));
     for (let i = 0; i < nb; i++) if (/^[146]$/.test((lines[4 + na + i] ?? '').slice(9, 12).trim())) wedged = true;
   }
@@ -48,7 +56,22 @@ export function is3D(mol: string): boolean {
 /** The engine's step (the command line's engine, or the app's chemistry worker). */
 export interface FlattenEngine {
   /** The molfile laid out flat with its stereochemistry kept, or null when the engine can't read it. */
-  flatten3D(molblock: string): Promise<string | null>;
+  flatten3D(molblock: string, keepHs?: boolean): Promise<string | null>;
+}
+
+/** Whether an SD record's text after M  END holds any data field ("> <NAME>" and its value). */
+export function hasDataFields(fields: string): boolean {
+  return fields.split(/\r?\n/).some((l) => l.startsWith('>') && l.includes('<'));
+}
+
+/** The atom count of a molfile (its counts line), or 0. */
+export function molfileAtomCount(mol: string): number {
+  const lines = mol.replace(/\r\n?/g, '\n').split('\n');
+  if (/V3000/.test(lines[3] ?? '')) {
+    const m = /^M {2}V30 COUNTS (\d+)/m.exec(mol);
+    return m ? Number(m[1]) : 0;
+  }
+  return Number(lines[3]?.slice(0, 3)) || 0;
 }
 
 /** What flattening did: the molfile to read, and whether it was 3-D but couldn't be laid out (so its stereochemistry may be lost). */
@@ -57,15 +80,22 @@ export interface Flattened { molblock: string; flattened: boolean; failed: boole
 /**
  * A 3-D molfile laid out flat with its stereochemistry kept. A flat molfile is returned as it is;
  * so is one with parts the engine would not keep (S-groups, R groups, attachment points, atom
- * lists), and one the engine can't read (`failed`).
+ * lists), and one the engine can't read (`failed`). With `keepHs` the hydrogen atoms stay, so the
+ * atoms keep their numbers (for an SD record's data fields that are numbered by atom). Any SD data
+ * fields after M  END are kept.
  */
-export async function flatten3D(molblock: string, engine: FlattenEngine): Promise<Flattened> {
+export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs = false): Promise<Flattened> {
+  // (old Mac line ends, CR alone, as every other line end: the engine reads only LF and CR LF)
+  if (/\r(?!\n)/.test(molblock)) molblock = molblock.replace(/\r\n?/g, '\n');
   if (!is3D(molblock)) return { molblock, flattened: false, failed: false };
+  const end = recordEnd(molblock);
+  const head = end < 0 ? molblock : molblock.slice(0, end);
+  const tail = end < 0 ? '' : molblock.slice(end);
   // (superatoms, data and polymer brackets; R groups, attachment points, atom lists)
-  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(molblock)) return { molblock, flattened: false, failed: true };
+  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(head)) return { molblock, flattened: false, failed: true };
   try {
-    const flat = await engine.flatten3D(molblock);
-    return flat ? { molblock: flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
+    const flat = await engine.flatten3D(head, keepHs);
+    return flat ? { molblock: tail ? flat.replace(/\s*$/, '\n') + tail : flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
   } catch {
     return { molblock, flattened: false, failed: true };
   }
@@ -103,6 +133,8 @@ export function sdRecords(text: string): string[] {
  */
 export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (molblock: string) => Promise<Flattened>): Promise<{ text: string; flattened: number; failed: number }> {
   let flattened = 0, failed = 0;
+  // (old Mac line ends, CR alone, and Windows ones read as any other)
+  text = text.replace(/\r\n?/g, '\n');
   const one = async (record: string) => {
     const end = recordEnd(record);
     if (end < 0) return record;
@@ -117,6 +149,37 @@ export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (mo
   const out: string[] = [];
   for (const r of sdRecords(text)) out.push(await one(r));
   return { text: out.join(''), flattened, failed };
+}
+
+/**
+ * Each molfile laid out flat where it is 3-D, one at a time (as in flattenFile), with
+ * `progress(done, total)` after each 3-D one. A flat molfile makes no trip to the engine.
+ */
+export async function flattenEach(molblocks: string[], flatten: (molblock: string) => Promise<Flattened>, progress?: (done: number, total: number) => void): Promise<Flattened[]> {
+  const threeD = molblocks.map((mb) => is3D(mb));
+  const total = threeD.filter(Boolean).length;
+  const out: Flattened[] = [];
+  let done = 0;
+  for (let i = 0; i < molblocks.length; i++) {
+    if (!threeD[i]) { out.push({ molblock: molblocks[i], flattened: false, failed: false }); continue; }
+    out.push(await flatten(molblocks[i]));
+    progress?.(++done, total);
+  }
+  return out;
+}
+
+/**
+ * flattenNote for the records the engine couldn't lay out flat, counting only those that were then
+ * read (`read(i)`): a record that couldn't be read at all is said once, as unreadable.
+ */
+export function flattenNoteFor(results: Flattened[], read: (i: number) => boolean): string {
+  return flattenNote(results.filter((f, i) => f.failed && read(i)).length);
+}
+
+/** What to show while a big file's 3-D structures are laid out (every 25 of them, from 50 up), or null. */
+export function flattenProgressNote(done: number, total: number): string | null {
+  if (total < 50 || (done % 25 && done !== total)) return null;
+  return done === total ? `Read ${total} 3-D structures.` : `Laying out 3-D structures: ${done} of ${total}…`;
 }
 
 /** What to say when 3-D structures couldn't be laid out flat (their stereochemistry is read as drawn), or ''. */

@@ -214,7 +214,18 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: [number, number][]
 
 /** Text inside a document's objects: text boxes and table cells. */
 type InnerText = { runs: TextRun[]; paras?: ParaStyle[] };
-type WithObjects = Revisable & { objects: Record<number, { kind: string; runs?: TextRun[]; paras?: ParaStyle[]; table?: { rows: InnerText[][] } }> };
+type WithObjects = Revisable & { objects: Record<number, { kind: string; runs?: TextRun[]; paras?: ParaStyle[]; table?: { rows: InnerText[][] } }>; hf?: HfWithBodies };
+/** A header and footer set: the bodies (formatted headers and footers) are text that is tracked like the rest. */
+type HfWithBodies = { bodies?: Partial<Record<string, InnerText>> };
+
+/** The formatted headers' and footers' text: the document's own and each section's (as layout shows them, with their marks). */
+function hfTexts(t: WithObjects): InnerText[] {
+  const out: InnerText[] = [];
+  const add = (hf: HfWithBodies | undefined) => { for (const b of Object.values(hf?.bodies ?? {})) if (b) out.push(b); };
+  add(t.hf);
+  for (const p of t.paras ?? []) add(p?.section?.hf as HfWithBodies | undefined);
+  return out;
+}
 
 /** Every piece of text in a document's objects: each text box's, footnote's and endnote's, and table cell's. */
 function innerTexts(t: WithObjects): InnerText[] {
@@ -227,12 +238,12 @@ function innerTexts(t: WithObjects): InnerText[] {
   return out;
 }
 
-/** How many changes the document has, with those in text boxes, notes and table cells. */
+/** How many changes the document has, with those in text boxes, notes, table cells, headers and footers. */
 export function countChanges(t: WithObjects): number {
-  return changesIn(t.runs).length + innerTexts(t).reduce((n, x) => n + changesIn(x.runs).length, 0);
+  return changesIn(t.runs).length + [...innerTexts(t), ...hfTexts(t)].reduce((n, x) => n + changesIn(x.runs).length, 0);
 }
 
-/** Accept (or reject) every change in the document, in text boxes, notes and table cells too. */
+/** Accept (or reject) every change in the document, in text boxes, notes, table cells, headers and footers too. */
 export function decideEverywhere<T extends WithObjects>(t: T, accept: boolean): T {
   const inner = <X extends InnerText>(x: X): X => {
     if (!changesIn(x.runs).length) return x;
@@ -245,7 +256,28 @@ export function decideEverywhere<T extends WithObjects>(t: T, accept: boolean): 
     else if (o.kind === 'table' && o.table) objects[+k] = { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map(inner)) } };
     else objects[+k] = o;
   }
-  return decide({ ...t, objects }, accept);
+  // headers and footers: the document's own and each section's
+  const hfOf = <H extends HfWithBodies | undefined>(hf: H): H => {
+    if (!hf?.bodies) return hf;
+    let changed = false;
+    const bodies: Partial<Record<string, InnerText>> = {};
+    for (const [k, b] of Object.entries(hf.bodies)) {
+      const nb = b ? inner(b) : b;
+      if (nb !== b) changed = true;
+      bodies[k] = nb;
+    }
+    return changed ? { ...hf, bodies } : hf;
+  };
+  const hf = hfOf(t.hf);
+  const paras = t.paras?.some((p) => (p?.section?.hf as HfWithBodies | undefined)?.bodies)
+    ? t.paras.map((p) => {
+      const sec = p?.section;
+      const h = sec?.hf as HfWithBodies | undefined;
+      const nh = hfOf(h);
+      return nh === h || !sec ? p : { ...p, section: { ...sec, hf: nh as typeof sec.hf } };
+    })
+    : t.paras;
+  return decide({ ...t, objects, ...(t.hf ? { hf } : {}), paras }, accept);
 }
 
 /** The text with every change accepted (as it will read). */
@@ -419,3 +451,24 @@ export function showChanges(runs: TextRun[], view: ReviewView = ALL_MARKUP, colo
 
 /** Every reviewer with changes in the runs, in the order they first appear. */
 export const reviewers = (runs: TextRun[]): string[] => [...authorColours(runs).keys()];
+
+/**
+ * The text as a markup view shows it (for copying it to other programs): what the view hides
+ * taken out, and the paragraphs a hidden paragraph mark joins taking the first one's style, as
+ * cutting that text would.
+ */
+export function shownOnly<T extends Revisable>(t: T, view: ReviewView): T {
+  if (!t.runs.some((r) => r.rev)) return t;
+  const text = rt.plainText(t.runs);
+  const out: TextRun[] = [];
+  const gone: [number, number][] = [];
+  let at = 0;
+  for (const r of t.runs) {
+    const len = r.text.length;
+    if (r.rev && goneInView(r, view)) gone.push([at, at + len]);
+    else out.push(r);
+    at += len;
+  }
+  if (!gone.length) return t;
+  return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(fitParas(t.paras, paraCount(text)), text, gone) };
+}

@@ -1,0 +1,1 @@
+Fixed: Spreadsheet: when the table a query loads into is taken away (Convert to Range, Delete, its rows deleted, or its sheet deleted), the query now becomes a connection only, as in Excel, instead of loading into a new sheet the next time it is edited; one Undo brings both back.

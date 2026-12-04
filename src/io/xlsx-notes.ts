@@ -15,6 +15,7 @@ import { kid, kids, xml, xmlAttr } from './ooxml';
 import type { Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { noteText } from '../sheet/notes';
+import { readFileFormula } from '../sheet/array-formulas';
 import { cleanNoteRuns, noteRuns, sliceNoteRuns, type CommentNote, type NoteRun } from '../document/comments';
 import { cellName, colOf, parseRange, rangeName, rowOf, Range, keyOf } from '../sheet/refs';
 import { Validation, ValidationKind, ValidationOp, AlertStyle, limitNumber, limitText, newValidation } from '../sheet/validation';
@@ -86,19 +87,35 @@ const tText = (s: string) => `<t${/^\s|\s$|\n/.test(s) ? ' xml:space="preserve"'
 
 /** The workbook's people (for threaded comments), shared by every sheet. */
 export class Persons {
+  /** Each person written: id to name, in the order first used. */
+  private people = new Map<string, string>();
+  /** The id given to a name first used without an id of the file's (a person made here). */
   private byName = new Map<string, string>();
   /** `kept`: the people the file listed, with their ids (and sign-in names) as it had them. */
   constructor(private kept: { name: string; id: string; userId?: string; providerId?: string }[] = []) {}
-  id(name: string): string {
+  /**
+   * A person's id. `personId` is the one the file gave the author of a comment: it is used while the
+   * file's list still names that person so (two people with one name stay two), else the name decides.
+   */
+  id(name: string, personId?: string): string {
     const key = name || 'Author';
+    if (personId && isGuid(personId) && this.kept.some((p) => p.id === personId && p.name === name)) {
+      if (!this.people.has(personId)) this.people.set(personId, key);
+      if (!this.byName.has(key)) this.byName.set(key, personId);
+      return personId;
+    }
     let id = this.byName.get(key);
-    if (!id) this.byName.set(key, (id = this.kept.find((p) => p.name === key && isGuid(p.id))?.id ?? stableGuid('person:' + key)));
+    if (!id) {
+      id = this.kept.find((p) => p.name === key && isGuid(p.id) && !this.people.has(p.id))?.id ?? stableGuid('person:' + key);
+      this.byName.set(key, id);
+      if (!this.people.has(id)) this.people.set(id, key);
+    }
     return id;
   }
-  get size(): number { return this.byName.size; }
+  get size(): number { return this.people.size; }
   toXml(): string {
-    const people = [...this.byName].map(([name, id]) => {
-      const k = this.kept.find((p) => p.name === name && p.id === id);
+    const people = [...this.people].map(([id, name]) => {
+      const k = this.kept.find((p) => p.id === id);
       return `<person displayName="${xml(name)}" id="${id}" userId="${xml(k?.userId ?? name)}" providerId="${xml(k?.providerId ?? 'None')}"/>`;
     }).join('');
     return `<personList xmlns="${TC_NS}" xmlns:x="${MAIN}">${people}</personList>`;
@@ -135,10 +152,10 @@ export function notesParts(s: Sheet, sheetNo: number, persons: Persons, usedIds 
       };
       const seed = `${sheetNo}:${ref}:${n.author}:${n.date}`;
       const id = idOf(n.tcIds?.id, seed);
-      const one = (note: CommentNote, extra: string, noteId: string) =>
-        `<threadedComment ref="${ref}" dT="${tcDate(note.date)}" personId="${persons.id(note.author)}" id="${noteId}"${extra}><text>${xml(note.text)}</text></threadedComment>`;
-      threads.push(one(n, '', id).replace('><text>', `${n.done ? ' done="1"' : ''}><text>`));
-      (n.replies ?? []).forEach((rep, j) => threads.push(one(rep, ` parentId="${id}"`, idOf(n.tcIds?.replies[j], `${seed}:${j}:${rep.author}:${rep.date}`))));
+      const one = (note: CommentNote, extra: string, noteId: string, person?: string) =>
+        `<threadedComment ref="${ref}" dT="${tcDate(note.date)}" personId="${persons.id(note.author, person)}" id="${noteId}"${extra}><text>${xml(note.text)}</text></threadedComment>`;
+      threads.push(one(n, '', id, n.tcIds?.person).replace('><text>', `${n.done ? ' done="1"' : ''}><text>`));
+      (n.replies ?? []).forEach((rep, j) => threads.push(one(rep, ` parentId="${id}"`, idOf(n.tcIds?.replies[j], `${seed}:${j}:${rep.author}:${rep.date}`), n.tcIds?.replyPeople?.[j])));
       const body = ['[Threaded comment]', '', 'Your version of Excel shows this comment as a note: changes made to it here are lost in newer versions.', '',
         'Comment:', `    ${n.text}`, ...(n.replies ?? []).flatMap((rep) => ['Reply:', `    ${rep.author ? rep.author + ': ' : ''}${rep.text}`])].join('\n');
       comments.push(`<comment ref="${ref}" authorId="${authorNo(`tc=${id}`)}"><text><r>${plain}${tText(body)}</r></text></comment>`);
@@ -239,13 +256,14 @@ export function readNotes(comments: Document | null, shown: Set<number>, threade
         text: kid(t, 'text')?.textContent ?? '', ...(t.getAttribute('done') === '1' || t.getAttribute('done') === 'true' ? { done: true } : {}),
       };
       const id = t.getAttribute('id') ?? '';
-      if (isGuid(id)) note.tcIds = { id, replies: [] };
+      if (isGuid(id)) note.tcIds = { id, replies: [], person: t.getAttribute('personId') ?? undefined, replyPeople: [] };
       tops.set(id, { key: keyOf(R.r1, R.c1), note });
     }
     for (const t of all) {
       const top = tops.get(t.getAttribute('parentId') ?? '');
       if (!top) continue;
       top.note.tcIds?.replies.push(t.getAttribute('id') ?? '');
+      top.note.tcIds?.replyPeople?.push(t.getAttribute('personId') ?? undefined);
       (top.note.replies ??= []).push({ author: people.get(t.getAttribute('personId') ?? '') ?? '', date: readTcDate(t.getAttribute('dT')), text: kid(t, 'text')?.textContent ?? '' });
     }
     for (const { key, note } of tops.values()) if (!out.has(key)) out.set(key, note);
@@ -339,9 +357,10 @@ export function validationsXml(list: Validation[], fn: (f: string) => string, lo
 }
 
 /** A formula1/formula2 back as the dialog has it typed (a date `dateShift` higher, from a workbook counting from 1904). */
-function readLimit(kind: ValidationKind, f: string | null | undefined, dateShift = 0): string | undefined {
+export function readLimit(kind: ValidationKind, f: string | null | undefined, dateShift = 0): string | undefined {
   if (f === null || f === undefined) return undefined;
-  const t = f.trim().replace(/_xlfn\.|_xlws\./g, '');
+  // (in this program's spelling: Excel's _xlfn., _xlws. and _xlpm. prefixes off)
+  const t = readFileFormula(f.trim()).slice(1);
   if (kind === 'list') {
     const lit = /^"((?:[^"]|"")*)"$/.exec(t);
     return lit ? lit[1].replace(/""/g, '"') : '=' + t;
