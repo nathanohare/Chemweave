@@ -167,6 +167,7 @@ describe('the other readers of a V2000 file', () => {
     // the axial chirality reader won't label part of a structure
     expect(readMol(mol)).toBeNull();
     expect(readMol(v2000('  2  2', [atom(0, 'C'), atom(1.5, 'C'), bond(1, 2)]))).toBeNull();
+    expect(readMol(v2000('  31x ', [atom(0, 'C'), atom(1.5, 'C'), atom(3, 'C'), bond(1, 2), bond(2, 9)]))).toBeNull();
     // ethane with its one bond line repeated 2,000 times under a damaged count
     const many = v2000('  2???', [atom(0, 'C'), atom(1.5, 'C'), ...Array.from({ length: 2000 }, () => bond(1, 2))]);
     expect(v2000Lines(many.split('\n'))!.bonds).toHaveLength(999);

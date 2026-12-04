@@ -180,7 +180,7 @@ export function v2000BondEnds(line: string): [number, number] | null {
  * counts as an atom because the engine accepts some unusually written coordinates.
  * The bonds start after those atoms. With a whole bond count they are that many lines (fewer when
  * the file ends or a line isn't shaped like a bond); a bond line naming an atom the file hasn't got
- * is left out and counted in `skipped`, and `short` says the file gave fewer bond lines than stated.
+ * is left out and counted in `skipped` (with a damaged count it also ends the bonds), and `short` says the file gave fewer bond lines than stated.
  * A damaged count (such as "1x" or "???") reads bond lines until the first line that isn't a bond
  * between two of the atoms, and no more than 999, the most three columns can state.
  */
@@ -201,8 +201,8 @@ export function v2000Lines(lines: readonly string[]): { atoms: string[]; bonds: 
     const ends = v2000BondEnds(l);
     if (!ends) break;
     if (ends[0] > n || ends[1] > n) {
-      if (!whole) break;
       skipped++;
+      if (!whole) break;
       continue;
     }
     bonds.push(l);
