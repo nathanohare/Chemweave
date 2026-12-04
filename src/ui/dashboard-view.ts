@@ -12,6 +12,7 @@ import { chartData } from '../sheet/chart';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
+import { safeColor } from '../render/css-string';
 
 /** Shown when a bar or slice of a chart with no label column is clicked. */
 export const NO_LABELS_MESSAGE = "This chart can't filter the other tiles: it has no label column (its horizontal axis is 1, 2, 3…). Add it again with a column chosen for Horizontal axis, or set its Labels in the tile's settings.";
@@ -141,8 +142,9 @@ export class DashboardView {
     const d = this.dashboard, wb = this.host.wb;
     if (!d || !wb || this.el.hidden) return;
     const g = this.grid(d);
-    this.page.style.background = d.background ?? '';
-    this.el.style.background = d.background ?? '';
+    const bg = safeColor(d.background) ?? '';
+    this.page.style.background = bg;
+    this.el.style.background = bg;
     const bottom = Math.max(4, ...d.tiles.map((t) => t.y + t.h));
     this.page.style.height = `${g.gap + bottom * (g.rowH + g.gap) + 40}px`;
     const els = d.tiles.map((t) => {
@@ -151,7 +153,8 @@ export class DashboardView {
       const el = document.createElement('div');
       el.className = `dash-tile dash-tile-${t.kind}${t.id === this.picked ? ' picked' : ''}`;
       el.dataset.id = String(t.id);
-      if (t.fill) el.style.background = t.fill;
+      const fill = safeColor(t.fill);
+      if (fill) el.style.background = fill;
       this.place(el, t, g);
       const head = document.createElement('div');
       head.className = 'dash-head';

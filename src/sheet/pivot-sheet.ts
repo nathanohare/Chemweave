@@ -3,7 +3,7 @@
 
 import type { Sheet, Workbook, CellStyle } from './workbook';
 import { mergeStyle, valueInput } from './workbook';
-import { Range, rangesOverlap, inRange, rangeName, keyOf, rowOf, colOf } from './refs';
+import { Range, fitsOnSheet, rangesOverlap, inRange, rangeName, keyOf, rowOf, colOf } from './refs';
 import { nameTarget, resolveName, refersTo } from './names';
 import { PivotTable, PivotSource, PivotReport, layoutPivot, sourceOf, pivotChartSeries } from './pivot';
 import type { Value } from './values';
@@ -74,6 +74,7 @@ export function reportRange(pt: PivotTable, rep: PivotReport): Range {
  * caller's to ask about (see `wouldCover`).
  */
 export function placeProblem(s: Sheet, pt: PivotTable, R: Range): string | null {
+  if (!fitsOnSheet(R)) return 'The PivotTable does not fit on the sheet: move it further up or to the left.';
   for (const other of s.pivots) {
     if (other.id === pt.id || !other.last) continue;
     if (rangesOverlap(other.last, R)) return `A PivotTable can't overlap another PivotTable (${other.name} is in ${rangeName(other.last)}).`;

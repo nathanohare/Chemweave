@@ -301,7 +301,7 @@ function smoothPoints(pts: [number, number][]): [number, number][] {
 }
 
 export function drawMarker(ctx: Ctx, shape: MarkerShape, x: number, y: number, size: number, color: string): void {
-  if (shape === 'none') return;
+  if (shape === 'none' || !(size > 0)) return;
   const r = size / 2;
   ctx.beginPath();
   if (shape === 'circle') ctx.arc(x, y, r, 0, Math.PI * 2);

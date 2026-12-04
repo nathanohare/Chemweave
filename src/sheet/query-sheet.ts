@@ -86,10 +86,17 @@ function madeByHand(s: Sheet, O: Range, c: number): boolean {
   return false;
 }
 
-/** Why a result can't go there (another table, a PivotTable or merged cells in the way), or null. */
-export function loadProblem(s: Sheet, R: Range, own: TableDef | null): string | null {
+/** Why a result is too large for a sheet (rows or columns past the edge), or null. */
+export function sizeProblem(R: Range): string | null {
   if (R.r2 >= MAX_ROWS) return `The results have ${R.r2 - R.r1} rows: more than fit on a sheet.`;
   if (R.c2 >= MAX_COLS) return 'The results have more columns than fit on the sheet.';
+  return null;
+}
+
+/** Why a result can't go there (another table, a PivotTable or merged cells in the way), or null. */
+export function loadProblem(s: Sheet, R: Range, own: TableDef | null): string | null {
+  const size = sizeProblem(R);
+  if (size) return size;
   if (s.dashboard) return 'Results can\'t go on a dashboard sheet.';
   const other = s.tables.find((t) => t.id !== own?.id && rangesOverlap(t.range, R));
   if (other) return `The results (${rangeName(R)}) would run into the table ${other.name}. Move it, or load the query somewhere else.`;
