@@ -70,6 +70,12 @@ export class JournalFolder implements SiFolder {
    * it, so what was worked out from the folder is known to be current while this has not moved.
    */
   changes = 0;
+  /**
+   * Goes up each time a project file is changed: a write that finished and changed what the file
+   * held, or a move. Unlike `changes`, a write that failed, or that wrote what the file held
+   * already, leaves it as it was.
+   */
+  written = 0;
 
   constructor(readonly inner: SiFolder) {}
 
@@ -84,6 +90,11 @@ export class JournalFolder implements SiFolder {
       this.open = { label, changes: [] };
     }
     this.depth++;
+  }
+
+  /** The step begun and not ended yet (the outermost), to name it to takeBack; null outside one. */
+  get openStep(): UndoStep | null {
+    return this.depth > 0 ? this.open : null;
   }
 
   /** End the step begun last. */
@@ -166,13 +177,16 @@ export class JournalFolder implements SiFolder {
   }
 
   /**
-   * Take back the last step if it is the one named, leaving nothing to Redo: a change that failed
-   * part way (src/ui/si-mode.ts, an AI assistant's). Whether it was taken back.
+   * Take back the last step if it is this one, leaving nothing to Redo: a change that failed part
+   * way (src/ui/si-mode.ts, an AI assistant's). Whether it was taken back. (The step itself, not its
+   * name: two changes in a row can have the same name, and the one before must stay.)
    */
-  async takeBack(label: string): Promise<boolean> {
-    if (this.history(false) !== label) return false;
+  async takeBack(step: UndoStep): Promise<boolean> {
+    while (this.busy) await this.busy;
+    this.settle();
+    if (this.undos[this.undos.length - 1] !== step) return false;
     const redos = this.redos.length;
-    if (await this.undo() !== label) return false;
+    if (await this.undo() !== step.label || this.undos.includes(step)) return false;
     if (this.redos.length > redos) { this.forget(this.redos.splice(redos)); this.onChange?.(); }
     return true;
   }
@@ -260,9 +274,11 @@ export class JournalFolder implements SiFolder {
           // (a Trash entry the move made, empty now, goes too)
           if (c.to.startsWith('trash/')) await this.prune(parentOf(c.to), back);
         } else if (c.before) {
-          const before = await this.inner.readBytes(c.path).catch(() => null);
+          // (a file that is there but can't be read: what it holds is not known, so the step that reverses this can't put it back, and must not take it away as a file that was not there)
+          let unreadable = false;
+          const before = await this.inner.readBytes(c.path).catch(async () => { unreadable = await this.inner.exists(c.path).catch(() => false); return null; });
           await this.inner.writeBytes(c.path, c.before);
-          back.changes.push({ kind: 'write', path: c.path, before, after: fingerprint(c.before) });
+          if (!unreadable) back.changes.push({ kind: 'write', path: c.path, before, after: fingerprint(c.before) });
         } else await this.takeAway(c.path, back);
       }
     } catch (e) {
@@ -281,7 +297,10 @@ export class JournalFolder implements SiFolder {
   /** Move, written down in `into` (a step being put back), or in the step that is open. */
   private async moved(from: string, to: string, into?: UndoStep): Promise<void> {
     this.changes++;
-    try { await this.inner.move(from, to); } finally { this.changes++; }
+    try {
+      await this.inner.move(from, to);
+      if (!(UNRECORDED.test(from) && UNRECORDED.test(to))) this.written++;
+    } finally { this.changes++; }
     if (!(UNRECORDED.test(from) && UNRECORDED.test(to))) (into ?? this.record()).changes.push({ kind: 'move', from, to });
   }
 
@@ -347,15 +366,19 @@ export class JournalFolder implements SiFolder {
 
   private async wroteNow(path: string, bytes: Uint8Array, write: () => Promise<void>): Promise<void> {
     // (read every time: the step may end while the file is being written, and the next step then needs what the file held)
-    const before = await this.inner.readBytes(path).catch(() => null);
+    // (a file that is there but can't be read: what it held is not known, so the step can't put it back, and must not take it away)
+    let unreadable = false;
+    const before = await this.inner.readBytes(path).catch(async () => { unreadable = await this.inner.exists(path).catch(() => false); return null; });
     await write();
     const touches = (c: Change): boolean => (c.kind === 'write' ? c.path === path : under(path, c.from) || under(path, c.to));
     const last = this.open ? [...this.open.changes].reverse().find(touches) : undefined;
     // (the step's earlier write of this file keeps what the file held before the step)
-    if (last?.kind === 'write') { last.after = fingerprint(bytes); this.record(); return; }
+    if (last?.kind === 'write') { last.after = fingerprint(bytes); this.record(); this.written++; return; }
+    if (unreadable) { this.written++; return; }
     // (a file saved as it was is no change: a text box saved on leaving it, say)
     if (before && sameBytes(before, bytes)) return;
     this.record().changes.push({ kind: 'write', path, before, after: fingerprint(bytes) });
+    this.written++;
   }
 
   writeText(rel: string, text: string): Promise<void> {

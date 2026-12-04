@@ -13,11 +13,11 @@ import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
-import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from './elements';
+import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
 import { groupNumber } from './electrons';
 import { headEnd, isAtomSymbol, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
-import { plainMeasure } from './reaction';
+import { arrowKind, plainMeasure } from './reaction';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 
@@ -50,9 +50,13 @@ const key = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
 const unkey = (k: string): [number, number] => k.split('-').map(Number) as [number, number];
 const bump = <K>(m: Map<K, number>, k: K, by: number) => m.set(k, (m.get(k) ?? 0) + by);
 
-/** An electron-pushing arrow: curved, one-way, with a head (full or fishhook). */
+/**
+ * An electron-pushing arrow: curved, one-way, with a head (full or fishhook), and a mechanism
+ * arrow by its kind (a catalytic cycle's curved step arrows, with their step roles, and arrows set
+ * to another kind by hand are not).
+ */
 export function isPushArrow(r: Arrow): boolean {
-  return isCurved(r) && !r.equilibrium && !r.elbow && r.headStyle !== 'none';
+  return isCurved(r) && !r.equilibrium && !r.elbow && r.headStyle !== 'none' && arrowKind(r) === 'mechanism';
 }
 
 /** What an arrow's end is on: what it is stuck to, else what lies under it. */
@@ -112,8 +116,14 @@ function electronsOf(doc: Doc, id: number): Electrons | null {
     if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) return null;
     orders.push(b.order);
   }
-  const bonds = valenceOfBonds(orders, a.z);
+  let bonds = valenceOfBonds(orders, a.z);
   const h = hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
+  // Pair the remaining electrons, apart from a radical's one. The default already includes
+  // a double bond for non-donors, so the alternative for those atoms is one fewer bond.
+  const unpaired = a.radical === 'doublet' ? 1 : 0;
+  if (orders.includes(1.5) && Math.abs(v - a.charge - bonds - h - unpaired) % 2 === 1) {
+    bonds += LONE_PAIR_DONORS.has(a.z) ? 1 : -1;
+  }
   return { v, h, bonds, nb: v - a.charge - bonds - h };
 }
 
@@ -139,6 +149,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (r.tailStyle !== 'none') { say('warning', 'A double-headed curved arrow doesn\'t show electron direction, so it was skipped.', { arrows: [r.id] }); continue; }
     const from = arrowEnd(doc, m, r, 'tail'), to = arrowEnd(doc, m, r, 'head');
     if (from.kind === 'point') { say('error', 'This arrow doesn\'t start from a lone pair, bond or an atom.', { arrows: [r.id] }); continue; }
+    if (from.kind === 'gap') { say('error', 'This arrow starts in the gap between two atoms that aren\'t bonded, where there are no electrons. Start it at a lone pair, a bond or an atom.', { arrows: [r.id], atoms: [from.a1, from.a2] }); continue; }
     if (to.kind === 'point') { say('error', 'This arrow doesn\'t point at an atom, a bond or the gap where a new bond forms.', { arrows: [r.id] }); continue; }
     const src = from.kind === 'atom' ? [from.id] : pairOf(doc, from);
     // where the electrons go: onto an atom (as a lone pair), or into a bond (old or new)
@@ -180,8 +191,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const [a1, a2] = unkey(kk);
     const b = doc.bondBetween(a1, a2);
     const about = { arrows: arrowsAt([a1, a2]), atoms: [a1, a2], bonds: b ? [b.id] : [] };
-    if (b && b.order === 1.5) { say('error', 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.', about); continue; }
-    if (b && (outsideValence(b) || b.display === 'dative')) { say('error', 'Arrows into or out of a partial, dative or hapto bond can\'t be read.', about); continue; }
+    // (a bond that can't be read is left out of the atoms' counts below, so it adds no octet error of its own)
+    if (b && b.order === 1.5) { say('error', 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.', about); de.delete(kk); continue; }
+    if (b && (outsideValence(b) || b.display === 'dative')) { say('error', 'Arrows into or out of a partial, dative or hapto bond can\'t be read.', about); de.delete(kk); continue; }
     const after = (b?.order ?? 0) + d / 2;
     if (!Number.isInteger(after)) say('error', 'A bond would be left with one electron. Each fishhook arrow moves one electron, so a bond formed or broken this way needs two fishhooks, one from each side.', about);
     else if (after < 0) say('error', `This bond hasn't the electrons to give: ${(b?.order ?? 0) === 1 ? 'a single bond holds one pair' : `it has ${b?.order ?? 0} pairs`}, and the arrows take ${-d / 2}.`, about);
@@ -200,7 +212,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     let share = 0;
     for (const [kk, d] of de) if (unkey(kk).includes(id)) share += d / 2;
     const charge = a.charge - dnA - share;
-    const radical: Atom['radical'] = dnA % 2 === 0 ? a.radical : a.radical === 'doublet' ? undefined : 'doublet';
+    // an odd change makes or pairs an unpaired electron; a carbene (singlet or triplet) that gains
+    // or loses a bond or a pair is no longer one (:CCl2 + Cl⁻ gives the carbanion CCl3⁻)
+    const carbene = a.radical === 'singlet' || a.radical === 'triplet';
+    const radical: Atom['radical'] = dnA % 2 !== 0 ? (a.radical === 'doublet' ? undefined : 'doublet') : carbene && (dnA || share) ? undefined : a.radical;
     const e = electronsOf(doc, id);
     after.set(id, { charge: Number.isInteger(charge) ? charge : a.charge, radical, h: e ? e.h : null });
     if (!e || !Number.isInteger(charge)) continue;
@@ -218,7 +233,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       say('error', text, about);
       continue;
     }
-    if (a.z === 1 && nb + 2 * bonds > 2) { say('error', 'This hydrogen would have two bonds. An arrow should take the electrons of its old bond away (from its bond to an atom).', about); continue; }
+    if (a.z === 1 && nb + 2 * (bonds + e.h) > 2) { say('error', 'This hydrogen would have two bonds. An arrow should take the electrons of its old bond away (from its bond to an atom).', about); continue; }
     const shell = nb + 2 * (bonds + e.h);
     if (OCTET.has(a.z) && shell > 8) {
       const n = bonds + e.h;
@@ -374,7 +389,10 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         const ang = turned.get(id) ?? 0;
         for (const s of list) {
           const c = centre(s), off = turn(sub(c, was), ang);
-          const h1 = turn(sub({ x: s.x1, y: s.y1 }, c), ang), h2 = turn(sub({ x: s.x2, y: s.y2 }, c), ang);
+          // (a lone pair's two dots turn with it; a circled charge or a dot keeps its size and stays upright:
+          // its box's corners turned would make it narrower, down to nothing at 45 degrees)
+          const spin = s.symbol === 'LonePair' ? ang : 0;
+          const h1 = turn(sub({ x: s.x1, y: s.y1 }, c), spin), h2 = turn(sub({ x: s.x2, y: s.y2 }, c), spin);
           const at = add(now, off);
           const { id: _id, pin: was0, ...rest } = structuredClone(s);
           const sh = out.addShape({ ...rest, x1: at.x + h1.x, y1: at.y + h1.y, x2: at.x + h2.x, y2: at.y + h2.y });

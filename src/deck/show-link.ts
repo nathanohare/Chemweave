@@ -19,18 +19,18 @@ export interface DeckData {
   /** The presentation's references, for the reference lines at the foot of slides and the References slide. */
   refs?: DeckRefs;
   /** How the show plays, as the presenter's player does (Set Up Show): its slides in order, without animations, by its timings. */
-  play?: { order: number[] | null; noAnimation: boolean; useTimings: boolean };
+  play?: { order: number[] | null; noAnimation: boolean; useTimings: boolean; noNarration?: boolean };
 }
 
 export type ShowMessage =
   | { kind: 'hello' } // audience → presenter: ready, send the slides
-  | { kind: 'deck'; deck: DeckData; i: number; done: number }
+  | { kind: 'deck'; deck: DeckData; i: number; done: number; pos?: number } // done: steps shown, one still playing counted; pos: the place in a custom show's order
   | { kind: 'next' }
   | { kind: 'prev' }
-  | { kind: 'go'; i: number; atEnd?: boolean }
+  | { kind: 'go'; i: number; atEnd?: boolean; done?: number; transition?: boolean } // `done`: the animation steps played; `transition`: the slide comes in as a click would bring it
   | { kind: 'blank'; how: 'black' | 'white' | 'end' | null }
-  | { kind: 'zoom'; i: number; rect: { x1: number; y1: number; x2: number; y2: number }; out: boolean } // a zoom, its box as fractions of the slide canvas
-  | { kind: 'tap'; fx: number; fy: number } // a click on a video or sound, as fractions of the canvas
+  | { kind: 'zoom'; i: number; rect: { x1: number; y1: number; x2: number; y2: number }; out: boolean } // a zoom, its box in the slide's points
+  | { kind: 'tap'; x: number; y: number } // a click on a video, sound or trigger, in the slide's points (each window has its own margins round the slide)
   | { kind: 'fly'; key: number; go: boolean } // a canvas slide's view flown to a keyframe: to look (back on the next click), or to go on from there
   | { kind: 'ink'; i: number; strokes: { tool: 'pen' | 'highlighter'; color: string; width: number; pts: { x: number; y: number }[] }[] }
   | { kind: 'laser'; p: { x: number; y: number } | null }
@@ -64,7 +64,8 @@ export class ShowLink {
   private channel: BroadcastChannel | null = null;
   private unlisten: (() => void) | null = null;
 
-  constructor(private side: 'presenter' | 'audience', private got: (m: ShowMessage) => void) {}
+  /** `show` names this show: in a browser two shows in two tabs each have their own channel and do not hear each other. */
+  constructor(private side: 'presenter' | 'audience', private got: (m: ShowMessage) => void, private show = '') {}
 
   async open(): Promise<void> {
     if (isTauri()) {
@@ -73,7 +74,7 @@ export class ShowLink {
       const me = getCurrentWebviewWindow().label;
       this.unlisten = await listen<{ to: string; m: ShowMessage }>(EVENT, (e) => { if (e.payload.to === me) this.got(e.payload.m); });
     } else if (typeof BroadcastChannel !== 'undefined') {
-      this.channel = new BroadcastChannel(CHANNEL);
+      this.channel = new BroadcastChannel(this.show ? `${CHANNEL}-${this.show}` : CHANNEL);
       this.channel.onmessage = (e: MessageEvent<{ from: string; m: ShowMessage }>) => { if (e.data.from !== this.side) this.got(e.data.m); };
     }
   }

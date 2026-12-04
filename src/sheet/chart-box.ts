@@ -4,10 +4,12 @@
 // formulas, pasting from Excel and everything else a sheet does work there too. Saved in Word and
 // PowerPoint files as their own charts, with the workbook embedded for their Edit Data.
 
-import { Workbook, type Sheet, type Cell } from './workbook';
+import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels } from './chart';
-import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet } from './refs';
-import { renameSheetInFormula } from './formula';
+import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range } from './refs';
+import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
+import { mapRefs } from './formula';
+import { cellHoldsContent } from './cell-holds';
 
 export interface ChartBox {
   chart: Chart;
@@ -147,37 +149,77 @@ export function freshBox(b: ChartBox): ChartBox {
 /**
  * A box from a chart and the numbers and labels Word, PowerPoint or Excel cached beside its
  * references: each cached value is put back in its cell, so the chart reads the same data. A
- * chart naming several sheets has them all put on one.
+ * chart naming several sheets has them all put on one, each other sheet's cells to the right of
+ * the ones before (a column apart), with the chart's references moved to match.
  */
 export function boxFromCaches(chart: Chart, caches: { ref: string; values: string[] }[]): ChartBox {
+  const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  // each cache's sheet and block (a block written bottom to top, or right to left, the right way round)
+  const blocks: { sheet: string; r1: number; c1: number; r2: number; c2: number; values: string[] }[] = [];
+  for (const { ref, values } of caches) {
+    const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
+    if (!m) continue;
+    const ca = col(m[3]), ra = Number(m[4]) - 1;
+    const cb = m[5] ? col(m[5]) : ca, rb = m[6] ? Number(m[6]) - 1 : ra;
+    const r1 = Math.min(ra, rb), r2 = Math.max(ra, rb), c1 = Math.min(ca, cb), c2 = Math.max(ca, cb);
+    // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
+    if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) continue;
+    blocks.push({ sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2, values });
+  }
+  // where each sheet's cells go: the first sheet's where they are; each other's where they are when
+  // that is clear of the sheets before (a column apart), else in the first clear columns from the left,
+  // so the grid stays as small as the data; a sheet with no clear columns left is not shown
+  const sheetName = blocks[0]?.sheet;
+  // (each sheet's leftmost and rightmost columns, in the order the sheets come)
+  const span = new Map<string, { left: number; right: number }>();
+  for (const b of blocks) {
+    const key = b.sheet.toLowerCase();
+    const was = span.get(key);
+    if (!was) span.set(key, { left: b.c1, right: b.c2 });
+    else { was.left = Math.min(was.left, b.c1); was.right = Math.max(was.right, b.c2); }
+  }
+  const shift = new Map<string, number>();
+  const taken: [number, number][] = [];
+  const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
+  for (const [key, { left, right }] of span) {
+    const w = right - left;
+    const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
+    if (at === undefined) { shift.set(key, NaN); continue; }
+    shift.set(key, at - left);
+    taken.push([at, at + w]);
+  }
   const cells: string[][] = [];
-  let sheetName: string | undefined;
   const put = (r: number, c: number, t: string) => {
     while (cells.length <= r) cells.push([]);
     const row = cells[r];
     while (row.length <= c) row.push('');
     if (!row[c]) row[c] = t;
   };
-  const others = new Set<string>();
-  for (const { ref, values } of caches) {
-    const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
-    if (!m) continue;
-    const name = (m[1] ?? m[2]).replace(/''/g, "'");
-    if (sheetName === undefined) sheetName = name;
-    else if (name !== sheetName) others.add(name);
-    const col = (s: string) => [...s.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-    const c1 = col(m[3]), r1 = Number(m[4]) - 1;
-    const c2 = m[5] ? col(m[5]) : c1, r2 = m[6] ? Number(m[6]) - 1 : r1;
-    const down = c1 === c2;
-    values.forEach((v, k) => {
-      const r = down ? r1 + k : r1, c = down ? c1 : c1 + k;
-      if (r <= r2 && c <= c2) put(r, c, v);
+  for (const b of blocks) {
+    const by = shift.get(b.sheet.toLowerCase())!;
+    if (Number.isNaN(by)) continue;
+    const rows = b.r2 - b.r1 + 1, cols = b.c2 - b.c1 + 1;
+    b.values.forEach((v, k) => {
+      // down a column, across a row, or a block row by row, as far as the values go (a block's cache
+      // order is a best reading: Word and PowerPoint chart caches here are one row or column)
+      const r = cols === 1 ? b.r1 + k : rows === 1 ? b.r1 : b.r1 + Math.floor(k / cols);
+      const c = cols === 1 ? b.c1 : rows === 1 ? b.c1 + k : b.c1 + (k % cols);
+      if (r <= b.r2 && c <= b.c2) put(r, c + by, v);
     });
   }
   for (const row of cells) for (let i = 0; i < row.length; i++) row[i] ??= '';
   const name = sheetName ?? 'Sheet1';
   let c = chart;
-  for (const o of others) c = mapChartRefs(c, (f) => renameSheetInFormula(f, o, name));
+  if (shift.size > 1) {
+    c = mapChartRefs(c, (f) => mapRefs(f, (r) => {
+      const by = r.sheet !== undefined ? shift.get(r.sheet.toLowerCase()) : undefined;
+      if (by === undefined || r.sheet!.toLowerCase() === name.toLowerCase()) return r;
+      // (a sheet with no room, or a reference with no cache that would go off the sheet, has no cells)
+      const off = (col: number) => Number.isNaN(by) || col + by < 0 || col + by >= MAX_COLS;
+      if (off(r.a.col) || (r.b && off(r.b.col))) return { ...r, broken: true };
+      return { ...r, sheet: name, a: { ...r.a, col: r.a.col + by }, ...(r.b ? { b: { ...r.b, col: r.b.col + by } } : {}) };
+    }));
+  }
   return { chart: { ...c, at: { row: 0, col: 0, dx: 0, dy: 0 } }, cells, ...(name !== 'Sheet1' ? { sheet: name } : {}) };
 }
 
@@ -252,31 +294,60 @@ export const CHART_PRESETS: ChartPreset[] = [
   },
 ];
 
-/** Does the cell itself hold anything a template typed over it would replace (text, a structure, a link, a compound card, an array formula)? */
-const holdsContent = (c: Cell | undefined): boolean =>
-  !!c && (!!c.input || !!c.structure || !!c.link || !!c.compound || !!c.array);
+const holdsContent = cellHoldsContent;
 
 /**
  * Where a ready-made chart's table of `rows` × `cols` cells goes in the sheet (Spreadsheet mode's
  * Templates), with its chart one column to the right of it: at the selected cell when everything
- * there is empty, else below everything the sheet holds, in column A. A cell is taken when it
+ * there is empty, else below the last row with content, in column A. A cell is taken when it
  * holds text, a structure, a link, a compound card or an array formula, or shows a value that a
  * formula's array filled it with (the rest of a spill, or of an old-style array formula's block:
- * those cells hold nothing of their own, but typing over one turns the formula into #SPILL!).
- * Null when it fits nowhere on the sheet (the end of the sheet, row 1,048,576 or column XFD, is
- * never passed).
+ * those cells hold nothing of their own, but typing over one turns the formula into #SPILL!), or
+ * lies in an old-style array formula's block (even one blocked by a cell in it), in a merged range or in a hidden row or column (data typed there would not
+ * be seen).
+ * Null when it fits nowhere on the sheet: the table and the whole chart (`chartW` × `chartH`
+ * pixels at 100%) stay before the end of the sheet, row 1,048,576 and column XFD.
  */
-export function presetSpot(s: Pick<Sheet, 'cell' | 'values' | 'lastRow' | 'lastDataRow'>, row: number, col: number, rows: number, cols: number): { row: number; col: number } | null {
-  // (the chart sits one column past the table: it has to be on the sheet as well)
-  const fits = (r: number, c: number) => r >= 0 && c >= 0 && r + rows <= MAX_ROWS && c + cols + 1 < MAX_COLS;
-  const taken = (y: number, x: number) => holdsContent(s.cell(y, x)) || s.values.has(keyOf(y, x));
+export function presetSpot(s: Pick<Sheet, 'cell' | 'cells' | 'values' | 'merges' | 'colWidths' | 'rowHeights' | 'hiddenCols' | 'hiddenRows'>, row: number, col: number, rows: number, cols: number, chartW = 0, chartH = 0): { row: number; col: number } | null {
+  // (the chart sits one column past the table, and must end on the sheet as well)
+  // (whether `px` pixels from line `from` on end before line `max`)
+  const reaches = (from: number, px: number, size: (i: number) => number, max: number) => {
+    let i = from, left = px;
+    for (; left > 0 && i < max; i++) left -= size(i);
+    return left <= 0;
+  };
+  const colW = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
+  const rowH = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? DEFAULT_ROW_H);
+  const fits = (r: number, c: number) => r >= 0 && c >= 0 && r + rows <= MAX_ROWS && c + cols + 1 < MAX_COLS
+    && reaches(c + cols + 1, chartW, colW, MAX_COLS) && reaches(r, chartH, rowH, MAX_ROWS);
+  // blocks that are taken though their cells may show nothing: merged ranges and old-style array
+  // formulas' blocks, which fill their whole block even when blocked (found once, not for each
+  // cell). A new-style spill that is blocked already shows #SPILL!, and the cells it wants are
+  // free: they may run to the end of the sheet.
+  const blocks: Range[] = [...s.merges];
+  for (const [k, c] of s.cells) {
+    if (!c.array) continue;
+    const r1 = Math.floor(k / MAX_COLS), c1 = k % MAX_COLS;
+    blocks.push({ r1, c1, r2: r1 + Math.max(1, c.array.rows) - 1, c2: c1 + Math.max(1, c.array.cols) - 1 });
+  }
+  // (a hidden row or column is taken too: data typed there would not be seen)
+  const taken = (y: number, x: number) => holdsContent(s.cell(y, x)) || s.values.has(keyOf(y, x)) || s.hiddenRows.has(y) || s.hiddenCols.has(x);
   const free = (r: number, c: number) => {
+    const R = { r1: r, c1: c, r2: r + rows - 1, c2: c + cols - 1 };
+    if (blocks.some((b) => rangesOverlap(b, R))) return false;
     for (let y = r; y < r + rows; y++) for (let x = c; x < c + cols; x++) if (taken(y, x)) return false;
     return true;
   };
   if (fits(row, col) && free(row, col)) return { row, col };
-  const below = Math.max(s.lastRow, s.lastDataRow) + 2;
-  if (fits(below, 0) && free(below, 0)) return { row: below, col: 0 };
+  // below the last row with content (a cell with only formatting, however far down, is not content)
+  let last = -1;
+  for (const [k, c] of s.cells) if (holdsContent(c)) last = Math.max(last, Math.floor(k / MAX_COLS));
+  for (const k of s.values.keys()) last = Math.max(last, Math.floor(k / MAX_COLS));
+  // (an old-style array's block holds its answers; a merged range, however far it reaches, holds
+  // nothing below its content, and is only kept clear of)
+  for (const [k, c] of s.cells) if (c.array) last = Math.max(last, Math.floor(k / MAX_COLS) + Math.max(1, c.array.rows) - 1);
+  // (one row clear of it; past hidden rows or a merged range there, a little further down)
+  for (let r = last + 2; r < last + 2 + 1000 && fits(r, 0); r++) if (free(r, 0)) return { row: r, col: 0 };
   return null;
 }
 

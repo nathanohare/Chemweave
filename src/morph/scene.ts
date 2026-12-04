@@ -10,6 +10,7 @@
 
 import type { Atom, Bond, BondDisplay, DoublePos, Doc } from '../model';
 import { labelSpec, type GlyphRun } from '../chem/labels';
+import { kindOf } from './kind';
 import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { isCircleRing } from '../chem/aromatic';
@@ -54,8 +55,10 @@ export interface MNode {
   frag: string;
   /** ChemDraw's AtomID from the file, for mapping files shared with the Python cdxmorph. */
   num?: string;
-  /** The element as its atomic number ("6"), for pairing two drawings of one molecule. */
+  /** The element as its atomic number ("6"), with its isotope ("8^18"), or a group label ("group:…"), for pairing (atomKind in kind.ts). */
   el: string;
+  /** For a group label, the element and mass of the atom its bonds meet ("8^18" for an ¹⁸OMe), so an isotope on a label is held to as on an atom. */
+  at?: string;
   /** A 3-D position (a pose ChemDraw built from a crystal file): x and y are where it is drawn. */
   xyz?: [number, number, number];
   /** ChemDraw's own atom number on such a pose (AtomNumber), which survives a change of pose. */
@@ -71,6 +74,11 @@ export interface MBond {
   order: number;
   /** An aromatic bond: its second line is dashed. */
   aromatic: boolean;
+  /**
+   * Drawn as an aromatic (1.5) bond, dashed or in a ring with a circle (a circle ring's bonds are
+   * order 1 here, drawn as single lines): no whole count of pairs, so no π bond made or broken.
+   */
+  delocal?: boolean;
   display: BondDisplay;
   dpos: DoublePos;
   z: number;
@@ -269,7 +277,10 @@ function fragmentsOf(doc: Doc, ids: Set<number>): Map<number, string> {
 const ELEMENT = /^[A-Z][a-z]?$/;
 
 function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNode {
-  const info = r.atomInfo(doc, a);
+  // a charge drawn as a separate circled sign (⊕, a radical-ion sign) is shown on the label here:
+  // the animation draws no symbols, and the charge would otherwise vanish
+  const circled = !!a.hideCharge && !!a.charge;
+  const info = circled ? r.atomLayout(doc, { ...a, hideCharge: undefined }) : r.atomInfo(doc, a);
   const color = hexRgb(a.color);
   let label: MLabel | null = null;
   let charge: MCharge | null = null;
@@ -289,7 +300,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const head = spec?.tokens[0]?.text ?? '';
     label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, color };
     if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color };
-  } else if (a.charge && !a.hideCharge) {
+  } else if (a.charge) {
     // a charge beside a bare carbon, placed as the renderer places it
     let sx = 0, sy = 0;
     for (const n of doc.neighbors(a.id)) { const l = Math.hypot(n.x - a.x, n.y - a.y) || 1; sx += (n.x - a.x) / l; sy += (n.y - a.y) / l; }
@@ -300,7 +311,9 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const w = r.measure(text, size);
     charge = { value: a.charge, glyph: { text, dx: away.x * size * 0.8 - w / 2, dy: away.y * size * 0.8 + size * 0.35, size }, color };
   }
-  const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: String(a.z) };
+  const kind = kindOf(a);
+  const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key };
+  if (kind.attach) out.at = kind.attach;
   if (a.xyz) out.xyz = a.xyz;
   return out;
 }
@@ -319,6 +332,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
     key: String(b.id), id: b.id, b: String(b.a1), e: String(b.a2),
     order: b.order === 1.5 && b.circle ? 1 : order,
     aromatic: b.order === 1.5 && !b.circle,
+    ...(b.order === 1.5 ? { delocal: true } : {}),
     display: b.display, dpos: b.dpos, z: bondLayer(b), color: hexRgb(b.color),
     // (a bold triple bond is drawn at the bold width too: its lines share one width here)
     w: b.display === 'bold' && (order === 1 || order === 3) ? bondWidths(st, b).boldWidth : st.lineWidth * k, s: k, rungs,

@@ -6,13 +6,13 @@
 
 import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
-import { add, mul, sub, fromAngle, dist } from '../geom';
+import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { arrowFrame, inFrame, interpretArrow, isReactionArrow, isStep, itemFinder, schemeItems, type Item } from './reaction';
+import { arrowFrame, inFrame, interpretArrow, isStep, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
 import { labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { arrowMid, sweepThrough } from '../objects';
-import { crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
+import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
 import { layoutTree, readTree, type Tree } from './scheme-tree';
 
 /**
@@ -59,7 +59,11 @@ export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<
 /** `focus`: the own focal point of its one structure, which goes on the arrows' line in a row. */
 interface Node { items: Item[]; box: Rect; focus?: Vec }
 /** One step: an arrow (made new when there isn't one) from one node to the next, with its conditions. */
-interface Link { from: number; to: number; arrow?: Arrow; above: Item[]; below: Item[]; plusses: Item[]; inside: Item[] }
+/**
+ * `reactants` and `products`: the step's own, where it has them. A node can hold more than one
+ * step's (A → B, then B + C → D: B and C are one node), so the node's items are not the step's.
+ */
+interface Link { from: number; to: number; arrow?: Arrow; above: Item[]; below: Item[]; plusses: Item[]; inside: Item[]; reactants?: Item[]; products?: Item[] }
 
 export interface SchemeShape {
   nodes: Node[];
@@ -77,6 +81,8 @@ export interface NewArrow {
   tail: Vec; head: Vec; sweep: number; step?: StepRoles;
   /** A small arrow bringing a reagent into a cycle's step or taking a by-product out: the step's arrow (existing, or the index of one added). */
   small?: boolean;
+  /** Incoming cycle reagent arrow: meets the primary cycle arrow without an arrowhead. */
+  noHead?: boolean;
   reagentOf?: { arrow?: number; added?: number };
 }
 
@@ -105,7 +111,8 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   // the steps of the selected arrows
   const steps: { arrow: Arrow; roles: StepRoles }[] = [];
   for (const r of doc.arrows.values()) {
-    if (!(all || scope.arrows.has(r.id)) || !isReactionArrow(r)) continue;
+    // (an arrow of a chart drawn in a frame, an energy or MO diagram's axis, is not a step)
+    if (!(all || scope.arrows.has(r.id)) || !isStepArrow(doc, r)) continue;
     // roles kept with the arrow (by hand, by an earlier arrangement or tidy, or from the file) stay,
     // as long as what they name is still there, so a scheme can be rearranged again and again
     // (roles that lost what they named, as a step saved in a picture of its own, are worked out again from where things are)
@@ -146,7 +153,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const links: Link[] = side.map((s, i) => ({
     from: s.r.length ? nodeOf.get(top(s.r[0]))! : -1,
     to: s.p.length ? nodeOf.get(top(s.p[0]))! : -1,
-    arrow: steps[i].arrow, above: s.above, below: s.below, plusses: [...s.rp, ...s.pp], inside: s.inside,
+    arrow: steps[i].arrow, above: s.above, below: s.below, plusses: [...s.rp, ...s.pp], inside: s.inside, reactants: s.r, products: s.p,
   })).filter((l) => l.from >= 0 && l.to >= 0 && l.from !== l.to);
 
   // structures in the selection that are in no step yet join the end, in reading order
@@ -346,7 +353,9 @@ class Layout {
   private straight(l: Link, tail: Vec, head: Vec): void {
     const r: NewArrow = { tail, head, sweep: 0, step: this.stepOf(l) };
     if (l.arrow) this.plan.arrows.set(l.arrow.id, r); else this.plan.added.push(r);
-    const f = arrowFrame({ ...(l.arrow ?? DEFAULT_ARROW), tail, head, sweep: 0 } as Arrow);
+    // (tail and head as the arrow points: one drawn backwards, its head at its tail end, is turned
+    // round only when it is applied, so its frame here is that of an arrow pointing forwards)
+    const f = arrowFrame({ ...(l.arrow ?? DEFAULT_ARROW), headStyle: 'full', tailStyle: 'none', tail, head, sweep: 0 } as Arrow);
     const pt = (t: number, s: number) => add(f.tail, add(mul(f.u, t), mul(f.n, s)));
     const stackUp = (its: Item[], sign: 1 | -1) => {
       let cursor = sign > 0 ? spacing(this.bond).conditions : spacing(this.bond).conditionsBelow;
@@ -366,11 +375,15 @@ class Layout {
 
   private stepOf(l: Link): StepRoles {
     const n = (i: number) => this.sh.nodes[i].items.filter((it) => !it.plus).map((it) => it.ref);
+    // (a step's own starting materials and products where it has them: a later step's co-reactant
+    // in the same node is not this step's product)
+    const own = (its: Item[] | undefined, i: number) => (its?.length ? its.map((it) => it.ref) : n(i));
     return {
-      reactants: n(l.from), products: n(l.to),
+      reactants: own(l.reactants, l.from), products: own(l.products, l.to),
       above: l.above.map((it) => it.ref), below: l.below.map((it) => it.ref),
       ...(l.plusses.length ? { plusses: l.plusses.map((it) => it.ref) } : {}),
       ...(l.inside.length ? { inside: l.inside.map((it) => it.ref) } : {}),
+      ...(l.arrow?.step?.reagentArrows !== undefined ? { reagentArrows: l.arrow.step.reagentArrows } : {}),
     };
   }
 
@@ -436,8 +449,10 @@ class Layout {
       // a snake: a down arrow from the end of the row above to the first node of this row, under it
       const kDown = ks[0];
       const from = this.at.get(path[kDown])!, to = path[kDown + 1];
-      const e = extent(ks.slice(1), true);
-      let low = -Infinity;
+      // (a row of one step is only the node the down arrow leads to)
+      const e = ks.length > 1 ? extent(ks.slice(1), true) : { up: upOf(to), dn: height(nodes[to].box) - upOf(to) };
+      // (below the row above: its structures and the conditions under its arrows)
+      let low = axis + dn;
       for (const bx of this.at.values()) low = Math.max(low, bx.y2);
       const dl = link(kDown);
       const len = Math.max(this.arrowLength(dl, down) * 0.8, 2.2 * bond);
@@ -524,7 +539,6 @@ class Layout {
     for (const i of path) reach = Math.max(reach, size(i) / 2);
     const cen = { x: this.origin.x + R + reach, y: this.origin.y + R + reach };
     const boxAt = (i: number, c: Vec): Rect => { const b = nodes[i].box, w = width(b) / 2, h = height(b) / 2; return { x1: c.x - w - g, y1: c.y - h - g, x2: c.x + w + g, y2: c.y + h + g }; };
-    const inside = (r: Rect, p: Vec) => p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2;
     // how far a caption reaches along the radius at angle a (half its box, seen that way)
     const radial = (it: Item, a: number) => { const d = fromAngle(a, 1); return Math.abs(d.x) * width(it.box) / 2 + Math.abs(d.y) * height(it.box) / 2; };
     const middle = this.sh.loose.length === 1 ? Math.hypot(width(this.sh.loose[0].box), height(this.sh.loose[0].box)) / 2 : 0;
@@ -532,11 +546,7 @@ class Layout {
     const ends = (k: number) => {
       const a0 = angle(k), a1 = angle(k + 1);
       const ba = boxAt(path[k], add(cen, fromAngle(a0, R))), bb = boxAt(path[(k + 1) % N], add(cen, fromAngle(a1, R)));
-      const steps = 200;
-      let s = a0, e = a1;
-      for (let j = 0; j <= steps; j++) { const t = a0 + ((a1 - a0) * j) / steps; if (!inside(ba, add(cen, fromAngle(t, R)))) { s = t; break; } }
-      for (let j = 0; j <= steps; j++) { const t = a1 - ((a1 - a0) * j) / steps; if (!inside(bb, add(cen, fromAngle(t, R)))) { e = t; break; } }
-      return { s, e };
+      return arcBetweenBoxes(cen, R, a0, a1 - a0, ba, bb);
     };
     // grow the circle until every arc has room
     for (let tries = 0; tries < 20; tries++) {
@@ -549,7 +559,8 @@ class Layout {
         const need = Math.max(2.8 * bond, ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * Math.max(width(it.box), height(it.box))));
         if (sign * (e - s) * R < need) { ok = false; break; }
         // and the step names inside need room clear of the middle (and of the catalyst's name there)
-        const inward = [...l.inside, ...(reagentArrows ? [] : l.below)].reduce((d, it) => d + 2 * radial(it, (s + e) / 2) + spacing(bond).stack, spacing(bond).conditions * 2);
+        const stepRA = l.arrow?.step?.reagentArrows ?? reagentArrows;
+        const inward = [...l.inside, ...(stepRA ? [] : l.below)].reduce((d, it) => d + 2 * radial(it, (s + e) / 2) + spacing(bond).stack, spacing(bond).conditions * 2);
         if (inward > spacing(bond).conditions * 2 && R - inward < middle + g) { ok = false; break; }
       }
       if (ok) break;
@@ -584,7 +595,8 @@ class Layout {
     const inward = L.map((l, k) => {
       const b = block(l, k);
       if (b) return sp.conditions * 2 + 0.8 * Math.hypot(b.w, b.h);
-      const d = [...l.inside, ...(reagentArrows && !crowd.has(k) ? [] : l.below)].reduce((x, it) => x + mean(it) + sp.stack, 0);
+      const stepRA = l.arrow?.step?.reagentArrows ?? reagentArrows;
+      const d = [...l.inside, ...(stepRA && !crowd.has(k) ? [] : l.below)].reduce((x, it) => x + mean(it) + sp.stack, 0);
       return d > 0 ? d + sp.conditions * 2 : 0;
     });
     const inwide = L.map((l, k) => block(l, k)?.w ?? 0);
@@ -668,22 +680,32 @@ class Layout {
     }
     // the step's name inside the circle, nearest the arc
     const inner = l.inside.length ? out(l.inside, amid, true) : spacing(bond).conditions * 2;
-    if (reagentArrows && !crowded) {
+    const stepRA = l.arrow?.step?.reagentArrows ?? reagentArrows;
+    if (stepRA && !crowded) {
       const dirA = Math.sign(e - s) || 1, span = Math.abs(e - s);
-      const d = 1.5 * bond, delta = Math.min(span * 0.3, (1.6 * bond) / R);
+      const d = 1.45 * bond;
+      const maxDelta = Math.acos(Math.min(1, (R + 0.35 * d) / (R + d)));
+      const delta = Math.min(span * 0.34, maxDelta, Math.max(0.28, (1.8 * bond) / R));
+      const both = l.above.length > 0 && l.below.length > 0;
       const pt = (a: number, r: number) => add(cen, fromAngle(a, r));
       const owner = l.arrow ? { arrow: l.arrow.id } : { added: this.plan.added.length - 1 };
       if (l.above.length) {
-        const touch = s + (e - s) * 0.38, far = touch - dirA * delta;
-        const tail = pt(far, R + d), head = pt(touch, R + 0.12 * bond);
-        this.plan.added.push({ tail, head, sweep: sweepThrough(tail, head, pt(touch - dirA * delta * 0.3, R + d * 0.7)), small: true, reagentOf: owner });
-        out(l.above, far, false, d + 0.3 * bond);
+        const touchIn = s + (e - s) * (both ? 0.45 : 0.5), far = touchIn - dirA * delta;
+        const tail = pt(far, R + d), head = pt(touchIn, R);
+        const tHatIn = fromAngle(touchIn + dirA * (Math.PI / 2), 1);
+        const chord = sub(head, tail);
+        const sweep = 2 * Math.atan2(cross(chord, tHatIn), dot(chord, tHatIn));
+        this.plan.added.push({ tail, head, sweep, small: true, noHead: true, reagentOf: owner });
+        out(l.above, far, false, d + 0.35 * bond);
       }
       if (l.below.length) {
-        const touch = s + (e - s) * 0.62, far = touch + dirA * delta;
-        const tail = pt(touch, R + 0.12 * bond), head = pt(far, R + d);
-        this.plan.added.push({ tail, head, sweep: sweepThrough(tail, head, pt(touch + dirA * delta * 0.3, R + d * 0.7)), small: true, reagentOf: owner });
-        out(l.below, far, false, d + 0.3 * bond);
+        const touchOut = s + (e - s) * (both ? 0.55 : 0.5), far = touchOut + dirA * delta;
+        const tail = pt(touchOut, R), head = pt(far, R + d);
+        const tHatOut = fromAngle(touchOut + dirA * (Math.PI / 2), 1);
+        const chord = sub(head, tail);
+        const sweep = 2 * Math.atan2(cross(tHatOut, chord), dot(tHatOut, chord));
+        this.plan.added.push({ tail, head, sweep, small: true, reagentOf: owner });
+        out(l.below, far, false, d + 0.35 * bond);
       }
     } else {
       out(l.above, amid, false);
@@ -828,7 +850,8 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       : { headLength: lw * 10, headWidth: lw * 2.5 };
     for (const [id, a] of plan.arrows) {
       const r = doc.arrows.get(id)!;
-      const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, step: a.step && { ...a.step, ...(r.step?.manual ? { manual: true } : {}) } };
+      // (a line or an arc as laid out: a Bézier curve the arrow had is left behind, or it would stay curved)
+      const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, bez: undefined, ellipse: undefined, step: a.step && { ...a.step, ...(r.step?.manual ? { manual: true } : {}) } };
       // an arrow that becomes curved can't stay an equilibrium or retrosynthetic arrow's two shafts
       if (a.sweep && (r.equilibrium || r.shaftSpacing)) Object.assign(patch, { equilibrium: false, shaftSpacing: undefined, headStyle: 'full', tailStyle: 'none' });
       // an arrow drawn backwards (its head at the tail end) keeps pointing the same way
@@ -841,7 +864,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       const small = a.small ? { headLength: lw * 7, headWidth: lw * 2 } : {};
       const owner = a.reagentOf?.arrow ?? (a.reagentOf?.added !== undefined ? ids[a.reagentOf.added] : undefined);
       const r = doc.addArrow({
-        ...DEFAULT_ARROW, ...look, ...small, ...(a.small ? { headStyle: 'full' as const, tailStyle: 'none' as const, line: 'solid' as const } : {}),
+        ...DEFAULT_ARROW, ...look, ...small, ...(a.small ? { headStyle: (a.noHead ? 'none' : 'full') as Arrow['headStyle'], tailStyle: 'none' as const, line: 'solid' as const } : {}),
         tail: a.tail, head: a.head, sweep: a.sweep, ...(a.step ? { step: a.step } : {}), ...(owner !== undefined ? { reagentFor: owner } : {}),
       });
       ids.push(r.id);

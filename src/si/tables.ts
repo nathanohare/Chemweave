@@ -259,17 +259,26 @@ export function footnotesOf(t: Json): string[] {
   return Array.isArray(t.footnotes) ? (t.footnotes as unknown[]).map((x) => (typeof x === 'string' ? x : '')) : [];
 }
 
-/** Pasted cells (from Excel, Word or a sheet) as SI cells: their bold, italics, sub- and superscripts kept. */
-export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; sub?: boolean; sup?: boolean }[]; span?: number }[][]): Json[][] {
+/**
+ * Pasted cells (from Excel, Word or a sheet) as SI cells: their bold, italics, sub- and
+ * superscripts kept, and their merges across and down (a cell a merge covers is null).
+ */
+export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; sub?: boolean; sup?: boolean }[]; span?: number; rowSpan?: number; covered?: true }[][]): Json[][] {
   return rows.map((row) => {
     const out: Json[] = [];
-    for (const cell of row) {
+    for (let i = 0; i < row.length; i++) {
+      const cell = row[i];
+      if (cell.covered) { out.push(null as unknown as Json); continue; }
       const runs: Run[] = cell.runs.map((x) => ({ text: x.text.replace(/\s*\n\s*/g, ' '), ...(x.bold ? { bold: true } : {}), ...(x.italic ? { italic: true } : {}), ...(x.underline ? { underline: true } : {}), ...(x.sub ? { valign: 'sub' as const } : x.sup ? { valign: 'super' as const } : {}) }));
       const p: Paragraph = { runs };
       const text = writeMarkup([p]).trim();
-      const span = Math.max(1, Math.round(cell.span ?? 1));
-      out.push(span > 1 ? { text, colspan: span } : { text });
-      for (let k = 1; k < span; k++) out.push(null as unknown as Json);
+      const span = Math.max(1, Math.round(cell.span ?? 1)), down = Math.max(1, Math.round(cell.rowSpan ?? 1));
+      out.push({ text, ...(span > 1 ? { colspan: span } : {}), ...(down > 1 ? { rowspan: down } : {}) });
+      // (the cells a span covers: marked covered where the paste gave them, else made here)
+      for (let k = 1; k < span; k++) {
+        if (row[i + 1]?.covered) i++;
+        out.push(null as unknown as Json);
+      }
     }
     return out;
   });
@@ -282,7 +291,9 @@ export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void
   const width = Math.max(0, ...cells.map((x) => x.length));
   if (!cells.length || !width) return;   // (nothing pasted: no merged cell is split)
   while (colCount(t) < c + width) insertColumn(t, colCount(t));
-  while (rows.length < r + cells.length) insertRow(t, rows.length);
+  // (rows at the bottom: no merged cell passes through there, so they are plain rows made at once, not one insertRow, which looks over the whole table, for each)
+  const n = colCount(t);
+  while (rows.length < r + cells.length) rows.push(Array.from({ length: n }, () => ({ text: '' })));
   // (merged cells the paste lands on are split first, so nothing is left half covered)
   // (found in one pass over the table, not once for each cell pasted: a large paste stays quick)
   const last = { r: r + cells.length - 1, c: c + width - 1 };
@@ -294,7 +305,9 @@ export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void
       const v = row[k];
       if (v === undefined) continue;
       if (v === null) { rows[r + i][c + k] = null; continue; }
-      const old = cellAt(t, r + i, c + k);
+      // (the row held, not found again for each cell, which would go over every row: cells times rows)
+      const was = rows[r + i][c + k];
+      const old = was === null || was === undefined ? null : typeof was === 'string' ? { text: was } : dict(was);
       // (a cell's picture stays: only its text is pasted over)
       rows[r + i][c + k] = { ...(old ?? {}), ...v };
     }

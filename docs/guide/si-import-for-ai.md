@@ -210,7 +210,7 @@ Every block marked **File** below is part of one small working project. **All ex
 ^{1}H NMR spectra were recorded at 400 MHz and referenced to residual solvent.@cite{r-3a4b5c6d} [MISSING: name of the HRMS instrument]
 ```
 
-General Information prints its own main heading, so don't repeat it in the text. `front/cover_text.txt` is optional extra text on the cover.
+This is the project's text block. It prints its own main heading, General Information unless `general_information.heading` in project.json sets another (an empty one prints none), so don't repeat it in the text. `front/cover_text.txt` is optional extra text on the cover.
 
 **File:** `references.json`
 
@@ -550,7 +550,7 @@ This project opens with no reading problems and three warnings that it should ha
 
 ### Fields
 
-**`fields` decides what exists.** A value whose key is not in `fields` is kept but never shown or printed. Their order is the printing order; `notes` goes last. Every value's parts are **strings**. A section's `default_fields` are what new pages get and, with `required`, what the Dashboard wants filled; each compound still lists its own `fields`. The project's own `default_fields` (in `project.json`, optional) is only the list a new Data section starts with. `spare_fields` (on a section or in `project.json`, optional) keeps custom fields that are not used, so they stay listed; leave it alone. Keep a required field that has no data (empty, flagged), and add others only where there are data.
+**`fields` decides what exists.** A value whose key is not in `fields` is kept but never shown or printed. Their order is the printing order; `notes` goes last. Every value's parts are **strings**. A section's `default_fields` are what new pages get and, with `required`, what the Dashboard wants filled; each compound still lists its own `fields`. The project's own `default_fields` (in `project.json`, optional) is only the list a new Data section starts with. `spare_fields` (on a section or in `project.json`, optional) keeps custom fields that are not used, so they stay listed; leave it alone. `removed_fields` (on a compound, optional, a list like `fields`) names the fields the person took off that page on purpose, such as HRMS for a known compound: they are not printed, counted or warned about, and Apply Default Fields leaves them off. Never add such a field back, nor fill it, unless the person asks. Keep a required field that has no data (empty, flagged), and add others only where there are data.
 
 | Key | Value |
 |---|---|
@@ -627,8 +627,8 @@ Processing raw NMR data is not part of this guide; chemists do that themselves.
 ### HRMS
 
 - Enter `adduct` and `found` only; Chemweave calculates the expected m/z. Compare its value with the draft's "calcd": a mismatch usually means a wrong structure or adduct.
-- Leave `species` and `formula` empty. For a salt measured as its cation use `[M]+`; it prints as [M−Br]+ unless the project says otherwise.
-- Adducts: `[M+H]+`, `[M+Na]+`, `[M+K]+`, `[M+NH4]+`, `[M]+`, `[M]+•`, `[M−H]+`, `[M−H]−`, `[M+Cl]−`, `[M+HCOO]−` (− is U+2212).
+- Leave `species` and `formula` empty. For a salt measured as its cation use `[M]+`; it prints as [M−Br]+ unless the project says otherwise. A draft that reports `[M−Br]+` (or `[M−OTf]+`…) may keep it when the counter-ion is drawn in the structure: M is then the whole salt as drawn.
+- Adducts: `[M+H]+`, `[M+Na]+`, `[M+K]+`, `[M+NH4]+`, `[M]+`, `[M]+•`, `[M−H]+`, `[M−Cl]+`, `[M−Br]+`, `[M−I]+`, `[M−BF4]+`, `[M−PF6]+`, `[M−OTf]+`, `[M−OTs]+`, `[M−NTf2]+`, `[M−H]−`, `[M+Cl]−`, `[M+HCOO]−` (− is U+2212).
 - Always write the charge of the adduct, with U+2212 for a minus: `[M−H]−` (anion) and `[M−H]+` (cation, from losing a hydride) are different ions.
 - **Report files:** copy to `hrms/`, listed as `"reports": [{"file": "2a.pdf", "kind": "file"}]`.
 - Take *found* from the measured peak, not from a "target" or "calculated" column.
@@ -700,7 +700,7 @@ LISTS = "nmr spectra files private_files".split()
 KNOWN = set(PARTS + LISTS + ["structure", "procedure", "notes", "si_text"])
 NUCLEI = "1H 13C 19F 31P 11B 15N 29Si 2H 77Se 119Sn 195Pt".split()
 TYPES = NUCLEI[:5] + ["Other NMR", "2D NMR", "HPLC/SFC", "IR", "Other"]
-ADDUCTS = ["[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M]+•", "[M\u2212H]+", "[M\u2212H]\u2212", "[M+Cl]\u2212", "[M+HCOO]\u2212"]
+ADDUCTS = ["[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M]+•", "[M\u2212H]+", "[M\u2212Cl]+", "[M\u2212Br]+", "[M\u2212I]+", "[M\u2212BF4]+", "[M\u2212PF6]+", "[M\u2212OTf]+", "[M\u2212OTs]+", "[M\u2212NTf2]+", "[M\u2212H]\u2212", "[M+Cl]\u2212", "[M+HCOO]\u2212"]
 gps, secs, comps, pages = {}, {}, {}, {}
 nmr_seen = {}                               # NMR report id -> the compound that has it
 needs_nmr = set()                           # compounds in a section that requires nmr

@@ -71,6 +71,14 @@ describe('Hammett groups on a marked ring', () => {
     expect(hammettSites(RDKit, 'Nc1ccccc1', 'Nc1ccccc1')).toEqual({ error: expect.stringMatching(/\*/) });
     expect(hammettSites(RDKit, 'CCO', PARA)).toEqual({ error: expect.stringMatching(/core/) });
   });
+
+  it('reads hydrogen at the marked position when another core atom differs (2-methylaniline)', () => {
+    // The para position of 2-methylaniline holds H, whose sigma is 0 by definition (Hansch, Leo and
+    // Taft, Chem. Rev. 1991, 91, 165); the methyl on the ring's ortho carbon makes that core atom
+    // unlike the core's CH, and the match must still be found.
+    const r = hammettSites(RDKit, 'Cc1ccccc1N', PARA);
+    expect('sites' in r && r.sites.map((x) => [x.place, x.row])).toEqual([['para', H_ROW]]);
+  });
 });
 
 describe('counted from an attachment point', () => {

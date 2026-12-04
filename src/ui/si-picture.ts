@@ -114,7 +114,8 @@ export class SiPictures {
       if (current && !read) this.host.flash('This picture wasn’t drawn here, so you start a new drawing; it replaces the picture when you finish.');
       this.host.editStructure(read?.contents ?? null, title, (got) => {
         if (!got || (!got.atoms.length && !got.arrows.length && !got.captions.length && !got.shapes.length)) { done(null); return; }
-        void this.fromDrawing(got, undefined, read?.style).then(done);
+        // (a picture that can't be written is said, and the command goes on as if it was cancelled, not left waiting)
+        void this.fromDrawing(got, undefined, read?.style).then(done, (e: unknown) => { this.host.flash(`The drawing could not be saved: ${e instanceof Error ? e.message : String(e)}`); done(null); });
       }, read?.style);
     }));
   }

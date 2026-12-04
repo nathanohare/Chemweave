@@ -201,6 +201,12 @@ export async function sourceSize(rel: string, bytes: Uint8Array): Promise<{ w: n
   } catch { return null; }
 }
 
+/** The part kept of a bitmap `ow` × `oh` pixels, in whole pixels, never starting at or past its last pixel, at least one pixel wide and tall. */
+export function pixelBox(ow: number, oh: number, r: { x: number; y: number; w: number; h: number }): { x: number; y: number; w: number; h: number } {
+  const x = Math.max(0, Math.min(ow - 1, Math.round(r.x))), y = Math.max(0, Math.min(oh - 1, Math.round(r.y)));
+  return { x, y, w: Math.max(1, Math.min(ow - x, Math.round(r.w))), h: Math.max(1, Math.min(oh - y, Math.round(r.h))) };
+}
+
 /**
  * The original picture rotated and cropped as `e` says: an SVG stays SVG; a photo stays JPEG
  * (other bitmaps become PNG), at the original's resolution so it prints at the same size. With
@@ -223,8 +229,7 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
   try { bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }), { imageOrientation: 'from-image' }); } catch { return null; }
   const o = orientation(bmp.width, bmp.height, e.rotate, e.flip);
   const r = cropRect(o.w, o.h, cleanCrop(e.crop));
-  const x = Math.round(r.x), y = Math.round(r.y);
-  const w = Math.max(1, Math.min(o.w - x, Math.round(r.w))), h = Math.max(1, Math.min(o.h - y, Math.round(r.h)));
+  const { x, y, w, h } = pixelBox(o.w, o.h, r);
   const k = maxSide > 0 ? Math.min(1, maxSide / Math.max(w, h)) : 1;
   // (one canvas the size of the part kept: the original drawn into it rotated and moved)
   const out = document.createElement('canvas');

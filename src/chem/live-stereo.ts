@@ -5,6 +5,7 @@
 import { Doc, AtomWatch, StereoInfo } from '../model';
 import { toMolfile } from './molfile';
 import { mayHaveStereo, StereoTags } from './stereo';
+import { flatStandIn } from './ring-views';
 
 export interface StereoJob { molblock: string; skip: number[]; generic: [number, string][] }
 /** Works out labels for some molfiles (the chemistry worker, or RDKit directly in tests). */
@@ -131,7 +132,8 @@ export class LiveStereo implements StereoInfo {
 
     const pending: { frag: Set<number>; map: number[]; key: string; job: StereoJob }[] = [];
     for (const frag of frags) {
-      if (!mayHaveStereo(doc, frag)) { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }, changedAtoms, changedBonds); continue; }
+      // (a ring drawn as a chair or boat shows its stereo by its shape, with no wedge)
+      if (!mayHaveStereo(doc, frag) && !flatStandIn(doc, frag)) { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }, changedAtoms, changedBonds); continue; }
       const ex = toMolfile(doc, frag, '', { stereo: true });
       const key = ex.molblock + '|' + ex.inLabel.join(',') + '|' + ex.generic.map(([i, l]) => i + ':' + l).join(',');
       const hit = this.cache.get(key);

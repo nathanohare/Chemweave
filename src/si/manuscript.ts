@@ -14,7 +14,7 @@ import { bookmarksOf } from '../document/bookmarks';
 import { COMPOUND, OBJECT_CHAR, fieldTexts, nextObjectId, type DocObject, type DocText, type SiFieldWhat } from '../document/document';
 import type { TableCell, TextRun } from '../model';
 import type { SiTarget } from './compile-doc';
-import { valuesOf, compoundName, type SiProject } from './project';
+import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
 import { partText } from './fields';
 import * as C from './ms-check';
 import { isQuant, isRacemic } from './ms-parse';
@@ -605,13 +605,17 @@ function agreeYield(manuscript: string, si: string): boolean {
   return theirs.some((x) => sameYield(x, mine[0]));
 }
 
-/** Where a cell's value is, when it is a single number (so the SI's can replace it). */
+// (a number with an amount's unit after it, as the scale in "quant. (1 mmol)" or a mass "85 mg",
+// is no yield; "92% yield" is one, and so is "85a" or "85 b" with a footnote letter)
+const AMOUNT_UNIT = /^\s*(?:[kmµμun]?mol|[kmµμu]?g|[mµμu]?l|equiv|eq)\.?(?![\p{L}\p{N}])/iu;
+
+/** Where a cell's value is, when it is a single number and no amount with a unit (so the SI's can replace it). */
 function valueAt(cell: TableCell, c: Ctx, col: Col, table: number, row: number, column: number): SiFinding['at'] | undefined {
   if (col !== 'yield' || cell.runs.some((r) => r.obj !== undefined)) return undefined;
   const text = textOf(cell.runs, c);
   // (with its sign and % sign: the SI's value comes with its own sign, or is "quant.")
   const m = /(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?/.exec(text);
-  if (!m || /\d/.test(text.slice(m.index + m[0].length))) return undefined;
+  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || (!m[0].endsWith('%') && AMOUNT_UNIT.test(text.slice(m.index + m[0].length)))) return undefined;
   return { table, row, col: column, start: m.index, end: m.index + m[0].length };
 }
 
@@ -666,8 +670,15 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   if (!cell) return null;
   const found = yieldValues(f.si)[0];
   if (!found) return null;
+  // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)
+  const cellText = cell.runs.map((r) => r.text).join('');
+  const here = cellText.slice(at.start, at.end);
+  if (!here.endsWith('%') && AMOUNT_UNIT.test(cellText.slice(at.end))) return null;
+  // (the text the check recorded may hold more than the value at this place: "quant. (99%)" has the place of 99%, so the value there is one of those it recorded, not only its first)
+  const was = yieldValues(f.manuscript);
+  if (!/^(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;
   // (the cell's % sign kept after a number; "quant." takes its place)
-  const pct = /\s*%$/.exec(cell.runs.map((r) => r.text).join('').slice(at.start, at.end))?.[0] ?? '';
+  const pct = /\s*%$/.exec(here)?.[0] ?? '';
   const value = found === 'quant.' ? found : found + pct;
   let pos = 0;
   const runs = cell.runs.map((r) => {
@@ -700,14 +711,16 @@ export function siDataOf(p: SiProject): Map<string, SiData> {
   const part = (v: unknown, k: string): string => (v && typeof v === 'object' && !Array.isArray(v) ? partText((v as Record<string, unknown>)[k]).trim() : '');
   for (const c of p.compounds) {
     const v = valuesOf(c);
+    // (only fields on the compound's page: one taken off isn't in the SI, so there is nothing to compare)
+    const on = new Set(fieldKeys(c));
     const d: SiData = {};
-    const y = part(v.yield, 'percent');
+    const y = on.has('yield') ? part(v.yield, 'percent') : '';
     if (y) d.yield = y;
-    const ee = part(v.ee, 'value');
+    const ee = on.has('ee') ? part(v.ee, 'value') : '';
     if (ee) d.ee = ee;
-    const dr = part(v.dr, 'value');
+    const dr = on.has('dr') ? part(v.dr, 'value') : '';
     if (dr) d.dr = dr;
-    const name = compoundName(c);
+    const name = printedName(c);
     if (name) d.name = name;
     out.set(c.id, d);
   }

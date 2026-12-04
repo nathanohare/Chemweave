@@ -29,6 +29,8 @@ export interface SmartFormat {
 }
 
 const NUMS = ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap'] as const;
+/** Sizes that can't be nothing (text of size 0, a line no width), unlike a gap. */
+export const NONZERO_FORMAT = new Set<keyof SmartFormat>(['speciesSize', 'textSize', 'arrowWidth']);
 const HEADS = new Set(['solid', 'hollow', 'angle']);
 
 /** A scheme format from a file: only what makes sense, or undefined when nothing is set. */
@@ -39,7 +41,7 @@ export function cleanFormat(raw: unknown): SmartFormat | undefined {
   if (typeof r.font === 'string' && r.font.trim() && r.font.length < 120) out.font = r.font.trim();
   for (const k of NUMS) {
     const v = r[k];
-    if (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 500) out[k] = v;
+    if (typeof v === 'number' && isFinite(v) && (NONZERO_FORMAT.has(k) ? v > 0 : v >= 0) && v <= 500) out[k] = v;
   }
   if (typeof r.headType === 'string' && HEADS.has(r.headType)) out.headType = r.headType as Arrow['headType'];
   return Object.keys(out).length ? out : undefined;
@@ -51,7 +53,9 @@ export function formatPrefs(doc: Doc, f: SmartFormat | undefined): SchemePrefs |
   return {
     ...prefsOf(doc),
     ...(f.structGap !== undefined ? { structGap: f.structGap } : {}),
-    ...(f.textGap !== undefined ? { textGap: f.textGap } : {}),
+    // (the format's one arrow-to-text gap is for the text above and below: a drawing style's own
+    // gap below would otherwise stay under the arrows)
+    ...(f.textGap !== undefined ? { textGap: f.textGap, textGapBelow: f.textGap } : {}),
     ...(f.arrowLength !== undefined ? { arrowLength: f.arrowLength } : {}),
   };
 }
@@ -70,20 +74,21 @@ export function restyleSmart(
   frameId: number,
   f: SmartFormat | undefined,
   parts: { species: number[]; conditions: number[] },
+  resultsSize = f?.textSize,
 ): void {
   if (!f) return;
   const fr = doc.shapes.get(frameId)?.frame;
   if (!fr) return;
-  const text = (ids: number[], size: number | undefined) => {
+  const text = (ids: number[], size: number | undefined, sizeForResults = size) => {
     for (const id of ids) {
       const c = doc.captions.get(id);
       if (!c) continue;
-      const runs = styledRuns(c.runs, f.font, size);
+      const runs = styledRuns(c.runs, f.font, c.results ? sizeForResults : size);
       if (!same(runs, c.runs)) doc.updateCaption(id, { runs });
     }
   };
   text(parts.species, f.speciesSize);
-  text(parts.conditions, f.textSize);
+  text(parts.conditions, f.textSize, resultsSize);
   for (const id of fr.arrows) {
     const r = doc.arrows.get(id);
     if (!r) continue;
@@ -108,7 +113,7 @@ export function formatDefaults(doc: Doc): Required<SmartFormat> {
     font: st.captionFont,
     speciesSize: st.captionSize,
     textSize: st.arrowTextSize ?? p.textSize ?? st.captionSize,
-    arrowWidth: st.lineWidth,
+    arrowWidth: st.arrowWidth ?? st.lineWidth,
     headType: 'solid',
     headLength: Math.round(st.lineWidth * 10 * 10) / 10,
     arrowLength: Math.round((p.arrowLength ?? SPACING.minArrow * L) * 10) / 10,

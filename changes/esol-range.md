@@ -1,0 +1,1 @@
+Fixed: Analysis panel: very polar large molecules, salts drawn as ions and oligosaccharides no longer show a water solubility of billions of mol/L, or the Henry's law constant worked out from it; both are left out above the molarity of water itself, and the Spreadsheet's LOGS gives #N/A for them. A mass solubility past 1000 mg/mL is shown as "> 1000 mg/mL".

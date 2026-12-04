@@ -1,0 +1,2 @@
+Fixed: Copy and paste: a new color, and any color sent to ChemDraw as CDX, now comes back in ChemDraw in exactly the same shade instead of sometimes one step darker. Colors already in a CDXML file saved by an earlier version keep their entry as saved.
+Fixed: Files: an oval whose type in a CDXML file includes "Plain" beside other styles (such as "Plain Dashed") keeps those styles when saved as CDX.

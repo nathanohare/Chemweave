@@ -2,7 +2,7 @@
 // spatial index for fast hit-testing. Every change goes through a transaction so it can
 // be undone as one step.
 
-import type { SectionBreak } from './document/document';
+import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
@@ -16,8 +16,9 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { isMetal, isMetalLabel, lowestValence } from './chem/elements';
-import { NICKNAMES } from './chem/labels';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
+import { labelGraph, NICKNAMES } from './chem/labels';
+import { aromaticBondInRing, forgetAromaticRings, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
 
@@ -142,6 +143,8 @@ export interface Atom {
    * NH2 on a carbon). Means something only with fileLabel; a label typed here is read as written.
    */
   hByRule?: boolean;
+  /** An NH or PH label added by Circle Rings or specified by typing. */
+  ringH?: 'circle' | 'explicit';
   /** The charge is drawn by a separate circled-charge symbol, so the label leaves it out. */
   hideCharge?: boolean;
   /** Numbers after R groups are superscripts (R¹ rather than R₁); false keeps them down. Not set: R1, R12… go up, as the preferences say. */
@@ -261,7 +264,49 @@ export interface ElectronCountSettings {
 export function isMetalAtom(a: Atom | undefined): boolean {
   if (!a || a.multi || a.attach) return false;
   // (abbreviations that start like a metal are groups: MOM, Allyl, Ind)
-  return a.label ? !NICKNAMES[a.label] && isMetalLabel(a.label) : isMetal(a.z);
+  return a.label ? !NICKNAMES[a.label] && metalLabel(a.label) : isMetal(a.z);
+}
+
+/**
+ * Which ring N (or P) atoms drawn between two aromatic (1½) bonds carry an H, for the aromatic
+ * ring system holding `start` (its atoms joined by counted 1½ bonds between non-metals): true for
+ * each such N with one (pyrrole's, indole's N1), false for one without (pyridine's, imidazole's
+ * N3), from the system's Kekulé structure (systemKekule, which also says how tautomers are
+ * settled). A system with no Kekulé structure gives none an H, as before.
+ */
+function ringNH(doc: Doc, start: number): Map<number, boolean> {
+  const atoms = [start];
+  const seen = new Set(atoms);
+  const todo = new Set<number>();
+  for (let k = 0; k < atoms.length; k++) for (const bid of doc.adj.get(atoms[k]) ?? []) {
+    if (!aromaticBondInRing(doc, bid)) continue;
+    todo.add(bid);
+    const b = doc.bonds.get(bid)!;
+    const o = b.a1 === atoms[k] ? b.a2 : b.a1;
+    if (!seen.has(o)) { seen.add(o); atoms.push(o); }
+  }
+  const sys = systemKekule(doc, todo, atoms);
+  const out = new Map<number, boolean>();
+  for (const id of atoms) out.set(id, !!sys?.nh.has(id));
+  return out;
+}
+
+/**
+ * Does a label stand for a metal? A label read as a group is one when the atom it is bonded by is
+ * a metal (PdCl2, SnBu3, Ti(OiPr)3), or when the metal written first is in it (L2PdCl2, Cs2CO3,
+ * LiNMe2); not when its text only starts like one: PtBu2 is a P with two tert-butyls, NiPr2 an N
+ * with two isopropyls, MOMO a MOM ether's O. A label that can't be read so, or stands for any atom
+ * (M, MLn, [M], LnPd's L), goes by its first element written (isMetalLabel).
+ */
+function metalLabel(label: string): boolean {
+  // a symbol that also names a group (Am, Pm, Bk, No) is the group; NiPr2 and PtBu2 are N and P
+  if (GROUP_LIKE.has(label.trim()) || startsAsGroup(label)) return false;
+  const g = labelGraph(label, 1), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.z <= 0) return isMetalLabel(label);
+  if (isMetal(head.z)) return true;
+  // the metal written first, read into the group though bonded by another atom: L2PdCl2, Cs2CO3, LiNMe2
+  const lead = leadingMetal(label);
+  return lead !== null && g.atoms.some((a) => a.z === lead);
 }
 
 /** A multicentre point standing for several atoms at once (see Atom.multi), rather than an atom. */
@@ -273,6 +318,33 @@ export interface EnhancedStereo {
   type: 'abs' | 'and' | 'or';
   /** Group number for 'and' and 'or' (1, 2…). */
   group?: number;
+}
+
+/**
+ * The enhanced stereo group numbers a drawing's atoms (their `incoming` groups) take when merged or pasted into `doc`: their own, but
+ * a number `doc` already has for an AND or OR group goes to the next one free, so a group of the
+ * drawing merged in never joins a group already there: centres with the same AND or OR number are
+ * one group, whatever structure they are in (CTfile Formats, BIOVIA 2020, the V3000 collection
+ * block's MDLV30/STERACn and MDLV30/STERELn), and two structures' &1 are two mixtures, not one.
+ */
+export function enhancedGroupsFor(doc: Doc, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
+  const used = { and: new Set<number>(), or: new Set<number>() };
+  for (const a of doc.atoms.values()) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
+  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
+  if (!used.and.size && !used.or.size) return (_t, g) => g;
+  // (the drawing's own numbers are taken too, so two of its groups never become one)
+  const taken = { and: new Set(used.and), or: new Set(used.or) };
+  for (const e of incoming) if (e && e.type !== 'abs') taken[e.type].add(e.group ?? 1);
+  return (type, group) => {
+    const m = map[type];
+    if (!m.has(group)) {
+      let n = group;
+      if (used[type].has(group)) for (n = 1; taken[type].has(n); n++);
+      taken[type].add(n);
+      m.set(group, n);
+    }
+    return m.get(group)!;
+  };
 }
 
 /** An enhanced stereo label as drawn: abs, &1, or1. */
@@ -646,6 +718,12 @@ export interface ParaStyle {
    * (Restart Numbering): an item whose startAt the item before it at its level doesn't share.
    */
   startAt?: number;
+  /**
+   * Documents: the numbering starts again at this item, at its startAt (1 when not given), even where
+   * the item before it at its level has the same startAt (a list that follows another one directly,
+   * or two items that both start at 5).
+   */
+  restart?: boolean;
   /**
    * Documents: lines round the paragraph (Home > Borders), as Word's paragraph borders. Paragraphs
    * one after another with the same borders share one box, with `between` drawn between them.
@@ -1053,6 +1131,8 @@ export interface StepRoles {
   inside?: string[];
   /** Chosen by hand: Clean Up Reaction keeps these instead of working the roles out again. */
   manual?: boolean;
+  /** Per-step override for showing incoming/outgoing reagent arrows on a cycle step; falls back to the scheme's `reagentArrows` when undefined. */
+  reagentArrows?: boolean;
 }
 
 /**
@@ -1229,6 +1309,12 @@ export interface Shape {
   src?: string;
   /** Picture size in pixels (for the crop and for saving). */
   px?: { w: number; h: number };
+  /**
+   * A picture that is another program's object from PowerPoint (an Excel worksheet, a Word
+   * document, a PDF…): the object's file, saved back as that object, which PowerPoint shows as
+   * this picture and opens in its program.
+   */
+  embed?: Embedded;
   /**
    * A video or sound shown in the picture's place (an animation put on a slide, or Insert >
    * Video or Audio): the file as a data URL. `src` is the video's first frame (a speaker for a
@@ -1701,7 +1787,7 @@ export function shiftDrawing(doc: Doc, dx: number, dy: number): void {
 
 export type Entity = Atom | Bond | Caption | Arrow | Shape;
 /** One letter per entity type: atom, bond, caption, arrow (r), shape. */
-/** What an undo step can hold: atoms, bonds, captions, arrows, shapes, and 'y' the drawing's settings (its style, its page as entry PAGE_ENTRY and its guides as entry GUIDES_ENTRY). */
+/** What an undo step can hold: atoms, bonds, captions, arrows, shapes, and 'y' the drawing's settings (its style, its page as entry PAGE_ENTRY, its guides as entry GUIDES_ENTRY and its kept ChemDraw objects as entry KEPT_ENTRY). */
 export type Kind = 'a' | 'b' | 'c' | 'r' | 's' | 'y';
 /** The undo entry ('y' kind) that holds the drawing's page. */
 const PAGE_ENTRY = 1;
@@ -1709,6 +1795,10 @@ const copyPage = (p: PageSetup | null): PageSetup | null => p && { ...p, ...(p.w
 /** The undo entry ('y' kind) that holds the drawing's guides (View ▸ Toolboxes ▸ Guides). */
 const GUIDES_ENTRY = 2;
 type DocGuides = import('./editor/guides').CanvasGuides | null;
+/** The undo entry ('y' kind) that holds the ChemDraw objects kept with the drawing (Doc.kept). */
+const KEPT_ENTRY = 3;
+type KeptObject = { xml: string; refs: Record<string, string> };
+const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
 const copyGuides = (g: DocGuides): DocGuides => g && { ...g, list: g.list.map((x) => ({ ...x })) };
 
 /**
@@ -1732,6 +1822,8 @@ export interface CdxmlSource {
   loaded?: WeakSet<Entity>;
   /** The page as read (JSON), to tell whether it has been set since. */
   page?: string;
+  /** The document style and background as read (JSON), to tell whether they have been changed since. */
+  style?: string;
 }
 
 /**
@@ -1935,6 +2027,18 @@ export class Doc {
     for (const id of ends) if (this.atoms.get(id)?.multi && !this.degree(id)) this.removeAtom(id);
   }
 
+  /**
+   * Put the change counter back to `version`, once the drawing itself is back as it was then (a
+   * step made only to write the file, and given up). Nothing that worked out something from the
+   * drawing in between may keep it.
+   */
+  restoreVersion(version: number): void {
+    this.version = version;
+    this.boundsMemo = null;
+    this.nhMemo = null;
+    forgetAromaticRings(this);
+  }
+
   /** Give up the step being made: what it changed goes back as it was, with nothing to undo or redo. */
   abandon(): void {
     const tx = this.tx;
@@ -2089,7 +2193,7 @@ export class Doc {
   private snapshot(key: string): Entity | null {
     const kind = key[0] as Kind;
     const id = Number(key.slice(1));
-    if (kind === 'y') return (id === PAGE_ENTRY ? { page: copyPage(this.page) } : id === GUIDES_ENTRY ? { guides: copyGuides(this.guides) } : clone(this.style)) as unknown as Entity;
+    if (kind === 'y') return (id === PAGE_ENTRY ? { page: copyPage(this.page) } : id === GUIDES_ENTRY ? { guides: copyGuides(this.guides) } : id === KEPT_ENTRY ? { kept: copyKept(this.kept) } : clone(this.style)) as unknown as Entity;
     const e = this.mapOf(kind).get(id);
     return e ? clone(e) : null;
   }
@@ -2101,6 +2205,13 @@ export class Doc {
     const key = kind + id;
     if (!this.tx.before.has(key)) this.tx.before.set(key, this.snapshot(key));
     this.version++;
+  }
+
+  /** Add ChemDraw objects to keep with the drawing (a paste's), as part of the edit going on, so Undo takes them back with it. */
+  addKept(items: KeptObject[]): void {
+    if (!items.length) return;
+    this.touch('y', KEPT_ENTRY);
+    this.kept = [...this.kept, ...copyKept(items)];
   }
 
   /** Change the drawing style (bond length, line widths, fonts), as part of the edit going on. */
@@ -2188,6 +2299,8 @@ export class Doc {
     if (kind === 'y') {
       // (guides are drawn over the drawing: nothing under them needs drawing again)
       if (e && id === GUIDES_ENTRY) { this.guides = copyGuides((e as unknown as { guides: DocGuides }).guides); return; }
+      // (kept objects aren't drawn)
+      if (e && id === KEPT_ENTRY) { this.kept = copyKept((e as unknown as { kept: KeptObject[] }).kept); return; }
       if (e && id === PAGE_ENTRY) this.page = copyPage((e as unknown as { page: PageSetup | null }).page);
       else if (e) this.style = { ...(e as unknown as DocStyle) };
       this.allDirty = true;
@@ -2408,6 +2521,14 @@ export class Doc {
     if (!a) return;
     this.touch('a', id);
     const n = { ...a, ...patch, id };
+    if (n.label !== a.label && !('ringH' in patch)) delete n.ringH;
+    // a contracted label's group belongs to the label it was made with: new label text (typed,
+    // replaced, pasted or set in the Properties pane) stands for what it says, not the old group (#351)
+    // (the mass number it kept was the group's attachment atom's: [13CH2]CC contracted as a label, #351)
+    if ('label' in patch && n.label !== a.label && !('group' in patch)) {
+      if (a.group && !('isotope' in patch)) n.isotope = 0;
+      delete n.group;
+    }
     // a multicentre point always sits in the middle of its atoms, wherever it is asked to go
     if (n.multi) { const c = this.centreOf(n); if (c) { n.x = c.x; n.y = c.y; } }
     this.rawSet('a', id, n);
@@ -2687,25 +2808,79 @@ export class Doc {
 
   /**
    * Bond orders plus any radical electrons: what an atom's hydrogens are worked out from. Bonds
-   * to metals count only as far as the atom's lowest valence has room for them, as the rest are
-   * its lone pairs given to the metal: PPh₃ on a metal stays P (not PH), a chloride bridging two
-   * metals stays Cl, and a methyl on one is still CH₃.
+   * to metals count only as far as the atom's next normal valence has room for them, as the rest
+   * are its lone pairs given to the metal: PPh₃ on a metal stays P (not PH), a chloride bridging
+   * two metals stays Cl, a methyl on one is still CH₃, and a phosphonate's P(=O)(OEt)₂ or a
+   * sulfonyl's SO₂R on one gains no H (its bond to the metal makes up P(V) or S(VI)).
    */
   valenceSum(atomId: number): number {
     const a = this.atoms.get(atomId);
     const rad = a ? radicalElectrons(a) : 0;
-    let own = 0, toMetal = 0;
+    let own = 0, toMetal = 0, aromatic = 0;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
       if (outsideValence(b)) continue;
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += b.order;
-      else own += b.order;
+      else { own += b.order; if (b.order === 1.5) aromatic++; }
     }
+    // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
+    // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
+    // 2-thienyl anion's (its S brings the lone pair), keeps a double bond. A single 1.5 bond still counts in full.
+    if (a && !a.label && (aromaticCarbonIon(a.z, a.charge, aromatic) && this.inOddAromaticRing(atomId)
+      || aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
+    // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
+    // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
+    else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
-      const low = lowestValence(a.z, a.charge);
-      if (low !== undefined) toMetal = Math.min(toMetal, Math.max(0, low - Math.ceil(own - 1e-6) - rad));
+      const room = metalBondRoom(a.z, own, a.charge, rad);
+      if (room !== undefined) toMetal = Math.min(toMetal, room);
+      // an anion next to a saturated onium (the C⁻ of a phosphonium ylide, Pd–CH₂⁻–P⁺Me₃, or the N⁻ of
+      // an iminophosphorane) gives the metal its lone pair: an L donor like PR₃ (Miessler, Fischer and
+      // Tarr, Inorganic Chemistry, 5th ed., section 13.3.1, Table 13.1), so the bond takes none of its
+      // valence and it keeps its hydrogens (CH₂, not CH). An onium with a multiple bond (the N⁺ of an
+      // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
+      if (a.charge < 0 && givesPairToMetal(a.z, a.charge, this.metalOrders(atomId), this.nextToOnium(atomId))) toMetal = 0;
     }
     return own + toMetal + rad;
+  }
+
+  /**
+   * Does this unlabeled ring N (or P) between two aromatic bonds carry an H, as pyrrole's does and
+   * pyridine's doesn't (see systemKekule)? Worked out once per ring system for each version of the drawing.
+   */
+  hasRingNH(atomId: number): boolean {
+    if (this.nhMemo?.version !== this.version) this.nhMemo = { version: this.version, nh: new Map() };
+    const memo = this.nhMemo.nh;
+    if (!memo.has(atomId)) {
+      const found = ringNH(this, atomId);
+      memo.set(atomId, false);
+      for (const [id, h] of found) memo.set(id, h);
+    }
+    return memo.get(atomId)!;
+  }
+
+  private nhMemo: { version: number; nh: Map<number, boolean> } | null = null;
+
+  /** An atom's bonds that count (not dative, ionic or partial): to whom, their order, and whether to a metal. */
+  private countedBonds(atomId: number): { other: number; order: number; metal: boolean }[] {
+    return (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => {
+      const other = b.a1 === atomId ? b.a2 : b.a1;
+      return { other, order: b.order, metal: isMetalAtom(this.atoms.get(other)) };
+    });
+  }
+
+  private metalOrders(atomId: number): number[] {
+    return this.countedBonds(atomId).filter((b) => b.metal).map((b) => b.order);
+  }
+
+  /** Whether an atom is bonded to a saturated onium drawn as an element (chem/elements.ts, saturatedOnium). */
+  private nextToOnium(atomId: number): boolean {
+    return this.countedBonds(atomId).some(({ other, metal }) => {
+      const n = this.atoms.get(other);
+      if (metal || !n || n.label) return false;
+      const bs = this.countedBonds(other);
+      return saturatedOnium(n.z, n.charge, bs.map((b) => b.order), bs.some((b) => b.metal));
+    });
   }
 
   bondOrderSum(atomId: number): number {
@@ -2748,6 +2923,31 @@ export class Doc {
       out.push(f);
     }
     return out;
+  }
+
+  /**
+   * Whether an atom's smallest ring through one of its aromatic (1.5) bonds has an odd number of
+   * atoms and no other π-donor: a carbocyclic ion like cyclopentadienide or tropylium, where the
+   * charged carbon brings the ring's lone pair or empty orbital. In a ring with another donor (a
+   * thiophene's S, a furan's O, a pyrrole's or N-methylimidazole's N–R, a B, or another charged
+   * atom) that atom brings it instead, and the charged carbon keeps its place in a double bond.
+   */
+  inOddAromaticRing(atomId: number): boolean {
+    for (const bid of this.adj.get(atomId) ?? []) {
+      if (this.bonds.get(bid)!.order !== 1.5) continue;
+      const ring = this.ringThroughBond(bid);
+      if (ring) return ring.length % 2 === 1 && !ring.some((id) => id !== atomId && this.ringDonor(id));
+    }
+    return false;
+  }
+
+  /** Whether a ring atom can give an aromatic ring two π electrons or an empty orbital (see inOddAromaticRing). */
+  private ringDonor(id: number): boolean {
+    const a = this.atoms.get(id);
+    if (!a) return false;
+    if (a.label || a.charge || a.z === 5) return true;
+    if (AROMATIC_CHALCOGENS.has(a.z)) return true;
+    return (a.z === 7 || a.z === 15) && this.countedBonds(id).length >= 3;
   }
 
   /** Smallest ring through a bond (atom ids in order), or null. Used to place double bonds. */

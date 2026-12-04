@@ -21,6 +21,7 @@ export type ChemRequest =
   | { type: 'stereo'; id: number; mols: { molblock: string; skip: number[]; generic: [number, string][] }[] }
   | { type: 'smilesToMol'; id: number; smiles: string }
   | { type: 'layouts'; id: number; molblock: string }
+  | { type: 'flatten3D'; id: number; molblock: string; keepHs?: boolean }
   | { type: 'molToSmiles'; id: number; molblock: string; loose?: boolean }
   /** Sheet properties of molecules, each given as a molfile or a SMILES string. */
   | { type: 'props'; id: number; mols: string[] }
@@ -48,8 +49,14 @@ export interface FragmentResult {
   formula: string;
   exact: number;
   mw: number;
+  /** The calculated masses omit undefined parts of the structure. */
+  partial?: boolean;
   charge: number;
   smiles: string;
+  /** Some atom has a mass number (other than 2H): the isotope pattern needs the SMILES to place it. */
+  labeled?: boolean;
+  /** No SMILES was written: the structure has a run of atoms too long for it (engine-guard.ts, tooDeep). */
+  tooDeep?: boolean;
   /** Properties, elemental analysis and estimates for the Analysis panel. */
   props?: PanelProps;
   error?: string;
@@ -72,6 +79,7 @@ export type ChemResponse =
   | { type: 'stereo'; id: number; results: StereoTags[]; ms: number }
   | { type: 'smilesToMol'; id: number; molblock: string | null }
   | { type: 'layouts'; id: number; coords: [number, number][][] }
+  | { type: 'flatten3D'; id: number; molblock: string | null }
   | { type: 'molToSmiles'; id: number; smiles: string | null }
   | { type: 'props'; id: number; results: (MolProps | { error: string })[] }
   | { type: 'substructure'; id: number; results: (boolean | null)[]; error?: string }

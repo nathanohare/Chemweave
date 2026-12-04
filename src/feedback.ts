@@ -140,8 +140,12 @@ export function relayReport(f: Feedback, visibility: Visibility, email?: string,
   return { kind: f.kind, visibility, title, body, ...(email?.trim() ? { email: email.trim() } : {}), ...(picture ? { picture } : {}) };
 }
 
-/** What the relay answered: the report's number, and its page when it is public. */
-export interface Sent { number: number; visibility: Visibility; url?: string }
+/**
+ * What the relay answered: the report's number, and its page when it is public. `contact: false`:
+ * the report was filed but the email left for a reply could not be saved; `cut: true`: the text was
+ * over the relay's limit and was shortened (the issue says so).
+ */
+export interface Sent { number: number; visibility: Visibility; url?: string; contact?: false; cut?: true }
 
 /**
  * Send a report through the relay. Throws an Error whose message can be shown as it is (the relay's
@@ -170,7 +174,7 @@ export async function sendReport(report: RelayReport, relay = RELAY_URL, fetcher
     clearTimeout(timer);
   }
   if (!res.ok || typeof out.number !== 'number') throw new Error(out.error || `Couldn’t send (the feedback service answered ${res.status}). Your text is kept: try again later, or Copy Text.`);
-  return { number: out.number, visibility: out.visibility === 'public' ? 'public' : 'private', url: out.url };
+  return { number: out.number, visibility: out.visibility === 'public' ? 'public' : 'private', url: out.url, ...(out.contact === false ? { contact: false as const } : {}), ...(out.cut === true ? { cut: true as const } : {}) };
 }
 
 /** A mailto: address with the feedback filled in (long text is cut, as mail programs refuse very long addresses). */

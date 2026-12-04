@@ -1,5 +1,5 @@
 // View > Window and Colours > Mode Colours…: each kind of file has its own colour (teal for canvases, orange for
-// slides, green for sheets, Word's deep blue for documents, purple for designs, crimson for SI projects), so you can tell at a glance which mode you are in. By default only the accent
+// slides, green for sheets, Word's deep blue for documents, purple for designs, plum for SI projects), so you can tell at a glance which mode you are in. By default only the accent
 // colour changes (buttons, highlights, tab icons); "Whole window" also colours the menu bar.
 // Every colour can be changed, and the choice is saved in the settings file.
 
@@ -18,10 +18,13 @@ export interface ModeColours {
   si: string;
 }
 
-// (canvases were blue #2f6fdf until 2026-10-30: too close to the documents' blue to tell the two apart at a glance)
-export const DEFAULT_MODE_COLOURS: ModeColours = { style: 'accent', drawing: '#0e7c93', slides: '#c8572a', sheet: '#1e8a50', document: '#2647a8', design: '#7b3fbf', si: '#b4234f' };
+// (canvases were blue #2f6fdf until 2026-10-30: too close to the documents' blue to tell the two apart at a glance;
+// SI projects were crimson #b4234f until 2026-12-01: red reads as "wrong", like proofing marks)
+export const DEFAULT_MODE_COLOURS: ModeColours = { style: 'accent', drawing: '#0e7c93', slides: '#c8572a', sheet: '#1e8a50', document: '#2647a8', design: '#7b3fbf', si: '#8a2c6f' };
 /** The canvases' colour before the teal: a saved settings file that holds it is read as the teal. */
 const OLD_DRAWING = '#2f6fdf';
+/** SI projects' colour before the plum: a saved settings file that holds it is read as the plum. */
+const OLD_SI = '#b4234f';
 const STYLES: ModeColourStyle[] = ['accent', 'window', 'off'];
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -35,6 +38,8 @@ export function parseModeColours(raw: unknown): ModeColours {
   // (the old blue was the canvases' colour until 2026-10-30, and every settings file saved before then
   // holds it, though nobody chose it: it goes to the teal, as the other modes' colours never changed)
   if (c.drawing === OLD_DRAWING) c.drawing = DEFAULT_MODE_COLOURS.drawing;
+  // (the same for the SI crimson, every settings file's SI colour until 2026-12-01)
+  if (c.si === OLD_SI) c.si = DEFAULT_MODE_COLOURS.si;
   return c;
 }
 

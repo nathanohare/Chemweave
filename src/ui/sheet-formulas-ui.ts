@@ -52,6 +52,55 @@ export function previewText(v: Arg): string {
   return v.h * v.w === 1 ? cells[0] : `{${cells.join(', ')}${more}} (${v.h}×${v.w})`;
 }
 
+type FnArg = FnHelp['args'][number];
+
+/** One box of the Function Arguments window: an argument (the nth of a repeating one) and its text. */
+export interface ArgSlot { arg: FnArg; n: number; value: string }
+
+/**
+ * A function's arguments as given, in the boxes the window shows. The repeating arguments are a
+ * group (SUMIFS: criteria_range, criteria; LET: name, value) taken in turn, each turn numbered,
+ * between the arguments before and after them (LET's calculation, LAMBDA's): those after go to
+ * the last arguments given. A box for one more turn is added once the last turn has any text.
+ */
+export function argSlots(args: readonly FnArg[], given: readonly string[]): ArgSlot[] {
+  const first = args.findIndex((a) => a.repeats);
+  if (first < 0) return args.map((arg, i) => ({ arg, n: 1, value: given[i] ?? '' }));
+  let end = first;
+  while (end < args.length && args[end].repeats) end++;
+  const pre = args.slice(0, first), group = args.slice(first, end), post = args.slice(end);
+  const k = group.length;
+  // the given values for the group: all but those of the arguments after it, and the first turn
+  // before those (LET(x) is a name still being typed, not the calculation)
+  const rest = given.length - pre.length;
+  let mid = Math.max(Math.min(k, rest), rest - post.length, 0);
+  // the arguments after the group take the last ones only when the rest make whole turns (LET(x, 1,
+  // y, 2) is two names and values still waiting for the calculation, not a calculation of 2)
+  if (post.length && k > 1 && mid % k !== 0 && rest % k === 0) mid = rest;
+  const out: ArgSlot[] = pre.map((arg, i) => ({ arg, n: 1, value: given[i] ?? '' }));
+  const turns = Math.max(1, Math.ceil(mid / k));
+  for (let t = 0; t < turns; t++) group.forEach((arg, j) => { const g = t * k + j; out.push({ arg, n: t + 1, value: g < mid ? given[pre.length + g] ?? '' : '' }); });
+  if (out.slice(-k).some((s) => s.value.trim())) group.forEach((arg) => out.push({ arg, n: turns + 1, value: '' }));
+  post.forEach((arg, i) => out.push({ arg, n: 1, value: given[pre.length + mid + i] ?? '' }));
+  return out;
+}
+
+/** A box's label: a repeating argument numbered (LET's name1… gives name1, name2), others by name. */
+export function slotLabel(s: Pick<ArgSlot, 'arg' | 'n'>): string {
+  return s.arg.repeats ? `${s.arg.name.replace(/1$/, '')}${s.n}` : s.arg.name;
+}
+
+/**
+ * The call the boxes make. The repeating arguments' last turns, left wholly empty, are left out
+ * (the box added for one more); an empty turn before a filled one stays, as an empty argument
+ * (CHOOSE(3, "a", , "c")).
+ */
+export function slotsText(name: string, slots: readonly ArgSlot[]): string {
+  const filled = (n: number) => slots.some((o) => o.arg.repeats && o.n === n && o.value.trim());
+  const lastFilled = Math.max(1, ...slots.filter((o) => o.arg.repeats && filled(o.n)).map((o) => o.n));
+  return callText(name, slots.filter((s) => !(s.arg.repeats && s.n > lastFilled)).map((s) => s.value));
+}
+
 /** A function and its arguments as the formula is written (empty arguments at the end left out). */
 export function callText(name: string, args: string[]): string {
   const a = args.map((x) => x.trim());
@@ -218,40 +267,42 @@ export class SheetFormulas {
       const val = wb.formulaArg(s, '=' + text, r, c);
       return '= ' + previewText(val);
     };
-    type Field = { input: HTMLInputElement; shown: HTMLElement; arg: FnHelp['args'][number]; n: number };
+    type Field = ArgSlot & { input: HTMLInputElement; shown: HTMLElement };
     const fields: Field[] = [];
-    const label = (f: Pick<Field, 'arg' | 'n'>) => (f.arg.repeats ? `${f.arg.name}${f.n}` : f.arg.name);
-    const addField = (arg: FnHelp['args'][number], n: number, value: string) => {
+    const label = slotLabel;
+    /** Another turn of the repeating arguments, after the last (before the arguments that follow them). */
+    const addTurn = () => {
+      const lastRep = fields.reduce((at, f, i) => (f.arg.repeats ? i : at), -1);
+      if (lastRep < 0 || fields.length >= 255) return;
+      const n = fields[lastRep].n + 1;
+      const before = fields[lastRep + 1];
+      const group = fields.filter((f) => f.arg.repeats && f.n === 1).map((f) => f.arg);
+      group.forEach((arg, j) => addField(arg, n, '', lastRep + 1 + j, before));
+    };
+    const addField = (arg: FnArg, n: number, value: string, at = fields.length, before?: Field) => {
       const input = el('input');
       input.spellcheck = false;
       input.value = value;
       const shown = el('span', 'fx-value');
-      const f: Field = { input, shown, arg, n };
+      const f: Field = { input, shown, arg, n, get value() { return input.value; } };
       const rw = row(label(f), input);
       rw.append(shown);
       if (!arg.optional && !(arg.repeats && n > 1)) rw.classList.add('fx-needed');
-      box.append(rw);
-      fields.push(f);
+      if (before) box.insertBefore(rw, before.input.closest('label')); else box.append(rw);
+      fields.splice(at, 0, f);
       input.addEventListener('focus', () => { help.textContent = `${label(f)}: ${arg.help}${arg.optional || (arg.repeats && n > 1) ? ' (can be left out)' : ''}`; });
       input.addEventListener('input', () => {
-        // a repeating argument gets another box once its last is used
-        const last = fields[fields.length - 1];
-        if (f === last && arg.repeats && input.value.trim() && fields.length < 255) addField(arg, n + 1, '');
+        // the repeating arguments get another turn of boxes once their last turn is used
+        const lastN = Math.max(0, ...fields.filter((o) => o.arg.repeats).map((o) => o.n));
+        if (arg.repeats && n === lastN && input.value.trim()) addTurn();
         update();
       });
       return f;
     };
-    let gi = 0;
-    for (const a of h.args) {
-      if (a.repeats) {
-        let n = 1;
-        do addField(a, n++, given[gi++] ?? ''); while (gi < given.length);
-        if (fields[fields.length - 1].input.value.trim()) addField(a, n, '');
-      } else addField(a, 1, given[gi++] ?? '');
-    }
+    for (const sl of argSlots(h.args, given)) addField(sl.arg, sl.n, sl.value);
     if (!h.args.length) box.append(el('p', 'muted small', `${h.name} takes no arguments.`));
 
-    const text = () => callText(h.name, fields.map((f) => f.input.value));
+    const text = () => slotsText(h.name, fields);
     const update = () => {
       for (const f of fields) f.shown.textContent = worked(f.input.value);
       const missing = fields.some((f) => !f.arg.optional && !(f.arg.repeats && f.n > 1) && !f.input.value.trim());
@@ -349,7 +400,7 @@ export class SheetFormulas {
       wb.setNames(next);
       // only the formulas that mean this name: a workbook name and a sheet's own name of the same
       // spelling are two names, and a formula follows the one it resolves to
-      for (const { from, to, was } of renames) wb.rewriteAllFormulas((f, home) => (resolveName(before, from, wb.sheetNamed(home)) === was ? renameInFormula(f, from, to) : f));
+      for (const { from, to, was } of renames) wb.rewriteAllFormulas((f, home) => (resolveName(before, from, wb.sheetNamed(home)) === was ? renameInFormula(f, from, to, /^=?\s*LAMBDA\s*\(/i.test(was.formula)) : f));
     }, v.place());
     v.refresh();
   }
@@ -400,6 +451,7 @@ export class SheetFormulas {
         const why = nameProblem(nm);
         if (why) return fail(why);
         const clash = findName(wb.names, nm, sheet);
+        if (wb.sheets.some((x) => x.tables.some((t) => t.name.toLowerCase() === nm.toLowerCase()))) return fail(`${nm} is the name of a table: a name needs one of its own.`);
         if (clash && clash !== was) return fail(`There is already a name ${clash.name} ${sheet ? `on ${sheet.name}` : 'in the workbook'}.`);
         let f = refers.value.trim();
         if (!f) return fail('Give what the name refers to.');

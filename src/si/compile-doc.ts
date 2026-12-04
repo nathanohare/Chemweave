@@ -20,7 +20,7 @@ import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { CITE, MENTION, parseMarkup, citationsOf, type Paragraph, type Run } from './markup';
-import { fieldKeys, valuesOf, compoundName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
+import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
 import { fieldDef, partText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
@@ -42,7 +42,7 @@ import { inlineIds, inlineMol } from './scheme-edit';
 import { headerFooter, pageLookOn, pageOf } from './page-setup';
 import { siDrawingStyle } from './drawing-style';
 import { countText, headingFormat, headingNumber, type CountStyle } from './heading-format';
-import { coverGaps, tocLists, type TocLists } from './front-layout';
+import { coverGaps, textBlockName, tocListed, tocLists, type TocLists } from './front-layout';
 import { TITLE_SRC, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
@@ -247,7 +247,7 @@ interface UndrawnPlace { owner: string; field: string; file: string }
 class Compiler {
   readonly b = new DocBuilder();
   /** The SI's tables that fit their text (AutoFit to Contents): their objects, the widths typed for their columns (points) and the text's width they are set in. */
-  readonly fits: { obj: number; typed: (number | null)[]; textW: number; stretch?: boolean }[] = [];
+  readonly fits: { obj: number; typed: (number | null)[]; textW: number; stretch?: boolean; shrink?: boolean }[] = [];
   /** The SI's own tables, as the document has them (CompiledSi.tables). */
   readonly tables: SiTableRef[] = [];
   /** Project Settings ▸ Styles ▸ Caption: its alignment and space after win over the captions' own (a figure's own alignment still wins). */
@@ -296,7 +296,7 @@ class Compiler {
     this.styles = this.b.doc.styles;
     this.report = p.idReport();
     this.labels = new Labels(labelRules(p.settings));
-    this.lists = tocLists(p.settings);
+    this.lists = tocListed(tocLists(p.settings));
     this.excluded = new Set(list(p.settings.export_excluded).map(String));
     this.leave = { words };
     this.helpers = p.settings.format_text !== false;
@@ -446,7 +446,7 @@ class Compiler {
   }
 
   private async owner(key: string): Promise<Owner> {
-    if (key === 'general') return { key, name: 'General Information', folder: 'front', figures: dict(dict(await this.readJson('front/front.json')).figures) };
+    if (key === 'general') return { key, name: textBlockName(this.p.settings), folder: 'front', figures: dict(dict(await this.readJson('front/front.json')).figures) };
     const s = this.p.section(key);
     return { key, name: s.name, folder: s.folder, figures: dict(s.data.figures) };
   }
@@ -814,11 +814,12 @@ class Compiler {
       table: { ...shape, rows: cells, size: 10 },
     };
     const obj = this.b.table(table, this.full({ align: align ?? 'center' }));
-    if (owner) this.tables.push({ obj, folder: owner.folder, id });
+    // (a General Information table has no section whose page sets its widths: no border to drag in the Preview)
+    if (owner && owner.folder !== 'front') this.tables.push({ obj, folder: owner.folder, id });
     // (fitting its text: its columns AutoFit to Contents once the whole document is made, the typed ones kept)
     // (the typed widths as the table prints them: shrunk to the text with SI Assistant's fit_width)
     const typed = columnWidthsCm(data, nCols).map((w, k) => (w === null ? null : shape.cols[k] ?? w * PT_PER_CM));
-    if (shape.autofit) this.fits.push({ obj, typed, textW: this.textW });
+    if (shape.autofit) this.fits.push({ obj, typed, textW: this.textW, ...(data.fit_width === true ? { shrink: true } : {}) });
     // (AutoFit to Window with no widths typed: fitted to the text first, then stretched to the text's width, as Word does)
     else if (tableFormat(data).fit === 'window' && typed.every((w) => w === null)) this.fits.push({ obj, typed, textW: this.textW, stretch: true });
     const notes = list(data.footnotes).map(str).filter((n) => n.trim());
@@ -878,8 +879,8 @@ class Compiler {
     if (!text.trim()) return false;
     const info = dict(this.p.settings.general_information);
     const title = info.heading === undefined ? 'General Information' : str(info.heading).trim();
-    if (title) this.para([R(this.numbered(1, true) + title)], { style: this.headingStyle(1, this.lists.general) }, 'General Information');
-    await this.richText(text, title || 'General Information', await this.owner('general'), 1, this.lists.headings ? 2 : 0, true, true, frontSrc('general'));
+    if (title) this.para([R(this.numbered(1, true) + title)], { style: this.headingStyle(1, this.lists.general) }, textBlockName(this.p.settings));
+    await this.richText(text, textBlockName(this.p.settings), await this.owner('general'), 1, this.lists.generalHeadings ? 2 : 0, true, true, frontSrc('general'));
     return true;
   }
 
@@ -940,7 +941,9 @@ class Compiler {
   private async sectionBody(s: SiSection, level: number, landscape: boolean): Promise<void> {
     if (s.type === 'text') {
       this.sectionHeading(level, s.name);
-      await this.richText(this.texts.get(s.id) ?? '', s.name, await this.owner(s.id), level, this.lists.headings ? level + 1 : 0, true, true, sectionSrc(s.id));
+      // (headings in the text are listed under their section's own line: not in a sub-section whose line is not listed)
+      const textHeadings = this.lists.headings && (level === 1 || this.lists.subsections);
+      await this.richText(this.texts.get(s.id) ?? '', s.name, await this.owner(s.id), level, textHeadings ? level + 1 : 0, true, true, sectionSrc(s.id));
     } else if (s.type === 'file') await this.fileSection(s, level);
     else if (s.type === 'xray') await this.xray(s, level, true); else if (s.type === 'data') await this.dataSection(s, level);
     for (const child of s.children) {
@@ -1005,7 +1008,7 @@ class Compiler {
     const placed = st && st.float ? st : null;
     if (placed?.top === 'title') this.pendingFloat = { o: placed.o, compound: c.id };
     this.para(block.title, { style: this.compoundStyle(level, this.lists.compounds), marks: [compoundBookmark(c.id)] }, where);
-    this.targets.push({ key: c.id, kind: 'compound', label: id, caption: name, mark: compoundBookmark(c.id) });
+    this.targets.push({ key: c.id, kind: 'compound', label: id, caption: printedName(c), mark: compoundBookmark(c.id) });
     if (placed?.top === 'below') this.pendingFloat = { o: placed.o, compound: c.id };
     else if (st && !placed) {
       this.structures.push({ obj: this.b.object(st.o), key: structureKey(c.id), compound: c.id });
@@ -1855,6 +1858,8 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
     let cols = fitColumnWidths(ranges[i], o.table.cols.length, f.textW, f.typed);
     const sum = cols.reduce((a, b) => a + b, 0);
     if (f.stretch && sum > 0) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
+    // (SI Assistant's fit_width: columns that come to more than the text, the narrowest ones kept, are shrunk to it alike)
+    else if (f.shrink && sum > f.textW) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
     done.objects[f.obj] = { ...o, table: { ...o.table, cols } };
   });
   return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables };

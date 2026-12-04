@@ -8,6 +8,7 @@ import type { TextRun as ModelRun } from '../model';
 import type { CellStyle } from './workbook';
 import { type TextRun, looksOf, lookPieces } from './rich-text';
 import { runsHtml } from '../text/html';
+import { safeColor } from '../render/css-string';
 
 /**
  * The cell's text as HTML when it needs more than the cell's own look (null: the text as it is,
@@ -27,7 +28,8 @@ export function cellTextHtml(text: string, st: CellStyle | undefined, runs: Text
     // bold, italic, colour, font and size: only where they differ from the cell's (false turns the cell's off)
     if (!!look.bold !== !!st?.bold) r.bold = !!look.bold;
     if (!!look.italic !== !!st?.italic) r.italic = !!look.italic;
-    if ((look.color ?? '') !== (st?.color ?? '')) r.color = look.color ?? '#000000';
+    // (a color from a file that isn't one, with a semicolon or url( in it, is left off)
+    if ((look.color ?? '') !== (st?.color ?? '')) r.color = safeColor(look.color) ?? '#000000';
     if (look.font && look.font !== st?.font) r.font = look.font;
     if (look.size && look.size !== st?.size) r.size = look.size;
     if (look.underline) {

@@ -33,8 +33,33 @@ export class ToolWindow {
   onClose: (() => void) | null = null;
   /** Set when the person pressed Escape (rather than another window or the program taking this one away). */
   dismissed = false;
-  /** The sheet the window was opened on (cells picked on another sheet carry its name). */
-  home: string | null = null;
+  /**
+   * The sheet the window was opened on (cells picked on another sheet carry its name), as its name
+   * is now: a sheet renamed while the window is open is still its sheet (set from the sheet itself;
+   * a name alone is kept as given).
+   */
+  get home(): string | null {
+    // (a sheet deleted since: no sheet, so a sheet later given its name is not taken for it)
+    const s = this.homeSheet;
+    if (s?.wb && !s.wb.sheets.includes(s as never)) return null;
+    return s ? s.name : this.homeName;
+  }
+  set home(h: string | { readonly name: string; readonly wb?: { readonly sheets: readonly unknown[] } } | null) {
+    if (typeof h === 'string' || h === null) { this.homeName = h; this.homeSheet = null; } else this.homeSheet = h;
+  }
+  private homeName: string | null = null;
+  private homeSheet: { readonly name: string; readonly wb?: { readonly sheets: readonly unknown[] } } | null = null;
+  /** Asked before OK acts: a problem to show (the window stays open) when what it was opened for is no longer in front. */
+  guard: (() => string | null) | null = null;
+
+  /**
+   * Bind the window to the workbook it was opened for (and the sheet, which may no longer be in front
+   * but must still be there): OK and the buttons that ask `guard` give a problem once another workbook
+   * is shown, or the sheet was deleted.
+   */
+  bind(shown: () => unknown, book: { sheets: readonly unknown[] } | null | undefined, home: unknown = null): void {
+    this.guard = () => (shown() === book && (!home || book?.sheets.includes(home)) ? null : 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.');
+  }
 
   constructor(title: string, cls = '') {
     current?.close();
@@ -192,6 +217,8 @@ export class ToolWindow {
     this.form.addEventListener('submit', async (e) => {
       e.preventDefault();
       this.error(null);
+      const blocked = this.guard?.();
+      if (blocked) { this.error(blocked); return; }
       const problem = await onOk();
       if (typeof problem === 'string') this.error(problem);
       else if (problem !== false) this.close();

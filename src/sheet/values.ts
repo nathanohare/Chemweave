@@ -10,6 +10,9 @@ export class CellError {
   toString(): string { return this.code; }
 }
 
+/** The chemistry engine could not finish a request. It keeps the usual spreadsheet error code. */
+export class ChemistryEngineError extends CellError {}
+
 export const ERR = {
   div0: (detail = 'Divided by zero') => new CellError('#DIV/0!', detail),
   value: (detail = 'A value of the wrong kind') => new CellError('#VALUE!', detail),
@@ -30,6 +33,9 @@ export const ERR = {
 
 /** The error codes Excel itself knows (others are saved as #VALUE!). */
 export const EXCEL_ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#FIELD!'];
+
+/** The error codes typing gives (the ones an Excel file has a code for). */
+const TYPED_ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A'];
 
 export type Value = number | string | boolean | null | CellError;
 
@@ -73,6 +79,12 @@ export function readTyped(input: string): Typed {
   if (input === '') return { value: null };
   if (input.length > 1 && input[0] === '=') return { value: null, formula: input, format: formulaDateFormat(input) };
   if (input[0] === "'") return { value: input.slice(1) };
+  // typing an error's own code (#N/A, in any capitals) gives that error, as in Excel: only the seven codes a file can hold
+  // (the maintainer: text that only looks like one is typed with a leading ', and #SPILL! and the others stay text)
+  if (input[0] === '#') {
+    const up = input.toUpperCase();
+    if (TYPED_ERRORS.includes(up)) return { value: new CellError(up) };
+  }
   const s = input.trim();
   if (s.length > MAX_TYPED) return { value: input };
   if (NUMBER.test(s)) {
@@ -97,6 +109,18 @@ export function readTyped(input: string): Typed {
   const up = s.toUpperCase();
   if (up === 'TRUE' || up === 'FALSE') return { value: up === 'TRUE' };
   return { value: input };
+}
+
+/**
+ * Excel's automatic percent entry: a number typed into a cell already formatted as a percentage
+ * is a percentage when it is 1 or more (95 is 95%), and a fraction already below 1 (0.5 is 50%).
+ * Returns what to keep as the cell's typing (95 becomes 95%, so the formula bar shows what is meant).
+ */
+export function percentEntry(input: string, numFmt: string | undefined): string {
+  if (!numFmt || !/%/.test(numFmt.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''))) return input;
+  const s = input.trim();
+  if (!NUMBER.test(s) || /e/i.test(s) || Math.abs(Number(s)) < 1) return input;
+  return `${s}%`;
 }
 
 /** A value as a number for arithmetic (empty is 0, TRUE is 1, number-like text is read). */

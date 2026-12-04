@@ -18,6 +18,16 @@ const libraries = new Map<string, StructureLibrary>();
 
 const UNREADABLE = 'Could not read this structure (check valences).';
 
+/**
+ * A molecule's SMILES. A molfile with and/or stereo groups (V3000 MDLV30/STERACn, STERELn; the SMILES
+ * molfile writes the drawn ones) gives a CXSMILES with only its enhanced stereo, C[C@H](N)C(=O)O |&1:1|
+ * (ChemAxon's CXSMILES), so the group isn't lost to one enantiomer.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function smilesOf(mol: any, molblock: string): string {
+  return /MDLV30\/STE(?:RAC|REL)\d/.test(molblock) ? mol.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true })) : mol.get_smiles();
+}
+
 function analyzeOne(RDKit: any, molblock: string): FragmentResult {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) {
@@ -25,7 +35,7 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
     return { formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: UNREADABLE };
   }
   try {
-    const { formula, charge } = formulaFromJson(mol.get_json());
+    const { formula, charge, labeled } = formulaFromJson(mol.get_json());
     const d = JSON.parse(mol.get_descriptors());
     let props: PanelProps | undefined;
     try {
@@ -35,7 +45,8 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
       props = undefined;
     }
     // (a run of atoms too long for SMILES: formula, masses and properties without it)
-    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: tooDeep(molblock) ? '' : mol.get_smiles(), props };
+    const deep = tooDeep(molblock);
+    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: deep ? '' : smilesOf(mol, molblock), ...(labeled ? { labeled } : {}), props, ...(deep ? { tooDeep: true } : {}) };
   } finally {
     mol.delete();
   }
@@ -50,7 +61,7 @@ function smilesOne(RDKit: any, molblock: string): SmilesResult {
   }
   try {
     // (a run of atoms too long for SMILES: none, as in analyzeOne)
-    return { smiles: tooDeep(molblock) ? '' : mol.get_smiles() };
+    return { smiles: tooDeep(molblock) ? '' : smilesOf(mol, molblock) };
   } finally {
     mol.delete();
   }
@@ -116,6 +127,10 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
   } else if (m.type === 'smilesToMol') {
     if (deep(m.smiles)) return { type: 'error', id: m.id, message: TOO_DEEP };
     return { type: 'smilesToMol', id: m.id, molblock: smilesMolblock(RDKit, m.smiles) };
+  } else if (m.type === 'flatten3D') {
+    // a 3-D molfile laid out flat by the engine, its stereochemistry read from the geometry
+    if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
+    return { type: 'flatten3D', id: m.id, molblock: flatMolblock(RDKit, m.molblock, m.keepHs) };
   } else if (m.type === 'layouts') {
     // the engine's own 2-D layouts (its classic one and CoordGen's), for Clean Up to start from
     const coords: [number, number][][] = [];
@@ -125,22 +140,24 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     const g = graphOf(m.molblock);
     const ways = g && hasMacrocycle(g) ? [false] : [false, true];
     const mol = RDKit.get_mol(m.molblock, JSON.stringify({ sanitize: false, removeHs: false }));
-    if (mol && mol.is_valid()) {
-      for (const coordGen of ways) {
+    try {
+      if (mol && mol.is_valid()) for (const coordGen of ways) {
         try {
-          mol.set_new_coords(coordGen);
+          // (a layout the engine says failed left the file's own coordinates: not a layout)
+          if (mol.set_new_coords(coordGen) === false) continue;
           const lines = mol.get_molblock().split(/\r?\n/);
           const n = parseInt(lines[3].slice(0, 3), 10);
           coords.push(Array.from({ length: n }, (_, i) => [parseFloat(lines[4 + i].slice(0, 10)), -parseFloat(lines[4 + i].slice(10, 20))] as [number, number]));
         } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; /* that layout failed: use the other */ }
       }
+    } finally {
+      mol?.delete();
     }
-    mol?.delete();
     return { type: 'layouts', id: m.id, coords };
   } else if (m.type === 'molToSmiles') {
     if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
     const mol = m.loose ? RDKit.get_mol(m.molblock, JSON.stringify({ sanitize: false })) : RDKit.get_mol(m.molblock);
-    const smiles = mol && mol.is_valid() ? mol.get_smiles() : null;
+    const smiles = mol && mol.is_valid() ? smilesOf(mol, m.molblock) : null;
     mol?.delete();
     return { type: 'molToSmiles', id: m.id, smiles };
   } else if (m.type === 'namerGraph') {
@@ -185,4 +202,57 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     const ref = m.ref;
     return { type: 'common', id: m.id, results: mapBeating(m.mols, (x) => (deep(ref) || deep(x) ? null : commonPart(RDKit, ref, x))) };
   }
+}
+
+/**
+ * A 3-D molfile laid out in 2-D with its stereochemistry kept, or null when the engine can't read
+ * it or can't draw it flat with the same stereochemistry. The engine reads the configuration of
+ * each centre and double bond from the 3-D geometry, takes away the hydrogens a drawing doesn't
+ * need (an isotope-labeled one stays), lays the molecule out flat (its other atoms in their order,
+ * labels, charges and isotopes kept) and writes wedges for it. The layout is checked: the flat
+ * molfile must read back as the same stereoisomer (a trans double bond in a small ring can come out
+ * cis); the other layout is tried before giving up. The title line is the original's; the chiral
+ * flag is set when the molecule has a stereocentre and no enhanced-stereo groups, since a geometry
+ * gives one enantiomer, not a racemate.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function flatMolblock(RDKit: any, molblock: string, keepHs = false): string | null {
+  // (with keepHs the hydrogen atoms stay, so the atoms keep their numbers)
+  const keep = JSON.stringify({ removeHs: false });
+  const mol = keepHs ? RDKit.get_mol(molblock, keep) : RDKit.get_mol(molblock);
+  if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
+  try {
+    // (a hydrogen with an atom-map number, a reaction's mapped atom, stays like an isotope-labeled one)
+    if (!keepHs) try { mol.remove_hs_in_place(JSON.stringify({ removeMapped: false })); } catch { /* keep them */ }
+    const want = mol.get_smiles() as string;
+    const g = graphOf(molblock);
+    const ways = g && hasMacrocycle(g) ? [false] : [true, false];
+    for (const coordGen of ways) {
+      // (a layout that fails, or throws, leaves the 3-D coordinates: the other layout is tried)
+      let laid = false;
+      try { laid = mol.set_new_coords(coordGen) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
+      if (!laid) continue;
+      const out = mol.get_molblock() as string;
+      const back = keepHs ? RDKit.get_mol(out, keep) : RDKit.get_mol(out);
+      let same = false;
+      try { same = !!back && back.is_valid() && back.get_smiles() === want; } finally { back?.delete(); }
+      if (same) return withHeader(out, molblock, /@/.test(want));
+    }
+    return null;
+  } finally {
+    mol.delete();
+  }
+}
+
+/** A flattened molfile with the original's title, and the chiral flag set for a molecule with stereocentres (V2000 counts line, or V3000 COUNTS). */
+function withHeader(out: string, original: string, chiral: boolean): string {
+  const lines = out.split('\n');
+  lines[0] = original.replace(/\r/g, '').split('\n')[0] ?? '';
+  if (chiral && !/STERAC|STEREL/.test(out)) {
+    if (/V3000/.test(lines[3] ?? '')) {
+      const k = lines.findIndex((l) => /^M {2}V30 COUNTS /.test(l));
+      if (k >= 0) { const f = lines[k].split(/\s+/); if (f.length >= 8) { f[7] = '1'; lines[k] = f.join(' ').replace(/^M V30/, 'M  V30'); } }
+    } else if (lines[3] && lines[3].length >= 15) lines[3] = lines[3].slice(0, 12) + '  1' + lines[3].slice(15);
+  }
+  return lines.join('\n');
 }

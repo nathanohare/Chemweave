@@ -4,6 +4,8 @@
 // Office) are kept as they are, and shown through an SVG copy so they stay sharp.
 
 import { emfToSvg, emfSize } from './emf-read';
+import { startsAsSvg } from '../io/cdxml-sniff';
+import { rasterSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -87,11 +89,25 @@ export function imageFor(src: string): HTMLImageElement | null {
     cache.set(src, e);
     const entry = e;
     img.onload = () => { entry.ready = true; for (const f of listeners) f(); };
-    img.onerror = () => { entry.failed = true; };
+    img.onerror = () => { entry.failed = true; for (const f of listeners) f(); };
     const s = showableSrc(src);
     if (s) img.src = s; else entry.failed = true;
   }
   return e.ready ? e.img : null;
+}
+
+/**
+ * Wait, up to `ms`, for pictures still loading to be ready (or to fail), so a save that hands
+ * ChemDraw a PNG of each (rasterPng) has them: a picture added just before saving isn't left out.
+ */
+export function picturesDecoded(srcs: string[], ms = 5000): Promise<void> {
+  const waiting = () => srcs.some((s) => imageLoading(s));
+  if (!waiting()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let stop = () => {};
+    const timer = setTimeout(() => { stop(); resolve(); }, ms);
+    stop = onImageReady(() => { if (!waiting()) { stop(); clearTimeout(timer); resolve(); } });
+  });
 }
 
 const rasters = new Map<string, string | null>();
@@ -154,12 +170,19 @@ export function dataUrl(bytes: Uint8Array, mime: string): string {
   return `data:${mime};base64,${btoa(s)}`;
 }
 
-/** The bytes and type of a data URL. */
+/**
+ * The bytes and type of a data URL. Parameters between the type and the data (such as
+ * `;charset=utf-8`, RFC 2397) are skipped; `;base64` is the last of them when the data is base64
+ * (spaces around it allowed). The `data:` scheme is matched in any case, as URL schemes are, and
+ * the type is given in lower case, as types are case-insensitive (RFC 2045, section 5.1), so
+ * `data:IMAGE/PNG;base64,...` is the PNG picture every writer knows.
+ */
 export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array } {
-  const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(src);
+  const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/is.exec(src);
   if (!m) throw new Error('Not a data URL');
-  const mime = m[1];
-  if (m[2]) {
+  const mime = m[1].trim().toLowerCase();
+  if (!mime) throw new Error('Not a data URL');
+  if (/;\s*base64\s*$/i.test(m[2])) {
     const bin = atob(m[3]);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -196,17 +219,51 @@ export async function bitmapToPng(bytes: Uint8Array, mime: string): Promise<Uint
   }
 }
 
+/**
+ * The part of a picture left by its cropping (fractions cut off each side), as PNG: for files
+ * that can't crop a picture themselves, so what was cropped away isn't in them. Null when it can't be read.
+ */
+export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null> {
+  try {
+    const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }));
+    const sx = Math.round(bmp.width * crop.l), sy = Math.round(bmp.height * crop.t);
+    const w = Math.max(1, Math.round(bmp.width * (1 - crop.l - crop.r))), h = Math.max(1, Math.round(bmp.height * (1 - crop.t - crop.b)));
+    const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    (c.getContext('2d') as CanvasRenderingContext2D).drawImage(bmp, sx, sy, w, h, 0, 0, w, h);
+    bmp.close();
+    const blob = 'convertToBlob' in c ? await c.convertToBlob({ type: 'image/png' }) : await new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
+    return new Uint8Array(await blob.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/** Whether bytes start as a BMP: "BM", then a header whose reserved fields (bytes 6 to 9) are zero. */
+export function isBmp(b: Uint8Array): boolean {
+  return b[0] === 0x42 && b[1] === 0x4d && !b[6] && !b[7] && !b[8] && !b[9];
+}
+
+/** Whether bytes are a molfile or SD file: its fourth line is the counts line, ending V2000 or V3000. */
+export function looksLikeMolfile(b: Uint8Array): boolean {
+  const lines = new TextDecoder('latin1').decode(b.subarray(0, 1024)).split(/\r\n|\r|\n/);
+  return lines.length > 3 && /^\s*\d+\s+\d+.*V[23]000\s*$/.test(lines[3]);
+}
+
 /** A picture file's type, from its first bytes, or else from its name. Null when it isn't a picture. */
 export function pictureMime(name: string, b: Uint8Array): string | null {
   const at = (i: number, ...xs: number[]) => xs.every((x, k) => b[i + k] === x);
   if (at(0, 0x89, 0x50, 0x4e, 0x47)) return 'image/png';
   if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
-  if (at(0, 0x47, 0x49, 0x46, 0x38)) return 'image/gif';
-  if (at(0, 0x42, 0x4d)) return 'image/bmp';
+  // (the real header, GIF87a or GIF89a: a molfile's first line is a title that can start with GIF8)
+  // (a molfile first: its title line can start with GIF8 or BM)
+  const mol = (at(0, 0x47, 0x49, 0x46, 0x38) || at(0, 0x42, 0x4d)) && looksLikeMolfile(b);
+  if (!mol && at(0, 0x47, 0x49, 0x46, 0x38) && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61) return 'image/gif';
+  if (!mol && isBmp(b)) return 'image/bmp';
   if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
   // a Windows enhanced metafile: record type 1, then " EMF" 40 bytes in
   if (at(0, 1, 0, 0, 0) && at(40, 0x20, 0x45, 0x4d, 0x46)) return 'image/x-emf';
-  if (/<svg[\s>]/i.test(new TextDecoder().decode(b.subarray(0, 2000)))) return 'image/svg+xml';
+  const head = new TextDecoder().decode(b.subarray(0, 65536));
+  if (/<svg[\s>]/i.test(head.slice(0, 2000)) || startsAsSvg(head)) return 'image/svg+xml';
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 
@@ -214,19 +271,8 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    if (mime === 'image/png' && b.length >= 24) return { w: dv.getUint32(16), h: dv.getUint32(20) };
-    if (mime === 'image/gif' && b.length > 10) return { w: dv.getUint16(6, true), h: dv.getUint16(8, true) };
-    if (mime === 'image/bmp' && b.length > 26) return { w: Math.abs(dv.getInt32(18, true)), h: Math.abs(dv.getInt32(22, true)) };
-    if (mime === 'image/jpeg') {
-      let i = 2;
-      while (i + 9 < b.length) {
-        if (b[i] !== 0xff) { i++; continue; }
-        const m = b[i + 1];
-        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: dv.getUint16(i + 7), h: dv.getUint16(i + 5) };
-        if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
-        i += 2 + dv.getUint16(i + 2);
-      }
-    }
+    const raster = rasterSize(b, mime);
+    if (raster) return raster;
     if (mime === 'image/x-emf' && b.length > 40) {
       // its intended size (the frame, in hundredths of a millimetre), as pixels at 96 per inch
       const pt = emfSize(b);
@@ -294,4 +340,13 @@ export async function imagePixels(src: string): Promise<{ w: number; h: number; 
   const rgba = g.getImageData(0, 0, w, h).data;
   c.width = c.height = 0;   // (its memory freed now)
   return { w, h, rgba };
+}
+
+/** The part of a W × H picture a crop (fractions cut off each side) leaves, in whole pixels (at least one). */
+export function croppedPixels(W: number, H: number, crop?: { l: number; t: number; r: number; b: number }): { x: number; y: number; w: number; h: number } {
+  const f = (v: number | undefined) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v!)) : 0);
+  if (!crop) return { x: 0, y: 0, w: W, h: H };
+  const x = Math.min(W - 1, Math.round(f(crop.l) * W)), y = Math.min(H - 1, Math.round(f(crop.t) * H));
+  const x2 = Math.max(x + 1, Math.round((1 - f(crop.r)) * W)), y2 = Math.max(y + 1, Math.round((1 - f(crop.b)) * H));
+  return { x, y, w: Math.min(W, x2) - x, h: Math.min(H, y2) - y };
 }

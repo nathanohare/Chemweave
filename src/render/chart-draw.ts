@@ -328,7 +328,7 @@ const dashOf = (d: string | undefined): number[] => (d === 'dash' ? [6, 4] : d =
 // ---------------------------------------------------------------- the chart
 
 const SHORT_FIT: Record<FitKind, string> = {
-  linear: 'Linear', poly2: 'Poly.', poly3: 'Poly.', exp: 'Expon.', log: 'Log.', power: 'Power',
+  linear: 'Linear', poly2: 'Poly.', poly3: 'Poly.', poly4: 'Poly.', poly5: 'Poly.', poly6: 'Poly.', exp: 'Expon.', log: 'Log.', power: 'Power',
   order1: '1st order', order2: '2nd order', arrhenius: 'Arrhenius', eyring: 'Eyring', hammett: 'Hammett',
 };
 

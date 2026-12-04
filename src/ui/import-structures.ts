@@ -7,10 +7,13 @@ import { openReview, pixelsPng, type FoundPicture } from './import-review';
 import { pickDrawings, type PagePreview } from './import-pick';
 import { canReadHere, cancelPack, downloadPack, localReader, packReady, readWithAi, PACK_MB, type ReadResult } from '../recognise/reader';
 import { checkRead, type Checked, type Engine } from '../recognise/check';
-import { cleanPhoto, shrinkTo, type Pixels } from '../recognise/picture';
+import { cleanPhoto, shrinkTo, viewPixels, type PictureView, type Pixels } from '../recognise/picture';
 import { findDrawings, isProse, type Box } from '../recognise/find';
 import { aiName, aiReady, type AiPrefs } from '../ai/link';
-import { imageSize } from '../render/images';
+import { fromDataUrl, imageSize } from '../render/images';
+import { drawnPixels, isDrawnPicture } from './drawn-pixels';
+import { flipsFreely, type Shape } from '../model';
+import { shapeTurn } from '../objects';
 import type { DocStyle } from '../style';
 
 export interface ImportHost {
@@ -23,6 +26,8 @@ export interface ImportHost {
 
 /** A picture's pixels, at most `most` pixels on its longer side. */
 export async function decodePicture(bytes: Uint8Array, mime: string, most = 2000): Promise<Pixels | null> {
+  // (a drawing, SVG or EMF, is drawn rather than decoded: createImageBitmap can't take either)
+  if (isDrawnPicture(mime)) return drawnPixels(bytes, mime, most).then((p) => p && shrinkTo(p, most));
   try {
     // a big scan or photo is decoded already shrunk, away from the page (it froze the window for seconds),
     // the longer side to `most`; shrinkTo below still has the last word (a photo turned by its EXIF)
@@ -183,14 +188,44 @@ export async function importPdfDrawings(host: ImportHost, found: FoundPicture[],
   await review(host, how, picked.chosen, o);
 }
 
+/** A picture to read, with its crop and orientation when it comes from the drawing. */
+export interface PictureFile extends PictureView { name: string; bytes: Uint8Array; mime: string }
+
+/** The pictures selected in the drawing, each with its visible crop and orientation. */
+export function selectedPictures(shapes: Shape[]): PictureFile[] {
+  const pics = shapes.filter((s): s is Shape & { src: string } => s.kind === 'picture' && !!s.src);
+  return pics.map((s, i) => {
+    const flips = flipsFreely(s);
+    return {
+      name: pics.length > 1 ? `Picture ${i + 1}` : 'Selected picture',
+      ...fromDataUrl(s.src),
+      ...(s.crop ? { crop: { ...s.crop } } : {}),
+      rot: shapeTurn(s),
+      flipH: flips && s.flipH,
+      flipV: flips && s.flipV,
+    };
+  });
+}
+
+/**
+ * Read only the pixels the crop leaves visible, with the flips and rotation applied.
+ * Null when it can't be read, 'too large' when the result is too large to make.
+ */
+export async function picturePixels(p: PictureFile, decode: (bytes: Uint8Array, mime: string) => Promise<Pixels | null> = decodePicture): Promise<Pixels | 'too large' | null> {
+  const px = await decode(p.bytes, p.mime);
+  return px && (viewPixels(px, p) ?? 'too large');
+}
+
 /** File > Import > Import Structures from Picture (or Paste Picture as Structure): the pictures read, and the review screen. */
-export async function importPictureFiles(host: ImportHost, pics: { name: string; bytes: Uint8Array; mime: string }[]): Promise<void> {
+export async function importPictureFiles(host: ImportHost, pics: PictureFile[]): Promise<void> {
   if (!pics.length) return;
   const found: FoundPicture[] = [];
   host.flash(pics.length === 1 ? 'Reading the picture…' : 'Reading the pictures…');
   for (const p of pics) {
-    const px = await decodePicture(p.bytes, p.mime);
-    if (px) found.push({ where: p.name, pixels: px });
+    const px = await picturePixels(p);
+    if (px === 'too large') host.flash(`${p.name} is too large to read as it is cropped; crop it closer to the drawing.`);
+    else if (px) found.push({ where: p.name, pixels: px });
+    else if (p.mime === 'image/x-emf') host.flash(`${p.name} is a Windows metafile (EMF) whose drawing can't be shown here. Save or copy it as a PNG picture and try again.`, 8000);
     else host.flash(`${p.name} can't be read as a picture.`);
   }
   // none could be read: the message naming the file stays

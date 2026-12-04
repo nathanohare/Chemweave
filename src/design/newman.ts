@@ -12,8 +12,10 @@ import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers } from '../editor/frames';
 import { tokenize } from '../chem/labels';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
-import { elementNumber, GROUP_LIKE } from '../chem/elements';
+import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
+import { shownDescriptor } from '../chem/stereo';
+import { doubleBondGap } from '../style';
 import { OLD_RING_ARC, type EyeStyle, type NewmanLook } from './newman-prefs';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
@@ -43,6 +45,57 @@ export interface NewmanData {
   /** Where the conformation came from: the most stable, as drawn, or a turned angle. */
   source: 'stable' | 'drawn' | 'angle';
   look: NewmanLook;
+  /**
+   * The front and back atoms' elements, charges and isotopes, as on the structure (a sawhorse
+   * draws its two atoms as these). Not set (older files): both are carbon.
+   */
+  centres?: [NewmanCentre, NewmanCentre];
+}
+
+/** One of the two atoms a projection looks down the bond between. */
+export interface NewmanCentre { z: number; charge?: number; isotope?: number; radical?: 'singlet' | 'doublet' | 'triplet'; rs?: 'R' | 'S' }
+
+/**
+ * The front and back atoms of a projection (molfile atoms f and b of the structure's export,
+ * `mol` that molfile as read back, `map` its atoms' drawn ids) as the 3-D model has them: the
+ * element, charge and isotope from the molfile, so a bond to a label uses its expanded atom.
+ * The drawn atom gives the radical, and the charge and isotope when there is no molfile.
+ * Undefined when either atom can't be found.
+ */
+export function newmanCentres(
+  doc: Doc,
+  mol: { atoms: { sym: string; charge?: number; iso?: number }[] } | null,
+  map: number[],
+  f: number,
+  b: number,
+  rsOf?: (molIdx: number, atomId: number | undefined) => string | null | undefined,
+): [NewmanCentre, NewmanCentre] | undefined {
+  const one = (i: number): NewmanCentre | undefined => {
+    const id = map[i];
+    const a = id !== undefined && id >= 0 ? doc.atoms.get(id) : undefined;
+    const m = mol?.atoms[i];
+    const z = (m && elementNumber(m.sym)) ?? a?.z;
+    if (z === undefined) return undefined;
+    // (a label's charge is on its atoms in the molfile; the drawn atom's when the molfile has none)
+    const charge = m ? m.charge ?? 0 : a?.charge ?? 0;
+    // (the molfile's when there is one: a label's drawn atom can carry an isotope its expanded atom hasn't)
+    const isotope = m ? m.iso : a?.isotope;
+    const rawRs = rsOf?.(i, id !== undefined && id >= 0 ? id : undefined);
+    const rs = rawRs === 'R' || rawRs === 'S' ? rawRs : undefined;
+    return { z, ...(charge ? { charge } : {}), ...(isotope ? { isotope } : {}), ...(a?.radical ? { radical: a.radical } : {}), ...(rs ? { rs } : {}) };
+  };
+  const cf = one(f), cb = one(b);
+  return cf && cb ? [cf, cb] : undefined;
+}
+
+/** A centre as saved, with anything a file got wrong left out (an unknown element is carbon). */
+function cleanCentre(k: NewmanCentre | undefined): NewmanCentre {
+  const z = k && Number.isInteger(k.z) && k.z > 1 && SYMBOLS[k.z] ? k.z : 6;
+  const charge = k && Number.isInteger(k.charge) && Math.abs(k.charge!) <= 8 ? k.charge! : 0;
+  const isotope = k && Number.isInteger(k.isotope) && k.isotope! > 0 && k.isotope! < 400 ? k.isotope! : 0;
+  const radical = k && (k.radical === 'singlet' || k.radical === 'doublet' || k.radical === 'triplet') ? k.radical : undefined;
+  const rs = k && (k.rs === 'R' || k.rs === 'S') ? k.rs : undefined;
+  return { z, ...(charge ? { charge } : {}), ...(isotope ? { isotope } : {}), ...(radical ? { radical } : {}), ...(rs ? { rs } : {}) };
 }
 
 export interface NewmanParts { captions: number[]; arrows: number[]; shapes: number[]; atoms?: number[]; /** How much smaller than asked the labels were written to fit (1: full size). */ scale?: number }
@@ -55,7 +108,9 @@ const dir = (deg: number): Vec => ({ x: Math.sin(deg * RAD), y: -Math.cos(deg * 
 export function reversedLabel(label: string): string {
   const toks = tokenize(label);
   if (toks.length < 2 || toks.some((t) => t.kind === 'other')) return label;
-  return toks.map((t) => t.text + (t.count > 1 || t.explicit ? String(t.count) : '') + t.charge).reverse().join('');
+  // the charge stays at the end, after the whole group (CO2− → O2C−, not O2−C), as ChemDraw writes it
+  const charge = toks[toks.length - 1].charge;
+  return toks.map((t, i) => t.text + (t.count > 1 || t.explicit ? String(t.count) : '') + (i === toks.length - 1 ? '' : t.charge)).reverse().join('') + charge;
 }
 
 /** Angles the back groups are drawn at: turned by `offset` when they would sit on a front group. */
@@ -218,17 +273,36 @@ export function drawNewman(doc: Doc, m: Measure, d: NewmanData, c: Vec): NewmanP
   const { places, scale, R } = layoutNewman(d, c, L, measure);
   const bondInk = (rank: number) => (look.ranks[rank].bond ? look.ranks[rank].color : '#000000');
   const line = (a: Vec, b: Vec, color = '#000000'): number => { const id = doc.addShape({ kind: 'line', x1: a.x, y1: a.y, x2: b.x, y2: b.y, color }).id; out.shapes.push(id); return id; };
-  const bonds = new Map<NewmanPlace, number>();
+  const off = 0.5 * doubleBondGap(doc.style);
+  const drawGroupBond = (p: NewmanPlace): number[] => {
+    const color = bondInk(p.rank);
+    const ord = p.g.order === 2 || p.g.order === 3 ? p.g.order : 1;
+    if (ord === 1) return [line(p.from, p.tip, color)];
+    const dx = p.tip.x - c.x, dy = p.tip.y - c.y, dl = Math.hypot(dx, dy) || 1;
+    const u = { x: dx / dl, y: dy / dl }, n = { x: -u.y, y: u.x };
+    const r0 = p.back ? Math.sqrt(Math.max(0, R * R - off * off)) : 0;
+    const ids: number[] = [];
+    if (ord === 3) ids.push(line(p.from, p.tip, color));
+    for (const s of [-1, 1]) {
+      const start = p.back
+        ? { x: c.x + u.x * r0 + n.x * s * off, y: c.y + u.y * r0 + n.y * s * off }
+        : { x: p.from.x + n.x * s * off, y: p.from.y + n.y * s * off };
+      const tip = { x: p.tip.x + n.x * s * off, y: p.tip.y + n.y * s * off };
+      ids.push(line(start, tip, color));
+    }
+    return ids;
+  };
+  const bonds = new Map<NewmanPlace, number[]>();
   // back bonds first, from the circle out; then the circle; then the front bonds from its middle
-  for (const p of places) if (p.back) bonds.set(p, line(p.from, p.tip, bondInk(p.rank)));
+  for (const p of places) if (p.back) bonds.set(p, drawGroupBond(p));
   out.shapes.push(doc.addShape({ kind: 'oval', x1: c.x - R, y1: c.y - R, x2: c.x + R, y2: c.y + R, color: '#000000', filled: true, fillColor: '#ffffff' }).id);
-  for (const p of places) if (!p.back) bonds.set(p, line(p.from, p.tip, bondInk(p.rank)));
+  for (const p of places) if (!p.back) bonds.set(p, drawGroupBond(p));
   if (look.dot) out.shapes.push(doc.addShape({ kind: 'oval', x1: c.x - 1.6 * lw, y1: c.y - 1.6 * lw, x2: c.x + 1.6 * lw, y2: c.y + 1.6 * lw, color: '#000000', filled: true, fillColor: '#000000', lineWidth: 0 }).id);
   // the rest of a ring through the bond: an arc from one ring bond's end to the other's, bowed away from the middle
   const fTip = places.find((p) => !p.back && p.g.ring !== undefined && !p.box), bTip = places.find((p) => p.back && p.g.ring !== undefined && !p.box);
   if (fTip && bTip) {
     out.arrows.push(ringArc(doc, look, c, fTip.tip, bTip.tip));
-    if ((look.arc ?? OLD_RING_ARC).bonds) for (const p of [fTip, bTip]) doc.updateShape(bonds.get(p)!, { color: (look.arc ?? OLD_RING_ARC).color });
+    if ((look.arc ?? OLD_RING_ARC).bonds) for (const p of [fTip, bTip]) for (const id of bonds.get(p) ?? []) doc.updateShape(id, { color: (look.arc ?? OLD_RING_ARC).color });
   }
   for (const p of places) {
     if (!p.box) continue;
@@ -238,6 +312,54 @@ export function drawNewman(doc: Doc, m: Measure, d: NewmanData, c: Vec): NewmanP
     const cy = (p.box.y1 + p.box.y2 - sub) / 2;
     doc.updateCaption(cap.id, { x: cap.x + p.box.x1 - b.x1, y: cap.y + cy - (b.y1 + b.y2) / 2 });
     out.captions.push(cap.id);
+  }
+  if (look.rs && d.centres) {
+    const rs0 = cleanCentre(d.centres[0]).rs, rs1 = cleanCentre(d.centres[1]).rs;
+    const rsSize = Math.round(Math.max(5.5, 0.72 * size(scale)) * 100) / 100;
+    const placeRs = (rs: 'R' | 'S', isBack: boolean, avoidBoxes: Box[]) => {
+      const text = `(${shownDescriptor(rs)})`;
+      const runs = [{ text, italic: true, size: rsSize, ...(tx?.font ? { font: tx.font } : {}) }];
+      const cap = doc.addCaption({ x: 0, y: 0, runs, justify: 'left', chem: false });
+      const cb = m.captionBox(cap);
+      const cw = cb.x2 > cb.x1 ? cb.x2 - cb.x1 : text.length * 0.56 * rsSize;
+      const ch = cb.y2 > cb.y1 ? cb.y2 - cb.y1 : rsSize;
+      const gapTo = (q: Vec, o: Vec) => Math.hypot(Math.max(Math.abs(o.x - q.x) - cw / 2, 0), Math.max(Math.abs(o.y - q.y) - ch / 2, 0));
+      const segs = places.filter((p) => isBack || !p.back).map((p): [Vec, Vec] => [p.from, p.tip]);
+      const toSeg = (q: Vec, [a, b]: [Vec, Vec]) => {
+        let dist = Infinity;
+        for (let i = 0; i <= 12; i++) dist = Math.min(dist, gapTo(q, { x: a.x + ((b.x - a.x) * i) / 12, y: a.y + ((b.y - a.y) * i) / 12 }));
+        return dist;
+      };
+      const radii = isBack ? [R + 0.38 * L, R + 0.52 * L, R + 0.68 * L] : [0.46 * R, 0.54 * R, 0.38 * R];
+      let best = { x: c.x, y: c.y + (isBack ? R + 0.45 * L : 0.48 * R) }, bestScore = -Infinity;
+      for (const r of radii) for (let deg = 0; deg < 360; deg += 10) {
+        const q = { x: c.x + r * Math.sin(deg * RAD), y: c.y - r * Math.cos(deg * RAD) };
+        let sc = segs.length ? Math.min(...segs.map((sg) => toSeg(q, sg))) : L;
+        if (!isBack) {
+          const cornerR = Math.hypot(Math.abs(q.x - c.x) + cw / 2, Math.abs(q.y - c.y) + ch / 2);
+          sc = Math.min(sc, R - cornerR + 0.08 * L);
+        } else {
+          const innerR = Math.hypot(Math.max(Math.abs(q.x - c.x) - cw / 2, 0), Math.max(Math.abs(q.y - c.y) - ch / 2, 0));
+          sc = Math.min(sc, innerR - R);
+        }
+        for (const bx of avoidBoxes) {
+          sc = Math.min(sc, Math.hypot(Math.max(bx.x1 - (q.x + cw / 2), q.x - cw / 2 - bx.x2, 0), Math.max(bx.y1 - (q.y + ch / 2), q.y - ch / 2 - bx.y2, 0)));
+        }
+        // Slight preference for bottom-center inside the circle, and upper/side gaps outside
+        const pref = isBack ? -0.01 * Math.abs(((deg - 60 + 540) % 360) - 180) / 180 * L : -0.015 * Math.abs(deg - 180) / 180 * L;
+        const total = Math.min(sc, 0.16 * L) + 0.15 * sc + pref - (isBack ? 0.04 * (r - R) : 0);
+        if (total > bestScore + 1e-6) { bestScore = total; best = q; }
+      }
+      doc.updateCaption(cap.id, {
+        x: cap.x + (best.x - cw / 2) - (cb.x2 > cb.x1 ? cb.x1 : 0),
+        y: cap.y + best.y - (cb.y2 > cb.y1 ? (cb.y1 + cb.y2) / 2 : -0.35 * ch),
+      });
+      out.captions.push(cap.id);
+      avoidBoxes.push({ x1: best.x - cw / 2, y1: best.y - ch / 2, x2: best.x + cw / 2, y2: best.y + ch / 2 });
+    };
+    const avoidBoxes: Box[] = places.map((p) => p.box).filter((b): b is Box => b !== null);
+    if (rs0) placeRs(rs0, false, avoidBoxes);
+    if (rs1) placeRs(rs1, true, avoidBoxes);
   }
   out.scale = scale;
   return out;
@@ -305,8 +427,18 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
   const ends: { ring: boolean; front: boolean; at: Vec }[] = [];
   /** Each group's bond (from its atom to the group) and about half the width of its name. */
   const tips: { from: Vec; at: Vec; box: Box | null }[] = [];
-  const centre = (z0: number) => doc.addAtom(page(sawView(0, 0, z0)).x, page(sawView(0, 0, z0)).y, 6, look.rs ? { showStereo: true } : {});
-  const cf = centre(0), cbk = centre(sep);
+  // each atom as the structure's (an O or N of a C–O or C–N bond stays O or N; review #412)
+  // every hydrogen on either atom is drawn as one of its groups, so an atom other than carbon is
+  // labelled with its bare symbol, which has no hydrogens of its own (nitromethane's N+ is not NH+,
+  // a sulfoxide's S is not SH: the groups' bonds are all drawn single)
+  const centre = (z0: number, saved?: NewmanCentre) => {
+    const k = cleanCentre(saved);
+    return doc.addAtom(page(sawView(0, 0, z0)).x, page(sawView(0, 0, z0)).y, k.z, {
+      ...(look.rs ? { showStereo: true } : {}), ...(k.z !== 6 ? { label: SYMBOLS[k.z] } : {}),
+      ...(k.charge ? { charge: k.charge } : {}), ...(k.isotope ? { isotope: k.isotope } : {}), ...(k.radical ? { radical: k.radical } : {}),
+    });
+  };
+  const cf = centre(0, d.centres?.[0]), cbk = centre(sep, d.centres?.[1]);
   out.atoms!.push(cf.id, cbk.id);
   doc.addBond(cf.id, cbk.id);
   const side = (gs: NewmanGroup[], atom: number, z0: number, dz: number, turn: number, isFront: boolean) => {
@@ -337,7 +469,8 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       });
       out.atoms!.push(a.id);
       const display = marks?.wedge === i ? 'wedge' : marks?.hash === i ? 'hashWedge' : 'solid';
-      doc.addBond(atom, a.id, 1, display, rl.bond && !ring ? { color: rl.color } : {});
+      const bondOrder = g.order === 2 || g.order === 3 ? g.order : 1;
+      doc.addBond(atom, a.id, bondOrder, bondOrder === 1 ? display : 'solid', rl.bond && !ring ? { color: rl.color } : {});
       if (ring) ends.push({ ring: true, front: isFront, at: p });
       {
         // about the box its name fills: it starts on the atom and runs away from the bond
@@ -358,7 +491,10 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
     const gapTo = (q: Vec, o: Vec) => Math.hypot(Math.max(Math.abs(o.x - q.x) - w / 2, 0), Math.max(Math.abs(o.y - q.y) - h / 2, 0));
     const toSeg = (q: Vec, [m, n]: [Vec, Vec]) => { let d = Infinity; for (let i = 0; i <= 12; i++) d = Math.min(d, gapTo(q, { x: m.x + ((n.x - m.x) * i) / 12, y: m.y + ((n.y - m.y) * i) / 12 })); return d; };
     const taken: Vec[] = [];
-    for (const atom of [cf, cbk]) {
+    const [ atom0, atom1 ] = [cf, cbk];
+    [atom0, atom1].forEach((atom, idx) => {
+      const savedRs = d.centres ? cleanCentre(d.centres[idx]).rs : undefined;
+      if (d.centres && !savedRs && !d.link) return;
       let best = { x: atom.x, y: atom.y + 0.6 * L }, score = -Infinity;
       for (const r of [0.5 * L, 0.65 * L, 0.8 * L, 0.95 * L, 1.1 * L]) for (let deg = 0; deg < 360; deg += 10) {
         const q = { x: atom.x + r * Math.sin(deg * RAD), y: atom.y - r * Math.cos(deg * RAD) };
@@ -370,8 +506,17 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
         if (sc > score + 1e-6) { score = sc; best = q; }
       }
       taken.push(best);
-      doc.updateAtom(atom.id, { stereoLabel: { text: '', dx: best.x - atom.x - w / 2, dy: best.y - atom.y + 0.36 * size, size, italic: true } });
-    }
+      doc.updateAtom(atom.id, {
+        stereoLabel: {
+          text: savedRs ? `(${shownDescriptor(savedRs)})` : '',
+          dx: best.x - atom.x - w / 2,
+          dy: best.y - atom.y + 0.36 * size,
+          size,
+          italic: true,
+          ...(savedRs ? { manual: true } : {}),
+        },
+      });
+    });
   }
   const f = ends.find((e) => e.front), b = ends.find((e) => !e.front);
   if (f && b) out.arrows.push(ringArc(doc, look, c, f.at, b.at));

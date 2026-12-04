@@ -9,6 +9,8 @@ class Kv {
   async get(k: string) { return (this.m.get(k)?.v as string) ?? null; }
   async put(k: string, v: unknown, o?: { metadata?: unknown }) { this.m.set(k, { v, meta: o?.metadata }); }
   async getWithMetadata(k: string) { const e = this.m.get(k); return { value: e?.v ?? null, metadata: e?.meta ?? null }; }
+  async delete(k: string) { this.m.delete(k); }
+  async list(o: { prefix?: string; limit?: number } = {}) { return { keys: [...this.m.keys()].filter((k) => k.startsWith(o.prefix ?? '')).sort().slice(0, o.limit ?? 1000).map((name) => ({ name })) }; }
 }
 
 let calls: { url: string; body: Record<string, unknown> }[];

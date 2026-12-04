@@ -111,7 +111,8 @@ export const isAtomSymbol = (s: Shape | undefined): s is Shape =>
 export function pairOwner(doc: Doc, pair: Shape): number | null {
   const c = shapeCentre(pair);
   let best: number | null = null, bestD = 0.7 * doc.style.bondLength;
-  for (const a of doc.atoms.values()) { const d = dist(a, c); if (d < bestD) { bestD = d; best = a.id; } }
+  // (a multicentre point or a point of attachment is not an atom, so it has no lone pairs of its own)
+  for (const a of doc.atoms.values()) { if (a.multi || a.attach) continue; const d = dist(a, c); if (d < bestD) { bestD = d; best = a.id; } }
   return best;
 }
 
@@ -308,7 +309,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
     const pc = shapeCentre(pair);
     const d = owner !== null ? norm(sub(pc, doc.atoms.get(owner)!)) : norm(sub(c1, pc));
     // just outside the dots (or the circled charge)
-    const size = Math.max(pair.x2 - pair.x1, pair.y2 - pair.y1);
+    const size = Math.max(Math.abs(pair.x2 - pair.x1), Math.abs(pair.y2 - pair.y1));
     tail = add(pc, mul(d, arrowGaps.start !== null ? size / 2 + arrowGaps.start : Math.max(0.09 * L, size / 2 + 0.05 * L)));
     lean = d;
   }
@@ -695,7 +696,8 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec): PushEnd {
     const p1 = doc.atoms.get(b.a1)!, p2 = doc.atoms.get(b.a2)!;
     const midB = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
     const d = dist(midB, p);
-    if (d < 0.3 * L && (best.kind !== 'atom' || d < bestD)) { bestD = d; best = { kind: 'bond', id: b.id }; }
+    // (the nearest bond: one found later replaces an earlier one only when it is nearer)
+    if (d < 0.3 * L && (best.kind === 'point' || d < bestD)) { bestD = d; best = { kind: 'bond', id: b.id }; }
   }
   return best.kind === 'point' ? gapAt(doc, p) ?? best : best;
 }
@@ -752,7 +754,7 @@ export function endPointToward(doc: Doc, m: Measure, e: PushEnd, toward: Vec, en
     const owner = pairOwner(doc, pair);
     const pc = shapeCentre(pair);
     const d = owner !== null ? norm(sub(pc, doc.atoms.get(owner)!)) : norm(sub(toward, pc));
-    const size = Math.max(pair.x2 - pair.x1, pair.y2 - pair.y1);
+    const size = Math.max(Math.abs(pair.x2 - pair.x1), Math.abs(pair.y2 - pair.y1));
     return add(pc, mul(d, arrowGaps.start !== null ? size / 2 + arrowGaps.start : Math.max(0.09 * L, size / 2 + 0.05 * L)));
   }
   if (e.kind === 'atom') {

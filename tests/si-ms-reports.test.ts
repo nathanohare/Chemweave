@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { aligned, chooseMatch, differsMessage, foundIsFromReport, headerColumns, listingFailed, parseReportText, peaksNear, readReport, reportListing, updateFound, xlsxRows, type ReportData } from '../src/si/ms-reports';
+import { zipSync, strToU8 } from 'fflate';
+import { aligned, chooseMatch, differsMessage, foundIsFromReport, headerColumns, listingFailed, parseReportText, peaksNear, readReport, ReportReadError, reportListing, updateFound, xlsxRows, type ReportData } from '../src/si/ms-reports';
 import type { Peak } from '../src/si/chem';
 import { printKind } from '../src/si/spectra';
 
@@ -76,6 +77,58 @@ describe('reading report files as SI Assistant does', () => {
   it('Excel cells are read as written', () => {
     const bytes = new Uint8Array(readFileSync(join(DIR, 'shared.xlsx')));
     expect(xlsxRows(bytes)[0][0]).toEqual(['Made-up peak list', '']);
+  });
+
+  // tiny stored sheets whose sizes are then rewritten in the zip's central directory (offset 20:
+  // the packed size, which a stored entry is copied by; 24: the unpacked size)
+  const sheetXml = strToU8('<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>1</t></is></c></row></sheetData></worksheet>');
+  const storedSheets = (n: number, sizes?: { packed?: number; unpacked?: number }): Uint8Array => {
+    const parts: Record<string, Uint8Array> = {};
+    for (let i = 1; i <= n; i++) parts[`xl/worksheets/sheet${i}.xml`] = sheetXml;
+    const zip = zipSync(parts, { level: 0 });
+    if (!sizes) return zip;
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    let patched = 0;
+    for (let o = 0; o + 46 <= zip.length; o++) {
+      if (view.getUint32(o, true) !== 0x02014b50) continue;
+      if (sizes.packed !== undefined) view.setUint32(o + 20, sizes.packed, true);
+      if (sizes.unpacked !== undefined) view.setUint32(o + 24, sizes.unpacked, true);
+      patched++;
+    }
+    expect(patched).toBe(n);
+    return zip;
+  };
+  const MB = 1024 * 1024;
+
+  it('an Excel file whose sheets together state more than 1 GB unpacked is refused before unpacking', () => {
+    // six sheets of 190 MB each: each under the 200 MB a part may be, but 1140 MB together
+    expect(() => xlsxRows(storedSheets(6, { unpacked: 190 * MB }))).toThrow(ReportReadError);
+    // the same sheets stating their real sizes are read
+    expect(xlsxRows(storedSheets(6)).length).toBe(6);
+  });
+
+  it('stored sheets are measured by the bytes they are copied by, not their stated unpacked size', () => {
+    // stated as 0 unpacked, but each copied by its 190 MB packed size: 1140 MB together
+    expect(() => xlsxRows(storedSheets(6, { packed: 190 * MB, unpacked: 0 }))).toThrow(ReportReadError);
+    // one sheet stated as 0 unpacked and 210 MB packed: over the 200 MB a part may be
+    expect(() => xlsxRows(storedSheets(1, { packed: 210 * MB, unpacked: 0 }))).toThrow(ReportReadError);
+  });
+
+  it('a sheet stating more than 200 MB is refused before any earlier sheet is unpacked (outside review of #921)', () => {
+    // sheet1 deflated, with its first block made invalid (block type 11: RFC 1951, 3.2.3), so
+    // unpacking it fails; sheet2 stored, stating 210 MB unpacked. The size is seen first.
+    const zip = zipSync({ 'xl/worksheets/sheet1.xml': [sheetXml, { level: 6 }], 'xl/worksheets/sheet2.xml': [sheetXml, { level: 0 }] });
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    expect(view.getUint32(0, true)).toBe(0x04034b50);
+    zip[30 + view.getUint16(26, true) + view.getUint16(28, true)] = 0x07;
+    let patched = 0;
+    for (let o = 0; o + 46 <= zip.length; o++) {
+      if (view.getUint32(o, true) !== 0x02014b50) continue;
+      const name = new TextDecoder().decode(zip.subarray(o + 46, o + 46 + view.getUint16(o + 28, true)));
+      if (name.endsWith('sheet2.xml')) { view.setUint32(o + 24, 210 * MB, true); patched++; }
+    }
+    expect(patched).toBe(1);
+    expect(() => xlsxRows(zip)).toThrow(ReportReadError);
   });
 });
 

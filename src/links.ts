@@ -202,13 +202,43 @@ export function slideOfLink(link: string): number | null {
 
 /** Links to slides by their place (as read from a file) made into links to their ids here. */
 export function slideIdLinks<T>(contents: T, ids: number[]): T {
-  const json = JSON.stringify(contents);
-  if (!json.includes('"#slide-n=')) return contents;
-  return JSON.parse(json.replace(/"#slide-n=(\d+)"/g, (all, i) => (ids[Number(i)] !== undefined ? `"#slide=${ids[Number(i)]}"` : all)));
+  return relinkValues(contents, (v) => {
+    const i = /^#slide-n=(\d+)$/.exec(v)?.[1];
+    return i !== undefined && ids[Number(i)] !== undefined ? `#slide=${ids[Number(i)]}` : null;
+  }) as T;
+}
+
+/**
+ * A value with each link in it that `fix` changes changed, copied only where something changed.
+ * Only links are looked at (a `link`, and a zoom's `to`): text that happens to read "#slide=3"
+ * stays as it was typed.
+ */
+export function relinkValues(v: unknown, fix: (link: string) => string | null, key = ''): unknown {
+  if (typeof v === 'string') return (key === 'link' || key === 'to') && v.startsWith('#slide') ? fix(v) ?? v : v;
+  if (!v || typeof v !== 'object') return v;
+  if (Array.isArray(v)) {
+    let out: unknown[] | null = null;
+    v.forEach((x, i) => { const y = relinkValues(x, fix); if (y !== x) (out ??= v.slice())[i] = y; });
+    return out ?? v;
+  }
+  let out: Record<string, unknown> | null = null;
+  for (const [k, x] of Object.entries(v)) { const y = relinkValues(x, fix, k); if (y !== x) (out ??= { ...(v as Record<string, unknown>) })[k] = y; }
+  return out ?? v;
 }
 
 /** The slide-show jumps PowerPoint has without naming a slide. */
 export const SHOW_JUMPS: Record<string, string> = { '#first': 'First slide', '#last': 'Last slide', '#next': 'Next slide', '#prev': 'Previous slide', '#return': 'Last slide viewed', '#end': 'End show' };
+
+/**
+ * The slide a show jump leads to when the show isn't playing (index of `count` slides, `at` showing),
+ * or null for the jumps that only mean something in a show: #end has no show to end, and #return
+ * has no slides viewed before to go back to.
+ */
+export function jumpOutsideShow(place: string, at: number, count: number): number | null {
+  if (!(place in SHOW_JUMPS) || place === '#end' || place === '#return') return null;
+  const i = place === '#first' ? 0 : place === '#last' ? count - 1 : place === '#next' ? at + 1 : at - 1;
+  return Math.max(0, Math.min(count - 1, i));
+}
 
 /**
  * The show's own places that PowerPoint has no action for: every slide as pictures to pick

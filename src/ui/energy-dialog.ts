@@ -1,29 +1,54 @@
-// Insert ▸ Energy Diagram… (and Edit Energy Diagram…): a table with a row for each species
-// along the reaction coordinate and a pair of columns (name, energy) for each pathway, then how
-// the diagram looks. Names are rich text, as in the MO Diagram window: digits of formulas drop as
-// typed, and the bar (or Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+= and Ctrl+Shift+=) makes words bold, italic,
-// underlined, sub- or superscript (a compound's bold number, 3a); _ and ^ still work when pasted.
+// Insert ▸ Energy Diagram… (and Edit Energy Diagram…): an Interactive Reaction Coordinate Studio
+// with direct vertical level dragging on the live diagram stage, ghost + state insertion along the
+// reaction coordinate, click-two-states ΔG span brackets, a selected-state inspector bar, and a
+// collapsible Bulk Table drawer with multi-row TSV/CSV paste.
 
 import { dialogChanged, markDialogChanged } from './outside-click';
 import { FONT_GROUPS } from '../fonts';
-import { bracketText, labelFromParts, labelParts, largestBarrier, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyBracket, type EnergyDash, type EnergyData, type EnergyLook, type EnergyPath, type EnergyPoint, type LabelPart, type GeomLook, type GeomView } from '../design/energy';
+import {
+  bracketText,
+  energyLevelAt,
+  energyPlotGeometry,
+  energyPreviewTransform,
+  energySpanAt,
+  joinDash,
+  labelFromParts,
+  labelParts,
+  xFracAtX,
+  ENERGY_DEFAULTS,
+  ENERGY_PRESETS,
+  PATH_COLOURS,
+  type EnergyBracket,
+  type EnergyDash,
+  type EnergyData,
+  type EnergyGapPoint,
+  type EnergyLook,
+  type EnergyPath,
+  type EnergyPlotGeometry,
+  type EnergyPoint,
+  type EnergyPreviewTransform,
+  type GeomLook,
+  type GeomView,
+  type LabelPart,
+} from '../design/energy';
 import { askGeomView } from './geom-view-dialog';
-import { HARTREE, pickEnergy, readQmOutput, speciesName, type QmAtom, type QmResult } from '../chem/qm-output';
+import { HARTREE, isExcitedEnergy, pickEnergy, readQmOutput, speciesName, type QmAtom, type QmResult } from '../chem/qm-output';
 import { qmBonds, skeletonMolfile } from '../chem/qm-bonds';
 import type { Contents } from '../model';
 import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
 import { ask } from './ask';
+import { bindSizeInputs } from './size-units';
 
-/** How the last diagram looked, so a new one starts the same way. */
-let lastLook: Pick<EnergyData, 'style' | 'values' | 'digits' | 'axis' | 'barrier' | 'overall' | 'quantity' | 'unit'> = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol' };
+/** How the last diagram was styled, so a new one starts the same way. */
+let lastLook: Pick<EnergyData, 'style' | 'values' | 'digits' | 'axis' | 'yLabel' | 'xLabel' | 'barrier' | 'overall' | 'quantity' | 'unit'> = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol' };
 
 /** A cell of the table: what is typed, and what came from a Gaussian or ORCA file. */
 interface Cell { label: string; rich?: LabelPart[]; g: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView }
 
 /** Drawing a species' structure from the window: in the drawing area, from the clipboard, from a name or SMILES, and a small picture of one. */
 export interface EnergyStructureHooks {
-  /** Draw or edit it in the drawing area (the window waits); null when cancelled. */
+  /** Draw or edit it in the drawing area (the window waits); null when canceled. */
   edit(contents: Contents | null, title: string): Promise<Contents | null>;
   /** The structure on the clipboard, or a reason there is none. */
   paste(): Promise<Contents | { error: string }>;
@@ -38,7 +63,22 @@ export function energyKind(quantity: string): 'G' | 'H' | 'E' {
   return /^ΔG/.test(quantity) ? 'G' : /^ΔH/.test(quantity) ? 'H' : 'E';
 }
 
-/** The File geometries choice as the diagram's settings: none, 3-D in a look, or 2-D. */
+/**
+ * A number as typed in the window, or null: a minus written − or – counts, a decimal comma
+ * ("1,5" is 1.5), and thousands written with commas or spaces beside a decimal point ("1,234.5",
+ * "1 234.5"; and "1.234,5" or "1 234,5" with a decimal comma).
+ */
+export function energyNumber(t: string): number | null {
+  let s = t.trim().replace(/[−–]/g, '-').replace(/(\d)[ \u00a0\u202f](?=\d{3}(?!\d))/g, '$1');
+  const comma = s.lastIndexOf(','), point = s.lastIndexOf('.');
+  if (comma >= 0 && point >= 0) s = point > comma ? s.replace(/,/g, '') : s.replace(/\./g, '').replace(',', '.');
+  else if ((s.match(/,/g) ?? []).length > 1) s = s.replace(/,/g, '');
+  else s = s.replace(',', '.');
+  const v = parseFloat(s);
+  return s && isFinite(v) ? v : null;
+}
+
+/** The File geometries choice as the diagram's settings: none, 3-D in a style, or 2-D. */
 function structuresOf(v: string): Pick<EnergyData, 'structures' | 'look3d'> {
   if (v === '2d') return { structures: '2d' };
   if (!v.startsWith('3d')) return { structures: false };
@@ -47,6 +87,11 @@ function structuresOf(v: string): Pick<EnergyData, 'structures' | 'look3d'> {
 }
 
 const dashOf = (v: string): { dash?: EnergyDash } => (v === 'solid' || v === 'dashed' || v === 'dotted' ? { dash: v } : {});
+const DASH_OPTIONS: readonly [EnergyDash, string][] = [
+  ['solid', 'Solid line'],
+  ['dashed', 'Dashed line'],
+  ['dotted', 'Dotted line'],
+];
 
 /** The 2-D layout of a geometry's drawn atoms, by the chemistry engine (null: it could not). */
 export type LayoutFn = (molblock: string) => Promise<[number, number][] | null>;
@@ -62,66 +107,152 @@ export async function flatFor(geom: QmAtom[], label: string, layout: LayoutFn): 
   return out;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const svgEl = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}): SVGElementTagNameMap[K] => {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+};
+
 /** How the window works, behind the "i" by its title. */
-const HELP = 'Each row is a species along the reaction coordinate; each pathway has its own name, energy and structure columns. Leave an energy empty where a pathway has no species. Mark transition states with ‡ (TS1‡). Click a Structure cell to draw, paste, or type a name or SMILES. Position sets spacing along the axis (empty = even). Drag a row\'s handle to reorder.';
+const HELP = 'Drag any state bar up or down on the plot to adjust its energy (hold Shift for 0.1 steps), or click + between states to insert a species. Mark transition states with ‡. Click + Structure to draw, paste, or enter a name or SMILES, or open Bulk Table to edit all rows at once or paste columns from a spreadsheet.';
 
 /** Ask for a diagram: a new one (from a preset), or `editing` with its numbers to change. */
 export function askEnergy(editing: EnergyData | null, size: { w: number; h: number }, preview?: (d: EnergyData, canvas: HTMLCanvasElement) => void, layout?: LayoutFn, structure?: EnergyStructureHooks): Promise<EnergyData | null> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
-    d.className = 'ask energy-dialog';
+    d.className = 'ask energy-dialog dlg-hero energy-studio';
     d.setAttribute('aria-label', 'Energy diagram');
     const form = document.createElement('form');
     form.method = 'dialog';
-    form.innerHTML = `<h2>${editing ? 'Edit Energy Diagram' : 'Energy Diagram'} <span class="energy-info" tabindex="0" role="img" aria-label="${HELP}" title="${HELP}"><svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="7" cy="7" r="5.9"/><path d="M7 6.2v3.9" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="4.1" r=".85" fill="currentColor" stroke="none"/></svg></span></h2>
-      <label class="ask-row"${editing ? ' hidden' : ''}><span>Start from <span class="energy-info energy-blurb" tabindex="0" role="img"><svg viewBox="0 0 14 14" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="7" cy="7" r="5.9"/><path d="M7 6.2v3.9" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="4.1" r=".85" fill="currentColor" stroke="none"/></svg></span></span><select name="preset"></select></label>
-      <canvas class="energy-preview" aria-label="Preview of the diagram" role="img"></canvas>
-      <div class="mo-bar energy-bar" role="toolbar" aria-label="Name formatting">
-        <button type="button" class="mo-fmt" data-look="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button><button type="button" class="mo-fmt" data-look="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button><button type="button" class="mo-fmt" data-look="underline" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button><span class="mo-bar-gap"></span><button type="button" class="mo-fmt" data-fmt="sub" title="Subscript (Ctrl+=)" aria-label="Subscript">X<sub>2</sub></button><button type="button" class="mo-fmt" data-fmt="sup" title="Superscript (Ctrl+Shift+=)" aria-label="Superscript">X<sup>2</sup></button>
+    form.innerHTML = `<div class="dlg-hero-head">
+        <h2>${editing ? 'Edit Energy Diagram' : 'Energy Diagram'} <span class="energy-info" tabindex="0" role="img" aria-label="${HELP}" title="${HELP}"><svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="7" cy="7" r="5.9"/><path d="M7 6.2v3.9" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="4.1" r=".85" fill="currentColor" stroke="none"/></svg></span></h2>
+        <label class="ask-row"${editing ? ' hidden' : ''}><span>Start from <span class="energy-info energy-blurb" tabindex="0" role="img"><svg viewBox="0 0 14 14" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="7" cy="7" r="5.9"/><path d="M7 6.2v3.9" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="4.1" r=".85" fill="currentColor" stroke="none"/></svg></span></span><select name="preset"></select></label>
+        <button type="button" data-act="import" title="Read energies, transition states, level of theory and geometries from Gaussian or ORCA output files into the active pathway">Import Gaussian/ORCA…</button>
+        <input type="file" name="qm" multiple accept=".log,.out,.txt" hidden />
+        <button type="button" class="energy-drawer-btn" data-act="toggle-table" aria-expanded="false" title="Show or hide the full species table for bulk editing and spreadsheet paste">▦ Bulk Table</button>
       </div>
-      <div class="energy-table-wrap"><table class="energy-table"><thead></thead><tbody></tbody></table></div>
-      <p class="energy-rows"><button type="button" data-act="row" title="Another species along the reaction coordinate">+ Species</button>
-        <button type="button" data-act="path" title="Another pathway drawn on the same diagram, in its own color">+ Pathway</button>
-        <button type="button" data-act="ddagger" title="Put a double dagger (‡) at the end of the species name you were last in, for a transition state">‡</button>
-        <button type="button" data-act="import" title="Read energies, transition states, the level of theory and geometries from Gaussian or ORCA output files, into the pathway you were last in">Import Gaussian/ORCA…</button>
-        <input type="file" name="qm" multiple accept=".log,.out,.txt" hidden /></p>
-      <p class="muted small energy-import-note" hidden></p>
-      <div class="energy-brackets"><span class="energy-brackets-title">Brackets</span><ul class="energy-bracket-list"></ul>
-        <button type="button" data-act="bracket" title="A double arrow between any two species, labeled with the change (ΔG‡ up to a transition state, else ΔG)">+ Bracket</button></div>
-      <label class="ask-row"><span>Axis</span><span class="energy-pair"><select name="quantity" title="With energies read from files: ΔG uses the free energies, ΔH the enthalpies, E and ΔE the electronic energies"><option>ΔG</option><option>ΔG°</option><option>ΔH</option><option>E</option><option>ΔE</option></select>
-        <select name="unit"><option>kcal/mol</option><option>kJ/mol</option><option>eV</option></select></span></label>
-      <label class="ask-row"><span>Joined by</span><select name="style"><option value="levels">Levels and dashed lines</option><option value="curve">A smooth curve</option></select></label>
-      <label class="ask-row"><span>Decimal places</span><span class="energy-pair"><input name="digits" type="number" min="0" max="3" /></span></label>
-      <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="60" step="any" aria-label="Width" /> × <input name="h" type="number" min="40" step="any" aria-label="Height" /> pt</span></label>
-      <details class="energy-format"><summary>Format: text, lines, axes and background</summary>
-        <div class="energy-format-grid">
-          <label><span>Font</span><select name="f-font"></select></label>
-          <label title="Species names, and the key"><span>Names</span><span><input name="f-labelSize" type="number" min="0" step="0.5" placeholder="auto" /> pt</span></label>
-          <label title="Energies, brackets and overall changes"><span>Energies</span><span><input name="f-valueSize" type="number" min="0" step="0.5" placeholder="auto" /> pt</span></label>
-          <label><span>Axis titles</span><span><input name="f-axisSize" type="number" min="0" step="0.5" placeholder="auto" /> pt</span></label>
-          <label title="The bold line for each species"><span>Levels</span><span><input name="f-levelWidth" type="number" min="0" step="0.1" placeholder="auto" /> pt</span></label>
-          <label title="The lines or curves joining the levels"><span>Joining lines</span><span><input name="f-joinWidth" type="number" min="0" step="0.1" placeholder="auto" /> pt</span></label>
-          <label><span>Axes</span><span><input name="f-axisWidth" type="number" min="0" step="0.1" placeholder="auto" /> pt <input name="f-axisColor" type="color" value="#000000" aria-label="Axis color" /></span></label>
-          <label class="wide"><span>Side title</span><input name="f-yTitle" placeholder="as the axis says (ΔG, kcal/mol)" /></label>
-          <label class="wide"><span>Bottom title</span><input name="f-xTitle" placeholder="Reaction coordinate" /></label>
-          <label><span>Background</span><span><input name="f-back" type="checkbox" aria-label="Fill the background" /> <input name="f-background" type="color" value="#f2f2f2" aria-label="Background color" /></span></label>
-          <label><span>Border</span><span><input name="f-bord" type="checkbox" aria-label="Border round it" /> <input name="f-border" type="color" value="#000000" aria-label="Border color" /> <input name="f-borderWidth" type="number" min="0" step="0.1" placeholder="auto" aria-label="Border width" /> pt</span></label>
+      <div class="dlg-periph-bar">
+        <label class="ask-row"><span>Axis</span><span class="energy-pair"><select name="quantity" aria-label="Axis quantity" title="With energies read from files: ΔG uses free energies, ΔH enthalpies, E and ΔE electronic energies"><option>ΔG</option><option>ΔG°</option><option>ΔH</option><option>E</option><option>ΔE</option></select>
+          <select name="unit" aria-label="Energy unit"><option>kcal/mol</option><option>kJ/mol</option><option>eV</option></select></span></label>
+        <div class="ask-row energy-join-group" role="group" aria-label="Joined by">
+          <span>Joined by</span>
+          <span class="energy-seg">
+            <button type="button" class="energy-seg-btn" data-join="curve" aria-pressed="false" title="Join states with a smooth curve">∿ Smooth Curve</button>
+            <button type="button" class="energy-seg-btn" data-join="levels" aria-pressed="true" title="Draw flat levels joined by dashed lines">— - — Levels</button>
+          </span>
+          <select name="style" hidden aria-label="Joining style"><option value="levels">Levels and dashed lines</option><option value="curve">A smooth curve</option></select>
         </div>
-        <p class="ask-buttons"><button type="button" data-act="format-reset" title="Clear all of these: text and lines follow the drawing style again">Use Drawing Style</button></p>
-      </details>
-      <label class="ask-row ask-check"><input name="values" type="checkbox" /><span>Show the energies</span></label>
-      <label class="ask-row ask-check"><input name="axis" type="checkbox" /><span>Axis with its title, and "Reaction coordinate" along the bottom</span></label>
-      <label class="ask-row ask-check"><input name="barrier" type="checkbox" /><span>Mark the largest barrier on each pathway (ΔG‡)</span></label>
-      <label class="ask-row ask-check"><input name="overall" type="checkbox" /><span>Mark the overall change on each pathway (ΔG), first species to last</span></label>
-      <label class="ask-row"><span>File geometries</span><select name="structures" title="The geometries read from Gaussian or ORCA files, beside their levels (structures drawn in the Structure column always show)"><option value="">None</option><option value="3d">3-D, balls and sticks</option><option value="3d-stick">3-D, sticks</option><option value="3d-fill">3-D, space-filling</option><option value="3d-wire">3-D, lines</option><option value="2d">2-D structures</option></select></label>
-      <label class="ask-row"><span>Place structures</span><select name="place"><option value="above">Above each level</option><option value="auto">Above peaks, below valleys</option><option value="below">Below each level</option></select></label>
-      <label class="ask-row ask-check"><input name="distances" type="checkbox" /><span>Bond distances on transition states (the bonds being made and broken, Å)</span></label>
-      <label class="ask-row"><span>Level of theory</span><input name="theory" placeholder="e.g. B3LYP-D3(BJ)/def2-TZVP, SMD(THF)" /></label>
+        <label class="ask-row ask-check" title="Show numerical energy on each state"><input name="values" type="checkbox" /><span>Values</span></label>
+        <label class="ask-row ask-check" title="Show vertical axis and reaction coordinate"><input name="axis" type="checkbox" /><span>Axes</span></label>
+        <label class="ask-row ask-check" title="Show Y-axis label"><input name="yLabel" type="checkbox" /><span>Y-axis label</span></label>
+        <label class="ask-row ask-check" title="Show X-axis label"><input name="xLabel" type="checkbox" /><span>X-axis label</span></label>
+        <label class="ask-row ask-check" title="Mark the largest activation barrier on each pathway"><input name="barrier" type="checkbox" /><span>Max ΔG‡</span></label>
+        <label class="ask-row ask-check" title="Mark the overall change from first state to last"><input name="overall" type="checkbox" /><span>Overall ΔG</span></label>
+        <button type="button" class="energy-tool-btn" data-act="span-mode" aria-pressed="false" title="Click two states on the diagram to add an energy span arrow between them">📏 + ΔG Span</button>
+        <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="60" step="any" aria-label="Width" /> × <input name="h" type="number" min="40" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
+        <button type="button" class="energy-drawer-btn" data-act="toggle-style" aria-expanded="false" title="Decimals, molecular geometries, level of theory, fonts, colors and line widths">⚙ Style</button>
+      </div>
+      <div class="dlg-periph-opts energy-style-pop" hidden>
+        <details class="energy-advanced" open>
+          <summary>Structures and formatting</summary>
+          <div class="energy-style-top">
+            <label class="ask-row"><span>Decimals</span><span class="energy-pair"><input name="digits" type="number" min="0" max="3" /></span></label>
+            <label class="ask-row"><span>File geometries</span><select name="structures" title="Geometries read from Gaussian or ORCA files, drawn beside their levels (structures drawn in Structure always show)"><option value="">None</option><option value="3d">3-D, balls and sticks</option><option value="3d-stick">3-D, sticks</option><option value="3d-fill">3-D, space-filling</option><option value="3d-wire">3-D, lines</option><option value="2d">2-D structures</option></select></label>
+            <label class="ask-row"><span>Place structures</span><select name="place"><option value="above">Above each level</option><option value="auto">Above peaks, below valleys</option><option value="below">Below each level</option></select></label>
+            <label class="ask-row ask-check"><input name="distances" type="checkbox" /><span>Bond distances on transition states (Å)</span></label>
+            <label class="ask-row energy-theory-row"><span>Level of theory</span><input name="theory" placeholder="e.g. B3LYP-D3(BJ)/def2-TZVP, SMD(THF)" /></label>
+          </div>
+          <details class="energy-format" open><summary>Format: text, lines, axes and background</summary>
+            <div class="energy-format-grid">
+              <label><span>Font</span><select name="f-font"></select></label>
+              <label title="Species names and pathway legend"><span>Names</span><span><input name="f-labelSize" type="number" min="0" step="0.5" placeholder="auto" /> pt</span></label>
+              <label title="Energies, brackets and overall changes"><span>Energies</span><span><input name="f-valueSize" type="number" min="0" step="0.5" placeholder="auto" /> pt</span></label>
+              <label><span>Axis titles</span><span><input name="f-axisSize" type="number" min="0" step="0.5" placeholder="auto" /> pt</span></label>
+              <label title="Bold horizontal line for each species"><span>Levels</span><span><input name="f-levelWidth" type="number" min="0" step="0.1" placeholder="auto" /> pt</span></label>
+              <label title="Lines or curves joining levels"><span>Joining lines</span><span><input name="f-joinWidth" type="number" min="0" step="0.1" placeholder="auto" /> pt</span></label>
+              <label><span>Axes</span><span><input name="f-axisWidth" type="number" min="0" step="0.1" placeholder="auto" /> pt <input name="f-axisColor" type="color" value="#000000" aria-label="Axis color" /></span></label>
+              <label class="wide"><span>Y-axis label</span><input name="f-yTitle" placeholder="as the axis says (ΔG, kcal/mol)" /></label>
+              <label class="wide"><span>X-axis label</span><input name="f-xTitle" placeholder="Reaction coordinate" /></label>
+              <label><span>Background</span><span><input name="f-back" type="checkbox" aria-label="Fill the background" /> <input name="f-background" type="color" value="#f2f2f2" aria-label="Background color" /></span></label>
+              <label><span>Border</span><span><input name="f-bord" type="checkbox" aria-label="Draw border" /> <input name="f-border" type="color" value="#000000" aria-label="Border color" /> <input name="f-borderWidth" type="number" min="0" step="0.1" placeholder="auto" aria-label="Border width" /> pt</span></label>
+            </div>
+            <p class="ask-buttons"><button type="button" data-act="format-reset" title="Clear custom sizes, colors and titles so text and lines follow the drawing style">Use Drawing Style</button></p>
+          </details>
+        </details>
+      </div>
+      <div class="energy-stage">
+        <div class="energy-path-bar">
+          <div class="energy-path-pills" role="group" aria-label="Reaction pathways"></div>
+          <div class="energy-path-active-cfg"></div>
+        </div>
+        <div class="energy-canvas-wrap">
+          <canvas class="energy-preview hero-preview-canvas" aria-label="Preview of the diagram" role="img"></canvas>
+          <svg class="energy-stage-overlay" aria-label="Interactive reaction coordinate plot"></svg>
+          <div class="energy-stage-banner" hidden role="status"></div>
+        </div>
+        <div class="energy-span-chips" hidden></div>
+      </div>
+      <div class="energy-inspector" role="region" aria-label="Selected state inspector">
+        <div class="energy-insp-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%">
+          <div class="energy-insp-nav" style="flex:0 0 auto">
+            <button type="button" class="energy-nav-btn" data-act="prev-state" aria-label="Previous state" title="Select previous state">◀</button>
+            <span class="energy-state-badge">State 1 of 3</span>
+            <button type="button" class="energy-nav-btn" data-act="next-state" aria-label="Next state" title="Select next state">▶</button>
+          </div>
+          <div class="energy-insp-name-wrap" style="display:inline-flex;align-items:center;gap:6px;flex:1 1 220px;min-width:180px">
+            <span class="energy-insp-label">Species</span>
+            <div class="energy-insp-name-slot" style="flex:1 1 110px;min-width:90px"></div>
+            <div class="mo-bar energy-bar" role="toolbar" aria-label="Name formatting" style="display:inline-flex;align-items:center;gap:2px;flex:0 0 auto">
+              <button type="button" class="mo-fmt" data-look="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button><button type="button" class="mo-fmt" data-look="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button><button type="button" class="mo-fmt" data-look="underline" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button><span class="mo-bar-gap"></span><button type="button" class="mo-fmt" data-fmt="sub" title="Subscript (Ctrl+=)" aria-label="Subscript">X<sub>2</sub></button><button type="button" class="mo-fmt" data-fmt="sup" title="Superscript (Ctrl+Shift+=)" aria-label="Superscript">X<sup>2</sup></button>
+            </div>
+          </div>
+        </div>
+        <div class="energy-insp-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;width:100%">
+          <label class="energy-insp-field" style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto"><span>Energy</span><input name="sel-energy" type="text" inputmode="decimal" class="energy-num" aria-label="Selected species energy" placeholder="—" /></label>
+          <button type="button" class="energy-ts-btn" data-act="ddagger" style="flex:0 0 auto" aria-pressed="false" title="Mark or unmark the selected species as a transition state (‡)">‡ Transition State</button>
+          <div class="energy-insp-struct" style="flex:0 0 auto"${structure ? '' : ' hidden'}></div>
+          <label class="energy-insp-field energy-insp-x" style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto" title="Custom spacing along reaction coordinate"><span>X</span><input name="sel-x" type="text" inputmode="decimal" class="energy-num energy-x" placeholder="auto" aria-label="Selected species coordinate position" title="Custom spacing along reaction coordinate" /></label>
+          <div class="energy-insp-actions" style="display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;margin-left:auto">
+            <button type="button" data-act="row" title="Append a species at the end of the reaction coordinate">+ Species</button>
+            <button type="button" class="energy-del-state" data-act="del-state" aria-label="Remove selected species" title="Remove this species">🗑</button>
+          </div>
+        </div>
+      </div>
+      <div class="energy-table-drawer" hidden>
+        <div class="energy-table-wrap"><table class="energy-table"><thead></thead><tbody></tbody></table></div>
+      </div>
+      <p class="muted small energy-import-note" hidden></p>
+      <p class="muted small energy-unit-note" hidden></p>
       <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">${editing ? 'Redraw' : 'Insert'}</button></p>`;
+
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
     const table = $<HTMLTableElement>('.energy-table');
+    const tableDrawer = $<HTMLElement>('.energy-table-drawer');
+    const toggleTableBtn = $<HTMLButtonElement>('[data-act=toggle-table]');
+    const stylePop = $<HTMLElement>('.energy-style-pop');
+    const toggleStyleBtn = $<HTMLButtonElement>('[data-act=toggle-style]');
+    const spanModeBtn = $<HTMLButtonElement>('[data-act=span-mode]');
+    const stageWrap = $<HTMLElement>('.energy-canvas-wrap');
+    const canvas = $<HTMLCanvasElement>('.energy-preview');
+    const svgOverlay = $<SVGSVGElement>('.energy-stage-overlay');
+    const stageBanner = $<HTMLElement>('.energy-stage-banner');
+    const spanChips = $<HTMLElement>('.energy-span-chips');
+    const pathPillsWrap = $<HTMLElement>('.energy-path-pills');
+    const pathActiveCfg = $<HTMLElement>('.energy-path-active-cfg');
+    const stateBadge = $<HTMLElement>('.energy-state-badge');
+    const prevStateBtn = $<HTMLButtonElement>('[data-act=prev-state]');
+    const nextStateBtn = $<HTMLButtonElement>('[data-act=next-state]');
+    const inspNameSlot = $<HTMLElement>('.energy-insp-name-slot');
+    const selEnergyInput = $<HTMLInputElement>('input[name=sel-energy]');
+    const selXInput = $<HTMLInputElement>('input[name=sel-x]');
+    const ddaggerBtn = $<HTMLButtonElement>('[data-act=ddagger]');
+    const inspStructWrap = $<HTMLElement>('.energy-insp-struct');
+    const delStateBtn = $<HTMLButtonElement>('[data-act=del-state]');
+    const styleSel = $<HTMLSelectElement>('select[name=style]');
+    const currentStyle = (): EnergyData['style'] => (styleSel.value === 'curve' ? 'curve' : 'levels');
+
     let paths: { name: string; nameRich?: LabelPart[]; color: string; dash?: EnergyDash }[] = [];
-    // ---- names: rich text fields (species and pathways); the bar works on the one being typed in
     const fields = new WeakMap<Element, RichField>();
     let active: RichField | null = null;
     const bar = $<HTMLElement>('.energy-bar');
@@ -132,20 +263,42 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-look]')) b.setAttribute('aria-pressed', String(!!r?.hasLook(b.dataset.look as 'bold')));
       for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-fmt]')) b.setAttribute('aria-pressed', String(!!r?.state(b.dataset.fmt as 'sub')));
     };
-    // (a field's change redraws the preview, as typing in the form does)
+
+    let redraw = (): void => {};
+    let renderOverlay = (): void => {};
+    let syncInspector = (): void => {};
+    let syncPathBar = (): void => {};
+    let renderSpanChips = (): void => {};
+    let relayoutSoon = (): void => {};
+    let syncingMirror = false;
+
     const changed = () => form.dispatchEvent(new Event('input'));
-    /** A name's field: its words as drawn (bold, italic, positions), with formulas' digits dropping as typed. */
-    const nameField = (text: string, rich: LabelPart[] | undefined, label: string, placeholder = '') => {
-      const f: RichField = new RichField(labelParts(text, rich), { label, placeholder, looks: true, chem: () => true, done: () => changed(), onState: (x) => { if (x === active) showState(); changed(); },
-        // Enter in a name presses Insert (Redraw), as it does in the window's other boxes
-        keys: (e) => { if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return false; changed(); form.requestSubmit(); return true; } });
+
+    const nameField = (text: string, rich: LabelPart[] | undefined, label: string, placeholder = '', onSync?: (f: RichField) => void) => {
+      let ready = false;
+      const f: RichField = new RichField(labelParts(text, rich), {
+        label,
+        placeholder,
+        looks: true,
+        chem: () => true,
+        done: () => { if (!ready) return; onSync?.(f); changed(); relayoutSoon(); },
+        onState: (x) => { if (!ready) return; if (x === active) showState(); onSync?.(x); changed(); relayoutSoon(); },
+        keys: (e) => {
+          if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return false;
+          onSync?.(f);
+          changed();
+          form.requestSubmit();
+          return true;
+        },
+      });
+      ready = true;
       f.el.classList.add('mo-rich', 'energy-rich');
       f.el.addEventListener('focus', () => { active = f; showState(); });
       f.el.addEventListener('blur', () => setTimeout(showState));
       fields.set(f.el, f);
       return f;
     };
-    /** What a name's field holds: its text as the drawing reads it, and its looks (ends trimmed). */
+
     const nameOf = (el: Element | null, was: { label: string; rich?: LabelPart[] }): { label: string; rich?: LabelPart[] } => {
       const f = el ? fields.get(el) : undefined;
       if (!f) return was;
@@ -153,47 +306,186 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (parts.length) { parts[0].text = parts[0].text.replace(/^\s+/, ''); parts[parts.length - 1].text = parts[parts.length - 1].text.replace(/\s+$/, ''); }
       return labelFromParts(parts.filter((p) => p.text));
     };
-    // pressing a button keeps the caret where it is
+
     bar.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-look]')) b.addEventListener('click', () => { typing()?.toggleLook(b.dataset.look as 'bold' | 'italic' | 'underline'); showState(); changed(); });
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-fmt]')) b.addEventListener('click', () => { typing()?.toggle(b.dataset.fmt as 'sub' | 'sup'); showState(); changed(); });
+
+    const num = energyNumber;
     let brackets: EnergyBracket[] = editing?.brackets ? editing.brackets.map((b) => ({ ...b })) : [];
+    let barrierX: number | undefined = editing?.barrierX;
+    let overallX: number | undefined = editing?.overallX;
     let rows: Cell[][] = [];
-    /** Each row's place along the reaction coordinate, as typed ('' to space it evenly). */
     let xs: string[] = (editing?.xs ?? []).map((v) => (typeof v === 'number' ? String(v) : ''));
 
-    /** Read what is typed back into paths and rows (before the table is redrawn). */
-    const read = () => {
-      paths = paths.map((p, j) => {
-        const n = nameOf(table.querySelector(`thead [data-p="${j}"]`), { label: p.name, rich: p.nameRich });
-        return {
-        name: n.label, ...(n.rich ? { nameRich: n.rich } : {}),
-        color: table.querySelector<HTMLInputElement>(`thead input[data-c="${j}"]`)?.value ?? p.color,
-        ...dashOf(table.querySelector<HTMLSelectElement>(`thead select[data-d="${j}"]`)?.value ?? p.dash ?? ''),
-        };
-      });
-      xs = [...table.tBodies[0].rows].map((tr) => tr.querySelector<HTMLInputElement>('input[data-x]')?.value ?? '');
-      rows = [...table.tBodies[0].rows].map((tr, i) => paths.map((_, j) => {
-        const gi = tr.querySelector<HTMLInputElement>(`input[data-g="${j}"]`);
-        const was = rows[i]?.[j];
-        const n = nameOf(tr.querySelector(`[data-l="${j}"]`), { label: was?.label ?? '', rich: was?.rich });
-        const cell: Cell = { label: n.label, ...(n.rich ? { rich: n.rich } : {}), g: gi?.value ?? '' };
-        if (was?.geom) cell.geom = was.geom;
-        if (was?.ehs) cell.ehs = was.ehs;
-        if (was?.flat) cell.flat = was.flat;
-        if (was?.drawn) cell.drawn = was.drawn;
-        if (was?.view) cell.view = was.view;
-        // an energy typed over is the one wanted, not the file's
-        if (was?.eh !== undefined && gi && gi.value === gi.dataset.v) cell.eh = was.eh;
-        return cell;
-      }));
+    let dragFrom: number | null = null;
+    const flatTs = new WeakMap<object, boolean>();
+    let lastName: { i: number; j: number } | null = null;
+    let lastJ = 0;
+    let activeCol = 0;
+    let spanMode = false;
+    let spanFrom: number | null = null;
+
+    const clampSelection = () => {
+      if (!paths.length) lastJ = 0;
+      else lastJ = Math.max(0, Math.min(lastJ, paths.length - 1));
+      if (!rows.length) activeCol = 0;
+      else activeCol = Math.max(0, Math.min(activeCol, rows.length - 1));
     };
-    /** A species' Structure cell: a picture of its structure (or + Draw), with a menu to draw, paste, name, use the file's or remove it. */
+
+    // Inspector species RichField (mounted once so focus stays smooth while typing)
+    const selNameField = nameField('', undefined, 'Selected species name', 'Species', (f) => {
+      if (syncingMirror) return;
+      syncingMirror = true;
+      try {
+        clampSelection();
+        const tblEl = table.tBodies[0]?.rows[activeCol]?.querySelector<HTMLElement>(`[data-l="${lastJ}"]`);
+        const tblField = tblEl ? fields.get(tblEl) : undefined;
+        if (tblField && document.activeElement !== tblField.el) tblField.setParts(f.parts());
+        const n = nameOf(f.el, { label: rows[activeCol]?.[lastJ]?.label ?? '', rich: rows[activeCol]?.[lastJ]?.rich });
+        if (rows[activeCol]?.[lastJ]) {
+          rows[activeCol][lastJ].label = n.label;
+          if (n.rich) rows[activeCol][lastJ].rich = n.rich; else delete rows[activeCol][lastJ].rich;
+        }
+        const isTs = /‡/.test(n.label);
+        ddaggerBtn.setAttribute('aria-pressed', String(isTs));
+        ddaggerBtn.classList.toggle('active', isTs);
+        renderSpanChips();
+        renderOverlay();
+      } finally {
+        syncingMirror = false;
+      }
+    });
+    selNameField.el.classList.add('energy-sel-name');
+    inspNameSlot.append(selNameField.el);
+
+    // Active pathway RichField in pathway bar
+    const activePathField = nameField('', undefined, 'Active pathway name', 'Route name (optional)', (f) => {
+      if (syncingMirror) return;
+      syncingMirror = true;
+      try {
+        clampSelection();
+        const tblEl = table.querySelector<HTMLElement>(`thead [data-p="${lastJ}"]`);
+        const tblField = tblEl ? fields.get(tblEl) : undefined;
+        if (tblField && document.activeElement !== tblField.el) tblField.setParts(f.parts());
+        const n = nameOf(f.el, { label: paths[lastJ]?.name ?? '', rich: paths[lastJ]?.nameRich });
+        if (paths[lastJ]) {
+          paths[lastJ].name = n.label;
+          if (n.rich) paths[lastJ].nameRich = n.rich; else delete paths[lastJ].nameRich;
+        }
+        const pill = pathPillsWrap.querySelector<HTMLElement>(`[data-path-pill="${lastJ}"] .energy-path-pill-text`);
+        if (pill) pill.textContent = n.label || (paths.length > 1 ? `Route ${lastJ + 1}` : 'Main Route');
+        renderSpanChips();
+        renderOverlay();
+      } finally {
+        syncingMirror = false;
+      }
+    });
+    activePathField.el.classList.add('energy-path-rich');
+
+    const activePathColor = Object.assign(document.createElement('input'), { type: 'color', value: '#000000', className: 'energy-path-color' });
+    activePathColor.setAttribute('aria-label', 'Active pathway color');
+    const activePathDash = document.createElement('select');
+    activePathDash.className = 'energy-path-dash';
+    activePathDash.setAttribute('aria-label', 'Active pathway line style');
+    activePathDash.title = 'How species on this pathway are joined';
+    for (const [v, t] of DASH_OPTIONS) activePathDash.append(new Option(t, v));
+    const activePathDel = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', className: 'energy-path-del', title: 'Remove this pathway' });
+    activePathDel.setAttribute('aria-label', 'Remove active pathway');
+    pathActiveCfg.append(activePathField.el, activePathColor, activePathDash, activePathDel);
+
+    activePathColor.addEventListener('input', () => {
+      clampSelection();
+      if (!paths[lastJ]) return;
+      paths[lastJ].color = activePathColor.value;
+      const tc = table.querySelector<HTMLInputElement>(`thead input[data-c="${lastJ}"]`);
+      if (tc) tc.value = activePathColor.value;
+      const dot = pathPillsWrap.querySelector<HTMLElement>(`[data-path-pill="${lastJ}"] .energy-path-dot`);
+      if (dot) dot.style.background = activePathColor.value;
+      renderOverlay();
+      redraw();
+    });
+
+    activePathDash.addEventListener('change', () => {
+      clampSelection();
+      if (!paths[lastJ]) return;
+      const td = table.querySelector<HTMLSelectElement>(`thead select[data-d="${lastJ}"]`);
+      if (td) {
+        td.value = activePathDash.value;
+        td.dataset.custom = '1';
+      }
+      const next = dashOf(activePathDash.value);
+      if (next.dash) paths[lastJ].dash = next.dash; else delete paths[lastJ].dash;
+      renderOverlay();
+      redraw();
+    });
+
+    const removePathway = (j: number) => {
+      read();
+      if (paths.length <= 1) return;
+      paths.splice(j, 1);
+      for (const r of rows) r.splice(j, 1);
+      lastJ = lastJ === j ? 0 : lastJ > j ? lastJ - 1 : lastJ;
+      if (lastName) lastName = lastName.j === j ? null : { ...lastName, j: lastName.j > j ? lastName.j - 1 : lastName.j };
+      brackets = brackets.filter((b) => b.path !== j).map((b) => (b.path > j ? { ...b, path: b.path - 1 } : b));
+      draw();
+      redraw();
+    };
+    activePathDel.addEventListener('click', () => removePathway(lastJ));
+
+    /** Read what is typed back into paths and rows (table + any unsynced inspector edits). */
+    const read = () => {
+      if (table.tBodies[0]?.rows.length) {
+        paths = paths.map((p, j) => {
+          const n = nameOf(table.querySelector(`thead [data-p="${j}"]`), { label: p.name, rich: p.nameRich });
+          const dashSel = table.querySelector<HTMLSelectElement>(`thead select[data-d="${j}"]`);
+          const explicitDash = dashSel ? (dashSel.dataset.custom === '1' ? dashOf(dashSel.value) : {}) : (p.dash ? { dash: p.dash } : {});
+          return {
+            name: n.label,
+            ...(n.rich ? { nameRich: n.rich } : {}),
+            color: table.querySelector<HTMLInputElement>(`thead input[data-c="${j}"]`)?.value ?? p.color,
+            ...explicitDash,
+          };
+        });
+        xs = [...table.tBodies[0].rows].map((tr) => tr.querySelector<HTMLInputElement>('input[data-x]')?.value ?? '');
+        rows = [...table.tBodies[0].rows].map((tr, i) => paths.map((_, j) => {
+          const gi = tr.querySelector<HTMLInputElement>(`input[data-g="${j}"]`);
+          const was = rows[i]?.[j];
+          const n = nameOf(tr.querySelector(`[data-l="${j}"]`), { label: was?.label ?? '', rich: was?.rich });
+          const cell: Cell = { label: n.label, ...(n.rich ? { rich: n.rich } : {}), g: gi?.value ?? '' };
+          if (was?.geom) cell.geom = was.geom;
+          if (was?.ehs) cell.ehs = was.ehs;
+          if (was?.flat) cell.flat = was.flat;
+          if (was?.drawn) cell.drawn = was.drawn;
+          if (was?.view) cell.view = was.view;
+          // an energy typed over is the one wanted, not the file's
+          if (was?.eh !== undefined && gi && gi.value === gi.dataset.v) cell.eh = was.eh;
+          return cell;
+        }));
+      }
+      clampSelection();
+      if (selEnergyInput.dataset.synced !== undefined && selEnergyInput.value !== selEnergyInput.dataset.synced && rows[activeCol]?.[lastJ]) {
+        rows[activeCol][lastJ].g = selEnergyInput.value;
+        delete rows[activeCol][lastJ].eh;
+        selEnergyInput.dataset.synced = selEnergyInput.value;
+        const gi = table.tBodies[0]?.rows[activeCol]?.querySelector<HTMLInputElement>(`input[data-g="${lastJ}"]`);
+        if (gi) gi.value = selEnergyInput.value;
+      }
+      if (selXInput.dataset.synced !== undefined && selXInput.value !== selXInput.dataset.synced && activeCol < xs.length) {
+        xs[activeCol] = selXInput.value;
+        selXInput.dataset.synced = selXInput.value;
+        const xi = table.tBodies[0]?.rows[activeCol]?.querySelector<HTMLInputElement>('input[data-x]');
+        if (xi) xi.value = selXInput.value;
+      }
+    };
+
+    /** A species' Structure button: drawn thumbnail, file geometry badge, or + Structure, with full menu. */
     const structureCell = (i: number, j: number): HTMLButtonElement => {
       const c = rows[i]?.[j];
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'energy-structure';
+      b.dataset.s = String(j);
       const who = c?.label || `species ${i + 1}`;
       if (c?.drawn?.atoms.length) {
         const pic = document.createElement('canvas');
@@ -203,13 +495,16 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         b.title = `The structure drawn for ${who}: click to edit, paste over or remove it`;
         b.setAttribute('aria-label', `Structure for ${who}`);
       } else if (c?.geom?.length) {
-        b.textContent = 'from file';
+        const is2d = c.view?.style ? c.view.style === '2d' : $<HTMLSelectElement>('select[name=structures]').value === '2d';
+        b.textContent = is2d ? '2D File Geom' : '3D File Geom';
         b.classList.add('es-file');
-        b.title = `${who} has the geometry read from its file: click to draw a structure in its place`;
+        b.title = `${who} has the geometry read from its file: click to edit view or draw a structure in its place`;
+        b.setAttribute('aria-label', `Structure for ${who}`);
       } else {
-        b.textContent = '+ Draw';
+        b.textContent = '+ Structure';
         b.classList.add('es-empty');
-        b.title = `Draw a structure for ${who}, shown by its level`;
+        b.title = `Draw, paste or look up a structure for ${who}`;
+        b.setAttribute('aria-label', `Structure for ${who}`);
       }
       const set = (drawn: Contents | null) => {
         read();
@@ -226,17 +521,14 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         d.close();
         const got = await structure!.edit(rows[i]?.[j]?.drawn ?? null, `Structure for ${who} (Energy Diagram)`);
         d.showModal();
-        // (closed for a moment to draw the structure: what was changed before still counts)
         if (was || got) markDialogChanged(d);
         if (got) set(got);
       };
-      // how the file's geometry is drawn: its look, the angle, parts hidden or faded; or none
       const viewIt = async () => {
         read();
         const cell = rows[i]?.[j];
         if (!cell?.geom?.length) return;
         const sv = $<HTMLSelectElement>('select[name=structures]').value;
-        // the look the diagram gives it now, so the one marked in the window is the one shown
         const look = (sv === '2d' ? '2d' : sv.startsWith('3d-') ? sv.slice(3) : 'ball') as GeomLook | '2d';
         const was = dialogChanged(d);
         d.close();
@@ -247,13 +539,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         if (got === 'remove') { delete cell.geom; delete cell.flat; delete cell.view; }
         else {
           cell.view = got.view;
-          // the look and hydrogens for every species (each keeps its own angle and parts)
-          if (got.all) for (const c of rows.flat()) if (c !== cell && c.geom?.length) {
-            const own: GeomView = { ...c.view };
+          if (got.all) for (const colCell of rows.flat()) if (colCell !== cell && colCell.geom?.length) {
+            const own: GeomView = { ...colCell.view };
             for (const key of ['style', 'hydrogens', 'fade'] as const) { if (got.view[key] !== undefined) (own as Record<string, unknown>)[key] = got.view[key]; else delete own[key]; }
-            c.view = own;
+            colCell.view = own;
           }
-          // the diagram shows file geometries once a species has a look of its own
           const st = $<HTMLSelectElement>('select[name=structures]');
           if (!st.value) st.value = got.view.style === '2d' ? '2d' : '3d';
         }
@@ -269,7 +559,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           [has ? 'Edit Structure…' : 'Draw Structure…', () => void editIt()],
           ['Paste Structure', async () => { const got = await structure!.paste(); if ('error' in got) note(got.error); else set(got); }],
           ['From Name or SMILES…', async () => {
-            // (a window of the program's own: the system's prompt() isn't there in the desktop app)
             const typed = await ask('From Name or SMILES', [{ name: 'text', label: `Name, SMILES or CAS number for ${who}`, value: '' }], { ok: 'Draw', note: `A name, SMILES or CAS number for ${who}.` });
             const text = typed?.text.trim();
             if (!text) return;
@@ -279,7 +568,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           ...(rows[i]?.[j]?.geom ? [['Use the File\'s Geometry', () => set(null), has] as [string, () => void, boolean]] : []),
           ...(rows[i]?.[j]?.geom?.length ? [['Geometry View…', () => void viewIt(), !has] as [string, () => void, boolean]] : []),
           null,
-          // each takes away only what its name says: a species with both a drawn structure and a file's geometry keeps the other (as Geometry View's Remove Geometry does)
           ...(rows[i]?.[j]?.geom ? [['Remove Geometry', () => { read(); const cell = rows[i]?.[j]; if (cell) { delete cell.geom; delete cell.flat; delete cell.view; } draw(); redraw(); }, true] as [string, () => void, boolean]] : []),
           ...(has ? [['Remove Structure', () => { read(); const cell = rows[i]?.[j]; if (cell) delete cell.drawn; draw(); redraw(); }, true] as [string, () => void, boolean]] : []),
         ]);
@@ -287,7 +575,23 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       b.addEventListener('contextmenu', (e) => { e.preventDefault(); b.click(); });
       return b;
     };
+
+    const removeSpeciesAt = (i: number) => {
+      read();
+      if (rows.length <= 2) return;
+      rows.splice(i, 1);
+      xs.splice(i, 1);
+      if (lastName) lastName = lastName.i === i ? null : { ...lastName, i: lastName.i > i ? lastName.i - 1 : lastName.i };
+      if (activeCol >= rows.length) activeCol = rows.length - 1;
+      else if (activeCol > i) activeCol--;
+      if (spanFrom !== null) spanFrom = spanFrom === i ? null : spanFrom > i ? spanFrom - 1 : spanFrom;
+      brackets = brackets.filter((b) => b.from !== i && b.to !== i).map((b) => ({ ...b, from: b.from > i ? b.from - 1 : b.from, to: b.to > i ? b.to - 1 : b.to }));
+      draw();
+      redraw();
+    };
+
     const draw = () => {
+      clampSelection();
       const head = table.tHead!;
       head.innerHTML = '';
       const tr1 = head.insertRow(), tr2 = head.insertRow();
@@ -296,25 +600,34 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       paths.forEach((p, j) => {
         const th = document.createElement('th');
         th.colSpan = structure ? 3 : 2;
-        const name = nameField(p.name, p.nameRich, `Pathway ${j + 1} name`, paths.length > 1 ? `pathway ${j + 1}` : 'pathway (optional)').el;
+        const pField = nameField(p.name, p.nameRich, `Pathway ${j + 1} name`, paths.length > 1 ? `pathway ${j + 1}` : 'pathway (optional)', (f) => {
+          if (syncingMirror || j !== lastJ) return;
+          syncingMirror = true;
+          try {
+            if (document.activeElement !== activePathField.el) activePathField.setParts(f.parts());
+            const pill = pathPillsWrap.querySelector<HTMLElement>(`[data-path-pill="${j}"] .energy-path-pill-text`);
+            if (pill) pill.textContent = f.text().trim() || (paths.length > 1 ? `Route ${j + 1}` : 'Main Route');
+          } finally {
+            syncingMirror = false;
+          }
+        });
+        const name = pField.el;
         name.dataset.p = String(j);
         const col = Object.assign(document.createElement('input'), { type: 'color', value: p.color });
         col.dataset.c = String(j);
         col.setAttribute('aria-label', `Pathway ${j + 1} color`);
         const dash = document.createElement('select');
         dash.dataset.d = String(j);
+        dash.dataset.custom = p.dash ? '1' : '0';
         dash.setAttribute('aria-label', `Pathway ${j + 1} line style`);
         dash.title = 'How its species are joined';
-        for (const [v, t] of [['', 'Usual lines'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']]) dash.append(new Option(t, v));
-        dash.value = p.dash ?? '';
+        for (const [v, t] of DASH_OPTIONS) dash.append(new Option(t, v));
+        dash.value = p.dash ?? joinDash({ style: currentStyle() }, p);
+        dash.addEventListener('change', () => { dash.dataset.custom = '1'; });
         th.append(name, col, dash);
         if (paths.length > 1) {
           const del = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', title: 'Remove this pathway' });
-          del.addEventListener('click', () => {
-            read(); paths.splice(j, 1); for (const r of rows) r.splice(j, 1);
-            brackets = brackets.filter((b) => b.path !== j).map((b) => (b.path > j ? { ...b, path: b.path - 1 } : b));
-            draw();
-          });
+          del.addEventListener('click', () => removePathway(j));
           th.append(del);
         }
         tr1.append(th);
@@ -324,7 +637,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       body.innerHTML = '';
       rows.forEach((r, i) => {
         const tr = body.insertRow();
-        // dragged by its handle to another place along the reaction coordinate
         const grip = Object.assign(document.createElement('span'), { textContent: '⋮⋮', title: 'Drag to move this species along the reaction coordinate', className: 'energy-grip' });
         tr.insertCell().append(grip);
         const xi = Object.assign(document.createElement('input'), { value: xs[i] ?? '', inputMode: 'decimal', placeholder: 'auto', className: 'energy-num energy-x' });
@@ -340,17 +652,33 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           read();
           const [moved] = rows.splice(dragFrom, 1);
           rows.splice(i, 0, moved);
-          // brackets follow their species
+          while (xs.length < rows.length) xs.push('');
+          const [mx] = xs.splice(dragFrom, 1);
+          xs.splice(i, 0, mx);
           const was = Array.from({ length: rows.length }, (_, k) => k);
           const [w] = was.splice(dragFrom, 1);
           was.splice(i, 0, w);
           brackets = brackets.map((b) => ({ ...b, from: was.indexOf(b.from), to: was.indexOf(b.to) }));
+          if (lastName) lastName = { ...lastName, i: was.indexOf(lastName.i) };
+          activeCol = was.indexOf(activeCol);
           dragFrom = null;
           draw();
           redraw();
         });
         paths.forEach((_, j) => {
-          const l = nameField(r[j]?.label ?? '', r[j]?.rich, `Species ${i + 1}, pathway ${j + 1}`).el;
+          const cellField = nameField(r[j]?.label ?? '', r[j]?.rich, `Species ${i + 1}, pathway ${j + 1}`, '', (f) => {
+            if (syncingMirror || i !== activeCol || j !== lastJ) return;
+            syncingMirror = true;
+            try {
+              if (document.activeElement !== selNameField.el) selNameField.setParts(f.parts());
+              const isTs = /‡/.test(f.text());
+              ddaggerBtn.setAttribute('aria-pressed', String(isTs));
+              ddaggerBtn.classList.toggle('active', isTs);
+            } finally {
+              syncingMirror = false;
+            }
+          });
+          const l = cellField.el;
           l.dataset.l = String(j);
           const g = Object.assign(document.createElement('input'), { value: r[j]?.g ?? '', inputMode: 'decimal' });
           g.dataset.g = String(j);
@@ -364,50 +692,176 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         });
         const del = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', title: rows.length <= 2 ? 'A diagram needs at least two species' : 'Remove this species' });
         del.disabled = rows.length <= 2;
-        del.addEventListener('click', () => {
-          read();
-          if (rows.length <= 2) return;
-          rows.splice(i, 1);
-          xs.splice(i, 1);
-          brackets = brackets.filter((b) => b.from !== i && b.to !== i).map((b) => ({ ...b, from: b.from > i ? b.from - 1 : b.from, to: b.to > i ? b.to - 1 : b.to }));
-          draw();
-        });
+        del.addEventListener('click', () => removeSpeciesAt(i));
         tr.insertCell().append(del);
       });
-      drawBrackets();
+      syncPathBar();
+      syncInspector();
+      renderSpanChips();
+      renderOverlay();
     };
-    /** The brackets' rows: pathway, from, to, what it will say. */
-    const bracketList = $<HTMLUListElement>('.energy-bracket-list');
-    const drawBrackets = () => {
-      bracketList.innerHTML = '';
+
+    const formatSpanLabel = (b: EnergyBracket): string => {
       const name = (k: number, j: number) => rows[k]?.[j]?.label || rows[k]?.find((c) => c.label)?.label || `species ${k + 1}`;
-      brackets.forEach((b, n) => {
-        const li = document.createElement('li');
-        const pick = (what: string, value: number, count: number, text: (k: number) => string, set: (v: number) => void) => {
-          const sel = document.createElement('select');
-          sel.setAttribute('aria-label', `Bracket ${n + 1} ${what}`);
-          for (let k = 0; k < count; k++) sel.append(new Option(text(k), String(k)));
-          sel.value = String(value);
-          sel.addEventListener('change', () => { read(); set(Number(sel.value)); drawBrackets(); });
-          return sel;
-        };
-        if (paths.length > 1) li.append(pick('pathway', b.path, paths.length, (j) => paths[j].name || `pathway ${j + 1}`, (v) => { b.path = v; }));
-        li.append(pick('from', b.from, rows.length, (k) => name(k, b.path), (v) => { b.from = v; }), ' to ', pick('to', b.to, rows.length, (k) => name(k, b.path), (v) => { b.to = v; }));
-        const out = document.createElement('output');
-        out.className = 'muted';
-        const g = (k: number) => { const v = parseFloat((rows[k]?.[b.path]?.g ?? '').replace(/[−–]/g, '-')); return isFinite(v) ? v : null; };
-        const a = g(b.from), z = g(b.to);
-        out.textContent = a === null || z === null || b.from === b.to ? 'select two species with energies'
-          : bracketText({ quantity: $<HTMLSelectElement>('select[name=quantity]').value }, { label: name(b.from, b.path), g: a }, { label: name(b.to, b.path), g: z }, (v) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(Number($<HTMLInputElement>('input[name=digits]').value) || 0)).replace('^‡', '‡');
-        const del = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', title: 'Remove this bracket' });
-        del.setAttribute('aria-label', `Take out bracket ${n + 1}`);
-        del.addEventListener('click', () => { brackets.splice(n, 1); drawBrackets(); redraw(); });
-        li.append(' ', out, ' ', del);
-        bracketList.append(li);
+      const g = (k: number) => num(rows[k]?.[b.path]?.g ?? '');
+      const a = g(b.from), z = g(b.to);
+      if (a === null || z === null || b.from === b.to) return 'select two species with energies';
+      const digits = Math.max(0, Math.min(3, Math.round(Number($<HTMLInputElement>('input[name=digits]').value)) || 0));
+      return bracketText(
+        { quantity: $<HTMLSelectElement>('select[name=quantity]').value },
+        { label: name(b.from, b.path), g: a },
+        { label: name(b.to, b.path), g: z },
+        (v) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(digits),
+      ).replace('^‡', '‡');
+    };
+
+    renderSpanChips = () => {
+      spanChips.innerHTML = '';
+      spanChips.hidden = brackets.length === 0;
+      if (!brackets.length) return;
+      const name = (k: number, j: number) => rows[k]?.[j]?.label || rows[k]?.find((c) => c.label)?.label || `State ${k + 1}`;
+      brackets.forEach((b, idx) => {
+        const chip = document.createElement('span');
+        chip.className = 'energy-span-chip';
+        const dot = document.createElement('span');
+        dot.className = 'energy-path-dot';
+        dot.style.background = paths[b.path]?.color ?? '#000000';
+        const txt = document.createElement('span');
+        txt.textContent = `${name(b.from, b.path)} → ${name(b.to, b.path)}: ${formatSpanLabel(b)}`;
+        const del = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', className: 'energy-span-chip-del', title: 'Remove this span' });
+        del.setAttribute('aria-label', `Remove span ${idx + 1}`);
+        del.addEventListener('click', () => {
+          brackets.splice(idx, 1);
+          renderSpanChips();
+          renderOverlay();
+          redraw();
+        });
+        chip.append(dot, txt, del);
+        spanChips.append(chip);
       });
     };
-    let dragFrom: number | null = null;
+
+    syncPathBar = () => {
+      clampSelection();
+      pathPillsWrap.innerHTML = '';
+      paths.forEach((p, j) => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `energy-path-pill${j === lastJ ? ' active' : ''}`;
+        pill.dataset.pathPill = String(j);
+        pill.setAttribute('aria-pressed', String(j === lastJ));
+        const dot = document.createElement('span');
+        dot.className = 'energy-path-dot';
+        dot.style.background = p.color || '#000000';
+        const txt = document.createElement('span');
+        txt.className = 'energy-path-pill-text';
+        txt.textContent = p.name || (paths.length > 1 ? `Route ${j + 1}` : 'Main Route');
+        pill.append(dot, txt);
+        pill.addEventListener('click', () => {
+          read();
+          lastJ = j;
+          if (rows[activeCol]?.[j]?.g === '') {
+            const firstFinite = rows.findIndex((r) => num(r[j]?.g ?? '') !== null);
+            if (firstFinite >= 0) activeCol = firstFinite;
+          }
+          lastName = { i: activeCol, j: lastJ };
+          syncPathBar();
+          syncInspector();
+          renderOverlay();
+        });
+        pathPillsWrap.append(pill);
+      });
+      if (paths.length < PATH_COLOURS.length) {
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'energy-path-add';
+        addBtn.dataset.act = 'path';
+        addBtn.title = 'Add another pathway on the same diagram in its own color';
+        addBtn.textContent = '+ Compare Route';
+        addBtn.addEventListener('click', () => addPathway());
+        pathPillsWrap.append(addBtn);
+      }
+      const cur = paths[lastJ];
+      if (cur) {
+        syncingMirror = true;
+        try {
+          if (document.activeElement !== activePathField.el) {
+            activePathField.setParts(labelParts(cur.name, cur.nameRich));
+          }
+        } finally {
+          syncingMirror = false;
+        }
+        activePathColor.value = cur.color || '#000000';
+        activePathDash.value = cur.dash ?? joinDash({ style: currentStyle() }, cur);
+      }
+      activePathDel.hidden = paths.length <= 1;
+    };
+
+    syncInspector = () => {
+      clampSelection();
+      const total = Math.max(1, rows.length);
+      stateBadge.textContent = `State ${activeCol + 1} of ${total}`;
+      prevStateBtn.disabled = activeCol <= 0;
+      nextStateBtn.disabled = activeCol >= rows.length - 1;
+      const cell = rows[activeCol]?.[lastJ];
+      syncingMirror = true;
+      try {
+        if (document.activeElement !== selNameField.el) {
+          selNameField.setParts(labelParts(cell?.label ?? '', cell?.rich));
+        }
+      } finally {
+        syncingMirror = false;
+      }
+      if (document.activeElement !== selEnergyInput) {
+        selEnergyInput.value = cell?.g ?? '';
+      }
+      selEnergyInput.dataset.synced = cell?.g ?? '';
+      selEnergyInput.title = cell?.eh !== undefined ? `${cell.eh.toFixed(6)} hartree, from the file` : 'Energy of the selected state';
+      if (document.activeElement !== selXInput) {
+        selXInput.value = xs[activeCol] ?? '';
+      }
+      selXInput.dataset.synced = xs[activeCol] ?? '';
+      const isTs = /‡/.test(cell?.label ?? '');
+      ddaggerBtn.setAttribute('aria-pressed', String(isTs));
+      ddaggerBtn.classList.toggle('active', isTs);
+      if (structure) {
+        inspStructWrap.hidden = false;
+        inspStructWrap.replaceChildren(structureCell(activeCol, lastJ));
+      } else {
+        inspStructWrap.hidden = true;
+      }
+      delStateBtn.disabled = rows.length <= 2;
+      delStateBtn.title = rows.length <= 2 ? 'A diagram needs at least two species' : 'Remove this species';
+    };
+
+    const setSpanMode = (on: boolean) => {
+      spanMode = on && rows.length >= 2;
+      spanFrom = null;
+      spanModeBtn.setAttribute('aria-pressed', String(spanMode));
+      spanModeBtn.classList.toggle('active', spanMode);
+      stageWrap.classList.toggle('is-span-mode', spanMode);
+      if (spanMode) {
+        stageBanner.hidden = false;
+        stageBanner.textContent = 'Click starting state on the plot to measure ΔG span (Esc to cancel)';
+      } else {
+        stageBanner.hidden = true;
+        stageBanner.textContent = '';
+      }
+      renderOverlay();
+    };
+
+    const unitNote = (show: boolean) => {
+      const n = form.querySelector<HTMLParagraphElement>('.energy-unit-note')!;
+      n.hidden = !show;
+      n.textContent = show ? `Energies typed by hand are kept as typed and now read as ${form.querySelector<HTMLSelectElement>('select[name=unit]')!.value}; only energies read from files are converted. Type over any that were in another unit.` : '';
+    };
+
     const load = (ps: EnergyPath[]) => {
+      lastName = null;
+      lastJ = 0;
+      activeCol = 0;
+      unitNote(false);
+      for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, /‡/.test(q.label));
       paths = ps.map((p) => ({ name: p.name, ...(p.nameRich ? { nameRich: p.nameRich } : {}), color: p.color, ...(p.dash ? { dash: p.dash } : {}) }));
       const n = Math.max(...ps.map((p) => p.points.length));
       rows = Array.from({ length: n }, (_, i) => ps.map((p): Cell => {
@@ -421,34 +875,84 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     for (const p of ENERGY_PRESETS) presetSel.append(new Option(p.name, p.id));
     const fillPreset = () => {
       const p = ENERGY_PRESETS.find((x) => x.id === presetSel.value) ?? ENERGY_PRESETS[0];
-      // what the starting point is, behind the "i" by its label (and on the list itself)
       const blurb = p.blurb + ' The numbers are only examples: type over them.';
       const i = $<HTMLElement>('.energy-blurb');
       i.title = blurb;
       i.setAttribute('aria-label', blurb);
       presetSel.title = blurb;
       xs = [];
+      brackets = [];
+      barrierX = undefined;
+      overallX = undefined;
       load(p.data.paths);
     };
     presetSel.addEventListener('change', fillPreset);
+
+    const syncStyleButtons = () => {
+      for (const b of form.querySelectorAll<HTMLButtonElement>('[data-join]')) {
+        const on = b.dataset.join === styleSel.value;
+        b.setAttribute('aria-pressed', String(on));
+        b.classList.toggle('active', on);
+      }
+      const st = currentStyle();
+      paths.forEach((p, j) => {
+        if (p.dash) return;
+        const sel = table.querySelector<HTMLSelectElement>(`thead select[data-d="${j}"]`);
+        if (sel && sel.dataset.custom !== '1') sel.value = joinDash({ style: st }, p);
+      });
+      if (paths.length) syncPathBar();
+    };
+    for (const b of form.querySelectorAll<HTMLButtonElement>('[data-join]')) {
+      b.addEventListener('click', () => {
+        styleSel.value = b.dataset.join as EnergyData['style'];
+        syncStyleButtons();
+        renderOverlay();
+        redraw();
+      });
+    }
+    styleSel.addEventListener('change', () => { syncStyleButtons(); renderOverlay(); redraw(); });
+    styleSel.addEventListener('input', () => { syncStyleButtons(); renderOverlay(); redraw(); });
+
     const look = editing ?? { ...lastLook };
-    if (editing) load(editing.paths); else fillPreset();
     $<HTMLSelectElement>('select[name=quantity]').value = look.quantity;
     $<HTMLSelectElement>('select[name=unit]').value = look.unit;
-    $<HTMLSelectElement>('select[name=style]').value = look.style;
+    styleSel.value = look.style;
+    syncStyleButtons();
     $<HTMLInputElement>('input[name=digits]').value = String(look.digits);
-    $<HTMLInputElement>('input[name=w]').value = String(Math.round(editing?.w ?? size.w));
-    $<HTMLInputElement>('input[name=h]').value = String(Math.round(editing?.h ?? size.h));
     $<HTMLInputElement>('input[name=values]').checked = look.values;
-    $<HTMLInputElement>('input[name=axis]').checked = look.axis;
+    const axisInp = $<HTMLInputElement>('input[name=axis]');
+    const yLabelInp = $<HTMLInputElement>('input[name=yLabel]');
+    const xLabelInp = $<HTMLInputElement>('input[name=xLabel]');
+    axisInp.checked = look.axis;
+    yLabelInp.checked = look.yLabel !== false;
+    xLabelInp.checked = look.xLabel !== false;
+    const syncAxisLabels = () => {
+      const on = axisInp.checked;
+      yLabelInp.disabled = !on;
+      xLabelInp.disabled = !on;
+      yLabelInp.closest('label')!.title = on ? 'Show Y-axis label' : 'Turn on Axes first to show the Y-axis label';
+      xLabelInp.closest('label')!.title = on ? 'Show X-axis label' : 'Turn on Axes first to show the X-axis label';
+    };
+    syncAxisLabels();
+    axisInp.addEventListener('change', syncAxisLabels);
+    axisInp.addEventListener('input', syncAxisLabels);
     $<HTMLInputElement>('input[name=barrier]').checked = look.barrier;
     $<HTMLInputElement>('input[name=overall]').checked = !!look.overall;
     $<HTMLSelectElement>('select[name=structures]').value = editing?.structures === '2d' ? '2d' : editing?.structures ? (editing.look3d && editing.look3d !== 'ball' ? `3d-${editing.look3d}` : '3d') : '';
     $<HTMLInputElement>('input[name=distances]').checked = !!editing?.distances;
     $<HTMLSelectElement>('select[name=place]').value = editing?.place ?? 'above';
     $<HTMLInputElement>('input[name=theory]').value = editing?.theory ?? '';
-    form.querySelector('[data-act=row]')!.addEventListener('click', () => { read(); rows.push(paths.map(() => ({ label: '', g: '' }))); xs.push(''); draw(); });
-    // the Format part, filled from the diagram's look
+
+    const sizeBox = bindSizeInputs(
+      $<HTMLInputElement>('input[name=w]'),
+      $<HTMLInputElement>('input[name=h]'),
+      $<HTMLSelectElement>('select[name=size-unit]'),
+      Math.round(editing?.w ?? size.w),
+      Math.round(editing?.h ?? size.h),
+      { w: 60, h: 40 },
+      () => { renderOverlay(); redraw(); },
+    );
+
     const fontSel = $<HTMLSelectElement>('select[name=f-font]');
     fontSel.append(new Option('Drawing style', ''));
     for (const g of FONT_GROUPS) {
@@ -471,100 +975,107 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       f('border').value = lk.border ?? '#000000';
     };
     fillLook(editing?.look ?? {});
-    if (editing?.look) (form.querySelector('.energy-format') as HTMLDetailsElement).open = true;
-    // picking a color turns its checkbox on
     for (const [c, box] of [['background', 'back'], ['border', 'bord']]) $<HTMLInputElement>(`[name=f-${c}]`).addEventListener('input', () => { $<HTMLInputElement>(`[name=f-${box}]`).checked = true; });
-    form.querySelector('[data-act=format-reset]')!.addEventListener('click', () => { fillLook({}); });
-    form.querySelector('[data-act=path]')!.addEventListener('click', () => {
+    form.querySelector('[data-act=format-reset]')!.addEventListener('click', () => { fillLook({}); renderOverlay(); redraw(); });
+
+    // Collapsible Bulk Table & Style panels (both collapsed by default)
+    toggleTableBtn.addEventListener('click', () => {
+      const open = tableDrawer.hidden;
+      tableDrawer.hidden = !open;
+      toggleTableBtn.setAttribute('aria-expanded', String(open));
+      toggleTableBtn.classList.toggle('active', open);
+    });
+    toggleStyleBtn.addEventListener('click', () => {
+      const open = stylePop.hidden;
+      stylePop.hidden = !open;
+      toggleStyleBtn.setAttribute('aria-expanded', String(open));
+      toggleStyleBtn.classList.toggle('active', open);
+    });
+    spanModeBtn.addEventListener('click', () => setSpanMode(!spanMode));
+
+    const addPathway = () => {
       read();
       if (paths.length >= PATH_COLOURS.length) return;
-      // a new pathway takes the next colour and a line style of its own
       const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
       paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
       for (const r of rows) r.push({ label: r[0]?.label ?? '', g: '' });
+      lastJ = paths.length - 1;
       draw();
-    });
-
-    form.querySelector('[data-act=bracket]')!.addEventListener('click', () => {
-      read();
-      // a first guess on the pathway last typed in: its largest climb, then first to last, then each step in turn
-      const j = Math.min(lastPath(), paths.length - 1);
-      const gs = rows.map((r) => { const v = parseFloat((r[j]?.g ?? '').replace(/[−–]/g, '-')); return isFinite(v) ? v : null; });
-      const at = gs.map((g, k) => (g === null ? -1 : k)).filter((k) => k >= 0);
-      if (at.length < 2) return;
-      const big = largestBarrier({ name: '', color: '', points: gs.map((g) => ({ label: '', g })) });
-      const guesses: [number, number][] = [...(big ? [[big.from, big.top] as [number, number]] : []), [at[0], at[at.length - 1]], ...at.slice(1).map((k, n): [number, number] => [at[n], k])];
-      const [from, to] = guesses.find(([f, t]) => !brackets.some((x) => x.path === j && x.from === f && x.to === t)) ?? guesses[0];
-      brackets.push({ path: j, from, to });
-      drawBrackets();
       redraw();
-    });
-    // energies from files follow the axis: free energies for ΔG, enthalpies for ΔH, electronic energies for E
-    $<HTMLSelectElement>('select[name=quantity]').addEventListener('change', () => {
-      read();
-      const kind = energyKind($<HTMLSelectElement>('select[name=quantity]').value);
-      const note = $<HTMLParagraphElement>('.energy-import-note');
-      const missing = new Set<string>();
-      paths.forEach((_, j) => {
-        // (an energy typed over a file's has no energy of the file's left on it: it stays as typed)
-        const cells = rows.map((r) => r[j]).filter((c) => c?.ehs && c.eh !== undefined);
-        if (!cells.length) return;
-        if (cells.some((c) => c.ehs![kind] === undefined)) { for (const c of cells) if (c.ehs![kind] === undefined) missing.add(c.label || '?'); return; }
-        for (const c of cells) c.eh = c.ehs![kind];
-      });
-      relative();
-      draw();
-      if (missing.size) {
-        note.hidden = false;
-        note.textContent = `${kind === 'G' ? 'No free energy' : kind === 'H' ? 'No enthalpy' : 'No electronic energy'} in the file for ${[...missing].join(', ')} (it needs a frequency job): the energies are unchanged.`;
-      }
-      redraw();
-    });
-
-    d.append(form);
-    document.body.append(d);
-    const finish = (v: EnergyData | null) => { d.remove(); resolve(v); };
-    form.querySelector('[data-act=cancel]')!.addEventListener('click', () => { d.close(); finish(null); });
-    d.addEventListener('cancel', () => finish(null));
-    d.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
-    // a minus sign typed as − or – counts too
-    const num = (t: string) => { const v = parseFloat(t.replace(/[−–]/g, '-').replace(',', '.')); return t.trim() && isFinite(v) ? v : null; };
-    /** The diagram as the window has it now. */
-    const gather = (): EnergyData => {
-      read();
-      return {
-        paths: paths.map((p, j) => ({
-          name: p.name.trim(), ...(p.nameRich && p.name.trim() ? { nameRich: p.nameRich } : {}), color: p.color, ...(p.dash ? { dash: p.dash } : {}),
-          points: rows.map((r) => ({
-            label: r[j].label.trim(), ...(r[j].rich && r[j].label.trim() ? { rich: r[j].rich } : {}), g: num(r[j].g), ...(r[j].eh !== undefined ? { eh: r[j].eh } : {}), ...(r[j].geom ? { geom: r[j].geom } : {}),
-            ...(r[j].ehs ? { ehs: r[j].ehs } : {}), ...(r[j].flat ? { flat: r[j].flat } : {}), ...(r[j].drawn ? { drawn: r[j].drawn } : {}), ...(r[j].view && Object.keys(r[j].view!).length ? { view: r[j].view } : {}),
-          })),
-        })),
-        quantity: $<HTMLSelectElement>('select[name=quantity]').value,
-        unit: $<HTMLSelectElement>('select[name=unit]').value,
-        style: $<HTMLSelectElement>('select[name=style]').value as EnergyData['style'],
-        values: $<HTMLInputElement>('input[name=values]').checked,
-        digits: Math.max(0, Math.min(3, Number($<HTMLInputElement>('input[name=digits]').value) || 0)),
-        axis: $<HTMLInputElement>('input[name=axis]').checked,
-        barrier: $<HTMLInputElement>('input[name=barrier]').checked,
-        overall: $<HTMLInputElement>('input[name=overall]').checked,
-        ...structuresOf($<HTMLSelectElement>('select[name=structures]').value),
-        distances: $<HTMLInputElement>('input[name=distances]').checked,
-        place: $<HTMLSelectElement>('select[name=place]').value as EnergyData['place'],
-        brackets: brackets.filter((b) => b.from !== b.to && b.path < paths.length && b.from < rows.length && b.to < rows.length).map((b) => ({ ...b })),
-        theory: $<HTMLInputElement>('input[name=theory]').value.trim(),
-        w: Math.max(60, Number($<HTMLInputElement>('input[name=w]').value) || size.w),
-        h: Math.max(40, Number($<HTMLInputElement>('input[name=h]').value) || size.h),
-        ...(editing?.margins ? { margins: editing.margins } : {}),
-        ...xsOf(),
-        ...lookOf(),
-      };
     };
+
+    // Inspector inputs & navigation
+    prevStateBtn.addEventListener('click', () => {
+      read();
+      if (activeCol > 0) {
+        activeCol--;
+        lastName = { i: activeCol, j: lastJ };
+        syncInspector();
+        renderOverlay();
+      }
+    });
+    nextStateBtn.addEventListener('click', () => {
+      read();
+      if (activeCol < rows.length - 1) {
+        activeCol++;
+        lastName = { i: activeCol, j: lastJ };
+        syncInspector();
+        renderOverlay();
+      }
+    });
+    delStateBtn.addEventListener('click', () => removeSpeciesAt(activeCol));
+
+    selEnergyInput.addEventListener('input', () => {
+      clampSelection();
+      const cell = rows[activeCol]?.[lastJ];
+      if (!cell) return;
+      cell.g = selEnergyInput.value;
+      delete cell.eh;
+      selEnergyInput.dataset.synced = selEnergyInput.value;
+      selEnergyInput.title = 'Energy of the selected state';
+      const gi = table.tBodies[0]?.rows[activeCol]?.querySelector<HTMLInputElement>(`input[data-g="${lastJ}"]`);
+      if (gi) gi.value = selEnergyInput.value;
+      renderSpanChips();
+      renderOverlay();
+      redraw();
+    });
+    selEnergyInput.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const curVal = num(selEnergyInput.value) ?? 0;
+        const step = e.shiftKey ? 0.1 : 0.5;
+        const nextVal = Math.round((curVal + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
+        selEnergyInput.value = String(nextVal);
+        selEnergyInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+
+    selXInput.addEventListener('input', () => {
+      clampSelection();
+      while (xs.length < rows.length) xs.push('');
+      xs[activeCol] = selXInput.value;
+      selXInput.dataset.synced = selXInput.value;
+      const xi = table.tBodies[0]?.rows[activeCol]?.querySelector<HTMLInputElement>('input[data-x]');
+      if (xi) xi.value = selXInput.value;
+      renderOverlay();
+      redraw();
+    });
+
+    form.querySelector('[data-act=row]')!.addEventListener('click', () => {
+      read();
+      rows.push(paths.map(() => ({ label: '', g: '' })));
+      xs.push('');
+      activeCol = rows.length - 1;
+      lastName = { i: activeCol, j: lastJ };
+      draw();
+      redraw();
+    });
+
     const xsOf = (): Pick<EnergyData, 'xs'> => {
       const v = rows.map((_, i) => num(xs[i] ?? ''));
       return v.some((x) => x !== null) ? { xs: v } : {};
     };
-    /** The Format part's look: only what is set. */
+
     const lookOf = (): Pick<EnergyData, 'look'> => {
       const f = (n: string) => $<HTMLInputElement>(`[name=f-${n}]`);
       const pt = (n: string) => { const v = num(f(n).value); return v !== null && v > 0 ? Math.min(500, v) : undefined; };
@@ -581,106 +1092,910 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       for (const k of Object.keys(lk) as (keyof EnergyLook)[]) if (lk[k] === undefined) delete lk[k];
       return Object.keys(lk).length ? { look: lk } : {};
     };
-    // the preview redraws as anything changes (a moment after typing stops)
-    const canvas = $<HTMLCanvasElement>('.energy-preview');
+
+    /** Build EnergyData from current in-memory state (without tearing down DOM). */
+    const snapshotData = (): EnergyData => ({
+      paths: paths.map((p, j) => ({
+        name: p.name.trim(),
+        ...(p.nameRich && p.name.trim() ? { nameRich: p.nameRich } : {}),
+        color: p.color,
+        ...(p.dash ? { dash: p.dash } : {}),
+        points: rows.map((r) => ({
+          label: (r[j]?.label ?? '').trim(),
+          ...(r[j]?.rich && (r[j]?.label ?? '').trim() ? { rich: r[j].rich } : {}),
+          g: num(r[j]?.g ?? ''),
+          ...(r[j]?.eh !== undefined ? { eh: r[j].eh } : {}),
+          ...(r[j]?.geom ? { geom: r[j].geom } : {}),
+          ...(r[j]?.ehs ? { ehs: r[j].ehs } : {}),
+          ...(r[j]?.flat ? { flat: r[j].flat } : {}),
+          ...(r[j]?.drawn ? { drawn: r[j].drawn } : {}),
+          ...(r[j]?.view && Object.keys(r[j].view!).length ? { view: r[j].view } : {}),
+        })),
+      })),
+      quantity: $<HTMLSelectElement>('select[name=quantity]').value,
+      unit: $<HTMLSelectElement>('select[name=unit]').value,
+      style: styleSel.value as EnergyData['style'],
+      values: $<HTMLInputElement>('input[name=values]').checked,
+      digits: Math.max(0, Math.min(3, Number($<HTMLInputElement>('input[name=digits]').value) || 0)),
+      axis: axisInp.checked,
+      ...(yLabelInp.checked ? {} : { yLabel: false }),
+      ...(xLabelInp.checked ? {} : { xLabel: false }),
+      barrier: $<HTMLInputElement>('input[name=barrier]').checked,
+      ...(barrierX !== undefined && isFinite(barrierX) ? { barrierX } : {}),
+      overall: $<HTMLInputElement>('input[name=overall]').checked,
+      ...(overallX !== undefined && isFinite(overallX) ? { overallX } : {}),
+      ...structuresOf($<HTMLSelectElement>('select[name=structures]').value),
+      distances: $<HTMLInputElement>('input[name=distances]').checked,
+      place: $<HTMLSelectElement>('select[name=place]').value as EnergyData['place'],
+      brackets: brackets.filter((b) => b.from !== b.to && b.path < paths.length && b.from < rows.length && b.to < rows.length).map((b) => ({ ...b })),
+      theory: $<HTMLInputElement>('input[name=theory]').value.trim(),
+      ...sizeBox.getPt(),
+      ...(editing?.margins ? { margins: editing.margins } : {}),
+      ...xsOf(),
+      ...lookOf(),
+    });
+
+    const gather = (): EnergyData => {
+      read();
+      return snapshotData();
+    };
+
+    // Smart ghost + insertion along reaction coordinate
+    const nextStateLabel = (pathIdx: number, suggestTs: boolean, atEnd: boolean): string => {
+      const existing = new Set(rows.map((r) => (r[pathIdx]?.label ?? '').trim()).filter(Boolean));
+      if (suggestTs) {
+        if (!existing.has('TS‡') && ![...existing].some((s) => /^TS\d*‡$/.test(s))) return 'TS‡';
+        for (let k = 1; k <= 99; k++) if (!existing.has(`TS${k}‡`)) return `TS${k}‡`;
+        return 'TS‡';
+      }
+      if (atEnd && !existing.has('P')) return 'P';
+      if (!existing.has('Int') && ![...existing].some((s) => /^Int\d+$/.test(s))) return 'Int';
+      for (let k = 1; k <= 99; k++) if (!existing.has(`Int${k}`)) return `Int${k}`;
+      return 'Int';
+    };
+
+    const insertStateAtGap = (gap: EnergyGapPoint, curW: number) => {
+      read();
+      const atEnd = gap.x > curW;
+      const insertIdx = atEnd ? rows.length : Math.min(rows.length, gap.afterCol + 1);
+      const label = nextStateLabel(gap.path, gap.suggestTs, atEnd);
+      const newRow: Cell[] = paths.map((_, j) => (j === gap.path ? { label, g: String(gap.suggestedG) } : { label: '', g: '' }));
+      rows.splice(insertIdx, 0, newRow);
+      while (xs.length < rows.length - 1) xs.push('');
+      xs.splice(insertIdx, 0, '');
+      brackets = brackets.map((b) => ({
+        ...b,
+        from: b.from >= insertIdx ? b.from + 1 : b.from,
+        to: b.to >= insertIdx ? b.to + 1 : b.to,
+      }));
+      lastJ = gap.path;
+      activeCol = insertIdx;
+      lastName = { i: insertIdx, j: gap.path };
+      draw();
+      redraw();
+    };
+
+    // Interactive SVG Overlay rendering & direct pointer manipulation
+    type DragSession =
+      | {
+          kind: 'level';
+          pointerId: number;
+          path: number;
+          col: number;
+          startClientY: number;
+          startCanvasY: number;
+          startCanvasX: number;
+          moved: boolean;
+          baseGeom: EnergyPlotGeometry;
+          baseTfm: EnergyPreviewTransform;
+        }
+      | {
+          kind: 'span';
+          spanKind: 'barrier' | 'overall';
+          pointerId: number;
+          startClientX: number;
+          startCanvasX: number;
+          startCanvasY: number;
+          moved: boolean;
+          baseTfm: EnergyPreviewTransform;
+        };
+    let dragState: DragSession | null = null;
+
+    const stageSize = (): { w: number; h: number } => {
+      const r = stageWrap.getBoundingClientRect();
+      return {
+        w: Math.round(r.width || canvas.clientWidth || 540),
+        h: Math.round(r.height || canvas.clientHeight || 220),
+      };
+    };
+
+    const stageMetrics = (built: EnergyData, sw: number, sh: number): { tfm: EnergyPreviewTransform; geom: EnergyPlotGeometry; L: number } => {
+      const rawScale = canvas.dataset.txScale;
+      const scale = rawScale !== undefined && rawScale !== '' ? Number(rawScale) : NaN;
+      const ox = Number(canvas.dataset.txOx);
+      const oy = Number(canvas.dataset.txOy);
+      if (Number.isFinite(scale) && scale > 0 && Number.isFinite(ox) && Number.isFinite(oy)) {
+        const L = Number(canvas.dataset.txBond) || 14.4;
+        const tfm: EnergyPreviewTransform = {
+          box: { x1: -ox / scale, y1: -oy / scale, x2: (sw - ox) / scale, y2: (sh - oy) / scale },
+          scale,
+          offsetX: ox,
+          offsetY: oy,
+          toCanvas: (p) => ({ x: p.x * scale + ox, y: p.y * scale + oy }),
+          toDoc: (p) => ({ x: (p.x - ox) / scale, y: (p.y - oy) / scale }),
+        };
+        return { tfm, geom: energyPlotGeometry(built, { x: 0, y: 0 }, L), L };
+      }
+      const L = 14.4;
+      return { tfm: energyPreviewTransform(built, sw, sh, L), geom: energyPlotGeometry(built, { x: 0, y: 0 }, L), L };
+    };
+
+    const paintNow = () => {
+      if (!preview) return;
+      const out = snapshotData();
+      if (out.paths.some((p) => p.points.some((q) => q.g !== null))) {
+        try { preview(out, canvas); } catch { /* partial input */ }
+      }
+    };
+
+    renderOverlay = () => {
+      const { w: sw, h: sh } = stageSize();
+      svgOverlay.setAttribute('viewBox', `0 0 ${sw} ${sh}`);
+      svgOverlay.replaceChildren();
+      const cur = snapshotData();
+      const { tfm, geom } = stageMetrics(cur, sw, sh);
+
+      // Fallback lightweight lines when preview callback is omitted (e.g. headless tests)
+      if (!preview && geom.points.length) {
+        const bgGroup = svgEl('g', { class: 'energy-fallback-plot', 'aria-hidden': 'true' });
+        cur.paths.forEach((p, pi) => {
+          const pts = geom.points.filter((pt) => pt.path === pi);
+          const col = p.color || '#000000';
+          for (let i = 0; i + 1 < pts.length; i++) {
+            const a = tfm.toCanvas(pts[i]), b = tfm.toCanvas(pts[i + 1]);
+            bgGroup.append(svgEl('line', {
+              x1: a.x.toFixed(1), y1: a.y.toFixed(1), x2: b.x.toFixed(1), y2: b.y.toFixed(1),
+              stroke: col, 'stroke-width': 1.3, 'stroke-dasharray': cur.style === 'levels' ? '4 3' : '', opacity: 0.45,
+            }));
+          }
+          for (const pt of pts) {
+            const c = tfm.toCanvas(pt);
+            const hb = Math.max(10, (geom.bar * tfm.scale) / 2);
+            bgGroup.append(svgEl('line', {
+              x1: (c.x - hb).toFixed(1), y1: c.y.toFixed(1), x2: (c.x + hb).toFixed(1), y2: c.y.toFixed(1),
+              stroke: col, 'stroke-width': 2.6, 'stroke-linecap': 'round',
+            }));
+          }
+        });
+        svgOverlay.append(bgGroup);
+      }
+
+      // Ghost + state insertion buttons along the active pathway
+      if (!spanMode && !dragState) {
+        for (const gap of geom.gaps) {
+          if (gap.path !== lastJ) continue;
+          const rawC = tfm.toCanvas({ x: gap.x, y: gap.y });
+          const cx = Math.max(14, Math.min(sw - 14, rawC.x));
+          const cy = Math.max(14, Math.min(sh - 14, rawC.y));
+          const isAppend = gap.x > cur.w;
+          const gNode = svgEl('g', {
+            class: `energy-gap-node${isAppend ? ' is-append' : ''}`,
+            'data-gap-after': gap.afterCol,
+            'data-gap-append': isAppend ? '1' : '0',
+            tabindex: '0',
+            role: 'button',
+            'aria-label': isAppend ? 'Add state at end of pathway' : `Insert state after step ${gap.afterCol + 1}`,
+          });
+          const tip = svgEl('title');
+          tip.textContent = gap.suggestTs
+            ? `Insert transition state (suggested ${gap.suggestedG} ${cur.unit})`
+            : `Insert state (suggested ${gap.suggestedG} ${cur.unit})`;
+          gNode.append(
+            tip,
+            svgEl('circle', { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 8.5, class: 'energy-gap-circle' }),
+            svgEl('path', { d: `M${(cx - 3.5).toFixed(1)} ${cy.toFixed(1)}h7M${cx.toFixed(1)} ${(cy - 3.5).toFixed(1)}v7`, class: 'energy-gap-plus' }),
+          );
+          gNode.addEventListener('pointerdown', (e) => e.stopPropagation());
+          gNode.addEventListener('click', (e) => {
+            e.stopPropagation();
+            insertStateAtGap(gap, cur.w);
+          });
+          gNode.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              e.stopPropagation();
+              insertStateAtGap(gap, cur.w);
+            }
+          });
+          svgOverlay.append(gNode);
+        }
+      }
+
+      // Draggable Max ΔG‡ and Overall ΔG horizontal span handles
+      if (!spanMode) {
+        const qBase = cur.quantity.replace(/‡$/, '');
+        for (const sp of geom.spans) {
+          const p1 = tfm.toCanvas({ x: sp.x, y: sp.y1 });
+          const p2 = tfm.toCanvas({ x: sp.x, y: sp.y2 });
+          const cx = p1.x;
+          const topY = Math.min(p1.y, p2.y), botY = Math.max(p1.y, p2.y);
+          const midY = (topY + botY) / 2;
+          const pillH = Math.max(18, botY - topY);
+          const pillY = midY - pillH / 2;
+          const pCol = cur.paths[0]?.color || '#0f766e';
+          const isDraggingThis = dragState?.kind === 'span' && dragState.spanKind === sp.kind;
+          const kindLabel = sp.kind === 'barrier' ? `Max ${qBase}‡ position` : `Overall ${qBase} position`;
+          const spEl = svgEl('g', {
+            class: `energy-span-handle${isDraggingThis ? ' is-dragging' : ''}`,
+            'data-span-kind': sp.kind,
+            'data-cx': cx.toFixed(2),
+            'data-cy': midY.toFixed(2),
+            tabindex: '0',
+            role: 'slider',
+            'aria-label': kindLabel,
+            'aria-valuenow': sp.xFrac,
+            style: 'cursor:ew-resize;outline:none',
+          });
+          const tip = svgEl('title');
+          tip.textContent = `${kindLabel} — drag left or right along the reaction coordinate`;
+          spEl.append(
+            tip,
+            svgEl('rect', { x: (cx - 10).toFixed(1), y: (pillY - 4).toFixed(1), width: 20, height: (pillH + 8).toFixed(1), rx: 6, class: 'energy-hit-rect energy-span-hit', fill: 'transparent' }),
+            svgEl('rect', {
+              x: (cx - 4).toFixed(1), y: pillY.toFixed(1), width: 8, height: pillH.toFixed(1), rx: 4,
+              class: 'energy-span-pill',
+              fill: isDraggingThis ? 'rgba(15, 118, 110, 0.16)' : 'rgba(15, 118, 110, 0.07)',
+              stroke: pCol, 'stroke-opacity': isDraggingThis ? 0.7 : 0.32, 'stroke-width': 1.2,
+            }),
+            svgEl('circle', { cx: cx.toFixed(1), cy: midY.toFixed(1), r: 5, class: 'energy-span-grip', fill: pCol, stroke: '#ffffff', 'stroke-width': 1.3 }),
+            svgEl('path', { d: `M${(cx - 2.2).toFixed(1)} ${midY.toFixed(1)}h4.4`, stroke: '#ffffff', 'stroke-width': 1.2, 'stroke-linecap': 'round', 'pointer-events': 'none' }),
+          );
+          spEl.addEventListener('dblclick', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (sp.kind === 'barrier') barrierX = undefined;
+            else overallX = undefined;
+            markDialogChanged(d);
+            paintNow();
+            renderOverlay();
+          });
+          spEl.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+              e.preventDefault();
+              e.stopPropagation();
+              const step = e.shiftKey ? 0.01 : 0.05;
+              const next = Math.max(-0.15, Math.min(1.25, Math.round((sp.xFrac + (e.key === 'ArrowRight' ? step : -step)) * 1000) / 1000));
+              if (sp.kind === 'barrier') barrierX = next === 0 ? 0 : next;
+              else overallX = next === 0 ? 0 : next;
+              markDialogChanged(d);
+              paintNow();
+              renderOverlay();
+              svgOverlay.querySelector<HTMLElement>(`[data-span-kind="${sp.kind}"]`)?.focus();
+            }
+          });
+          svgOverlay.append(spEl);
+        }
+      }
+
+      // Interactive state level handles (non-active pathways first, active pathway on top)
+      const ordered = [...geom.points].sort((a, b) => Number(a.path === lastJ) - Number(b.path === lastJ));
+      for (const pt of ordered) {
+        const c = tfm.toCanvas({ x: pt.x, y: pt.y });
+        const hb = Math.max(12, (geom.bar * tfm.scale) / 2);
+        const isSel = pt.path === lastJ && pt.col === activeCol;
+        const isSpanStart = spanMode && pt.path === lastJ && spanFrom === pt.col;
+        const pCol = cur.paths[pt.path]?.color || '#000000';
+        const handle = svgEl('g', {
+          class: `energy-level-handle${isSel ? ' is-selected' : ''}${pt.path === lastJ ? ' is-active-path' : ' is-other-path'}${isSpanStart ? ' is-span-start' : ''}`,
+          'data-hit-path': pt.path,
+          'data-hit-col': pt.col,
+          'data-cx': c.x.toFixed(2),
+          'data-cy': c.y.toFixed(2),
+          tabindex: '0',
+          role: 'slider',
+          'aria-label': `${pt.label || `State ${pt.col + 1}`} energy`,
+          'aria-valuenow': pt.g,
+        });
+        const tip = svgEl('title');
+        tip.textContent = spanMode
+          ? (spanFrom === null ? `Start ΔG span at ${pt.label || `State ${pt.col + 1}`}` : `Measure ΔG span to ${pt.label || `State ${pt.col + 1}`}`)
+          : `${pt.label || `State ${pt.col + 1}`}: ${pt.g} ${cur.unit} — drag vertically to adjust (Shift for 0.1)`;
+        handle.append(
+          tip,
+          svgEl('rect', { x: (c.x - hb - 8).toFixed(1), y: (c.y - 11).toFixed(1), width: (2 * (hb + 8)).toFixed(1), height: 22, rx: 6, class: 'energy-hit-rect' }),
+          svgEl('rect', { x: (c.x - hb - 3).toFixed(1), y: (c.y - 5).toFixed(1), width: (2 * (hb + 3)).toFixed(1), height: 10, rx: 4, class: 'energy-sel-pill', style: `--path-col:${pCol}` }),
+          svgEl('circle', { cx: c.x.toFixed(1), cy: c.y.toFixed(1), r: isSel ? 4.5 : 3.5, class: 'energy-drag-dot', style: `--path-col:${pCol}` }),
+        );
+        handle.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            read();
+            lastJ = pt.path;
+            activeCol = pt.col;
+            const step = e.shiftKey ? 0.1 : 0.5;
+            const nextG = Math.round((pt.g + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
+            rows[pt.col][pt.path].g = String(nextG);
+            delete rows[pt.col][pt.path].eh;
+            const gi = table.tBodies[0]?.rows[pt.col]?.querySelector<HTMLInputElement>(`input[data-g="${pt.path}"]`);
+            if (gi) gi.value = String(nextG);
+            syncPathBar();
+            syncInspector();
+            renderSpanChips();
+            renderOverlay();
+            redraw();
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleStateClick(pt.path, pt.col);
+          }
+        });
+        svgOverlay.append(handle);
+      }
+    };
+
+    const handleStateClick = (hitPath: number, hitCol: number) => {
+      read();
+      if (spanMode) {
+        if (spanFrom === null || hitPath !== lastJ) {
+          lastJ = hitPath;
+          activeCol = hitCol;
+          spanFrom = hitCol;
+          stageBanner.hidden = false;
+          stageBanner.textContent = 'Click target state to add ΔG span (Esc to cancel)';
+          syncPathBar();
+          syncInspector();
+          renderOverlay();
+        } else if (hitCol === spanFrom) {
+          spanFrom = null;
+          stageBanner.textContent = 'Click starting state on the plot to measure ΔG span (Esc to cancel)';
+          renderOverlay();
+        } else {
+          if (!brackets.some((b) => b.path === lastJ && b.from === spanFrom && b.to === hitCol)) {
+            brackets.push({ path: lastJ, from: spanFrom, to: hitCol });
+          }
+          activeCol = hitCol;
+          lastName = { i: hitCol, j: lastJ };
+          setSpanMode(false);
+          renderSpanChips();
+          syncInspector();
+          renderOverlay();
+          redraw();
+        }
+        return;
+      }
+      lastJ = hitPath;
+      activeCol = hitCol;
+      lastName = { i: hitCol, j: hitPath };
+      syncPathBar();
+      syncInspector();
+      renderOverlay();
+    };
+
+    svgOverlay.addEventListener('pointerdown', (e) => {
+      const spanEl = !spanMode ? (e.target as Element | null)?.closest?.<SVGGElement>('[data-span-kind]') : null;
+      const handleEl = (e.target as Element | null)?.closest?.<SVGGElement>('[data-hit-path]');
+      const { w: sw, h: sh } = stageSize();
+      const cur = gather();
+      const { tfm, geom, L } = stageMetrics(cur, sw, sh);
+
+      if (spanEl) {
+        const sk = spanEl.getAttribute('data-span-kind') as 'barrier' | 'overall';
+        const sp = geom.spans.find((s) => s.kind === sk);
+        if (sp) {
+          e.preventDefault();
+          const startCanvas = tfm.toCanvas({ x: sp.x, y: (sp.y1 + sp.y2) / 2 });
+          dragState = {
+            kind: 'span',
+            spanKind: sk,
+            pointerId: e.pointerId,
+            startClientX: e.clientX,
+            startCanvasX: startCanvas.x,
+            startCanvasY: startCanvas.y,
+            moved: false,
+            baseTfm: tfm,
+          };
+          try { svgOverlay.setPointerCapture?.(e.pointerId); } catch { /* synthetic event in tests */ }
+          renderOverlay();
+          return;
+        }
+      }
+
+      let hit: { path: number; col: number; x: number; y: number; g: number; label: string } | null = null;
+      if (handleEl) {
+        const hp = Number(handleEl.getAttribute('data-hit-path'));
+        const hc = Number(handleEl.getAttribute('data-hit-col'));
+        hit = geom.points.find((pt) => pt.path === hp && pt.col === hc) ?? null;
+      } else {
+        const rect = svgOverlay.getBoundingClientRect();
+        const local = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        const docPt = tfm.toDoc(local);
+        if (!spanMode) {
+          const hitSpan = energySpanAt(cur, { x: 0, y: 0 }, L, docPt);
+          const sp = hitSpan ? geom.spans.find((s) => s.kind === hitSpan) : undefined;
+          if (sp) {
+            e.preventDefault();
+            const startCanvas = tfm.toCanvas({ x: sp.x, y: (sp.y1 + sp.y2) / 2 });
+            dragState = {
+              kind: 'span',
+              spanKind: sp.kind,
+              pointerId: e.pointerId,
+              startClientX: e.clientX,
+              startCanvasX: startCanvas.x,
+              startCanvasY: startCanvas.y,
+              moved: false,
+              baseTfm: tfm,
+            };
+            try { svgOverlay.setPointerCapture?.(e.pointerId); } catch { /* synthetic event in tests */ }
+            renderOverlay();
+            return;
+          }
+        }
+        hit = energyLevelAt(cur, { x: 0, y: 0 }, L, docPt, lastJ);
+      }
+      if (!hit) return;
+
+      e.preventDefault();
+      if (spanMode) {
+        handleStateClick(hit.path, hit.col);
+        return;
+      }
+
+      lastJ = hit.path;
+      activeCol = hit.col;
+      lastName = { i: hit.col, j: hit.path };
+      syncPathBar();
+      syncInspector();
+
+      const startCanvas = tfm.toCanvas({ x: hit.x, y: hit.y });
+      dragState = {
+        kind: 'level',
+        pointerId: e.pointerId,
+        path: hit.path,
+        col: hit.col,
+        startClientY: e.clientY,
+        startCanvasX: startCanvas.x,
+        startCanvasY: startCanvas.y,
+        moved: false,
+        baseGeom: geom,
+        baseTfm: tfm,
+      };
+      try { svgOverlay.setPointerCapture?.(e.pointerId); } catch { /* synthetic event in tests */ }
+      renderOverlay();
+    });
+
+    svgOverlay.addEventListener('pointermove', (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      if (dragState.kind === 'span') {
+        const dxPx = e.clientX - dragState.startClientX;
+        if (!dragState.moved && Math.abs(dxPx) < 0.8) return;
+        dragState.moved = true;
+        const cur = snapshotData();
+        const docPt = dragState.baseTfm.toDoc({ x: dragState.startCanvasX + dxPx, y: dragState.startCanvasY });
+        const nextFrac = xFracAtX(cur, { x: 0, y: 0 }, docPt.x);
+        if (dragState.spanKind === 'barrier') barrierX = nextFrac;
+        else overallX = nextFrac;
+
+        const qBase = cur.quantity.replace(/‡$/, '');
+        stageBanner.hidden = false;
+        stageBanner.textContent = `${dragState.spanKind === 'barrier' ? `Max ${qBase}‡` : `Overall ${qBase}`}: ${Math.round(nextFrac * 100)}% across plot`;
+
+        markDialogChanged(d);
+        paintNow();
+        renderOverlay();
+        return;
+      }
+
+      const dyPx = e.clientY - dragState.startClientY;
+      const threshold = e.shiftKey ? 0.2 : 0.8;
+      if (!dragState.moved && Math.abs(dyPx) < threshold) return;
+      dragState.moved = true;
+      const docPt = dragState.baseTfm.toDoc({ x: dragState.startCanvasX, y: dragState.startCanvasY + dyPx });
+      const step = e.shiftKey ? 0.1 : 0.5;
+      const newG = dragState.baseGeom.gAtY(docPt.y, step);
+      const cell = rows[dragState.col]?.[dragState.path];
+      if (!cell) return;
+      cell.g = String(newG);
+      delete cell.eh;
+      const gi = table.tBodies[0]?.rows[dragState.col]?.querySelector<HTMLInputElement>(`input[data-g="${dragState.path}"]`);
+      if (gi) gi.value = String(newG);
+      selEnergyInput.value = String(newG);
+      selEnergyInput.dataset.synced = String(newG);
+      selEnergyInput.title = 'Energy of the selected state';
+
+      const unit = $<HTMLSelectElement>('select[name=unit]').value;
+      const signG = (newG < 0 ? '−' : '') + Math.abs(newG).toFixed(e.shiftKey ? 1 : 1);
+      stageBanner.hidden = false;
+      stageBanner.textContent = `${cell.label || `State ${dragState.col + 1}`}: ${signG} ${unit}`;
+
+      markDialogChanged(d);
+      renderSpanChips();
+      paintNow();
+      renderOverlay();
+    });
+
+    const endDrag = (e: PointerEvent) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      const wasMoved = dragState.moved;
+      const wasLevel = dragState.kind === 'level';
+      try { svgOverlay.releasePointerCapture?.(e.pointerId); } catch { /* synthetic event */ }
+      dragState = null;
+      if (!spanMode) {
+        stageBanner.hidden = true;
+        stageBanner.textContent = '';
+      }
+      if (wasMoved) {
+        if (wasLevel) syncInspector();
+        paintNow();
+      }
+      renderOverlay();
+    };
+    svgOverlay.addEventListener('pointerup', endDrag);
+    svgOverlay.addEventListener('pointercancel', endDrag);
+
+    // Tab / Shift+Tab inside stage cycles states along the active pathway
+    svgOverlay.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || rows.length < 2) return;
+      const dir = e.shiftKey ? -1 : 1;
+      const next = activeCol + dir;
+      if (next >= 0 && next < rows.length) {
+        e.preventDefault();
+        read();
+        activeCol = next;
+        lastName = { i: activeCol, j: lastJ };
+        syncInspector();
+        renderOverlay();
+        svgOverlay.querySelector<HTMLElement>(`[data-hit-path="${lastJ}"][data-hit-col="${activeCol}"]`)?.focus();
+      }
+    });
+
+    // Multi-line TSV / CSV paste support for bulk table and energy box
+    const applyBulkPaste = (raw: string, startRow: number, startPath: number, fieldKind: 'label' | 'g'): boolean => {
+      const norm = raw.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+      if (!norm.includes('\n') && !norm.includes('\t')) return false;
+      const lines = norm.split('\n');
+      if (!lines.length || lines.every((l) => !l.trim() && !l.includes('\t'))) return false;
+      // one value with stray line breaks around it (copied from a document) is a plain paste
+      if (!norm.includes('\t') && lines.filter((l) => l.trim()).length <= 1) return false;
+      read();
+      const splitLine = (ln: string): string[] => {
+        if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
+        const clean = ln.trim();
+        if (clean.includes(',') && !/^[+-−–]?\d+,\d+$/.test(clean)) {
+          const parts = clean.split(',').map((s) => s.trim());
+          if (parts.length >= 2 && parts.some((p) => num(p) !== null)) return parts;
+        }
+        return [clean];
+      };
+      const grid = lines.map(splitLine);
+      while (rows.length < startRow + grid.length) {
+        rows.push(paths.map(() => ({ label: '', g: '' })));
+        xs.push('');
+      }
+      const isNumericCell = (s: string) => s === '' || (num(s) !== null && /^[+-−–]?[\d.,\s]+$/.test(s));
+      grid.forEach((cols, rOff) => {
+        const rIdx = startRow + rOff;
+        if (cols.length === 1) {
+          const v = cols[0];
+          if (fieldKind === 'g' || (isNumericCell(v) && v !== '')) {
+            rows[rIdx][startPath].g = v;
+            delete rows[rIdx][startPath].eh;
+          } else {
+            rows[rIdx][startPath].label = v;
+            delete rows[rIdx][startPath].rich;
+          }
+        } else if (fieldKind === 'g' && cols.every(isNumericCell)) {
+          cols.forEach((v, cOff) => {
+            const pIdx = startPath + cOff;
+            if (pIdx < paths.length) {
+              rows[rIdx][pIdx].g = v;
+              delete rows[rIdx][pIdx].eh;
+            }
+          });
+        } else {
+          for (let pair = 0; pair * 2 < cols.length; pair++) {
+            const pIdx = startPath + pair;
+            const lbl = cols[pair * 2] ?? '';
+            const gVal = cols[pair * 2 + 1];
+            // (a new pathway only for cells that hold something: tabs left at the end of a line add none)
+            if (pIdx >= paths.length && paths.length < PATH_COLOURS.length && (lbl !== '' || (gVal !== undefined && gVal !== ''))) {
+              const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
+              paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
+              for (const row of rows) row.push({ label: '', g: '' });
+            }
+            if (pIdx >= paths.length) break;
+            rows[rIdx][pIdx].label = lbl;
+            delete rows[rIdx][pIdx].rich;
+            if (gVal !== undefined) {
+              rows[rIdx][pIdx].g = gVal;
+              delete rows[rIdx][pIdx].eh;
+            }
+          }
+        }
+      });
+      markDialogChanged(d);
+      draw();
+      void ensureFlat().then(redraw);
+      redraw();
+      return true;
+    };
+
+    table.addEventListener('paste', (e) => {
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (!text.includes('\n') && !text.includes('\t')) return;
+      const target = (e.target as Element | null)?.closest?.<HTMLElement>('[data-l], [data-g]');
+      if (!target) return;
+      const tr = target.closest('tr');
+      if (!tr || tr.parentElement !== table.tBodies[0]) return;
+      const rIdx = (tr as HTMLTableRowElement).sectionRowIndex;
+      const pIdx = Number(target.dataset.l ?? target.dataset.g ?? 0) || 0;
+      const kind = target.dataset.g !== undefined ? 'g' : 'label';
+      if (applyBulkPaste(text, rIdx, pIdx, kind)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    selEnergyInput.addEventListener('paste', (e) => {
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (applyBulkPaste(text, activeCol, lastJ, 'g')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    });
+
+    // Axis quantity change (G / H / E from QM files)
+    const quantitySel = $<HTMLSelectElement>('select[name=quantity]');
+    let quantityWas = quantitySel.value;
+    quantitySel.addEventListener('change', () => {
+      read();
+      const kind = energyKind(quantitySel.value);
+      const note = $<HTMLParagraphElement>('.energy-import-note');
+      const cells = rows.flatMap((r) => paths.map((_, j) => r[j])).filter((c) => c?.ehs && c.eh !== undefined);
+      const missing = new Set(cells.filter((c) => c.ehs![kind] === undefined).map((c) => c.label || '?'));
+      if (missing.size) {
+        const wanted = quantitySel.value;
+        quantitySel.value = quantityWas;
+        note.hidden = false;
+        note.textContent = `${kind === 'G' ? 'No free energy' : kind === 'H' ? 'No enthalpy' : 'No electronic energy'} in the file for ${[...missing].join(', ')} (it needs a frequency job): the axis stays ${quantityWas} and the energies are unchanged, rather than show ${wanted} for some energies and not others.`;
+        return;
+      }
+      for (const c of cells) c.eh = c.ehs![kind];
+      quantityWas = quantitySel.value;
+      relative();
+      draw();
+      redraw();
+    });
+
+    d.append(form);
+    document.body.append(d);
+    const finish = (v: EnergyData | null) => { d.remove(); resolve(v); };
+    form.querySelector('[data-act=cancel]')!.addEventListener('click', () => { d.close(); finish(null); });
+    d.addEventListener('cancel', (e) => {
+      if (spanMode) { e.preventDefault(); setSpanMode(false); return; }
+      finish(null);
+    });
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && spanMode) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSpanMode(false);
+        return;
+      }
+      if (e.key !== 'Escape') e.stopPropagation();
+    });
+
     canvas.hidden = !preview;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const redraw = () => {
+    redraw = () => {
       if (!preview) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
         const out = gather();
-        if (out.paths.some((p) => p.points.some((q) => q.g !== null))) { try { preview(out, canvas); } catch { /* a half-typed table */ } }
+        if (out.paths.some((p) => p.points.some((q) => q.g !== null))) {
+          try { preview(out, canvas); } catch { /* partial input */ }
+          if (!dragState) renderOverlay();
+        }
       }, 120);
     };
-    form.addEventListener('input', redraw);
-    form.addEventListener('change', redraw);
-    form.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('button')) redraw(); });
-    // ‡ goes on the species name last typed in
-    let lastName: HTMLElement | null = null;
-    table.addEventListener('focusin', (e) => { const t = e.target as HTMLElement; if (t.dataset?.l !== undefined) lastName = t; });
-    form.querySelector('[data-act=ddagger]')!.addEventListener('click', () => {
-      const t = lastName && lastName.isConnected ? lastName : table.querySelector<HTMLElement>('[data-l]');
-      const f = t ? fields.get(t) : undefined;
-      if (!f) return;
-      if (!f.text().endsWith('‡')) f.setParts([...f.parts(), { text: '‡' }]);
-      f.el.focus();
+
+    form.addEventListener('input', (e) => {
+      const t = e.target as HTMLElement;
+      if (t.closest?.('.energy-table')) {
+        read();
+        syncPathBar();
+        syncInspector();
+        renderSpanChips();
+        renderOverlay();
+      } else if ((t as HTMLInputElement).name === 'digits') {
+        read();
+        renderSpanChips();
+        renderOverlay();
+      } else if (!dragState) {
+        renderOverlay();
+      }
       redraw();
     });
-    // energies from files: relative to the pathway's first file, in the unit chosen
-    const lastPath = () => Number(lastName?.isConnected ? lastName.dataset.l : 0) || 0;
+
+    let relayout: ReturnType<typeof setTimeout> | null = null;
+    relayoutSoon = () => {
+      if (!layout) return;
+      if (relayout) clearTimeout(relayout);
+      relayout = setTimeout(() => { relayout = null; void ensureFlat().then(redraw); }, 300);
+    };
+
+    form.addEventListener('change', () => { renderOverlay(); redraw(); });
+    form.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('button')) redraw(); });
+
+    // Sync selection when user or test focuses/clicks inside Bulk Table
+    const workedIn = (e: Event) => {
+      const t = (e.target as Element | null)?.closest?.<HTMLElement>('[data-l], [data-g], [data-s], [data-p], [data-c], [data-d], [data-x]');
+      if (!t || !table.contains(t)) return;
+      const ds = t.dataset;
+      const j = ds.l ?? ds.g ?? ds.s ?? ds.p ?? ds.c ?? ds.d;
+      if (j !== undefined) lastJ = Number(j) || 0;
+      const tr = t.closest('tr');
+      if (tr && tr.parentElement === table.tBodies[0]) {
+        activeCol = (tr as HTMLTableRowElement).sectionRowIndex;
+        if (ds.l !== undefined) lastName = { i: activeCol, j: Number(ds.l) || 0 };
+      }
+      syncPathBar();
+      syncInspector();
+      renderOverlay();
+    };
+    for (const type of ['focusin', 'pointerdown', 'click']) table.addEventListener(type, workedIn);
+
+    // ‡ Transition State button: toggles ‡ on the selected species (or lastName)
+    ddaggerBtn.addEventListener('click', () => {
+      read();
+      const targetPos = lastName ?? { i: activeCol, j: lastJ };
+      const i = Math.max(0, Math.min(targetPos.i, rows.length - 1));
+      const j = Math.max(0, Math.min(targetPos.j, paths.length - 1));
+      activeCol = i;
+      lastJ = j;
+      lastName = { i, j };
+
+      const tblEl = table.tBodies[0]?.rows[i]?.querySelector<HTMLElement>(`[data-l="${j}"]`);
+      const tblField = tblEl ? fields.get(tblEl) : undefined;
+      const curParts = tblField ? tblField.parts().map((p) => ({ ...p })) : labelParts(rows[i]?.[j]?.label ?? '', rows[i]?.[j]?.rich);
+      const plain = curParts.map((p) => p.text).join('');
+
+      let nextParts: LabelPart[];
+      if (plain.endsWith('‡')) {
+        nextParts = [];
+        for (const p of curParts) nextParts.push({ ...p });
+        while (nextParts.length && !nextParts[nextParts.length - 1].text) nextParts.pop();
+        if (nextParts.length) {
+          const last = nextParts[nextParts.length - 1];
+          last.text = last.text.replace(/‡+$/, '');
+          if (!last.text) nextParts.pop();
+        }
+      } else if (!plain.trim()) {
+        nextParts = [{ text: 'TS‡' }];
+      } else {
+        nextParts = [...curParts, { text: '‡' }];
+      }
+
+      const updated = labelFromParts(nextParts);
+      if (rows[i]?.[j]) {
+        rows[i][j].label = updated.label;
+        if (updated.rich) rows[i][j].rich = updated.rich; else delete rows[i][j].rich;
+      }
+      syncingMirror = true;
+      try {
+        tblField?.setParts(nextParts);
+        selNameField.setParts(nextParts);
+      } finally {
+        syncingMirror = false;
+      }
+      const isTs = /‡/.test(updated.label);
+      ddaggerBtn.setAttribute('aria-pressed', String(isTs));
+      ddaggerBtn.classList.toggle('active', isTs);
+      renderSpanChips();
+      renderOverlay();
+      void ensureFlat().then(redraw);
+      redraw();
+    });
+
+    const lastPath = () => lastJ;
     const relative = () => {
       const unit = $<HTMLSelectElement>('select[name=unit]').value;
       const k = HARTREE[unit] ?? HARTREE['kcal/mol'];
       const axis = energyKind($<HTMLSelectElement>('select[name=quantity]').value);
       paths.forEach((_, j) => {
-        // the kind of energy the pathway's numbers are (the axis's, unless a file lacked it and they stayed as they were)
         const kinds = [axis, ...(['G', 'H', 'E'] as const).filter((x) => x !== axis)];
         const kind = kinds.find((x) => rows.some((r) => r[j]?.eh !== undefined && r[j]?.ehs?.[x] === r[j]?.eh)) ?? axis;
-        // the pathway's first file is the zero, even when its energy was typed over (its file's energy of that kind is still kept)
         const ref = rows.map((r) => r[j]?.eh ?? r[j]?.ehs?.[kind]).find((v) => v !== undefined);
         if (ref === undefined) return;
-        for (const r of rows) if (r[j]?.eh !== undefined) r[j].g = String(Math.round((r[j].eh! - ref) * k * 100) / 100);
+        for (const r of rows) if (r[j]?.eh !== undefined) r[j].g = String(Math.round((r[j].eh! - ref) * k * 1000) / 1000);
       });
     };
-    $<HTMLSelectElement>('select[name=unit]').addEventListener('change', () => { read(); relative(); draw(); });
+
+    $<HTMLSelectElement>('select[name=unit]').addEventListener('change', () => {
+      read();
+      relative();
+      draw();
+      const cells = rows.flat();
+      unitNote(cells.some((c) => c && c.eh !== undefined) && cells.some((c) => c && c.eh === undefined && num(c.g) !== null));
+      redraw();
+    });
+
     const files = $<HTMLInputElement>('input[name=qm]');
     form.querySelector('[data-act=import]')!.addEventListener('click', () => files.click());
     files.addEventListener('change', async () => {
       const list = reactionOrder([...(files.files ?? [])]);
       files.value = '';
       if (!list.length) return;
-      const got: QmResult[] = [], skipped: string[] = [];
+      const parsed: QmResult[] = [], skipped: string[] = [];
+      const inOrder: (QmResult | null)[] = [];
       for (const f of list) {
         const r = readQmOutput(await f.text(), f.name);
         const e = r && (r.free ?? r.scf);
-        if (r && e !== null) got.push(r); else skipped.push(f.name);
+        if (r && e !== null) parsed.push(r); else skipped.push(f.name);
+        inOrder.push(r && e !== null ? r : null);
       }
       const note = $<HTMLParagraphElement>('.energy-import-note');
       note.hidden = false;
-      if (!got.length) { note.textContent = `Nothing read: ${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.`; return; }
+      unitNote(false);
+      if (!parsed.length) { note.textContent = `Nothing read: ${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.`; return; }
       read();
-      const pick = pickEnergy(got);
+      const pick = pickEnergy(parsed);
+      const got = parsed.filter((r) => r[pick.kind] !== null);
+      const missingEnergy = parsed.filter((r) => r[pick.kind] === null).map((r) => r.name);
       const j = Math.min(lastPath(), paths.length - 1);
-      const cells = got.map((r): Cell => ({
+      const cellOf = (r: QmResult): Cell => ({
         label: speciesName(r), g: '', eh: pick.kind === 'free' ? r.free! : r.scf!,
         ehs: { ...(r.free !== null ? { G: r.free } : {}), ...(r.enthalpy !== null ? { H: r.enthalpy } : {}), ...(r.scf !== null ? { E: r.scf } : {}) },
         ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })) } : {}),
-      }));
-      // a preset's made-up numbers go; a table being worked on keeps its other pathways
+      });
       const fresh = !editing && paths.length === 1;
-      if (fresh) rows = cells.map((c) => [c]);
+      if (fresh) { rows = got.map((r) => [cellOf(r)]); xs = []; brackets = []; barrierX = undefined; overallX = undefined; lastName = null; lastJ = 0; activeCol = 0; }
       else {
+        const used = inOrder.map((r) => (r && r[pick.kind] !== null ? r : null));
+        const cells = used.slice(0, used.map((r) => r !== null).lastIndexOf(true) + 1).map((r): Cell => (r ? cellOf(r) : { label: '', g: '' }));
         while (rows.length < cells.length) rows.push(paths.map(() => ({ label: '', g: '' })));
         rows.forEach((r, i) => { r[j] = cells[i] ?? { label: '', g: '' }; });
       }
+      let kind: 'G' | 'H' | 'E' = pick.kind === 'free' ? 'G' : 'E', quantity = pick.quantity;
+      if (!fresh) {
+        const fromFiles = rows.flatMap((r) => r.filter((c) => c?.ehs && c.eh !== undefined));
+        const all = (k: 'G' | 'H' | 'E') => fromFiles.every((c) => c.ehs![k] !== undefined);
+        const now = $<HTMLSelectElement>('select[name=quantity]').value;
+        if (all(energyKind(now))) { kind = energyKind(now); quantity = now; } else { kind = all('G') ? 'G' : 'E'; quantity = kind === 'G' ? 'ΔG' : 'ΔE'; }
+        for (const c of fromFiles) if (c.ehs![kind] !== undefined) c.eh = c.ehs![kind];
+      }
+      $<HTMLSelectElement>('select[name=quantity]').value = quantity;
+      quantityWas = quantity;
       relative();
       draw();
-      $<HTMLSelectElement>('select[name=quantity]').value = pick.quantity;
-      const theory = got.find((r) => r.theory)?.theory ?? '';
+      const missing = got.filter((r) => r.missing);
+      const theory = missing.some((r) => !r.theory) ? '' : (got.find((r) => r.theory)?.theory ?? '');
       const t = $<HTMLInputElement>('input[name=theory]');
-      if (!t.value.trim() && theory) t.value = theory + (pick.kind === 'free' ? '' : ' (electronic energies)');
+      if (!t.value.trim() && theory) t.value = theory + (kind === 'E' ? ' (electronic energies)' : '');
       const st = $<HTMLSelectElement>('select[name=structures]');
       if (got.some((r) => r.atoms.length) && !st.value) st.value = '3d';
       if (got.some((r) => r.imaginary === 1 && r.atoms.length)) $<HTMLInputElement>('input[name=distances]').checked = true;
+      // (the files without a free energy: an excited state's has none unless its own frequencies were
+      // worked out; a file whose method's energy couldn't be read has none either, and is said below)
+      const noFree = got.filter((r) => r.free === null && !r.missing);
+      // (no such file but energies all the same: a file of another pathway has no free energy)
+      const noFreqJob = noFree.length > 0 || !got.some((r) => r.free === null);
       const ts = got.filter((r) => r.imaginary === 1).length;
       const odd = got.filter((r) => (r.imaginary ?? 0) > 1).map((r) => r.name);
       const theories = new Set(got.map((r) => r.theory).filter(Boolean));
       note.textContent = [
-        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${pick.kind === 'free' ? 'free energies' : 'electronic energies (no frequency job in every file)'}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
+        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${kind === 'G' ? 'free energies' : kind === 'H' ? 'enthalpies' : `electronic energies${!noFreqJob ? '' : ` (no frequency job${noFree.length && noFree.every(isExcitedEnergy) ? ' on the excited state' : ''} in every file${fresh ? '' : ' of every pathway'})`}`}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
         ts ? `${ts} transition state${ts > 1 ? 's' : ''} (one imaginary frequency) marked ‡.` : '',
         odd.length ? `More than one imaginary frequency: ${odd.join(', ')}.` : '',
         theories.size > 1 ? `The files use different levels of theory (${[...theories].join('; ')}).` : '',
         got.some((r) => r.unfinished) ? `Did not finish normally: ${got.filter((r) => r.unfinished).map((r) => r.name).join(', ')}.` : '',
-        got.some((r) => r.missing) ? `The SCF energy is used for ${got.filter((r) => r.missing).map((r) => r.name).join(', ')}: no ${[...new Set(got.filter((r) => r.missing).map((r) => r.missing))].join(' or ')} energy could be read from it.` : '',
+        missing.length ? `Could not read ${[...new Set(missing.map((r) => r.missing))].join(' or ')} energies for ${missing.map((r) => r.name).join(', ')}.${kind === 'E' ? ' The diagram uses the SCF energies for those files.' : ''}` : '',
         ...got.filter((r) => r.note).map((r) => `${r.name}: ${r.note}`),
+        missingEnergy.length ? `No electronic energy in ${missingEnergy.join(', ')}.` : '',
         skipped.length ? `Not read: ${skipped.join(', ')}.` : '',
       ].filter(Boolean).join(' ');
       redraw();
     });
-    // 2-D structures: each geometry laid out flat by the chemistry engine (once; kept with the diagram)
-    // (kept by geometry, not on the cell: the table is read into new cells whenever anything is typed or pressed)
+
     const layouts = new WeakMap<QmAtom[], Map<boolean, { run: Promise<void>; flat: NonNullable<Cell['flat']> | null }>>();
     const layoutOf = (c: Cell) => {
       const geom = c.geom!, ts = /‡/.test(c.label);
@@ -698,14 +2013,26 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const ensureFlat = async () => {
       if (!layout) return;
       const all2d = $<HTMLSelectElement>('select[name=structures]').value === '2d';
-      const wanted = (c: Cell) => c.geom?.length && !c.flat && (c.view?.style ? c.view.style === '2d' : all2d);
+      const stale = (c: Cell) => !c.flat || (flatTs.has(c.flat) && flatTs.get(c.flat) !== /‡/.test(c.label));
+      const wanted = (c: Cell) => c.geom?.length && stale(c) && (c.view?.style ? c.view.style === '2d' : all2d);
       read();
       for (const c of rows.flat().filter(wanted)) await layoutOf(c).run;
-      // (the table may have been read again meanwhile: each layout goes on the cells there now)
       read();
-      for (const c of rows.flat()) if (wanted(c)) { const f = layouts.get(c.geom!)?.get(/‡/.test(c.label))?.flat; if (f) c.flat = f; }
+      for (const c of rows.flat()) if (wanted(c)) { const ts = /‡/.test(c.label); const f = layouts.get(c.geom!)?.get(ts)?.flat; if (f) { c.flat = f; flatTs.set(f, ts); } }
     };
-    $<HTMLSelectElement>('select[name=structures]').addEventListener('change', () => { void ensureFlat().then(redraw); });
+    $<HTMLSelectElement>('select[name=structures]').addEventListener('change', () => { void ensureFlat().then(() => { syncInspector(); redraw(); }); });
+
+    // Load initial data now that all DOM & callbacks are initialized
+    if (editing) load(editing.paths); else fillPreset();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        paintNow();
+        renderOverlay();
+      });
+      ro.observe(stageWrap);
+    }
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       await ensureFlat();
@@ -715,26 +2042,29 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         n.hidden = false;
         n.setAttribute('role', 'status');
         n.textContent = 'Type an energy for at least one species to draw the diagram.';
-        table.querySelector<HTMLInputElement>('input[data-g]')?.focus();
+        selEnergyInput.focus();
         return;
       }
-      const { style, values, digits, axis, barrier, overall, quantity, unit } = out;
-      lastLook = { style, values, digits, axis, barrier, overall, quantity, unit };
+      const { style, values, digits, axis, yLabel, xLabel, barrier, overall, quantity, unit } = out;
+      lastLook = { style, values, digits, axis, yLabel, xLabel, barrier, overall, quantity, unit };
       d.close();
       finish(out);
     });
+
     d.showModal();
-    redraw();
+    paintNow();
+    renderOverlay();
   });
 }
 
 /** Where a species' file name puts it along a reaction (rc, ts1, int1, ts2, pc, p…), or null when the name doesn't say. */
 function stepRank(name: string): number | null {
   const words = name.replace(/\.[a-z0-9]+$/i, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  for (const w of words.reverse()) {
-    const m = /^([a-z]+)(\d*)$/.exec(w);
+  for (let k = 0; k < words.length; k++) {
+    const m = /^([a-z]+)(\d*)$/.exec(words[k]);
     if (!m) continue;
-    const n = m[2] ? Number(m[2]) : 1;
+    const digits = m[2] || (/^\d+$/.test(words[k + 1] ?? '') ? words[k + 1] : '');
+    const n = digits ? Number(digits) : 1;
     const role = m[1];
     if (/^(sm|r|re|reac|reactants?|start|starting|sub|substrates?)$/.test(role)) return -2;
     if (/^(rc|prc|prec|precomplex|rcomplex)$/.test(role)) return -1;
@@ -747,13 +2077,12 @@ function stepRank(name: string): number | null {
 }
 
 /**
- * Files picked together, in the reaction's order when every name says where it goes (rc, ts,
+ * Files selected together, in the reaction's order when every name says where it goes (rc, ts,
  * pc; sm, ts1, int1, ts2, p), else by name (numbers in order: 2 before 10).
  */
 export function reactionOrder<T extends { name: string }>(files: T[]): T[] {
   const byName = (a: T, b: T) => a.name.localeCompare(b.name, undefined, { numeric: true });
   const ranks = new Map(files.map((f) => [f, stepRank(f.name)]));
-  // names that start with their own numbers are already in order
   if (files.some((f) => ranks.get(f) === null) || files.every((f) => /^\d/.test(f.name))) return [...files].sort(byName);
   return [...files].sort((a, b) => ranks.get(a)! - ranks.get(b)! || byName(a, b));
 }

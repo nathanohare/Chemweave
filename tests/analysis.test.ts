@@ -213,17 +213,17 @@ describe('solubility and volatility', () => {
     const { esolLogS } = await import('../src/chem/analysis');
     // benzene: Crippen logP 1.69, MW 78.11, no rotatable bonds, all aromatic (measured −1.64)
     expect(esolLogS(1.6866, 78.114, 0, 1)).toBeCloseTo(0.16 - 0.63 * 1.6866 - 0.0062 * 78.114 - 0.74, 6);
-    expect(Math.abs(esolLogS(1.6866, 78.114, 0, 1) - -1.64)).toBeLessThan(0.5);
+    expect(Math.abs(esolLogS(1.6866, 78.114, 0, 1)! - -1.64)).toBeLessThan(0.5);
   });
 
   it("gives ethanol's vapour pressure from its boiling point", async () => {
     const { vapourPressure } = await import('../src/chem/analysis');
     // measured 7.9 kPa at 25 °C (bp 78.4 °C)
-    expect(vapourPressure(351.5, 1.3) / 1000).toBeCloseTo(7.9, 0);
+    expect(vapourPressure(351.5, 1.3)! / 1000).toBeCloseTo(7.9, 0);
     // benzene: measured 12.7 kPa (bp 80.1 °C)
-    expect(Math.abs(vapourPressure(353.2, 1) / 1000 - 12.7)).toBeLessThan(1);
+    expect(Math.abs(vapourPressure(353.2, 1)! / 1000 - 12.7)).toBeLessThan(1);
     // acetone: measured 30.8 kPa (bp 56.1 °C)
-    expect(Math.abs(vapourPressure(329.2, 1.06) / 1000 - 30.8)).toBeLessThan(1);
+    expect(Math.abs(vapourPressure(329.2, 1.06)! / 1000 - 30.8)).toBeLessThan(1);
   });
 });
 

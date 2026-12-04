@@ -320,7 +320,7 @@ export function layoutEntries(entries: RefEntry[], width: number, size: number, 
       const w = measure(text, size, !!look.italic, !!look.bold);
       const blank = !text.trim();
       if (!blank && cur.width + w > width && cur.pieces.some((p) => p.text.trim()) && cur.width > indent) {
-        lines.push(trimLine(cur));
+        lines.push(trimLine(cur, size, measure));
         cur = { pieces: [], width: indent };
       }
       if (blank && cur.width <= indent) return; // no space at the start of a line
@@ -330,15 +330,18 @@ export function layoutEntries(entries: RefEntry[], width: number, size: number, 
       cur.width += w;
     };
     for (const p of e.pieces) for (const word of p.text.split(/(\s+)/)) if (word) push(word, p);
-    lines.push(trimLine(cur));
+    lines.push(trimLine(cur, size, measure));
   }
   return lines;
 }
 
-/** A line without the space at its end. */
-function trimLine(l: LaidLine): LaidLine {
+/** A line without the space at its end (and so no wider than its words, for lining it up at the right or in the middle). */
+function trimLine(l: LaidLine, size: number, measure: Measure): LaidLine {
   const last = l.pieces[l.pieces.length - 1];
-  if (last && /\s$/.test(last.text)) last.text = last.text.replace(/\s+$/, '');
+  if (last && /\s$/.test(last.text)) {
+    last.text = last.text.replace(/\s+$/, '');
+    l.width = last.x + measure(last.text, size, !!last.italic, !!last.bold);
+  }
   return l;
 }
 

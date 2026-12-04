@@ -78,7 +78,8 @@ export class SheetSparklines {
     const R = this.view.sel.range;
     const block = R.r1 === R.r2 && R.c1 === R.c2 ? null : (s.clip(R) ?? R);
     const w = new ToolWindow(`Create ${KIND_NAMES[kind]} Sparklines`);
-    w.home = s.name;
+    w.home = s;
+    w.bind(() => this.view.wb, wb, s);
     w.info('Choose the data range, then the location range: one cell per row (or column) of data.');
     const data = w.ref('Data Range', block ? absText(block, null) : '');
     // a column of cells just right of the data is the usual place
@@ -254,7 +255,8 @@ export class SheetSparklines {
     const rs = g.items.map((it) => it.row), cs = g.items.map((it) => it.col);
     const where = { r1: minOf(rs), c1: minOf(cs), r2: maxOf(rs), c2: maxOf(cs) };
     const w = new ToolWindow('Edit Sparklines');
-    w.home = s.name;
+    w.home = s;
+    w.bind(() => this.view.wb, wb, s);
     const data = w.ref('Data Range', absText(all, src !== s ? src.name : null));
     const place = w.ref('Location Range', absText(where, null));
     w.actions('OK', () => {

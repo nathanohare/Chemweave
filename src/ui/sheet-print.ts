@@ -13,6 +13,7 @@ import { objectSvg, objectLook, isLine } from '../sheet/sheet-objects';
 import { chartData } from '../sheet/chart';
 import { chartCanvas } from '../render/chart-draw';
 import { defaultPaper } from '../print-layout';
+import { cssFamily, safeColor } from '../render/css-string';
 
 export interface SheetPrintDeps {
   /** A cell's contents and look as a <td> (without the tag's span), for the cells printed. */
@@ -121,9 +122,9 @@ function pageHtml(wb: Workbook, s: Sheet, ps: PageSetup | null, pag: Pagination,
     const look = objectLook(o);
     let inner = objectSvg(o);
     if (o.text && o.kind !== 'picture' && !isLine(o)) {
-      const align = o.align ?? (o.kind === 'text' ? 'left' : 'center'), valign = o.valign ?? (o.kind === 'text' ? 'top' : 'middle');
+      const align = o.align && /^(left|center|right|justify)$/.test(o.align) ? o.align : o.kind === 'text' ? 'left' : 'center', valign = o.valign ?? (o.kind === 'text' ? 'top' : 'middle');
       inner += `<div style="position:absolute;inset:0;padding:3.6pt 7.2pt;box-sizing:border-box;display:flex;flex-direction:column;justify-content:${valign === 'top' ? 'flex-start' : valign === 'bottom' ? 'flex-end' : 'center'};text-align:${align};` +
-        `font:${o.italic ? 'italic ' : ''}${o.bold ? 'bold ' : ''}${o.size ?? 11}pt ${o.font ? `'${esc(o.font)}', ` : ''}Calibri, Carlito, Arial, sans-serif;color:${look.color};white-space:pre-wrap;overflow:hidden${o.rot ? `;transform:rotate(${o.rot}deg)` : ''}">${esc(o.text)}</div>`;
+        `font:${o.italic ? 'italic ' : ''}${o.bold ? 'bold ' : ''}${Number(o.size ?? 11)}pt ${o.font ? `${esc(cssFamily(o.font))}, ` : ''}Calibri, Carlito, Arial, sans-serif;color:${safeColor(look.color) ?? '#000000'};white-space:pre-wrap;overflow:hidden${o.rot ? `;transform:rotate(${o.rot}deg)` : ''}">${esc(o.text)}</div>`;
     }
     floats.push(`<div style="position:absolute;left:${at.x}px;top:${at.y}px;width:${o.w}px;height:${Math.max(1, o.h)}px">${inner}</div>`);
   }
@@ -144,14 +145,14 @@ function pageHtml(wb: Workbook, s: Sheet, ps: PageSetup | null, pag: Pagination,
     if (!h) return '';
     const parts = (['left', 'center', 'right'] as const).map((side) => {
       const runs = headerRuns(h[side], ctx).map((r) => {
-        const css = [r.bold ? 'font-weight:700' : '', r.italic ? 'font-style:italic' : '', r.underline ? 'text-decoration:underline' : '', r.size ? `font-size:${r.size}pt` : '', r.font ? `font-family:'${esc(r.font)}', Calibri, Carlito, Arial, sans-serif` : '', r.sub ? 'vertical-align:sub;font-size:smaller' : '', r.sup ? 'vertical-align:super;font-size:smaller' : ''].filter(Boolean).join(';');
+        const css = [r.bold ? 'font-weight:700' : '', r.italic ? 'font-style:italic' : '', r.underline ? 'text-decoration:underline' : '', r.size ? `font-size:${Number(r.size)}pt` : '', r.font ? `font-family:${esc(cssFamily(r.font))}, Calibri, Carlito, Arial, sans-serif` : '', r.sub ? 'vertical-align:sub;font-size:smaller' : '', r.sup ? 'vertical-align:super;font-size:smaller' : ''].filter(Boolean).join(';');
         return `<span${css ? ` style="${css}"` : ''}>${esc(r.text)}</span>`;
       }).join('');
       return `<div style="flex:1;text-align:${side};white-space:pre-wrap">${runs}</div>`;
     }).join('');
     return `<div class="sp-hf" style="position:absolute;left:${m.left * 72}pt;right:${m.right * 72}pt;${where}:${at * 72}pt;display:flex;gap:8pt;font:11pt Calibri, Carlito, Arial, sans-serif;color:#000">${parts}</div>`;
   };
-  return `<div class="sp-page" style="position:relative;width:${pag.paper.w}pt;height:${pag.paper.h}pt;overflow:hidden;background:#fff">${content}${band(header, 'top', m.header)}${band(footer, 'bottom', m.footer)}</div>`;
+  return `<div class="sp-page" style="position:relative;width:${pag.paper.w}pt;height:${pag.paper.h}pt;overflow:hidden;background:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact">${content}${band(header, 'top', m.header)}${band(footer, 'bottom', m.footer)}</div>`;
 }
 
 /** The pages in a window to look through before printing (Print Preview). */

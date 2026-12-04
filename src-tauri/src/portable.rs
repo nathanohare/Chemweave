@@ -98,12 +98,13 @@ pub fn swap_in(exe: &Path, bytes: &[u8]) -> Result<(), String> {
     let new = PathBuf::from(new);
     let _ = std::fs::remove_file(&old);
     std::fs::write(&new, bytes).map_err(|e| format!("Could not write the new version next to {}: {e}", exe.display()))?;
-    if let Err(e) = std::fs::rename(exe, &old) {
+    // (each rename is tried again for a moment when an antivirus or indexer holds the file: folders::rename_retrying)
+    if let Err(e) = crate::folders::rename_retrying(exe, &old) {
         let _ = std::fs::remove_file(&new);
         return Err(format!("Could not move the old version aside: {e}"));
     }
-    if let Err(e) = std::fs::rename(&new, exe) {
-        let _ = std::fs::rename(&old, exe);
+    if let Err(e) = crate::folders::rename_retrying(&new, exe) {
+        let _ = crate::folders::rename_retrying(&old, exe);
         let _ = std::fs::remove_file(&new);
         return Err(format!("Could not put the new version in place: {e}"));
     }

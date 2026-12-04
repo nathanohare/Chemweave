@@ -134,9 +134,7 @@ export function shadowPieces(pts: Vec[], dx: number, dy: number): Vec[][] {
   const n = pts.length;
   if (n < 3 || (!dx && !dy)) return [];
   const moved = pts.map((p) => ({ x: p.x + dx, y: p.y + dy }));
-  let area = 0;
-  for (let i = 0; i < n; i++) { const u = pts[i], v = pts[(i + 1) % n]; area += u.x * v.y - v.x * u.y; }
-  const sgn = area > 0 ? 1 : -1;
+  const sgn = signedArea(pts) > 0 ? 1 : -1;
   // inward normals of each edge
   const edges = pts.map((u, i) => {
     const v = pts[(i + 1) % n];
@@ -184,7 +182,7 @@ export function shapePolygons(s: Shape, ringPts?: Vec[]): Vec[][] {
     case 'geo':
       return flatten(moveSteps(shapeOutline(s, w, h).body, x, y)).filter((p) => p.length > 2);
     case 'rect': {
-      const r = s.rounded ? Math.min(s.radius ?? 3, w / 2, h / 2) : 0;
+      const r = s.rounded ? Math.max(0, Math.min(s.radius ?? 3, w / 2, h / 2)) : 0;
       if (!r) return [[{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]];
       const pts: Vec[] = [];
       const corner = (cx: number, cy: number, a0: number) => { for (let i = 0; i <= 6; i++) { const a = a0 + (i / 6) * (Math.PI / 2); pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) }); } };
@@ -319,9 +317,7 @@ export function gradientBands(polys: Vec[][], angle: number, from: string, to: s
 /** Cut a polygon to the inside of a convex polygon (each edge in turn). */
 function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
   // which way round the convex polygon goes decides which side of each edge is inside
-  let area = 0;
-  for (let i = 0; i < convex.length; i++) { const u = convex[i], v = convex[(i + 1) % convex.length]; area += u.x * v.y - v.x * u.y; }
-  const sgn = area > 0 ? 1 : -1;
+  const sgn = signedArea(convex) > 0 ? 1 : -1;
   let out = poly;
   for (let i = 0; i < convex.length && out.length > 2; i++) {
     const u = convex[i], v = convex[(i + 1) % convex.length];
@@ -343,7 +339,7 @@ export function radialBands(polys: Vec[][], from: string, to: string, steps = 32
   const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2, rx = ((b.x2 - b.x1) / 2) * Math.SQRT2, ry = ((b.y2 - b.y1) / 2) * Math.SQRT2;
   const out: { poly: Vec[]; color: string; hole?: Vec[] }[] = [];
   const ellipse = (f: number) => Array.from({ length: 48 }, (_, j) => ({ x: cx + rx * f * Math.cos((2 * Math.PI * j) / 48), y: cy + ry * f * Math.sin((2 * Math.PI * j) / 48) }));
-  const area = (poly: Vec[]) => poly.reduce((t, u, i) => { const v = poly[(i + 1) % poly.length]; return t + u.x * v.y - v.x * u.y; }, 0);
+  const area = signedArea;
   for (let i = steps - 1; i >= 0; i--) {
     const ell = ellipse((i + 1) / steps), inner = rings && i > 0 ? ellipse(i / steps) : null;
     const color = mix(from, to, i / Math.max(1, steps - 1));
@@ -378,3 +374,11 @@ export function insetPolygon(pts: Vec[], d: number): Vec[] {
 
 /** Is this fill one of the patterns drawn as dots? */
 export const isDotPattern = (p: Pattern | undefined) => p === 'dots' || p === 'dense-dots';
+
+/** Twice a polygon's signed area (positive going clockwise on the page, y down), taken from its first point so a polygon far from the page's origin keeps it. */
+export function signedArea(pts: readonly Vec[]): number {
+  let a = 0;
+  const o = pts[0];
+  for (let i = 1; i + 1 < pts.length; i++) a += (pts[i].x - o.x) * (pts[i + 1].y - o.y) - (pts[i + 1].x - o.x) * (pts[i].y - o.y);
+  return a;
+}

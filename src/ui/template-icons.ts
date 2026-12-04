@@ -5,7 +5,7 @@
 
 import type { Template } from '../chem/templates';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
-import { elementNumber, isMetal, lowestValence } from '../chem/elements';
+import { AROMATIC_CHALCOGENS, elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
 import { exitParam, type Rect } from '../geom';
 import { ACS_1996 } from '../style';
@@ -48,16 +48,26 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   const nbrs: number[][] = t.atoms.map(() => []);
   // bonds to a metal count only as far as the atom's usual valence allows (PPh3 on M is no PH)
   const metal = t.atoms.map(([, , el, , text]) => text === 'M' || (!text && isMetal(elementNumber(el) ?? 0)));
-  const toMetal = new Array(n).fill(0);
+  const toMetal = new Array(n).fill(0), aromatic = new Array(n).fill(0);
   for (const [a, b, o] of t.bonds) {
     nbrs[a].push(b); nbrs[b].push(a);
     if (metal[b]) toMetal[a] += o; else order[a] += o;
     if (metal[a]) toMetal[b] += o; else order[b] += o;
+    if (o === 1.5) { aromatic[a]++; aromatic[b]++; }
   }
+  // (an uncharged ring O, S, Se or Te between two aromatic bonds gives the ring a lone pair, no H, as Doc.valenceSum)
+  t.atoms.forEach(([, , el, charge, text], i) => {
+    if (aromatic[i] === 2 && !text && !charge && AROMATIC_CHALCOGENS.has(elementNumber(el) ?? 0)) order[i] -= 1;
+  });
+  const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o]): [number, number][] => (a === i ? [[b, o]] : b === i ? [[a, o]] : []));
+  const onium = (j: number) => { const [, , el, charge, text] = t.atoms[j]; const bs = bondsOf(j); return !text && !metal[j] && saturatedOnium(elementNumber(el) ?? 6, charge ?? 0, bs.map(([, o]) => o), bs.some(([k]) => metal[k])); };
   t.atoms.forEach(([, , el, charge, text], i) => {
     if (!toMetal[i]) return;
-    const low = text || metal[i] ? undefined : lowestValence(elementNumber(el) ?? 6, charge ?? 0);
-    order[i] += low === undefined ? toMetal[i] : Math.min(toMetal[i], Math.max(0, low - Math.ceil(order[i] - 1e-6)));
+    const z = elementNumber(el) ?? 6;
+    let room = text || metal[i] ? undefined : metalBondRoom(z, order[i], charge ?? 0);
+    // (an ylide's carbanion next to its onium gives its lone pair, so keeps its hydrogens, as Doc.valenceSum)
+    if (room !== undefined && givesPairToMetal(z, charge ?? 0, bondsOf(i).filter(([j]) => metal[j]).map(([, o]) => o), nbrs[i].some((j) => onium(j)))) room = 0;
+    order[i] += room === undefined ? toMetal[i] : Math.min(toMetal[i], room);
   });
 
   // Labels in bond-length units, relative to their atom.

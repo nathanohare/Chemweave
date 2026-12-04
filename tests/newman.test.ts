@@ -13,7 +13,11 @@ import { searchModel } from '../src/chem/model3d-build';
 import { bondRotamers } from '../src/chem/torsion-scan';
 import { mergeConformers } from '../src/chem/conformer-rank';
 import { newmanConformers, newmanView, sizeRanks, groupLabel, neighbours, type NewmanMol } from '../src/chem/newman';
-import { DEFAULT_NEWMAN_PREFS, NEWMAN_LOOK, OLD_RING_ARC, captionText, drawEyeMark, newmanCentre, newmanFrameOf, parseNewmanPrefs, putMark, putNewman, refitNewman, reversedLabel, structureKey, type NewmanData } from '../src/design/newman';
+import { newmanPreset } from '../src/chem/newman-presets';
+import { atomStereoText, stereoTags } from '../src/chem/stereo';
+import { DEFAULT_NEWMAN_PREFS, NEWMAN_LOOK, OLD_RING_ARC, captionText, drawEyeMark, newmanCentre, newmanCentres, newmanFrameOf, parseNewmanPrefs, putMark, putNewman, refitNewman, reversedLabel, structureKey, type NewmanData } from '../src/design/newman';
+import { readMolfile } from '../src/io/chem-formats';
+import { askNewman } from '../src/ui/newman-dialog';
 import { plainMeasure } from '../src/chem/reaction';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
@@ -101,6 +105,9 @@ describe('the view down a bond', () => {
     expect(reversedLabel('CO2Me')).toBe('MeO2C');
     expect(reversedLabel('OH')).toBe('HO');
     expect(reversedLabel('H')).toBe('H');
+    // a charge stays at the end of the reversed group (#278): carboxylate CO2− on the left, NMe3+
+    expect(reversedLabel('CO2−')).toBe('O2C−');
+    expect(reversedLabel('NMe3+')).toBe('Me3N+');
   });
 
   it('keeps each picture down the bond once: butane has anti and two gauche', () => {
@@ -336,5 +343,115 @@ describe('labels on their bonds', () => {
         expect(overlap / ((a.x2 - a.x1) * (a.y2 - a.y1))).toBeLessThan(0.35);
       }
     }
+  });
+});
+
+describe('carbonyl double bond (=O) and R/S stereocenter labels', () => {
+  it('draws propanal carbonyl =O as a double bond in both Newman and sawhorse projections', () => {
+    // Propanal (CH3CH2CH=O): trigonal planar C1 carries a C=O double bond (bond order 2) and one C–H
+    // single bond; C2 carries –CH3 and two –H single bonds (Clayden, Greeves and Warren, Organic
+    // Chemistry, 2nd ed., Oxford University Press, 2012, Ch. 16 & Ch. 18).
+    const built = newmanPreset('propanal')!.build();
+    const ex = toMolfile(built.doc, built.doc.atoms.keys());
+    const fi = ex.map.indexOf(built.frontId), bi = ex.map.indexOf(built.backId);
+    const model = searchModel(ex.molblock, { starts: 30, window: 6, rmsd: 0.3 })!;
+    const vFront = newmanView(model, model.conformers[0].xyz, fi, bi);
+    const oFront = vFront.front.find((g) => g.label === 'O')!;
+    expect(oFront.order).toBe(2);
+    expect(vFront.front.find((g) => g.label === 'H')!.order).toBeUndefined();
+
+    const doc = new Doc(), m = plainMeasure(doc);
+    let nId = 0, nBackId = 0, sId = 0;
+    const vBack = newmanView(model, model.conformers[0].xyz, bi, fi);
+    doc.edit('Propanal projections', () => {
+      // Newman with =O on front C1: 2 lines for =O + 1 line for front H + 3 lines for back C2 = 6 lines + 1 circle
+      nId = putNewman(doc, m, { kind: 'newman', front: vFront.front, back: vFront.back, turn: 0, conformer: 0, source: 'stable', look: structuredClone(NEWMAN_LOOK) }, { x: 200, y: 200 });
+      // Newman with =O on back C1: both parallel lines of =O start cleanly on the Newman circle perimeter
+      nBackId = putNewman(doc, m, { kind: 'newman', front: vBack.front, back: vBack.back, turn: 0, conformer: 0, source: 'stable', look: structuredClone(NEWMAN_LOOK) }, { x: 400, y: 200 });
+      // Sawhorse: C1=O bond has order 2 (not a single bond that would add an implicit H as OH)
+      sId = putNewman(doc, m, { kind: 'sawhorse', front: vFront.front, back: vFront.back, turn: 0, conformer: 0, source: 'stable', look: structuredClone(NEWMAN_LOOK) }, { x: 600, y: 200 });
+    });
+
+    const nf = doc.shapes.get(nId)!.frame!;
+    expect(nf.shapes.filter((id) => doc.shapes.get(id)!.kind === 'line').length).toBe(6);
+
+    const nbf = doc.shapes.get(nBackId)!.frame!;
+    const circle = nbf.shapes.map((id) => doc.shapes.get(id)!).find((s) => s.kind === 'oval')!;
+    const R = (circle.x2 - circle.x1) / 2;
+    const backLines = nbf.shapes.map((id) => doc.shapes.get(id)!).filter((s) => s.kind === 'line' && Math.hypot(s.x1 - 400, s.y1 - 200) > 1);
+    expect(backLines.length).toBe(3); // 2 parallel lines for =O + 1 line for –H
+    for (const ln of backLines) {
+      expect(Math.hypot(ln.x1 - 400, ln.y1 - 200)).toBeCloseTo(R, 4);
+    }
+
+    const sf = doc.shapes.get(sId)!.frame!;
+    const sawAtomSet = new Set(sf.atoms);
+    const sawBonds = [...doc.bonds.values()].filter((b) => sawAtomSet.has(b.a1) && sawAtomSet.has(b.a2));
+    const doubleBonds = sawBonds.filter((b) => b.order === 2);
+    expect(doubleBonds.length).toBe(1);
+    const oAtomId = [doubleBonds[0].a1, doubleBonds[0].a2].find((id) => doc.atoms.get(id)!.z === 8)!;
+    expect(oAtomId).toBeDefined();
+    expect(doc.valenceSum(oAtomId)).toBe(2);
+  }, 60000);
+
+  it('assigns CIP (R) descriptors on chiral presets and renders (R) in both Newman and sawhorse', () => {
+    // CIP priority rules: IUPAC Recommendations 2013 (Favre and Powell, Nomenclature of Organic
+    // Chemistry, RSC, 2014, P-92.1.3); Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., 2012, Ch. 14.
+    // (2R)-2-Chloropropanal: C2 carries –Cl (1) > –CH=O (2) > –CH3 (3) > –H (4) -> (2R); C1 is achiral sp2.
+    // (2R,3R)-2,3-Butanediol: C2 and C3 each carry –OH (1) > –CH(OH)CH3 (2) > –CH3 (3) > –H (4) -> (2R,3R).
+    const chloro = newmanPreset('chloropropanal')!.build();
+    const chloroEx = toMolfile(chloro.doc, chloro.doc.atoms.keys());
+    const chloroTags = stereoTags(RDKit, chloroEx.molblock, chloroEx.inLabel, undefined, chloroEx.generic);
+    expect(chloroTags.atoms).toEqual([[chloroEx.map.indexOf(chloro.backId), 'R']]);
+
+    const diol = newmanPreset('butanediol')!.build();
+    const diolEx = toMolfile(diol.doc, diol.doc.atoms.keys());
+    const diolTags = stereoTags(RDKit, diolEx.molblock, diolEx.inLabel, undefined, diolEx.generic);
+    const diolMap = new Map(diolTags.atoms);
+    expect(diolMap.get(diolEx.map.indexOf(diol.frontId))).toBe('R');
+    expect(diolMap.get(diolEx.map.indexOf(diol.backId))).toBe('R');
+
+    const fi = diolEx.map.indexOf(diol.frontId), bi = diolEx.map.indexOf(diol.backId);
+    const centres = newmanCentres(diol.doc, readMolfile(diolEx.molblock), diolEx.map, fi, bi, (mi) => diolMap.get(mi));
+    expect(centres).toEqual([{ z: 6, rs: 'R' }, { z: 6, rs: 'R' }]);
+
+    const model = searchModel(diolEx.molblock, { starts: 30, window: 6, rmsd: 0.3 })!;
+    const v = newmanView(model, model.conformers[0].xyz, fi, bi);
+    const look = { ...structuredClone(NEWMAN_LOOK), rs: true };
+    const doc = new Doc(), m = plainMeasure(doc);
+    let nId = 0, sId = 0;
+    doc.edit('Butanediol R/S', () => {
+      nId = putNewman(doc, m, { kind: 'newman', front: v.front, back: v.back, turn: 0, conformer: 0, source: 'stable', look, centres }, { x: 200, y: 200 });
+      sId = putNewman(doc, m, { kind: 'sawhorse', front: v.front, back: v.back, turn: 0, conformer: 0, source: 'stable', look, centres }, { x: 500, y: 200 });
+    });
+
+    const nCaps = doc.shapes.get(nId)!.frame!.captions.map((id) => captionText(doc.captions.get(id)!));
+    expect(nCaps.filter((t) => t === '(R)').length).toBe(2);
+
+    const sAtoms = doc.shapes.get(sId)!.frame!.atoms.slice(0, 2).map((id) => doc.atoms.get(id)!);
+    expect(sAtoms.map((a) => atomStereoText(a, null))).toEqual(['(R)', '(R)']);
+  }, 60000);
+
+  it('disables R/S Labels in askNewman when neither bond atom is an R/S stereocenter', async () => {
+    HTMLDialogElement.prototype.showModal ??= function () { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close ??= function () { this.removeAttribute('open'); };
+    const fakeConf = {
+      view: { front: [{ atom: 2, angle: 0, label: 'O', size: 0.6, order: 2 }, { atom: 3, angle: 180, label: 'H', size: 0 }], back: [{ atom: 4, angle: 60, label: 'CH3', size: 1.74 }, { atom: 5, angle: 180, label: 'H', size: 0 }, { atom: 6, angle: 300, label: 'H', size: 0 }], frontAtom: 0, backAtom: 1, dihedral: 60 },
+      energy: 0,
+      index: 0,
+    };
+    const p = askNewman(
+      { reversed: false, kind: 'newman', source: 'stable', index: 0, turn: 0, method: 'mmff', mark: false, linked: false, ideal: true, wedges: true, rs: true, text: { auto: true } },
+      { xtb: false, hasStereo: () => false, list: async () => [fakeConf], drawn: async () => fakeConf, paint: () => {}, stop: () => {} },
+      false,
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.newman-dialog')!;
+    const rsIn = dlg.querySelector<HTMLInputElement>('input[name=rs]')!;
+    expect(rsIn.disabled).toBe(true);
+    expect(rsIn.checked).toBe(false);
+    expect(rsIn.closest('label')!.title).toContain('stereocenter');
+    dlg.querySelector<HTMLButtonElement>('[data-act=cancel]')!.click();
+    expect(await p).toBeNull();
   });
 });

@@ -44,13 +44,27 @@ export type AssistantAction =
   /** Text: in place of the selected text, or added after it. */
   | { type: 'text'; text: string; replace: boolean };
 
-export type AssistantMode = 'drawing' | 'slides' | 'design' | 'sheet' | 'document';
+export type AssistantMode = 'drawing' | 'slides' | 'design' | 'sheet' | 'document' | 'si';
+
+/**
+ * Where an accepted proposal lands: on the drawing (a Canvas, a slide or a Design page), in the
+ * Document's text, or only on the clipboard (a Spreadsheet, and an SI Project, whose drawing is
+ * out of sight: nothing is ever written into it from here).
+ */
+export function proposalTarget(mode: AssistantMode): 'drawing' | 'document' | 'copy' {
+  return mode === 'document' ? 'document' : mode === 'sheet' || mode === 'si' ? 'copy' : 'drawing';
+}
+
+/** Whether the page in this mode is a drawing the Assistant may read (an SI Project's is out of sight, so it is never sent). */
+export function readsDrawing(mode: AssistantMode): boolean {
+  return mode === 'drawing' || mode === 'slides' || mode === 'design';
+}
 
 /** What the model is told about itself and how to answer. */
 export function systemPrompt(mode: AssistantMode): string {
   return [
     'You are the assistant inside Chemweave, a chemical drawing program used by synthetic organic chemists.',
-    `The person is working in ${mode === 'drawing' ? 'a Canvas (a chemical drawing)' : mode === 'document' ? 'a Document (like Word)' : mode === 'slides' ? 'a Presentation' : mode === 'sheet' ? 'a Spreadsheet' : 'a Design page'}.`,
+    `The person is working in ${mode === 'drawing' ? 'a Canvas (a chemical drawing)' : mode === 'document' ? 'a Document (like Word)' : mode === 'slides' ? 'a Presentation' : mode === 'sheet' ? 'a Spreadsheet' : mode === 'si' ? 'an SI Project (Supporting Information)' : 'a Design page'}.`,
     'You see only what is listed under CONTEXT; you cannot see anything else on their computer.',
     'Answer briefly and precisely, as an experienced chemist would. Use IUPAC names and conventions; say so when you are unsure.',
     'You cannot change the document yourself. To propose a change, end your answer with one fenced block of JSON, ```json … ```, holding {"actions": [ … ]}, where each action is one of:',
@@ -82,26 +96,49 @@ export function sendSummary(items: readonly SendItem[]): string {
 
 const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]+$/;
 
+/**
+ * The actions in a parsed block, when it is a proposal: {"actions": [ … ]}, or a bare list in which
+ * every item is an object with a "type". Any other JSON (a table, a count, an example the person
+ * asked for) is an answer, not a proposal, and stays in the words.
+ */
+function proposalList(v: unknown): unknown[] | null {
+  if (Array.isArray(v)) return v.length && v.every((x) => x && typeof x === 'object' && typeof (x as { type?: unknown }).type === 'string') ? v : null;
+  const list = v && typeof v === 'object' ? (v as { actions?: unknown }).actions : undefined;
+  return Array.isArray(list) ? list : null;
+}
+
+/** The last fenced block that holds a proposal, where it is in the text, and its actions. */
+function findProposal(text: string): { start: number; end: number; list: unknown[] } | null {
+  // Every ``` in the answer (the last 80). A block opens with ``` and a tag (none, json, json5 or
+  // jsonc, any case) up to a line end; it closes at the nearest later ``` after which what it holds
+  // reads as a proposal. A ``` inside a JSON string (a code block in a text action) is therefore
+  // stepped over rather than taken for the end.
+  const marks = [...text.matchAll(/```/g)].map((m) => m.index!).slice(-80);
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const open = /^([^\n`]*)\r?\n/.exec(text.slice(marks[i] + 3, marks[i] + 3 + 40));
+    if (!open) continue;
+    const lang = open[1].trim().toLowerCase();
+    if (lang && lang !== 'json' && lang !== 'json5' && lang !== 'jsonc') continue;
+    const from = marks[i] + 3 + open[0].length;
+    for (let j = i + 1; j < marks.length; j++) {
+      if (marks[j] < from) continue;
+      let v: unknown;
+      try { v = JSON.parse(text.slice(from, marks[j])); } catch { continue; }
+      const list = proposalList(v);
+      if (list) return { start: marks[i], end: marks[j] + 3, list };
+    }
+  }
+  return null;
+}
+
 /** The answer's words, and the actions it proposes (anything that isn't a well-formed action is left out). */
 export function parseAnswer(text: string): { prose: string; actions: AssistantAction[] } {
-  // the fenced blocks in order (an answer may show a SMILES or a scheme in a block of its own
-  // before the proposal): the last one that holds JSON is the proposal
-  // (any tag after the opening fence, c++ or json5 too, and Windows line ends)
-  const fences = [...text.matchAll(/```([^\n`]*)\r?\n([\s\S]*?)```/g)];
-  let fence: RegExpMatchArray | undefined;
-  let raw: unknown;
-  for (let i = fences.length - 1; i >= 0 && !fence; i--) {
-    const lang = fences[i][1].trim().toLowerCase();
-    if (lang && lang !== 'json' && lang !== 'json5' && lang !== 'jsonc') continue;
-    try {
-      const v: unknown = JSON.parse(fences[i][2]);
-      // a proposal is an object or a list; a block holding only a number or a word is not one
-      if (v && typeof v === 'object') { raw = v; fence = fences[i]; }
-    } catch { /* not the proposal */ }
-  }
-  if (!fence || fence.index === undefined) return { prose: text.trim(), actions: [] };
-  const prose = (text.slice(0, fence.index) + text.slice(fence.index + fence[0].length)).trim();
-  const list = Array.isArray(raw) ? raw : Array.isArray((raw as { actions?: unknown })?.actions) ? (raw as { actions: unknown[] }).actions : [];
+  // an answer may show a SMILES, a scheme or other JSON in blocks of its own: only a block holding
+  // an actions list is the proposal, and only it is taken out of the words
+  const found = findProposal(text);
+  if (!found) return { prose: text.trim(), actions: [] };
+  const prose = (text.slice(0, found.start) + text.slice(found.end)).trim();
+  const list = found.list;
   const actions: AssistantAction[] = [];
   for (const a of list.slice(0, 10)) {
     const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;

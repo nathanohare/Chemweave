@@ -811,11 +811,43 @@ export function setElectrons(spec: MoSpec, now: ElectronLook, w: number, h: numb
   return { ...spec, arrowSize: now.tall, arrowWidth: now.thick, arrowGap: now.lift, arrowAt: Math.sqrt(Math.max(1, w * h)) };
 }
 
+/** Mirror an MO diagram (swapping left and right sides, titles, and orbital correlations) or toggle mirroring on a d-orbital splitting diagram. */
+export function mirrorMo(spec: MoSpec): MoSpec {
+  if (spec.dsplit) {
+    const { mirrored, ...rest } = spec.dsplit as DSplit & { mirrored?: boolean };
+    return { ...spec, dsplit: (mirrored ? rest : { ...rest, mirrored: true }) as DSplit };
+  }
+  const levels = spec.levels.map((l): MoLevel => {
+    const column: MoColumn = l.column === 'left' ? 'right' : l.column === 'right' ? 'left' : 'middle';
+    const fromSide = l.fromSide === 'left' ? 'right' : l.fromSide === 'right' ? 'left' : l.fromSide;
+    let from = l.from;
+    if (l.fromSide === 'each' && l.from?.includes(',')) {
+      const parts = l.from.split(',').map((s) => s.trim());
+      from = [...parts].reverse().join(', ');
+    }
+    return {
+      ...l,
+      column,
+      ...(from !== undefined ? { from } : {}),
+      ...(fromSide !== undefined ? { fromSide } : {}),
+    };
+  });
+  return {
+    ...spec,
+    levels,
+    titles: [spec.titles[2], spec.titles[1], spec.titles[0]],
+    ...(spec.atoms ? { atoms: { left: spec.atoms.right, right: spec.atoms.left, mixing: spec.atoms.mixing } } : {}),
+  };
+}
+
 /** Where the three columns are in a diagram w wide with its left edge at `at.x`, and each level's ends (from its first orbital's left to its last one's right). */
 export function moColumns(spec: Pick<MoSpec, 'pictures' | 'molecule' | 'dsplit'>, at: Vec, w: number, L: number): { colX: Record<MoColumn, number>; one: number; gapX: number; span(l: MoLevel): [number, number] } {
-  // a d-orbital splitting diagram has two columns (the free ion's five orbitals, the split levels) and the splitting arrow at the right
+  // a d-orbital splitting diagram has two columns (the free ion's five orbitals, the split levels) and the splitting arrow outside the split levels
   if (spec.dsplit) {
-    const colX: Record<MoColumn, number> = { left: at.x + w * 0.26, middle: at.x + w * 0.64, right: at.x + w * 0.9 };
+    const mirrored = !!(spec.dsplit as { mirrored?: boolean }).mirrored;
+    const colX: Record<MoColumn, number> = mirrored
+      ? { left: at.x + w * 0.74, middle: at.x + w * 0.34, right: at.x + w * 0.1 }
+      : { left: at.x + w * 0.26, middle: at.x + w * 0.64, right: at.x + w * 0.9 };
     const one = Math.min(w * 0.06, 1.1 * L), gapX = one * 0.3;
     const span = (l: MoLevel): [number, number] => {
       const k = hund(l.n, 0).length, total = k * one + (k - 1) * gapX;
@@ -911,6 +943,18 @@ export function withLevel(spec0: MoSpec, index: number, patch: Partial<MoLevel> 
       return out.join(', ');
     };
     if (!still) levels = levels.map((l) => (l.from ? { ...l, from: renamed(l.from) } : l));
+    // the other side still has the old name (a diagram of two alike atoms): an orbital made from both now takes this side's new name and that side's old one
+    else if (old.length === 1 && now.length === 1) {
+      const mine = was.column === 'left' ? 0 : 1;
+      levels = levels.map((l) => {
+        if (!l.from) return l;
+        const parts = l.from.split(',').map((x) => x.trim()).filter(Boolean);
+        if (l.fromSide === was.column) return { ...l, from: renamed(l.from) };
+        if (l.fromSide === 'each' && parts.length === 2 && moPlain(parts[mine]) === old[0]) { const q = [...parts]; q[mine] = now[0]; return { ...l, from: q.join(', ') }; }
+        if (!l.fromSide && parts.length === 1 && moPlain(parts[0]) === old[0]) return { ...l, from: mine === 0 ? `${now[0]}, ${parts[0]}` : `${parts[0]}, ${now[0]}`, fromSide: 'each' as const };
+        return l;
+      });
+    }
   }
   return { ...spec, levels };
 }
@@ -975,19 +1019,21 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
   const line = (x1: number, y1: number, x2: number, y2: number, more: Partial<Shape> = {}) =>
     out.shapes.push(doc.addShape({ kind: 'line', x1, y1, x2, y2, color: '#000000', ...more }).id);
 
+  const dsMirrored = !!(spec.dsplit as { mirrored?: boolean } | undefined)?.mirrored;
   // the dashed correlation lines first, so the levels sit on top of them; see-through is drawn as
   // the color faded towards the white page, which reads the same and saves to every format
   const dashColor = fade(spec.lineColor ?? '#000000', spec.lineTransparency ?? 0);
   const dashes: [Vec, Vec][] = [];
-  /** Which side of a molecular orbital its name goes: away from its atomic orbitals when they are all on the right (a nonbonding orbital). */
+  /** Which side of a molecular orbital its name goes: away from its atomic orbitals when they are all on the right (or when d-splitting is mirrored). */
   const nameLeft = new Set<MoLevel>();
   for (const mo of levels.filter((l) => l.column === 'middle')) {
     const [m1, m2] = span(mo);
     const from = sources(levels, mo);
-    if (from.length && from.every((ao) => ao.column === 'right')) nameLeft.add(mo);
+    if (dsMirrored || (from.length && from.every((ao) => ao.column === 'right'))) nameLeft.add(mo);
     for (const ao of from) {
       const [a1, a2] = span(ao);
-      dashes.push(ao.column === 'left' ? [{ x: a2, y: y(ao.e) }, { x: m1, y: y(mo.e) }] : [{ x: a1, y: y(ao.e) }, { x: m2, y: y(mo.e) }]);
+      const aoIsLeft = dsMirrored ? ao.column !== 'left' : ao.column === 'left';
+      dashes.push(aoIsLeft ? [{ x: a2, y: y(ao.e) }, { x: m1, y: y(mo.e) }] : [{ x: m2, y: y(mo.e) }, { x: a1, y: y(ao.e) }]);
     }
   }
   // the levels' lines go on top of the dashed lines (drawn after the names, so they can stop at a name's frame)
@@ -1009,6 +1055,7 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
   const pad = 0.08 * L;
   for (const l of levels) {
     const [x0] = span(l), yy = y(l.e);
+    if (dsMirrored && l.column === 'middle') leftmost = Math.min(leftmost, x0);
     const fill = hund(l.n, l.electrons);
     const apart = Math.max(tall * 0.2, thick * 2.5);
     fill.forEach((e, i) => {
@@ -1021,7 +1068,7 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
     });
     const [, x1] = span(l);
     if (!l.label.trim()) continue;
-    const left = l.column === 'left' || nameLeft.has(l);
+    const left = dsMirrored ? nameLeft.has(l) : l.column === 'left' || nameLeft.has(l);
     let box = left ? caption(l.label.trim(), { x: x0 - gap, y: yy }, 'left') : caption(l.label.trim(), { x: x1 + gap, y: yy }, 'right');
     if (spec.labelClear && l.column === 'middle') {
       // move the name outwards, a little at a time, until no dashed line runs through it
@@ -1034,7 +1081,7 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
       if (dx) { const c = doc.captions.get(id)!; doc.updateCaption(id, { x: c.x + way * dx }); box = m.captionBox(doc.captions.get(id)!); }
     }
     labelBox.set(l, box);
-    if (l.column === 'left') leftmost = Math.min(leftmost, box.x1);
+    if (left) leftmost = Math.min(leftmost, box.x1);
   }
   // the dashed lines, stopping at the names' frames when they have them
   const frames = spec.labelBack ? [...labelBox.values()].map((b) => ({ x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad })) : [];
@@ -1049,18 +1096,23 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
     if (b) mid.push(b);
   }
   if (pics) drawPictures();
-  out.room = roomBeside(mid, levels.filter((x) => x.column === 'left').map(levelBox), levels.filter((x) => x.column === 'right').map(levelBox));
+  out.room = dsMirrored
+    ? roomBeside(mid, [], levels.filter((x) => x.column === 'left').map(levelBox))
+    : roomBeside(mid, levels.filter((x) => x.column === 'left').map(levelBox), levels.filter((x) => x.column === 'right').map(levelBox));
   // (a d-orbital splitting diagram's readout lines go between the levels and the titles)
   const ds = spec.dsplit, lineH = 1.45 * doc.style.captionSize;
   const bottom = at.y + h + 1.2 * L + (ds?.readouts ? 2 * lineH + 0.3 * L : 0);
   (['left', 'middle', 'right'] as const).forEach((c, i) => { if (spec.titles[i]?.trim()) caption(spec.titles[i].trim(), { x: colX[c], y: bottom }, 'below'); });
+  let axisArrowId: number | null = null, axisCapId: number | null = null, axisX = 0;
   if (spec.axis) {
-    const ax = Math.min(at.x, leftmost) - 0.4 * L;
-    out.arrows.push(doc.addArrow({
-      tail: { x: ax, y: at.y + h + 0.6 * L }, head: { x: ax, y: at.y - 0.8 * L }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
+    axisX = Math.min(at.x, leftmost) - 0.4 * L;
+    axisArrowId = doc.addArrow({
+      tail: { x: axisX, y: at.y + h + 0.6 * L }, head: { x: axisX, y: at.y - 0.8 * L }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
       noGo: false, equilibrium: false, sweep: 0, headLength: lw * 8, headWidth: lw * 2.2,
-    }).id);
-    caption('E', { x: ax - gap, y: at.y - 0.4 * L }, 'left', { runs: [{ text: 'E', italic: true }] });
+    }).id;
+    out.arrows.push(axisArrowId);
+    caption('E', { x: axisX - gap, y: at.y - 0.4 * L }, 'left', { runs: [{ text: 'E', italic: true }] });
+    axisCapId = out.captions[out.captions.length - 1];
   }
   // a d-orbital splitting diagram's own parts, after everything moCaptionRoles names
   if (ds) drawSplitting(ds);
@@ -1077,13 +1129,33 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
     }
     const top = split[split.length - 1], below = [...split].reverse().find((l) => l.e < (top?.e ?? 0));
     if (ds.arrow && top && below) {
-      // right of the split levels and their names
-      let right = colX.middle;
-      for (const l of split) right = Math.max(right, span(l)[1], labelBox.get(l)?.x2 ?? -Infinity);
-      const ax = Math.max(right + 0.8 * L, at.x + w * 0.9), y1 = y(top.e), y2 = y(below.e);
+      const y1 = y(top.e), y2 = y(below.e);
       const head = { headStyle: 'full' as const, tailStyle: 'full' as const, headType: 'solid' as const, line: 'solid' as const, noGo: false, equilibrium: false, sweep: 0, headLength: lw * 7, headWidth: lw * 2.2 };
-      out.arrows.push(doc.addArrow({ tail: { x: ax, y: y2 - lw }, head: { x: ax, y: y1 + lw }, ...head }).id);
-      if (ds.label.trim()) caption(ds.label.trim(), { x: ax + gap, y: (y1 + y2) / 2 }, 'right');
+      if (dsMirrored) {
+        let leftEdge = colX.middle;
+        for (const l of split) leftEdge = Math.min(leftEdge, span(l)[0], labelBox.get(l)?.x1 ?? Infinity);
+        const ax = Math.min(leftEdge - 0.8 * L, at.x + w * 0.1);
+        out.arrows.push(doc.addArrow({ tail: { x: ax, y: y2 - lw }, head: { x: ax, y: y1 + lw }, ...head }).id);
+        let arrowLeft = ax;
+        if (ds.label.trim()) arrowLeft = Math.min(arrowLeft, caption(ds.label.trim(), { x: ax - gap, y: (y1 + y2) / 2 }, 'left').x1);
+        if (axisArrowId !== null && axisCapId !== null) {
+          const wantAxisX = Math.min(at.x, leftmost, arrowLeft) - 0.4 * L;
+          if (wantAxisX < axisX) {
+            const dx = wantAxisX - axisX;
+            const ar = doc.arrows.get(axisArrowId)!;
+            doc.updateArrow(axisArrowId, { tail: { x: ar.tail.x + dx, y: ar.tail.y }, head: { x: ar.head.x + dx, y: ar.head.y } });
+            const cp = doc.captions.get(axisCapId)!;
+            doc.updateCaption(axisCapId, { x: cp.x + dx });
+          }
+        }
+      } else {
+        // right of the split levels and their names
+        let right = colX.middle;
+        for (const l of split) right = Math.max(right, span(l)[1], labelBox.get(l)?.x2 ?? -Infinity);
+        const ax = Math.max(right + 0.8 * L, at.x + w * 0.9);
+        out.arrows.push(doc.addArrow({ tail: { x: ax, y: y2 - lw }, head: { x: ax, y: y1 + lw }, ...head }).id);
+        if (ds.label.trim()) caption(ds.label.trim(), { x: ax + gap, y: (y1 + y2) / 2 }, 'right');
+      }
     }
     if (ds.readouts) {
       const [a, b] = readoutLines(spec);

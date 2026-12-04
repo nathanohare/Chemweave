@@ -16,6 +16,7 @@ import { emptyTable } from '../table';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS } from '../design/energy';
 import { newPlate } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
+import { cleanSmart } from '../chem/smart-scheme';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { newDiagram } from '../design/diagrams';
 import { newChartBox } from '../sheet/chart-box';
@@ -37,6 +38,14 @@ const oneOf = (...vals: string[]): Check => (v) => typeof v === 'string' && vals
 const orNull = (c: Check): Check => (v) => v === null || c(v);
 /** Times in milliseconds (a video's trim) may run past a million. */
 const LONG = new Set(['trimStart', 'trimEnd', 'length']);
+/**
+ * Object ids and the lists that name objects by id: read from a ChemDraw file they are the file's
+ * own ids, which may be any 32-bit number (CDX format: each object's ID is a UINT32), so a whole
+ * number up to 2^32 rather than a place within a million.
+ */
+// (a reaction step's atom pairs, 1,2-shifts and slides (MorphStep), and a text's object (TextRun.obj), too)
+const ID_KEYS = new Set(['id', 'a1', 'a2', 'reagentFor', 'shape', 'grp', 'grpPath', 'atoms', 'captions', 'arrows', 'shapes', 'ref', 'crossing', 'multi', 'ringOf', 'ring', 'bracketPair', 'pairs', 'shifts', 'slides', 'obj']);
+const MAX_ID = 2 ** 32;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
 /** Any value whose numbers are finite (JSON's 1e400 reads as Infinity), nested no more than 40 deep. */
@@ -55,7 +64,11 @@ function fits(v: unknown, s: Spec, key: string, depth: number): boolean {
   if (depth > 40) return false;
   if (typeof s === 'function') return s(v) && finite(v, depth);
   if (s === null) return finite(v, depth);
-  if (typeof s === 'number') return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= (LONG.has(key) ? 1e9 : MAX_PLACE);
+  if (typeof s === 'number') {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return false;
+    if (ID_KEYS.has(key) && Number.isInteger(v) && Math.abs(v) <= MAX_ID) return true;
+    return Math.abs(v) <= (LONG.has(key) ? 1e9 : MAX_PLACE);
+  }
   if (typeof s !== 'object') return typeof v === typeof s;
   if (Array.isArray(s)) {
     if (!Array.isArray(v)) return false;
@@ -98,7 +111,7 @@ const run = { text: str, bold: true, italic: true, underline: true, sub: true, s
 const para = { list: oneOf('bullet', 'number'), level: 0, cont: true, soft: true, wpx: '', align: oneOf('left', 'center', 'right', 'justify'),
   spaceBefore: 0, spaceAfter: 0, indent: 0, style: '', ppx: '', pageBreak: true, colBreak: true, firstLine: 0, line: 0, keepNext: true,
   keepLines: true, clear: true, frame: { w: 0, align: oneOf('left', 'center', 'right'), wrap: oneOf('square', 'topBottom'), gap: 0 }, noWidow: true, rtl: true, indentRight: 0, linePt: 0, lineRule: oneOf('exact', 'atLeast'), section: null, noLineNumbers: true,
-  noHyphen: true, numLook: { bold: true, italic: true }, marks: [''], tabs: [null], scheme: '', bullet: '', numType: '', startAt: 0,
+  noHyphen: true, numLook: { bold: true, italic: true }, marks: [''], tabs: [null], scheme: '', bullet: '', numType: '', startAt: 0, restart: true,
   border: null, shade: '', xe: [null], ta: [null], cc: '' } satisfies Record<keyof ParaStyle, Spec>;
 const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt } satisfies Record<keyof Pin, Spec>;
 const frame = { atoms: ids, captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true } satisfies Record<keyof Frame, Spec>;
@@ -111,7 +124,7 @@ const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft:
 const enh = { type: oneOf('abs', 'and', 'or'), group: 0 } satisfies Record<keyof EnhancedStereo, Spec>;
 const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'), gap: 0, shift: 0, align: oneOf('left', 'right'),
   role: oneOf('label', 'caption', 'descriptors'), show: [''], adduct: '', sig: '', keepText: true } satisfies Record<keyof Attachment, Spec>;
-const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true } satisfies Record<keyof StepRoles, Spec>;
+const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
 const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', valign: '', fig: { w: 0, h: 0 }, borders: null, pad: null } satisfies Record<keyof TableCell, Spec>;
@@ -130,7 +143,7 @@ const common = { piece: 0, ole: { id: 0, prog: '' }, id: 0, grp: 0, grpPath: ids
 
 const atom = {
   ...common, x: 0, y: 0, z: (v: unknown) => num(v) && (v as number) >= 0 && (v as number) < 200, label: orNull(str), charge: 0, isotope: 0,
-  just: oneOf('auto', 'left', 'right'), fileLabel: true, hByRule: true, color: '', s: 0, face: 0, font: '', marginWidth: 0, xyz: [0], depth: 0, group: '',
+  just: oneOf('auto', 'left', 'right'), fileLabel: true, hByRule: true, ringH: oneOf('circle', 'explicit'), color: '', s: 0, face: 0, font: '', marginWidth: 0, xyz: [0], depth: 0, group: '',
   cdxInner: { label: '', type: '', nick: '', xml: '', x: 0, y: 0 }, alt: '', showCarbon: true, asTyped: true, bare: true, hideCharge: true,
   supDigits: true, labelMarks: '', centred: true, stacked: oneOf('up', 'down'), hDot: oneOf('dot', 'dash'), stackedLoose: true, fixedDir: true,
   showStereo: true, stereoLabel, ignoreWarnings: true, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
@@ -159,6 +172,16 @@ const arrow = {
   pin: { tail: pin, head: pin }, bent: true, textLook, kind: oneOf('reaction', 'mechanism', 'plain'), name: '',
 } satisfies Record<keyof Arrow, Spec>;
 const L = 14.4;
+/**
+ * An energy diagram's settings as the presets have them, with a species' energy also null (a
+ * pathway with nothing in that column: EnergyPoint.g), which no preset happens to hold.
+ */
+function energySpec(): Spec {
+  const s = specimenOf({ ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data }, ...ENERGY_PRESETS.map((p) => p.data)) as { [k: string]: Spec };
+  const path = (s.paths as Spec[])[0] as { [k: string]: Spec };
+  const point = (path.points as Spec[])[0] as { [k: string]: Spec };
+  return { ...s, barrierX: 0, overallX: 0, yLabel: true, xLabel: true, paths: [{ ...path, points: [{ ...point, g: orNull(num) }] }] };
+}
 const shape = {
   ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
   geo: '', adjust: { prst: '', gd: '' }, orbital: '', orb, text: orNull((v) => fits(v, { runs: [run], paras: [para] }, 'text', 1) && obj(v) && Array.isArray(v.runs)),
@@ -172,7 +195,8 @@ const shape = {
   zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
   hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie')), math, frame,
   editedOutside: true, madeLabels: null, cdObject: { kind: '', xml: '', box: [0] },
-  energy: specimenOf({ ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data }, ...ENERGY_PRESETS.map((p) => p.data)),
+  embed: { prog: '', part: oneOf('ole', 'package'), ext: (v) => typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v), data: '', name: '', icon: true },
+  energy: energySpec(),
   newman: null, torsion: null, smart: null,
   plate: specimenOf(newPlate('tlc', L), newPlate('gel', L), newPlate('mo', L), newPlate('crystal', L)),
   diagram: specimenOf(newDiagram('org', 'a\n\tb')), holder: { runs: [run] },
@@ -202,6 +226,8 @@ function inner(o: Obj): boolean {
   if (obj(o.table) && Array.isArray(o.table.rows) && !o.table.rows.every((row) => !Array.isArray(row) || row.every((c) => !obj(c) || Array.isArray(c.runs)))) return false;
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
+  // (an energy diagram's pathways each their species: one without them can't be drawn)
+  if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string')))) return false;
   return true;
 }
 
@@ -247,8 +273,38 @@ export function soundContents(c: unknown): Contents | null {
   });
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   got.shapes = got.shapes.map((s) => (obj(s.plate) ? { ...s, plate: soundPlateDSplit(s.plate) } : s));
+  // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
+  const clampSpan = (v: unknown) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);
+  got.shapes = got.shapes.map((s) => {
+    if (!obj(s.energy)) return s;
+    const e = s.energy;
+    if (e.barrierX === undefined && e.overallX === undefined) return s;
+    return {
+      ...s,
+      energy: {
+        ...e,
+        ...(e.barrierX !== undefined ? { barrierX: clampSpan(e.barrierX) } : {}),
+        ...(e.overallX !== undefined ? { overallX: clampSpan(e.overallX) } : {}),
+      },
+    };
+  });
+  // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
+  got.shapes = got.shapes.map((s) => {
+    if (s.smart === undefined) return s;
+    const { smart, ...rest } = s;
+    const sound = cleanSmart(smart);
+    return sound ? { ...rest, smart: sound } : rest;
+  });
   const have = new Set(got.atoms.map((a) => a.id));
   // (a bond to an atom that isn't there is left out)
   got.bonds = got.bonds.filter((b) => have.has(b.a1) && have.has(b.a2) && b.a1 !== b.a2);
   return got as unknown as Contents;
+}
+
+/**
+ * Whether a chart's box (a document picture's chart, ChartBox) is sound: its chart and its data
+ * sheet's cells there, and every value of the kind a new chart's is, as a canvas chart is checked.
+ */
+export function soundChart(v: unknown): boolean {
+  return obj(v) && obj(v.chart) && Array.isArray(v.cells) && v.cells.every((r) => Array.isArray(r) && r.every(str)) && fits(v, shape.chart, 'chart', 0);
 }

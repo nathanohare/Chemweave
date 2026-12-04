@@ -44,6 +44,21 @@ const PAGE_W = 460;
 export class SiXrayPage {
   readonly el = el('div', 'si-xray');
   readonly boxes: SiRichBox[] = [];
+
+  /** Inputs saved on 'change', and saved too when the page's typing is saved (commit): Save, Undo, another page chosen. */
+  private flushers = new Map<HTMLInputElement, () => void>();
+  private onChange(input: HTMLInputElement, save: () => void): void {
+    let last = input.value;
+    const run = (): void => { if (input.value === last) return; last = input.value; save(); };
+    input.addEventListener('change', run);
+    this.flushers.set(input, run);
+  }
+
+  /** Save what is typed in its boxes and not saved yet. */
+  commit(): void {
+    for (const b of this.boxes) b.commit();
+    for (const [input, run] of [...this.flushers]) { if (input.isConnected) run(); else this.flushers.delete(input); }
+  }
   private block: CifBlock | null = null;
   private drawn: { spec: CrystalSpec; w: number; h: number } | null = null;
 
@@ -54,12 +69,15 @@ export class SiXrayPage {
   private get s(): SiSection { return this.host.section; }
   private get data(): Json { return this.s.data; }
 
-  private async save(change: Json, redraw = false): Promise<void> {
+  /** Save a change to the section; false when it could not be (said to the person). */
+  private async save(change: Json, redraw = false): Promise<boolean> {
     for (const [k, v] of Object.entries(change)) { if (v === undefined) delete this.data[k]; else this.data[k] = v; }
     const s = this.s;
     const write = (): Promise<void> => this.host.project.saveSection(s);
-    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) { this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+    let ok = true;
+    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) { ok = false; this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000); }
     if (redraw) this.host.redraw();
+    return ok;
   }
 
   private async build(): Promise<void> {
@@ -105,7 +123,7 @@ export class SiXrayPage {
     const capBox = el('div');
     fig.append(capBox);
 
-    const [{ xrayBlock, xrayDrawing, xrayAutoCaption, xrayCompound, xrayTableCaption }, { crystalSvg }, { crystalTable }, { readCif }] = await Promise.all([import('../si/xray'), import('../design/xray'), import('../chem/crystal'), import('../chem/cif')]);
+    const [{ xrayBlock, xrayDrawing, xrayAutoCaption, xrayCompound, xrayTableCaption, xrayTableRows }, { crystalSvg }, { crystalTable }, { readCif }] = await Promise.all([import('../si/xray'), import('../design/xray'), import('../chem/crystal'), import('../chem/cif')]);
     const cif = await p.folder.readText(`${this.s.folder}/${file}`);
     if (cif === null) { pic.replaceWith(el('p', 'muted si-note', `${file} is no longer in the project.`)); return; }
     const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
@@ -130,19 +148,18 @@ export class SiXrayPage {
     const ref = xrayCompound(this.data, (id) => p.compounds.some((c) => c.id === id));
     const typedValues = dict(this.data.table_values);
     const cifRows = crystalTable(block!, true);
-    const ccdcRow = cifRows.find(([k]) => k === 'ccdc');
-    const ccdc = (str(typedValues.ccdc).trim() || ccdcRow?.[2]) ?? '';
-    const autoText = xrayAutoCaption(got.spec.view, ref, ccdc);
+    // (the CCDC number as it prints now: one typed over the CIF's in the table below, or its row left out, shows at once)
+    const autoText = (): string => xrayAutoCaption(got.spec.view, ref, xrayTableRows(this.data, block!).find(([k]) => k === 'ccdc')?.[2] ?? '');
     const showCaption = (): void => {
       const typed = str(this.data.caption).trim();
       auto.checked = !typed;
       capBox.replaceChildren();
-      if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ caption: v.trim() || undefined }) }, false, 'The figure caption');
+      if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText()))); return; }
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
       this.boxes.push(box);
       capBox.append(box.el);
     };
-    auto.addEventListener('change', () => void this.save({ caption: auto.checked ? '' : autoText }).then(showCaption));
+    auto.addEventListener('change', () => void this.save({ caption: auto.checked ? '' : autoText() }).then(showCaption));
     showCaption();
 
     // the crystal data table
@@ -177,7 +194,7 @@ export class SiXrayPage {
       void this.save({ table_width: widthSel.value === 'fit' ? undefined : widthSel.value === 'full' ? 100 : n });
     };
     widthSel.addEventListener('change', saveWidth);
-    pct.addEventListener('change', saveWidth);
+    this.onChange(pct, saveWidth);
     const widthLab = el('label', 'si-part');
     widthLab.title = 'How wide the table prints';
     widthLab.append('Width', widthSel, pct);
@@ -195,7 +212,7 @@ export class SiXrayPage {
       tcapAuto.checked = !typed;
       tcapBox.replaceChildren();
       if (!typed) { tcapBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(tAutoText))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ table_caption: v.trim() || undefined }) }, false, 'The table caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ table_caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
       this.boxes.push(box);
       tcapBox.append(box.el);
     };
@@ -215,6 +232,7 @@ export class SiXrayPage {
         const now = new Set(Array.isArray(this.data.table_hidden) ? (this.data.table_hidden as unknown[]).map(String) : []);
         if (tick.checked) now.delete(key); else now.add(key);
         void this.save({ table_hidden: now.size ? [...now] : undefined });
+        if (key === 'ccdc' && !str(this.data.caption).trim()) showCaption();
       });
       const name = el('span', 'si-xray-label');
       name.innerHTML = marksHtml(label);
@@ -223,13 +241,15 @@ export class SiXrayPage {
       value.placeholder = cifValue ? marksPlain(cifValue) : '(none in the CIF: type it)';
       value.classList.toggle('si-typed', !!value.value);
       value.setAttribute('aria-label', marksPlain(label));
-      value.addEventListener('change', () => {
+      this.onChange(value, () => {
         const typed = { ...dict(this.data.table_values) };
         const v = value.value.trim();
         // (typing the CIF's own value back stores nothing)
         if (v && v !== cifValue && v !== marksPlain(cifValue)) typed[key] = v; else delete typed[key];
         value.classList.toggle('si-typed', key in typed);
         void this.save({ table_values: typed });
+        // (the automatic figure caption names the CCDC number)
+        if (key === 'ccdc' && !str(this.data.caption).trim()) showCaption();
       });
       r.append(tick, name, value);
       grid.append(r);

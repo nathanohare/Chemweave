@@ -116,9 +116,20 @@ function guessOrders(atoms: QmAtom[], bonds: QmBond[], nb: number[][]): void {
   }
 }
 
-/** Hydrogens bonded to atom k (by the bonds given). */
-export function hydrogensOn(atoms: QmAtom[], bonds: QmBond[], k: number): number {
-  return bonds.filter((b) => !b.partial && (b.i === k || b.j === k) && atoms[b.i === k ? b.j : b.i].el === 'H').length;
+/**
+ * Hydrogens bonded to atom k (by the bonds given) that its label counts: not one drawn as an atom
+ * of its own with its bond to k (`drawn`; by default one that takes part in a partial bond, a
+ * proton on the move, as skeletonMolfile draws them), so it isn't drawn twice. A hydrogen left out
+ * of the drawing is counted in the label, so it isn't lost either.
+ */
+export function hydrogensOn(atoms: QmAtom[], bonds: QmBond[], k: number, drawn?: (i: number) => boolean): number {
+  const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
+  const isDrawn = drawn ?? ((i: number) => moving.has(i));
+  return bonds.filter((b) => {
+    if (b.partial || (b.i !== k && b.j !== k)) return false;
+    const h = b.i === k ? b.j : b.i;
+    return atoms[h].el === 'H' && !isDrawn(h);
+  }).length;
 }
 
 /**
@@ -132,6 +143,18 @@ export function skeletonMolfile(atoms: QmAtom[], bonds: QmBond[]): { molblock: s
   const at = new Map(index.map((k, n) => [k, n + 1]));
   const kept = bonds.filter((b) => at.has(b.i) && at.has(b.j));
   const f = (v: number, w: number) => v.toFixed(4).padStart(w);
+  // a V2000 counts line has three columns for each count (999 at most): past that, V3000
+  // (BIOVIA CTfile Formats, 2020: the V3000 connection table)
+  if (index.length > 999 || kept.length > 999) {
+    const v = (s: string) => `M  V30 ${s}`;
+    const lines = ['', molProgramLine('3D'), '', '  0  0  0     0  0            999 V3000',
+      v('BEGIN CTAB'), v(`COUNTS ${index.length} ${kept.length} 0 0 0`), v('BEGIN ATOM'),
+      ...index.map((k, n) => v(`${n + 1} ${atoms[k].el} ${atoms[k].x.toFixed(4)} ${atoms[k].y.toFixed(4)} ${atoms[k].z.toFixed(4)} 0`)),
+      v('END ATOM'), v('BEGIN BOND'),
+      ...kept.map((b, n) => v(`${n + 1} ${b.order} ${at.get(b.i)} ${at.get(b.j)}`)),
+      v('END BOND'), v('END CTAB'), 'M  END'];
+    return { molblock: lines.join('\n'), index };
+  }
   const lines = ['', molProgramLine('3D'), '',
     `${String(index.length).padStart(3)}${String(kept.length).padStart(3)}  0  0  0  0  0  0  0  0999 V2000`,
     ...index.map((k) => `${f(atoms[k].x, 10)}${f(atoms[k].y, 10)}${f(atoms[k].z, 10)} ${atoms[k].el.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),

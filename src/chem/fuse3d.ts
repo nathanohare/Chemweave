@@ -18,7 +18,8 @@
 // drawn like that is read back onto the lattice exactly, and new rings are drawn the same way,
 // so a chair fused onto a chair gives the textbook trans-decalin.
 
-import type { Doc } from '../model';
+import { outsideValence, radicalElectrons, type Doc } from '../model';
+import { maxValence } from './elements';
 import { Vec, dist } from '../geom';
 import type { Template } from './templates';
 
@@ -552,24 +553,36 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
   const slots = (id: number, other: number) => {
     const c = P.get(id)!;
     const dirs = freeBonds(sub3(P.get(ringNb(id))!, c), sub3(P.get(other)!, c), hasDoubleIn(doc, id, ring));
-    // a free bond already used by something drawn (matched by its direction in the picture)
+    // a free bond already used by something drawn (matched by its direction in the picture, the
+    // closest pairs first, each free bond taken by one thing only)
     const used = new Map<number, number>();
     const at = doc.atoms.get(id)!;
+    const pairs: { o: number; k: number; cos: number }[] = [];
+    const others: number[] = [];
+    let bonded = 0;
     for (const bid of doc.adj.get(id) ?? []) {
       const bb = doc.bonds.get(bid)!;
+      if (!outsideValence(bb)) bonded += bb.order;
       const o = bb.a1 === id ? bb.a2 : bb.a1;
       if (o === other || o === ringNb(id)) continue;
+      others.push(o);
       const oa = doc.atoms.get(o)!;
       const d2 = { x: oa.x - at.x, y: oa.y - at.y };
-      let k = -1, bestCos = -2;
-      dirs.forEach((d3, i) => {
+      dirs.forEach((d3, k) => {
         const d = fr.page(d3);
-        const cos = (d.x * d2.x + d.y * d2.y) / ((Math.hypot(d.x, d.y) * Math.hypot(d2.x, d2.y)) || 1);
-        if (cos > bestCos) { bestCos = cos; k = i; }
+        pairs.push({ o, k, cos: (d.x * d2.x + d.y * d2.y) / ((Math.hypot(d.x, d.y) * Math.hypot(d2.x, d2.y)) || 1) });
       });
-      if (k >= 0) used.set(k, o);
     }
-    return dirs.map((d, i) => ({ dir: d, atom: used.get(i) }));
+    // (more drawn than free bonds: the atom is full, and no ring can be fused there)
+    if (others.length > dirs.length) return [];
+    pairs.sort((x, y) => y.cos - x.cos);
+    const placed = new Set<number>();
+    for (const { o, k } of pairs) if (!placed.has(o) && !used.has(k)) { used.set(k, o); placed.add(o); }
+    // a free bond left open takes the new ring's bond: only where the atom has room for one more
+    // (not a ring O, nor a ring carbon with a C=O on it)
+    const max = at.label ? undefined : maxValence(at.z, at.charge);
+    const room = max === undefined || Math.ceil(bonded - 1e-6) + radicalElectrons(at) + 1 <= max;
+    return dirs.map((d, i) => ({ dir: d, atom: used.get(i), full: !used.has(i) && !room }));
   };
   const sp = slots(p, q), sq = slots(q, p);
   // the ring's mean plane: an equatorial bond lies near it, an axial one across it
@@ -586,7 +599,7 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
   t.bonds.forEach(([i, j], m) => { if (rb.has(m)) { tAdj[i].push(j); tAdj[j].push(i); } });
   const out: Fusion[] = [];
   const seen: Vec[][] = [];
-  const usable = (s: { atom?: number }) => s.atom === undefined || isStub(doc, s.atom);
+  const usable = (s: { atom?: number; full: boolean }) => !s.full && (s.atom === undefined || isStub(doc, s.atom));
   for (const mirror of [false, true]) {
     const src = T3.map(([x, y, z]): V3 => [x * k, y * k, (mirror ? -z : z) * k]);
     t.bonds.forEach(([i, j], m) => {
@@ -691,10 +704,15 @@ function hasDoubleIn(doc: Doc, id: number, ring: number[]): boolean {
   return (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 1.5 && ring.includes(b.a1 === id ? b.a2 : b.a1); });
 }
 
-/** A plain end atom (an unlabelled carbon with one bond), as on a chair's axial and equatorial bonds. */
+/**
+ * A plain end atom (an unlabelled carbon on one single bond), as on a chair's axial and
+ * equatorial bonds. An exocyclic =CH2 is not one: taken into the new ring it would bring its
+ * double bond with it.
+ */
 function isStub(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
-  return !!a && a.z === 6 && !a.label && (doc.adj.get(id)?.length ?? 0) === 1;
+  const bonds = doc.adj.get(id) ?? [];
+  return !!a && a.z === 6 && !a.label && bonds.length === 1 && doc.bonds.get(bonds[0])?.order === 1;
 }
 
 function isNeighbourOfShared(doc: Doc, id: number, p: number, q: number): boolean {

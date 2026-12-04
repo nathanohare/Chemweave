@@ -7,6 +7,7 @@
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder } from './folder';
+import { zipEntryBytes } from '../io/ooxml';
 
 /** The project's own file, by which its folder is known (PROJECT_FILE in project.ts). */
 const PROJECT_FILE = 'project.json';
@@ -35,27 +36,33 @@ export function entryPath(name: string): string | null {
 export function unpackToMemory(bytes: Uint8Array, name: string, where = name, limits: { entries?: number; bytes?: number } = {}): MemoryFolder {
   const maxEntries = limits.entries ?? MAX_ENTRIES;
   const maxBytes = limits.bytes ?? MAX_UNPACKED;
+  // (the names and sizes the file says are read first, with nothing unpacked: one too big or with too many files is refused before any of it is inflated)
   let count = 0;
   let total = 0;
   let tooBig = false;
-  let files: Record<string, Uint8Array>;
   try {
-    files = unzipSync(bytes, {
+    unzipSync(bytes, {
       filter: (f) => {
         count += 1;
         if (entryPath(f.name) === null) return false;
-        total += f.originalSize;
-        if (count > maxEntries || total > maxBytes) { tooBig = true; return false; }
-        return true;
+        total += zipEntryBytes(f);
+        if (total > maxBytes) tooBig = true;
+        return false;
       },
     });
+  } catch (e) {
+    throw new SiUnpackError(`${name} is not an SI project file (it could not be read as a zip: ${e instanceof Error ? e.message : String(e)}).`);
+  }
+  if (count > maxEntries) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
+  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app.`);
+  let files: Record<string, Uint8Array>;
+  try {
+    files = unzipSync(bytes, { filter: (f) => entryPath(f.name) !== null });
   } catch (e) {
     // (the browser couldn't find the memory for it)
     if (e instanceof RangeError) throw new SiUnpackError(`${name} is too big for the web version to hold. Open it in the desktop app.`);
     throw new SiUnpackError(`${name} is not an SI project file (it could not be read as a zip: ${e instanceof Error ? e.message : String(e)}).`);
   }
-  if (count > maxEntries) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
-  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app.`);
   // (names as paths, a backslash some zip programs write between folders read as "/"; a name twice keeps the later file)
   const byPath = new Map<string, Uint8Array>();
   for (const [k, v] of Object.entries(files)) { const p = entryPath(k); if (p !== null) byPath.set(p, v); }
@@ -87,20 +94,53 @@ export function isProjectZip(bytes: Uint8Array): boolean {
 /** Files that are compressed already are stored as they are (as the desktop app: si_file.rs STORED). */
 const STORED = new Set(['pdf', 'png', 'jpg', 'jpeg', 'gif', 'zip', 'docx', 'xlsx', 'pptx', '7z', 'gz', 'mp4', 'tif', 'tiff', 'webp', 'chemsi', 'cdx']);
 
-/**
- * The project file for a folder in memory: a zip of its files, leaving out hidden files (the lock),
- * Office's owner files (~$…), build/ (Chemweave's own working files) and the top names in `skip`
- * (the Word snapshot: packed.ts packSkips).
- */
-export function packMemory(folder: MemoryFolder, skip: readonly string[] = []): Uint8Array {
-  if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
-  const z: Zippable = {};
+/** The most a project may hold for the desktop app to open its file (src-tauri/src/si_file.rs MAX_UNPACKED): 64 GB. */
+export const MAX_PACK_BYTES = 64 * 1024 ** 3;
+
+/** The files of a folder in memory that go into its project file, in the order they are packed. */
+function packable(folder: MemoryFolder, skip: readonly string[]): [string, Uint8Array][] {
+  const out: [string, Uint8Array][] = [];
   for (const path of [...folder.files.keys()].sort()) {
     const parts = path.split('/');
     if (parts.some((x) => x.startsWith('.') || x.startsWith('~$'))) continue;
     if (parts[0] === 'build' || skip.includes(parts[0])) continue;
+    out.push([path, folder.files.get(path)!]);
+  }
+  return out;
+}
+
+/**
+ * What to tell the person after saving `folder` as a project file when the web version could not
+ * open that file again (it holds more than a browser can: MAX_UNPACKED), though the desktop app can;
+ * null when it can. The save is not refused for it.
+ */
+export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = []): string | null {
+  const total = packable(folder, skip).reduce((a, [, b]) => a + b.length, 0);
+  return total > MAX_UNPACKED
+    ? `${folder.where} holds more than ${Math.round(MAX_UNPACKED / 1024 ** 3 * 10) / 10} GB: the file was saved, but this web version can't open it again (the desktop app can).`
+    : null;
+}
+
+/**
+ * The project file for a folder in memory: a zip of its files, leaving out hidden files (the lock),
+ * Office's owner files (~$…), build/ (Chemweave's own working files) and the top names in `skip`
+ * (the Word snapshot: packed.ts packSkips). Refused only above what the desktop app opens (a file
+ * it can open is never refused here); `reopenWarning` says when this web version could not open it.
+ */
+export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: { entries?: number; bytes?: number } = {}): Uint8Array {
+  if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
+  const maxEntries = limits.entries ?? MAX_ENTRIES;
+  const maxBytes = limits.bytes ?? MAX_PACK_BYTES;
+  const z: Zippable = {};
+  let count = 0, total = 0;
+  for (const [path, bytes] of packable(folder, skip)) {
+    // (the limits the desktop app opens with: a file saved over them could not be opened again there, and would have replaced one that could)
+    count += 1;
+    total += bytes.length;
+    if (count > maxEntries) throw new SiUnpackError(`${folder.where} holds too many files (more than ${maxEntries}) to be saved as a project file.`);
+    if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again.`);
     const ext = (/\.([^./]+)$/.exec(path)?.[1] ?? '').toLowerCase();
-    z[path] = [folder.files.get(path)!, { level: STORED.has(ext) ? 0 : 6 }];
+    z[path] = [bytes, { level: STORED.has(ext) ? 0 : 6 }];
   }
   return zipSync(z);
 }

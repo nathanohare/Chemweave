@@ -40,6 +40,8 @@ export function rulerText(v: number, size: SlideSize, axis: 'x' | 'y', prefs: Ru
 
 /** The step between the rulers' numbered marks, and how many smaller marks between them, at a zoom (screen pixels to a point). */
 export function rulerSteps(prefs: RulerPrefs, zoom: number): { major: number; minor: number } {
+  // (a zoom that is none, or not a number, is taken as a small one: the steps then stay numbers, and the loops end)
+  if (!(zoom > 1e-6)) zoom = 1e-6;
   const unit = prefs.units === 'in' ? 72 : 72 / 2.54;
   // numbers at least 40 px apart
   let major = unit;
@@ -156,6 +158,7 @@ type Area = { x1: number; y1: number; x2: number; y2: number };
  */
 export function gridLines(size: SlideSize, step: number, scale: number, area: Area | null): { xs: number[]; ys: number[]; area: Area } {
   let s = step > 0 ? step : 1;
+  if (!(scale > 1e-6)) scale = 1e-6;
   while (s * scale < 6) s *= 2;
   const a = area ?? { x1: 0, y1: 0, x2: size.w, y2: size.h };
   const run = (lo: number, hi: number) => {

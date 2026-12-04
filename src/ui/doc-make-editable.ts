@@ -6,17 +6,21 @@
 // read stays as a picture behind them).
 
 import type { DocObject, FromPicture, FromPictureRead } from '../document/document';
-import type { Contents } from '../model';
+import { Doc, type Contents } from '../model';
+import { snapshot, transform } from '../editor/arrange';
+import { plainMeasure } from '../chem/reaction';
 import type { DocStyle } from '../style';
 import { STYLE_PRESETS } from '../drawing-styles';
 import type { ReadResult } from '../recognise/reader';
-import type { Pixels } from '../recognise/picture';
+import { shownPart, type Pixels } from '../recognise/picture';
 import { editableFromParts, readFrame, type Editable, type PartRead, type PictureLook, type StyleChoice } from '../recognise/editable';
 import { strokeWidthPx } from '../recognise/measure';
 import { partPixels, schemeParts } from '../recognise/leftover';
 import { withoutFrames } from '../recognise/frames';
 import { findArrows, rubOut, type ReadLine } from '../recognise/scheme-extras';
-import { fromDataUrl, showableSrc } from '../render/images';
+import { fromDataUrl } from '../render/images';
+import { cropFraction } from '../render/crop';
+import { drawnPixels, isDrawnPicture } from './drawn-pixels';
 import { decodePicture } from './import-structures';
 
 type Picture = Extract<DocObject, { kind: 'picture' }>;
@@ -45,55 +49,23 @@ export async function pictureForReading(o: Picture): Promise<{ p: Pixels; ptPerP
   try { got = fromDataUrl(o.src); } catch { return null; }
   // the reader works on up to 2000 pixels: more is only slower. A drawing (a metafile, as ChemDraw
   // pastes into Word, or SVG) is drawn at 300 dpi for it
-  let p = /^image\/(svg|x-emf)/.test(got.mime) ? await vectorPixels(o, 2000) : await decodePicture(got.bytes, got.mime, 2000);
+  let p = isDrawnPicture(got.mime) ? await vectorPixels(o, got, 2000) : await decodePicture(got.bytes, got.mime, 2000);
   if (!p) return null;
-  const c = o.crop;
-  if (c && (c.l || c.t || c.r || c.b)) {
-    // the frame the picture is shown in, edge by edge, as pixels of it: what lies outside the picture (a
-    // cropping that reaches outward, as Word allows) is white, as it is on the page
-    const W = p.width, H = p.height;
-    const x0 = Math.round(c.l * W), x1 = Math.round((1 - c.r) * W), y0 = Math.round(c.t * H), y1 = Math.round((1 - c.b) * H);
-    const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
-    if (w * h > 25e6) return null;
-    const data = new Uint8ClampedArray(w * h * 4).fill(255);
-    const from = Math.max(x0, 0), to = Math.min(x0 + w, W);
-    if (to > from) {
-      for (let row = 0; row < h; row++) {
-        const sy = y0 + row;
-        if (sy >= 0 && sy < H) data.set(p.data.subarray((sy * W + from) * 4, (sy * W + to) * 4), (row * w + (from - x0)) * 4);
-      }
-    }
-    p = { width: w, height: h, data };
-  }
+  // (only the part the crop leaves showing: what it hides is never read)
+  p = shownPart(p, o.crop);
+  if (!p) return null;
   return { p, ptPerPx: (o.w * (o.scale ?? 1)) / p.width };
 }
 
 /** A drawn picture (SVG, or EMF shown as SVG) as pixels, at 300 dpi of its size on the page, the longer side at most `most`. */
-async function vectorPixels(o: Picture, most: number): Promise<Pixels | null> {
-  const src = showableSrc(o.src);
-  if (!src) return null;
-  try {
-    const img = new Image();
-    img.src = src;
-    await img.decode();
-    // o.w × o.h is the part left after cropping; the whole image (that is drawn here, then cropped) is larger by what was cut off
-    const cr = o.crop;
-    // (with no size, the image's own is already the whole image)
-    const w0 = o.w ? o.w / Math.max(0.01, 1 - (cr?.l ?? 0) - (cr?.r ?? 0)) : img.naturalWidth * 0.75;
-    const h0 = o.h ? o.h / Math.max(0.01, 1 - (cr?.t ?? 0) - (cr?.b ?? 0)) : img.naturalHeight * 0.75;
-    const k = Math.min(300 / 72, most / Math.max(1, w0, h0));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(w0 * k));
-    c.height = Math.max(1, Math.round(h0 * k));
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(img, 0, 0, c.width, c.height);
-    const d = g.getImageData(0, 0, c.width, c.height);
-    return { width: d.width, height: d.height, data: d.data };
-  } catch {
-    return null;
-  }
+function vectorPixels(o: Picture, got: { mime: string; bytes: Uint8Array }, most: number): Promise<Pixels | null> {
+  // o.w × o.h is the part left after cropping; the whole image (that is drawn here, then cropped) is larger by what was cut off
+  const cr = o.crop;
+  // (with no size, the image's own is already the whole image)
+  return drawnPixels(got.bytes, got.mime, most, (own) => ({
+    w: o.w ? o.w / cropFraction(cr?.l ?? 0, cr?.r ?? 0) : own.w * 0.75,
+    h: o.h ? o.h / cropFraction(cr?.t ?? 0, cr?.b ?? 0) : own.h * 0.75,
+  }));
 }
 
 /** The readings kept, as the structure maker takes them. */
@@ -104,6 +76,31 @@ function partReads(parts: FromPictureRead[]): PartRead[] {
 /** The structures for the readings, in the style chosen (with what wasn't read behind them). */
 export function editableOf(parts: FromPictureRead[], p: Pixels, ptPerPx: number, choice: StyleChoice, ds: DocStyle, texts?: ReadLine[]): Editable {
   return editableFromParts(partReads(parts), p, ptPerPx, choice, ds, STYLE_PRESETS, texts);
+}
+
+/**
+ * The structures turned and flipped as the picture is shown (Arrange > Rotate and Flip on it), about
+ * the picture's middle: what is read is the picture as stored, so a picture shown turned becomes
+ * a structure turned the same way, and one shown mirrored the mirror image that is on the page
+ * (its wedges kept as they are seen there). Text stays upright.
+ */
+export function turnedLike(e: Editable, pic: Picture): Editable {
+  const rot = pic.rot ?? 0, fh = !!pic.flipH, fv = !!pic.flipV;
+  if (!rot && !fh && !fv) return e;
+  const cx = e.at.x + e.at.w / 2, cy = e.at.y + e.at.h / 2;
+  const t = (rot * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t);
+  // as the page draws it: flipped first, then turned clockwise (y down), about the middle
+  const f = (q: { x: number; y: number }) => {
+    const x = (q.x - cx) * (fh ? -1 : 1), y = (q.y - cy) * (fv ? -1 : 1);
+    return { x: cx + x * cs - y * sn, y: cy + x * sn + y * cs };
+  };
+  const d = new Doc();
+  d.restoreContents(e.contents);
+  const all = { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(d.captions.keys()), arrows: new Set(d.arrows.keys()), shapes: new Set(d.shapes.keys()) };
+  const snap = snapshot(d, all, plainMeasure(d));
+  // (both flips together are a half turn, not a mirror image)
+  d.bulk(() => transform(d, snap, f, fh !== fv));
+  return { ...e, contents: d.contents() };
 }
 
 /** The structure in the picture's place: where it floats, its frame and shadow, its alt text, and the picture kept. */
@@ -217,7 +214,7 @@ export async function readPicture(host: MakeEditableHost, pic: Picture, ds: DocS
 
 /** The structure for what was read, in the style chosen (nothing is read again). */
 export function madeFrom(pic: Picture, r: Reading, choice: StyleChoice, ds: DocStyle): Made {
-  const e = editableOf(r.parts, r.p, r.ptPerPx, choice, ds, r.texts);
+  const e = turnedLike(editableOf(r.parts, r.p, r.ptPerPx, choice, ds, r.texts), pic);
   return { drawing: drawingFor(pic, e, choice, r.parts, { w: r.p.width, h: r.p.height }, r.texts), problems: [...e.problems, ...r.problems] };
 }
 
@@ -292,16 +289,16 @@ export async function restyle(d: Drawing, choice: StyleChoice, ds: DocStyle): Pr
   const shown = await pictureForReading(fp.picture);
   if (!shown) return null;
   // as it was read, in the style it has now: when that is what is there, nothing was changed by hand
-  const was = editableOf(fp.parts, shown.p, shown.ptPerPx, fp.style, ds, fp.texts);
+  const was = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, fp.style, ds, fp.texts), fp.picture);
   if (!sameReading(was.contents, d.contents)) {
     if (choice === 'match' && !fp.look) return null;
     // what was put right by hand stays, drawn at the other style's bond length (about the middle of the picture) and in its look
-    const to = editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts);
+    const to = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts), fp.picture);
     const k = was.at.w > 0 ? to.at.w / was.at.w : 1;
     const sized = scaledAbout(d.contents, k, was.at.x + was.at.w / 2, was.at.y + was.at.h / 2);
     return { ...d, contents: withLook(sized, choice === 'match' ? fp.look! : null, ds, true), fromPicture: { ...fp, style: choice } };
   }
-  const e = editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts);
+  const e = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts), fp.picture);
   const made = drawingFor(fp.picture, e, choice, fp.parts, { w: shown.p.width, h: shown.p.height }, fp.texts);
   // what the structure has as an object (where it floats, its look, size, turn, names) stays as it is now; so does tracing and the alt text, cleared or not
   const { alt: _alt, wordPr: _wordPr, float: _float, look: _look, ...rest } = made;

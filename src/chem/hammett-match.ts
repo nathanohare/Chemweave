@@ -137,6 +137,10 @@ function fromCore(RDKit: any, input: string, core: string): HammettResult {
     if (at.some((a) => a === undefined || zOf(cg, a) === 0)) return { error: 'Each * in the core must be joined to a ring atom' };
     const ring = cg.rings.find((r) => r.length === 6 && at.every((a) => r.includes(a)));
     if (!ring) return { error: 'The * positions must all be on one six-membered ring of the core' };
+    // Hammett constants are for groups on an aromatic (benzene) ring, not a saturated one
+    const coreExt = JSON.parse(cm.get_json()).molecules[0].extensions?.find((e: any) => e.name === 'rdkitRepresentation');
+    const coreArom = new Set<number>(coreExt?.aromaticAtoms ?? []);
+    if (!ring.every((a) => coreArom.has(a))) return { error: 'The * positions must be on an aromatic (benzene) ring of the core: Hammett constants are for groups on one' };
     let centre = maps.findIndex((m) => m === 1);
     if (centre < 0) {
       const bearing = ring.filter((a) => cg.nb[a].some((b) => !ring.includes(b) && zOf(cg, b) !== 0 && !cg.rings.some((r) => r.includes(a) && r.includes(b))));
@@ -177,7 +181,10 @@ function fromCore(RDKit: any, input: string, core: string): HammettResult {
     if (!Array.isArray(matches) || !matches.length) return { error: 'This structure doesn\'t contain the marked core' };
 
     const table = tableBySmiles(RDKit);
-    let best: HammettSite[] | null = null, bestScore = -1;
+    let best: HammettSite[] | null = null, bestScore = -Infinity;
+    // other ways round with as many groups that put other groups at the marked positions
+    const key = (ss: HammettSite[]) => ss.map((x) => `${x.place} ${x.smiles}${x.fused ? ' fused' : ''}`).sort().join('|');
+    const ties = new Set<string>(), tied: HammettSite[][] = [];
     for (const m of matches) {
       const inCore = new Set(m.atoms);
       const sites: HammettSite[] = at.map((a, k) => {
@@ -186,9 +193,20 @@ function fromCore(RDKit: any, input: string, core: string): HammettResult {
         if (!subs.length) return { place: places[k], row: H_ROW, smiles: '' };
         return { place: places[k], ...groupAt(RDKit, g, t, subs[0], inCore, table) };
       });
-      // prefer the way round the ring that puts groups (not hydrogens) at the marked positions
-      const score = sites.filter((x) => x.smiles || x.fused).length;
-      if (score > bestScore) { best = sites; bestScore = score; }
+      // prefer the way round the ring that puts groups (not hydrogens) at the marked positions, then
+      // the one whose atoms are most like the core's (hydrogens and charge: the core's NH2 on an
+      // aniline's NH2, not on a nitro group's N⁺)
+      const hs = (gr: Graph, i: number) => `${gr.atoms[i].impHs ?? gr.defaults.atom.impHs ?? 0} ${gr.atoms[i].chg ?? gr.defaults.atom.chg ?? 0}`;
+      const unlike = kept.filter((a) => !at.includes(a) && hs(cg, a) !== hs(g, m.atoms[qi.get(a)!])).length;
+      const score = sites.filter((x) => x.smiles || x.fused).length * 1000 - unlike;
+      if (score > bestScore) { best = sites; bestScore = score; ties.clear(); tied.length = 0; }
+      if (score === bestScore && !ties.has(key(sites))) { ties.add(key(sites)); tied.push(sites); }
+    }
+    // (the core fits two ways that read different groups, as a meta core on a 3,5-disubstituted
+    // ring: which group is meant can't be told, so none is picked)
+    if (ties.size > 1) {
+      const named = [...new Set(tied.flat().map((x) => (x.row >= 0 ? HAMMETT[x.row].group : x.smiles || 'H')))];
+      return { error: `The core fits this structure more than one way (${named.join(' or ')} at a marked position): add the other group to the core, or mark the position with an attachment point, to say which` };
     }
     return { sites: best! };
   } catch (e) {

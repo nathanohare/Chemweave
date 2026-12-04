@@ -8,8 +8,13 @@
 // where the structure was. Ring systems that can't be made of regular polygons (bridged
 // rings such as norbornane) keep their drawn shape, resized.
 
-import { Vec, add, sub, mul, dist, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
-import { isWedge, turnedOverWedge as turnedOver, type Bond, type BondDisplay, type Doc } from '../model';
+import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
+import { Doc, turnedOverWedge, type Bond, type BondDisplay } from '../model';
+import { hasAttachDiamond } from '../render/atom-marks';
+import { ringsThroughBond } from './aromatic';
+import { FILL_MAX_RING } from './ring-fill';
+import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
+import { stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength } from './chemgeom';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
@@ -67,6 +72,10 @@ export function cleanUpMoves(doc: Doc, structures: Iterable<Set<number>>): [numb
 export interface CleanUpWay {
   moves: [number, Vec][];
   displays: [number, BondDisplay][];
+  /** Ring-fusion H-Dots and H-Dashes turned over to keep their atoms' configuration (the layout mirrors them). */
+  hDots?: [number, 'dot' | 'dash'][];
+  /** Left as drawn because every tidy layout turned a double bond in a large ring the other way round. */
+  held?: boolean;
 }
 
 /**
@@ -84,18 +93,149 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
     const b = doc.bonds.get(bid)!;
     if (b.a1 !== id || !index.has(b.a2)) continue;
     bonds.push([index.get(b.a1)!, index.get(b.a2)!, b.order]);
-    if (isWedge(b.display)) stereo.add(b.a1); // the stereocentre is at the narrow end (wedged, hashed, hollow or wavy)
+    // the stereocentre a stereo bond describes: a wedge's narrow end (wedged, hashed, hollow or
+    // wavy), or the end a plain bold, hashed or dashed bond is read for (as the chemistry engine reads it)
+    const at = stereoAnchor(doc, b);
+    if (at !== null) stereo.add(at);
   }
+  // (an H-Dot or H-Dash shows its atom's configuration too)
+  for (const id of ids) if (doc.atoms.get(id)!.hDot) stereo.add(id);
   const atoms = ids.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y, keepOrder: stereo.has(id), labelled: a.z !== 6 || !!a.label }; });
   // the bond length the structure is drawn at (structures drawn smaller or larger keep their size)
   const L = bondLength(doc, doc.atoms.get(ids[0]));
   const starts = seeds.filter((m) => ids.every((id) => m.has(id))).map((m) => ids.map((id) => m.get(id)!));
-  return cleanUpVariants(atoms, bonds, L, starts).map((out) => {
-    const displays = keepStereo(doc, ids, atoms, out);
+  const ways: CleanUpWay[] = [];
+  let held = false;
+  const hold = haptoHold(doc, ids, index, bonds, L);
+  for (const out of cleanUpVariants(atoms, bonds, L, starts)) {
+    hold(out);
+    const hDots: [number, 'dot' | 'dash'][] = [];
+    const kept = keepStereo(doc, ids, atoms, out, hDots);
+    // a layout that turns a double bond in a large ring (8 atoms or more, as in (E)-cyclooctene)
+    // the other way round can't be put right by moving atoms: it is not offered
+    if (!kept) { held = true; continue; }
     const moves: [number, Vec][] = [];
     out.forEach((p, i) => { if (dist(p, atoms[i]) > 1e-3) moves.push([ids[i], p]); });
-    return { moves, displays };
+    ways.push({ moves, displays: kept, ...(hDots.length ? { hDots } : {}) });
+  }
+  // none keeps the molecule: the structure stays as drawn
+  return ways.length ? ways : [{ moves: [], displays: [], ...(held ? { held } : {}) }];
+}
+
+/**
+ * A hapto complex is one structure, but a ring's middle (the end of its hapto bond) is joined to
+ * the ring by no bond, so the ring and the metal are laid out as separate pieces. Afterwards
+ * (this function, on each layout) each ring's middle is put back at the middle of its ring: the
+ * metal's piece is moved, as a whole, so its first ring's middle lands there, and any other ring
+ * on that metal (ferrocene's second Cp) is moved to its middle. Rings tied into one piece (an
+ * ansa-metallocene's, by their bridge) can't each be moved: the metal's piece goes where it fits
+ * them best, and each ring's middle is put at its ring.
+ * A variable attachment's group also needs room beyond its ring.
+ */
+function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: CleanBond[], L: number): (out: Vec[]) => void {
+  const centres: [number, number[]][] = [];
+  const variableRims = new Map<number, number[]>();
+  ids.forEach((id, i) => {
+    const a = doc.atoms.get(id)!;
+    // (a variable attachment sits at the middle of its whole ring, as the drawing puts it, not
+    // of the atoms it may be on)
+    // (or of its atoms, when the whole ring isn't being cleaned up)
+    const ring = a.multi && a.ringOf?.filter((r) => doc.atoms.has(r));
+    const m = ring && ring.length > 2 && ring.every((r) => index.has(r)) ? ring : a.multi;
+    if (!m?.length || !m.every((r) => index.has(r))) return;
+    centres.push([i, m.map((r) => index.get(r)!)]);
+    if (!a.variable) return;
+    // MOL and some CDXML files carry the attachment atoms without a separate ring.
+    const rim = ring && ring.length > 2 ? ring : (doc.adj.get(m[0]) ?? [])
+      .flatMap((id) => ringsThroughBond(doc, id, FILL_MAX_RING))
+      .filter((r) => m.every((id) => r.includes(id))).sort((a, b) => a.length - b.length)[0] ?? m;
+    variableRims.set(i, rim);
   });
+  if (!centres.length) return () => {};
+  // the pieces the layout works on: atoms joined by bonds
+  const up = ids.map((_, i) => i);
+  const find = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+  for (const [a, b] of bonds) up[find(a)] = find(b);
+  const variableGroups = new Map<number, { centre: number; rim: number[] }[]>();
+  for (const [centre, rim] of variableRims) {
+    const piece = find(centre);
+    if (rim.some((id) => index.has(id) && find(index.get(id)!) === piece)) continue;
+    const anchors = variableGroups.get(piece) ?? [];
+    anchors.push({ centre, rim });
+    variableGroups.set(piece, anchors);
+  }
+  return (out) => {
+    const placed = new Set<number>();
+    const shift = (piece: number, dx: number, dy: number) => {
+      for (let i = 0; i < out.length; i++) if (find(i) === piece) out[i] = { x: out[i].x + dx, y: out[i].y + dy };
+    };
+    const midOf = (ring: number[]) => ({ x: ring.reduce((s, i) => s + out[i].x, 0) / ring.length, y: ring.reduce((s, i) => s + out[i].y, 0) / ring.length });
+    for (const [c, ring] of centres) {
+      const mid = midOf(ring);
+      const metal = find(c), own = find(ring[0]);
+      if (metal === own) { out[c] = mid; continue; }
+      if (!placed.has(metal)) {
+        // (every ring of this metal in that same piece, as an ansa-metallocene's two Cp rings tied
+        // by their bridge: the metal's piece goes where it fits them all best, on average)
+        const same = centres.filter(([c2, r2]) => find(c2) === metal && find(r2[0]) === own);
+        let dx = 0, dy = 0;
+        for (const [c2, r2] of same) { const m = midOf(r2); dx += m.x - out[c2].x; dy += m.y - out[c2].y; }
+        shift(metal, dx / same.length, dy / same.length);
+        placed.add(metal);
+        placed.add(own);
+      } else if (!placed.has(own)) { shift(own, out[c].x - mid.x, out[c].y - mid.y); placed.add(own); continue; }
+      // both pieces placed: the ring's middle goes to the ring, so the ring stays on its metal
+      out[c] = midOf(ring);
+    }
+    // Move each independently laid-out variable group together, with its points still on their rings.
+    const point = (id: number) => { const i = index.get(id); return i === undefined ? doc.atoms.get(id)! : out[i]; };
+    for (const [piece, anchors] of variableGroups) {
+      const members = ids.map((_, i) => i).filter((i) => find(i) === piece);
+      if (members.some((i) => { const a = doc.atoms.get(ids[i])!; return a.multi && !a.variable; })) continue;
+      const group = members.filter((i) => !doc.atoms.get(ids[i])!.multi);
+      // (a group joined to two rings, as a CH2 between two such points, can't be pushed past
+      // both: it stays where the layout put it)
+      if (anchors.length !== 1) continue;
+      const c = anchors[0].centre;
+      const bond = bonds.find(([a, b]) => a === c || b === c);
+      if (!bond || !group.length) continue;
+      const origin = out[c];
+      const first = out[bond[0] === c ? bond[1] : bond[0]];
+      // A point on one edge of its ring (read from a file) sends the group out past that edge,
+      // not across the ring; a point at the ring's middle keeps the direction of the layout.
+      const rimMid = centroid(anchors[0].rim.map(point));
+      const dir = dist(origin, rimMid) > 0.1 * L ? fromAngle(angleOf(sub(origin, rimMid))) : fromAngle(angleOf(sub(first, origin)));
+      const near = group.reduce((min, i) => Math.min(min, dot(sub(out[i], origin), dir)), Infinity);
+      const far = anchors.reduce((max, { rim }) => {
+        const pts = rim.map(point), mid = centroid(pts);
+        const radius = pts.reduce((r, p) => Math.max(r, dist(p, mid)), 0);
+        return Math.max(max, dot(sub(mid, origin), dir) + radius);
+      }, -Infinity);
+      const extra = far + 0.8 * L - near;
+      if (extra > 0 && Number.isFinite(extra)) for (const i of group) out[i] = add(out[i], mul(dir, extra));
+    }
+    if (variableGroups.size) for (const [c, ring] of centres) out[c] = midOf(ring);
+  };
+}
+
+/**
+ * A test for whether a bond is in a ring (its two atoms joined some other way too), the ring bonds
+ * found once for the whole drawing on first use (ringBondIds) rather than by a search through the
+ * drawing for each bond asked about.
+ */
+export function ringBondTest(doc: Doc): (b: Bond) => boolean {
+  let rings: Set<number> | null = null;
+  return (b) => (rings ??= ringBondIds(doc)).has(b.id);
+}
+
+/**
+ * A bond as a mirror image that means the same molecule draws it: a stereo bond turned over, any
+ * other bond as it is (mirrorRule, stereo.ts). Flip Keeping Configuration, Orient Like, Clean
+ * Up's flipped layouts, Turn in 3-D and templates placed mirrored all use it; for many bonds of
+ * one drawing, make the rule once and ask it for each.
+ */
+export function turnedOver(doc: Doc, b: Bond, rule: (b: Bond) => BondDisplay = mirrorRule(doc)): BondDisplay {
+  return rule(b);
 }
 
 /**
@@ -129,6 +269,16 @@ export interface CleanUpOption {
   displays: Map<number, BondDisplay>;
   /** What it is, for the Clean Up Options window ("Best fit", "Layout 2", "Turned 30° left"…). */
   label: string;
+  /** The stereo bonds among them, turned over in a mirror image (see mirrorRule). */
+  stereo?: Set<number>;
+  /** Left as drawn: no tidy layout keeps a large ring's double bond the way it is drawn. */
+  held?: boolean;
+  /** Bonds drawn from the other end (a wedge put on to show a configuration a ring's shape showed). */
+  ends?: Map<number, [number, number]>;
+  /** Atoms' depths (undefined: none), where they change or are turned over with a mirror image. */
+  depth?: Map<number, number | undefined>;
+  /** Ring-fusion H-Dots and H-Dashes, turned over (dot for dash) in a mirror image so each keeps its configuration. */
+  hDot?: Map<number, 'dot' | 'dash'>;
 }
 
 /**
@@ -136,17 +286,51 @@ export interface CleanUpOption {
  * best one turned a little either way and flipped. Clean Up uses the first; pressed again on
  * the same structure it steps through the rest; Clean Up Options shows them all.
  */
-export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] = []): CleanUpOption[] {
+export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] = [], shapes = true): CleanUpOption[] {
+  // Rings drawn as chairs or boats show their configuration by their shape and depth, which a
+  // tidy flat layout loses: the structure is cleaned up as the chemistry engine is shown it (flat,
+  // with wedges: flatStandIn), and the wedges and flat drawing (no depths) are what Clean Up puts.
+  const stand = shapes ? flatStandIn(doc, f) : null;
+  if (stand) {
+    const copy = new Doc();
+    copy.style = { ...doc.style };
+    copy.bulk(() => {
+      for (const id of f) {
+        const a = doc.atoms.get(id)!, m = stand.moves.get(id);
+        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined });
+      }
+      for (const b of bondsWithin(doc, f)) {
+        const n = stand.bonds.get(b.id);
+        copy.addBond(0, 0, b.order, b.display, { ...structuredClone(b), ...(n ?? {}) });
+      }
+    });
+    const ends = new Map<number, [number, number]>();
+    for (const [id, n] of stand.bonds) { const b = doc.bonds.get(id); if (b && b.a1 !== n.a1) ends.set(id, [n.a1, n.a2]); }
+    const depth = new Map<number, number | undefined>();
+    for (const id of f) if (doc.atoms.get(id)!.depth !== undefined) depth.set(id, undefined);
+    return cleanUpOptions(copy, f, seeds, false).map((o) => ({ ...o, ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
+  }
   const ways = cleanUpWays(doc, f, seeds);
   if (!ways.length) return [];
   const base = new Map([...f].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
   const bonds = bondsWithin(doc, f);
+  const rule = mirrorRule(doc);
+  const stereo = new Set(bonds.filter((b) => rule(b) !== b.display).map((b) => b.id));
+  // (atoms drawn in perspective keep their depths; a mirror image turns them over. A ring drawn
+  // as a chair or boat that shows no configuration (its groups wavy, or none) is drawn flat, with
+  // no depths left, and the wavy bonds its shape drew are plain again)
+  const shaped = shapes && shapedRingIn(doc, f);
+  const depth = new Map<number, number | undefined>();
+  for (const id of f) { const z = doc.atoms.get(id)!.depth; if (z !== undefined) depth.set(id, shaped ? undefined : z); }
+  const hDot0 = new Map<number, 'dot' | 'dash'>();
+  for (const id of f) { const h = doc.atoms.get(id)!.hDot; if (h) hDot0.set(id, h); }
   const opts: CleanUpOption[] = ways.map((w, i) => {
+    const hDot = new Map([...hDot0, ...(w.hDots ?? [])]);
     const pos = new Map(base);
     for (const [id, p] of w.moves) pos.set(id, p);
-    const displays = new Map(bonds.map((b) => [b.id, b.display]));
+    const displays = new Map(bonds.map((b) => [b.id, shaped && wavyFromShape(b) ? 'solid' as BondDisplay : b.display]));
     for (const [id, d] of w.displays) displays.set(id, d);
-    return { pos, displays, label: i === 0 ? 'Best fit' : `Layout ${i + 1}` };
+    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth } : {}), ...(hDot.size ? { hDot } : {}) };
   });
   const best = opts[0];
   opts.push(turnOption(best, 30, false, 'Turned 30° left'), turnOption(best, -30, false, 'Turned 30° right'), turnOption(best, 0, true, 'Flipped left to right'), turnOption(best, 180, true, 'Flipped top to bottom'));
@@ -163,7 +347,10 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   return out;
 }
 
-/** An option turned `deg` degrees (anticlockwise on screen) about its centre, and mirrored left to right first if asked (wedges turned over to keep the same molecule). */
+/**
+ * An option turned `deg` degrees (anticlockwise on screen) about its centre, and mirrored left to
+ * right first if asked (wedges turned over and depths reversed, to keep the same molecule).
+ */
 export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label = o.label): CleanUpOption {
   const pts = [...o.pos.values()];
   const c = centroid(pts);
@@ -176,14 +363,24 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
     pos.set(id, add(c, { x: m.x * cs - m.y * sn, y: m.x * sn + m.y * cs }));
   }
   const displays = new Map(o.displays);
-  if (mirror) for (const [id, d] of displays) displays.set(id, turnedOver(d));
-  return { pos, displays, label };
+  if (mirror) for (const [id, d] of displays) displays.set(id, o.stereo ? (o.stereo.has(id) ? turnedDisplay(d) : d) : turnedOverWedge(d));
+  const depth = o.depth && mirror ? new Map([...o.depth].map(([id, z]) => [id, z === undefined ? undefined : -z])) : o.depth;
+  const hDot = o.hDot && mirror ? new Map([...o.hDot].map(([id, h]) => [id, turnedHDot(h)])) : o.hDot;
+  return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}), ...(hDot ? { hDot } : {}) };
 }
 
 /** What an option looks like: its atoms and bond middles about its centre, each with what it is. */
 function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
   const c = centroid([...o.pos.values()]);
-  const out = [...o.pos].map(([id, p]) => ({ kind: `a${doc.atoms.get(id)?.z ?? 0}`, p: sub(p, c) }));
+  // (everything drawn on an atom, not only its element: a flip that swaps two labels, charges,
+  // mass numbers, radicals, shown carbons, H-Dots, colors or numbers is another picture)
+  const out = [...o.pos].map(([id, p]) => {
+    const a = doc.atoms.get(id);
+    const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
+      a.color ?? '', a.highlight ?? '', a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
+      a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null]) : 'a0';
+    return { kind, p: sub(p, c) };
+  });
   for (const [id, d] of o.displays) {
     const b = doc.bonds.get(id)!;
     const p = o.pos.get(b.a1)!, r = o.pos.get(b.a2)!;
@@ -209,9 +406,11 @@ function sameLook(a: { kind: string; p: Vec }[], b: { kind: string; p: Vec }[], 
  * A new layout must mean the same molecule. Where it doesn't (a double bond's ends now on the
  * other sides, a wedge now pointing into a different gap), put it right: mirror the smaller
  * side of the double bond back (changing `after`), or turn the stereocentre's wedges over.
- * Returns the bonds whose wedges turn over.
+ * A double bond drawn straight on (its configuration not given) is kept straight on. Returns the
+ * bonds whose wedges turn over, or null when a double bond in a ring of eight or more atoms (which
+ * can be cis or trans) would turn the other way round.
  */
-function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [number, BondDisplay][] {
+function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = []): [number, BondDisplay][] | null {
   const index = new Map(ids.map((id, i) => [id, i]));
   const nbr = ids.map((id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined));
   const sideOf = (from: number, to: number) => {
@@ -235,10 +434,31 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [numb
       return Math.abs(a) < 0.05 * l * l || Math.abs(c) < 0.05 * l * l ? 0 : Math.sign(a) * Math.sign(c);
     };
     const was = sense(before), now = sense(after);
-    if (!was || !now || was === now) continue;
-    // a double bond in a ring can't be put right by mirroring one end
+    if (!now || was === now) continue;
     const side = sideOf(i, j);
-    if (ni.some((x) => side.includes(x))) continue;
+    const inRing = ni.some((x) => side.includes(x));
+    if (!was) {
+      // drawn straight on: neither cis nor trans, so the end with one neighbour (not in a ring) is
+      // turned back into line with the double bond
+      if (inRing) continue;
+      const [end, far, r] = ni.length === 1 ? [i, j, ri] : nj.length === 1 ? [j, i, rj] : [-1, -1, -1];
+      if (end < 0) continue;
+      const hang = sideOf(end, r);
+      const want = angleOf(sub(after[end], after[far])), got = angleOf(sub(after[r], after[end]));
+      const t = want - got, cs = Math.cos(t), sn = Math.sin(t);
+      for (const a of hang) {
+        const d = sub(after[a], after[end]);
+        after[a] = add(after[end], { x: d.x * cs - d.y * sn, y: d.x * sn + d.y * cs });
+      }
+      continue;
+    }
+    // a double bond in a ring can't be put right by mirroring one end; in a ring of eight or more
+    // atoms it can be trans ((E)-cyclooctene; IUPAC 2013 recommendations, P-9), so a layout that
+    // turns it round is not used
+    if (inRing) {
+      if (ringSize(nbr, i, j) >= 8) return null;
+      continue;
+    }
     const other = sideOf(j, i);
     const [pivot, move] = side.length <= other.length ? [i, side] : [j, other];
     const p0 = after[pivot], axis = sub(after[pivot === i ? j : i], p0);
@@ -254,22 +474,57 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[]): [numb
   const out: [number, BondDisplay][] = [];
   for (const id of ids) {
     const c = index.get(id)!;
-    const wedges = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.a1 === id && index.has(b.a2) && wedgeZ(b.display) !== 0);
+    const wedges = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => index.has(b.a1 === id ? b.a2 : b.a1) && wedgeZ(doc, b, id) !== 0);
     if (!wedges.length) continue;
     const was = handedness(doc, id, c, nbr[c], ids, before), now = handedness(doc, id, c, nbr[c], ids, after);
     if (!was || !now || was === now) continue;
-    for (const b of wedges) out.push([b.id, turnedOver(b.display)]);
+    // (every bond counted for its handedness is turned, a ring's plain bold or hashed one too)
+    for (const b of wedges) out.push([b.id, turnedDisplay(b.display)]);
+  }
+  // a ring-fusion H-Dot or H-Dash: its hydrogen stands straight out of the page, so the atom's
+  // handedness is the way round its three neighbours go; a layout that turns that round (a mirror
+  // image) turns the mark over (dot for dash) to keep the configuration
+  for (const id of ids) {
+    const h = doc.atoms.get(id)!.hDot;
+    const c = index.get(id)!;
+    if (!h || nbr[c].length !== 3) continue;
+    const round = (pos: Vec[]) => {
+      const [p, q, r] = [...nbr[c]].sort((x, y) => ids[x] - ids[y]).map((j) => sub(pos[j], pos[c]));
+      const a = cross(p, q) + cross(q, r) + cross(r, p);
+      return Math.abs(a) < 1e-6 ? 0 : Math.sign(a);
+    };
+    const was = round(before), now = round(after);
+    if (was && now && was !== now) hDots.push([id, turnedHDot(h)]);
   }
   return out;
 }
 
+/** The fewest atoms in a ring through the bond between atoms i and j (Infinity when it is in none). */
+function ringSize(nbr: number[][], i: number, j: number): number {
+  const depth = new Map([[i, 0]]);
+  const queue = [i];
+  for (let k = 0; k < queue.length; k++) {
+    const a = queue[k];
+    for (const w of nbr[a]) {
+      if (depth.has(w) || (a === i && w === j)) continue;
+      depth.set(w, depth.get(a)! + 1);
+      if (w === j) return depth.get(w)! + 1;
+      queue.push(w);
+    }
+  }
+  return Infinity;
+}
+
 /**
- * Which way a wedge from a stereocentre points: +1 toward the viewer (a wedge, or a hollow wedge,
- * which is read as a wedge), −1 away (a hashed wedge), 0 when it says nothing about which way (a
- * wavy wedge, or any other bond).
+ * Which way a stereo bond points from the stereocentre `id`: +1 toward the viewer (a wedge, a
+ * hollow wedge, which is read as a wedge, or a plain bold bond), −1 away (a hashed wedge, or a
+ * plain hashed or dashed bond), 0 when it says nothing about which way (a wavy bond, any other
+ * bond, or a stereo bond read for its other end), as the chemistry engine is shown it.
  */
-function wedgeZ(d: BondDisplay): number {
-  return d === 'wedge' || d === 'hollowWedge' ? 1 : d === 'hashWedge' ? -1 : 0;
+function wedgeZ(doc: Doc, b: Bond, id: number): number {
+  if (stereoAnchor(doc, b) !== id) return 0;
+  const s = stereoSense(b);
+  return s === 'up' ? 1 : s === 'down' ? -1 : 0;
 }
 
 
@@ -279,7 +534,7 @@ function handedness(doc: Doc, id: number, c: number, around: number[], ids: numb
   const zOf = (j: number) => {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
-      if (b.a1 === id && b.a2 === ids[j]) return wedgeZ(b.display);
+      if ((b.a1 === id && b.a2 === ids[j]) || (b.a2 === id && b.a1 === ids[j])) return wedgeZ(doc, b, id);
     }
     return 0;
   };
@@ -799,41 +1054,93 @@ function placeComponent(g: Graph, orig: Vec[], keep: boolean[], labelled: boolea
 
 // ------------------------------------------------------------------ crowding
 
+type CellSpan = [x1: number, y1: number, x2: number, y2: number];
+const cellKey = (x: number, y: number) => x + ',' + y;
+
+function cellSpan(p: Vec, q: Vec, size: number): CellSpan {
+  return [Math.floor(Math.min(p.x, q.x) / size), Math.floor(Math.min(p.y, q.y) / size),
+    Math.floor(Math.max(p.x, q.x) / size), Math.floor(Math.max(p.y, q.y) / size)];
+}
+
+/** A bond covers at most nine cells, even after a branch turns. */
+function visitCells(span: CellSpan, visit: (key: string) => void): boolean {
+  const [x1, y1, x2, y2] = span;
+  if (!span.every(Number.isSafeInteger) || x2 - x1 > 2 || y2 - y1 > 2) return false;
+  for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) visit(cellKey(x, y));
+  return true;
+}
+
 /**
  * How badly atoms that aren't bonded sit on top of each other (0 when none are too close). Two
  * labels need more room than two bare carbons.
  */
 function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: boolean[], L: number, ringBonds?: Set<string>): { score: number; pairs: [number, number][] } {
   const reach = L * 1.15;
-  let score = 0;
-  const pairs: [number, number][] = [];
+  // Only things in the same or neighbouring squares of a grid can be close or cross: each pair
+  // is looked at only there, not every pair of the whole structure (which made Clean Up of a large
+  // chain that curls round take tens of seconds: this is asked for every way of moving a branch).
+  // What is found is put in the order the pairs come in the lists, and added up in that order,
+  // so the result is the same as looking at every pair.
+  const found: { i: number; j: number; add: number; pair: [number, number] }[] = [];
   // a substituent's bond crossing another bond counts as badly as two atoms on top of each other
   if (ringBonds) {
     const inSet = new Set(ids);
     const edges: [number, number][] = [];
     for (const a of ids) for (const b of g.nbr[a]) if (a < b && inSet.has(b)) edges.push([a, b]);
-    for (let i = 0; i < edges.length; i++) {
-      const [a, b] = edges[i];
-      const pa = pos.get(a)!, pb = pos.get(b)!;
-      for (let j = i + 1; j < edges.length; j++) {
-        const [c, d] = edges[j];
+    // (squares at least as wide as any bond is wide or tall, so a bond covers four at most)
+    let size = reach;
+    for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
+    const span = edges.map(([a, b]) => cellSpan(pos.get(a)!, pos.get(b)!, size));
+    const cells = new Map<string, number[]>();
+    for (const [i, bounds] of span.entries()) {
+      const ok = visitCells(bounds, (k) => {
+        const l = cells.get(k);
+        if (l) l.push(i); else cells.set(k, [i]);
+      });
+      if (!ok) return { score: 0, pairs: [] };
+    }
+    for (const [k, list] of cells) {
+      if (list.length < 2) continue;
+      const [cx, cy] = k.split(',').map(Number);
+      for (let u = 0; u < list.length; u++) for (let w = u + 1; w < list.length; w++) {
+        const i = Math.min(list[u], list[w]), j = Math.max(list[u], list[w]);
+        // (each pair once: in the first square both cover)
+        if (Math.max(span[i][0], span[j][0]) !== cx || Math.max(span[i][1], span[j][1]) !== cy) continue;
+        const [a, b] = edges[i], [c, d] = edges[j];
         if (a === c || a === d || b === c || b === d) continue;
         if (ringBonds.has(key(a, b)) && ringBonds.has(key(c, d))) continue;
-        if (segmentsCross(pa, pb, pos.get(c)!, pos.get(d)!)) { score += L; pairs.push(ringBonds.has(key(a, b)) ? [c, a] : [a, c]); }
+        if (segmentsCross(pos.get(a)!, pos.get(b)!, pos.get(c)!, pos.get(d)!)) found.push({ i, j, add: L, pair: ringBonds.has(key(a, b)) ? [c, a] : [a, c] });
       }
     }
   }
+  const crossings = found.length;
+  const where = new Map<string, number[]>();
+  const cellOf = (p: Vec) => [Math.floor(p.x / reach), Math.floor(p.y / reach)];
+  ids.forEach((id, i) => {
+    const [x, y] = cellOf(pos.get(id)!);
+    const k = x + ',' + y;
+    const l = where.get(k);
+    if (l) l.push(i); else where.set(k, [i]);
+  });
   for (let i = 0; i < ids.length; i++) {
     const p = pos.get(ids[i])!;
-    for (let j = i + 1; j < ids.length; j++) {
-      const q = pos.get(ids[j])!;
-      if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) continue;
-      const near = labelled[ids[i]] && labelled[ids[j]] ? reach : L * 0.8;
-      const d = dist(p, q);
-      if (d < near && !g.nbr[ids[i]].includes(ids[j])) { score += near - d; pairs.push([ids[i], ids[j]]); }
+    const [x, y] = cellOf(p);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const j of where.get(x + dx + ',' + (y + dy)) ?? []) {
+        if (j <= i) continue;
+        const q = pos.get(ids[j])!;
+        if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) continue;
+        const near = labelled[ids[i]] && labelled[ids[j]] ? reach : L * 0.8;
+        const d = dist(p, q);
+        if (d < near && !g.nbr[ids[i]].includes(ids[j])) found.push({ i, j, add: near - d, pair: [ids[i], ids[j]] });
+      }
     }
   }
-  return { score, pairs };
+  const order = (x: { i: number; j: number }, y: { i: number; j: number }) => x.i - y.i || x.j - y.j;
+  const sorted = [...found.slice(0, crossings).sort(order), ...found.slice(crossings).sort(order)];
+  let score = 0;
+  for (const f of sorted) score += f.add;
+  return { score, pairs: sorted.map((f) => f.pair) };
 }
 
 /**
@@ -844,9 +1151,108 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
 function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: boolean[], ringBonds: Set<string>, L: number): void {
   const ids = [...pos.keys()];
   if (ids.length > 600) return;
+  const reach = L * 1.15;
+  const inSet = new Set(ids);
+  const edges: [number, number][] = [];
+  for (const a of ids) for (const b of g.nbr[a]) if (a < b && inSet.has(b)) edges.push([a, b]);
+  const edgesAt = new Map<number, number[]>();
+  edges.forEach(([a, b], i) => { for (const x of [a, b]) { const l = edgesAt.get(x); if (l) l.push(i); else edgesAt.set(x, [i]); } });
+  const ringEdge = edges.map(([a, b]) => ringBonds.has(key(a, b)));
+  // (squares at least as wide as any bond is wide or tall as drawn now, so a bond covers a few at
+  // most, nine once a branch is turned: its length stays the same, its width or height can grow by
+  // up to √2. Every square a bond covers is looked in, so this only bounds the work)
+  let size = reach;
+  for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
+  const indexable = (p: Vec) => Math.abs(p.x / reach) < Number.MAX_SAFE_INTEGER && Math.abs(p.y / reach) < Number.MAX_SAFE_INTEGER;
+  if (!(reach > 0) || !Number.isFinite(size) || !ids.every((id) => indexable(pos.get(id)!))) return;
   for (let round = 0; round < 6; round++) {
     const now = crowding(g, pos, ids, labelled, L, ringBonds);
     if (!now.pairs.length) return;
+    // A branch turned or mirrored about the atom it hangs from moves as one piece with that atom
+    // (distances and crossings within it stay as they were), so a try changes only what is
+    // between the branch and the rest: that is all that is worked out for it, found through a
+    // grid of where the rest is now. (Working out the whole structure's crowding for every try
+    // made Clean Up of a large chain that curls round take a minute and more.)
+    const atomGrid = new Map<string, number[]>();
+    for (const id of ids) { const p = pos.get(id)!; const k = cellKey(Math.floor(p.x / reach), Math.floor(p.y / reach)); const l = atomGrid.get(k); if (l) l.push(id); else atomGrid.set(k, [id]); }
+    const edgeGrid = new Map<string, number[]>();
+    const edgeCells = (p: Vec, q: Vec, visit: (k: string) => void) => visitCells(cellSpan(p, q, size), visit);
+    for (const [i, [a, b]] of edges.entries()) {
+      const ok = edgeCells(pos.get(a)!, pos.get(b)!, (k) => { const l = edgeGrid.get(k); if (l) l.push(i); else edgeGrid.set(k, [i]); });
+      if (!ok) return;
+    }
+    /**
+     * The crossings among a branch's own bonds (its atoms at `at`). Turned or mirrored, the branch
+     * keeps them, but a pair of bonds that lie on top of each other can be read as crossing or
+     * not either way by rounding, so they are counted afresh, as scoring the whole would.
+     */
+    const within = (sideEdges: number[], at: (a: number) => Vec): number => {
+      if (sideEdges.length < 2) return 0;
+      const ends = sideEdges.map((i) => [at(edges[i][0]), at(edges[i][1])]);
+      const span = ends.map(([p, q]) => cellSpan(p, q, size));
+      const cells = new Map<string, number[]>();
+      for (const [k, bounds] of span.entries()) {
+        const ok = visitCells(bounds, (c) => {
+          const l = cells.get(c);
+          if (l) l.push(k); else cells.set(c, [k]);
+        });
+        if (!ok) return Infinity;
+      }
+      let sc = 0;
+      for (const [c, list] of cells) {
+        if (list.length < 2) continue;
+        const [cx, cy] = c.split(',').map(Number);
+        for (let u = 0; u < list.length; u++) for (let w = u + 1; w < list.length; w++) {
+          const k1 = list[u], k2 = list[w];
+          // (each pair once: in the first square both cover)
+          if (Math.max(span[k1][0], span[k2][0]) !== cx || Math.max(span[k1][1], span[k2][1]) !== cy) continue;
+          const i = sideEdges[k1], j = sideEdges[k2];
+          const [a, b] = edges[i], [cc, d] = edges[j];
+          if (a === cc || a === d || b === cc || b === d) continue;
+          if (ringEdge[i] && ringEdge[j]) continue;
+          // (in the order the whole count takes them, so rounding goes the same way)
+          const [f, g2] = i < j ? [k1, k2] : [k2, k1];
+          if (segmentsCross(ends[f][0], ends[f][1], ends[g2][0], ends[g2][1])) sc += L;
+        }
+      }
+      return sc;
+    };
+    /** The crowding between a branch (its atoms at `at`) and the atoms and bonds not in it. */
+    const across = (inSide: Set<number>, sideEdges: number[], at: (a: number) => Vec): number => {
+      let sc = 0;
+      for (const a of inSide) {
+        const p = at(a);
+        const cx = Math.floor(p.x / reach), cy = Math.floor(p.y / reach);
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+          for (const b of atomGrid.get(cellKey(cx + dx, cy + dy)) ?? []) {
+            if (inSide.has(b)) continue;
+            const q = pos.get(b)!;
+            if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) continue;
+            const near = labelled[a] && labelled[b] ? reach : L * 0.8;
+            const d = dist(p, q);
+            if (d < near && !g.nbr[a].includes(b)) sc += near - d;
+          }
+        }
+      }
+      for (const i of sideEdges) {
+        const [a, b] = edges[i];
+        const p = inSide.has(a) ? at(a) : pos.get(a)!, q = inSide.has(b) ? at(b) : pos.get(b)!;
+        const seen = new Set<number>();
+        const ok = edgeCells(p, q, (k) => {
+          for (const j of edgeGrid.get(k) ?? []) {
+            if (seen.has(j)) continue;
+            seen.add(j);
+            const [c, d] = edges[j];
+            if (inSide.has(c) || inSide.has(d) || a === c || a === d || b === c || b === d) continue;
+            if (ringEdge[i] && ringEdge[j]) continue;
+            const r = pos.get(c)!, t = pos.get(d)!;
+            if (i < j ? segmentsCross(p, q, r, t) : segmentsCross(r, t, p, q)) sc += L;
+          }
+        });
+        if (!ok) return Infinity;
+      }
+      return sc;
+    };
     let best: Map<number, Vec> | null = null, bestScore = now.score - 1e-6;
     for (const [u, v] of now.pairs.slice(0, 4)) {
       for (const [x, y] of pathBonds(g, u, v)) {
@@ -863,18 +1269,32 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
           // mirroring a branch turns its stereocentres over and, for a double bond, swaps cis/trans
           if (g.order(from, to) !== 2 && !side.some((a) => keep[a])) {
             const axis = sub(pos.get(to)!, pf);
-            const k = 1 / (axis.x * axis.x + axis.y * axis.y);
-            tries.push([(p: Vec) => {
-              const d = sub(p, pf);
-              const t = (d.x * axis.x + d.y * axis.y) * k;
-              return add(pf, sub(mul(axis, 2 * t), d));
-            }, 0]);
+            const length = Math.hypot(axis.x, axis.y);
+            if (length > 0 && Number.isFinite(length)) {
+              const unit = { x: axis.x / length, y: axis.y / length };
+              tries.push([(p: Vec) => {
+                const d = sub(p, pf);
+                return add(pf, sub(mul(unit, 2 * dot(d, unit)), d));
+              }, 0]);
+            }
           }
+          const inSide = new Set(side);
+          const sideEdges = [...new Set(side.flatMap((a) => edgesAt.get(a) ?? []))];
+          const here = (a: number) => pos.get(a)!;
+          const before = across(inSide, sideEdges, here) + within(sideEdges, here);
           for (const [f, cost] of tries) {
-            const moved = new Map(pos);
-            for (const a of side) moved.set(a, f(pos.get(a)!));
-            const sc = crowding(g, moved, ids, labelled, L, ringBonds).score + cost;
-            if (sc < bestScore) { bestScore = sc; best = moved; }
+            const to2 = new Map(side.map((a) => [a, f(pos.get(a)!)]));
+            if (side.some((a) => !indexable(to2.get(a)!))) continue;
+            const there = (a: number) => to2.get(a) ?? pos.get(a)!;
+            const sc = now.score - before + across(inSide, sideEdges, there) + within(sideEdges, there) + cost;
+            // (a score worked out by difference can be off by rounding, so one near the best so
+            // far, or better, is worked out whole: near-ties then break as they always did)
+            if (sc < bestScore + 1e-6 * L) {
+              const moved = new Map(pos);
+              for (const [a, p] of to2) moved.set(a, p);
+              const whole = crowding(g, moved, ids, labelled, L, ringBonds).score + cost;
+              if (whole < bestScore) { bestScore = whole; best = moved; }
+            }
           }
         }
       }

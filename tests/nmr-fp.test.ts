@@ -32,6 +32,26 @@ describe('19F and 31P rows', () => {
     expect(rows[rows.length - 1].xNuc).toBe('19F');
   });
 
+  it.each([0, 31, 32])('assigns only matching nuclei in phosphorus trifluoride (P isotope %i)', (pMass) => {
+    // Phosphorus trifluoride: NIST Chemistry WebBook. Natural 19F and 31P: NIST Atomic Weights
+    // and Isotopic Compositions. 18F and 32P: NUBASE2020, Chinese Physics C 45 (2021), 030001.
+    const g: NamerGraph = {
+      atoms: [{ ...atom('P', 0), iso: pMass }, atom('F', 0), { ...atom('F', 0), iso: 19 }, { ...atom('F', 0), iso: 18 }],
+      bonds: [1, 2, 3].map((i) => bond(0, i)),
+    };
+    const rows = nmrRows(g, shifts(g));
+    expect(rows.filter((r) => r.xNuc === '19F').map((r) => r.atoms)).toEqual([[1, 2]]);
+    expect(rows.filter((r) => r.xNuc === '31P').map((r) => r.atoms)).toEqual(pMass === 32 ? [] : [[0]]);
+  });
+
+  it('gives no row for an 18F or 32P atom with no hydrogens (cross-check of the outside-review fixes)', () => {
+    // [32P]Cl3 and [18F]F: 32P and 18F from NUBASE2020, Chinese Physics C 45 (2021), 030001
+    const pcl3: NamerGraph = { atoms: [{ ...atom('P', 0), iso: 32 }, atom('Cl', 0), atom('Cl', 0), atom('Cl', 0)], bonds: [1, 2, 3].map((i) => bond(0, i)) };
+    expect(nmrRows(pcl3, shifts(pcl3))).toEqual([]);
+    const f2: NamerGraph = { atoms: [{ ...atom('F', 0), iso: 18 }, atom('F', 0)], bonds: [bond(0, 1)] };
+    expect(nmrRows(f2, shifts(f2)).map((r) => r.atoms)).toEqual([[1]]);
+  });
+
   it('lists, reports and writes SI text for 19F', () => {
     const rows = nmrRows(phCF3, shifts(phCF3));
     rows.find((r) => r.xNuc === '19F')!.x = hit(-62.7);

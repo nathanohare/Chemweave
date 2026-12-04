@@ -31,7 +31,7 @@ export interface SortOptions {
 
 /** The first number in some text (with its sign and decimals; thousands commas skipped), or null. */
 export function firstNumber(s: string): number | null {
-  const m = /[-−+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?|[-−+]?\.\d+/.exec(s);
+  const m = /[-−+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?|[-−+]?\.\d+(?:[eE][-+]?\d+)?/.exec(s);
   if (!m) return null;
   const v = Number(m[0].replace(/,/g, '').replace('−', '-'));
   return Number.isFinite(v) ? v : null;

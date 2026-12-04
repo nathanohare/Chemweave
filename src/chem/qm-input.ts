@@ -31,6 +31,9 @@ export const QM_METHODS: Record<QmProgram, string[]> = {
   orca: ['B3LYP D3BJ def2-SVP', 'r2SCAN-3c', 'B97-3c', 'M062X def2-TZVP', 'wB97X-D3 def2-TZVP', 'PBE0 D3BJ def2-TZVP'],
 };
 
+/** An ORCA auxiliary basis set (ORCA manual, "Basis Sets", auxiliary basis sets: name/J, /JK, /C). */
+const ORCA_AUX = /^[\w()+*,-]+\/(?:J|JK|C)$/i;
+
 /**
  * The method to write for a program: the one typed, unless it is spelled for the other program
  * (ORCA's "B3LYP D3BJ def2-SVP" in a Gaussian input, Gaussian's "B3LYP/def2SVP" in an ORCA one),
@@ -39,7 +42,9 @@ export const QM_METHODS: Record<QmProgram, string[]> = {
 export function methodFor(program: QmProgram, typed: string): string {
   const m = typed.trim();
   if (!m) return QM_METHODS[program][0];
-  if (program === 'orca') return m.includes('/') ? QM_METHODS.orca[0] : m;
+  // ORCA's own words with a slash are auxiliary basis sets (def2/J, def2/JK, def2-TZVP/C): only a
+  // method/basis word of Gaussian's spelling (B3LYP/6-31G(d)) makes it Gaussian's
+  if (program === 'orca') return m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w)) ? QM_METHODS.orca[0] : m;
   // Gaussian writes method/basis; ORCA's spellings (the listed ones, D3BJ, def2-…, the -3c methods) have no slash
   const orcaStyle = QM_METHODS.orca.some((x) => x.toLowerCase() === m.toLowerCase()) || (!m.includes('/') && /\bD3BJ\b|\bdef2-|-3c\b/i.test(m));
   return orcaStyle ? QM_METHODS.gaussian[0] : m;
@@ -89,8 +94,9 @@ export function orcaInput(m: Model3d, conf: number, o: QmOptions): string {
   const job = o.job === 'sp' ? '' : o.job === 'opt freq' ? ' Opt Freq' : o.job === 'opt' ? ' Opt' : ' Freq';
   const solvent = o.solvent ? ` CPCM(${o.solvent})` : '';
   const cores = Math.max(1, Math.round(o.cores));
-  // %maxcore is per core, in MB; three quarters of the memory, as ORCA's manual advises
-  const perCore = Math.max(500, Math.floor((o.memory * 1024 * 0.75) / cores));
+  // %maxcore is per core, in MB; three quarters of the memory, as ORCA's manual advises (no floor:
+  // one would ask for more than the memory given when there are many cores)
+  const perCore = Math.max(1, Math.floor((o.memory * 1024 * 0.75) / cores));
   const lines = [
     `# ${(o.title || 'Conformer').replace(/[\r\n]+/g, ' ').trim()}`,
     `! ${o.method.trim()}${job}${solvent}`,

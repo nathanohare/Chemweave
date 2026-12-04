@@ -9,7 +9,7 @@
 // Scheme's order is, so a cycle drawn by an older version (or by hand) is the same thing.
 // This file is geometry only (no drawing), so it can be tested by itself.
 
-import type { Vec } from '../geom';
+import type { Rect, Vec } from '../geom';
 import { add, fromAngle, mul, sub } from '../geom';
 
 export interface NetLink { from: number; to: number }
@@ -53,6 +53,8 @@ export interface NetGeo {
 }
 
 const MAX_LOOPS = 12;
+/** Most species visited while looking for the loops (see readNet). */
+const MAX_WALK = 20000;
 
 /**
  * Read the loops and branches that `links` make between `n` species. `meshes` names the pairs of
@@ -98,10 +100,14 @@ export function readNet(n: number, links: NetLink[], geo?: NetGeo, meshes?: [num
   const out: number[][] = Array.from({ length: n }, () => []);
   for (const li of coreLinks) out[links[li].from].push(li);
   const loops: NetLoop[] = [];
+  // (a bound on the walk: steps that branch and join again without closing loops have paths
+  // without number, and a cycle of loops never needs more than a few thousand)
+  let budget = MAX_WALK;
   for (const start of core) {
     const pathNodes: number[] = [start], pathLinks: number[] = [];
     const on = new Set([start]);
     const walk = (at: number): boolean => {
+      if (--budget < 0) return false;
       for (const li of out[at]) {
         const to = links[li].to;
         if (to === start) {
@@ -118,6 +124,8 @@ export function readNet(n: number, links: NetLink[], geo?: NetGeo, meshes?: [num
     if (!walk(start)) return null;
   }
   if (!loops.length) return null;
+  // every species left is on a loop (a step on its own, apart from the loops, is no branch of them)
+  if (core.some((v) => !loops.some((lp) => lp.nodes.includes(v)))) return null;
   // every step left is part of a loop, and the loops are no more than the steps can make by themselves
   const uses = new Map<number, number>();
   for (const lp of loops) for (const li of lp.links) uses.set(li, (uses.get(li) ?? 0) + 1);
@@ -339,6 +347,19 @@ export function crowdedLinks(loops: { nodes: number[]; links: number[] }[], join
   return out;
 }
 
+/** The open part of a circular step, with its signed span measured from a0. */
+export function arcBetweenBoxes(c: Vec, radius: number, a0: number, span: number, first: Rect, last: Rect): { s: number; e: number } {
+  const inside = (r: Rect, p: Vec) => p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2;
+  const steps = 200;
+  const a1 = a0 + span;
+  // A box that covers the whole arc leaves no length for a step.
+  let s = a1, e = a0;
+  for (let j = 0; j <= steps; j++) { const t = a0 + (span * j) / steps; if (!inside(first, add(c, fromAngle(t, radius)))) { s = t; break; } }
+  for (let j = 0; j <= steps; j++) { const t = a1 - (span * j) / steps; if (!inside(last, add(c, fromAngle(t, radius)))) { e = t; break; } }
+  if (Math.sign(span) * (e - s) < 0) { const m = (s + e) / 2; return { s: m, e: m }; }
+  return { s, e };
+}
+
 /** Where each species and step of a net goes: the first loop round the origin. */
 export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: NetOptions): NetPlace {
   const { bond, gap } = opts;
@@ -350,26 +371,24 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
   const angles: Map<number, number>[] = net.loops.map(() => new Map());
   const size = (i: number) => Math.hypot(sizes.boxes[i].w, sizes.boxes[i].h);
   const box = (i: number, c: Vec) => ({ x1: c.x - sizes.boxes[i].w / 2 - gap, y1: c.y - sizes.boxes[i].h / 2 - gap, x2: c.x + sizes.boxes[i].w / 2 + gap, y2: c.y + sizes.boxes[i].h / 2 + gap });
-  const inside = (r: { x1: number; y1: number; x2: number; y2: number }, p: Vec) => p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2;
   const chord = new Set<number>(), crowded = new Set<number>(), moved = new Set<number>();
 
   /** Where the arc from species a (at angle a0) to b (at a1) leaves a's box and reaches b's, on a circle round c. */
   const ends = (c: Vec, R: number, a: number, a0: number, b: number, a1: number, sign: number, pa?: Vec, pb?: Vec) => {
     const span = turn(a0, a1, sign) || TAU;
     const ba = box(a, pa ?? add(c, fromAngle(a0, R))), bb = box(b, pb ?? add(c, fromAngle(a1, R)));
-    const steps = 200;
-    let s = a0, e = a0 + sign * span;
-    for (let j = 0; j <= steps; j++) { const t = a0 + sign * (span * j) / steps; if (!inside(ba, add(c, fromAngle(t, R)))) { s = t; break; } }
-    for (let j = 0; j <= steps; j++) { const t = a0 + sign * span - sign * (span * j) / steps; if (!inside(bb, add(c, fromAngle(t, R)))) { e = t; break; } }
-    return { s, e };
+    return arcBetweenBoxes(c, R, a0, sign * span, ba, bb);
   };
   /** Whether every arc of a loop has room, its species at these angles on a circle of radius R. */
-  const roomy = (li: number, R: number, sign: number, ang: (k: number) => number | null): boolean => {
+  const roomy = (li: number, R: number, sign: number, ang: (k: number) => number | null, straight?: Set<number>): boolean => {
     const lp = net.loops[li], N = lp.nodes.length;
     const o = { x: 0, y: 0 };
     for (let k = 0; k < N; k++) {
       const a0 = ang(k), a1 = ang((k + 1) % N);
-      if (a0 === null || a1 === null) continue;
+      // (`straight`: steps of a stretch two loops share, drawn straight between them, as long as
+      // they are whatever the circle: the short way round it, which gets shorter as it grows, is
+      // not where they go)
+      if (a0 === null || a1 === null || straight?.has(lp.links[k])) continue;
       const { s, e } = ends(o, R, lp.nodes[k], a0, lp.nodes[(k + 1) % N], a1, sign);
       if (sign * (e - s) * R < sizes.need[lp.links[k]]) return false;
       const inward = sizes.inward?.[lp.links[k]] ?? 0;
@@ -477,7 +496,7 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
     let R = Math.max((c / 2) * 1.0001, 3 * bond, (own.reduce((s, i) => s + size(i) + 3 * bond, 3 * bond) + (size(A) + size(B)) / 2) / (1.5 * Math.PI));
     for (let tries = 0; tries < 24; tries++) {
       const p = place(R);
-      if (roomy(j.child, R, p.s, p.ang)) break;
+      if (roomy(j.child, R, p.s, p.ang, chord)) break;
       R *= 1.12;
     }
     const p = place(R);

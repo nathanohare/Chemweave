@@ -178,10 +178,21 @@ export function spotSummary(r: SpotRow): string {
   return t[0].toUpperCase() + t.slice(1);
 }
 
+/**
+ * A lane's text with decimal commas as points: "0,45" is one spot at 0.45, not two spots (one at 0
+ * and one at 45, which is no Rf). Only a 0 before the comma and a number after it that could
+ * not be a spot of its own (over 1, or with two or more digits: "0,01") are read so: "0,1" stays
+ * the baseline and the front. It follows a start, a space, a semicolon or a comma ("0,45,0,62" is
+ * two spots). The text keeps its length, so places in it are places in the original.
+ */
+function decimalPoints(text: string): string {
+  return text.replace(/(^|[\s;,])0,(\d+)(?!\d)/g, (all, lead: string, digits: string) => (Number(digits) > 1 || digits.length > 1 ? `${lead}0.${digits}` : all));
+}
+
 /** The spots or bands in a lane's text: numbers, each with words after it (faint, strong, big, small, streak, a colour). */
 export function parseMarks(text: string): PlateMark[] {
   const out: PlateMark[] = [];
-  for (const part of text.split(/[,;\n]+/)) {
+  for (const part of decimalPoints(text).split(/[,;\n]+/)) {
     const words = part.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) continue;
     const at = parseFloat(words[0].replace(',', '.'));
@@ -231,8 +242,8 @@ export interface PlateParts { captions: number[]; arrows: number[]; shapes: numb
 export function newPlate(kind: PlateKind, L: number): PlateData {
   if (kind === 'crystal') return { kind, look: '', w: Math.round(20 * L), h: Math.round(14 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [] };
   if (kind === 'mo') {
-    // H₂ to start with, big enough to press its levels; the Side Panel picks the atoms
-    return { kind, look: '', w: Math.round(20 * L), h: Math.round(16 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: { ...fromAtoms('H', 'H')!, labelBack: 'white' } };
+    // H₂ to start with, medium size; the setup window or Side Panel sets the atoms
+    return { kind, look: '', w: Math.round(15 * L), h: Math.round(12 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: { ...fromAtoms('H', 'H')!, labelBack: 'white' } };
   }
   if (kind === 'tlc') {
     return {
@@ -247,9 +258,9 @@ export function newPlate(kind: PlateKind, L: number): PlateData {
   };
 }
 
-/** A new d-orbital splitting diagram (an MO diagram with MoSpec.dsplit): Co³⁺, octahedral and low spin to start with; the Side Panel changes it. */
+/** A new d-orbital splitting diagram (an MO diagram with MoSpec.dsplit): Co³⁺, octahedral and low spin to start with; the setup window or Side Panel changes it. */
 export function newDSplitPlate(L: number): PlateData {
-  return { kind: 'mo', look: '', w: Math.round(20 * L), h: Math.round(14 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: newDSplit() };
+  return { kind: 'mo', look: '', w: Math.round(15 * L), h: Math.round(11 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: newDSplit() };
 }
 
 /**
@@ -399,12 +410,14 @@ export function tlcSpotAt(d: PlateData, at: Vec, L: number, p: Vec): { lane: num
 /** A lane's text with its `index`th spot (as parseMarks counts them) at Rf `rf`; the words after the number stay. */
 export function setMarkAt(text: string, index: number, rf: number): string {
   let n = 0;
-  return text.replace(/[^,;\n]+/g, (part) => {
+  // (the spots are found in the text with its decimal points, but only the one moved is written again: the others stay as typed)
+  return decimalPoints(text).replace(/[^,;\n]+/g, (part, at0: number) => {
+    const own = text.slice(at0, at0 + part.length);
     const lead = part.match(/^(\s*)(\S+)/);
-    if (!lead) return part;
+    if (!lead) return own;
     const at = parseFloat(lead[2].replace(',', '.'));
-    if (!Number.isFinite(at) || at < 0) return part;
-    return n++ === index ? lead[1] + rfText(rf) + part.slice(lead[0].length) : part;
+    if (!Number.isFinite(at) || at < 0) return own;
+    return n++ === index ? lead[1] + rfText(rf) + own.slice(lead[0].length) : own;
   });
 }
 

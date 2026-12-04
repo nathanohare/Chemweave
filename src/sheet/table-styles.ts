@@ -116,7 +116,8 @@ function palette(info: TableStyleInfo): Palette {
     case 'mediumPlain':
       return { header: { fill: none ? '#bfbfbf' : c(base, 0.6) }, band: none ? '#bfbfbf' : c(base, 0.6), body: { fill: none ? '#d9d9d9' : c(base, 0.8) }, gridLine: '#ffffff', strong: c(base) };
     case 'dark':
-      return { header: { fill: '#000000', color: '#ffffff' }, band: none ? '#404040' : c(base, -0.5), band2: none ? '#737373' : c(base, -0.25), body: { color: '#ffffff' }, gridLine: undefined, strong: '#ffffff' };
+      // (the body has the darker band's color as its own, so with banded rows off its white text is still on a dark fill)
+      return { header: { fill: '#000000', color: '#ffffff' }, band: none ? '#404040' : c(base, -0.5), band2: none ? '#737373' : c(base, -0.25), body: { color: '#ffffff', fill: none ? '#404040' : c(base, -0.5) }, gridLine: undefined, strong: '#ffffff' };
   }
 }
 
@@ -185,6 +186,10 @@ export function tableCellLook(t: TableDef, row: number, col: number, hiddenBefor
 let nextTableId = 1;
 export function seenTableId(id: number): void {
   if (id >= nextTableId) nextTableId = id + 1;
+}
+/** An id no table has yet (for one read from a file). */
+export function newTableId(): number {
+  return nextTableId++;
 }
 
 /** A new table over a range. */

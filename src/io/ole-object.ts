@@ -4,7 +4,7 @@
 // in the file's own program when the object is double-clicked). Written from Microsoft's
 // published descriptions ([MS-CFB], [MS-OLEDS]) and the Office Open XML standard.
 
-import { cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
+import { cfbAllStreams, cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
 import { isCdx } from './cdx';
 import { dataUrl, fromDataUrl } from '../render/images';
 import type { Embedded } from '../document/document';
@@ -77,8 +77,8 @@ export function chemdrawCdx(bin: Uint8Array): Uint8Array | null {
   try {
     if (isCdx(bin)) return bin;
     if (!isCfb(bin)) return null;
-    const streams = cfbStreams(bin);
-    return [...streams.values()].find(isCdx) ?? streams.get('CONTENTS') ?? null;
+    // (a CDX stream wherever it is kept; otherwise the top folder's CONTENTS)
+    return [...cfbAllStreams(bin).values()].find(isCdx) ?? cfbStreams(bin).get('CONTENTS') ?? null;
   } catch {
     return null;
   }
@@ -87,12 +87,18 @@ export function chemdrawCdx(bin: Uint8Array): Uint8Array | null {
 /** The part to write in a Word file: its bytes, the relationship type and content type. */
 export function embeddedPart(e: Embedded): { bytes: Uint8Array; ext: string; rel: string; type: string; base: string } {
   const bytes = fromDataUrl(e.data).bytes;
+  // (the extension goes into the part's name in the zip: only a short plain one, whatever pasted or
+  // damaged data says, so it can't add folders or characters a part name may not have)
+  const ext = safeExt(e.ext);
   if (e.part === 'package') {
-    const office = OFFICE[e.ext];
-    return { bytes, ext: e.ext, rel: PACKAGE_REL, type: office?.type ?? OCTET, base: office?.part ?? 'Package' };
+    const office = OFFICE[ext];
+    return { bytes, ext: ext || 'bin', rel: PACKAGE_REL, type: office?.type ?? OCTET, base: office?.part ?? 'Package' };
   }
-  return { bytes, ext: e.ext || 'bin', rel: OLE_REL, type: OLE_TYPE, base: 'oleObject' };
+  return { bytes, ext: ext || 'bin', rel: OLE_REL, type: OLE_TYPE, base: 'oleObject' };
 }
+
+/** An embedded object's extension when it is a short plain one (letters and digits), else ''. */
+export const safeExt = (ext: unknown): string => (typeof ext === 'string' && /^[A-Za-z0-9]{1,10}$/.test(ext) ? ext : '');
 
 /** What kind of thing it is, for menus and messages ("Excel worksheet", "PDF file"). */
 export function objectKind(e: Embedded): string {
@@ -114,12 +120,13 @@ export function fileInside(e: Embedded): { name: string; bytes: Uint8Array } | n
   let bytes: Uint8Array;
   try { bytes = fromDataUrl(e.data).bytes; } catch { return null; }
   const stem = (e.name ?? '').replace(/\.[^.\\/]+$/, '') || 'Embedded ' + (OFFICE[e.ext]?.kind ?? 'object');
-  if (e.part === 'package') return { name: `${stem}.${e.ext}`, bytes };
+  if (e.part === 'package') return { name: `${stem}.${safeExt(e.ext) || 'bin'}`, bytes };
   if (!isCfb(bytes)) return null;
   let streams: Map<string, Uint8Array>;
   try { streams = cfbStreams(bytes); } catch { return null; }
   const native = streams.get('\u0001Ole10Native');
-  if (native) return readNative(native);
+  // (a damaged native stream: the other ways of finding the file are tried)
+  if (native) { const got = readNative(native); if (got) return got; }
   const prog = e.prog || progIdOf(bytes) || '';
   const pkg = streams.get('Package');
   if (pkg && isZip(pkg)) {
@@ -207,7 +214,10 @@ function readNative(s: Uint8Array): { name: string; bytes: Uint8Array } | null {
   const zstr = (): string | null => {
     const end = s.indexOf(0, at);
     if (end < 0) return null;
-    const t = String.fromCharCode(...s.subarray(at, end));
+    // (in pieces: a name of hundreds of thousands of bytes, as a damaged or made-up file may have,
+    // is too many arguments for one call)
+    let t = '';
+    for (let i = at; i < end; i += 0x8000) t += String.fromCharCode(...s.subarray(i, Math.min(end, i + 0x8000)));
     at = end + 1;
     return t;
   };
@@ -223,7 +233,11 @@ function readNative(s: Uint8Array): { name: string; bytes: Uint8Array } | null {
   const size = dv.getUint32(at, true);
   at += 4;
   if (at + size > s.length) return null;
-  const name = (label || path).split(/[\\/]/).pop() || 'Embedded file';
+  // (the label is what the icon shows, which may be a caption with no file type: the path's file
+  // name then, which has one)
+  const base = (t: string) => t.split(/[\\/]/).pop() ?? '';
+  const typed = (t: string) => /\.[A-Za-z0-9]{1,10}$/.test(base(t));
+  const name = base([label, path].find(typed) ?? (label || path)) || 'Embedded file';
   return { name, bytes: s.slice(at, at + size) };
 }
 
@@ -313,18 +327,20 @@ export function setInstalledChemdrawProg(prog: string | null | undefined): void 
 
 /**
  * The CDX in another program's object (a compound file, as PowerPoint copies it and keeps it in
- * its files), when the object is ChemDraw's; null for anything else. An Excel or Word object can
- * have a stream named CONTENTS too, so only ChemDraw's objects, or a stream that is CDX, count.
+ * its files), when the object is ChemDraw's; null for anything else. The object is ChemDraw's when
+ * the part is CDX itself, or the compound file's class or program name (or `prog`, the name the
+ * file gives the object) is ChemDraw's. A Word or Excel object can hold a ChemDraw drawing among
+ * its own objects (in a folder of its own: every stream of every folder is looked at), or a
+ * stream named CONTENTS of its own, and is still a Word or Excel object.
  */
-export function chemdrawInObject(cfb: Uint8Array): Uint8Array | null {
+export function chemdrawInObject(cfb: Uint8Array, prog = ''): Uint8Array | null {
   if (isCdx(cfb)) return cfb;
   if (!isCfb(cfb)) return null;
   try {
-    const streams = cfbStreams(cfb);
-    const cdx = [...streams.values()].find(isCdx);
-    if (cdx) return cdx;
-    const prog = progIdOf(cfb) ?? '';
-    return isChemDraw(prog) || cfbClass(cfb) === CHEMDRAW_CLASS ? streams.get('CONTENTS') ?? null : null;
+    if (!isChemDraw(prog) && !isChemDraw(progIdOf(cfb) ?? '') && cfbClass(cfb) !== CHEMDRAW_CLASS) return null;
+    // (the top folder's CONTENTS first; else a CDX stream wherever it is kept; else that CONTENTS)
+    const contents = cfbStreams(cfb).get('CONTENTS');
+    return contents && isCdx(contents) ? contents : [...cfbAllStreams(cfb).values()].find(isCdx) ?? contents ?? null;
   } catch {
     return null;
   }

@@ -14,10 +14,10 @@
 //
 // New sections go before the Spectra section, so they print before the spectra.
 
-import { ALL_FIELDS, type FieldEntry } from './fields';
+import { ALL_FIELDS, partText, type FieldDef, type FieldEntry } from './fields';
 import { journalOf } from './journal';
 import { clean as cleanLayout } from './spectra';
-import { compoundName, compoundsOf, fieldKeys, idTableOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
+import { compoundName, compoundsOf, fieldKeys, idTableOf, offPage, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import { citationMap, linkCitations, type ImportedReference } from './si-import-refs';
 import type { ImportedCompound, ImportedGP, ImportPlan } from './si-import';
 import type { ImportedCover, ImportedFigure, ImportedSection } from './si-import-text';
@@ -124,6 +124,9 @@ class Citer {
  * picture; without `figureFor`/`spectrumFor`, such figures and Word spectra are left out.
  */
 export async function applyPlan(project: SiProject, plan: ImportPlan, sourceName: string, opts: ApplyOptions = {}): Promise<ApplyResult> {
+  // (a General Information figure can't be added over a damaged front.json: refused before anything is written)
+  const general = ((plan.sections ?? []) as ImportedSection[]).filter((s) => s.kind === 'general' && s.keep);
+  if (general.some((s) => placedFigures(s).some((fig) => storesPicture(fig, opts.figureFor)))) await project.checkFrontFigures();
   const j = journalOf(project.folder);
   const run = (): Promise<ApplyResult> => write(project, plan, sourceName, opts);
   return j ? j.step(`Import SI from ${sourceName}`, run) : run();
@@ -240,7 +243,7 @@ async function setCover(project: SiProject, plan: ImportPlan, result: ApplyResul
   }
   if (cover.affiliations.length && !(Array.isArray(s.affiliations) && s.affiliations.length)) {
     s.affiliations = cover.affiliations.map((a) => ({ ...a }));
-    result.cover.push('affiliations');
+    result.cover.push('author notes');
     changed = true;
   }
   if (changed) await project.saveSettings();
@@ -306,6 +309,19 @@ function nearestMade(sections: ImportedSection[], key: string, made: Map<string,
 
 const PLACEHOLDER = /^(?<prefix>(?:!align\{\w+\}\s*)?)!(?<kind>figure|table)\{(?<key>\w+)\}(?<caption>.*)$/;
 
+/** The figures a section's text places (as resolve() finds them). */
+function placedFigures(s: ImportedSection): ImportedFigure[] {
+  return (s.text || '').split('\n').map((line) => PLACEHOLDER.exec(line)?.groups?.key).filter((k): k is string => !!k && s.figures.has(k)).map((k) => s.figures.get(k)!);
+}
+
+const isTable = (fig: ImportedFigure): boolean => fig.kind === 'table' && !!fig.table && Object.keys(fig.table).length > 0;
+/** Whether resolve() stores a figure's picture as a figure of the text (a kept figure with a picture, not a table). */
+function storesPicture(fig: ImportedFigure, figureFor: ApplyOptions['figureFor']): boolean {
+  if (!fig.keep || isTable(fig) || !fig.data) return false;
+  // (as figurePicture: a Word object or metafile needs figureFor, and a WMF is left out)
+  return !((fig.kind === 'object' || fig.ext === '.emf' || fig.ext === '.wmf') && (!figureFor || fig.ext === '.wmf'));
+}
+
 /**
  * The section's text with its figures and tables stored (their lines pointing to them) and its
  * citations linked. A figure that can't be stored (left out, or a PDF's picture that could not
@@ -327,7 +343,7 @@ async function resolve(project: SiProject, owner: SiSection | 'general', s: Impo
     if (fig.kind === 'cut' && !(fig.data && !fig.cut_below)) for (const l of fig.above_labels ?? []) out.push(cite(l));
     const caption = cite(g.caption.trim());
     if (!fig.keep) continue;
-    if (fig.kind === 'table' && fig.table && Object.keys(fig.table).length) {
+    if (isTable(fig)) {
       const t = fig.table as Json;
       const rows = (Array.isArray(t.rows) ? t.rows : []) as (Json | null)[][];
       const table: Json = {
@@ -377,11 +393,13 @@ async function attachSpectra(project: SiProject, plan: ImportPlan, byCid: Map<st
   // (its compound as the review window told it; else by its ID, and a spectrum without one belongs to no compound)
   const compOf = (s: ImportedSpectrum): SiCompound | undefined => (s.owner !== undefined ? (s.owner ? byObj.get(s.owner) : undefined) : s.cid ? byCid.get(s.cid) : undefined);
   const todo = ((plan.spectra ?? []) as ImportedSpectrum[]).filter((s) => s.keep && compOf(s));
-  let count = 0, skipped = 0;
+  let count = 0, skipped = 0, removed = 0;
   for (let k = 0; k < todo.length; k++) {
     const s = todo[k];
     opts.progress?.(k, todo.length, `Spectrum ${k + 1} of ${todo.length} (${s.cid}, ${s.type})`);
     const comp = compOf(s)!;
+    // (not onto a page whose Spectra field was taken off on purpose)
+    if (offPage(comp).has('spectra')) { removed++; continue; }
     if (!fieldKeys(comp).includes('spectra')) await project.addFields(comp, [{ key: 'spectra' }]);
     const subdir = ALL_FIELDS.get('spectra')?.subdir || 'spectra';
     const item: Json = {};
@@ -408,6 +426,7 @@ async function attachSpectra(project: SiProject, plan: ImportPlan, byCid: Map<st
     await project.saveCompound(comp);
     count++;
   }
+  if (removed) result.notes.push(`${removed} spectrum file(s) were left out: their compound's Spectra field was removed from its page.`);
   if (skipped) result.notes.push(`${skipped} spectrum picture(s) could not be converted here and were left out.`);
   return count;
 }
@@ -542,22 +561,44 @@ async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCom
   await setStructure(project, comp, c, opts);
 }
 
+/**
+ * Whether any box of a field with several (a yield's percent, say) has something typed in. A box
+ * still holding the choice the program fills in on a new page (ESI, [M+H]+, ATR, HPLC) is not
+ * typed in: the imported result would be skipped for it. (One typed to be the same as that
+ * choice can't be told apart; the other boxes then decide, and what is typed there is kept.)
+ */
+const partlyTyped = (def: FieldDef, value: unknown): boolean => {
+  if (def.kind !== 'parts' || !isObj(value)) return false;
+  const factory = new Map((def.parts ?? []).map((p) => [p.key, partText(p.default).trim()]));
+  return Object.entries(value).some(([k, x]) => { const t = partText(x).trim(); return t !== '' && t !== (factory.get(k) ?? ''); });
+};
+
 /** Fill the existing compound's empty fields; the labels of those left as they were. */
 async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer): Promise<string[]> {
   const kept: string[] = [];
   const values = valuesFor(c, citer);
   const added: string[] = [];
   const v = valuesOf(comp);
-  if (c.name && !compoundName(comp)) { v.name = { text: c.name }; added.push('name'); }
+  // (a field the person took off this page on purpose stays off, and its kept value as it was)
+  const removed = new Set(removedFieldsOf(comp).map((e) => e.key));
+  if (c.name && removed.has('name')) kept.push(ALL_FIELDS.get('name')!.label);
+  else if (c.name && !compoundName(comp)) { v.name = { text: c.name }; added.push('name'); }
   for (const [key, value] of Object.entries(values)) {
     const def = ALL_FIELDS.get(key)!;
+    if (removed.has(key)) { kept.push(def.label); continue; }
     // (a value typed in is kept even when its field was taken off the page: removing a field keeps its value)
-    if (project.fieldFilled(comp, def)) { kept.push(def.label); continue; }
-    v[key] = value;
+    // (a field with only some of its boxes typed in is not empty either: the imported value would replace what was typed)
+    if (project.fieldFilled(comp, def) || partlyTyped(def, v[key])) { kept.push(def.label); continue; }
+    // (as on a new page: what the import gives, and the boxes it doesn't give left empty, not the program's choices;
+    // what the field keeps besides its boxes, such as the HRMS reports added and whether they print, stays)
+    const own = def.kind === 'parts' && isObj(v[key]) && isObj(value) ? Object.fromEntries(Object.entries(v[key]).filter(([k]) => !(def.parts ?? []).some((p) => p.key === k))) : null;
+    v[key] = own ? { ...own, ...(value as Json) } : value;
     added.push(key);
   }
   const proc = ALL_FIELDS.get('procedure')!;
-  if (project.fieldFilled(comp, proc)) {
+  if (removed.has('procedure')) {
+    if (c.procedure || c.gp_sentence) kept.push(proc.label);
+  } else if (project.fieldFilled(comp, proc)) {
     if (c.procedure || c.gp_sentence) kept.push(proc.label);
   } else {
     const linked = !!(c.gp_key && gpIds.has(c.gp_key));
@@ -565,7 +606,7 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     await project.writeCompoundText(comp, 'procedure', citer.cite(procedureText(c, linked)));
     added.push('procedure');
   }
-  if (mode === PRINT_AS_IMPORTED && !project.compoundText(comp, 'si_text').trim()) {
+  if (mode === PRINT_AS_IMPORTED && !removed.has('si_text') && !project.compoundText(comp, 'si_text').trim()) {
     await project.writeCompoundText(comp, 'si_text', citer.cite(c.original));
     added.push('si_text');
   }

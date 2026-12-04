@@ -3,6 +3,7 @@
 // and describe what is in one. The app's own readers, writers and renderer do the work, so a file
 // made here is the same as one saved from the app.
 
+import { sdTitle } from '../io/sd-text';
 import { Doc } from '../model';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
@@ -10,7 +11,7 @@ import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
-import { toMolfile } from '../chem/molfile';
+import { smilesMolfile } from '../chem/molfile';
 import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
@@ -18,7 +19,8 @@ import { cxSmiles } from '../chem/reaction-io';
 import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
-import { installDom, smilesToMol, molToSmiles, inchiOf, parseName, ask, EngineBrokeError } from './engine';
+import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
+import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_OUT_FORMATS, isOffice, readOffice, writeOffice, type OfficeFormat } from './office';
 import { figuresIn } from './figure-kind';
 
@@ -35,6 +37,13 @@ export interface Drawing {
   record?: boolean;
   /** An SD record's data fields ("> <CAS>" and their values), written back into SD files as read. */
   fields?: string;
+  /**
+   * With `fields`: the record's atoms exactly as the record numbers them (its hydrogen atoms kept),
+   * for writing an SD file, so any data field that is numbered by atom still points at the right
+   * atoms. `readIds` and `bonds` are what the drawing `doc` held when read: the record is written
+   * this way only while `doc` still holds just that. Other outputs draw `doc`, as before.
+   */
+  numbered?: { doc: Doc; readIds: number[]; bonds: number };
   /** Its place among the records of its file, counting from 0, whether or not the records before it could be read. */
   index?: number;
   /** Several structures drawn together (drawingOfMany): each one's own record, for the formats that keep one record each (SD, SMILES). */
@@ -87,7 +96,8 @@ function style(): DocStyle {
 function sceneDoc(format: ChemFormat, text: string): Doc | null {
   const scene = readScene(format, text);
   if (!scene) return null;
-  const d = sceneToDoc(scene, style()).doc;
+  // (a file's text: opened, or an SD file's record)
+  const d = sceneToDoc(scene, style(), null, { fromFile: true }).doc;
   if (scene.leftOut) leftOutOf.set(d, scene.leftOut);
   return d.atoms.size || d.arrows.size ? d : null;
 }
@@ -95,33 +105,9 @@ function sceneDoc(format: ChemFormat, text: string): Doc | null {
 /** How many atoms of a file had no place in it (no coordinates) and were left out of the drawing read from it. */
 const leftOutOf = new WeakMap<Doc, number>();
 
-/** Whether a molfile has atoms off the page's plane: a 3-D structure, which holds its configuration in the geometry (z), not in wedges. */
-function is3D(mol: string): boolean {
-  const lines = mol.split(/\r?\n/);
-  if (/V3000/.test(lines[3] ?? '')) {
-    return lines.some((l) => { const f = l.trim().split(/\s+/); return /^M$/.test(f[0]) && f[1] === 'V30' && f.length > 6 && /^\d+$/.test(f[2]) && Math.abs(Number(f[6])) > 1e-4; });
-  }
-  const n = Number(lines[3]?.slice(0, 3));
-  for (let i = 0; i < n; i++) if (Math.abs(Number(lines[4 + i]?.slice(20, 30))) > 1e-4) return true;
-  return false;
-}
-
-/**
- * A 3-D molfile's structure laid out flat with its stereochemistry kept: a drawing holds only x and
- * y, so a configuration given by z alone (a conformer from a modeling program) would be lost. The
- * engine reads the configuration from the geometry, and the structure is laid out again from its
- * SMILES. A structure with no stereochemistry, or one the engine can't read, is kept as it is.
- */
-async function flatten3D(molblock: string): Promise<string> {
-  if (!is3D(molblock)) return molblock;
-  try {
-    const smiles = await molToSmiles(molblock);
-    if (!smiles || !/[@/\\]/.test(smiles)) return molblock;
-    return (await smilesToMol(smiles)) ?? molblock;
-  } catch {
-    return molblock;
-  }
-}
+/** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts), through this engine. */
+// (keepHs: an SD record with data fields is read once more with its hydrogen atoms, so its atom numbers hold)
+const flatten3D = async (molblock: string, keepHs = false): Promise<string> => (await flatten3DWith(molblock, { flatten3D: flattenMol }, keepHs)).molblock;
 
 /** The smallest and largest of numbers (a loop, so a very large drawing can't overflow the stack). */
 function range(values: Iterable<number>): [number, number] {
@@ -271,7 +257,19 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       if (!inPage(i)) continue;
       let d: Doc | null = null;
       try { d = r.molblock ? sceneDoc('mol', await flatten3D(r.molblock)) : null; } catch { d = null; }
-      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}) });
+      // (data fields can be numbered by atom: for an SD file the record's own atoms are read once more,
+      // with the hydrogens a 3-D record would lose, so that numbering holds; the drawing itself is as before)
+      let numbered: Drawing['numbered'];
+      if (d && r.fields && hasDataFields(r.fields)) {
+        const count = molfileAtomCount(r.molblock);
+        let again: Doc | null = d;
+        if (is3D(r.molblock)) {
+          // (only a flatten that worked keeps the hydrogens; one that failed leaves the 3-D record as it is, with no numbering to keep)
+          try { const f = await flatten3DWith(r.molblock, { flatten3D: flattenMol }, true); again = f.flattened ? sceneDoc('mol', f.molblock) : null; } catch { again = null; }
+        }
+        if (again && again.atoms.size === count && d.atoms.size > 0) numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size };
+      }
+      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
   } else if (ext === 'smi' || ext === 'smiles') {
@@ -356,12 +354,22 @@ export function sdFile(drawings: Drawing[], v3000 = false): Written {
   const notes: string[] = [];
   for (const d of drawings) {
     if (!d.doc.atoms.size) { notes.push(`${d.name}: no structure to write`); continue; }
-    const w = d.record || d.doc.fragments().length === 1 ? writeMolFile(d.doc, d.name, { v3000 }) : writeSdfFile(d.doc, { v3000 });
+    // a record with data fields keeps its atom numbering (its atoms as read, in the record's order), where it still can
+    let kept: ReturnType<typeof writeMolFile> | null = null;
+    if (d.record && d.fields && hasDataFields(d.fields)) {
+      const n = d.numbered;
+      const same = !!n && d.doc.bonds.size === n.bonds && d.doc.atoms.size === n.readIds.length && n.readIds.every((id) => d.doc.atoms.has(id));
+      const w0 = same ? writeMolFile(n!.doc, d.name, { keepOrder: true, v3000 }) : null;
+      const ids = same ? [...n!.doc.atoms.keys()] : [];
+      if (w0?.map && w0.map.length === ids.length && w0.map.every((id, k) => id === ids[k])) kept = w0;
+      else notes.push(`${d.name}: the atoms of this record could not be kept in the record's own order, so data fields numbered by atom may no longer match its atoms`);
+    }
+    const w = kept ?? (d.record || d.doc.fragments().length === 1 ? writeMolFile(d.doc, d.name, { v3000 }) : writeSdfFile(d.doc, { v3000 }));
     notes.push(...unknownNote(w.unknown), ...(w.notes ?? []));
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {
       // (the record's first line is its name: BIOVIA CTfile Formats, molfile header block)
-      const name = partName(d, i, recs.length).replace(/[\r\n]/g, ' ').slice(0, 80);
+      const name = sdTitle(partName(d, i, recs.length));
       // (a function, so a $ in the name is not a pattern for replace)
       const named = r.replace(/^[^\n]*/, () => name);
       text += named + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
@@ -476,7 +484,8 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : doc.fragments();
   const out: StructureInfo[] = [];
   for (const ids of sets) {
-    const ex = toMolfile(doc, ids, '');
+    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)
+    const ex = smilesMolfile(doc, ids);
     const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
     const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r || r.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r?.error ?? 'Could not read this structure.' }); continue; }

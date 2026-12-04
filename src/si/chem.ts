@@ -17,7 +17,7 @@ import { ISOTOPES } from '../chem/analysis';
 import { ELECTRON } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
-import { DEEP_LIMIT, longestPathBound } from '../chem/engine-guard';
+import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
 import { notAfter } from '../regex-behind';
 
 export class ChemError extends Error {}
@@ -166,7 +166,7 @@ function isotopeKey(sym: string, massNumber: number): string {
 }
 
 /** Counts for a formula with isotopes in brackets, e.g. "C5[13C]H6Br". */
-function labeledFormula(text: string): Counts {
+export function labeledFormula(text: string): Counts {
   const counts: Counts = new Map();
   const re = /\[(\d+)([A-Z][a-z]?)\](\d*)/g;
   for (const m of text.matchAll(re)) {
@@ -243,7 +243,21 @@ const EXPLICIT_CHARGE = [
   notAfter(new RegExp(`\\s+(?:(?<n>[${DIGITS}]+)\\s*)?(?<signs>[${SIGNS}]+)\\s*(?<n2>[${DIGITS}]*)$`), /\s/),
   new RegExp(`(?<n>)(?<signs>[${SIGNS}])(?<n2>[0-9]+)$`),
 ];
-const BRACKETED_ION = new RegExp(`^\\[(?<f>[A-Z].*)\\][${RADICAL}]?(?<n>[${DIGITS}]*)(?<signs>[${SIGNS}]+)(?<n2>[${DIGITS}]*)$`);
+// (the formula in the brackets may start with a group, as [(C5H5)2Fe]2+ or [(bpy)3Ru]2+; the
+// brackets must be one pair, so [C5H5][Fe]2+ is not taken for one: see outerPair)
+// (read as typed, spaces kept, and a run of plain digits never joined with raised ones: in
+// "[(C5H5)2Fe]2 2+" and "[(C5H5)2Fe]2²⁺" the first 2 is a count, not part of a charge of 22)
+const BRACKETED_ION = new RegExp(`^\\[(?<f>[A-Z([].*)\\][${RADICAL}]?(?<n>[0-9]*|[${SUPER}]*)(?<signs>[${SIGNS}]+)(?<n2>[0-9]*|[${SUPER}]*)$`);
+/** Does the "[" that starts `t` close at its last "]"? */
+const outerPair = (t: string): boolean => {
+  let depth = 0;
+  const end = t.lastIndexOf(']');
+  for (let i = 0; i < end; i++) {
+    if (t[i] === '[') depth++;
+    else if (t[i] === ']' && --depth === 0) return false;
+  }
+  return true;
+};
 const CHARGE_HINT = 'Write a charge at the end of the formula, as in C₁₀H₈N₂²⁺, “C10H8N2++”, “C10H8N2 2+” or “C6H6+•”.';
 
 function chargeFrom(g: Record<string, string>, text: string): number {
@@ -263,8 +277,13 @@ const stripEnd = (t: string, chars: string): string => { let e = t.length; while
 export function parseMFormulaAndCharge(text: string): [Counts, number] {
   let cleaned = stripEnd(subToPlain(text ?? '').trim(), RADICAL + ' \t');
   let charge = 0;
-  const b = BRACKETED_ION.exec(cleaned.replace(/ /g, ''));
-  if (b) {
+  const b = BRACKETED_ION.exec(cleaned);
+  // (brackets that aren't one pair round the ion, as in [C5H5]Fe[C5H5]+, are read as groups; with a
+  // number before the charge, as in [C5H5][Fe]2+, that number could be the last group's count or
+  // the charge, so it is asked about)
+  const pair = !!b && outerPair(cleaned);
+  if (b && !pair && /^[0-9]/.test(b.groups!.n)) throw new ChemError(`In “${text.trim()}”, the number before the charge could be a count or the charge: put the whole ion in one pair of brackets, or write the charge raised, as ²⁺.`);
+  if (b && pair) {
     charge = chargeFrom(b.groups!, text);
     cleaned = b.groups!.f;
   } else {
@@ -297,6 +316,21 @@ export interface Adduct {
   radical: boolean;
 }
 
+/**
+ * Counter-ions an adduct may name by abbreviation, such as [M−OTf]+ for a triflate salt that has
+ * lost its anion, read as these formulas. Only a whole part is read this way: "OTs" is tosylate,
+ * never O + tennessine. TFA taken away is the trifluoroacetate anion (a TFA salt's [M−TFA]+), as in
+ * SI Assistant; added ([M+TFA−H]−) it is the acid, as the Analysis panel reads it.
+ */
+export const ADDUCT_ABBREVIATIONS: Record<string, string> = {
+  OTf: 'CF3SO3', TfO: 'CF3SO3', OTs: 'C7H7SO3', TsO: 'C7H7SO3', OMs: 'CH3SO3', MsO: 'CH3SO3',
+  NTf2: 'C2F6NO4S2', Tf2N: 'C2F6NO4S2', OAc: 'C2H3O2', AcO: 'C2H3O2', TFA: 'C2F3O2',
+  BArF: 'C32H12BF24', BPh4: 'C24H20B', OTF: 'CF3SO3', OTS: 'C7H7SO3', OMS: 'CH3SO3', BARF: 'C32H12BF24',
+  // (their acids, never H + O + Ts: kept in step with the Analysis panel's, src/chem/hrms.ts)
+  TfOH: 'CHF3O3S', HOTf: 'CHF3O3S', TsOH: 'C7H8O3S', HOTs: 'C7H8O3S', MsOH: 'CH4O3S', HOMs: 'CH4O3S',
+  HNTf2: 'C2HF6NO4S2', AcOH: 'C2H4O2', HOAc: 'C2H4O2',
+};
+
 const ADDUCT = /^\[(\d*)M((?:[+\-−][^+\-−\]]+)*)\](\d*)([+\-−])([•·.]?)$/;
 const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 
@@ -323,7 +357,9 @@ export function parseAdduct(label: string): Adduct {
   const delta: Counts = new Map();
   for (const p of pieces) {
     const n = (p[2] ? Number(p[2]) : 1) * (p[1] === '+' ? 1 : -1);
-    const formula = p[3].replace(new RegExp(`([${SUPER}]+)([A-Z][a-z]?)`, 'g'), (all, mass: string, sym: string) => {
+    // (TFA added, as in [M+TFA−H]−, is the acid; taken away, the anion of a TFA salt)
+    const abbr = p[3] === 'TFA' && p[1] === '+' ? 'C2HF3O2' : Object.hasOwn(ADDUCT_ABBREVIATIONS, p[3]) ? ADDUCT_ABBREVIATIONS[p[3]] : p[3];
+    const formula = abbr.replace(new RegExp(`([${SUPER}]+)([A-Z][a-z]?)`, 'g'), (all, mass: string, sym: string) => {
       try {
         isotopeKey(sym, Number(superToPlain(mass)));
       } catch {
@@ -349,7 +385,26 @@ export function adductDisplay(label: string): string {
 function ionCounts(info: MolInfo, a: Adduct): Counts {
   const out: Counts = new Map();
   for (const [k, n] of info.counts) out.set(k, (out.get(k) ?? 0) + n * a.multimer);
-  for (const [k, n] of a.delta) out.set(k, (out.get(k) ?? 0) + n);
+  for (const [k, n] of a.delta) {
+    let d = n;
+    // a loss takes an element's unlabeled atoms first, then its labeled ones (D and T for H): the
+    // structure's 18O when C[18OH] loses water (as the Analysis panel and the sheet do)
+    const [sym, iso] = splitKey(k);
+    if (d < 0 && !iso) {
+      const from = [k, ...(sym === 'H' ? ['D', 'T'] : []), ...[...out.keys()].filter((x) => { const [s2, i2] = splitKey(x); return i2 > 0 && s2 === sym; })];
+      for (const x of from) {
+        const have = out.get(x) ?? 0;
+        if (x === k || have <= 0) continue;
+        const own = Math.max(0, out.get(k) ?? 0);
+        const short = -d - own;
+        if (short <= 0) break;
+        const take = Math.min(short, have);
+        out.set(x, have - take);
+        d += take;
+      }
+    }
+    out.set(k, (out.get(k) ?? 0) + d);
+  }
   if ([...out.values()].some((n) => n < 0)) throw new ChemError(`${a.label} removes atoms the structure does not have.`);
   for (const [k, n] of out) if (!n) out.delete(k);
   return out;
@@ -377,8 +432,13 @@ export interface Peak {
 const PRUNE = 1e-7;
 const patterns = new Map<string, Peak[]>();
 
+/** The most atoms of one element whose isotope pattern is worked out (no molecule has more). */
+const PATTERN_MOST_ATOMS = 20_000;
+
 /** The ion's main isotope peaks, most intense first: one per isotopic composition (⁸¹Br, one ¹³C…). */
 export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 5, maxPeaks = 6): Peak[] {
+  // (a typo such as C2000000 has no real pattern to list, and working one out takes minutes: the caller has the main peak by itself)
+  for (const [, n] of info.counts) if (n > PATTERN_MOST_ATOMS) return [];
   const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel}|${minPercent}|${maxPeaks}`;
   let got = patterns.get(key);
   if (!got) {
@@ -825,9 +885,9 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
 /** Generic atoms of a V2000 molfile, as drawn: R1, R2 (R# with its number), R, X, A, Q, M… */
 export function genericAtoms(molblock: string): string[] {
   const lines = molblock.split(/\r?\n/);
-  const counts = lines[3] ?? '';
-  const n = Number(counts.slice(0, 3));
-  if (!Number.isFinite(n) || /V3000/.test(counts)) return [];
+  // (the atom lines the file has, however many atoms its counts line claims)
+  const atomLines = v2000Lines(lines)?.atoms;
+  if (!atomLines) return [];
   const rgp = new Map<number, number>();
   for (const l of lines) {
     if (!l.startsWith('M  RGP')) continue;
@@ -835,12 +895,12 @@ export function genericAtoms(molblock: string): string[] {
     for (let k = 1; k + 1 < f.length; k += 2) rgp.set(f[k], f[k + 1]);
   }
   const out = new Set<string>();
-  for (let i = 0; i < n; i++) {
-    const sym = (lines[4 + i] ?? '').slice(31, 34).trim();
+  atomLines.forEach((l, i) => {
+    const sym = l.slice(31, 34).trim();
     if (sym === 'R#') out.add(rgp.has(i + 1) ? `R${rgp.get(i + 1)}` : 'R');
     else if (sym === 'R' || sym === '*') out.add('R');
     else if (['A', 'Q', 'X', 'M', 'L', 'AH', 'QH', 'XH', 'MH'].includes(sym)) out.add(sym);
-  }
+  });
   return [...out].sort();
 }
 

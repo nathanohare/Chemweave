@@ -111,7 +111,8 @@ function parseSections(code: string): Section[] {
       const j = code.indexOf(']', i);
       const inner = code.slice(i + 1, j < 0 ? code.length : j);
       i = j < 0 ? code.length : j;
-      const c = COLORS[inner.toLowerCase()];
+      const key = inner.toLowerCase();
+      const c = Object.prototype.hasOwnProperty.call(COLORS, key) ? COLORS[key] : undefined;
       if (c) cur.color = c;
       const cond = /^(<=|>=|<>|<|>|=)\s*(-?[\d.]+)$/.exec(inner);
       if (cond) cur.condition = { op: cond[1], value: Number(cond[2]) };
@@ -202,7 +203,7 @@ function formatFraction(v: number, sec: Section, f: Fraction, signed: boolean): 
   const x = hasWhole ? a - whole : a;
   const fixed = /^[1-9]\d*$/.test(f.den);
   let n: number, d: number;
-  if (fixed) { d = Number(f.den); n = Math.round(x * d); } else [n, d] = nearestFraction(x, Math.pow(10, f.den.length));
+  if (fixed) { d = Number(f.den); n = Math.round(x * d); } else [n, d] = nearestFraction(x, Math.min(Math.pow(10, f.den.length), 100000));
   if (hasWhole && n === d) { whole += 1; n = 0; }
   const zero = whole === 0 && n === 0;
   const pad = (t: string, code: string, end: 'start' | 'end') => {
@@ -262,7 +263,7 @@ export function formatValue(v: Value, code?: string): Shown {
     const secs = parseSections(fmt);
     const textSec = secs.length >= 4 ? secs[3] : secs.find((s) => s.parts.some((p) => p.k === 'code' && p.s.includes('@')));
     if (!textSec) return { text: v, align: 'left' };
-    const text = textSec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? v : p.s.replace(/@/g, v))).join('');
+    const text = textSec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? v : p.s.replace(/@/g, () => v))).join('');
     return { text, color: textSec.color, align: 'left' };
   }
   if (!fmt) return { text: generalNumber(v), align: 'right' };
@@ -328,7 +329,9 @@ function formatNumber(v: number, sec: Section): string {
       const step = Math.max(1, (intCode.match(/[0#?]/g) ?? []).length);
       // engineering formats (##0.0E+0) keep the power a multiple of the digits before the point
       if (step > 1) exp = Math.floor(exp / step) * step;
-      x /= Math.pow(10, exp);
+      // (in two steps: 10^−324 is 0 in floating point, so a denormal such as 5E−324 would come out infinite)
+      const half = Math.trunc(exp / 2);
+      x = x / Math.pow(10, half) / Math.pow(10, exp - half);
       if (roundTo(x, fracCode.length) >= Math.pow(10, step)) { x /= Math.pow(10, step); exp += step; }
     }
   }
@@ -392,7 +395,7 @@ function formatNumber(v: number, sec: Section): string {
       if (p.s.includes('%')) out += '%'.repeat((p.s.match(/%/g) ?? []).length);
       out += p.s.replace(/[0#?.,%Ee+-]/g, '');
     });
-    const neg = v < 0 && roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length + (sci ? 10 : 0)) !== 0;
+    const neg = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
     return (neg ? '-' : '') + out;
   }
   // put the number where its code was, literals around it
@@ -407,7 +410,9 @@ function formatNumber(v: number, sec: Section): string {
       out += extra;
     }
   }
-  const negative = v < 0 && roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length + (sci ? 10 : 0)) !== 0;
+  // (in scientific form any number but zero shows a nonzero mantissa, so it keeps its sign however small,
+  // down to the smallest denormal, #376)
+  const negative = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
   return (negative ? '-' : '') + out;
 }
 
@@ -426,19 +431,25 @@ function formatDate(v: number, sec: Section): string {
   const Y = p.y, M = p.m - 1, D = p.d, wd = p.weekday;
   const h = Math.floor(p.secs / 3600), mi = Math.floor(p.secs / 60) % 60, s = p.secs % 60;
   const ampm = sec.parts.some((p) => p.k === 'code' && /AM\/PM|A\/P/i.test(p.s));
+  // each code part's pieces, and the letters of the whole section in order (an elapsed part's opening
+  // bracket left off), so m between h and s is minutes across quoted text too: h"h "mm"m" (coordinators #384)
+  const pieces = sec.parts.map((p) => (p.k !== 'lit' ? p.s.match(/AM\/PM|A\/P|\[[hms]+\]|y+|m+|d+|h+|s+|\.0+|[^ymdhs]/gi) ?? [] : []));
+  const letters: string[] = [];
+  const at = pieces.map((toks) => toks.map((x) => (/^\[?[a-z]/i.test(x) ? letters.push(x.toLowerCase().replace(/^\[/, '')) - 1 : -1)));
   let out = '';
-  for (const p of sec.parts) {
-    if (p.k === 'lit') { out += p.s; continue; }
-    const toks = p.s.match(/AM\/PM|A\/P|\[[hms]+\]|y+|m+|d+|h+|s+|\.0+|[^ymdhs]/gi) ?? [];
-    toks.forEach((t, i) => {
+  sec.parts.forEach((p, j) => {
+    if (p.k === 'lit') { out += p.s; return; }
+    pieces[j].forEach((t, i) => {
       const low = t.toLowerCase();
       // (an elapsed [h] or [s] beside m makes it minutes too: [h]:mm)
-      // (the letters of the code part before and after, an elapsed part's opening bracket left off)
-      const prev = toks.slice(0, i).reverse().find((x) => /^\[?[a-z]/i.test(x))?.toLowerCase().replace(/^\[/, '') ?? '';
-      const next = toks.slice(i + 1).find((x) => /^\[?[a-z]/i.test(x))?.toLowerCase().replace(/^\[/, '') ?? '';
+      // (the letters before and after in the section)
+      const n = at[j][i];
+      const prev = n > 0 ? letters[n - 1] : '';
+      const next = n >= 0 && n + 1 < letters.length ? letters[n + 1] : '';
       if (/^y+$/.test(low)) out += low.length <= 2 ? String(Y % 100).padStart(2, '0') : String(Y);
       else if (/^m+$/.test(low)) {
-        const minutes = prev.startsWith('h') || next.startsWith('s');
+        // (mmm and longer are always the month's name)
+        const minutes = low.length <= 2 && (prev.startsWith('h') || next.startsWith('s'));
         if (minutes) out += low.length >= 2 ? String(mi).padStart(2, '0') : String(mi);
         else out += low.length === 1 ? String(M + 1) : low.length === 2 ? String(M + 1).padStart(2, '0') : low.length === 3 ? MONTHS[M].slice(0, 3) : low.length === 5 ? MONTHS[M][0] : MONTHS[M];
       } else if (/^d+$/.test(low)) out += low.length === 1 ? String(D) : low.length === 2 ? String(D).padStart(2, '0') : low.length === 3 ? DAYS[wd].slice(0, 3) : DAYS[wd];
@@ -452,7 +463,7 @@ function formatDate(v: number, sec: Section): string {
       else if (/^\.0+$/.test(low)) out += (ms / 1000).toFixed(low.length - 1).slice(1);
       else out += t;
     });
-  }
+  });
   return out;
 }
 

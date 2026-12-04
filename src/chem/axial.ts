@@ -14,10 +14,13 @@
 //
 // The ranking here uses CIP rules 1a (atomic number, with duplicate atoms for multiple bonds and
 // ring closures; aromatic rings with one averaged duplicate per atom, so a ring has no Kekulé
-// "side") and 2 (mass number). When those can't tell the two groups of an end apart, no label
-// is given.
+// "side") and 2 (mass number), exploring each group's hierarchical digraph sphere by sphere with
+// its branches in rank order (IUPAC 2013 P-92.1.4; the order the bonds are listed in never
+// matters). When those can't tell the two groups of an end apart, no label is given. Rules 3 to 5
+// (double-bond geometry and stereo descriptors inside the groups) are not applied.
 
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { v2000Lines } from './engine-guard';
 
 export type AxialLabel = 'Ra' | 'Sa';
 
@@ -30,20 +33,22 @@ export interface Mol { atoms: MAtom[]; bonds: MBond[]; nbrs: Nb[][] }
 /** Reads the atoms, bonds, charges and isotopes of a V2000 molfile. */
 export function readMol(molblock: string): Mol | null {
   const lines = molblock.split(/\r?\n/);
-  const na = parseInt(lines[3]?.slice(0, 3) ?? '', 10), nb = parseInt(lines[3]?.slice(3, 6) ?? '', 10);
-  if (!(na >= 0) || !(nb >= 0) || lines[3].includes('V3000')) return null;
+  // (only the atom and bond lines the file has, however many its counts line claims)
+  const table = v2000Lines(lines);
+  if (!table) return null;
+  // (a bond to an atom the file hasn't got, or fewer bond lines than the count says: unreadable,
+  // rather than labels worked out from part of the structure)
+  if (table.skipped || table.short) return null;
   const atoms: MAtom[] = [];
-  for (let k = 0; k < na; k++) {
-    const l = lines[4 + k] ?? '';
+  for (const l of table.atoms) {
     const sym = l.slice(31, 34).trim();
     atoms.push({ z: sym === '*' || sym === 'R' || sym === 'A' ? 0 : elementNumber(sym) ?? 0, x: parseFloat(l.slice(0, 10)), y: parseFloat(l.slice(10, 20)), charge: 0, iso: sym === 'D' ? 2 : sym === 'T' ? 3 : 0, h: 0 });
   }
   const bonds: MBond[] = [];
-  for (let k = 0; k < nb; k++) {
-    const l = lines[4 + na + k] ?? '';
+  for (const l of table.bonds) {
     bonds.push({ a: parseInt(l.slice(0, 3), 10) - 1, b: parseInt(l.slice(3, 6), 10) - 1, order: parseInt(l.slice(6, 9), 10), stereo: parseInt(l.slice(9, 12), 10) || 0 });
   }
-  for (const l of lines.slice(4 + na + nb)) {
+  for (const l of lines.slice(4 + table.atoms.length + table.bonds.length)) {
     const m = /^M {2}(CHG|ISO)/.exec(l);
     if (!m) continue;
     const n = parseInt(l.slice(6, 9), 10);
@@ -135,26 +140,67 @@ function children(m: Mol, n: Node): Node[] {
 
 const keyOf = (n: Node | undefined, rule: 1 | 2) => (n ? (rule === 1 ? n.z : n.mass) : 0);
 
-/** Which of two groups ranks higher: > 0 for a, < 0 for b, 0 when these rules can't tell. */
-function compareRule(m: Mol, a: Node, b: Node, rule: 1 | 2): number {
-  let la = [a], lb = [b];
+/**
+ * What one ranking keeps while it works: each atom's branches put in order, comparisons already
+ * made, and how many atoms it has looked at (past `MAX_WORK` the groups count as the same).
+ */
+interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number; depth: number }
+/** Atoms one ranking looks at, at most, and how many comparisons may wait on each other. */
+const MAX_WORK = 20000, MAX_DEPTH = 12;
+/** A node's place in the digraph (the path to it); a duplicate atom or hydrogen has no branches of its own, so needs none. */
+const placeOf = (n: Node) => (n.dup || n.atom < 0 ? '' : n.path.join(','));
+
+/**
+ * A node's branches, highest-ranked first, by the rules up to `rule`. Branches whose atoms tie are
+ * put in order by what lies beyond them (IUPAC 2013 P-92.1.4: a hierarchical digraph is explored
+ * from the higher-ranked branch first, and a branch's rank comes from its whole sub-graph), never
+ * by the order of the bonds in the file.
+ */
+function orderedChildren(m: Mol, n: Node, rule: 1 | 2, r: Ranking): Node[] {
+  const at = placeOf(n), key = `${rule}|${at}`;
+  const kept = at ? r.ordered.get(key) : undefined;
+  if (kept) return kept;
+  const ch = children(m, n);
+  r.work += ch.length;
+  // past the budget (a large polycycle) the branches keep their atomic-number order only
+  const deeper = (p: Node, q: Node) => (r.work > MAX_WORK || r.depth >= MAX_DEPTH ? 0
+    : compareBranch(m, q, p, 1, r) || (rule === 2 ? compareBranch(m, q, p, 2, r) : 0));
+  // rule 1 first, all the way down (P-92.1.4); mass number only once rule 1 is exhausted (P-92.3)
+  ch.sort((p, q) => q.z - p.z || deeper(p, q));
+  if (at) r.ordered.set(key, ch);
+  return ch;
+}
+
+/**
+ * Which of two branches ranks higher by one rule (1: atomic number, 2: mass number): > 0 for a,
+ * < 0 for b, 0 when the rule can't tell. Sphere by sphere (P-92.1.4), comparing the sets of
+ * atoms in the order the branches rank, each set from the higher-ranked atom first.
+ */
+function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): number {
   if (keyOf(a, rule) !== keyOf(b, rule)) return keyOf(a, rule) - keyOf(b, rule);
-  for (let sphere = 0; sphere < 60; sphere++) {
-    const sort = (ns: Node[]) => ns.sort((p, q) => q.z - p.z || q.mass - p.mass);
-    const ca = la.map((n) => sort(children(m, n))), cb = lb.map((n) => sort(children(m, n)));
-    for (let i = 0; i < Math.max(ca.length, cb.length); i++) {
+  const pa = placeOf(a), pb = placeOf(b);
+  if (!pa && !pb) return 0;
+  const memo = `${rule}|${pa}|${pb}`;
+  const kept = r.compared.get(memo);
+  if (kept !== undefined) return kept;
+  if (r.work > MAX_WORK || r.depth >= MAX_DEPTH) return 0;
+  r.depth++;
+  let la = [a], lb = [b], out = 0;
+  for (let sphere = 0; sphere < 60 && !out; sphere++) {
+    const ca = la.map((n) => orderedChildren(m, n, rule, r)), cb = lb.map((n) => orderedChildren(m, n, rule, r));
+    for (let i = 0; i < Math.max(ca.length, cb.length) && !out; i++) {
       const sa = ca[i] ?? [], sb = cb[i] ?? [];
-      for (let j = 0; j < Math.max(sa.length, sb.length); j++) {
-        const d = keyOf(sa[j], rule) - keyOf(sb[j], rule);
-        if (d) return d;
-      }
+      for (let j = 0; j < Math.max(sa.length, sb.length) && !out; j++) out = keyOf(sa[j], rule) - keyOf(sb[j], rule);
     }
     la = ca.flat();
     lb = cb.flat();
-    if (!la.length && !lb.length) return 0;
-    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE) return 0;
+    if (!la.length && !lb.length) break;
+    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE || r.work > MAX_WORK) break;
   }
-  return 0;
+  r.depth--;
+  r.compared.set(memo, out);
+  r.compared.set(`${rule}|${pb}|${pa}`, -out);
+  return out;
 }
 
 /**
@@ -166,7 +212,8 @@ export function rankPair(m: Mol, root: number, s1: number, s2: number): number {
     ? { z: 1, mass: 0, atom: -1, from: root, path: [root], dup: true }
     : { z: m.atoms[s].z, mass: m.atoms[s].iso, atom: s, from: root, path: [root, s], dup: false });
   // a double bond from the root to the group: its duplicate sits on the root, not in the group
-  return compareRule(m, node(s1), node(s2), 1) || compareRule(m, node(s1), node(s2), 2);
+  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0, depth: 0 };
+  return compareBranch(m, node(s1), node(s2), 1, r) || compareBranch(m, node(s1), node(s2), 2, r);
 }
 
 // ------------------------------------------------------------------ geometry
@@ -238,13 +285,14 @@ function place(m: Mol, e: End, axis: V3, stand: boolean, t: [number, number]): [
  * the wedges disagree, or the groups on an end rank the same.
  */
 export function axialDescriptor(m: Mol, a: End, b: End, viaGroup = false): AxialLabel | null {
-  const ra = rankPair(m, a.atom, a.groups[0], a.groups[1]);
-  const rb = rankPair(m, b.atom, b.groups[0], b.groups[1]);
-  if (!ra || !rb) return null;
+  // the wedges first: ranking is the costly part, and an axis drawn flat gets no label anyway
   const ta = tilts(m, a, viaGroup), tb = tilts(m, b, viaGroup);
   if (!ta || !tb) return null;
   const shownA = !!ta[0], shownB = !!tb[0];
   if (!shownA && !shownB) return null;
+  const ra = rankPair(m, a.atom, a.groups[0], a.groups[1]);
+  const rb = rankPair(m, b.atom, b.groups[0], b.groups[1]);
+  if (!ra || !rb) return null;
   const pa: V3 = [m.atoms[a.atom].x, m.atoms[a.atom].y, 0], pb: V3 = [m.atoms[b.atom].x, m.atoms[b.atom].y, 0];
   const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
   if (len < 1e-6) return null;

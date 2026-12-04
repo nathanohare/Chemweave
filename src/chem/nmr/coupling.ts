@@ -4,9 +4,9 @@
 // Structure Determination of Organic Compounds; Reich's tables), refined on the SI test set.
 // Phase 4 replaces the free-rotation average with Karplus values from 3D conformers.
 
-import { ringInfo } from './env';
+import { groupKeys, ringInfo, type EnvGraph } from './env';
 
-export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null }
+export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
 export interface JBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
 export interface JGraph { atoms: JAtom[]; bonds: JBond[] }
 
@@ -146,20 +146,33 @@ export function predictCouplings(g: JGraph): Coupling[] {
     }
   });
 
-  // H-F
+  // H-F: 19F only (100% of natural F, spin 1/2); an F drawn as another isotope (18F) is left out
   at.forEach((f, fi) => {
-    if (f.el !== 'F') return;
+    if (f.el !== 'F' || (f.iso && f.iso !== 19)) return;
     for (const p of nbs[fi]) {
       // Geminal H–F: 46.4 Hz in CH3F (Pretsch, Bühlmann, Badertscher, Structure Determination of
-      // Organic Compounds, 4th ed., Springer 2009, H–F coupling constants; to be checked against the
-      // book). The 80 Hz (sp2 CH) and 47.5 Hz (sp3 CH2F/CHF) values predate this note and have no
+      // Organic Compounds, 4th ed., Springer 2009, p. 196, 1H NMR of fluoro compounds). The 80 Hz (sp2 CH) and 47.5 Hz (sp3 CH2F/CHF) values predate this note and have no
       // checked source yet.
       if (at[p.n].h) add(p.n, fi, at[p.n].h === 1 && hyb(p.n) === 2 ? 80 : at[p.n].h === 3 ? 46.4 : 47.5, 'HF-gem');
       for (const q of nbs[p.n]) {
         if (q.n === fi || !at[q.n].h) continue;
         if (at[q.n].arom && at[p.n].arom) add(q.n, fi, 8.8, 'HF-ortho');
         else if (p.o === 2 || q.o === 2) add(q.n, fi, 20, 'HF-vic-sp2');
-        else add(q.n, fi, at[p.n].h || nbs[p.n].filter((x) => at[x.n].el === 'F').length === 1 ? 21 : 1.0, 'HF-vic');
+        else {
+          // H-C-C-F through a carbon with no H: CF3 12.8 Hz to a CH3 (CH3CF3) and 8.4-10.8 to a CH2
+          // or CH (CF3CH2OH 8.9, CF3CH2Cl 8.4, CF3CH2CH2Br 9.8); CF2 15.0-17.8 to a CH3
+          // (CF2ClCH3 15.0, CH3CF2CH3 17.6) and 14.3-16 to a CH2 (CH2ClCF2SiCl3 14.3,
+          // CH3CH2CF2C(O)CH3 16). Emsley, Phillips and Wray, Prog. Nucl. Magn. Reson. Spectrosc.
+          // 1976, 10, 83, Table A.1.a. The 21 Hz for CHF-CH or a lone CF predates this note.
+          // These are for H-C-C-F only, from an sp3 CF2/CF3; through Si, P, S, B, to an exchanging
+          // N-H/O-H, or to an aldehyde H (CF3-CHO, none of the cited compounds), unchanged. A vinyl
+          // H next to CF3 (CF3CH=CH2) keeps the CH2/CH value, as before this note.
+          const nF = nbs[p.n].filter((x) => at[x.n].el === 'F').length;
+          const me = at[q.n].h === 3;
+          const cho = nbs[q.n].some((x) => x.o === 2 && at[x.n].el === 'O');
+          const cc = isC(p.n) && isC(q.n) && hyb(p.n) === 3 && !cho;
+          add(q.n, fi, at[p.n].h || nF === 1 ? 21 : !cc ? 1.0 : nF === 2 ? (me ? 17 : 15) : me ? 12.8 : 9.5, 'HF-vic');
+        }
         if (at[p.n].arom) for (const r of nbs[q.n]) if (r.n !== p.n && at[r.n].arom && at[r.n].h) add(r.n, fi, 5.5, 'HF-meta');
       }
     }
@@ -186,7 +199,7 @@ function dedupe(cs: Coupling[]): Coupling[] {
 /** First-order multiplet text for the hydrogens of one group, from (J, number of equivalent
  *  partner nuclei) pairs: couplings within `merge` Hz are treated as equal, those below `min` are
  *  not resolved. E.g. [[7.9, 1], [1.6, 2]] -> { mult: 'dt', j: [7.9, 1.6] }. */
-export function multiplet(partners: [number, number][], merge = 1.0, min = 1.7): { mult: string; j: number[] } {
+export function multiplet(partners: [number, number][], merge = 1.0, min = 1.7): { mult: string; j: number[]; reach: number } {
   const ps = partners.filter(([j]) => Math.abs(j) >= min).map(([j, n]) => [Math.abs(j), n] as [number, number]).sort((x, y) => y[0] - x[0]);
   const groups: { j: number; n: number }[] = [];
   for (const [j, n] of ps) {
@@ -194,12 +207,19 @@ export function multiplet(partners: [number, number][], merge = 1.0, min = 1.7):
     if (g) { g.j = (g.j * g.n + j * n) / (g.n + n); g.n += n; } else groups.push({ j, n });
   }
   const L = ['', 'd', 't', 'q', 'p', 'sext', 'sept', 'oct', 'non'];
-  if (!groups.length) return { mult: 's', j: [] };
-  if (groups.length > 3 || groups.some((x) => x.n >= L.length)) return { mult: 'm', j: groups.map((x) => +x.j.toFixed(1)) };
-  return { mult: groups.map((x) => L[x.n]).join(''), j: groups.map((x) => +x.j.toFixed(1)) };
+  // how far the lines reach either side of the centre, Hz: half of each J times its partners
+  const reach = groups.reduce((t, x) => t + x.j * x.n, 0) / 2;
+  if (!groups.length) return { mult: 's', j: [], reach };
+  if (groups.length > 3 || groups.some((x) => x.n >= L.length)) return { mult: 'm', j: groups.map((x) => +x.j.toFixed(1)), reach };
+  return { mult: groups.map((x) => L[x.n]).join(''), j: groups.map((x) => +x.j.toFixed(1)), reach };
 }
 
-export interface ProtonGroup { atoms: number[]; shift: number; n: number; mult: string; j: number[] }
+export interface ProtonGroup {
+  atoms: number[]; shift: number; n: number; mult: string; j: number[];
+  /** How far the lines reach either side of the shift, in Hz. Starts with the first-order
+   *  coupling width and includes the shift offset when the simulator resolves a proton pair. */
+  reach?: number;
+}
 
 /**
  * How many protons on `other` a coupling stands for. A terminal =CH2 gives two couplings to the
@@ -212,30 +232,59 @@ export function partnerCount(g: JGraph, c: Coupling, other: number): number {
   return g.atoms[other].h;
 }
 
+/**
+ * The (J, number of partners) pairs that split the protons of atom `rep`, whose equivalent atoms
+ * are `same`. `only`: for one proton of a terminal =CH2, the one coupling across the double bond
+ * it has ('trans' or 'cis'), the other left out.
+ */
+export function protonPartners(g: JGraph, cs: Coupling[], rep: number, same: Set<number>, only?: 'cis' | 'trans'): [number, number][] {
+  const partners: [number, number][] = [];
+  for (const c of cs) {
+    if (c.a !== rep && c.b !== rep) continue;
+    const other = c.a === rep ? c.b : c.a;
+    if (other === rep) { partners.push([c.j, 1]); continue; } // geminal / vinyl pair partner
+    if (same.has(other) && g.atoms[other].el !== 'F') continue; // equivalent protons do not split each other
+    if (only && (c.kind === 'cis' || c.kind === 'trans') && c.kind !== only) continue;
+    partners.push([c.j, partnerCount(g, c, other)]);
+  }
+  return partners;
+}
+
+/** A terminal =CH2 at atom i: two protons, one trans and one cis to an H across the double bond
+ *  that is not one of its own equivalent protons (`same`; ethylene's four are one group). */
+export function isVinylCH2(g: JGraph, cs: Coupling[], i: number, same: Set<number> = new Set([i])): boolean {
+  if (g.atoms[i].h !== 2) return false;
+  const kinds = new Set(cs.filter((c) => (c.a === i) !== (c.b === i) && (c.kind === 'cis' || c.kind === 'trans') && !same.has(c.a === i ? c.b : c.a)).map((c) => c.kind));
+  return kinds.size === 2;
+}
+
 /** Proton groups (hydrogens on atoms with the same environment code are equivalent) with their
- *  predicted first-order multiplets. shifts: predicted 1H shift per heavy atom (NaN when none). */
+ *  predicted first-order multiplets. shifts: predicted 1H shift per heavy atom (NaN when none).
+ *  A terminal =CH2 is two protons with different multiplets (one has the trans coupling, the other
+ *  the cis one), so while they share one shift its group is an 'm' (its two protons are split
+ *  apart in the NMR table when a gap between them is predicted). */
 export function protonGroups(g: JGraph, shifts: number[], codes: string[]): ProtonGroup[] {
   const cs = predictCouplings(g);
   const cls = new Map<string, number[]>();
+  // (atoms alike but for the isotopes near them are not one group: FCC[18F])
+  const keys = groupKeys(g as EnvGraph, codes);
   g.atoms.forEach((a, i) => {
     if (!a.h || Number.isNaN(shifts[i])) return;
-    const k = codes[i];
+    const k = keys[i];
     if (!cls.has(k)) cls.set(k, []);
     cls.get(k)!.push(i);
   });
   const out: ProtonGroup[] = [];
   for (const atoms of cls.values()) {
     const rep = atoms[0], same = new Set(atoms);
-    const partners: [number, number][] = [];
-    for (const c of cs) {
-      if (c.a !== rep && c.b !== rep) continue;
-      const other = c.a === rep ? c.b : c.a;
-      if (other === rep) { partners.push([c.j, 1]); continue; } // geminal / vinyl pair partner
-      if (same.has(other) && g.atoms[other].el !== 'F') continue; // equivalent protons do not split each other
-      partners.push([c.j, partnerCount(g, c, other)]);
+    const shift = atoms.reduce((t, i) => t + shifts[i], 0) / atoms.length, n = atoms.reduce((t, i) => t + g.atoms[i].h, 0);
+    if (isVinylCH2(g, cs, rep, same)) {
+      const own = (['trans', 'cis'] as const).map((k) => multiplet(protonPartners(g, cs, rep, same, k), MULT_OPTS.merge, MULT_OPTS.min));
+      out.push({ atoms, shift, n, mult: 'm', j: [], reach: Math.max(...own.map((m) => m.reach)) });
+      continue;
     }
-    const m = multiplet(partners, MULT_OPTS.merge, MULT_OPTS.min);
-    out.push({ atoms, shift: atoms.reduce((t, i) => t + shifts[i], 0) / atoms.length, n: atoms.reduce((t, i) => t + g.atoms[i].h, 0), mult: m.mult, j: m.j });
+    const m = multiplet(protonPartners(g, cs, rep, same), MULT_OPTS.merge, MULT_OPTS.min);
+    out.push({ atoms, shift, n, mult: m.mult, j: m.j, reach: m.reach });
   }
   return out;
 }

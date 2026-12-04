@@ -10,7 +10,7 @@
 // eaLnBrk...), algn="dist", the bullet's colour and size, and its level and margins as read.
 
 import { elementXml } from './kept-parts';
-import { kid, kids } from './ooxml';
+import { kid, kids, emuOf } from './ooxml';
 import { turnAbout } from '../geom';
 import type { Caption, ParaStyle, TextRun } from '../model';
 
@@ -45,6 +45,43 @@ export interface RunKept {
 const RUN_ATTRS = new Set(['lang', 'sz', 'b', 'i', 'u', 'strike', 'cap', 'spc', 'kern', 'baseline', 'dirty', 'err', 'smtClean']);
 const FILLS = new Set(['gradFill', 'pattFill', 'blipFill', 'grpFill']);
 const xmlOf = (el: Element) => elementXml(el).replace(/ xmlns:a="[^"]*"/g, '');
+
+const NS_DML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+
+/**
+ * An element as written with DrawingML's usual prefix, a:, whatever prefix the file gave it (an
+ * element in another namespace is kept as written): the writer's tests and changes look for a:.
+ */
+function xmlAsA(el: Element): string {
+  if (el.namespaceURI !== NS_DML) return elementXml(el);
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const attrs = Array.from(el.attributes).filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:')).map((a) => ` ${a.name}="${esc(a.value)}"`).join('');
+  const inner = Array.from(el.childNodes).map((n) => (n.nodeType === 1 ? xmlAsA(n as Element) : n.nodeType === 3 ? esc(n.textContent ?? '').replace(/>/g, '&gt;') : '')).join('');
+  return inner ? `<a:${el.localName}${attrs}>${inner}</a:${el.localName}>` : `<a:${el.localName}${attrs}/>`;
+}
+
+/**
+ * A kept frame's a:xfrm in the one form the writer reads and moves (attributes in this order, in
+ * whole EMU), from one kept by an earlier version as the file had it; unchanged when it can't be read.
+ */
+export function canonicalXfrm(xf: string): string {
+  const head = /^<(?:[\w.-]+:)?xfrm\b([^>]*?)\/?>/.exec(xf)?.[1] ?? '';
+  const off = /<(?:[\w.-]+:)?off\b([^>]*)>/.exec(xf)?.[1], ext = /<(?:[\w.-]+:)?ext\b([^>]*)>/.exec(xf)?.[1];
+  if (off === undefined || ext === undefined) return xf;
+  const pick = (attrs: string, re: RegExp) => re.exec(attrs)?.[1] ?? null;
+  const n = (v: string | null) => (v === null ? NaN : emuOf(v));
+  const x = n(pick(off, /\bx="([^"]*)"/)), y = n(pick(off, /\by="([^"]*)"/)), cx = n(pick(ext, /\bcx="([^"]*)"/)), cy = n(pick(ext, /\bcy="([^"]*)"/));
+  if (![x, y, cx, cy].every(Number.isFinite)) return xf;
+  const rot = Math.round(Number(pick(head, /\brot="([^"]*)"/) ?? 0)) || 0;
+  const on = (re: RegExp) => ['1', 'true'].includes(pick(head, re) ?? '');
+  return xfrmXml(x, y, cx, cy, rot, on(/\bflipH="([^"]*)"/), on(/\bflipV="([^"]*)"/));
+}
+
+const xfrmXml = (x: number, y: number, cx: number, cy: number, rot: number, flipH: boolean, flipV: boolean) =>
+  `<a:xfrm${rot ? ` rot="${rot}"` : ''}${flipH ? ' flipH="1"' : ''}${flipV ? ' flipV="1"' : ''}><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.max(0, Math.round(cx))}" cy="${Math.max(0, Math.round(cy))}"/></a:xfrm>`;
+const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+/** Whether an element or one inside it names another part by relationship id (r:embed, r:link, r:id). */
+const usesRels = (el: Element): boolean => [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => Array.from(e.attributes).some((a) => a.namespaceURI === NS_R));
 const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');
 
 /** What a run's own a:rPr has that isn't read here (null when nothing). */
@@ -60,6 +97,9 @@ export function readRunKept(rPr: Element | null): RunKept | null {
   let hasFill = false;
   for (const ch of kids(rPr)) {
     const n = ch.localName;
+    // (XML naming another part, a picture fill's picture, is not kept: its relationship id is the
+    // slide's it was read from, and would name nothing, or something else, where it is written)
+    if (usesRels(ch)) { if (FILLS.has(n)) hasFill = true; continue; }
     if (FILLS.has(n)) { k.fill = xmlOf(ch); hasFill = true; } else if (n === 'solidFill' || n === 'noFill') hasFill = true;
     else if (n === 'effectLst' || n === 'effectDag') k.fx = xmlOf(ch);
     else if (n === 'uLnTx' || n === 'uLn' || n === 'uFillTx' || n === 'uFill') k.ul = (k.ul ?? '') + xmlOf(ch);
@@ -159,7 +199,13 @@ export function readParaKept(pPr: Element | null, list: boolean): ParaKept | nul
   const bu = kids(pPr).filter((c) => /^bu(Clr|ClrTx|SzPct|SzPts|SzTx)$/.test(c.localName)).map(xmlOf).join('');
   if (bu) k.bu = bu;
   const marL = pPr.getAttribute('marL'), indent = pPr.getAttribute('indent');
-  if (marL !== null) { k.marL = marL; if (indent !== null) k.indent = indent; }
+  // (each kept on its own: a first-line indent may be set with no left margin)
+  // (whole numbers only, ST_Coordinate32 / ST_TextMargin: anything else would go into the attribute as it is)
+  const whole = (v: string | null) => v !== null && /^-?\d{1,11}$/.test(v);
+  if (whole(marL)) k.marL = marL!;
+  // (a list item's hanging indent only with its own margin: the writer works out the margin, which
+  // must hold the marker)
+  if (whole(indent) && (marL !== null || !list)) k.indent = indent!;
   return Object.keys(k).length ? k : null;
 }
 
@@ -202,6 +248,9 @@ interface FrameKept {
   rot: number | null;
   /** The text as read (`textSig`), to tell when a box that grows with its text must be fitted to it again. */
   t?: string;
+  /** The text's columns and the space between them as read (left out in frames kept before they were). */
+  cols?: number | null;
+  colGap?: number | null;
 }
 
 /**
@@ -220,6 +269,14 @@ export function textSig(c: Pick<Caption, 'runs' | 'paras'>): string {
   return JSON.stringify([parts.filter((x) => x[0] !== ''), paras]);
 }
 
+/** A bodyPr with the caption's columns (numCol, spcCol: 21.1.2.1.1) in place of those it had. */
+function withColumns(bp: string, c: Pick<Caption, 'cols' | 'colGap' | 'wrap'>, emu: (pt: number) => number): string {
+  // (columns only in a box that wraps, as the writer writes them afresh; one column said outright, since a
+  // placeholder would otherwise take its layout's columns again)
+  const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${Math.round(emu(c.colGap))}"` : ''}` : ' numCol="1"';
+  return bp.replace(/^<a:bodyPr\b([^>]*?)(\/?)>/, (_, at: string, end: string) => `<a:bodyPr${at.replace(/\s(?:numCol|spcCol)="[^"]*"/g, '')}${cols}${end}>`);
+}
+
 /**
  * Where a text box's kept frame (keptFrame) was on the slide when read, in points, and where its
  * text was then (`tx`, `ty`: the frame moves with the text, frameNow); null without one.
@@ -228,7 +285,7 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
   if (!pbox) return null;
   let k: FrameKept;
   try { k = JSON.parse(pbox) as FrameKept; } catch { return null; }
-  const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(k.xf ?? '');
+  const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(canonicalXfrm(k.xf ?? ''));
   if (!m) return null;
   const [x, y, w, h] = m.slice(1).map((v) => Number(v) / 12700);
   return { x, y, w, h, tx: k.x, ty: k.y, wrap: k.wrap, boxH: k.boxH };
@@ -242,19 +299,20 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
 export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number; sy: number; tx: number; ty: number }): string | null {
   const xf = kid(kid(sp, 'spPr'), 'xfrm'), bp = kid(kid(sp, 'txBody'), 'bodyPr');
   if (!xf || !bp || !kid(xf, 'off') || !kid(xf, 'ext')) return null;
-  let frame = xf;
+  // (written out afresh in the one form the writer reads and moves, whatever the file's own:
+  // attributes in another order, another prefix for DrawingML, a length in inches; coordinators #231)
+  const EMU = 12700;
+  const off = kid(xf, 'off')!, ext = kid(xf, 'ext')!;
+  const n = (e: Element, a: string) => emuOf(e.getAttribute(a)) || 0;
+  let [x, y, cx, cy] = [n(off, 'x'), n(off, 'y'), n(ext, 'cx'), n(ext, 'cy')];
   if (t && (t.sx !== 1 || t.sy !== 1 || t.tx !== 0 || t.ty !== 0)) {
-    // (a copy, its off and ext through the groups: the file's own elements stay as read)
-    const EMU = 12700;
-    frame = xf.cloneNode(true) as Element;
-    const off = kid(frame, 'off')!, ext = kid(frame, 'ext')!;
-    const n = (e: Element, a: string) => Number(e.getAttribute(a) ?? 0) || 0;
-    off.setAttribute('x', String(Math.round(t.tx * EMU + t.sx * n(off, 'x'))));
-    off.setAttribute('y', String(Math.round(t.ty * EMU + t.sy * n(off, 'y'))));
-    ext.setAttribute('cx', String(Math.round(t.sx * n(ext, 'cx'))));
-    ext.setAttribute('cy', String(Math.round(t.sy * n(ext, 'cy'))));
+    // (through the groups it is in)
+    [x, y, cx, cy] = [t.tx * EMU + t.sx * x, t.ty * EMU + t.sy * y, t.sx * cx, t.sy * cy];
   }
-  const k: FrameKept = { xf: xmlOf(frame), bp: xmlOf(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c) };
+  const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
+  const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
+  // (its bodyPr with a: too, so a box that grows with its text, a:spAutoFit, is still found to)
+  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null };
   return JSON.stringify(k);
 }
 
@@ -289,10 +347,13 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   // (a move under a hundredth of a point is the rounding of where the text was saved, read back: none)
   const still = (d: number) => (Math.abs(d) < 0.01 ? 0 : d);
   const dx = still(c.x - k.x), dy = still(c.y - k.y);
-  let xfrm = k.xf.replace(/<a:off x="(-?\d+)" y="(-?\d+)"/, (_, x: string, y: string) => `<a:off x="${Number(x) + emu(dx)}" y="${Number(y) + emu(dy)}"`);
+  // (a frame kept by an earlier version as the file had it: in the form read here first)
+  let xfrm = canonicalXfrm(k.xf).replace(/<a:off x="(-?\d+)" y="(-?\d+)"/, (_, x: string, y: string) => `<a:off x="${Number(x) + emu(dx)}" y="${Number(y) + emu(dy)}"`);
   const resized = !near(c.wrap, k.wrap) || !near(c.boxH, k.boxH);
   // (a box that didn't wrap, or now doesn't: made afresh)
   if (resized && (k.wrap === null || c.wrap === undefined)) return null;
+  // (columns changed here: the kept bodyPr says so, its other settings as read)
+  if (k.cols !== undefined && ((c.cols ?? null) !== k.cols || (c.colGap ?? null) !== (k.colGap ?? null))) k = { ...k, bp: withColumns(k.bp, c, emu) };
   const autoFit = /<a:spAutoFit\/>/.test(k.bp);
   const refit = !!fit && autoFit && k.t !== undefined && k.t !== textSig(c);
   if (!resized && !refit) return { xfrm, bodyPr: k.bp, dx, dy };

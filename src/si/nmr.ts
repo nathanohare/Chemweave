@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------- solvents
 import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
+import { compactMultiplicity, peakCount } from '../chem/nmr/peak-details';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
 export const SOLVENT_NAMES: Record<string, string[]> = {
@@ -97,11 +98,11 @@ export interface Peak {
   /** What was in the brackets: "m, 5H" / "d, J = 8.3 Hz, 1H" / "2C". */
   details: string;
 }
-export const multiplicity = (p: Peak): string => (p.details ? p.details.split(',')[0].trim().toLowerCase() : '');
-export function integration(p: Peak): number | null {
-  const m = /(\d+(?:\.\d+)?)\s*H\b/.exec(p.details);
-  return m ? Number(m[1]) : null;
-}
+export const multiplicity = (p: Peak): string => {
+  const first = p.details.split(',')[0].trim();
+  return (compactMultiplicity(first) || first).toLowerCase();
+};
+export const integration = (p: Peak): number | null => peakCount(p.details, 'H');
 
 const num = (t: string): number => Number(t.replace('−', '-'));
 
@@ -131,7 +132,7 @@ export function peaks(text: string): Peak[] {
   const data = dataPart(text);
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
+  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   let pos = 0;
   for (;;) {
     pattern.lastIndex = pos;

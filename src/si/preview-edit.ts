@@ -4,10 +4,11 @@
 //
 // The text a field prints is its stored value, formatted: subscripts and superscripts, en
 // dashes in ranges, markup taken out, words the program adds around it. The two are lined up
-// character by character (a diff), so a change to the printed text is made at the same place in
-// the stored value; a change that touches only what the program added is refused.
+// character by character (a diff, of the stored value with its markers taken out), so a change
+// to the printed text is made at the same place in the stored value; a change that touches only
+// what the program added is refused.
 
-import { escapeMarkupLines, startsMarker } from './markup';
+import { escapeMarkupLines, markerLength, plainWithPlaces, startsMarker } from './markup';
 import { editableSrc, parseSrc, type SourceSpan } from './source-map';
 
 /** What an edit of the preview's text at [start, end) is. */
@@ -87,6 +88,9 @@ function gapIn(spans: readonly SourceSpan[], start: number, end: number, joins?:
   return false;
 }
 
+/** The most changes (characters taken out and put in) in the middle of a text that are lined up one by one. */
+const LINE_UP_MOST = 2000;
+
 /**
  * A diff of `a` and `b` (Myers, O((n+m)·d)): for each character of `b`, the character of `a` it
  * is (-1 for one only in `b`). A run of characters taken out of `a` next to a run put in `b` is
@@ -94,6 +98,11 @@ function gapIn(spans: readonly SourceSpan[], start: number, end: number, joins?:
  * letter capitalized), so they still line up.
  */
 export function lineUp(a: string, b: string): number[] {
+  return lineUpMiddle(a, b).map;
+}
+
+/** `lineUp`, and, when the middle was too different to line up, the stretch [from, to) of `b` that was left. */
+function lineUpMiddle(a: string, b: string): { map: number[]; gaveUp: [number, number] | null } {
   const out = new Array<number>(b.length).fill(-1);
   // (what is the same at both ends lines up as it is: the diff is of the middle)
   let pre = 0;
@@ -102,14 +111,15 @@ export function lineUp(a: string, b: string): number[] {
   while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) { out[b.length - 1 - suf] = a.length - 1 - suf; suf++; }
   const A = a.slice(pre, a.length - suf), B = b.slice(pre, b.length - suf);
   const n = A.length, m = B.length;
-  if (!n || !m) return out;
+  if (!n || !m) return { map: out, gaveUp: null };
   const max = n + m, off = max + 1;
   const V = new Int32Array(2 * max + 3);
   V[off + 1] = 0;
   // each round's values before it (only the diagonals it can reach), to walk back
   const trace: { lo: number; v: Int32Array }[] = [];
   let D = -1;
-  for (let d = 0; d <= max && D < 0; d++) {
+  // (an edit past LINE_UP_MOST changes is a rewrite of the middle: it is not lined up, rather than held in memory round by round)
+  for (let d = 0; d <= Math.min(max, LINE_UP_MOST) && D < 0; d++) {
     trace.push({ lo: -d - 1, v: V.slice(off - d - 1, off + d + 2) });
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && V[off + k - 1] < V[off + k + 1]) ? V[off + k + 1] : V[off + k - 1] + 1;
@@ -119,6 +129,7 @@ export function lineUp(a: string, b: string): number[] {
       if (x >= n && y >= m) { D = d; break; }
     }
   }
+  if (D < 0) return { map: out, gaveUp: [pre, b.length - suf] };
   type Step = 0 | 1 | 2; // same, taken out of A, put in B
   const steps: Step[] = [];
   let x = n, y = m;
@@ -141,7 +152,20 @@ export function lineUp(a: string, b: string): number[] {
     while (s < steps.length && steps[s] !== 0) { if (steps[s] === 1) dels.push(i++); else ins.push(j++); s++; }
     for (let q = 0; q < ins.length && q < dels.length; q++) out[pre + ins[q]] = pre + dels[q];
   }
-  return out;
+  return { map: out, gaveUp: null };
+}
+
+/**
+ * For each character of a field's `printed` text, the character of the stored value `raw` it is
+ * (-1: one the program added). A markup value is lined up without its markers (found in one
+ * pass), so a long field with a great deal of formatting is lined up as one without; `gaveUp`
+ * is the stretch of `printed` that was too different from the stored text to be lined up.
+ */
+function lineUpStored(raw: string, printed: string, markup: boolean): { map: number[]; gaveUp: [number, number] | null } {
+  if (!markup) return lineUpMiddle(raw, printed);
+  const { plain, at } = plainWithPlaces(raw);
+  const { map, gaveUp } = lineUpMiddle(plain, printed);
+  return { map: map.map((j) => (j < 0 ? -1 : at[j])), gaveUp };
 }
 
 /** The printed text of a source: its spans' text in order, a paragraph's end between spans of different paragraphs. */
@@ -168,17 +192,28 @@ export function printedOf(text: string, spans: readonly SourceSpan[], src: strin
  * program added (they aren't in the stored value).
  */
 export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: boolean): string | null {
-  const map = lineUp(raw, printed);
+  const { map, gaveUp } = lineUpStored(raw, printed, markup);
   // every printed character changed must be one of the stored value's
   for (let i = pa; i < pb; i++) if (map[i] < 0) return null;
+  // (a place in text that is mostly rewritten is not known: refused, rather than put somewhere near it)
+  // (at the stretch's far end the character after is known: it goes before that one, not after the character before)
+  const atFarEnd = pb <= pa && !!gaveUp && gaveUp[0] < pa && pa === gaveUp[1];
+  if (pb <= pa && gaveUp && gaveUp[0] < pa && pa < gaveUp[1]) return null;
+  if (atFarEnd && !(pa < printed.length && map[pa] >= 0)) return null;
   let ra: number;
+  // (typing at a paragraph's start: where that paragraph starts in the stored text; -1 otherwise)
+  let paraStart = -1;
   if (pb > pa) ra = map[pa];
+  else if (atFarEnd) ra = map[pa];
   else {
     // typing at a place: after the stored character before it, or before the one after it
     let i = pa - 1;
     while (i >= 0 && map[i] < 0) i--;
-    if (i >= 0) ra = map[i] + 1;
-    else {
+    if (i >= 0) {
+      ra = map[i] + 1;
+      if (raw[map[i]] === '\n') paraStart = ra;
+    } else {
+      paraStart = 0;
       let k = pa;
       while (k < printed.length && map[k] < 0) k++;
       ra = k < printed.length ? map[k] : raw.length;
@@ -194,6 +229,24 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
     if (insert) rb = ra;
     else if (rb - 1 > ra && raw[rb - 1] === '\\' && !escapedAt(raw, rb - 1)) rb--;
   }
+  // Typing at the start of a heading's or a captioned object's text (its "# " or "!figure{…} " is
+  // not printed) goes after its marker, before the character after the place, as at the first
+  // paragraph; what is typed up to a paragraph mark goes before the marker, so Enter there leaves
+  // the heading a heading.
+  if (markup && paraStart >= 0 && rb <= ra) {
+    const end = raw.indexOf('\n', paraStart);
+    const line = raw.slice(paraStart, end < 0 ? raw.length : end);
+    const len = markerLength(line);
+    if (len > 0 && ra <= paraStart + line.length) {
+      let k = pa;
+      while (k < printed.length && map[k] < 0) k++;
+      let into = k < printed.length && map[k] >= paraStart + len && map[k] <= paraStart + line.length ? map[k] : paraStart + len;
+      if (into > paraStart + len && raw[into - 1] === '\\' && !escapedAt(raw, into - 1)) into--;
+      const nl = typed.lastIndexOf('\n');
+      const head = nl >= 0 ? escapeMarkupLines(typed.slice(0, nl + 1), true) : '';
+      return raw.slice(0, paraStart) + head + raw.slice(paraStart, into) + escapeMarkupLines(typed.slice(nl + 1), false) + raw.slice(into);
+    }
+  }
   // (a "#" or "!figure{" typed at a paragraph's start stays text, not a heading or an object; so
   // does one already after the place that the typed text's last paragraph mark puts at a paragraph
   // start, unless it was at one already: Enter at a heading's start leaves it a heading)
@@ -206,10 +259,13 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
   // the markers in what is taken out stay (a selection from inside a subscript to after it
   // leaves the subscript closed); the typed text goes before them, in the look of the first
   // character taken out; formatting left empty goes
-  const kept = markersIn(raw.slice(ra, rb));
-  let out = raw.slice(0, ra) + put + kept + raw.slice(rb);
-  const lo = Math.max(0, ra - 3);
-  let hi = ra + put.length + kept.length + 3;
+  let kept = markersIn(raw.slice(ra, rb));
+  let [a, b] = [ra, rb];
+  const joined = joinToggles(raw, ra, rb, put === '');
+  if (joined) [a, b, kept] = joined;
+  let out = raw.slice(0, a) + put + kept + raw.slice(b);
+  const lo = Math.max(0, a - 3);
+  let hi = a + put.length + kept.length + 3;
   for (let again = true; again;) {
     again = false;
     for (const e of EMPTY) {
@@ -243,6 +299,73 @@ function insideLink(raw: string, ra: number, rb: number): boolean {
     if ((a < ra && ra < b) || (a < rb && rb < b)) return true;
   }
   return false;
+}
+
+/** A bold, italic or underline marker (each turns its look on or off), or another (a superscript's, a link), of stored markup: where it is. */
+type Marker = { start: number; end: number; kind: '**' | '*' | '__' | 'other' };
+
+/** The markers of stored markup as parseLine reads them (a paragraph's own marker and escaped characters aside). */
+function markerTokens(raw: string): Marker[] {
+  const out: Marker[] = [];
+  let base = 0;
+  for (const line of raw.split('\n')) {
+    let i = markerLength(line), valign = false;
+    while (i < line.length) {
+      const ch = line[i], nxt = line[i + 1] ?? '';
+      const at = base + i;
+      if (ch === '\\' && nxt) { i += 2; continue; }
+      if (ch === '@') {
+        LINK_AT.lastIndex = i;
+        const m = LINK_AT.exec(line);
+        if (m) { out.push({ start: at, end: at + m[0].length, kind: 'other' }); i += m[0].length; continue; }
+      }
+      if ((ch === '_' && nxt === '_') || (ch === '*' && nxt === '*')) { out.push({ start: at, end: at + 2, kind: ch === '*' ? '**' : '__' }); i += 2; }
+      else if (ch === '*') { out.push({ start: at, end: at + 1, kind: '*' }); i += 1; }
+      else if ((ch === '^' || ch === '_') && nxt === '{' && !valign) { out.push({ start: at, end: at + 2, kind: 'other' }); valign = true; i += 2; }
+      else if (ch === '}' && valign) { out.push({ start: at, end: at + 1, kind: 'other' }); valign = false; i += 1; }
+      else i += 1;
+    }
+    base += line.length + 1;
+  }
+  return out;
+}
+
+/**
+ * Bold, italic and underline markers that an edit taking out [ra, rb) would put side by side
+ * with two of one kind among them ("The *quick* fox" without "quick" leaves "**", read as bold;
+ * "*a* *b*" without the space, "*a**b*"): [from, to) of the stored text replaced and the markers
+ * that take their place, each kind once if it was there an odd number of times (turning a look
+ * on and off again is nothing). The markers before the place count only when nothing is typed
+ * there. Null when there are no two of a kind, or a superscript's or subscript's marker is among
+ * them (left to the edit as it is).
+ */
+function joinToggles(raw: string, ra: number, rb: number, withBefore: boolean): [number, number, string] | null {
+  const toks = markerTokens(raw);
+  let from = ra, to = rb;
+  const count = { '**': 0, '*': 0, '__': 0 };
+  for (const t of toks) {
+    if (t.start >= ra && t.end <= rb) {
+      if (t.kind === 'other') { if (!raw.startsWith('@', t.start)) return null; }     // (a link taken out goes with the text)
+      else count[t.kind]++;
+    }
+  }
+  if (withBefore) {
+    for (let j = toks.length - 1; j >= 0; j--) {
+      const t = toks[j];
+      if (t.end > from) continue;
+      if (t.end < from || t.kind === 'other') break;
+      count[t.kind]++;
+      from = t.start;
+    }
+  }
+  for (const t of toks) {
+    if (t.start < to) continue;
+    if (t.start > to || t.kind === 'other') break;
+    count[t.kind]++;
+    to = t.end;
+  }
+  if (count['**'] < 2 && count['*'] < 2 && count['__'] < 2) return null;
+  return [from, to, (count['**'] % 2 ? '**' : '') + (count['*'] % 2 ? '*' : '') + (count['__'] % 2 ? '__' : '')];
 }
 
 /** Formatting with nothing in it, taken out after an edit. */

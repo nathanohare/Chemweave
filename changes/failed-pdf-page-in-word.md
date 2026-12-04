@@ -1,0 +1,1 @@
+Fixed: Document: a PDF page that could not be drawn now keeps its "could not be drawn" box when the document is saved as a Word (.docx), OpenDocument (.odt) or Rich Text (.rtf) file, instead of being left out.

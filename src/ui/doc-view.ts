@@ -4,7 +4,7 @@
 // fonts' published widths, so what is on screen is what prints.
 
 import type { Rect } from '../geom';
-import { PAGE_GAP, type DocLayout, type PageBox, type PlacedObject } from '../document/doc-layout';
+import { PAGE_GAP, mathsIn, type DocLayout, type PageBox, type PlacedObject } from '../document/doc-layout';
 import { SHEET_MARGIN, breaksIn, continuous, outlineMarks, type DocViewKind } from '../document/doc-views';
 import type { LaidLine } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
@@ -396,6 +396,15 @@ export class DocView {
     return { x: vx - pos.x, y: vy - pos.y + best.top };
   }
 
+  /** How far across page `page` (points) a point on screen is, though it may be nearer another page (pages side by side). */
+  xOnPage(clientX: number, page: PageBox): number {
+    const r = this.scroller.getBoundingClientRect();
+    const vx = (clientX - r.left + this.scroller.scrollLeft - this.ox) / this.zoom;
+    const lay = this.layout;
+    if (!lay || this.hiding || this.endless || (!this.sideways && this.perRow === 1)) return vx;
+    return vx - this.place(page, lay).x;
+  }
+
   /**
    * Whether a point on screen (client coordinates) is on a page drawn (or, in the views without
    * pages, on the white sheet), not on the grey round the pages: the I-beam is shown only there,
@@ -767,7 +776,11 @@ export class DocView {
       if (o) {
         onPageOf(o);
         ctx.fillStyle = SELECTION;
-        for (const r of ov.editing.selection) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+        for (const r of ov.editing.selection) {
+          // (a table's first object is on its first page: each line of a cell's selection is on the page it lies on, as the caret is)
+          if (ov.editing.cell) at(this.pageAt(lay, r.y1));
+          ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+        }
       }
       if (o && !ov.editing.cell) {
         ctx.strokeStyle = OBJECT_FRAME;
@@ -1036,7 +1049,10 @@ export class DocView {
     }
     if (obj.kind === 'note') {
       const n = lay.notes.get(o.id);
-      if (n) drawLayout(ctx, n.lay, 0, 0);
+      if (n) {
+        drawLayout(ctx, n.lay, 0, 0);
+        for (const q of mathsIn(n.lay, lay.maths)) drawMath(ctx, q.m, q.x, q.y, q.m.family, q.m.color);
+      }
       return;
     }
     if (obj.kind === 'textbox') {

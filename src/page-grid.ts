@@ -228,7 +228,7 @@ export function atFirstPage<T>(doc: Doc, fn: () => T): T {
   if (!p || doc.editing) return fn();
   const e = pageExtent(p, doc.bounds()), d = originShift(p, e);
   if (!d.x && !d.y) return fn();
-  const was = p.walls, across = p.across, down = p.down;
+  const was = p.walls, across = p.across, down = p.down, version = doc.version;
   // (the pages before the first are counted in, so none are lost)
   const n = pageCount(e);
   p.across = Math.max(across ?? 1, n.across);
@@ -243,6 +243,8 @@ export function atFirstPage<T>(doc: Doc, fn: () => T): T {
     if (was) p.walls = was; else delete p.walls;
     if (across === undefined) delete p.across; else p.across = across;
     if (down === undefined) delete p.down; else p.down = down;
+    // the drawing is as it was, so it is not a change: saving it leaves it saved, not "unsaved changes" again
+    doc.restoreVersion(version);
   }
 }
 

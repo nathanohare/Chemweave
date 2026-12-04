@@ -23,8 +23,10 @@ export interface IsotopeTableOptions {
   sheet: string;
   /** Top-left cell of the table. */
   at: { row: number; col: number };
-  /** The compound as a formula argument: $B$2, Sheet1!$B$2, or "C10H12N2O" in quotes. */
+  /** The compound as a formula argument: $B$2 or Sheet1!$B$2; empty when the table's own Compound cell holds it (typed there), so the peaks follow that cell. */
   source: string;
+  /** Style of the Compound cell (default: shown as a chemical formula). */
+  compoundStyle?: CellStyle;
   /** What to show beside "Compound": a formula such as =FORMULA($B$2), or text. */
   compound: string;
   ion: string;
@@ -50,9 +52,11 @@ export function isotopeTable(o: IsotopeTableOptions): { cells: TableCell[]; widt
   const head: CellStyle = { bold: true, borders: { bottom: { style: 'thin', color: '#000000' } } };
   const letters = (c: number) => colName(c0 + c);
   const ionCell = `$${letters(1)}$${r0 + 2}`;
+  // (the table's own Compound cell, when the compound was typed into it)
+  const src = o.source || `$${letters(1)}$${r0 + 1}`;
 
   put(0, 0, 'Compound', bold);
-  put(0, 1, o.compound, { chem: true });
+  put(0, 1, o.compound, o.compoundStyle ?? { chem: true });
   put(1, 0, 'Ion', bold);
   put(1, 1, o.ion);
 
@@ -64,8 +68,8 @@ export function isotopeTable(o: IsotopeTableOptions): { cells: TableCell[]; widt
   o.peaks.forEach((k, j) => {
     const r = H + 1 + j, row = r0 + r + 1;
     put(r, 0, peakName(k));
-    put(r, 1, `=ISOMZ(${o.source},${ionCell},${k})`, { numFmt: '0.0000' });
-    put(r, 2, `=ISOABUND(${o.source},${ionCell},${k})`, { numFmt: '0.0' });
+    put(r, 1, `=ISOMZ(${src},${ionCell},${k})`, { numFmt: '0.0000' });
+    put(r, 2, `=ISOABUND(${src},${ionCell},${k})`, { numFmt: '0.0' });
     if (o.found) put(r, 5, `=IF(OR(${col(3)}${row}="",${col(1)}${row}=""),"",(${col(3)}${row}-${col(1)}${row})/${col(1)}${row}*1000000)`, { numFmt: '0.0' });
     if (o.found) { put(r, 3, '', { numFmt: '0.0000' }); put(r, 4, '', { numFmt: '0.0' }); }
     if (mirror) put(r, 6, `=IF(${col(2)}${row}="","",-${col(2)}${row})`, { numFmt: '0.0', color: '#808080' });

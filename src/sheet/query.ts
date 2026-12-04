@@ -9,10 +9,10 @@ import { readDateTime } from './dates';
 import { parseDelimited } from './csv';
 
 /** What a column holds, as Power Query's data types (any: left as it came). */
-export type ColType = 'any' | 'text' | 'number' | 'whole' | 'percent' | 'date' | 'logical';
+export type ColType = 'any' | 'text' | 'number' | 'whole' | 'percent' | 'date' | 'datetime' | 'logical';
 
 export const TYPE_NAMES: Record<ColType, string> = {
-  any: 'Any', text: 'Text', number: 'Decimal Number', whole: 'Whole Number', percent: 'Percentage', date: 'Date', logical: 'True/False',
+  any: 'Any', text: 'Text', number: 'Decimal Number', whole: 'Whole Number', percent: 'Percentage', date: 'Date', datetime: 'Date/Time', logical: 'True/False',
 };
 
 /** A table of data as the steps see it: named columns, each with a type, and rows of values. */
@@ -65,6 +65,8 @@ export interface Query {
   refreshed?: string;
   /** The columns it last loaded into its table: the table's other columns were added by hand, and a refresh keeps them. */
   loaded?: string[];
+  /** The date and percentage columns whose number format the last load set: a refresh takes that format off a column that is no longer one, and leaves a format chosen by hand. */
+  formats?: { col: string; kind: 'date' | 'datetime' | 'percent' }[];
 }
 
 let nextQueryId = 1;
@@ -119,20 +121,24 @@ export function textTable(text: string, delimiter: string): QTable {
 function splitText(text: string, sep: string): string[][] {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   if (!sep) return text.split(/\r\n|\r|\n/).map((l) => [l]);
-  const lines = text.split(/\r\n|\r|\n/);
-  return lines.map((line) => {
-    const out: string[] = [];
-    let field = '', quoted = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (quoted) {
-        if (ch === '"') { if (line[i + 1] === '"') { field += '"'; i++; } else quoted = false; } else field += ch;
-      } else if (ch === '"' && field === '') quoted = true;
-      else if (line.startsWith(sep, i)) { out.push(field); field = ''; i += sep.length - 1; } else field += ch;
-    }
-    out.push(field);
-    return out;
-  });
+  // one pass over the whole text, so a quoted field can hold a line break
+  const rows: string[][] = [];
+  let row: string[] = [], field = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else quoted = false; } else field += ch;
+    } else if (ch === '"' && field === '') quoted = true;
+    else if (text.startsWith(sep, i)) { row.push(field); field = ''; i += sep.length - 1; }
+    else if (ch === '\r' || ch === '\n') {
+      row.push(field); rows.push(row);
+      row = []; field = '';
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+    } else field += ch;
+  }
+  row.push(field);
+  rows.push(row);
+  return rows;
 }
 
 /** Where tables of records are in some JSON: "" for the top level, else a path of keys (data.items). */
@@ -157,7 +163,8 @@ function atPath(data: unknown, path: string): unknown {
   if (!path) return data;
   let v = data;
   for (const k of path.split('.')) {
-    if (!v || typeof v !== 'object') return undefined;
+    // (an own key only: a path "constructor" is not the object's constructor)
+    if (!v || typeof v !== 'object' || !Object.prototype.hasOwnProperty.call(v, k)) return undefined;
     v = (v as Record<string, unknown>)[k];
   }
   return v;
@@ -242,7 +249,8 @@ export function htmlTables(html: string): { name: string; table: QTable }[] {
 
 /** Strings read as numbers, dates and so on where a whole column reads that way. */
 function withTypes(t: QTable): QTable {
-  const types: Record<string, ColType> = {};
+  // (no prototype, so a column named __proto__ or constructor is an ordinary key)
+  const types: Record<string, ColType> = Object.create(null);
   t.cols.forEach((c, i) => { types[c] = detectType(t.rows.map((r) => r[i])); });
   const got = runSteps(t, [{ op: 'changeType', types }]);
   return 'error' in got ? t : got.table;
@@ -269,12 +277,16 @@ export function detectType(values: Value[], typedOnly = false): ColType {
       if (up === 'TRUE' || up === 'FALSE') k = 'logical';
       else if (/^[+-]?(\d+(\.\d*)?|\.\d+)\s*%$/.test(s)) k = 'percent';
       else if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(s) && !/^[+-]?0\d/.test(s)) k = /[.eE]/.test(s) ? 'number' : 'whole';
-      else if (readDateTime(s, true) && /\d{4}|[A-Za-z]{3}/.test(s)) k = 'date';
-      else k = 'text';
+      else {
+        // a date with a time of day is a Date/Time, so the time is kept (#380)
+        const d = /\d{4}|[A-Za-z]{3}/.test(s) ? readDateTime(s, true) : null;
+        k = !d ? 'text' : d.value % 1 !== 0 || /\d:\d/.test(s) ? 'datetime' : 'date';
+      }
     }
     if (kind === null) kind = k;
     else if (kind !== k) {
       if ((kind === 'whole' && k === 'number') || (kind === 'number' && k === 'whole')) kind = 'number';
+      else if ((kind === 'date' && k === 'datetime') || (kind === 'datetime' && k === 'date')) kind = 'datetime';
       else return 'text';
     }
   }
@@ -317,6 +329,12 @@ export function convert(v: Value, type: ColType): Value {
       const d = readDateTime(v.trim());
       return d ? Math.floor(d.value) : bad();
     }
+    case 'datetime': {
+      if (typeof v === 'number') return v;
+      if (typeof v === 'boolean') return bad();
+      const d = readDateTime(v.trim());
+      return d ? d.value : bad();
+    }
   }
 }
 
@@ -351,7 +369,7 @@ export function firstSteps(raw: QTable, headed: boolean): QueryStep[] {
     const got = runSteps(raw, steps);
     if (!('error' in got)) t = got.table;
   }
-  const types: Record<string, ColType> = {};
+  const types: Record<string, ColType> = Object.create(null);
   t.cols.forEach((c, i) => {
     if (t.types[i] !== 'any') return;
     const k = detectType(t.rows.map((r) => r[i]));
@@ -414,16 +432,19 @@ function passes(v: Value, test: FilterTest, value: string | undefined, type: Col
     const r = test === 'begins' ? a.startsWith(b) : test === 'ends' ? a.endsWith(b) : a.includes(b);
     return test === 'notContains' ? !r : r;
   }
+  // a blank is not equal to anything typed (0 included), and is neither above nor below it
+  if (isBlank(v)) return test === 'notEquals' && want !== '';
   // compared as the column's type: 5 > 10 is false for numbers, true for text
   let w: Value = want;
   if (type !== 'text' && type !== 'any') {
     const c = convert(want, type);
-    if (!isError(c)) w = c;
+    // words that aren't a number (or date) can't equal one or be above or below it
+    if (isError(c)) return test === 'notEquals';
+    w = c;
   } else if (typeof v === 'number' || typeof v === 'boolean') {
     const t = readTyped(want);
     if (!t.formula && typeof t.value === typeof v) w = t.value;
   }
-  if (isBlank(v) && test !== 'notEquals') return false;
   const c = compareValues(v, w);
   switch (test) {
     case 'equals': return c === 0;
@@ -498,7 +519,9 @@ function applyStep(t: QTable, s: QueryStep): QTable {
         }
         return Array.from({ length: n }, (_, j) => (parts[j] === undefined || parts[j] === '' ? null : parts[j]));
       });
-      const names = uniqueNames([...t.cols.slice(0, i), ...Array.from({ length: n }, (_, j) => `${s.col}.${j + 1}`), ...t.cols.slice(i + 1)]).slice(i, i + n);
+      // (the new names are made different from the columns that stay, rather than the other way round: a column "A.1" already there keeps its name)
+      const stay = [...t.cols.slice(0, i), ...t.cols.slice(i + 1)];
+      const names = uniqueNames([...stay, ...Array.from({ length: n }, (_, j) => `${s.col}.${j + 1}`)]).slice(stay.length);
       const types = names.map((_, j) => detectType(pieces.map((p) => p[j])));
       const rows = t.rows.map((r, ri) => [...r.slice(0, i), ...pieces[ri].map((v, j) => convert(v, types[j])), ...r.slice(i + 1)]);
       return { cols: [...t.cols.slice(0, i), ...names, ...t.cols.slice(i + 1)], types: [...t.types.slice(0, i), ...types, ...t.types.slice(i + 1)], rows };

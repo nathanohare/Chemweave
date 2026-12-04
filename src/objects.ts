@@ -6,6 +6,7 @@ import type { Arrow, Shape, Glue } from './model';
 import { PICTURE_SHADOWS, turnsFreely } from './model';
 import { Vec, Rect, add, sub, mul, perp, dist, dot, len, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
 import { flatten, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
+import { cropFraction } from './render/crop';
 
 // ------------------------------------------------------------------ arrows
 
@@ -538,7 +539,7 @@ export function shapeHandles(s: Shape): Handle[] {
   const rot = shapeTurn(s), mid = shapeMid(s);
   const h = (which: HandleId, x: number, y: number): Handle => ({ kind: 'shape', id: s.id, which, at: turnAbout({ x, y }, mid, rot) });
   if (s.kind === 'line' || s.kind === 'bracket') return [h('p1', s.x1, s.y1), h('p2', s.x2, s.y2)];
-  if (s.kind === 'symbol' || s.kind === 'table' || s.picture) return [];
+  if (s.kind === 'symbol' || s.kind === 'table' || s.picture || s.smart) return [];
   const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
   const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
   const corners = [h('nw', x1, y1), h('ne', x2, y1), h('se', x2, y2), h('sw', x1, y2)];
@@ -591,12 +592,12 @@ function flatCrop(s: Shape, which: HandleId, p: Vec): Partial<Shape> {
   const c = shownCrop(s, s.crop ?? NO_CROP);
   let x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
   // size of the whole picture, uncropped
-  const W = (x2 - x1) / Math.max(0.01, 1 - c.l - c.r), H = (y2 - y1) / Math.max(0.01, 1 - c.t - c.b);
-  const MIN = 0.02;
-  if (which.includes('w')) { const l = clamp(c.l + (p.x - x1) / W, 0, 1 - c.r - MIN); x1 += (l - c.l) * W; c.l = l; }
-  if (which.includes('e')) { const r = clamp(c.r + (x2 - p.x) / W, 0, 1 - c.l - MIN); x2 -= (r - c.r) * W; c.r = r; }
-  if (which.includes('n')) { const t = clamp(c.t + (p.y - y1) / H, 0, 1 - c.b - MIN); y1 += (t - c.t) * H; c.t = t; }
-  if (which.includes('s')) { const b = clamp(c.b + (y2 - p.y) / H, 0, 1 - c.t - MIN); y2 -= (b - c.b) * H; c.b = b; }
+  const W = (x2 - x1) / cropFraction(c.l, c.r), H = (y2 - y1) / cropFraction(c.t, c.b);
+  const minW = Math.min(0.02, cropFraction(c.l, c.r)), minH = Math.min(0.02, cropFraction(c.t, c.b));
+  if (which.includes('w')) { const l = clamp(c.l + (p.x - x1) / W, 0, 1 - c.r - minW); x1 += (l - c.l) * W; c.l = l; }
+  if (which.includes('e')) { const r = clamp(c.r + (x2 - p.x) / W, 0, 1 - c.l - minW); x2 -= (r - c.r) * W; c.r = r; }
+  if (which.includes('n')) { const t = clamp(c.t + (p.y - y1) / H, 0, 1 - c.b - minH); y1 += (t - c.t) * H; c.t = t; }
+  if (which.includes('s')) { const b = clamp(c.b + (y2 - p.y) / H, 0, 1 - c.t - minH); y2 -= (b - c.b) * H; c.b = b; }
   return { x1, y1, x2, y2, crop: c.l || c.t || c.r || c.b ? shownCrop(s, c) : undefined };
 }
 
@@ -607,10 +608,11 @@ function flatCrop(s: Shape, which: HandleId, p: Vec): Partial<Shape> {
 export function cropTo(s: Shape, crop: { l: number; t: number; r: number; b: number }): Partial<Shape> {
   const c = s.crop ?? NO_CROP;
   let x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
-  const W = (x2 - x1) / Math.max(0.01, 1 - c.l - c.r), H = (y2 - y1) / Math.max(0.01, 1 - c.t - c.b);
-  const MIN = 0.02;
-  const l = clamp(crop.l, 0, 1 - MIN), r = clamp(crop.r, 0, 1 - MIN - l);
-  const t = clamp(crop.t, 0, 1 - MIN), b = clamp(crop.b, 0, 1 - MIN - t);
+  const W = (x2 - x1) / cropFraction(c.l, c.r), H = (y2 - y1) / cropFraction(c.t, c.b);
+  // An imported crop can already be narrower than the editing minimum.
+  const minW = Math.min(0.02, cropFraction(c.l, c.r)), minH = Math.min(0.02, cropFraction(c.t, c.b));
+  const l = clamp(crop.l, 0, 1 - minW), r = clamp(crop.r, 0, 1 - minW - l);
+  const t = clamp(crop.t, 0, 1 - minH), b = clamp(crop.b, 0, 1 - minH - t);
   // (the sides as they show: flipped, the picture's left side is on the right)
   const was = shownCrop(s, c), to = shownCrop(s, { l, t, r, b });
   x1 += (to.l - was.l) * W;

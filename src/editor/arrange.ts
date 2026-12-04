@@ -253,7 +253,7 @@ export function moveUnit(doc: Doc, u: Unit, d: Vec): void {
 export interface Snapshot {
   atoms: Atom[];
   bonds: Bond[];
-  captions: { c: Caption; box: Rect }[];
+  captions: { c: Caption; box: Rect; mirroredBox?: Rect }[];
   arrows: Arrow[];
   shapes: Shape[];
 }
@@ -281,7 +281,11 @@ export function snapshot(doc: Doc, sel: Selection, m: Measure): Snapshot {
   return {
     atoms: pick(sel.atoms, doc.atoms).map((a) => ({ ...a })),
     bonds: bonds.map((b) => ({ ...b })),
-    captions: pick(sel.captions, doc.captions).map((c) => ({ c: { ...c }, box: m.captionBox(c) })),
+    captions: pick(sel.captions, doc.captions).map((c) => ({
+      c: { ...c },
+      box: m.captionBox(c),
+      ...(c.rot && Math.abs(Math.abs(c.rot) - 90) >= 1e-6 ? { mirroredBox: m.captionBox({ ...c, rot: -c.rot }) } : {}),
+    })),
     arrows: pick(sel.arrows, doc.arrows).map((r) => ({ ...r })),
     shapes: pick(sel.shapes, doc.shapes).map((s) => ({ ...s })),
   };
@@ -300,7 +304,7 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
     const side: Record<Bond['dpos'], Bond['dpos']> = { auto: 'auto', center: 'center', left: 'right', right: 'left' };
     for (const b of snap.bonds) if (b.dpos === 'left' || b.dpos === 'right') doc.updateBond(b.id, { dpos: side[b.dpos] });
   }
-  for (const { c, box } of snap.captions) {
+  for (const { c, box, mirroredBox } of snap.captions) {
     // text that turns with the selection turns about its own start, which goes where it is taken
     if (turn && turn.which(c)) {
       const p = f(c);
@@ -309,9 +313,17 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
       continue;
     }
     const mid = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
+    const isVertical = !!c.rot && Math.abs(Math.abs(c.rot) - 90) < 1e-6;
+    if (mirror && c.rot && !isVertical) {
+      // obliquely tilted text leans the other way while keeping its mirrored box centered at f(mid)
+      const mMid = mirroredBox ? { x: (mirroredBox.x1 + mirroredBox.x2) / 2, y: (mirroredBox.y1 + mirroredBox.y2) / 2 } : mid;
+      const dMir = sub(f(mid), mMid);
+      doc.updateCaption(c.id, { x: c.x + dMir.x, y: c.y + dMir.y, rot: -c.rot });
+      continue;
+    }
+    // vertical axis titles (±90°) keep reading bottom-to-top and keep their box centered at f(mid)
     const d = sub(f(mid), mid);
-    // turned text stays readable in a mirror image, leaning the other way
-    doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y, ...(mirror && c.rot ? { rot: -c.rot } : {}) });
+    doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
   }
   const half = (h: Arrow['headStyle']): Arrow['headStyle'] => (h === 'halfLeft' ? 'halfRight' : h === 'halfRight' ? 'halfLeft' : h);
   for (const r of snap.arrows) {

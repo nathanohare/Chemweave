@@ -5,7 +5,7 @@
 import { readFile, access } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, unreadNote, type OutFormat, type Written } from './ops';
-import { writeNew, FileExists, extensionNote, convertFile } from './files';
+import { writeNew, FileExists, extensionNote, convertFile, inputsOf } from './files';
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
 import { formatNamed } from './tool-args';
@@ -111,10 +111,12 @@ async function convert(files: string[], o: Opts): Promise<number> {
   pngOnly(format, o);
   let problems = 0;
   const used = new Map<string, Set<string>>();
+  // (every file this run reads, looked up once: none is written over before it is read)
+  const inputs = await inputsOf(files);
   for (const file of files) {
     if (!(await exists(file))) { log(`${file}: not found.`); problems++; continue; }
     try {
-      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used, png: o.png });
+      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used, png: o.png, inputs });
       for (const w of r.wrote) log(`Wrote ${w}`);
       for (const n of r.notes) log(`  Note: ${n}`);
       for (const p of r.problems) log(p.replace(/ \(ask to overwrite to replace it\)\.$/, ' (use --force to replace it).'));

@@ -14,13 +14,14 @@ import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, applyBase } from '../model';
+import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
+import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
-import { slideIdLinks } from '../links';
+import { slideIdLinks, slideOfLink, mapLinks } from '../links';
 import type { Transition, Anim } from './animation';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
@@ -644,8 +645,11 @@ export function showsNumber(m: Master, layout: LayoutId, hf?: SlideHF): boolean 
 
 /** Does this slide show the footer? */
 export function showsFooter(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
-  return !!m.footer.trim() && (hf?.footer ?? (!m.footerOff && !(m.footerOffTitle && titleLook(m, layout))));
+  return !!footerText(m, hf).trim() && (hf?.footer ?? (!m.footerOff && !(m.footerOffTitle && titleLook(m, layout))));
 }
+
+/** The footer text a slide shows when it shows one: its own (typed for it alone), else the master's. */
+export const footerText = (m: Master, hf?: SlideHF): string => hf?.footerText ?? m.footer;
 
 /** Does this slide show the date? */
 export function showsDate(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
@@ -656,7 +660,11 @@ export function showsDate(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
  * Header & Footer > Apply (not Apply to All): which of the slide number, footer and date this
  * slide shows, in place of what the master says (each left out: as the master says).
  */
-export interface SlideHF { number?: boolean; footer?: boolean; date?: boolean }
+export interface SlideHF {
+  number?: boolean; footer?: boolean; date?: boolean;
+  /** Footer text typed for this slide alone (Apply, or a slide's own footer in PowerPoint), in place of the master's. */
+  footerText?: string;
+}
 
 /**
  * Notes pages' and handouts' header, footer, date (today's, or fixed text) and page numbers.
@@ -911,7 +919,11 @@ export interface Motion { ownItems?: boolean; transition?: Transition; anims?: A
  * relationships): saved back as they were while the notes still read `text`. Empty (no text
  * and no XML): the slide had a notes page with nothing on it, saved again as an empty one.
  */
-export interface NotesKept { text: string; xml: string; rels: KeptRel[] }
+/**
+ * A notes page's text body as PowerPoint had it, saved again while the notes' text (and their
+ * bold, italic and underlined words, `look`: notesLookKey's of them when read) are unchanged.
+ */
+export interface NotesKept { text: string; xml: string; rels: KeptRel[]; look?: string }
 const copyMotion = (m: Motion): Motion => ({
   ...(m.ownItems ? { ownItems: true } : {}),
   ...(m.transition ? { transition: { ...m.transition } } : {}),
@@ -931,10 +943,10 @@ const copyMotion = (m: Motion): Motion => ({
 });
 
 /** A slide copied out of a deck (Copy, or Reuse Slides): its layout, drawing, notes and the rest. */
-export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion }
+export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number }
 
 /** Slides copied out of a deck, with the size and master they were made for (and the references their lines show). */
-export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[] }
+export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number; /** They come from another version of this presentation (Compare): its slide numbers are this deck's. */ version?: boolean }
 
 /** Give a slide's drawing a master's drawing style and text styles (a title slide's in its own colours), and its background's colour. */
 function styleWith(d: Doc, m: Master, layout: LayoutId, own?: Background): void {
@@ -961,11 +973,78 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
   }
   for (const c of [...d.captions.values()]) if (!c.ph || placeholders) d.updateCaption(c.id, at(c.x, c.y));
   for (const r of [...d.arrows.values()]) {
-    d.updateArrow(r.id, { tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y), ...(k !== 1 ? { headLength: r.headLength * k, headWidth: r.headWidth * k } : {}) });
+    d.updateArrow(r.id, {
+      tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y),
+      ...(k !== 1 ? {
+        headLength: r.headLength * k, headWidth: r.headWidth * k,
+        // (its own line width, a bold shaft, the gap between shafts and a dashed one's dashes go with it)
+        ...(r.lineWidth !== undefined ? { lineWidth: r.lineWidth * k } : {}), ...(r.boldWidth !== undefined ? { boldWidth: r.boldWidth * k } : {}),
+        ...(r.shaftSpacing !== undefined ? { shaftSpacing: r.shaftSpacing * k } : {}), ...(r.hashSpacing !== undefined ? { hashSpacing: r.hashSpacing * k } : {}),
+      } : {}),
+    });
   }
   for (const s of [...d.shapes.values()]) {
     const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
-    d.updateShape(s.id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+    d.updateShape(s.id, {
+      x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
+      // a freeform's corners and a table's columns, rows and drawn structures go with the box (text keeps its size)
+      ...(s.poly ? { poly: s.poly.map((q) => at(q.x, q.y)) } : {}),
+      ...(k !== 1 && s.lineWidth !== undefined ? { lineWidth: s.lineWidth * k } : {}),
+      // (a rounded corner and a shadow as big as the shape now is)
+      ...(k !== 1 && s.radius !== undefined ? { radius: s.radius * k } : {}),
+      ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
+      ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
+      ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+    });
+  }
+}
+
+/** A table with its columns, row heights, line widths and drawn structures scaled by k (the size of its text is kept). */
+function scaleTableGeometry(t: TableData, k: number): TableData {
+  return {
+    ...t,
+    cols: t.cols.map((w) => w * k),
+    rows: t.rows.map((row) => row.map((c) => (c.fig ? { ...c, fig: { w: c.fig.w * k, h: c.fig.h * k } } : c))),
+    ...(t.rowH ? { rowH: t.rowH.map((r) => (r ? { ...r, h: r.h * k } : r)) } : {}),
+    ...(t.lineW !== undefined ? { lineW: t.lineW * k } : {}),
+    ...(t.edges ? { edges: t.edges.map((row) => row.map((e) => ({ left: e.left * k, top: e.top * k, bottom: e.bottom * k, right: e.right * k }))) } : {}),
+  };
+}
+
+/** The links in a slide's text and shapes pointed somewhere else by `f` (null: no link). Call inside a change. */
+function relinkSlides(d: Doc, f: (link: string) => string | null): void {
+  for (const c of [...d.captions.values()]) {
+    if (!c.runs.some((r) => r.link)) continue;
+    const runs = mapLinks(c.runs, f);
+    if (runs !== c.runs) d.updateCaption(c.id, { runs });
+  }
+  for (const sh of [...d.shapes.values()]) {
+    const patch: Partial<Shape> = {};
+    if (sh.link) {
+      const to = f(sh.link);
+      if (to !== sh.link) patch.link = to ?? undefined;
+    }
+    // (a Summary Zoom's last slide too)
+    if (sh.zoom?.to) {
+      const to = f(sh.zoom.to);
+      if (to !== sh.zoom.to) { const { to: _, ...rest } = sh.zoom; patch.zoom = to ? { ...rest, to } : rest; }
+    }
+    // (text in a shape, and in a table's cells)
+    if (sh.text) {
+      const runs = mapLinks(sh.text.runs, f);
+      if (runs !== sh.text.runs) patch.text = { ...sh.text, runs };
+    }
+    if (sh.table) {
+      let changed = false;
+      const rows = sh.table.rows.map((row) => row.map((cell) => {
+        const runs = mapLinks(cell.runs, f);
+        if (runs === cell.runs) return cell;
+        changed = true;
+        return { ...cell, runs };
+      }));
+      if (changed) patch.table = { ...sh.table, rows };
+    }
+    if (Object.keys(patch).length) d.updateShape(sh.id, patch);
   }
 }
 
@@ -999,31 +1078,117 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
       if (to === undefined || !a.turnMorph) continue;
       d.updateAtom(to, { turnMorph: turnMorphFor(a.turnMorph, (x) => atoms.get(x)) });
     }
+    const bonds = new Map<number, number>();
     for (const b of c.bonds) {
       const a1 = atoms.get(b.a1), a2 = atoms.get(b.a2);
       if (a1 === undefined || a2 === undefined) continue;
-      added.bonds.add(d.addBond(a1, a2, b.order, b.display, { ...(({ id: _i, ...rest }) => rest)(structuredClone(b)), a1, a2 }).id);
+      const id = d.addBond(a1, a2, b.order, b.display, { ...(({ id: _i, ...rest }) => rest)(structuredClone(b)), a1, a2 }).id;
+      bonds.set(b.id, id);
+      added.bonds.add(id);
     }
     // (text tied to a structure, and arrows stuck to shapes, are kept where they are, untied)
-    for (const x of c.captions) { const { id: _i, attach: _a, ...rest } = structuredClone(x); added.captions.add(d.addCaption(rest).id); }
-    for (const x of c.arrows) { const { id: _i, from: _f, to: _t, ...rest } = structuredClone(x); added.arrows.add(d.addArrow(rest).id); }
-    for (const x of c.shapes) { const { id: _i, ...rest } = structuredClone(x); added.shapes.add(d.addShape(rest).id); }
+    const captions = new Map<number, number>(), arrows = new Map<number, number>(), shapes = new Map<number, number>();
+    for (const x of c.captions) { const { id: _i, attach: _a, ...rest } = structuredClone(x); const id = d.addCaption(rest).id; captions.set(x.id, id); added.captions.add(id); }
+    for (const x of c.arrows) { const { id: _i, from: _f, to: _t, ...rest } = structuredClone(x); const id = d.addArrow(rest).id; arrows.set(x.id, id); added.arrows.add(id); }
+    for (const x of c.shapes) { const { id: _i, ...rest } = structuredClone(x); const id = d.addShape(rest).id; shapes.set(x.id, id); added.shapes.add(id); }
+    // a diagram's frame (Smart Scheme, energy diagram) names the copies of its members, not the master's
+    remapFrames(d, { atoms, captions, arrows, shapes });
+    // and so does every other reference: a scheme arrow's roles, pins, a ring fill's atoms, crossings
+    const by: Record<RefKind, Map<number, number>> = { a: atoms, b: bonds, c: captions, r: arrows, s: shapes };
+    const idOf: IdOf = (kind, id) => by[kind].get(id);
+    // (fields already handled above: a turn step's pairing, untied text and arrow ends, frames)
+    const skip = new Set(['turnMorph', 'attach', 'from', 'to', 'frame']);
+    const follow = (kind: RefKind, x: object, to: number | undefined, put: (id: number, patch: Record<string, unknown>) => void) => {
+      if (to === undefined) return;
+      const o = x as Record<string, unknown>;
+      const patch: Record<string, unknown> = {};
+      for (const f of REF_FIELDS[kind]) if (!skip.has(f) && o[f] !== undefined) patch[f] = remapField(kind, f, structuredClone(o[f]), idOf, false);
+      if (Object.keys(patch).length) put(to, patch);
+    };
+    for (const x of c.atoms) follow('a', x, atoms.get(x.id), (id, p) => d.updateAtom(id, p));
+    for (const x of c.bonds) follow('b', x, bonds.get(x.id), (id, p) => d.updateBond(id, p));
+    for (const x of c.arrows) follow('r', x, arrows.get(x.id), (id, p) => d.updateArrow(id, p));
+    for (const x of c.shapes) follow('s', x, shapes.get(x.id), (id, p) => d.updateShape(id, p));
   }
   freshGroups(d, added);
 }
 
 /**
+ * What tells a copy of a layout item from a slide's own thing in the same place: what it is and
+ * what it shows (its picture, design shape, symbol, text, media), not its look (a copy may be
+ * restyled, and a file saved and opened again gives it fields in another order).
+ */
+const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.video?.src ?? '', s.geo ?? '', s.symbol ?? '', s.bracket ?? '', s.text?.runs.map((r) => r.text).join('') ?? '']);
+
+/**
  * The copies of the master's and layout's items on a slide's drawing taken off (Lock Layout
- * Items): those still where the layout has them; ones moved on the slide stay as its own.
+ * Items): those still where the layout has them and showing the same thing (picture, shape, text);
+ * ones moved, or given other content, on the slide stay as its own.
  */
 function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void {
   const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
   for (const c of [masterToo ? m.items : undefined, layoutDef(m, layout).items]) {
     if (!c) continue;
-    for (const x of c.shapes) { const y = [...d.shapes.values()].find((s) => s.kind === x.kind && near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2)); if (y) d.removeShape(y.id); }
+    // a copy is the same thing in the same place: a slide's own picture that happens to have the
+    // same bounds (a full-slide picture over a full-slide background) is not one
+    for (const x of c.shapes) { const key = itemKey(x); const y = [...d.shapes.values()].find((s) => near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2) && itemKey(s) === key); if (y) d.removeShape(y.id); }
     for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) d.removeCaption(y.id); }
     for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y)); if (y) d.removeArrow(y.id); }
-    for (const x of c.atoms) { const y = [...d.atoms.values()].find((s) => s.z === x.z && near(s.x, x.x) && near(s.y, x.y)); if (y) d.removeAtom(y.id); }
+    // Match atoms and bonds before removing anything. A structure is removed as a whole.
+    const slideAtoms = [...d.atoms.values()];
+    const copies = new Map<number, number>();
+    const matchedAtoms = new Set<number>();
+    for (const x of c.atoms) {
+      const y = slideAtoms.find((s) => !matchedAtoms.has(s.id) && s.z === x.z
+        && (s.label ?? '') === (x.label ?? '') && (s.isotope || 0) === (x.isotope || 0)
+        && (s.charge || 0) === (x.charge || 0) && (s.radical ?? '') === (x.radical ?? '')
+        && (s.attach ?? '') === (x.attach ?? '') && (s.attachNum ?? 0) === (x.attachNum ?? 0)
+        && (s.hDot ?? '') === (x.hDot ?? '') && !!s.variable === !!x.variable
+        && (s.group ?? '') === (x.group ?? '') && (s.mapNo ?? 0) === (x.mapNo ?? 0)
+        && sameData(s.enhStereo, x.enhStereo)
+        && near(s.x, x.x) && near(s.y, x.y));
+      if (y) { copies.set(x.id, y.id); matchedAtoms.add(y.id); }
+    }
+    const matchedBonds = new Set<number>();
+    for (const b of c.bonds) {
+      const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
+      const y = a1 !== undefined && a2 !== undefined ? d.bondBetween(a1, a2) : undefined;
+      if (y && y.order === b.order && y.display === b.display && y.line2 === b.line2
+        && (y.a1 === a1 ? (y.beginAttach ?? 0) === (b.beginAttach ?? 0) && (y.endAttach ?? 0) === (b.endAttach ?? 0) : (y.beginAttach ?? 0) === (b.endAttach ?? 0) && (y.endAttach ?? 0) === (b.beginAttach ?? 0))
+        && (y.a1 === a1 || (!isWedge(b.display) && b.display !== 'dative'))) {
+        matchedBonds.add(y.id);
+      } else {
+        if (a1 !== undefined) matchedAtoms.delete(a1);
+        if (a2 !== undefined) matchedAtoms.delete(a2);
+      }
+    }
+    // A layout atom taken off the slide (or a multicenter point dropped with its last bond) leaves
+    // its structure edited: the atoms it was bonded to, and a point's ring, are the slide's own.
+    for (const b of c.bonds) {
+      const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
+      if (a1 === undefined && a2 !== undefined) matchedAtoms.delete(a2);
+      if (a2 === undefined && a1 !== undefined) matchedAtoms.delete(a1);
+    }
+    // Multicenter bonds link atoms through a separate point as well as through regular ends.
+    for (const x of c.atoms) {
+      const id = copies.get(x.id);
+      if (id === undefined) {
+        for (const member of x.multi ?? []) { const m = copies.get(member); if (m !== undefined) matchedAtoms.delete(m); }
+        continue;
+      }
+      const members = x.multi?.map((member) => copies.get(member));
+      if (sameData(members, d.atoms.get(id)?.multi)) continue;
+      matchedAtoms.delete(id);
+      for (const member of members ?? []) if (member !== undefined) matchedAtoms.delete(member);
+    }
+    for (const id of copies.values()) {
+      if (!matchedAtoms.has(id)) continue;
+      const frag = [...d.fragmentOf(id)];
+      const unchanged = frag.every((a) => matchedAtoms.has(a)
+        && [...(d.adj.get(a) ?? [])].every((b) => matchedBonds.has(b)));
+      for (const a of frag) matchedAtoms.delete(a);
+      if (unchanged) for (const a of frag) d.removeAtom(a);
+    }
   }
 }
 
@@ -1050,7 +1215,11 @@ type HistoryEntry =
   | { kind: 'slide'; slide: Slide }
   | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide };
 
+let deckUids = 0;
+
 export class Deck {
+  /** A number of its own, so slides copied out of it tell which deck they came from. */
+  readonly uid = ++deckUids;
   size: SlideSize = { ...WIDE };
   master: Master = defaultMaster();
   slides: Slide[] = [];
@@ -2175,10 +2344,11 @@ export class Deck {
     return {
       size: { ...this.size },
       master: structuredClone(this.master),
+      origin: this.uid,
       ...(refs.length ? { refs: structuredClone(refs) } : {}),
       slides: sorted.map((i) => {
         const s = this.slides[i];
-        return { layout: s.layout, contents: structuredClone(this.docOf(i).contents()), notes: s.notes, motion: copyMotion(s) };
+        return { layout: s.layout, contents: structuredClone(this.docOf(i).contents()), notes: s.notes, motion: copyMotion(s), id: s.id };
       }),
     };
   }
@@ -2208,21 +2378,29 @@ export class Deck {
     if (!old || from.slides.length !== 1) return false;
     const { slides: [made], master } = this.adopt(from, false);
     // it keeps the old slide's number: custom shows and links to the slide name it by that (F855)
+    // (and a link in it to itself follows)
+    const was = made.id;
     made.id = old.id;
+    made.doc.bulk(() => relinkSlides(made.doc, (link) => (slideOfLink(link) === was ? `#slide=${old.id}` : link)));
     if (old.section !== undefined) made.section = old.section;
     const beforeMaster = this.master;
     const beforeIndex = this.index;
+    // the references the slide shows come with it (as when it is pasted), and its lines point at this deck's
+    const refs = this.adoptRefs(from, [made]);
+    const beforeRefs = this.settings.refs;
+    const useRefs = (r: DeckRefs | undefined) => { if (refs) { if (r) this.settings.refs = r; else delete this.settings.refs; } };
     const useMaster = (m: Master) => { if (this.master !== m) { this.master = m; this.restyleAll(); } };
-    const put = (s: Slide, m: Master, go: number) => {
+    const put = (s: Slide, m: Master, go: number, r: DeckRefs | undefined) => {
       this.detachKeep(() => { const k = this.slides.indexOf(s === made ? old : made); if (k >= 0) this.slides[k] = s; });
       useMaster(m);
+      useRefs(r);
       this.refreshCites();
       // (the slide keeps its number, so nothing else tells the slide list that its picture is of another drawing now)
       this.looks++;
       this.goFresh(go);
     };
-    const doIt = () => put(made, master ?? beforeMaster, i);
-    const undoIt = () => put(old, beforeMaster, beforeIndex);
+    const doIt = () => put(made, master ?? beforeMaster, i, refs);
+    const undoIt = () => put(old, beforeMaster, beforeIndex, beforeRefs);
     doIt();
     this.record(label, undoIt, doIt, made);
     return true;
@@ -2272,6 +2450,23 @@ export class Deck {
       if (resized && !keep) made.doc.bulk(() => this.fitPlaceholders(made.doc, lay, target));
       return made;
     });
+    // links to slides (#slide=id) name a slide by its number in the deck they came from: those go to the pasted copies, or stay as they were
+    // when they still name the same slide in this deck, and are let go when they would name another slide here
+    const copyOf = new Map<number, number>();
+    from.slides.forEach((c, k) => { if (c.id !== undefined) copyOf.set(c.id, slides[k].id); });
+    const sameDeck = from.origin === this.uid;
+    for (const made of slides) {
+      made.doc.bulk(() => relinkSlides(made.doc, (link) => {
+        const n = slideOfLink(link);
+        if (n === null) return link;
+        const here = this.slides.some((x) => x.id === n);
+        if (sameDeck && here) return link;
+        const copy = copyOf.get(n);
+        if (copy !== undefined) return `#slide=${copy}`;
+        // (another version of this presentation numbers its slides as this one does: links to slides here stay)
+        return sameDeck || (from.version && here) ? link : null;
+      }));
+    }
     return { slides, master };
   }
 
@@ -2285,9 +2480,32 @@ export class Deck {
     const slides = this.slides.slice();
     const before = slides.map((s) => (s.hf ? { ...s.hf } : undefined));
     const picked = indices ? new Set(indices.map((i) => this.slides[i]).filter(Boolean)) : null;
-    const after = slides.map((s, k) => (picked ? (picked.has(s) ? { ...show } : before[k]) : undefined));
-    const master: Master = picked ? m : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
+    // Apply: the footer text typed goes on the picked slides alone, as PowerPoint does; the master's
+    // stays as it was for the rest (coordinators #234). Apply to All: the master's for every slide.
+    const master: Master = picked ? { ...m, footer: beforeMaster.footer } : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
     if (!master.footerOff) delete master.footerOff;
+    // Apply: the other slides go on showing what they showed, though the master's settings changed
+    const shown = (mm: Master, s: Slide, hf?: SlideHF) => ({ number: showsNumber(mm, s.layout, hf), footer: showsFooter(mm, s.layout, hf), date: showsDate(mm, s.layout, hf) });
+    const kept = (s: Slide, k: number): SlideHF | undefined => {
+      const was = shown(beforeMaster, s, before[k]), now = shown(master, s, before[k]);
+      // (only what would change is pinned; the rest still follows the master)
+      let hf = before[k];
+      for (const key of ['number', 'footer', 'date'] as const) if (was[key] !== now[key]) hf = { ...hf, [key]: was[key] };
+      return hf;
+    };
+    // the picked slides show what is ticked, but a title slide still hides what Don't show on title
+    // slide hides (left to the master's rule, as PowerPoint does)
+    const own = (s: Slide): SlideHF => {
+      const hf: SlideHF = { ...show };
+      if (m.footer !== master.footer) hf.footerText = m.footer;
+      if (titleLook(m, s.layout)) {
+        if (show.number && !m.numberTitleSlides) delete hf.number;
+        if (show.footer && m.footerOffTitle) delete hf.footer;
+        if (show.date && m.footerOffTitle) delete hf.date;
+      }
+      return hf;
+    };
+    const after = slides.map((s, k) => (picked ? (picked.has(s) ? own(s) : kept(s, k)) : undefined));
     const put = (mm: Master, hfs: (SlideHF | undefined)[]) => {
       this.master = mm;
       slides.forEach((s, k) => { if (hfs[k]) s.hf = { ...hfs[k] }; else delete s.hf; });
@@ -2315,10 +2533,17 @@ export class Deck {
     const was = s.notesLook?.text === s.notes ? s.notesLook : undefined;
     const now = look?.text === text ? look : undefined;
     if (s.notes === text && JSON.stringify(was) === JSON.stringify(now)) return;
-    const before = s.notes;
-    const put = (t: string, l: NotesLook | undefined) => { s.notes = t; if (l) s.notesLook = structuredClone(l); else delete s.notesLook; };
-    put(text, now);
-    this.record('Edit Notes', () => { put(before, was); this.onSwitch(); }, () => { put(text, now); this.onSwitch(); }, s);
+    const before = s.notes, keptBefore = s.notesKept;
+    // (the notes as PowerPoint had them are written back while their text is the same: not once their
+    // formatting is changed here, which they would undo)
+    const kept = JSON.stringify(was) === JSON.stringify(now) ? keptBefore : undefined;
+    const put = (t: string, l: NotesLook | undefined, k: NotesKept | undefined) => {
+      s.notes = t;
+      if (l) s.notesLook = structuredClone(l); else delete s.notesLook;
+      if (k) s.notesKept = k; else delete s.notesKept;
+    };
+    put(text, now, kept);
+    this.record('Edit Notes', () => { put(before, was, keptBefore); this.onSwitch(); }, () => { put(text, now, kept); this.onSwitch(); }, s);
   }
 
   /** Change the transition of some slides (the current one by default). One undo step. */
@@ -2710,6 +2935,38 @@ export class Deck {
     }
   }
 
+  /**
+   * Do `fn` with the deck as it is saved: in Slide Master view, the deck's own slides with the
+   * master and layouts as the view's pages now have them (as Close Master View would make them),
+   * put back as they were afterwards. Nothing is recorded and the view stays open. (Saving the
+   * master from before the view opened would lose its changes once the file counts as saved.)
+   */
+  asSaved<T>(fn: () => T): T {
+    if (!this.view) return fn();
+    const next = this.master;
+    return this.outOfView(() => {
+      const keep = { edits: this.edits, onChange: this.onChange, onSwitch: this.onSwitch };
+      // (outOfView puts the view's histories back: fresh ones here, so the view's redo steps are kept)
+      this.undoList = [];
+      this.redoList = [];
+      this.onChange = () => {};
+      this.onSwitch = () => {};
+      try {
+        this.applyMaster(next);
+        const step = this.undoList.pop();
+        try {
+          return fn();
+        } finally {
+          if (step?.kind === 'deck') step.undo();
+        }
+      } finally {
+        this.edits = keep.edits;
+        this.onChange = keep.onChange;
+        this.onSwitch = keep.onSwitch;
+      }
+    });
+  }
+
   /** A new layout after the page being edited (Insert Layout): a title and a text box. */
   insertLayout(): void {
     const v = this.view;
@@ -2856,6 +3113,13 @@ export class Deck {
     const mine = this.settings.refs?.list ?? [];
     const { list, added, ids } = mergeReferences(mine, from.refs);
     for (const s of slides) if (s.refs) s.refs = [...new Set(s.refs.map((id) => ids.get(id) ?? id))];
+    // and the citations in their text name the same references (a renamed or matched id)
+    const moved = (id: string) => ids.get(id) ?? id;
+    for (const s of slides) {
+      const d = s.doc;
+      const cited = [...d.captions.values()].filter((c) => c.runs.some((r) => r.cite && moved(r.cite) !== r.cite));
+      if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
+    }
     return added.length ? { ...(this.settings.refs ?? {}), list } : undefined;
   }
 }

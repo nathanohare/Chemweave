@@ -64,9 +64,11 @@ export const SI_ICONS: Record<string, string> = {
   'si:add-hrms-report': spectrumAxis + '<path class="a" d="M5.5 19.25V8.25M8.75 19.25v-6M12 19.25v-3.25M14.5 19.25v-1.75"/>' + plus(19, 6.25),
   'si:add-stored': '<path class="p" d="M2.75 6.25a1.5 1.5 0 0 1 1.5-1.5h4.5l2 2h9a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5h-15.5a1.5 1.5 0 0 1-1.5-1.5z"/><rect class="f a" x="9" y="12.25" width="6" height="4.75" rx="0.75"/><path class="a" d="M10.25 12.25v-1.5a1.75 1.75 0 0 1 3.5 0v1.5"/>',
   'si:add-field': '<path d="M3.75 7.25h6.5"/><rect class="p" x="3.75" y="10.25" width="13.5" height="6.5" rx="1.25"/><path d="M6.25 13.5h5"/>' + plus(19, 6.25),
+  'si:remove-field': '<path d="M3.75 7.25h6.5"/><rect class="p" x="3.75" y="10.25" width="13.5" height="6.5" rx="1.25"/><path d="M6.25 13.5h5"/><circle class="a" cx="19" cy="6.25" r="3.25"/><path class="a" d="M17.5 6.25h3"/>',
   'si:new-gp': page + '<text class="a" x="11.75" y="12.5" font-size="6" font-weight="700" text-anchor="middle">GP</text><path d="M7.75 15.75h8.5M7.75 18.5h5.5"/>',
   'si:add-author': '<circle class="f a" cx="10" cy="8" r="3.75"/><path d="M3.25 20.25c.75-3.75 3.5-5.75 6.75-5.75 1.75 0 3.25.5 4.5 1.5"/>' + plus(18.5, 17),
-  'si:add-affiliation': '<path class="p" d="M3.75 20.25V9.25L10.5 4.75l6.75 4.5v11"/><path d="M2.25 20.25h12.5"/><path class="a" d="M7.5 12v5M10.5 12v5M13.5 12v5"/>' + plus(19, 17.25),
+  // (an author note: an affiliation or a note such as "contributed equally", marked by a superscript letter)
+  'si:add-affiliation': '<path d="M3.25 12.25h9.5M3.25 16h12.5M3.25 19.75h7.5"/><text class="a" x="15.25" y="9.5" font-size="8.5" font-weight="700" text-anchor="middle">a</text>' + plus(19.25, 17.25),
   // References
   'si:ref-new': '<rect class="p" x="2.75" y="4.75" width="14" height="14.5" rx="1.5"/><text class="a" x="9.75" y="14.25" font-size="7" font-weight="650" text-anchor="middle">[1]</text>' + plus(19.25, 6),
   'si:ref-import': '<rect class="p" x="8.75" y="6.75" width="12.5" height="14.5" rx="1.5"/><path d="M11.5 15h7M11.5 18h4.5"/><path class="a" d="M5.25 2.75v8.5M2.5 8.5l2.75 2.75L8 8.5"/>',

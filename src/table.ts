@@ -40,6 +40,40 @@ export interface TableLayout {
 export type TablePart = { r: number; c: number } | 'title' | 'notes';
 
 /** Room round the text of a cell, as fractions of the text size. */
+/**
+ * The most columns Word's tables have: a table from another program's file is held to it, as every
+ * row is filled out to the widest and one damaged row could otherwise make every row huge. A table
+ * made here opens again as wide as its file says it was made, up to OWN_MAX_COLS.
+ */
+export const WORD_MAX_COLS = 63;
+/** Said when a table from another program's file was cut to Word's 63 columns. */
+export const WIDE_TABLE_NOTE = 'Tables wider than 63 columns were cut to their first 63 columns.';
+/**
+ * The most columns a table from a file saved here opens with: a file that only says it was saved
+ * here (its own part or generator mark, which anyone can write) can't make a table of any width.
+ */
+export const OWN_MAX_COLS = 1024;
+/** Said when a table from a file saved here was cut to OWN_MAX_COLS columns. */
+export const OWN_WIDE_TABLE_NOTE = 'Tables wider than 1024 columns were cut to their first 1024 columns.';
+/** The most cells a wide table from a file saved here opens with; rows past it are left out. */
+export const MAX_TABLE_CELLS = 1_000_000;
+/** Said when a table's rows past MAX_TABLE_CELLS were left out. */
+export const LONG_TABLE_NOTE = 'Tables with more than a million cells were cut to their first rows.';
+
+/**
+ * How wide a table read from a file may be: Word's 63 columns, or for a file saved here as wide as
+ * it says it was made (`made`, the columns its file sets out), but never past OWN_MAX_COLS.
+ */
+export function tableColumnLimit(own: boolean, made: number): number {
+  return own ? Math.max(WORD_MAX_COLS, Math.min(OWN_MAX_COLS, Number.isSafeInteger(made) ? made : 0)) : WORD_MAX_COLS;
+}
+
+/** The note for a table cut to `most` columns. */
+export const wideTableNote = (most: number): string => (most > WORD_MAX_COLS ? OWN_WIDE_TABLE_NOTE : WIDE_TABLE_NOTE);
+
+/** How many rows a table `width` columns wide may have within MAX_TABLE_CELLS. */
+export const rowsWithin = (width: number): number => Math.max(1, Math.floor(MAX_TABLE_CELLS / Math.max(1, width)));
+
 export const PAD_X = 0.4;
 export const PAD_Y = 0.25;
 /** Space between the title or the footnotes and the rules. */
@@ -219,7 +253,16 @@ export function tableRules(t: TableData, lay: TableLayout): { x1: number; y1: nu
   // ACS: above the headings, below them, and under the last row
   h(ys[0]);
   const head = Math.max(0, Math.min(t.head, n));
-  if (head > 0 && head < n) h(ys[head]);
+  if (head > 0 && head < n) {
+    // (not through a cell merged down across it)
+    let from: number | null = null;
+    for (let c = 0; c <= t.cols.length; c++) {
+      const a = c < t.cols.length ? coveringCell(t, head - 1, c) : null, b = c < t.cols.length ? coveringCell(t, head, c) : null;
+      const open = !!a && !!b && !(a.r === b.r && a.c === b.c);
+      if (open && from === null) from = c;
+      if (!open && from !== null) { h(ys[head], xs[from], xs[c]); from = null; }
+    }
+  }
   h(ys[n]);
   // a heading that spans several columns gets a short rule under it (a straddle rule)
   for (let r = 0; r < head; r++) {
@@ -349,11 +392,13 @@ export function tableFromText(rows: string[][], measure: Measure, size: number, 
 }
 
 /** A table of rich-text cells (as pasted), with the first row as its headings. */
-export function tableFromCells(rows: { runs: TextRun[]; span?: number }[][], measure: Measure, size: number, opts: { head?: number } = {}): TableData {
+export function tableFromCells(rows: { runs: TextRun[]; span?: number; rowSpan?: number }[][], measure: Measure, size: number, opts: { head?: number } = {}): TableData {
   const n = Math.max(1, ...rows.map((r) => r.length));
-  const cells = rows.map((r) => Array.from({ length: n }, (_, c): TableCell => {
+  // (merges across and down kept, held to the table's edges)
+  const cells = rows.map((r, i) => Array.from({ length: n }, (_, c): TableCell => {
     const x = r[c];
-    return x?.span && x.span > 1 ? { runs: cleanRuns(x.runs), span: x.span } : { runs: cleanRuns(x?.runs ?? []) };
+    const span = Math.min(x?.span ?? 1, n - c), down = Math.min(x?.rowSpan ?? 1, rows.length - i);
+    return { runs: cleanRuns(x?.runs ?? []), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
   }));
   return fitColumns({ cols: Array(n).fill(size * 4), rows: cells, head: opts.head ?? (rows.length > 1 ? 1 : 0), lines: 'acs' }, measure, size);
 }
@@ -406,6 +451,46 @@ export function rowHeights(t: TableData, edit: (h: (RowHeight | null)[]) => void
   return { rowH: h };
 }
 
+/**
+ * How a table's rows or columns were renumbered by the commands that made it (a row or column put in or taken out, one
+ * or several in a row), kept beside the new table so what holds places by row and column (the structures in cells) can
+ * follow the cells. `keep` is, for a taken-out row or column, where a cell joined across it survives (it moves to the next one).
+ */
+interface IndexShift { axis: 'row' | 'col'; at: number; delta: 1 | -1; keep?: Set<number> }
+const shifts = new WeakMap<TableData, IndexShift[]>();
+function shifted(next: TableData, from: TableData, step: IndexShift): TableData {
+  shifts.set(next, [...(shifts.get(from) ?? []), step]);
+  return next;
+}
+
+/**
+ * Where the cell at `r,c` of table `from` is in table `to` when `to` was made from it by putting in or taking out rows or
+ * columns; null when that cell was taken out. The same place when `to` wasn't made that way (or isn't known to be).
+ * (`to` is the very table the commands made, which the document keeps as it is; `from` is a copy of the old one, so it
+ * is told by its size.)
+ */
+export function cellMovedTo(from: TableData, to: TableData, r: number, c: number): { r: number; c: number } | null {
+  const steps = shifts.get(to);
+  if (!steps) return { r, c };
+  // (the table the commands started from may itself have come from earlier commands: the fewest last steps that make up the difference in size)
+  let use: IndexShift[] | null = null;
+  for (let k = 1; k <= steps.length && !use; k++) {
+    let dr = 0, dc = 0;
+    for (const sh of steps.slice(-k)) { if (sh.axis === 'row') dr += sh.delta; else dc += sh.delta; }
+    if (to.rows.length === from.rows.length + dr && to.cols.length === from.cols.length + dc) use = steps.slice(-k);
+  }
+  if (!use) return { r, c };
+  let at: { r: number; c: number } = { r, c };
+  for (const sh of use) {
+    const i = sh.axis === 'row' ? at.r : at.c, other = sh.axis === 'row' ? at.c : at.r;
+    let j = i;
+    if (sh.delta > 0) { if (i >= sh.at) j = i + 1; }
+    else if (i === sh.at) { if (!sh.keep?.has(other)) return null; } else if (i > sh.at) j = i - 1;
+    at = sh.axis === 'row' ? { r: j, c: at.c } : { r: at.r, c: j };
+  }
+  return at;
+}
+
 export function insertRow(t: TableData, at: number): TableData {
   const rows = [...t.rows];
   const row = t.cols.map(emptyCell);
@@ -418,7 +503,7 @@ export function insertRow(t: TableData, at: number): TableData {
   }
   rows.splice(at, 0, row);
   // a row put in among the headings is a heading too; it is as tall as its text
-  return { ...t, rows, head: at < t.head ? t.head + 1 : t.head, ...rowHeights(t, (h) => h.splice(at, 0, null)) };
+  return shifted({ ...t, rows, head: at < t.head ? t.head + 1 : t.head, ...rowHeights(t, (h) => h.splice(at, 0, null)) }, t, { axis: 'row', at, delta: 1 });
 }
 
 export function deleteRow(t: TableData, r: number): TableData {
@@ -434,7 +519,7 @@ export function deleteRow(t: TableData, r: number): TableData {
     else if (rows[r + 1]) rows[r + 1] = rows[r + 1].map((x, k) => (k === c ? tidySpan({ ...t.rows[r][c], rowSpan: down - 1 }) : x));
   }
   rows.splice(r, 1);
-  return { ...t, rows, head: r < t.head ? t.head - 1 : t.head, ...rowHeights(t, (h) => h.splice(r, 1)) };
+  return shifted({ ...t, rows, head: r < t.head ? t.head - 1 : t.head, ...rowHeights(t, (h) => h.splice(r, 1)) }, t, { axis: 'row', at: r, delta: -1, keep: new Set(t.cols.map((_, c) => c).filter((c) => { const o = coveringCell(t, r, c); return o.r === r && o.c === c && rowSpanOf(t, r, c) > 1; })) });
 }
 
 /** Each column's alignment as drawn: the table's own, else the first column left and the others centred. */
@@ -459,7 +544,7 @@ export function insertColumn(t: TableData, at: number, width = t.cols[Math.max(0
   // first, or the old first column would move to the second place and change from left to centred)
   const align = defaultAligns(t);
   align.splice(at, 0, 'center');
-  return { ...t, cols, rows, align };
+  return shifted({ ...t, cols, rows, align }, t, { axis: 'col', at, delta: 1 });
 }
 
 export function deleteColumn(t: TableData, c: number): TableData {
@@ -477,7 +562,7 @@ export function deleteColumn(t: TableData, c: number): TableData {
     return out.map((cell) => (cell.span === undefined && cell.rowSpan === undefined ? cell : tidySpan(cell)));
   });
   const align = defaultAligns(t).filter((_, k) => k !== c);
-  return { ...t, cols: t.cols.filter((_, k) => k !== c), rows, align };
+  return shifted({ ...t, cols: t.cols.filter((_, k) => k !== c), rows, align }, t, { axis: 'col', at: c, delta: -1, keep: new Set(t.rows.map((_, r) => r).filter((r) => (t.rows[r][c]?.span ?? 1) > 1 && !isCovered(t, r, c))) });
 }
 
 function tidySpan(cell: TableCell): TableCell {

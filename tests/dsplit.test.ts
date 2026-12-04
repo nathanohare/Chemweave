@@ -4,7 +4,7 @@
 // expected values come from Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed. (Pearson,
 // 2014), chapter 10, never from running the code: cited at each one ("MFT", book page numbers).
 import { describe, expect, it } from 'vitest';
-import { D_GEOMETRIES, dCount, dFill, dReadout, deltaMarkup, dShell, followDrawn, fromDSplit, ionD, lfseMarkup, newDSplit, parseIon, readoutLines, resetDSplitLevels, sanitizeDSplit, setDSplit, spinMatters, splitLevels, type DSplit } from '../src/design/dsplit';
+import { D_GEOMETRIES, DSPLIT_PRESETS, dCount, dFill, dGeometry, dReadout, dSplitChemWarning, deltaMarkup, dShell, followDrawn, freeAtomD, fromDSplit, fromDSplitPreset, ionD, lfseMarkup, newDSplit, parseIon, readoutLines, resetDSplitLevels, sanitizeDSplit, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../src/design/dsplit';
 import { StylePanel } from '../src/ui/style-panel';
 import type { Selection } from '../src/editor/editor';
 import { Editor } from '../src/editor/editor';
@@ -429,6 +429,8 @@ describe('dsplit read from a file or the clipboard', () => {
     const base = newDSplit().dsplit!;
     expect(sanitizeDSplit(bad)).toEqual({ geometry: base.geometry, ion: base.ion, d: base.d, spin: base.spin, label: 'Δ_{o}', arrow: base.arrow, readouts: base.readouts });
     expect(sanitizeDSplit({ ...base, d: 2.5, barycenter: true })).toEqual({ ...base, barycenter: true });
+    expect(sanitizeDSplit({ ...base, mirrored: true })).toEqual({ ...base, mirrored: true });
+    expect(sanitizeDSplit({ ...base, mirrored: false })).toEqual(base);
     expect(sanitizeDSplit('x')).toBeNull();
   });
 
@@ -453,5 +455,184 @@ describe('dsplit read from a file or the clipboard', () => {
     s.plate.mo.dsplit = { geometry: 'oh', ion: 'Co^{3+}', d: 6, spin: 'low', label: { x: 1 }, arrow: true, readouts: true };
     const got = soundContents({ shapes: [s] })!;
     expect(got.shapes[0].plate!.mo!.dsplit!.label).toBe('Δ_{o}');
+  });
+});
+
+describe('non-cubic crystal-field geometries and complex presets', () => {
+  const geoSpec = (geometry: DGeometry, d: number, spin: 'high' | 'low') =>
+    fromDSplit({ geometry, ion: 'M', d, spin, label: dGeometry(geometry).delta, arrow: true, readouts: true });
+
+  it('orders levels, degeneracies and unpaired counts for all 6 non-cubic fields', () => {
+    // Expected level orders and degeneracies:
+    // - tbp, spy, lin, pbp: Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed. (Pearson, 2014), Table 10.4, p. 363
+    // - jt (tetragonal z-out distortion of Oh): Miessler, Fischer and Tarr, 5th ed., Section 10.3.4, pp. 377–380, Figure 10.14
+    // - tpl (trigonal planar D3h): Krishnamurthy and Schaap, J. Chem. Educ. 1969, 46, 799, Table II
+    const expected: [DGeometry, string, number, [string, number][]][] = [
+      ['tbp', 'D_{3h}', 5, [['e″', 2], ['e′', 2], ['a1′', 1]]],
+      ['spy', 'C_{4v}', 5, [['e', 2], ['b2', 1], ['a1', 1], ['b1', 1]]],
+      ['jt', 'D_{4h}', 6, [['eg', 2], ['b2g', 1], ['a1g', 1], ['b1g', 1]]],
+      ['lin', 'D_{∞h}', 2, [['δg', 2], ['πg', 2], ['σg+', 1]]],
+      ['tpl', 'D_{3h}', 3, [['e″', 2], ['a1′', 1], ['e′', 2]]],
+      ['pbp', 'D_{5h}', 7, [['e1″', 2], ['e2′', 2], ['a1′', 1]]],
+    ];
+    for (const [id, pg, cn, sets] of expected) {
+      const g = dGeometry(id);
+      expect([g.pointGroup, g.cn], id).toEqual([pg, cn]);
+      const spec = geoSpec(id, 5, 'high');
+      expect(splitLevels(spec).map((l) => [moPlain(l.label), l.n]), id).toEqual(sets);
+      // High-spin d⁵ puts 1 electron in each of the 5 d orbitals: 5 unpaired (MFT Table 10.3, p. 361)
+      const r = dReadout(spec);
+      expect(r.unpaired, id).toBe(5);
+      // Non-cubic fields depend on multiple parameters, so LFSE is null and readoutLines shows μS
+      expect(r.lfse, id).toBeNull();
+      expect(readoutLines(spec)[1], id).toBe('μ_{S} = 5.92 μ_{B}');
+    }
+
+    // Low-spin fillings from the cited level orders:
+    // tbp d⁸ (e.g. Fe(CO)₅, MFT Table 10.4 p. 363): (e″)⁴(e′)⁴(a1′)⁰ -> 0 unpaired
+    expect(dReadout(geoSpec('tbp', 8, 'low')).unpaired).toBe(0);
+    // spy d⁸ (MFT Table 10.4 p. 363): e⁴ b2² a1² b1⁰ -> 0 unpaired; d⁷ -> 1 unpaired in a1
+    expect(dReadout(geoSpec('spy', 8, 'low')).unpaired).toBe(0);
+    expect(dReadout(geoSpec('spy', 7, 'low')).unpaired).toBe(1);
+    // jt d⁹ (Cu²⁺ z-elongated, MFT Section 10.3.4 pp. 377–379): eg⁴ b2g² a1g² b1g¹ -> 1 unpaired
+    expect(dReadout(geoSpec('jt', 9, 'low')).unpaired).toBe(1);
+    // tpl d⁶ low spin (Krishnamurthy and Schaap, J. Chem. Educ. 1969, 46, 799): (e″)⁴(a1′)²(e′)⁰ -> 0 unpaired
+    expect(dReadout(geoSpec('tpl', 6, 'low')).unpaired).toBe(0);
+    // pbp d⁴ low spin (MFT Table 10.4 p. 363): (e1″)⁴ -> 0 unpaired; d⁶ low spin: (e1″)⁴(e2′)² -> 2 unpaired by Hund's rule
+    expect(dReadout(geoSpec('pbp', 4, 'low')).unpaired).toBe(0);
+    expect(dReadout(geoSpec('pbp', 6, 'low')).unpaired).toBe(2);
+  });
+
+  it('parenthesizes labels containing ^ in dReadout.config so linear σg+ does not merge superscripts', () => {
+    // Linear d¹⁰ (e.g. [Ag(NH₃)₂]⁺, MFT Table 10.4, p. 363): δg⁴ πg⁴ (σg+)²
+    const lin10 = geoSpec('lin', 10, 'low');
+    expect(dReadout(lin10).config).toBe('δ_{g}^{4} π_{g}^{4} (σ_{g}^{+})^{2}');
+    expect(dReadout(lin10).unpaired).toBe(0);
+  });
+
+  it('builds all 7 DSPLIT_PRESETS with textbook d counts, spins, unpaired counts and titles', () => {
+    // Citations for the 7 complexes (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., Pearson, 2014):
+    // - [Co(NH₃)₆]³⁺: Co³⁺ d⁶ octahedral low spin, 0 unpaired (Table 10.7, p. 375)
+    // - [Fe(H₂O)₆]²⁺: Fe²⁺ d⁶ octahedral high spin, 4 unpaired (Table 10.6 p. 374, Table 10.7 p. 375)
+    // - [Ni(CN)₄]²⁻: Ni²⁺ d⁸ square planar low spin, 0 unpaired (Section 10.3.4, p. 380)
+    // - [Cu(H₂O)₆]²⁺: Cu²⁺ d⁹ Jahn–Teller elongated, 1 unpaired (Section 10.3.4, pp. 377–379; Table 10.3, p. 361)
+    // - Fe(CO)₅: Fe(0) d⁸ trigonal bipyramidal low spin, 0 unpaired (Table 10.4, p. 363; group 8, charge 0)
+    // - [CoCl₄]²⁻: Co²⁺ d⁷ tetrahedral high spin, 3 unpaired (Section 10.3.5, p. 381; Table 10.3, p. 361)
+    // - [Ag(NH₃)₂]⁺: Ag⁺ d¹⁰ linear, 0 unpaired (Table 10.4, p. 363; group 11 − 1 = 10)
+    const table: [string, DGeometry, number, 'high' | 'low', number, string][] = [
+      ['co-nh3-6', 'oh', 6, 'low', 0, '[Co(NH_{3})_{6}]^{3+}'],
+      ['fe-h2o-6', 'oh', 6, 'high', 4, '[Fe(H_{2}O)_{6}]^{2+}'],
+      ['ni-cn-4', 'sq', 8, 'low', 0, '[Ni(CN)_{4}]^{2−}'],
+      ['cu-h2o-6', 'jt', 9, 'low', 1, '[Cu(H_{2}O)_{6}]^{2+}'],
+      ['fe-co-5', 'tbp', 8, 'low', 0, 'Fe(CO)_{5}'],
+      ['co-cl-4', 'td', 7, 'high', 3, '[CoCl_{4}]^{2−}'],
+      ['ag-nh3-2', 'lin', 10, 'low', 0, '[Ag(NH_{3})_{2}]^{+}'],
+    ];
+    expect(DSPLIT_PRESETS.map((p) => p.id)).toEqual(table.map((r) => r[0]));
+    for (const [id, geo, d, spin, unpaired, title] of table) {
+      const spec = fromDSplitPreset(id)!;
+      expect(spec, id).not.toBeNull();
+      expect([spec.dsplit!.geometry, spec.dsplit!.d, spec.dsplit!.spin], id).toEqual([geo, d, spin]);
+      expect(dReadout(spec).unpaired, id).toBe(unpaired);
+      expect(spec.titles[1], id).toBe(title);
+    }
+    expect(fromDSplitPreset('unknown')).toBeNull();
+    // Switching geometry from a preset updates titles[1] to the new geometry's name
+    const switched = setDSplit(fromDSplitPreset('co-nh3-6')!, { geometry: 'td' });
+    expect(switched.titles[1]).toBe('Tetrahedral');
+  });
+
+  it('round-trips new geometry IDs through sanitizeDSplit, CDXML and PowerPoint', async () => {
+    for (const geo of ['tbp', 'pbp', 'lin'] as const) {
+      expect(sanitizeDSplit({ geometry: geo, ion: 'Fe', d: 8, spin: 'low', label: 'Δ', arrow: true, readouts: true })?.geometry).toBe(geo);
+    }
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const plate = { ...newDSplitPlate(doc.style.bondLength), mo: fromDSplitPreset('fe-co-5')! };
+    doc.edit('d-Orbital Splitting', () => { putPlate(doc, POINTS, plate, { x: 80, y: 80 }); });
+
+    const cdxmlBack = readCdxml(writeCdxml(doc, { name: 'tbp.cdxml' })).doc;
+    const f1 = [...cdxmlBack.shapes.values()].find((s) => s.plate?.mo)!;
+    expect(f1.plate!.mo!.dsplit!.geometry).toBe('tbp');
+    expect(f1.plate!.mo!.titles[1]).toBe('Fe(CO)_{5}');
+
+    const { Deck } = await import('../src/deck/deck');
+    const deck = Deck.blank(new Doc());
+    const pptx = await writePptx({ slides: [{ layout: 'blank', doc, notes: '' }], size: deck.size, master: deck.master }, pptxOpts);
+    const f2 = readPptx(pptx).slides[0].contents.shapes.find((s) => s.plate?.mo)!;
+    expect(f2.plate!.mo!.dsplit!.geometry).toBe('tbp');
+    expect(f2.plate!.mo!.levels).toEqual(plate.mo.levels);
+  });
+});
+
+describe('post-transition d¹⁰ cations, gas-phase free atoms and chemistry warnings', () => {
+  it('gives d¹⁰ and the (n−1)d shell for post-transition main-group cations', () => {
+    // Closed (n−1)d¹⁰ cores of post-transition p-block cations once outer p/s electrons are removed
+    // or partially removed (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., Pearson, 2014,
+    // Table 2.2, p. 36: Ga [Ar]3d¹⁰4s²4p¹, Ge [Ar]3d¹⁰4s²4p², In [Kr]4d¹⁰5s²5p¹, Sn [Kr]4d¹⁰5s²5p²,
+    // Sb [Kr]4d¹⁰5s²5p³, Tl [Xe]4f¹⁴5d¹⁰6s²6p¹, Pb [Xe]4f¹⁴5d¹⁰6s²6p², Bi [Xe]4f¹⁴5d¹⁰6s²6p³)
+    const cations: [string, string][] = [
+      ['Ga3+', '3d'], ['Ge4+', '3d'],
+      ['In+', '4d'], ['In3+', '4d'], ['Sn2+', '4d'], ['Sn4+', '4d'], ['Sb3+', '4d'],
+      ['Tl+', '5d'], ['Tl3+', '5d'], ['Pb2+', '5d'], ['Pb4+', '5d'], ['Bi3+', '5d'],
+    ];
+    for (const [text, shell] of cations) {
+      const p = parseIon(text)!;
+      expect(dCount(p.z, p.charge), text).toBe(10);
+      expect(dShell(p.z), text).toBe(shell);
+    }
+    // Neutral main-group metals and over-oxidized cations breaking into the d¹⁰ shell give null
+    for (const text of ['Ga', 'Sn', 'Pb', 'Ga4+', 'Sn5+', 'As3+']) {
+      expect(ionD(text), text).toBeNull();
+    }
+  });
+
+  it('gives neutral gas-phase free-atom d counts (MFT Table 2.2, p. 36)', () => {
+    // Ground-state electron configurations from Miessler, Fischer and Tarr, 5th ed., Table 2.2, p. 36:
+    // Pd [Kr]4d¹⁰ (10); Cr [Ar]4s¹3d⁵ (5), Cu [Ar]4s¹3d¹⁰ (10), Mo [Kr]5s¹4d⁵ (5), Ru [Kr]5s¹4d⁷ (7),
+    // Rh [Kr]5s¹4d⁸ (8), Ag [Kr]5s¹4d¹⁰ (10), Pt [Xe]4f¹⁴6s¹5d⁹ (9), Au [Xe]4f¹⁴6s¹5d¹⁰ (10);
+    // Fe [Ar]4s²3d⁶ (6), Co [Ar]4s²3d⁷ (7), Ni [Ar]4s²3d⁸ (8), W [Xe]4f¹⁴6s²5d⁴ (4)
+    const table: [string, number][] = [
+      ['Pd', 10],
+      ['Cr', 5], ['Cu', 10], ['Mo', 5], ['Ru', 7], ['Rh', 8], ['Ag', 10], ['Pt', 9], ['Au', 10],
+      ['Fe', 6], ['Co', 7], ['Ni', 8], ['W', 4],
+    ];
+    for (const [sym, d] of table) {
+      expect(freeAtomD(parseIon(sym)!.z), sym).toBe(d);
+    }
+    expect(freeAtomD(parseIon('Ga')!.z)).toBeNull();
+  });
+
+  it('flags mismatched drawn d counts and distinguishes neutral gas-phase free-atom counts', () => {
+    // Matching ions give null: Co³⁺ d⁶, Fe²⁺ d⁶ (MFT Table 10.6, p. 374), Fe(0) d⁸ in Fe(CO)₅ (Table 10.4, p. 363), Ga³⁺ d¹⁰ (Table 2.2, p. 36)
+    expect(dSplitChemWarning(newDSplit())).toBeNull();
+    expect(dSplitChemWarning(fromDSplitPreset('fe-co-5')!)).toBeNull();
+    expect(dSplitChemWarning(setDSplit(newDSplit(), { ion: 'Ga3+' }))).toBeNull();
+
+    // Fe²⁺ is 3d⁶ (MFT Table 10.6, p. 374); drawing d⁵ flags a mismatch
+    const mismatch = dSplitChemWarning(setDSplit(setDSplit(newDSplit(), { ion: 'Fe2+' }), { d: 5 }));
+    expect(mismatch).toEqual({
+      expected: 6,
+      drawn: 5,
+      shell: '3d',
+      ionText: 'Fe²⁺',
+      kind: 'mismatch',
+      message: 'Fe²⁺ has 3d⁶ (6 d electrons), not d⁵.',
+    });
+
+    // Ti³⁺ is 3d¹ (MFT Table 10.6, p. 374): singular "1 d electron"
+    const ti = dSplitChemWarning(setDSplit(setDSplit(newDSplit(), { ion: 'Ti3+' }), { d: 2 }));
+    expect(ti?.message).toBe('Ti³⁺ has 3d¹ (1 d electron), not d².');
+
+    // Neutral Fe has d⁸ in a coordination complex (MFT Table 10.4, p. 363, Fe(CO)₅) vs 3d⁶4s² in the isolated gas-phase atom (Table 2.2, p. 36)
+    const free = dSplitChemWarning(setDSplit(setDSplit(newDSplit(), { ion: 'Fe' }), { d: 6 }));
+    expect(free).toEqual({
+      expected: 8,
+      drawn: 6,
+      shell: '3d',
+      ionText: 'Fe',
+      kind: 'free-atom',
+      message: 'Fe has d⁸ in a coordination complex (or 3d⁶ in the isolated gas-phase atom).',
+    });
   });
 });

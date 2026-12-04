@@ -233,6 +233,121 @@ describe('mapping steps that split up, and big steps', () => {
     });
     return { doc, ids };
   };
+  /** Structures and arrows ('>') in a row, '+' signs between structures on one side; the atoms of each structure. */
+  const scheme = (items: string[]) => {
+    const doc = new Doc();
+    const bl = doc.style.bondLength, lw = doc.style.lineWidth;
+    const out: number[][] = [];
+    doc.edit('Draw', () => {
+      let x = 0, prev = '>';
+      for (const s of items) {
+        if (s === '>') {
+          doc.addArrow({ tail: { x, y: 0 }, head: { x: x + bl * 4, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 });
+          x += bl * 5.5;
+        } else {
+          if (prev !== '>') doc.addCaption({ x: x - bl * 1.1, y: 4, runs: [{ text: '+' }], justify: 'left' });
+          const m = RDKit.get_mol(s);
+          m.set_new_coords();
+          const got = addMolfile(doc, m.get_molblock(), 0, 0);
+          m.delete();
+          const xs = got.map((id) => doc.atoms.get(id)!.x), ys = got.map((id) => doc.atoms.get(id)!.y);
+          doc.moveAtoms(got, x - Math.min(...xs), -(Math.min(...ys) + Math.max(...ys)) / 2);
+          x += Math.max(...xs) - Math.min(...xs) + bl * 2;
+          out.push(got);
+        }
+        prev = s;
+      }
+    });
+    return { doc, mols: out };
+  };
+
+  // A step mapped on its own was numbered from 1 again, so its starting material (the product of the
+  // step before) lost the numbers it shared with that step, and the new numbers clashed with them.
+  it('maps one step again without renumbering what the step before gave it', arial(() => {
+    // textbook ester chemistry: ethanol + acetyl chloride -> ethyl acetate, then ethyl acetate +
+    // water -> ethanol + acetic acid (ester formation from an acid chloride and ester hydrolysis:
+    // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., Oxford, 2012)
+    const { doc, mols } = scheme(['CCO', 'CC(=O)Cl', '>', 'CCOC(C)=O', 'O', '>', 'CCO', 'CC(=O)O']);
+    const [etoh, acCl, ester, water, etoh2, acoh] = mols;
+    const r = new Renderer(noCanvas, noCanvas);
+    const all = mapAtoms(doc, r);
+    expect(all.steps).toBe(2);
+    doc.edit('Map', () => { applyAtomMap(doc, all, { numbers: false, colours: false, bonds: false }); });
+    const before = new Map([...doc.atoms.values()].map((a) => [a.id, a.mapNo]));
+    const top = Math.max(...[...etoh, ...acCl].map((id) => before.get(id)!));
+    const arrows = [...doc.arrows.keys()].sort((a, b) => doc.arrows.get(a)!.tail.x - doc.arrows.get(b)!.tail.x);
+    const one = mapAtoms(doc, r, { arrow: arrows[1] });
+    doc.edit('Map', () => { applyAtomMap(doc, one, { numbers: false, colours: false, bonds: false }); });
+    // the ester keeps the numbers the first step gave it, and so do the first step's starting materials
+    for (const id of [...etoh, ...acCl, ...ester]) expect(doc.atoms.get(id)!.mapNo, `atom ${id}`).toBe(before.get(id));
+    // water's oxygen is new: the next free number, not one the first step already uses
+    expect(doc.atoms.get(water[0])!.mapNo).toBe(top + 1);
+    // the products carry only the ester's and water's numbers
+    const given = new Set([...ester, ...water].map((id) => doc.atoms.get(id)!.mapNo));
+    for (const id of [...etoh2, ...acoh]) expect(given.has(doc.atoms.get(id)!.mapNo)).toBe(true);
+    // and the pairing itself (atoms in SMILES order: ester C C O C(C) =O, ethanol C C O, acid C C =O O):
+    // the ethyl carbons go to ethanol, the acyl carbon and its methyl to acetic acid
+    const no = (id: number) => doc.atoms.get(id)!.mapNo;
+    expect([no(etoh2[0]), no(etoh2[1])]).toEqual([no(ester[0]), no(ester[1])]);
+    expect([no(acoh[0]), no(acoh[1])]).toEqual([no(ester[4]), no(ester[3])]);
+    // the three oxygens (the ester's two and water's) go to the three product oxygens, as mapping
+    // every step paired them (counting bonds made and broken can't tell acyl-oxygen cleavage from
+    // alkyl-oxygen cleavage: each breaks one bond and makes one)
+    const oxygens = [etoh2[2], acoh[2], acoh[3]];
+    expect(new Set(oxygens.map(no))).toEqual(new Set([ester[2], ester[5], water[0]].map(no)));
+    expect(oxygens.map(no)).toEqual(oxygens.map((id) => before.get(id)));
+  }));
+
+  // A product atom the step's map leaves without a partner lost its number when the step was mapped
+  // again (the next step still pairs by it), and new numbers didn't count numbers left on the
+  // products, so a number could be given twice.
+  it('maps one step again keeping a product atom\'s number the map leaves alone, and giving no number twice', arial(() => {
+    // ethyl acetate -> ethanol + acetic acid, with the water not drawn: the acid's OH oxygen has no
+    // partner (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., Oxford, 2012)
+    const { doc, mols } = scheme(['CCOC(C)=O', '>', 'CCO', 'CC(=O)O']);
+    const [ester, , acoh] = mols;
+    const r = new Renderer(noCanvas, noCanvas);
+    const arrow = [...doc.arrows.keys()][0];
+    // numbers as an earlier map left them: the ester's from the step before, and 30 on the
+    // products' oxygens (the step after pairs by it)
+    const [etoh] = mols.slice(1);
+    const oxygens = [etoh[2], acoh[2], acoh[3]];
+    doc.edit('Numbers', () => {
+      ester.forEach((id, i) => doc.updateAtom(id, { mapNo: i + 1 }));
+      for (const id of oxygens) doc.updateAtom(id, { mapNo: 30 });
+    });
+    const one = mapAtoms(doc, r, { arrow });
+    expect(one.unmatched).toBe(1);
+    doc.edit('Map', () => { applyAtomMap(doc, one, { numbers: false, colours: false, bonds: false }); });
+    const no = (id: number) => doc.atoms.get(id)!.mapNo;
+    expect(ester.map(no)).toEqual([1, 2, 3, 4, 5, 6]);
+    // the oxygen with no partner keeps its 30; the other two get the ester oxygens' numbers
+    expect(oxygens.map(no).sort((a, b) => a! - b!)).toEqual([3, 6, 30]);
+    // each number at most once in each structure
+    for (const m of mols) { const ns = m.map(no).filter(Boolean); expect(new Set(ns).size, String(ns)).toBe(ns.length); }
+
+    // a new starting material now: its number comes after every number in the drawing, the 30 included
+    const two = scheme(['CCOC(C)=O', 'O', '>', 'CCO', 'CC(=O)O']);
+    const [e2, w2, , a2] = two.mols;
+    two.doc.edit('Numbers', () => {
+      e2.forEach((id, i) => two.doc.updateAtom(id, { mapNo: i + 1 }));
+      two.doc.updateAtom(a2[0], { mapNo: 30 });
+    });
+    const m2 = mapAtoms(two.doc, r, { arrow: [...two.doc.arrows.keys()][0] });
+    expect(m2.numbers.get(w2[0])).toBe(31);
+  }));
+
+  // A big structure whose rarest element leaves (a lone Cl replaced) was seeded only from that
+  // element, which the products don't have, so none of its atoms were mapped.
+  it('maps a big structure whose rarest element leaves', arial(() => {
+    // an SN2 substitution of a long-chain alkyl chloride by hydroxide (Clayden, Greeves and Warren,
+    // Organic Chemistry, 2nd ed., Oxford, 2012): 150 carbons, so the step counts as big
+    const { doc, ids } = reaction(['C'.repeat(150) + 'Cl'], ['C'.repeat(150) + 'O']);
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    // only the new oxygen has no starting-material atom
+    expect(m.unmatched).toBe(1);
+    expect(ids.p[0].filter((id) => !m.numbers.has(id)).length).toBe(1);
+  }), 30000);
 
   it('maps every product of a Boc removal, an ester hydrolysis and a retro-Diels–Alder', arial(() => {
     for (const [starting, products, made, broken] of [

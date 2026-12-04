@@ -14,7 +14,9 @@
 //   Serjeant's Hammett and Taft rules.
 
 import { CellError, ERR, Value } from './values';
-import { ionMz, parseAdduct } from '../chem/hrms';
+import { ionMz, parseAdduct, type Adduct } from '../chem/hrms';
+import { formulaCounts, labeledIon } from '../chem/analysis';
+import { withoutCharge } from '../chem/formula';
 
 /** Everything worked out for one molecule. */
 export interface MolProps {
@@ -25,6 +27,8 @@ export interface MolProps {
   /** Monoisotopic mass, u. */
   exact: number;
   charge: number;
+  /** The structure has a wildcard (*) or other atom of no known element: it has no one formula, mass or isotope pattern. */
+  unknownAtoms?: boolean;
   smiles: string;
   inchikey: string;
   clogp: number;
@@ -84,18 +88,25 @@ export function propertyValue(name: string, m: MolProps, extra: Value[] = []): V
       const text = a === undefined || a === null || a === '' ? '[M+H]+' : String(a);
       // a charged molecule is its own ion, whatever adduct is asked for (as ISOMZ and the Analysis panel)
       if (m.charge) return m.exact / Math.abs(m.charge);
+      let adduct: Adduct;
       try {
-        return ionMz(m.exact, parseAdduct(text));
+        adduct = parseAdduct(text);
       } catch (e) {
         return ERR.value((e as Error).message);
       }
+      // isotope labels placed as the Analysis panel and ISOMZ place them: a loss that takes a
+      // labeled atom (C[18OH] losing water) takes its mass too
+      const base = formulaCounts(withoutCharge(m.formula, 0));
+      const lab = base ? labeledIon(base, adduct, m.smiles) : null;
+      if (lab && lab.loss === null) return ERR.na('The ion loses atoms of an isotope label that can\'t be weighed');
+      return ionMz(m.exact, adduct) - (lab?.loss ?? 0) / Math.abs(adduct.z);
     }
     case 'CLOGP': return m.clogp;
     case 'TPSA': return m.tpsa;
     case 'HBD': return m.hbd;
     case 'HBA': return m.hba;
     case 'ROTB': return m.rotb;
-    case 'LOGS': return m.logS ?? ERR.na('No estimate');
+    case 'LOGS': return m.logS ?? ERR.na('No estimate (no rule covers the structure, or it is beyond the equation\'s range)');
     case 'PKA': return m.pka ?? ERR.na('No acidic group the rules cover');
     case 'PKAH': return m.pkaH ?? ERR.na('No basic group the rules cover');
     case 'BP': return m.bp == null ? ERR.na('No Joback estimate for this structure') : m.bp - 273.15;

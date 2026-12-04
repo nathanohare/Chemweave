@@ -35,10 +35,12 @@ export function tidyStyle(s: HighlightStyle): HighlightStyle | undefined {
 
 /** Points turned to go round clockwise on the page (positive area with y down), as arcs do. */
 export function clockwise(pts: Vec[]): Vec[] {
+  // (the area taken from the first point, so points far from the page's origin don't lose it to rounding)
   let a = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i], q = pts[(i + 1) % pts.length];
-    a += p.x * q.y - q.x * p.y;
+  const o = pts[0];
+  for (let i = 1; i + 1 < pts.length; i++) {
+    const p = pts[i], q = pts[i + 1];
+    a += (p.x - o.x) * (q.y - o.y) - (q.x - o.x) * (p.y - o.y);
   }
   return a < 0 ? [...pts].reverse() : pts;
 }
@@ -49,10 +51,11 @@ export function clockwise(pts: Vec[]): Vec[] {
  * it all round (for soft edges).
  */
 export function atomPiece(a: Vec, r: number, label: Rect | null, pad: number, grow = 0): Piece {
-  if (!label) return { kind: 'disc', c: a, r: r + grow };
+  // (a shadow's blur shrinks pieces inside the edge: one shrunk past nothing is no size, not a negative one)
+  if (!label) return { kind: 'disc', c: a, r: Math.max(0, r + grow) };
   const c = { x: (label.x1 + label.x2) / 2, y: (label.y1 + label.y2) / 2 };
   const hx = Math.max(r, (label.x2 - label.x1) / 2 + pad), hy = Math.max(r, (label.y2 - label.y1) / 2 + pad);
-  const rr = Math.min(hx, hy) + grow;
+  const rr = Math.max(0, Math.min(hx, hy) + grow);
   return hx >= hy
     ? { kind: 'band', p: { x: c.x - (hx - hy), y: c.y }, q: { x: c.x + (hx - hy), y: c.y }, r: rr }
     : { kind: 'band', p: { x: c.x, y: c.y - (hy - hx) }, q: { x: c.x, y: c.y + (hy - hx) }, r: rr };
@@ -60,7 +63,7 @@ export function atomPiece(a: Vec, r: number, label: Rect | null, pad: number, gr
 
 /** The piece under a bond from p to q, `half` either side of it: round-ended, or flat-ended at the atoms (straight). */
 export function bondPiece(p: Vec, q: Vec, half: number, shape: Required<HighlightStyle>['shape'], grow = 0): Piece {
-  const h = half + grow;
+  const h = Math.max(0, half + grow);
   if (shape === 'round') return { kind: 'band', p, q, r: h };
   const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
   const u = { x: (q.x - p.x) / d, y: (q.y - p.y) / d }, n = { x: -u.y, y: u.x };
@@ -77,6 +80,24 @@ export function bondPiece(p: Vec, q: Vec, half: number, shape: Required<Highligh
  * objects in both.
  */
 export function highlightPieces(bonds: [Vec, Vec][], atoms: { at: Vec; label: Rect | null }[], sizes: { disc: number; band: number }, style: Required<HighlightStyle>, pad: number, grow = 0): Piece[] {
+  // (a blurred shadow's inner steps shrink the pieces by up to half the blur: those shrunk to nothing are left out)
+  return piecesOf(bonds, atoms, sizes, style, pad, grow).filter((pc) => !vanished(pc));
+}
+
+/** Whether a piece has shrunk to nothing (no radius, or a band of no width). */
+function vanished(pc: Piece): boolean {
+  if (pc.kind !== 'poly') return !(pc.r > 0);
+  // (the area taken from the first corner, so a band far from the page's origin doesn't lose it to rounding)
+  let a = 0;
+  const o = pc.pts[0];
+  for (let i = 1; i + 1 < pc.pts.length; i++) {
+    const p = pc.pts[i], q = pc.pts[i + 1];
+    a += (p.x - o.x) * (q.y - o.y) - (q.x - o.x) * (p.y - o.y);
+  }
+  return !(Math.abs(a) > 1e-9);
+}
+
+function piecesOf(bonds: [Vec, Vec][], atoms: { at: Vec; label: Rect | null }[], sizes: { disc: number; band: number }, style: Required<HighlightStyle>, pad: number, grow: number): Piece[] {
   const { shape } = style;
   const out: Piece[] = [];
   if (shape === 'round' && !style.smooth) {
@@ -84,7 +105,7 @@ export function highlightPieces(bonds: [Vec, Vec][], atoms: { at: Vec; label: Re
     for (const a of atoms) out.push(atomPiece(a.at, sizes.disc, a.label, pad, grow));
     return out;
   }
-  const h = sizes.band + grow;
+  const h = Math.max(0, sizes.band + grow);
   // where each atom's highlighted bonds go, and how far along them a swelling tapers back
   const ends = new Map<Vec, { u: Vec; s: number }[]>();
   for (const [p, q] of bonds) {
@@ -104,6 +125,11 @@ export function highlightPieces(bonds: [Vec, Vec][], atoms: { at: Vec; label: Re
   }
   for (const [a, ways] of ends) {
     const label = labelOf.get(a);
+    // (bands shrunk to nothing have no ends or corners: only a label's disc, if it is still there)
+    if (h <= 0) {
+      if (label) out.push(atomPiece(a, shape === 'round' ? sizes.band : sizes.disc, label, pad, grow));
+      continue;
+    }
     if (shape === 'round') {
       if (!label) continue;
       // a pill just round the label, joined to each bond by a taper
@@ -201,6 +227,7 @@ export function piecePoints(pc: Piece): Vec[] {
   const arc = (c: Vec, r: number, a0: number, a1: number, n: number) =>
     Array.from({ length: n + 1 }, (_, i) => { const t = a0 + ((a1 - a0) * i) / n; return { x: c.x + r * Math.cos(t), y: c.y + r * Math.sin(t) }; });
   if (pc.kind === 'poly') return pc.pts;
+  if (!(pc.r > 0)) return [];
   const n = Math.max(24, Math.min(128, Math.ceil((2 * Math.PI * pc.r) / 0.6)));
   if (pc.kind === 'disc') return arc(pc.c, pc.r, 0, Math.PI * 2, n).slice(1);
   const a = Math.atan2(pc.q.y - pc.p.y, pc.q.x - pc.p.x), h = Math.ceil(n / 2);
@@ -227,6 +254,8 @@ export function movePieces(ps: Piece[], dx: number, dy: number): Piece[] {
 /** Trace pieces into a path (each going round the same way). */
 export function tracePieces(ctx: { moveTo(x: number, y: number): void; lineTo(x: number, y: number): void; arc(x: number, y: number, r: number, a0: number, a1: number): void; closePath(): void }, pieces: Piece[]): void {
   for (const pc of pieces) {
+    // (a canvas throws on a negative radius: a piece with none is nothing to draw)
+    if (pc.kind !== 'poly' && !(pc.r > 0)) continue;
     if (pc.kind === 'disc') {
       ctx.moveTo(pc.c.x + pc.r, pc.c.y);
       ctx.arc(pc.c.x, pc.c.y, pc.r, 0, Math.PI * 2);

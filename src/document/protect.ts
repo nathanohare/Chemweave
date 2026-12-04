@@ -11,7 +11,8 @@
 // (comments taken off, tracked changes rejected, form fields' entries left out).
 
 import type { DocText } from './document';
-import { decideEverywhere } from './revisions';
+import { decideEverywhere, parseFmt, parseRev, reviewAuthor } from './revisions';
+import { allHf } from './hf-bodies';
 import { sha } from '../sha';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
@@ -58,9 +59,40 @@ export function allowedEdit(before: DocText, after: DocText): boolean {
   switch (p.edit) {
     case 'readOnly': return canon(before, {}) === canon(after, {});
     case 'comments': return canon(before, { comments: true }) === canon(after, { comments: true });
-    case 'trackedChanges': return !!after.track && canon(before, { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true });
+    case 'trackedChanges': return !!after.track && canon(before, { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true }) && othersKept(before, after);
     case 'forms': return canon(before, { forms: true }) === canon(after, { forms: true });
   }
+}
+
+/**
+ * Are everyone else's tracked changes still there? Accepting or rejecting one isn't allowed under
+ * tracked-changes protection (Word turns the commands off), and deleting another reviewer's
+ * insertion is one way of rejecting it that reads the same once changes are set aside. Your own
+ * changes can still be taken back, as when typing.
+ */
+function othersKept(before: DocText, after: DocText): boolean {
+  const me = reviewAuthor() || 'Author';
+  const marks = (t: DocText, mine: boolean): Set<string> => {
+    const out = new Set<string>();
+    const add = (runs: TextRun[] | undefined) => {
+      for (const r of runs ?? []) {
+        if (r.rev) { const v = parseRev(r.rev); if (v && (v.author === me) === mine) out.add('r' + r.rev); }
+        if (r.fmt) { const f = parseFmt(r.fmt); if (f && (f.author === me) === mine) out.add('f' + r.fmt); }
+      }
+    };
+    add(t.runs);
+    for (const o of Object.values(t.objects)) {
+      if (o.kind === 'textbox' || o.kind === 'note') add(o.runs);
+      else if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) add(c.runs);
+    }
+    for (const hf of allHf(t)) for (const b of Object.values(hf?.bodies ?? {})) add(b?.runs);
+    return out;
+  };
+  const had = marks(before, false);
+  if (!had.size) return true;
+  const has = marks(after, false);
+  for (const m of had) if (!has.has(m)) return false;
+  return true;
 }
 
 export function sameProtection(a: Protection | undefined, b: Protection | undefined): boolean {
@@ -181,12 +213,11 @@ function utf16(s: string): Uint8Array {
   return out;
 }
 
-/**
- * The hash Word keeps for a password: the hash of the salt and the password's older key (in
- * UTF-16), then `spin` more rounds, each of the last hash and the round's number (4 bytes, low
- * first). In base64.
- */
-export function wordHash(password: string, salt: string, alg = 'SHA-512', spin = 100000): string {
+/** Rounds of hashing done before the async check lets the page breathe (a few tenths of a second at most). */
+export const SPIN_CHUNK = 100_000;
+
+/** The hash's rounds, as a generator that stops after every `SPIN_CHUNK` rounds, so a caller can hand control back before going on. */
+function* hashRounds(password: string, salt: string, alg: string, spin: number): Generator<void, string> {
   const name = ALG_SIDS[alg] ? alg : 'SHA-512';
   const s = fromB64(salt), key = utf16(legacyKey(password));
   const first = new Uint8Array(s.length + key.length);
@@ -198,8 +229,29 @@ export function wordHash(password: string, salt: string, alg = 'SHA-512', spin =
     buf.set(h);
     buf[h.length] = i & 0xff; buf[h.length + 1] = (i >>> 8) & 0xff; buf[h.length + 2] = (i >>> 16) & 0xff; buf[h.length + 3] = (i >>> 24) & 0xff;
     h = sha(name, buf);
+    if ((i + 1) % SPIN_CHUNK === 0 && i + 1 < spin) yield;
   }
   return toB64(h);
+}
+
+/**
+ * The hash Word keeps for a password: the hash of the salt and the password's older key (in
+ * UTF-16), then `spin` more rounds, each of the last hash and the round's number (4 bytes, low
+ * first). In base64.
+ */
+export function wordHash(password: string, salt: string, alg = 'SHA-512', spin = 100000): string {
+  const run = hashRounds(password, salt, alg, spin);
+  for (;;) { const next = run.next(); if (next.done) return next.value; }
+}
+
+/** The same hash, done in chunks with the page given back between them (ten million rounds take about 45 seconds). */
+export async function wordHashAsync(password: string, salt: string, alg = 'SHA-512', spin = 100000): Promise<string> {
+  const run = hashRounds(password, salt, alg, spin);
+  for (;;) {
+    const next = run.next();
+    if (next.done) return next.value;
+    await new Promise<void>((done) => setTimeout(done, 0));
+  }
 }
 
 /** A protection of this kind with this password (none when it is empty): a new salt, as Word makes. */
@@ -210,9 +262,30 @@ export function protection(edit: ProtectKind, password: string): Protection {
   return { edit, hash: wordHash(password, salt, alg, spin), salt, alg, spin };
 }
 
+/**
+ * The most rounds of hashing a protection may ask for: [MS-OFFCRYPTO] 2.3.4.13 (and [MS-DOCX]
+ * w:documentProtection): spinCount MUST NOT exceed 10,000,000.
+ */
+export const MAX_SPIN = 10_000_000;
+
+/** Is this many rounds a count a protection may ask for (0 up to Word's limit, a whole number)? */
+export const spinAllowed = (spin: number): boolean => Number.isInteger(spin) && spin >= 0 && spin <= MAX_SPIN;
+
 /** Does the password stop the protection? Any password does when none was set. */
 export function passwordOpens(p: Protection, password: string): boolean {
   if (!p.hash || !p.salt) return true;
   if (!password) return false;
-  return wordHash(password, p.salt, p.alg, p.spin ?? 100000) === p.hash;
+  // (a file can say any count of rounds, and the check runs them all before anything else can happen: past ten million, Word's own limit, it is left shut)
+  const spin = p.spin ?? 100000;
+  if (!spinAllowed(spin)) return false;
+  return wordHash(password, p.salt, p.alg, spin) === p.hash;
+}
+
+/** The same as `passwordOpens`, with the rounds done in chunks so the page stays alive while a file's long count is run. */
+export async function passwordOpensAsync(p: Protection, password: string): Promise<boolean> {
+  if (!p.hash || !p.salt) return true;
+  if (!password) return false;
+  const spin = p.spin ?? 100000;
+  if (!spinAllowed(spin)) return false;
+  return (await wordHashAsync(password, p.salt, p.alg, spin)) === p.hash;
 }
