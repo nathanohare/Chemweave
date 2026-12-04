@@ -667,7 +667,8 @@ export function mathSvg(b: MathBox, family: string, color = '#000'): string {
   const out: string[] = [];
   for (const it of b.items) {
     if (it.k === 'text') {
-      out.push(`<text x="${n(it.x)}" y="${n(y0 + it.y)}" font-size="${n(it.size)}"${it.italic ? ' font-style="italic"' : ''}>${esc(it.s)}</text>`);
+      // (the family on each text too, not only on the group: a reader that takes each text alone, such as the command line's picture maker, draws it in this font)
+      out.push(`<text x="${n(it.x)}" y="${n(y0 + it.y)}" font-family="${esc(family)}" font-size="${n(it.size)}"${it.italic ? ' font-style="italic"' : ''}>${esc(it.s)}</text>`);
       continue;
     }
     const d = it.d.map((c) => (c[0] === 'Z' ? 'Z' : c[0] === 'Q' ? `Q${n(c[1])} ${n(y0 + c[2])} ${n(c[3])} ${n(y0 + c[4])}` : `${c[0]}${n(c[1])} ${n(y0 + c[2])}`)).join('');

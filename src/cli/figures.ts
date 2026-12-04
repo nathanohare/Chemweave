@@ -25,7 +25,7 @@ import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleB
 import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
-import { putNewman, structureKey, NEWMAN_LOOK, type NewmanData } from '../design/newman';
+import { putNewman, structureKey, newmanCentres, NEWMAN_LOOK, type NewmanData } from '../design/newman';
 import { newmanView, sameAtomOrder, norm360, norm180, torsion as dihedralOf, type NewmanGroup, type NewmanMol } from '../chem/newman';
 import { fitProfile, extrema } from '../chem/torsion-profile';
 import { readCif } from '../chem/cif';
@@ -33,13 +33,14 @@ import { CrystalError } from '../chem/crystal';
 import { crystalFromBlock } from '../ui/crystal-dialog';
 import { addChiralFlag, structureFlag, type ChiralFlag } from '../chem/chiral-flag';
 import { toMolfile } from '../chem/molfile';
-import { addMolfile } from '../io/chem-formats';
+import { addMolfile, readMolfile } from '../io/chem-formats';
 import { shapeMathSize, shapeMathPicture } from '../deck/equation';
 import type { ChartKind } from '../sheet/chart';
 import { newChartBox, sampleCells, type ChartBox } from '../sheet/chart-box';
 import { paintChartBox } from '../render/chart-box-paint';
 import { readStructureText } from './ops';
 import { figureKind, inFileOrder } from './figure-kind';
+import { frameMembers } from '../editor/frames';
 export { figureKind };
 import { ask, installDom } from './engine';
 import { svgPng, checkColor } from './png';
@@ -271,6 +272,9 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
     spec = fromAtoms(String(atoms[0]), String(atoms[1]), electrons, typeof p.mixing === 'boolean' ? p.mixing : undefined);
     if (!spec) throw new Error(`"atoms" must each be one of ${MO_ATOMS.map((a) => a.id).join(', ')}.`);
   }
+  // (more electrons than the diagram's orbitals hold would be dropped without a word)
+  const placed = spec.levels.filter((l) => l.column === 'middle').reduce((t, l) => t + l.electrons, 0);
+  if (electrons !== undefined && placed < electrons) throw new Error(`"electrons" is ${electrons}, but this diagram's molecular orbitals hold ${placed}.`);
   d.mo = { ...spec, labelBack: 'white', ...(typeof p.axis === 'boolean' ? { axis: p.axis } : {}) };
   d.w = size(p.width, 'width', d.w);
   d.h = size(p.height, 'height', d.h);
@@ -423,7 +427,9 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond to look down.');
   const ids = await drawStructure(doc, smiles, at);
   const [front, back] = bondOf(doc, ids, p.bond);
-  const { m, drawn, fi, bi } = await modelOf(doc, ids, front, back);
+  const { m, ex, drawn, fi, bi } = await modelOf(doc, ids, front, back);
+  // (the two atoms' elements, so a sawhorse of a C–O bond draws its O as O)
+  const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, fi, bi);
   const conf = Math.round(optNum(p.conformer, 'conformer', 0, 0, m.conformers.length - 1));
   const view = newmanView(m as NewmanMol, m.conformers[conf].xyz, fi, bi, { drawn });
   // (a dihedral asked for: the back atom turned from the conformer until the largest groups are that far apart)
@@ -440,6 +446,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
     source: p.dihedral === undefined ? 'stable' : 'angle',
     look: { ...structuredClone(NEWMAN_LOOK), ...(p.dihedral === undefined ? {} : { ideal: false, offset: 0 }) },
     link: { atoms: ids, front, back, key: structureKey(doc, ids) },
+    ...(centres ? { centres } : {}),
   };
   return { data, centre, notes: [] };
 }
@@ -456,10 +463,12 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
   const xyz0 = m.conformers[0].xyz;
   const v0 = newmanView(m as NewmanMol, xyz0, fi, bi, { drawn });
   if (v0.front.some((g) => g.ring !== undefined)) throw new Error('This bond is in a ring, so it can\'t turn all the way around: there is no torsion chart for it.');
+  if (!v0.front.length || !v0.back.length) throw new Error('One end of this bond carries nothing else (such as the Cl of C–Cl), so there is no torsion angle to turn: give a bond between two atoms that each carry another atom or hydrogen.');
   // the torsion between the biggest groups on each end (as the window's first choice)
   const heavy = (gs: NewmanGroup[]) => { const h = gs.filter((g) => m.atoms[g.atom].z !== 1); return h.length ? h : gs.slice(0, 1); };
   const a = [...heavy(v0.front)].sort((x, y) => y.size - x.size)[0].atom, d = [...heavy(v0.back)].sort((x, y) => y.size - x.size)[0].atom;
   const notes: string[] = [];
+  const unit = choice(p.unit, 'unit', ['kcal/mol', 'kJ/mol'], TORSION_DEFAULTS.unit);
   let points: { phi: number; energy: number }[];
   let method: string;
   if (p.points !== undefined) {
@@ -475,8 +484,10 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
       if (seen.has(k)) throw new Error(`"points" gives the angle ${k}° twice (0° and 360° are the same angle); give each angle once.`);
       seen.add(k);
     }
+    // (given in the chart's unit; kept in kcal/mol, as the chart keeps them: 1 kcal = 4.184 kJ, the thermochemical calorie, NIST SP 811 B.8)
+    const perKcal = unit === 'kJ/mol' ? 4.184 : 1;
     const lo = Math.min(...points.map((q) => q.energy));
-    points = points.map((q) => ({ phi: q.phi, energy: q.energy - lo }));
+    points = points.map((q) => ({ phi: q.phi, energy: (q.energy - lo) / perKcal }));
     method = text(p.method_name, 'as given');
   } else {
     const r = await scanInWorker(ex.molblock, xyz0, [a, fi, bi, d], step, left);
@@ -485,18 +496,19 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
     method = r.relaxed ? `${r.method}, relaxed scan` : `${r.method}, rigid scan`;
   }
   const profile = fitProfile(points);
+  const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, fi, bi);
   const L = doc.style.bondLength;
   const atomsBox = ids.map((id) => doc.atoms.get(id)!);
   const corner = { x: at.x, y: Math.max(...atomsBox.map((q) => q.y)) + 2 * L };
   const data: TorsionData = {
     ...TORSION_DEFAULTS,
     profile, extrema: extrema(profile), front: v0.front, back: v0.back, phi0: norm360(dihedralOf(xyz0, a, fi, bi, d)), a, d,
-    unit: choice(p.unit, 'unit', ['kcal/mol', 'kJ/mol'], TORSION_DEFAULTS.unit),
+    unit,
     insets: choice(p.insets, 'insets', ['all', 'minima', 'none'], TORSION_DEFAULTS.insets),
     names: choice(p.names, 'names', ['textbook', 'klyne', 'none'], TORSION_DEFAULTS.names),
     barriers: flag(p.barriers, TORSION_DEFAULTS.barriers),
     w: size(p.width, 'width', 26 * L), h: size(p.height, 'height', 8 * L),
-    method, look: structuredClone(NEWMAN_LOOK), sawhorse: flag(p.sawhorse, false), points, layout: choice(p.layout, 'layout', ['rows', 'follow'] as const, 'rows'),
+    method, look: structuredClone(NEWMAN_LOOK), sawhorse: flag(p.sawhorse, false), points, ...(centres ? { centres } : {}), layout: choice(p.layout, 'layout', ['rows', 'follow'] as const, 'rows'),
   };
   return { data, corner, notes };
 }
@@ -557,7 +569,22 @@ async function equationShape(p: Args, at: { x: number; y: number }, notes: strin
 
 // ------------------------------------------------------------------ charts
 
+/** The most cells a chart's table may have here, counted after its rows are filled out to the longest. */
+const MAX_CHART_CELLS = 100_000;
+
 const CHART_KINDS: ChartKind[] = ['column', 'bar', 'line', 'area', 'scatter', 'pie', 'combo', 'histogram', 'box', 'bubble', 'radar'];
+
+/**
+ * A chart's picture for other programs, `w` × `h` points: drawn as the page draws it, recorded, and
+ * made a PNG at 3 pixels a point (as the app's is). Throws when nothing could be drawn.
+ */
+export async function chartPng(box: ChartBox, w: number, h: number): Promise<string> {
+  const ctx = new VectorContext();
+  withMeasure(cliMeasure, () => paintChartBox(ctx as unknown as CanvasRenderingContext2D, box, 0, 0, w, h));
+  if (!itemBounds(ctx.items)) throw new Error('nothing drawn');
+  const svg = itemsToSvg(ctx.items, { x1: 0, y1: 0, x2: w, y2: h });
+  return dataUrl(await svgPng(svg, Math.round(w * 3)), 'image/png');
+}
 
 /** A chart and its data as Insert ▸ Chart keeps them, `w` × `h` points, and its picture for other programs. */
 async function chartShape(p: Args, at: { x: number; y: number }): Promise<{ shape: Omit<Shape, 'id'>; notes: string[] }> {
@@ -566,8 +593,11 @@ async function chartShape(p: Args, at: { x: number; y: number }): Promise<{ shap
   const rows = p.data === undefined && p.cells === undefined ? sampleCells(kind) : list(p.data ?? p.cells, 'data');
   if (rows.length < 2) throw new Error('"data" is a table with a header row: [["Catalyst", "Yield (%)"], ["A", 78], ["B", 85]].');
   const cells = rows.map((r, i) => list(r, `data[${i}]`).map((c) => (c === null || c === undefined ? '' : String(c))));
-  const cols = Math.max(...cells.map((r) => r.length));
+  let cols = 0;
+  for (const r of cells) cols = Math.max(cols, r.length);
   if (cols < 1) throw new Error('"data" has no columns.');
+  // (every row is filled out to the longest: a table bigger than a chart can show is refused first)
+  if (cells.length * cols > MAX_CHART_CELLS) throw new Error(`"data" is ${cells.length} rows by ${cols} columns; a chart here takes at most ${MAX_CHART_CELLS.toLocaleString('en-US')} cells.`);
   for (const r of cells) while (r.length < cols) r.push('');
   const w = size(p.width, 'width', 360), h = size(p.height, 'height', 216);
   // (as Insert ▸ Chart makes it, with each kind's own axis titles, which the settings can change)
@@ -577,16 +607,10 @@ async function chartShape(p: Args, at: { x: number; y: number }): Promise<{ shap
   if (typeof p.x_title === 'string') chart.x = { ...chart.x, title: p.x_title };
   if (typeof p.y_title === 'string') chart.y = { ...chart.y, title: p.y_title };
   if (typeof p.y2_title === 'string' && chart.y2) chart.y2 = { ...chart.y2, title: p.y2_title };
-  // its picture for other programs: drawn as the page draws it, recorded, and made a PNG (as the app's is)
   const notes: string[] = [];
   let src: string;
   try {
-    const ctx = new VectorContext();
-    withMeasure(cliMeasure, () => paintChartBox(ctx as unknown as CanvasRenderingContext2D, box, 0, 0, w, h));
-    const b = itemBounds(ctx.items);
-    if (!b) throw new Error('nothing drawn');
-    const svg = itemsToSvg(ctx.items, { x1: 0, y1: 0, x2: w, y2: h });
-    src = dataUrl(await svgPng(svg, Math.round(w * 3)), 'image/png');
+    src = await chartPng(box, w, h);
   } catch (e) {
     notes.push(`the chart's picture for other programs could not be drawn here (${(e as Error).message}); the chart and its data are saved, and Chemweave draws it on opening`);
     src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAgMBApH3oiYAAAAASUVORK5CYII=';
@@ -662,7 +686,10 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
  * or drawn in: for a structure drawn from SMILES, the SMILES's), which set_stereo's atom numbers count in.
  */
 function structureAtoms(doc: Doc, index: number): number[] {
-  const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi));
+  // (a figure's own atoms, such as a sawhorse projection's, are part of the figure, not a structure: as describe_objects lists them)
+  const inFigure = new Set<number>();
+  for (const s of doc.shapes.values()) if (s.frame && figureKind(s)) for (const id of frameMembers(doc, s.frame).atoms) inFigure.add(id);
+  const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi && !inFigure.has(id)));
   if (!frags.length) throw new Error('The drawing has no structure.');
   if (index < 0 || index >= frags.length) throw new Error(`The drawing has ${frags.length} structure${frags.length === 1 ? '' : 's'}: "structure" goes from 1 to ${frags.length}.`);
   return inFileOrder(doc, frags[index]);

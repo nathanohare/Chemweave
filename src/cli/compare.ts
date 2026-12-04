@@ -17,6 +17,7 @@ import { withHeadlessMeasure } from './figures';
 import { figureKind } from './figure-kind';
 import { structures, type Drawing, type StructureInfo } from './ops';
 import { installDom } from './engine';
+import { frameMembers } from '../editor/frames';
 
 type Box = { x1: number; y1: number; x2: number; y2: number };
 
@@ -90,7 +91,15 @@ function figureDetails(s: Shape): Record<string, unknown> {
   if (p?.kind === 'tlc') return { lanes: p.lanes.map((l) => `${l.label}: ${l.marks}`), note: p.note, stain: p.look, showRf: p.rf, lines: p.lines, labels: p.labels };
   if (p?.kind === 'gel') return { lanes: p.lanes.map((l) => `${l.label}${l.ladder ? ' (marker)' : ''}: ${l.marks}`), note: p.note, dye: p.look, unit: p.unit, showSizes: p.sizes, labels: p.labels };
   if (p?.kind === 'mo' && p.mo) return { titles: p.mo.titles, levels: p.mo.levels.map((l) => `${l.column} ${l.label} ×${l.n} ${l.electrons}e`) };
-  if (p?.kind === 'crystal' && p.crystal) return { name: p.crystal.name, atoms: p.crystal.atoms.length, bonds: p.crystal.bonds.length, style: p.crystal.view.style };
+  if (p?.kind === 'crystal' && p.crystal) {
+    const c = p.crystal;
+    // (its geometry as a short hash: atoms' places to 0.001 Å, the bonds, the cell and the data table)
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
+    const geometry = createHash('sha256').update(JSON.stringify([
+      c.atoms.map((a) => [a.label, a.el, a.xyz.map(r3)]), c.bonds, c.axes?.map((row) => row.map(r3)) ?? null, c.table ?? null,
+    ])).digest('hex').slice(0, 16);
+    return { name: c.name, atoms: c.atoms.length, bonds: c.bonds.length, style: c.view.style, geometry };
+  }
   if (s.energy) return { quantity: s.energy.quantity, unit: s.energy.unit, paths: s.energy.paths.map((q) => q.points.map((x) => `${x.label} ${x.g ?? '-'}`).join(', ')) };
   if (s.torsion) return { unit: s.torsion.unit, extrema: s.torsion.extrema.map((x) => `${x.kind} ${Math.round(x.phi)}°`) };
   if (s.newman) return { kind: s.newman.kind, front: s.newman.front.map((g) => g.label), back: s.newman.back.map((g) => g.label), turn: s.newman.turn };
@@ -155,7 +164,8 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
       if (!kind && !s.frame) continue;
       const f = s.frame;
       if (f) {
-        for (const a of f.atoms) inFigure.atoms.add(a);
+        // (a frame keeps one atom of each whole structure it holds: frameMembers gives the rest)
+        for (const a of frameMembers(doc, f).atoms) inFigure.atoms.add(a);
         for (const c of f.captions) inFigure.captions.add(c);
         for (const a of f.arrows) inFigure.arrows.add(a);
         for (const x of f.shapes) inFigure.shapes.add(x);

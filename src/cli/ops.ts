@@ -22,7 +22,9 @@ import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_OUT_FORMATS, isOffice, readOffice, writeOffice, type OfficeFormat } from './office';
-import { figuresIn } from './figure-kind';
+import { figuresIn, figureKind } from './figure-kind';
+import { frameMembers } from '../editor/frames';
+import { structureDoc } from '../sheet/structure-doc';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -244,7 +246,10 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
   const empty: number[] = [];
   if (isOffice(ext)) {
     // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure; an empty slide keeps its place)
-    const all = await readOffice(file, bytes, stem);
+    const warnings: string[] = [];
+    const all = await readOffice(file, bytes, stem, warnings);
+    // (what the Office reader could not keep, such as macros or a linked picture, as opening the file in the app says)
+    for (const w of new Set(warnings)) partial.push(w.replace(/\.$/, ''));
     total = all.length;
     for (const [i, d] of all.entries()) if (inPage(i)) { if (d) drawings.push({ ...d, index: i }); else empty.push(i); }
   }
@@ -391,10 +396,24 @@ const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'k
 
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
-  const w = await writeDrawingAs(d, format, png, o);
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
+  const w = await writeDrawingAs(figs ? withoutFigureAtoms(d) : d, format, png, o);
   return figs ? { ...w, notes: [...w.notes, `figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] } : w;
+}
+
+/**
+ * The drawing without the atoms drawn as part of a figure (a sawhorse projection's two atoms and
+ * its groups, structures inside an energy diagram), which a chemistry file would otherwise write
+ * as structures of their own although the figure is left out. The drawing itself is not changed.
+ */
+function withoutFigureAtoms(d: Drawing): Drawing {
+  const drop = new Set<number>();
+  for (const s of d.doc.shapes.values()) if (s.frame && figureKind(s)) for (const id of frameMembers(d.doc, s.frame).atoms) drop.add(id);
+  if (!drop.size) return d;
+  const doc = structureDoc(d.doc.contents(), d.doc.style);
+  doc.bulk(() => { for (const id of drop) if (doc.atoms.has(id)) doc.removeAtom(id); });
+  return { ...d, doc };
 }
 
 async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o: WriteOptions): Promise<Written> {

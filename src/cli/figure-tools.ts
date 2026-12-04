@@ -10,13 +10,12 @@ import { resolve, join } from 'node:path';
 import { Doc } from '../model';
 import { cdxmlToCdx } from '../io/cdx';
 import { insertDrawing } from '../io/clipboard';
-import { shapeBox } from '../objects';
 import { OUT_FORMATS, IN_EXTENSIONS, writeDrawing, type OutFormat, type Drawing, type Written, type WriteOptions } from './ops';
 import { writeNew, FileExists, extensionNote } from './files';
 import { type PngOptions } from './png';
-import { addFigure, setStereo, isFigureType, FIGURE_TYPES, type FigureType } from './figures';
+import { addFigure, setStereo, isFigureType, figureKind, FIGURE_TYPES, type FigureType } from './figures';
 import { installDom } from './engine';
-import { drawnObjects, drawingObjects, compareDrawings, type CompareResult } from './compare';
+import { drawingObjects, compareDrawings, type CompareResult } from './compare';
 import { view, pngArgs, readInput, recordAt, recordNote, indexGiven, str, outFormat, formatNamed, wholeArg, type Content } from './tool-args';
 import { samplerCdxml, sections as samplerSections } from '../../scripts/samplers/cdxml-sampler';
 
@@ -241,7 +240,7 @@ const SETTINGS_HELP = 'Settings by type (all optional unless said): '
   + 'gel {"lanes": [{"label", "bands": [size, or {"size", "strength"}], "ladder": true|"1kb"|"100bp"|"protein"}], "unit": "bp"|"kb"|"kDa", "dye": "etbr"|"sybr"|"inverted"|"coomassie"|"silver", "note"}. DNA markers are converted to the gel unit. Use a separate gel for protein markers. '
   + 'mo {"atoms": ["N", "N"]} or {"molecule": "H2O"|"NH3"|"CO2"|"BF3"…} or {"levels": [{"column": "left"|"middle"|"right", "label", "energy" (0 bottom to 1 top, or any units), "orbitals", "electrons", "from"}], "titles": [left, middle, right]}, "electrons"; '
   + 'energy {"levels": [{"label", "energy"}]} or {"paths": [{"name", "color", "levels": [...]}]}, "quantity" ("ΔG"), "unit" ("kcal/mol"), "style": "levels"|"curve", "barrier", "overall", "theory"; '
-  + 'torsion {"smiles" (required; at most 40 atoms other than hydrogen), "bond": [front, back] different whole atom numbers from 1 in the SMILES (default: the first inner single bond), "step" (degrees that divide 360, 10 by default), "points": [{"phi", "energy"}] to fit energies from another program (each angle once), "unit", "insets", "names"}; '
+  + 'torsion {"smiles" (required; at most 40 atoms other than hydrogen), "bond": [front, back] different whole atom numbers from 1 in the SMILES (default: the first inner single bond), "step" (degrees that divide 360, 10 by default), "points": [{"phi", "energy"}] to fit energies from another program (each angle once; in "unit", kcal/mol by default), "unit", "insets", "names"}; '
   + 'newman {"smiles" (required; at most 40 atoms other than hydrogen), "bond": [front, back] as for torsion, "dihedral" (degrees between the largest groups; default: the most stable conformer), "kind": "newman"|"sawhorse", "conformer"}; '
   + 'crystal {"cif" (its text) or "cif_path", "block", "style": "ortep"|"ball"|"stick"|"fill"|"wire", "hydrogens", "labels", "width", "height"}; '
   + 'equation {"tex" (required), "size", "font", "color"} (in the app, equations go on slides, designs and documents; in a drawing it is a picture that keeps its LaTeX); '
@@ -275,7 +274,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
       const { d, notes: readNotes } = await startFrom(input, output, args);
       const added = await addFigure(d.doc, type, settingsOf(args.settings));
       const notes = await saveTo(d, output, format, { overwrite: args.overwrite === true, inputs: [...(input ? [input] : []), ...added.read] });
-      const n = await objectNumber(d, added.id, added.kind);
+      const n = objectNumber(d, added.id);
       const text = [`Added ${article(added.kind)} ${added.kind}${n ? ` (object #${n})` : ''} and wrote ${output} (${format}).`, ...NOTE([...readNotes, ...added.notes, ...notes])].join('\n');
       const pic = args.preview === false ? [] : await view(d);
       return pic.length ? [{ type: 'text', text }, ...pic] : text;
@@ -284,7 +283,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
   {
     name: 'set_stereo',
     title: 'Set a structure\'s chiral flag and stereo groups',
-    description: 'Set the chiral flag (abs, rel, rac, or none to take it off) and the enhanced stereo groups of one structure in a drawing, as the app\'s Chiral Flag and Stereo Group commands do (Chemistry menu, Stereo), and save it. Each group is {"type": "abs"|"and"|"or"|"none", "group": number (for and/or), "atoms": [atom numbers counted from 1 in the file\'s own atom order: the SMILES order for a structure drawn from SMILES] or "all" (its stereocenters, the default)}; an atom goes in one group only. Atoms that are not stereocenters are set anyway, with a note.',
+    description: 'Set the chiral flag (abs, rel, rac, or none to take it off) and the enhanced stereo groups of one structure in a drawing, as the app\'s Chiral Flag and Stereo Group commands do (Chemistry menu, Stereo), and save it. Each group is {"type": "abs"|"and"|"or"|"none", "group": number (for and/or), "atoms": [atom numbers counted from 1 in the file\'s own atom order: the SMILES order for a structure drawn from SMILES; a 3-D molfile\'s hydrogen atoms are not counted] or "all" (its stereocenters, the default)}; an atom goes in one group only. Atoms that are not stereocenters are set anyway, with a note.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -394,12 +393,19 @@ export const FIGURE_TOOLS: FigureTool[] = [
   },
 ];
 
-/** The number describe_objects gives a figure just added (found by its kind and its box). */
-async function objectNumber(d: Drawing, id: number, kind: string): Promise<number | undefined> {
-  const s = d.doc.shapes.get(id);
-  if (!s) return undefined;
-  const sb = shapeBox(s);
-  return (await drawnObjects(d.doc, false)).find((o) => o.kind === kind && Math.abs(o.box.x1 - sb.x1) < 0.5 && Math.abs(o.box.y1 - sb.y1) < 0.5)?.n;
+/**
+ * The number describe_objects gives a figure just added: describe_objects lists the figures and
+ * frames first, in the order the drawing holds its shapes, so it is the shape's place among them
+ * (found by its id, so two figures of one kind at one place are told apart).
+ */
+function objectNumber(d: Drawing, id: number): number | undefined {
+  let n = 0;
+  for (const s of d.doc.shapes.values()) {
+    if (!figureKind(s) && !s.frame) continue;
+    n++;
+    if (s.id === id) return n;
+  }
+  return undefined;
 }
 
 /** What the server's instructions say about these tools. */
@@ -417,7 +423,8 @@ export const FIGURE_HELP = `  chemweave figure <type> [<settings JSON or .json f
   chemweave stereo <file> -o <file> [--flag abs|rel|rac|none] [--groups <JSON>] [--structure <n>]
       [--index <n>] [--to <format>] [--force] (and save's options)
       Set a structure's chiral flag and enhanced stereo groups ([{"type": "and", "group": 1,
-      "atoms": [2, 5]}]; atom numbers from 1 in the file's atom order).
+      "atoms": [2, 5]}]; atom numbers from 1 in the file's atom order;
+      a 3-D molfile's hydrogen atoms are not counted).
   chemweave save <file> -o <file> [--to <format>] [--index <n>] [--v3000] [--chemdraw-objects]
       [--dpi <number>] [--background <color>] [--force]
       Save one drawing in any format written here (pptx and docx too), V3000 on request.

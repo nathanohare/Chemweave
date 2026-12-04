@@ -20,6 +20,7 @@ import * as rt from '../richtext';
 import { installDom, molToSmiles } from './engine';
 import { picturePng, svgPng } from './png';
 import type { Drawing, Written } from './ops';
+import type { ChartBox } from '../sheet/chart-box';
 
 /** Office files a drawing is written to and read from here. */
 export const OFFICE_FORMATS = ['pptx', 'docx'] as const;
@@ -99,22 +100,30 @@ const fromCdxml = (text: string, s: DocStyle) => {
  * The drawings in a PowerPoint file (one per slide, null for a slide that holds nothing) or a Word file (one per
  * drawing, picture of a drawing, or ChemDraw object in it), read as the app opens them.
  */
-export async function readOffice(file: string, bytes: Uint8Array, stem: string): Promise<(Drawing | null)[]> {
+export async function readOffice(file: string, bytes: Uint8Array, stem: string, warnings: string[] = []): Promise<(Drawing | null)[]> {
   installDom();
+  const { chartPng } = await import('./figures');
+  // (with no canvas here, the readers give a chart a blank picture: it is drawn again as chart figures are)
+  const chartPicture = async (s: { chart?: ChartBox; src?: string }, w: number, h: number) => {
+    if (s.chart) try { s.src = await chartPng(s.chart, w, h); } catch { /* the reader's picture is kept */ }
+  };
   const ext = /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
   const out: Drawing[] = [];
   if (ext === 'pptx') {
     const { readPptx } = await import('../io/pptx-read');
     const r = readPptx(bytes);
+    warnings.push(...r.warnings);
     // (an empty slide keeps its place, as null, so each slide's index is its place in the file)
-    return r.slides.map((s, i) => {
+    const slides = r.slides.map((s, i) => {
       const c = s.contents;
       if (!c.atoms.length && !c.captions.length && !c.arrows.length && !c.shapes.length) return null;
       return { name: r.slides.length > 1 ? `${stem} slide ${i + 1}` : stem, doc: structureDoc(c, { ...r.master.drawing ?? style() }) };
     });
+    for (const d of slides) for (const s of d?.doc.shapes.values() ?? []) if (s.chart) await chartPicture(s, s.x2 - s.x1, s.y2 - s.y1);
+    return slides;
   }
   const { readDocx } = await import('../io/docx-read');
-  const { doc: t } = await readDocx(bytes, {
+  const { doc: t, warnings: read } = await readDocx(bytes, {
     convertChemDraw: true,
     chemdraw: (cdx, s) => fromCdxml(cdxToCdxml(cdx), s),
     cdxml: (text, s) => fromCdxml(text, s),
@@ -123,6 +132,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string):
       return b ? { w: b.x2 - b.x1, h: b.y2 - b.y1 } : null;
     },
   });
+  warnings.push(...read);
   let k = 0;
   for (const o of Object.values(t.objects)) {
     if (o.kind === 'drawing') {
@@ -133,6 +143,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string):
       });
     } else if (o.kind === 'picture') {
       // a picture alone (not a drawing): kept as one picture, so a comparison can say a figure became a picture
+      if (o.chart) await chartPicture(o, o.w, o.h);
       const d = new Doc();
       d.style = { ...(t.drawingStyle ?? style()) };
       d.bulk(() => {

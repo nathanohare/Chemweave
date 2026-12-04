@@ -221,6 +221,11 @@ export async function run(argv: string[]): Promise<number> {
     png = pngOptions(v.dpi, v.background);
     if (png.background) await checkColor(png.background);
   } catch (e) { log((e as Error).message); return 2; }
+  // (the figure commands' own options are a mistake for draw, convert and info, not ignored)
+  if (command === 'convert' || command === 'draw' || command === 'info') {
+    const stray = Object.keys(FIGURE_OPTIONS).find((k) => v[k as keyof typeof v] !== undefined);
+    if (stray) { log(`--${stray} is not an option of chemweave ${command}.`); return 2; }
+  }
   const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, png };
   try {
     switch (command) {
