@@ -3,12 +3,12 @@
 import { SYMBOLS } from './elements';
 
 /** Hill-order formula (carbon, hydrogen, then alphabetical; alphabetical if no carbon) and net charge. */
-export function formulaFromJson(json: string): { formula: string; charge: number } {
-  const j = JSON.parse(json);
+export function formulaFromJson(json: string | { defaults?: { atom?: { z?: number; impHs?: number } }; molecules: { atoms: { z?: number }[] }[] }): { formula: string; charge: number; labeled: boolean } {
+  const j = typeof json === 'string' ? JSON.parse(json) : json;
   const defs = j.defaults?.atom ?? {};
   const mol = j.molecules[0];
   const counts = new Map<string, number>();
-  let charge = 0;
+  let charge = 0, labeled = false;
   const bump = (s: string, n: number) => counts.set(s, (counts.get(s) ?? 0) + n);
   for (const a of mol.atoms) {
     const z = a.z ?? defs.z ?? 6;
@@ -16,6 +16,8 @@ export function formulaFromJson(json: string): { formula: string; charge: number
     charge += a.chg ?? 0;
     if (h) bump('H', h);
     if (z === 0) continue; // R groups and other "any atom" labels are left out
+    // an atom with a mass number ([13C]) other than D, which the formula already tells apart
+    if (a.isotope && !(z === 1 && a.isotope === 2)) labeled = true;
     bump(z === 1 && a.isotope === 2 ? 'D' : SYMBOLS[z] ?? '?', 1);
   }
   const keys = [...counts.keys()];
@@ -29,12 +31,22 @@ export function formulaFromJson(json: string): { formula: string; charge: number
   });
   let formula = keys.map((k) => k + (counts.get(k)! > 1 ? counts.get(k) : '')).join('');
   if (charge) formula += chargeText(charge);
-  return { formula, charge };
+  return { formula, charge, labeled };
+}
+
+/**
+ * Does the structure (RDKit's JSON, as text or already read) have a wildcard (*) or another atom
+ * of no known element (z = 0, read through the JSON's default atom)? It has no one formula or mass.
+ */
+export function hasUnknownAtoms(json: string | { defaults?: { atom?: { z?: number } }; molecules: { atoms: { z?: number }[] }[] }): boolean {
+  const j = typeof json === 'string' ? JSON.parse(json) : json;
+  const dz = j.defaults?.atom?.z ?? 6;
+  return j.molecules[0].atoms.some((a: { z?: number }) => (a.z ?? dz) === 0);
 }
 
 /** Element counts from RDKit's JSON output (explicit and implicit hydrogens together; D kept apart). */
-export function countsFromJson(json: string): Record<string, number> {
-  const j = JSON.parse(json);
+export function countsFromJson(json: string | { defaults?: { atom?: { z?: number; impHs?: number } }; molecules: { atoms: { z?: number }[] }[] }): Record<string, number> {
+  const j = typeof json === 'string' ? JSON.parse(json) : json;
   const defs = j.defaults?.atom ?? {};
   const out: Record<string, number> = {};
   const bump = (s: string, n: number) => { out[s] = (out[s] ?? 0) + n; };
