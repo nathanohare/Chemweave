@@ -49,6 +49,8 @@ export interface FragmentResult {
   formula: string;
   exact: number;
   mw: number;
+  /** The calculated masses omit undefined parts of the structure. */
+  partial?: boolean;
   charge: number;
   smiles: string;
   /** No SMILES was written: the structure has a run of atoms too long for it (engine-guard.ts, tooDeep). */

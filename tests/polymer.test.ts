@@ -4,12 +4,18 @@
 // form ChemDraw 25 uses (checked by re-saving a test file in ChemDraw).
 
 import { describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { bracketsAround } from '../src/objects';
+import { DEFAULT_ANALYSIS } from '../src/chem/analysis-prefs';
+import { fragmentRuns } from '../src/chem/fragments';
+import { toMolfile } from '../src/chem/molfile';
 import { repeatGroups, repeatCount } from '../src/chem/polymer';
-import { withRepeats } from '../src/ui/analysis-panel';
+import { massFragments } from '../src/chem/props';
+import { analysisHtml, descriptorRuns, polymerHtml, withRepeats } from '../src/ui/analysis-panel';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
+import { respond } from '../src/worker/chem-respond';
 
 /** CH3–[CH2–CH2]–CH3 with brackets round the middle two carbons. */
 function butane(label: string): { doc: Doc; inner: number[] } {
@@ -47,7 +53,46 @@ describe('repeat groups', () => {
     const poly = withRepeats(whole, [{ text: 'n', count: null, ...unit }]);
     expect(poly.r.formula).toBe('C2H6(C2H4)n');
     expect(poly.polymer!.endExact).toBeCloseTo(30.047, 3);
+    expect(polymerHtml(poly.polymer!)).toContain('g/mol');
   });
+
+  it('keeps numeric masses out of a generic polymer and its captions', async () => {
+    // Butane backbone: PubChem CID 7843. Cl and Br symbols and carbon's atomic number:
+    // IUPAC Periodic Table. The bracket and the variable substituents are test inputs.
+    const RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    for (const [label, command] of [['[Cl, Br]', 'Expand Generic Structure'], ['R1', 'R-Group Table']]) {
+      const { doc, inner } = butane('n');
+      doc.edit('Add Variable Group', () => {
+        const a = doc.addAtom(324.47, 105, 6, { label });
+        doc.addBond(inner[0], a.id);
+      });
+      const [group] = repeatGroups(doc);
+      const ex = toMolfile(doc, doc.atoms.keys());
+      const cuts = group.crossing.map(({ bond }): [number, number] => {
+        const b = doc.bonds.get(bond)!;
+        return [ex.map.indexOf(b.a1), ex.map.indexOf(b.a2)];
+      });
+      const analyzed = respond(RDKit, { type: 'analyze', id: 1, mols: [{ molblock: ex.molblock, map: ex.map }] });
+      if (analyzed.type !== 'analyze') throw new Error('Expected an analysis result');
+      const pieces = massFragments(RDKit, ex.molblock, cuts);
+      if ('error' in pieces) throw new Error(pieces.error);
+      const unit = pieces.find((p) => p.atoms.includes(ex.map.indexOf(inner[0])))!;
+      expect(unit.partial).toBe(true);
+      const whole = analyzed.results[0];
+      const { r, polymer } = withRepeats(whole, [{ ...unit, text: group.text, count: group.count }]);
+      const html = polymerHtml(polymer!, [label]);
+      expect(html).not.toContain('g/mol');
+      expect(html).toContain('there are no masses');
+      expect(html).toContain(command);
+      expect(html).toContain('<i>n</i>');
+      expect(polymerHtml(polymer!)).not.toContain('g/mol');
+      const prefs = structuredClone(DEFAULT_ANALYSIS);
+      expect(descriptorRuns(r, ['exact', 'mw'], '[M+H]+', prefs)).toEqual([{ text: '' }]);
+      const numbered = withRepeats(whole, [{ ...unit, text: '3', count: 3 }]).r;
+      expect(analysisHtml(numbered, 0, '[M+H]+', { prefs })).not.toContain('Mol. wt.');
+      expect(fragmentRuns(unit.formula, null)).toContainEqual({ text: '\nMass unavailable' });
+    }
+  }, 30000);
 
   it('saves the group as ChemDraw does and reads it back', () => {
     const { doc } = butane('n');
