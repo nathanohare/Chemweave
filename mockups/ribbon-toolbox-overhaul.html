@@ -2303,17 +2303,17 @@
     `;
   }
 
-  // ---- Ribbon Right-End 3-Line Analysis Box (S55, kept on ribbon) ----
+  // ---- Ribbon Right-End 3-Line Analysis Box (S55: clicking opens Analysis tab in Side Panel) ----
   function renderRibbonAnalysisBox() {
     return `
       <div class="rb-analysis-wrap">
-        <button class="rb-analysis-btn" id="analysis-pop-trigger" type="button" title="Analysis readout for Aspirin (2) — click for full breakdown">
+        <button class="rb-analysis-btn" id="analysis-pop-trigger" type="button" title="Analysis summary for Aspirin (2) — click to open full Analysis tab in Side Panel">
           <span class="rb-an-formula">C₉H₈O₄</span>
           <span class="rb-an-line"><span class="rb-an-muted">MW</span> 180.16 · <span class="rb-an-muted">Exact</span> 180.0423</span>
           <span class="rb-an-line"><span class="rb-an-muted">m/z [M+H]⁺</span> 181.0495</span>
         </button>
         <div class="rb-g-foot">
-          <span class="rb-g-name">Analysis ▾</span>
+          <span class="rb-g-name">Analysis ▸</span>
         </div>
       </div>
     `;
@@ -2393,15 +2393,15 @@
     `;
   }
 
-  // ---- Side Panel (Expanded or Collapsed Right-Edge Rail — Style, Layers, Warnings only) ----
+  // ---- Side Panel (Expanded or Collapsed Right-Edge Rail — Style, Analysis, Layers, Warnings) ----
   function renderSidePanel() {
-    const shouldShow = state.scene === 'home' || state.scene === 'side-panel' || state.scene === 'other-tabs' || state.scene === 'docked';
+    const shouldShow = state.scene === 'home' || state.scene === 'side-panel' || state.scene === 'other-tabs' || state.scene === 'docked' || (state.scene === 'floating' && state.sideExpanded);
     if (!shouldShow) return '';
-    if (state.sideTab === 'analysis') state.sideTab = 'style';
 
     if (!state.sideExpanded) {
       const railTabs = [
         { id: 'style', label: 'Style' },
+        { id: 'analysis', label: 'Analysis' },
         { id: 'layers', label: 'Layers' },
         { id: 'warnings', label: 'Warnings (1)' },
       ];
@@ -2456,6 +2456,25 @@
           </div>
         </div>
       `;
+    } else if (state.sideTab === 'analysis') {
+      bodyHtml = `
+        <div class="sp-sec">
+          <div class="sp-sec-head">
+            <span class="sp-sec-title">Full Analysis <button class="info-i" type="button">i<span class="tip-pop">Summary shows on the ribbon; clicking the ribbon Analysis box opens and focuses this Side Panel tab.</span></button></span>
+            <span class="sp-sub">Aspirin (2)</span>
+          </div>
+          <div class="val-row"><span class="prop-k">Formula</span><span class="val-num">C₉H₈O₄</span></div>
+          <div class="val-row"><span class="prop-k">Exact Mass</span><span class="val-num">180.0423</span></div>
+          <div class="val-row"><span class="prop-k">Mol. Weight</span><span class="val-num">180.16</span></div>
+          <div class="val-row"><span class="prop-k">m/z [M+H]⁺</span><span class="val-num">181.0495</span></div>
+          <div class="val-row"><span class="prop-k">m/z [M+Na]⁺</span><span class="val-num">203.0315</span></div>
+          <div class="val-row"><span class="prop-k">Elemental</span><span class="val-num" style="font-size:10.5px">C 60.00, H 4.48, O 35.52%</span></div>
+          <div style="display:flex;gap:6px;margin-top:8px">
+            <button class="btn-secondary" style="flex:1;font-size:11px;padding:4px 6px" type="button">Copy Values</button>
+            <button class="btn-primary" style="flex:1;font-size:11px;padding:4px 6px" type="button">Paste to Canvas</button>
+          </div>
+        </div>
+      `;
     } else if (state.sideTab === 'layers') {
       bodyHtml = `
         <div class="sp-sec">
@@ -2481,6 +2500,7 @@
         <div class="sp-header">
           <div class="sp-tabs">
             <button class="sp-tab ${state.sideTab === 'style' ? 'active' : ''}" data-sp-tab="style" type="button">Style</button>
+            <button class="sp-tab ${state.sideTab === 'analysis' ? 'active' : ''}" data-sp-tab="analysis" type="button">Analysis</button>
             <button class="sp-tab ${state.sideTab === 'layers' ? 'active' : ''}" data-sp-tab="layers" type="button">Layers</button>
             <button class="sp-tab ${state.sideTab === 'warnings' ? 'active' : ''}" data-sp-tab="warnings" type="button">Warn (1)</button>
           </div>
@@ -2610,29 +2630,9 @@
     `;
   }
 
-  // ---- Render Popups (Font Dialog Launcher, Format Favorites Popout, Analysis Dropdown, Right-Click Group Menu) ----
+  // ---- Render Popups (Font Dialog Launcher, Format Favorites Popout, Right-Click Group Menu) ----
   function renderPopups() {
     let html = '';
-    if (state.analysisPopOpen) {
-      html += `
-        <div class="cw-pop" style="right:10px; top:142px; width:246px; padding:10px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;font-weight:600">
-            <span>Analysis — Aspirin (2)</span>
-            <button class="tb-hbtn" id="close-analysis-pop" type="button">×</button>
-          </div>
-          <div class="val-row"><span class="prop-k">Formula</span><span class="val-num">C₉H₈O₄</span></div>
-          <div class="val-row"><span class="prop-k">Exact Mass</span><span class="val-num">180.0423</span></div>
-          <div class="val-row"><span class="prop-k">Mol. Weight</span><span class="val-num">180.16</span></div>
-          <div class="val-row"><span class="prop-k">m/z [M+H]⁺</span><span class="val-num">181.0495</span></div>
-          <div class="val-row"><span class="prop-k">m/z [M+Na]⁺</span><span class="val-num">203.0315</span></div>
-          <div class="val-row"><span class="prop-k">Elemental</span><span class="val-num" style="font-size:10.5px">C 60.00, H 4.48, O 35.52%</span></div>
-          <div style="display:flex;gap:6px;margin-top:8px">
-            <button class="btn-secondary" style="flex:1;font-size:11px;padding:4px 6px" type="button">Copy Values</button>
-            <button class="btn-primary" style="flex:1;font-size:11px;padding:4px 6px" type="button">Paste to Canvas</button>
-          </div>
-        </div>
-      `;
-    }
     if (state.favPopOpen) {
       html += `
         <div class="cw-pop" style="left:470px; top:142px; width:212px; padding:8px;">
@@ -2697,7 +2697,7 @@
     const bar = document.getElementById('scene-options');
     if (state.scene === 'home') {
       bar.innerHTML = `
-        <span>Try clicking <b>↗</b> on any group, right-clicking a group ▸ <b>Float</b>, clicking <b>⬊</b> on Font, <b>Format Favorites ▾</b>, or <b>Analysis ▾</b> on the right.</span>
+        <span>Try clicking <b>↗</b> on any group, right-clicking a group ▸ <b>Float</b>, clicking <b>⬊</b> on Font, <b>Format Favorites ▾</b>, or <b>Analysis ▸</b> (opens Side Panel Analysis tab).</span>
       `;
     } else if (state.scene === 'other-tabs') {
       bar.innerHTML = `
@@ -2732,12 +2732,12 @@
       home: [
         '<span class="note-tag">DECIDED #6</span><strong>Slimmed Home Tab:</strong> Large Paste + stacked Cut/Copy/Format Painter; narrow Font &amp; Size + Clear Formatting; B/I/U/x₂/x²/Formula/Color; no A⁺/A⁻ buttons (shortcuts kept).',
         '<span class="note-tag">DECIDED #6</span><strong>Moved Off Home:</strong> Strikethrough, Raise Charge Digits, Stereo Italics, and Indents live in the <b>⬊ Font dialog launcher</b>; Link moved to Insert; smaller Format Favorites popout.',
-        '<span class="note-tag">DECIDED</span><strong>Analysis Stays on Ribbon (S55):</strong> Live 3-line Analysis readout stays pinned at the far right of the Canvas ribbon (click for full breakdown) and is removed from the Side Panel.',
+        '<span class="note-tag">DECIDED</span><strong>Ribbon Analysis → Side Panel:</strong> Live 3-line Analysis summary stays on the ribbon (S55); clicking it expands the Side Panel and switches straight to the full <b>Analysis</b> tab.',
       ],
       'other-tabs': [
         '<span class="note-tag">PICKED: OPTION B</span><strong>5 Fixed Tabs + Contextual Tabs:</strong> Home, Insert, Arrange, Chemistry, View (no Draw tab since Drawing Tools floats), plus contextual <b>Table</b> and <b>Text</b> tabs on selection.',
         '<span class="note-tag">DEDUPE</span><strong>Text Formatting Dedupe:</strong> Switch Selection to <b>Caption / Typing Text</b> while on Chemistry/Insert to see the compact inline mini-bar appear only when Home/Font is not visible.',
-        '<span class="note-tag">S55 / S89</span><strong>Persistent Right-End Utilities:</strong> Analysis stays on the ribbon body across every tab; Lab Calculator and Warnings sit at the right end of the tab row.',
+        '<span class="note-tag">S55 / S89</span><strong>Persistent Right-End Utilities:</strong> Analysis summary stays on the ribbon body across every tab; Lab Calculator and Warnings sit at the right end of the tab row.',
       ],
       floating: [
         '<span class="note-tag">PICKED</span><strong>Icon-Only, 4 Cells Wide:</strong> Floated ribbon groups use a crisp <b>4-cell-wide icon-only</b> grid (labels in tooltips) with a 24-cell cap before splitting; Drawing Tools stays 2×12 (S48).',
@@ -2750,8 +2750,8 @@
         '<span class="note-tag">DECIDED #5</span><strong>Vertical Title Strips:</strong> Clicking <b>◂</b> collapses any docked toolbox to a 24 px edge strip with a rotated vertical title; clicking the strip restores it to the vertical stack.',
       ],
       'side-panel': [
-        '<span class="note-tag">PICKED</span><strong>Style, Layers &amp; Warnings Only:</strong> Analysis stays on the ribbon (removed from the Side Panel). Style pane is the primary section for live selection values.',
-        '<span class="note-tag">DECIDED #7</span><strong>Right-Edge Vertical Rail:</strong> Collapsing the Side Panel leaves a flush 24 px vertical rail with clickable section tabs (Style, Layers, Warnings) to open straight to any section.',
+        '<span class="note-tag">PICKED</span><strong>Style, Analysis, Layers &amp; Warnings:</strong> Full Analysis lives in the Side Panel alongside Style, Layers, and Warnings; clicking the ribbon\'s compact Analysis box opens this tab directly.',
+        '<span class="note-tag">DECIDED #7</span><strong>Right-Edge Vertical Rail:</strong> Collapsing the Side Panel leaves a flush 24 px vertical rail with clickable section tabs (Style, Analysis, Layers, Warnings) to open straight to any section.',
         '<span class="note-tag">S61</span><strong>"i" Info Tooltips:</strong> Helper text sits behind 10 px "i" badges beside section headers — zero wasted vertical height.',
       ],
       'file-view': [
@@ -2866,7 +2866,7 @@
     } else if (scene === 'other-tabs') {
       state.activeTab = 'chemistry';
       state.sideExpanded = true;
-      state.sideTab = 'style';
+      state.sideTab = 'analysis';
       state.floatedGroups = new Set();
     } else if (scene === 'floating') {
       state.activeTab = 'home';
@@ -2894,7 +2894,7 @@
 
   function bindDynamicEvents() {
     document.querySelectorAll('[data-rb-tab]').forEach(btn => {
-      btn.onclick = () => { state.activeTab = btn.dataset.rbTab; state.ctxMenu = null; state.favPopOpen = false; state.analysisPopOpen = false; render(); };
+      btn.onclick = () => { state.activeTab = btn.dataset.rbTab; state.ctxMenu = null; state.favPopOpen = false; render(); };
     });
     document.querySelectorAll('[data-float]').forEach(btn => {
       btn.onclick = (e) => {
@@ -2934,12 +2934,15 @@
       btn.onclick = () => { state.fontDialogOpen = true; render(); };
     });
     const favBtn = document.getElementById('fav-pop-trigger');
-    if (favBtn) favBtn.onclick = () => { state.favPopOpen = !state.favPopOpen; state.analysisPopOpen = false; render(); };
+    if (favBtn) favBtn.onclick = () => { state.favPopOpen = !state.favPopOpen; render(); };
 
     const anBtn = document.getElementById('analysis-pop-trigger');
-    if (anBtn) anBtn.onclick = () => { state.analysisPopOpen = !state.analysisPopOpen; state.favPopOpen = false; render(); };
-    const closeAn = document.getElementById('close-analysis-pop');
-    if (closeAn) closeAn.onclick = () => { state.analysisPopOpen = false; render(); };
+    if (anBtn) anBtn.onclick = () => {
+      state.sideExpanded = true;
+      state.sideTab = 'analysis';
+      state.favPopOpen = false;
+      render();
+    };
 
     document.querySelectorAll('[data-toggle-dock]').forEach(btn => {
       btn.onclick = () => {
