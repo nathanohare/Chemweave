@@ -1,12 +1,14 @@
 // The File tab (Backstage view): full-window view with one left column (New, Open, Save, Save As,
-// Export, Print, Share, Settings, plus Back at the top and Help at the foot) and the chosen
-// section's options on the right.
+// Export, Print, Share, Settings, then the other menus, plus Back at the top and Help at the foot)
+// and the chosen section's options on the right.
 
 export interface BackstageEntry {
   name: string;
   icon?: string;
   /** Pinned at the bottom of the left column (Help). */
   foot?: boolean;
+  /** Listed in the second group, under the File sections (the other header menus). */
+  group?: 'menus';
 }
 
 export interface BackstageHooks {
@@ -140,15 +142,18 @@ export class Backstage {
   }
 
   private drawNav(menus: BackstageEntry[]): void {
-    const names = menus.map((m) => `${m.foot ? '1' : '0'}:${m.name}`).join('\n');
+    const names = menus.map((m) => `${m.foot ? 'f' : m.group ?? ''}:${m.name}`).join('\n');
     if (this.nav.dataset.names !== names) {
       this.nav.dataset.names = names;
       const back = `<button type="button" class="bs-back" title="Back (Esc)" aria-label="Back">${BACK}</button>`;
       const itemHtml = (m: BackstageEntry, i: number) =>
         `<button type="button" class="bs-item${m.foot ? ' bs-foot-btn' : ''}" data-i="${i}">${m.icon ? `<span class="bs-ic" aria-hidden="true">${m.icon}</span>` : ''}<span>${esc(m.name)}</span></button>`;
-      const mainItems = menus.map((m, i) => (!m.foot ? itemHtml(m, i) : '')).join('');
+      const mainItems = menus.map((m, i) => (!m.foot && !m.group ? itemHtml(m, i) : '')).join('');
+      const menuItems = menus.map((m, i) => (!m.foot && m.group === 'menus' ? itemHtml(m, i) : '')).join('');
       const footItems = menus.map((m, i) => (m.foot ? itemHtml(m, i) : '')).join('');
-      this.nav.innerHTML = back + `<div class="bs-nav-main">${mainItems}</div>` + (footItems ? `<div class="bs-nav-foot">${footItems}</div>` : '');
+      this.nav.innerHTML = back + `<div class="bs-nav-main">${mainItems}</div>`
+        + (menuItems ? `<div class="bs-nav-menus" role="group" aria-label="Menus"><span class="bs-nav-head" aria-hidden="true">Menus</span>${menuItems}</div>` : '')
+        + (footItems ? `<div class="bs-nav-foot">${footItems}</div>` : '');
     }
     for (const b of this.nav.querySelectorAll<HTMLButtonElement>('button[data-i]')) {
       if (Number(b.dataset.i) === this.cur) b.setAttribute('aria-current', 'page');
@@ -167,7 +172,7 @@ export function addFileTabs(open: () => void): void {
     b.type = 'button';
     b.className = 'rb-file';
     b.textContent = 'File';
-    b.title = 'File: New, Open, Save, Save As, Export, Print, Share and Settings (Alt+F)';
+    b.title = 'File: New, Open, Save, Save As, Export, Print, Share, Settings and the other menus (Alt+F)';
     b.setAttribute('aria-haspopup', 'dialog');
     b.setAttribute('aria-expanded', 'false');
     b.addEventListener('click', open);

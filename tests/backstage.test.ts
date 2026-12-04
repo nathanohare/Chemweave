@@ -117,44 +117,164 @@ describe('the File tab\'s list of menus from the keyboard', () => {
 });
 
 describe('the single-column File view sections (src/ui/file-view-pages.ts)', () => {
-  it('lists the eight primary sections plus Help at the foot, and maps every command from header menus', async () => {
+  const MODES = ['drawing', 'document', 'slides', 'sheet', 'design', 'si'];
+  /** index.html as the app has it: the Insert menu is made from the command list. */
+  async function page(): Promise<Document> {
     const { readFileSync } = await import('node:fs');
-    const { FILE_VIEW_SECTIONS, renderFileSection } = await import('../src/ui/file-view-pages');
+    const { INSERT_MENU, renderMenu } = await import('../src/commands/registry');
+    const doc = new DOMParser().parseFromString(readFileSync('index.html', 'utf8'), 'text/html');
+    renderMenu(doc.getElementById('insert-menu')!, INSERT_MENU);
+    return doc;
+  }
+  async function lib() { return import('../src/ui/file-view-pages'); }
+  async function render(id: string, mode: string, opts: { why?: (cmd: string) => string | null; root?: Document; recent?: HTMLElement } = {}) {
+    const { fileViewSections, renderFileSection } = await lib();
+    const root = opts.root ?? (await page());
+    const pane = document.createElement('div');
+    const sec = fileViewSections({ developer: true }).find((s) => s.id === id)!;
+    const menu = renderFileSection(pane, sec, { mode, root, whyCannotRun: opts.why ?? (() => null), recentEl: opts.recent });
+    return { pane, menu, cmds: [...menu.querySelectorAll<HTMLButtonElement>('button[data-cmd]')].map((b) => b.dataset.cmd!) };
+  }
+
+  it('lists the eight File sections, then the other menus, then Help at the foot', async () => {
+    const { FILE_VIEW_SECTIONS, fileViewSections } = await lib();
     expect(FILE_VIEW_SECTIONS.filter((s) => !s.foot).map((s) => s.name)).toEqual([
       'New', 'Open', 'Save', 'Save As', 'Export', 'Print', 'Share', 'Settings',
     ]);
-    expect(FILE_VIEW_SECTIONS.filter((s) => s.foot).map((s) => s.name)).toEqual(['Help']);
+    expect(fileViewSections({ developer: false }).filter((s) => s.group === 'menus').map((s) => s.name)).toEqual(['Edit', 'View', 'Insert', 'Format', 'Chemistry']);
+    expect(fileViewSections({ developer: true }).filter((s) => s.group === 'menus').map((s) => s.name)).toEqual(['Edit', 'View', 'Insert', 'Format', 'Chemistry', 'Developer']);
+    expect(fileViewSections({ developer: false }).at(-1)!.name).toBe('Help');
 
     ribbons();
-    const bs = new Backstage({ menus: () => [...FILE_VIEW_SECTIONS], show: () => {}, closed: () => {} });
+    const bs = new Backstage({ menus: () => fileViewSections({ developer: false }), show: () => {}, closed: () => {} });
     bs.openAt(0, false);
     expect(bs.el.querySelectorAll('.bs-nav-main button[data-i]')).toHaveLength(8);
+    expect(bs.el.querySelectorAll('.bs-nav-menus button[data-i]')).toHaveLength(5);
     expect(bs.el.querySelectorAll('.bs-nav-foot button[data-i]')).toHaveLength(1);
     bs.close();
+  });
 
-    const page = new DOMParser().parseFromString(readFileSync('index.html', 'utf8'), 'text/html');
+  it('names every File section command in the header menus, and shows it by the menu\'s own name', async () => {
+    const { FILE_VIEW_SECTIONS } = await lib();
+    const doc = await page();
     for (const sec of FILE_VIEW_SECTIONS) {
       for (const grp of sec.groups) {
-        for (const item of grp.items) {
-          const src = page.querySelector<HTMLButtonElement>(`header .menu-wrap .menu [data-cmd="${item.cmd}"]`);
-          expect(src, `${sec.id}: ${item.cmd}`).not.toBeNull();
+        for (const item of grp.items ?? []) {
+          expect(doc.querySelector(`header .menu-wrap .menu [data-cmd="${item.cmd}"]`), `${sec.id}: ${item.cmd}`).not.toBeNull();
         }
       }
     }
-
-    const pane = document.createElement('div');
-    const menuEl = renderFileSection(pane, FILE_VIEW_SECTIONS.find((s) => s.id === 'print')!, {
-      mode: 'drawing',
-      sourceButton: (cmd) => page.querySelector<HTMLButtonElement>(`header .menu-wrap .menu [data-cmd="${cmd}"]`),
-      whyCannotRun: () => null,
-    });
-    // Print Preview / Print Gridlines belong to Spreadsheet mode and are omitted in Canvas mode
-    const cmds = [...menuEl.querySelectorAll<HTMLButtonElement>('button[data-cmd]')].map((b) => b.dataset.cmd);
-    expect(cmds).toContain('print');
-    expect(cmds).toContain('page-setup');
-    expect(cmds).not.toContain('print-preview');
-    expect(cmds).not.toContain('print-gridlines');
-    // Section helper text sits behind an "i" tooltip beside the section title
+    const { pane, menu } = await render('help', 'drawing', { root: doc });
+    const name = (cmd: string) => menu.querySelector(`[data-cmd="${cmd}"] .bs-item-title`)?.textContent;
+    expect(name('help-here')).toBe('Help on This Tool or Mode');
+    expect(name('whats-new')).toBe('What’s New');
+    expect(name('copy-ai-guide')).toBe('Copy Guide for AI Assistants');
+    // no explanation on a line of its own: it is in the tooltip, and the section's behind its "i"
+    expect(pane.querySelector('.bs-item-sub')).toBeNull();
+    expect(menu.querySelector<HTMLButtonElement>('[data-cmd="report-problem"]')!.title).toBe('Something not working as it should');
     expect(pane.querySelector('.bs-sec-title .info-icon')).not.toBeNull();
+    // each command once: Send Feedback… in Help, Export Settings… in Settings
+    const all = await Promise.all(['new', 'open', 'save', 'save-as', 'export', 'print', 'share', 'settings', 'help'].map((id) => render(id, 'drawing', { root: doc })));
+    const count = (cmd: string) => all.flatMap((r) => r.cmds).filter((c) => c === cmd).length;
+    expect(count('send-feedback')).toBe(1);
+    expect(count('export-settings')).toBe(1);
+  });
+
+  it('shows each kind of tab its own Print commands', async () => {
+    const doc = await page();
+    const canvas = await render('print', 'drawing', { root: doc });
+    expect(canvas.cmds).toEqual(['print', 'page-setup']);
+    const sheet = await render('print', 'sheet', { root: doc });
+    for (const cmd of ['print', 'print-preview', 'page-setup', 'print-titles', 'header-footer', 'print-gridlines', 'print-headings',
+      'sheet-margins-normal', 'sheet-margins-custom', 'sheet-landscape', 'sheet-paper-a4', 'sheet-fit-page', 'page-scale',
+      'set-print-area', 'clear-print-area', 'insert-page-break', 'reset-page-breaks']) expect(sheet.cmds, cmd).toContain(cmd);
+    // the sheet's own Print… and Page Setup…, with their tooltips
+    expect(sheet.menu.querySelector<HTMLButtonElement>('[data-cmd="page-setup"]')!.title).toMatch(/^Paper, orientation, scaling/);
+    expect(sheet.menu.querySelector<HTMLButtonElement>('[data-cmd="print"]')!.title).toMatch(/^Print the sheet/);
+    expect([...sheet.menu.querySelectorAll('.bs-grp-head')].map((h) => h.textContent)).toEqual(
+      ['Print Options', 'Margins', 'Orientation', 'Paper Size', 'Scaling', 'Print Area', 'Page Breaks']);
+    expect((await render('print', 'document', { root: doc })).cmds).toEqual(['print']);
+    // (a presentation's Header & Footer… is its own, from the Insert menu)
+    expect((await render('print', 'slides', { root: doc })).cmds).toEqual(['print', 'header-footer']);
+    expect((await render('print', 'design', { root: doc })).cmds).toEqual(['print']);
+  });
+
+  it('leaves a section with nothing for this kind of tab off the list (Print in an SI project)', async () => {
+    const { fileViewSections, sectionShows } = await lib();
+    const root = await page();
+    const shown = fileViewSections({ developer: false }).filter((s) => sectionShows(s, { mode: 'si', root })).map((s) => s.id);
+    expect(shown).not.toContain('print');
+    expect(shown).toContain('new');
+    expect(fileViewSections({ developer: false }).filter((s) => sectionShows(s, { mode: 'sheet', root })).map((s) => s.id)).toContain('print');
+  });
+
+  it('shows a command\'s shortcut and tick from the menu bar\'s own button', async () => {
+    const root = await page();
+    const save = root.querySelector('header [data-cmd="save"]')!;
+    save.append(Object.assign(root.createElement('kbd'), { textContent: 'Ctrl+S' }));
+    root.querySelector('header [data-cmd="print-gridlines"]')!.setAttribute('aria-checked', 'true');
+    const { menu } = await render('save', 'drawing', { root });
+    const row = menu.querySelector('[data-cmd="save"]')!;
+    expect(row.querySelector('kbd.bs-key')!.textContent).toBe('Ctrl+S');
+    expect(row.querySelector('.bs-item-title')!.textContent).toBe('Save');
+    const sheet = await render('print', 'sheet', { root });
+    const tick = sheet.menu.querySelector('[data-cmd="print-gridlines"]')!;
+    expect(tick.getAttribute('role')).toBe('menuitemcheckbox');
+    expect(tick.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('greys a command that cannot run with aria-disabled, keeping it in reach and its reason first in the tooltip', async () => {
+    const root = await page();
+    root.querySelector<HTMLButtonElement>('header [data-cmd="undo"]')!.disabled = true;
+    const why = (cmd: string) => (cmd === 'version-history' ? 'Save the file first.' : null);
+    const { menu } = await render('save', 'drawing', { root, why });
+    const b = menu.querySelector<HTMLButtonElement>('[data-cmd="version-history"]')!;
+    expect(b.disabled).toBe(false);
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(b.dataset.why).toBe('Save the file first.');
+    expect(b.title).toMatch(/^Save the file first\.\n\nEarlier versions of this file/);
+    expect(menu.querySelector('[data-cmd="save"]')!.hasAttribute('aria-disabled')).toBe(false);
+    const edit = await render('menu-edit', 'drawing', { root });
+    const undo = edit.menu.querySelector<HTMLButtonElement>('[data-cmd="undo"]')!;
+    expect(undo.disabled).toBe(false);
+    expect(undo.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('opens each menu\'s own section with Alt and its letter', async () => {
+    const { fileViewSections, MNEMONIC_SECTIONS } = await lib();
+    const root = await page();
+    const ids = fileViewSections({ developer: true }).map((s) => s.id);
+    const byLetter = new Map<string, string>();
+    for (const b of root.querySelectorAll<HTMLButtonElement>('header > .menu-wrap > button[aria-keyshortcuts]')) {
+      const sec = MNEMONIC_SECTIONS[b.id];
+      expect(ids, b.id).toContain(sec);
+      byLetter.set(b.getAttribute('aria-keyshortcuts')!, sec);
+    }
+    expect(Object.fromEntries(byLetter)).toEqual({
+      'Alt+F': 'new', 'Alt+E': 'menu-edit', 'Alt+V': 'menu-view', 'Alt+I': 'menu-insert', 'Alt+O': 'menu-format', 'Alt+C': 'menu-chemistry', 'Alt+H': 'help',
+    });
+  });
+
+  it('puts the recent files under a Recent heading in Open', async () => {
+    const recent = document.createElement('div');
+    recent.className = 'recent-files';
+    recent.innerHTML = '<button data-recent="a.cdxml">a.cdxml</button><hr><button data-recent="">Clear Recent Files</button>';
+    const { menu } = await render('open', 'drawing', { recent });
+    expect([...menu.querySelectorAll('.bs-grp-head')].map((h) => h.textContent)).toContain('Recent');
+    expect(menu.querySelector('.bs-recent-wrap')!.contains(recent)).toBe(true);
+  });
+
+  // The File view replaces the menu bar in the web app, so none of the menus' commands may be missed
+  // (review2-shell-source.test.ts checks that main.ts draws the view from the menus).
+  it('reaches every command in every header menu from some section, in every kind of tab', async () => {
+    const { fileViewSections, sectionGroups, shownIn } = await lib();
+    const root = await page();
+    for (const mode of MODES) {
+      const reached = new Set(fileViewSections({ developer: true }).flatMap((s) => sectionGroups(s, { mode, root }).flatMap((g) => g.rows.map((r) => r.cmd))));
+      const missed = [...root.querySelectorAll<HTMLButtonElement>('header .menu-wrap .menu button[data-cmd]')]
+        .filter((b) => shownIn(b, mode) && !reached.has(b.dataset.cmd!))
+        .map((b) => b.dataset.cmd);
+      expect(missed, mode).toEqual([]);
+    }
   });
 });

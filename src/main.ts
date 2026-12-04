@@ -182,7 +182,7 @@ import { MasterPanel } from './ui/master-panel';
 import { PAGE_PROMPTS, refsCaption } from './deck/master-view';
 import { QuickBar } from './ui/quick-bar';
 import { Backstage, addFileTabs } from './ui/backstage';
-import { FILE_VIEW_SECTIONS, renderFileSection } from './ui/file-view-pages';
+import { fileViewSections, MNEMONIC_SECTIONS, renderFileSection, sectionShows, type FileSectionSpec } from './ui/file-view-pages';
 import { SmartPane } from './ui/smart-pane';
 import { commandDef } from './commands/registry';
 import { defaultHandout, handoutLayout, handoutPageSvg, notesPageSize, notesPageSvg, type HandoutSetup } from './deck/notes-pages';
@@ -5308,8 +5308,8 @@ function showDevTools(on: boolean): void {
   for (const el of document.querySelectorAll<HTMLElement>('.dev-only')) el.hidden = !on;
   $('[data-cmd="dev-tools"]')?.setAttribute('aria-checked', String(on));
   if (on) { updatePanels(); renderErrorLog(); }
-  // the File tab's list gains or loses Developer
-  if (backstage?.isOpen) backstage.openAt(Math.min(backstage.current, FILE_VIEW_SECTIONS.length - 1), false, true);
+  // the File view's list of menus gains or loses Developer
+  refreshBackstage();
 }
 
 function align(how: Align): void {
@@ -7190,10 +7190,17 @@ function refreshHistory(): void {
     for (const [cmd, verb] of [['undo', 'Undo'], ['redo', 'Redo']] as const) {
       const step = historyStep(cmd === 'redo');
       const name = step ? `${verb} ${step}` : verb;
-      for (const item of document.querySelectorAll<HTMLButtonElement>(`:is(header, #backstage) .menu [data-cmd="${cmd}"]`)) {
+      for (const item of document.querySelectorAll<HTMLButtonElement>(`header .menu [data-cmd="${cmd}"]`)) {
         item.disabled = step === null;
         const label = item.firstChild;
         if (label?.nodeType === Node.TEXT_NODE) label.textContent = name;
+      }
+      // (the File view's Edit section: greyed as the menus grey, still in reach of the keys)
+      for (const item of document.querySelectorAll<HTMLButtonElement>(`#backstage .bs-page [data-cmd="${cmd}"]`)) {
+        if (step === null) item.setAttribute('aria-disabled', 'true');
+        else if (!item.dataset.why) item.removeAttribute('aria-disabled');
+        const label = item.querySelector('.bs-item-title');
+        if (label) label.textContent = name;
       }
     }
     quickBar?.refresh();
@@ -13599,8 +13606,10 @@ addEventListener('resize', () => { if (openMenu && !backstage?.isOpen) showMenu(
 
 // With the menu bar off (the web app's start), a File tab leads each ribbon's tabs and opens the
 // full-window File view: one left column (New, Open, Save, Save As, Export, Print, Share, Settings,
-// plus Help at the foot) with the chosen section's options on the right (src/ui/file-view-pages.ts).
-/** Every command in the page, top to bottom, for the arrow keys. */
+// then the other menus, Edit to Chemistry and Developer, and Help at the foot) with the chosen
+// section's options on the right (src/ui/file-view-pages.ts). Every row is drawn from the menu bar's
+// own button for its command, so every menu command is in reach with the menu bar off.
+/** Every command in the page, top to bottom, for the arrow keys (greyed ones too: they say why). */
 const pageItems = (list: HTMLElement) =>
   [...list.querySelectorAll<HTMLButtonElement>('button')].filter((b) => !b.classList.contains('has-sub') && !b.hidden && !b.disabled && b.getClientRects().length > 0);
 let recentHome: HTMLElement | null = null;
@@ -13608,11 +13617,25 @@ function returnRecentFiles(): void {
   const rec = document.getElementById('recent-files');
   if (rec && recentHome && rec.parentElement !== recentHome) recentHome.append(rec);
 }
+/** The File view's sections now: those with nothing for this mode (Print in an SI project) are left off. */
+let viewSections: FileSectionSpec[] = [];
+function listSections(): FileSectionSpec[] {
+  const ctx = { mode: menuMode(), root: document };
+  const developer = !(document.getElementById('btn-developer')?.parentElement as HTMLElement | null)?.hidden;
+  viewSections = fileViewSections({ developer }).filter((s) => sectionShows(s, ctx));
+  return viewSections;
+}
+/** Draw the File view again, on the same section, when what it lists changes. */
+function refreshBackstage(): void {
+  if (!backstage?.isOpen) return;
+  const id = viewSections[backstage.current]?.id;
+  backstage.openAt(Math.max(0, listSections().findIndex((s) => s.id === id)), false, true);
+}
 function openBackstage(target?: Menu | number, focusPage = false): void {
   if (!backstage) {
     const bs = new Backstage({
       titleStrip: pageTitleStrip,
-      menus: () => [...FILE_VIEW_SECTIONS],
+      menus: () => listSections(),
       show: (i, focus) => {
         refreshHistory();
         returnRecentFiles();
@@ -13620,10 +13643,10 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
         if (rec && !recentHome) recentHome = rec.parentElement;
         const mode = menuMode();
         const lazy = menuAsksLazily(mode);
-        const sec = FILE_VIEW_SECTIONS[i] ?? FILE_VIEW_SECTIONS[0];
+        const sec = viewSections[i] ?? viewSections[0];
         const menuEl = renderFileSection(bs.pane, sec, {
           mode,
-          sourceButton: (cmd) => document.querySelector<HTMLButtonElement>(`header .menu-wrap .menu [data-cmd="${cmd}"]`),
+          root: document,
           whyCannotRun: (cmd) => whyCannotRun(cmd, lazy),
           recentEl: rec,
         });
@@ -13642,8 +13665,12 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
       if (recent !== undefined) { bs.close(false); void openRecent(recent); return; }
       const cmd = b.dataset.cmd;
       if (!cmd) return;
-      const why = cantRun(b) ? whyCannotRun(cmd) : null;
-      if (why) { flash(why); b.focus(); return; }
+      // a greyed command says why and the page stays open on it, as the menus do (F5b-R09)
+      if (b.getAttribute('aria-disabled') === 'true') {
+        flash(b.dataset.why ?? `${b.querySelector('.bs-item-title')?.textContent ?? menuLabel(cmd)} isn't available here.`);
+        b.focus();
+        return;
+      }
       bs.close(false);
       command(cmd);
       if (!document.activeElement || document.activeElement === document.body) focusWork();
@@ -13667,9 +13694,14 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
     backstage = bs;
   }
   if (openMenu) showMenu(null, false);
-  const idx = typeof target === 'number' ? target : target?.btn.id === 'btn-help' ? FILE_VIEW_SECTIONS.findIndex((s) => s.id === 'help') : 0;
-  const want = Math.max(0, idx);
-  if (backstage.isOpen && backstage.current === want && !focusPage) { backstage.close(); return; }
+  const list = listSections();
+  let want = typeof target === 'number' ? target : 0;
+  if (target && typeof target !== 'number') {
+    // Alt and a menu's letter: File's opens New and closes the view when it is open; the others open their own section
+    if (target === menus[0] && backstage.isOpen && focusPage) { backstage.close(); return; }
+    want = Math.max(0, list.findIndex((s) => s.id === MNEMONIC_SECTIONS[target.btn.id]));
+  }
+  if (backstage.isOpen && backstage.current === want) { backstage.close(); return; }
   backstage.openAt(want, focusPage);
 }
 /** The menu bar on (the menus as in other desktop programs) or off (the menus in the File tab). View ▸ Window and Colors. */
@@ -13801,8 +13833,9 @@ window.addEventListener('keydown', (e) => {
   const step = chord && !(e.target as HTMLElement | null)?.closest?.('dialog')
     ? keymap.keysFor('command', 'command next-region').includes(chord) ? 1 : keymap.keysFor('command', 'command prev-region').includes(chord) ? -1 : 0 : 0;
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
-  // Escape shuts the File view or an open menu wherever the keys are
-  if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')) {
+  // Escape shuts the File view or an open menu wherever the keys are (a tip, context menu or pop-up menu open over the view closes first)
+  if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')
+    && !document.querySelector('.info-pop, .context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
     e.preventDefault(); e.stopImmediatePropagation();
     backstage.close();
     return;
@@ -13864,9 +13897,8 @@ function tickMenuModes(): void {
   const mode = menuMode();
   // (a command greyed for the last mode is given back; showMenu greys it again if it still cannot run)
   clearCanRun(document.querySelector('header')!);
-  if (backstage?.isOpen) clearCanRun(backstage.pane);
   // what belongs to another mode is left out of the menus (marked, so what is hidden for other reasons stays hidden)
-  for (const el of document.querySelectorAll<HTMLElement>(':is(header, #backstage) .menu > button, :is(header, #backstage) .menu > .submenu, :is(header, #backstage) .menu.sub > button')) {
+  for (const el of document.querySelectorAll<HTMLElement>('header .menu > button, header .menu > .submenu, header .menu.sub > button')) {
     const modes = el.dataset.modes ?? el.closest<HTMLElement>('[data-item-modes]')?.dataset.itemModes;
     if (!modes) continue;
     const on = modes.split(' ').includes(mode);
@@ -13875,7 +13907,7 @@ function tickMenuModes(): void {
     if (on && el.dataset.modeHid) { el.hidden = false; delete el.dataset.modeHid; }
     else if (!on && !el.hidden) { el.hidden = true; el.dataset.modeHid = '1'; }
   }
-  for (const menu of document.querySelectorAll<HTMLElement>(':is(header, #backstage) .menu')) {
+  for (const menu of document.querySelectorAll<HTMLElement>('header .menu')) {
     const items = [...menu.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.tagName !== 'HR');
     // a menu with nothing for this mode (Chemistry beside a sheet) shows its commands greyed out, so it is never empty
     if (items.length && items.every((c) => c.hidden)) {

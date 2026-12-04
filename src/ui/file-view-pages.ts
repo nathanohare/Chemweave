@@ -1,22 +1,25 @@
 // Single-column File view (Backstage) sections and right-hand option panes.
-// Left rail: New, Open, Save, Save As, Export, Print, Share, Settings (plus Help pinned at the
-// bottom). Right pane: cards and option rows built from the canonical menu bar buttons in
-// `header`, preserving their mode filters (`data-modes`), desktop-only flags, check states, and
-// keyboard shortcuts, with vertical scrolling only so nothing overflows on web or compact ribbons.
+// Left column: New, Open, Save, Save As, Export, Print, Share, Settings, then the other header menus
+// (Edit, View, Insert, Format, Chemistry, and Developer while Developer Tools are on), with Help
+// pinned at the bottom. Every row is drawn from the canonical menu bar button in `header` for its
+// command: its name, mode filters (`data-modes`), desktop-only flags, check state, keyboard shortcut
+// and tooltip, so nothing in the menus is left out of the File view or named differently there.
 
 import type { BackstageEntry } from './backstage';
 import { addInfo } from './info-tip';
 
 export interface FileItemSpec {
   cmd: string;
-  title: string;
-  sub: string;
+  /** The tooltip when the menu's own button has none. */
+  tip?: string;
 }
 
 export interface FileGroupSpec {
   label: string;
   layout: 'grid' | 'list';
-  items: FileItemSpec[];
+  items?: FileItemSpec[];
+  /** Submenus of a header menu (by id and their names), each shown as a list under its name. */
+  subs?: { menu: string; names: string[] };
 }
 
 export interface FileSectionSpec extends BackstageEntry {
@@ -24,61 +27,45 @@ export interface FileSectionSpec extends BackstageEntry {
   subtitle: string;
   groups: FileGroupSpec[];
   recent?: boolean;
+  /** A header menu (its id) shown whole, its submenus flattened under small headings. */
+  menu?: string;
 }
 
 const ic = (body: string) =>
   `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
+const it = (cmd: string, tip?: string): FileItemSpec => (tip ? { cmd, tip } : { cmd });
 
 export const FILE_VIEW_SECTIONS: readonly FileSectionSpec[] = [
   {
     id: 'new',
     name: 'New',
     icon: ic('<path d="M3.5 2h6l3 3v9h-9z"/><path d="M9.5 2v3h3M8 7.5v4M6 9.5h4"/>'),
-    subtitle: 'Start a blank drawing, document, presentation, spreadsheet, design or SI project',
+    subtitle: 'Start a blank file or a Supporting Information project',
     groups: [
-      {
-        label: 'Blank files',
-        layout: 'grid',
-        items: [
-          { cmd: 'new', title: 'Blank canvas', sub: 'Chemical structures and reaction schemes (.cdxml)' },
-          { cmd: 'new-document', title: 'Blank document', sub: 'Manuscript and Supporting Information text (.docx)' },
-          { cmd: 'new-slides', title: 'Blank presentation', sub: 'Group meeting and lecture slides (.pptx)' },
-          { cmd: 'new-sheet', title: 'Blank spreadsheet', sub: 'Stoichiometry tables, data and charts (.xlsx)' },
-          { cmd: 'new-design', title: 'Blank design', sub: 'Posters, graphical abstracts and figures' },
-          { cmd: 'new-si-project', title: 'SI Project…', sub: 'Supporting Information bundle (.chemsi)' },
-        ],
-      },
+      { label: 'Blank Files', layout: 'grid', items: [it('new'), it('new-document'), it('new-slides'), it('new-sheet'), it('new-design'), it('new-si-project')] },
     ],
   },
   {
     id: 'open',
     name: 'Open',
     icon: ic('<path d="M2 4.5h4.2l1.4 1.5H14v6.5H2z"/>'),
-    subtitle: 'Open a file from this device, import structures or choose a recent file',
+    subtitle: 'Open a file, import structures or data, or choose a recent file',
     recent: true,
     groups: [
       {
-        label: 'Open files',
+        label: 'Open Files',
         layout: 'grid',
-        items: [
-          { cmd: 'open', title: 'Open…', sub: 'CDXML, CDX, Molfile, SDF, Word, PowerPoint or Excel' },
-          { cmd: 'open-si-project', title: 'Open SI Project…', sub: 'Open a .chemsi file or zipped project folder' },
-          { cmd: 'open-si-folder', title: 'Convert SI Project Folder…', sub: 'Pack an SI folder into one .chemsi file' },
-          { cmd: 'open-workspace', title: 'Open Workspace…', sub: 'Reopen every tab of a saved workspace' },
-          { cmd: 'find-structure-files', title: 'Find Structure in Files…', sub: 'Search a folder of files by chemical structure' },
-        ],
+        items: [it('open', 'Open a file from this device'), it('open-si-project'), it('open-si-folder'), it('open-workspace'), it('find-structure-files')],
       },
       {
-        label: 'Import and data',
+        label: 'Import and Data',
         layout: 'grid',
         items: [
-          { cmd: 'import-pdf', title: 'Structures from PDF…', sub: 'Extract editable structures from a paper or SI' },
-          { cmd: 'import-picture', title: 'Structures from Picture…', sub: 'Recognize structures in an image or screenshot' },
-          { cmd: 'import-paste', title: 'Paste Picture as Structure', sub: 'Read a structure image from the clipboard' },
-          { cmd: 'from-text', title: 'From Text/CSV…', sub: 'Import delimited rows into the spreadsheet' },
-          { cmd: 'from-json', title: 'From JSON…', sub: 'Import structured JSON data' },
-          { cmd: 'from-workbook', title: 'From Workbook…', sub: 'Import sheets from another Excel workbook' },
-          { cmd: 'from-web', title: 'From Web…', sub: 'Load tabular data from a URL' },
+          it('import-pdf'), it('import-picture'), it('import-paste'),
+          it('from-text', 'Import delimited text into the spreadsheet'), it('from-json', 'Import JSON data into the spreadsheet'),
+          it('from-workbook', 'Import sheets from another workbook'), it('from-web', 'Import a table from a web address'),
+          it('queries-pane', 'The data this workbook gets from files and the web'), it('refresh-all', 'Get the data for every query again'),
         ],
       },
     ],
@@ -87,20 +74,12 @@ export const FILE_VIEW_SECTIONS: readonly FileSectionSpec[] = [
     id: 'save',
     name: 'Save',
     icon: ic('<path d="M3 2.5h8l2.5 2.5v8.5H3z"/><path d="M5.5 2.5v3.5h5V2.5M5.2 13.5v-4h5.6v4"/>'),
-    subtitle: 'Save changes, manage AutoSave snapshots and restore earlier versions',
+    subtitle: 'Save changes, AutoSave, earlier versions and recovery',
     groups: [
       {
-        label: 'Save and recovery',
+        label: 'Save and Recovery',
         layout: 'list',
-        items: [
-          { cmd: 'save', title: 'Save', sub: 'Save changes to the active tab' },
-          { cmd: 'autosave', title: 'AutoSave', sub: 'Save recovery snapshots automatically a few seconds after each change' },
-          { cmd: 'version-history', title: 'Version History…', sub: 'Browse or restore earlier saved versions of this file' },
-          { cmd: 'recover-work', title: 'Recover Unsaved Work…', sub: 'Reopen snapshots kept when the app closed unexpectedly' },
-          { cmd: 'keep-options', title: 'AutoSave and Recovery Options…', sub: 'Recovery interval, versions kept and external-change alerts' },
-          { cmd: 'save-workspace', title: 'Save Workspace', sub: 'Save all open tabs together' },
-          { cmd: 'close-tab', title: 'Close', sub: 'Close the active tab' },
-        ],
+        items: [it('save', 'Save changes to this file'), it('autosave'), it('version-history'), it('recover-work'), it('keep-options'), it('save-workspace'), it('close-tab', 'Close this file')],
       },
     ],
   },
@@ -108,82 +87,53 @@ export const FILE_VIEW_SECTIONS: readonly FileSectionSpec[] = [
     id: 'save-as',
     name: 'Save As',
     icon: ic('<rect x="4.5" y="4.5" width="8.5" height="9" rx="1"/><path d="M3 11V2.5h8.5"/>'),
-    subtitle: 'Save a copy under a new file name or chemistry/Office format',
+    subtitle: 'Save a copy under a new name or in another file type',
     groups: [
-      {
-        label: 'Save a copy',
-        layout: 'grid',
-        items: [
-          { cmd: 'save-as', title: 'Save As…', sub: 'Choose a file name and format (.cdxml, .cdx, .mol, .docx, .pptx, .xlsx)' },
-          { cmd: 'save-workspace-as', title: 'Save Workspace As…', sub: 'Save all open tabs as a new workspace bundle' },
-        ],
-      },
+      { label: 'Save a Copy', layout: 'grid', items: [it('save-as', 'Choose a file name and file type'), it('save-workspace-as')] },
     ],
   },
   {
     id: 'export',
     name: 'Export',
     icon: ic('<path d="M3 10.5v3h10v-3M8 2.5v7.5M5.2 5.3L8 2.5l2.8 2.8"/>'),
-    subtitle: 'Publication-ready vector graphics, high-DPI images, PDFs and journal checks',
+    subtitle: 'Export pictures, PDFs and structure files, and check a figure before submitting it',
     groups: [
       {
-        label: 'Export formats',
+        label: 'Export Formats',
         layout: 'grid',
-        items: [
-          { cmd: 'export-picture', title: 'Export Picture…', sub: 'Crisp SVG vector or high-resolution PNG image' },
-          { cmd: 'export-pdf', title: 'Export PDF…', sub: 'Vector PDF for manuscripts and Supporting Information' },
-          { cmd: 'export-mol', title: 'Export Molfile…', sub: 'Standard connection table (.mol)' },
-          { cmd: 'batch-convert', title: 'Batch Convert…', sub: 'Convert a folder or zip of structure files in one step' },
-        ],
+        items: [it('export-picture', 'Save the drawing as an SVG or PNG picture'), it('export-pdf', 'Save as a PDF file'), it('export-mol', 'Save the structure as a molfile'), it('batch-convert')],
       },
-      {
-        label: 'Submission checks',
-        layout: 'list',
-        items: [
-          { cmd: 'preflight', title: 'Check Figure for Journal…', sub: 'Verify dimensions, text size and line width against ACS, RSC, Nature, Wiley or Elsevier rules' },
-          { cmd: 'check-accessibility', title: 'Check Accessibility', sub: 'Find missing alt text, low contrast and reading-order issues' },
-        ],
-      },
+      { label: 'Checks', layout: 'list', items: [it('preflight'), it('check-accessibility')] },
     ],
   },
   {
     id: 'print',
     name: 'Print',
     icon: ic('<path d="M4.5 6V2.5h7V6"/><rect x="2.5" y="6" width="11" height="5" rx="0.8"/><path d="M4.5 9.5h7V14h-7z"/>'),
-    subtitle: 'Print the active drawing, document, slides or spreadsheet and configure page setup',
+    subtitle: 'Print the active file and set up its pages',
     groups: [
       {
-        label: 'Print options',
+        label: 'Print Options',
         layout: 'list',
-        items: [
-          { cmd: 'print', title: 'Print…', sub: 'Print the canvas, presentation, document or spreadsheet' },
-          { cmd: 'print-preview', title: 'Print Preview', sub: 'Preview every printed page of the spreadsheet' },
-          { cmd: 'page-setup', title: 'Page Setup…', sub: 'Paper size, orientation, margins and page boundaries' },
-          { cmd: 'print-titles', title: 'Print Titles…', sub: 'Rows and columns repeated on every printed page' },
-          { cmd: 'header-footer', title: 'Header & Footer…', sub: 'Page numbers, dates and file names at the top and bottom' },
-          { cmd: 'print-gridlines', title: 'Print Gridlines', sub: 'Include cell gridlines on printed pages' },
-          { cmd: 'print-headings', title: 'Print Headings', sub: 'Include row numbers and column letters on printed pages' },
-        ],
+        items: [it('print'), it('print-preview'), it('page-setup'), it('print-titles'), it('header-footer'), it('print-gridlines'), it('print-headings')],
       },
+      // the spreadsheet's page layout (only shown for a spreadsheet: these submenus are sheet-only)
+      { label: 'Page Layout', layout: 'list', subs: { menu: 'file-menu', names: ['Margins', 'Orientation', 'Paper Size', 'Scaling', 'Print Area', 'Page Breaks'] } },
     ],
   },
   {
     id: 'share',
     name: 'Share',
     icon: ic('<circle cx="12" cy="3.5" r="1.7"/><circle cx="4" cy="8" r="1.7"/><circle cx="12" cy="12.5" r="1.7"/><path d="M5.5 7.1l4.9-2.7M5.5 8.9l4.9 2.7"/>'),
-    subtitle: 'Copy chemical structures in portable formats or share settings — local-first, zero telemetry',
+    subtitle: 'Copy structures in formats that other programs read',
     groups: [
       {
-        label: 'Copy and share',
+        label: 'Copy',
         layout: 'grid',
         items: [
-          { cmd: 'copy', title: 'Copy Editable Drawing', sub: 'Copy for Word, PowerPoint and chemistry programs' },
-          { cmd: 'copy-svg', title: 'Copy as SVG', sub: 'Scalable vector graphics for figures and slides' },
-          { cmd: 'copy-smiles', title: 'Copy as SMILES', sub: 'Line notation for notebooks and databases' },
-          { cmd: 'copy-mol', title: 'Copy as Molfile Text', sub: 'Connection table text on the clipboard' },
-          { cmd: 'copy-cdxml', title: 'Copy as CDXML Text', sub: 'Lossless CDXML markup on the clipboard' },
-          { cmd: 'export-settings', title: 'Export Settings…', sub: 'Share drawing styles, toolboxes, palettes and shortcuts' },
-          { cmd: 'send-feedback', title: 'Send Feedback…', sub: 'Report an issue or suggest a feature' },
+          it('copy', 'Copy the selection as a drawing for Word, PowerPoint and chemistry programs'), it('copy-svg'),
+          it('copy-smiles', 'Copy the selected structures as SMILES text'), it('copy-mol', 'Copy the selected structure as molfile text'),
+          it('copy-cdxml', 'Copy the selection as CDXML text'),
         ],
       },
     ],
@@ -192,29 +142,10 @@ export const FILE_VIEW_SECTIONS: readonly FileSectionSpec[] = [
     id: 'settings',
     name: 'Settings',
     icon: ic('<circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.8M8 12.2V14M2 8h1.8M12.2 8H14M3.8 3.8l1.3 1.3M10.9 10.9l1.3 1.3M12.2 3.8l-1.3 1.3M5.1 10.9l-1.3 1.3"/>'),
-    subtitle: 'Drawing styles, keyboard shortcuts, interface look and settings files',
+    subtitle: 'Drawing styles, keyboard shortcuts, the menu bar and settings files',
     groups: [
-      {
-        label: 'Preferences',
-        layout: 'grid',
-        items: [
-          { cmd: 'preferences', title: 'Settings…', sub: 'Open the full Settings window (general, drawing, appearance, AI and files)' },
-          { cmd: 'drawing-style', title: 'Drawing Style…', sub: 'Bond lengths, line widths, fonts and ACS/RSC/Wiley presets' },
-          { cmd: 'typing-spelling', title: 'Typing and Spelling…', sub: 'Automatic chemical formulas, replacements and dictionary' },
-          { cmd: 'hotkeys', title: 'Keyboard Shortcuts…', sub: 'View and customize keyboard shortcuts' },
-          { cmd: 'edit-palettes', title: 'Color Palettes…', sub: 'Custom color rows in every mode' },
-        ],
-      },
-      {
-        label: 'Interface and backup',
-        layout: 'list',
-        items: [
-          { cmd: 'menu-bar', title: 'Menu Bar', sub: 'Show the top menu bar above the ribbon' },
-          { cmd: 'import-settings', title: 'Import Settings…', sub: 'Apply a saved settings bundle' },
-          { cmd: 'export-settings', title: 'Export Settings…', sub: 'Save all settings, templates and palettes to a file' },
-          { cmd: 'check-updates', title: 'Check for Updates…', sub: 'Check for a newer release' },
-        ],
-      },
+      { label: 'Preferences', layout: 'grid', items: [it('preferences'), it('drawing-style'), it('typing-spelling'), it('hotkeys', 'See and change the keyboard shortcuts'), it('edit-palettes')] },
+      { label: 'Interface and Backup', layout: 'list', items: [it('menu-bar'), it('import-settings'), it('export-settings'), it('check-updates')] },
     ],
   },
   {
@@ -222,35 +153,216 @@ export const FILE_VIEW_SECTIONS: readonly FileSectionSpec[] = [
     name: 'Help',
     foot: true,
     icon: ic('<circle cx="8" cy="8" r="6"/><path d="M6.4 6.2a1.7 1.7 0 0 1 3.2.8c0 1.1-1.6 1.4-1.6 2.5"/><circle cx="8" cy="11.8" r="0.6" fill="currentColor" stroke="none"/>'),
-    subtitle: 'Built-in guide, release notes, command search, diagnostics and license',
+    subtitle: 'The User Guide, release notes, feedback and diagnostics',
     groups: [
+      { label: 'Guides and Search', layout: 'grid', items: [it('help'), it('user-guide'), it('help-here'), it('whats-new'), it('command-search')] },
+      { label: 'AI Assistants', layout: 'list', items: [it('copy-ai-guide'), it('save-ai-guide')] },
       {
-        label: 'Help and about',
-        layout: 'grid',
-        items: [
-          { cmd: 'user-guide', title: 'User Guide', sub: 'Read the built-in Chemweave guide' },
-          { cmd: 'help-here', title: 'Help on This Mode', sub: 'Open the guide to the active mode' },
-          { cmd: 'whats-new', title: "What's New", sub: 'Recent changes and release notes' },
-          { cmd: 'command-search', title: 'Search Commands…', sub: 'Find any command by name (Alt+Q)' },
-          { cmd: 'send-feedback', title: 'Send Feedback…', sub: 'Send a note or suggestion' },
-          { cmd: 'report-problem', title: 'Report a Problem…', sub: 'Report a bug with optional diagnostics' },
-          { cmd: 'copy-diagnostics', title: 'Copy Diagnostics', sub: 'Copy version and system info to the clipboard' },
-          { cmd: 'about', title: 'About Chemweave', sub: 'Version, GPLv3 license and third-party notices' },
-        ],
+        label: 'Feedback and Support',
+        layout: 'list',
+        items: [it('send-feedback'), it('report-problem'), it('copy-diagnostics'), it('open-log-folder'), it('support-project'), it('about', 'The version, license and third-party notices')],
       },
     ],
   },
 ];
 
-export interface FilePaneContext {
+/** The header menus that get a section of their own (File's and Help's commands are in the sections above). */
+const MENU_SECTIONS: readonly { id: string; name: string; menu: string }[] = [
+  { id: 'menu-edit', name: 'Edit', menu: 'edit-menu' },
+  { id: 'menu-view', name: 'View', menu: 'view-menu' },
+  { id: 'menu-insert', name: 'Insert', menu: 'insert-menu' },
+  { id: 'menu-format', name: 'Format', menu: 'format-menu' },
+  { id: 'menu-chemistry', name: 'Chemistry', menu: 'chemistry-menu' },
+  { id: 'menu-developer', name: 'Developer', menu: 'developer-menu' },
+];
+
+/** The File view's sections in order: File's own, the other menus (Developer while Developer Tools are on), then Help. */
+export function fileViewSections(opts: { developer: boolean }): FileSectionSpec[] {
+  const main = FILE_VIEW_SECTIONS.filter((s) => !s.foot);
+  const foot = FILE_VIEW_SECTIONS.filter((s) => s.foot);
+  const menus = MENU_SECTIONS.filter((m) => opts.developer || m.id !== 'menu-developer').map((m): FileSectionSpec => ({
+    id: m.id,
+    name: m.name,
+    group: 'menus',
+    subtitle: `The ${m.name} menu's commands for this kind of file`,
+    groups: [],
+    menu: m.menu,
+  }));
+  return [...main, ...menus, ...foot];
+}
+
+/** The section that Alt and a menu's letter opens, by the menu bar button's id (File's letter opens New). */
+export const MNEMONIC_SECTIONS: Readonly<Record<string, string>> = {
+  'btn-file': 'new',
+  'btn-edit': 'menu-edit',
+  'btn-view': 'menu-view',
+  'btn-insert': 'menu-insert',
+  'btn-format': 'menu-format',
+  'btn-chemistry': 'menu-chemistry',
+  'btn-help': 'help',
+  'btn-developer': 'menu-developer',
+};
+
+/** Where the header menus are, and the mode they serve now. */
+export interface FileSourceContext {
   /** Active mode ('drawing', 'document', 'slides', 'sheet', 'design', 'si'). */
   mode: string;
-  /** Canonical button lookup from `header .menu-wrap .menu`. */
-  sourceButton(cmd: string): HTMLButtonElement | null;
-  /** Why `cmd` is currently disabled, or null/undefined when runnable. */
+  /** The document (or a parsed page) holding `header .menu-wrap .menu`. */
+  root: ParentNode;
+}
+
+export interface FilePaneContext extends FileSourceContext {
+  /** Why `cmd` is currently unavailable, or null/undefined when it can run. */
   whyCannotRun(cmd: string): string | null | undefined;
   /** Recent files container (`#recent-files`), lent to the Open section when non-empty. */
   recentEl?: HTMLElement | null;
+}
+
+const modesOf = (el: HTMLElement): string | undefined => el.dataset.modes ?? el.closest<HTMLElement>('[data-item-modes]')?.dataset.itemModes;
+
+/**
+ * Whether a menu item (or submenu) shows in `mode`: neither it nor a submenu it is in belongs to other
+ * modes only (an item's own data-modes, else its menu's data-item-modes, as the menu bar decides),
+ * and none of them is hidden for another reason (a desktop-only command in the web app). Menus that
+ * are merely closed don't count.
+ */
+export function shownIn(el: Element, mode: string): boolean {
+  for (let e: Element | null = el; e && !e.classList.contains('menu-wrap'); e = e.parentElement) {
+    const h = e as HTMLElement;
+    if (h.classList.contains('menu')) continue;
+    if (h.tagName === 'BUTTON' || h.classList.contains('submenu')) {
+      const modes = modesOf(h);
+      if (modes !== undefined && !modes.split(/\s+/).includes(mode)) return false;
+    }
+    if (h.hidden && !h.dataset.modeHid) return false;
+  }
+  return true;
+}
+
+/** The menu bar's button for `cmd` that serves `mode` (a sheet has its own Print… and Page Setup…), or null. */
+export function findSource(root: ParentNode, cmd: string, mode: string): HTMLButtonElement | null {
+  const all = [...root.querySelectorAll<HTMLButtonElement>(`header .menu-wrap .menu [data-cmd="${cmd}"]`)];
+  return all.find((b) => shownIn(b, mode)) ?? null;
+}
+
+/** Whether `cmd` is in the header menus at all (in any mode). */
+export function inMenus(root: ParentNode, cmd: string): boolean {
+  return !!root.querySelector(`header .menu-wrap .menu [data-cmd="${cmd}"]`);
+}
+
+/** A menu item's own words, without its shortcut. */
+export function labelOf(b: Element): string {
+  const c = b.cloneNode(true) as Element;
+  for (const k of c.querySelectorAll('kbd')) k.remove();
+  return (c.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+export interface FileRow { cmd: string; src: HTMLButtonElement | null; label: string; tip?: string }
+export interface FileGroup { label: string; layout: 'grid' | 'list'; head: boolean; rows: FileRow[] }
+
+/** A header menu's items as groups: a divider starts a new group, a submenu becomes groups under its name. */
+function walkMenu(list: Element, heading: string, mode: string, out: FileGroup[]): void {
+  let cur: FileGroup | null = null;
+  let first = true;
+  for (const c of [...list.children]) {
+    if (c.tagName === 'HR') { cur = null; continue; }
+    if (c.classList.contains('submenu')) {
+      cur = null;
+      if (!shownIn(c, mode)) continue;
+      const head = c.querySelector(':scope > button.has-sub');
+      const sub = c.querySelector(':scope > .menu.sub');
+      if (!head || !sub) continue;
+      const name = labelOf(head);
+      walkMenu(sub, heading ? `${heading} ▸ ${name}` : name, mode, out);
+      continue;
+    }
+    const cmd = (c as HTMLElement).dataset?.cmd;
+    if (c.tagName !== 'BUTTON' || !cmd || !shownIn(c, mode)) continue;
+    if (!cur) {
+      cur = { label: heading, layout: 'list', head: first && !!heading, rows: [] };
+      out.push(cur);
+      first = false;
+    }
+    cur.rows.push({ cmd, src: c as HTMLButtonElement, label: labelOf(c) });
+  }
+}
+
+/** The groups and rows `section` shows in the context's mode (empty groups left out). */
+export function sectionGroups(section: FileSectionSpec, ctx: FileSourceContext): FileGroup[] {
+  const out: FileGroup[] = [];
+  const named: FileGroup[] = [];
+  if (section.menu) {
+    const list = ctx.root.querySelector(`header .menu-wrap #${section.menu}`);
+    if (list) walkMenu(list, '', ctx.mode, out);
+    return out;
+  }
+  for (const grp of section.groups) {
+    if (grp.subs) {
+      const menu = ctx.root.querySelector(`header .menu-wrap #${grp.subs.menu}`);
+      for (const name of grp.subs.names) {
+        const head = [...(menu?.querySelectorAll('.submenu > button.has-sub') ?? [])].find((h) => labelOf(h) === name);
+        const sub = head?.parentElement;
+        if (!sub || !shownIn(sub, ctx.mode)) continue;
+        const g: FileGroup[] = [];
+        walkMenu(sub.querySelector(':scope > .menu.sub')!, name, ctx.mode, g);
+        out.push(...g);
+      }
+      continue;
+    }
+    const rows: FileRow[] = [];
+    for (const item of grp.items ?? []) {
+      const src = findSource(ctx.root, item.cmd, ctx.mode);
+      // a command in the menus but not for this mode (or this app) is left out, as the menus leave it out
+      if (!src && inMenus(ctx.root, item.cmd)) continue;
+      rows.push({ cmd: item.cmd, src, label: src ? labelOf(src) : item.cmd, tip: item.tip });
+    }
+    if (rows.length) {
+      const g: FileGroup = { label: grp.label, layout: grp.layout, head: false, rows };
+      out.push(g);
+      named.push(g);
+    }
+  }
+  // a section with several groups names each one
+  if (out.length > 1) for (const g of named) g.head = true;
+  return out;
+}
+
+/** Whether `section` has anything to show in the context's mode (a section with none is left off the list). */
+export function sectionShows(section: FileSectionSpec, ctx: FileSourceContext): boolean {
+  return sectionGroups(section, ctx).length > 0;
+}
+
+function rowButton(r: FileRow, layout: 'grid' | 'list', ctx: FilePaneContext): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.type = 'button';
+  const src = r.src;
+  const srcRole = src?.getAttribute('role');
+  const checkable = srcRole === 'menuitemcheckbox' || srcRole === 'menuitemradio';
+  b.setAttribute('role', checkable ? srcRole! : 'menuitem');
+  if (checkable) b.setAttribute('aria-checked', src?.getAttribute('aria-checked') ?? 'false');
+  b.dataset.cmd = r.cmd;
+  b.className = layout === 'grid' ? 'bs-card' : 'bs-row-btn';
+  // a command that cannot run now is greyed as in the menus (can-run.ts): it keeps focus and its reason
+  const why = ctx.whyCannotRun(r.cmd) || null;
+  if (why || src?.disabled) {
+    b.setAttribute('aria-disabled', 'true');
+    if (why) b.dataset.why = why;
+  }
+  const tip = (src ? src.dataset.canRunTitle ?? src.getAttribute('title') : null) || r.tip || '';
+  const title = why ? (tip ? `${why}\n\n${tip}` : why) : tip;
+  if (title) b.title = title;
+  const name = document.createElement('span');
+  name.className = 'bs-item-title';
+  name.textContent = r.label;
+  b.append(name);
+  const key = src?.querySelector('kbd')?.textContent?.trim();
+  if (key) {
+    const k = document.createElement('kbd');
+    k.className = 'bs-key';
+    k.textContent = key;
+    b.append(k);
+  }
+  return b;
 }
 
 /** Render `section` into `pane` as a heading + `div.menu.bs-page[role="menu"]` with zero horizontal overflow. */
@@ -269,82 +381,30 @@ export function renderFileSection(pane: HTMLElement, section: FileSectionSpec, c
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', section.name);
 
-  for (const grp of section.groups) {
+  const heading = (text: string) => {
+    const h = document.createElement('h3');
+    h.className = 'bs-grp-head';
+    h.textContent = text;
+    return h;
+  };
+  for (const grp of sectionGroups(section, ctx)) {
+    if (grp.head) menu.append(heading(grp.label));
     const box = document.createElement('div');
     box.className = grp.layout === 'grid' ? 'bs-grid' : 'bs-list';
     box.setAttribute('role', 'group');
-    box.setAttribute('aria-label', grp.label);
-    let count = 0;
-    for (const item of grp.items) {
-      const src = ctx.sourceButton(item.cmd);
-      if (src) {
-        if (src.classList.contains('desktop-only') && src.hidden) continue;
-        const modes = src.closest<HTMLElement>('[data-modes]')?.dataset.modes ?? src.closest<HTMLElement>('[data-item-modes]')?.dataset.itemModes;
-        if (modes !== undefined && !modes.split(/\s+/).includes(ctx.mode)) continue;
-      }
-      const b = document.createElement('button');
-      b.type = 'button';
-      const role = src?.getAttribute('role') || 'menuitem';
-      b.setAttribute('role', role);
-      if (role === 'menuitemcheckbox' || role === 'menuitemradio') {
-        b.setAttribute('aria-checked', src?.getAttribute('aria-checked') ?? 'false');
-      }
-      b.setAttribute('data-cmd', item.cmd);
-      const srcModes = src?.closest<HTMLElement>('[data-modes]')?.dataset.modes ?? src?.closest<HTMLElement>('[data-item-modes]')?.dataset.itemModes;
-      if (srcModes) b.setAttribute('data-modes', srcModes);
-      b.className = grp.layout === 'grid' ? 'bs-card' : 'bs-row-btn';
-      const why = ctx.whyCannotRun(item.cmd);
-      if (why) {
-        b.disabled = true;
-        b.title = why;
-      } else {
-        b.title = src?.title || `${item.title}: ${item.sub}`;
-      }
-      const keyTxt = src?.querySelector('.key')?.textContent?.trim() ?? '';
-      const checkMark = role === 'menuitemcheckbox' || role === 'menuitemradio'
-        ? `<span class="bs-check" aria-hidden="true">${b.getAttribute('aria-checked') === 'true' ? '✓' : ''}</span>`
-        : '';
-      const titleSpan = document.createElement('span');
-      titleSpan.className = 'bs-item-title';
-      titleSpan.textContent = item.title;
-      const subSpan = document.createElement('span');
-      subSpan.className = 'bs-item-sub';
-      subSpan.textContent = item.sub;
-      if (grp.layout === 'grid') {
-        const topRow = document.createElement('span');
-        topRow.className = 'bs-card-top';
-        topRow.append(titleSpan);
-        if (keyTxt) {
-          const k = document.createElement('span');
-          k.className = 'bs-key';
-          k.textContent = keyTxt;
-          topRow.append(k);
-        }
-        b.append(topRow, subSpan);
-      } else {
-        if (checkMark) b.insertAdjacentHTML('beforeend', checkMark);
-        const main = document.createElement('span');
-        main.className = 'bs-row-main';
-        main.append(titleSpan, subSpan);
-        b.append(main);
-        if (keyTxt) {
-          const k = document.createElement('span');
-          k.className = 'bs-key';
-          k.textContent = keyTxt;
-          b.append(k);
-        }
-      }
-      box.append(b);
-      count++;
-    }
-    if (count > 0) menu.append(box);
+    box.setAttribute('aria-label', grp.label || section.name);
+    const rows = grp.rows.map((r) => rowButton(r, grp.layout, ctx));
+    if (rows.some((b) => b.hasAttribute('aria-checked'))) box.classList.add('has-checks');
+    box.append(...rows);
+    menu.append(box);
   }
 
   if (section.recent && ctx.recentEl && !ctx.recentEl.hidden && ctx.recentEl.children.length > 0) {
+    menu.append(heading('Recent'));
     const recWrap = document.createElement('div');
     recWrap.className = 'bs-recent-wrap';
     recWrap.setAttribute('role', 'group');
-    recWrap.setAttribute('aria-label', 'Recent files');
+    recWrap.setAttribute('aria-label', 'Recent');
     recWrap.append(ctx.recentEl);
     menu.append(recWrap);
   }
