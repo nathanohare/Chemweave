@@ -1,0 +1,1 @@
+Under the hood: Checks: the unit tests run in four parts split by each test file's time, the Document undo sweep is split in four, and start-up and redraw timing runs beside the benchmark timing, so a pull request's checks finish in about half the time.

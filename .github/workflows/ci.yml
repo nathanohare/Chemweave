@@ -18,20 +18,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # the unit tests, split in two halves that run side by side (each about 1.5 min instead of 3).
+  # the unit tests, split in four parts that run side by side (each about 4 min instead of two
+  # halves of 5 to 11). The parts are split by each file's time on a Checks machine
+  # (tests/setup/timed-sequencer.ts, times in tests/setup/test-times.json, refreshed with
+  # `node scripts/test-times.mjs --run <run id>`), not by count, so no part draws all the slow files.
   # They include the UI text check (tests/ui-text-lint.test.ts, scripts/lint-ui-text.mjs), the
   # field round trip through every format (tests/field-round-trip.test.ts), open-save-compare
   # (tests/open-save-compare.test.ts), the places that must stay in step (tests/parity.test.ts)
   # and the undo audit's lists (tests/undo-every-command.test.ts; the audit itself runs as a quick
   # sweep in the build job on the pull request into main, and in full by hand: docs/developers.md).
   tests:
-    name: tests (${{ matrix.shard }}/2)
+    name: tests (${{ matrix.part }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -48,9 +51,32 @@ jobs:
           key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
       - run: node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs
       # with the schemas required, a missing download fails here instead of skipping the check
-      - run: npx vitest run --shard=${{ matrix.shard }}/2
+      - run: npx vitest run --shard=${{ matrix.part }}/4
         env:
           OOXML_SCHEMAS_REQUIRED: '1'
+
+  # The rulesets of staging and main require checks named "tests (1/2)" and "tests (2/2)" (from when
+  # the tests ran in two halves). These two pass only when all four parts above passed, so the
+  # rulesets keep working unchanged. They run even when a part failed or was cancelled (always()),
+  # because a required check that is skipped counts as passed.
+  tests-required:
+    name: tests (${{ matrix.half }}/2)
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        half: [1, 2]
+    steps:
+      - name: 'Gate: every part of the tests passed'
+        env:
+          RESULT: ${{ needs.tests.result }}
+        run: |
+          if [ "$RESULT" != success ]; then
+            echo "::error::A part of the tests did not pass ($RESULT): see the tests (k/4) checks."
+            exit 1
+          fi
 
   # the privacy check, type checks and the web build on every pull request; then, only on the pull
   # request from staging into main (and a run by hand), the built app in a real browser: start,
@@ -101,6 +127,8 @@ jobs:
   # the work behind each mode (bench/core.bench.ts), timed for this pull request and for the branch
   # it merges into on the same machine: fails when a measure gets more than 40% slower. Skipped
   # when the pull request changes only the guide, tests or other text that can't change the timings.
+  # Start-up and redraw are timed by the job after this one, on a machine of their own, so the two
+  # run side by side; each compares both versions on its own machine.
   speed:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -147,6 +175,44 @@ jobs:
           done
       - if: steps.changed.outputs.code == 'true'
         run: node head/scripts/bench-gate.mjs base1.json,base2.json head1.json,head2.json
+
+  # start-up and redraw, for this pull request and the branch it merges into, on the same machine
+  # (the speed job above times bench/core.bench.ts); skipped as that one is
+  speed-startup:
+    name: 'speed: start-up and redraw'
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: See whether the pull request changes code
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' > files.txt
+          if grep -qvE '^(docs/|tests/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)' files.txt; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only the guide, tests or text changed: nothing to time."
+          fi
+      - if: steps.changed.outputs.code == 'true'
+        uses: actions/checkout@v7
+        with:
+          path: head
+      - if: steps.changed.outputs.code == 'true'
+        uses: actions/checkout@v7
+        with:
+          path: base
+          ref: ${{ github.event.pull_request.base.ref }}
+      - if: steps.changed.outputs.code == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: head/package-lock.json
+      - if: steps.changed.outputs.code == 'true'
+        run: (cd head && npm ci) && (cd base && npm ci)
       # start-up: both versions built and served, then started in turns in a real browser
       # (scripts/startup-gate.mjs fails when this pull request's app takes 25% and 100 ms longer to be up)
       - if: steps.changed.outputs.code == 'true'
