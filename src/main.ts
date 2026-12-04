@@ -13651,7 +13651,10 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
           recentEl: rec,
         });
         bs.pane.scrollTop = 0;
-        if (focus) pageItems(menuEl)[0]?.focus();
+        if (focus) {
+          const items = pageItems(menuEl);
+          (items.find((b) => b.getAttribute('aria-disabled') !== 'true') ?? items[0])?.focus();
+        }
       },
       closed: () => {
         returnRecentFiles();
@@ -13699,7 +13702,10 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
   if (target && typeof target !== 'number') {
     // Alt and a menu's letter: File's opens New and closes the view when it is open; the others open their own section
     if (target === menus[0] && backstage.isOpen && focusPage) { backstage.close(); return; }
-    want = Math.max(0, list.findIndex((s) => s.id === MNEMONIC_SECTIONS[target.btn.id]));
+    const at = list.findIndex((s) => s.id === MNEMONIC_SECTIONS[target.btn.id]);
+    // a menu with no section in this mode (Chemistry in an SI project) does nothing rather than open New
+    if (at < 0) return;
+    want = at;
   }
   if (backstage.isOpen && backstage.current === want) { backstage.close(); return; }
   backstage.openAt(want, focusPage);
