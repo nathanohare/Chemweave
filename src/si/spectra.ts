@@ -221,7 +221,8 @@ const PREFIX_WORDS = new Set(['SI', 'si']);
  *   "1H,1H,2H,2H-perfluorooctanol";
  * - "2h" in small letters (a compound's number) unless "NMR" or a brace follows it directly or
  *   after a space;
- * - a compound's number at the start ("13c_…", "11b_…", "2H_…"): used only when nothing else is named.
+ * - a compound's number at the start or right after "SI" ("13c_…", "batch_SI11b_…", "2H_…"): used
+ *   only when nothing else is named.
  */
 export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {}): string[] {
   // (superscript mass numbers, ²⁹Si{¹H}, as plain ones; no longer than a file name can be, so text from a project file is read quickly)
@@ -234,7 +235,7 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
     if (j - i > 3) continue;
     // (the letters before: a separator, a brace, a compound's letter after its number ("3a13C") or a word ("NMR13C"); not an element in a formula)
     const before = i > 0 ? stem[i - 1] : '';
-    // (where the name starts, for a compound's number: the stem's start, or right after "SI" there)
+    // (where the name starts, for a compound's number: the stem's start, or right after an "SI" word: "SI13c_1H", "batch_SI13c_1H")
     let start = i === 0;
     // (after a formula's last element, "CHCO2H": its count, never a hydrogen nucleus; after a word, COSY13C or POCl31P, a nucleus)
     let afterFormula = false;
@@ -244,10 +245,11 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
       const run = stem.slice(k, i);
       // ("SI", Supporting Information, is a word too, though it also reads as S and I: "SI13C"; only on its
       // own, at the start or after a separator, not run on from a formula: "C6H5SI13C", "Me3si13C")
-      const prefix = PREFIX_WORDS.has(run) && (k === 0 || !isLetter(stem[k - 1]) && !isDigit(stem[k - 1]));
+      // (any letter or digit before it, a subscript one too, "C₆H₅SI13C", is a formula's)
+      const prefix = PREFIX_WORDS.has(run) && (k === 0 || !/[\p{L}\p{N}]/u.test(stem[k - 1]));
       afterFormula = !prefix && /^(?:[A-Z][a-z]?)+$/.test(run) && [...run.matchAll(/[A-Z][a-z]?/g)].every((e) => ELEMENT_SYMBOLS.has(e[0]));
       if (!(run.length >= 3 || prefix || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
-      if (prefix && k === 0) start = true;
+      if (prefix) start = true;
     }
     for (const len of [2, 1]) {
       const el = stem.slice(j, j + len);
