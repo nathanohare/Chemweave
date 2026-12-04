@@ -101,11 +101,14 @@ const write = (b: Box, v: number | undefined) => {
   b.input.value = v === undefined || !Number.isFinite(v) ? '' : show(v / factor(b));
 };
 
-async function copyText(text: string): Promise<void> {
+async function copyText(text: string): Promise<boolean> {
+  if (!navigator.clipboard?.writeText) return false;
   try {
-    await navigator.clipboard?.writeText(text);
+    await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     /* clipboard unavailable in sandboxed or non-secure test contexts */
+    return false;
   }
 }
 
@@ -519,11 +522,15 @@ export class LabCalculatorPane {
       const v = el('span', 'calc-read-v muted', '—');
       r.append(k, v);
       r.addEventListener('click', () => {
-        if (!r.dataset.copy) return;
-        void copyText(r.dataset.copy);
+        const text = r.dataset.copy;
+        if (!text) return;
         const prev = v.textContent;
-        v.textContent = 'Copied';
-        setTimeout(() => { v.textContent = prev; }, 700);
+        void copyText(text).then((ok) => {
+          v.textContent = ok ? 'Copied' : 'Copy Failed';
+          setTimeout(() => {
+            if (v.textContent === 'Copied' || v.textContent === 'Copy Failed') v.textContent = r.dataset.copy ?? prev;
+          }, 700);
+        });
       });
       return { row: r, val: v };
     };
@@ -604,6 +611,12 @@ export class LabCalculatorPane {
     };
 
     const solveAmounts = () => {
+      // Guided mode with Equivalents known: the amount is always Limiting × Equiv, so a blank in either leaves no stale amount behind
+      if (this.look === 'guided' && guidedKnown === 'equiv') {
+        const lim0 = read(limiting), eq0 = read(equiv);
+        given = 'mmol';
+        write(mmol, lim0 !== undefined && eq0 !== undefined ? lim0 * eq0 : undefined);
+      }
       updatePlaceholders();
       syncScaleFold();
       const src = sources.find(([, g]) => g === given)![0];
@@ -798,7 +811,15 @@ export class LabCalculatorPane {
       this.refreshSaveState();
     };
     for (const b of [sConc, sVol, sMw, sPurity, sMass]) {
-      b.input.addEventListener('input', solveSolution);
+      b.input.addEventListener('input', () => {
+        // a molecular weight typed over the selected compound's: the entry no longer names that compound or shows its structure
+        if (b === sMw && document.activeElement === sMw.input) {
+          const typedMw = read(sMw);
+          this.activeMol = { ...(typedMw ? { mw: typedMw } : {}), fromCanvas: false };
+          this.renderMolBar();
+        }
+        solveSolution();
+      });
       b.unit?.addEventListener('change', solveSolution);
     }
 
@@ -933,9 +954,10 @@ export class LabCalculatorPane {
     this.copyAllBtn.title = 'Copy all saved calculations to the clipboard';
     this.copyAllBtn.addEventListener('click', () => {
       if (!this.history.length) return;
-      void copyText(formatHistoryText(this.history));
-      this.copyAllBtn.textContent = 'Copied';
-      setTimeout(() => { this.copyAllBtn.textContent = 'Copy All'; }, 900);
+      void copyText(formatHistoryText(this.history)).then((ok) => {
+        this.copyAllBtn.textContent = ok ? 'Copied' : 'Copy Failed';
+        setTimeout(() => { this.copyAllBtn.textContent = 'Copy All'; }, 900);
+      });
     });
     const printBtn = el('button', '', 'Print');
     printBtn.type = 'button';
@@ -1107,9 +1129,10 @@ export class LabCalculatorPane {
         copyOne.type = 'button';
         copyOne.title = 'Copy this calculation';
         copyOne.addEventListener('click', () => {
-          void copyText(`${it.heading}: ${it.summary}${it.detail ? ` (${it.detail})` : ''}`);
-          copyOne.textContent = '✓';
-          setTimeout(() => { copyOne.textContent = 'Copy'; }, 700);
+          void copyText(`${it.heading}: ${it.summary}${it.detail ? ` (${it.detail})` : ''}`).then((ok) => {
+            copyOne.textContent = ok ? '✓' : 'Copy Failed';
+            setTimeout(() => { copyOne.textContent = 'Copy'; }, 700);
+          });
         });
         const del = el('button', 'calc-history-del', '×');
         del.type = 'button';

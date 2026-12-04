@@ -298,6 +298,11 @@ function wordShapes(laid: DiagramLaid): Map<number, PartShape> {
   return byLine;
 }
 
+/** 1-based non-empty line numbers of `d` that have their own item or label shape for an attached structure. */
+export function diagramStructureLines(d: Pick<DiagramData, 'layout' | 'text'>): Set<number> {
+  return new Set(wordShapes(layoutParts({ ...DIAGRAM_DEFAULTS, w: 400, h: 300, ...d })).keys());
+}
+
 /** The shapes and lines of a diagram's layout, laid out in its box. */
 function layoutParts(d: DiagramData): DiagramLaid {
   const items = withRich(parseOutline(d.text, readsIcons(d.layout)), d.rich);
@@ -1422,17 +1427,96 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
   return tmp;
 }
 
+const SKIP_XY: ReadonlySet<string> = new Set(['x', 'y']);
+const SKIP_NONE: ReadonlySet<string> = new Set();
+
+function sameHeldProps(a: object, b: object, skip: ReadonlySet<string>): boolean {
+  const ra = a as Record<string, unknown>, rb = b as Record<string, unknown>;
+  for (const k of new Set([...Object.keys(ra), ...Object.keys(rb)])) {
+    if (skip.has(k)) continue;
+    const va = ra[k], vb = rb[k];
+    if (va === vb) continue;
+    if (va === undefined || vb === undefined || JSON.stringify(va) !== JSON.stringify(vb)) return false;
+  }
+  return true;
+}
+
+function sameHeldStructure(doc: Doc, frame: Shape, atomIds: Set<number>, c: Contents): { atoms: Set<number>; captions: number[] } | null {
+  if (c.arrows.length || c.shapes.length || c.atoms.length !== atomIds.size || !c.atoms.length) return null;
+  if (!c.atoms.every((a) => atomIds.has(a.id))) return null;
+  const a0 = c.atoms[0], cur0 = doc.atoms.get(a0.id);
+  if (!cur0) return null;
+  const dx = cur0.x - a0.x, dy = cur0.y - a0.y;
+  for (const a of c.atoms) {
+    const cur = doc.atoms.get(a.id);
+    if (!cur || Math.abs(cur.x - a.x - dx) > 1e-4 || Math.abs(cur.y - a.y - dy) > 1e-4 || !sameHeldProps(a, cur, SKIP_XY)) return null;
+  }
+  const docBonds = [...doc.bonds.values()].filter((b) => atomIds.has(b.a1) && atomIds.has(b.a2));
+  if (docBonds.length !== c.bonds.length) return null;
+  for (const b of c.bonds) {
+    const cur = doc.bonds.get(b.id);
+    if (!cur || !atomIds.has(cur.a1) || !atomIds.has(cur.a2) || !sameHeldProps(b, cur, SKIP_NONE)) return null;
+  }
+  const docCaps = [...doc.captions.values()].filter((cap) => !frame.frame!.captions.includes(cap.id) && cap.attach?.atoms.some((id) => atomIds.has(id)));
+  if (docCaps.length !== c.captions.length) return null;
+  for (const cap of c.captions) {
+    const cur = doc.captions.get(cap.id);
+    if (!cur || frame.frame!.captions.includes(cur.id)) return null;
+    if (Math.abs(cur.x - cap.x - dx) > 1e-4 || Math.abs(cur.y - cap.y - dy) > 1e-4 || !sameHeldProps(cap, cur, SKIP_XY)) return null;
+  }
+  return { atoms: atomIds, captions: docCaps.map((cap) => cap.id) };
+}
+
 /** Replace held structures of placed diagram `frameId` on `doc` with `structures`, updating `figs` and centering each in its item shape. */
-export function applyDiagramStructures(doc: Doc, frameId: number, structures: Record<string, Contents>, m: Measure = POINTS): void {
+export function applyDiagramStructures(
+  doc: Doc,
+  frameId: number,
+  structures: Record<string, Contents>,
+  m: Measure = POINTS,
+  opts?: { fresh?: boolean; diagram?: DiagramData },
+): void {
   const run = (): void => {
     const frame = doc.shapes.get(frameId);
     if (!(frame?.diagram && frame.frame)) return;
-    const oldAtoms = new Set<number>();
+    const ownedFrags: Set<number>[] = [];
+    const seenAtom = new Set<number>();
+    const addFrag = (atoms: Set<number>) => {
+      const live = new Set([...atoms].filter((id) => doc.atoms.has(id)));
+      if (!live.size || [...live].some((id) => seenAtom.has(id))) return;
+      for (const id of live) seenAtom.add(id);
+      ownedFrags.push(live);
+    };
     for (const aid of frame.frame.atoms) {
-      if (doc.atoms.has(aid)) for (const x of doc.fragmentOf(aid)) oldAtoms.add(x);
+      if (doc.atoms.has(aid)) addFrag(doc.fragmentOf(aid));
     }
-    const curHeld = holders(doc, itemSlots(frame, (id) => doc.shapes.get(id)), doc.fragments(), () => true);
-    for (const atoms of curHeld.values()) for (const x of atoms) oldAtoms.add(x);
+    if (!opts?.fresh) {
+      const curHeld = holders(doc, itemSlots(frame, (id) => doc.shapes.get(id)), doc.fragments(), () => true);
+      for (const atoms of curHeld.values()) addFrag(atoms);
+    }
+
+    const targetDiagram = opts?.diagram ?? frame.diagram;
+    const validLines = new Set(wordShapes(layoutParts(targetDiagram)).keys());
+    const claimed = new Set<Set<number>>();
+    const toPlace = new Map<number, Contents>();
+    const placedByLine = new Map<number, { atoms: Set<number>; captions: number[] }>();
+    for (const [lineStr, contents] of Object.entries(structures)) {
+      if (!/^\d+$/.test(lineStr) || !contents?.atoms.length) continue;
+      const line = Number(lineStr);
+      if (!validLines.has(line)) continue;
+      let reused: { atoms: Set<number>; captions: number[] } | null = null;
+      for (const frag of ownedFrags) {
+        if (claimed.has(frag)) continue;
+        reused = sameHeldStructure(doc, frame, frag, contents);
+        if (reused) { claimed.add(frag); break; }
+      }
+      if (reused) placedByLine.set(line, reused);
+      else toPlace.set(line, contents);
+    }
+
+    const oldAtoms = new Set<number>();
+    for (const frag of ownedFrags) {
+      if (!claimed.has(frag)) for (const id of frag) oldAtoms.add(id);
+    }
     if (oldAtoms.size) {
       for (const c of [...doc.captions.values()]) {
         if (!frame.frame.captions.includes(c.id) && c.attach?.atoms.some((id) => oldAtoms.has(id))) {
@@ -1442,23 +1526,19 @@ export function applyDiagramStructures(doc: Doc, frameId: number, structures: Re
       for (const aid of oldAtoms) doc.removeAtom(aid);
     }
 
-    const validLines = new Set(wordShapes(layoutParts(frame.diagram)).keys());
+    for (const [line, contents] of toPlace) {
+      const placed = placeHeldContents(doc, contents);
+      if (placed.atoms.size) placedByLine.set(line, placed);
+    }
     const margin = 0.15 * doc.style.bondLength;
     const round2 = (v: number) => Math.round(v * 100) / 100;
     const spaces: NonNullable<DiagramData['figs']> = {};
-    const placedByLine = new Map<number, { atoms: Set<number>; captions: number[] }>();
-    for (const [lineStr, contents] of Object.entries(structures)) {
-      if (!/^\d+$/.test(lineStr) || !contents?.atoms.length) continue;
-      const line = Number(lineStr);
-      if (!validLines.has(line)) continue;
-      const placed = placeHeldContents(doc, contents);
-      if (!placed.atoms.size) continue;
-      placedByLine.set(line, placed);
+    for (const [line, placed] of placedByLine) {
       const b = selectionBox(doc, justAtoms(placed.atoms), m);
-      if (b) spaces[lineStr] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
+      if (b) spaces[String(line)] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
     }
 
-    const { figs: _was, ...look } = frame.diagram;
+    const { figs: _was, ...look } = targetDiagram;
     const nextDiagram: DiagramData = Object.keys(spaces).length ? { ...look, figs: spaces } : look;
     const at = { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) };
     putDiagram(doc, m, nextDiagram, at, frameId);
@@ -1578,11 +1658,13 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     const shapeThen = (id: number) => (before.has('s' + id) ? (before.get('s' + id) as Shape | null) : doc.shapes.get(id));
     // the items held before keep their structures when lines were added or taken out above them (review F060)
     const was = then !== frame && then.diagram!.text !== frame.diagram!.text ? movedLines(then.diagram!.text, frame.diagram!.text) : null;
-    const heldThen = [...holders(doc, itemSlots(then, shapeThen), structures, (a) => !justMoved(a))].flatMap(([line, atoms]): [number, Set<number>][] => {
-      if (!was) return [[line, atoms]];
-      const to = was.get(line);
-      return to === undefined ? [] : [[to, atoms]];
-    });
+    const heldThen = prior === null
+      ? []
+      : [...holders(doc, itemSlots(then, shapeThen), structures, (a) => !justMoved(a))].flatMap(([line, atoms]): [number, Set<number>][] => {
+          if (!was) return [[line, atoms]];
+          const to = was.get(line);
+          return to === undefined ? [] : [[to, atoms]];
+        });
     const held = new Map<number, Set<number>>([
       ...heldThen,
       ...holders(doc, itemSlots(frame, (id) => doc.shapes.get(id)), structures, justMoved),

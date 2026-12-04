@@ -931,6 +931,7 @@ export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: numbe
     if (it.caption !== undefined && mem.captions.has(it.caption) && !captions.includes(it.caption)) goneCaps.add(it.caption);
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
+  for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);
   for (const a of goneAtoms) doc.removeAtom(a);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
@@ -1093,6 +1094,7 @@ export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: numbe
     if (it.caption !== undefined && mem.captions.has(it.caption) && !captions.includes(it.caption)) goneCaps.add(it.caption);
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
+  for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);
   for (const a of goneAtoms) doc.removeAtom(a);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);

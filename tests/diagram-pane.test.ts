@@ -46,10 +46,13 @@ describe('DiagramPane contextual quick-controls card', () => {
         doc.edit('Restyle Plate', () => { putPlate(doc, POINTS, { ...cur, ...patch }, { x: 100, y: 100 }, target); });
       },
       restyleNewman: () => {},
-      restyleDiagram: (target, patch) => {
+      restyleDiagram: (target, patch, structures) => {
         const cur = doc.shapes.get(target)?.diagram;
         if (!cur) return;
-        doc.edit('Restyle Diagram', () => { putDiagram(doc, POINTS, { ...cur, ...patch }, { x: 100, y: 100 }, target); });
+        doc.edit('Restyle Diagram', () => {
+          if (structures) applyDiagramStructures(doc, target, structures, POINTS, { diagram: { ...cur, ...patch } });
+          else putDiagram(doc, POINTS, { ...cur, ...patch }, { x: 100, y: 100 }, target);
+        });
       },
     });
     pane.refresh();

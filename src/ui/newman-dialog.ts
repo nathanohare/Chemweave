@@ -93,6 +93,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     let drawnConf: NewmanConformer | null = null;
     /** Each search made (a newer one makes the answer of an older one not count), whether the newest is still running, and whether the window is over. */
     let req = 0, loading = false, over = false;
+    let chartStale = false;
     const d = el('dialog', { className: 'ask newman-dialog dlg-hero' });
     d.setAttribute('aria-label', 'Newman projection');
     const form = el('form', { method: 'dialog' });
@@ -274,7 +275,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       choice.index = 0;
       drawnConf = null;
       void load();
-      if (tab === 'chart') chart?.open(true);
+      if (tab === 'chart') { chartStale = false; chart?.open(true); }
+      else { chartStale = true; chart?.stop(); }
     };
     form.querySelector('[data-page="proj"] [data-act="swap"]')?.addEventListener('click', reverse);
     syncRsAvail();
@@ -337,7 +339,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       for (const b of form.querySelectorAll<HTMLButtonElement>('[data-tab]')) { b.setAttribute('aria-selected', String(b.dataset.tab === t)); b.tabIndex = b.dataset.tab === t ? 0 : -1; }
       for (const p of form.querySelectorAll<HTMLElement>('[data-page]')) p.hidden = p.dataset.page !== t;
       submit.textContent = t === 'chart' ? (editing ? 'Redraw Chart' : 'Insert Chart') : editing ? 'Redraw' : 'Insert';
-      if (t === 'chart') chart?.open(false);
+      if (t === 'chart') { chart?.open(chartStale); chartStale = false; }
       paint();
     };
     for (const b of form.querySelectorAll<HTMLButtonElement>('[data-tab]')) {

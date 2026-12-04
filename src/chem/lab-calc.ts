@@ -117,15 +117,39 @@ export function formatHistoryText(items: readonly CalcHistoryItem[]): string {
 
 const escHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
+const PRINT_TABLE_MAX_PT = 620;
+
+function estimatePrintRowPt(it: CalcHistoryItem): number {
+  const hasPic = Boolean(it.picture && it.picture.startsWith('data:image/svg+xml'));
+  const headPt = 16 + (hasPic ? 38 : 0);
+  const sumLines = Math.max(1, Math.ceil(it.summary.length / 52));
+  const detLines = it.detail ? Math.max(1, Math.ceil(it.detail.length / 62)) : 0;
+  const bodyPt = sumLines * 16 + (detLines ? 2 + detLines * 13 : 0);
+  return 12 + Math.max(headPt, bodyPt);
+}
+
 /** Letter-size (612 × 792 pt) printable HTML pages for saved Lab Calculator calculations. */
-export function formatHistoryPrintPages(items: readonly CalcHistoryItem[], perPage = 18): string[] {
+export function formatHistoryPrintPages(items: readonly CalcHistoryItem[], perPage?: number): string[] {
   if (!items.length) return [];
+  const maxRows = perPage !== undefined ? Math.max(1, Math.floor(perPage)) : 16;
+  const chunks: { it: CalcHistoryItem; n: number }[][] = [];
+  let cur: { it: CalcHistoryItem; n: number }[] = [];
+  let usedPt = 0;
+  items.forEach((it, i) => {
+    const rowPt = estimatePrintRowPt(it);
+    if (cur.length >= maxRows || (cur.length > 0 && usedPt + rowPt > PRINT_TABLE_MAX_PT)) {
+      chunks.push(cur);
+      cur = [];
+      usedPt = 0;
+    }
+    cur.push({ it, n: i + 1 });
+    usedPt += rowPt;
+  });
+  if (cur.length) chunks.push(cur);
   const pages: string[] = [];
-  const total = Math.ceil(items.length / perPage);
+  const total = chunks.length;
   for (let p = 0; p < total; p++) {
-    const slice = items.slice(p * perPage, (p + 1) * perPage);
-    const rows = slice.map((it, idx) => {
-      const n = p * perPage + idx + 1;
+    const rows = chunks[p].map(({ it, n }) => {
       const picCell = it.picture && it.picture.startsWith('data:image/svg+xml')
         ? `<img src="${escHtml(it.picture)}" alt="" style="display:block;max-width:54pt;max-height:34pt;margin-top:2pt;" />`
         : '';

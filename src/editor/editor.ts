@@ -76,7 +76,7 @@ import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '..
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
 import { energyFrameOf, energyLevelAt, energyPlotGeometry, energySpanAt, insertEnergySpeciesAt, plotFromBox, putEnergy, refitEnergy, withEnergyPoint, xFracAtX, type EnergyData } from '../design/energy';
-import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotText, setStepRuns, setStepText, smartFrameOf, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
+import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotStructure, setSlotText, setStepRuns, setStepStructure, setStepText, smartFrameOf, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
 import type { SmartFormat } from '../chem/smart-format';
 import { plateFrameOf, plateFromBox, putPlate, refitPlates, rfAtY, setMarkAt, tlcSpotAt, type PlateData } from '../design/plates';
 import { drawMo, electronsFree, hund, moCaptionRoles, moColumnAt, moColumns, moY, moEnergyAt, moLevelAt, newLevel, nextElectrons, toRelative, withLevel, type MoColumn, type MoSpec } from '../design/mo';
@@ -4569,24 +4569,30 @@ export class Editor {
       const read = readSmart(this.doc, m, id);
       const sl = read?.slots[k];
       if (!sl) return false;
-      const holder = sl.holder ?? slotToHolder(this.doc, m, id, k);
-      if (holder === null) return false;
-      const sh = this.doc.shapes.get(holder);
-      if (!sh) return false;
-      const sel = insertDrawing(this.doc, drawing, { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 }, 'Draw');
-      return fillHolder(this.doc, m, holder, [...sel.atoms], [...sel.captions]);
+      const sel = insertDrawing(this.doc, drawing, { x: (sl.box.x1 + sl.box.x2) / 2, y: (sl.box.y1 + sl.box.y2) / 2 }, 'Draw');
+      return setSlotStructure(this.doc, m, id, k, [...sel.atoms], [...sel.captions]);
     });
   }
   /** Place a drawn 2-D structure directly into step k's reagent slot (above or below) in one atomic step. */
   smartPutStepStructure(id: number, k: number, part: 'above' | 'below', drawing: Doc): boolean {
     if (!drawing.atoms.size) return false;
     return this.smartEdit(id, 'Draw Reagent Structure', (m) => {
-      const holder = stepToHolder(this.doc, m, id, k, part);
-      if (holder === null) return false;
-      const sh = this.doc.shapes.get(holder);
-      if (!sh) return false;
-      const sel = insertDrawing(this.doc, drawing, { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 }, 'Draw');
-      return fillHolder(this.doc, m, holder, [...sel.atoms], [...sel.captions]);
+      const read = readSmart(this.doc, m, id);
+      const l = read?.links[k];
+      if (!l) return false;
+      const items = l[part];
+      const L = this.doc.style.bondLength;
+      const at = items.length
+        ? {
+            x: (Math.min(...items.map((x) => x.box.x1)) + Math.max(...items.map((x) => x.box.x2))) / 2,
+            y: (Math.min(...items.map((x) => x.box.y1)) + Math.max(...items.map((x) => x.box.y2))) / 2,
+          }
+        : {
+            x: (l.arrow.tail.x + l.arrow.head.x) / 2,
+            y: (l.arrow.tail.y + l.arrow.head.y) / 2 + (part === 'above' ? -L : L),
+          };
+      const sel = insertDrawing(this.doc, drawing, at, 'Draw');
+      return setStepStructure(this.doc, m, id, k, part, [...sel.atoms], [...sel.captions]);
     });
   }
   smartSlotRuns(id: number, k: number, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Species', (m) => setSlotRuns(this.doc, m, id, k, parts)); }
@@ -5118,15 +5124,24 @@ export class Editor {
   putDiagramAt(d: DiagramData, at: Vec, id?: number, page?: { w: number; h: number }, structures?: Record<string, Contents>): number | undefined {
     const m = this.fullMeasure();
     let frame = id;
+    // a new diagram put over structures already drawn neither replaces them nor takes them along as it moves clear
+    const had = id === undefined ? new Set(this.doc.atoms.keys()) : undefined;
     this.doc.edit(id === undefined ? 'Diagram' : 'Change Diagram', () => {
       const s = id !== undefined ? this.doc.shapes.get(id) : undefined;
       const corner = s ? { x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2) } : { x: at.x - d.w / 2, y: at.y - d.h / 2 };
-      frame = putDiagram(this.doc, m, d, corner, id);
-      if (structures) applyDiagramStructures(this.doc, frame, structures, m);
+      if (id !== undefined && s && structures) {
+        frame = id;
+        applyDiagramStructures(this.doc, id, structures, m, { diagram: d });
+      } else {
+        frame = putDiagram(this.doc, m, d, corner, id);
+        if (structures && Object.keys(structures).length > 0) {
+          applyDiagramStructures(this.doc, frame, structures, m, { fresh: id === undefined });
+        }
+      }
       if (id === undefined) {
         this.sel = emptySel();
         this.sel.shapes.add(frame);
-        this.moveClear(page);
+        this.moveClear(page, had);
       }
     });
     if (frame !== undefined) this.selectOnly({ kind: 'shape', id: frame });
@@ -5800,7 +5815,7 @@ export class Editor {
     return true;
   }
 
-  private moveSelection(dx: number, dy: number): void {
+  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>): void {
     const doc = this.doc;
     // a frame that follows its contents takes them with it
     const sel: Selection = { atoms: new Set(this.sel.atoms), bonds: this.sel.bonds, captions: new Set(this.sel.captions), arrows: new Set(this.sel.arrows), shapes: new Set(this.sel.shapes) };
@@ -5812,7 +5827,8 @@ export class Editor {
       const sh = doc.shapes.get(id);
       if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) sel.atoms.add(a);
       // a diagram brings the structures its items hold (found by position, as they are after opening a file)
-      if (sh?.diagram) diagramContents(doc, sh).forEach((a) => sel.atoms.add(a));
+      // (but not, given `stay`, structures that were there before a new diagram was put over them)
+      if (sh?.diagram) diagramContents(doc, sh).forEach((a) => { if (!stay?.has(a)) sel.atoms.add(a); });
       const f = doc.shapes.get(id)?.frame;
       if (!f?.fit) continue;
       const m = frameMembers(doc, f);
@@ -6943,7 +6959,7 @@ export class Editor {
    * takes (beside the nearest free gap, not past the whole drawing), then bring it into view.
    * Call inside an edit.
    */
-  private moveClear(page?: { w: number; h: number }): void {
+  private moveClear(page?: { w: number; h: number }, stay?: ReadonlySet<number>): void {
     const doc = this.doc, m = this.measure();
     const mine = withFrameContents(doc, this.sel);
     const others = emptySel();
@@ -6969,7 +6985,7 @@ export class Editor {
         go.y = Math.min(Math.max(go.y, -b.y1), page.h - b.y2);
       }
     }
-    if (go.x || go.y) this.moveSelection(go.x, go.y);
+    if (go.x || go.y) this.moveSelection(go.x, go.y, stay);
     this.showBox({ x1: b.x1 + go.x, y1: b.y1 + go.y, x2: b.x2 + go.x, y2: b.y2 + go.y });
   }
 

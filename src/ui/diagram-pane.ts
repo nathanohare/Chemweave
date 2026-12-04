@@ -11,7 +11,7 @@ import { labelParts, type EnergyData, type EnergyLook, type EnergyPoint } from '
 import { HARTREE } from '../chem/qm-output';
 import { GEL_LOOKS, TLC_LOOKS, type PlateData } from '../design/plates';
 import {
-  applyDiagramStructures, DIAGRAM_BY_ID, readDiagramStructures, type DiagramData,
+  DIAGRAM_BY_ID, diagramStructureLines, readDiagramStructures, type DiagramData,
 } from '../design/diagrams';
 import {
   fromRows, rowIcon, rowLane, rowsOf, setRowIcon, usesHierarchy, type DiagramRow,
@@ -37,7 +37,7 @@ export interface DiagramPaneHooks {
   restyleEnergy(id: number, patch: Partial<EnergyData>): void;
   restylePlate(id: number, patch: Partial<PlateData>): void;
   restyleNewman(id: number, patch: Partial<NonNullable<Shape['newman']>['look']>): void;
-  restyleDiagram(id: number, patch: Partial<DiagramData>): void;
+  restyleDiagram(id: number, patch: Partial<DiagramData>, structures?: Record<string, Contents>): void;
   editDiagramStructure?(frameId: number, lineOneBased: number): void;
   thumbStructure?(contents: Contents, canvas: HTMLCanvasElement): void;
 }
@@ -99,7 +99,12 @@ function convertEnergyUnit(d: EnergyData, nextUnit: string): Partial<EnergyData>
   const ratio = toK / fromK;
   const round3 = (v: number) => Math.round(v * 1000) / 1000;
   const paths = d.paths.map((p) => {
-    const refEh = p.points.find((pt) => pt.eh !== undefined)?.eh;
+    // the first imported energy is the zero only while every imported state still sits where it says
+    // (a state typed over keeps no eh, and the zero may have been that one): otherwise every energy is scaled
+    const first = p.points.find((pt) => pt.eh !== undefined)?.eh;
+    const refEh = first !== undefined && p.points.every((pt) =>
+      pt.eh === undefined || pt.g === null || !isFinite(pt.g) || Math.abs((pt.eh - first) * fromK - pt.g) <= 0.01,
+    ) ? first : undefined;
     const points: EnergyPoint[] = p.points.map((pt) => {
       if (pt.eh !== undefined && refEh !== undefined) {
         return { ...pt, g: round3((pt.eh - refEh) * toK) };
@@ -525,7 +530,8 @@ export class DiagramPane {
       const d = sh.diagram;
       const rows = rowsOf(d);
       const held = Object.keys(readDiagramStructures(this.hooks.doc(), sh.id)).sort().join(',');
-      return `diagram:${d.layout}:${rows.length}:${rows.map((r) => r.level).join(',')}:${held}`;
+      const slots = [...diagramStructureLines(d)].sort((a, b) => a - b).join(',');
+      return `diagram:${d.layout}:${rows.length}:${rows.map((r) => r.level).join(',')}:${held}:${slots}`;
     }
     if (sh.plate) return `plate:${sh.plate.kind}:${!!sh.plate.crystal}`;
     return '';
@@ -1051,6 +1057,7 @@ export class DiagramPane {
       const rows = rowsOf(d0);
       const hier = usesHierarchy(d0.layout);
       const heldStructs = readDiagramStructures(this.hooks.doc(), id);
+      const validStructLines = diagramStructureLines(d0);
 
       const list = document.createElement('div');
       list.className = 'dp-outline-list';
@@ -1076,7 +1083,10 @@ export class DiagramPane {
           if (nextLevel === curRows[i].level) return;
           curRows[i] = { ...curRows[i], level: nextLevel };
           const next = fromRows(curRows, cur.layout);
-          this.hooks.restyleDiagram(id, { text: next.text, rich: next.rich });
+          // the attached structures go along (the lines keep their numbers), so one on a row that becomes a sub-bullet
+          // with no shape of its own is taken out in the same step, as the Diagram window does, rather than left stranded
+          const held = readDiagramStructures(this.hooks.doc(), id);
+          this.hooks.restyleDiagram(id, { text: next.text, rich: next.rich }, Object.keys(held).length ? held : undefined);
           this.refresh();
           this.el.querySelector<HTMLInputElement>(`input[data-dp-field="dg-row-${i}"]`)?.focus();
         };
@@ -1157,36 +1167,39 @@ export class DiagramPane {
           }
         });
 
-        const structBtn = document.createElement('button');
-        structBtn.type = 'button';
-        structBtn.className = 'dp-struct-btn';
-        structBtn.dataset.dpAct = 'struct';
-        const st = heldStructs[String(i + 1)];
-        if (st?.atoms.length) {
-          structBtn.classList.add('has-struct');
-          if (this.hooks.thumbStructure) {
-            const pic = document.createElement('canvas');
-            pic.width = 28;
-            pic.height = 18;
-            structBtn.append(pic);
-            this.hooks.thumbStructure(st, pic);
+        let structBtn: HTMLButtonElement | null = null;
+        if (validStructLines.has(i + 1)) {
+          structBtn = document.createElement('button');
+          structBtn.type = 'button';
+          structBtn.className = 'dp-struct-btn';
+          structBtn.dataset.dpAct = 'struct';
+          const st = heldStructs[String(i + 1)];
+          if (st?.atoms.length) {
+            structBtn.classList.add('has-struct');
+            if (this.hooks.thumbStructure) {
+              const pic = document.createElement('canvas');
+              pic.width = 28;
+              pic.height = 18;
+              structBtn.append(pic);
+              this.hooks.thumbStructure(st, pic);
+            } else {
+              structBtn.textContent = '⎔✓';
+            }
+            structBtn.title = 'Edit attached structure';
+            structBtn.setAttribute('aria-label', `Edit structure for item ${i + 1}`);
           } else {
-            structBtn.textContent = '⎔✓';
+            structBtn.textContent = '⎔+';
+            structBtn.title = 'Attach structure';
+            structBtn.setAttribute('aria-label', `Attach structure for item ${i + 1}`);
           }
-          structBtn.title = 'Edit attached structure';
-          structBtn.setAttribute('aria-label', `Edit structure for item ${i + 1}`);
-        } else {
-          structBtn.textContent = '⎔+';
-          structBtn.title = 'Attach structure';
-          structBtn.setAttribute('aria-label', `Attach structure for item ${i + 1}`);
+          structBtn.addEventListener('click', () => {
+            if (this.hooks.editDiagramStructure) {
+              this.hooks.editDiagramStructure(id, i + 1);
+            } else {
+              this.hooks.edit(id);
+            }
+          });
         }
-        structBtn.addEventListener('click', () => {
-          if (this.hooks.editDiagramStructure) {
-            this.hooks.editDiagramStructure(id, i + 1);
-          } else {
-            this.hooks.edit(id);
-          }
-        });
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
@@ -1205,21 +1218,22 @@ export class DiagramPane {
           const curHeld = readDiagramStructures(docNow, id);
           curRows.splice(i, 1);
           const next = fromRows(curRows, cur.layout);
-          this.hooks.restyleDiagram(id, { text: next.text, rich: next.rich });
+          let remapped: Record<string, Contents> | undefined;
           if (Object.keys(curHeld).length > 0) {
-            const remapped: Record<string, Contents> = {};
+            remapped = {};
             for (const [kStr, contents] of Object.entries(curHeld)) {
               const lineNo = Number(kStr);
               if (lineNo === i + 1) continue;
               const targetLine = lineNo > i + 1 ? lineNo - 1 : lineNo;
               remapped[String(targetLine)] = contents;
             }
-            applyDiagramStructures(docNow, id, remapped);
           }
+          this.hooks.restyleDiagram(id, { text: next.text, rich: next.rich }, remapped);
         });
 
         rowInputs.push(inp);
-        rowEl.append(inp, structBtn, delBtn);
+        if (structBtn) rowEl.append(inp, structBtn, delBtn);
+        else rowEl.append(inp, delBtn);
         list.append(rowEl);
       });
 

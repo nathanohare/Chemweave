@@ -2199,8 +2199,12 @@ async function documentDiagram(contents: Contents | null): Promise<Contents | nu
   });
   if (!got) return null;
   d.edit(frame ? 'Change Diagram' : 'Diagram', () => {
-    const fid = putDiagram(d, POINTS, got, frame ? { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) } : { x: 0, y: 0 }, frame?.id);
-    if (savedStructs) applyDiagramStructures(d, fid, savedStructs, POINTS);
+    if (frame && savedStructs) {
+      applyDiagramStructures(d, frame.id, savedStructs, POINTS, { diagram: got });
+    } else {
+      const fid = putDiagram(d, POINTS, got, frame ? { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) } : { x: 0, y: 0 }, frame?.id);
+      if (savedStructs && Object.keys(savedStructs).length > 0) applyDiagramStructures(d, fid, savedStructs, POINTS, { fresh: !frame });
+    }
   });
   return d.contents();
 }
@@ -3203,13 +3207,15 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
       lastDpr = dpr;
       w = Math.max(8, (box.x2 - box.x1) * k);
       h = Math.max(8, (box.y2 - box.y1) * k);
-      ghost.width = Math.round(w * dpr);
-      ghost.height = Math.round(h * dpr);
+      // the backing store kept within 4096 px a side and 4 million pixels (at a high zoom the figure's full size would need gigabytes); it is only a preview
+      const px = Math.min(dpr, 4096 / w, 4096 / h, Math.sqrt(4e6 / (w * h)));
+      ghost.width = Math.max(1, Math.round(w * px));
+      ghost.height = Math.max(1, Math.round(h * px));
       ghost.style.width = `${w}px`;
       ghost.style.height = `${h}px`;
       const ctx = ghost.getContext('2d');
       if (ctx) {
-        ctx.setTransform(k * dpr, 0, 0, k * dpr, -box.x1 * k * dpr, -box.y1 * k * dpr);
+        ctx.setTransform(k * px, 0, 0, k * px, -box.x1 * k * px, -box.y1 * k * px);
         drawDrawing(ctx, tmp);
       }
       if (lastX !== null && lastY !== null) at(lastX, lastY);
@@ -20453,7 +20459,10 @@ diagramPane = new DiagramPane({
   restyleEnergy: (id, patch) => stylePanel.energy?.restyle(id, patch),
   restylePlate: (id, patch) => stylePanel.plate?.restyle(id, patch),
   restyleNewman: (id, patch) => stylePanel.newman?.look(id, patch),
-  restyleDiagram: (id, patch) => stylePanel.diagram?.restyle(id, patch),
+  restyleDiagram: (id, patch, structures) => {
+    const d = doc.shapes.get(id)?.diagram;
+    if (d) editor.putDiagramAt({ ...d, ...patch }, pasteCentre(), id, undefined, structures);
+  },
   editDiagramStructure: (frameId, line) => {
     void (async () => {
       const cur = readDiagramStructures(editor.doc, frameId, editor.fullMeasure());

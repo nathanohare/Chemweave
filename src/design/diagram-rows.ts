@@ -24,6 +24,7 @@ const HIERARCHY_LAYOUTS = new Set([
   'vertical-list',
   'horizontal-list',
   'blocks',
+  'gantt',
 ]);
 
 /** Whether indentation represents genuine hierarchy or nested sub-lists in `layout` (false for linear/flat layouts). */

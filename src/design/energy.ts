@@ -243,6 +243,8 @@ export const ENERGY_PRESETS: EnergyPreset[] = [
 
 export const ENERGY_DEFAULTS = { style: 'levels' as const, values: true, digits: 1, axis: true, barrier: false };
 
+const clampSpanFrac = (v: number): number => Math.max(-1, Math.min(2, v));
+
 /** The members of a drawn diagram (to put in its frame). */
 export interface EnergyParts { captions: number[]; arrows: number[]; shapes: number[]; atoms?: number[] }
 
@@ -287,8 +289,8 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
   // points along every line and curve drawn, so a label can be kept off them
   const ink: Vec[] = [];
   const trace = (a: Vec, b: Vec) => {
-    const k = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 2));
-    for (let i = 0; i <= k; i++) ink.push({ x: a.x + ((b.x - a.x) * i) / k, y: a.y + ((b.y - a.y) * i) / k });
+    const k = Math.min(512, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 2)));
+    for (let i = 0; i <= k && ink.length < 20000; i++) ink.push({ x: a.x + ((b.x - a.x) * i) / k, y: a.y + ((b.y - a.y) * i) / k });
   };
   const line = (x1: number, y1: number, x2: number, y2: number, more: Partial<Shape> = {}) => {
     trace({ x: x1, y: y1 }, { x: x2, y: y2 });
@@ -393,7 +395,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       const tint = color !== '#000000' ? { color } : {};
       const q0 = d.quantity.replace(/‡$/, '');
       if (d.overallX !== undefined && isFinite(d.overallX)) {
-        const xx = at.x + d.overallX * d.w + 1.1 * pi * L;
+        const xx = at.x + clampSpanFrac(d.overallX) * d.w + 1.1 * pi * L;
         const leaderTo = (k: number, gk: number) => {
           if (d.style === 'curve') {
             if (Math.abs(xx - x(k)) > 1e-6) {
@@ -482,7 +484,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       const color = p.color || '#000000';
       const text = `${d.quantity}^‡ = ${fmt(b.high - b.low)}`;
       if (d.barrierX !== undefined && isFinite(d.barrierX)) {
-        const xx = at.x + d.barrierX * d.w + 1.1 * pi * L;
+        const xx = at.x + clampSpanFrac(d.barrierX) * d.w + 1.1 * pi * L;
         const leaderTo = (k: number, gk: number) => {
           if (d.style === 'curve') {
             if (Math.abs(xx - x(k)) > 1e-6) {
@@ -827,10 +829,11 @@ export function energyPlotGeometry(d: EnergyData, at: Vec, L: number): EnergyPlo
         const rawTop = rawCols[b.top] ?? (b.top + 0.5) * (d.w / n);
         const topX = at.x + rawTop;
         const hasCustom = d.barrierX !== undefined && isFinite(d.barrierX);
+        const bx = hasCustom ? clampSpanFrac(d.barrierX!) : 0;
         const xx = hasCustom
-          ? at.x + d.barrierX! * d.w
+          ? at.x + bx * d.w
           : topX + autoBarrierSide(d, rawTop, bar, L) * (bar / 2 + 0.4 * L);
-        const rawFrac = hasCustom ? d.barrierX! : Math.round(((xx - at.x) / Math.max(1, d.w)) * 1000) / 1000;
+        const rawFrac = hasCustom ? bx : Math.round(((xx - at.x) / Math.max(1, d.w)) * 1000) / 1000;
         spans.push({
           kind: 'barrier',
           x: xx,
@@ -847,8 +850,9 @@ export function energyPlotGeometry(d: EnergyData, at: Vec, L: number): EnergyPlo
         if (Math.abs(b.q.g! - a.q.g!) >= 1e-9) {
           const lastX = cols[b.k] ?? at.x + (b.k + 0.5) * (d.w / n);
           const hasCustom = d.overallX !== undefined && isFinite(d.overallX);
-          const xx = hasCustom ? at.x + d.overallX! * d.w : lastX + bar / 2 + 0.6 * L;
-          const rawFrac = hasCustom ? d.overallX! : Math.round(((xx - at.x) / Math.max(1, d.w)) * 1000) / 1000;
+          const ox = hasCustom ? clampSpanFrac(d.overallX!) : 0;
+          const xx = hasCustom ? at.x + ox * d.w : lastX + bar / 2 + 0.6 * L;
+          const rawFrac = hasCustom ? ox : Math.round(((xx - at.x) / Math.max(1, d.w)) * 1000) / 1000;
           spans.push({
             kind: 'overall',
             x: xx,

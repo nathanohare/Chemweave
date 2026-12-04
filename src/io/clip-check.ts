@@ -273,6 +273,21 @@ export function soundContents(c: unknown): Contents | null {
   });
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   got.shapes = got.shapes.map((s) => (obj(s.plate) ? { ...s, plate: soundPlateDSplit(s.plate) } : s));
+  // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
+  const clampSpan = (v: unknown) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);
+  got.shapes = got.shapes.map((s) => {
+    if (!obj(s.energy)) return s;
+    const e = s.energy;
+    if (e.barrierX === undefined && e.overallX === undefined) return s;
+    return {
+      ...s,
+      energy: {
+        ...e,
+        ...(e.barrierX !== undefined ? { barrierX: clampSpan(e.barrierX) } : {}),
+        ...(e.overallX !== undefined ? { overallX: clampSpan(e.overallX) } : {}),
+      },
+    };
+  });
   // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
   got.shapes = got.shapes.map((s) => {
     if (s.smart === undefined) return s;

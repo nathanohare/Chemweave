@@ -46,6 +46,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
     const hierarchical = DIAGRAM_LAYOUTS.filter((l) => usesHierarchy(l.id)).map((l) => l.id).sort();
     expect(hierarchical).toEqual([
       'blocks',
+      'gantt',
       'horizontal-list',
       'matrix',
       'org',
@@ -56,7 +57,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
     ]);
     for (const flat of [
       'process', 'chevrons', 'vertical-process', 'steps', 'arch', 'arrow-circles',
-      'timeline', 'dated-timeline', 'gantt', 'swimlane', 'flowchart', 'equation',
+      'timeline', 'dated-timeline', 'swimlane', 'flowchart', 'equation',
       'cycle', 'honeycomb', 'icon-list', 'venn', 'target', 'pyramid', 'funnel',
     ]) {
       expect(usesHierarchy(flat), flat).toBe(false);

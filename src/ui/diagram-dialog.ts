@@ -6,7 +6,7 @@
 
 import {
   DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS,
-  diagramParts, heldLines, newDiagram, renderDiagramDoc, shownText,
+  diagramParts, diagramStructureLines, heldLines, newDiagram, renderDiagramDoc, shownText,
   type DiagramCategory, type DiagramColours, type DiagramData,
 } from '../design/diagrams';
 import {
@@ -280,13 +280,14 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const currentStructures = (): Record<string, Contents> => {
       const out: Record<string, Contents> = {};
       const eff = effectiveRows();
+      const valid = diagramStructureLines({ layout, text: fromRows(eff, layout).text });
       let n = 0;
       eff.forEach((r, idx) => {
         const line = '\t'.repeat(Math.max(0, r.level)) + r.label;
         if (!line.trim()) return;
         n++;
         const st = rowStructs[idx];
-        if (st?.atoms.length) out[String(n)] = structuredClone(st);
+        if (st?.atoms.length && valid.has(n)) out[String(n)] = structuredClone(st);
       });
       return out;
     };
@@ -560,6 +561,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
 
       const hier = usesHierarchy(layout);
       const withStructs = showStructColumn();
+      const probeRows = rows.map((r) => (r.label.trim() ? r : { ...r, label: '[]' }));
+      const validStructLines = diagramStructureLines({ layout, text: fromRows(probeRows, layout).text });
       syncLaneDatalist();
       fields = [];
       const cards: HTMLDivElement[] = [];
@@ -805,7 +808,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         });
 
         card.append(f.el);
-        if (withStructs) card.append(buildStructButton(i));
+        if (withStructs && validStructLines.has(i + 1)) card.append(buildStructButton(i));
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';

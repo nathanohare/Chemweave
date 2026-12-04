@@ -1649,18 +1649,19 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     // Multi-line TSV / CSV paste support for bulk table and energy box
     const applyBulkPaste = (raw: string, startRow: number, startPath: number, fieldKind: 'label' | 'g'): boolean => {
-      const trimmed = raw.replace(/\r\n?/g, '\n').trim();
-      if (!trimmed.includes('\n') && !trimmed.includes('\t')) return false;
-      const lines = trimmed.split('\n').map((l) => l.trim()).filter(Boolean);
-      if (!lines.length) return false;
+      const norm = raw.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+      if (!norm.includes('\n') && !norm.includes('\t')) return false;
+      const lines = norm.split('\n');
+      if (!lines.length || lines.every((l) => !l.trim() && !l.includes('\t'))) return false;
       read();
       const splitLine = (ln: string): string[] => {
         if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
-        if (ln.includes(',') && !/^[+-−–]?\d+,\d+$/.test(ln)) {
-          const parts = ln.split(',').map((s) => s.trim());
+        const clean = ln.trim();
+        if (clean.includes(',') && !/^[+-−–]?\d+,\d+$/.test(clean)) {
+          const parts = clean.split(',').map((s) => s.trim());
           if (parts.length >= 2 && parts.some((p) => num(p) !== null)) return parts;
         }
-        return [ln];
+        return [clean];
       };
       const grid = lines.map(splitLine);
       while (rows.length < startRow + grid.length) {
@@ -1690,14 +1691,15 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         } else {
           for (let pair = 0; pair * 2 < cols.length; pair++) {
             const pIdx = startPath + pair;
-            if (pIdx >= paths.length && paths.length < PATH_COLOURS.length) {
+            const lbl = cols[pair * 2] ?? '';
+            const gVal = cols[pair * 2 + 1];
+            // (a new pathway only for cells that hold something: tabs left at the end of a line add none)
+            if (pIdx >= paths.length && paths.length < PATH_COLOURS.length && (lbl !== '' || (gVal !== undefined && gVal !== ''))) {
               const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
               paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
               for (const row of rows) row.push({ label: '', g: '' });
             }
             if (pIdx >= paths.length) break;
-            const lbl = cols[pair * 2] ?? '';
-            const gVal = cols[pair * 2 + 1];
             rows[rIdx][pIdx].label = lbl;
             delete rows[rIdx][pIdx].rich;
             if (gVal !== undefined) {
