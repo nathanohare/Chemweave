@@ -1,0 +1,2 @@
+Fixed: Analysis panel and spreadsheets: HRMS adducts that take away a salt's counter-anion, such as [M−OTf]⁺, [M−OTs]⁺, [M−OMs]⁺, [M−NTf₂]⁺, [M−PF₆]⁺ and [M−SbF₆]⁺, are now read (they said "not a formula Chemweave can weigh"), with the charge +1 when it isn't written.
+Added: Analysis panel and spreadsheets: the adduct lists include [M−Cl]⁺, [M−Br]⁺, [M−I]⁺, [M−BF₄]⁺, [M−PF₆]⁺, [M−OTf]⁺, [M−OTs]⁺ and [M−NTf₂]⁺.

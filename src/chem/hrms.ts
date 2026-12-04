@@ -9,7 +9,7 @@
 // off for a cation and added for an anion. An isotope written in an adduct ([M+⁷Li]+) is weighed
 // as that isotope (isotope-masses.ts, from the same evaluation).
 
-import { isotopeMassOf } from '../si/isotope-masses';
+import { isotopeMassOf, mostCommonIsotope } from '../si/isotope-masses';
 
 /** Mass of the electron, u (CODATA 2018). */
 export const ELECTRON = 0.000548579909065;
@@ -24,17 +24,27 @@ export const MONOISOTOPIC: Record<string, number> = {
 };
 
 /** Common groups written in adducts, as formulas. */
-export const ALIASES: Record<string, string> = { HCOO: 'CHO2', CH3COO: 'C2H3O2', OAc: 'C2H3O2', ACN: 'C2H3N', MeCN: 'C2H3N', MeOH: 'CH4O', FA: 'CH2O2', TFA: 'C2HF3O2', DMSO: 'C2H6OS' };
+export const ALIASES: Record<string, string> = {
+  HCOO: 'CHO2', CH3COO: 'C2H3O2', OAc: 'C2H3O2', ACN: 'C2H3N', MeCN: 'C2H3N', MeOH: 'CH4O', FA: 'CH2O2', TFA: 'C2HF3O2', DMSO: 'C2H6OS',
+  // counter-anions a salt's ion loses, as in [M−OTf]+ (each read whole: OTs is tosylate, never O + Ts)
+  OTf: 'CF3SO3', TfO: 'CF3SO3', OTs: 'C7H7SO3', TsO: 'C7H7SO3', OMs: 'CH3SO3', MsO: 'CH3SO3',
+  NTf2: 'C2F6NO4S2', Tf2N: 'C2F6NO4S2', BArF: 'C32H12BF24', BPh4: 'C24H20B', CF3CO2: 'C2F3O2',
+};
+
+/** An alias's formula, or the text itself (an own key only: "constructor" is not an alias). */
+export const unalias = (formula: string): string => (Object.hasOwn(ALIASES, formula) ? ALIASES[formula] : formula);
 
 /** The charge each ion brings when it is added (taking it away brings the opposite). Anything else is neutral. */
 const ION_CHARGE: Record<string, number> = {
   H: 1, D: 1, Li: 1, Na: 1, K: 1, Rb: 1, Cs: 1, Ag: 1, NH4: 1, Cu: 1,
-  Cl: -1, Br: -1, I: -1, F: -1, HCOO: -1, CH3COO: -1, OAc: -1, CF3COO: -1,
+  Cl: -1, Br: -1, I: -1, F: -1, HCOO: -1, CH3COO: -1, OAc: -1, CF3COO: -1, CF3CO2: -1,
+  OTf: -1, TfO: -1, OTs: -1, TsO: -1, OMs: -1, MsO: -1, NTf2: -1, Tf2N: -1, BArF: -1, BPh4: -1,
+  BF4: -1, PF6: -1, SbF6: -1, AsF6: -1, ClO4: -1, NO3: -1,
 };
 
 /** Mass of a formula such as H2O, NH4 or C2H3N. Null when it holds an element not in the table. */
 export function formulaMass(formula: string): number | null {
-  const f = ALIASES[formula] ?? formula;
+  const f = unalias(formula);
   let m = 0;
   // (an element, or one isotope of it written with its mass number, [7Li])
   const re = /(?:\[(\d+)([A-Z][a-z]?)\]|([A-Z][a-z]?))(\d*)/g;
@@ -42,7 +52,7 @@ export function formulaMass(formula: string): number | null {
   for (let g; (g = re.exec(f)); ) {
     if (g.index !== pos || !g[0]) return null;
     pos = g.index + g[0].length;
-    const mass = g[1] ? isotopeMassOf(g[2], Number(g[1])) ?? undefined : MONOISOTOPIC[g[3]];
+    const mass = g[1] ? isotopeMassOf(g[2], Number(g[1])) ?? undefined : (Object.hasOwn(MONOISOTOPIC, g[3]) ? MONOISOTOPIC[g[3]] : mostCommonIsotope(g[3])?.[1]);
     if (mass === undefined) return null;
     m += mass * (g[4] ? Number(g[4]) : 1);
   }
@@ -102,7 +112,8 @@ export function parseAdduct(text: string): Adduct {
     const mass = formulaMass(p[3]);
     if (mass === null) throw new Error(`"${p[3]}" in ${text} is not a formula Chemweave can weigh.`);
     parts.push({ sign, count, formula: p[3], mass });
-    ionCharge += sign * count * (ION_CHARGE[p[3].replace(/\[\d+([A-Z][a-z]?)\]/g, '$1')] ?? 0);
+    const bare = p[3].replace(/\[\d+([A-Z][a-z]?)\]/g, '$1');
+    ionCharge += sign * count * (Object.hasOwn(ION_CHARGE, bare) ? ION_CHARGE[bare] : 0);
   }
   let z: number;
   if (m[4]) z = (m[3] ? Number(m[3]) : 1) * (m[4] === '+' ? 1 : -1);
@@ -130,4 +141,5 @@ export function ionMz(exactMass: number, adduct: Adduct | string): number {
 }
 
 /** The adducts offered in lists, most used first. */
-export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-H]+', '[M-H]-', '[M+Cl]-', '[M+HCOO]-'];
+export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-H]+',
+  '[M-Cl]+', '[M-Br]+', '[M-I]+', '[M-BF4]+', '[M-PF6]+', '[M-OTf]+', '[M-OTs]+', '[M-NTf2]+', '[M-H]-', '[M+Cl]-', '[M+HCOO]-'];
