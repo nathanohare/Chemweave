@@ -114,13 +114,18 @@ function writeNmrSolvent(v: string): void {
   try { if (v) localStorage.setItem(NMR_SOLVENT_KEY, v); else localStorage.removeItem(NMR_SOLVENT_KEY); } catch { /* not kept */ }
 }
 
+/** Tables imported in this session, to keep their ids apart. */
+let importSeq = 0;
+
 export interface KnowledgeBaseHost {
   flash(msg: string, ms?: number): void;
   /** The canonical SMILES of a structure, or null when it can't be read. */
   canonical(smiles: string): Promise<string | null>;
-  /** The tables imported before (JSON), or null. */
+  /** The tables imported before (JSON), or null when none are kept; rejects when they couldn't be read. */
   readImported(): Promise<string | null>;
   writeImported(json: string): Promise<void>;
+  /** Keep a copy of a damaged imported-tables file beside it (never deleted); gives the copy's name. */
+  keepDamaged?(text: string): Promise<string>;
   /** A text file the user picks (CSV or tab-separated), or null. */
   pickTable(): Promise<{ name: string; text: string } | null>;
   copyText(text: string): Promise<void>;
@@ -206,6 +211,8 @@ export class KnowledgeBaseWindow {
   /** Still looking for the structures containing the one searched for. */
   private lookingInside = false;
   private searchToken = 0;
+  /** The SMILES of a structure drawn or selected to search for: searched as a structure even when it reads like a word (CCO). */
+  private structureText: string | null = null;
   /** Builds more rows of the table showing (as it is scrolled down). */
   private moreRows: ((n?: number) => void) | null = null;
   private loaded = false;
@@ -244,6 +251,7 @@ export class KnowledgeBaseWindow {
     this.containing = null;
     this.lookingInside = false;
     this.casCid = null;
+    this.structureText = null;
     const d = (this.d = el('dialog', { className: 'refs-dialog kb-window' }));
     d.setAttribute('aria-label', 'Knowledge Base');
     d.addEventListener('keydown', (e) => {
@@ -265,6 +273,8 @@ export class KnowledgeBaseWindow {
     let wait = 0;
     this.search.addEventListener('input', () => {
       clearTimeout(wait);
+      // (text typed over a structure drawn or selected is words again, whatever it reads like)
+      if (this.search.value.trim() !== this.structureText) this.structureText = null;
       if (this.search.value.trim().length === 1) wait = window.setTimeout(() => this.searchChanged(), 200);
       else this.searchChanged();
     });
@@ -356,8 +366,46 @@ export class KnowledgeBaseWindow {
     } catch { /* a damaged file: start without imported tables */ }
   }
 
-  private async saveImported(): Promise<void> {
-    await this.host.writeImported(JSON.stringify(this.tables.filter((t) => t.personal), null, 1));
+  /**
+   * Change the imported tables kept on this computer: what is kept is read again first (another
+   * window or session may have imported or removed tables since this one read them), changed, and
+   * written back; this window's list then shows what is kept. Nothing is written when what is kept
+   * couldn't be read, so tables saved elsewhere are never written over. A file that reads but is
+   * damaged (cut short, not a list) is copied aside first and the person told where, then replaced.
+   * An entry this version doesn't recognize as a table is written back as it was. False when nothing
+   * was saved.
+   */
+  private async saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
+    let text: string | null;
+    try {
+      text = await this.host.readImported();
+    } catch {
+      this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left as they are). Try again.', 9000);
+      return false;
+    }
+    let raw: unknown[] = [];
+    if (text && text.trim()) {
+      let got: unknown = null;
+      try { got = JSON.parse(text); } catch { /* damaged: below */ }
+      if (Array.isArray(got)) raw = got;
+      else {
+        let copy: string | null = null;
+        try { copy = (await this.host.keepDamaged?.(text)) ?? null; } catch { copy = null; }
+        if (!copy) {
+          this.host.flash('Your imported tables file is damaged and a copy of it couldn\'t be kept, so the change was not saved (the file is left as it is).', 9000);
+          return false;
+        }
+        this.host.flash(`Your imported tables file was damaged: a copy is kept as ${copy}, and a new list of imported tables is started.`, 12000);
+      }
+    }
+    const isTable = (t: unknown): t is KbTable => !!t && typeof (t as KbTable).id === 'string' && Array.isArray((t as KbTable).rows) && Array.isArray((t as KbTable).columns);
+    const next = change(raw.filter(isTable));
+    // (entries not read as tables, perhaps from a later version, go back as they were)
+    await this.host.writeImported(JSON.stringify([...raw.filter((t) => !isTable(t)), ...next], null, 1));
+    // (a table this window shows already stays the same table, so what is showing stays put)
+    const mine = new Map(this.tables.filter((t) => t.personal).map((t) => [t.id, t]));
+    this.tables = [...this.tables.filter((t) => !t.personal), ...next.map((t) => mine.get(t.id) ?? { ...t, personal: true })];
+    return true;
   }
 
   /** The table list on the left, each with how many rows match the search. */
@@ -424,10 +472,11 @@ export class KnowledgeBaseWindow {
     this.containing = null;
     this.lookingInside = false;
     this.casCid = null;
-    if (looksLikeSmiles(q)) void this.smilesSearch(q, token);
+    const structure = (q !== '' && q === this.structureText) || looksLikeSmiles(q);
+    if (structure) void this.smilesSearch(q, token);
     if (isCas(q)) void this.casSearch(q, token);
     // (a structure moves to a table once its matches are in: its SMILES as words would match another table's)
-    if (!looksLikeSmiles(q)) this.jumpToMatches();
+    if (!structure) this.jumpToMatches();
     this.showList();
     this.showTable();
     // what was found starts at the top
@@ -576,6 +625,7 @@ export class KnowledgeBaseWindow {
     if (on) this.drawnGroup = got; else this.drawn = got;
     if (!this.d) return;
     this.search.value = r.smiles;
+    this.structureText = r.smiles.trim();
     this.searchChanged();
     this.search.focus();
   }
@@ -595,6 +645,7 @@ export class KnowledgeBaseWindow {
     if (!got) return;
     if (typeof got === 'string') { this.host.flash(got, 6000); return; }
     this.search.value = got.smiles;
+    this.structureText = got.smiles.trim();
     this.searchChanged();
     this.search.focus();
   }
@@ -651,6 +702,8 @@ export class KnowledgeBaseWindow {
     th.dataset.col = c.key;
     if (c.numeric || c.shift) th.classList.add('num');
     if (c.narrow) th.classList.add('narrow');
+    // (a column with notes keeps a slot for their "i" at the right: the heading lines up with the numbers)
+    if (c.note) th.classList.add('kb-has-notes');
     // what the scale means: hover for the tip, a click pins it (and doesn't sort)
     if (c.info) th.append(' ', infoIcon(prettyChem(c.info)));
     const sortable = !c.picture && c !== LOOK_UP;
@@ -934,7 +987,7 @@ export class KnowledgeBaseWindow {
       if (!c.picture) this.sizeCell(td, widths[c.key]);
       if (this.compact) {
         // the whole text when the pointer rests on a cut-off cell; the structure beside the name
-        const text = td.textContent ?? '';
+        const text = td.querySelector('.info-icon') ? '' : td.textContent ?? '';
         if (text.length > 20 && !td.title) td.title = text;
         if (c.key === lead && t.picture && !t.structure) this.structureOnHover(td, () => t.picture!(m.row) ?? null);
       }
@@ -969,7 +1022,14 @@ export class KnowledgeBaseWindow {
       if (t.pictureSize) td.style.width = td.style.minWidth = `${t.pictureSize}px`;
       return td;
     }
-    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v) : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
+    // (a negative number shows a minus sign, not a hyphen; it is copied as a plain number)
+    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace(/^-/, '−') : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
+    // the source's own words on the value (a pressure, "decomposes", a value given in °F) behind an "i"
+    if (c.note) td.classList.add('kb-has-notes');
+    if (c.estimate && m.row[c.estimate]) td.classList.add('kb-est');
+    const note = c.note ? m.row[c.note] : null;
+    // (shown with minus signs for negative values, S27; searched as the source wrote it)
+    if (typeof note === 'string' && note) td.append(infoIcon(note.replace(/(^|[\s(~<>=:;,/])-(?=\d)/g, '$1−'), 'kb-cell-info'));
     if (c.key === 'name' && t.structure) this.structureOnHover(td, () => t.structure!(m.row));
     return td;
   }
@@ -1091,12 +1151,12 @@ export class KnowledgeBaseWindow {
       text = f.text;
       if (!name) name = f.name.replace(/\.[^.]+$/, '');
     }
-    const id = `user-${Date.now().toString(36)}`;
+    // (unique even for two tables imported in the same millisecond, here or in another window)
+    const id = `user-${Date.now().toString(36)}-${(++importSeq).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const t = parseUserTable(text, name || 'My table', id);
     if (!t) { this.host.flash('That table couldn\'t be read: the first line should name the columns, separated by tabs or commas.'); return; }
-    this.tables.push(t);
-    await this.saveImported();
-    this.current = t;
+    if (!(await this.saveImported((kept) => [...kept.filter((x) => x.id !== t.id), { ...t, personal: true }]))) return;
+    this.current = this.tables.find((x) => x.id === t.id) ?? this.tables[0];
     this.picked = {};
     this.sort = null;
     this.showList();
@@ -1109,8 +1169,8 @@ export class KnowledgeBaseWindow {
     if (!t.personal) return;
     const ok = await ask('Remove Table', [], { ok: 'Remove', note: `Remove ${prettyChem(t.title)} (${t.rows.length} rows) from this computer? The file it came from is not changed.` });
     if (!ok) return;
-    this.tables = this.tables.filter((x) => x !== t);
-    await this.saveImported();
+    if (!(await this.saveImported((kept) => kept.filter((x) => x.id !== t.id)))) return;
+    this.tables = this.tables.filter((x) => x !== t && x.id !== t.id);
     this.current = this.tables[0];
     // (the removed table's filters and sort mean nothing to the one now showing)
     this.picked = {};

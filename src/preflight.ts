@@ -15,6 +15,7 @@
 
 import type { Item, Seg } from './render/vector';
 import type { Rect } from './geom';
+import { cropFraction } from './render/crop';
 
 const MM = 72 / 25.4;
 const CM = 72 / 2.54;
@@ -301,7 +302,7 @@ const invisible = (c: string | undefined) => { const ch = channels(c); return !!
 export function pictureDpi(it: Extract<Item, { kind: 'image' }>, scale: number): number | null {
   if (!it.px || !(it.px.w > 0) || !(it.w > 0)) return null;
   const c = it.crop;
-  const keep = c ? Math.max(0.01, 1 - Math.max(0, c.l) - Math.max(0, c.r)) : 1;
+  const keep = c ? cropFraction(Math.max(0, c.l), Math.max(0, c.r)) : 1;
   const inches = (it.w * scale) / 72;
   return inches > 0 ? (it.px.w * keep) / inches : null;
 }

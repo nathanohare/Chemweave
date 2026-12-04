@@ -12,7 +12,7 @@ import { BOX_PAD, SHADOWS, borderRect, lookOf, styleOf, watermarkPlace, type Doc
 import { withStack, type TextLayout } from '../text/layout';
 import { geoDef, moveSteps, traceSteps } from '../design/geo';
 import type { DocLayout, PageBox, PlacedObject, TableBox } from './doc-layout';
-import { boxTextTop } from './doc-layout';
+import { boxTextTop, mathsIn } from './doc-layout';
 import type { BorderLine, TableData } from '../model';
 import { coveringCell, rowSpanOf, spanOf } from '../table';
 import { DEFAULT_MARGINS, hasLines, resolveTable, strokeOf, type TableStyleDef } from './table-styles';
@@ -369,7 +369,10 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       const obj = t.objects[o.id];
       if (obj?.kind === 'note') {
         const n = lay.notes.get(o.id);
-        if (n) drawLayout(c, n.lay, 0, 0);
+        if (n) {
+          drawLayout(c, n.lay, 0, 0);
+          for (const q of mathsIn(n.lay, lay.maths)) drawMath(c, q.m, q.x, q.y, q.m.family, q.m.color);
+        }
         return;
       }
       const look = lookOf(obj);

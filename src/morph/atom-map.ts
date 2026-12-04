@@ -542,7 +542,8 @@ export function clearAtomMap(doc: Doc, atoms?: Iterable<number>): number {
  */
 export function applyAtomMap(doc: Doc, map: AtomMap, look: MapLook): { keptNumbers: number; keptColours: number } {
   const scope = new Set<number>();
-  for (const id of map.numbers.keys()) for (const x of doc.fragmentOf(id)) scope.add(x);
+  // (each structure walked once, however many of its atoms are mapped)
+  for (const id of map.numbers.keys()) if (!scope.has(id)) for (const x of doc.fragmentOf(id)) scope.add(x);
   for (const id of [...map.made, ...map.broken]) { const b = doc.bonds.get(id); if (b) { scope.add(b.a1); scope.add(b.a2); } }
   clearAtomMap(doc, scope);
   let keptNumbers = 0, keptColours = 0;

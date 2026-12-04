@@ -82,7 +82,8 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
   put(pp + 4 * pr.length, fcOf(all.length));
   free = 511;
   pr.forEach(([, , g], i) => {
-    const body = g.length % 2 ? g : [...g, 0];
+    // ([MS-DOC] 2.9.175 PapxInFkp: with cb 0, grpprlInPapx is 2 × cb' bytes, so an odd one is padded to a whole word)
+    const body = g.length % 2 ? [...g, 0] : g;
     free -= body.length + 2;
     free -= free % 2;
     // cb = 0, then the size in words

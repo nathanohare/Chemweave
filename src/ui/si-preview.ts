@@ -868,6 +868,8 @@ export class SiPreview {
             // (new, or taken out to nothing and typed again: where it was put)
             const at = fresh.get(c.id) ?? this.gone.get(c.id);
             if (at && c.text) { out.push(put({ ...at, id: c.id })); this.gone.delete(c.id); }
+            // (new and taken out to nothing before it was first written: its place kept, for the text typed again there)
+            else if (at) this.gone.set(c.id, { ...at, id: c.id, text: '' });
           }
         }
         return out;

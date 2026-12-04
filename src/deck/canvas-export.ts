@@ -23,6 +23,7 @@ import { compoundId, isCamera, keyRect, timedCamera, viewBetween, type CanvasDat
 
 export { compoundId };
 import { canvasBackgroundPicture, hasLook } from './canvas-look';
+import type { NotesLook } from './notes-look';
 
 /** One slide of a deck being saved (DeckData's), as far as a canvas slide's split needs it. */
 export interface SplitSlide {
@@ -32,6 +33,8 @@ export interface SplitSlide {
   notes: string;
   /** Its notes as the file read had them (left off the slides after the first, which have no notes). */
   notesKept?: unknown;
+  /** Its notes' formatting. */
+  notesLook?: NotesLook;
   transition?: Transition;
   anims?: Anim[];
   comments?: unknown[];
@@ -56,6 +59,8 @@ export interface CanvasKeep {
   layout: LayoutId;
   contents: Contents;
   notes: string;
+  /** The notes' formatting (kept here: a file's notes come back without the spaces and line breaks they end in). */
+  notesLook?: NotesLook;
   anims?: Anim[];
   transition?: Transition;
   background?: Background;
@@ -344,7 +349,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
   }
   // the first carries the canvas slide itself, to come back whole
   out[0].part!.keep = {
-    layout: s.layout, contents: s.doc.contents(), notes: s.notes, canvas: c,
+    layout: s.layout, contents: s.doc.contents(), notes: s.notes, canvas: c, ...(s.notesLook && s.notesLook.text === s.notes ? { notesLook: s.notesLook } : {}),
     ...(s.anims?.length ? { anims: s.anims } : {}), ...(s.transition ? { transition: s.transition } : {}), ...(s.background ? { background: s.background } : {}),
     ...(s.hideGraphics ? { hideGraphics: true } : {}), ...(s.hidden ? { hidden: true } : {}),
   };
@@ -361,21 +366,67 @@ export function splitCanvases<S extends SplitSlide>(slides: S[], master: Master,
 
 // ---------------------------------------------------------------- telling PowerPoint's changes apart
 
+const COLORS = new Set(['srgbClr', 'schemeClr', 'prstClr', 'sysClr', 'scrgbClr', 'hslClr']);
+const RUN_LOOKS = new Set(['rPr', 'defRPr']);
+/** Where a shape's or a table cell's fill and line are. */
+const SHAPE_LOOKS = new Set(['spPr', 'tcPr']);
+
+/**
+ * The look bits of the print (what a change in PowerPoint's Format pane, Font or Paragraph group
+ * makes), for an element named `local` inside the elements `up` (outermost first). Only what
+ * PowerPoint keeps as it was when it saves a slide nobody changed: colors and their changes, no
+ * fill, line widths, dashes and arrowheads, shape types, turns and flips, paragraph alignment, and
+ * bold, italic, underline, strikethrough, raised or lowered text, size and font.
+ */
+function lookBit(local: string, get: (name: string) => string | null, up: readonly string[]): string | null {
+  const parent = up[up.length - 1] ?? '';
+  const shape = up.some((n) => SHAPE_LOOKS.has(n)), run = up.some((n) => RUN_LOOKS.has(n));
+  if (local === 'xfrm') {
+    const turn = `${get('rot') ?? ''}${get('flipH') === '1' || get('flipH') === 'true' ? 'h' : ''}${get('flipV') === '1' || get('flipV') === 'true' ? 'v' : ''}`;
+    return turn && turn !== '0' ? `T${turn}` : null;
+  }
+  if (local === 'prstGeom') return `g${get('prst') ?? ''}`;
+  if (local === 'pPr') { const a = get('algn'); return a && a !== 'l' ? `a${a}` : null; }
+  if (!shape && !run && !RUN_LOOKS.has(local)) return null;
+  const where = up.includes('ln') || /^ln[LRTB]|^lnTlToBr|^lnBlToTr/.test(parent) ? 'l' : run ? 'r' : 'f';
+  if (COLORS.has(local)) return `c${where}${local}${get('val') ?? get('lastClr') ?? ''}`;
+  if (COLORS.has(parent)) return `m${local}${get('val') ?? ''}`;
+  if (local === 'noFill') return `x${where}`;
+  if ((local === 'ln' || /^ln[LRTB]$/.test(local)) && shape) return `w${local}${get('w') ?? ''}`;
+  if (local === 'prstDash') return `d${get('val') ?? ''}`;
+  if (local === 'headEnd' || local === 'tailEnd') return `e${local}${get('type') ?? ''}`;
+  if (RUN_LOOKS.has(local)) {
+    const on = (k: string, off: string) => { const v = get(k); return v !== null && v !== '0' && v !== 'false' && v !== off; };
+    const base = Number(get('baseline') ?? 0);
+    const look = `${on('b', '0') ? 'b' : ''}${on('i', '0') ? 'i' : ''}${on('u', 'none') ? 'u' : ''}${on('strike', 'noStrike') ? 's' : ''}${base > 0 ? '^' : base < 0 ? '_' : ''}${get('sz') ?? ''}`;
+    // (a run with no look of its own adds nothing: PowerPoint may add one that only names the language)
+    return look ? `r${look}` : null;
+  }
+  if (local === 'latin' && run) return `F${get('typeface') ?? ''}`;
+  return null;
+}
+
 /**
  * A print of what a slide holds: each shape's name, place and size and its text, in order, from
- * its shape tree. PowerPoint keeps all of these as they were when it saves a slide nobody changed.
+ * its shape tree, and (prints starting "v2.") its fills, lines and text looks. PowerPoint keeps all
+ * of these as they were when it saves a slide nobody changed. `old`: the print as files saved
+ * before the looks counted have it, to compare with theirs.
  */
-export function slidePrint(tree: Element): string {
+export function slidePrint(tree: Element, old = false): string {
   const bits: string[] = [];
+  const up: string[] = [];
   const walk = (el: Element) => {
     const n = el.localName;
     if (n === 'cNvPr') bits.push(`n${el.getAttribute('name') ?? ''}`);
     else if ((n === 'off' || n === 'ext') && el.parentElement?.localName === 'xfrm') bits.push(`${n}${el.getAttribute('x') ?? el.getAttribute('cx')},${el.getAttribute('y') ?? el.getAttribute('cy')}`);
     else if (n === 't' && el.namespaceURI?.includes('drawingml')) bits.push(`t${el.textContent ?? ''}`);
+    else if (!old) { const b = lookBit(n, (k) => el.getAttribute(k), up); if (b) bits.push(b); }
+    up.push(n);
     for (const k of Array.from(el.children)) walk(k);
+    up.pop();
   };
   walk(tree);
-  return printOf(bits);
+  return old ? printOf(bits) : `v2.${printOf(bits)}`;
 }
 
 /** The print's bits as a short text: how many, and an FNV-1a hash of them in hex. */
@@ -390,15 +441,21 @@ const unescape = (t: string) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|q
   hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec)) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[name.toLowerCase()]);
 
 /**
- * slidePrint of a shape tree as written here (well-formed, without a DOCTYPE), read straight from
+ * slidePrint (the "v2." one) of a shape tree as written here (well-formed, without a DOCTYPE), read straight from
  * its text: the same print, without parsing it into a document.
  */
 export function slidePrintXml(xml: string): string {
   const bits: string[] = [];
   // each open element: its name, its namespaces, and its text so far
   const stack: { name: string; ns: Map<string, string>; text: string }[] = [];
+  // (the open elements' names, outermost first, for the look bits)
+  const names: string[] = [];
+  // (one pattern for each attribute name asked for, made once: the names are this file's own)
+  const finders = new Map<string, RegExp>();
   const attr = (attrs: string, name: string): string | null => {
-    const m = new RegExp(`(?:^|\\s)${name.replace(':', '\\:')}\\s*=\\s*("([^"]*)"|'([^']*)')`).exec(attrs);
+    let re = finders.get(name);
+    if (!re) finders.set(name, (re = new RegExp(`(?:^|\\s)${name.replace(':', '\\:')}\\s*=\\s*("([^"]*)"|'([^']*)')`)));
+    const m = re.exec(attrs);
     return m ? unescape(m[2] ?? m[3]) : null;
   };
   const tag = /<(\/?)([\w.-]+(?::[\w.-]+)?)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|<\?[^>]*\?>|<!--[\s\S]*?-->|([^<]+)/g;
@@ -409,6 +466,7 @@ export function slidePrintXml(xml: string): string {
     const top = stack[stack.length - 1];
     if (close) {
       const el = stack.pop();
+      names.pop();
       if (el?.name === 't' && el.ns.get(qname.includes(':') ? qname.split(':')[0] : '')?.includes('drawingml')) bits.push(`t${el.text}`);
       continue;
     }
@@ -417,9 +475,10 @@ export function slidePrintXml(xml: string): string {
     const [prefix, local] = qname.includes(':') ? qname.split(':') : ['', qname];
     if (local === 'cNvPr') bits.push(`n${attr(attrs, 'name') ?? ''}`);
     else if ((local === 'off' || local === 'ext') && top?.name === 'xfrm') bits.push(`${local}${attr(attrs, 'x') ?? attr(attrs, 'cx')},${attr(attrs, 'y') ?? attr(attrs, 'cy')}`);
+    else if (local !== 't') { const b = lookBit(local, (k) => attr(attrs, k), names); if (b) bits.push(b); }
     const el = { name: local, ns, text: '' };
     if (empty) { if (local === 't' && ns.get(prefix)?.includes('drawingml')) bits.push('t'); }
-    else stack.push(el);
+    else { stack.push(el); names.push(local); }
   }
-  return printOf(bits);
+  return `v2.${printOf(bits)}`;
 }

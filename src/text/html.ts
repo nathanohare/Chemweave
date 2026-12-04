@@ -6,6 +6,7 @@
 import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cssFamily } from '../render/css-string';
+import { ownCopy } from './own-copy';
 import { fitParas, formatNumber, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
 
 /** The attribute that carries our own copy of the text. */
@@ -240,8 +241,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   const own = dom.querySelector(`[${OWN_ATTR}]`);
   if (own) {
     try {
-      const v = JSON.parse(own.getAttribute(OWN_ATTR)!) as ClipText;
-      if (Array.isArray(v.runs)) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
+      // (anything on the clipboard can carry the attribute: an own copy that doesn't read as one is
+      // left out, and the HTML is read as any other program's)
+      const v = ownCopy(JSON.parse(own.getAttribute(OWN_ATTR)!), 'html');
+      if (v) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
     } catch { /* read it as HTML */ }
   }
   const runs: TextRun[] = [];

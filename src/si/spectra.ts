@@ -284,7 +284,7 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   const named = nucleiInFileName(file).find((n) => !own.has(n)) ?? nucleiInFileName(file, { lenient: true }).find((n) => !own.has(n));
   if (named) return named;
   if (c) {
-    const found = [...new Set(listValue(c, 'nmr').map((r) => (r && typeof r === 'object' ? String((r as Json).nucleus ?? '') : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();
+    const found = [...new Set((fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []).map((r) => (r && typeof r === 'object' ? String((r as Json).nucleus ?? '') : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();
     if (found.length === 1) return found[0];
   }
   return null;
@@ -292,7 +292,8 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
 
 /** [frequency "400 MHz", solvent as the report writes it] from the compound's NMR report for this nucleus. */
 export function nmrConditions(c: SiCompound, nucleus: string): [string, string] {
-  for (const r of listValue(c, 'nmr')) {
+  // (not from reports of an NMR field taken off the page: they aren't printed)
+  for (const r of fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []) {
     if (!r || typeof r !== 'object' || (r as Json).nucleus !== nucleus) continue;
     const text = parseMarkup(String((r as Json).text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
     const freq = /(\d{2,4}(?:\.\d+)?)\s*MHz/.exec(text);

@@ -100,3 +100,25 @@ export function applyColorMods(hex: string, mods: Iterable<Pick<Element, 'localN
   }
   return '#' + hexOf(c).toLowerCase();
 }
+
+/** The theme's own color names (ECMA-376 part 1, 20.1.6.2 clrScheme): the only ones a color map can point at. */
+const THEME_COLOR_NAMES = new Set(['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink']);
+
+const ownValue = <T>(o: Record<string, T> | null | undefined, k: string): T | undefined => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+
+/**
+ * The theme color a scheme color name (tx1, bg1, accent2…) is, through the color maps given (the
+ * first that names it wins; a map may be a file's, so only its own entries that name a real theme
+ * color count, never "constructor"). A name no map has is itself, when it is a theme color's.
+ */
+export function themeColorHex(colors: Record<string, string>, name: string, ...maps: (Record<string, string> | null | undefined)[]): string | null {
+  let key: string | undefined;
+  for (const m of maps) {
+    const v = ownValue(m, name);
+    if (v !== undefined && THEME_COLOR_NAMES.has(v)) { key = v; break; }
+  }
+  key ??= name;
+  if (!THEME_COLOR_NAMES.has(key)) return null;
+  const hex = ownValue(colors, key);
+  return typeof hex === 'string' ? hex : null;
+}

@@ -26,6 +26,7 @@ import { layoutTable, cellAlign, spanOf, rowSpanOf, coveringCell, tableText, NOT
 import { PPT_STYLE_IDS, lookOf, slideCellLook, styledRuns, type CellLine, type Side } from '../deck/table-styles';
 import { savedBorders } from './cdxml-table';
 import { writeCdxml } from './cdxml-write';
+import { embedDrawingOf } from './picture-embed';
 import { REF_FIELDS, type RefKind } from './remap-refs';
 import { cdxmlToCdx } from './cdx';
 import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
@@ -35,7 +36,7 @@ import type { Selection } from '../editor/editor';
 import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems } from '../deck/deck';
 import { masterBoxes } from '../deck/master-view';
-import { notesParagraphs, type NotesLook } from '../deck/notes-look';
+import { notesParagraphs, notesLookKey, type NotesLook } from '../deck/notes-look';
 import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, type KeptParts } from './kept-parts';
 import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type KeptPicture } from './ole-kept';
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
@@ -50,7 +51,7 @@ import { viewPropsXml, slideGuidesExt } from '../deck/guides';
 import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
 import {
-  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, showsDate, dateText, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
+  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
@@ -162,6 +163,8 @@ export const TAG = {
   picPrint: 'CHEMILLUSTRATOR_PIC_PRINT',
   /** On a slide: its own Footer switch (Header & Footer > Apply) while the master has no footer text, so no footer placeholder can say it. */
   slideFooter: 'CHEMILLUSTRATOR_SLIDE_FOOTER',
+  /** A slide's own footer text when it isn't showing (its footer turned off on that slide), to come back when turned on. */
+  slideFooterText: 'CHEMILLUSTRATOR_SLIDE_FOOTER_TEXT',
 };
 
 /** The names PowerPoint (and this program) give shapes on their own: "Picture 3", "TextBox 12" (not read as names given by hand). */
@@ -522,6 +525,17 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
   const styles = fitParas(c.paras, paras.length);
   const lists = listInfo(styles);
   const markers = lists.map((x) => x.marker);
+  // (PowerPoint numbers each item from the startAt of the run of items it is in, counting on itself:
+  // the run's first number is written on each item, so numbering in PowerPoint after an item is put
+  // in or taken out counts on rather than showing the numbers written here)
+  // (a new run, with its own start, wherever the count here doesn't go on from the item before:
+  // a list restarted at another number)
+  let run: { type: string; level: number; at: number; i: number; next: number } | null = null;
+  const autoNum = (i: number, type: string, level: number, n: number): string => {
+    if (!run || run.type !== type || run.level !== level || run.i !== i - 1 || run.next !== n) run = { type, level, at: n, i, next: n + 1 };
+    else { run.i = i; run.next = n + 1; }
+    return `<a:buAutoNum type="${type}"${run.at > 1 ? ` startAt="${run.at}"` : ''}/>`;
+  };
   return paras.map((runs, i) => {
     const ps: ParaStyle = styles[i];
     const em = runs[0]?.size ?? explicit?.size ?? defaultSize;
@@ -554,13 +568,11 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
       else if (ps.list === 'bullet') inner += bulletXml(m ?? '•');
       else if (ps.numType && autoNumLabel(ps.numType, 1)) {
         // PowerPoint's own numbering, kept
-        const n = lists[i].n ?? 1;
-        inner += `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="${ps.numType}"${n > 1 ? ` startAt="${n}"` : ''}/>`;
+        inner += `<a:buFont typeface="+mj-lt"/>${autoNum(i, ps.numType, level, lists[i].n ?? 1)}`;
       } else {
         // (the item's number at its level as counted for the screen, not read back from its marker:
         // "i." is a roman one, not the letter i, and "2.1." is the first at its level)
-        const n = lists[i].n ?? 1;
-        inner += `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="${NUMBER_TYPES[level % 3]}"${n > 1 ? ` startAt="${n}"` : ''}/>`;
+        inner += `<a:buFont typeface="+mj-lt"/>${autoNum(i, NUMBER_TYPES[level % 3], level, lists[i].n ?? 1)}`;
       }
     } else {
       attrs.push(`marL="${emu(indent)}"`, 'indent="0"');
@@ -569,7 +581,7 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
     }
     if (ps.tabs?.length) inner += `<a:tabLst>${ps.tabs.map((t) => `<a:tab pos="${emu(t.pos)}" algn="${t.kind === 'center' ? 'ctr' : t.kind === 'right' ? 'r' : t.kind === 'decimal' ? 'dec' : 'l'}"/>`).join('')}</a:tabLst>`;
     // the margins PowerPoint had, while the paragraph's list, level and indent are as read
-    if (same && kept?.marL !== undefined) {
+    if (same && (kept?.marL !== undefined || kept?.indent !== undefined)) {
       const at = (name: string, v: string | undefined) => { const j = attrs.findIndex((a) => a.startsWith(`${name}=`)); if (v !== undefined && j >= 0) attrs[j] = `${name}="${v}"`; };
       at('marL', kept.marL);
       at('indent', kept.indent);
@@ -1260,7 +1272,7 @@ class Writer {
     const m = this.deck.master;
     const d = decorFrames(this.deck.size, m);
     if (showsNumber(m, s.layout, s.hf)) out.push(footerShape(id++, 'Slide Number', '<p:ph type="sldNum" sz="quarter" idx="12"/>', d.number, m, String(index + 1), true));
-    if (showsFooter(m, s.layout, s.hf)) out.push(footerShape(id++, 'Footer', '<p:ph type="ftr" sz="quarter" idx="11"/>', d.footer, m, m.footer, true));
+    if (showsFooter(m, s.layout, s.hf)) out.push(footerShape(id++, 'Footer', '<p:ph type="ftr" sz="quarter" idx="11"/>', d.footer, m, footerText(m, s.hf), true));
     if (showsDate(m, s.layout, s.hf)) out.push(footerShape(id++, 'Date', '<p:ph type="dt" sz="half" idx="10"/>', d.date, m, dateText(m), true));
     // its reference lines (or the References slide's list), as a text box made from the references
     const refs = slideRefBlock(this.deck.settings?.refs, this.deck.slides, index);
@@ -1285,7 +1297,7 @@ class Writer {
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
     const linksTag = slideLinks(doc);
-    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...part });
+    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...part });
     const bg = s.background ? await this.background(path, s.background) : '';
     return `${HEAD}<p:sld ${XMLNS}${s.hideGraphics ? ' showMasterSp="0"' : ''}${s.hidden ? ' show="0"' : ''}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
       `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0])}` +
@@ -1299,6 +1311,9 @@ class Writer {
    * as pictures of their own under it. `next` gives each its PowerPoint id.
    */
   private async drawingJob(path: string, d: Doc, sel: Selection, parts: SlideParts, anims: Anim[] | undefined, mark: (sel: Partial<Selection>, ...ids: number[]) => void, out: string[], next: () => number, spids: Map<string, number[]>): Promise<void> {
+    // (the Chemweave tag and the ChemDraw object keep the whole selection, the editable drawing; only the SVG's own copy of it
+    // holds just what the picture shows, picture-embed.ts. A hidden text or shape is never in a structure's selection:
+    // split-slide saves it as a hidden shape of its own, as PowerPoint keeps one, so the two are the same here in practice)
     const part = extractDrawing(d, sel);
     // a ChemDraw object not changed here goes back as the file had it, picture and all
     const was = parts.chemdraw.get(sel);
@@ -1347,7 +1362,8 @@ class Writer {
     const prog = was?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
     const cdx = prog ? chemdrawCdxOf(cdxml) : null;
     // (the drawing rides inside the SVG too, for programs that drop PowerPoint's tags)
-    const svgBytes = new TextEncoder().encode(svgWithDrawing(pic.svg, cdxml, box));
+    const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(d, sel), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
+    const svgBytes = new TextEncoder().encode(svgWithDrawing(pic.svg, shownCdxml, box));
     // (a picture's print, its SVG's and its PNG's: the drawing kept with it is used only while PowerPoint shows this picture)
     const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(was ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }) });
     const png = this.addMedia(path, pic.png, 'png');
@@ -1906,7 +1922,7 @@ class Writer {
     const fit = c.ph || c.fit === 'fixed' ? '<a:noAutofit/>'
       : c.fit === 'shrink' ? `<a:normAutofit${lay.fontScale && lay.fontScale < 1 ? ` fontScale="${Math.round(lay.fontScale * 100000)}"` : ''}/>`
       : '<a:spAutoFit/>';
-    const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
+    const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
     const vert = c.dir ? ` vert="${c.dir}"` : '';
     const bodyPr = (frame && c.ph ? noShrink(frame.bodyPr) : frame?.bodyPr) ?? `<a:bodyPr wrap="${wrap}"${vert} lIns="0" tIns="0" rIns="0" bIns="0"${cols} rtlCol="0" anchor="t">${fit}</a:bodyPr>`;
     // the caption's exact settings, used when it comes back unchanged from PowerPoint
@@ -2026,7 +2042,7 @@ class Writer {
     // with prints of its text and its cells as written, to tell what PowerPoint changed (native-print.ts)
     const tblEl = fragment(tbl);
     const pr = tblEl ? slideTablePrint(tblEl) : null;
-    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, table: t, plain: tableText(t), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
+    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, table: t, plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +
@@ -2040,7 +2056,9 @@ class Writer {
 
   /** A slide's notes page: its notes as PowerPoint had them while they are unchanged, else as plain paragraphs. */
   private notesSlide(text: string, path: string, kept?: NotesKept, look?: NotesLook): string {
-    const body = kept && kept.text === text && kept.xml ? kept.xml.replace(/__REL_(\d+)__/g, (_m, n: string) => (kept.rels[Number(n)] ? this.keptRel(path, kept.rels[Number(n)]) : '')) : null;
+    // (PowerPoint's own, with its formatting, while neither the text nor its bold, italic and
+    // underlined words were changed here: coordinators #231)
+    const body = kept && kept.text === text && kept.xml && (kept.look === undefined || kept.look === notesLookKey(text, look)) ? kept.xml.replace(/__REL_(\d+)__/g, (_m, n: string) => (kept.rels[Number(n)] ? this.keptRel(path, kept.rels[Number(n)]) : '')) : null;
     const paras = notesParagraphs(text, look).map((p) => {
       const pPr = p.bullet ? '<a:pPr marL="171450" indent="-171450"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>' : '';
       const runs = p.runs.map((r) => {
@@ -2611,8 +2629,12 @@ export function writePptx(deck: DeckData, opts: PptxOptions): Promise<Uint8Array
   return new Writer(withCanvasesSplit(deck), opts).build();
 }
 
-/** The deck with each canvas slide as a slide for each keyframe (canvas-export.ts), its sections counting them. */
-function withCanvasesSplit(deck: DeckData): DeckData {
+/**
+ * The deck with each canvas slide as a slide for each keyframe (canvas-export.ts), its sections
+ * counting them, and Set Up Show's From/To range and custom shows naming them (coordinators #232):
+ * a range or custom show with a canvas slide in it plays every slide it became.
+ */
+export function withCanvasesSplit(deck: DeckData): DeckData {
   if (!deck.slides.some((s) => s.canvas)) return deck;
   const split = deck.slides.map((s, i) => splitCanvas(s, deck.master, deck.size, i));
   let at = 0;
@@ -2621,7 +2643,37 @@ function withCanvasesSplit(deck: DeckData): DeckData {
     at += sec.count;
     return { ...sec, count };
   });
-  return { ...deck, slides: split.flat(), ...(sections ? { sections } : {}) };
+  // where each slide's slides start in the file
+  const starts: number[] = [];
+  let n = 0;
+  for (const x of split) { starts.push(n); n += x.length; }
+  const settings = deck.settings;
+  let out = settings;
+  if (settings?.show && (settings.show.from !== undefined || settings.show.to !== undefined)) {
+    const sh = settings.show;
+    const last = split.length;
+    // (a number past the last slide stays as far past the file's last; one that isn't a slide's stays as it is)
+    const at = (v: number, end: boolean) => (!Number.isInteger(v) || v < 1 ? v : v > last ? n + (v - last) : end ? starts[v - 1] + split[v - 1].length : starts[v - 1] + 1);
+    const from = sh.from !== undefined ? at(sh.from, false) : undefined;
+    const to = sh.to !== undefined ? at(sh.to, true) : undefined;
+    out = { ...out, show: { ...sh, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) } };
+  }
+  if (settings?.customShows?.length) {
+    // (each slide a canvas slide became needs an id for a custom show to name it: past every id there is)
+    // (and past every id a custom show names, though its slide is gone)
+    let next = 0;
+    for (const x of split) for (const y of x) next = Math.max(next, y.id ?? 0);
+    for (const c of settings.customShows) for (const id of c.slides) if (Number.isFinite(id)) next = Math.max(next, id);
+    next++;
+    for (const x of split) if (x.length > 1) for (const y of x) if (y.id === undefined) y.id = next++;
+    const byId = new Map<number, number>();
+    deck.slides.forEach((s, i) => { if (s.id !== undefined) byId.set(s.id, i); });
+    out = {
+      ...out,
+      customShows: settings.customShows.map((c) => ({ ...c, slides: c.slides.flatMap((id) => { const i = byId.get(id); return i === undefined ? [id] : split[i].map((y) => y.id!).filter((v) => v !== undefined); }) })),
+    };
+  }
+  return { ...deck, slides: split.flat(), ...(sections ? { sections } : {}), ...(out ? { settings: out } : {}) };
 }
 
 /**

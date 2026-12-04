@@ -40,6 +40,30 @@ describe('pictures cropped in Excel', () => {
     expect(dr).toContain('<a:srcRect l="10000" t="5000" r="20000" b="25000"/>');
   });
 
+  it('opens, prints and saves a crop that leaves half a percent of the width', async () => {
+    const { book } = await readXlsx(await excelCropped('<a:srcRect l="99500" b="99000"/>'));
+    const o = book.sheet.objects[0];
+    expect(o.crop).toEqual({ l: 0.995, t: 0, r: 0, b: 0.99 });
+    const svg = new DOMParser().parseFromString(objectSvg(o), 'image/svg+xml');
+    const img = svg.getElementsByTagName('image')[0];
+    expect(img.parentElement?.getAttribute('overflow')).toBe('hidden');
+    expect(Number(img.getAttribute('width'))).toBeCloseTo(o.w * 200, 2);
+    expect(Number(img.getAttribute('height'))).toBeCloseTo(o.h * 100, 2);
+    const dr = strFromU8(unzipSync(await writeXlsx(book, pictures))['xl/drawings/drawing1.xml']);
+    expect(dr).toContain('<a:srcRect l="99500" t="0" r="0" b="99000"/>');
+  });
+
+  it('keeps a crop that leaves a tenth of a percent, and drops one that leaves less', async () => {
+    const { book: kept } = await readXlsx(await excelCropped('<a:srcRect l="99900"/>'));
+    expect(pictureCrop(kept.sheet.objects[0])).toEqual({ l: 0.999, t: 0, r: 0, b: 0 });
+    // (l="99999" keeps a thousandth of a percent: drawn, it would be the picture 100,000 times its size)
+    const { book } = await readXlsx(await excelCropped('<a:srcRect l="99999"/>'));
+    const o = book.sheet.objects[0];
+    expect(pictureCrop(o)).toBeNull();
+    const img = new DOMParser().parseFromString(objectSvg(o), 'image/svg+xml').getElementsByTagName('image')[0];
+    expect(Number(img.getAttribute('width'))).toBeCloseTo(o.w, 2);
+  });
+
   it('keep the valid sides of a crop whose other side is not a finite number', async () => {
     // 1e309 is past the largest double, so Number() gives Infinity
     const { book } = await readXlsx(await excelCropped('<a:srcRect l="1e309" t="10000"/>'));
@@ -98,6 +122,39 @@ describe('pictures cropped in Excel', () => {
     expect(box.getAttribute('overflow')).toBe('hidden');
   });
 
+  // A negative srcRect side is an inset: the picture sits that far inside its box, the space
+  // between left empty (ECMA-376 Part 1, 20.1.8.55 srcRect; its a:ST_Percentage values,
+  // 20.1.10.40, may be negative).
+  it('are read with an inset (a negative side), printed inset and saved back with it', async () => {
+    const { book } = await readXlsx(await excelCropped('<a:srcRect l="-10000" r="-10000"/>'));
+    const o = book.sheet.objects[0];
+    expect(o.crop).toEqual({ l: -0.1, t: 0, r: -0.1, b: 0 });
+    // 120% of the picture across the box: the picture is 1/1.2 of the box wide, a tenth of that in
+    const img = new DOMParser().parseFromString(objectSvg(o), 'image/svg+xml').getElementsByTagName('image')[0];
+    expect(Number(img.getAttribute('width'))).toBeCloseTo(o.w / 1.2, 1);
+    expect(Number(img.getAttribute('x'))).toBeCloseTo(o.w / 12, 1);
+    const dr = strFromU8(unzipSync(await writeXlsx(book, pictures))['xl/drawings/drawing1.xml']);
+    expect(dr).toContain('<a:srcRect l="-10000" t="0" r="-10000" b="0"/>');
+  });
+
+  it('drop the crop across an axis with a side past the whole picture, so it is never moved out of sight', async () => {
+    // l = 50 cuts fifty pictures' widths; with r = -49.5 half a width is kept, fifty widths off the box
+    expect(pictureCrop(pic({ crop: { l: 50, t: 0.1, r: -49.5, b: 0 } }))).toEqual({ l: 0, t: 0.1, r: 0, b: 0 });
+    expect(pictureCrop(pic({ crop: { l: 50, t: 0, r: -49.5, b: 0 } }))).toBeNull();
+    const { book } = await readXlsx(await excelCropped('<a:srcRect l="5000000" r="-4950000"/>'));
+    const o = book.sheet.objects[0];
+    expect(o.crop).toBeUndefined();
+    const img = new DOMParser().parseFromString(objectSvg(o), 'image/svg+xml').getElementsByTagName('image')[0];
+    expect(img.getAttribute('x')).toBe('0');
+    expect(Number(img.getAttribute('width'))).toBe(o.w);
+  });
+
+  it('are read with a crop written with percent signs', async () => {
+    // a:ST_Percentage may also be written as "10%" (ECMA-376 Part 1, 20.1.10.40; Strict files)
+    const { book } = await readXlsx(await excelCropped('<a:srcRect l="10%" b="25%"/>'));
+    expect(book.sheet.objects[0].crop).toEqual({ l: 0.1, t: 0, r: 0, b: 0.25 });
+  });
+
   describe('on the sheet', () => {
     afterEach(() => { vi.restoreAllMocks(); });
 
@@ -125,6 +182,29 @@ describe('pictures cropped in Excel', () => {
       calls.length = 0;
       view.paintObject(ctx, pic({ w: 120, h: 80 }), 2);
       expect(calls).toEqual([[0, 0, 240, 160]]);
+      root.remove();
+      vi.unstubAllGlobals();
+    });
+
+    it('draw a picture inset where a side is negative, leaving that part of the box empty', () => {
+      vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+      vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+      vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(400);
+      vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(200);
+      const quiet = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 10 }) : () => undefined), set: () => true });
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => quiet as never);
+      const host = new Proxy({} as Partial<SheetViewHost>, { get: () => () => false }) as SheetViewHost;
+      const root = document.createElement('div');
+      document.body.append(root);
+      const view = new SheetView(root, host);
+      const calls: unknown[][] = [];
+      const ctx = new Proxy({}, { get: (_t, k) => (k === 'drawImage' ? (...a: unknown[]) => calls.push(a.slice(1)) : () => undefined), set: () => true }) as unknown as CanvasRenderingContext2D;
+      // inset a tenth on the left, a quarter cut from the right: 85% of the picture across the box,
+      // so the three quarters kept fill 0.75/0.85 of the 120 px, starting 0.1/0.85 of it in
+      view.paintObject(ctx, pic({ w: 120, h: 80, crop: { l: -0.1, t: 0, r: 0.25, b: 0 } }), 1);
+      expect(calls).toHaveLength(1);
+      const got = (calls[0] as number[]).map((v) => Math.round(v * 1000) / 1000);
+      expect(got).toEqual([0, 0, 300, 200, Math.round((0.1 / 0.85) * 120 * 1000) / 1000, 0, Math.round((0.75 / 0.85) * 120 * 1000) / 1000, 80]);
       root.remove();
       vi.unstubAllGlobals();
     });

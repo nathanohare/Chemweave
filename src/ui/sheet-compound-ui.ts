@@ -6,7 +6,7 @@
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
-import { colName, cellName, keyOf, rowOf, colOf, sameRange } from '../sheet/refs';
+import { colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
 import { isError } from '../sheet/values';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
 import { pubchemCard, PubChemError } from '../chem/pubchem';
@@ -60,24 +60,42 @@ export class SheetCompounds {
     const v = this.view, s = v.sheet!;
     const R = s.clip(v.sel.range) ?? v.sel.range;
     const out: ReturnType<SheetCompounds['targets']> = [];
-    for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
-      for (let c = R.c1; c <= Math.min(R.c2, s.lastCol); c++) {
-        const cell = s.cell(r, c);
-        if (s.hiddenRows.has(r)) continue;
-        if (onlyCards) {
-          if (cell?.compound) out.push({ r, c, q: { cid: cell.compound.cid }, shown: cell.compound.name, was: undefined });
-          continue;
-        }
-        if (cell?.structure) {
-          const m = s.wb.chem?.structure(cell.structure);
-          if (m && !isError(m)) out.push({ r, c, q: { smiles: m.smiles }, shown: s.shownText(r, c) || m.formula, was: undefined, sid: cell.structure.id });
-          continue;
-        }
-        const val = s.values.get(keyOf(r, c));
-        if (typeof val === 'string' && val.trim() && !cell?.input?.startsWith('=')) out.push({ r, c, q: { name: val.trim() }, shown: val.trim(), was: val });
+    for (const k of this.cellsIn({ ...R, r2: Math.min(R.r2, s.lastRow), c2: Math.min(R.c2, s.lastCol) })) {
+      const r = rowOf(k), c = colOf(k);
+      const cell = s.cell(r, c);
+      if (s.hiddenRows.has(r)) continue;
+      if (onlyCards) {
+        if (cell?.compound) out.push({ r, c, q: { cid: cell.compound.cid }, shown: cell.compound.name, was: undefined });
+        continue;
       }
+      if (cell?.structure) {
+        const m = s.wb.chem?.structure(cell.structure);
+        if (m && !isError(m)) out.push({ r, c, q: { smiles: m.smiles }, shown: s.shownText(r, c) || m.formula, was: undefined, sid: cell.structure.id });
+        continue;
+      }
+      const val = s.values.get(keyOf(r, c));
+      if (typeof val === 'string' && val.trim() && !cell?.input?.startsWith('=')) out.push({ r, c, q: { name: val.trim() }, shown: val.trim(), was: val });
     }
     return out;
+  }
+
+  /**
+   * The cells of a block that hold something (a value or a cell of their own), row by row. A block
+   * far bigger than what is in use is read from what is in use, not cell by cell.
+   */
+  private cellsIn(R: Range): number[] {
+    const s = this.view.sheet!;
+    if (R.r2 < R.r1 || R.c2 < R.c1) return [];
+    const used = s.cells.size + s.values.size;
+    const all: number[] = [];
+    if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) <= used * 2) {
+      for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) all.push(keyOf(r, c));
+      return all;
+    }
+    const keys = new Set<number>();
+    for (const k of s.cells.keys()) if (inRange(R, rowOf(k), colOf(k))) keys.add(k);
+    for (const k of s.values.keys()) if (inRange(R, rowOf(k), colOf(k))) keys.add(k);
+    return [...keys].sort((a, b) => a - b);
   }
 
   /** Turn the cells picked into compounds (a header, a word over the names that PubChem doesn't know, is left as it is). */
@@ -172,6 +190,7 @@ export class SheetCompounds {
     const head = r1 > 0 && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
     let used = false;
     for (let row = head >= 0 ? head : r1; row <= r2; row++) if (s.cell(row, col)?.input || s.cell(row, col)?.structure) used = true;
+    if (used && s.insertLosesData('col', col, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit(`Insert ${field}`, (sh) => {
       if (used) sh.insertCols(col, 1);
       if (head >= 0) sh.setInput(head, col, field);

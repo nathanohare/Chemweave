@@ -13,8 +13,8 @@
 // rather than hang without the fix), and the new ones a millisecond or so.
 
 import { describe, it, expect } from 'vitest';
-import { criterion, wildcardRegex, MAX_WILDCARD_STARS, WildcardTooLong } from '../src/sheet/fn-criteria';
-import { criterionTest, findPattern, replaceIn } from '../src/sheet/data-tools';
+import { criterion, wildcardFinder, wildcardRegex, MAX_WILDCARD_STARS, WildcardTooLong } from '../src/sheet/fn-criteria';
+import { criterionTest, findCells, findPattern, replaceCell, replaceIn } from '../src/sheet/data-tools';
 import { Workbook } from '../src/sheet/workbook';
 import { SheetData } from '../src/ui/sheet-data-ui';
 import type { SheetView } from '../src/ui/sheet-view';
@@ -150,6 +150,65 @@ describe('wildcards with many stars', () => {
   });
 });
 
+// A cell holds at most 32,767 characters (Microsoft Support, "Excel specifications and limits").
+// Looking for a pattern with a * anywhere in such a cell tried every starting place, each running
+// to the end of the text: about half a second a cell for "a*b" in 32,767 a's, so Find, Replace All
+// or SEARCH over a few such cells took seconds. Each check below has 8 cells: seconds before, a
+// few milliseconds now.
+describe('a pattern with a * in long cells', () => {
+  const long = 'a'.repeat(32767);
+  const CELLS = 8;
+  function sheet() {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheets[0];
+    wb.edit('t', () => { for (let r = 0; r < CELLS; r++) s.setInput(r, 0, r === CELLS - 1 ? long.slice(1) + 'b' : long); });
+    return s;
+  }
+
+  it('Find answers at once', () => {
+    const s = sheet();
+    let hits: { r: number; c: number }[] = [];
+    const ms = timed(() => { hits = findCells(s, { text: 'a*b' }); });
+    expect(hits).toEqual([{ r: CELLS - 1, c: 0 }]);
+    expect(ms).toBeLessThan(SLOW);
+  });
+
+  it('Replace All answers at once, and replaces as before', () => {
+    const s = sheet();
+    let changed: boolean[] = [];
+    const ms = timed(() => { changed = Array.from({ length: CELLS }, (_, r) => replaceCell(s, r, 0, { text: 'a*b' }, 'x')); });
+    expect(changed).toEqual([...Array(CELLS - 1).fill(false), true]);
+    expect(s.cell(CELLS - 1, 0)?.input).toBe('x');
+    const t = timed(() => { for (let r = 0; r < CELLS; r++) expect(replaceIn(long, { text: 'b*a' }, 'x')).toBe(long); });
+    expect(t).toBeLessThan(SLOW);
+    // a match in the middle of a long text: the start is found at once, and Replace takes the * to
+    // the last b (a regex trying each later starting place after it took about a second a cell)
+    const mid = 'a'.repeat(32000) + 'b' + 'a'.repeat(32000);
+    let out = '';
+    const u = timed(() => { for (let r = 0; r < CELLS; r++) out = replaceIn(mid, { text: 'a*b' }, 'x'); });
+    expect(out).toBe('x' + 'a'.repeat(32000));
+    expect(u).toBeLessThan(SLOW);
+    expect(ms).toBeLessThan(SLOW);
+  });
+
+  it('SEARCH answers at once, and gives the place', () => {
+    let got: unknown[] = [];
+    const formulas = Array.from({ length: CELLS }, (_, i) => (i === 0 ? '=SEARCH("a?*b",A1,3)' : '=SEARCH("a*b",A2)'));
+    const ms = timed(() => { got = calc(formulas, { A1: long.slice(1) + 'b', A2: long }); });
+    expect(got[0]).toBe(3);
+    for (const v of got.slice(1)) expect(code(v)).toBe('#VALUE!');
+    expect(ms).toBeLessThan(SLOW);
+  });
+
+  it('finds the same place and end as the plain reading', () => {
+    expect(wildcardFinder('b*a?').find('xxbyyaz')).toEqual({ index: 2, end: 7 });
+    expect(wildcardFinder('b*a', { greedy: true }).find('bab a')).toEqual({ index: 0, end: 5 });
+    expect(wildcardFinder('b*a').find('bab a', 1)).toEqual({ index: 2, end: 5 });
+    expect(wildcardFinder('B*A', { matchCase: true }).find('bab a')).toBeNull();
+    expect(wildcardFinder('ab').find('xaBy')).toEqual({ index: 1, end: 3 });
+  });
+});
+
 describe('wildcards still match as before', () => {
   // every pattern of up to 5 of a b * ? ~, on every text of up to 4 of a b A B * ? ~ (fewer for the slow checks)
   const words = (alphabet: string, max: number) => {
@@ -158,6 +217,7 @@ describe('wildcards still match as before', () => {
     return out;
   };
   const patterns = words('ab*?~', 5).filter((p) => p !== '');
+  // (every pair is tried: a few seconds here, more on a busy CI runner, past the 5-second default)
   const texts = words('aAb*?~', 3).concat(['abab', 'AbbA', 'a*b?', '~~a', 'baab']);
 
   it('matches the same whole texts as the plain reading, on every short pattern and text', () => {
@@ -169,8 +229,9 @@ describe('wildcards still match as before', () => {
         if (re.test(t) !== want || fp.test(t) !== want) throw new Error(`pattern ${JSON.stringify(p)} on ${JSON.stringify(t)}: want ${want}`);
       }
     }
-  });
+  }, 30_000);
 
+  // (every short pattern on every short text: about 3.5 s on a fast computer, so its own time limit)
   it('finds the same place anywhere in the text, on every short pattern and text', () => {
     for (const p of patterns) {
       const re = wildcardRegex(p, false);
@@ -178,9 +239,18 @@ describe('wildcards still match as before', () => {
       for (const t of texts) {
         const want = refIndex(p, t);
         if (re.exec(t)?.index !== want || fp.test(t) !== (want !== undefined)) throw new Error(`pattern ${JSON.stringify(p)} in ${JSON.stringify(t)}: want ${want}`);
+        // and wildcardFinder (SEARCH, Find, Replace) at the same place, ending where each * taken
+        // as short (lazy) or as long (greedy) as it can ends
+        const lazy = wildcardFinder(p).find(t), greedy = wildcardFinder(p, { greedy: true }).find(t);
+        const toks = tokens(p);
+        const lazyEnd = want === undefined ? undefined : matchEnd(toks, t, 0, want, false, false);
+        const greedyEnd = want === undefined ? undefined : matchEnd(toks, t, 0, want, true, false);
+        if (lazy?.index !== want || greedy?.index !== want || lazy?.end !== lazyEnd || greedy?.end !== greedyEnd) {
+          throw new Error(`wildcardFinder ${JSON.stringify(p)} in ${JSON.stringify(t)}: want ${want}..${lazyEnd} (lazy), ..${greedyEnd} (greedy)`);
+        }
       }
     }
-  });
+  }, 30_000);
 
   it('replaces the same characters as before, on random patterns and texts', () => {
     for (let n = 0; n < 3000; n++) {

@@ -178,7 +178,8 @@ export interface DocxModel {
    * of the table as written (native-print.ts: in files with one, used only while the text also
    * looks the same).
    */
-  tables: Record<number, { table: TableData; text: string; pr?: string }>;
+  /** `shd`: its cells' shading was written as Word's (files saved before that kept it only here). */
+  tables: Record<number, { table: TableData; text: string; pr?: string; shd?: boolean }>;
   /** The document's references and citation style (citations are ADDIN fields naming them). */
   references?: Reference[];
   /** The SI project the document is linked to (its compounds' IDs and labels are SI_FIELD fields). */
