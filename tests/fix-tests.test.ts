@@ -115,6 +115,12 @@ describe('reading the Fix tests section', () => {
     expect(r.entries).toEqual([{ n: 1, refs: ['tests/a.test.ts > x'], reason: null }]);
   });
 
+  it('strips nested comments, and an unclosed comment hides the rest, as GitHub shows the description', () => {
+    const r = parseFixTests('## Fix tests\n<!<!-- -->-- 1. tests/hidden.test.ts > x -->\n1. tests/a.test.ts > x\n');
+    expect(r.entries).toEqual([{ n: 1, refs: ['tests/a.test.ts > x'], reason: null }]);
+    expect(parseFixTests('<!-- never closed\n## Fix tests\n1. tests/a.test.ts > x\n').found).toBe(false);
+  });
+
   it('a name with a semicolon stays whole; no section or a blank one is not found', () => {
     expect(parseFixTests(body('1. tests/a.test.ts > a; b')).entries[0].refs).toEqual(['tests/a.test.ts > a; b']);
     expect(parseFixTests('nothing here')).toEqual({ found: false, entries: [], errors: [] });

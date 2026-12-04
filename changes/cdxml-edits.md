@@ -1,0 +1,3 @@
+Fixed: Canvas: raising or lowering letters in a label of an opened ChemDraw file (a superscript or subscript made by hand) is now saved back into the file. Bold, italic and underline set on single characters of a label, and a new label color, are saved too, and the label's own fonts, sizes and colors in the file stay as they were.
+Fixed: Canvas: a label with every character raised or lowered no longer gets a broken box when saved, and a label typed to run left keeps its raised or lowered characters on the right letters.
+Under the hood: tests check that label direction, caption justification, raised and lowered text, curve handles and text added to a shape of an opened ChemDraw file (CDXML and CDX) are written back.

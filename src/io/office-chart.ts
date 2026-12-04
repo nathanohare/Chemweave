@@ -4,12 +4,12 @@
 // puts the numbers it cached back into cells.
 
 import { Package, PackageReader, kids, NS, REL } from './ooxml';
-import { applyColorMods } from './dml-color';
+import { applyColorMods, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
-import { chartPrint, chartPrintXml } from './native-print';
+import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
 
 export { CT_CHART, REL_CHART, CX_NS };
 export const C_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
@@ -96,7 +96,7 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null): { box: ChartBox; partial: boolean; print: string } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string> } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -107,9 +107,21 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   const got = readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, w * PX_PER_PT, h * PX_PER_PT, newChartId());
   if (!got) return null;
   // (the print is of what the file says: the theme's colours below are only for showing it)
-  const print = chartPrint(got.chart);
-  if (theme) themeLook(got.chart, theme);
-  return { box: boxFromCaches(got.chart, cachesOf(doc)), partial: got.partial, print };
+  const print = chartPrint(got.chart), legacyPrint = legacyChartPrint(got.chart);
+  // (the chart's own color map, c:clrMapOvr in its chart space, wins over its slide's)
+  const own = chartColorMap(doc);
+  const map = own ? { ...clrMap, ...own } : clrMap;
+  if (theme) themeLook(got.chart, theme, map);
+  return { box: boxFromCaches(got.chart, cachesOf(doc)), partial: got.partial, print, legacyPrint, clrMap: map };
+}
+
+/** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */
+function chartColorMap(doc: Document): Record<string, string> | undefined {
+  const o = kids(kids(doc.documentElement, 'clrMapOvr')[0] ?? null, 'overrideClrMapping')[0];
+  if (!o) return undefined;
+  const map: Record<string, string> = {};
+  for (const a of Array.from(o.attributes)) if (!a.name.includes(':') && a.name !== 'xmlns') map[a.name] = a.value;
+  return Object.keys(map).length ? map : undefined;
 }
 
 /** A theme colour's name as a chart uses it (text and background) to the theme's own (dark 1, light 1…). */
@@ -118,11 +130,11 @@ const CHART_CLR_MAP: Record<string, string> = { tx1: 'dk1', bg1: 'lt1', tx2: 'dk
 /**
  * A chart from a Word or PowerPoint file shown in that file's theme (`theme`: its colours, hex
  * without #; text and background as tx1 and bg1 on dark 1 and light 1, not a master's own
- * mapping): series without a colour of their own take its accents, as Office gives them, and a
+ * mapping, unless `clrMap` is the slide's own: a dark variant's): series without a colour of their own take its accents, as Office gives them, and a
  * series in a theme colour (accent2 made darker) shows that colour (office sampler F-V-05). Those
  * are saved as the theme's colours (schemeClr), so the file still follows its theme.
  */
-export function themeLook(chart: Chart, theme: Record<string, string>): void {
+export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
   const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[`accent${i}`]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
   if (accents.length === 6) chart.themePalette = accents.map((c) => `#${c.toLowerCase()}`);
   // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
@@ -130,7 +142,7 @@ export function themeLook(chart: Chart, theme: Record<string, string>): void {
   for (const s of chart.series) {
     if (s.color || !s.scheme) continue;
     const name = /^<a:schemeClr val="([^"]+)"/.exec(s.scheme)?.[1];
-    const hex = name ? theme[CHART_CLR_MAP[name] ?? name] : undefined;
+    const hex = name ? themeColorHex(theme, name, clrMap, CHART_CLR_MAP) : undefined;
     if (!hex) continue;
     // (its changes, as written: <a:lumMod val="75000"/>…)
     const mods = [...s.scheme.slice(s.scheme.indexOf('>') + 1).matchAll(/<a:(\w+)(?: val="([^"]*)")?\/>/g)]
@@ -144,11 +156,11 @@ export function themeLook(chart: Chart, theme: Record<string, string>): void {
  * another): its theme colours worked out again from `theme`, if it had any (a chart made here,
  * in its own palette, is left as it is).
  */
-export function rethemed(chart: Chart, theme: Record<string, string> | null | undefined): void {
+export function rethemed(chart: Chart, theme: Record<string, string> | null | undefined, clrMap?: Record<string, string>): void {
   if (!chart.themePalette && !chart.series.some((s) => s.themeColor)) return;
   delete chart.themePalette;
   for (const s of chart.series) delete s.themeColor;
-  if (theme) themeLook(chart, theme);
+  if (theme) themeLook(chart, theme, clrMap);
 }
 
 /** A Word or PowerPoint file's theme colours (accent1…, dk1…, hex without #), from the theme part `from` relates to; null without one. */

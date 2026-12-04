@@ -6,7 +6,7 @@ import type { SheetView } from './sheet-view';
 import type { SheetCharts } from './sheet-chart-ui';
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
-import { refText, CHART_NAMES, ChartKind, hasLevels } from '../sheet/chart';
+import { refText, CHART_NAMES, ChartKind, hasLevels, isXY } from '../sheet/chart';
 import {
   Dashboard, Tile, TileKind, Source, Aggregate, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
   AGGREGATE_NAMES, TILE_NAMES, resolveSource, sourceKey, sourceName, columnOf, newTileId, freeSpot, chartOfColumns,
@@ -151,7 +151,7 @@ export class DashboardUi {
         const chart = chartOfColumns(res, got.kind as ChartKind, got.x || undefined, ys, newTileId());
         const xc = columnOf(res, got.x);
         const repeats = xc !== null && new Set(res.rows.map((r) => res.sheet.shownText(r, xc))).size < res.rows.length;
-        const group = got.group === 'auto' ? (repeats && chart.kind !== 'scatter' ? 'average' : undefined) : (got.group as Aggregate) || undefined;
+        const group = got.group === 'auto' ? (repeats && !isXY(chart.kind) ? 'average' : undefined) : (got.group as Aggregate) || undefined;
         if (group && chart.kind !== 'pie') chart.y = { ...chart.y, title: `${AGGREGATE_NAMES[group]}${group === 'count' ? '' : ` ${ys.length === 1 ? ys[0] : ''}`}`.trim() };
         this.add({ ...base, kind: 'chart', chart, ...(group ? { group } : {}) });
         return;
@@ -346,7 +346,7 @@ export class DashboardUi {
         this.bindChart(t.id);
         // the tile sets the chart's size, background and border, so those rows go
         const tileSets = new Set(['Size', 'Background', 'Border']);
-        if (!hasLevels(t.chart.kind) && t.chart.kind !== 'scatter') {
+        if (!hasLevels(t.chart.kind) && !isXY(t.chart.kind)) {
           const same = row('Same labels', select([['', 'One bar or point per row'], ...(['average', 'sum', 'count', 'median', 'min', 'max'] as Aggregate[]).map((a): [string, string] => [a, `${AGGREGATE_NAMES[a]} of each`])], t.group ?? '', (v) => this.update(t.id, { group: (v as Aggregate) || undefined } as Partial<ChartTile>, 'Combine Rows')));
           if (t.group === 'average' || t.group === 'median') addInfo(same.firstElementChild, 'Turn on error bars to show the standard deviation of each label.');
           out.push(same);

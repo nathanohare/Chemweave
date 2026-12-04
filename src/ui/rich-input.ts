@@ -84,6 +84,18 @@ export class RichInput {
     this.remember();
   }
 
+  /** New text with each character's look given (a change the box works out itself, such as indenting lines), as one step of its Undo. */
+  setValueLooks(v: string, looks: RunLook[]): void {
+    if (looks.length !== v.length) { this.value = v; return; }
+    this.looks = looks.map(cleanLook);
+    this.text = v;
+    this.typing = null;
+    const end = Math.min(this.sel.end, v.length);
+    this.render();
+    this.sel = { start: Math.min(this.sel.start, end), end };
+    this.remember();
+  }
+
   get hidden(): boolean { return this.el.hidden; }
   set hidden(h: boolean) { this.el.hidden = h; }
   get style(): CSSStyleDeclaration { return this.el.style; }

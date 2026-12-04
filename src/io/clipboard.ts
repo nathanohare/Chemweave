@@ -14,15 +14,14 @@
 // page's clipboard gets a PNG (and the drawing in a web format where the browser takes one),
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
-import { startsAsCdxml } from './cdxml-sniff';
+import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
 import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
-import { frameMembers } from '../editor/frames';
-import { pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
+import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Doc, applyBase, type MorphStep, type TableData } from '../model';
+import { Doc, enhancedGroupsFor, type MorphStep, type TableData } from '../model';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { readCdxml } from './cdxml';
@@ -33,12 +32,15 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
-import { recordPicture, pictureEmf, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib } from '../render/picture';
+import { recordPicture, pictureEmf, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg } from './picture-drawing';
-import { imageSize, fromDataUrl } from '../render/images';
+import { embedDrawingOf } from './picture-embed';
+import { extractDrawing } from './extract-drawing';
+export { extractDrawing };
+import { croppedPixels, imageSize, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
@@ -72,93 +74,6 @@ export const nativeClipboard = isTauri() && /Windows/i.test(navigator.userAgent)
 
 // ---------------------------------------------------------------- copying part of a drawing
 
-/** The selected things (everything when `sel` is null) as a drawing of their own. */
-export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
-  if (sel) sel = withFrameMembers(doc, sel);
-  const out = new Doc();
-  out.style = { ...doc.style };
-  out.background = doc.background;
-  const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
-  const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
-  // a selected bond brings its atoms, and selected atoms bring the bonds between them
-  for (const id of bonds) {
-    const b = doc.bonds.get(id);
-    if (b) { atoms.add(b.a1); atoms.add(b.a2); }
-  }
-  // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
-  for (const id of [...atoms]) for (const m of doc.atoms.get(id)?.multi ?? []) atoms.add(m);
-  if (sel) for (const id of [...atoms]) for (const c of doc.centresOf.get(id) ?? []) {
-    const ca = doc.atoms.get(c);
-    if (ca?.multi?.every((m) => atoms.has(m)) && doc.neighbors(c).some((n) => atoms.has(n.id))) atoms.add(c);
-  }
-  if (sel) for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
-  let maxId = 0;
-  const seen = (id: number) => { if (id > maxId) maxId = id; };
-  out.bulk(() => {
-    for (const id of atoms) {
-      const a = doc.atoms.get(id);
-      if (!a) continue;
-      const copy = structuredClone(a);
-      if (copy.multi) copy.multi = copy.multi.filter((m) => atoms.has(m));
-      // (a variable attachment's ring, copied only with its ring; review F108)
-      if (copy.ringOf) { copy.ringOf = copy.ringOf.filter((m) => atoms.has(m)); if (copy.ringOf.length < 3) delete copy.ringOf; }
-      // (a turn step's pairing, with the pairs whose atoms are both copied)
-      if (copy.turnMorph) { const m = turnMorphFor(copy.turnMorph, (x) => (atoms.has(x) ? x : undefined)); if (m) copy.turnMorph = m; else delete copy.turnMorph; }
-      out.addAtom(a.x, a.y, a.z, copy);
-      seen(id);
-    }
-    for (const id of bonds) {
-      const b = doc.bonds.get(id);
-      if (b && out.atoms.has(b.a1) && out.atoms.has(b.a2)) { out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b)); seen(id); }
-    }
-    for (const id of sel ? sel.captions : doc.captions.keys()) {
-      const c = doc.captions.get(id);
-      if (!c) continue;
-      const copy = structuredClone(c);
-      if (copy.ph) {
-        // a slide's title or text becomes plain text, formatted as it looked on the slide
-        copy.runs = applyBase(copy.runs, doc.textStyles?.[copy.ph]);
-        delete copy.ph;
-        delete copy.boxH;
-      }
-      out.addCaption(copy);
-      seen(id);
-    }
-    for (const id of sel ? sel.arrows : doc.arrows.keys()) {
-      const r = doc.arrows.get(id);
-      if (r) { out.addArrow(structuredClone(r)); seen(id); }
-    }
-    // ring fills come along with their rings, picked or not
-    const shapes = new Set<number>(sel ? sel.shapes : doc.shapes.keys());
-    if (sel) for (const s of doc.shapes.values()) if (s.kind === 'ring' && s.ring?.length && s.ring.every((a) => atoms.has(a))) shapes.add(s.id);
-    for (const id of shapes) {
-      const s = doc.shapes.get(id);
-      // a placeholder for a picture from ChemDraw has no picture in it to copy
-      if (!s || s.picture) continue;
-      const copy = structuredClone(s);
-      // a ring fill copied without its ring keeps the ring's shape, where the atoms were
-      if (copy.kind === 'ring' && copy.ring && !copy.ring.every((a) => atoms.has(a))) {
-        copy.poly = copy.ring.every((a) => doc.atoms.has(a)) ? copy.ring.map((a) => { const at = doc.atoms.get(a)!; return { x: at.x, y: at.y }; }) : copy.poly;
-        delete copy.ring;
-      }
-      out.addShape(copy);
-      seen(id);
-    }
-  });
-  out.reserveIds(maxId);
-  // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
-  // they name: the CDXML writer points them at what is copied. A copy of part of the drawing takes
-  // only those naming something copied (ids stay the same in the copy)
-  const copied = (key: string) => {
-    const bare = key.startsWith('frag:') ? key.slice(5) : key;
-    const id = Number(bare.slice(1));
-    const m = ({ a: out.atoms, b: out.bonds, c: out.captions, r: out.arrows, s: out.shapes } as Record<string, Map<number, unknown>>)[bare[0]];
-    return !!m?.has(id);
-  };
-  out.kept = structuredClone(sel ? doc.kept.filter((k) => Object.values(k.refs).some(copied)) : doc.kept);
-  return out;
-}
-
 /**
  * The selected things a copy can't carry: stand-ins for pictures from a ChemDraw file that this
  * program can't show (the picture itself stays in the file). Cut leaves these where they are
@@ -166,24 +81,6 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
  */
 export function notCopied(doc: Doc, sel: Selection): number[] {
   return [...sel.shapes].filter((id) => !!doc.shapes.get(id)?.picture);
-}
-
-/**
- * A selection with what its frames hold: an energy diagram (or any framed group) picked by its
- * frame copies as the diagram, not as its invisible frame alone.
- */
-function withFrameMembers(doc: Doc, sel: Selection): Selection {
-  if (![...sel.shapes].some((id) => doc.shapes.get(id)?.frame)) return sel;
-  const out: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
-  const todo = [...sel.shapes];
-  while (todo.length) {
-    const f = doc.shapes.get(todo.pop()!)?.frame;
-    if (!f) continue;
-    const m = frameMembers(doc, f);
-    for (const k of ['atoms', 'bonds', 'captions', 'arrows'] as const) for (const id of m[k]) out[k].add(id);
-    for (const id of m.shapes) if (!out.shapes.has(id)) { out.shapes.add(id); todo.push(id); }
-  }
-  return out;
 }
 
 /** True when a drawing has nothing in it. */
@@ -202,7 +99,7 @@ export function soleTable(doc: Doc): TableData | null {
  * Add everything in `src` to `doc` as one undoable step, centred on `center`, and return the
  * new things (to select them).
  */
-export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'): Selection {
+export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', keepGroups = false): Selection {
   const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
   const b = src.bounds();
   if (!b) return sel;
@@ -212,8 +109,13 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste'):
   doc.edit(label, () => {
     // (multicentre points after the atoms they stand for, so they can point at the new ones)
     const atoms = [...src.atoms.values()];
+    // an AND or OR group numbered as one the drawing has already goes to a free number: a pasted
+    // copy of a racemate drawn &1 is a mixture of its own, not one with the &1 already there
+    // (`keepGroups`: the person chose to keep the numbers, askStereoGroups)
+    const groups = keepGroups ? (_t: 'and' | 'or', g: number) => g : enhancedGroupsFor(doc, atoms.map((a) => a.enhStereo));
     for (const a of [...atoms.filter((x) => !x.multi), ...atoms.filter((x) => x.multi)]) {
       const { id, ...rest } = structuredClone(a);
+      if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo = { ...rest.enhStereo, group: groups(rest.enhStereo.type, rest.enhStereo.group ?? 1) };
       if (rest.multi) {
         rest.multi = rest.multi.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);
         if (rest.multi.length < 2) continue;
@@ -394,6 +296,24 @@ let lastCopy: string | null = null;
  */
 let lastPart: Doc | null = null;
 
+/** Which copy made here the last one was (one more each time a drawing is copied), and the drawings read back from it. */
+let copyStamp = 0;
+const ownRead = new WeakMap<Doc, number>();
+/** The last drawing copied as the NATIVE_FORMAT's text (what the desktop and web clipboards read back first). */
+let lastNative: string | null = null;
+
+/** A drawing read from the clipboard's text: marked as the last copy made here when that text is the one written for it (the CDXML or the whole drawing). */
+export function markIfLastCopy(text: string, d: Doc): Doc {
+  if ((lastCopy !== null && text === lastCopy) || (lastNative !== null && text === lastNative)) ownRead.set(d, copyStamp);
+  return d;
+}
+
+/** The number of the last drawing copied here (for telling, on a paste, that it is still what the clipboard holds). */
+export const lastCopyStamp = (): number => copyStamp;
+
+/** The copy a pasted drawing is, when it is the last drawing copied here read back: its number (see lastCopyStamp), else 0. */
+export const ownCopyStamp = (d: Doc): number => ownRead.get(d) ?? 0;
+
 /**
  * Our own drawing on the clipboard: when it is the copy made here last, that drawing itself (a
  * fresh copy of it, so it can be pasted again), else the drawing read from its CDXML (a copy made
@@ -406,6 +326,7 @@ export function ownDrawing(cdxml: string): Doc {
     d.background = lastPart.background;
     d.restoreContents(lastPart.contents());
     d.kept = structuredClone(lastPart.kept);
+    ownRead.set(d, copyStamp);
     return d;
   }
   return readCdxml(cdxml).doc;
@@ -440,7 +361,7 @@ export function nativeDrawing(text: string): Doc | null {
     // (the kept ChemDraw objects: text and names as text, anything else left out)
     if (Array.isArray(j.kept)) d.kept = j.kept.filter((k): k is Doc['kept'][number] => !!k && typeof k === 'object' && typeof k.xml === 'string'
       && !!k.refs && typeof k.refs === 'object' && !Array.isArray(k.refs) && Object.values(k.refs as object).every((v) => typeof v === 'string'));
-    return d;
+    return markIfLastCopy(text, d);
   } catch {
     return null;
   }
@@ -471,11 +392,11 @@ export function setPasteFallback(d: Doc, get: () => Promise<Doc | null>): void {
  * drawing read from our whole-drawing format, the CDXML copied beside it is pasted instead
  * (`prepare` fits it first), with a note. The error when nothing could be pasted.
  */
-export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void): Promise<{ sel: Selection; note?: string } | { error: string }> {
+export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void, keepGroups = false): Promise<{ sel: Selection; note?: string } | { error: string }> {
   const put = (d: Doc): Selection => {
     doc.begin('Paste');
     try {
-      const sel = insertDrawing(doc, d, at());
+      const sel = insertDrawing(doc, d, at(), 'Paste', keepGroups);
       after?.(sel);
       doc.commit();
       return sel;
@@ -612,6 +533,21 @@ export function embeddedPicture(doc: Doc, cdxml: string): Uint8Array {
   const pic = recordPicture(doc);
   return pic ? withDrawing(pictureEmf(pic), cdxml) : new Uint8Array();
 }
+
+/** Whether anything in a drawing is hidden from its picture (Selection Pane, Layers panel). */
+const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some((s) => s.hidden) || [...doc.captions.values()].some((c) => c.hidden);
+
+/**
+ * A drawing edited for Word, as the two things sent back to it: its CDXML (`cdxml`, as saved, the whole drawing: it is the
+ * object's data, which a double-click opens again) and the picture Word shows, drawn from, and holding, only what the
+ * picture shows (picture-embed.ts). A drawing with nothing hidden goes as it was saved.
+ */
+export function embeddedForWord(doc: Doc, cdxml: string): { cdxml: string; picture: Uint8Array } {
+  if (!holdsHidden(doc)) return { cdxml, picture: embeddedPicture(doc, cdxml) };
+  const shown = embedDrawingOf(doc);
+  const text = writeCdxml(shown, { name: 'Drawing.cdxml', textMeasure: measureText, own: true });
+  return { cdxml, picture: embeddedPicture(shown, text) };
+}
 /** The size in pixels of the picture of the last drawing copied (web pages), to know it again when it is pasted back. */
 let lastPictureSize: { w: number; h: number } | null = null;
 /** And a small sample of what it shows (MARK × MARK pixels, on white), to tell it from another picture of the same size. */
@@ -652,9 +588,17 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
   if (!pic) return 'There is nothing to copy.';
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
   const own = writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
+  // The drawings on the clipboard (Chemweave's formats, Embed Source, ChemDraw's copy) are the editable drawing, so they
+  // keep everything, hidden things too. Only the picture's own drawing, the CDXML inside Word's metafile, holds just what
+  // the picture shows (picture-embed.ts): a metafile is a picture file, as an exported one is. (Word and PowerPoint hand back
+  // the Embed Source when the object is double-clicked, not the metafile's.)
+  const shownOwn = holdsHidden(doc) ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : own;
   const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
   lastCopy = own;
   lastPart = part;
+  const native = nativeDrawingText(part);
+  lastNative = native;
+  copyStamp++;
   lastText = null;
   const what = sel ? 'Copied' : 'Copied the whole drawing';
   // a table on its own also goes out as cells, so Word and Excel paste a table they can edit
@@ -667,7 +611,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
     const enc = new TextEncoder();
     // (photos and other pictures in the drawing go in the EMF too: an Office paste, and a pasted object's
     // picture, shows the metafile when there is one rather than the bitmap beside it)
-    const emf = withDrawing(await pictureEmfWithPictures(pic), own);
+    const emf = withDrawing(await pictureEmfWithPictures(pic), shownOwn);
     // the structures as text too, for an ELN, a search box or a text editor (after the pictures,
     // so Word and PowerPoint still paste the picture)
     const smiles = table ? null : await structureSmiles(part);
@@ -680,7 +624,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
     const block = packFormats([
-      [NATIVE_FORMAT, enc.encode(nativeDrawingText(part))],
+      [NATIVE_FORMAT, enc.encode(native)],
       [OWN_FORMAT, enc.encode(own)],
       [CDX_FORMAT, cdxmlToCdx(cdxml)],
       ...object,
@@ -709,7 +653,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
       formats['text/plain'] = new Blob([tsv!], { type: 'text/plain' });
     }
     if (webFormatOk()) {
-      formats[WEB_NATIVE_FORMAT] = new Blob([nativeDrawingText(part)], { type: WEB_NATIVE_FORMAT.slice(4) });
+      formats[WEB_NATIVE_FORMAT] = new Blob([native], { type: WEB_NATIVE_FORMAT.slice(4) });
       formats[WEB_FORMAT] = new Blob([own], { type: WEB_FORMAT.slice(4) });
     }
     // the structures' SMILES as text (as ChemDraw's copy has), worked out while the clipboard waits
@@ -796,28 +740,46 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
 }
 
 /**
+ * drawingSvg for an SVG that leaves the app (Copy as SVG): cropped pictures cut down to the part
+ * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
+ * be read, left out).
+ */
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
+  const part = extractDrawing(doc, sel);
+  if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  const pic = recordPicture(part);
+  return pic ? { ...(await pictureSvgToShare(pic)), cropped: true } : null;
+}
+
+/**
  * Something other than a drawing was copied here (cells, a document's text, a picture): the last
  * drawing copied is forgotten, so a paste that finds nothing it can read doesn't bring it back.
  */
 export function forgetCopy(): void {
   lastCopy = null;
   lastPart = null;
+  lastNative = null;
   lastText = null;
   lastTableText = null;
   lastPictureSize = null;
   lastPictureMark = null;
 }
 
-/** Copy a picture (any image a browser can show, as a URL) as a PNG; on Windows as a PNG and a bitmap. */
-export async function copyImage(src: string): Promise<string> {
+/**
+ * Copy a picture (any image a browser can show, as a URL) as a PNG; on Windows as a PNG and a
+ * bitmap. A crop (fractions of the picture cut off each side) copies only what is shown.
+ */
+export async function copyImage(src: string, crop?: { l: number; t: number; r: number; b: number }): Promise<string> {
   forgetCopy();
   const canvas = new Promise<HTMLCanvasElement>((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
       const c = document.createElement('canvas');
-      c.width = Math.max(1, img.naturalWidth);
-      c.height = Math.max(1, img.naturalHeight);
-      c.getContext('2d')!.drawImage(img, 0, 0);
+      const W = Math.max(1, img.naturalWidth), H = Math.max(1, img.naturalHeight);
+      const k = croppedPixels(W, H, crop);
+      c.width = k.w;
+      c.height = k.h;
+      c.getContext('2d')!.drawImage(img, k.x, k.y, k.w, k.h, 0, 0, k.w, k.h);
       resolve(c);
     };
     img.onerror = () => reject(new Error('this picture can\'t be shown'));
@@ -933,25 +895,34 @@ export function chemdrawObjectDrawing(object: Uint8Array): Doc | null {
 }
 
 /** Whether this text is SVG markup (which may have a drawing from here inside it). */
-const looksLikeSvgText = (text: string): boolean => /^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(text);
+const looksLikeSvgText = (text: string): boolean => startsAsSvg(text);
 
 /** SVG text with a drawing from here inside it: that drawing (null for any other text). */
 function svgTextDrawing(text: string): Doc | null {
   return looksLikeSvgText(text) ? pictureDrawing(new TextEncoder().encode(text), 'image/svg+xml') : null;
 }
 
+/** SVG text with a drawing from here inside it, as a paste: the drawing, with the SVG kept for Insert as Picture. */
+function svgTextPasted(text: string): Pasted | null {
+  const inside = svgTextDrawing(text);
+  return inside ? { kind: 'drawing', doc: inside, picture: { mime: 'image/svg+xml', bytes: new TextEncoder().encode(text) } } : null;
+}
+
 /** A pasted picture: the drawing it came from, when it is a copy of one made here, else the picture. */
 async function picturePasted(bytes: Uint8Array, mime: string): Promise<Pasted> {
+  // (the picture goes along, so a paste can offer Insert as Picture, as Office's paste options do)
   const inside = pictureDrawing(bytes, mime);
-  if (inside) return { kind: 'drawing', doc: inside };
+  if (inside) return { kind: 'drawing', doc: inside, picture: { mime, bytes } };
   const copy = lastCopy;
+  // (a picture of something copied here, shapes or text with no drawing inside it: pasted as what was copied, with no picture to offer instead)
   if (copy && await isOwnPicture(bytes, mime)) return { kind: 'drawing', doc: ownDrawing(copy) };
   return { kind: 'picture', mime, bytes };
 }
 
 /** What a paste found on the clipboard. */
 export type Pasted =
-  | { kind: 'drawing'; doc: Doc }
+  /** `picture`: the picture the drawing was read from (one exported or copied from here), so a paste can offer to keep it as the picture. */
+  | { kind: 'drawing'; doc: Doc; picture?: { mime: string; bytes: Uint8Array } }
   | { kind: 'text'; text: string; html?: string }
   | { kind: 'picture'; mime: string; bytes: Uint8Array }
   | { kind: 'table'; rows: PastedRows }
@@ -975,13 +946,20 @@ function smilesShaped(t: string): boolean {
 }
 
 /**
- * Structure text that may have a tab in it, read as a structure before a table: a molfile, SD record
- * or RXN file (an M  END line, and a V2000 or V3000 counts line or $RXN, CTfile formats), or a
- * CXSMILES whose |…| extras follow a tab. Not when the clipboard's HTML has a table: cells copied
- * from a sheet, one of which holds a molfile, are the table.
+ * Whether the clipboard's text is a structure rather than its cells. A table in its HTML wins when
+ * the text is cells too (it has a tab: Excel's cells, one of which holds a molfile), or when the
+ * table's cells each hold a whole molfile (a column of them from Excel, with no tab); a page's code
+ * listing or layout table around a molfile with no tab is still the molfile.
  */
-const structureText = (text: string, html?: string | null) =>
-  !/<table\b/i.test(html ?? '') && ((/^M {2}END\b/m.test(text) && /V[23]000|^\$RXN/m.test(text)) || !!cxSmiles(text));
+function structureNotCells(text: string, html?: string | null): boolean {
+  if (!isStructureText(text) || !/<table\b/i.test(html ?? '')) return isStructureText(text);
+  if (text.includes('\t')) return false;
+  // (with no tab, the table wins only when it is cells each holding a whole molfile, as Excel
+  // copies a column of them: in a code listing the molfile runs over many cells, or sits beside
+  // line numbers)
+  const cells = (pastedTable(html, null) ?? []).flat().map((c) => c.runs.map((x) => x.text).join('')).filter((t) => t.trim());
+  return !(cells.length >= 2 && cells.every((t) => hasMolfile(t, true)));
+}
 
 /** Text that could be a structure (a molfile, one word that could be SMILES, or a CXSMILES with its |…| extras). */
 export function looksLikeChemistry(text: string): boolean {
@@ -1044,20 +1022,19 @@ export async function readNativeClipboard(): Promise<Pasted> {
   // a picture of a drawing copied from here, copied back out of Word or PowerPoint: the drawing rides inside it
   const emf = await nativeFirst(['CF_ENHMETAFILE']);
   const inside = emf ? pictureDrawing(emf[1], 'image/x-emf') : null;
-  if (inside) return { kind: 'drawing', doc: inside };
+  if (inside) return { kind: 'drawing', doc: inside, picture: { mime: 'image/x-emf', bytes: emf![1] } };
   const t = await nativeFirst(['CF_UNICODETEXT']);
   const text = t ? new TextDecoder().decode(t[1]).replace(/\0+$/, '') : '';
   // a table copied here, then cells from Excel, Word or a sheet here, before a word that could be
   // SMILES: a one-cell table's word is the table's (review F553); Excel also puts a picture of them on the clipboard
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // an SVG copied from here as text, with its drawing inside (as the paste event and Edit ▸ Paste read it)
-  const svgDrawing = svgTextDrawing(text);
-  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
+  const svgDrawing = svgTextPasted(text);
+  if (svgDrawing) return svgDrawing;
   const html = await nativeFirst(['HTML Format']);
   const htmlText = html ? fromCfHtml(html[1]) : null;
   // (a molfile, SD record or CXSMILES with a tab in it is a structure, not a table)
-  if (structureText(text, htmlText)) return fromText(text);
-  const table = pastedTable(htmlText, text);
+  const table = structureNotCells(text, htmlText) ? null : pastedTable(htmlText, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
   // a metafile with lines and text (a spectrum or chart from MestReNova or Excel) stays sharp, so it
@@ -1103,10 +1080,10 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
   if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   if (looksLikeCdxml(text)) return fromText(text);
   // an SVG copied from here as text (browsers that can't copy SVG as a picture), with its drawing inside
-  const svgDrawing = svgTextDrawing(text);
-  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
-  if (structureText(text, e.clipboardData?.getData('text/html'))) return fromText(text);
-  const table = pastedTable(e.clipboardData?.getData('text/html'), text);
+  const svgDrawing = svgTextPasted(text);
+  if (svgDrawing) return svgDrawing;
+  // (a structure's text is never cells: on to the structure below, after a drawing copied here)
+  const table = structureNotCells(text, e.clipboardData?.getData('text/html')) ? null : pastedTable(e.clipboardData?.getData('text/html'), text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) {
     // a structure's text with a picture beside it may be a drawing copied in another window here,
@@ -1159,12 +1136,11 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   // table's word such as NO or CO is the table's, review F553; seen where the browser showed the
   // clipboard's other formats), then structure text
   if (looksLikeCdxml(text)) return fromText(text);
-  const svgDrawing = svgTextDrawing(text);
-  if (svgDrawing) return { kind: 'drawing', doc: svgDrawing };
+  const svgDrawing = svgTextPasted(text);
+  if (svgDrawing) return svgDrawing;
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
-  if (structureText(text, html)) return fromText(text);
-  const table = pastedTable(html, text);
+  const table = structureNotCells(text, html) ? null : pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
   for (const it of items) {

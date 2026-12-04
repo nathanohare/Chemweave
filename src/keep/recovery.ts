@@ -22,10 +22,16 @@ export interface Copyable {
   path: string | null;
   stamp: FileStamp | null;
   dirty: boolean;
-  /** Changes whenever the tab's contents change. */
+  /** Changes whenever the tab's contents change (read when the tab's turn comes to be copied). */
   token: number;
   /** The tab's contents as a file of its own kind (name decides how it reopens). */
   copy(): Promise<{ name: string; data: Uint8Array }>;
+  /**
+   * What it holds now isn't its own (a Canvas tab whose drawing area holds a structure being drawn
+   * for something else): no copy is made now, and its last copy, if any, stays. Read when the tab's
+   * turn comes to be copied.
+   */
+  held?: boolean;
 }
 
 export interface CopiedTab {
@@ -137,8 +143,11 @@ export class Recovery {
       for (const t of tabs) {
         if (!t.dirty) continue;
         live.add(t.id);
+        // (read now, just before it is copied; what it holds when the copy starts is what the copy is of)
+        if (t.held) continue;
+        const token = t.token;
         const had = this.tabs.get(t.id);
-        if (had && this.tokens.get(t.id) === t.token) {
+        if (had && this.tokens.get(t.id) === token) {
           // unchanged, but its name or file may have been changed by Save As
           Object.assign(had, { name: t.name, path: t.path, stamp: t.stamp, mode: t.mode });
           continue;
@@ -150,7 +159,7 @@ export class Recovery {
           await this.store.put(this.key(file), c.data);
           if (had && had.file !== file) await this.store.remove(this.key(had.file)).catch(() => {});
           this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file, copied: this.now() });
-          this.tokens.set(t.id, t.token);
+          this.tokens.set(t.id, token);
           n++;
         } catch (e) {
           failed ??= e;

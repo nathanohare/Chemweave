@@ -467,7 +467,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     const shape = shapeOf(shapeKey ?? view);
     if (!shape) return null;
     // the ring carbons that can be stereocenters: a group drawn without a face is shown wavy
-    // (either face) only on one of these, and only when there are two or more (cis or trans)
+    // (either face) on one of these when there are two or more (cis or trans), or on any atom
+    // the engine reads a configuration for (real)
     const centres = new Set(vr.ring.filter((id) => ringStereocentre(doc, vr, id)));
     vr.ring.forEach((_, i) => ringAt.push({ x: centre.x + L * shape.at[pos[i]].x, y: centre.y + L * shape.at[pos[i]].y }));
     const n = normalOf(pos.map((p) => shape.xyz[p]));
@@ -492,9 +493,10 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // the shape shows the face now: a wedge from the ring atom becomes a plain bond
         if (wedgeFrom(doc, b, id)) bonds.set(x.bond, { display: 'solid', a1: b.a1, a2: b.a2 });
         // a group whose face was not given, on a ring stereocenter with another one in the ring
-        // (where its face would make cis or trans), is drawn wavy, as either face: the chair's
-        // shape would otherwise give it one
-        else if (want[k] === 0 && centres.size > 1 && centres.has(id) && b.order === 1 && b.display === 'solid' && !wedgeFrom(doc, b, x.first) && !nextToDouble(doc, x.first)) bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true });
+        // (where its face would make cis or trans), or on one the engine reads a configuration
+        // for on its own (2-methylcyclohexanone's C2, a chiral ring with one centre), is drawn
+        // wavy, as either face: the chair's shape would otherwise give it one
+        else if (want[k] === 0 && ((centres.size > 1 && centres.has(id)) || real.has(id)) && b.order === 1 && b.display === 'solid' && !wedgeFrom(doc, b, x.first) && !nextToDouble(doc, x.first)) bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true });
       });
       moves.set(id, { ...ringAt[i], depth: shape.z[pos[i]] * L });
     });

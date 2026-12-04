@@ -27,7 +27,7 @@ export interface ShowActionHooks {
   /** A canvas slide's view flew to a keyframe: to look at it, or (`go`) to go on from there (presenter view tells the audience's window). */
   flew?(key: number, go: boolean): void;
   /** A video or sound was clicked (presenter view tells the audience's window), as fractions of the canvas. */
-  tapped?(fx: number, fy: number): void;
+  tapped?(x: number, y: number): void;
   /** Every slide as pictures to pick (#grid). */
   grid?(): void;
   /** Look round the Canvas slide freely (#look). */
@@ -39,7 +39,7 @@ export class ShowActions {
   /** Slides shown, most recent last (for "Last slide viewed"). */
   private seen: number[] = [];
 
-  constructor(private deck: Deck, private player: Player, private canvas: HTMLCanvasElement, private hooks: ShowActionHooks) {
+  constructor(private deck: Deck, private player: Player, _canvas: HTMLCanvasElement, private hooks: ShowActionHooks) {
     player.beforeNextSlide = () => this.comeBack();
   }
 
@@ -52,6 +52,12 @@ export class ShowActions {
   /** Whether something there takes a click (for the pointer). */
   clickable(px: number, py: number): boolean {
     return !!this.player.actionAt(px, py) || this.player.minimapKeyAt(px, py) >= 0 || (this.player.lookingRound && !!this.player.minimapPointAt(px, py)) || this.player.compoundAt(px, py) >= 0 || this.player.mediaAt(px, py) || this.player.triggerAt(px, py);
+  }
+
+  /** Tell the other window of a click that played something, as a point on the slide (its margins round the slide differ from this one's). */
+  private tap(px: number, py: number): void {
+    const at = this.player.slidePlace;
+    if (at.k > 0) this.hooks.tapped?.((px - at.x) / at.k, (py - at.y) / at.k);
   }
 
   /** A click at a point on the canvas (CSS pixels): true when something there took it. */
@@ -67,14 +73,12 @@ export class ShowActions {
     const ck = this.player.compoundAt(px, py);
     if (ck >= 0) { this.fly(ck, false); return true; }
     if (this.player.clickMedia(px, py)) {
-      const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
-      this.hooks.tapped?.(px / w, py / h);
+      this.tap(px, py);
       return true;
     }
     // an object with a trigger plays its animations (in the audience's window too)
     if (this.player.fireTrigger(px, py)) {
-      const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
-      this.hooks.tapped?.(px / w, py / h);
+      this.tap(px, py);
       return true;
     }
     return false;
@@ -141,13 +145,24 @@ export class ShowActions {
   /** Whether the next click comes back out of a zoom (the zoom's last slide has all played). */
   get returnDue(): boolean {
     const r = this.returns[this.returns.length - 1];
-    return !!r && !this.player.busy && this.player.i >= r.until && this.player.done >= this.player.stepCount;
+    return !!r && !this.player.busy && this.atZoomEnd(r) && this.player.done >= this.player.stepCount;
+  }
+
+  /**
+   * At the last slide the zoom plays: its last slide, or one after which the show would leave the
+   * zoom's slides (the slides after it to the zoom's end hidden, or not in a custom show's order).
+   */
+  private atZoomEnd(r: Return): boolean {
+    const i = this.player.i;
+    if (i >= r.until) return true;
+    const next = this.player.after(i);
+    return next < 0 || next > r.until || next < r.from;
   }
 
   /** Going on from the last slide of a zoom that comes back: back out to the zoom's slide. */
   private comeBack(): boolean {
     const r = this.returns[this.returns.length - 1];
-    if (!r || this.player.i < r.until) return false;
+    if (!r || !this.atZoomEnd(r)) return false;
     this.returns.pop();
     this.player.zoom(r.slide, r.rect, true);
     this.hooks.zoomed?.(r.slide, r.rect, true);

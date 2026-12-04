@@ -9,7 +9,8 @@
 // formalCharge, isotopeNumber; bondArray/bond with atomRefs2, order, bondStereo) and Chem4Word's
 // published notes on its use of CML (CML.md in its Apache-licensed repository: the c4w
 // namespace, customXmlPartGuid, S/D/T/A bond orders and W/H/S stereo marks). Radicals go as the
-// CML schema's spinMultiplicity (2 a doublet, 3 a triplet; audit G1-18); bond looks CML has no mark
+// CML schema's spinMultiplicity (1 a singlet, 2 a doublet, 3 a triplet; audit G1-18; a 1 is read back
+// as a singlet only on a carbene carbon, see readCml); bond looks CML has no mark
 // for (a hollow wedge, a hashed or dashed bond, a dative arrow…) ride in a c4w:display attribute of
 // ours, read back only while the bond's stereo mark is still the one written beside it.
 //
@@ -26,7 +27,7 @@
 
 import type { Atom, Bond, Contents } from '../model';
 import { isMetalAtom, outsideValence, PARTIAL } from '../model';
-import { elementNumber, hasImplicitH, lowestValence, SYMBOLS } from '../chem/elements';
+import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, metalBondRoom, saturatedOnium, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, withoutDoctype } from './xml';
@@ -43,6 +44,13 @@ function all(el: Element | Document, name: string): Element[] {
   if (!root) return [];
   const out = descendants(root).filter((e) => e.localName === name);
   return el !== root && root.localName === name ? [root, ...out] : out;
+}
+
+/** An element's child elements, by a plain walk (a live children collection is quadratic to read in some XML engines). */
+function kids(el: Element): Element[] {
+  const out: Element[] = [];
+  for (let c = el.firstElementChild; c; c = c.nextElementSibling) out.push(c);
+  return out;
 }
 
 function parse(text: string): Element | null {
@@ -105,6 +113,7 @@ export function readCml(text: string): Contents | null {
   };
   let next = 1;
   const hTotal = new Map<number, number>();
+  const singletMark = new Set<number>();
   for (const a of all(root, 'atom')) {
     // An atom without 2D coordinates can't be put anywhere (not at 0,0: Number(null) is 0; review
     // F554), and leaving it out would lose it from Word when the structure is saved again here, as
@@ -134,6 +143,7 @@ export function readCml(text: string): Contents | null {
     });
     const hc = parseInt(a.getAttribute('hydrogenCount') ?? '', 10);
     if (z !== undefined && hc >= 0) hTotal.set(id, hc);
+    if (z === 6 && a.getAttribute('spinMultiplicity')?.trim() === '1') singletMark.add(id);
   }
   if (!atoms.length) return null;
   for (const b of all(root, 'bond')) {
@@ -157,6 +167,15 @@ export function readCml(text: string): Contents | null {
   // an element with the hydrogens the file states, where the valence rule gives another number, is labelled with them (OH, CH)
   const stats = bondStats(atoms, bonds);
   const byId = new Map(atoms.map((a) => [a.id, a]));
+  // spinMultiplicity 1 is every ordinary atom's too, so it is read as a singlet only on a neutral
+  // carbon whose bonds and stated hydrogens together use exactly two valences (a carbene, :CH2),
+  // or three where its bonds are aromatic (an N-heterocyclic carbene drawn with aromatic bonds)
+  for (const id of singletMark) {
+    const a = byId.get(id)!, n = hTotal.get(id);
+    const { sum, drawn, aromatic } = stats.get(id) ?? NO_BONDS;
+    const used = sum + (n ?? 0) - drawn;
+    if (n !== undefined && !a.charge && !a.radical && (Math.abs(used - 2) < 1e-6 || (aromatic && n === drawn && Math.abs(used - 3) < 1e-6))) a.radical = 'singlet';
+  }
   for (const [id, n] of hTotal) {
     const a = byId.get(id)!;
     const { sum, drawn } = stats.get(id) ?? NO_BONDS;
@@ -173,12 +192,12 @@ const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false };
  * Each atom's bond orders that count toward its valence, its hydrogen atoms drawn, and whether it
  * has an aromatic bond, in one pass over the bonds. Counted as the drawing counts them
  * (Doc.valenceSum): not dative, hydrogen, ionic or partial bonds, and bonds to metals only as far
- * as the atom's lowest valence has room (PMe3 on a metal has no P–H, a bridging Cl no H).
+ * as the atom's next normal valence has room (PMe3 on a metal has no P–H, a bridging Cl no H).
  */
 function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   const at = new Map(atoms.map((a) => [a.id, a]));
-  const acc = new Map<number, { own: number; toMetal: number; drawn: number; aromatic: boolean }>();
-  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, drawn: 0, aromatic: false }); return s; };
+  const acc = new Map<number, { own: number; toMetal: number; drawn: number; aromatic: boolean; arom: number }>();
+  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, drawn: 0, aromatic: false, arom: 0 }); return s; };
   for (const b of bonds) {
     for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
       const s = get(id), other = at.get(otherId);
@@ -186,16 +205,30 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
       if (b.order === 1.5) s.aromatic = true;
       if (outsideValence(b)) continue;
       if (isMetalAtom(other)) s.toMetal += b.order;
-      else s.own += b.order;
+      else { s.own += b.order; if (b.order === 1.5) s.arom++; }
     }
   }
+  // (each atom's bonds that count, for an ylide's carbanion next to its onium: chem/elements.ts, givesPairToMetal)
+  const counted = new Map<number, { other: Atom | undefined; order: number }[]>();
+  for (const b of bonds) {
+    if (outsideValence(b)) continue;
+    for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) counted.set(id, [...(counted.get(id) ?? []), { other: at.get(otherId), order: b.order }]);
+  }
+  const nextToOnium = (id: number) => (counted.get(id) ?? []).some(({ other: n }) => {
+    if (!n || n.label || isMetalAtom(n)) return false;
+    const bs = counted.get(n.id) ?? [];
+    return saturatedOnium(n.z, n.charge, bs.map((b) => b.order), bs.some((b) => isMetalAtom(b.other)));
+  });
   const out = new Map<number, BondStat>();
   for (const [id, s] of acc) {
     const a = at.get(id);
     let toMetal = s.toMetal;
+    // (an uncharged O, S, Se or Te between two aromatic bonds gives a lone pair: they count as single, as Doc.valenceSum counts them)
+    if (a && s.arom === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) s.own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
-      const low = lowestValence(a.z, a.charge);
-      if (low !== undefined) toMetal = Math.min(toMetal, Math.max(0, low - Math.ceil(s.own - 1e-6) - radicalElectrons(a.radical)));
+      const room = metalBondRoom(a.z, s.own, a.charge, radicalElectrons(a.radical));
+      if (room !== undefined) toMetal = Math.min(toMetal, room);
+      if (a.charge < 0 && givesPairToMetal(a.z, a.charge, (counted.get(id) ?? []).filter((b) => isMetalAtom(b.other)).map((b) => b.order), nextToOnium(id))) toMetal = 0;
     }
     out.set(id, { sum: s.own + toMetal, drawn: s.drawn, aromatic: s.aromatic });
   }
@@ -214,7 +247,8 @@ function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
   if (a.z === 1 || !hasImplicitH(a.z) || cmlElementType(a) !== SYMBOLS[a.z]) return null;
   const { sum, drawn, aromatic } = stats.get(a.id) ?? NO_BONDS;
   const label = a.label && withoutCharge(a.label, a.z);
-  const rule = aromatic ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
+  // (an aromatic atom's count depends on its ring, except a singlet carbene's, which has none beside its bonds)
+  const rule = aromatic && a.radical !== 'singlet' ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
   // a label's count, as it shows: a bonded label that shows another number than the rule (a methyl N
   // labelled "N") means that atom with those hydrogens, as the .cml file and this program's molfile
   // say too (maintainer, 2026-11-23; it was left out before, review F1b-R12)
@@ -249,7 +283,7 @@ export const C4W_QUADRUPLE_NOTE = 'Chem4Word has no quadruple bond: it shows the
 const STEREO_OUT: Partial<Record<Bond['display'], string>> = { wedge: 'W', hashWedge: 'H', wavy: 'S', bold: 'Thick', hollowWedge: 'W', wavyWedge: 'S' };
 /** Bond looks this program draws (the ones a c4w:display attribute can name). */
 const DISPLAYS = ['solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'] as const satisfies readonly Bond['display'][];
-/** The CML schema's spinMultiplicity for a radical, and back (1, a singlet, is also every ordinary atom's: written, never read). */
+/** The CML schema's spinMultiplicity for a radical, and back (1, a singlet, is also every ordinary atom's: read only on a carbene carbon, see readCml). */
 const SPIN_OUT: Record<NonNullable<Atom['radical']>, string> = { singlet: '1', doublet: '2', triplet: '3' };
 const SPIN_IN: Record<string, Atom['radical']> = { '2': 'doublet', '3': 'triplet' };
 
@@ -353,22 +387,22 @@ function keptNames(text: string | undefined): Map<string, string[][]> {
   const decls = ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`);
   const written = (el: Element) => ser.serializeToString(copyEl(el, d)).replace(/<[^>]*>/g, (tag) => decls.reduce((t, x) => t.split(x).join(''), tag));
   for (const m of all(root, 'molecule')) {
-    const arr = Array.from(m.children).find((k) => k.localName === 'atomArray');
+    const arr = kids(m).find((k) => k.localName === 'atomArray');
     if (!arr) continue;
-    const atoms = Array.from(arr.children).filter((k) => k.localName === 'atom').map((a) => ({
+    const atoms = kids(arr).filter((k) => k.localName === 'atom').map((a) => ({
       key: a.getAttribute('id') ?? '', type: a.getAttribute('elementType') ?? 'C',
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0, iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || 0,
       x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
     }));
-    const bondArr = Array.from(m.children).find((k) => k.localName === 'bondArray');
-    const bonds = bondArr ? Array.from(bondArr.children).filter((k) => k.localName === 'bond').map((b) => {
+    const bondArr = kids(m).find((k) => k.localName === 'bondArray');
+    const bonds = bondArr ? kids(bondArr).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
       const o = cmlOrder(b);
       return { a, b: z, order: ({ '1': 'S', '2': 'D', '3': 'T' } as Record<string, string>)[o] ?? o, stereo: all(b, 'bondStereo')[0]?.textContent?.trim() ?? '' };
     }) : [];
-    const names = Array.from(m.children).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
+    const names = kids(m).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
     // (each molecule's own: two of the same chemistry keep theirs, in order)
-    if (names.length) { const sig = chemSig(atoms, bonds); out.set(sig, [...(out.get(sig) ?? []), names]); }
+    if (names.length) { const sig = chemSig(atoms, bonds); const list = out.get(sig); if (list) list.push(names); else out.set(sig, [names]); }
   }
   return out;
 }

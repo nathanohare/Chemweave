@@ -53,3 +53,13 @@ describe('Paste ▾ in a document', () => {
     expect(rt.plainText((f.t.objects[1] as { runs: never }).runs)).toBe('Box and more');
   }, 60000);
 });
+
+describe('a structure\'s text with a tab, pasted into a document (outside reviews of #922)', () => {
+  it('stays text, not a table: a CXSMILES or reaction SMILES with its extras after a tab', () => {
+    // ethanol with an atom label, and ethane to ethanol (CXSMILES, ChemAxon's format)
+    expect(tsvTable('CCO\t|$;;tag$|')).toBeNull();
+    expect(tsvTable('CC>>CCO\t|$;;;;tag$|')).toBeNull();
+    // (cells that merely start with a molfile's last line are still cells)
+    expect(tsvTable('M  END\tV2000\nx\ty')?.length).toBe(2);
+  });
+});

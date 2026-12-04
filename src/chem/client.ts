@@ -296,8 +296,8 @@ export class ChemClient {
   }
 
   /** A 3-D molfile laid out flat with its stereochemistry kept (null when the engine can't read it). */
-  async flatten3D(molblock: string): Promise<string | null> {
-    const r = await this.request<Extract<ChemResponse, { type: 'flatten3D' }>>((id) => ({ type: 'flatten3D', id, molblock }));
+  async flatten3D(molblock: string, keepHs?: boolean): Promise<string | null> {
+    const r = await this.request<Extract<ChemResponse, { type: 'flatten3D' }>>((id) => ({ type: 'flatten3D', id, molblock, ...(keepHs ? { keepHs } : {}) }));
     return r.molblock;
   }
 

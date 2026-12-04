@@ -76,7 +76,7 @@ const NUM = rx('^(?P<num>(?:S|SI-?)?\\d{1,2}(?:\\.\\d{1,2}){0,2}|[IVX]{1,5}|[A-H
 const SUPPLEMENTARY = rx('^(?:supplementary|supporting)\\s+(?:note|discussion|methods?|figures?|tables?|text)\\b', 'i');
 const GENERAL = rx('^(?:general(?:\\s+(?:information|remarks?|methods?|considerations|notes?|experimental(?:\\s+\\w+)?|procedures?\\s+and\\s+methods|materials\\s+and\\s+methods|aspects|details))?|(?:supplementary\\s+)?materials\\s+and\\s+methods|experimental\\s+(?:section|details|methods|procedures)?|methods)\\b', 'i');
 const REFERENCES = rx('^(?:(?:supplementary|supplemental|supporting|SI)\\s+)?(?:references?(?:\\s+and\\s+notes)?|notes\\s+and\\s+references|bibliography|literature(?:\\s+cited)?|cited\\s+literature)\\s*:?$', 'i');
-const SPECTRA = rx('\\b(?:spectra|traces|chromatograms|copies\\s+of)\\b|\\b\\d{1,3}\\s?[A-Z][a-z]?\\s?(?:\\{[^}]*\\})?\\s?NMR\\s*\\(', 'i');
+const SPECTRA = rx('\\b(?:spectra|traces|chromatograms|copies\\s+of)\\b|(?:\\b\\d{1,3}|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s?[A-Z][a-z]?\\s?(?:\\{[^}]*\\})?\\s?NMR\\s*\\(', 'i');
 // (a spectrum's own header: "6a ¹H NMR (600 MHz, CDCl3)")
 export const CAPTION = rx('^(?P<label>(?:(?:Supplementary|Supporting)\\s+)?(?:Figure|Fig\\.|Scheme|Chart|Table|Graph)\\s+S?\\d+[A-Za-z]?)\\s*(?:[.:|—–-]\\s*)?(?P<rest>.*)$', 's');
 
