@@ -570,7 +570,7 @@ it('compares a chart\'s series looks, fit, font and alt text', async () => {
   for (const [key, change] of changes) {
     const r = compareObjects(original, await chartDoc(change));
     expect(r.summary.changed, key).toBe(1);
-    expect(r.rows[0].reasons?.join(' '), key).toMatch(new RegExp(`^${key}:`));
+    expect(r.rows[0].reasons?.join(' ').startsWith(`${key}:`), key).toBe(true);
   }
   expect(compareObjects(original, await chartDoc(() => {})).summary.same).toBe(1);
 }, 60000);
