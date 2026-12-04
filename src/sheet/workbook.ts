@@ -3518,8 +3518,6 @@ export class Workbook {
       for (const k of s.formulas.keys()) m.add(colOf(k));
       for (const R of s.spills.values()) for (let c = R.c1; c <= R.c2; c++) m.add(c);
       for (const R of s.spillWanted.values()) for (let c = R.c1; c <= R.c2; c++) m.add(c);
-      // (a data table's results are worked out too, and may stand in for a failed chemistry result)
-      for (const t of s.dataTables) for (let c = t.ref.c1; c <= t.ref.c2; c++) m.add(c);
       this.formulaCols.set(s, m);
     }
     return m.has(col);
@@ -3558,6 +3556,9 @@ export class Workbook {
       sumColumn: (sheet, col, r1, r2) => {
         const s = sheetOf(sheet);
         if (!s || this.colHasFormulas(s, col)) return undefined;
+        // a data table's results are worked out too, and may stand in for a failed chemistry result:
+        // a range over them is read cell by cell, the rest of the column keeps its running total
+        for (const t of s.dataTables) if (col >= t.ref.c1 && col <= t.ref.c2 && r1 <= t.ref.r2 && r2 >= t.ref.r1) return undefined;
         r2 = Math.min(r2, s.lastRow);
         if (r2 < r1) return 0;
         let bySheet = this.running.get(s);
