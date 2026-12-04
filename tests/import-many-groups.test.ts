@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Files with very many abbreviations (coordinators #659): a V3000 molfile with thousands of
+// Files with very many abbreviations (chemweavecoordinators #659): a V3000 molfile with thousands of
 // superatom groups and a Marvin file whose atoms name one contracted group thousands of times read
 // in time that grows with the file, not with its square; a file naming the same nickname on every
 // atom compares it with the person's own once; and a group's radical is matched atom by atom.
@@ -51,7 +51,7 @@ function ethylRadical(on: 2 | 3): string {
     'M  V30 BEGIN SGROUP', 'M  V30 1 SUP 0 ATOMS=(2 2 3) LABEL="CHCH3"', 'M  V30 END SGROUP', 'M  V30 END CTAB', 'M  END', ''].join('\n');
 }
 
-describe('reading files with very many abbreviations (coordinators #659)', () => {
+describe('reading files with very many abbreviations (chemweavecoordinators #659)', () => {
   it('reads a V3000 molfile with 12,000 superatom groups in linear time', () => {
     // (before: each group went through every bond of the molecule, about 17 s here)
     const text = manyMethoxy(12000);
@@ -76,7 +76,7 @@ describe('reading files with very many abbreviations (coordinators #659)', () =>
   });
 });
 
-describe("a file's nickname compared with the person's own (coordinators #659)", () => {
+describe("a file's nickname compared with the person's own (chemweavecoordinators #659)", () => {
   afterEach(() => removeNickname('Zz'));
 
   it('compares the same pair once, however many atoms name it', () => {
@@ -102,9 +102,11 @@ describe("a file's nickname compared with the person's own (coordinators #659)",
   });
 });
 
-describe("an abbreviation's radical matched atom by atom (coordinators #659)", () => {
+describe("an abbreviation's radical matched atom by atom (chemweavecoordinators #659)", () => {
   // "CHCH3" on a carbon: its CH, bonded to the carbon and to CH3, has one hydrogen fewer than its
-  // valence gives, so the radical is on that carbon (R–ĊH–CH3); on the CH3's carbon it is another group
+  // valence gives, so the radical is on that carbon (R–ĊH–CH3); on the CH3's carbon it is another group.
+  // (A carbon radical has three bonds and one unpaired electron: Clayden, Greeves and Warren, Organic
+  // Chemistry, 2nd ed., chapter 37, Radical reactions.)
   it('contracts the group when its radical is on the label\'s radical carbon', () => {
     expect(readMolfile(ethylRadical(2))!.atoms.map((a) => a.sym)).toEqual(['C', 'CHCH3']);
   });

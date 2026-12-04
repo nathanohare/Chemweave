@@ -1169,6 +1169,7 @@ export function sameGroupGraph(a: MiniGraph, b: MiniGraph, attachment?: number, 
  * same group on every atom that carries it, and a large group takes a while to compare.
  */
 const SAME_NICKNAME = new Map<string, boolean>();
+let nicknameKeyChars = 0;
 
 /** Nickname SMILES are rooted at their first atom, where they bond to the drawing. */
 function sameNicknameSmiles(a: string, b: string): boolean {
@@ -1177,9 +1178,10 @@ function sameNicknameSmiles(a: string, b: string): boolean {
   let same = SAME_NICKNAME.get(key);
   if (same === undefined) {
     same = compareNicknameSmiles(a, b);
-    // (a long session of files is not kept forever)
-    if (SAME_NICKNAME.size >= 1000) SAME_NICKNAME.clear();
+    // (a long session of files is not kept forever: at most 1,000 pairs, and about 4 MB of SMILES)
+    if (SAME_NICKNAME.size >= 1000 || nicknameKeyChars + key.length > 4_000_000) { SAME_NICKNAME.clear(); nicknameKeyChars = 0; }
     SAME_NICKNAME.set(key, same);
+    nicknameKeyChars += key.length;
   }
   return same;
 }

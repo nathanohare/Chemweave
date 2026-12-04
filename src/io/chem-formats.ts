@@ -489,7 +489,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
   // (each atom put into a label: the label's atom, for a multicentre bond's ends)
   const headOf = new Map<number, number>();
   // (each group's bonds found through the atoms', not by going through every bond of the molecule
-  // for each group: a file of many groups is read in linear time; review of #979)
+  // for each group: a file of many groups is read in linear time; found while checking Chemweave #979, chemweavecoordinators #659)
   const byAtom = bondsByAtom(mol.bonds);
   for (const g of groups) {
     if (!g.label || !g.atoms.length || g.expanded) continue;
@@ -717,11 +717,10 @@ function parseXml(text: string): Document | null {
   }
 }
 
-/** Child elements by local name (any namespace). */
 /**
- * The child elements of `el`, or those with this local name. (Walked sibling to sibling: the
+ * The child elements of `el`, or those with this local name (any namespace). (Walked sibling to sibling: the
  * command line's XML reader, jsdom's, looks up each `children[i]` from the start, so going through
- * `children` takes time in the square of their number: 16 s for 16,000 bonds; review of #979.)
+ * `children` takes time in the square of their number: 16 s for 16,000 bonds; chemweavecoordinators #659.)
  */
 function kids(el: Element, name?: string): Element[] {
   const out: Element[] = [];
@@ -768,7 +767,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     for (const arr of kids(owner, 'atomArray')) {
       const list = kids(arr, 'atom');
       const rows = atomRows(arr, list);
-      for (const r of rows) {
+      for (const [row, r] of rows.entries()) {
         // (an atom with no place is left out and counted, not put at 0, 0; review F554)
         const xs = r.x2 ?? r.x3, ys = r.y2 ?? r.y3;
         if (xs === undefined || ys === undefined || !Number.isFinite(parseFloat(xs)) || !Number.isFinite(parseFloat(ys))) { placeless++; continue; }
@@ -783,7 +782,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         } else if (sym === 'R' && r.rgroupRef && r.rgroupRef !== '0') sym = 'R' + r.rgroupRef;
         else if (sym === 'Du' || sym === 'R') sym = sym === 'Du' ? '*' : 'R';
         // a label kept as an alias: Marvin's mrvAlias, or a CML atom's label
-        const alias = r.mrvAlias || (list.length ? kids(list[rows.indexOf(r)], 'label')[0]?.getAttribute('value') : '');
+        const alias = r.mrvAlias || (list.length ? kids(list[row], 'label')[0]?.getAttribute('value') : '');
         if (alias && (sym === '*' || sym === 'R')) { sym = alias; label = true; }
         // D and T are hydrogen with its mass, not a label (review F1c-R02)
         if (label && (sym === 'D' || sym === 'T')) label = false;
@@ -842,9 +841,9 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   // Marvin keeps a contracted group's structure in a child molecule. (Each child is read once,
   // however many atoms name it, and the atoms groups add are capped: groups nested in groups that
   // share a child would otherwise multiply, review of #979.)
-  const keepLabel = (i: number, el: Element) => {
+  const keepLabel = (i: number, rows: Record<string, string>[]) => {
     // the label keeps the group's charge, less what its text says (review F1d-R02)
-    const net = kids(el, 'atomArray').flatMap((arr) => atomRows(arr)).reduce((t, r) => t + (parseInt(r.formalCharge ?? '', 10) || 0), 0);
+    const net = rows.reduce((t, r) => t + (parseInt(r.formalCharge ?? '', 10) || 0), 0);
     const ext = bondsOf(i).reduce((t, b) => t + Math.round(b.order), 0);
     const own = (labelAsWritten(atoms[i].sym, ext, [])?.atoms ?? []).reduce((t, a) => t + (a.charge ?? 0), 0);
     if (net - own) atoms[i].charge = (atoms[i].charge ?? 0) + net - own;
@@ -863,7 +862,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const { rows, listed, points } = parts;
     // A group with more than one attachment point (a linker between two parts) stays its label, as
     // it was read before: which outside bond goes to which of its atoms is not worked out here.
-    if (points > 1 || ctx.depth >= MAX_GROUP_DEPTH) { keepLabel(i, el); continue; }
+    if (points > 1 || ctx.depth >= MAX_GROUP_DEPTH) { keepLabel(i, rows); continue; }
     let read = ctx.memo.get(el);
     if (!read) {
       const ids = new Map<string, FAtom>();
@@ -893,7 +892,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
       continue;
     }
     // (no attachment atom found, or past the cap: the label stays)
-    if (head < 0 || child.atoms.length - 1 > ctx.left) { keepLabel(i, el); continue; }
+    if (head < 0 || child.atoms.length - 1 > ctx.left) { keepLabel(i, rows); continue; }
     ctx.left -= child.atoms.length - 1;
     // Put the group's attachment atom at the placeholder so its outer bonds still lead there.
     const base = atoms.length;
