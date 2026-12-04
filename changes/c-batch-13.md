@@ -1,1 +1,1 @@
-Under the hood: Canvas: Map Atoms and Animate Reaction pair a step with many different labels or isotopes left unpaired faster, as each atom is held only against atoms of its own kind on the other side.
+Under the hood: Canvas: Map Atoms is faster on reaction steps with many unmatched atom labels or isotopes, or with many different group labels attached through the same element.
