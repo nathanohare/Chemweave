@@ -10,8 +10,9 @@ import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } f
 import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
+import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
-import { wildcardSource } from './fn-criteria';
+import { wildcardFinder, wildcardSource } from './fn-criteria';
 
 // ---------------------------------------------------------------- areas
 
@@ -84,6 +85,42 @@ export function findPattern(o: FindOptions, global = false): RegExp {
   return new RegExp(wildcardSource(o.text, !!o.whole, global), `${o.matchCase ? '' : 'i'}${global ? 'g' : ''}u`);
 }
 
+/** The words looked for, made ready once for many texts (Find All, Replace All). */
+export interface FindMatcher {
+  /** The words are in the text (anywhere in it, or the whole of it with Match Entire Cell Contents). */
+  test(text: string): boolean;
+  /** The text with the words replaced (all of them, or the whole text with Match Entire Cell Contents). */
+  replace(text: string, by: string): string;
+}
+
+/** The words looked for as a FindMatcher, its patterns built once. */
+export function findMatcher(o: FindOptions): FindMatcher {
+  if (o.whole) {
+    const re = findPattern(o);
+    return { test: (text) => re.test(text), replace: (text, by) => (re.test(text) ? by : text) };
+  }
+  // anywhere: without trying every starting place in a long text (see wildcardFinder). Each *
+  // takes as much as it can, as Replace wants; whether there is a match doesn't depend on that.
+  const f = wildcardFinder(o.text, { matchCase: o.matchCase, unicode: true, greedy: true });
+  let all: RegExp | null = null;
+  return {
+    test: (text) => f.find(text) !== null,
+    replace: (text, by) => {
+      // with a *, the first match runs to the last place the piece after the last * occurs (or to
+      // the end), so there is no second one: it is found once, without the regex engine trying
+      // every later starting place, which takes time about the square of a long text's length
+      if (f.stars) {
+        const hit = f.find(text);
+        // an empty match (a lone * on an empty text aside) is not a hit
+        return !hit || (hit.end === hit.index && text !== '') ? text : text.slice(0, hit.index) + by + text.slice(hit.end);
+      }
+      // the replacement is taken as it is ($ has no special meaning); an empty match is not a hit
+      all ??= findPattern(o, true);
+      return text.replace(all, (m) => (m === '' && text !== '' ? m : by));
+    },
+  };
+}
+
 /** The text a cell is searched in, by Look In. */
 export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions['lookIn'] = 'formulas'): string | null {
   if (lookIn === 'notes') {
@@ -102,7 +139,7 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
 /** The cells that hold the words looked for, in the order Find Next visits them. */
 export function findCells(s: Sheet, o: FindOptions, within: Range | null = null): { r: number; c: number }[] {
   if (!o.text) return [];
-  const re = findPattern(o);
+  const test = findMatcher(o).test;
   const keys = new Set<number>(o.lookIn === 'notes' ? s.notes.keys() : [...s.cells.keys(), ...s.values.keys()]);
   // property columns' cells that are worked out are in values; a filter or chart doesn't matter here
   const hits: { r: number; c: number }[] = [];
@@ -112,17 +149,14 @@ export function findCells(s: Sheet, o: FindOptions, within: Range | null = null)
     const m = s.mergeAt(r, c);
     if (m && (m.r1 !== r || m.c1 !== c)) continue;
     const text = searchedText(s, r, c, o.lookIn);
-    if (text !== null && re.test(text)) hits.push({ r, c });
+    if (text !== null && test(text)) hits.push({ r, c });
   }
   return hits.sort(o.byColumns ? (a, b) => a.c - b.c || a.r - b.r : (a, b) => a.r - b.r || a.c - b.c);
 }
 
 /** Text with the words looked for replaced (all of them, or the whole text with Match Entire Cell Contents). */
 export function replaceIn(text: string, o: FindOptions, by: string): string {
-  if (o.whole) return findPattern(o).test(text) ? by : text;
-  // the replacement is taken as it is ($ has no special meaning)
-  // an empty match (a lone * after a greedy match has taken the text) is not a hit
-  return text.replace(findPattern(o, true), (m) => (m === '' && text !== '' ? m : by));
+  return findMatcher(o).replace(text, by);
 }
 
 /**
@@ -130,11 +164,11 @@ export function replaceIn(text: string, o: FindOptions, by: string): string {
  * Replace does. Structures and cells worked out by a property column are left alone. True when
  * the cell changed.
  */
-export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: string): boolean {
+export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: string, m: FindMatcher = findMatcher(o)): boolean {
   const cell = s.cell(r, c);
   if (!cell?.input || cell.structure) return false;
-  if (!findPattern(o).test(cell.input)) return false;
-  const next = replaceIn(cell.input, o, by);
+  if (!m.test(cell.input)) return false;
+  const next = m.replace(cell.input, by);
   if (next === cell.input) return false;
   s.setInput(r, c, next);
   return true;
@@ -403,14 +437,15 @@ export function addDate(serial: number, n: number, unit: SeriesOptions['unit'] =
     return (dateSerial(ty, tm, Math.min(day, daysInMonth(ty, tm))) ?? whole) + time;
   }
   if (unit === 'weekday') {
-    let out = whole;
-    const dir = Math.sign(n);
-    for (let left = Math.abs(Math.round(n)); left > 0; ) {
-      out += dir;
-      const wd = serialParts(out).weekday;
-      if (wd !== 0 && wd !== 6) left--;
-    }
-    return out + time;
+    // counted in whole weeks, not day by day (a long series asks for every item from the start):
+    // a weekend start moves as if from the Friday before when going on, the Monday after going back
+    const steps = Math.abs(Math.round(n)), dir = Math.sign(n);
+    if (!steps) return whole + time;
+    const sinceMonday = (serialParts(whole).weekday + 6) % 7;
+    const weekend = sinceMonday >= 5;
+    const monday = whole - sinceMonday + (weekend && dir < 0 ? 7 : 0);
+    const at = (weekend ? (dir < 0 ? 0 : 4) : sinceMonday) + dir * steps;
+    return monday + 7 * Math.floor(at / 5) + (((at % 5) + 5) % 5) + time;
   }
   return serial + n;
 }
@@ -521,6 +556,27 @@ function combine(a: Value, b: Value, op: Exclude<PasteOp, 'none'>): Value | null
 }
 
 /**
+ * The places (row and column in the target) Paste Special visits: every one for a small block;
+ * for a large one (a long column, whole rows copied: 16,384 columns each) only those the copied
+ * block holds something for and those of the target that hold something, since an empty place
+ * given an empty one stays as it is (with an operation too: empty added to empty is left empty).
+ */
+function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined, target: Range, rows: number, cols: number): Generator<[number, number]> {
+  if (rows * cols <= 50_000) {
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) yield [i, j];
+    return;
+  }
+  const seen = new Set<number>();
+  const put = (i: number, j: number) => { if (i < rows && j < cols) seen.add(i * cols + j); };
+  block.cells.forEach((line, si) => line?.forEach((cell, sj) => { if (cell) put(transpose ? sj : si, transpose ? si : sj); }));
+  // (a value shown with no cell of its own, a spilled one: forEach skips the holes of a line)
+  block.shown?.forEach((line, si) => line?.forEach((v, sj) => { if (v != null) put(transpose ? sj : si, transpose ? si : sj); }));
+  block.notes?.forEach((line, si) => line?.forEach((n, sj) => { if (n) put(transpose ? sj : si, transpose ? si : sj); }));
+  for (const k of s.keysIn(target)) put(rowOf(k) - target.r1, colOf(k) - target.c1);
+  for (const x of [...seen].sort((a, b) => a - b)) yield [Math.floor(x / cols), x % cols];
+}
+
+/**
  * Paste Special: some part of the copied cells (values, formats, formulas, notes, validation,
  * column widths…), maybe combined with what is there by an operation, skipping blanks, or
  * turned rows to columns. Returns the block pasted into.
@@ -529,9 +585,11 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
+  // where each row and column of the block came from, as the distance from the copied range's corner (a block of only the rows and columns shown, or of several areas, skips some)
+  const rowAt = (i: number) => block.rowFrom?.[i] ?? i, colAt = (j: number) => block.colFrom?.[j] ?? j;
   if (o.what === 'widths') {
     if (src) for (let j = 0; j < cols; j++) {
-      const from = o.transpose ? null : src.range.c1 + j;
+      const from = o.transpose ? null : src.range.c1 + colAt(j);
       const w = from === null ? undefined : src.sheet.colWidths.get(from);
       if (from !== null) s.setColWidth(at.col + j, w);
     }
@@ -546,23 +604,37 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       const place = (x: Range): Range[] => {
         const r1 = Math.max(x.r1, src.range.r1), r2 = Math.min(x.r2, src.range.r2), c1 = Math.max(x.c1, src.range.c1), c2 = Math.min(x.c2, src.range.c2);
         if (r1 > r2 || c1 > c2) return [];
-        const dr = r1 - src.range.r1, dr2 = r2 - src.range.r1, dc = c1 - src.range.c1, dc2 = c2 - src.range.c1;
-        const p = o.transpose ? { r1: at.row + dc, r2: at.row + dc2, c1: at.col + dr, c2: at.col + dr2 } : { r1: at.row + dr, r2: at.row + dr2, c1: at.col + dc, c2: at.col + dc2 };
-        const out = { r1: p.r1, c1: p.c1, r2: Math.min(p.r2, target.r2), c2: Math.min(p.c2, target.c2) };
-        return out.r1 <= out.r2 && out.c1 <= out.c2 ? [out] : [];
+        // the block's rows (and columns) holding the rule's cells, in runs: those left out of the copy are not there
+        const runs = (from: number, to: number, count: number, at: (k: number) => number): [number, number][] => {
+          const out: [number, number][] = [];
+          for (let k = 0; k < count; k++) {
+            if (at(k) < from || at(k) > to) continue;
+            const last = out[out.length - 1];
+            if (last && last[1] === k - 1) last[1] = k; else out.push([k, k]);
+          }
+          return out;
+        };
+        const rowRuns = runs(r1 - src.range.r1, r2 - src.range.r1, block.rows, rowAt), colRuns = runs(c1 - src.range.c1, c2 - src.range.c1, block.cols, colAt);
+        return rowRuns.flatMap(([a, b]) => colRuns.flatMap(([c, d]) => {
+          const p = o.transpose ? { r1: at.row + c, r2: at.row + d, c1: at.col + a, c2: at.col + b } : { r1: at.row + a, r2: at.row + b, c1: at.col + c, c2: at.col + d };
+          const out = { r1: p.r1, c1: p.c1, r2: Math.min(p.r2, target.r2), c2: Math.min(p.c2, target.c2) };
+          return out.r1 <= out.r2 && out.c1 <= out.c2 ? [out] : [];
+        }));
       };
       const moved = rules.map((v) => ({ ...v, ranges: v.ranges.flatMap(place) })).filter((v) => v.ranges.length);
       s.setValidations([...rest, ...moved]);
     }
     return target;
   }
-  for (let i = 0; i < rows; i++) {
-    for (let j = 0; j < cols; j++) {
+  for (const [i, j] of pastePlaces(s, block, o.transpose, target, rows, cols)) {
+    {
       const si = o.transpose ? j : i, sj = o.transpose ? i : j;
       const from = block.cells[si]?.[sj];
       const r = at.row + i, c = at.col + j;
       if (r >= MAX_ROWS || c >= MAX_COLS) continue;
-      const blank = !from?.input && !from?.structure;
+      // (a cell an array spilled into has no input but shows a value: not blank for Paste Values)
+      const spilled = from?.input === undefined && block.shown?.[si]?.[sj] !== undefined;
+      const blank = !from?.input && !from?.structure && !spilled;
       if (o.skipBlanks && blank) continue;
       const old = s.cell(r, c);
       if (o.what === 'notes') {
@@ -575,15 +647,31 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       let input = from?.input;
       const shown = block.shown?.[si]?.[sj];
       const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
-      if (input?.startsWith('=')) {
+      if (valuesOnly && input === undefined && shown !== undefined) input = shown;
+      else if (input?.startsWith('=')) {
         if (valuesOnly && shown !== undefined) input = shown;
-        else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + si, col: block.origin.col + sj }, { row: r, col: c });
-        else if (block.origin) input = shiftFormula(input, r - (block.origin.row + si), c - (block.origin.col + sj));
+        else if (block.origin && o.transpose) input = transposeFormula(input, { row: block.origin.row + rowAt(si), col: block.origin.col + colAt(sj) }, { row: r, col: c });
+        else if (block.origin) input = shiftFormula(input, r - (block.origin.row + rowAt(si)), c - (block.origin.col + colAt(sj)));
       }
-      if (op && !from?.structure) {
-        const combined = combineInputs(s, r, c, input, op);
-        if (combined === null) continue;
-        input = combined;
+      // text from another program is typing: kept as text in a cell formatted as Text, and a number with a
+      // unit converted to the cell's unit, as a plain paste does (its own look stays on the cell)
+      let foreignStyle: CellStyle | undefined;
+      let foreignLook = false;
+      if (block.foreign && input && !op) {
+        const e = s.foreignEntry(r, c, input, old?.style);
+        input = e.input; foreignStyle = e.style; foreignLook = true;
+      }
+      // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
+      // is passed over, so the destination keeps what it held, #378)
+      if (op && (from?.structure || old?.structure)) continue;
+      if (op) {
+        // (empty over empty stays empty, however big the block)
+        if (!input && !s.effectiveInput(r, c)) input = undefined;
+        else {
+          const combined = combineInputs(s, r, c, input, op);
+          if (combined === null) continue;
+          input = combined;
+        }
       }
       let style: CellStyle | undefined;
       switch (o.what) {
@@ -593,6 +681,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         default: style = old?.style;
       }
       if (op && (o.what === 'formulas' || o.what === 'values')) style = old?.style;
+      // (text from another program has no look of its own: the cell keeps its own, with the format a unit suggests)
+      if (foreignLook && o.what !== 'formulas-numfmt' && o.what !== 'values-numfmt') style = foreignStyle;
       const keepStructure = from?.structure && !op ? from.structure : undefined;
       const link = o.what === 'all' || o.what === 'no-borders' ? from?.link : old?.link;
       // Paste Special ▸ All keeps what a cell is: its rich text and Compound card when its text is
@@ -707,17 +797,7 @@ export function splitText(text: string, o: SplitOptions): string[] {
  */
 export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): number {
   let widest = 0;
-  const end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
-  const lines: { r: number; parts: string[] }[] = [];
-  for (let r = R.r1; r <= end; r++) {
-    const cell = s.cell(r, R.c1);
-    if (cell?.structure || cell?.input?.startsWith('=')) continue;
-    const v = s.values.get(keyOf(r, R.c1));
-    if (v === undefined || v === null || v === '') continue;
-    const text = typeof v === 'string' ? v : s.shownText(r, R.c1);
-    lines.push({ r, parts: splitText(text, o) });
-  }
-  for (const { r, parts } of lines) {
+  for (const { r, parts } of splitLines(s, R, o)) {
     let col = dest.col;
     parts.forEach((p, i) => {
       const f = o.formats?.[i] ?? 'general';
@@ -734,6 +814,40 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
   return widest;
 }
 
+/** The cells of a Text to Columns that are split, and their pieces (formulas and structures stay as they are). */
+function splitLines(s: Sheet, R: Range, o: SplitOptions): { r: number; parts: string[] }[] {
+  const end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
+  const lines: { r: number; parts: string[] }[] = [];
+  for (let r = R.r1; r <= end; r++) {
+    const cell = s.cell(r, R.c1);
+    if (cell?.structure || cell?.input?.startsWith('=')) continue;
+    const v = s.values.get(keyOf(r, R.c1));
+    if (v === undefined || v === null || v === '') continue;
+    const text = typeof v === 'string' ? v : s.shownText(r, R.c1);
+    lines.push({ r, parts: splitText(text, o) });
+  }
+  return lines;
+}
+
+/**
+ * How many cells a Text to Columns would write over that hold something (a value, a formula or a
+ * structure), other than the cells being split: Excel asks before replacing them.
+ */
+export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): number {
+  let n = 0;
+  for (const { r, parts } of splitLines(s, R, o)) {
+    const row = dest.row + (r - R.r1);
+    let col = dest.col;
+    parts.forEach((_, i) => {
+      if ((o.formats?.[i] ?? 'general') === 'skip') return;
+      const c = s.cell(row, col);
+      if (!(row === r && col === R.c1) && (c?.input || c?.structure)) n++;
+      col++;
+    });
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------- Remove Duplicates
 
 /**
@@ -745,6 +859,8 @@ const WORDS = new Set(['no', 'in', 'as', 'be', 'he', 'at', 'am', 'i', 'on', 'of'
 /** Does this read as a formula: element symbols, each with an optional count, and brackets (CO, Co, CoCl2, Ca(OH)2, D2O)? */
 function readsAsFormula(t: string): boolean {
   if (!/^[A-Z]/.test(t) || WORDS.has(t.toLowerCase())) return false;
+  // (every count 0, as C0 or C0H0: no atom, so no formula)
+  if (/^(?:[A-Z][a-z]?0+)+$/.test(t)) return false;
   let depth = 0;
   for (const m of t.matchAll(/([A-Z][a-z]?)\d*|\(|\)\d*|(.)/g)) {
     if (m[2] !== undefined) return false;
@@ -831,7 +947,19 @@ function rowKey(s: Sheet, cols: number[], head: number | null, first: number, la
     if (s.cell(r, c)?.structure) return true;
     return !!chemical.get(c) && moleculeLike(s.shownText(r, c).trim());
   };
-  return (r) => cols.map((c) => (exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase())).join('\u0001');
+  // a drawing with no molecule worked out (still calculating, which shows as …, an error, or no
+  // SMILES: a diagram, or no chemistry engine) is matched by the drawing itself, never by what it
+  // shows: two different drawings both showing … are not duplicates (review: Remove Duplicates
+  // deleted them while they calculated)
+  const one = (r: number, c: number): string => {
+    const v = s.value(r, c);
+    // anything still being worked out (a drawing, =MW(…), a property column) matches nothing yet
+    if (isError(v) && v.code === '#BUSY!') return `\u0002${r}:${c}`;
+    const st = s.cell(r, c)?.structure;
+    if (st && (typeof v !== 'string' || v === '')) return '#' + structurePrint(st.contents);
+    return exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase();
+  };
+  return (r) => cols.map((c) => one(r, c)).join('\u0001');
 }
 
 /**
@@ -840,22 +968,24 @@ function rowKey(s: Sheet, cols: number[], head: number | null, first: number, la
  * drawn benzene is not cyclohexane and c1ccccc1 is not C1CCCCC1) are taken out, and the rows
  * below move up within the block. Returns how many went and how many stay.
  */
-export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boolean): { removed: number; kept: number } {
+export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boolean): { removed: number; kept: number; busy?: number } {
   const first = header ? R.r1 + 1 : R.r1;
   const last = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
   const seen = new Set<string>();
   const keep: number[] = [];
   const key = rowKey(s, cols, header ? R.r1 : null, first, last);
+  let busy = 0;
   for (let r = first; r <= last; r++) {
     const id = key(r);
+    if (cols.some((c) => { const v = s.value(r, c); return isError(v) && v.code === '#BUSY!'; })) busy++;
     if (seen.has(id)) continue;
     seen.add(id);
     keep.push(r);
   }
   const total = Math.max(0, last - first + 1);
-  if (keep.length === total) return { removed: 0, kept: total };
+  if (keep.length === total) return { removed: 0, kept: total, ...(busy ? { busy } : {}) };
   moveRowsUp(s, { ...R, r1: first, r2: last }, keep);
-  return { removed: total - keep.length, kept: keep.length };
+  return { removed: total - keep.length, kept: keep.length, ...(busy ? { busy } : {}) };
 }
 
 /** The given rows of a block, in order, moved to its top (formulas and notes with them); the rest of the block emptied. */
@@ -995,21 +1125,25 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   }
   const to = f.copyTo;
   const width = L.c2 - L.c1 + 1;
-  // values as they show (formulas are worked out once, as Excel's copy does), with their formats
-  const copyRow = (from: number, row: number) => {
+  // the header and the rows that pass are read first, as they show (formulas are worked out once,
+  // as Excel's copy does), with their formats: the place copied to is cleared next, and where it
+  // meets the list, clearing first would copy blanks
+  const readRow = (from: number): Partial<Cell>[] => {
+    const line: Partial<Cell>[] = [];
     for (let j = 0; j < width; j++) {
       const col = L.c1 + j;
       const c: Cell | undefined = s.cell(from, col);
       const input = s.effectiveInput(from, col);
       const value = input?.startsWith('=') ? valueInput(s.value(from, col)) : input;
-      s.setCell(row, to.col + j, { input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link });
+      line.push({ input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link });
     }
+    return line;
   };
+  const lines = [readRow(L.r1), ...pass.map(readRow)];
   // what was in the place copied to before goes, down to the end of what is in use there
   const oldEnd = Math.max(s.lastRow, to.row);
   for (let r = to.row; r <= oldEnd; r++) for (let j = 0; j < width; j++) if (s.cell(r, to.col + j)) s.setCell(r, to.col + j, undefined);
-  copyRow(L.r1, to.row);
-  pass.forEach((r, i) => copyRow(r, to.row + 1 + i));
+  lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
   return { shown: pass.length, total };
 }
 

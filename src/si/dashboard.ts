@@ -11,7 +11,7 @@
 // "project_dashboard" (the same, for the project's grid) and "status_colors" (the colors that
 // differ from the standard ones).
 
-import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
+import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, pageFlagKeys, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, requiredParts, type FieldDef, type FieldEntry } from './fields';
 import { parseMarkup } from './markup';
 
@@ -119,14 +119,15 @@ const byOrder = (f: (x: string) => [number, string]) => (a: string, b: string): 
 
 export function nmrNuclei(scope: Scope): string[] {
   const found = new Set<string>(DEFAULT_NMR_NUCLEI);
-  for (const c of scope.compounds) for (const r of items(valuesOf(c).nmr)) { const n = partText(r.nucleus); if (n) found.add(n); }
+  // (a compound's reports only while its NMR field is on its page; its spectra likewise)
+  for (const c of scope.compounds) for (const r of fieldsOf(c).some((e) => e.key === 'nmr') ? items(valuesOf(c).nmr) : []) { const n = partText(r.nucleus); if (n) found.add(n); }
   return [...found].sort(byOrder(nucleusOrder));
 }
 
 export function spectrumTypes(scope: Scope): string[] {
   const order = SPECTRUM_TYPES as readonly string[];
   const found = new Set(nmrNuclei(scope).filter((n) => order.includes(n)));
-  for (const c of scope.compounds) for (const i of items(valuesOf(c).spectra)) { const t = partText(i.type); if (t) found.add(t); }
+  for (const c of scope.compounds) for (const i of fieldsOf(c).some((e) => e.key === 'spectra') ? items(valuesOf(c).spectra) : []) { const t = partText(i.type); if (t) found.add(t); }
   return [...found].sort(byOrder((t) => [order.includes(t) ? order.indexOf(t) : order.length, t]));
 }
 
@@ -342,7 +343,7 @@ export function buildRows(p: SiProject, scope: Scope, f: DashboardFacts): Row[] 
     return {
       compound: c, id: f.idOf(c), name: compoundName(c), idWarnings: [...(byField.get('id') ?? []), ...structureWarnings],
       filled: k.filled, total: k.total, missing: k.missing, cells, checks,
-      flags: Object.keys(flags).length + [...byPlace].filter(([k]) => k.startsWith(`${c.id}/`)).reduce((n, [, v]) => n + v.filter((x) => x.isFlag && !x.anchor.startsWith('c:')).length, 0), warnings: active.length,
+      flags: pageFlagKeys(c).length + [...byPlace].filter(([k]) => k.startsWith(`${c.id}/`)).reduce((n, [, v]) => n + v.filter((x) => x.isFlag && !x.anchor.startsWith('c:')).length, 0), warnings: active.length,
     };
   });
 }

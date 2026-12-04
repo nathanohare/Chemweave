@@ -1,0 +1,2 @@
+Fixed: Compound Library: Import SD File… shows in one message how many compounds it added, which records it skipped and which 3-D structures couldn't be laid out flat; before, each note replaced the one before it, and a skipped 3-D record was counted in both notes.
+Changed: Spreadsheet and Compound Library: opening or importing an SD file with 50 or more 3-D structures shows how many have been laid out so far.

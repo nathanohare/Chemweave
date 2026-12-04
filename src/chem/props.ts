@@ -3,7 +3,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { girolamiDensity, ringKinds, DENSITY_SMARTS, type DensityGroups } from './density';
-import { formulaFromJson, countsFromJson, hillFormula } from './formula';
+import { formulaFromJson, countsFromJson, hillFormula, hasUnknownAtoms } from './formula';
 import { SYMBOLS } from './elements';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
@@ -22,7 +22,10 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     return { error: input.includes('M  END') ? 'Could not read this structure (check valences).' : 'Not a structure or a SMILES string.' };
   }
   try {
-    const { formula, charge } = formulaFromJson(mol.get_json());
+    const json = mol.get_json();
+    const parsed = JSON.parse(json);
+    const { formula, charge } = formulaFromJson(parsed);
+    const unknownAtoms = hasUnknownAtoms(parsed);
     const d = JSON.parse(mol.get_descriptors());
     let inchikey = '';
     try {
@@ -31,13 +34,12 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     } catch {
       inchikey = '';
     }
-    const json = mol.get_json();
     let jb: JobackResult | null = null, pka: PkaSite[] = [];
     try { jb = joback(json); } catch { jb = null; }
     try { pka = estimatePka(json); } catch { pka = []; }
     const acid = pka.find((p) => p.kind === 'acid'), base = pka.find((p) => p.kind === 'base');
     return {
-      formula, charge, mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
+      formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
       clogp: d.CrippenClogP, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
       logS: esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) ?? undefined,
       bp: jb?.tb ?? null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,
@@ -155,6 +157,8 @@ export interface PanelProps {
   pka: PkaSite[];
   /** Estimated density as a liquid or solid, g/mL (Girolami); null when it can't be estimated. */
   density: number | null;
+  /** The structure has a wildcard (*) or other atom of no known element: no ion, isotope pattern or elemental analysis. */
+  unknownAtoms?: boolean;
 }
 
 const weightCache = new Map<string, number>();
@@ -176,8 +180,9 @@ export function atomicWeight(RDKit: any, el: string): number | undefined {
 /** The extra properties of a molecule (a molfile or SMILES) for the Analysis panel. */
 export function panelProps(RDKit: any, mol: any): PanelProps {
   const json = mol.get_json();
+  const parsedJson = JSON.parse(json);
   const d = JSON.parse(mol.get_descriptors());
-  const counts = countsFromJson(json);
+  const counts = countsFromJson(parsedJson);
   const weights: Record<string, number> = {};
   for (const el of Object.keys(counts)) {
     const w = atomicWeight(RDKit, el);
@@ -205,6 +210,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   }
   return {
     density,
+    ...(hasUnknownAtoms(parsedJson) ? { unknownAtoms: true } : {}),
     counts, weights, clogp: d.CrippenClogP, mr: d.CrippenMR, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
     logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,

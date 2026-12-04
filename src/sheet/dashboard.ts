@@ -9,7 +9,7 @@ import type { Range } from './refs';
 import { inRange } from './refs';
 import type { Value } from './values';
 import { isError } from './values';
-import { Chart, CategoryPick, SeriesData, readRef, refText, mapChartRefs, levelChart, cellLabel, unionParts } from './chart';
+import { Chart, CategoryPick, SeriesData, readRef, refText, mapChartRefs, levelChart, cellLabel, unionParts, isXY } from './chart';
 import { adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 
 /** Where a tile's rows come from: a table by name (it grows with the table), or a block of cells with a header row. */
@@ -325,7 +325,8 @@ export function aggregate(agg: Aggregate, vals: Value[]): Value {
  * deviation of each group when the chart has error bars. Scatter charts are left as they are.
  */
 export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggregate | undefined): SeriesData[] {
-  if (!agg || kind === 'scatter') return data;
+  // (x-y charts plot each row at its x: nothing to combine, and a bubble's size goes with its row)
+  if (!agg || isXY(kind)) return data;
   return data.map((d) => {
     const order: string[] = [];
     const groups = new Map<string, number[]>();
@@ -405,6 +406,23 @@ function mapRefs(d: Dashboard, fn: (f: string) => string): Dashboard {
 }
 
 export const mapDashboardRefs = mapRefs;
+
+/**
+ * A table renamed: the tiles that read it follow (a tile's source names its table; left behind, the
+ * tile would show nothing and its slicers would stop filtering the other tiles). `names` maps the
+ * old name, in lower case, to the new one. The same object comes back when no tile reads one.
+ */
+export function renameTableInDashboard(d: Dashboard, names: Map<string, string>): Dashboard {
+  let changed = false;
+  const tiles = d.tiles.map((t): Tile => {
+    if (t.kind === 'text' || t.kind === 'chart' || !t.source?.table) return t;
+    const to = names.get(t.source.table.toLowerCase());
+    if (to === undefined || to === t.source.table) return t;
+    changed = true;
+    return { ...t, source: { ...t.source, table: to } } as Tile;
+  });
+  return changed ? { ...d, tiles } : d;
+}
 export const adjustDashboard = (d: Dashboard, home: string, ch: SheetChange): Dashboard => mapRefs(d, (f) => adjustFormula(f, home, ch));
 export const renameInDashboard = (d: Dashboard, from: string, to: string): Dashboard => mapRefs(d, (f) => renameSheetInFormula(f, from, to));
 

@@ -4,7 +4,7 @@
 
 import type { NamerGraph } from '../chem/namer-graph';
 import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners } from '../chem/nmr/coupling';
-import { envCodes } from '../chem/nmr/env';
+import { envCodes, groupKeys } from '../chem/nmr/env';
 import { ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
@@ -164,11 +164,11 @@ export function molfileHeavyAtoms(molblock: string): number[] {
 
 /** Rows for a structure: one per set of equivalent carbons, then OH/NH/SH hydrogens. */
 export function nmrRows(g: NamerGraph, shifts: AtomShifts[]): NmrRow[] {
-  const codes = envCodes(g);
+  const codes = groupKeys(g, envCodes(g).map((c) => c[c.length - 1]));
   const sets = new Map<string, number[]>();
   g.atoms.forEach((a, i) => {
     if (a.el !== 'C' && a.el !== 'F' && a.el !== 'P' && !(a.h > 0)) return;
-    const k = `${a.el}|${codes[i][codes[i].length - 1]}`;
+    const k = `${a.el}|${codes[i]}`;
     sets.set(k, [...(sets.get(k) ?? []), i]);
   });
   const cnum = new Map<number, number>();
@@ -179,12 +179,16 @@ export function nmrRows(g: NamerGraph, shifts: AtomShifts[]): NmrRow[] {
   for (const atoms of sets.values()) {
     const s = shifts[atoms[0]];
     const a = g.atoms[atoms[0]];
+    const xNuc = a.el === 'F' && (!a.iso || a.iso === 19) ? '19F'
+      : a.el === 'P' && (!a.iso || a.iso === 31) ? '31P' : undefined;
+    // (an 18F or 32P with no hydrogens has nothing to predict: no row, so a structure of only those says so)
+    if ((a.el === 'F' || a.el === 'P') && !xNuc && !(a.h > 0)) continue;
     const numbers = atoms.map((i) => cnum.get(i) ?? null);
     rows.push({
       atoms, numbers,
       label: a.el === 'C' ? numbers.join(', ') : a.el === 'F' || a.el === 'P' ? atoms.map((i) => `${a.el}${xnum.get(i)}`).join(', ') : `${a.el}H${a.h > 1 ? a.h : ''}`,
       c13: s.c13, h1: s.h1, hCount: a.h * atoms.length,
-      ...(a.el === 'F' || a.el === 'P' ? { xNuc: a.el === 'F' ? '19F' as const : '31P' as const, x: null } : {}),
+      ...(xNuc ? { xNuc, x: null } : {}),
     });
   }
   // carbons in number order, heteroatom hydrogens last

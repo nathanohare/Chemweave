@@ -8,8 +8,8 @@ import { Workbook, Sheet, CellStyle } from '../sheet/workbook';
 import type { Range } from '../sheet/refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../sheet/layout';
 import { formatValue } from '../sheet/numfmt';
-import { isError } from '../sheet/values';
-import { Chart, Series, SeriesData, chartData, refText } from '../sheet/chart';
+import { isError, readTyped } from '../sheet/values';
+import { Chart, Series, SeriesData, chartData, refText, isXY } from '../sheet/chart';
 import {
   Dashboard, Tile, AGGREGATE_NAMES, groupSeries, tileMask, kpiValue, resolveSource, shownRows, columnOf, sourceName,
 } from '../sheet/dashboard';
@@ -30,7 +30,7 @@ export function tileBox(d: Dashboard, t: Tile, width = EXCEL_DASH_WIDTH): { x: n
 }
 
 /** Text written so it is never read as a formula or a number. */
-const asText = (s: string) => (/^[=+\-@]/.test(s) || (s.trim() !== '' && Number.isFinite(Number(s))) ? ` ${s}` : s);
+const asText = (s: string) => (/^[=+\-@]/.test(s) || (s.trim() !== '' && Number.isFinite(Number(s))) || isError(readTyped(s).value) ? ` ${s}` : s);
 
 /** The sheet Excel is given for a dashboard (not part of the workbook: only written out). */
 export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data: Map<number, SeriesData[]> } {
@@ -65,12 +65,18 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           // the numbers as the tile shows them (slicers applied, same labels combined) go in the
           // cells under the chart, and the Excel chart reads those
           const shown = groupSeries(chartData(book, book.sheet, t.chart, mask), t.chart.kind, t.group);
-          const scatter = t.chart.kind === 'scatter';
+          // (bubble charts are x-y too: numbers for x, and a column of sizes after each series)
+          const scatter = isXY(t.chart.kind);
+          const bubble = t.chart.kind === 'bubble';
           const n = Math.max(0, maxOf(shown.map((d) => d.ys.length)));
           const ref = (c: number, r1: number, r2: number) => refText(s.name, { r1, c1: c, r2, c2: c });
           const series: Series[] = [];
           // under the chart while they fit in its tile (its rows, and its columns), else right of all the tiles
-          const need = 1 + shown.length + shown.filter((d) => d.plus).length;
+          // (bars both ways of different sizes: a column for each way)
+          const uneven = (d: SeriesData) => !d.dir && !!d.plus && !!d.minus && d.minus.some((m, j) => !Object.is(m, d.plus![j]));
+          // series whose x values differ each get an x column of their own (the first series' stays the shared one)
+          const ownX = scatter && shown.some((d) => Array.from({ length: n }, (_, j) => !Object.is(d.xs[j], shown[0].xs[j])).some(Boolean));
+          const need = 1 + (ownX ? shown.length - 1 : 0) + shown.length + shown.filter((d) => d.plus).length + shown.filter(uneven).length + (bubble ? shown.length : 0);
           const fits = n + 1 <= rows && need <= Math.max(1, Math.floor(b.w / DEFAULT_COL_W));
           const dc = fits ? c0 : spare;
           if (!fits) spare += need + 1;
@@ -83,20 +89,28 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           });
           let col = dc + 1;
           shown.forEach((d, i) => {
+            const xc = ownX && i > 0 ? col++ : dc;
             const yc = col++;
             const ec = d.plus ? col++ : null;
+            const mc = uneven(d) ? col++ : null;
+            const sc = bubble ? col++ : null;
             later.push(() => {
+              if (xc !== dc) { put(r0, xc, `${d.name} X`); d.xs.forEach((x, j) => { if (j < n && Number.isFinite(x)) put(r0 + 1 + j, xc, x); }); }
+              if (sc !== null) { put(r0, sc, `${d.name} size`); (d.sizes ?? []).forEach((v, j) => { if (Number.isFinite(v)) put(r0 + 1 + j, sc, v); }); }
               put(r0, yc, d.name);
               d.ys.forEach((y, j) => { if (Number.isFinite(y)) put(r0 + 1 + j, yc, y); });
               // the amounts of the side the bars run to (both: the plus side, the same both ways)
-              if (ec !== null) { put(r0, ec, `${d.name} ${d.dir === 'minus' ? '−' : d.dir === 'plus' ? '+' : '±'}`); (d.dir === 'minus' ? d.minus! : d.plus!).forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, ec, e); }); }
+              if (ec !== null) { put(r0, ec, `${d.name} ${d.dir === 'minus' || mc !== null ? (d.dir === 'minus' ? '−' : '+') : d.dir === 'plus' ? '+' : '±'}`); (d.dir === 'minus' ? d.minus! : d.plus!).forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, ec, e); }); }
+              if (mc !== null) { put(r0, mc, `${d.name} −`); d.minus!.forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, mc, e); }); }
             });
-            const own = t.chart.series[i];
+            // (the series' own size reference reads the whole source, slicers or not: the stand-in's column replaces it)
+            const { size: _size, ...own } = t.chart.series[i] ?? { y: '' };
             series.push({
               ...own,
+              ...(sc !== null && n ? { size: ref(sc, r0 + 1, r0 + n) } : {}),
               name: ref(yc, r0, r0),
-              ...(n ? { x: ref(dc, r0 + 1, r0 + n), y: ref(yc, r0 + 1, r0 + n) } : { y: ref(yc, r0 + 1, r0 + 1) }),
-              ...(own?.errors && ec !== null && n ? { errors: { kind: 'cells' as const, plus: ref(ec, r0 + 1, r0 + n), ...(d.dir ? { dir: d.dir } : {}) } } : {}),
+              ...(n ? { x: ref(xc, r0 + 1, r0 + n), y: ref(yc, r0 + 1, r0 + n) } : { y: ref(yc, r0 + 1, r0 + 1) }),
+              ...(own?.errors && ec !== null && n ? { errors: { kind: 'cells' as const, plus: ref(ec, r0 + 1, r0 + n), ...(mc !== null ? { minus: ref(mc, r0 + 1, r0 + n) } : {}), ...(d.dir ? { dir: d.dir } : {}) } } : {}),
             });
           });
           const chart: Chart = {

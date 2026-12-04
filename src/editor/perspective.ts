@@ -411,8 +411,18 @@ export async function prepareTurn(doc: Doc, structures: number[][], real: boolea
 export async function stillMeans(doc: Doc, turn: PerspectiveTurn, host: PerspectiveHost): Promise<boolean | null> {
   const before = await turn.before;
   if (!before) return null;
-  const after = await Promise.all(turn.pieces.map((p) => host.smiles(toMolfile(doc, p.ids.filter((id) => doc.atoms.has(id))).molblock).catch(() => null)));
-  return before.every((s, i) => !s || !after[i] || s === after[i]);
+  // (with the atoms the turn added to each structure: a crowded centre's hydrogen, drawn wedged
+  // when no bond could carry its wedge, is what says the centre's configuration now)
+  const after = await Promise.all(turn.pieces.map((p) => host.smiles(toMolfile(doc, structuresOf(doc, p.ids).flat()).molblock).catch(() => null)));
+  const same = await Promise.all(before.map(async (s, i) => {
+    const a = after[i];
+    if (!s || !a || s === a) return true;
+    // a hydrogen drawn as an atom (wedged) stays in the engine's SMILES of a drawing ([H][C@@](F)…)
+    // but not in its SMILES of a SMILES, so both are read back once more before they count as different
+    const [x, y] = await Promise.all([host.smiles(s).catch(() => null), host.smiles(a).catch(() => null)]);
+    return !!x && x === y;
+  }));
+  return same.every(Boolean);
 }
 
 /** Make structures ordinary flat drawings again: they keep how they look but forget their depth. Call inside an edit. */

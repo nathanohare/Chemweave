@@ -91,6 +91,20 @@ fn with_slot<M, T>(
     }
 }
 
+/// A verbatim Windows path ("\\?\C:\x", "\\?\UNC\server\share\x") as the plain one it stands
+/// for ("C:\x", "\\server\share\x"), when that is short enough to be one (under MAX_PATH);
+/// anything else as it is.
+#[cfg(any(windows, test))]
+fn without_verbatim(p: &str) -> String {
+    const MAX_PATH: usize = 260;
+    let plain = match p.strip_prefix("\\\\?\\") {
+        Some(rest) if rest.get(..4).is_some_and(|h| h.eq_ignore_ascii_case("UNC\\")) => format!("\\\\{}", &rest[4..]),
+        Some(rest) if rest.len() >= 3 && rest.as_bytes()[0].is_ascii_alphabetic() && rest.as_bytes()[1..3] == *b":\\" => rest.to_string(),
+        _ => return p.to_string(),
+    };
+    if plain.len() < MAX_PATH { plain } else { p.to_string() }
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop {
     use crate::recognise_model::Model;
@@ -129,7 +143,7 @@ mod desktop {
         if !lib.is_file() {
             return Err(format!("This copy of the app has no {} (in {}).", LIB, lib.display()));
         }
-        with_dll_folder(ort, || ort::init_from(&lib))
+        with_dll_folder(&lib, || ort::init_from(&lib))
             .map_err(|e| format!("ONNX Runtime ({}) could not be loaded: {e}", lib.display()))?
             .with_name("chemweave-reader")
             .build()
@@ -138,20 +152,32 @@ mod desktop {
 
     /// On Windows, the library's own dependencies (the Visual C++ runtime, shipped in ort/ beside
     /// it, as a computer may not have it installed) are looked for in its folder while it loads.
+    /// Only for this one library: it is loaded first with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, so its
+    /// own folder is searched for what it needs, and `f` then finds it loaded already. (Not
+    /// SetDllDirectoryW, which changes where the whole app looks for libraries while it is set: any
+    /// other thread loading one then could pick up a copy from ort/ in place of the system's.)
     #[cfg(windows)]
-    fn with_dll_folder<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    fn with_dll_folder<T>(lib: &Path, f: impl FnOnce() -> T) -> T {
         use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
-        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
-        // SAFETY: a NUL-terminated wide string that lives across the call; null restores the default search
-        unsafe { SetDllDirectoryW(wide.as_ptr()) };
+        use windows_sys::Win32::Foundation::FreeLibrary;
+        use windows_sys::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR};
+        // (Tauri's resource folder is the app's own path made canonical, so verbatim, "\\?\C:\...":
+        // given as a plain path, which LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR is documented to take)
+        let plain = lib.to_str().map(|s| std::path::PathBuf::from(super::without_verbatim(s))).unwrap_or_else(|| lib.to_path_buf());
+        let wide: Vec<u16> = plain.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: a NUL-terminated wide string (a full path) that lives across the call; no file handle.
+        // A failure (null) is left to `f`, whose own load then says why.
+        let held = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
         let r = f();
-        unsafe { SetDllDirectoryW(std::ptr::null()) };
+        if !held.is_null() {
+            // SAFETY: the handle this call loaded; `f`'s own load keeps the library in memory when it succeeded
+            unsafe { FreeLibrary(held) };
+        }
         r
     }
 
     #[cfg(not(windows))]
-    fn with_dll_folder<T>(_: &Path, f: impl FnOnce() -> T) -> T {
+    fn with_dll_folder<T>(_lib: &Path, f: impl FnOnce() -> T) -> T {
         f()
     }
 
@@ -199,6 +225,17 @@ mod desktop {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+
+    #[test]
+    fn a_verbatim_windows_path_is_made_plain_for_the_library_search() {
+        assert_eq!(super::without_verbatim(r"\\?\C:\Program Files\Chemweave\ort\onnxruntime.dll"), r"C:\Program Files\Chemweave\ort\onnxruntime.dll");
+        assert_eq!(super::without_verbatim(r"\\?\UNC\server\share\ort\onnxruntime.dll"), r"\\server\share\ort\onnxruntime.dll");
+        assert_eq!(super::without_verbatim(r"C:\Chemweave\ort\onnxruntime.dll"), r"C:\Chemweave\ort\onnxruntime.dll");
+        // (a volume path has no plain form, and one too long for a plain path stays verbatim)
+        assert_eq!(super::without_verbatim(r"\\?\Volume{0}\ort\onnxruntime.dll"), r"\\?\Volume{0}\ort\onnxruntime.dll");
+        let long = format!(r"\\?\C:\{}\onnxruntime.dll", "a".repeat(300));
+        assert_eq!(super::without_verbatim(&long), long);
+    }
 
     #[test]
     fn a_panic_in_a_read_is_an_error_and_does_not_kill_the_native_reader() {

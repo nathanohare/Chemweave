@@ -9,7 +9,7 @@
 // caret, selection and arrow keys run across pages without knowing about them.
 
 import { hyphenation } from '../text/hyphenate';
-import { hfFieldText, hfKeyFor } from './hf-bodies';
+import { allHf, hfFieldText, hfKeyFor } from './hf-bodies';
 import type { FieldObj } from './fields';
 import type { CellMargins, Contents, Justify, ParaStyle, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
@@ -539,6 +539,16 @@ export class DocLayouter {
       for (const o of Object.values(t.objects)) {
         if (o.kind === 'table') for (const row of o.table.rows) for (const cell of row) for (const r of cell.runs) mathAt(r, N0);
         if (o.kind === 'textbox') for (const r of o.runs) mathAt(r, N0);
+        // footnotes and endnotes: in the notes' style
+        if (o.kind === 'note') { const nst = noteStyle(t); for (const r of o.runs) mathAt(r, nst); }
+      }
+      // headers and footers (the document's own and each section's), in their paragraphs' style
+      for (const hf of allHf(t)) {
+        for (const b of Object.values(hf?.bodies ?? {})) {
+          if (!b) continue;
+          const bps = fitParas(b.paras, paraCount(rt.plainText(b.runs)));
+          splitParagraphs(b.runs).forEach((runs, p) => { const st = styleOf(t, bps[p]); for (const r of runs) mathAt(r, st); });
+        }
       }
     }
     // text boxes: their text laid out in the box, which grows to fit it
@@ -623,7 +633,9 @@ export class DocLayouter {
     const N = t.styles.Normal ?? styleOf(t, {});
     const objKey = (x: number) => {
       const f = fields.get(x), s = sizes.get(x);
-      return f !== undefined ? `=${f}` : s ? `${s.w.toFixed(3)}x${s.h.toFixed(3)}/${extentOf(x).join(',')}` : '?';
+      // (an equation sits on the baseline by its own split above and below it)
+      const m = maths.get(x);
+      return f !== undefined ? `=${f}` : s ? `${s.w.toFixed(3)}x${s.h.toFixed(3)}/${extentOf(x).join(',')}${m ? `/${m.descent.toFixed(3)}` : ''}` : '?';
     };
     this.cellCtx = { N, inline, objKey, t };
     const tableOf = (id: number): TableBox | null => {
@@ -734,7 +746,7 @@ export class DocLayouter {
     const sep = 1.2 * nst.size;
     const noteLay = (id: number, w: number): TextLayout | null => {
       const o = t.objects[id];
-      return o?.kind === 'note' ? this.noteText(t, o.runs, o.paras, fields.get(id) ?? '', w, fields) : null;
+      return o?.kind === 'note' ? this.noteText(t, o.runs, o.paras, fields.get(id) ?? '', w, fields, maths) : null;
     };
     const noteH = (id: number) => { const l = noteLay(id, fullW); return l ? l.box.y2 - l.box.y1 : 0; };
     let feet: { id: number; line: number }[] = [];
@@ -1112,7 +1124,7 @@ export class DocLayouter {
     const box = { x1: 0, y1: 0, x2: maxW, y2: last.top + last.h };
     const g0 = geoms[0];
     const textLayout: TextLayout = { lines, boxWidth: g0.textW, box, length: text.length, measure: this.deps.measure };
-    const hfs = this.hfBodies(t, pages, sizes, inline, objKey, N, extentOf, lines);
+    const hfs = this.hfBodies(t, pages, sizes, inline, objKey, N, extentOf, lines, maths);
     const changeBars = colours ? this.changeBars(t, lines, pages) : [];
     stackFloats(objects, t);
     return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
@@ -1124,7 +1136,7 @@ export class DocLayouter {
    * distance from the bottom, between the margins. Tables in them are placed row by row, and
    * pictures where their lines (or cells) put them.
    */
-  private hfBodies(t: DocText, pages: PageBox[], sizes: Map<number, { w: number; h: number }>, inline: (id: number, room: number) => InlineBox | null, objKey: (id: number) => string, N: NamedStyle, extentOf: (id: number) => number[], lines: LaidLine[]): PlacedHf[] {
+  private hfBodies(t: DocText, pages: PageBox[], sizes: Map<number, { w: number; h: number }>, inline: (id: number, room: number) => InlineBox | null, objKey: (id: number) => string, N: NamedStyle, extentOf: (id: number) => number[], lines: LaidLine[], maths: Map<number, PlacedMath>): PlacedHf[] {
     const out: PlacedHf[] = [];
     if (!pages.some((p) => p.hf.bodies)) return out;
     // (the bookmarks and paragraph texts fields look up, found once for all the pages)
@@ -1197,7 +1209,7 @@ export class DocLayouter {
           for (const l of lay.lines) for (const g of l.pieces) {
             const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
             if (!s || g.hidden || t.objects[g.obj!]?.kind === 'field') continue;
-            placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h, w: s.w, h: s.h, line: -1 });
+            placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: -1 });
           }
         };
         for (const part of parts) {
@@ -1404,7 +1416,7 @@ export class DocLayouter {
    * A footnote's or endnote's text laid out `w` wide, in the notes' style: its number (`label`)
    * in superscript before the first line, which starts after it (the number is shown, not typed).
    */
-  noteText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, label: string, w: number, fields?: Map<number, string>): TextLayout {
+  noteText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, label: string, w: number, fields?: Map<number, string>, maths?: Map<number, PlacedMath>): TextLayout {
     this.tabsOf(t);
     const st = noteStyle(t);
     if (hasChanges(runs)) runs = showChanges(runs, this.review);
@@ -1415,11 +1427,17 @@ export class DocLayouter {
     const lw = this.deps.measure(label, small, family, '') + 0.3 * st.size;
     const first = ps.map((p, i) => (i === 0 ? { ...p, firstLine: (p.firstLine ?? 0) + lw } : p));
     // fields in the note (a citation, as note styles put them) show their text
-    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => fields?.get(r.obj!) ?? null);
+    // (and equations take their laid-out room, sitting on the baseline like a letter)
+    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : null); });
     const key = `note|${JSON.stringify([resolved, first, w, label, shownIn])}`;
     let lay = this.cache.get(key);
     if (!lay) {
-      const inline = (x: number) => { const f = fields?.get(x); return f !== undefined ? { text: f } : null; };
+      const inline = (x: number): InlineBox | null => {
+        const f = fields?.get(x);
+        if (f !== undefined) return { text: f };
+        const m = maths?.get(x);
+        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : null;
+      };
       lay = this.laidText({ runs: resolved, paras: first, justify: 'left', wrap: Math.max(6, w), boxes: true, markers: listMarkers(first), markerStyles: first.map((x) => numberStyle(t, x)), inline }, st.size, this.deps.measure);
       const l0 = lay.lines[0];
       if (l0) {
@@ -1509,6 +1527,16 @@ export function boxTextTop(o: { geo?: string }, at: { y: number; h: number }, bl
   const textH = bl.box.y2 - bl.box.y1;
   const top = o.geo ? at.y + Math.max(BOX_PAD.y, (at.h - textH) / 2) : at.y + BOX_PAD.y;
   return top - bl.box.y1;
+}
+
+/** The equations in a laid-out text (a footnote's): each with where its baseline starts, for drawing it there. */
+export function mathsIn(lay: TextLayout, maths: Map<number, PlacedMath>): { m: PlacedMath; x: number; y: number }[] {
+  const out: { m: PlacedMath; x: number; y: number }[] = [];
+  for (const l of lay.lines) for (const g of l.pieces) {
+    const m = g.obj !== undefined && !g.hidden ? maths.get(g.obj) : undefined;
+    if (m) out.push({ m, x: g.x, y: l.y });
+  }
+  return out;
 }
 
 /** A text layout moved across and down (a text box's text, onto its page). */

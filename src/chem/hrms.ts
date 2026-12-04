@@ -19,22 +19,37 @@ export const MONOISOTOPIC: Record<string, number> = {
   H: 1.00782503223, D: 2.01410177812, Li: 7.0160034366, B: 11.00930536, C: 12, N: 14.00307400443, O: 15.99491461957,
   F: 18.99840316273, Na: 22.989769282, Mg: 23.985041697, Si: 27.97692653465, P: 30.97376199842, S: 31.9720711744,
   Cl: 34.968852682, K: 38.9637064864, Ca: 39.962590863, Fe: 55.93493633, Cu: 62.92959772, Zn: 63.92914201,
-  Se: 79.9165218, Br: 78.9183376, Rb: 84.9117897379, Ag: 106.9050916, Pd: 105.9034804, Sn: 119.90220163,
+  As: 74.92159457, Se: 79.9165218, Br: 78.9183376, Rb: 84.9117897379, Ag: 106.9050916, Pd: 105.9034804, Sn: 119.90220163, Sb: 120.903812,
   I: 126.9044719, Cs: 132.905451961, Pt: 194.9647917, Au: 196.96656879,
 };
 
 /** Common groups written in adducts, as formulas. */
-export const ALIASES: Record<string, string> = { HCOO: 'CHO2', CH3COO: 'C2H3O2', OAc: 'C2H3O2', ACN: 'C2H3N', MeCN: 'C2H3N', MeOH: 'CH4O', FA: 'CH2O2', TFA: 'C2HF3O2', DMSO: 'C2H6OS' };
+export const ALIASES: Record<string, string> = {
+  HCOO: 'CHO2', CH3COO: 'C2H3O2', OAc: 'C2H3O2', ACN: 'C2H3N', MeCN: 'C2H3N', MeOH: 'CH4O', FA: 'CH2O2', TFA: 'C2HF3O2', DMSO: 'C2H6OS',
+  // counter-anions a salt's ion loses, as in [M−OTf]+ (each read whole: OTs is tosylate, never O + Ts)
+  OTf: 'CF3SO3', TfO: 'CF3SO3', OTs: 'C7H7SO3', TsO: 'C7H7SO3', OMs: 'CH3SO3', MsO: 'CH3SO3',
+  NTf2: 'C2F6NO4S2', Tf2N: 'C2F6NO4S2', BArF: 'C32H12BF24', BPh4: 'C24H20B', CF3CO2: 'C2F3O2',
+  OTF: 'CF3SO3', OTS: 'C7H7SO3', OMS: 'CH3SO3', BARF: 'C32H12BF24', AcO: 'C2H3O2',
+  // their acids, lost from a salt drawn with the acid ([M−TsOH]+): never H + O + Ts
+  TfOH: 'CHF3O3S', HOTf: 'CHF3O3S', TsOH: 'C7H8O3S', HOTs: 'C7H8O3S', MsOH: 'CH4O3S', HOMs: 'CH4O3S',
+  HNTf2: 'C2HF6NO4S2', AcOH: 'C2H4O2', HOAc: 'C2H4O2',
+};
+
+/** An alias's formula, or the text itself (an own key only: "constructor" is not an alias). */
+export const unalias = (formula: string): string => (Object.hasOwn(ALIASES, formula) ? ALIASES[formula] : formula);
 
 /** The charge each ion brings when it is added (taking it away brings the opposite). Anything else is neutral. */
 const ION_CHARGE: Record<string, number> = {
   H: 1, D: 1, Li: 1, Na: 1, K: 1, Rb: 1, Cs: 1, Ag: 1, NH4: 1, Cu: 1,
-  Cl: -1, Br: -1, I: -1, F: -1, HCOO: -1, CH3COO: -1, OAc: -1, CF3COO: -1,
+  Cl: -1, Br: -1, I: -1, F: -1, HCOO: -1, CH3COO: -1, OAc: -1, AcO: -1, CF3COO: -1, CF3CO2: -1,
+  OTf: -1, TfO: -1, OTs: -1, TsO: -1, OMs: -1, MsO: -1, NTf2: -1, Tf2N: -1, BArF: -1, BPh4: -1,
+  OTF: -1, OTS: -1, OMS: -1, BARF: -1, CF3SO3: -1, C7H7SO3: -1, CH3SO3: -1, C2F6NO4S2: -1,
+  BF4: -1, PF6: -1, SbF6: -1, AsF6: -1, ClO4: -1, NO3: -1,
 };
 
 /** Mass of a formula such as H2O, NH4 or C2H3N. Null when it holds an element not in the table. */
 export function formulaMass(formula: string): number | null {
-  const f = ALIASES[formula] ?? formula;
+  const f = unalias(formula);
   let m = 0;
   // (an element, or one isotope of it written with its mass number, [7Li])
   const re = /(?:\[(\d+)([A-Z][a-z]?)\]|([A-Z][a-z]?))(\d*)/g;
@@ -42,7 +57,7 @@ export function formulaMass(formula: string): number | null {
   for (let g; (g = re.exec(f)); ) {
     if (g.index !== pos || !g[0]) return null;
     pos = g.index + g[0].length;
-    const mass = g[1] ? isotopeMassOf(g[2], Number(g[1])) ?? undefined : MONOISOTOPIC[g[3]];
+    const mass = g[1] ? isotopeMassOf(g[2], Number(g[1])) ?? undefined : (Object.hasOwn(MONOISOTOPIC, g[3]) ? MONOISOTOPIC[g[3]] : undefined);
     if (mass === undefined) return null;
     m += mass * (g[4] ? Number(g[4]) : 1);
   }
@@ -66,6 +81,8 @@ export interface Adduct {
  * plain message when the text can't be read.
  */
 export function parseAdduct(text: string): Adduct {
+  // (no adduct is this long: a cap keeps a long run of raised digits from slowing the reading below)
+  if (text.replace(/\s+/g, '').length > 100) throw new Error(`“${text.slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   // (a charge raised as ⁺ ⁻ ² … is read as + − 2 …)
   const raised: Record<string, string> = { '⁺': '+', '⁻': '-', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
   const plain = (d: string) => d.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!);
@@ -74,6 +91,9 @@ export function parseAdduct(text: string): Adduct {
   // the end without one, where it is the charge, never a count)
   // (a radical's mark at the end, M+•, M+H+•, is left off first)
   let t = text.replace(/\s+/g, '').replace(/[·•.]+$/, '').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
+  // (a charge written half raised is read whole: M²+ and M2⁺ are M²⁺, and so is [M+2H]²+; a plain
+  // number before a raised sign is the charge only straight after M or the closing bracket)
+  t = t.replace(/^(\[?\d*M\]?|.*\])([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([+\-−])$/, (_, a: string, d: string, sg: string) => a + plain(d) + sg).replace(/^(\[?\d*M\]?|.*\])(\d+)([⁺⁻])$/, (_, a: string, d: string, sg: string) => a + d + plain(sg));
   const close = t.lastIndexOf(']') + 1;
   let tail = close ? t.slice(close) : /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*$/.exec(t)![0];
   let head = t.slice(0, t.length - tail.length).replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([A-Z][a-z]?)/g, (all, d: string, sym: string) => {
@@ -81,9 +101,11 @@ export function parseAdduct(text: string): Adduct {
     return `[${plain(d)}${sym}]`;
   });
   if (!close && /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(tail) && !head.startsWith('[')) head = `[${head}]`;
-  tail = plain(tail).replace(/[·•.]/g, '');
+  // (a radical's dot next to the sign, [M]•+ or [M].+; one inside the charge, [M+H]1.5+ or 1·5+, is
+  // kept, so it is refused rather than read as 15+)
+  tail = plain(tail).replace(/[·•.]+(?=[+-]$)/, '').replace(/([+-])[·•.]+$/, '$1');
   t = head + tail;
-  const s = t.replace(/[−–]/g, '-');
+  const s = t.replace(/[−–‐‑‒]/g, '-');
   const m = /^\[?(\d*)M((?:[+-]\d*(?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)*)\]?(\d*)([+-]?)$/.exec(s);
   if (!m) throw new Error(`“${text}” is not an adduct Chemweave can read. Write it like “[M+H]+”, “[M+Na]+” or “[M-H]-”.`);
   const n = m[1] ? Number(m[1]) : 1;
@@ -92,10 +114,13 @@ export function parseAdduct(text: string): Adduct {
   for (const p of m[2].matchAll(/([+-])(\d*)((?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)/g)) {
     const sign = p[1] === '+' ? 1 : -1;
     const count = p[2] ? Number(p[2]) : 1;
-    const mass = formulaMass(p[3]);
+    // (TFA added, as in [M+TFA−H]−, is the acid; taken away from a TFA salt, its anion CF3CO2⁻)
+    const formula = p[3] === 'TFA' && sign < 0 ? 'CF3CO2' : p[3];
+    const mass = formulaMass(formula);
     if (mass === null) throw new Error(`"${p[3]}" in ${text} is not a formula Chemweave can weigh.`);
-    parts.push({ sign, count, formula: p[3], mass });
-    ionCharge += sign * count * (ION_CHARGE[p[3].replace(/\[\d+([A-Z][a-z]?)\]/g, '$1')] ?? 0);
+    parts.push({ sign, count, formula, mass });
+    const bare = formula.replace(/\[\d+([A-Z][a-z]?)\]/g, '$1');
+    ionCharge += sign * count * (Object.hasOwn(ION_CHARGE, bare) ? ION_CHARGE[bare] : 0);
   }
   let z: number;
   if (m[4]) z = (m[3] ? Number(m[3]) : 1) * (m[4] === '+' ? 1 : -1);
@@ -123,4 +148,5 @@ export function ionMz(exactMass: number, adduct: Adduct | string): number {
 }
 
 /** The adducts offered in lists, most used first. */
-export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-H]+', '[M-H]-', '[M+Cl]-', '[M+HCOO]-'];
+export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-H]+',
+  '[M-Cl]+', '[M-Br]+', '[M-I]+', '[M-BF4]+', '[M-PF6]+', '[M-OTf]+', '[M-OTs]+', '[M-NTf2]+', '[M-H]-', '[M+Cl]-', '[M+HCOO]-'];

@@ -270,10 +270,9 @@ const formulaKey = (atoms: QmAtom[]): string => {
  * The jobs of one output (Gaussian --Link1--, ORCA $new_job) made into one result. With several
  * jobs (an optimization and frequencies, then a single point at a higher level), the energy is the
  * last job's that has one, the enthalpy, free energy and imaginary frequencies the last frequency
- * job's; when these are two jobs at different levels, the level reads "energy level//frequency
- * level" and a note says which number came from which job (review F1c-R06). A job on another
- * molecule than the last job's (another formula) is left out and named in the note, so nothing is
- * taken from one job as if it were another's.
+ * job's. An excited-state energy uses only its own job's thermal values and frequencies.
+ * When the numbers come from two levels, the level reads "energy level//frequency level"
+ * and a note names the source jobs. Jobs on another molecule are left out and named in the note.
  */
 function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
   const ref = formulaKey([...all].reverse().find((p) => p.atoms.length)?.atoms ?? []);
@@ -283,15 +282,18 @@ function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
   const no = (k: number) => kept[k].i + 1;
   // the energy: the last job's at a correlated level (MP2, CCSD(T), a composite…) if there is one,
   // else the last job's; never a higher level's dropped without a word (review F1d-R05). An
-  // excited state's energy (TD-DFT, CIS) ranks with these: a ground-state opt and freq job followed
-  // by a TD job gives the TD job's energy with the first job's enthalpy and free energy, and the
-  // level (TD-B3LYP/…//B3LYP/…) and the note say so
+  // excited state's energy (TD-DFT, CIS) ranks with these.
   const rank = (p: QmResult) => (p.scf === null ? -1 : p.energyFrom ? 1 : 0);
   const top = Math.max(...parts.map(rank));
   const eAt = parts.map((p) => rank(p) === top && top >= 0).lastIndexOf(true);
-  const tAt = parts.map((p) => p.free !== null || p.enthalpy !== null).lastIndexOf(true);
   const eIdx = eAt >= 0 ? eAt : parts.length - 1;
   const e = parts[eIdx];
+  // the thermal values: the last frequency job's on the same kind of state as the energy (a ground
+  // state's enthalpy and free energy never go with an excited state's energy, nor the other way)
+  const thermal = (p: QmResult) => p.free !== null || p.enthalpy !== null;
+  const tAt = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e)).lastIndexOf(true);
+  // (an excited-state energy with only a ground state's frequencies: those are left out, and said so)
+  const groundLeft = isExcitedEnergy(e) && tAt < 0 ? parts.map((p) => thermal(p) && !isExcitedEnergy(p)).lastIndexOf(true) : -1;
   const out: QmResult = { ...e, unfinished };
   if (!out.atoms.length) out.atoms = [...parts].reverse().find((p) => p.atoms.length)?.atoms ?? [];
   if (tAt >= 0 && tAt !== eAt) {
@@ -309,8 +311,9 @@ function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
   const lastE = parts.map((p) => p.scf !== null).lastIndexOf(true);
   const later = top === 1 && lastE > eAt && !(tAt >= 0 && tAt !== eAt && parts[tAt].theory !== e.theory)
     ? [`The ${e.energyFrom} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}), not from the last job (${parts[lastE].theory || 'its route'}).`] : [];
+  const ground = groundLeft >= 0 ? [`The enthalpy and free energy of job ${no(groundLeft)} (${parts[groundLeft].theory || 'its route'}) are the ground state's, so they are not used with the ${e.energyFrom} energy of job ${no(eIdx)}: the free energy needs a frequency job on the excited state.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
-  const notes = [out.note, ...later, ...unused, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
+  const notes = [out.note, ...later, ...unused, ...ground, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
   return out;
 }
@@ -338,7 +341,10 @@ function readGaussianJob(text: string, name: string): QmResult {
   let scf = num(lastAt(text, 'SCF Done:', /SCF Done:\s+E\([^)]*\)\s*=\s*(-?\d+\.\d+)/));
   let free = num(lastAt(text, 'Sum of electronic and thermal Free Energies=', /Sum of electronic and thermal Free Energies=\s*(-?\d+\.\d+)/));
   let enthalpy = num(lastAt(text, 'Sum of electronic and thermal Enthalpies=', /Sum of electronic and thermal Enthalpies=\s*(-?\d+\.\d+)/));
-  const routeLine = gaussianRoute(text);
+  // Keep the boundary before a wrapped excited-state keyword. Other wraps can split a
+  // method or basis name in the middle, so join those continuations without a space.
+  const routeLine = gaussianRoute(text, '\n')
+    .replace(/\n(?=[ \t]*(?:tda?|[ru]?cis)(?=$|[\s=(\/,]))/gi, ' ').replace(/\n/g, '');
   // (the route's wrapped lines joined with a space too: a line can end at a word's end, td, with
   // the next keyword on the next line, and the plain join would glue them, tdscrf=…)
   const spaced = gaussianRoute(text, ' ').replace(ROUTE_HASH, '');
@@ -612,7 +618,14 @@ function orcaGeometry(text: string): QmAtom[] {
 
 // ---------------------------------------------------------------- for the diagram
 
-/** The energy a diagram uses from a result: free energy when every file has one, else the SCF energy. */
+/** Whether a result's energy is an excited state's (TD-DFT, TDA, CIS). */
+export const isExcitedEnergy = (r: QmResult): boolean => r.energyFrom?.endsWith('excited-state') ?? false;
+
+/**
+ * The energy a diagram uses from a result: free energy when every file has one, else the SCF
+ * energy. (An excited state's free energy is only ever its own job's, from frequencies on that
+ * state, so a TD job after a ground-state one has none and the diagram uses electronic energies.)
+ */
 export function pickEnergy(results: QmResult[]): { kind: 'free' | 'scf'; quantity: string } {
   return results.length && results.every((r) => r.free !== null) ? { kind: 'free', quantity: 'ΔG' } : { kind: 'scf', quantity: 'ΔE' };
 }

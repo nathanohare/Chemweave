@@ -12,7 +12,7 @@
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 import { Range, colName, quoteSheet, keyOf, parseCellRef } from './refs';
-import { readsAsFormula } from './isotopes';
+import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
 import type { FitKind } from './fit';
@@ -262,14 +262,18 @@ export function seenChartId(id: number): void {
 }
 export const newChartId = (): number => nextChartId++;
 
-/** Do two charts chart the same cells the same way (so our own copy of a chart can stand in for Excel's)? */
-export function sameChartData(a: Chart, b: Chart): boolean {
+/**
+ * Do two charts chart the same cells the same way (so our own copy of a chart can stand in for Excel's)?
+ * `fitOf` says which fits count as the same: by default only the same kind, but a chart read back from
+ * Excel has Excel's trendline in place of a chemistry fit (xlsx-chart.ts excelFitKind).
+ */
+export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => string = (f) => f?.kind ?? ''): boolean {
   // a chart of levels goes to Excel as bars of the same cells (xlsx-chart.ts): Excel draws no
   // Sankey chart or decomposition tree, and can't drill into a treemap
   const kindOf = (k: ChartKind) => (k === 'bar' || hasLevels(k) ? 'column' : k);
   if (kindOf(a.kind) !== kindOf(b.kind) || a.series.length !== b.series.length) return false;
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
-  return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && !!s.fit === !!b.series[i].fit && (s.fit?.kind ?? '') === (b.series[i].fit?.kind ?? ''));
+  return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && fitOf(s.fit) === fitOf(b.series[i].fit));
 }
 
 /** A reference to a block of cells on a sheet, as a chart keeps it ("=Sheet1!$B$2:$B$9"). */
@@ -609,16 +613,26 @@ export function retitle(was: { title?: string; titleRuns?: TitleRun[] }, typed: 
 }
 
 /**
- * Whether a series name typed in Add Series means a cell (=B2, $C$10, A1) rather than the name
- * itself. C10, CO2 and B2 are both: such text is a cell only when written with = or $, when it
- * can't be read as a chemical formula, or when that cell has something in it (`filled`, by
- * 0-based row and column); otherwise it is the name as typed.
+ * Whether a series name typed in Add Series means a cell (=B2, $C$10, A1, Sheet2!C10) rather than
+ * the name itself. C10, CO2 and B2 are both: such text is a cell only when written with = or $ or a
+ * sheet's name, when it can't be read as a chemical formula (any element counts, T and Tc too), or
+ * when that cell has something in it (`filled`, by 0-based row and column); otherwise it is the
+ * name as typed.
  */
-export function seriesNameIsCell(text: string, filled: (row: number, col: number) => boolean): boolean {
+export function seriesNameIsCell(text: string, filled: (row: number, col: number) => boolean, sheetExists: (name: string) => boolean = () => true): boolean {
   const t = text.trim();
   const bare = t.replace(/^=/, '');
+  // (on another sheet: Sheet2!C10, 'My Data'!$C$10; "Run 1!B2" with no sheet Run 1 is a name)
+  const other = /^(?:'((?:[^']|'')+)'|([^'!]+))!(.+)$/.exec(bare);
+  // (written with =, it is a reference even to a sheet not there: #REF!, as in Excel)
+  if (other) return !!parseCellRef(other[3]) && (t.startsWith('=') || sheetExists(other[1] !== undefined ? other[1].replace(/''/g, "'") : other[2]));
   const ref = parseCellRef(bare);
   if (!ref) return false;
-  if (t.startsWith('=') || bare.includes('$') || !readsAsFormula(bare)) return true;
+  if (t.startsWith('=') || bare.includes('$') || !readsAsFormula(bare, anyElement)) return true;
   return filled(ref.row, ref.col);
+}
+
+/** Whether a cell has something in it for Add Series: a structure, a value, or a formula (even one that gives "" for now, or a property column's). */
+export function seriesCellFilled(sheet: Sheet, row: number, col: number): boolean {
+  return !!sheet.cell(row, col)?.structure || !!sheet.effectiveInput(row, col) || (sheet.value(row, col) ?? '') !== '';
 }

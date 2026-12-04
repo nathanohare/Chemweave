@@ -30,7 +30,7 @@ import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges,
   showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf,
 } from './io/files';
 import type { FileStamp } from './keep/recovery';
@@ -39,6 +39,9 @@ import { besideIn, bothLive, type SplitPair } from './ui/split-screen';
 
 /** Design is a deck of one page (a TOC graphic, poster or diagram) with design tools. */
 export type Mode = 'drawing' | 'slides' | 'sheet' | 'document' | 'design' | 'si';
+
+/** How long opening a file waits for the same file's earlier open to finish before opening it anyway. */
+const OPEN_WAIT_MS = 30_000;
 
 export interface Tab {
   id: number;
@@ -649,7 +652,7 @@ export class Workspace {
   async open(): Promise<void> {
     let f;
     try {
-      f = await openBytesDialog('Canvases, presentations, spreadsheets and documents', [CDXML, CDX, CDS, PPTX, XLSX, XLSM, DOCX, RTF, ODT, CSV, SDF, MOL, RXN, MRV, KET, CML, CDJSON, ...(this.hooks.si ? [CHEMSI] : [])], ['sd', 'mdl', ...PICTURE_OPEN_ONLY, ...SLIDES_OPEN_ONLY, ...SHEET_OPEN_ONLY, ...DOC_OPEN_ONLY, ...TABLE_TEXT_EXTENSIONS, ...(this.hooks.si?.openBytes ? ['zip'] : [])], this.hooks.si ? [CHEMSI.extension] : []);
+      f = await openBytesDialog('Canvases, presentations, spreadsheets and documents', [CDXML, CDX, CDS, PPTX, XLSX, XLSM, DOCX, RTF, ODT, CSV, SDF, MOL, RXN, MRV, KET, CML, CDJSON, ...(this.hooks.si ? [CHEMSI] : [])], ['sd', 'mdl', ...PICTURE_OPEN_ONLY, ...SLIDES_OPEN_ONLY, ...SHEET_OPEN_ONLY, ...DOC_OPEN_ONLY, ...TABLE_TEXT_EXTENSIONS, ...(this.hooks.si?.openBytes ? ['zip'] : [])], this.pathOnly());
     } catch (e) {
       await showError('Could not open the file: ' + String(e));
       return;
@@ -657,16 +660,64 @@ export class Workspace {
     if (f) await this.openBytes(f.bytes, f.name, f.ref);
   }
 
-  /** Open a file's contents (picked, dropped, or given) in a tab of its own. */
+  /** Files opened by where they are and never read whole first: SI project files, when SI projects open here. */
+  private pathOnly(): string[] {
+    return this.hooks.si ? [CHEMSI.extension] : [];
+  }
+
+  /** Whether a file of this name opens by where it is, without being read here (an SI project file). */
+  opensByPath(name: string): boolean {
+    return this.pathOnly().includes(extensionOf(name));
+  }
+
+  /**
+   * Open a file by where it is on disk (the desktop app: a file dropped on the window), as File ▸
+   * Open does: Save writes back to it, it goes in Recent Files, and opened again it goes to its tab.
+   * A file open already is not read again. Throws when it can't be read.
+   */
+  async openPath(path: string): Promise<boolean> {
+    const name = baseName(path);
+    if (this.tabs.some((t) => t.ref.kind === 'path' && samePath(t.ref.path, path))) return this.openBytes(new Uint8Array(0), name, { kind: 'path', path });
+    const f = await readOpenedPath(path, this.pathOnly());
+    return this.openBytes(f.bytes, f.name, f.ref);
+  }
+
+  /** Files on disk being opened now (their tabs come once the file is read), by path. */
+  private opening = new Map<string, Promise<boolean>>();
+
+  /**
+   * Open a file's contents (picked, dropped, or given) in a tab of its own. The same file opened
+   * again while it is still being read (a sheet, a document, a 3-D molfile the engine lays out)
+   * waits for that and goes to its tab, so one file never gets two tabs.
+   */
   async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name): Promise<boolean> {
+    // (a workspace or an SI project opens others, and makes no tab of its own: not held)
+    const ext = extensionOf(file);
+    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file);
+    for (const [path, run] of this.opening) {
+      if (!samePath(path, ref.path)) continue;
+      // (waited for at most OPEN_WAIT_MS: an open that never ends doesn't hold every later one)
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const settled = await Promise.race([run.then(() => true, () => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); })]);
+      clearTimeout(timer);
+      return settled ? this.openBytes(bytes, name, ref, file) : this.openBytesNow(bytes, name, ref, file);
+    }
+    const run = this.openBytesNow(bytes, name, ref, file);
+    this.opening.set(ref.path, run);
+    try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
+  }
+
+  private async openBytesNow(bytes: Uint8Array, name: string, ref: FileRef, file: string): Promise<boolean> {
     // the same file again: go to its tab
     // (as the computer compares paths: on Windows, another spelling of the path in capitals is the same file)
-    const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
-    if (same) {
+    const alreadyOpen = (): boolean => {
+      const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
+      if (!same) return false;
       this.activate(same);
       if (same.dirty) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
       return true;
-    }
+    };
+    if (alreadyOpen()) return true;
     this.notTheFile = false;
     const ext = extensionOf(file);
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
@@ -986,14 +1037,17 @@ export class Workspace {
 
   /** Before the window closes: offer to save each tab with changes. False to keep the window open. */
   async closeAll(): Promise<boolean> {
+    // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
+    const discard: Tab[] = [];
     for (const t of [...this.tabs]) {
       if (!t.dirty || t.windowOf) continue;
       this.activate(t);
       const answer = await askSaveChanges(t.name);
       if (answer === 'cancel') return false;
       if (answer === 'save' && !(await this.save(t))) return false;
-      if (answer === 'discard') this.hooks.si?.discarded(t);
+      if (answer === 'discard') discard.push(t);
     }
+    for (const t of discard) this.hooks.si?.discarded(t);
     return true;
   }
 

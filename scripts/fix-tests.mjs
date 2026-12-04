@@ -110,7 +110,7 @@ function unwrap(ref) {
  * @returns {{ found: boolean, entries: { n: number, refs: string[], reason: string | null }[], errors: string[] }}
  */
 export function parseFixTests(body) {
-  const lines = body.replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '').split('\n');
+  const lines = withoutComments(body.replace(/\r\n?/g, '\n')).split('\n');
   const from = lines.findIndex((l) => /^#{1,6}\s+(\*\*|__)?fix tests:?(\*\*|__)?:?\s*#*\s*$/i.test(l));
   if (from < 0) return { found: false, entries: [], errors: [] };
   const rest = lines.slice(from + 1);
@@ -379,7 +379,8 @@ function report(lines, outputs = {}) {
 }
 
 /** A markdown table (one text, so the job's summary shows it as one) of what shows each fix. */
-const table = (rows) => ['| Fix | What it says | Shown by |', '|---|---|---|', ...rows.map((r) => `| ${r.n} | ${r.text.replace(/\|/g, '\\|')} | ${(r.status === 'untested' ? `untested: ${r.reason}` : r.status === 'failed' ? `NOT SHOWN: ${r.reason}` : r.tests.join('<br>')).replace(/\|/g, '\\|')} |`)].join('\n');
+const cell = (s) => String(s).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
+const table = (rows) => ['| Fix | What it says | Shown by |', '|---|---|---|', ...rows.map((r) => `| ${r.n} | ${cell(r.text)} | ${cell(r.status === 'untested' ? `untested: ${r.reason}` : r.status === 'failed' ? `NOT SHOWN: ${r.reason}` : r.tests.join('<br>'))} |`)].join('\n');
 
 export function main(argv = process.argv.slice(2), body = process.env.PR_BODY ?? '') {
   const [cmd, base, labelText = ''] = argv;

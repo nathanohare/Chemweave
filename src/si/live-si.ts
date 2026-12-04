@@ -18,7 +18,7 @@ import { displayId, normalizeId, type IdReport } from './compound-ids';
 import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, nucleusLabel, partText, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
 import { readScene } from '../io/chem-formats';
 import { elementNumber } from '../chem/elements';
-import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
+import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import type { ProjectWarning } from './project-warnings';
 
 /** A change that can't be made as asked: nothing was saved. Its message lists the problems. */
@@ -141,6 +141,8 @@ function compoundJson(ctx: LiveSiContext, c: SiCompound, required: Set<string>):
     section: { id: s.id, name: s.name }, ...(c.schemeId ? { scheme: c.schemeId } : {}),
     required_filled: `${done.filled} / ${done.total}`, ...(done.missing.length ? { missing: done.missing } : {}),
     fields,
+    // (fields the person took off this page on purpose: not printed, counted or warned about; leave them off unless asked)
+    ...(removedFieldsOf(c).length ? { removed_fields: removedFieldsOf(c).map((e) => e.key) } : {}),
     warnings: warnings === null ? null : warnings.map((w) => ({ field: w.field, message: w.message })),
   };
 }
@@ -164,7 +166,7 @@ export async function readSi(ctx: LiveSiContext, what: SiReadWhat = {}): Promise
   const compounds = picked.map((c) => (what.brief ? {
     id: c.id, printed_id: ctx.ids.ids.get(c.id) ?? null, name: compoundName(c), section: c.sectionId,
     required_filled: (({ filled, total }) => `${filled} / ${total}`)(p.completion(c)),
-    open_flags: Object.keys(flagsOf(c)).length,
+    open_flags: pageFlagKeys(c).length,
   } : compoundJson(ctx, c, requiredOf(p.section(c.sectionId)))));
   const out: Json = { title: p.title, read_only: p.readOnly };
   if (!one) {
@@ -462,6 +464,10 @@ function fieldFor(c: SiCompound, key: unknown): { def: FieldDef; add: boolean } 
   }
   const known = ALL_FIELDS.get(k);
   if (known) return { def: known, add: true };
+  // (a custom field taken off this page on purpose: it can be added back, as it was)
+  const gone = removedFieldsOf(c).find((e) => e.key === k);
+  const own = gone ? fieldDef(gone) : null;
+  if (own) return { def: own, add: true };
   throw new LiveSiError(`"${k}" is not a field of this compound's page, nor one Chemweave has. Its fields: ${listed(fieldKeys(c).map((x) => `"${x}"`))}. Other fields: ${listed([...ALL_FIELDS.keys()].filter((x) => !fieldKeys(c).includes(x)).map((x) => `"${x}"`))}. A custom field is added by the person (Insert ▸ Field).`);
 }
 
@@ -483,7 +489,8 @@ export function planField(ctx: LiveSiContext, args: Json): Planned {
   } else throw new LiveSiError(`${def.label} holds files, which can't be added through the live link: ask the person to add them on the compound's page in Chemweave.`);
   if (!add || !plan.write) return plan;
   const write = plan.write;
-  return { ...plan, said: `${plan.said} (The field was added to the page.)`, write: async () => { await ctx.p.addField(c, { key: def.key }); await write(); } };
+  const back = removedFieldsOf(c).some((e) => e.key === def.key);
+  return { ...plan, said: `${plan.said} (${back ? 'The field had been removed from this page on purpose; it was added back.' : 'The field was added to the page.'})`, write: async () => { await ctx.p.addField(c, { key: def.key }); await write(); } };
 }
 
 // ---------------------------------------------------------------- NMR reports
