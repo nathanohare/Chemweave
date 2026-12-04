@@ -17,7 +17,7 @@ export function askGridLayout(n: number, start: GridPick, preview: (p: GridPick)
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'ask grid-picker';
-    d.setAttribute('aria-label', 'Arrange in a grid');
+    d.setAttribute('aria-label', 'Arrange in a Grid');
     const form = document.createElement('form');
     form.method = 'dialog';
     form.innerHTML = `<h2>Arrange in a Grid <span class="grid-pick-count muted"></span></h2>

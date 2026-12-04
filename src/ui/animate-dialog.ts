@@ -420,7 +420,7 @@ export class AnimateDialog {
       const sm = stepSummary(s);
       const row = el('div', 'animate-step');
       const head = el('div', 'animate-step-head');
-      const title = el('strong', undefined, (this.steps.length > 1 ? `Step ${i + 1}` : 'The step') + (s.kind === 'turn' ? ' (turn)' : s.kind === 'next' ? ' (next reaction)' : ''));
+      const title = el('strong', undefined, (this.steps.length > 1 ? `Step ${i + 1}` : 'The step') + (s.kind === 'turn' ? ' (rotation)' : s.kind === 'next' ? ' (next reaction)' : ''));
       if (s.kind === 'next') {
         // the move to a reaction drawn on its own: nothing to pair
         head.append(title);
@@ -437,13 +437,13 @@ export class AnimateDialog {
       if (s.kind === 'turn') {
         const t = s.turn;
         facts.textContent = (t
-          ? `Turns ${t.degrees.toFixed(1)}° in 3-D, measured from ${t.mode === 'guided' ? 'the 3-D structures drawn above' : 'the structures\' own 3-D coordinates'} (${t.measured}).`
+          ? `Rotates ${t.degrees.toFixed(1)}° in 3-D, measured from ${t.mode === 'guided' ? 'the 3-D structures drawn above' : 'the structures\' own 3-D coordinates'} (${t.measured}).`
           : 'The same molecule redrawn. With no 3-D structure above each drawing, the atoms move across the page.')
           + ` ${sm.paired} of ${sm.startAtoms} atoms paired.`;
-        if (t?.reflected) row.append(el('div', 'animate-error', 'The two 3-D structures are mirror images, so no turn takes one to the other; this turn is the closest one.'));
+        if (t?.reflected) row.append(el('div', 'animate-error', 'The two 3-D structures are mirror images, so no rotation maps one to the other; this rotation is the closest match.'));
       }
       row.append(head, facts);
-      if (s.error) row.append(el('div', 'animate-error', s.kind === 'turn' && !s.turn ? `This turn couldn't be measured in 3-D (${s.error}), so the atoms move across the page instead.` : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
+      if (s.error) row.append(el('div', 'animate-error', s.kind === 'turn' && !s.turn ? `This rotation could not be measured in 3-D (${s.error}), so the atoms move across the page instead.` : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
       this.stepsList.append(row);
     });
   }
@@ -508,7 +508,7 @@ export class AnimateDialog {
       const out: number[][] = [];
       for (const item of text.split(/[,;]/).map((s) => s.trim()).filter(Boolean)) {
         const xs = item.split(/[>\-–→\s]+/).filter(Boolean);
-        if (xs.length !== parts) throw new MappingError(`“${item}” should look like ${parts === 3 ? '14-17>21' : '7-8>4-7'}.`);
+        if (xs.length !== parts) throw new MappingError(`“${item}” should match the format ${parts === 3 ? '14-17>21' : '7-8>4-7'}.`);
         out.push(xs.map((x) => {
           const id = byNum.get(x);
           if (id === undefined) throw new MappingError(`There is no atom ${x}.`);

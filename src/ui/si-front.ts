@@ -188,7 +188,7 @@ export class SiFrontPage {
       email.hidden = !corr.checked;
       corr.addEventListener('change', () => { a.corresponding = corr.checked; email.hidden = !corr.checked; void this.save(); });
       const up = this.mini('▲', 'Move up', () => this.listEdit(() => { authors.splice(i - 1, 0, ...authors.splice(i, 1)); this.s.authors = authors; }), i === 0);
-      const rm = this.mini('✕', 'Take this author off', () => this.listEdit(() => { authors.splice(i, 1); this.s.authors = authors; }));
+      const rm = this.mini('✕', 'Remove this author', () => this.listEdit(() => { authors.splice(i, 1); this.s.authors = authors; }));
       r.append(name, affs, corrLab, email, el('span', 'si-fill'), up, rm);
       aList.append(r);
     });
@@ -203,7 +203,7 @@ export class SiFrontPage {
       const mark = this.input(str(f.marker), 'a', `Author note ${i + 1}'s mark`, (v) => { f.marker = v; void this.save(); }, 'si-front-mark');
       const text = this.input(str(f.text), 'An affiliation, or a note such as “These authors contributed equally.”', `Author note ${i + 1}`, (v) => { f.text = v; void this.save(); }, 'si-front-afftext');
       const up = this.mini('▲', 'Move up', () => this.listEdit(() => { affs.splice(i - 1, 0, ...affs.splice(i, 1)); this.s.affiliations = affs; }), i === 0);
-      const rm = this.mini('✕', 'Take this note off', () => this.listEdit(() => { affs.splice(i, 1); this.s.affiliations = affs; }));
+      const rm = this.mini('✕', 'Remove this note', () => this.listEdit(() => { affs.splice(i, 1); this.s.affiliations = affs; }));
       r.append(mark, text, up, rm);
       fList.append(r);
     });
@@ -246,7 +246,7 @@ export class SiFrontPage {
       if (k === 'general') lab.dataset.siTocBlock = '';
       // (two kinds read "Headings in text": the screen reader hears whose)
       if (k === 'headings') c.setAttribute('aria-label', 'Headings in section text');
-      if (k === 'generalHeadings') c.setAttribute('aria-label', 'Headings in the text block’s text');
+      if (k === 'generalHeadings') c.setAttribute('aria-label', 'Headings in the text block');
       return lab;
     };
     const paint = (): void => {
@@ -269,7 +269,7 @@ export class SiFrontPage {
     }
     paint();
     const lLab = el('span', 'si-front-lab si-front-top', 'Lists');
-    addInfo(lLab, 'The headings the table of contents lists. The kinds on the right of a kind are listed only when it is: a sub-section without its section has nowhere to go. Headings in text are the headings typed in a section’s text or the text block’s.');
+    addInfo(lLab, 'Headings included in the table of contents. Indented items are listed only when their parent is checked: a subsection cannot appear without its parent section. Headings in text are headings typed inside a section or the text block.');
     tg.append(lLab, lists);
     const linkTick = el('input');
     linkTick.type = 'checkbox';

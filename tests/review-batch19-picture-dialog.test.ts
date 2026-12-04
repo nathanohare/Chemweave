@@ -58,7 +58,7 @@ describe('F759: Reset Picture and the background tolerance', () => {
     loaded({ naturalWidth: 200, naturalHeight: 100 });
     await tick();
     const on = row('Remove Background').querySelector<HTMLInputElement>('input[type=checkbox]')!;
-    const tolRange = row('How near counts').querySelector<HTMLInputElement>('input[type=range]')!;
+    const tolRange = row('Tolerance').querySelector<HTMLInputElement>('input[type=range]')!;
     on.checked = true;
     on.dispatchEvent(new Event('change', { bubbles: true }));
     tolRange.value = '40';

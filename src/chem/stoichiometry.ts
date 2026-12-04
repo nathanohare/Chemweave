@@ -28,6 +28,8 @@ export interface StoichRow {
   equiv?: number;
   /** A solution's concentration written with it, as "n-BuLi (2.5 M in hexanes)" (mol/L). */
   conc?: number;
+  /** Drawn with an R group or an element list: several compounds, so no formula or weight of its own. */
+  generic?: boolean;
 }
 
 /** The column headings, in order (A to K). */
@@ -135,9 +137,11 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
   wb.edit('Stoichiometry table', () => {
     STOICH_HEADINGS.forEach((h, c) => sh.setInput(0, c, h));
     sh.patchStyle({ r1: 0, c1: 0, r2: 0, c2: STOICH_HEADINGS.length - 1 }, { bold: true });
-    // the reference row (sheet row index): the first starting material with a weight, else the first row with one
-    const first = rows.findIndex((r) => r.role === 'Starting material' && r.mw);
-    const refRow = (first >= 0 ? first : rows.findIndex((r) => r.mw)) + 1;
+    // the reference row (sheet row index): the first starting material with a weight or drawn with an
+    // R group (its weight typed by hand), else the first row with a weight, else the first drawn with one
+    const sm = rows.findIndex((r) => r.role === 'Starting material' && (r.mw || r.generic));
+    const weighed = rows.findIndex((r) => r.mw);
+    const refRow = (sm >= 0 ? sm : weighed >= 0 ? weighed : rows.findIndex((r) => r.generic)) + 1;
     rows.forEach((r, i) => {
       const y = i + 1, n = y + 1;
       sh.setInput(y, 0, r.name);
@@ -150,8 +154,11 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       if (!r.mw) {
         // a species the engine couldn't read (Rh(acac)(CO)2, dioxane): its weight is typed in by
         // hand, and the row works out as the others do once it is (and its equivalents, if not written)
-        if (r.equiv !== undefined) sh.setInput(y, 4, String(r.equiv));
-        sh.setInput(y, 5, `=IF(E${n}="","",E${n}*$F$${refRow + 1})`);
+        if (y === refRow) { sh.setInput(y, 4, '1'); sh.setInput(y, 5, String(mmol)); }
+        else {
+          if (r.equiv !== undefined) sh.setInput(y, 4, String(r.equiv));
+          sh.setInput(y, 5, `=IF(E${n}="","",E${n}*$F$${refRow + 1})`);
+        }
         sh.setInput(y, 6, `=IF(OR(D${n}="",F${n}=""),"",${mass})`);
         sh.setInput(y, 10, `=IF(F${n}="","",IF(AND(G${n}="",NOT(${solution})),"",${volume}))`);
         return;
@@ -173,15 +180,15 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       sh.setInput(g.conditions, 1, conditions);
       sh.patchStyle({ r1: g.conditions, c1: 0, r2: g.conditions, c2: 0 }, { bold: true });
     }
-    // the yield, from the first product
-    const p = rows.findIndex((r) => r.role === 'Product' && r.mw);
-    if (p >= 0 && rows.length) {
+    // the first product with a calculated or hand-entered weight supplies the yield
+    const p = rows.findIndex((r) => r.role === 'Product' && (r.mw || r.generic));
+    if (p >= 0) {
       const pr = p + 2;
       const iso = `D${g.isolated + 1}`;
       sh.setInput(g.isolated, 0, 'Product isolated (mg)');
       // (from the product's own theoretical mass, not column G: a purity typed on its row doesn't change the yield)
       sh.setInput(g.yield, 0, 'Yield (%)');
-      sh.setInput(g.yield, 3, `=IF(${iso}="","",100*${iso}/(F${pr}*D${pr}))`);
+      sh.setInput(g.yield, 3, `=IF(OR(${iso}="",F${pr}="",D${pr}=""),"",100*${iso}/(F${pr}*D${pr}))`);
       sh.patchStyle({ r1: g.yield, c1: 3, r2: g.yield, c2: 3 }, { numFmt: '0.0' });
     }
     sh.patchStyle({ r1: 1, c1: 3, r2: rows.length, c2: 3 }, { numFmt: '0.00' });

@@ -296,7 +296,7 @@ const PX_PER: Record<string, number> = { '': 1, px: 1, pt: 96 / 72, pc: 16, in: 
  * the shape where only one of them is given, and the size where neither is (or they are
  * percentages, which need a page to mean anything).
  */
-function svgSize(t: string): { w: number; h: number } | null {
+export function svgSize(t: string): { w: number; h: number } | null {
   const tag = /<svg\b[^>]*>/i.exec(t)?.[0] ?? t;
   const length = (m: RegExpExecArray | null): number | null => {
     if (!m) return null;

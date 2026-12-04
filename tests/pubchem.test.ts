@@ -174,7 +174,7 @@ describe('the Analysis panel\'s PubChem section', async () => {
 
   it('asks first, since looking up sends the structure away', () => {
     expect(pubchemHtml({ kind: 'idle' }, 2)).toContain('data-pubchem="2"');
-    expect(pubchemHtml({ kind: 'busy' }, 0)).toContain('Looking it up');
+    expect(pubchemHtml({ kind: 'busy' }, 0)).toContain('Looking up on PubChem');
     expect(pubchemHtml({ kind: 'none' }, 0)).toContain('no record');
     expect(pubchemHtml({ kind: 'error', message: 'PubChem is busy <now>' }, 0)).toContain('busy &lt;now&gt;');
   });

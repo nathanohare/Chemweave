@@ -14,7 +14,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { woffToSfnt, fontInfo } from '../io/font-embed';
+import { woffToSfnt, fontInfo, type FontSource } from '../io/font-embed';
+import { bundledFacesFrom } from '../font-list';
 import { TrueType } from '../io/pdf-fonts';
 import { FALLBACK_PACKAGES, fallbackFamily, fallbackPicks, hasKana, type FallbackFamily } from '../io/pdf-fallback';
 import { symbolFontText } from '../io/pdf';
@@ -256,3 +257,12 @@ export const cliMeasure: TextMeasure = (text, size, font, style) => {
   }
   return w;
 };
+
+/**
+ * The faces of a font that comes with the app, for putting inside saved Word and PowerPoint files,
+ * as the app's own bundledFaces gives them (font-list.ts), read from the fonts beside the command line.
+ */
+export const cliBundledFaces: FontSource = (family) => bundledFacesFrom(family, async (pkg, file) => {
+  const path = pkgPath(pkg, `files/${file}`);
+  return existsSync(path) ? new Uint8Array(readFileSync(path)) : null;
+});

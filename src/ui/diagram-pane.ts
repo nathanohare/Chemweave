@@ -720,7 +720,7 @@ export class DiagramPane {
       return sel;
     };
 
-    const addCheck = (field: string, label: string, onChange: (v: boolean) => void): HTMLInputElement => {
+    const addCheck = (field: string, label: string | Node, onChange: (v: boolean) => void): HTMLInputElement => {
       const row = document.createElement('label');
       row.className = 'dp-row dp-check';
       const box = document.createElement('input');
@@ -728,7 +728,7 @@ export class DiagramPane {
       box.dataset.dpField = field;
       box.addEventListener('change', () => onChange(box.checked));
       const span = document.createElement('span');
-      span.textContent = label;
+      span.append(label);
       row.append(box, span);
       body.append(row);
       return box;
@@ -1257,7 +1257,7 @@ export class DiagramPane {
       }
       if (sh.plate.kind === 'tlc') {
         addSelect('look', 'Stain', TLC_LOOKS.map((l): Opt => [l.id, l.name]), (v) => this.hooks.restylePlate(id, { look: v }));
-        addCheck('rf', 'Write Rf Values', (v) => this.hooks.restylePlate(id, { rf: v }));
+        addCheck('rf', rfLabel(), (v) => this.hooks.restylePlate(id, { rf: v }));
       } else {
         addSelect('look', 'Dye', GEL_LOOKS.map((l): Opt => [l.id, l.name]), (v) => this.hooks.restylePlate(id, { look: v }));
         addCheck('sizes', 'Marker Sizes', (v) => this.hooks.restylePlate(id, { sizes: v }));
@@ -1430,4 +1430,14 @@ export class DiagramPane {
       else setCheck('sizes', sh.plate.sizes);
     }
   }
+}
+
+/** "Show *R*<sub>f</sub> Values", with the italic R and subscript f of the TLC plate window's box. */
+function rfLabel(): DocumentFragment {
+  const f = document.createDocumentFragment();
+  const r = document.createElement('i'), sub = document.createElement('sub');
+  r.textContent = 'R';
+  sub.textContent = 'f';
+  f.append('Show ', r, sub, ' Values');
+  return f;
 }

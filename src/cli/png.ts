@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import { pngWithDpi } from '../render/emf-read';
 import { bitmapScale, pictureSvg, EXPORT_MAX_SIDE, type Picture } from '../render/picture';
+import { svgSize } from '../render/images';
 import { fitFonts } from './png-fonts';
 
 const require = createRequire(import.meta.url);
@@ -84,6 +85,35 @@ export async function picturePng(p: Picture, o: PngOptions = {}): Promise<{ png:
     } finally {
       img.free();
     }
+  } finally {
+    r.free();
+  }
+}
+
+/** An SVG picture as a PNG, up to the requested width and within the bitmap limits. */
+export async function svgPng(svg: string, w: number): Promise<Uint8Array> {
+  await start();
+  const fitted = fitFonts(svg);
+  const font = { fontBuffers: fitted.fonts, defaultFontFamily: fitted.defaultFamily, sansSerifFamily: fitted.defaultFamily };
+  // The SVG's own shape (Office may show it at another): read from its tag, or from the rasterizer
+  // without fonts when the tag gives no size of its own.
+  let size = svgSize(fitted.svg);
+  if (!size) {
+    const source = new Resvg(fitted.svg);
+    try { size = svgSize(source.toString()); } finally { source.free(); }
+  }
+  if (!size || !Number.isFinite(size.h / size.w)) throw new Error('The SVG picture has no usable size.');
+  const requested = Math.max(1, Math.round(w));
+  const ratio = size.h / size.w;
+  const width = Math.floor(requested * bitmapScale(requested, requested * ratio, 72, EXPORT_MAX_SIDE, CLI_MAX_PIXELS));
+  // Leave room for the rasterizer to round up the second dimension.
+  const maxHeight = Math.min(EXPORT_MAX_SIDE, Math.floor(CLI_MAX_PIXELS / Math.max(1, width)));
+  const cappedWidth = Math.min(width, Math.floor(maxHeight / ratio));
+  const fitTo = cappedWidth >= 1 ? { mode: 'width' as const, value: cappedWidth } : { mode: 'height' as const, value: maxHeight };
+  const r = new Resvg(fitted.svg, { fitTo, font });
+  try {
+    const img = r.render();
+    try { return img.asPng(); } finally { img.free(); }
   } finally {
     r.free();
   }

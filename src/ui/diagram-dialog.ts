@@ -22,7 +22,7 @@ import {
 import { labelFromParts, type LabelPart } from '../design/energy';
 import type { EnergyStructureHooks } from './energy-dialog';
 import { ask } from './ask';
-import { addInfo, infoIcon } from './info-tip';
+import { addInfo, infoIcon, setInfo } from './info-tip';
 import { dialogChanged, markDialogChanged } from './outside-click';
 import { popupHost } from './popup-host';
 import { popupMenu } from './popup-menu';
@@ -184,7 +184,6 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
             <button type="button" class="dg-add-btn" data-act="add-row">+ Add Item</button>
           </div>
           <p class="muted small dg-struct-note" hidden></p>
-          <p class="muted small dg-blurb"></p>
         </div>
       </div>`;
 
@@ -204,7 +203,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           </div>
         </div>
         <datalist id="${laneListId}"></datalist>
-        <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">Change</button></p>`;
+        <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">Apply</button></p>`;
     } else {
       form.innerHTML = `<div class="dlg-hero-head dg-studio-head">
           <h2>Diagram</h2>
@@ -226,6 +225,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     }
 
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
+    const layoutInfo = addInfo($<HTMLElement>('h2'), ' ');
     const body = $<HTMLDivElement>('.dg-body');
     const rail = form.querySelector<HTMLDivElement>('.dg-rail');
     const catsBox = form.querySelector<HTMLDivElement>('.dg-cats');
@@ -1208,7 +1208,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         b.classList.toggle('on', k === id);
         b.setAttribute('aria-selected', String(k === id));
       }
-      $('.dg-blurb').textContent = l.blurb;
+      if (layoutInfo) setInfo(layoutInfo, `${l.name}: ${l.blurb}`);
       draw();
     };
 

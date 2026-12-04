@@ -139,7 +139,7 @@ describe('Presentation Compare and a stereocentre’s hand', () => {
     // (Br's wedge drawn up between F and Cl: the same three groups go round the same way in the page, Br still toward the viewer)
     const moved = [one[0], one[1], { ...Br, dx: 0, dy: -42, display: 'wedge' as const }, one[3]];
     // (only the structure's middle moved, with its Br)
-    expect(differ(drawn(one), drawn(moved))).toEqual(['Moved: 1 thing']);
+    expect(differ(drawn(one), drawn(moved))).toEqual(['Moved: 1 object']);
   });
   it('the same hand with the wedge on another of the carbon’s bonds is not a change', () => {
     // (the hydrogen left out and so behind: F up, Cl down left, Br down right; Br or Cl wedged, both toward the viewer, the same enantiomer)

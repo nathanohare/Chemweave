@@ -166,7 +166,9 @@ export function layoutNewman(d: Pick<NewmanData, 'front' | 'back' | 'turn' | 'lo
   let near = 180;
   for (const b of back) for (const f of front) { const dd = ((b.angle + d.turn - f.angle + 540) % 360) - 180; if (Math.abs(dd) < Math.abs(near)) near = dd; }
   const crowded = eclipsed || Math.abs(near) < 30;
-  const fanSign = eclipsed ? Math.sign(look.offset || 1) : Math.sign(near || 1), fanMax = eclipsed ? 26 : 26 - Math.abs(near);
+  const fanSign = eclipsed ? Math.sign(look.offset || 1) : Math.sign(near || 1);
+  // (a projection made for a chosen dihedral keeps its angles: its labels make room by the other ways)
+  const fanMax = look.fixed ? 0 : eclipsed ? 26 : 26 - Math.abs(near);
   let scale = 1, offset = eclipsed ? look.offset : 0;
   const sym = (t: string, last: boolean) => (last ? /[A-Z][a-z]?$/.exec(t)?.[0] ?? t.slice(-1) : /^[A-Z][a-z]?/.exec(t)?.[0] ?? t.slice(0, 1));
   const lay = (): NewmanPlace[] => jobs.map((j, i) => {

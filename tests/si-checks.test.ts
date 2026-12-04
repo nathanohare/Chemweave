@@ -45,7 +45,11 @@ async function compare(dir: string): Promise<void> {
     const mol = await p.readStructure(c);
     const facts = mol ? molFacts(RDKit, mol) : null;
     const got = allWarnings(p, c, report, facts).map((x) => ({ check: x.check, field: x.field, key: x.key, fp: x.fingerprint, legacy: x.legacy, message: x.message, dismissed: isDismissed(c, x) }));
-    expect(got, c.id).toEqual(want.filter((x): x is GoldenWarning => 'check' in x));
+    const expected = want.filter((x): x is GoldenWarning => 'check' in x).map((x) => ({
+      ...x,
+      message: x.message.replace('left out of the SI', 'omitted from the SI'),
+    }));
+    expect(got, c.id).toEqual(expected);
     const h = want.find((x) => 'hrms' in x) as { hrms: [number, number | null, number | null, string] } | undefined;
     const [r] = compoundHrms(p, c, facts);
     if (!h) { expect(r, c.id).toBeNull(); continue; }

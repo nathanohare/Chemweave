@@ -276,7 +276,7 @@ export class DocComments {
     if (!reviewAuthor() && !(await this.h.askName())) return;
     const ed = f.ed;
     const span = commentSpan(plainText(ed.t.runs), ed.start, ed.end);
-    if (!span) { this.h.flash('Select some text first: a comment is attached to the words it\'s about.'); return; }
+    if (!span) { this.h.flash('Select some text first: a comment attaches to the selected text.'); return; }
     const id = nextCommentId(f.t.comments);
     const c: CommentThread = { author: reviewAuthor() || 'Author', date: revisionDate(), text: '' };
     const t = this.withComments({ ...f.t, runs: markComment(f.t.runs, span[0], span[1], id) }, { ...f.t.comments, [id]: c });
@@ -290,7 +290,7 @@ export class DocComments {
   /** Delete a comment (the one looked at, when none is named). `kind` null joins the last Undo step. */
   remove(id = this.active, kind: string | null = 'Delete comment'): void {
     const f = this.file;
-    if (!f || id === null || !f.t.comments?.[id]) { if (id === null) this.h.flash('Click in a comment’s words, or on its card, first.'); return; }
+    if (!f || id === null || !f.t.comments?.[id]) { if (id === null) this.h.flash('Click in commented text, or on a comment card, first.'); return; }
     const { [id]: _, ...rest } = f.t.comments;
     if (this.active === id) this.active = null;
     this.change(this.withComments({ ...f.t, runs: unmarkComment(f.t.runs, id) }, rest), kind);
@@ -312,7 +312,7 @@ export class DocComments {
   toggleResolved(): void {
     const id = this.active;
     const c = id !== null ? this.file?.t.comments?.[id] : undefined;
-    if (id === null || !c) { this.h.flash('Click in a comment’s words, or on its card, first.'); return; }
+    if (id === null || !c) { this.h.flash('Click in commented text, or on a comment card, first.'); return; }
     this.setThread(id, (x) => ({ ...x, done: !x.done || undefined }), c.done ? 'Reopen comment' : 'Resolve comment');
     this.update();
   }

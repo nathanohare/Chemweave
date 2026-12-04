@@ -35,7 +35,7 @@ export interface ToolboxState {
   sideCollapsed: boolean;
   /** Folded or open in each mode (drawing, slides, sheet, document, design), as last left there. */
   sideByMode?: Record<string, boolean>;
-  /** What is in each toolbox of buttons, where changed from how it comes (My Toolbox's is `custom`). See ITEM. */
+  /** What is in each toolbox of buttons, where changed from how it comes (Custom Toolbox's is `custom`). See ITEM. */
   items?: Record<string, string[]>;
   /** Toolboxes of your own, made in Customize Toolboxes. */
   own?: OwnBox[];
@@ -228,7 +228,7 @@ export function parseToolboxes(raw: unknown): ToolboxState {
       const { id, title } = b as Record<string, unknown>;
       if (typeof id !== 'string' || !OWN_ID.test(id) || seen.has(id)) continue;
       seen.add(id);
-      s.own.push({ id, title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 60) : 'My Toolbox' });
+      s.own.push({ id, title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 60) : 'Custom Toolbox' });
     }
     if (!s.own.length) delete s.own;
   }
@@ -402,7 +402,7 @@ export function withNewBox(st: ToolboxState, title: string, at = { x: 160, y: 12
   while (st.own?.some((b) => b.id === id)) id += 'a';
   const state: ToolboxState = {
     ...st,
-    own: [...(st.own ?? []), { id, title: title.trim().slice(0, 60) || 'My Toolbox' }],
+    own: [...(st.own ?? []), { id, title: title.trim().slice(0, 60) || 'Custom Toolbox' }],
     items: { ...st.items, [id]: [] },
     places: { ...st.places, [id]: { shown: true, dock: 'float', x: at.x, y: at.y, locked: false } },
     ...(st.order ? { order: [...st.order, id] } : {}),

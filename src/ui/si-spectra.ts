@@ -86,13 +86,13 @@ const SETTINGS: { key: keyof SpectrumLayout; label: string; kind: Kind; group: s
   { key: 'per_page', label: 'Per page', kind: 'choice', group: 'Page', options: [['1', '1'], ['2', '2'], ['4', '4']], tip: 'Spectra on its page (a spectrum that needs another number starts a new page).' },
   { key: 'orientation', label: 'Orientation', kind: 'choice', group: 'Page', options: [['portrait', 'Portrait'], ['landscape', 'Landscape']], tip: 'Its page portrait or landscape.' },
   { key: 'header_line', label: 'Header line', kind: 'tick', group: 'Page', tip: 'The line above the spectrum.' },
-  { key: 'auto_crop', label: 'Auto-crop', kind: 'tick', group: 'Page', tip: 'Cut the white margins round the spectrum and scale it to fill its place.' },
-  { key: 'spectrum_frame', label: 'Frame', kind: 'tick', group: 'Page', tip: 'A frame round the spectrum.' },
+  { key: 'auto_crop', label: 'Auto-crop', kind: 'tick', group: 'Page', tip: 'Trim the white margins around the spectrum and scale it to fit.' },
+  { key: 'spectrum_frame', label: 'Frame', kind: 'tick', group: 'Page', tip: 'Draw a frame around the spectrum.' },
   { key: 'spectrum_frame_width', label: 'Width', kind: 'num', group: 'Page', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The frame’s line width in points.', when: 'spectrum_frame' },
   { key: 'spectrum_frame_color', label: 'Color', kind: 'color', group: 'Page', tip: 'The frame’s color.', when: 'spectrum_frame' },
   { key: 'struct_box', label: 'Show', kind: 'tick', group: 'Structure and ID', tip: 'The compound’s structure and ID on a box over the spectrum.' },
-  { key: 'struct_place', label: 'Place', kind: 'choice', group: 'Structure and ID', options: [['on', 'On the spectrum'], ['auto', 'On blank space'], ['above', 'Above the spectrum'], ['beside', 'Beside the spectrum']], tip: 'On the spectrum: in its corner. On blank space: over the spectrum where it covers only blank paper, as near the corner as it fits (above the spectrum when it fits nowhere). Above or beside: next to the spectrum, which is made smaller to leave it room. Manual: the box was dragged on this page; choose another place to put it back.' },
-  { key: 'corner', label: 'Corner', kind: 'choice', group: 'Structure and ID', options: [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']], tip: 'The corner the box goes in, until it is dragged somewhere of its own.' },
+  { key: 'struct_place', label: 'Place', kind: 'choice', group: 'Structure and ID', options: [['on', 'On the spectrum'], ['auto', 'On blank space'], ['above', 'Above the spectrum'], ['beside', 'Beside the spectrum']], tip: 'On the spectrum: in the selected corner. On blank space: over an empty region as close to that corner as possible (above the spectrum if none fits). Above or beside: outside the spectrum, scaling the spectrum to make room. Manual: placed by dragging on this page; choose another option to reset.' },
+  { key: 'corner', label: 'Corner', kind: 'choice', group: 'Structure and ID', options: [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']], tip: 'The corner for the box unless dragged to a custom position.' },
   { key: 'struct_scale', label: 'Structure', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: '100 % is the structure’s own size, no larger than 1.5 × 1.1 in; the box’s corners resize it too.' },
   { key: 'auto_shrink', label: 'Shrink to fit', kind: 'tick', group: 'Structure and ID', tip: 'On blank space only: when the structure doesn’t fit any blank space at its size, make it smaller step by step, down to the size beside.' },
   { key: 'auto_min_scale', label: 'Down to', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: 'On blank space only: the smallest the structure is made to fit.' },
@@ -101,7 +101,7 @@ const SETTINGS: { key: keyof SpectrumLayout; label: string; kind: Kind; group: s
   { key: 'caption', label: 'Caption', kind: 'tick', group: 'Structure and ID', tip: 'A caption under the structure, such as “¹H NMR (CDCl₃, 500 MHz)”.' },
   { key: 'caption_size', label: 'Caption size', kind: 'num', group: 'Structure and ID', k: 1, min: 5, max: 18, step: 0.5, unit: 'pt', tip: 'The caption’s size in points.', when: 'caption' },
   { key: 'struct_bg', label: 'Background', kind: 'color', group: 'Structure and ID', tip: 'The box’s background, so the structure reads over the spectrum.' },
-  { key: 'struct_frame', label: 'Box frame', kind: 'tick', group: 'Structure and ID', tip: 'A frame round the box.' },
+  { key: 'struct_frame', label: 'Box frame', kind: 'tick', group: 'Structure and ID', tip: 'Draw a frame around the box.' },
   { key: 'struct_frame_width', label: 'Width', kind: 'num', group: 'Structure and ID', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The box frame’s line width in points.', when: 'struct_frame' },
   { key: 'struct_frame_color', label: 'Color', kind: 'color', group: 'Structure and ID', tip: 'The box frame’s color.', when: 'struct_frame' },
 ];
@@ -121,7 +121,7 @@ export class SiSpectraPage {
     const c = host.compound;
     const h = el('h2', 'si-title');
     h.append(el('b', 'si-cid', host.idOf(c)), document.createTextNode(' Spectra'));
-    addInfo(h, 'This compound’s spectra as they print in the Spectra section. Select one on the left; drag the structure box anywhere on the spectrum and resize it by its corners (its parts move together; Alt-drag moves the ID and caption on their own). Its settings below win over the Spectra section’s; a setting in bold is this spectrum’s own (× follows the section again). The Spectrum tab on the ribbon changes the order and says whether settings are for this page or the whole file.');
+    addInfo(h, 'Preview of this compound’s spectra as they print in the Spectra section. Select a spectrum on the left; drag the structure box anywhere on the spectrum and resize it by its corners (Alt-drag moves the ID and caption independently). Settings below override the Spectra section defaults; bold settings are overridden for this spectrum (click × to inherit again). Use the Spectrum ribbon tab to reorder spectra and switch between this page and the whole file.');
     // (back to the compound's data page: its fields, peak reports and spectra files)
     const data = el('button', 'si-chip si-chip-btn si-spectra-data', 'Go To Data Page');
     data.type = 'button';
@@ -462,7 +462,7 @@ export class SiSpectraPage {
     box.style.background = eff.struct_bg;
     if (eff.struct_frame) box.style.outline = `${Math.max(1, eff.struct_frame_width * k)}px solid ${eff.struct_frame_color}`;
     // (whatever its Place, a box can be dragged: one above or beside the spectrum goes onto it, and Place shows Manual)
-    box.title = 'Drag to move the structure, ID and caption together (Place becomes Manual); Alt-drag the ID to move it on its own; drag a corner to resize';
+    box.title = 'Drag to move the structure, ID, and caption together (sets Place to Manual); Alt-drag the ID to move it independently; drag a corner to resize';
     const pic = el('div', 'si-spectra-struct');
     Object.assign(pic.style, { left: `${(g.box.w - g.size.w) / 2 * k}px`, top: `${BOX_PAD * k}px`, width: `${g.size.w * k}px`, height: `${g.size.h * k}px` });
     if (this.structure) pic.innerHTML = this.structure.svg.replace(/<svg([^>]*?)\swidth="[^"]*"/, '<svg$1').replace(/<svg([^>]*?)\sheight="[^"]*"/, '<svg$1').replace('<svg', '<svg width="100%" height="100%"');
@@ -612,7 +612,7 @@ export class SiSpectraPage {
       if (isOwn && !ro) {
         const x = el('button', 'si-spectra-reset', '×');
         x.type = 'button';
-        x.title = manual ? 'Place: put the box back where its place puts it (not where it was dragged)' : `${s.label}: follow the Spectra section’s again`;
+        x.title = manual ? 'Place: reset the box to its automatic position' : `${s.label}: inherit from the Spectra section`;
         x.addEventListener('click', (ev) => { ev.preventDefault(); void (manual ? this.undrag() : this.reset(s.key)); });
         cell.append(x);
       }

@@ -61,6 +61,8 @@ export interface NewmanLook {
   wedges?: boolean;
   /** A sawhorse shows R or S beside each stereocenter. */
   rs?: boolean;
+  /** The back groups stay at exactly the angles given, never fanned apart to make room (a projection made for a chosen dihedral). */
+  fixed?: boolean;
 }
 
 export const NEWMAN_LOOK: NewmanLook = {

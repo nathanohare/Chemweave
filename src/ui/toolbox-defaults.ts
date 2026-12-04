@@ -11,7 +11,7 @@ const cmds = (list: string[]) => list.map((c) => `cmd:${c}`);
 /** How many columns each toolbox comes with. */
 export const BOX_COLS: Readonly<Record<string, number>> = { structure: 4, arrange: 6, templates: 7, custom: 5, schemes: 3, diagrams: 4, tables: 6, biopolymers: 4, perspective: 6 };
 
-/** What the toolboxes come with ("cmd:", "tool:", "pal:"). The drawing tools, the templates and My Toolbox are made up in main.ts. */
+/** What the toolboxes come with ("cmd:", "tool:", "pal:"). The drawing tools, the templates and Custom Toolbox are made up in main.ts. */
 export const BOX_DEFAULTS: Readonly<Record<string, readonly string[]>> = {
   structure: cmds(['clean-up', 'add-frame', 'fill-rings', 'name-to-structure', 'highlight', 'remove-highlight', 'aromatic-circles', 'stereo-labels', 'add-id-label', 'add-caption', 'attach-descriptors', 'number-compounds', 'contract-label', 'expand-label', 'expand-label-full', 'hapto-bond']),
   arrange: cmds(['align-left', 'align-hcenter', 'align-right', 'align-top', 'align-vcenter', 'align-bottom', 'distribute-h', 'distribute-v', 'arrange-row', 'arrange-column', 'arrange-grid', 'turn-3d', 'flip-h', 'flip-v', 'rotate-cw', 'rotate-ccw', 'shape-front', 'shape-back']),

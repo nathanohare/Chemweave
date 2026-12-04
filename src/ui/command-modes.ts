@@ -6,7 +6,7 @@
 /** For each command named in the page's menus, the tab kinds that show it, or null when some menu item for it is for every kind. */
 export function commandModes(root: ParentNode): Map<string, Set<string> | null> {
   const out = new Map<string, Set<string> | null>();
-  for (const el of root.querySelectorAll<HTMLElement>(':is(header, #backstage) [data-cmd]')) {
+  for (const el of root.querySelectorAll<HTMLElement>('header [data-cmd]')) {
     const cmd = el.dataset.cmd!;
     // (an item takes the modes of the sub-menu it is in, else of its menu)
     const modes = el.closest<HTMLElement>('[data-modes]')?.dataset.modes ?? el.closest<HTMLElement>('[data-item-modes]')?.dataset.itemModes;

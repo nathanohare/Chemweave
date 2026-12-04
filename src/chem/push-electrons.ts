@@ -15,11 +15,13 @@ import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
 import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
 import { groupNumber } from './electrons';
-import { headEnd, isAtomSymbol, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
+import { headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
+import { aromaticBondInRing } from './aromatic';
+import { atomLabelGraph } from './labels';
 
 /** Something wrong (or worth a second look) with the arrows: what, and the arrows, atoms and bonds it is about. */
 export interface PushIssue {
@@ -252,6 +254,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
 function endAtoms(doc: Doc, e: PushEnd): number[] {
   if (e.kind === 'atom') return [e.id];
   if (e.kind === 'bond' || e.kind === 'gap') return pairOf(doc, e);
+  if (e.kind === 'pair') { const s = doc.shapes.get(e.id); const o = s ? pairOwner(doc, s) : null; return o === null ? [] : [o]; }
   return [];
 }
 
@@ -289,7 +292,7 @@ const turn = (p: Vec, ang: number): Vec => ({ x: p.x * Math.cos(ang) - p.y * Mat
  * another structure brings that structure alongside (moved and turned whole, so its other bonds
  * point away), and a structure that comes away is moved off a little. Lone pairs,
  * radical dots and circled charges are drawn as the starting drawing had them. The atoms keep
- * their ids (new bonds and symbols get new ones). Null when there is nothing to draw.
+ * their ids (new bonds and symbols get new ones). Null when there is nothing to draw or a ring needs explicit bond orders.
  */
 export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   const touched = pushedAtoms(reading);
@@ -300,7 +303,11 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   out.style = { ...doc.style };
   const L = doc.style.bondLength;
   const symbols = symbolsByAtom(doc, atoms);
-  const showsPairs = [...symbols.values()].some((l) => l.some((s) => s.symbol === 'LonePair'));
+  // For an atom with no drawn pairs of its own, use bars when every pair in the step is a bar.
+  // Otherwise use dots.
+  const drawnPairs = [...symbols.values()].flatMap((l) => l.filter(isLonePair));
+  const showsPairs = drawnPairs.length > 0;
+  const pairLook: 'LonePair' | 'LonePairBar' = showsPairs && drawnPairs.every((s) => s.symbol === 'LonePairBar') ? 'LonePairBar' : 'LonePair';
   let maxId = 0;
   for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of doc[k].keys()) maxId = Math.max(maxId, id);
   out.reserveIds(maxId);
@@ -383,15 +390,14 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const list = symbols.get(id) ?? [];
       const was = doc.atoms.get(id)!, now = out.atoms.get(id)!;
       const x = reading.after.get(id);
-      const pairs = list.filter((s) => s.symbol === 'LonePair');
       if (!x) {
         // unchanged: the same symbols, where they were round it (turned with its structure)
         const ang = turned.get(id) ?? 0;
         for (const s of list) {
           const c = centre(s), off = turn(sub(c, was), ang);
-          // (a lone pair's two dots turn with it; a circled charge or a dot keeps its size and stays upright:
-          // its box's corners turned would make it narrower, down to nothing at 45 degrees)
-          const spin = s.symbol === 'LonePair' ? ang : 0;
+          // Lone pairs turn with the structure. Circled charges and single dots stay upright
+          // and keep their size.
+          const spin = isLonePair(s) ? ang : 0;
           const h1 = turn(sub({ x: s.x1, y: s.y1 }, c), spin), h2 = turn(sub({ x: s.x2, y: s.y2 }, c), spin);
           const at = add(now, off);
           const { id: _id, pin: was0, ...rest } = structuredClone(s);
@@ -404,21 +410,23 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         }
         continue;
       }
+      const pairLooks: ('LonePair' | 'LonePairBar')[] = list.filter(isLonePair).map((s) => s.symbol === 'LonePairBar' ? 'LonePairBar' : 'LonePair');
       const dnA = reading.dn.get(id) ?? 0;
       // count electrons, not pairs: the drawn pairs and dot, plus what the arrows brought or took,
       // less the dot it has after. A fishhook from a lone pair leaves one pair fewer and a dot;
       // one electron onto a radical makes its dot a pair.
       const nDots = x.radical === 'doublet' ? 1 : 0;
-      const drawn = 2 * pairs.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
-      const nPairs = pairs.length || (showsPairs && dnA > 0) ? Math.max(0, Math.floor(drawn / 2)) : 0;
+      const drawn = 2 * pairLooks.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
+      const nPairs = pairLooks.length || (showsPairs && dnA > 0) ? Math.max(0, Math.floor(drawn / 2)) : 0;
       const circle = now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
       const taken: Vec[] = [];
-      const put = (kind: 'LonePair' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number) => {
+      const put = (kind: 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number) => {
         const { dir, at } = symbolSpot(out, pm, id, taken, size);
         taken.push(at);
         const n = perp(dir);
-        const half = kind === 'LonePair' ? 1.12 : kind === 'Electron' ? 0 : size / 2;
-        const box = kind === 'LonePair'
+        const two = kind === 'LonePair' || kind === 'LonePairBar';
+        const half = two ? 1.12 : kind === 'Electron' ? 0 : size / 2;
+        const box = two
           ? { x1: at.x - n.x * half, y1: at.y - n.y * half, x2: at.x + n.x * half, y2: at.y + n.y * half }
           : { x1: at.x - half, y1: at.y - half, x2: at.x + half, y2: at.y + half };
         // stuck to its atom, so it can be picked and moves with it
@@ -427,10 +435,33 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         if (pin) out.updateShape(sh.id, { pin });
       };
       if (circle) put(circle, 4.5);
-      for (let i = 0; i < nPairs; i++) put('LonePair', 2.6);
+      for (let i = 0; i < nPairs; i++) put(pairLooks[i] ?? pairLooks[0] ?? pairLook, 2.6);
       for (let i = 0; i < nDots; i++) put('Electron', 1.4);
     }
   });
+
+  // Four sigma bonds fill the valence shell of an octet-limited atom, leaving no orbital for the ring.
+  const aromaticError = 'An atom in this aromatic ring would have four or more neighbors. Draw the starting ring with single and double bonds.';
+  let blockedRing = false;
+  for (const id of new Set(formed.flat())) {
+    const a = doc.atoms.get(id)!;
+    if (!OCTET.has(a.z)) continue;
+    const bonds = (doc.adj.get(id) ?? []).filter((bid) => aromaticBondInRing(doc, bid));
+    if (!bonds.length) continue;
+    // (a σ bond to a metal counts; a dative, ionic or hydrogen bond doesn't)
+    const attached = (drawing: Doc) => (drawing.adj.get(id) ?? []).filter((bid) => !outsideValence(drawing.bonds.get(bid)!)).length;
+    const graph = a.label ? atomLabelGraph(a, doc.bondOrderSum(id)) : null;
+    const fromLabel = (graph?.atoms[0]?.hCount ?? 0)
+      + (graph?.bonds.filter((b) => b.a === 0 || b.b === 0).length ?? 0);
+    // (the hydrogens drawn on the starting atom; a dative or ionic bond or a metal neighbor doesn't hide them)
+    const fixed = a.label ? fromLabel : hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
+    if (attached(doc) + fixed >= 4 || attached(out) + fixed < 4) continue;
+    blockedRing = true;
+    if (reading.issues.some((i) => i.text === aromaticError && i.atoms.includes(id))) continue;
+    const arrows = reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow);
+    reading.issues.push({ level: 'error', text: aromaticError, arrows, atoms: [id], bonds });
+  }
+  if (blockedRing) return null;
 
   // what the usual chemistry warnings say about the changed atoms that have labels
   for (const id of touched) {

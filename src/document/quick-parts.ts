@@ -84,7 +84,7 @@ const centred: ParaStyle = { align: 'center' };
 /** The cover pages offered: plain shapes made of paragraph spacing, rules and shading, so Word keeps them exactly. */
 export const COVER_PAGES: CoverDesign[] = [
   {
-    id: 'plain', name: 'Plain', help: 'The title in the middle of the page, the author and date under it',
+    id: 'plain', name: 'Plain', help: 'The title in the center of the page, the author and date under it',
     paras: () => [
       { pieces: [{ field: 'title' }], look: { size: 28, bold: true }, ps: { ...centred, spaceBefore: 220, spaceAfter: 12 } },
       { pieces: [{ field: 'subject' }], look: { size: 16 }, ps: { ...centred, spaceAfter: 120 } },

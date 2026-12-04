@@ -29,7 +29,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 't', full: 'Triplet', meaning: '', kind: 'NMR' },
   { term: 'q', full: 'Quartet', meaning: '', kind: 'NMR' },
   { term: 'quint', full: 'Quintet', meaning: 'Five lines; the residual CHD₂ peak of CD₃ solvents.', kind: 'NMR' },
-  { term: 'sept', full: 'Septet', meaning: 'Seven lines; the 13C peak of a CD₃ group.', kind: 'NMR' },
+  { term: 'sept', full: 'Septet', meaning: 'Seven lines; the ¹³C peak of a CD₃ group.', kind: 'NMR' },
   { term: 'm', full: 'Multiplet', meaning: '', kind: 'NMR' },
   { term: 'br', full: 'Broad', meaning: '', kind: 'NMR' },
   { term: 'qNMR', full: 'Quantitative NMR', meaning: 'Purity or amount measured against a weighed internal standard.', kind: 'NMR' },

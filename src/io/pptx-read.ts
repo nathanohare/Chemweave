@@ -42,6 +42,7 @@ import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from '.
 import { readPictureFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
+import { templateName } from '../deck/templates';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { readFill, readOneFill, type FillContext } from './pptx-background';
 import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
@@ -453,7 +454,10 @@ class Reader {
     if (ours) {
       try {
         const { artIds, print, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
-        this.ourMaster = rest;
+        // (a built-in template renamed since the file was saved: its name now)
+        this.ourMaster = typeof rest.template === 'string'
+          ? { ...rest, template: templateName(rest.template, rest.templateCustom) }
+          : rest;
         this.artIds = artIds && typeof artIds === 'object' ? artIds : null;
         this.masterPrint = print && typeof print === 'object' ? print : null;
       } catch { /* use PowerPoint's master */ }

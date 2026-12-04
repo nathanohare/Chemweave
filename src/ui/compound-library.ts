@@ -194,7 +194,7 @@ export class CompoundLibraryWindow {
       if (e.detail === 2) { this.pick(tr.dataset.id, false, false); void this.edit(); }
       else if (e.detail < 2) this.pick(tr.dataset.id, e.ctrlKey || e.metaKey, e.shiftKey);
     });
-    this.insertBtn = button('Insert', 'Put the compound selected into the file showing, as it was drawn (Enter)', () => this.insert(), true);
+    this.insertBtn = button('Insert', 'Insert the selected compound into the active file as drawn (Enter)', () => this.insert(), true);
     d.append(
       el('div', { className: 'refs-head' }, withInfo(el('h2', { textContent: 'Compound Library' }), 'Your compounds, shared across all files: number, structure, names, notes, and the files each appears in. Insert adds one to the current drawing, slide, document or cell.'), this.search),
       el('div', { className: 'refs-filter' }, el('span', { textContent: 'Show' }), this.tagSel,
@@ -214,7 +214,7 @@ export class CompoundLibraryWindow {
         el('span', { className: 'refs-edit' },
           this.count,
           button('Edit…', 'The number, names, CAS number, tags and notes of the compound selected, and the files it appears in (or double-click it)', () => void this.edit()),
-          ...(this.host.findInFiles ? [button('Find in Files…', 'Search a folder for files with the compound selected in', () => { const c = this.current(); if (c) this.host.findInFiles!(c); else this.host.flash('Click a compound first.'); })] : []),
+          ...(this.host.findInFiles ? [button('Find in Files…', 'Search a folder for files containing the selected compound', () => { const c = this.current(); if (c) this.host.findInFiles!(c); else this.host.flash('Select a compound first.'); })] : []),
           button('Delete…', 'Delete the compounds selected from your library (the files they are in are not changed)', () => void this.remove()),
           button('Location…', 'Where your library is kept: on this computer, or in a folder such as OneDrive to use it on other computers or share it', () => void this.host.location()),
           this.insertBtn)),
@@ -490,7 +490,7 @@ export class CompoundLibraryWindow {
 
   private insert(): void {
     const c = this.current();
-    if (!c) { this.host.flash('Click a compound first.'); return; }
+    if (!c) { this.host.flash('Select a compound first.'); return; }
     const msg = this.host.insert(c);
     if (msg) { this.host.flash(msg, 6000); return; }
     this.d?.close();
@@ -498,7 +498,7 @@ export class CompoundLibraryWindow {
 
   private async remove(): Promise<void> {
     const list = this.picked();
-    if (!list.length) { this.host.flash('Click a compound first.'); return; }
+    if (!list.length) { this.host.flash('Select a compound first.'); return; }
     const ok = await ask(list.length === 1 ? 'Delete Compound' : 'Delete Compounds', [], { ok: 'Delete', note: `Delete ${list.length === 1 ? compoundTitle(list[0]) : `${list.length} compounds`} from your library? The files ${list.length === 1 ? 'it is' : 'they are'} in are not changed. This can't be undone.` });
     if (!ok) return;
     const ids = new Set(list.map((c) => c.id));
@@ -511,7 +511,7 @@ export class CompoundLibraryWindow {
   /** Edit one compound: its number, names, CAS number, tags and notes; and the files it is in, to open one. */
   private async edit(): Promise<void> {
     const c = this.current();
-    if (!c) { this.host.flash('Click a compound first.'); return; }
+    if (!c) { this.host.flash('Select a compound first.'); return; }
     const got = await new Promise<Partial<LibCompound> | null>((resolve) => {
       const d = el('dialog', { className: 'ref-edit compound-edit' });
       let finished = false;
@@ -550,12 +550,12 @@ export class CompoundLibraryWindow {
           const li = el('li', {},
             el('span', { textContent: `${sp.kind === 'measured' ? 'Measured' : `Predicted${sp.quality ? ` (${sp.quality})` : ''}`}, ${new Date(sp.saved).toLocaleDateString()}: ${sp.text.length > 90 ? `${sp.text.slice(0, 90)}…` : sp.text}`, title: sp.text }),
             button('Copy', 'Copy the report', () => void navigator.clipboard.writeText(sp.text).then(() => this.host.flash('Copied the report.'), () => this.host.flash('Couldn\'t copy: the system blocked clipboard access.'))),
-            button('Remove', 'Remove it from the library (when you click OK)', () => { spectra = spectra.filter((x) => x !== sp); li.remove(); }));
+            button('Remove', 'Remove it from the library (applied when you click Save)', () => { spectra = spectra.filter((x) => x !== sp); li.remove(); }));
           list.append(li);
         }
         form.append(list);
       }
-      form.append(el('p', { className: 'ask-buttons' }, button('Cancel', '', () => done(null)), el('button', { type: 'submit', className: 'primary', textContent: 'OK' })));
+      form.append(el('p', { className: 'ask-buttons' }, button('Cancel', '', () => done(null)), el('button', { type: 'submit', className: 'primary', textContent: 'Save' })));
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         done({ label: label.value.trim(), name: name.value.trim(), synonyms: syn.value.split('\n').map((x) => x.trim()).filter(Boolean), cas: cas.value.trim(), tags: parseTags(tags.value), notes: notes.value, ...(c.spectra ? { spectra } : {}) });

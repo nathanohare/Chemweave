@@ -82,7 +82,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
       rf.type = 'radio'; rf.name = name; rf.checked = !!fixed?.trim();
       const ft = textBox(fixed ?? '', 'e.g. Group meeting, 22 October 2026');
       fix.append(rf, ' Fixed ', ft);
-      fix.title = 'This text stays as it is';
+      fix.title = 'Fixed text that does not update automatically';
       const sync = () => { for (const x of [ra, rf, sel, ft]) x.disabled = !c.i.checked; };
       c.i.addEventListener('change', sync);
       ft.addEventListener('input', () => { if (ft.value) rf.checked = true; });
@@ -98,7 +98,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     delete plain.footerOffTitle;
     const sd = dateBlock('hf-date', showsDate(plain, slide.layout, slide.hf), m.dateFormat, m.dateFixed);
     const num = check('Slide number', showsNumber(plain, slide.layout, slide.hf), 'The slide\'s number at the bottom right');
-    const foot = check('Footer', showsFooter(plain, slide.layout, slide.hf), 'Text at the bottom in the middle');
+    const foot = check('Footer', showsFooter(plain, slide.layout, slide.hf), 'Text centered at the bottom');
     const footText = textBox(footerText(m, slide.hf), 'e.g. Example Lab · Example University');
     footText.addEventListener('input', () => { if (footText.value.trim()) foot.i.checked = true; });
     const footRow = el('div', 'hf-block');
@@ -106,7 +106,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     const offTitle = check('Don\'t show on title slide', !m.numberTitleSlides, 'Title Slide layouts show none of the three');
     // a preview of where each goes, as PowerPoint shows one: a slide with the date bottom left,
     // the footer in the middle and the number bottom right
-    const slidePic = previewBox('hf-preview hf-slide', 'Where they go on a slide');
+    const slidePic = previewBox('hf-preview hf-slide', 'Slide header and footer placement preview');
     const fields = el('div', 'hf-fields');
     fields.append(sd.box, num.l, footRow, offTitle.l);
     pages.slide.append(fields, slidePic.box);
@@ -125,7 +125,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     nfootText.addEventListener('input', () => { if (nfootText.value.trim()) nfoot.i.checked = true; });
     const nfootRow = el('div', 'hf-block');
     nfootRow.append(nfoot.l, nfootText);
-    const notesPic = previewBox('hf-preview hf-notes', 'Where they go on a notes page');
+    const notesPic = previewBox('hf-preview hf-notes', 'Notes page header and footer placement preview');
     const nfields = el('div', 'hf-fields');
     nfields.append(nd.box, hdrRow, page.l, nfootRow);
     pages.notes.append(nfields, notesPic.box);
@@ -247,7 +247,7 @@ export function previewBox(className: string, label: string): { box: HTMLElement
         s.textContent = t;
         s.hidden = !t;
       }
-      box.setAttribute('aria-label', `${label}: ${Object.entries(v).filter(([, t]) => t).map(([k, t]) => `${({ tl: 'top left', tr: 'top right', bl: 'bottom left', bc: 'bottom middle', br: 'bottom right' } as Record<string, string>)[k]} ${t}`).join(', ') || 'none'}`);
+      box.setAttribute('aria-label', `${label}: ${Object.entries(v).filter(([, t]) => t).map(([k, t]) => `${({ tl: 'top left', tr: 'top right', bl: 'bottom left', bc: 'bottom center', br: 'bottom right' } as Record<string, string>)[k]} ${t}`).join(', ') || 'none'}`);
     },
   };
 }
