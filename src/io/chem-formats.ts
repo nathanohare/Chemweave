@@ -24,6 +24,7 @@
 //   bonds, s shapes with Line arrows; y downwards).
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
+import { sdTitle } from './sd-text';
 import { Doc, enhancedGroupsFor, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles } from '../model';
 import type { DocStyle } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
@@ -628,6 +629,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
   const contracted = new Set<string>();
   const groupOf = new Map<number, string>();
   const hTotal = new Map<number, number>();
+  const singletMark = new Set<number>();
   let placeless = 0;
   const vals = new Map<number, number>();
   const addAtoms = (owner: Element) => {
@@ -660,8 +662,8 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
         if (chg) a.charge = chg;
         if (iso > 0) a.iso = iso;
         if (map > 0) a.map = map;
-        // (CML's spinMultiplicity 1 is every ordinary atom's, not a singlet: only 2 and 3 are read from
-        // it, as the Chem4Word reader does; Marvin's radical="divalent1" is a singlet)
+        // (CML's spinMultiplicity 1 is every ordinary atom's, not a singlet by itself: see singletMark
+        // below; Marvin's radical="divalent1" is a singlet)
         const rad = r.radical ?? (r.spinMultiplicity === '1' ? undefined : r.spinMultiplicity);
         if (rad) a.rad = rad === 'monovalent' || rad === '2' ? 2 : rad === 'divalent1' || rad === 'divalent' || rad === '1' ? 1 : rad === 'divalent3' || rad === '3' ? 3 : undefined;
         if (!a.rad) delete a.rad;
@@ -672,6 +674,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
         // CML's hydrogenCount: every hydrogen on the atom, drawn ones included (taken off below)
         const hc = parseInt(r.hydrogenCount ?? '', 10);
         if (hc >= 0) hTotal.set(atoms.length, hc);
+        if (!r.radical && r.spinMultiplicity?.trim() === '1') singletMark.add(atoms.length);
         // Marvin's mrvValence: the atom's whole valence, as a molfile's (ChemAxon, Marvin Documents format)
         const mv = parseInt(r.mrvValence ?? '', 10);
         if (mv >= 0) vals.set(atoms.length, mv);
@@ -726,6 +729,11 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>): FMol 
   for (const [i, n] of hTotal) {
     const drawn = bonds.filter((b) => (b.a === i && atoms[b.b].sym === 'H') || (b.b === i && atoms[b.a].sym === 'H')).length;
     atoms[i].hCount = Math.max(0, n - drawn);
+  }
+  // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2), or three with no hydrogen where its bonds are aromatic (an N-heterocyclic carbene)
+  for (const i of singletMark) {
+    const a = atoms[i];
+    if (a && a.sym === 'C' && !a.charge && !a.rad && hTotal.has(i) && (Math.abs(bondSum(bonds, i) + (a.hCount ?? 0) - 2) < 1e-6 || (a.hCount === 0 && bonds.some((b) => (b.a === i || b.b === i) && b.order === 1.5) && Math.abs(bondSum(bonds, i) - 3) < 1e-6))) a.rad = 1;
   }
   hFromValence(atoms, bonds, new Map([...vals].filter(([i]) => !hTotal.has(i))));
   const mol: FMol = { atoms, bonds, ...(m.getAttribute('title') ? { name: m.getAttribute('title')! } : {}), ...(placeless ? { leftOut: placeless } : {}) };
@@ -1315,7 +1323,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
  * a name (whose chiral flag of 0 says nothing: review F8a-R04), so Preferences ▸ Wedges without a
  * flag applies to it.
  */
-export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, opts: { fromFile?: boolean } = {}): number[] {
+export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, opts: { fromFile?: boolean; /** Keep AND and OR group numbers the drawing already has (the person chose to: askStereoGroups). */ keepGroups?: boolean } = {}): number[] {
   const read = readMolfile(molblock);
   if (!read) throw new Error('This molfile could not be read.');
   const centres = multicentres(read);
@@ -1328,7 +1336,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const ids: number[] = [];
   // an and or or group numbered as one the drawing has already goes to a free number: each
   // pasted species (a reaction's, numbered from 1 each) is a group of its own, not joined to one there
-  const groups = enhancedGroupsFor(doc, m.atoms.map((a) => a.enh));
+  const groups = opts.keepGroups ? (_t: 'and' | 'or', g: number) => g : enhancedGroupsFor(doc, m.atoms.map((a) => a.enh));
   for (const [i, a] of m.atoms.entries()) {
     if (centres.has(i)) { ids.push(doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, 0, { multi: [] }).id); continue; }
     const z = a.label ? undefined : elementNumber(a.sym);
@@ -1551,7 +1559,8 @@ function ctabOf(mols: FMol[]): [MAtom[], MBond[], CtabExtra] {
  */
 function molblockOf(mols: FMol[], name = '', v3000 = false): { text: string; because: string | null } {
   const [atoms, bonds, extra] = ctabOf(mols);
-  const head = [name.slice(0, 80), molProgramLine(), ''];
+  // (its title on one line, never one an SD reader takes for a record's end: sd-text.ts)
+  const head = [sdTitle(name), molProgramLine(), ''];
   const because = v3000 ? null : needsV3000(atoms, bonds);
   if (v3000 || because || atoms.length > 999 || bonds.length > 999) return { text: v3000Molfile(head, atoms, bonds, extra), because };
   return { text: v2000Molfile(head, atoms, bonds, extra), because: null };
@@ -1561,13 +1570,13 @@ function molblockOf(mols: FMol[], name = '', v3000 = false): { text: string; bec
 const v3000Note = (because: string | null | undefined) => (because ? [`written as V3000, since V2000 can't hold ${because}`] : []);
 
 /** How molfiles, SD and RXN files are written: V2000 (the most widely read) unless asked for V3000 or too big for it. */
-export interface CtabOptions { v3000?: boolean }
+export interface CtabOptions { v3000?: boolean; /** Atoms written in the drawing's own order (see MolfileOptions.keepOrder). */ keepOrder?: boolean }
 
 /**
  * What a chemistry file writer gives: the text, labels kept as text rather than read as chemistry,
  * and notes on what the file holds differently from the drawing (said with the save, never stopping it).
  */
-export interface WrittenChem { text: string; unknown: string[]; notes?: string[] }
+export interface WrittenChem { text: string; unknown: string[]; notes?: string[]; /** A molfile's atoms in the file's order: each one's drawn atom id (see MolExport.map). */ map?: number[] }
 
 /**
  * Atoms of a drawing (and text read as chemistry) as a molfile for another program, with the
@@ -1580,13 +1589,13 @@ export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions
   const species = o.species ?? (ids.length === doc.atoms.size ? placeSpecies(doc, doc.captions.values(), plainMeasure(doc)) : []);
   // V2000 can't count past 999 atoms or bonds
   const v3000 = o.v3000 || ids.length > 999 || doc.bonds.size > 999;
-  return toMolfile(doc, ids, name, { species, v3000, maps: true, files: true });
+  return toMolfile(doc, ids, name, { species, v3000, maps: true, files: true, ...(o.keepOrder ? { keepOrder: true } : {}) });
 }
 
 /** A drawing as a molfile: all its structures (and text read as chemistry) in one. */
 export function writeMolFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
   const ex = molfileToSave(doc, [...doc.atoms.keys()], name, o);
-  return { text: ex.molblock, unknown: ex.unknownLabels, notes: [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle)] };
+  return { text: ex.molblock, unknown: ex.unknownLabels, notes: [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle)], map: ex.map };
 }
 
 /** A drawing as an SD file: each structure a record of its own (a record V2000 can't hold written as V3000). */
@@ -1678,8 +1687,9 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
       hc !== undefined ? ` hydrogenCount="${hc}"` : '',
       a.iso ? ` isotope${mrv ? '' : 'Number'}="${a.iso}"` : '',
       a.rad ? ` ${mrv ? 'radical' : 'spinMultiplicity'}="${mrv ? (a.rad === 2 ? 'monovalent' : a.rad === 1 ? 'divalent1' : 'divalent3') : a.rad === 2 ? 2 : a.rad === 1 ? 1 : 3}"` : '',
-      // (CML's spinMultiplicity 1 is also every ordinary atom's, so it isn't read back as a singlet:
-      // Marvin's radical="divalent1" beside it says so, for this program's reader and Marvin's)
+      // (CML's spinMultiplicity 1 is also every ordinary atom's, so a reader takes it as a singlet only
+      // on a carbene carbon; Marvin's radical="divalent1" beside it says so for any atom, for this
+      // program's reader and Marvin's)
       a.rad === 1 && !mrv ? ' radical="divalent1"' : '',
       r ? ` rgroupRef="${r[1]}"` : '',
       a.map && mrv ? ` mrvMap="${a.map}"` : '',

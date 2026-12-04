@@ -64,7 +64,8 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { fileDropAction, filesTaken, mayBePicture, pasteTarget, type DropPlace } from './ui/window-drop';
+import { dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, pasteTarget, type DropPlace } from './ui/window-drop';
+import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
@@ -74,7 +75,7 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type RepeatUnit, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, descriptorSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, type RowMass } from './chem/rgroup';
@@ -98,8 +99,8 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
-import { copyDrawing, notCopied, copyImage, copySvg, drawingSvg, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
-  nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedPicture, packFormats } from './io/clipboard';
+import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+  nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats } from './io/clipboard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
 import { WORKSPACE, folderOf } from './io/workspace-file';
@@ -107,7 +108,7 @@ import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -125,10 +126,11 @@ import type { TextFormat } from './text/format';
 import { shapeMathPicture, shapeMathScale, shapeMathSize } from './deck/equation';
 import { solid } from './deck/background';
 import { pictureFormat } from './ui/picture-dialog';
-import { fxPng } from './render/picture-fx';
+import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
+import { embedDrawingOf, snapshotOf, takeForExport } from './io/picture-embed';
 import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, fitsInside, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
 import { SlideList } from './ui/slide-list';
 import { CanvasKeys } from './ui/canvas-keys';
@@ -144,6 +146,7 @@ import { LayersPanel } from './ui/layers-panel';
 import { Scrollbars, type ScrollContent } from './ui/scrollbars';
 import { installScrollbarFade } from './ui/scrollbar-fade';
 import type { Presenter, ShowOptions } from './ui/present';
+import { bySlideNow } from './deck/shown-deck';
 import { applyHeaderFooter, editHeaderFooter } from './ui/header-footer-dialog';
 import { ReferencesDialog, editReference, type RefHolder } from './ui/references-dialog';
 import { docHolder, deckHolder } from './ui/ref-holders';
@@ -199,7 +202,7 @@ import { refreshZooms, summaryParts, zoomGrid, zoomShape } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
-import { itemsToSvg } from './render/svg';
+import { cropPicturesForSvg, itemsToSvg } from './render/svg';
 import { itemsToEmfWithPictures, type EmfBox } from './render/emf';
 import type { Item } from './render/vector';
 import { PAPERS, defaultPaper, orient, placeIn, inside, placeSvg, pageSvg } from './print-layout';
@@ -228,8 +231,8 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
-import { idText, labelClashes, parseIdStart, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
-import { arrowKind, schemeItems, isReactionArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
+import { idText, labelClashes, parseIdStart, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
+import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
@@ -327,6 +330,7 @@ import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSource
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, keptMolfileDoc, molfileToSave, readMolfile } from './io/chem-formats';
+import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { StructurePictures } from './ui/structure-pictures';
@@ -388,7 +392,7 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
-import { structuresIn, foundInContents, foundInDocument, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
+import { saltMolfile, structuresIn, withSalts, foundInContents, foundInDocument, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
 import { parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
@@ -1285,13 +1289,16 @@ if (isTauri()) {
 // Files dropped on the window: pictures go on the drawing or slide, other files open in tabs
 // (the desktop app leaves drops to the page: tauri.conf.json's dragDropEnabled is off, which
 // WebView2 needs for dragging inside the page, such as PivotTable fields, too; Linux below).
-const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+// (not the drag events sent to the element under the pointer on Linux: their files are the Linux handler's to open)
+const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files') && !isNativeDragCopy(e);
+/** A file drag the Linux app is following (below): only the part of the page under the pointer lights up, never the window as well. */
+let nativeDragging = false;
 window.addEventListener('dragover', (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
-  host.classList.add('drop');
+  if (!nativeDragging) host.classList.add('drop');
 });
-window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) host.classList.remove('drop'); });
+window.addEventListener('dragleave', (e) => { if (!e.relatedTarget && !isNativeDragCopy(e)) host.classList.remove('drop'); });
 window.addEventListener('drop', (e) => {
   if (!hasFiles(e)) return;
   // (always cancelled: a file drop left to the webview opens the file in place of the app)
@@ -1300,60 +1307,97 @@ window.addEventListener('drop', (e) => {
   // a drop zone on the page used the files already (the SI Project's report boxes, manuscript
   // and attachments): not opened or placed a second time (review F018)
   if (filesTaken(e)) return;
-  void dropFiles([...(e.dataTransfer?.files ?? [])], { x: e.clientX, y: e.clientY });
+  void dropFiles([...(e.dataTransfer?.files ?? [])].map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), { x: e.clientX, y: e.clientY });
 });
 
 // On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
 // no path), so the desktop app catches file drops itself there (tauri.linux.conf.json's
-// dragDropEnabled) and hands over the paths; they open or are placed as page drops are.
+// dragDropEnabled) and hands over the paths. The part of the page under the pointer is told as a
+// page drag tells it, so the SI Project's drop zones light up and take the files as on Windows and
+// macOS (src/ui/native-drop.ts); files nothing there takes open by where they are, as File ▸ Open
+// opens them, or are placed as page drops are.
 if (isTauri() && /Linux/.test(navigator.platform)) {
   // (only files: a link dragged in from a browser comes as a web address, not a path)
   const local = (paths: string[]) => paths.filter((path) => path.startsWith('/'));
+  const drag = new NativeDrag();
+  // (WebKitGTK reports the point in the window's own units, though Tauri calls them physical;
+  // only the Interface Size zoom separates them from the page's pixels)
+  const pagePoint = (p: { x: number; y: number }) => { const z = uiScale() || 1; return { x: p.x / z, y: p.y / z }; };
   void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent(async ({ payload: p }) => {
-    if (p.type === 'enter') { if (local(p.paths).length) host.classList.add('drop'); return; }
-    if (p.type === 'over') return;
-    host.classList.remove('drop');
-    if (p.type !== 'drop') return;
-    const files: File[] = [];
-    for (const path of local(p.paths)) {
-      try { files.push(new File([(await readPath(path)) as BlobPart], baseName(path))); }
-      catch (err) { flash(`Could not open ${baseName(path)}: ${String(err)}`); }
+    if (p.type === 'enter') nativeDragging = local(p.paths).length > 0;
+    if (p.type === 'enter' || p.type === 'over') {
+      if (!nativeDragging) return;
+      // (the zone under the pointer lights up when it takes files; the window does elsewhere)
+      host.classList.toggle('drop', !drag.over(pagePoint(p.position)));
+      return;
     }
-    if (!files.length) return;
-    // (WebKitGTK reports the point in the window's own units, though Tauri calls them physical;
-    // only the Interface Size zoom separates them from the page's pixels)
-    const z = uiScale() || 1;
-    try { await dropFiles(files, { x: p.position.x / z, y: p.position.y / z }); }
-    catch (err) { flash(`Could not open the dropped file: ${String(err)}`); }
+    host.classList.remove('drop');
+    const was = nativeDragging;
+    nativeDragging = false;
+    if (p.type !== 'drop' || !was) { drag.leave(); return; }
+    const paths = local(p.paths);
+    if (!paths.length) { drag.leave(); return; }
+    const at = pagePoint(p.position);
+    // a zone is handed each file by its name and size, read only when (and if) the zone reads it;
+    // one that can't be read at all (a folder, a pipe, too large) is handed over as a file that says
+    // so when read, so the zone names it in its own one message with any others it couldn't add
+    const file = async (path: string): Promise<File> => {
+      try { return lazyFile(baseName(path), await invoke<number>('dropped_file_size', { path }), () => readPath(path), path); }
+      catch (err) { return refusedFile(baseName(path), dropFailureReason(err, path)); }
+    };
+    try {
+      // (files no zone took, or whose zone went meanwhile, are left to the window, which says itself what it couldn't open)
+      if (await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => file(path) })))) return;
+      await dropFiles(paths.map((path) => ({ name: baseName(path), path, read: () => readPath(path) })), at);
+    } catch (err) { flash(`Could not open the dropped file: ${dropFailureReason(err)}.`); }
   })).catch((err) => console.error('file drops:', err));
 }
 
-async function dropFiles(files: File[], at: { x: number; y: number }): Promise<void> {
+/** A dropped file: its name, its bytes when asked for, and on the desktop where it is. */
+interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string }
+
+async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Promise<void> {
   const r = host.getBoundingClientRect();
   const inside = at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
+  // (the mode of the tab that came up is loaded before the next file, or it would be taken for the drawing behind it)
+  const loadOpened = async () => {
+    if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
+    else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
+  };
+  const failed: { name: string; why: string }[] = [];
   for (const f of files) {
     // (worked out for each file: an earlier one that opened a tab has changed what a picture dropped after it goes into)
     const where: DropPlace = sheetActive() ? 'sheet' : docActive() ? 'document' : siActive() ? 'si' : 'drawing';
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
-    const act = fileDropAction(f.name, !!mime, where);
-    // a crystal structure: into the crystal structure window, to turn and place
-    if (act === 'crystal') await plateFigure('crystal', null, { name: f.name, text: new TextDecoder().decode(bytes) });
-    else if (act === 'no-cell-picture') flash('Pictures can\'t go in a cell yet. Drop sheet files (.xlsx, .csv, .sdf) to open them.');
-    // (not onto the drawing hidden behind the SI Project)
-    else if (act === 'not-in-si') flash('Drop pictures and spectra on a compound’s report box, the manuscript or an attachment.', 6000);
-    else if (act === 'doc-picture') docMode.dropPicture(bytes, mime!);
-    else if (act === 'picture') {
-      const spot = inside ? renderer.toDoc(at.x - r.left, at.y - r.top) : null;
-      if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
-    }
-    else {
-      await ws.openBytes(bytes, f.name);
-      // (the mode of the tab that came up is loaded before the next file, or it would be taken for the drawing behind it)
-      if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
-      else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
+    try {
+      // a file that opens in a tab whatever is in it, dropped from where it is: opened by its path as
+      // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
+      // an SI project file is never read whole here)
+      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); continue; }
+      const bytes = await f.read();
+      const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
+      const act = fileDropAction(f.name, !!mime, where);
+      // a crystal structure: into the crystal structure window, to turn and place
+      if (act === 'crystal') await plateFigure('crystal', null, { name: f.name, text: new TextDecoder().decode(bytes) });
+      else if (act === 'no-cell-picture') flash('Pictures can\'t go in a cell yet. Drop sheet files (.xlsx, .csv, .sdf) to open them.');
+      // (not onto the drawing hidden behind the SI Project)
+      else if (act === 'not-in-si') flash('Drop pictures and spectra on a compound’s report box, the manuscript or an attachment.', 6000);
+      else if (act === 'doc-picture') docMode.dropPicture(bytes, mime!);
+      else if (act === 'picture') {
+        const spot = inside ? renderer.toDoc(at.x - r.left, at.y - r.top) : null;
+        if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
+      }
+      else {
+        await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined);
+        await loadOpened();
+      }
+    } catch (err) {
+      // (one file that can't be read, a folder or a pipe say, doesn't stop the rest of the drop;
+      // all of them are named in one message after it)
+      failed.push({ name: f.name, why: dropFailureReason(err, f.path) });
     }
   }
+  const why = dropFailureMessage(failed);
+  if (why) flash(why, 8000);
 }
 
 // ---------------------------------------------------------------- cut, copy and paste
@@ -1441,13 +1485,24 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
       if (k < 0.999) fitPasted(got.doc, doc.style, L * k);
     }
+    // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks;
+    // where the paste goes is taken first, as the window moves the pointer off the page)
+    const point = at ?? pastePoint();
+    // (and a compound label a different compound here already has: said, and the paste can be cancelled)
+    if (!(await labelsAllowPaste(got.doc)) || here.left()) return;
+    const pick = await askStereoGroups(doc, got.doc).catch(() => 'renumber' as const);
+    if (pick === 'cancel' || here.left()) return;
+    const keep = pick === 'keep';
+    const before = historyMark();
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, () => at ?? pastePoint(), (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined));
+    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     if (done.note) flash(done.note, 8000);
     editor.changed();
     await keepPasteInside();
+    // (a picture with its drawing inside: the message offers the picture itself, where the drawing went; not when another tab has come to the front meanwhile)
+    if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, done.note);
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
   else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
   else if (got.kind === 'table') pasteTable(got.rows);
@@ -1472,7 +1527,11 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
     if (c) drawing = structureDoc(c, doc.style);
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return; }
-  editor.fillSpeciesBox(holder, drawing);
+  const here = sameDrawing('The structure');
+  if (!(await labelsAllowPaste(drawing)) || here.left()) return;
+  const pick = await askStereoGroups(doc, drawing).catch(() => 'renumber' as const);
+  if (pick === 'cancel' || here.left()) return;
+  editor.fillSpeciesBox(holder, drawing, pick === 'keep');
 }
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
@@ -1609,11 +1668,22 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!mb && told) return true;
   if (!mb) { if (!quiet) flash('Paste a SMILES string or a molfile.'); return false; }
   const leftOut = cx ? cxSmilesLeftOut(cx.extras) : [];
+  // (a V3000 or CXSMILES stereo group number the drawing already uses: renumber it or keep it, as the person picks)
+  let keep = false;
+  try {
+    const probe = new Doc();
+    probe.bulk(() => { addMolfile(probe, mb!, 0, 0); });
+    const pick = await askStereoGroups(doc, probe);
+    // (Esc: nothing pasted, and the paste counts as done, so the text isn't pasted instead)
+    if (pick === 'cancel') return true;
+    keep = pick === 'keep';
+  } catch { keep = false; }
+  if (here.left()) return true;
   if (leftOut.length) flash(`Pasted the structure; its CXSMILES ${leftOut.join(', ')} are left out, as a drawing has no place for them.`, 6000);
   try {
     let ids: number[] = [];
     doc.edit('Paste', () => {
-      ids = addMolfile(doc, mb!, c.x, c.y, { fromFile: text.includes('M  END') });
+      ids = addMolfile(doc, mb!, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
@@ -2682,7 +2752,8 @@ function newmanWork(frontId: number, backId: number) {
       const opts = { starts: 120, window: 6, rmsd: 0.3 };
       p = method === 'mmff'
         ? model3d.search(ex.molblock, opts, (done, total) => progress(`Searching conformers… ${done} of ${total}`)).then(checked).then((m) => withBondRotamers(m, ex.molblock, fi, bi, progress))
-        : modelFor('mmff', progress).then((m) => {
+        // (a failure of the MMFF94s+ search it starts from is marked so: searching with MMFF94s+ instead would only fail again)
+        : modelFor('mmff', progress).catch((e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); }).then((m) => {
           const t = conformerTools(ex.molblock);
           if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
           return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), () => ended)
@@ -2712,8 +2783,12 @@ function newmanWork(frontId: number, backId: number) {
       return out.sort((x, y) => y.size - x.size);
     },
     /** A relaxed scan of the bond, the torsion measured between groups c.a and c.d (once for each way of asking). */
-    scan(rev: boolean, c: ChartChoice, progress: (t: string) => void): Promise<ChartScan> {
-      const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}`;
+    scan(rev: boolean, asked: ChartChoice, progress: (t: string) => void): Promise<ChartScan> {
+      // (read once, now: the window's choice can change while the scan runs, and the scan is kept under this key)
+      const c = { ...asked };
+      // (and the xTB settings that change the energies, the solvent among them, as they are now)
+      const xtb = structuredClone(conformerPrefs.xtb);
+      const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}${c.method === 'xtb' ? `|${JSON.stringify(xtb)}` : ''}`;
       let p = scans.get(key);
       if (!p) {
         p = (async () => {
@@ -2728,10 +2803,10 @@ function newmanWork(frontId: number, backId: number) {
             if (!run) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
             const shapes: Model3d = { ...m, conformers: r.points.map((q) => ({ xyz: q.xyz, energy: q.energy })) };
             // (once the window is cancelled no further xtb is started: the one running was ended by Stop)
-            const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), conformerPrefs.xtb, run, () => ended, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
+            const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), xtb, run, () => ended, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
             const e0 = Math.min(...es);
             points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
-            method = `GFN2-xTB${conformerPrefs.xtb.solvent ? ` (ALPB ${conformerPrefs.xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
+            method = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
           }
           const profile = fitProfile(points);
           const view = newmanView(m, xyz0, f, b, { drawn });
@@ -3217,16 +3292,21 @@ async function structureToName(): Promise<void> {
   const frags = chosenStructures();
   if (!frags.length) { flash(WHY.name); return; }
   if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
-  const todo: { frag: Set<number>; smiles: string; molblock: string }[] = [];
+  const todo: { frag: Set<number>; smiles: string; molblock: string; sig: string }[] = [];
   let unreadable = '';
   const here = sameDrawing('The name');
+  // a structure as it is named: its atoms and what each is bonded to, and its stereochemistry (not
+  // where it is), so one edited while the name is worked out (an element changed, a methyl moved
+  // along the chain, a wedge flipped) doesn't get the old name
+  const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}`;
   for (const f of frags) {
+    const sig = sigOf(f);
     const ex = toMolfile(doc, f, '');
     if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; continue; }
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { unreadable = e instanceof Error ? e.message : String(e); return ''; });
     if (here.left()) return;
     if (!smiles) { unreadable ||= 'That structure can\'t be read (check valences).'; continue; }
-    todo.push({ frag: f, smiles, molblock: ex.molblock });
+    todo.push({ frag: f, smiles, molblock: ex.molblock, sig });
   }
   if (!todo.length) { flash(unreadable || WHY.name); return; }
   if (!namer.ready) flash('Loading the namer (first time only)…', 15000);
@@ -3239,9 +3319,12 @@ async function structureToName(): Promise<void> {
   }
   if (here.left()) return;
   scheduleAnalysis(true);
-  const found = todo.flatMap((t, i) => { const s = states[i]; return s.kind === 'found' && [...t.frag].every((id) => doc.atoms.has(id)) ? [{ ...t, name: s.name }] : []; });
+  // (a structure deleted, or edited, while it was named gets no name: the name is for what was read, as Name to Structure does)
+  const unchanged = (t: (typeof todo)[number]) => sigOf(t.frag) === t.sig;
+  const found = todo.flatMap((t, i) => { const s = states[i]; return s.kind === 'found' && unchanged(t) ? [{ ...t, name: s.name }] : []; });
+  const edited = todo.filter((t, i) => states[i].kind === 'found' && !unchanged(t)).length;
   const none = states.find((s): s is Extract<NameState, { kind: 'none' }> => s.kind === 'none');
-  if (!found.length) { flash(none?.message ?? 'No name found.', 6000); return; }
+  if (!found.length) { flash(edited ? 'The structure was changed while it was being named, so no name was added. Try again.' : none?.message ?? 'No name found.', 6000); return; }
   const m = editor.measure();
   doc.edit(found.length > 1 ? 'Name Captions' : 'Name Caption', () => {
     for (const t of found) {
@@ -3251,7 +3334,7 @@ async function structureToName(): Promise<void> {
   });
   editor.changed();
   const missed = todo.length - found.length;
-  flash(missed ? `Named ${found.length} of ${todo.length} structures; the others have no name the namer could confirm.` : 'Added the name under the structure; it follows it. Double-click to edit.');
+  flash(missed ? `Named ${found.length} of ${todo.length} structures; the others have no name the namer could confirm${edited ? ', or were changed while they were being named' : ''}.` : 'Added the name under the structure; it follows it. Double-click to edit.');
 }
 
 /** Names the name reader can't read are looked up on PubChem (Edit > Settings). */
@@ -3385,6 +3468,8 @@ interface StepSpecies {
   charge?: number;
   mw?: number;
   smiles?: string;
+  /** Read by the engine, but too deeply nested for a SMILES to be written (no SMILES). */
+  tooDeep?: boolean;
 }
 
 /**
@@ -3504,7 +3589,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   at.forEach((r, i) => {
     const one = res?.results[i];
     if (!one || one.error) return;
-    Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles });
+    Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles, ...(one.tooDeep ? { tooDeep: true } : {}) });
     if (!rows[r].name) rows[r].name = one.formula;
   });
   return rows;
@@ -3562,7 +3647,7 @@ async function assistantItems(): Promise<SendItem[] | null> {
       const rows = await stepSpecies({ step, items: schemeAt, m }, false, true);
       if (gone()) return null;
       const species = rows.filter((r) => r.role !== 'Conditions');
-      const part = (role: StoichRole) => rows.filter((r) => r.role === role).map((r) => r.smiles ?? `[${r.name || 'unreadable structure'}]`);
+      const part = (role: StoichRole) => rows.filter((r) => r.role === role).map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`);
       const conditions = rows.filter((r) => r.role === 'Conditions').map((r) => r.name).filter(Boolean);
       // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
       // otherwise the species as they are, each one's own groups dropped, round the one not read
@@ -3902,7 +3987,11 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   const got = pickedStep('copy');
   if (!got) return;
   const rows = await stepSpecies(got, true, as === 'smiles');
-  const bad = rows.filter((r) => r.role !== 'Conditions' && !r.smiles);
+  // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
+  // be written safely is read all the same, and goes in as its molfile)
+  const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.tooDeep) : [];
+  if (deep.length) { flash(`Not copied: ${deep.map((r) => r.name || 'a structure').join(', ')} can't be written as SMILES (too deeply nested). Copy Reaction as RXN keeps ${deep.length === 1 ? 'it' : 'them'}.`, 8000); return; }
+  const bad = rows.filter((r) => r.role !== 'Conditions' && (as === 'rxn' ? r.formula === undefined : !r.smiles));
   if (bad.length) { flash(`Not copied: ${bad.map((r) => r.name || 'a structure').join(', ')} can't be read as a compound (check its valences).`, 8000); return; }
   const parts = <T,>(f: (r: StepSpecies) => T) => ({
     reactants: rows.filter((r) => r.role === 'Starting material').map(f),
@@ -3932,7 +4021,12 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
     if (here.left()) return true;
     mols = r && a && q ? { reactants: r, agents: a, products: q } : null;
   }
-  if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return false; }
+  // every species is read before any is placed: one that can't be read leaves the page as it was,
+  // not the species before it pasted in a step of their own
+  const readable = (mb: string) => { try { return !!readMolfile(mb); } catch { return false; } };
+  if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
+  // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
+  if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return rxnFile; }
   if (leftOut.length) flash(`Pasted the reaction; its CXSMILES fields ${leftOut.join(', ')} are left out, as they don't belong to one structure.`, 6000);
   finishTyping();
   renderer.useStyle(doc);
@@ -3940,6 +4034,8 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const made: number[] = [], arrows: number[] = [], caps: number[] = [];
   // (with the atoms' labels, so HO at the end of one structure doesn't run into the next)
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
+  const stepBefore = doc.topStep;
+  let placed = false;
   try {
     doc.edit('Paste Reaction', () => {
       let x = 0;
@@ -3988,11 +4084,18 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
       editor.cleanUpReaction();
       editor.placeClear(placingPage());
     });
+    placed = true;
     // the whole reaction stays selected, its arrow and + signs too, so keeping it on the page and
     // dragging it move all of it (review F020)
     selectPastedReaction(made, caps, arrows);
     await keepPasteInside();
   } catch (err) {
+    // (a paste that failed half-way is taken back whole: Doc.edit keeps what was done before a throw)
+    if (!placed && doc.topStep !== stepBefore) {
+      doc.dropStep(doc.topStep);
+      editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      editor.changed();
+    }
     flash(String(err));
   }
   return true;
@@ -4000,6 +4103,20 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
 
 /** How Number Compounds counted last time (offered again). */
 const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: true, align: true };
+
+/**
+ * Whether a paste of `src` goes ahead as far as compound labels go: a label a different compound in
+ * this drawing already has is said (askLabelClash), and the person can cancel. Without the chemistry
+ * engine no structure can be told from another, so nothing is asked (the label check marks it later).
+ */
+async function labelsAllowPaste(src: Doc, what = 'pasted'): Promise<boolean> {
+  if (!chem.ready) return true;
+  // (the pasted drawing measured on its own: the editor's measure is the drawing here's, by atom id;
+  // an engine that doesn't answer within a few seconds doesn't hold up the paste)
+  const timeout = new Promise<string[]>((resolve) => window.setTimeout(() => resolve([]), 5000));
+  const clashes = await Promise.race([pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), (mols) => chem.analyze(mols)), timeout]).catch(() => [] as string[]);
+  return askLabelClash(clashes, what);
+}
 
 /** Each structure's key for "the same structure, the same ID" (compound-numbers.ts, structureKeys), by atom. */
 async function structureKeys(only?: Iterable<number>): Promise<Map<number, string>> {
@@ -4219,7 +4336,8 @@ async function numberCompounds(): Promise<void> {
   if (!got) return;
   const style = got.style as IdStyle;
   const start = parseIdStart(got.start, style);
-  if (start === null) { flash(`“${got.start}” isn't a place to start counting ${style === 'roman' || style === 'ROMAN' ? 'in roman numerals' : style === 'lower' || style === 'upper' ? 'in letters' : 'from'}.`); return; }
+  const typed = got.start.trim().length > 24 ? `${got.start.trim().slice(0, 20)}…` : got.start.trim();
+  if (start === null) { flash(`“${typed}” isn't a place to start counting ${style === 'roman' || style === 'ROMAN' ? 'in roman numerals' : style === 'lower' || style === 'upper' ? 'in letters' : 'from'}.`); return; }
   Object.assign(numbering, { style, prefix: got.prefix, suffix: got.suffix, same: got.same === 'true', align: got.align === 'true' });
   let keyOf: ((atoms: number[]) => string | undefined) | undefined;
   if (numbering.same) {
@@ -4229,7 +4347,8 @@ async function numberCompounds(): Promise<void> {
     keyOf = (atoms) => keys.get(atoms[0]);
   }
   const n = editor.numberCompounds({ start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
-  if (!n) flash('No structures to number.');
+  if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
+  else if (!n) flash('No structures to number.');
 }
 
 /**
@@ -4683,7 +4802,7 @@ const smartIsCycle = (): boolean => { const id = editor.selectedSmart(); return 
 const smartTakesBranch = (): boolean => { const id = editor.selectedSmart(); return id !== null && editor.smartTakesBranch(id); };
 /** The selected straight arrows that can show text guides. */
 const pickedStraightArrows = (): number[] => [...editor.sel.arrows].filter((id) => { const r = doc.arrows.get(id); return !!r && canShowGuides(r); });
-const pickedReactionArrow = (): number | undefined => [...editor.sel.arrows].find((id) => { const r = doc.arrows.get(id); return !!r && isReactionArrow(r); });
+const pickedReactionArrow = (): number | undefined => [...editor.sel.arrows].find((id) => { const r = doc.arrows.get(id); return !!r && isStepArrow(doc, r); });
 
 const mapChoice: Record<string, string> = { numbers: 'true', colours: 'false', bonds: 'false' };
 /**
@@ -4772,7 +4891,12 @@ async function clearAtomMapCommand(): Promise<void> {
   const here = sameDrawing('Clearing the atom map', 'done');
   const { clearAtomMap } = await import('./morph/atom-map');
   if (here.left()) return;
-  const scope = editor.sel.atoms.size ? new Set([...editor.sel.atoms].flatMap((id) => [...doc.fragmentOf(id)])) : undefined;
+  // (each structure walked once, however many of its atoms are selected)
+  let scope: Set<number> | undefined;
+  if (editor.sel.atoms.size) {
+    scope = new Set<number>();
+    for (const id of editor.sel.atoms) if (!scope.has(id)) for (const a of doc.fragmentOf(id)) scope.add(a);
+  }
   if (![...(scope ?? doc.atoms.keys())].some((id) => doc.atoms.get(id)?.mapNo)) { flash(WHY.atomMap); return; }
   doc.edit('Clear Atom Map', () => { clearAtomMap(doc, scope); });
   editor.changed();
@@ -4954,16 +5078,18 @@ function copyCdxmlText(): Promise<void> | void {
 }
 
 /** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
-function copySvgOfSelection(): Promise<void> | void {
+async function copySvgOfSelection(): Promise<void> {
   const sel = editor.hasSelection() ? editor.sel : null;
-  let svg = drawingSvg(doc, sel);
-  if (!svg) { flash(WHY.copy); return; }
-  // (with the drawing inside, so the SVG pastes back here as the drawing)
-  if (keepDrawingInPictures) {
-    const inside = writeCdxml(extractDrawing(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
-    if (fitsInside(inside)) svg = svgWithDrawing(svg, inside);
-  }
-  return copySvg(svg).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
+  // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
+  // picture, which the drawing keeps whole)
+  const inside = keepDrawingInPictures ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
+  const got = await drawingSvgToShare(doc, sel);
+  if (!got) { flash(WHY.copy); return; }
+  let svg = got.svg;
+  if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
+  const left = got.missed ? ` ${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} left out.` : '';
+  return copySvg(svg).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
 }
 
 let lastTurn = { angle: '90', dir: 'cw' };
@@ -5561,6 +5687,8 @@ function finishTab(): void {
 
 /** Set the window up for a tab that has just come to the front. */
 function enterTab(tab: Tab, opened: boolean): void {
+  // (after this tab is showing: a linked SI changed meanwhile is read again, as when the window comes to the front)
+  if (tab.document?.t.siLink) window.setTimeout(() => checkLinkedSi(), 0);
   // another file, of the same kind or another, shows at once: fading a new mode's page in over the
   // old one's would pulse the window (S99), so its colors and ribbon change at once too
   if (enteredMode !== null && enteredMode !== tab.mode) holdTransitions();
@@ -5957,15 +6085,19 @@ function deckChanged(deck: Deck): void {
     if (sorterOn) sorterList.rebuild();
     outlineView.rebuild();
     notesView.rebuild();
+    // (a page being typed in isn't built again: its other boxes still show what the slides hold)
+    notesView.sync();
   } else if (deck.index !== indexSeen) {
     // going to another slide moves the highlight; no picture needs drawing again
     indexSeen = deck.index;
     slideList.switched();
     if (sorterOn) sorterList.switched();
     outlineView.mark(deck.index);
+    notesView.sync();
   } else {
     slideList.refresh();
     if (sorterOn) sorterList.refresh();
+    notesView.sync();
   }
   showSlideState();
   if (ws.active.mode === 'design') showDesignState();
@@ -6958,7 +7090,8 @@ function undo(): void {
   if (siActive()) { void siMode?.undo(false).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.undo(); return; }
   if (docActive()) { docMode.run('undo'); return; }
-  const d = deckNow();
+  // (a drawing box over a presentation, such as a structure being drawn for a cell: its own Undo, not the deck's)
+  const d = drawingOnTop() ? null : deckNow();
   // typing stops first, so Undo never takes away the text being typed in under the typing
   editor.finishTypingForUndo();
   flushNotes();
@@ -6972,7 +7105,7 @@ function redo(): void {
   if (siActive()) { void siMode?.undo(true).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.redo(); return; }
   if (docActive()) { docMode.run('redo'); return; }
-  const d = deckNow();
+  const d = drawingOnTop() ? null : deckNow();
   // nothing to do again: typing carries on (stopped for nothing, a new text box left empty would stay in the file)
   if (!(d ?? doc).canRedo()) return;
   editor.finishTypingForUndo();
@@ -6987,7 +7120,7 @@ function historyStep(redo: boolean): string | null {
   if (siActive()) return siMode?.history(redo) ?? null;
   if (sheetActive()) return sheetMode.history(redo);
   if (docActive()) return docMode.canUndo(redo) ? '' : null;
-  const h = deckNow() ?? doc;
+  const h = (drawingOnTop() ? null : deckNow()) ?? doc;
   if (!(redo ? h.canRedo() : h.canUndo())) return null;
   return redo ? h.redoLabel : h.undoLabel;
 }
@@ -7610,14 +7743,14 @@ async function libraryLocation(): Promise<void> {
   if (!got) return;
   if (got.place === 'here') {
     if (!choice.folder) return;
-    await lib.moveTo(storePlace(keepStore()));
+    try { await lib.moveTo(storePlace(keepStore())); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
     await writePlaceChoice(keepStore(), { folder: null });
     flash('Your library is kept on this computer now (what was in the folder came with it).', 6000);
     return;
   }
   const folder = await pickFolder(choice.folder ?? '');
   if (!folder) return;
-  await lib.moveTo(folderPlace(folder));
+  try { await lib.moveTo(folderPlace(folder)); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
   await writePlaceChoice(keepStore(), { folder });
   flash(`Your library is kept in ${folder} now. Choose the same folder on your other computers to share it.`, 8000);
   referencesWindow.fill();
@@ -7649,13 +7782,16 @@ async function weighMolfiles(mbs: string[]): Promise<(FragmentResult | null)[]> 
 }
 
 /** Structures of a drawing (each fragment's atoms, with its number) ready for the library. */
-async function structuresFor(d: Doc, parts: { atoms: number[]; label?: string }[]): Promise<StructureIn[]> {
-  const mbs = parts.map((p) => toMolfile(d, p.atoms).molblock);
+async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[]): Promise<StructureIn[]> {
+  // a charged structure's counterions grouped with it, drawn (Br⁻) or typed as text (BF4−), are
+  // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
+  const parts = withSalts(d, given);
+  const mbs = parts.map((p) => saltMolfile(d, p));
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   const drawn = parts.map((p) => {
     const atoms = new Set(p.atoms);
     const bonds = new Set([...d.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-    return extractDrawing(d, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
+    return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: new Set() }).contents();
   });
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
@@ -7712,7 +7848,9 @@ async function numberedForLibrary(): Promise<StructureIn[] | string> {
   else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(structureDoc(o.contents, t.document.t.drawingStyle)); }
   else if (t.book) return 'Add Numbered works on drawings, slides and documents: in a spreadsheet, select a cell and use Add Selected.';
   else docs.push(ws.docOf(t));
-  for (const d of docs) out.push(...await structuresFor(d, partsOf(d).filter((p) => p.label)));
+  // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
+  // shows another slide or tab if one is picked while the weights are worked out)
+  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label))))) out.push(...got);
   return out.length ? out : 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).';
 }
 
@@ -7869,13 +8007,17 @@ const compoundWindow = madeLater(async (): Promise<CompoundLibraryWindow> => new
 /** Chemistry > Compound Library > Add Selected to Compound Library. */
 async function addToCompoundLibrary(): Promise<void> {
   finishTyping();
-  const lib = await useLibrary();
-  const got = await selectedForLibrary();
-  if (typeof got === 'string') { flash(got, 6000); return; }
+  // (the file the structures are read from, before anything is waited for: another tab may be showing by then)
   const t = ws.mainOf(ws.active);
+  const from = t.ref.kind === 'path' ? t.ref.path : '';
+  // (the structures too: they are read as this starts, before the library is loaded)
+  const reading = selectedForLibrary();
+  const lib = await useLibrary();
+  const got = await reading;
+  if (typeof got === 'string') { flash(got, 6000); return; }
   const { addStructures } = await import('./ui/compound-library');
   let res: ReturnType<typeof addStructures> | null = null;
-  lib.change((l) => (res = addStructures(l, got, t.ref.kind === 'path' ? t.ref.path : '')).lib);
+  lib.change((l) => (res = addStructures(l, got, from)).lib);
   const r = res as ReturnType<typeof addStructures> | null;
   if (!r) return;
   const names = [...r.added, ...r.known].map((c) => c.label || c.name || c.formula).filter(Boolean).slice(0, 4).join(', ');
@@ -7898,8 +8040,23 @@ const KB_IMPORTED_KEY = 'kb/imported-tables.json';
 const knowledgeBaseHost = {
   flash,
   canonical: async (smiles) => (chem.ready ? chem.canonical(smiles).catch(() => null) : null),
-  readImported: () => getText(keepStore(), KB_IMPORTED_KEY).catch(() => null),
+  // (rejects when tables are kept but couldn't be read: the window then never writes over them)
+  readImported: async () => {
+    const store = keepStore();
+    const text = await getText(store, KB_IMPORTED_KEY);
+    if (text !== null) return text;
+    // (the desktop store gives null both when nothing is kept and when a read failed)
+    const there = (await store.list('kb')).some((e) => !e.folder && e.name === 'imported-tables.json');
+    if (there) throw new Error('The imported tables could not be read.');
+    return null;
+  },
   writeImported: (json) => putText(keepStore(), KB_IMPORTED_KEY, json),
+  // (a damaged file is kept beside it, dated, and never deleted)
+  keepDamaged: async (text) => {
+    const key = `kb/imported-tables.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    await putText(keepStore(), key, text);
+    return key;
+  },
   pickTable: async () => {
     const f = await openBytesDialog('Tables (CSV or tab-separated)', [CSV], ['tsv', 'txt']).catch(async (e) => { await showError(String(e)); return null; });
     return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null;
@@ -8295,22 +8452,40 @@ async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: numb
   let d: Doc;
   try { d = readCdxml(cdxml).doc; } catch { return false; }
   if (isEmpty(d)) return false;
-  const before = doc.topStep;
-  await pasteFrom(() => ({ kind: 'drawing', doc: d }), at);
-  const pasted = doc.topStep;
-  if (pasted === before) return false;
-  // (Undo acts on the tab in front, so only while this drawing is in front and the paste is still
-  // the last thing done in it or its presentation, as after a flip)
-  const into = doc.contentsKey, history = deckNow()?.historyLength;
-  const still = () => !siActive() && !sheetActive() && !docActive() && doc.contentsKey === into && doc.topStep === pasted && deckNow()?.historyLength === history;
-  flash('Placed the drawing kept inside the picture, ready to edit.', 8000, { label: 'Insert as Picture', run: () => {
-    // (the paste undone first, with the move clear of other things that may follow it, when they
-    // are still the last things done here)
-    if (!still()) { flash('Not changed: something else has changed since the drawing was placed. Use Undo until it is taken back.', 6000); return; }
-    for (let n = 0; n < 3 && doc.topStep !== before && doc.canUndo(); n++) undo();
-    placePicture(bytes, mime, at);
+  const before = historyMark();
+  // (the paste offers Insert as Picture itself: pasteFrom)
+  await pasteFrom(() => ({ kind: 'drawing', doc: d, picture: { mime, bytes } }), at);
+  return stepsSinceMark(before) > 0;
+}
+
+/** Where the undo history of the tab in front stands (a presentation has one for all its slides), to count the steps made after it. */
+function historyMark(): { top: object | undefined; len: number | undefined; key: object } {
+  return { top: doc.topStep, len: deckNow()?.historyLength, key: doc.contentsKey };
+}
+
+/** The undo steps made since `mark` in the tab in front (0 for none, -1 when it is not the tab or history that was marked). */
+function stepsSinceMark(mark: { top: object | undefined; len: number | undefined; key: object }): number {
+  const deck = deckNow();
+  if (doc.contentsKey !== mark.key) return -1;
+  if (deck) return mark.len === undefined ? -1 : deck.historyLength - mark.len;
+  return mark.len !== undefined ? -1 : doc.stepsSince(mark.top);
+}
+
+/**
+ * After a picture's drawing is pasted (Paste, Ctrl+V, a drop, Insert ▸ Picture): the message offers Insert as Picture,
+ * which takes back exactly the steps the paste made and places the picture where the drawing went, as Paste Options
+ * ▸ Picture does in PowerPoint. Only while the paste is still the last thing done in the tab in front. Nothing is
+ * offered when the paste made no step.
+ */
+function offerInsertAsPicture(picture: { mime: string; bytes: Uint8Array }, at: { x: number; y: number } | null, mark: { top: object | undefined; len: number | undefined; key: object }, note?: string): void {
+  const n = stepsSinceMark(mark);
+  if (n <= 0) return;
+  const still = () => !siActive() && !sheetActive() && !docActive() && stepsSinceMark(mark) === n;
+  flash(`${note ? `${note} ` : ''}Pasted the drawing kept inside the picture, ready to edit.`, 8000, { label: 'Insert as Picture', run: () => {
+    if (!still()) { flash('Not changed: something else has changed since the drawing was pasted. Use Undo until it is taken back.', 6000); return; }
+    for (let k = 0; k < n; k++) undo();
+    placePicture(picture.bytes, picture.mime, at);
   } });
-  return true;
 }
 
 /**
@@ -8320,7 +8495,9 @@ async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: numb
 function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): void {
   // WebP goes in as PNG, so it can be saved in Word and PowerPoint files
   if (mime === 'image/webp') {
-    void webpToPng(bytes).then((png) => (png ? placePicture(png, 'image/png', at) : flash('Could not read this WebP picture.')));
+    // (read while another slide or tab can come up: the picture goes only where it was asked for)
+    const here = sameDrawing('The picture', 'inserted');
+    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at); else flash('Could not read this WebP picture.'); });
     return;
   }
   finishTyping();
@@ -9058,7 +9235,6 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
     windowed: how.windowed || (setup.type === 'window' && !notes && !how.rehearse), rehearse: how.rehearse, record: how.record,
   };
   editor.paused = true;
-  showDeck = d;
   refreshZooms(d);
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
@@ -9097,9 +9273,6 @@ function clearNarration(which: 'slide' | 'all'): void {
   flash(`Narration cleared from ${ix.length} slide${ix.length > 1 ? 's' : ''}. Their times stay (Clear ▸ Timings takes those off).`);
 }
 
-/** The presentation the show running (or last run) plays: what it keeps (times, narration, ink) goes into this one, whichever tab shows now. */
-let showDeck: Deck | null = null;
-
 /** The slide show and Presenter View: their code loads the first time a show starts. */
 let shows: { presenter: Presenter; presenterView: PresenterView } | null = null;
 let showsLoading: Promise<{ presenter: Presenter; presenterView: PresenterView }> | null = null;
@@ -9121,9 +9294,11 @@ function loadShows(): Promise<{ presenter: Presenter; presenterView: PresenterVi
 function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape: typeof import('./ui/show-ink').inkShape): void {
 
   /** Rehearse Timings and Record, kept: each slide's time, and its narration as a sound on it. */
-  presenter.onRehearsed = (r) => {
-    const d = showDeck;
-    if (!d) return;
+  presenter.onRehearsed = (rec, shown) => {
+    if (!shown) return;
+    const d = shown.deck;
+    // (by the slides' numbers now: slides may have been added or moved while it asked)
+    const r = { ...rec, times: bySlideNow(shown, rec.times), recordings: bySlideNow(shown, rec.recordings) };
     // (the presentation was closed while the show played)
     if (ws.tabs.every((t) => t.deck !== d)) { flash('The narration and timings were not kept: the presentation was closed before they were ready.', 8000); return; }
     return (async () => {
@@ -9159,6 +9334,8 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
       d.setTimings(r.times, r.recordings.size ? 'Record Slide Show Timings' : 'Rehearse Timings');
       // narration and timings: one step to undo (review F326)
       if (r.recordings.size) d.joinSince(history, 'Record Slide Show Timings');
+      // (its tab is marked unsaved, though another tab may be showing: the show keeps what it played)
+      ws.noteChange(ws.tabs.find((t) => t.deck === d));
       // the whole show, with the times of slides not played this time (rehearsing from one slide)
       const whole = d.slides.reduce((n, s) => n + (s.hidden ? 0 : s.transition?.advanceAfter ?? 0), 0);
       const silent = r.recordings.size > 0 && !narrated ? ' Nothing was recorded (the microphone gave no sound).' : '';
@@ -9167,22 +9344,26 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
   };
 
   /** Ink drawn in the slide show, kept: shapes on its slides, as one step to undo. */
-  presenter.onKeepInk = presenterView.onKeepInk = (ink) => {
-    const d = showDeck;
-    if (!d || !ws.tabs.some((t) => t.deck === d)) return;
+  presenter.onKeepInk = presenterView.onKeepInk = (inked, shown) => {
+    const d = shown?.deck;
+    if (!shown || !d || !ws.tabs.some((t) => t.deck === d)) return;
+    const ink = bySlideNow(shown, inked);
     const indices = [...ink.keys()].filter((i) => i >= 0 && i < d.slides.length);
     if (!indices.length) return;
     d.editSlides('Keep ink', indices, (sd, i) => {
       for (const st of ink.get(i) ?? []) { const sh = inkShape(st); if (sh) sd.addShape(sh); }
     });
+    ws.noteChange(ws.tabs.find((t) => t.deck === d));
     editor.requestScene();
     flash(`Ink kept on ${indices.length} slide${indices.length === 1 ? '' : 's'}. Each line is a shape: move it, recolor it or delete it.`, 6000);
   };
 
-  presenter.onEnd = presenterView.onEnd = (i) => {
+  presenter.onEnd = presenterView.onEnd = (i, shown) => {
     editor.paused = false;
     // carry on editing the slide the show ended on (when its presentation is still the one showing)
-    if (showDeck && deckNow() === showDeck) goSlide(i);
+    const d = shown?.deck;
+    const k = shown ? bySlideNow(shown, new Map([[i, i]])).keys().next().value : undefined;
+    if (d && deckNow() === d && k !== undefined) goSlide(k);
     editor.requestScene();
   };
 }
@@ -9273,7 +9454,7 @@ async function batchConvert(): Promise<void> {
   const taken = (name: string) => pathExists(inFolder(name));
   const out: { stem: string; bytes: Uint8Array }[] = [];
   const lines: string[] = [];
-  let failed = 0, empty = 0, done = 0, flatFailed = 0, smiName = 'converted.smi';
+  let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, smiName = 'converted.smi';
   const enc = new TextEncoder();
   flash('Converting…');
   for (const f of files) {
@@ -9288,7 +9469,7 @@ async function batchConvert(): Promise<void> {
         continue;
       }
       let data: Uint8Array | string | null;
-      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures); } catch { failed++; continue; }
+      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }); } catch { failed++; continue; }
       if (data === null) { empty++; continue; }
       const bytes = typeof data === 'string' ? enc.encode(data) : data;
       if (folder) {
@@ -9299,6 +9480,9 @@ async function batchConvert(): Promise<void> {
       done++;
     }
   }
+  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} left out` : ''].filter(Boolean).join('; ');
+  // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
+  if (!done) { flash(`Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, 8000); return; }
   try {
     if (format === 'smi') {
       const text = lines.join('\n') + '\n';
@@ -9314,7 +9498,6 @@ async function batchConvert(): Promise<void> {
     return;
   }
   const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
-  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : ''].filter(Boolean).join('; ');
   flash(`Converted ${done} structure${done === 1 ? '' : 's'} into ${where}${notes ? ` (${notes})` : ''}.`, notes ? 8000 : 4000);
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
@@ -9365,13 +9548,37 @@ function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
 /** What watches a PDF being saved (SI Compile to PDF's progress window): hidden while the Save As window shows, told how far along the writing is. */
 interface PdfWatch { hide(): void; show(): void; progress(done: number, total: number): Promise<void>; readonly cancelled: boolean }
 
+/** The pictures in a tab that may carry effects (its slides, master and layouts, a document's pictures and figures, or the drawing). */
+function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
+  const out: FxPicture[] = [];
+  const add = (shapes: Iterable<Shape> | undefined) => { for (const s of shapes ?? []) if (s.kind === 'picture') out.push(s); };
+  if (tab.document && tab.mode === 'document') {
+    for (const o of Object.values(tab.document.t.objects)) {
+      if (o?.kind === 'picture') out.push(o);
+      else if (o?.kind === 'drawing') add(o.contents.shapes);
+    }
+  } else if (tab.deck) {
+    const deck = tab.deck;
+    for (const i of slides ?? deck.slides.map((_s, k) => k)) add(deck.docOf(i).shapes.values());
+    add(deck.master.items?.shapes);
+    for (const l of deck.master.layouts ?? []) add(l.items?.shapes);
+  } else add(ws.docOf(tab).shapes.values());
+  return out;
+}
+
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
   const tab = ws.active, deck = tab.deck;
+  // (the name now: the Save As window below can be open while another tab comes to the front)
+  const name = tab.name;
+  // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
+  await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
+  // (another tab chosen meanwhile: what is exported would no longer be this tab's)
+  if (ws.active !== tab) return;
   let pages: PdfPage[];
-  // (the drawing to attach, written once a place is chosen)
-  let attach: (() => PdfAttachment[]) | null = null;
+  // (the drawing to attach, written before the Save As window opens)
+  let attach: PdfAttachment[] | null = null;
   // (hidden slides left out, to say so)
   let left = 0;
   const docFile = docActive() ? tab.document : null;
@@ -9388,22 +9595,22 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     })));
     if (!pages.length) { flash('Every slide is hidden, so there is nothing to put in a PDF. Right-click a slide ▸ Hide Slide to show it again.'); return; }
   } else {
-    const pic = recordPicture(doc, 18);
+    // a copy of the drawing, the picture recorded from it and the drawing to attach, before the Save As window opens, which
+    // another tab can come to the front during (picture-embed.ts). The drawing goes in as an attached file, so Chemweave
+    // opens the PDF again as the drawing: only what the PDF shows, and not with a cropped picture, which the drawing keeps whole.
+    const taken = takeForExport(doc, { keep: keepDrawingInPictures, cdxmlName: withExtension(name, 'cdxml'), margin: 18, measure: measureText });
+    const pic = taken.pic;
     if (!pic) { flash('There is nothing to put in a PDF yet.'); return; }
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
-    // the drawing goes in as an attached file, so Chemweave opens the PDF again as the drawing
-    if (keepDrawingInPictures) attach = () => {
-      const cdxml = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
-      return fitsInside(cdxml) ? [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(cdxml) }] : [];
-    };
+    if (taken.inside !== null) attach = [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(taken.inside) }];
   }
   watch?.hide();
-  const target = await saveFileDialog(withExtension(tab.name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
+  const target = await saveFileDialog(withExtension(name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   watch?.show();
   try {
-    const bytes = await writePdf(pages, { title: tab.name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach() } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
+    const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
     if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }
@@ -9431,6 +9638,10 @@ async function printNow(): Promise<void> {
   if (ws.active.mode === 'document') await loadDocMode();
   if (ws.active.mode === 'sheet') await loadSheetMode();
   const tab = ws.active, deck = tab.deck;
+  if (!sheetActive()) {
+    await fxPicturesReady(tabPictures(tab));
+    if (ws.active !== tab) return;
+  }
   if (sheetActive()) {
     const area = !!sheetMode.view.sheet?.pageSetup?.printArea?.length;
     const v = await ask('Print', [
@@ -9557,13 +9768,29 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
+  await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
+  if (ws.active !== tab) return;
+  // (what the Save As window below may let change: another tab can come to the front while it is open, and the
+  // window's drawing is one object that tabs swap their contents into. So the name, the drawing and the
+  // recorded picture are taken before it opens, and the bitmap is painted from the copy after it.)
+  const name = tab.name;
   const dpi = Math.max(30, Math.min(2400, Number(v.dpi) || 300));
   const clear = v.bg === 'clear';
   const CLEAR = 'rgba(0,0,0,0)';
+  // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
+  if (!deck) {
+    const keep = v.keep === 'true';
+    if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
+  }
+  // (TIFF and EPS pictures don't keep it)
+  const keepInside = !deck && keepDrawingInPictures && ['png', 'svg', 'emf'].includes(v.format);
+  const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
+  let inside: string | null = null;
+  let note = '';
   let w: number, h: number;
   let items: () => { items: Item[]; box: EmfBox };
-  let svg: () => string;
   let png: (k: number) => HTMLCanvasElement;
+  let snap: Doc | null = null;
   if (deck) {
     const i = deck.index;
     // a canvas slide: the keyframe picked, as a slide of its own
@@ -9573,63 +9800,54 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     if (!at) { flash('There is nothing to export yet.'); return; }
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);
-    items = () => ({ items: recordSlide(page, at.doc).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
-    svg = () => { const p = items(); return itemsToSvg(p.items, p.box); };
+    const slide = snapshotOf(at.doc);
+    items = () => ({ items: recordSlide(page, slide).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
     png = (k) => {
       const c = document.createElement('canvas');
-      paintSlide(c, w, h, k, page, at.doc);
+      paintSlide(c, w, h, k, page, slide);
       return c;
     };
   } else {
-    const pic = recordPicture(doc, 4);
+    // (a copy of the drawing, the picture recorded from it and what goes inside it, before the Save As window: picture-embed.ts)
+    const taken = takeForExport(doc, { keep: keepInside, cdxmlName: withExtension(name, 'cdxml'), margin: 4, measure: measureText });
+    snap = taken.snap;
+    inside = taken.inside;
+    note = taken.note;
+    const pic = taken.pic;
     if (!pic) { flash('There is nothing to export yet.'); return; }
     const b = pic.box;
     w = b.x2 - b.x1; h = b.y2 - b.y1;
     const back = clear ? [] : [{ kind: 'path' as const, segs: [{ k: 'M' as const, x: b.x1, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y2 }, { k: 'L' as const, x: b.x1, y: b.y2 }, { k: 'Z' as const }], fill: '#ffffff' }];
     items = () => ({ items: [...back, ...pic.items], box: b });
-    svg = () => itemsToSvg([...back, ...pic.items], b);
     png = (k) => {
-      const { canvas } = pictureCanvas(doc, pic, k * 72);
-      if (clear) return canvas;
-      const c = document.createElement('canvas');
-      c.width = canvas.width; c.height = canvas.height;
-      const g = c.getContext('2d')!;
-      g.fillStyle = '#ffffff';
-      g.fillRect(0, 0, c.width, c.height);
-      g.drawImage(canvas, 0, 0);
-      return c;
+      // (within Export Picture's own limits, which k was worked out for, not the smaller ones for copies;
+      // on white unless the picture is to be see-through)
+      return pictureCanvas(snap!, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS, ...(clear ? {} : { background: '#ffffff' }) }).canvas;
     };
   }
-  // the drawing itself goes inside the picture, so Chemweave opens it again as the drawing (src/io/picture-drawing.ts)
-  let inside: string | null = null;
-  if (!deck) {
-    const keep = v.keep === 'true';
-    if (keep !== keepDrawingInPictures) { keepDrawingInPictures = keep; storeSettings(); }
-  }
-  // (TIFF and EPS pictures don't keep it)
-  const keepInside = !deck && keepDrawingInPictures && ['png', 'svg', 'emf'].includes(v.format);
-  const type = ({ svg: SVG, tiff: TIFF, emf: EMF, eps: EPS } as Record<string, FileType>)[v.format] ?? PICTURE;
-  const target = await saveFileDialog(withExtension(tab.name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
+  const recorded = type === SVG || type === EMF || type === EPS ? items() : null;
+  const target = await saveFileDialog(withExtension(name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
-  // (written only once a place is chosen)
-  if (keepInside) inside = writeCdxml(doc, { name: withExtension(tab.name, 'cdxml'), textMeasure: measureText, own: true });
-  let note = '';
-  // (a drawing too big to read back, with large photos in it, is left out, and the message says so)
-  if (inside && !fitsInside(inside)) { inside = null; note = ' without the drawing inside (it is too big)'; }
   try {
-    if (type === SVG) await writeFile(target.ref, target.name, inside ? svgWithDrawing(svg(), inside) : svg(), SVG);
+    if (type === SVG) {
+      // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
+      const p = recorded!;
+      const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
+      const text = itemsToSvg(cut.items, p.box);
+      await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
+      if (cut.missed) note += ` without ${cut.missed === 1 ? 'one cropped picture' : `${cut.missed} cropped pictures`} that could not be read`;
+    }
     else if (type === EMF) {
-      const p = items();
+      const p = recorded!;
       // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
       let missed = 0;
       const emf = await itemsToEmfWithPictures(p.items, p.box, async (src) => { const px = await imagePixels(src).catch(() => null); if (!px) missed++; return px; });
       await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
       if (missed) note += ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
     }
-    else if (type === EPS) { const p = items(); await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, tab.name.replace(/\.[^.]+$/, '')), EPS); }
+    else if (type === EPS) { const p = recorded!; await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS); }
     else {
-      const k = bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS);
-      const c = png(k);
+      const c = png(bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS));
       const got = Math.round((c.width / w) * 72);
       // (before any note already made: the drawing left out is still said)
       if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
@@ -9813,11 +10031,11 @@ async function writeCells(own: string, text: string, html: string): Promise<void
 
 /** CDXML text on the clipboard as a drawing, or null when it can't be read (then it is pasted as text: review F329). */
 function cdxmlOnClipboard(text: string): Doc | null {
-  try { return readCdxml(text).doc; } catch { return null; }
+  try { return markIfLastCopy(text, readCdxml(text).doc); } catch { return null; }
 }
 
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
-async function readCells(e: ClipboardEvent | null): Promise<ClipboardCells> {
+async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
   const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
   const drawingOf = (d: Doc): Contents => { fitPasted(d, sheetStyle()); return d.contents(); };
   if (nativeClipboard) {
@@ -9827,18 +10045,36 @@ async function readCells(e: ClipboardEvent | null): Promise<ClipboardCells> {
     if (own) return { own: dec(own[1]), text };
     // (our drawing whole first, then, when that can't be read, as CDXML, then ChemDraw's; G1-11, F1b-R06)
     const got = await nativeClipboardDrawing();
-    if (got) return { drawing: drawingOf(got), text };
-    if (text && looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
-    if (text) return { text };
-    return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])) };
+    // (a copy of cells made here always carries our own format: without it, the clipboard is another program's)
+    if (got) return { drawing: drawingOf(got), text, foreign: true };
+    if (text && looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d), foreign: true }; }
+    if (text) return { text, foreign: true };
+    return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])), foreign: true };
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
+  // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
+  let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
+  if (markNeeded && text) {
+    let html: string | null = null;
+    try {
+      if (e) html = e.clipboardData?.getData('text/html') ?? '';
+      else {
+        const item = (await navigator.clipboard.read?.())?.find((it) => it.types.includes('text/html'));
+        html = item ? await (await item.getType('text/html')).text() : '';
+      }
+    } catch { html = null; }
+    // (the browser would not show the formats: the text is all there is to go by)
+    if (html !== null) {
+      const id = /data-cw-copy="([^"]+)"/.exec(html)?.[1];
+      mark = id ? { copyId: id } : { foreign: true };
+    }
+  }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it)
   const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
   if (p?.kind === 'drawing') return { drawing: drawingOf(p.doc) };
-  if (text) return { text };
+  if (text) return { text, ...mark };
   if (!p) return {};
   // a drawing copied here goes on the clipboard as a picture; the drawing itself is kept for pasting back
   return { picture: p.kind === 'picture' };
@@ -9890,8 +10126,8 @@ window.addEventListener('resize', () => { if (place) requestAnimationFrame(place
 // The Knowledge Base's Draw window (ui/knowledge-base.ts): the drawing tools work in the window's
 // own box, which the drawing area is placed exactly over; the window has its own buttons, not the bar.
 let kbArea: (() => DOMRect | null) | null = null;
-/** The tab the drawing was lent from, as it was (unsaved or not), and the slide's edit hooks, set aside meanwhile. */
-let kbLent: { tab: Tab; dirty: boolean; changes: number; commit: Doc['onCommit']; amend: Doc['onAmend']; drop: Doc['onDrop'] } | null = null;
+/** The tab the drawing was lent from, as it was (unsaved or not), and the slide's edit hooks, set aside while a box's drawing is in the app's document (the Knowledge Base's Draw window, a structure drawn over a presentation). */
+let kbLent: { tab: Tab; dirty: boolean; changes: number; deckEdits?: number; commit: Doc['onCommit']; amend: Doc['onAmend']; drop: Doc['onDrop'] } | null = null;
 
 /** The drawing area over the Draw window's box. */
 function placeKbArea(): void {
@@ -9962,12 +10198,15 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   const mode = ws.active.mode;
   if (editor.toolName !== modeTool[mode]) editor.setTool(modeTool[mode]);
   editor.onToolChange(editor.toolName);
+  // (the drawing in the box is no change to the tab, nor a step in a slide's undo list: over a
+  // presentation, the slide's undo list would otherwise take its steps, and Undo after it the slide's)
+  if (area || ws.active.deck) {
+    const t = ws.active;
+    kbLent = { tab: t, dirty: t.dirty, changes: t.changes, ...(t.deck ? { deckEdits: t.deck.edits } : {}), commit: doc.onCommit, amend: doc.onAmend, drop: doc.onDrop };
+    doc.onCommit = doc.onAmend = doc.onDrop = null;
+  }
   if (area) {
     kbArea = area;
-    // (the search structure is no change to the tab, nor a step in a slide's undo list)
-    const t = ws.active;
-    kbLent = { tab: t, dirty: t.dirty, changes: t.changes, commit: doc.onCommit, amend: doc.onAmend, drop: doc.onDrop };
-    doc.onCommit = doc.onAmend = doc.onDrop = null;
     document.body.classList.add('kb-drawing');
     placeKbArea();
   }
@@ -10027,13 +10266,14 @@ function finishCellStructure(keep: boolean): void {
     kbArea = null;
     document.body.classList.remove('kb-drawing');
     for (const k of ['left', 'top', 'width', 'height'] as const) host.style[k] = '';
-    if (kbLent) {
-      doc.onCommit = kbLent.commit;
-      doc.onAmend = kbLent.amend;
-      doc.onDrop = kbLent.drop;
-      ws.forgetLentChanges(kbLent.tab, kbLent);
-      kbLent = null;
-    }
+  }
+  if (kbLent) {
+    doc.onCommit = kbLent.commit;
+    doc.onAmend = kbLent.amend;
+    doc.onDrop = kbLent.drop;
+    // (the presentation's own changes made meanwhile, such as its speaker notes, still count)
+    if (kbLent.deckEdits === undefined || kbLent.tab.deck?.edits === kbLent.deckEdits) ws.forgetLentChanges(kbLent.tab, kbLent);
+    kbLent = null;
   }
   // the drawing beside is back as it was: not changed, at its own zoom
   if (ws.pane) ws.pane.seen = doc.version;
@@ -10171,9 +10411,9 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     if (!d) { flash('Select a cell with a structure in it.'); return; }
     return copyText(writeCdxml(d, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
-  'copy-svg': () => {
+  'copy-svg': async () => {
     const d = activeStructureDoc();
-    const svg = d && drawingSvg(d, null);
+    const svg = d && (await drawingSvgToShare(d, null))?.svg;
     if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
     return copySvg(svg).then(flash);
   },
@@ -10224,7 +10464,8 @@ function loadDocMode(): Promise<DocumentMode> {
       editDiagram: (contents) => documentDiagram(contents),
       copyDrawing: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
       copiedOther: () => forgetCopy(),
-      copyPicture: (src) => copyImage(src),
+      lastCopyStamp: () => lastCopyStamp(),
+      copyPicture: (src, crop) => copyImage(src, crop),
       readPaste: (e) => readDocPaste(e),
       toStructure: (text, style) => textToStructure(text, style),
       pickPicture: () => pickPicture(),
@@ -10426,6 +10667,7 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
       facts: (mols) => chem.siFacts(mols),
       pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
       contentBox: (src) => import('./render/pdf-page').then((m) => m.pictureContentBox(src)),
+      inkMap: (src) => import('./render/pdf-page').then((m) => m.pictureInkMap(src)),
       editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
       cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
     }),
@@ -10594,6 +10836,10 @@ interface SiFileState {
   discarded: boolean;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
+  /** A note of unsaved changes that could not be written, tried again after `ms` (noteSiSource). */
+  noteRetry?: { ms: number; timer: number | null };
+  /** Its tab (or the window) closed: nothing more is tried for it on a timer. */
+  closed?: boolean;
 }
 const siFileStates = new WeakMap<SiProjectT, SiFileState>();
 /** SI project files being opened now, by path (so one asked for twice opens once). */
@@ -10622,11 +10868,45 @@ function siAutoSaveOn(t: Tab): boolean {
   return !!st && t.autoSave !== false && !!t.si!.file && !t.si!.readOnly;
 }
 
-/** Note in the working copy which file it is, and whether it has changes not saved (for recovery after a crash). */
-async function noteSiSource(p: SiProjectT, st: SiFileState, unsaved: boolean): Promise<void> {
-  const files = await siFiles();
-  await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root }).catch(() => {});
+/**
+ * Note in the working copy which file it is, and whether it has changes not saved (for recovery after a crash).
+ * A note of unsaved changes that could not be written is tried again on its own, a few seconds
+ * later and then less and less often (at most once a minute), and at the next change: until it is
+ * written, the note there may still say there are none, and recovery would throw the copy away.
+ */
+async function noteSiSource(p: SiProjectT, st: SiFileState, unsaved: boolean): Promise<boolean> {
+  try {
+    const files = await siFiles();
+    await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root });
+    // (a note written, of either kind, ends the tries, and the next failure starts again from the shortest wait)
+    stopNoteRetry(st);
+    return true;
+  } catch {
+    if (unsaved) {
+      st.notedDirty = false;
+      const r = st.noteRetry ??= { ms: SI_NOTE_RETRY_MS, timer: null };
+      if (r.timer === null && !st.closed) {
+        r.timer = window.setTimeout(() => {
+          r.timer = null;
+          // (not once the project closed, was saved, or a change has written the note meanwhile)
+          if (siFileStates.get(p) !== st || st.closed || st.discarded || !st.counter.dirty || st.notedDirty) return;
+          r.ms = Math.min(r.ms * 2, SI_NOTE_RETRY_MOST_MS);
+          st.notedDirty = true;
+          void noteSiSource(p, st, true);
+        }, r.ms);
+      }
+    }
+    return false;
+  }
 }
+/** No more tries of a note on a timer. */
+function stopNoteRetry(st: SiFileState): void {
+  const t = st.noteRetry?.timer;
+  if (t !== undefined && t !== null) clearTimeout(t);
+  st.noteRetry = undefined;
+}
+/** How soon a note of unsaved changes that could not be written is tried again, and the longest wait between tries. */
+const SI_NOTE_RETRY_MS = 2000, SI_NOTE_RETRY_MOST_MS = 60000;
 
 /**
  * Open a working copy as an SI project in a tab: `file` is the project file it saves to (null:
@@ -11100,6 +11380,11 @@ interface SiWebState {
   recoveryId: string;
   /** The change count the recovery copy has (to copy only what changed). */
   copied: number;
+  /**
+   * The project's file name (a .chemsi): what Save writes and Reload reads. The tab shows the
+   * project's title once it is edited, so the file's name is kept here, apart from it.
+   */
+  name: string;
 }
 const siWebStates = new WeakMap<SiProjectT, SiWebState>();
 /** Whether the browser can write back to a file (Chrome and Edge). */
@@ -11132,7 +11417,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   // the same file again (Chrome and Edge can tell): its tab
   const open = ref.kind === 'handle' ? await siWebTabOf(ref.handle) : undefined;
   if (open) { ws.activate(open); return open.si ?? null; }
-  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter }, { MemoryFolder }] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder')]);
+  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter }, { MemoryFolder }, ids] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder'), import('./si/ids')]);
+  siIds = ids;
   // (unpacking a big project takes a moment, with the page still: said first, and drawn before it starts)
   if (bytes && bytes.length > 20e6) { flash(`Opening ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
   // its name in memory: the file's name, made unique (an open project is known by it, and another
@@ -11164,7 +11450,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   }
   // (who made a flag, a comment or a deletion: the desktop app uses the computer's user name; a browser, the name in Edit ▸ Settings)
   project.authorName = reviewAuthor;
-  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? await stampOf(ref) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1 };
+  const fileName = projectFile ? name : create !== undefined ? name : asSiFile(name);
+  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? await stampOf(ref) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1, name: fileName };
   holdRecovery(st.recoveryId);
   // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
   counter.saved = projectFile && !unsaved ? counter.changes : -1;
@@ -11173,7 +11460,7 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   counter.onChange = () => { const t = siTabOf(project); if (t) ws.noteChange(t); };
   await loadSiMode();
   const tab = ws.openSi(project);
-  tab.name = projectFile ? name : create !== undefined ? name : asSiFile(name);
+  tab.name = fileName;
   tab.ref = st.ref;
   ws.noteChange(tab);
   if (st.ref.kind === 'handle' && canKeepHandles()) void keepHandle(st.ref.handle, recentFiles).then(rememberFile, () => {});
@@ -11186,6 +11473,18 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   return project;
 }
 
+/** File names for SI projects (loaded with the first web SI project: Save names one before anything is awaited). */
+let siIds: typeof import('./si/ids') | null = null;
+/**
+ * The name a web SI project is saved under: its file's, once it has one; until then (a new project,
+ * a .zip opened) its title, when one was typed, as the desktop app suggests it.
+ */
+function siWebSaveName(tab: Tab, st: SiWebState): string {
+  if (tab.si?.fileName || tab.name === st.name || !siIds) return st.name;
+  const stem = siIds.safeFilename(tab.name.trim());
+  return stem ? `${stem}.${CHEMSI.extension}` : st.name;
+}
+
 /** Save an SI project the web version holds (`as`: File ▸ Save As, asking where first). */
 async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> {
   const p = tab.si!;
@@ -11194,7 +11493,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   if (how === 'autosaved' && (st.ref.kind !== 'handle' || !st.counter.dirty || st.saving)) return !st.counter.dirty;
   // where it goes (nothing awaited before the dialog or the browser's question: they show only straight after the click)
   let ref = st.ref;
-  let name = tab.name;
+  let name = siWebSaveName(tab, st);
   let asked = false;
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
@@ -11214,7 +11513,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   }
   while (st.saving) await st.saving.catch(() => false);
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
-  if (!asked) { ref = st.ref; name = tab.name; }
+  if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first
@@ -11254,9 +11553,11 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
     st.copied = -1;
     if (ref !== st.ref || p.fileName !== name) {
+      // (the tab keeps the project's title when one was typed; one still showing the file's name follows it)
+      if (tab.name === st.name) tab.name = name;
       st.ref = ref;
+      st.name = name;
       tab.ref = ref;
-      tab.name = name;
       p.fileName = name;
       if (ref.kind === 'handle' && canKeepHandles()) void keepHandle(ref.handle, recentFiles).then(rememberFile, () => {});
     }
@@ -11329,7 +11630,7 @@ async function copySiWeb(t: Tab): Promise<void> {
     const bytes = await packWeb(st);
     const kept = await siWebKept();
     // (the note first: a copy with no note is taken for a broken one)
-    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: t.name, title: p.title, at: new Date().toISOString() }));
+    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: st.name, title: p.title, at: new Date().toISOString() }));
     await kept.put(`${key}/project.chemsi`, bytes);
     // (saved, discarded or closed while this was being written: the copy is not wanted any more)
     if (!st.counter.dirty || st.discarded || siWebStates.get(p) !== st) { await kept.remove(key).catch(() => {}); return; }
@@ -11387,7 +11688,7 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again: close the project and open the file again.', 8000); return; }
   await siMode?.saved(p).catch(() => {});
   if (st.counter.dirty) {
-    const pick = await askChoice('Reload Project', `Open ${tab.name} again as it was last saved? The changes made here since are dropped.`, [
+    const pick = await askChoice('Reload Project', `Open ${st.name} again as it was last saved? The changes made here since are dropped.`, [
       { value: 'reload', label: 'Reload' },
       { value: 'cancel', label: 'Cancel', primary: true },
     ], 'cancel');
@@ -11396,8 +11697,8 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   // the file is read first: if it can't be, the tab stays as it is
   const ref = st.ref;
   const bytes = await readRef(ref);
-  if (!bytes) { await showError(`${tab.name} could not be read again, so the project was left as it is.`); return; }
-  const name = tab.name;
+  if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
+  const name = st.name;
   const saved = st.counter.saved;
   st.discarded = true;
   st.counter.saved = st.counter.changes;
@@ -11498,7 +11799,9 @@ function siSignature(p: SiProjectT): Promise<string> {
   if (!sig) {
     // (each structure's molfile too: a structure redrawn in Chem SI Assistant changes only its structure.mol; read once, when the project is read, so it is what that read saw)
     sig = Promise.all(p.compounds.map((c) => p.readStructure(c).catch(() => ''))).then((mols) => {
-      try { return JSON.stringify([p.title, p.settings, p.references, p.compounds.map((c) => [c.id, c.data]), mols]); } catch { return String(Math.random()); }
+      // (each section's own data too, its ID table among them, and what is in it, in order: a renumbered section changes only its section.json)
+      const sections = [...p.sections, ...[...p.anchored.values()].flat()].map((x) => [x.id, x.type, x.name, x.data, x.items.map((i) => [i.id, i.kind === 'scheme' ? i.data : null])]);
+      try { return JSON.stringify([p.title, p.settings, p.references, p.compounds.map((c) => [c.id, c.data]), sections, mols]); } catch { return String(Math.random()); }
     });
     siSignatures.set(p, sig);
   }
@@ -11540,23 +11843,30 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
   return run;
 }
 
-// the window came to the front: a linked SI that Chem SI Assistant has open may have changed
-let siFocusAt = 0;
-window.addEventListener('focus', () => {
+// the window came to the front, or a Document linked to an SI came up in its tab: the SI, which
+// Chem SI Assistant may have open, may have changed (read again at most every 15 s)
+const siFocusAt = new Map<string, number>();
+function checkLinkedSi(): void {
   const path = ws.active.document?.t.siLink?.path;
-  if (!path || !siLinked.has(path) || performance.now() - siFocusAt < 15000) return;
-  siFocusAt = performance.now();
+  // (each SI on its own: a Document linked to another SI is checked however lately this one was)
+  if (!path || !siLinked.has(path) || performance.now() - (siFocusAt.get(path) ?? -Infinity) < 15000) return;
+  siFocusAt.set(path, performance.now());
   void rereadLinkedSi(path, false).then((changed) => { if (changed && docModeLoading && docMode) docMode.siChanged(path); });
-});
+}
+window.addEventListener('focus', () => checkLinkedSi());
 
 async function compileForLink(link: SiLink): Promise<SiView | null> {
   const p = await siProjectAt(link.path).catch(() => null);
   if (!p) { flash(`The linked SI project isn’t at ${link.path} any more. References ▸ Linked SI links it again.`, 7000); return null; }
   const [{ compileSi }, { siPages, siDataOf }, { DocLayouter }, { docMeasure }] = await Promise.all([import('./si/compile-doc'), import('./si/manuscript'), import('./document/doc-layout'), import('./document/doc-file')]);
+  // (laid out as Compile to Document lays it out, its PDFs' pages included: without them every page
+  // after the first spectrum would be numbered short in the manuscript's references. Only their
+  // number and sizes count here, so they are read, not drawn, and kept from one compile to the next)
   const got = await compileSi(p, {
     contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
     sizeOf: (c) => figures.size(c, siStyleOf(p)),
     facts: (mols) => chem.siFacts(mols),
+    pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPageStandIns(b, most)),
     editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
     cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
   });
@@ -11663,6 +11973,13 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
   const st = siFileStates.get(si);
   // (a save still being written finishes first: it reads the working copy, under the project's lock)
   if (st) await siSavesDone(st);
+  // (a note of unsaved changes still not written is tried a last time, and then no more on a timer)
+  if (st) {
+    const pending = !!st.noteRetry && st.counter.dirty && !st.discarded;
+    st.closed = true;
+    stopNoteRetry(st);
+    if (pending) { st.notedDirty = true; await noteSiSource(si, st, true); stopNoteRetry(st); }
+  }
   if (web) await siSavesDone(web);
   if (!si.readOnly && si.lock && (await si.lockStillOurs().catch(() => false))) {
     await journalOf(si.folder)?.clear().catch(() => {});
@@ -11745,13 +12062,15 @@ function docKey(e: KeyboardEvent): boolean {
 /** What's on the clipboard for a paste into a document: a drawing (from here or ChemDraw), text, or a picture. */
 async function readDocPaste(e: ClipboardEvent | null): Promise<DocPaste> {
   const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
+  // (the last drawing copied here, read back: which copy it is, so a figure cut here comes back whole)
   const drawingOf = (d: Doc): Contents => { fitPasted(d, docStyle()); return d.contents(); };
+  const drawn = (d: Doc): DocPaste => { const own = ownCopyStamp(d); return { drawing: drawingOf(d), ...(own ? { own } : {}) }; };
   if (nativeClipboard) {
     const got = await nativeClipboardDrawing();
-    if (got) return { drawing: drawingOf(got) };
+    if (got) return drawn(got);
     const t = await nativeFirst(['CF_UNICODETEXT']);
     const text = t ? dec(t[1]) : '';
-    if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
+    if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
     const h = await nativeFirst(['HTML Format']);
     const html = h ? fromCfHtml(h[1]) : undefined;
     if (text || html) return { text, html };
@@ -11759,11 +12078,11 @@ async function readDocPaste(e: ClipboardEvent | null): Promise<DocPaste> {
     return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime } } : {};
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
-  if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
+  if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it, or there is no text)
   const p = e ? await readPasteEvent(e, true) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
-  if (p?.kind === 'drawing') return { drawing: drawingOf(p.doc) };
+  if (p?.kind === 'drawing') return drawn(p.doc);
   if (text) return { text };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
   return {};
@@ -11828,8 +12147,9 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     if (!d) { flash('Click a structure first, then Copy as CDXML Text.'); return; }
     return copyText(writeCdxml(d, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
-  'copy-svg': () => {
-    const svg = pickedFigureSvg();
+  'copy-svg': async () => {
+    const d = pickedFigureDoc();
+    const svg = d ? (await drawingSvgToShare(d, null))?.svg : pickedFigureSvg();
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
     return copySvg(svg).then(flash);
   },
@@ -13048,7 +13368,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'text-guides': () => {
     const ids = [...editor.sel.arrows].filter((id) => { const r = doc.arrows.get(id); return !!r && canShowGuides(r); });
     if (!ids.length) { flash('Select a straight arrow first.'); return; }
-    const on = !ids.every((id) => arrowGuidesOn(doc.arrows.get(id)!));
+    const on = !ids.every((id) => arrowGuidesOn(doc.arrows.get(id)!, doc));
     // (each arrow on its own: a plain reaction arrow among other arrows can be hidden too, review F332)
     editor.setArrowGuides(ids, on, plainReactionArrow);
   },
@@ -13881,7 +14201,7 @@ function closeSplit(keepMain = false): void {
 }
 
 /** The bar's Insert: the selected structures (or the whole canvas) into the document, cell, slide or design beside. */
-splitInsert.addEventListener('click', () => {
+splitInsert.addEventListener('click', async () => {
   const st = splitState();
   const pair = st && insertPair(st);
   if (!pair || cellEdit) return;
@@ -13899,8 +14219,13 @@ splitInsert.addEventListener('click', () => {
   } else {
     const deck = deckNow();
     fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    const here = sameDrawing('The structure', 'inserted');
+    if (!(await labelsAllowPaste(part, 'inserted')) || here.left()) return;
+    const pick = await askStereoGroups(doc, part, 'inserted').catch(() => 'renumber' as const);
+    if (pick === 'cancel' || here.left()) return;
+    const keep = pick === 'keep';
     doc.edit('Insert structure', () => {
-      editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert structure');
+      editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert structure', keep);
       editor.placeClear(placingPage());
     });
     editor.changed();
@@ -14308,8 +14633,10 @@ async function openRecent(path: string): Promise<void> {
   let bytes: Uint8Array;
   try {
     bytes = await readPath(path);
-  } catch {
-    // moved, renamed or deleted: said, and taken off the list
+  } catch (err) {
+    // moved, renamed or deleted: said, and taken off the list; anything else (now a folder, a file
+    // too large, no permission) is said as it is, and the entry stays
+    if (!(await fileMissing(path))) { flash(`Could not open ${baseName(path)}: ${dropFailureReason(err, path)}.`, 8000); return; }
     recentFiles = removeRecent(recentFiles, path);
     renderRecent();
     storeSettings();
@@ -14616,7 +14943,8 @@ async function startWordObjects(): Promise<void> {
   if (platform !== 'windows') return;
   const { listen } = await import('@tauri-apps/api/event');
   setEmbeddedWriter(async (ref, cdxml) => {
-    const block = packFormats([['CDXML', new TextEncoder().encode(cdxml)], ['EMF', embeddedPicture(readCdxml(cdxml).doc, cdxml)]]);
+    const word = embeddedForWord(readCdxml(cdxml).doc, cdxml);
+    const block = packFormats([['CDXML', new TextEncoder().encode(word.cdxml)], ['EMF', word.picture]]);
     await invoke('ole_save', block, { headers: { 'ole-id': String(ref.id) } });
   });
   await listen<EmbeddedEdit>('ole-edit', (e) => void openEmbedded(e.payload));
@@ -16187,10 +16515,13 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
   const made: number[] = [];
   const here = sameDrawing('The formula and masses');
   const groups = repeatGroups(doc);
+  const show = newDescriptors();
+  // each structure's signature as it is weighed: one edited while the masses are worked out keeps
+  // the signature of what was weighed, so the text is worked out again for the edited structure
+  const sigs = frags.map((f) => descriptorSig(doc, f, editor.measure(), groups, show.includes('name')));
   const weighedAll = await Promise.all(frags.map((f) => weighed(f, groups)));
   // (the names are asked for from this drawing's atoms: not once another drawing is showing)
   if (here.left()) return;
-  const show = newDescriptors();
   const names = show.includes('name') ? await Promise.all(weighedAll.map((w) => descriptorName(w.ex, w.r))) : [];
   if (here.left()) return;
   doc.edit('Attach Descriptors', () => {
@@ -16199,7 +16530,7 @@ async function attachDescriptors(frags = chosenStructures()): Promise<void> {
       if (!r) return;
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
-      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: descriptorSig(doc, f, editor.measure(), groups, show.includes('name')) }, true));
+      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: sigs[i] }, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });
@@ -17421,7 +17752,7 @@ function drawingMenu(): MenuItem[] {
       { cmd: 'flip-arrow-bend' }, { cmd: 'arrow-reverse' }, { cmd: 'arrow-smooth-path' }, { cmd: 'arrow-simplify-path' }, null, { cmd: 'attach-arrow' }, { cmd: 'detach-arrow' },
     ] }, ...(editor.options.arrowProducts ? [{ cmd: 'draw-from-arrows' }, { cmd: 'check-arrows' }] : [])] : []),
     ...(s.arrows.size ? [{ label: 'Arrow Type', items: (['reaction', 'mechanism', 'plain'] as const).map((k): MenuItem => ({ cmd: `arrow-kind-${k}`, checked: [...s.arrows].every((id) => { const r = doc.arrows.get(id); return !!r && arrowKind(r) === k; }) })) }] : []),
-    ...(pickedStraightArrows().length ? [{ cmd: 'text-guides', checked: pickedStraightArrows().every((id) => arrowGuidesOn(doc.arrows.get(id)!)) }, ...(pickedReactionArrow() !== undefined ? [{ cmd: 'split-steps' }] : [])] : []),
+    ...(pickedStraightArrows().length ? [{ cmd: 'text-guides', checked: pickedStraightArrows().every((id) => arrowGuidesOn(doc.arrows.get(id)!, doc)) }, ...(pickedReactionArrow() !== undefined ? [{ cmd: 'split-steps' }] : [])] : []),
     ...(pickedReactionArrow() !== undefined ? [{ cmd: 'animate-step' }] : []),
     // (a scheme is about whole structures and arrows, not an atom or a bond picked on its own)
     // (a catalytic cycle: another loop, or a species off it, at what was clicked)

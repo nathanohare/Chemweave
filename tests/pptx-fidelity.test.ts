@@ -72,7 +72,7 @@ async function resave(got: PptxRead): Promise<Uint8Array> {
     const d = new Doc();
     d.style = { ...got.master.drawing };
     d.restoreContents(s.contents);
-    return { layout: s.layout, doc: d, notes: s.notes, notesKept: s.notesKept };
+    return { layout: s.layout, doc: d, notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook };
   });
   return writePptx({ size: got.size, master: got.master, slides } as DeckData, opts);
 }
@@ -419,8 +419,10 @@ describe('text as PowerPoint formats it', () => {
     const slide = part(await resave(got), 'ppt/slides/slide1.xml');
     // in Wingdings, as PowerPoint wrote it (Arial has no arrowhead)
     expect(slide).toContain('<a:buFont typeface="Wingdings" pitchFamily="2" charset="2"/><a:buChar char="Ø"/>');
-    expect(slide).toContain('<a:buAutoNum type="alphaUcParenR" startAt="3"/>');
-    expect(slide).toContain('<a:buAutoNum type="alphaUcParenR" startAt="4"/>');
+    // (each item of the run with the run's start, as PowerPoint writes it, so it counts on from there:
+    // ECMA-376 Part 1 §21.1.2.4.1)
+    expect(slide.split('<a:buAutoNum type="alphaUcParenR" startAt="3"/>').length - 1).toBe(2);
+    expect(slide).not.toContain('startAt="4"');
   });
 
   it('colors text by the shape\'s style, and spaces paragraphs given in lines', () => {

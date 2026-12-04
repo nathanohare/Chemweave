@@ -58,6 +58,9 @@ async function copyFile(p: SiProject, from: string, to: string): Promise<boolean
 /** Give `copy` the fields of `original` and the contents of the fields in `keys`. */
 async function fillCopy(p: SiProject, original: SiCompound, copy: SiCompound, keys: Set<string>): Promise<void> {
   copy.data.fields = cloneJson(original.data.fields ?? []);
+  // (fields taken off the original's page on purpose stay off the copy's, Apply Default Fields too)
+  if (Array.isArray(original.data.removed_fields) && original.data.removed_fields.length) copy.data.removed_fields = cloneJson(original.data.removed_fields);
+  else delete copy.data.removed_fields;
   const values: Json = {};
   copy.data.values = values;
   const from = valuesOf(original);

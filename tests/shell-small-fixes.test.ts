@@ -161,7 +161,7 @@ describe('a structure in a huge merged cell, saved in an Excel file', () => {
 
 describe('Record Slide Show Timings with a microphone that gave no sound', () => {
   it('says so once, with the timings kept, and not that narration is on the slides', () => {
-    const at = main.indexOf('presenter.onRehearsed = (r) => {');
+    const at = main.indexOf('presenter.onRehearsed = (rec, shown) => {');
     const b = main.slice(at, main.indexOf('/** Ink drawn in the slide show', at));
     expect(b).toContain('let narrated = 0;');
     expect(b).toContain("${narrated ? ', with narration on the slides' : ''}");

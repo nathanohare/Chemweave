@@ -1,0 +1,1 @@
+Under the hood: Checks: the Fix tests check strips nested HTML comments in the pull request description and treats an unclosed comment as hiding the rest, as GitHub shows it; it escapes backslashes in its summary table; and the menu mode test parses the page directly instead of stripping script tags with a regular expression.

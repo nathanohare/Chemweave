@@ -3,7 +3,7 @@
 // differences (which moving-average and smoothing reports use for their standard errors) and
 // percent rank.
 
-import { Arg, FnDef, isBlock, numArg, numbers, omitted, scalar } from './args';
+import { Arg, FnDef, numArg, numbers, omitted, pairedValues, scalar } from './args';
 import { fCdf, fPdf, fTail, fInvTail } from './stats';
 import { kurtOf, modeOf, skewOf } from './analysis-tools';
 import { CellError, ERR, Value, isError, toBool } from './values';
@@ -21,16 +21,16 @@ function nums(args: Arg[], ...idx: number[]): number[] | CellError {
 
 /** Matching pairs of numbers from two blocks the same size, skipping pairs where either isn't a number. */
 function pairs(a: Arg, b: Arg): { xs: number[]; ys: number[] } | CellError {
-  const flat = (x: Arg): Value[] => (isBlock(x) ? x.block.flat() : [x]);
-  const xa = flat(a), xb = flat(b);
-  if (xa.length !== xb.length) return ERR.na('The two ranges are different sizes');
+  // (by each range's full size, not the part of it in use, #382)
   const out = { xs: [] as number[], ys: [] as number[] };
-  for (let i = 0; i < xa.length; i++) {
-    if (isError(xa[i])) return xa[i] as CellError;
-    if (isError(xb[i])) return xb[i] as CellError;
-    if (typeof xa[i] === 'number' && typeof xb[i] === 'number') { out.xs.push(xa[i] as number); out.ys.push(xb[i] as number); }
-  }
-  return out;
+  let bad: CellError | null = null;
+  const same = pairedValues(a, b, (x, y) => {
+    if (isError(x) || isError(y)) { bad = (isError(x) ? x : y) as CellError; return false; }
+    if (typeof x === 'number' && typeof y === 'number') { out.xs.push(x); out.ys.push(y); }
+    return true;
+  });
+  if (!same) return ERR.na('The two ranges are different sizes');
+  return bad ?? out;
 }
 
 const dfs = (n: number[]): [number, number] | CellError => {

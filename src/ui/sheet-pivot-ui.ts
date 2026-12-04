@@ -140,7 +140,7 @@ export class SheetPivots {
     const table = s.tableAt(r, c);
     const block = R.r1 !== R.r2 || R.c1 !== R.c2 ? (s.clip(R) ?? R) : s.currentRegion(r, c);
     const w = new ToolWindow(chart ? 'Create PivotChart' : 'Create PivotTable');
-    w.home = s.name;
+    w.home = s;
     w.bind(() => this.view.wb, this.wb, s);
     w.note('Choose the data that you want to analyze');
     const src = w.ref('Table/Range:', table ? table.name : s.value(block.r1, block.c1) === null && block.r1 === block.r2 ? '' : absText(block, null));
@@ -276,7 +276,7 @@ export class SheetPivots {
     const old = this.fieldsWin;
     if (old) { old.onClose = null; this.fieldsWin = null; }
     const w = new ToolWindow('PivotTable Fields', 'pivot-fields');
-    w.home = s.name;
+    w.home = s;
     this.fieldsWin = w;
     // Field List is off until asked for again only when the person closed the window (Close or
     // Escape), not when another window, or Clear PivotTable, took its place
@@ -513,7 +513,7 @@ export class SheetPivots {
     const c = this.focusHere();
     if (!c) return;
     const w = new ToolWindow('Change PivotTable Data Source');
-    w.home = c.sheet.name;
+    w.home = c.sheet;
     w.bind(() => this.view.wb, this.wb, c.sheet);
     const src = w.ref('Table/Range:', c.pt.source.replace(/^=/, ''));
     w.actions('OK', () => {
