@@ -5364,7 +5364,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-cpd-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .si-cpd-facts { font-size: var(--fs-sm); margin: 2px 0; }
 .si-fields { padding: 2px 10px; }
-.si-field { display: grid; grid-template-columns: 150px minmax(0, 1fr) 22px; gap: 8px; align-items: start; padding: 5px 0; border-top: 1px solid var(--line); }
+.si-field { display: grid; grid-template-columns: 150px minmax(0, 1fr) 22px 22px; gap: 8px; align-items: start; padding: 5px 0; border-top: 1px solid var(--line); }
 .si-field:first-child { border-top: 0; }
 .si-flabel { padding-top: 3px; font-size: var(--fs-sm); font-weight: 500; color: var(--text); }
 .si-req { color: var(--accent); margin-left: 2px; }
@@ -5374,6 +5374,12 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-field:hover .si-flag, .si-flag:focus-visible { opacity: 1; }
 .si-flag.on { opacity: 1; color: var(--slow); }
 .si-flag:hover { border-color: var(--line); }
+.si-fremove { opacity: 0.3; margin-left: -6px; }
+.si-field:hover .si-fremove, .si-fremove:focus-visible { opacity: 0.7; }
+.si-fremove:hover { opacity: 1; color: var(--text); }
+.si-removed { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0 2px; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+.si-removed-label { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); }
+.si-removed-btn { display: inline-flex; align-items: center; gap: 3px; }
 .si-parts { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .si-part { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
 .si-part input, .si-part select { padding: 1px 4px; font-size: var(--fs-sm); max-width: 220px; }
