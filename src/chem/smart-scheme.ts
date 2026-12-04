@@ -313,10 +313,13 @@ export function makeSmart(doc: Doc, m: Measure, sel: Selection, data?: Partial<S
     shapes: [...sel.shapes].filter((id) => !doc.shapes.get(id)?.frame), padX: 0, padY: 0, fit: true,
   };
   // a selected structure's compound number (a short caption just under it, or an ID label tied to
-  // it) goes with it, picked or not, as Catalytic Cycle takes it, unless another Smart Scheme has it
+  // it) goes with it, picked or not, as Catalytic Cycle takes it, unless another frame has it
   if (f.atoms.length) {
     const atoms = new Set(f.atoms), caps = new Set(f.captions);
-    for (const sh of doc.shapes.values()) if (sh.smart && sh.frame) for (const c of sh.frame.captions) caps.add(c);
+    for (const sh of doc.shapes.values()) if (sh.frame) for (const c of sh.frame.captions) caps.add(c);
+    // (nor text that is already a step's species or conditions, such as "THF" just under a structure)
+    const ref = (r: string) => { if (r[0] === 'c') { const n = Number(r.slice(1)); if (Number.isInteger(n)) caps.add(n); } };
+    for (const r of doc.arrows.values()) if (r.step) for (const list of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) list.forEach(ref);
     for (const [st, ls] of labelsOf(schemeItems(doc, m), new Set(), doc, doc.style.bondLength)) {
       if (!st.atoms.some((a) => atoms.has(a))) continue;
       for (const l of ls) if (l.caption !== undefined && !caps.has(l.caption)) { caps.add(l.caption); f.captions.push(l.caption); }

@@ -14,7 +14,7 @@ import { hasAttachDiamond } from '../render/atom-marks';
 import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
-import { stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
+import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength } from './chemgeom';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
@@ -374,22 +374,25 @@ function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
   const c = centroid([...o.pos.values()]);
   // (everything drawn on an atom, not only its element: a flip that swaps two labels, charges,
   // mass numbers, radicals, shown carbons, H-Dots, colors or numbers is another picture, and so is
-  // one that swaps two labels' direction, stacking, face, font, size or raised characters, a shown
-  // R/S label or a charge left to a circled symbol)
+  // one that swaps two labels' direction, stacking, face, font, size or raised characters, an R/S
+  // label as drawn or a charge left to a circled symbol)
   const out = [...o.pos].map(([id, p]) => {
     const a = doc.atoms.get(id);
+    // (a label's styling only where a label is drawn: a text label, an element other than carbon,
+    // or a carbon shown with its letter)
+    const drawn = a && (!!a.label || a.z !== 6 || !!a.showCarbon);
     const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
       a.color ?? '', a.highlight ?? '', a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
       a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null,
-      a.label ? [a.just, a.stacked ?? '', !!a.centred, a.face ?? 0, a.font ?? '', a.labelMarks ?? ''] : 0,
-      a.s ?? 1, !!a.hideCharge, a.showStereo ? a.stereoLabel?.text ?? '' : 0]) : 'a0';
+      drawn ? [a.just, a.stacked ?? '', !!a.centred, a.face ?? 0, a.font ?? '', a.label ? a.labelMarks ?? '' : '', a.s ?? 1] : 0,
+      !!a.charge && !!a.hideCharge, atomStereoText(a, doc.stereo) ?? '']) : 'a0';
     return { kind, p: sub(p, c) };
   });
   // (and a bond's color, width, second line, highlight and shown E/Z label, besides its order and look)
   for (const [id, d] of o.displays) {
     const b = doc.bonds.get(id)!;
     const p = o.pos.get(b.a1)!, r = o.pos.get(b.a2)!;
-    const style = JSON.stringify([b.color ?? '', b.s ?? 1, b.line2 ?? '', b.highlight ?? '', b.showStereo ? b.stereoLabel?.text ?? '' : 0]);
+    const style = JSON.stringify([b.color ?? '', b.s ?? 1, b.order === 2 ? b.line2 ?? '' : '', b.highlight ?? '', bondStereoText(b, doc.stereo) ?? '']);
     out.push({ kind: `b${b.order}${d}${style}`, p: sub(mul(add(p, r), 0.5), c) });
   }
   return out;
@@ -1138,8 +1141,10 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
   const crossings = found.length;
   const where = new Map<string, number[]>();
   const cellOf = (p: Vec) => [Math.floor(p.x / reach), Math.floor(p.y / reach)];
-  // (the same where the atoms' squares can't be numbered: every pair of atoms is looked at)
+  // (the same where the atoms' squares can't be numbered: every pair of atoms is looked at, up to
+  // 600 atoms, as many as untangle works on; a larger drawing that far out is left unscored)
   const indexable = reach > 0 && ids.every((id) => { const p = pos.get(id)!; return Math.abs(p.x / reach) < Number.MAX_SAFE_INTEGER && Math.abs(p.y / reach) < Number.MAX_SAFE_INTEGER; });
+  if (!indexable && ids.length > 600) return { score: 0, pairs: [] };
   const tryAtoms = (i: number, j: number) => {
     const p = pos.get(ids[i])!, q = pos.get(ids[j])!;
     if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) return;

@@ -47,6 +47,7 @@ describe('Clean Up Options: flips that differ only in style', () => {
     ['a label with a raised character', { labelMarks: '=^=' }, {}],
     ['a charge left to a circled symbol', { charge: -1, hideCharge: true }, { charge: -1 }],
     ['a shown R/S label', { showStereo: true, stereoLabel: { text: '(R)', dx: 0, dy: 0, size: 8 } }, {}],
+    ['an R/S label typed by hand', { stereoLabel: { text: '(R)', dx: 0, dy: 0, size: 8, manual: true } }, {}],
     ['a colored bond', {}, {}, { color: '#FF0000' }],
     ['a wider bond', {}, {}, { s: 2 }],
     ['a highlighted bond', {}, {}, { highlight: '#FFFF00' }],
@@ -55,6 +56,28 @@ describe('Clean Up Options: flips that differ only in style', () => {
     it(`keeps a flip that swaps ${what} with a plain one`, () => {
       const { doc, ids } = zigzag(left, right, lb, rb);
       expect(flips(doc, ids)).toEqual(['Flipped left to right']);
+    });
+  }
+  // an O drawn from its element, with no text label (dimethyl ether's O at each end of HO–CH2–OH)
+  const plainO: [string, Partial<Atom>, Partial<Atom>][] = [
+    ['a bold O', { label: null, face: 1 }, { label: null }],
+    ['an O run the other way', { label: null, just: 'left' }, { label: null, just: 'right' }],
+    ['a stacked O', { label: null, stacked: 'down' }, { label: null }],
+  ];
+  for (const [what, left, right] of plainO) {
+    it(`keeps a flip that swaps ${what} with a plain one, with no text label`, () => {
+      const { doc, ids } = zigzag(left, right);
+      expect(flips(doc, ids)).toEqual(['Flipped left to right']);
+    });
+  }
+  const unseen: [string, Partial<Atom>, Partial<Atom>, Partial<Bond>?, Partial<Bond>?][] = [
+    ['a circled-charge mark on an atom with no charge', { hideCharge: true }, {}],
+    ['a second-line style on a single bond', {}, {}, { line2: 'dash' }],
+  ];
+  for (const [what, left, right, lb, rb] of unseen) {
+    it(`drops a flip that differs only in ${what}, which isn't drawn`, () => {
+      const { doc, ids } = zigzag(left, right, lb, rb);
+      expect(flips(doc, ids)).toEqual([]);
     });
   }
 });
@@ -82,6 +105,30 @@ describe('Convert to Smart Scheme with only the structures selected', () => {
     expect(id).not.toBeNull();
     const frame = doc.shapes.get(id!)!.frame!;
     expect(frame.captions.map((c) => plainText(doc.captions.get(c)!.runs)).sort()).toEqual(['1', '2']);
+  });
+
+  it('leaves out a short caption that is already a step\'s conditions', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    const made = doc.edit('Draw', () => {
+      const species = [0, 1].map((i) => {
+        const x = i * 10 * L;
+        const a = doc.addAtom(x, 0), b = doc.addAtom(x + L, 0);
+        doc.addBond(a.id, b.id);
+        return [a.id, b.id];
+      });
+      // "THF" sits just under the first structure, but the step names it as its condition below
+      const thf = doc.addCaption({ x: L / 2, y: 0.9 * L, runs: [{ text: 'THF' }], justify: 'center' });
+      const r = doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, tail: { x: 2.5 * L, y: 0 }, head: { x: 8.5 * L, y: 0 },
+        step: { reactants: [], products: [], above: [], below: ['c' + thf.id], manual: true } });
+      return { atoms: species.flat(), arrow: r.id, thf: thf.id };
+    });
+    const sel = { atoms: new Set(made.atoms), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set([made.arrow]), shapes: new Set<number>() };
+    let id: number | null = null;
+    doc.edit('Convert to Smart Scheme', () => { id = makeSmart(doc, m, sel); });
+    expect(id).not.toBeNull();
+    expect(doc.shapes.get(id!)!.frame!.captions).not.toContain(made.thf);
   });
 });
 
