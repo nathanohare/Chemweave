@@ -2791,9 +2791,9 @@ export class Doc {
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += b.order;
       else { own += b.order; if (b.order === 1.5) aromatic++; }
     }
-    // A neutral ring chalcogen or a charged carbon in an odd-sized ring (cyclopentadienide,
-    // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's keeps a
-    // double bond. A single 1.5 bond still counts in full.
+    // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
+    // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
+    // 2-thienyl anion's (its S brings the lone pair), keeps a double bond. A single 1.5 bond still counts in full.
     if (a && !a.label && (aromaticCarbonIon(a.z, a.charge, aromatic) && this.inOddAromaticRing(atomId)
       || aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
@@ -2873,14 +2873,29 @@ export class Doc {
     return out;
   }
 
-  /** Whether an atom's smallest ring through one of its aromatic (1.5) bonds has an odd number of atoms. */
+  /**
+   * Whether an atom's smallest ring through one of its aromatic (1.5) bonds has an odd number of
+   * atoms and no other π-donor: a carbocyclic ion like cyclopentadienide or tropylium, where the
+   * charged carbon brings the ring's lone pair or empty orbital. In a ring with another donor (a
+   * thiophene's S, a furan's O, a pyrrole's or N-methylimidazole's N–R, a B, or another charged
+   * atom) that atom brings it instead, and the charged carbon keeps its place in a double bond.
+   */
   inOddAromaticRing(atomId: number): boolean {
     for (const bid of this.adj.get(atomId) ?? []) {
       if (this.bonds.get(bid)!.order !== 1.5) continue;
       const ring = this.ringThroughBond(bid);
-      if (ring) return ring.length % 2 === 1;
+      if (ring) return ring.length % 2 === 1 && !ring.some((id) => id !== atomId && this.ringDonor(id));
     }
     return false;
+  }
+
+  /** Whether a ring atom can give an aromatic ring two π electrons or an empty orbital (see inOddAromaticRing). */
+  private ringDonor(id: number): boolean {
+    const a = this.atoms.get(id);
+    if (!a) return false;
+    if (a.label || a.charge || a.z === 5) return true;
+    if (AROMATIC_CHALCOGENS.has(a.z)) return true;
+    return (a.z === 7 || a.z === 15) && this.countedBonds(id).length >= 3;
   }
 
   /** Smallest ring through a bond (atom ids in order), or null. Used to place double bonds. */

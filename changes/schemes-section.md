@@ -16,4 +16,5 @@ Fixed: Schemes: a row of a wrapped scheme goes on from the row above when the st
 Fixed: Smart Schemes: a species with no steps is no longer taken as a branching scheme's main route.
 Fixed: Smart Schemes: the + buttons on the steps two loops share sit on the curved arrows, not beside them.
 Fixed: Smart Schemes: clearing a scheme's own text size goes back to the scheme text size set in Settings, and the Results line to its own Results size.
-Fixed: Smart Schemes: a text size or line width of 0 in a scheme's format (typed, or from a saved file) is not used; the drawing style's is (for the line, the reaction-arrow width).
+Fixed: Smart Schemes: a text size or line width of 0 in a scheme's format (typed, or from a saved file or the clipboard) is not used; the drawing style's is (for the line, the reaction-arrow width).
+Fixed: Smart Schemes: clearing a step's conditions, or making them a placeholder, keeps a caption another step also uses.

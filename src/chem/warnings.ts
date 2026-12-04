@@ -97,8 +97,8 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
   const metal = isMetalAtom(a);
   if (metal && !a.label) { if (isotope) out.push(isotope); return out; }
   const z = a.label ? 6 : a.z;
-  // (a charge lets a ring carbon go without a double bond only in an odd-sized ring: cyclopentadienide, not a phenyl anion)
-  const bonds = valenceOfBonds(orders, z, a.label || !doc.inOddAromaticRing(a.id) ? 0 : a.charge);
+  // (a charge lets a ring carbon go without a double bond only in an odd-sized carbocyclic ring: cyclopentadienide, not a phenyl anion or a 2-thienyl anion)
+  const bonds = valenceOfBonds(orders, z, a.label || !a.charge || !doc.inOddAromaticRing(a.id) ? 0 : a.charge);
   // a label giving a metal a lone pair or π-bond (PPh3, NH3, COD) takes no valence from it
   // (a contracted label stands for the group it keeps, whatever its text says)
   const own = a.group ? atomLabelGraph(a, 0) : undefined;

@@ -808,6 +808,16 @@ function swapRef(doc: Doc, frameId: number, from: string, to: string[]): void {
   }
 }
 
+/** Whether a step other than those in `except` names `ref` (as dropSteps keeps a caption another step still uses). */
+function refUsedElsewhere(doc: Doc, ref: string, except: ReadonlySet<number>): boolean {
+  for (const r of doc.arrows.values()) {
+    const s = r.step;
+    if (!s || except.has(r.id)) continue;
+    if ([...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? []), ...(s.plusses ?? [])].includes(ref)) return true;
+  }
+  return false;
+}
+
 /**
  * Make slot `k` (a text label) a dashed box waiting for its structure: drawn in, or pasted into
  * when the box is selected. The label is kept on the box, to go back to. Returns the box's id.
@@ -825,7 +835,9 @@ export function slotToHolder(doc: Doc, m: Measure, frameId: number, k: number): 
     kind: 'geo', geo: 'rect', x1: at.x - w / 2, y1: at.y - h / 2, x2: at.x + w / 2, y2: at.y + h / 2,
     filled: false, dashed: true, lineWidth: doc.style.lineWidth, color: '#808080', holder: { runs: structuredClone(c.runs) }, name: 'Species placeholder',
   });
-  doc.removeCaption(c.id);
+  // (a step outside the scheme that names the label keeps it)
+  const shared = refUsedElsewhere(doc, 'c' + c.id, new Set(f.arrows));
+  if (!shared) doc.removeCaption(c.id);
   doc.updateShape(frameId, { frame: { ...f, captions: f.captions.filter((x) => x !== c.id), shapes: [...f.shapes, sh.id] } });
   swapRef(doc, frameId, 'c' + c.id, ['s' + sh.id]);
   arrangeSmart(doc, m, frameId);
@@ -929,12 +941,14 @@ export function stepToHolder(doc: Doc, m: Measure, frameId: number, k: number, p
     filled: false, dashed: true, lineWidth: doc.style.lineWidth, color: '#808080', holder: { runs: c ? structuredClone(c.runs) : [] }, name: 'Reagent placeholder',
   });
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
+  // (a caption another step still names stays, for that step)
+  const shared = !!c && refUsedElsewhere(doc, 'c' + c.id, new Set([l.arrow.id]));
   if (c) {
-    doc.removeCaption(c.id);
+    if (!shared) doc.removeCaption(c.id);
     step[part] = (step[part] ?? []).map((r) => (r === 'c' + c.id ? 's' + sh.id : r));
   } else step[part] = [...(step[part] ?? []), 's' + sh.id];
   doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
-  doc.updateShape(frameId, { frame: { ...f, captions: f.captions.filter((x) => x !== c?.id), shapes: [...f.shapes, sh.id] } });
+  doc.updateShape(frameId, { frame: { ...f, captions: f.captions.filter((x) => shared || x !== c?.id), shapes: [...f.shapes, sh.id] } });
   arrangeSmart(doc, m, frameId);
   return sh.id;
 }
@@ -994,7 +1008,8 @@ export function setStepRuns(doc: Doc, m: Measure, frameId: number, k: number, pa
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
   const f = doc.shapes.get(frameId)!.frame!;
   if (c) {
-    doc.removeCaption(c.id);
+    // (a caption another step still names stays, for that step)
+    if (!refUsedElsewhere(doc, 'c' + c.id, new Set([l.arrow.id]))) doc.removeCaption(c.id);
     step[part] = (step[part] ?? []).filter((r) => r !== 'c' + c.id);
     doc.updateArrow(l.arrow.id, { step });
   } else {

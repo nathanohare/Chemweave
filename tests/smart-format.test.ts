@@ -13,6 +13,14 @@ import type { Selection } from '../src/editor/arrange';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../src/io/cdx';
+import { Deck } from '../src/deck/deck';
+import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+import { soundContents } from '../src/io/clip-check';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
+const pptx: PptxOptions = { async picture(d) { const b = d.bounds(); return b ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: b } : null; }, async svgToPng() { return PNG; } };
 
 const sel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 
@@ -127,6 +135,37 @@ describe('Smart Scheme format', () => {
     expect(t.arrows).toHaveLength(1);
     for (const c of [...t.species, ...t.conditions]) for (const r of c.runs) expect(r.size ?? back.style.captionSize).toBeGreaterThan(0);
     expect(t.arrows[0].lineWidth ?? back.style.lineWidth).toBeGreaterThan(0);
+  });
+
+  it('discards zero text sizes and arrow width from a scheme copied as drawing data', () => {
+    const { doc, id } = schemeWithResults();
+    doc.edit('Set File Data', () => {
+      doc.updateShape(id, { smart: { layout: 'line', fmt: { speciesSize: 0, textSize: 0, arrowWidth: 0, textGap: 0 } } });
+    });
+    const contents = soundContents(JSON.parse(JSON.stringify(doc.contents())))!;
+    expect(contents.shapes.find((s) => s.id === id)?.smart?.fmt).toEqual({ textGap: 0 });
+  });
+
+  it('discards zero text sizes and arrow width from a box saved in PowerPoint with a scheme format', async () => {
+    // (a box's own tag, as an older file or one changed outside could have it: a Smart Scheme's
+    // frame is otherwise saved inside its scheme's picture, which is read as CDXML)
+    const d = Deck.design(new Doc(), { w: 720, h: 405 });
+    const slide = d.docOf(0);
+    slide.edit('Draw Box', () => { slide.addShape({ kind: 'rect', x1: 10, y1: 10, x2: 100, y2: 60, color: '#ff0000' }); });
+    const files = unzipSync(await writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc: slide, notes: '' }] }, pptx));
+    let tagged = 0;
+    for (const [path, bytes] of Object.entries(files)) {
+      if (!/tags\/tag\d+\.xml$/.test(path)) continue;
+      const xml = strFromU8(bytes);
+      const m = /val="(\{&quot;v&quot;:1,&quot;s&quot;:\{)/.exec(xml);
+      if (!m) continue;
+      const smart = '&quot;smart&quot;:{&quot;layout&quot;:&quot;line&quot;,&quot;fmt&quot;:{&quot;speciesSize&quot;:0,&quot;textSize&quot;:0,&quot;arrowWidth&quot;:0,&quot;textGap&quot;:0}},';
+      files[path] = strToU8(xml.replace(m[1], m[1] + smart));
+      tagged++;
+    }
+    expect(tagged).toBe(1);
+    const box = readPptx(zipSync(files)).slides[0].contents.shapes.find((s) => s.kind === 'rect')!;
+    expect(box.smart?.fmt).toEqual({ textGap: 0 });
   });
 
   it('a wider gap to the species makes the cycle larger', () => {

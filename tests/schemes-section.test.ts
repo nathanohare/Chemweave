@@ -14,6 +14,7 @@ import { interpretArrow, plainMeasure, reactionSteps, schemeItems, setRoleLimits
 import { endPointToward, pairOwner, pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { circleRings } from '../src/chem/aromatic';
+import { implicitHydrogens } from '../src/chem/elements';
 import { atomWarnings } from '../src/chem/warnings';
 import { readSpecies } from '../src/chem/species';
 import { parseRxn } from '../src/chem/reaction-io';
@@ -165,6 +166,60 @@ describe('curved arrows and the next intermediate', () => {
     });
     expect(doc.valenceSum(c)).toBe(3);
     expect(atomWarnings(doc, doc.atoms.get(c)!)).toEqual([]);
+  });
+
+  /** A ring drawn with 1.5 bonds, from atomic numbers (the first atom at angle 0), its charges and atoms on it. */
+  function circleRing(zs: number[], charges: number[] = [], subs: { at: number; z: number }[] = []): { doc: Doc; ring: number[] } {
+    const doc = new Doc();
+    const n = zs.length;
+    const ring = doc.edit('Draw Ring', () => {
+      const ring = zs.map((z, k) => doc.addAtom(100 + L * Math.cos(k * 2 * Math.PI / n), 100 + L * Math.sin(k * 2 * Math.PI / n), z, { charge: charges[k] ?? 0 }).id);
+      for (let k = 0; k < n; k++) doc.addBond(ring[k], ring[(k + 1) % n], 1.5);
+      for (const { at, z } of subs) {
+        const a = doc.atoms.get(ring[at])!;
+        doc.addBond(ring[at], doc.addAtom(100 + 2 * (a.x - 100), 100 + 2 * (a.y - 100), z).id, 1);
+      }
+      return ring;
+    });
+    return { doc, ring };
+  }
+  const ringH = (doc: Doc, ids: number[]) => ids.reduce((h, id) => {
+    const a = doc.atoms.get(id)!;
+    return h + (a.z === 6 ? implicitHydrogens(6, doc.valenceSum(id), a.charge) : 0);
+  }, 0);
+
+  it.each([
+    // PubChem, "Thiophene" (CID 8030) and "Furan" (CID 8029): C4H4S and C4H4O, four ring C–H; the
+    // 2-thienyl and 2-furyl anions (as from 2-thienyllithium, Clayden, Greeves and Warren, Organic
+    // Chemistry, 2nd ed., Oxford University Press, 2012, ch. 29) have lost the H on C2, leaving three
+    { name: '2-thienyl anion', hetero: 16, subs: [] },
+    { name: '2-furyl anion', hetero: 8, subs: [] },
+    // PubChem, "Pyrrole" (CID 8027): C4H5N, four ring C–H; the NH-pyrrol-2-yl anion keeps N–H, three C–H
+    { name: 'NH-pyrrol-2-yl anion', hetero: 7, subs: [{ at: 0, z: 1 }] },
+  ])('gives the charged carbon of a $name drawn with a circle no hydrogen: the heteroatom brings the lone pair', ({ hetero, subs }) => {
+    const { doc, ring } = circleRing([hetero, 6, 6, 6, 6], [0, -1], subs);
+    expect(ringH(doc, ring)).toBe(3);
+    expect(implicitHydrogens(6, doc.valenceSum(ring[1]), -1)).toBe(0);
+    expect(atomWarnings(doc, doc.atoms.get(ring[1])!)).toEqual([]);
+  });
+
+  it('gives C2 of N-methylimidazol-2-ide and of its N-heterocyclic carbene drawn C⁻/N⁺ no hydrogen', () => {
+    // PubChem, "1-Methylimidazole" (CID 1390): C4H6N2, with H on C2, C4 and C5; the 2-ide has lost
+    // the C2 H (Arduengo-type carbenes: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 40)
+    for (const charges of [[0, -1], [1, -1]]) {
+      const { doc, ring } = circleRing([7, 6, 7, 6, 6], charges, [{ at: 0, z: 6 }, ...(charges[0] ? [{ at: 2, z: 6 }] : [])]);
+      expect(implicitHydrogens(6, doc.valenceSum(ring[1]), -1)).toBe(0);
+      expect(ringH(doc, ring)).toBe(2);
+    }
+  });
+
+  it.each([
+    // OpenStax Organic Chemistry, "Aromatic Ions": C5H5⁻ and C7H7⁺, one H on every ring carbon
+    { name: 'cyclopentadienide', n: 5, charge: -1, h: 5 },
+    { name: 'tropylium', n: 7, charge: 1, h: 7 },
+  ])('still gives every ring carbon of $name drawn with a circle one hydrogen', ({ n, charge, h }) => {
+    const { doc, ring } = circleRing(Array.from({ length: n }, () => 6), [charge]);
+    expect(ringH(doc, ring)).toBe(h);
   });
 
   it('keeps both lone pairs on tellurium when tellurophene is drawn with a circle', () => {
