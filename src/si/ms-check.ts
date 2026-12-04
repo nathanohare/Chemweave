@@ -28,7 +28,7 @@ import { autoValues, fillSentence } from './procedures';
 import { dumpPyJson, parsePyJson } from './pyjson';
 import { fp } from './pyrepr';
 import { allBoxes } from './scheme-edit';
-import { compoundName, compoundsOf, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject } from './project';
+import { compoundsOf, printedName, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject } from './project';
 
 export const MANUSCRIPT_DIR = 'manuscript';
 export const CACHE_FILE = 'check.json';
@@ -952,7 +952,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
 
   // --- names
   if (mc.names.length) {
-    const siName = compoundName(c);
+    const siName = printedName(c);
     const msNames = [...new Set(mc.names.map((n) => str(n.name)))];
     const distinct: string[] = [];
     for (const n of msNames) if (!distinct.some((d) => sameName(n, d))) distinct.push(n);

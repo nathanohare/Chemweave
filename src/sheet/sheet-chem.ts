@@ -13,6 +13,8 @@ import type { ChemHost, Structure } from './workbook';
 /** The chemistry engine (the worker), or a stand-in for tests. */
 export interface ChemEngine {
   readonly ready: boolean;
+  /** Why the engine failed to load or stopped for good (empty while it works or is loading, or restarts). */
+  readonly error?: string;
   props(mols: string[]): Promise<(MolProps | { error: string })[]>;
   substructure(query: string, mols: string[]): Promise<{ results: (boolean | null)[]; error?: string }>;
   /** The Hammett groups at a core's marked positions in each molecule (SMILES). */
@@ -53,6 +55,8 @@ export class SheetChem implements ChemHost {
   private wantProps = new Map<string, { input: () => string | null; store: (a: Answer) => void }>();
   private wantMatch = new Map<number, { qid: number; query: Contents; items: Map<string, { input: () => string | null; key: string }> }>();
   private scheduled = false;
+  /** Questions were answered with the engine's failure (so they are asked again if it comes up after all). */
+  private answeredFailure = false;
   private inFlight = 0;
   private waiters: (() => void)[] = [];
 
@@ -136,10 +140,15 @@ export class SheetChem implements ChemHost {
     return qid ? this.matchErrors.get(qid) : undefined;
   }
 
-  /** Waits until every question asked so far has its answer. */
+  /** Waits until every question asked so far has its answer (an error, once the engine has failed for good). */
   settled(): Promise<void> {
     if (!this.busy) return Promise.resolve();
     return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  /** Why the chemistry engine cannot answer (it failed to load, or stopped for good), or undefined while it works or is still loading. */
+  failure(): string | undefined {
+    return !this.engine.ready && this.engine.error ? this.engine.error : undefined;
   }
 
   get busy(): boolean {
@@ -149,7 +158,15 @@ export class SheetChem implements ChemHost {
   /** Send what's waiting (call when the engine has just become ready). */
   flush(): void {
     this.scheduled = false;
-    if (!this.engine.ready) return;
+    // (an engine that has failed for good answers every question with its error, so nothing waits for ever)
+    if (!this.engine.ready && !this.engine.error) return;
+    if (!this.engine.ready) this.answeredFailure = true;
+    else if (this.answeredFailure) {
+      // the engine came up after answering with its failure (a load error, then ready): those answers are asked again
+      this.answeredFailure = false;
+      this.clear();
+      this.onAnswers();
+    }
     void this.send();
   }
 
