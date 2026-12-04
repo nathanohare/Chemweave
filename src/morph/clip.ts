@@ -33,6 +33,11 @@ export interface Plan {
   kinds: StepKind[];
   /** The 3-D pose drawn above each structure, which says how it turns (atom ids), or null. */
   poses: (number[] | null)[];
+  /**
+   * Atom ids of the structures drawn above or below the plan's arrows (a catalyst, a reagent):
+   * no step of their own, but part of the scheme as drawn (the Whole Scheme style shows them).
+   */
+  still?: number[];
 }
 
 export type StepKind = 'morph' | 'turn' | 'next';
@@ -168,7 +173,9 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
     if (!its.some((a) => its.some((b) => a !== b && linked(a, b)))) return [its];
     return [...its].sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * dir.x + (p.y - q.y) * dir.y; }).map((it) => [it]);
   };
-  const steps = reactionSteps(doc, items)
+  // (the reaction steps as the scheme reader finds them, read once)
+  const read = reactionSteps(doc, items);
+  const steps = read
     .map(({ arrow, roles }) => {
       const L = Math.hypot(arrow.head.x - arrow.tail.x, arrow.head.y - arrow.tail.y) || 1;
       const dir = { x: (arrow.head.x - arrow.tail.x) / L, y: (arrow.head.y - arrow.tail.y) / L };
@@ -180,7 +187,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   // (an enol drawn beside the ketone it attacks, curved arrows between them): any structure that
   // no arrow claims, before the arrow's tail, and joined to a starting material by a curved arrow
   // or drawn in line with them, belongs with them. Kept in reading order along the arrow.
-  const claimed = new Set(reactionSteps(doc, items).flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below]));
+  const claimed = new Set(read.flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below]));
   const mech = mechanismLinks(doc, drawn);
   const reach = 4.5 * doc.style.bondLength;
   for (const s of steps) {
@@ -221,6 +228,17 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const same = (x: Item[], y: Item[]) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
   const done = () => {
     const out: Plan = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
+    // the structures above and below the arrows taken, that no step takes (with `atoms`, only those picked)
+    const used = new Set(arrows), taken = new Set(groups.flat().map((it) => it.ref));
+    const still = new Set<number>();
+    for (const { arrow, roles } of read) {
+      if (!used.has(arrow.id)) continue;
+      for (const ref of [...roles.above, ...roles.below]) {
+        const it = find(ref);
+        if (it && it.atoms.length && !taken.has(it.ref) && !poses.has(it.ref) && wanted(it)) for (const a of it.atoms) still.add(a);
+      }
+    }
+    if (still.size) out.still = [...still];
     return out;
   };
 

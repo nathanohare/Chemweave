@@ -62,7 +62,26 @@ export const newPara = (runs: Run[], extra: Partial<Para> = {}): Para => ({
 });
 
 /** The plain text, spaces evened out. */
-export const paraText = (p: Para): string => cleanSpace(p.runs.map((r) => r.text).join(''));
+export const paraText = (p: Para): string => cleanSpace(matchingText(p.runs));
+const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/**
+ * The runs' text for matching. A superscript run of up to three digits set right after a letter,
+ * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its
+ * look as superscript digits, one character for each digit, so the formula readers can tell a
+ * mass number from a count ("C¹³CH5O2" from "C13CH5O2"). Only the neighboring runs' last and
+ * first characters are looked at. A nucleus after a space ("¹H NMR") and what people see
+ * (paraMarkup) are as they were.
+ */
+function matchingText(runs: Run[]): string {
+  let out = '';
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i], t = r.text;
+    const mass = r.valign === 'super' && t.length <= 3 && /^\d+$/.test(t) && i > 0 && i + 1 < runs.length
+      && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text) && /^[A-Z]/.test(runs[i + 1].text);
+    out += mass ? t.replace(/\d/g, (d) => SUPER_DIGITS[Number(d)]) : t;
+  }
+  return out;
+}
 /** The text in the program's stored form (bold, subscripts… kept). */
 export const paraMarkup = (p: Para): string => runsMarkup(p.runs);
 export const runsMarkup = (runs: Run[]): string => writeMarkup([{ runs: mergeRuns(runs) }]).trim();

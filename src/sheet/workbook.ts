@@ -15,7 +15,7 @@ import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
-import { Dashboard, mapDashboardRefs } from './dashboard';
+import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
 import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
@@ -865,6 +865,20 @@ export class Sheet {
     this.setCell(row, col, { input: text || undefined, style, link: old?.link });
   }
 
+  /**
+   * Text from another program put in a cell (by Paste Special too) is read as typing is: kept as
+   * text in a cell formatted as Text, and a number with a unit converted to the unit the cell
+   * shows (from its column or row too) or kept as text when it can't be (unitEntry). Returns what
+   * the cell is to hold, and its look `style` with the format that suggests.
+   */
+  foreignEntry(row: number, col: number, input: string, style: CellStyle | undefined): { input: string; style: CellStyle | undefined } {
+    if (!input) return { input, style };
+    if (this.keepsText(row, col)) return { input: input.startsWith("'") ? input : `'${input}`, style };
+    if (!UNIT_START.test(input)) return { input, style };
+    const unit = unitEntry(input, this.styleAt(row, col)?.numFmt);
+    return { input: unit.input, style: unit.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt }) : style };
+  }
+
   /** Whether what is put in a cell is kept as text: the cell is formatted as Text (as Excel does, 00123 stays 00123 and a formula stays its own letters). */
   private keepsText(row: number, col: number): boolean {
     return this.styleAt(row, col)?.numFmt === '@';
@@ -1331,7 +1345,48 @@ export class Sheet {
   }
 
   setTables(list: TableDef[]): void {
+    // a table renamed (Table Design ▸ Table Name): the query that loads into it keeps loading into
+    // it, as in Excel (its link is the table's name; left behind, Refresh would find no table and
+    // only stamp the time, leaving the data as it was). The PivotTables and dashboard tiles that
+    // read it by name follow too, as in Excel. All go in the same recorded edit.
+    // A query left pointing at the name the table now has (its own table gone: it loaded nowhere)
+    // is made a connection only, so two queries never load into one table
+    const renamed = new Map<string, string>();
+    const spelled = new Map<string, string>();
+    const byId = new Map(this.tables.map((x) => [x.id, x]));
+    for (const t of list) {
+      const was = byId.get(t.id);
+      if (!was || was.name === t.name) continue;
+      spelled.set(was.name.toLowerCase(), t.name);
+      if (was.name.toLowerCase() !== t.name.toLowerCase()) renamed.set(was.name.toLowerCase(), t.name);
+    }
+    // a table taken away (Convert to Range, Delete, its rows deleted): the query that loaded into
+    // it is a connection only from then on, as in Excel, unless another table still has the name
+    const gone = new Set<string>();
+    if (this.wb.queries.some((q) => q.table)) {
+      const kept = new Set(list.map((t) => t.id));
+      for (const was of this.tables) if (!kept.has(was.id)) gone.add(was.name.toLowerCase());
+    }
     this.assign('tables', list);
+    if (gone.size) for (const s of this.wb.sheets) for (const t of s.tables) gone.delete(t.name.toLowerCase());
+    // (a name another table still has, as a file with the same table name twice can have, stays
+    // that table's: its users are left alone)
+    if (spelled.size) {
+      for (const s of this.wb.sheets) for (const t of s.tables) {
+        const k = t.name.toLowerCase();
+        if (spelled.has(k) && spelled.get(k)!.toLowerCase() !== k) spelled.delete(k);
+      }
+    }
+    if ((renamed.size || gone.size) && this.wb.queries.some((q) => q.table)) {
+      const taken = new Set([...renamed.values()].map((n) => n.toLowerCase()));
+      this.wb.setQueries(this.wb.queries.map((q) => {
+        const key = q.table?.toLowerCase();
+        if (key === undefined) return q;
+        if (renamed.has(key)) return { ...q, table: renamed.get(key) ?? q.table };
+        return taken.has(key) || gone.has(key) ? { ...q, table: null } : q;
+      }));
+    }
+    if (spelled.size) this.wb.renameTableUsers(spelled);
   }
 
   setCharts(list: Chart[]): void {
@@ -1472,19 +1527,18 @@ export class Sheet {
       const old = this.cell(row, col);
       if (what === 'formats') { this.setCell(row, col, { ...old, style: src?.style }); return; }
       let input = src?.input;
-      // text from another program goes into a cell formatted as Text as text (00123, =1+1)
-      if (block.foreign && input && !input.startsWith("'") && this.keepsText(row, col)) input = `'${input}`;
       // Paste Values puts in what the formulas showed (worked out when copied)
       if (what === 'values' && (input === undefined || input.startsWith('=')) && block.shown?.[i]?.[j] !== undefined) input = block.shown[i][j];
       else if (input?.startsWith('=') && block.origin) input = shiftFormula(input, row - (block.origin.row + (block.rowFrom?.[i] ?? i)), col - (block.origin.col + (block.colFrom?.[j] ?? j)));
       // (text from another program has no formatting: the cells keep theirs)
       let style = what === 'values' || block.foreign ? old?.style : src?.style;
-      // text pasted from another program is typing: a number with another unit than the cell's
-      // is converted or kept as text, as when typed (unitEntry)
-      if (!block.origin && input && UNIT_START.test(input)) {
+      // text pasted from another program is typing (foreignEntry, as Paste Special does): kept as
+      // text in a cell formatted as Text, a number with another unit converted or kept as text
+      if (block.foreign && input) ({ input, style } = this.foreignEntry(row, col, input, style));
+      else if (!block.origin && input && UNIT_START.test(input)) {
         const unit = unitEntry(input, style?.numFmt);
         input = unit.input;
-        if (unit.numFmt) style = patchStyleWith(style, { numFmt: unit.numFmt });
+        if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
       }
       const same = what === 'all' && input === src?.input;
       const runs = same ? runsOf(src) : undefined;
@@ -1686,6 +1740,36 @@ export class Sheet {
     return { r1: r.r1, c1: r.c1, r2, c2 };
   }
 
+  /**
+   * The part of a range up to its last cell with something in it (typed, drawn or spilled), from
+   * the range's own top-left corner: formatting alone doesn't count (null when there is nothing).
+   */
+  clipToValues(r: Range): Range | null {
+    const R = this.clip(r);
+    if (!R) return null;
+    let r2 = -1, c2 = -1;
+    for (const k of this.keysIn(R)) {
+      const c = this.cells.get(k);
+      if (!c?.input && !c?.structure) continue;
+      r2 = Math.max(r2, rowOf(k)); c2 = Math.max(c2, colOf(k));
+    }
+    for (const sp of this.spills.values()) {
+      if (sp.r1 > R.r2 || sp.c1 > R.c2 || sp.r2 < R.r1 || sp.c2 < R.c1) continue;
+      r2 = Math.max(r2, Math.min(sp.r2, R.r2)); c2 = Math.max(c2, Math.min(sp.c2, R.c2));
+    }
+    for (const col of this.colDefs.keys()) if (col >= R.c1 && col <= R.c2 && this.lastDataRow >= R.r1) { r2 = Math.max(r2, Math.min(this.lastDataRow, R.r2)); c2 = Math.max(c2, col); }
+    return r2 < 0 ? null : { r1: R.r1, c1: R.c1, r2, c2 };
+  }
+
+  /**
+   * A selection to chart: the selection itself, but one running past the cells in use (whole
+   * columns, everything selected) only up to its last cell with something in it (null when empty).
+   */
+  chartableIn(r: Range): Range | null {
+    const used = this.clip(r);
+    return used && (used.r2 !== r.r2 || used.c2 !== r.c2) ? this.clipToValues(r) : used;
+  }
+
   // ---------------------------------------------------------------- fill
 
   /**
@@ -1742,6 +1826,20 @@ export class Sheet {
 
   // ---------------------------------------------------------------- inserting and deleting rows and columns
 
+  /**
+   * Would inserting `count` rows or columns at `at` push a cell that holds something (typing, a
+   * structure, a link or a note) off the end of the sheet? Excel refuses such an insert ("To
+   * prevent possible loss of data, Excel cannot shift nonblank cells off of the worksheet"): the
+   * caller asks first. Cells with only a look are not counted, as Excel drops those.
+   */
+  insertLosesData(axis: 'row' | 'col', at: number, count: number): boolean {
+    const first = Math.max(at, (axis === 'row' ? MAX_ROWS : MAX_COLS) - count);
+    const pos = (k: number) => (axis === 'row' ? rowOf(k) : colOf(k));
+    for (const k of this.notes.keys()) if (pos(k) >= first) return true;
+    for (const [k, c] of this.cells) if (pos(k) >= first && (c.input || c.structure || c.link || c.compound)) return true;
+    return false;
+  }
+
   insertRows(at: number, count = 1): void { this.shiftAxis('row', at, count); }
   deleteRows(at: number, count = 1): void { this.shiftAxis('row', at, -count); }
   insertCols(at: number, count = 1): void { this.shiftAxis('col', at, count); }
@@ -1754,6 +1852,9 @@ export class Sheet {
       const p = pos(k);
       if (p < at) return k;
       if (count < 0 && p < at - count) return null;
+      // (a cell pushed past the last row or column is dropped: its key must not wrap round into
+      // the next row's first columns, over the cells there)
+      if (p + count >= (axis === 'row' ? MAX_ROWS : MAX_COLS)) return null;
       return axis === 'row' ? keyOf(rowOf(k) + count, colOf(k)) : keyOf(rowOf(k), colOf(k) + count);
     };
     // the cells: taken out, then put back in their new places (formulas everywhere are fixed below)
@@ -1772,6 +1873,8 @@ export class Sheet {
         if (nk !== null && nk !== k && (axis === 'row' ? rowOf(nk) : colOf(nk)) < (axis === 'row' ? MAX_ROWS : MAX_COLS)) this.put('notes', this.notes, nk, n);
       }
     }
+    // (what is pushed past the last row or column is dropped, never kept at an index the sheet doesn't have)
+    const edge = axis === 'row' ? MAX_ROWS : MAX_COLS;
     const shiftMap = <V>(field: MapField, map: Map<number, V>, onAxis: boolean) => {
       if (!onAxis) return;
       const entries = [...map];
@@ -1779,9 +1882,12 @@ export class Sheet {
       for (const [i, v] of entries) {
         if (i < at) continue;
         if (count < 0 && i < at - count) continue;
+        if (i + count >= edge) continue;
         this.put(field, map, i + count, v);
       }
     };
+    /** Where a corner cell goes (a chart, a picture, a PivotTable), kept on the sheet. */
+    const corner = (i: number) => Math.min(i < at ? i : count > 0 ? i + count : i >= at - count ? i + count : at, edge - 1);
     shiftMap('rowHeights', this.rowHeights, axis === 'row');
     shiftMap('fittedRows', this.fittedRows, axis === 'row');
     shiftMap('hiddenRows', this.hiddenRows, axis === 'row');
@@ -1800,6 +1906,9 @@ export class Sheet {
       let nlo = lo, nhi = hi;
       if (count > 0) {
         if (lo >= at) { nlo += count; nhi += count; } else if (hi >= at) nhi += count;
+        // (a block that starts past the last row or column is gone; one that reaches it stops there)
+        if (nlo >= edge) return null;
+        nhi = Math.min(nhi, edge - 1);
       } else {
         const n = -count, end = at + n - 1;
         if (lo > end) { nlo -= n; nhi -= n; }
@@ -1839,7 +1948,7 @@ export class Sheet {
     if (this.charts.length) {
       const cs = this.charts.map((c) => {
         const i = axis === 'row' ? c.at.row : c.at.col;
-        const n = i < at ? i : count > 0 ? i + count : i >= at - count ? i + count : at;
+        const n = corner(i);
         return n === i ? c : { ...c, at: axis === 'row' ? { ...c.at, row: n } : { ...c.at, col: n } };
       });
       if (cs.some((c, i) => c !== this.charts[i])) this.setCharts(cs);
@@ -1848,7 +1957,7 @@ export class Sheet {
       const os = this.objects.map((o) => {
         if (o.placement === 'absolute') return o;
         const i = axis === 'row' ? o.at.row : o.at.col;
-        const n = i < at ? i : count > 0 ? i + count : i >= at - count ? i + count : at;
+        const n = corner(i);
         return n === i ? o : { ...o, at: axis === 'row' ? { ...o.at, row: n } : { ...o.at, col: n } };
       });
       if (os.some((o, i) => o !== this.objects[i])) this.setObjects(os);
@@ -1866,7 +1975,7 @@ export class Sheet {
     if (this.pivots.length) {
       const ps = this.pivots.map((p) => {
         const i = axis === 'row' ? p.at.row : p.at.col;
-        const n = i < at ? i : count > 0 ? i + count : i >= at - count ? i + count : at;
+        const n = corner(i);
         const last = p.last ? moveRange(p.last) ?? undefined : undefined;
         return n === i && last === p.last ? p : { ...p, at: axis === 'row' ? { ...p.at, row: n } : { ...p.at, col: n }, last };
       });
@@ -1889,7 +1998,7 @@ export class Sheet {
         for (const [c, cond] of Object.entries(this.filter.conditions)) {
           const col = Number(c);
           if (axis === 'row' || col < at) conditions[col] = cond;
-          else if (count > 0) conditions[col + count] = cond;
+          else if (count > 0) { if (col + count < edge) conditions[col + count] = cond; }
           else if (col >= at - count) conditions[col + count] = cond;
         }
         this.assign('filter', { range, conditions });
@@ -2542,6 +2651,29 @@ export class Workbook {
     this.record({ sheet: null, field: 'customViews', key: 0, before, after: this.customViews });
   }
 
+  /**
+   * A table renamed (`names`: old name in lower case to new name): the PivotTables whose source is
+   * the table's name, on any sheet, and the dashboard tiles that read it follow.
+   */
+  renameTableUsers(names: Map<string, string>): void {
+    for (const s of this.sheets) {
+      if (s.pivots.length) {
+        const ps = s.pivots.map((p) => {
+          const text = p.source.trim(), eq = text.startsWith('=');
+          const to = names.get((eq ? text.slice(1) : text).trim().toLowerCase());
+          if (to === undefined) return p;
+          const source = eq ? '=' + to : to;
+          return source === p.source ? p : { ...p, source };
+        });
+        if (ps.some((p, i) => p !== s.pivots[i])) s.setPivots(ps);
+      }
+      if (s.dashboard) {
+        const d = renameTableInDashboard(s.dashboard, names);
+        if (d !== s.dashboard) s.setDashboard(d);
+      }
+    }
+  }
+
   /** Change the queries (Data > Get Data), as one recorded change. */
   setQueries(list: Query[]): void {
     const before = this.queries;
@@ -2567,6 +2699,12 @@ export class Workbook {
     this.active = Math.min(this.active, this.sheets.length - 1);
     // what pointed at the sheet is #REF! from now on, and stays so if a new sheet is given the same name
     this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name));
+    // a query that loaded into a table on the sheet is a connection only from then on, as in Excel
+    const gone = new Set(s.tables.map((t) => t.name.toLowerCase()));
+    for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());
+    if (gone.size && this.queries.some((q) => q.table && gone.has(q.table.toLowerCase()))) {
+      this.setQueries(this.queries.map((q) => (q.table && gone.has(q.table.toLowerCase()) ? { ...q, table: null } : q)));
+    }
     return true;
   }
 

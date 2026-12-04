@@ -9,7 +9,7 @@
 // card) go in an extension of ours too: PowerPoint shows the words, and they open here with them.
 
 import { cleanNoteRuns, initials, noteRuns, type CommentNote, type NoteRun, type PinnedComment } from '../document/comments';
-import { kid, kids, xml } from './ooxml';
+import { kid, kids, xml, emuOf } from './ooxml';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const P_NS = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -36,6 +36,15 @@ export const COMMENT_REL = {
 
 /** Comment positions are in PowerPoint's old "master units", eight to a point. */
 const UNITS = 8;
+
+/** A position's coordinate in points: a plain number is in `per` to the point; a universal measure ("2in", ST_UniversalMeasure) is as written. */
+function pointsOf(v: string | null | undefined, per: number): number {
+  const t = (v ?? '').trim();
+  if (!t) return 0;
+  // (anything Number() reads, "+800" and "8e2" too, is a plain number; only a value with a unit goes through emuOf)
+  const n = Number(t);
+  return (Number.isFinite(n) ? n / per : emuOf(t) / 12700) || 0;
+}
 
 /** A date as PowerPoint writes it on a comment (no time zone letter: it is read as UTC here). */
 const pptDate = (iso: string): string => {
@@ -122,7 +131,7 @@ export function readLegacyComments(doc: Document | null, authors: Map<string, st
     // (a reply to a reply goes under the same comment: replies are found by their own key too)
     if (up) { (up.replies ??= []).push(note); byKey.set(`${aid} ${cm.getAttribute('idx')}`, up); continue; }
     const pos = kid(cm, 'pos');
-    const c: PinnedComment = { id: id++, x: Number(pos?.getAttribute('x') ?? 0) / UNITS || 0, y: Number(pos?.getAttribute('y') ?? 0) / UNITS || 0, ...note };
+    const c: PinnedComment = { id: id++, x: pointsOf(pos?.getAttribute('x'), UNITS), y: pointsOf(pos?.getAttribute('y'), UNITS), ...note };
     if (ext.some((e) => e.getAttribute('uri') === DONE_EXT)) c.done = true;
     byKey.set(`${aid} ${cm.getAttribute('idx')}`, c);
     out.push(c);
@@ -178,7 +187,7 @@ export function readModernComments(doc: Document | null, authors: Map<string, st
   return kids(doc.documentElement, 'cm').map((cm, i) => {
     const pos = kid(cm, 'pos');
     // (positions there are in EMUs, 12700 to a point)
-    const at = pos ? { x: Number(pos.getAttribute('x') ?? 0) / 12700 || 0, y: Number(pos.getAttribute('y') ?? 0) / 12700 || 0 } : { x: 6, y: 6 + 24 * i };
+    const at = pos ? { x: pointsOf(pos.getAttribute('x'), 12700), y: pointsOf(pos.getAttribute('y'), 12700) } : { x: 6, y: 6 + 24 * i };
     const replies = kids(kid(cm, 'replyLst'), 'reply').map((r) => modernNote(r, authors, r.getAttribute('created')));
     const c: PinnedComment = { id: id++, ...at, ...modernNote(cm, authors, cm.getAttribute('created')) };
     if (replies.length) c.replies = replies;

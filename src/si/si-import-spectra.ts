@@ -218,10 +218,23 @@ export function typeOfEmf(data: Uint8Array): [string, string] {
 
 // ---------------------------------------------------------------------- Word
 
-/** What tells two structures apart: the InChIKey (also its first block, for a stereo-less drawing), else its pieces' SMILES. */
-function structureKeys(f: MolFacts | null): string[] {
+/**
+ * What tells two structures apart, as keys that match when the structures are the same: the
+ * InChIKey, else its pieces' SMILES. Its first block (the connectivity) matches too when either side
+ * has no stereo or isotope layer, so a drawing without wedges matches its compound drawn with them
+ * and the other way round, while two drawings with stereo must have the same full key, so an
+ * enantiomer never matches the other. (The InChIKey's second block holds the stereo and isotope
+ * layers, UHFFFAOY when there are none: IUPAC InChI Technical Manual, InChIKey.) `drawn`: the keys
+ * of a drawing, looked up among those of the compounds (drawn false).
+ */
+function structureKeys(f: MolFacts | null, drawn: boolean): string[] {
   if (!f) return [];
-  if (f.inchikey) return [f.inchikey, f.inchikey.slice(0, 14)];
+  if (f.inchikey) {
+    const first = f.inchikey.slice(0, 14), flat = f.inchikey.slice(15, 23) === 'UHFFFAOY';
+    // a compound gives "any:" (found by a flat drawing) and, when flat, "flat:" (found by any drawing)
+    if (!drawn) return [f.inchikey, `any:${first}`, ...(flat ? [`flat:${first}`] : [])];
+    return [f.inchikey, flat ? `any:${first}` : `flat:${first}`];
+  }
   const smiles = f.pieces.map((p) => p.smiles).sort().join('.');
   return smiles ? [smiles] : [];
 }
@@ -235,7 +248,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
   const withStructure = plan.compounds.filter((c) => c.structure);
   const compoundFacts = withStructure.length ? await tools.facts(withStructure.map((c) => c.structure)) : [];
   const byStructure = new Map<string, Set<string>>();
-  withStructure.forEach((c, i) => { for (const k of structureKeys(compoundFacts[i] ?? null)) { if (!byStructure.has(k)) byStructure.set(k, new Set()); byStructure.get(k)!.add(c.cid); } });
+  withStructure.forEach((c, i) => { for (const k of structureKeys(compoundFacts[i] ?? null, false)) { if (!byStructure.has(k)) byStructure.set(k, new Set()); byStructure.get(k)!.add(c.cid); } });
   const headers = pairedHeaders(objects, known);
   const groups = new Map<number | DocObject, DocObject[]>();
   for (const o of objects) {
@@ -261,15 +274,17 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
       for (const s of drawingStructures(cdxml, tools)) if (s.atoms > 1) mols.push(s.molblock);
     }
     const drawnKeys = new Set<string>();
-    if (mols.length) (await tools.facts(mols)).forEach((f) => { for (const k of structureKeys(f ?? null)) drawnKeys.add(k); });
+    if (mols.length) (await tools.facts(mols)).forEach((f) => { for (const k of structureKeys(f ?? null, true)) drawnKeys.add(k); });
     const types = spectra.map((o) => typeOfEmf(o.picture!)[0]);
     const unambiguous = types.length === new Set(types).size;       // (at most one spectrum per nucleus)
     const labeled = labels.size === 1 && unambiguous;
     if (labeled) {
       [cid, how] = [[...labels][0], 'by the ID under the structure next to it'];
     } else {
-      const matches = new Set<string>();
-      for (const k of drawnKeys) for (const c of byStructure.get(k) ?? []) matches.add(c);
+      // (the same structure first; only when none has it, the same connectivity with one side drawn without stereo)
+      const found = (partial: boolean): Set<string> => new Set([...drawnKeys].filter((k) => /^(?:any|flat):/.test(k) === partial).flatMap((k) => [...(byStructure.get(k) ?? [])]));
+      let matches = found(false);
+      if (!matches.size) matches = found(true);
       if (matches.size === 1) [cid, how] = [[...matches][0], 'by the structure drawn next to it'];
       else {
         const owners = new Set(members.filter((o) => owner.has(o)).map((o) => owner.get(o)!));

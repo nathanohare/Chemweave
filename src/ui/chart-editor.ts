@@ -14,7 +14,7 @@ import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
 import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
-import { parseDelimited } from '../sheet/csv';
+import { parsePasted, rememberTabCopy } from '../sheet/csv';
 import type { Range } from '../sheet/refs';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
@@ -60,7 +60,9 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
 
 /** Does the chart chart the whole block (so rows and columns typed beside it should join it)? */
 function chartsWhole(c: Chart, s: Sheet): boolean {
-  return sameChartData(c, chartFromRange(s, usedBlock(s), c.kind));
+  // (a fitted line is a setting of the series, not which cells it charts: a chart with one still
+  // takes new rows; chartFromRange makes none)
+  return sameChartData(c, chartFromRange(s, usedBlock(s), c.kind), () => '');
 }
 
 /** What a box charts and how, leaving out its size (which the page owns: dragging the chart's corners). */
@@ -91,10 +93,33 @@ const movedPerFrame = (): (() => void) => {
   };
 };
 
+/** The pane's width for a wanted one: at least 300 px, at most 70% of the window. */
+function paneWidth(px: number): number { return Math.round(Math.max(300, Math.min(window.innerWidth * 0.7, px))); }
+
 const store = {
   get(k: string): string | null { try { return localStorage.getItem(k); } catch { return null; } },
   set(k: string, v: string): void { try { localStorage.setItem(k, v); } catch { /* (not kept) */ } },
 };
+
+/** Does this control of the settings take typed text (so that drawing the settings again would take its caret)? */
+function takesText(el: HTMLElement): boolean {
+  if (el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && !['checkbox', 'radio', 'color', 'range', 'button', 'submit', 'reset', 'file', 'image'].includes(el.type);
+}
+
+/** The lists and tick boxes of the settings with a name: the kind of control and its row's name. */
+function controlsNamed(root: HTMLElement, id: string): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('select, input')].filter((c) => controlId(c) === id);
+}
+
+const controlId = (c: HTMLElement): string => `${c.tagName}:${(c as HTMLInputElement).type}:${c.closest('.cp-row')?.firstElementChild?.textContent ?? ''}`;
+
+/** A list or tick box of the settings, named so it can be found again once they are drawn again: its row's name, and which one of that name it is. */
+function controlKey(root: HTMLElement, el: HTMLElement): { id: string; nth: number } | null {
+  if (!(el instanceof HTMLSelectElement || el instanceof HTMLInputElement)) return null;
+  const id = controlId(el);
+  return { id, nth: controlsNamed(root, id).indexOf(el) };
+}
 
 class ChartPane {
   readonly el: HTMLElement;
@@ -115,9 +140,14 @@ class ChartPane {
   private committed = '';
   private timer = 0;
   private queued = false;
+  /** A button is held down in the settings: a redraw waits for its release, so the click lands on the control pressed. */
+  private pressing = false;
+  private paintAfterPress = false;
   /** The last change on the page was a quick one (its picture to be made again at full quality on letting go). */
   private rough = false;
   folded = false;
+  /** The width the pane is set to (px; null: the usual one), as saved; what shows is held to what the window has room for. */
+  private wanted: number | null = null;
 
   constructor(private flash: (msg: string, ms?: number) => void) {
     // (a section, not an aside: the app's own keys, such as Save, are not taken in side panels)
@@ -194,10 +224,18 @@ class ChartPane {
       this.changed();
     });
 
-    // the width: dragged on the grip, remembered on this computer
+    // the width: dragged on the grip, remembered on this computer (held to what the window has room for, when it is
+    // used and as the window changes: a width saved on a big screen would squeeze the page to nothing on a small one)
     const grip = q<HTMLElement>('.cpane-grip');
-    const w = store.get('chart.paneWidth');
-    if (w) el.style.setProperty('--cpane-w', w);
+    const set = (): void => { if (this.wanted === null) el.style.removeProperty('--cpane-w'); else el.style.setProperty('--cpane-w', `${paneWidth(this.wanted)}px`); };
+    const saved = parseFloat(store.get('chart.paneWidth') ?? '');
+    this.wanted = Number.isFinite(saved) && saved > 0 ? saved : null;
+    set();
+    window.addEventListener('resize', () => {
+      const before = el.style.getPropertyValue('--cpane-w');
+      set();
+      if (el.style.getPropertyValue('--cpane-w') !== before) { this.view?.refresh(); moved(); }
+    });
     grip.addEventListener('pointerdown', (e) => {
       if (this.folded) return;
       e.preventDefault();
@@ -205,7 +243,7 @@ class ChartPane {
       const right = el.getBoundingClientRect().right;
       // (a toolbox at a corner of the drawing follows the pane's edge as it is dragged, and where it ends)
       const tell = movedPerFrame();
-      const move = (ev: PointerEvent) => { el.style.setProperty('--cpane-w', `${Math.round(Math.max(300, Math.min(window.innerWidth * 0.7, right - ev.clientX)))}px`); tell(); };
+      const move = (ev: PointerEvent) => { this.wanted = paneWidth(right - ev.clientX); set(); tell(); };
       const up = () => {
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
         store.set('chart.paneWidth', el.style.getPropertyValue('--cpane-w'));
@@ -216,12 +254,31 @@ class ChartPane {
       grip.addEventListener('pointerup', up);
       grip.addEventListener('pointercancel', up);
     });
-    grip.addEventListener('dblclick', () => { el.style.removeProperty('--cpane-w'); store.set('chart.paneWidth', ''); this.view?.refresh(); moved(); });
+    grip.addEventListener('dblclick', () => { this.wanted = null; set(); store.set('chart.paneWidth', ''); this.view?.refresh(); moved(); });
 
     // a change made on the page (Undo there, or the chart deleted) is picked up on coming back to the pane
     el.addEventListener('pointerenter', () => this.checkPage());
     el.addEventListener('focusin', (e) => { if (!this.body.contains(e.relatedTarget as Node | null)) this.checkPage(); });
     this.settings.addEventListener('focusout', () => setTimeout(() => { if (!this.settings.contains(document.activeElement)) this.paint(); }, 0));
+    // (a box typed in commits as the next control is pressed: the redraw that follows waits for the
+    // release, or the control under the pointer would be replaced and the click lost)
+    let held = 0;
+    const release = () => {
+      if (!this.pressing) return;
+      this.pressing = false;
+      clearTimeout(held);
+      // (after the click itself: its change asks for its own redraw, which this one joins)
+      if (this.paintAfterPress) setTimeout(() => { this.paintAfterPress = false; this.paint(); }, 0);
+    };
+    this.settings.addEventListener('pointerdown', () => {
+      this.pressing = true;
+      // (a list's own pop-up may take the release: never wait past a moment)
+      clearTimeout(held);
+      held = window.setTimeout(release, 600);
+    });
+    this.settings.addEventListener('click', release, true);
+    document.addEventListener('pointerup', release, true);
+    document.addEventListener('pointercancel', release, true);
     el.addEventListener('keydown', (e) => this.keydown(e));
     this.gridEl.addEventListener('paste', (e) => {
       if (!this.view || this.view.editing) return;
@@ -356,8 +413,17 @@ class ChartPane {
   private changed(): void {
     this.paint();
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.flush(), COMMIT_MS);
+    this.timer = window.setTimeout(this.tick, COMMIT_MS);
   }
+
+  /**
+   * The moment after a change: the page's chart follows, unless a cell is being typed in now (the
+   * next one, say), whose typing is not ended for it; then a moment after that.
+   */
+  private tick = (): void => {
+    if (this.view?.editing && this.bind) { this.timer = window.setTimeout(this.tick, COMMIT_MS); return; }
+    this.flush();
+  };
 
   /**
    * Put the pane's chart on the page now (if it changed), the cell being typed in too. `final`:
@@ -435,11 +501,21 @@ class ChartPane {
       this.queued = false;
       const c = this.chart, charts = this.charts;
       if (!c || !charts) return;
+      if (this.pressing) { this.paintAfterPress = true; return; }
       for (const b of this.kinds.querySelectorAll<HTMLButtonElement>('button')) b.setAttribute('aria-checked', String(b.dataset.kind === c.kind));
-      if (this.settings.contains(document.activeElement) && document.activeElement !== this.settings) return;
+      const held = document.activeElement;
+      const inside = held instanceof HTMLElement && held !== this.settings && this.settings.contains(held) ? held : null;
+      // (a box being typed in is never rebuilt: its caret would go; a list, tick box or button is, so what depends on it follows at once)
+      if (inside && takesText(inside)) return;
+      const key = inside ? controlKey(this.settings, inside) : null;
       const top = this.settings.scrollTop;
       this.settings.replaceChildren(...charts.panel(c));
       this.settings.scrollTop = top;
+      // the list or tick box that was changed keeps the keys (found again by its row's name and place)
+      if (key) controlsNamed(this.settings, key.id)[key.nth]?.focus({ preventScroll: true });
+      // (a button that redrew the settings, or a control gone with it: the keys stay in the pane's grid,
+      // not on the page underneath)
+      if (inside && !this.settings.contains(document.activeElement)) this.view?.focus();
     });
   }
 
@@ -485,11 +561,13 @@ class ChartPane {
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];
-        for (let c = R.c1; c <= R.c2; c++) out.push(sheet.cell(r, c)?.input ?? '');
+        for (let c = R.c1; c <= R.c2; c++) out.push(paneCopyText(sheet.cell(r, c)?.input ?? ''));
         rows.push(out.join('\t'));
       }
       // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
-      void navigator.clipboard?.writeText(rows.length ? rows.join('\n') + '\n' : '').catch(() => {});
+      const text = rows.length ? rows.join('\n') + '\n' : '';
+      rememberTabCopy(text);
+      void navigator.clipboard?.writeText(text).catch(() => {});
       if (k === 'x') wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
       return true;
     }
@@ -500,7 +578,9 @@ class ChartPane {
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
-    const rows = parseDelimited(text, 'auto');
+    // (text with no tab may be split at commas or semicolons, pasted from a CSV file say; but text
+    // a Copy here wrote is split at tabs only, so a cell with a comma pastes back as one)
+    const rows = parsePasted(text);
     if (!rows.length) return;
     let width = 0;
     for (const x of rows) width = Math.max(width, x.length);
@@ -546,6 +626,14 @@ export function chartPaneBinding(): ChartBinding | null {
 
 /** The chart's size in points (its pixels at 96 to the inch). */
 export const chartPoints = (c: Chart): { w: number; h: number } => ({ w: c.w / PX_PER_PT, h: c.h / PX_PER_PT });
+
+/**
+ * A cell's text as the Chart Pane's Copy writes it: in double quotes (its own doubled) when it holds
+ * a tab or a line break or starts with a quote, as Excel's copy does, so it pastes back as one cell.
+ */
+export function paneCopyText(t: string): string {
+  return /[\t\n\r]/.test(t) || t.startsWith('"') ? `"${t.replace(/"/g, '""')}"` : t;
+}
 
 /** The cells the Chart Pane's Copy and Cut take: as the sheet's own Copy (copyRange). */
 export const paneCopyRange = copyRange;

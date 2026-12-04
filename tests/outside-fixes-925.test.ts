@@ -182,7 +182,7 @@ describe('Spectrum file names: 1-D experiments and compound numbers', () => {
 });
 
 describe('Spectrum file names: the nucleus', () => {
-  const compound = (nuclei: string[]): SiCompound => ({ kind: 'compound', id: '2h', folder: '2h', sectionId: 's', schemeId: null, data: { id: '2h', values: { nmr: nuclei.map((n) => ({ nucleus: n, text: `${n} NMR (400 MHz, CDCl3)` })) } } });
+  const compound = (nuclei: string[]): SiCompound => ({ kind: 'compound', id: '2h', folder: '2h', sectionId: 's', schemeId: null, data: { id: '2h', fields: [{ key: 'nmr' }], values: { nmr: nuclei.map((n) => ({ nucleus: n, text: `${n} NMR (400 MHz, CDCl3)` })) } } });
   it('a compound number 2h does not override the compound\'s one NMR report of another nucleus', () => {
     expect(nmrNucleus({ file: '2h.pdf', type: 'Other NMR' }, compound(['15N']))).toBe('15N');
     expect(nmrNucleus({ file: '2h_spectrum.pdf', type: 'Other NMR' }, compound(['29Si']))).toBe('29Si');
