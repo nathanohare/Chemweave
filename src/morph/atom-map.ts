@@ -151,6 +151,22 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   /** The key atoms are grouped by (a plain atom with the labels written with it). */
   const z = (k: string): Kind => { const i = info(k); return i?.main ?? i?.key; };
   const same = (x: string, y: string) => samePairing(info(x), info(y));
+  // the product side's atoms kept by what same() compares (an atom's kind, and the atom a label is
+  // written with), so an atom's partners are looked for among those only: many different labels
+  // would otherwise take every atom on one side against every atom on the other
+  const sameKeys = (k: string): string[] => { const i = info(k); return i ? [`k:${i.key}`, `m:${i.main ?? i.key}`] : []; };
+  const orderB = new Map<string, number>();
+  const byKindB = new Map<string, string[]>();
+  for (const y of B.nodes.keys()) {
+    orderB.set(y, orderB.size);
+    for (const t of sameKeys(y)) { const l = byKindB.get(t); if (l) l.push(y); else byKindB.set(t, [y]); }
+  }
+  /** The product-side atoms that same() pairs with x, in drawing order. */
+  const partnersOf = (x: string): string[] => {
+    const out = new Set<string>();
+    for (const t of sameKeys(x)) for (const y of byKindB.get(t) ?? []) if (!out.has(y) && same(x, y)) out.add(y);
+    return [...out].sort((p, q) => orderB.get(p)! - orderB.get(q)!);
+  };
   /**
    * For a group label and a plain atom: how many of the atoms the label's own atom is bonded to in
    * the group are bonded to the plain atom too (2 for MeO2C's carbon and an acid's, none for a
@@ -256,7 +272,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       const count = new Map<Kind, number>();
       // (a kind with a partner on the other side: a Ph label with none there seeds nothing)
       const partner = new Map<Kind, boolean>();
-      const has = (x: string) => { const k = z(x); if (!partner.has(k)) partner.set(k, [...B.nodes.keys()].some((y) => !used.has(y) && same(x, y))); return partner.get(k)!; };
+      const has = (x: string) => { const k = z(x); if (!partner.has(k)) partner.set(k, partnersOf(x).some((y) => !used.has(y))); return partner.get(k)!; };
       for (const x of free) if (has(x)) count.set(z(x), (count.get(z(x)) ?? 0) + 1);
       if (!count.size) continue;
       const rare = Math.min(...count.values());
@@ -265,7 +281,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       // seed pairs to try: all of them, in drawing order, when there are few; for a big structure the
       // likeliest first (the animation's pair, then atoms most alike), as many as time allows
       let tries: [string, string][] = [];
-      for (const x of seeds) for (const y of B.nodes.keys()) if (!used.has(y) && same(x, y)) tries.push([x, y]);
+      for (const x of seeds) for (const y of partnersOf(x)) if (!used.has(y)) tries.push([x, y]);
       const budget = Math.max(400, Math.floor(TRIAL_BUDGET / (A.nodes.size + B.nodes.size)));
       const pruned = tries.length > budget;
       if (pruned) {
@@ -375,13 +391,40 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   };
   besides();
   // an atom left over on each side with no other partner there: those two
+  // (each side's atoms kept by what loose() compares, so an atom is held against those alike only,
+  // not every atom left over: many different labels left over would otherwise take free A × free B)
   const fa = [...A.nodes.keys()].filter((k) => !m.has(k)), fb = [...B.nodes.keys()].filter((k) => !used.has(k));
+  const keysOf = (k: string): string[] => {
+    const i = info(k);
+    if (!i) return [];
+    const out = [`k:${i.key}`, `m:${i.main ?? i.key}`];
+    if (i.skeleton) out.push(`s:${i.skeleton}`);
+    return out;
+  };
+  const bucket = (atoms: string[]) => {
+    const by = new Map<string, string[]>();
+    for (const k of atoms) for (const t of keysOf(k)) { const l = by.get(t); if (l) l.push(k); else by.set(t, [k]); }
+    return by;
+  };
+  const byA = bucket(fa), byB = bucket(fb);
+  /** The one atom in `by` that is still free (`ok`) and loose() with x; null for none or several. */
+  const onlyOne = (by: Map<string, string[]>, x: string, ok: (k: string) => boolean, side: 'a' | 'b'): string | null => {
+    let hit: string | null = null;
+    for (const t of keysOf(x)) {
+      for (const k of by.get(t) ?? []) {
+        if (k === hit || !ok(k) || !(side === 'b' ? loose(x, k) : loose(k, x))) continue;
+        if (hit !== null) return null;
+        hit = k;
+      }
+    }
+    return hit;
+  };
   for (const x of fa) {
-    const ys = fb.filter((y) => !used.has(y) && loose(x, y));
-    if (ys.length !== 1 || fa.filter((k) => !m.has(k) && loose(k, ys[0])).length !== 1) continue;
-    m.set(x, ys[0]);
-    used.add(ys[0]);
-    owner.set(ys[0], x);
+    const y = onlyOne(byB, x, (k) => !used.has(k), 'b');
+    if (y === null || onlyOne(byA, y, (k) => !m.has(k), 'a') !== x) continue;
+    m.set(x, y);
+    used.add(y);
+    owner.set(y, x);
   }
   // a structure left whole on one side that is a group label left over on the other (benzene,
   // acylated, as the second Ph of benzophenone): its atom that the label's bonds would meet
