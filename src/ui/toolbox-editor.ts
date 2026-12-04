@@ -57,7 +57,7 @@ export class ToolboxEditor {
 
   constructor(private hooks: ToolboxEditorHooks) {}
 
-  /** Open the window at a toolbox (My Toolbox unless one is named). */
+  /** Open the window at a toolbox (Custom Toolbox unless one is named). */
   open(id?: string): void {
     const st = this.hooks.get();
     if (id && boxIds(st).includes(id)) this.box = id;

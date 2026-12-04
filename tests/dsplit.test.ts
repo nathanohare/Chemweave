@@ -394,7 +394,7 @@ describe('ion parsing', () => {
     const { body } = onPage(setDSplit(newDSplit(), { ion: 'Zn' }));
     const inp = [...body.querySelectorAll('.style-row')].find((r) => r.firstElementChild?.firstChild?.textContent === 'Metal Ion')!.querySelector('input')!;
     expect(inp.classList.contains('unread')).toBe(true);
-    expect(inp.title).toContain('Not read');
+    expect(inp.title).toContain('Not recognized');
     const ok = onPage().body;
     expect(ok.querySelector('input.unread')).toBeNull();
   });

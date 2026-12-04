@@ -280,7 +280,7 @@ export class ShowInk {
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'Pointer tools');
     const tools: [InkTool | 'erase-all', string, string][] = [
-      ['arrow', '➚', 'Arrow: clicks go on through the show (Ctrl+A)'],
+      ['arrow', '➚', 'Arrow: clicks advance through the show (Ctrl+A)'],
       ['laser', '◉', 'Laser pointer: a red dot that follows the mouse (Ctrl+L)'],
       ['pen', '✎', 'Pen: draw on the slide (Ctrl+P)'],
       ['highlighter', '▮', 'Highlighter: mark the slide (Ctrl+I)'],

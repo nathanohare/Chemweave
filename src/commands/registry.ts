@@ -22,7 +22,7 @@ export type MenuEntry = CommandDef | '-' | { submenu: string; modes?: string; it
 const REFERENCE_MANAGER: CommandDef = { id: 'references', label: 'Reference Manager…', title: 'Manage your reference library (collections, tags, PDFs, Zotero) and the references in every open file, and copy references between them' };
 
 /** Picture Format…: in Picture Tools, and on its own in a document. */
-const PICTURE_FORMAT: CommandDef = { id: 'picture-format', label: 'Picture Format…', title: 'Brightness, contrast, sharpen, recolor, transparency, Remove Background, crop to a shape or proportions' };
+const PICTURE_FORMAT: CommandDef = { id: 'picture-format', label: 'Picture Format…', title: 'Brightness, contrast, sharpen, recolor, transparency, Remove Background, crop to a shape or aspect ratio' };
 
 /** Insert. */
 export const INSERT_MENU: MenuEntry[] = [
@@ -31,7 +31,7 @@ export const INSERT_MENU: MenuEntry[] = [
   { id: 'name-to-structure', label: 'Structure from Name or SMILES…', title: 'A structure from its name or SMILES: in the drawing, in the text at the cursor, or in the selected cell' },
   { id: 'sequence-to-structure', label: 'Structure from Sequence…', modes: 'drawing slides design', title: 'Draw a peptide from its sequence: one-letter (GLYP; lowercase for D) or three-letter codes (Boc-Ala-D-Phe-OMe), with the end groups you choose' },
   { id: 'insert-compound', label: 'Compound from Library…', title: 'Insert a compound from your Compound Library: in a drawing or slide with its number, in text at the cursor, or in the selected cell' },
-  { id: 'insert-structure', label: 'Structure', modes: 'document', title: 'Draw a structure or scheme to put in the text at the cursor' },
+  { id: 'insert-structure', label: 'Structure', modes: 'document', title: 'Draw a structure or scheme to insert at the cursor' },
   { id: 'draw-structure', label: 'Structure in Cell', modes: 'sheet' },
   { id: 'property-column', label: 'Property Columns…', modes: 'sheet' },
   { id: 'isotope-pattern', label: 'Isotope Pattern…', modes: 'sheet' },
@@ -42,8 +42,8 @@ export const INSERT_MENU: MenuEntry[] = [
     { id: 'duplicate-slide', label: 'Duplicate Slide', modes: 'slides' },
     '-',
     { id: 'reuse-slides', label: 'Reuse Slides…', modes: 'slides', title: 'Slides from another PowerPoint file: see them all, choose the ones you want' },
-    { id: 'insert-slide-zoom', label: 'Slide Zoom…', modes: 'slides', title: 'Pictures of other slides that zoom into them in the slide show' },
-    { id: 'insert-summary-zoom', label: 'Summary Zoom…', modes: 'slides', title: 'A slide of zooms, one for each part of the talk' },
+    { id: 'insert-slide-zoom', label: 'Slide Zoom…', modes: 'slides', title: 'Insert slide thumbnails that zoom into those slides during the slide show' },
+    { id: 'insert-summary-zoom', label: 'Summary Zoom…', modes: 'slides', title: 'Create a summary slide with zooms for each section of the presentation' },
     '-',
     { id: 'header-footer', label: 'Header & Footer…', modes: 'slides', title: 'The date, slide number and footer on the slides, and the header and footer of notes pages and handouts' },
   ] },
@@ -69,7 +69,7 @@ export const INSERT_MENU: MenuEntry[] = [
   { id: 'insert-cells', label: 'Rows or Columns', modes: 'sheet' },
   { id: 'insert-sheet', label: 'Worksheet', modes: 'sheet' },
   '-',
-  { id: 'insert-table', label: 'Table…', modes: 'drawing slides design document', title: 'A table in the ACS style; or paste cells from Excel or a sheet' },
+  { id: 'insert-table', label: 'Table…', modes: 'drawing slides design document', title: 'Insert an ACS-style table, or paste cells from Excel or a spreadsheet' },
   { submenu: 'Tables', modes: 'sheet', items: [
     { id: 'insert-pivot', label: 'PivotTable…', modes: 'sheet' },
     { id: 'reagent-table', label: 'New Reagent Table', modes: 'sheet' },
@@ -79,7 +79,7 @@ export const INSERT_MENU: MenuEntry[] = [
   // a document has no Crop Picture, so Picture Format… is straight in the menu there, not alone in Picture Tools
   { ...PICTURE_FORMAT, modes: 'document' },
   { submenu: 'Picture Tools', modes: 'drawing slides design', items: [
-    { id: 'crop', label: 'Crop Picture', modes: 'drawing slides design', title: 'Cut the edges off the selected picture' },
+    { id: 'crop', label: 'Crop Picture', modes: 'drawing slides design', title: 'Crop the edges of the selected picture' },
     { ...PICTURE_FORMAT, modes: 'drawing slides design' },
   ] },
   { submenu: 'Illustrations', modes: 'drawing slides design document', items: [
@@ -102,7 +102,7 @@ export const INSERT_MENU: MenuEntry[] = [
   ] },
   { submenu: 'Media', modes: 'slides', items: [
     { id: 'insert-video', label: 'Video…', modes: 'slides', title: 'A video from a file that plays in the slide show and in PowerPoint' },
-    { id: 'insert-audio', label: 'Audio…', modes: 'slides', title: 'A sound from a file that plays in the slide show and in PowerPoint' },
+    { id: 'insert-audio', label: 'Audio…', modes: 'slides', title: 'Insert an audio file that plays in the slide show and in PowerPoint' },
   ] },
   '-',
   { id: 'text-box', label: 'Text Box', modes: 'drawing slides design' },
@@ -130,7 +130,7 @@ export const INSERT_MENU: MenuEntry[] = [
     '-',
     { id: 'insert-caption', label: 'Caption…', modes: 'document', title: 'A numbered caption: Figure 1, Scheme 2, Table S1…' },
     { id: 'cross-reference', label: 'Cross-reference…', modes: 'document', title: '"Figure 2" in the text, which follows the caption\'s number' },
-    { id: 'compound-number', label: 'Compound Number…', modes: 'document', title: 'A bold compound number that renumbers itself' },
+    { id: 'compound-number', label: 'Compound Number…', modes: 'document', title: 'A bold compound number that renumbers automatically' },
     '-',
     { ...REFERENCE_MANAGER, modes: 'drawing slides design document' },
   ] },

@@ -552,7 +552,7 @@ export class SmartPane {
       ? 'Each card holds a species in the cycle and the step leaving it. Click any collapsed card to expand and edit it, drag a handle to reorder, or drag any species on the page and the arrows follow automatically.'
       : 'Each card holds a species in the scheme and the step leaving it. Click any collapsed card to expand and edit it (Enter advances or appends at the end), drag a handle to reorder, or drag any species on the page and the arrows follow automatically.';
     if (data.free) {
-      const why = read.chain ? 'Laid out by hand. Choose a topology or click Tidy to arrange it again.' : 'This branching scheme keeps its drawn positions while arrows follow automatically.';
+      const why = read.chain ? 'Laid out manually. Choose a topology or click Tidy to arrange it again.' : 'This branching scheme keeps its drawn positions while arrows follow automatically.';
       help = `${why}\n\n${help}`;
     }
 
@@ -863,7 +863,6 @@ export class SmartPane {
 
     const list = document.createElement('ol');
     list.className = 'sp-list sp-cards';
-
     const runs = net ? [...net.loops.map((lp) => lp.own), ...net.tails.map((t) => t.slots)] : tree ? tree.runs.map((r) => r.slots) : [];
     const canDrop = (from: number, to: number) => (!net && !tree) || runs.some((r) => r.includes(from) && r.includes(to));
     this.beside = (k, d) => {

@@ -230,7 +230,7 @@ describe('the cover page (F962, F963)', () => {
 
   it('a double click on an author’s ✕ takes off that author only (F963)', async () => {
     const { page, p } = await front();
-    const rm = page.el.querySelector<HTMLButtonElement>('.si-front-author .si-mini[title="Take this author off"]')!;
+    const rm = page.el.querySelector<HTMLButtonElement>('.si-front-author .si-mini[title="Remove this author"]')!;
     rm.click();
     rm.click();
     await page.settled();

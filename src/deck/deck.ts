@@ -209,6 +209,8 @@ export interface Master {
   titleSlide?: { background: string; titleColor: string; textColor: string; footerColor?: string; fill?: Background };
   /** The template's name, when one was used (Design > Templates). */
   template?: string;
+  /** Whether the template came from Custom Themes. Older files carry only its name. */
+  templateCustom?: boolean;
   /** Layouts changed or made in the slide master: built-in ones (by their own ids) as edited, then new ones in the order shown. */
   layouts?: LayoutDef[];
   /** A PowerPoint template's own artwork and theme, kept from the file the deck was opened from (see TemplateArt). */
@@ -2782,7 +2784,7 @@ export class Deck {
     if (!have) cur.list.push(structuredClone(ref));
     const refs = on ? (s.refs?.includes(id) ? [...s.refs] : [...(s.refs ?? []), id]) : (s.refs ?? []).filter((x) => x !== id);
     const look = numbered && refLook(cur, s.refLook).numbering === 'none' ? { ...(s.refLook ?? {}), numbering: 'slide' as const } : s.refLook;
-    this.setRefState(cur, new Map([[s.id, { refs, refLook: look, refList: s.refList, zotero: s.zotero }]]), on ? 'Show Reference on Slide' : 'Take Reference off Slide');
+    this.setRefState(cur, new Map([[s.id, { refs, refLook: look, refList: s.refList, zotero: s.zotero }]]), on ? 'Show Reference on Slide' : 'Remove Reference from Slide');
     return id;
   }
 

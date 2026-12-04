@@ -4,7 +4,10 @@
 
 /** The tip on screen: `pinned` when clicked (stays until a click elsewhere or Escape). */
 let open: { icon: HTMLElement; pop: HTMLElement; pinned: boolean } | null = null;
+let anchorObserver: MutationObserver | undefined;
 let showTimer = 0;
+/** The "i" whose tip `showTimer` will show. */
+let showing: HTMLElement | null = null;
 let hideTimer = 0;
 
 /** How long the pointer rests on an "i" before its tip shows, and lingers after leaving. */
@@ -15,16 +18,31 @@ function clearTimers(): void {
   clearTimeout(showTimer);
   clearTimeout(hideTimer);
   showTimer = hideTimer = 0;
+  showing = null;
 }
+
+/** Whether the "i" is still on screen: not removed, hidden, or inside a panel folded away by CSS. */
+// (inert: shut behind the File view; visibility hidden counts too, as on the ribbon behind File)
+const anchorShown = (icon: HTMLElement): boolean =>
+  icon.isConnected && !icon.closest('[hidden], [inert]')
+  && (typeof icon.checkVisibility !== 'function' || icon.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true } as CheckVisibilityOptions));
 
 export function closeTip(): void {
   clearTimers();
   if (!open) return;
+  anchorObserver?.disconnect();
+  anchorObserver = undefined;
   open.pop.remove();
   open.icon.setAttribute('aria-expanded', 'false');
   open = null;
   document.removeEventListener('pointerdown', outside, true);
   document.removeEventListener('keydown', onKey, true);
+}
+
+/** Hide `el`, closing its "i" tip if one is open (a keyboard shortcut can hide it with no click elsewhere). */
+export function hideWithTips(el: HTMLElement): void {
+  if ((open && el.contains(open.icon)) || (showing && el.contains(showing))) closeTip();
+  el.hidden = true;
 }
 
 function outside(e: Event): void {
@@ -33,6 +51,8 @@ function outside(e: Event): void {
 
 function onKey(e: KeyboardEvent): void {
   if (e.key === 'Escape' && open) {
+    // (a tip whose "i" has gone lets the key through to whatever is on screen now)
+    if (!anchorShown(open.icon)) { closeTip(); return; }
     e.stopPropagation();
     e.preventDefault();
     closeTip();
@@ -49,7 +69,8 @@ function placeTip(icon: HTMLElement, pinned: boolean): void {
   pop.addEventListener('pointerenter', () => clearTimeout(hideTimer));
   pop.addEventListener('pointerleave', () => hideSoon(icon));
   // inside the open dialog (a modal's top layer hides anything outside it), else on the page
-  (icon.closest('dialog') ?? document.body).append(pop);
+  const host = icon.closest('dialog') ?? document.body;
+  host.append(pop);
   const r = icon.getBoundingClientRect();
   const w = Math.min(320, window.innerWidth - 16);
   pop.style.maxWidth = `${w}px`;
@@ -60,6 +81,10 @@ function placeTip(icon: HTMLElement, pinned: boolean): void {
   pop.style.top = `${below ? r.bottom + 6 : Math.max(8, r.top - 6 - pr.height)}px`;
   icon.setAttribute('aria-expanded', 'true');
   open = { icon, pop, pinned };
+  // the tip goes when its "i" does: a section switched, a panel closed or folded, a window closed
+  anchorObserver = new MutationObserver(() => { if (!anchorShown(icon)) closeTip(); });
+  // (the whole page: a window removed without closing takes its "i" with it)
+  anchorObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'inert', 'class', 'style', 'open'] });
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', onKey, true);
 }
@@ -83,11 +108,15 @@ function showSoon(icon: HTMLElement, delay: number): void {
   if (open?.icon === icon) return;
   if (open?.pinned) return; // a pinned tip stays until dismissed
   clearTimeout(showTimer);
-  showTimer = window.setTimeout(() => placeTip(icon, false), delay);
+  showing = icon;
+  showTimer = window.setTimeout(() => {
+    if (anchorShown(icon)) placeTip(icon, false);
+  }, delay);
 }
 
 function hideSoon(icon: HTMLElement): void {
   clearTimeout(showTimer);
+  showing = null;
   if (open?.icon !== icon || open.pinned) return;
   clearTimeout(hideTimer);
   hideTimer = window.setTimeout(closeTip, HOVER_HIDE_MS);

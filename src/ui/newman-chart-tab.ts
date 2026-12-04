@@ -44,7 +44,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
   page.innerHTML = `<div class="dlg-periph-bar np-chart-periph">
       <label class="ask-row"><span>Torsion between</span><select name="pair"></select></label>
       <label class="ask-row"><span>Step</span><select name="step"><option value="5">5°</option><option value="10">10°</option><option value="15">15°</option><option value="30">30° (quick)</option></select></label>
-      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="xtb">GFN2-xTB at those shapes (your xtb)</option></select></label>
+      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="xtb">GFN2-xTB single-point (local xtb)</option></select></label>
       <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
       <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="120" step="any" aria-label="Width" /> × <input name="h" type="number" min="50" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
     </div>

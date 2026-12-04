@@ -5,7 +5,7 @@
 
 import { Doc, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
-import { isElementList } from './labels';
+import { anyGroupNames, isElementList } from './labels';
 import { elementNumber } from './elements';
 import { ruleHydrogens } from './hydrogen-count';
 import { structureBox } from '../editor/attached';
@@ -27,6 +27,24 @@ export type GenericSite =
    * is not offered.
    */
   | { kind: 'position'; point: number; bond: number; sub: number; ring: number[]; hydrogens: number[]; order: number };
+
+/**
+ * The R groups (R1, R2, X, Ar…) written in a structure's labels, alone or inside longer ones (OR1),
+ * and its element lists of two or more elements ([Cl, Br, I], as Expand Generic Structure takes
+ * them; [Pd] is one metal): what makes a structure stand for several compounds, with no formula or
+ * mass of its own (the Analysis panel, Attach Descriptors, the Stoichiometry Table).
+ */
+export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
+  const ids = new Set(atomIds);
+  const groups = new Set<string>();
+  for (const id of ids) {
+    const a = doc.atoms.get(id);
+    // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
+    if (a) for (const t of anyGroupNames(a)) groups.add(t);
+  }
+  const lists = new Set(genericSites(doc, ids).flatMap((s) => (s.kind === 'list' ? [s.label] : [])));
+  return [...[...groups].sort((p, q) => p.localeCompare(q, undefined, { numeric: true })), ...[...lists].sort()];
+}
 
 /** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). */
 export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[] {
