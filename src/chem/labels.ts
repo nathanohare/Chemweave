@@ -178,7 +178,7 @@ function putNicknames(more: Record<string, string>, fromFile: boolean): { added:
   for (const [name, smi] of Object.entries(more)) {
     if (!name || BUILT_IN.has(name) || typeof smi !== 'string' || !smi) continue;
     if (fromFile && name in NICKNAMES && !FROM_FILE.has(name)) {
-      if (NICKNAMES[name] !== smi) kept.push(name);
+      if (!sameNicknameSmiles(NICKNAMES[name], smi)) kept.push(name);
       continue;
     }
     if (fromFile) FROM_FILE.add(name); else FROM_FILE.delete(name);
@@ -999,6 +999,142 @@ export function kekulize(g: MiniGraph): MiniBond[] {
   if (!solve(0)) return g.bonds;
   const doubles = new Set(mate.values());
   return g.bonds.map((b, i) => (b.order === 1.5 ? { ...b, order: doubles.has(i) ? 2 : 1 } : b));
+}
+
+/**
+ * Every Kekulé structure of a small graph, up to `limit`: its aromatic (1.5) bonds made
+ * alternating as kekulize does, then each other way the double bonds of its rings can sit
+ * (o-tolyl's two benzene structures, naphthalene's three). With `attachment`, that atom also has
+ * one bond out of the group (an N-bonded pyrrole's N takes no double bond). Just the bonds as
+ * they are when there is nothing to move.
+ */
+export function kekuleForms(g: MiniGraph, attachment?: number, limit = 64): MiniBond[][] {
+  const n = g.atoms.length;
+  const out = attachment !== undefined && attachment < n;
+  const withOut: MiniGraph = out ? { atoms: [...g.atoms, { z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [...g.bonds, { a: attachment!, b: n, order: 1 }] } : g;
+  let start = kekulize(withOut);
+  if (out) start = start.slice(0, g.bonds.length);
+  if (start.some((b) => b.order === 1.5)) return [start];
+  // bonds in a ring: their ends are still joined without them
+  const joined = (skip: number, from: number, to: number): boolean => {
+    const seen = new Set([from]);
+    const todo = [from];
+    while (todo.length) {
+      const x = todo.pop()!;
+      if (x === to) return true;
+      start.forEach((b, i) => {
+        if (i === skip) return;
+        const y = b.a === x ? b.b : b.b === x ? b.a : -1;
+        if (y >= 0 && !seen.has(y)) { seen.add(y); todo.push(y); }
+      });
+    }
+    return false;
+  };
+  const ring = start.map((b, i) => (b.order === 1 || b.order === 2) && joined(i, b.a, b.b));
+  // atoms whose one double bond is in a ring can move it round the ring
+  const doubles = Array<number>(n).fill(0);
+  const other = Array<boolean>(n).fill(false);
+  start.forEach((b, i) => {
+    if (b.order !== 2) { if (b.order !== 1) { other[b.a] = true; other[b.b] = true; } return; }
+    doubles[b.a]++; doubles[b.b]++;
+    if (!ring[i]) { other[b.a] = true; other[b.b] = true; }
+  });
+  const movable = g.atoms.map((_, i) => doubles[i] === 1 && !other[i]);
+  const usable = start.map((b, i) => ring[i] && movable[b.a] && movable[b.b]);
+  if (!usable.some((u) => u)) return [start];
+  const atoms = movable.map((m, i) => (m ? i : -1)).filter((i) => i >= 0);
+  const mate = new Map<number, number>();
+  const forms: MiniBond[][] = [];
+  let steps = 0;
+  const solve = (k: number): void => {
+    if (forms.length >= limit || ++steps > 20000) return;
+    if (k === atoms.length) {
+      const set = new Set(mate.values());
+      forms.push(start.map((b, i) => (usable[i] ? { ...b, order: set.has(i) ? 2 : 1 } : b)));
+      return;
+    }
+    const x = atoms[k];
+    if (mate.has(x)) { solve(k + 1); return; }
+    start.forEach((b, bi) => {
+      if (!usable[bi]) return;
+      const y = b.a === x ? b.b : b.b === x ? b.a : -1;
+      if (y < 0 || mate.has(y)) return;
+      mate.set(x, bi); mate.set(y, bi);
+      solve(k + 1);
+      mate.delete(x); mate.delete(y);
+    });
+  };
+  solve(0);
+  return forms.length ? forms : [start];
+}
+
+/** Whether the graphs match, with atom 0 of `a` fixed to `attachment` in `b` when given. */
+/** With `forms`, the Kekulé structures of `a` to try (kekuleForms by default). */
+export function sameGroupGraph(a: MiniGraph, b: MiniGraph, attachment?: number, forms?: MiniBond[][]): boolean {
+  const count = a.atoms.length;
+  if (!count || count > MAX_LABEL_ATOMS || count !== b.atoms.length || a.bonds.length !== b.bonds.length) return false;
+  const adjacency = (bonds: MiniBond[]) => {
+    const edges = Array.from({ length: count }, () => new Map<number, number>());
+    for (const { a, b, order } of bonds) {
+      if (!edges[a] || !edges[b] || a === b || edges[a].has(b)) return null;
+      edges[a].set(b, order);
+      edges[b].set(a, order);
+    }
+    return edges;
+  };
+  const keys = (g: MiniGraph, edges: Map<number, number>[], head?: number) => g.atoms.map((at, i) =>
+    `${i === head}:${at.dummy ? '*' : at.z}:${at.charge}:${at.iso ?? 0}:${at.hCount ?? '?'}:${[...edges[i].values()].sort().join(',')}`);
+  const matches = (ab: MiniBond[], bb: MiniBond[]): boolean => {
+    const left = adjacency(ab), right = adjacency(bb);
+    if (!left || !right) return false;
+    const buckets = new Map<string, number[]>();
+    keys(b, right, attachment).forEach((key, i) => {
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(i);
+      else buckets.set(key, [i]);
+    });
+    const choices = keys(a, left, attachment === undefined ? undefined : 0).map((key) => buckets.get(key) ?? []);
+    if (choices.some((c) => !c.length)) return false;
+    const order = choices.map((_, i) => i).sort((u, v) => choices[u].length - choices[v].length || left[v].size - left[u].size);
+    const paired = Array<number>(count).fill(-1);
+    const taken = Array<boolean>(count).fill(false);
+    let tried = 0;
+    const walk = (depth: number): boolean => {
+      if (depth === count) return true;
+      const u = order[depth];
+      for (const v of choices[u]) {
+        if (taken[v]) continue;
+        if (++tried > 20000) return false;
+        const agrees = [...left[u]].every(([n, bond]) => paired[n] < 0 || right[v].get(paired[n]) === bond);
+        if (!agrees) continue;
+        paired[u] = v;
+        taken[v] = true;
+        if (walk(depth + 1)) return true;
+        paired[u] = -1;
+        taken[v] = false;
+      }
+      return false;
+    };
+    return walk(0);
+  };
+  if (matches(a.bonds, b.bonds)) return true;
+  // (one Kekulé structure of b against each of a's: a ring can be drawn with its double bonds either way round)
+  const bk = kekuleForms(b, attachment, 1)[0];
+  return (forms ?? kekuleForms(a, attachment === undefined ? undefined : 0)).some((ak) => matches(ak, bk));
+}
+
+/** Nickname SMILES are rooted at their first atom, where they bond to the drawing. */
+function sameNicknameSmiles(a: string, b: string): boolean {
+  if (a === b) return true;
+  // The abbreviation reader does not retain stereo directions.
+  if (/[@\/\\]/.test(a) || /[@\/\\]/.test(b)) return false;
+  const graph = (smi: string): MiniGraph => {
+    const g = parseSmiles(smi);
+    const used = g.atoms.map((_, i) => i === 0 ? 1 : 0);
+    for (const { a, b, order } of kekuleForms(g, 0, 1)[0]) { used[a] += order; used[b] += order; }
+    return { ...g, atoms: g.atoms.map((at, i) => ({ ...at, hCount: at.hCount ?? implicitHydrogens(at.z, used[i], at.charge) })) };
+  };
+  return sameGroupGraph(graph(a), graph(b), 0);
 }
 
 const nickCache = new Map<string, MiniGraph>();

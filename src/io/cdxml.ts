@@ -2621,9 +2621,13 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
       // fall back to the PNG
     }
   }
-  const hexBytes = (name: string): Uint8Array | null => {
+  const hexBytes = (name: string, compressed = false): Uint8Array | null => {
     const hex = el.getAttribute(name);
     if (!hex || hex.length < 48 || !/^[0-9a-f]+$/i.test(hex.slice(0, 64))) return null;
+    if (compressed && budget.left <= 0) {
+      budget.over++;
+      return null;
+    }
     // (by character codes: a big picture is megabytes of hex)
     const bytes = new Uint8Array(hex.length >> 1);
     for (let i = 0, j = 0; i < bytes.length; i++, j += 2) bytes[i] = (HEX[hex.charCodeAt(j)] << 4) | HEX[hex.charCodeAt(j + 1)];
@@ -2632,19 +2636,20 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
   const picture = (bytes: Uint8Array, mime: string) => ({ src: dataUrl(bytes, mime), px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop });
   // a Windows metafile with lines and text (a chart or spectrum) is sharper than ChemDraw's PNG copy of it
   const unpack = (name: string): Uint8Array | null => {
-    const packed = hexBytes(name);
+    const packed = hexBytes(name, true);
     if (!packed) return null;
     // capped: a small compressed attribute can unpack to gigabytes on the UI thread, and many of
     // them together are kept to the file's budget
     return inflateCapped(packed, { budget });
   };
-  // (the enhanced metafile first: the Windows metafile is unpacked only when there is none, as it
-  // is only read for the enhanced one inside it; a picture past the budget counts once)
+  // Try the enhanced metafile first. After a picture exceeds the shared budget, only look for
+  // uncompressed copies of that picture.
   const over = budget.over;
-  const wmfOf = () => hexBytes('WindowsMetafile') ?? unpack('CompressedWindowsMetafile');
   let emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile');
-  if (!emf) { const wmf = wmfOf(); emf = wmf ? emfInWmf(wmf) : null; }
-  if (budget.over > over) budget.over = over + 1;
+  if (!emf) {
+    const wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
+    emf = wmf ? emfInWmf(wmf) : null;
+  }
   const drawn = emf ? emfToSvg(emf) : null;
   if (emf && drawn && drawn.vectors > 0) return picture(emf, 'image/x-emf');
   for (const [name, mime] of [['PNG', 'image/png'], ['JPEG', 'image/jpeg'], ['GIF', 'image/gif'], ['BMP', 'image/bmp']]) {

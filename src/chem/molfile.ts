@@ -570,7 +570,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     let g: MiniGraph | null = null;
     // a label on its own, with no bonds (N, OMe, NH3 typed with the Text tool): what is written,
     // as a text box set to Chemical reads it, with no hydrogens the label doesn't show
-    const lone = a.label && !a.charge && !a.isotope && !a.radical && !doc.adj.get(id)?.length ? readSpecies(a.label, { fragments: true }) : null;
+    // (a label that keeps its own group from a file is written as that group, not as the label reads here)
+    const lone = a.label && !a.group && !a.charge && !a.isotope && !a.radical && !doc.adj.get(id)?.length ? readSpecies(a.label, { fragments: true }) : null;
     if (lone && !lone.expected && !lone.graph.atoms.some((ga) => ga.dummy)) {
       attach.set(id, atoms.length);
       pushWritten(lone.graph, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);

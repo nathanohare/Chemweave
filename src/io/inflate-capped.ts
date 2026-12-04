@@ -30,6 +30,10 @@ const SLICE = 1024;
 export function inflateCapped(data: Uint8Array, opts: { raw?: boolean; most?: number; budget?: UnpackBudget } = {}): Uint8Array | null {
   const own = opts.most ?? MOST_UNPACKED;
   const budget = opts.budget;
+  if (budget && budget.left <= 0) {
+    budget.over++;
+    return null;
+  }
   const most = budget ? Math.max(0, Math.min(own, budget.left)) : own;
   const made = { bytes: 0 };
   const out = inflateUpTo(data, most, !!opts.raw, made);
