@@ -1750,8 +1750,9 @@ function leadingGroupsFirst(items: Item[]): Item[] | null {
     && isArylItem(lead)) return null;
   // (a single Cl, Br or F makes its one bond and ends there: wrapped as a group so that the groups
   // after it, and the hydrogens, hang off the atom (ClPPh2, ClNH2, ClOH), not off the halogen)
+  // (a bracketed group written before the atom is joined to it by the end written next to it)
   const front = items.slice(0, k).map((it): Item => {
-    if (!('tok' in it)) return it;
+    if (!('tok' in it)) return 'group' in it && !it.hang ? { ...it, rev: true } : it;
     const t = it.tok;
     return t.kind === 'el' && Math.max(1, t.count) === 1 && !t.charge ? { group: [it], count: 1, charge: '', hang: true } : it;
   });

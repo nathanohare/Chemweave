@@ -148,6 +148,9 @@ describe('a label read backwards with bracketed groups (chemweavecoordinators #6
     expect(shape('(MeO)3Si')).toEqual({ first: 14, bonds: ['6-8', '6-8', '6-8', '8-14', '8-14', '8-14'] });
     expect(shape('(MeO)3Si')).toEqual(shape('Si(OMe)3'));
     expect(shape('(CH3O)3Si')).toEqual(shape('Si(OMe)3'));
+    // (and as a whole label with no bond, (MeO)3SiH, read from its Si)
+    const g = labelGraph('(MeO)3SiH', 0)!;
+    expect(g.bonds.filter((b) => [g.atoms[b.a].z, g.atoms[b.b].z].sort().join('-') === '14-6').length).toBe(0);
   });
   it('does the same for (EtO)3Si, (MeO)2CH and (MeOCH2)2N', () => {
     expect(shape('(EtO)3Si')).toEqual(shape('Si(OEt)3'));
