@@ -148,13 +148,18 @@ export const fieldKeys = (c: SiCompound): string[] => fieldsOf(c).map((e) => e.k
  */
 export const removedFieldsOf = (c: SiCompound): FieldEntry[] => {
   const own = c.data.removed_fields;
-  return Array.isArray(own) ? (own.filter((e) => isObj(e) && typeof e.key === 'string' && !!e.key) as FieldEntry[]) : [];
+  if (!Array.isArray(own)) return [];
+  // (each field once, and never Notes or the Structure, which stay on every page)
+  const seen = new Set<string>(['notes', 'structure']);
+  return own.filter((e): e is FieldEntry => isObj(e) && typeof e.key === 'string' && !!e.key && !seen.has(e.key) && !!seen.add(e.key));
 };
 /** The compound's name ("" when it has none). */
 export const compoundName = (c: SiCompound): string => {
   const n = valuesOf(c).name;
   return isObj(n) ? partText(n.text).trim() : '';
 };
+/** The name the SI prints: none while the Name field is taken off the page on purpose (the name itself is kept). */
+export const printedName = (c: SiCompound): string => (!fieldKeys(c).includes('name') && removedFieldsOf(c).some((e) => e.key === 'name') ? '' : compoundName(c));
 export const idOverride = (c: SiCompound): string => str(c.data.id_override).trim() || (typeof c.data.id_override === 'number' ? String(c.data.id_override) : '');
 /** A section's ID table, as text. */
 export const idTableOf = (s: SiSection): string[] => {
@@ -1516,11 +1521,12 @@ export class SiProject {
   async removeField(c: SiCompound, key: string): Promise<void> {
     this.checkWritable();
     const entry = fieldsOf(c).find((e) => e.key === key);
-    const def = fieldDef(entry ?? { key });
+    if (!entry) return;
+    const def = fieldDef(entry);
     if (def && def.removable === false) throw new SiProjectError(`The ${def.label} field can't be removed.`);
     if (def?.kind === 'structure') throw new SiProjectError('The Structure can’t be removed from a compound page.');
     c.data.fields = fieldsOf(c).filter((e) => e.key !== key);
-    if (entry && !removedFieldsOf(c).some((e) => e.key === key)) {
+    if (!removedFieldsOf(c).some((e) => e.key === key)) {
       const kept: FieldEntry = { key };
       if (entry.custom) kept.custom = cloneJson(entry.custom) as FieldEntry['custom'];
       c.data.removed_fields = [...removedFieldsOf(c), kept];
@@ -1672,8 +1678,10 @@ export class SiProject {
       for (const s of list) {
         for (const a of kept.get(`s:${s.id}`) ?? []) add(a, this.flagFile.notes[a] ?? null);
         for (const c of s.type === 'data' ? compoundsOf(s) : []) {
-          for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r) add(compoundAnchor(c.id, key), r); }
-          for (const a of kept.get(`c:${c.id}`) ?? []) add(a, this.flagFile.notes[a] ?? null);
+          // (the flags of a field taken off the page on purpose are set aside with it: not counted, nor printed as comments, until it is added back)
+          const off = new Set(removedFieldsOf(c).map((e) => e.key).filter((k) => !fieldKeys(c).includes(k)));
+          for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r && !off.has(key)) add(compoundAnchor(c.id, key), r); }
+          for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && at.kind === 'compound' && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
         }
         walk(s.children);
       }

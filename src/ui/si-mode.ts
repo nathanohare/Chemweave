@@ -7458,7 +7458,8 @@ export class SiMode {
     const own = removed.find((e) => e.key === got.key);
     if (own) return { key: own.key, custom: { ...own.custom } };
     if (got.key !== '+custom') return { key: got.key };
-    return this.askCustomField(have, haveLabels);
+    // (a new custom field never takes the name or key of one taken off this page: that one comes back with its own value)
+    return this.askCustomField([...have, ...removed.map((e) => e.key)], [...haveLabels, ...removed.map((e) => e.custom?.label ?? '')]);
   }
 
   /** A field of the person's own: its name and kind asked for; null when canceled or the name is taken. */

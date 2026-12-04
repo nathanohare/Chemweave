@@ -10,6 +10,16 @@ import { SiProject, compoundsOf, defaultFieldsOf, fieldKeys, removedFieldsOf, va
 import { compoundBlock, compoundTitle } from '../src/si/blocks';
 import { allWarnings } from '../src/si/checks';
 import { packMemory, unpackToMemory } from '../src/si/unpack-memory';
+import { duplicateCompound } from '../src/si/duplicate';
+import { siDataOf } from '../src/si/manuscript';
+import { nmrConditions } from '../src/si/spectra';
+import { planField, readSi } from '../src/si/live-si';
+import { MemoryFolder } from '../src/si/folder';
+import * as SiImport from '../src/si/si-import';
+import * as SiApply from '../src/si/si-import-apply';
+import * as Rd from '../src/si/si-import-read';
+import { parseMarkup } from '../src/si/markup';
+import type { Json } from '../src/si/project';
 import { ask } from '../src/ui/ask';
 import { exampleFolder, flashes, makeMode, modalWindows, openProject, show, tabOf, tick } from './review-batch06-helpers';
 
@@ -120,6 +130,103 @@ describe('SiProject.removeField', () => {
     expect(removedFieldsOf(packed.compound(C0)).map((e) => e.key)).toEqual(['hrms']);
     await packed.applyDefaultFields(DATA);
     expect(fieldKeys(packed.compound(C0))).not.toContain('hrms');
+  });
+});
+
+// (from the rule-6 reviews of the first version: other places that read or add a compound's fields)
+describe('other paths respect a removed field', () => {
+  it('a duplicate keeps the removal, so Apply Default Fields leaves the field off the copy too', async () => {
+    const { p } = await openProject();
+    await p.removeField(p.compound(C0), 'hrms');
+    const [copy] = await duplicateCompound(p, p.compound(C0), ['name']);
+    expect(removedFieldsOf(copy).map((e) => e.key)).toEqual(['hrms']);
+    await p.applyDefaultFields(DATA);
+    expect(fieldKeys(p.compound(copy.id))).not.toContain('hrms');
+  });
+
+  it('spectrum headers and captions take no conditions from a removed NMR field', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    expect(nmrConditions(c, '1H')[0]).not.toBe('');
+    await p.removeField(c, 'nmr');
+    expect(nmrConditions(c, '1H')).toEqual(['', '']);
+  });
+
+  it('the manuscript check compares no removed Yield or Name', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    expect(siDataOf(p).get(C0)).toMatchObject({ yield: expect.any(String), name: '1-Phenylethan-1-ol' });
+    await p.removeField(c, 'yield');
+    await p.removeField(c, 'name');
+    expect(siDataOf(p).get(C0)).toEqual({});
+  });
+
+  it('a removed field’s flag is set aside with it and comes back with it', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    await p.setFlag(c, 'hrms', true, 'check the adduct');
+    const flagged = (): boolean => p.allFlags().some((x) => x.anchor.includes(C0) && x.anchor.includes('hrms') && !x.resolved);
+    expect(flagged()).toBe(true);
+    await p.removeField(c, 'hrms');
+    expect(flagged()).toBe(false);
+    await p.addField(c, { key: 'hrms' });
+    expect(flagged()).toBe(true);
+  });
+
+  it('a new custom field doesn’t take the key of a removed one', async () => {
+    const { p } = await openProject();
+    const mode = makeMode();
+    show(mode, tabOf(p));
+    const c = p.compound(C0);
+    await p.addField(c, { key: 'custom_purity', custom: { label: 'Purity', type: 'number_unit' } });
+    await p.removeField(c, 'custom_purity');
+    vi.mocked(ask).mockImplementationOnce(async () => ({ key: '+custom' })).mockImplementationOnce(async () => ({ label: 'Purity', type: 'file' }));
+    const priv = mode as unknown as { chooseField: (h: string[], l: string[], r: unknown[]) => Promise<unknown> };
+    expect(await priv.chooseField(fieldKeys(c), [], removedFieldsOf(c))).toBeNull();
+    expect(flashes.some((m) => /already/.test(m))).toBe(true);
+  });
+
+  it('the Name kept on the page prints even if an old note says it was removed', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    c.data.removed_fields = [{ key: 'name' }];
+    expect(text(compoundTitle(c, '1'))).toContain('1-Phenylethan-1-ol');
+  });
+
+  it('removing a field the page doesn’t have changes nothing; odd notes are read safely', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    await p.removeField(c, 'mp');
+    expect(c.data.removed_fields).toBeUndefined();
+    c.data.removed_fields = [{ key: 'hrms' }, { key: 'hrms' }, { key: 'notes' }, 'x', { key: 3 }];
+    expect(removedFieldsOf(c).map((e) => e.key)).toEqual(['hrms']);
+  });
+
+  it('merging an import leaves a removed field off, even when it was empty', async () => {
+    const para = (markup: string): Rd.Para => Rd.newPara(Rd.mergeRuns(parseMarkup(markup)[0]?.runs ?? []));
+    const proj = await SiProject.create(new MemoryFolder('P'), 'P');
+    // (textbook example compound; the numbers are placeholders, not checked as chemistry)
+    const first = await SiApply.applyPlan(proj, SiImport.analyse([para('**Anisole (2a).** Colorless oil (10 mg, 80%).')]), 'a.docx');
+    const c = proj.compound(first.created[0]);
+    valuesOf(c).yield = {};
+    await proj.saveCompound(c);
+    await proj.removeField(c, 'yield');
+    await SiApply.applyPlan(proj, SiImport.analyse([para('**Anisole (2a).** Colorless oil (9 mg, 75%).')]), 'b.docx', { sectionId: first.section_id });
+    const after = proj.compound(first.created[0]);
+    expect(fieldKeys(after)).not.toContain('yield');
+    expect(removedFieldsOf(after).map((e) => e.key)).toEqual(['yield']);
+    expect(valuesOf(after).yield).toEqual({});
+  });
+
+  it('the live link lists removed fields, and says when it adds one back', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    await p.removeField(c, 'rf');
+    const ctx = { p, ids: p.idReport() };
+    const read = JSON.stringify(await readSi(ctx, { compound: C0 }));
+    expect(read).toContain('"removed_fields":["rf"]');
+    const plan = planField(ctx, { compound: C0, field: 'rf', value: { value: '0.5' }, replace: true } as Json);
+    expect(plan.said).toContain('removed from this page on purpose');
   });
 });
 

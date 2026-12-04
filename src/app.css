@@ -5374,7 +5374,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-field:hover .si-flag, .si-flag:focus-visible { opacity: 1; }
 .si-flag.on { opacity: 1; color: var(--slow); }
 .si-flag:hover { border-color: var(--line); }
-.si-fremove { opacity: 0; margin-left: -6px; }
+.si-fremove { opacity: 0.3; margin-left: -6px; }
 .si-field:hover .si-fremove, .si-fremove:focus-visible { opacity: 0.7; }
 .si-fremove:hover { opacity: 1; color: var(--text); }
 .si-removed { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0 2px; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
