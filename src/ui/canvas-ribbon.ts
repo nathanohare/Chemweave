@@ -33,6 +33,8 @@ export interface RibbonCmd {
   arg?: string;
   /** In a template pane: its picture (a DIAGRAM_THUMBS key), until the host draws a better one. */
   thumb?: string;
+  /** Short subtitle shown on a template card. */
+  sub?: string;
   /** Turns something on or off (Show Reaction Roles): in a flyout's list it shows a check while on (CanvasRibbonHost.checked). */
   check?: boolean;
 }
@@ -68,7 +70,7 @@ export interface RibbonTab { id: string; title: string; groups: RibbonGroup[] }
 
 const c = (cmd: string, label: string, major = false): RibbonCmd => ({ cmd, label, major });
 /** A picture in a template pane. */
-const t = (cmd: string, label: string, thumb: string, tip: string, arg?: string, labelHtml?: string): RibbonCmd => ({ cmd, label, thumb, tip, ...(arg ? { arg } : {}), ...(labelHtml ? { labelHtml } : {}) });
+const t = (cmd: string, label: string, thumb: string, tip: string, sub?: string, arg?: string, labelHtml?: string): RibbonCmd => ({ cmd, label, thumb, tip, ...(sub ? { sub } : {}), ...(arg ? { arg } : {}), ...(labelHtml ? { labelHtml } : {}) });
 export const isFlyout = (it: RibbonItem): it is RibbonFlyout => 'fly' in it;
 /** A command that is on or off. */
 const onOff = (cmd: string, label: string): RibbonCmd => ({ cmd, label, check: true });
@@ -123,21 +125,17 @@ export const CANVAS_TABS: RibbonTab[] = [
         ] },
       ] },
       { name: 'Diagrams', items: [
-        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, orbitals, Newman projections and more', items: [
-          // (two rows of five: reactions, conformations and text diagrams; then the orbitals)
-          t('energy-diagram', 'Energy Diagram', 'energy', 'Energy Diagram: a reaction energy diagram from a table of energies'),
-          t('ts-brackets', 'Transition State Brackets', 'ts', 'Transition State Brackets: square brackets with ‡ around the selected transition state'),
-          t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond'),
-          t('newman-projection', 'Newman Projection', 'newman', 'Newman Projection: the selected single bond viewed down the bond axis'),
-          t('insert-diagram', 'Diagram', 'diagram', 'Diagram: lists, processes, cycles, hierarchies and Venn diagrams drawn from lines of text'),
-          t('mo-diagram', 'MO Diagram', 'mo', 'MO Diagram: two atoms (H₂ to start); choose the atoms in the Side Panel'),
-          t('mo-diagram', 'MO Diagram: H₂O', 'mo', 'MO Diagram of water (H₂O), with its group orbitals', 'H2O'),
-          t('mo-diagram', 'MO Diagram: NH₃', 'mo', 'MO Diagram of ammonia (NH₃), with its group orbitals', 'NH3'),
-          t('d-orbital-splitting', 'd-Orbital Splitting', 'dsplit', 'd-Orbital Splitting: a metal ion\'s five d orbitals and the levels they split into; choose the geometry in the Side Panel', undefined, '<i>d</i>-Orbital Splitting'),
-          t('orbital', 'Orbital', 'orbital', 'Orbital: an s, p, d or hybrid orbital on each selected atom'),
+        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, Newman projections and torsional charts', items: [
+          { head: 'Energy and Electronic Structure' },
+          t('energy-diagram', 'Energy Diagram', 'energy', 'Energy Diagram: a reaction energy diagram from a table of energies', 'Pathways and barriers'),
+          t('mo-diagram', 'MO Diagram', 'mo', 'MO Diagram: atomic and molecular orbitals with electron filling', 'Diatomic and polyatomic'),
+          t('d-orbital-splitting', 'd-Orbital Splitting', 'dsplit', 'd-Orbital Splitting: metal d-orbital splitting across coordination geometries', 'Crystal and ligand fields', undefined, '<i>d</i>-Orbital Splitting'),
+          { head: 'Conformations' },
+          t('newman-projection', 'Newman Projection', 'newman', 'Newman Projection: the selected single bond viewed down the bond axis or as a sawhorse', 'Newman and sawhorse'),
+          t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond', 'Dihedral rotation scan'),
         ] },
       ] },
-      { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('model-3d', '3-D Model…')] },
+      { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('ts-brackets', 'Transition State Brackets'), c('orbital', 'Orbital…'), c('model-3d', '3-D Model…')] },
       { name: 'Lab', items: [c('tlc-plate', 'TLC Plate', true), c('insert-table', 'Table'), c('rgroup-table', 'R-Group Table…'), c('expand-generic', 'Expand Generic Structure')] },
     ],
   },
@@ -153,7 +151,7 @@ export const CANVAS_TABS: RibbonTab[] = [
           onOff('nmr-marks', 'Show on Drawing'), c('nmr-window', 'Spectrum Window'),
         ] },
       ] },
-      { name: 'Look Up', items: [c('structure-to-name', 'Structure to Name'), c('find-cas', 'Find CAS RN'), c('pubchem-lookup', 'Look Up on PubChem'), c('knowledge-base', 'Knowledge Base…'), c('compound-library', 'Compound Library…'), c('periodic-table', 'Periodic Table…'), c('lab-calculator', 'Lab Calculator…')] },
+      { name: 'Look Up', items: [c('structure-to-name', 'Structure to Name'), c('find-cas', 'Find CAS RN'), c('pubchem-lookup', 'Look Up on PubChem'), c('knowledge-base', 'Knowledge Base…'), c('compound-library', 'Compound Library…'), c('periodic-table', 'Periodic Table…'), c('lab-calculator', 'Lab Calculator')] },
     ],
   },
   {
@@ -233,8 +231,10 @@ export class CanvasRibbon {
     calc.type = 'button';
     calc.className = 'cr-calc';
     calc.dataset.cmd = 'lab-calculator';
-    calc.title = 'Lab Calculator: mass, mmol and volume, solutions and dilutions (uses the selected structure\'s MW)';
+    calc.title = 'Lab Calculator: floating bench pane for mass, mmol, volume, solutions and dilutions (follows the selected structure\'s MW)';
     calc.setAttribute('aria-label', 'Lab Calculator');
+    calc.setAttribute('aria-haspopup', 'dialog');
+    calc.setAttribute('aria-expanded', 'false');
     calc.innerHTML = `${host.icon({ cmd: 'lab-calculator', label: 'Lab Calculator' }) ?? ''}<span class="cr-calc-name">Lab Calculator</span>`;
     calc.addEventListener('click', () => host.command('lab-calculator'));
     this.tabEnd.append(calc);
@@ -443,7 +443,7 @@ export class CanvasRibbon {
     return b;
   }
 
-  /** A template pane's tile: its picture over its name. */
+  /** A template pane's tile: its picture beside its name and optional subtitle. */
   private template(it: RibbonCmd): HTMLButtonElement {
     const b = document.createElement('button');
     b.type = 'button';
@@ -454,7 +454,7 @@ export class CanvasRibbon {
     b.title = it.tip ?? it.label;
     b.setAttribute('aria-label', it.label);
     const shown = it.labelHtml ? escItalic(it.labelHtml) : esc(it.label);
-    b.innerHTML = `<span class="cr-tpl-pic" aria-hidden="true">${(it.thumb && DIAGRAM_THUMBS[it.thumb]) ?? this.host.icon(it) ?? ''}</span><span class="cr-tpl-name">${shown}</span>`;
+    b.innerHTML = `<span class="cr-tpl-pic" aria-hidden="true">${(it.thumb && DIAGRAM_THUMBS[it.thumb]) ?? this.host.icon(it) ?? ''}</span><span class="cr-tpl-text"><span class="cr-tpl-name">${shown}</span>${it.sub ? `<span class="cr-tpl-sub" aria-hidden="true">${esc(it.sub)}</span>` : ''}</span>`;
     return b;
   }
 

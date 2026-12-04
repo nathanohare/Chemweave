@@ -85,6 +85,7 @@ export function toMarkdown(t, days, notes = []) {
 
 const TEST_FILE = /^tests\/.+\.test\.\w+$/;
 const SKIP_STEP = /^(Set up job|Complete job|Post |Run actions\/)/;
+const GATE_STEP = /^Gate: /;
 const UNATTRIBUTED = '(a job failed outside any step: timeout or runner)';
 
 /** A GitHub API call as JSON, trying again after a server error or when the rate limit asks for a pause. */
@@ -118,12 +119,15 @@ async function readJobs(api, repo, jobs) {
   const failed = [];
   const steps = [];
   for (const job of jobs) {
+    // a gate job only repeats other jobs' result (the required "tests (1/2)" and "tests (2/2)" pass
+    // when every part of the tests passed), so it would count the same failure twice
+    if ((job.steps ?? []).some((s) => GATE_STEP.test(s.name))) continue;
     const jobName = job.name.replace(/ \(\d+\/\d+\)$/, '');
     const jobFailed = job.conclusion === 'failure' || job.conclusion === 'timed_out';
     let sawFailure = false;
     for (const s of job.steps ?? []) {
       if (SKIP_STEP.test(s.name)) continue;
-      // the shard number stays out of a name, so both halves of the unit tests are one check
+      // the shard number stays out of a name, so all parts of the unit tests are one check
       const name = `${jobName}: ${s.name.replace(/ --shard=\d+\/\d+/, '')}`;
       const isTests = /^tests\b/.test(jobName) && /vitest run/.test(s.name);
       if (s.conclusion === 'skipped' || s.conclusion == null) continue; // it never ran

@@ -34,7 +34,7 @@ export function toggleSmartFormat(anchor: HTMLElement, o: FormatPopOptions): voi
   pop.className = 'smart-format-pop';
   pop.dataset.for = anchor.dataset.for ?? '';
   pop.setAttribute('role', 'dialog');
-  pop.setAttribute('aria-label', 'Scheme format');
+  pop.setAttribute('aria-label', 'Scheme Format');
   let fmt: SmartFormat = { ...o.fmt };
   const d = o.defaults;
 

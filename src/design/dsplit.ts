@@ -1,18 +1,19 @@
 // d-Orbital splitting diagrams (Chemistry ▸ Orbitals ▸ d-Orbital Splitting): a metal ion's five d
-// orbitals on the left, as in the free ion, and the levels they split into in an octahedral,
-// tetrahedral or square-planar field on the right, joined by dashed lines and filled with the
-// ion's d electrons in the high-spin or low-spin way. The diagram is an MO diagram (mo.ts) with
-// MoSpec.dsplit set, so its levels are dragged, clicked and renamed on the page as an MO diagram's
-// are, and it is saved wherever an MO diagram is. Everything here is filled in automatically from
-// the Side Panel's choices, and every part can still be changed by hand.
+// orbitals on the left, as in the free ion, and the levels they split into in a coordination
+// field on the right, joined by dashed lines and filled with the ion's d electrons in the
+// high-spin or low-spin way. The diagram is an MO diagram (mo.ts) with MoSpec.dsplit set, so its
+// levels are dragged, clicked and renamed on the page as an MO diagram's are, and it is saved
+// wherever an MO diagram is. Everything here is filled in automatically from the dialog or Side
+// Panel's choices, and every part can still be changed by hand.
 //
 // The chemistry is from Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed. (Pearson, 2014),
-// chapter 10, cited where each value is used.
+// chapter 10, and Krishnamurthy and Schaap, J. Chem. Educ. 1969, 46, 799, cited where each value
+// is used.
 
 import type { MoLevel, MoSpec } from './mo';
 import { SYMBOLS, elementNumber, tablePosition } from '../chem/elements';
 
-export type DGeometry = 'oh' | 'td' | 'sq';
+export type DGeometry = 'oh' | 'td' | 'sq' | 'tbp' | 'spy' | 'jt' | 'lin' | 'tpl' | 'pbp';
 
 /** What a d-orbital splitting diagram is of (MoSpec.dsplit). */
 export interface DSplit {
@@ -31,35 +32,94 @@ export interface DSplit {
   readouts: boolean;
   /** A dotted line across the split levels at their weighted average energy (the barycenter). */
   barycenter?: boolean;
+  /** Flip the free ion and split levels horizontally (split levels on the left, free ion on the right). */
+  mirrored?: boolean;
 }
 
 /** One set of d orbitals in a field: its name (markup), how many orbitals, its energy in units of the splitting and where it is drawn (0 to 1). */
 export interface DSet { label: string; n: number; lf?: number; at: number }
 
-export interface DGeo { id: DGeometry; name: string; delta: string; sets: DSet[] }
+export interface DGeo { id: DGeometry; name: string; pointGroup?: string; cn?: number; delta: string; sets: DSet[] }
 
 /** Where a set is drawn from its energy in units of the splitting: the free ion's level (the average) at 0.55. */
 const place = (lf: number): number => Math.round((0.55 + 0.7 * lf) * 1000) / 1000;
 
 /**
- * The fields. Octahedral: t2g at −2/5 Δo and eg at +3/5 Δo relative to the average energy of the
- * five orbitals (Miessler, Fischer and Tarr, 5th ed., section 10.3.3, p. 374, and Figure 10.11).
- * Tetrahedral: the order turned over, e below t2, with Δt about 4/9 Δo for the same ligands
- * (section 10.3.5, p. 381, and Figure 10.18); e at −3/5 Δt and t2 at +2/5 Δt follow from the same
- * rule that the levels average to the free ion's energy (two orbitals at −3/5 and three at +2/5).
- * Square planar: b1g (dx²−y²) far above a1g (dz²), then eg (dxz, dyz) and b2g (dxy) lowest, the
- * order of Figure 10.16 (p. 380) and the text on p. 379 ("x² − y² ≫ z² > xz, yz > xy"); the
- * order of the lower three depends on the ligands (Figure 10.14, σ donors only, has b2g and eg
- * together), so it is only a default and the levels can be dragged. The book gives no LFSE
- * fractions for square planar, so none is given here (lf not set).
+ * The coordination fields.
+ * - Octahedral (Oh, CN 6): t2g at −2/5 Δo and eg at +3/5 Δo relative to the barycenter
+ *   (Miessler, Fischer and Tarr, 5th ed., section 10.3.3, p. 374, and Figure 10.11).
+ * - Tetrahedral (Td, CN 4): e at −3/5 Δt below t2 at +2/5 Δt (section 10.3.5, p. 381, Figure 10.18).
+ * - Square planar (D4h, CN 4): b2g (dxy) < eg (dxz, dyz) < a1g (dz²) ≪ b1g (dx²−y²)
+ *   (section 10.3.4, pp. 379–380, Figure 10.16).
+ * - Trigonal bipyramidal (D3h, CN 5): e″ (dxz, dyz at −0.272 Δo) < e′ (dxy, dx²−y² at −0.082 Δo)
+ *   < a1′ (dz² at +0.706 Δo) (Table 10.4, p. 363).
+ * - Square pyramidal (C4v, CN 5): e (dxz, dyz at −0.457 Δo) < b2 (dxy at −0.086 Δo)
+ *   < a1 (dz² at +0.086 Δo) < b1 (dx²−y² at +0.914 Δo) (Table 10.4, p. 363).
+ * - Tetragonal elongated (D4h, CN 6, Jahn–Teller axial z-out distortion of Oh):
+ *   eg (dxz, dyz) < b2g (dxy) < a1g (dz²) < b1g (dx²−y²) (section 10.3.4, pp. 377–379, Figure 10.14).
+ * - Linear (D∞h, CN 2): δg (dx²−y², dxy at −0.628 Δo) < πg (dxz, dyz at +0.114 Δo)
+ *   < σg+ (dz² at +1.028 Δo) (Table 10.4, p. 363).
+ * - Trigonal planar (D3h, CN 3): e″ (dxz, dyz at −0.386 Δo) < a1′ (dz² at −0.321 Δo)
+ *   < e′ (dxy, dx²−y² at +0.546 Δo) (Krishnamurthy and Schaap, J. Chem. Educ. 1969, 46, 799, Table II).
+ * - Pentagonal bipyramidal (D5h, CN 7): e1″ (dxz, dyz at −0.528 Δo) < e2′ (dxy, dx²−y² at +0.282 Δo)
+ *   < a1′ (dz² at +0.493 Δo) (Table 10.4, p. 363).
+ *
+ * Non-cubic geometries depend on more than one splitting parameter, so lf is omitted (lfse is null
+ * and readoutLines shows the spin-only magnetic moment μS).
  */
 export const D_GEOMETRIES: DGeo[] = [
-  { id: 'oh', name: 'Octahedral', delta: 'Δ_{o}', sets: [{ label: 't_{2g}', n: 3, lf: -0.4, at: place(-0.4) }, { label: 'e_{g}', n: 2, lf: 0.6, at: place(0.6) }] },
-  { id: 'td', name: 'Tetrahedral', delta: 'Δ_{t}', sets: [{ label: 'e', n: 2, lf: -0.6, at: place(-0.6) }, { label: 't_{2}', n: 3, lf: 0.4, at: place(0.4) }] },
+  { id: 'oh', name: 'Octahedral', pointGroup: 'O_{h}', cn: 6, delta: 'Δ_{o}', sets: [{ label: 't_{2g}', n: 3, lf: -0.4, at: place(-0.4) }, { label: 'e_{g}', n: 2, lf: 0.6, at: place(0.6) }] },
+  { id: 'td', name: 'Tetrahedral', pointGroup: 'T_{d}', cn: 4, delta: 'Δ_{t}', sets: [{ label: 'e', n: 2, lf: -0.6, at: place(-0.6) }, { label: 't_{2}', n: 3, lf: 0.4, at: place(0.4) }] },
   {
-    id: 'sq', name: 'Square Planar', delta: 'Δ_{1}',
+    id: 'sq', name: 'Square Planar', pointGroup: 'D_{4h}', cn: 4, delta: 'Δ_{1}',
     sets: [{ label: 'b_{2g}', n: 1, at: 0.06 }, { label: 'e_{g}', n: 2, at: 0.2 }, { label: 'a_{1g}', n: 1, at: 0.36 }, { label: 'b_{1g}', n: 1, at: 0.97 }],
   },
+  {
+    id: 'tbp', name: 'Trigonal Bipyramidal', pointGroup: 'D_{3h}', cn: 5, delta: 'Δ',
+    sets: [{ label: 'e″', n: 2, at: 0.14 }, { label: 'e′', n: 2, at: 0.40 }, { label: 'a_{1}′', n: 1, at: 0.95 }],
+  },
+  {
+    id: 'spy', name: 'Square Pyramidal', pointGroup: 'C_{4v}', cn: 5, delta: 'Δ',
+    sets: [{ label: 'e', n: 2, at: 0.08 }, { label: 'b_{2}', n: 1, at: 0.30 }, { label: 'a_{1}', n: 1, at: 0.50 }, { label: 'b_{1}', n: 1, at: 0.95 }],
+  },
+  {
+    id: 'jt', name: 'Tetragonal Elongated', pointGroup: 'D_{4h}', cn: 6, delta: 'Δ',
+    sets: [{ label: 'e_{g}', n: 2, at: 0.10 }, { label: 'b_{2g}', n: 1, at: 0.30 }, { label: 'a_{1g}', n: 1, at: 0.72 }, { label: 'b_{1g}', n: 1, at: 0.95 }],
+  },
+  {
+    id: 'lin', name: 'Linear', pointGroup: 'D_{∞h}', cn: 2, delta: 'Δ',
+    sets: [{ label: 'δ_{g}', n: 2, at: 0.10 }, { label: 'π_{g}', n: 2, at: 0.48 }, { label: 'σ_{g}^{+}', n: 1, at: 0.95 }],
+  },
+  {
+    id: 'tpl', name: 'Trigonal Planar', pointGroup: 'D_{3h}', cn: 3, delta: 'Δ',
+    sets: [{ label: 'e″', n: 2, at: 0.12 }, { label: 'a_{1}′', n: 1, at: 0.34 }, { label: 'e′', n: 2, at: 0.95 }],
+  },
+  {
+    id: 'pbp', name: 'Pentagonal Bipyramidal', pointGroup: 'D_{5h}', cn: 7, delta: 'Δ',
+    sets: [{ label: 'e_{1}″', n: 2, at: 0.10 }, { label: 'e_{2}′', n: 2, at: 0.68 }, { label: 'a_{1}′', n: 1, at: 0.95 }],
+  },
+];
+
+/** A textbook coordination complex preset for starting a d-orbital splitting diagram. */
+export interface DSplitPreset {
+  id: string;
+  name: string;
+  title: string;
+  geometry: DGeometry;
+  ion: string;
+  d: number;
+  spin: 'high' | 'low';
+  note: string;
+}
+
+export const DSPLIT_PRESETS: readonly DSplitPreset[] = [
+  { id: 'co-nh3-6', name: '[Co(NH₃)₆]³⁺', title: '[Co(NH_{3})_{6}]^{3+}', geometry: 'oh', ion: 'Co^{3+}', d: 6, spin: 'low', note: 'Octahedral low-spin d⁶' },
+  { id: 'fe-h2o-6', name: '[Fe(H₂O)₆]²⁺', title: '[Fe(H_{2}O)_{6}]^{2+}', geometry: 'oh', ion: 'Fe^{2+}', d: 6, spin: 'high', note: 'Octahedral high-spin d⁶' },
+  { id: 'ni-cn-4', name: '[Ni(CN)₄]²⁻', title: '[Ni(CN)_{4}]^{2−}', geometry: 'sq', ion: 'Ni^{2+}', d: 8, spin: 'low', note: 'Square planar diamagnetic d⁸' },
+  { id: 'cu-h2o-6', name: '[Cu(H₂O)₆]²⁺', title: '[Cu(H_{2}O)_{6}]^{2+}', geometry: 'jt', ion: 'Cu^{2+}', d: 9, spin: 'low', note: 'Jahn–Teller elongated d⁹' },
+  { id: 'fe-co-5', name: 'Fe(CO)₅', title: 'Fe(CO)_{5}', geometry: 'tbp', ion: 'Fe', d: 8, spin: 'low', note: 'Trigonal bipyramidal d⁸' },
+  { id: 'co-cl-4', name: '[CoCl₄]²⁻', title: '[CoCl_{4}]^{2−}', geometry: 'td', ion: 'Co^{2+}', d: 7, spin: 'high', note: 'Tetrahedral high-spin d⁷' },
+  { id: 'ag-nh3-2', name: '[Ag(NH₃)₂]⁺', title: '[Ag(NH_{3})_{2}]^{+}', geometry: 'lin', ion: 'Ag^{+}', d: 10, spin: 'low', note: 'Linear two-coordinate d¹⁰' },
 ];
 
 export const dGeometry = (id: DGeometry | string | undefined): DGeo => D_GEOMETRIES.find((g) => g.id === id) ?? D_GEOMETRIES[0];
@@ -99,23 +159,50 @@ export function parseIon(text: string): { symbol: string; z: number; charge: num
 export const ionMarkup = (ion: { symbol: string; charge: number }): string =>
   (ion.charge ? `${ion.symbol}^{${Math.abs(ion.charge) > 1 ? Math.abs(ion.charge) : ''}${ion.charge > 0 ? '+' : '−'}}` : ion.symbol);
 
+const POST_TRANSITION_Z = new Set([31, 32, 49, 50, 51, 81, 82, 83]);
+const ANOMALOUS_S1_Z = new Set([24, 29, 41, 42, 44, 45, 47, 78, 79]);
+const SUP_OUT: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
+
+/** Non-negative digits as Unicode superscripts (6 → ⁶, 10 → ¹⁰). */
+export const supDigits = (n: number): string => [...String(n)].map((c) => SUP_OUT[c] ?? c).join('');
+
 /**
- * The d electrons of a d-block ion: its group number less its charge, since a transition metal ion
- * loses its s electrons first (Miessler, Fischer and Tarr, 5th ed., section 2.2.4; Table 10.6,
- * p. 374, lists V²⁺ to Zn²⁺ as d³ to d¹⁰ and Ti³⁺ to Co³⁺ as d¹ to d⁶). Null: not a d-block
- * element in rows 4 to 6, or a count outside 0 to 10.
+ * The d electrons of a d-block ion (its group number less its charge, since a transition metal ion
+ * loses its s electrons first: Miessler, Fischer and Tarr, 5th ed., section 2.2.4; Table 10.6,
+ * p. 374, lists V²⁺ to Zn²⁺ as d³ to d¹⁰ and Ti³⁺ to Co³⁺ as d¹ to d⁶) or of a post-transition
+ * main-group metal cation in rows 4 to 6 (Ga, Ge, In, Sn, Sb, Tl, Pb, Bi) whose outer s/p electrons
+ * are partially or fully removed leaving the closed (n−1)d¹⁰ core intact (Table 2.2, p. 36).
+ * Null: not such an ion, or a count outside 0 to 10.
  */
 export function dCount(z: number, charge: number): number | null {
   const p = tablePosition(z);
-  if (!p || p.row < 4 || p.row > 6 || p.col < 3 || p.col > 12) return null;
-  const d = p.col - charge;
-  return d >= 0 && d <= 10 ? d : null;
+  if (!p || p.row < 4 || p.row > 6) return null;
+  if (p.col >= 3 && p.col <= 12) {
+    const d = p.col - charge;
+    return d >= 0 && d <= 10 ? d : null;
+  }
+  if (POST_TRANSITION_Z.has(z) && charge >= 1 && p.col - 10 - charge >= 0) return 10;
+  return null;
 }
 
-/** The d shell's name: 3d for the first transition series (row 4), 4d and 5d below it. Null: not a d-block element. */
+/** The d shell's name: 3d for row 4, 4d for row 5 and 5d for row 6 (d-block and post-transition d¹⁰ metals). */
 export function dShell(z: number): string | null {
   const p = tablePosition(z);
-  return p && p.row >= 4 && p.row <= 6 && p.col >= 3 && p.col <= 12 ? `${p.row - 1}d` : null;
+  if (!p || p.row < 4 || p.row > 6) return null;
+  return (p.col >= 3 && p.col <= 12) || POST_TRANSITION_Z.has(z) ? `${p.row - 1}d` : null;
+}
+
+/**
+ * The d electrons in the ground-state electron configuration of a neutral gas-phase d-block atom
+ * (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., Table 2.2, p. 36): Pd is 4d¹⁰; Cr, Cu,
+ * Nb, Mo, Ru, Rh, Ag, Pt and Au are s¹d^{col−1}; the other d-block atoms in rows 4 to 6 are s²d^{col−2}.
+ */
+export function freeAtomD(z: number): number | null {
+  const p = tablePosition(z);
+  if (!p || p.row < 4 || p.row > 6 || p.col < 3 || p.col > 12) return null;
+  if (z === 46) return 10;
+  if (ANOMALOUS_S1_Z.has(z)) return Math.min(10, p.col - 1);
+  return p.col - 2;
 }
 
 /** The d electrons a typed ion gives, or null when it gives none (not a d-block ion, or a count outside 0 to 10): d Electrons is then left as it is. */
@@ -173,6 +260,14 @@ export function fromDSplit(ds: DSplit, shell = '3d'): MoSpec {
 /** A new diagram: cobalt(III), octahedral and low spin, as [Co(NH₃)₆]³⁺ (d⁶ low spin: Miessler, Fischer and Tarr, 5th ed., Table 10.7). */
 export const newDSplit = (): MoSpec => fromDSplit({ geometry: 'oh', ion: 'Co^{3+}', d: 6, spin: 'low', label: 'Δ_{o}', arrow: true, readouts: true });
 
+/** A diagram built from one of DSPLIT_PRESETS, with the complex's formula as the middle column title. */
+export function fromDSplitPreset(id: string): MoSpec | null {
+  const p = DSPLIT_PRESETS.find((x) => x.id === id);
+  if (!p) return null;
+  const spec = fromDSplit({ geometry: p.geometry, ion: p.ion, d: p.d, spin: p.spin, label: dGeometry(p.geometry).delta, arrow: true, readouts: true });
+  return { ...spec, titles: [spec.titles[0], p.title, spec.titles[2]] };
+}
+
 /**
  * The diagram with its choices changed, as one change. Only a new geometry draws the levels again
  * (with the titles that are still automatic). A new ion sets the d count (when it is a d-block
@@ -180,7 +275,7 @@ export const newDSplit = (): MoSpec => fromDSplit({ geometry: 'oh', ion: 'Co^{3+
  * while it is still one of those) and the first title (while it is still the automatic one), and
  * fills the levels again; dragged, renamed and added levels stay. A new d count or a spin (even
  * the one already chosen) fills the levels that are there again, where they now are; the rest
- * only changes the look. Text that is no ion is kept as typed.
+ * only changes the style. Text that is no ion is kept as typed.
  */
 export function setDSplit(spec: MoSpec, patch: Partial<DSplit>): MoSpec {
   const was = spec.dsplit;
@@ -205,7 +300,7 @@ export function setDSplit(spec: MoSpec, patch: Partial<DSplit>): MoSpec {
   if (next.ion !== was.ion && titles[0] === `${was.ion} free ion`) titles[0] = `${next.ion} free ion`;
   if (next.geometry !== was.geometry) {
     const made = fromDSplit(next, freeIon(spec)?.label || '3d');
-    if (titles[1] === dGeometry(was.geometry).name) titles[1] = made.titles[1];
+    if (titles[1] === dGeometry(was.geometry).name || DSPLIT_PRESETS.some((p) => p.title === titles[1])) titles[1] = made.titles[1];
     return { ...spec, levels: made.levels, titles, dsplit: made.dsplit };
   }
   let levels = spec.levels;
@@ -295,7 +390,10 @@ export function dReadout(spec: MoSpec): DReadout {
   const drawn = split.map((l) => l.electrons).join();
   const hs = dFill(split, electrons, 'high').join(), ls = dFill(split, electrons, 'low').join();
   const spin = hs === ls ? null : drawn === hs ? 'high' : drawn === ls ? 'low' : null;
-  const config = split.map((l) => `${l.label.trim()}^{${l.electrons}}`).join(' ');
+  const config = split.map((l) => {
+    const s = l.label.trim();
+    return `${s.includes('^') ? `(${s})` : s}^{${l.electrons}}`;
+  }).join(' ');
   return { config, electrons, unpaired, lfse, moment: Math.sqrt(unpaired * (unpaired + 2)), spin };
 }
 
@@ -311,11 +409,14 @@ export function readoutLines(spec: MoSpec): [string, string] {
   return [first, second];
 }
 
-/** A splitting name typed in the Side Panel as markup: Δo becomes Δ_{o}; markup is kept. */
+const SUB_CHARS: Record<string, string> = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9', 'ₒ': 'o', 'ₜ': 't' };
+
+/** A splitting name typed in the dialog or Side Panel as markup: Δo or Δₒ becomes Δ_{o}; markup is kept. */
 export function deltaMarkup(text: string): string {
   const t = text.trim();
   if (/[_^\\]/.test(t)) return t;
-  const m = /^Δ\s*([A-Za-z0-9]+)$/.exec(t);
+  const norm = [...t].map((c) => SUB_CHARS[c] ?? c).join('');
+  const m = /^Δ\s*([A-Za-z0-9]+)$/.exec(norm);
   return m ? `Δ_{${m[1]}}` : t;
 }
 
@@ -342,6 +443,7 @@ export function sanitizeDSplit(v: unknown): DSplit | null {
     readouts: typeof o.readouts === 'boolean' ? o.readouts : base.readouts,
   };
   if (typeof o.barycenter === 'boolean') out.barycenter = o.barycenter;
+  if (typeof o.mirrored === 'boolean' && o.mirrored) out.mirrored = true;
   return out;
 }
 
@@ -353,4 +455,50 @@ export function soundPlateDSplit<T>(plate: T): T {
   const { dsplit, ...rest } = mo as Record<string, unknown>;
   const ds = sanitizeDSplit(dsplit);
   return { ...plate, mo: ds ? { ...rest, dsplit: ds } : rest };
+}
+
+const ionTextOf = (ion: { symbol: string; charge: number }): string =>
+  ion.charge ? `${ion.symbol}${Math.abs(ion.charge) > 1 ? supDigits(Math.abs(ion.charge)) : ''}${ion.charge > 0 ? '⁺' : '⁻'}` : ion.symbol;
+
+export interface DSplitChemWarning {
+  expected: number;
+  drawn: number;
+  shell: string;
+  ionText: string;
+  kind: 'mismatch' | 'free-atom';
+  message: string;
+}
+
+/**
+ * Chemistry warning when the electrons drawn on the split levels do not match the metal ion's
+ * coordination d-electron count (group less charge, or d¹⁰ for post-transition main-group cations).
+ * Distinguishes neutral gas-phase free-atom configurations (e.g. Fe 3d⁶4s² vs d⁸ in Fe(CO)₅).
+ */
+export function dSplitChemWarning(spec: MoSpec): DSplitChemWarning | null {
+  const ion = spec.dsplit ? parseIon(spec.dsplit.ion) : null;
+  if (!ion) return null;
+  const expected = dCount(ion.z, ion.charge);
+  if (expected === null) return null;
+  const drawn = splitLevels(spec).reduce((t, l) => t + l.electrons, 0);
+  if (drawn === expected) return null;
+  const ionText = ionTextOf(ion);
+  const shell = dShell(ion.z) ?? 'd';
+  if (ion.charge === 0 && freeAtomD(ion.z) === drawn) {
+    return {
+      expected,
+      drawn,
+      shell,
+      ionText,
+      kind: 'free-atom',
+      message: `${ionText} has d${supDigits(expected)} in a coordination complex (or ${shell}${supDigits(drawn)} in the isolated gas-phase atom).`,
+    };
+  }
+  return {
+    expected,
+    drawn,
+    shell,
+    ionText,
+    kind: 'mismatch',
+    message: `${ionText} has ${shell}${supDigits(expected)} (${expected} d electron${expected === 1 ? '' : 's'}), not d${supDigits(drawn)}.`,
+  };
 }

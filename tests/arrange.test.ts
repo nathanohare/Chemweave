@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Doc, Arrow } from '../src/model';
-import { units, alignOffsets, distributeOffsets, moveUnit, snapshot, transform, rotation, mirrorX, POINTS, selectionBox, Selection } from '../src/editor/arrange';
+import { turnedCorners } from '../src/geom';
+import { units, alignOffsets, distributeOffsets, moveUnit, snapshot, transform, rotation, mirrorX, POINTS, selectionBox, Selection, type Measure } from '../src/editor/arrange';
 
 const L = 14.4;
 const sel = (s: Partial<Selection>): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(), ...s });
@@ -127,5 +128,38 @@ describe('flip and rotate', () => {
     // the box's middle (10, −3) turns to (10, 103)
     expect(c.x).toBeCloseTo(0, 9);
     expect(c.y).toBeCloseTo(106, 9);
+  });
+  it('keeps rotated captions centered on Flip Horizontal', () => {
+    const doc = new Doc();
+    const rotMeasure: Measure = {
+      atomBoxes: () => [],
+      captionBox: (c) => {
+        const unrot = { x1: c.x, y1: c.y - 10, x2: c.x + 60, y2: c.y + 2 };
+        if (!c.rot) return unrot;
+        const corners = turnedCorners(unrot, { x: c.x, y: c.y }, c.rot);
+        return {
+          x1: Math.min(...corners.map((p) => p.x)),
+          y1: Math.min(...corners.map((p) => p.y)),
+          x2: Math.max(...corners.map((p) => p.x)),
+          y2: Math.max(...corners.map((p) => p.y)),
+        };
+      },
+    };
+    let vertId = 0;
+    doc.bulk(() => {
+      vertId = doc.addCaption({ x: 80, y: 220, runs: [{ text: 'ΔG (kcal/mol)' }], justify: 'left', rot: -90 }).id;
+    });
+    const before = rotMeasure.captionBox(doc.captions.get(vertId)!);
+    const midBefore = { x: (before.x1 + before.x2) / 2, y: (before.y1 + before.y2) / 2 };
+    const f = mirrorX(200);
+    const snap = snapshot(doc, sel({ captions: new Set([vertId]) }), rotMeasure);
+    doc.edit('Flip Horizontal', () => transform(doc, snap, f, true));
+    const afterCap = doc.captions.get(vertId)!;
+    expect(afterCap.rot).toBe(-90);
+    const after = rotMeasure.captionBox(afterCap);
+    const midAfter = { x: (after.x1 + after.x2) / 2, y: (after.y1 + after.y2) / 2 };
+    const want = f(midBefore);
+    expect(midAfter.x).toBeCloseTo(want.x, 6);
+    expect(midAfter.y).toBeCloseTo(want.y, 6);
   });
 });

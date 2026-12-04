@@ -5,7 +5,7 @@
 // that keeps the numbers (as energy diagrams are), so it saves to CDXML and Office files as
 // drawn and opens again for editing.
 
-import type { Arrow, Caption, Doc, Frame } from '../model';
+import type { Arrow, Caption, Doc, Frame, Shape } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
@@ -332,14 +332,35 @@ export function torsionFrameOf(doc: Doc, kind: 'atom' | 'bond' | 'caption' | 'ar
 }
 
 /**
- * A barrier arrow or its number dragged inside a chart (the rest of the chart where it was): the
- * pair moves sideways together, kept as the chart's own, and the chart is drawn again (with a
- * dashed grey line back to the level once the arrow is past its end). Call in doc.beforeCommit.
+ * A barrier arrow or its number dragged inside a chart (the rest of the chart where it was) moves
+ * sideways together, and an outer chart frame resized by its corner handle redraws the chart to
+ * fill the new box. Call in doc.beforeCommit.
  */
 export function refitTorsion(doc: Doc, m: Measure, before: ReadonlyMap<string, unknown>): void {
   for (const s of [...doc.shapes.values()]) {
     const d = s.torsion, f = s.frame;
-    if (!d || !f || before.has('s' + s.id)) continue;
+    if (!d || !f) continue;
+    if (before.has('s' + s.id)) {
+      const old = before.get('s' + s.id) as Shape | null | undefined;
+      if (!old) continue;
+      const a = shapeBox(old), b = shapeBox(s);
+      if (Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1) + Math.abs(a.x2 - b.x2) + Math.abs(a.y2 - b.y2) < 1e-6) continue;
+      const touched = f.captions.some((id) => before.has('c' + id))
+        || f.arrows.some((id) => before.has('r' + id))
+        || f.shapes.some((id) => before.has('s' + id))
+        || f.atoms.some((id) => before.has('a' + id));
+      if (touched) continue;
+      const at0 = plotCorner(doc, d, f.arrows);
+      if (!at0) continue;
+      const L = doc.style.bondLength;
+      const ml = at0.x - a.x1, mt = at0.y - a.y1, mr = a.x2 - (at0.x + d.w), mb = a.y2 - (at0.y + d.h);
+      const nw = Math.max(6 * L, b.x2 - b.x1 - ml - mr);
+      const nh = Math.max(3 * L, b.y2 - b.y1 - mt - mb);
+      const scaleX = d.w > 0 ? nw / d.w : 1;
+      const shifts = d.shifts ? Object.fromEntries(Object.entries(d.shifts).map(([k, v]) => [k, v * scaleX])) : undefined;
+      putTorsion(doc, m, { ...d, w: nw, h: nh, ...(shifts ? { shifts } : {}) }, { x: b.x1 + ml, y: b.y1 + mt }, s.id);
+      continue;
+    }
     // arrows changed in this edit and still there (a deleted one is in `before` but no longer drawn)
     const movedArrows = f.arrows.filter((id) => before.get('r' + id) && doc.arrows.has(id));
     const movedCaps = f.captions.filter((id) => before.get('c' + id));

@@ -11,7 +11,7 @@ import { dragRow, moved } from './row-drag';
 import { CALC_UNITS, calcName, newCalc, type LabCalc, type CalcUnit } from '../chem/bench';
 import {
   DESC_NAMES, MAX_CALCS, ROW_NAMES, SECTION_ROWS, calcOf, nextCalcId, parseAnalysisPrefs,
-  type AnalysisPrefs, type RowKey, type DescKey, type TempUnit, type PressureUnit,
+  type AnalysisPrefs, type RowKey, type DescKey, type TempUnit, type PressureUnit, type LabCalcLook,
 } from '../chem/analysis-prefs';
 import { calcParts, descriptorRuns, formulaHtml, type Bench } from './analysis-panel';
 
@@ -31,9 +31,9 @@ export interface AnalysisSettingsHost {
   name(r: FragmentResult): string | null;
 }
 
-/** Where the page opens: at its panel rows, or at attached descriptors (the gear by Attach descriptors). */
-let openAt: 'rows' | 'descriptors' = 'rows';
-export function analysisSettingsAt(at: 'rows' | 'descriptors'): void {
+/** Where the page opens: at its panel rows, at attached descriptors, or at the Lab Calculator section. */
+let openAt: 'rows' | 'descriptors' | 'calculator' = 'rows';
+export function analysisSettingsAt(at: 'rows' | 'descriptors' | 'calculator'): void {
   openAt = at;
 }
 
@@ -87,6 +87,8 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
           <div class="as-row"><span>Simplified ribbon</span>${ribbonSelect('simple', w.ribbon.simple)}</div>
           <h3 data-info="What Attach Descriptors places under a structure, in this order, and the prefix before each value. Descriptors already in a drawing keep what they show; the Style panel changes one structure's.">Attached descriptors</h3>
           <div class="as-list" data-list="desc">${w.descriptors.map((x) => descItem(x)).join('')}</div>
+          <h3 data-calc-sec data-info="How the floating Lab Calculator pane in Canvas mode arranges its inputs and results. Guided chooses the known quantity first and shows calculated values in a read-only card; Two-column lets you type directly into any quantity box; Compact shrinks the pane into a 2×2 grid.">Lab Calculator</h3>
+          <div class="as-row"><span>Layout</span><select data-k="labCalcLook"><option value="guided"${w.labCalcLook === 'guided' ? ' selected' : ''}>Guided (choose known quantity)</option><option value="standard"${w.labCalcLook === 'standard' ? ' selected' : ''}>Two-column (type in any box)</option><option value="compact"${w.labCalcLook === 'compact' ? ' selected' : ''}>Compact (2×2 grid)</option></select></div>
         </div>
       </div>
       <p class="ask-buttons"><button type="button" data-a="cancel">Cancel</button><button type="submit" class="primary">Save</button></p>`;
@@ -136,11 +138,13 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
     w.ribbon.simple = val('simple') as RowKey | '';
     w.autoName = !!form.querySelector<HTMLInputElement>('input[data-k="autoName"]')?.checked;
     w.autoPubchem = !!form.querySelector<HTMLInputElement>('input[data-k="autoPubchem"]')?.checked;
+    const look = val('labCalcLook');
+    w.labCalcLook = (look === 'standard' || look === 'compact' ? look : 'guided') as LabCalcLook;
   };
 
-  /** The attached descriptors as they would read under the structure last analysed. */
+  /** The attached descriptors and Lab Calculator layout as they will appear. */
   const preview = () => {
-    const slot = previewSlot('Attached descriptors');
+    const slot = previewSlot('Preview');
     const r = host.sample();
     const html = r ? descriptorRuns(r, w.descriptors.filter((x) => x.on).map((x) => x.key), host.adduct(), w, host.bench(r), host.name(r)).map((run) => {
       let t = esc(run.text).replace(/\n/g, '<br>');
@@ -149,7 +153,12 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
       if (run.italic) t = `<i>${t}</i>`;
       return t;
     }).join('') : '<span class="muted">Select a structure to see its descriptors here.</span>';
-    const body = `<div class="as-paper"><div class="as-cap">${html || '<span class="muted">(nothing checked)</span>'}</div></div>`;
+    const calcPrev = w.labCalcLook === 'guided'
+      ? `<div class="as-calc-mini"><div class="as-cm-seg"><b>Amount</b><span>Mass</span><span>Neat vol.</span></div><div class="as-cm-in">2 mmol</div><div class="as-cm-card"><span>Mass to weigh</span><b>212.2 mg</b></div></div>`
+      : w.labCalcLook === 'compact'
+        ? `<div class="as-calc-mini"><div class="as-cm-grid"><span>MW 106.12</span><span>Pur. 100%</span></div><div class="as-cm-grid"><div class="as-cm-row on"><span>Amount</span><b>2 mmol</b></div><div class="as-cm-row"><span>Mass</span><b>212.2 mg</b></div></div></div>`
+        : `<div class="as-calc-mini"><div class="as-cm-grid"><span>Mol. wt. 106.12</span><span>Purity 100%</span></div><div class="as-cm-row on"><span>Amount <i>given</i></span><b>2 mmol</b></div><div class="as-cm-row"><span>Mass <i>=</i></span><b>212.2 mg</b></div></div>`;
+    const body = `<div class="as-paper"><div class="as-cap">${html || '<span class="muted">(nothing checked)</span>'}</div></div><h4 class="as-subprev">Lab Calculator</h4>${calcPrev}`;
     if (slot) slot.innerHTML = body;
     else {
       let own = form.querySelector<HTMLElement>('.as-own-preview');
@@ -213,6 +222,7 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
     draw();
     showDialog(d);
     if (openAt === 'descriptors') requestAnimationFrame(() => form.querySelector('[data-list="desc"]')?.scrollIntoView({ block: 'center' }));
+    else if (openAt === 'calculator') requestAnimationFrame(() => form.querySelector('[data-calc-sec]')?.scrollIntoView({ block: 'center' }));
     openAt = 'rows';
   });
 }

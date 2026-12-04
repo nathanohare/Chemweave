@@ -6,6 +6,7 @@
 
 import { addInfo, foldIntoInfo } from './info-tip';
 import { nameFields, type RichName } from './rich-names';
+import { bindSizeInputs } from './size-units';
 import { GEL_LOOKS, LADDERS, LOCK_SPOTS_INFO, SPOT_COLORS, TLC_LOOKS, newPlate, spotColorHex, spotRows, spotSummary, spotText, type PlateData, type PlateKind, type PlateLane, type SpotRow } from '../design/plates';
 
 /** How the last plate and gel looked, so a new one starts the same way. */
@@ -18,25 +19,34 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     const tlc = kind === 'tlc';
     const start: PlateData = editing ?? { ...newPlate(kind, L), ...lastLook[kind] };
     let lanes: PlateLane[] = start.lanes.map((l) => ({ ...l }));
-    const d = el('dialog', { className: 'ask plate-dialog' });
+    const d = el('dialog', { className: 'ask plate-dialog dlg-hero' });
     d.setAttribute('aria-label', tlc ? 'TLC plate' : 'Gel');
     const form = el('form', { method: 'dialog' });
     const title = editing ? (tlc ? 'Edit TLC Plate' : 'Edit Gel') : tlc ? 'TLC Plate' : 'Gel';
     const looks = (tlc ? TLC_LOOKS : GEL_LOOKS).map((l) => `<option value="${l.id}">${l.name}</option>`).join('');
     form.innerHTML = `<h2>${title}</h2>
-      <canvas class="plate-preview" aria-label="Preview" role="img"></canvas>
-      <div class="plate-table-wrap"><table class="plate-table plate-spots"><thead><tr><th>Lane</th>${tlc ? '<th class="plate-rf"><i>R</i><sub>f</sub></th>' : '<th class="plate-rf">Size</th>'}<th>Description</th><th></th></tr></thead><tbody></tbody></table></div>
-      <p class="plate-rows"><button type="button" data-act="lane">+ Lane</button>${tlc ? ' <button type="button" data-act="co" title="A lane with every spot of the lanes either side of it, as a co-spot shows">+ Co-Spot Lane</button>' : ` <label class="plate-ladder">Marker <select name="ladder"><option value="">Add a marker lane…</option>${LADDERS.map((l) => `<option value="${l.id}">${l.name}</option>`).join('')}</select></label>`}</p>
-      <p class="muted small plate-help">${tlc
-        ? 'Each spot\'s Rf, from 0 (the start line) to 1 (the solvent front). + Spot adds one to the lane. On the canvas, drag a spot up or down to change its Rf.'
-        : 'Each band\'s size, in the units under Sizes in. Bands run by size on a log scale. + Band adds one to the lane; check Marker for a lane of size markers (their sizes can be written beside the gel).'}</p>
-      <label class="ask-row"><span>${tlc ? 'Stain' : 'Dye'}</span><select name="look">${looks}</select></label>
-      ${tlc ? '' : '<label class="ask-row"><span>Sizes in</span><select name="unit"><option value="bp">bp</option><option value="kb">kb</option><option value="kDa">kDa</option></select></label>'}
-      <div class="ask-row"><span id="plate-note-head">${tlc ? 'Eluent' : 'Caption'}</span><span class="plate-note-slot"></span></div>
-      <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="20" step="any" aria-label="Width" /> × <input name="h" type="number" min="20" step="any" aria-label="Height" /> pt</span></label>
-      ${tlc ? '<label class="ask-row ask-check"><input name="rf" type="checkbox" /><span>Show <i>R</i><sub>f</sub> values</span></label><label class="ask-row ask-check"><input name="lines" type="checkbox" /><span>Start and solvent-front lines</span></label>' : '<label class="ask-row ask-check"><input name="sizes" type="checkbox" /><span>Show marker sizes</span></label>'}
-      <label class="ask-row ask-check"><input name="labels" type="checkbox" /><span>Lane names</span></label>
-      ${tlc ? '<label class="ask-row ask-check"><input name="locked" type="checkbox" /><span class="plate-lock">Lock spots</span></label>' : ''}
+      <div class="dlg-periph-bar">
+        <label class="ask-row"><span>${tlc ? 'Stain' : 'Dye'}</span><select name="look">${looks}</select></label>
+        ${tlc ? '' : '<label class="ask-row"><span>Sizes in</span><select name="unit"><option value="bp">bp</option><option value="kb">kb</option><option value="kDa">kDa</option></select></label>'}
+        <button type="button" data-act="mirror" title="Reverse the lanes from left to right">⇄ Mirror</button>
+        <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="20" step="any" aria-label="Width" /> × <input name="h" type="number" min="20" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
+      </div>
+      <div class="plate-body dlg-hero-body">
+        <canvas class="plate-preview hero-preview-canvas" aria-label="Preview" role="img"></canvas>
+        <div class="plate-data">
+          <div class="plate-table-wrap"><table class="plate-table plate-spots"><thead><tr><th>Lane</th>${tlc ? '<th class="plate-rf"><i>R</i><sub>f</sub></th>' : '<th class="plate-rf">Size</th>'}<th>Description</th><th></th></tr></thead><tbody></tbody></table></div>
+          <p class="plate-rows"><button type="button" data-act="lane">+ Lane</button>${tlc ? ' <button type="button" data-act="co" title="A lane with every spot of the lanes either side of it, as a co-spot shows">+ Co-Spot Lane</button>' : ` <label class="plate-ladder">Marker <select name="ladder"><option value="">Add a marker lane…</option>${LADDERS.map((l) => `<option value="${l.id}">${l.name}</option>`).join('')}</select></label>`}</p>
+          <p class="muted small plate-help">${tlc
+            ? 'Each spot\'s Rf, from 0 (the start line) to 1 (the solvent front). + Spot adds one to the lane. On the canvas, drag a spot up or down to change its Rf.'
+            : 'Each band\'s size, in the units under Sizes in. Bands run by size on a log scale. + Band adds one to the lane; check Marker for a lane of size markers (their sizes can be written beside the gel).'}</p>
+          <div class="ask-row"><span id="plate-note-head">${tlc ? 'Eluent' : 'Caption'}</span><span class="plate-note-slot"></span></div>
+        </div>
+      </div>
+      <div class="dlg-periph-opts">
+        ${tlc ? '<label class="ask-row ask-check"><input name="rf" type="checkbox" /><span>Show <i>R</i><sub>f</sub> values</span></label><label class="ask-row ask-check"><input name="lines" type="checkbox" /><span>Start and solvent-front lines</span></label>' : '<label class="ask-row ask-check"><input name="sizes" type="checkbox" /><span>Show marker sizes</span></label>'}
+        <label class="ask-row ask-check"><input name="labels" type="checkbox" /><span>Lane names</span></label>
+        ${tlc ? '<label class="ask-row ask-check"><input name="locked" type="checkbox" /><span class="plate-lock">Lock spots</span></label>' : ''}
+      </div>
       <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">${editing ? 'Redraw' : 'Insert'}</button></p>`;
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
     foldIntoInfo($('.plate-help'), form.querySelectorAll('.plate-table th')[1]);
@@ -44,7 +54,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     const body = $<HTMLTableElement>('.plate-table').tBodies[0];
     // lane names and the eluent (caption) are rich text boxes, as the Energy Diagram window's names (F8b)
     const names = nameFields(() => redraw());
-    $('.plate-preview').after(names.bar);
+    $('.plate-table-wrap').before(names.bar);
     let note: RichName = { label: start.note, ...(start.noteRich ? { rich: start.noteRich } : {}) };
     const noteField = names.field(note, tlc ? 'Eluent' : 'Caption', (n) => { note = n; });
     noteField.el.dataset.placeholder = tlc ? '20% EtOAc/hexanes' : 'optional';
@@ -172,11 +182,26 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     draw();
     $<HTMLSelectElement>('select[name=look]').value = start.look;
     if (!tlc) $<HTMLSelectElement>('select[name=unit]').value = start.unit;
-    $<HTMLInputElement>('input[name=w]').value = String(Math.round(start.w));
-    $<HTMLInputElement>('input[name=h]').value = String(Math.round(start.h));
+    const sizeBox = bindSizeInputs(
+      $<HTMLInputElement>('input[name=w]'),
+      $<HTMLInputElement>('input[name=h]'),
+      $<HTMLSelectElement>('select[name=size-unit]'),
+      Math.round(start.w),
+      Math.round(start.h),
+      { w: 20, h: 20 },
+      () => redraw(),
+    );
     $<HTMLInputElement>('input[name=labels]').checked = start.labels;
     if (tlc) { $<HTMLInputElement>('input[name=rf]').checked = start.rf; $<HTMLInputElement>('input[name=lines]').checked = start.lines; $<HTMLInputElement>('input[name=locked]').checked = !!start.locked; }
     else $<HTMLInputElement>('input[name=sizes]').checked = start.sizes;
+
+    form.querySelector('[data-act=mirror]')!.addEventListener('click', () => {
+      closeMenu();
+      tl.reverse();
+      read();
+      draw();
+      redraw();
+    });
 
     form.querySelector('[data-act=lane]')!.addEventListener('click', () => {
       read();
@@ -240,8 +265,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
         kind,
         lanes: lanes.map((l) => ({ ...l, label: l.label.trim(), marks: l.marks.trim() })),
         look: $<HTMLSelectElement>('select[name=look]').value,
-        w: Math.max(20, Number($<HTMLInputElement>('input[name=w]').value) || start.w),
-        h: Math.max(20, Number($<HTMLInputElement>('input[name=h]').value) || start.h),
+        ...sizeBox.getPt(),
         rf: tlc ? $<HTMLInputElement>('input[name=rf]').checked : start.rf,
         lines: tlc ? $<HTMLInputElement>('input[name=lines]').checked : start.lines,
         labels: $<HTMLInputElement>('input[name=labels]').checked,
