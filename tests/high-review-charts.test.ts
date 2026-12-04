@@ -273,6 +273,33 @@ describe('Energy Diagram import: files left out and excited states', () => {
     d.querySelector('form')!.dispatchEvent(new Event('cancel'));
     void got;
   });
+
+  it('says the SCF energies stand in for a method it couldn\'t read, and a missing frequency job only when there is one (#960)', async () => {
+    window.requestAnimationFrame = () => 0;
+    // a CCSD frequency job whose CCSD energy line isn't in the log: its free energy is at the SCF
+    // level, so it isn't used, and the diagram uses electronic energies
+    const ccsd = gLog(-76.40, -76.38).replace(' #p opt freq b3lyp/6-31g(d)', ' #p ccsd/cc-pvdz freq');
+    const read = async (files: File[]): Promise<string> => {
+      const got = askEnergy(null, { w: 300, h: 180 });
+      await new Promise((r) => setTimeout(r, 0));
+      const d = [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].pop()!;
+      const input = d.querySelector<HTMLInputElement>('input[name=qm]')!;
+      Object.defineProperty(input, 'files', { configurable: true, value: files });
+      fire(input, 'change');
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+      const note = d.querySelector('.energy-import-note')!.textContent!;
+      d.querySelector('form')!.dispatchEvent(new Event('cancel'));
+      void got;
+      return note;
+    };
+    const one = await read([file('1_sm.log', gLog(-76.50, -76.48)), file('2_p.log', ccsd)]);
+    expect(one).toContain('electronic energies, relative to');
+    expect(one).toContain('Could not read CCSD energies for 2_p. The diagram uses the SCF energies for those files.');
+    // and a third file with no frequency job at all: that is said too
+    const two = await read([file('1_sm.log', gLog(-76.50, -76.48)), file('2_p.log', ccsd), file('3_q.log', gLog(-76.45))]);
+    expect(two).toContain('electronic energies (no frequency job in every file)');
+    expect(two).toContain('Could not read CCSD energies for 2_p.');
+  });
 });
 
 // ---------------------------------------------------------------- Lab Calculator

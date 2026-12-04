@@ -774,24 +774,28 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       quantityWas = quantity;
       relative();
       draw();
-      const theory = got.find((r) => r.theory)?.theory ?? '';
+      const missing = got.filter((r) => r.missing);
+      const theory = missing.some((r) => !r.theory) ? '' : (got.find((r) => r.theory)?.theory ?? '');
       const t = $<HTMLInputElement>('input[name=theory]');
       if (!t.value.trim() && theory) t.value = theory + (kind === 'E' ? ' (electronic energies)' : '');
       const st = $<HTMLSelectElement>('select[name=structures]');
       if (got.some((r) => r.atoms.length) && !st.value) st.value = '3d';
       if (got.some((r) => r.imaginary === 1 && r.atoms.length)) $<HTMLInputElement>('input[name=distances]').checked = true;
-      // (the files without a free energy: an excited state's has none unless its own frequencies were worked out)
-      const noFree = got.filter((r) => r.free === null);
+      // (the files without a free energy: an excited state's has none unless its own frequencies were
+      // worked out; a file whose method's energy couldn't be read has none either, and is said below)
+      const noFree = got.filter((r) => r.free === null && !r.missing);
+      // (no such file but energies all the same: a file of another pathway has no free energy)
+      const noFreqJob = noFree.length > 0 || !got.some((r) => r.free === null);
       const ts = got.filter((r) => r.imaginary === 1).length;
       const odd = got.filter((r) => (r.imaginary ?? 0) > 1).map((r) => r.name);
       const theories = new Set(got.map((r) => r.theory).filter(Boolean));
       note.textContent = [
-        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${kind === 'G' ? 'free energies' : kind === 'H' ? 'enthalpies' : `electronic energies (no frequency job${noFree.length && noFree.every(isExcitedEnergy) ? ' on the excited state' : ''} in every file${fresh ? '' : ' of every pathway'})`}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
+        `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${kind === 'G' ? 'free energies' : kind === 'H' ? 'enthalpies' : `electronic energies${!noFreqJob ? '' : ` (no frequency job${noFree.length && noFree.every(isExcitedEnergy) ? ' on the excited state' : ''} in every file${fresh ? '' : ' of every pathway'})`}`}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
         ts ? `${ts} transition state${ts > 1 ? 's' : ''} (one imaginary frequency) marked ‡.` : '',
         odd.length ? `More than one imaginary frequency: ${odd.join(', ')}.` : '',
         theories.size > 1 ? `The files use different levels of theory (${[...theories].join('; ')}).` : '',
         got.some((r) => r.unfinished) ? `Did not finish normally: ${got.filter((r) => r.unfinished).map((r) => r.name).join(', ')}.` : '',
-        got.some((r) => r.missing) ? `The SCF energy is used for ${got.filter((r) => r.missing).map((r) => r.name).join(', ')}: no ${[...new Set(got.filter((r) => r.missing).map((r) => r.missing))].join(' or ')} energy could be read from it.` : '',
+        missing.length ? `Could not read ${[...new Set(missing.map((r) => r.missing))].join(' or ')} energies for ${missing.map((r) => r.name).join(', ')}.${kind === 'E' ? ' The diagram uses the SCF energies for those files.' : ''}` : '',
         ...got.filter((r) => r.note).map((r) => `${r.name}: ${r.note}`),
         missingEnergy.length ? `No electronic energy in ${missingEnergy.join(', ')}.` : '',
         skipped.length ? `Not read: ${skipped.join(', ')}.` : '',
