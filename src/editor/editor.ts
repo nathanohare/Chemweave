@@ -7,7 +7,7 @@ import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutT
 import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { followLink, linkTip } from '../ui/links-ui';
@@ -75,8 +75,8 @@ import { followPins, hasPins, makePin, mirrorBend } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
-import { energyFrameOf, plotFromBox, putEnergy, refitEnergy, type EnergyData } from '../design/energy';
-import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotText, setStepRuns, setStepText, smartFrameOf, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
+import { energyFrameOf, energyLevelAt, energyPlotGeometry, energySpanAt, insertEnergySpeciesAt, plotFromBox, putEnergy, refitEnergy, withEnergyPoint, xFracAtX, type EnergyData } from '../design/energy';
+import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotText, setStepRuns, setStepText, smartFrameOf, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
 import type { SmartFormat } from '../chem/smart-format';
 import { plateFrameOf, plateFromBox, putPlate, refitPlates, rfAtY, setMarkAt, tlcSpotAt, type PlateData } from '../design/plates';
 import { drawMo, electronsFree, hund, moCaptionRoles, moColumnAt, moColumns, moY, moEnergyAt, moLevelAt, newLevel, nextElectrons, toRelative, withLevel, type MoColumn, type MoSpec } from '../design/mo';
@@ -84,7 +84,7 @@ import { followDrawn } from '../design/dsplit';
 import { drawEyeMark, newmanCentre, newmanFrameOf, putMark, putNewman, refitNewman, type NewmanData } from '../design/newman';
 import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../design/torsion';
 import {
-  diagramContents, diagramFrameOf, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
+  applyDiagramStructures, diagramContents, diagramFrameOf, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
@@ -384,7 +384,7 @@ interface Drag {
   mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'sketch' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot';
   last: Vec;
   /** A TLC plate's spot pressed (the plate not locked): dragging moves it up or down its lane, changing its Rf. */
-  spot?: { frame: number; lane: number; index: number; at: Vec; /** An MO diagram's level instead (its place in the diagram's levels): dragging moves it up or down, a click adds an electron. */ mo?: number };
+  spot?: { frame: number; lane: number; index: number; at: Vec; /** An MO diagram's level instead (its place in the diagram's levels): dragging moves it up or down, a click adds an electron. */ mo?: number; /** A selected Energy Diagram's level: dragging moves its energy up or down on the page. */ energy?: { path: number; col: number; label: string; gAtY: (py: number, step?: number) => number }; /** A selected Energy Diagram's Max ΔG‡ or Overall ΔG double-arrow: dragging moves it along the X-axis. */ energySpan?: { kind: 'barrier' | 'overall' } };
   /** A press on a level's name in a selected MO diagram: let go without moving, it picks that level for the Side Panel. */
   moName?: { frame: number; level: number };
   panOrigin?: { ox: number; oy: number };
@@ -760,7 +760,7 @@ export class Editor {
     el.addEventListener('pointercancel', cancel);
     el.addEventListener('lostpointercapture', cancel);
     el.addEventListener('pointerenter', () => { this.pointerInside = true; });
-    el.addEventListener('pointerleave', () => { this.pointerInside = false; if (!this.drag) { this.hover = null; this.helperHover = null; this.requestOverlay(); } });
+    el.addEventListener('pointerleave', () => { this.pointerInside = false; this.setSmartHover(null); if (!this.drag) { this.hover = null; this.helperHover = null; this.requestOverlay(); } });
     el.addEventListener('dblclick', (e) => this.onDoubleClick(e));
     el.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     el.addEventListener('contextmenu', (e) => {
@@ -1417,6 +1417,14 @@ export class Editor {
         else this.smartInsert(add.frame, add.after, add.link);
         return;
       }
+      // a click on a selected Energy Diagram's dashed + circle inserts a new species there
+      const eg = this.energyGapAt(this.docPoint(e));
+      if (eg) {
+        e.preventDefault();
+        this.closeCaption();
+        this.energyInsertAt(eg.frame, eg.path, eg.afterCol);
+        return;
+      }
     }
     // a click on a "+" box above or below a reaction arrow starts the text there
     // (Alt+click goes to what is under the box instead)
@@ -1493,8 +1501,12 @@ export class Editor {
       // a selected MO diagram's level: dragging moves it up or down, a click adds an electron
       const ml = sp ? null : this.moLevelUnder(p);
       if (ml) { this.drag.spot = ml; this.moActive = { frame: ml.frame, level: ml.mo! }; }
+      const el = sp || ml ? null : this.energyLevelUnder(p);
+      if (el) this.drag.spot = el;
+      const es = sp || ml || el ? null : this.energySpanUnder(p);
+      if (es) this.drag.spot = es;
       // a press on a level's name picks that level for the Side Panel and changes nothing
-      const named = sp || ml ? null : this.moLevelOfName(hit);
+      const named = sp || ml || el || es ? null : this.moLevelOfName(hit);
       if (named && this.sel.shapes.has(named.frame)) this.drag.moName = named;
     }
     // a curved arrow tool on a selected S-shaped (or longer) arrow's line: dragging there reshapes it
@@ -1533,6 +1545,7 @@ export class Editor {
     this.lastClient = { x: e.clientX, y: e.clientY };
     // (a card or menu closing over the drawing leaves the mouse on it without a pointerenter)
     this.pointerInside = true;
+    this.setSmartHover(p, e.timeStamp);
     const d = this.drag;
     if (d?.mode === 'text') {
       this.captionEd?.pointerMove(p);
@@ -1585,7 +1598,9 @@ export class Editor {
       if (!handle && !onRotate && !slot && this.tool.kind !== 'eraser' && !this.painter) {
         const sp = this.tlcSpotUnder(p, h);
         if (sp && (this.tool.kind === 'select' || this.sel.shapes.has(sp.frame))) this.r.overlay.style.cursor = 'ns-resize';
-        else if (!sp && this.moLevelUnder(p)) this.r.overlay.style.cursor = 'ns-resize';
+        else if (!sp && this.energyGapAt(p)) this.r.overlay.style.cursor = 'pointer';
+        else if (!sp && (this.moLevelUnder(p) || this.energyLevelUnder(p))) this.r.overlay.style.cursor = 'ns-resize';
+        else if (!sp && this.energySpanUnder(p)) this.r.overlay.style.cursor = 'ew-resize';
       }
       this.requestOverlay(e.timeStamp);
       return;
@@ -1607,14 +1622,16 @@ export class Editor {
     }
     const rect = this.r.overlay.getBoundingClientRect();
     const sp = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    // (an MO diagram's level only moves up and down: a press that wobbles sideways is still a click)
-    const far = d.mode === 'none' && d.spot?.mo !== undefined ? Math.abs(sp.y - d.startScreen.y) > 3 : Math.hypot(sp.x - d.startScreen.x, sp.y - d.startScreen.y) > 3;
+    // (an MO or Energy diagram's level moves vertically; an Energy span moves horizontally)
+    const far = d.mode === 'none' && d.spot?.energySpan !== undefined ? Math.abs(sp.x - d.startScreen.x) > 3
+      : d.mode === 'none' && (d.spot?.mo !== undefined || d.spot?.energy !== undefined) ? Math.abs(sp.y - d.startScreen.y) > 3
+      : Math.hypot(sp.x - d.startScreen.x, sp.y - d.startScreen.y) > 3;
     if (!d.moved && far) {
       d.moved = true;
       if (d.mode === 'none') d.mode = d.spot ? 'spot' : this.dragModeFor(d);
       if (d.mode === 'spot') {
-        this.r.overlay.style.cursor = 'ns-resize';
-        this.doc.begin(d.spot!.mo !== undefined ? 'Move Level' : 'Move Spot');
+        this.r.overlay.style.cursor = d.spot!.energySpan ? 'ew-resize' : 'ns-resize';
+        this.doc.begin(d.spot!.energySpan ? 'Move Energy Span' : d.spot!.mo !== undefined || d.spot!.energy !== undefined ? 'Move Level' : 'Move Spot');
         this.selectOnly({ kind: 'shape', id: d.spot!.frame });
       }
       if (d.mode === 'reshape') this.doc.begin('Bend Arrow');
@@ -1651,7 +1668,7 @@ export class Editor {
     }
     if (!d.moved) return;
     if (d.mode === 'spot') {
-      this.dragSpot(d.spot!, p);
+      this.dragSpot(d.spot!, p, e.shiftKey);
       d.last = p;
       this.requestScene(e.timeStamp);
       return;
@@ -2074,13 +2091,17 @@ export class Editor {
     if (newman !== null) { this.selectOnly({ kind: 'shape', id: newman }); this.onNewmanEdit(newman); return; }
     const chart = h && (h.kind === 'caption' || h.kind === 'arrow' || h.kind === 'shape') ? torsionFrameOf(this.doc, h.kind, h.id) : null;
     if (chart !== null) { this.selectOnly({ kind: 'shape', id: chart }); this.onTorsionEdit(chart); return; }
-    const plate = h && h.kind !== 'atom' && h.kind !== 'bond' && (h.kind === 'caption' || h.kind === 'arrow' || h.kind === 'shape') ? plateFrameOf(this.doc, h.kind, h.id) : null;
+    const plate = (h && h.kind !== 'atom' && h.kind !== 'bond' && (h.kind === 'caption' || h.kind === 'arrow' || h.kind === 'shape') ? plateFrameOf(this.doc, h.kind, h.id) : null)
+      ?? this.moPlaceAt(p)?.frame ?? null;
     if (plate !== null && this.doc.shapes.get(plate)?.plate?.kind === 'mo') {
-      // an MO diagram is changed on the page: a name or title pressed twice is typed over; its levels take the presses themselves
+      // an MO diagram's names and titles are typed over in place, and its interactive levels take electron clicks; anywhere else opens its setup window
       const f = this.doc.shapes.get(plate)!;
       if (!this.sel.shapes.has(plate)) this.selectOnly({ kind: 'shape', id: plate });
-      const role = h!.kind === 'caption' ? moCaptionRoles(f.plate!.mo!)[f.frame!.captions.indexOf(h!.id)] : undefined;
-      if (role && !('axis' in role)) this.onMoText(plate, role, h!.id);
+      const role = h?.kind === 'caption' ? moCaptionRoles(f.plate!.mo!)[f.frame!.captions.indexOf(h.id)] : undefined;
+      if (role && !('axis' in role)) { this.onMoText(plate, role, h!.id); return; }
+      const spot = this.moLevelUnder(p);
+      if (spot && spot.mo !== undefined && electronsFree(f.plate!.mo!.levels[spot.mo])) return;
+      this.onPlate(plate);
       return;
     }
     if (plate !== null) { this.selectOnly({ kind: 'shape', id: plate }); this.onPlate(plate); return; }
@@ -4302,38 +4323,99 @@ export class Editor {
     return this.smartMarksCache.marks;
   }
 
+  private smartHoverPt: Vec | null = null;
+  private smartNearKey = '';
+
+  /** Update the pointer position (in document coordinates) for hover-gated Smart Scheme + marks. */
+  setSmartHover(p: Vec | null, ts?: number): void {
+    this.smartHoverPt = p;
+    const id = this.drag?.moved ? null : this.selectedSmart();
+    const next = id !== null ? this.smartNearMarksKey(id, p) : '';
+    if (next !== this.smartNearKey) {
+      this.smartNearKey = next;
+      this.requestOverlay(ts);
+    }
+  }
+
+  private smartSpotsActive(id: number): boolean {
+    return !this.sel.shapes.has(id) && this.tool.kind === 'select' && !this.drag && this.sel.arrows.size === 0
+      && this.partOfOne() === null && !(this.sel.bonds.size > 0 && this.sel.atoms.size === 0);
+  }
+
+  private smartNearMarksKey(id: number, p: Vec | null): string {
+    if (!p) return '';
+    const reach = Math.max(3.2 * this.doc.style.bondLength, 42 / this.r.view.scale);
+    if (this.sel.shapes.has(id)) {
+      const marks = this.smartMarksOf(id);
+      if (!marks) return '';
+      const hits: number[] = [];
+      marks.adds.forEach((a, i) => { if (dist(a.at, p) <= reach) hits.push(i); });
+      return hits.length ? 'a:' + hits.join(',') : '';
+    }
+    if (!this.smartSpotsActive(id)) return '';
+    const hits = this.smartSpots(id).filter((b) => distToSegment(p, b.from, b.at) <= reach).map((b) => b.side);
+    return hits.length ? 'b:' + hits.join(',') : '';
+  }
+
   private drawSmartMarks(ctx: CanvasRenderingContext2D, id: number, px: number): void {
     const marks = this.smartMarksOf(id);
     if (!marks) return;
-    const blue = this.dark ? '#6aa8ee' : '#2b7bd6';
-    ctx.save();
-    ctx.strokeStyle = blue;
-    ctx.lineWidth = px;
-    ctx.setLineDash([4 * px, 3 * px]);
-    marks.boxes.forEach((b) => ctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1));
-    ctx.setLineDash([]);
-    ctx.font = `600 ${9 * px}px Arial, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    // the species whose row the caret is in: a solid box, lightly filled
+    const wholeSelected = this.sel.shapes.has(id);
+    const teal = this.dark ? '#4ea9bc' : (MARKS === BLUE_MARKS ? '#0f7688' : PREVIEW);
     const hot = this.smartHot?.frame === id ? marks.boxes[this.smartHot.slot] : undefined;
+    const pt = this.smartHoverPt;
+    const reach = Math.max(3.2 * this.doc.style.bondLength, 42 * px);
+    const nearAdds = wholeSelected && pt ? marks.adds.filter((a) => dist(a.at, pt) <= reach) : [];
+    const nearSpots = !wholeSelected && pt && this.smartSpotsActive(id) ? this.smartSpots(id).filter((b) => distToSegment(pt, b.from, b.at) <= reach) : [];
+    if (!wholeSelected && !hot && !nearSpots.length) return;
+    ctx.save();
+    ctx.strokeStyle = teal;
+    ctx.lineWidth = px;
+    // whole Smart Scheme selected: one clean Canvas-teal dashed perimeter frame
+    const frame = wholeSelected ? this.doc.shapes.get(id) : undefined;
+    if (frame) {
+      const fx = Math.min(frame.x1, frame.x2), fy = Math.min(frame.y1, frame.y2);
+      const fw = Math.abs(frame.x2 - frame.x1), fh = Math.abs(frame.y2 - frame.y1);
+      ctx.save();
+      ctx.setLineDash([4 * px, 3 * px]);
+      ctx.strokeRect(fx, fy, fw, fh);
+      ctx.restore();
+    }
+    // the species whose row the cursor is in: a solid box, lightly filled
     if (hot) {
       ctx.save();
       ctx.globalAlpha = 0.12;
-      ctx.fillStyle = blue;
+      ctx.fillStyle = teal;
       ctx.fillRect(hot.x1, hot.y1, hot.x2 - hot.x1, hot.y2 - hot.y1);
       ctx.restore();
       ctx.lineWidth = 1.5 * px;
       ctx.strokeRect(hot.x1, hot.y1, hot.x2 - hot.x1, hot.y2 - hot.y1);
       ctx.lineWidth = px;
     }
-    marks.boxes.forEach((b, i) => {
-      const w = 13 * px, h = 11 * px;
-      ctx.fillStyle = blue;
-      ctx.fillRect(b.x1, b.y1 - h, w, h);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(String(i + 1), b.x1 + w / 2, b.y1 - h / 2 + 0.5 * px);
-    });
+    // subtle numbered pill badges (1..N) only when the whole Smart Scheme frame is selected
+    if (wholeSelected) {
+      ctx.font = `600 ${8.5 * px}px system-ui, Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const pillFill = this.dark ? '#1c3138' : '#e4f3f6';
+      marks.boxes.forEach((b, i) => {
+        const label = String(i + 1);
+        const h = 11 * px, r = h / 2;
+        const w = Math.max(13 * px, (label.length * 5.2 + 6) * px);
+        const x = b.x1, y = b.y1 - h - px;
+        ctx.beginPath();
+        ctx.arc(x + r, y + r, r, Math.PI / 2, -Math.PI / 2);
+        ctx.arc(x + w - r, y + r, r, -Math.PI / 2, Math.PI / 2);
+        ctx.closePath();
+        ctx.fillStyle = pillFill;
+        ctx.fill();
+        ctx.lineWidth = 0.85 * px;
+        ctx.stroke();
+        ctx.fillStyle = teal;
+        ctx.fillText(label, x + w / 2, y + h / 2 + 0.4 * px);
+      });
+      ctx.lineWidth = px;
+    }
     const plus = (at: Vec) => {
       const r = 7 * px;
       ctx.fillStyle = this.dark ? '#23262e' : '#ffffff';
@@ -4345,11 +4427,11 @@ export class Editor {
       ctx.stroke();
       ctx.lineWidth = px;
     };
-    for (const a of marks.adds) plus(a.at);
-    // beside a picked species: where a branch would lead away from it, as a faint arrow to a +
-    for (const b of this.smartSpots(id)) {
-      const d = { x: b.at.x - b.from.x, y: b.at.y - b.from.y }, len = Math.hypot(d.x, d.y) || 1;
-      const u = { x: d.x / len, y: d.y / len }, end = { x: b.at.x - u.x * 8.5 * px, y: b.at.y - u.y * 8.5 * px };
+    for (const a of nearAdds) plus(a.at);
+    // beside a selected species: where a branch would lead away from it, when hovered nearby
+    for (const b of nearSpots) {
+      const d = { x: b.at.x - b.from.x, y: b.at.y - b.from.y }, l = Math.hypot(d.x, d.y) || 1;
+      const u = { x: d.x / l, y: d.y / l }, end = { x: b.at.x - u.x * 8.5 * px, y: b.at.y - u.y * 8.5 * px };
       ctx.save();
       ctx.globalAlpha = 0.75;
       ctx.setLineDash([3 * px, 2.5 * px]);
@@ -4365,7 +4447,7 @@ export class Editor {
     ctx.restore();
   }
 
-  /** Where branches can start beside the species picked in Smart Scheme `id` (none unless one species is picked). */
+  /** Where branches can start beside the species selected in Smart Scheme `id` (none unless one species is selected). */
   private smartSpotsCache: { key: string; spots: ReturnType<typeof branchSpots>; slot: number } | null = null;
   private smartSpots(id: number): ReturnType<typeof branchSpots> {
     const key = `${id} ${this.doc.version} ${[...this.sel.captions].join()}|${[...this.sel.atoms].join()}|${[...this.sel.shapes].join()}|${this.sel.arrows.size}`;
@@ -4380,10 +4462,14 @@ export class Editor {
   private smartAddAt(p: Vec): { frame: number; after: number; link?: number; lead?: boolean; side?: 1 | -1 } | null {
     const id = this.selectedSmart();
     if (id === null) return null;
-    const marks = this.smartMarksOf(id);
+    const wholeSelected = this.sel.shapes.has(id);
+    if (!wholeSelected && !this.smartSpotsActive(id)) return null;
     const r = 8 / this.r.view.scale;
-    const spot = this.smartSpots(id).find((b) => dist(b.at, p) <= r);
-    if (spot) return { frame: id, after: this.smartSpotsCache!.slot, side: spot.side };
+    if (!wholeSelected) {
+      const spot = this.smartSpots(id).find((b) => dist(b.at, p) <= r);
+      return spot ? { frame: id, after: this.smartSpotsCache!.slot, side: spot.side } : null;
+    }
+    const marks = this.smartMarksOf(id);
     const hit = marks?.adds.find((a) => dist(a.at, p) <= r);
     return hit ? { frame: id, after: hit.after, ...(hit.link !== undefined ? { link: hit.link } : {}), ...(hit.lead ? { lead: true } : {}) } : null;
   }
@@ -4454,6 +4540,55 @@ export class Editor {
     this.changed();
     return ok;
   }
+  /** The existing 2-D structure held by species k of Smart Scheme `id` (null when text-only or empty). */
+  smartSlotContents(id: number, k: number): Contents | null {
+    const read = readSmart(this.doc, this.fullMeasure(), id);
+    const sl = read?.slots[k];
+    if (!sl) return null;
+    const atoms = new Set(sl.items.flatMap((it) => it.atoms));
+    if (!atoms.size) return null;
+    const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
+    const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
+    return extractDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+  }
+  /** The existing 2-D structure held on step k (above or below) of Smart Scheme `id` (null when text-only or empty). */
+  smartStepContents(id: number, k: number, part: 'above' | 'below'): Contents | null {
+    const read = readSmart(this.doc, this.fullMeasure(), id);
+    const link = read?.links[k];
+    if (!link) return null;
+    const atoms = new Set(link[part].flatMap((it) => it.atoms));
+    if (!atoms.size) return null;
+    const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
+    const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
+    return extractDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+  }
+  /** Place a drawn 2-D structure directly into species k of Smart Scheme `id` in one atomic step (no placeholder box left on canvas). */
+  smartPutSlotStructure(id: number, k: number, drawing: Doc): boolean {
+    if (!drawing.atoms.size) return false;
+    return this.smartEdit(id, 'Draw Species Structure', (m) => {
+      const read = readSmart(this.doc, m, id);
+      const sl = read?.slots[k];
+      if (!sl) return false;
+      const holder = sl.holder ?? slotToHolder(this.doc, m, id, k);
+      if (holder === null) return false;
+      const sh = this.doc.shapes.get(holder);
+      if (!sh) return false;
+      const sel = insertDrawing(this.doc, drawing, { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 }, 'Draw');
+      return fillHolder(this.doc, m, holder, [...sel.atoms], [...sel.captions]);
+    });
+  }
+  /** Place a drawn 2-D structure directly into step k's reagent slot (above or below) in one atomic step. */
+  smartPutStepStructure(id: number, k: number, part: 'above' | 'below', drawing: Doc): boolean {
+    if (!drawing.atoms.size) return false;
+    return this.smartEdit(id, 'Draw Reagent Structure', (m) => {
+      const holder = stepToHolder(this.doc, m, id, k, part);
+      if (holder === null) return false;
+      const sh = this.doc.shapes.get(holder);
+      if (!sh) return false;
+      const sel = insertDrawing(this.doc, drawing, { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 }, 'Draw');
+      return fillHolder(this.doc, m, holder, [...sel.atoms], [...sel.captions]);
+    });
+  }
   smartSlotRuns(id: number, k: number, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Species', (m) => setSlotRuns(this.doc, m, id, k, parts)); }
   smartStepRuns(id: number, k: number, part: StepPart, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Conditions', (m) => setStepRuns(this.doc, m, id, k, part, parts)); }
   /** Lay a Smart Scheme out again, with a new layout or other settings. */
@@ -4495,6 +4630,11 @@ export class Editor {
     const step = read.links.findIndex((l) => this.sel.arrows.has(l.arrow.id) || [...l.inside, ...l.above, ...l.below].some(has));
     return step >= 0 ? { step } : undefined;
   }
+  /** Whether an atom, bond or arrow inside a Smart Scheme is selected without the whole scheme frame. */
+  smartSubSelected(): boolean {
+    const id = this.selectedSmart();
+    return id !== null && !this.sel.shapes.has(id) && (this.sel.atoms.size > 0 || this.sel.bonds.size > 0 || this.sel.arrows.size > 0);
+  }
   /** Whether Smart Scheme `id` is laid out round a cycle (of one loop or several). */
   smartIsCycle(id: number): boolean {
     const d = this.doc.shapes.get(id)?.smart;
@@ -4517,6 +4657,8 @@ export class Editor {
     return !!read && !smartIsFree(d, read) && !read.net && !read.closed && (!!read.tree || !!read.chain);
   }
   smartStepNames(id: number, how: 'short' | 'full'): boolean { return this.smartEdit(id, 'Step Names', (m) => setStepNames(this.doc, m, id, how)); }
+  smartStepReagentArrows(id: number, stepIdx: number, on: boolean): boolean { return this.smartEdit(id, 'Reagent Arrows', (m) => setStepReagentArrows(this.doc, m, id, stepIdx, on)); }
+  smartResize(id: number, wPt: number, hPt: number): boolean { return this.smartEdit(id, 'Resize Smart Scheme', (m) => resizeSmart(this.doc, m, id, wPt, hPt)); }
   /** Clean Up Cycle: the selected (or given) Smart Scheme's cycle onto one ellipse that fits it, its arrows along the ellipse. */
   smartCleanUpCycle(id = this.selectedSmart()): boolean { return id !== null && this.smartEdit(id, 'Clean Up Cycle', (m) => cleanUpCycle(this.doc, m, id)); }
   smartFormat(id: number, fmt: SmartFormat | undefined): boolean { return this.smartEdit(id, 'Format Smart Scheme', (m) => formatSmart(this.doc, m, id, fmt)); }
@@ -4649,6 +4791,153 @@ export class Editor {
     return null;
   }
 
+  /** The level of a selected Energy Diagram under `p`: once selected, its bars/peaks drag vertically on the page. */
+  private energyLevelUnder(p: Vec): Drag['spot'] | null {
+    if (this.tool.kind !== 'select') return null;
+    const L = this.doc.style.bondLength;
+    for (const id of this.sel.shapes) {
+      const s = this.doc.shapes.get(id);
+      if (!s?.energy || !s.frame) continue;
+      const pl = plotFromBox(shapeBox(s), s.energy, L);
+      const dPlot: EnergyData = { ...s.energy, w: pl.w, h: pl.h };
+      const hit = energyLevelAt(dPlot, pl.at, L, p);
+      if (!hit) continue;
+      const geom = energyPlotGeometry(dPlot, pl.at, L);
+      return { frame: id, lane: hit.path, index: hit.col, at: pl.at, energy: { path: hit.path, col: hit.col, label: hit.label, gAtY: geom.gAtY } };
+    }
+    return null;
+  }
+
+  /** A selected Energy Diagram's Max ΔG‡ or Overall ΔG double-arrow under `p`: drags horizontally along X. */
+  private energySpanUnder(p: Vec): Drag['spot'] | null {
+    if (this.tool.kind !== 'select') return null;
+    const L = this.doc.style.bondLength;
+    for (const id of this.sel.shapes) {
+      const s = this.doc.shapes.get(id);
+      if (!s?.energy || !s.frame) continue;
+      const pl = plotFromBox(shapeBox(s), s.energy, L);
+      const dPlot: EnergyData = { ...s.energy, w: pl.w, h: pl.h };
+      const kind = energySpanAt(dPlot, pl.at, L, p);
+      if (kind) return { frame: id, lane: 0, index: 0, at: pl.at, energySpan: { kind } };
+    }
+    return null;
+  }
+
+  /** A selected Energy Diagram's dashed + circle helper under `p`: clicking inserts a new species. */
+  private energyGapAt(p: Vec): { frame: number; path: number; afterCol: number } | null {
+    if (this.tool.kind !== 'select') return null;
+    const L = this.doc.style.bondLength;
+    const hitR = Math.max(0.55 * L, 10 / this.r.view.scale);
+    for (const id of this.sel.shapes) {
+      const s = this.doc.shapes.get(id);
+      if (!s?.energy || !s.frame) continue;
+      const pl = plotFromBox(shapeBox(s), s.energy, L);
+      const geom = energyPlotGeometry({ ...s.energy, w: pl.w, h: pl.h }, pl.at, L);
+      const hit = geom.gaps.find((g) => g.path === 0 && dist({ x: g.x, y: g.y }, p) <= hitR);
+      if (hit) return { frame: id, path: hit.path, afterCol: hit.afterCol };
+    }
+    return null;
+  }
+
+  /** Insert a new species into Energy Diagram `frame` after column `afterCol`, in one undoable edit. */
+  private energyInsertAt(frame: number, path: number, afterCol: number): void {
+    const s = this.doc.shapes.get(frame);
+    if (!s?.energy || !s.frame) return;
+    const pl = plotFromBox(shapeBox(s), s.energy, this.doc.style.bondLength);
+    const next = insertEnergySpeciesAt({ ...s.energy, w: pl.w, h: pl.h }, path, afterCol);
+    this.doc.edit('Add Species', () => { putEnergy(this.doc, this.fullMeasure(), next, pl.at, frame); });
+    this.selectOnly({ kind: 'shape', id: frame });
+    this.changed();
+  }
+
+  /** Selected Energy Diagram overlay: dashed + circles to add states, and hover highlights on draggable bars/spans. */
+  private drawEnergyMarks(ctx: CanvasRenderingContext2D, id: number, px: number): void {
+    const s = this.doc.shapes.get(id);
+    if (!s?.energy || !s.frame || !this.sel.shapes.has(id)) return;
+    const L = this.doc.style.bondLength;
+    const pl = plotFromBox(shapeBox(s), s.energy, L);
+    const dPlot: EnergyData = { ...s.energy, w: pl.w, h: pl.h };
+    const geom = energyPlotGeometry(dPlot, pl.at, L);
+    const teal = this.dark ? '#4ea9bc' : (MARKS === BLUE_MARKS ? '#0f7688' : PREVIEW);
+    const pt = this.pointerInside ? this.pointer : null;
+    const r = 7.5 * px;
+    const hitR = Math.max(0.55 * L, 10 * px);
+
+    ctx.save();
+    // Hover highlight on draggable energy bars so users see they can drag vertically
+    const hotLevel = pt && this.tool.kind === 'select' ? energyLevelAt(dPlot, pl.at, L, pt) : null;
+    if (hotLevel) {
+      const hw = geom.bar / 2 + 6 * px;
+      const hh = 7.5 * px;
+      const rx = Math.min(hh, 6 * px);
+      const x1 = hotLevel.x - hw, y1 = hotLevel.y - hh, w = hw * 2, h = hh * 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x1, y1, w, h, rx);
+      ctx.fillStyle = teal;
+      ctx.globalAlpha = 0.14;
+      ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = teal;
+      ctx.lineWidth = 1.4 * px;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(hotLevel.x, hotLevel.y, 3.2 * px, 0, Math.PI * 2);
+      ctx.fillStyle = teal;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.1 * px;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Hover highlight on draggable Max ΔG‡ or Overall ΔG span arrows
+    const hotSpanKind = !hotLevel && pt && this.tool.kind === 'select' ? energySpanAt(dPlot, pl.at, L, pt) : null;
+    if (hotSpanKind) {
+      const sp = geom.spans.find((x) => x.kind === hotSpanKind);
+      if (sp) {
+        const yMin = Math.min(sp.y1, sp.y2) - 4 * px, yMax = Math.max(sp.y1, sp.y2) + 4 * px;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(sp.x - 6 * px, yMin, 12 * px, Math.max(12 * px, yMax - yMin), 6 * px);
+        ctx.fillStyle = teal;
+        ctx.globalAlpha = 0.14;
+        ctx.fill();
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = teal;
+        ctx.lineWidth = 1.3 * px;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Dashed circle + helpers (between states and at right end) when selected
+    for (const g of geom.gaps) {
+      if (g.path !== 0) continue;
+      const hovered = !!pt && dist({ x: g.x, y: g.y }, pt) <= hitR;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = hovered ? (this.dark ? '#1c3138' : '#e4f3f6') : (this.dark ? '#1e242b' : '#ffffff');
+      ctx.globalAlpha = hovered ? 1 : 0.88;
+      ctx.fill();
+      ctx.strokeStyle = hovered ? teal : (this.dark ? '#8ca0b0' : '#64748b');
+      ctx.lineWidth = (hovered ? 1.4 : 1.1) * px;
+      if (!hovered) ctx.setLineDash([2.5 * px, 2 * px]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = teal;
+      ctx.lineWidth = 1.35 * px;
+      const a = 3.2 * px;
+      ctx.beginPath();
+      ctx.moveTo(g.x - a, g.y); ctx.lineTo(g.x + a, g.y);
+      ctx.moveTo(g.x, g.y - a); ctx.lineTo(g.x, g.y + a);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   /** The level whose name (a caption of an MO diagram) was hit. */
   private moLevelOfName(h: Hit): { frame: number; level: number } | null {
     if (!h || h.kind !== 'caption') return null;
@@ -4752,9 +5041,33 @@ export class Editor {
     return null;
   }
 
-  /** Dragging a TLC plate's spot: it goes to the Rf at the pointer's height (0 to 1) and the plate is drawn again. */
-  private dragSpot(sp: NonNullable<Drag['spot']>, p: Vec): void {
+  /** Dragging a TLC plate's spot, an MO level, an Energy Diagram level vertically, or an Energy span horizontally. */
+  private dragSpot(sp: NonNullable<Drag['spot']>, p: Vec, fine = false): void {
     const s = this.doc.shapes.get(sp.frame);
+    if (sp.energySpan) {
+      if (!s?.energy) return;
+      const pl = plotFromBox(shapeBox(s), s.energy, this.doc.style.bondLength);
+      const frac = xFracAtX({ ...s.energy, w: pl.w, h: pl.h }, pl.at, p.x);
+      const cur = sp.energySpan.kind === 'barrier' ? s.energy.barrierX : s.energy.overallX;
+      if (cur === frac) return;
+      const next: EnergyData = { ...s.energy, w: pl.w, h: pl.h, ...(sp.energySpan.kind === 'barrier' ? { barrierX: frac } : { overallX: frac }) };
+      putEnergy(this.doc, this.fullMeasure(), next, pl.at, sp.frame);
+      this.onHint(`${sp.energySpan.kind === 'barrier' ? 'Max barrier' : 'Overall change'} position: ${Math.round(frac * 100)}%`);
+      return;
+    }
+    if (sp.energy) {
+      if (!s?.energy) return;
+      const pl = plotFromBox(shapeBox(s), s.energy, this.doc.style.bondLength);
+      const g = sp.energy.gAtY(p.y, fine ? 0.1 : 0.5);
+      const cur = s.energy.paths[sp.energy.path]?.points[sp.energy.col]?.g;
+      if (cur === g) return;
+      const next = withEnergyPoint({ ...s.energy, w: pl.w, h: pl.h }, sp.energy.path, sp.energy.col, g);
+      putEnergy(this.doc, this.fullMeasure(), next, pl.at, sp.frame);
+      const sign = g < 0 ? '−' : '';
+      const who = sp.energy.label ? `${sp.energy.label}: ` : '';
+      this.onHint(`${who}${s.energy.quantity} = ${sign}${Math.abs(g).toFixed(fine ? 1 : Math.max(1, s.energy.digits))} ${s.energy.unit}`);
+      return;
+    }
     const d = s?.plate;
     if (!d) return;
     if (sp.mo !== undefined) {
@@ -4802,13 +5115,14 @@ export class Editor {
   }
 
   /** Insert ▸ Diagram: draw one with its middle at `at` (or draw diagram `id` again with new text or look), and select it. */
-  putDiagramAt(d: DiagramData, at: Vec, id?: number, page?: { w: number; h: number }): void {
+  putDiagramAt(d: DiagramData, at: Vec, id?: number, page?: { w: number; h: number }, structures?: Record<string, Contents>): number | undefined {
     const m = this.fullMeasure();
     let frame = id;
     this.doc.edit(id === undefined ? 'Diagram' : 'Change Diagram', () => {
       const s = id !== undefined ? this.doc.shapes.get(id) : undefined;
       const corner = s ? { x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2) } : { x: at.x - d.w / 2, y: at.y - d.h / 2 };
       frame = putDiagram(this.doc, m, d, corner, id);
+      if (structures) applyDiagramStructures(this.doc, frame, structures, m);
       if (id === undefined) {
         this.sel = emptySel();
         this.sel.shapes.add(frame);
@@ -4817,6 +5131,7 @@ export class Editor {
     });
     if (frame !== undefined) this.selectOnly({ kind: 'shape', id: frame });
     this.changed();
+    return frame;
   }
 
   /** Convert to Shapes: the selected diagram becomes plain shapes and connectors (selected). */
@@ -5669,6 +5984,8 @@ export class Editor {
     if (this.tool.kind !== 'select' || (!s.atoms.size && !s.arrows.size && !s.shapes.size && !s.captions.size)) return null;
     // one atom on its own turns round itself, which does nothing (its label stays level): no handle
     if (s.atoms.size === 1 && !s.arrows.size && !s.shapes.size && !s.captions.size) return null;
+    // a Smart Scheme frame on its own is an invisible container: turning the empty rect does not rotate the scheme
+    if (!s.atoms.size && !s.arrows.size && !s.captions.size && s.shapes.size > 0 && [...s.shapes].every((id) => this.doc.shapes.get(id)?.smart)) return null;
     const tb = this.textBoxTop();
     if (tb) return tb.handle;
     const b = this.selBox();
@@ -6548,13 +6865,13 @@ export class Editor {
    * at `at`, the selected structures (if any) standing for the first loop's species. The new
    * cycle is selected.
    */
-  insertCycle(spec: CycleSpec, look: CycleLook, at: Vec, page?: { w: number; h: number }): void {
+  insertCycle(spec: CycleSpec, look: CycleLook, at: Vec, page?: { w: number; h: number }, exact = false): void {
     const stations = this.selectedStructures();
     let smart: number | null = null;
     this.doc.edit('Catalytic Cycle', () => {
       const made = buildCycle(this.doc, this.fullMeasure(), spec, look, at, stations);
       // drawn round selected structures it stays put; otherwise it goes beside what is there
-      smart = this.cycleSmart(made, stations.flatMap((st) => st.atoms), look, [], [], stations.length ? undefined : () => this.moveClear(page));
+      smart = this.cycleSmart(made, stations.flatMap((st) => st.atoms), look, [], [], stations.length || exact ? undefined : () => this.moveClear(page));
     });
     if (smart !== null) this.selectOnly({ kind: 'shape', id: smart });
     this.changed();
@@ -9374,7 +9691,7 @@ export class Editor {
         // a table being typed into shows only a thin frame, so its text stays easy to read
         if (sh && id === this.r.tableEdit?.id) { const b = this.r.tableBox(sh); ctx.save(); ctx.lineWidth = px; ctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); ctx.restore(); }
         else if (sh?.kind === 'table') { const b = this.r.tableBox(sh); ctx.fillRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); }
-        else if (sh) outlineShape(ctx, sh);
+        else if (sh && !sh.smart) outlineShape(ctx, sh);
       }
     }
     this.drawVariableAtoms(ctx, px);
@@ -9386,6 +9703,9 @@ export class Editor {
     // a selected Smart Scheme: a dashed box round each species, numbered, and + buttons to add one
     const smartId = this.drag?.moved ? null : this.selectedSmart();
     if (smartId !== null) this.drawSmartMarks(ctx, smartId, px);
+    // a selected Energy Diagram: dashed + circles to add states, and hover highlights on draggable bars/spans
+    const energyId = this.drag?.moved ? null : this.selectedEnergy();
+    if (energyId !== null) this.drawEnergyMarks(ctx, energyId, px);
     this.onOverlay();
     // hotspot
     const join = this.drag?.joinTo;
@@ -9432,7 +9752,17 @@ export class Editor {
         if (r) { ctx.lineWidth = doc.style.bondLength * 0.2; ctx.lineCap = 'round'; strokeAlong(ctx, arrowPoints(r)); }
       } else if (h.kind === 'shape') {
         const sh = doc.shapes.get(h.id);
-        if (sh) { ctx.lineWidth = doc.style.bondLength * 0.15; ctx.lineCap = 'round'; outlineShape(ctx, sh); }
+        if (sh?.smart) {
+          // skip hover outline when the Smart Scheme is already selected (drawSmartMarks draws its dashed perimeter)
+          if (!this.sel.shapes.has(h.id)) {
+            ctx.save();
+            ctx.lineWidth = 1.2 * px;
+            ctx.strokeStyle = mk.hover;
+            ctx.setLineDash([4 * px, 3 * px]);
+            ctx.strokeRect(Math.min(sh.x1, sh.x2), Math.min(sh.y1, sh.y2), Math.abs(sh.x2 - sh.x1), Math.abs(sh.y2 - sh.y1));
+            ctx.restore();
+          }
+        } else if (sh) { ctx.lineWidth = doc.style.bondLength * 0.15; ctx.lineCap = 'round'; outlineShape(ctx, sh); }
       }
     }
     // a picture being cropped: the part cut off shows faintly around it
@@ -9634,8 +9964,10 @@ export class Editor {
       ctx.lineWidth = px;
       ctx.strokeStyle = mk.box;
       // no box round a bond, a straight run of bonds or a straight arrow: it would sit inside their
-      // highlight; nor round text boxes showing their own frame (Slides, Design)
-      if (!this.boxInsideHighlight(b) && !this.textBoxes().length) {
+      // highlight; nor round text boxes showing their own frame (Slides, Design), nor round a
+      // selected Smart Scheme that already shows its own dashed perimeter frame
+      const smartFramed = smartId !== null && this.sel.shapes.has(smartId);
+      if (!this.boxInsideHighlight(b) && !this.textBoxes().length && !smartFramed) {
         ctx.setLineDash([3 * px, 3 * px]);
         ctx.strokeRect(b.x1 - 2 * px, b.y1 - 2 * px, b.x2 - b.x1 + 4 * px, b.y2 - b.y1 + 4 * px);
         ctx.setLineDash([]);

@@ -48,12 +48,22 @@ describe('Canvas ribbon', () => {
     // Structure From… holds the three ways of making a structure from something else
     const from = CANVAS_TABS[1].groups[0].items.find(isFlyout)!;
     expect(from.items.map((x) => (x && 'cmd' in x ? x.cmd : x))).toEqual(['name-to-structure', 'import-picture', 'sequence-to-structure']);
-    // the Diagrams pane: a picture for each kind of diagram, Diagram… among them, and nothing else
+    // the Diagrams pane: two categorized sections of five chemistry cards with thumbnails and subtitles (no SmartArt Diagram in Canvas mode); Transition State Brackets and Orbital sit in Mechanism
     const pane = CANVAS_TABS[1].groups.find((g) => g.name === 'Diagrams')!.items.find(isFlyout)!;
     expect(pane.pane).toBe('templates');
+    expect(pane.tip).not.toContain('process diagrams');
+    expect(pane.items.flatMap((x) => (x && 'head' in x ? [x.head] : []))).toEqual(['Energy and Electronic Structure', 'Conformations']);
     const kinds = pane.items.flatMap((x) => (x && 'cmd' in x ? [x.cmd] : []));
-    for (const c of ['energy-diagram', 'mo-diagram', 'd-orbital-splitting', 'orbital', 'ts-brackets', 'torsion-chart', 'newman-projection', 'insert-diagram']) expect(kinds).toContain(c);
-    for (const x of pane.items) if (x && 'cmd' in x) expect(x.thumb, x.label).toBeTruthy();
+    expect(kinds).toEqual(['energy-diagram', 'mo-diagram', 'd-orbital-splitting', 'newman-projection', 'torsion-chart']);
+    expect(kinds).not.toContain('insert-diagram');
+    for (const x of pane.items) {
+      if (x && 'cmd' in x) {
+        expect(x.thumb, x.label).toBeTruthy();
+        expect(x.sub, x.label).toBeTruthy();
+      }
+    }
+    const mech = CANVAS_TABS[1].groups.find((g) => g.name === 'Mechanism')!;
+    expect(buttonsOf(mech).map((x) => ('cmd' in x ? x.cmd : ''))).toEqual(['animate-reaction', 'check-arrows', 'draw-from-arrows', 'homolysis-arrows', 'ts-brackets', 'orbital', 'model-3d']);
     // Predict NMR's list: the two nuclei, Show on Drawing and the spectrum window; nothing else of NMR on the ribbon
     const nmr = CANVAS_TABS[2].groups.find((g) => g.name === 'NMR')!;
     expect(buttonsOf(nmr).map((x) => ('cmd' in x ? x.cmd : ''))).toEqual(['nmr-1h', 'nmr-13c', 'nmr-marks', 'nmr-window']);

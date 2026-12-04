@@ -17,7 +17,7 @@ import type { Rect, Vec } from '../geom';
 import type { Measure as TextMeasure } from '../text/layout';
 import { layoutText } from '../text/layout';
 import { chemRuns } from '../text/chemtext';
-import { labelParts, type LabelPart } from './energy';
+import { labelParts, placeContents, type LabelPart } from './energy';
 import { arialWidth } from '../text-metrics';
 import { tint } from '../colours';
 import { frameBox } from '../editor/frames';
@@ -1322,6 +1322,178 @@ export function diagramContents(doc: Doc, frame: Shape): number[] {
   if (!(frame.diagram && frame.frame)) return [];
   const slots = itemSlots(frame, (id) => doc.shapes.get(id));
   return [...holders(doc, slots, doc.fragments(), () => true).values()].flatMap((atoms) => [...atoms]);
+}
+
+function placeHeldContents(doc: Doc, c: Contents): { atoms: Set<number>; captions: number[] } {
+  const placed = placeContents(doc, c, 0, 0);
+  const ordered = [...c.atoms.filter((x) => !x.multi), ...c.atoms.filter((x) => x.multi)];
+  if (ordered.length === placed.atoms.length && c.captions.some((t) => t.attach)) {
+    const idMap = new Map<number, number>();
+    ordered.forEach((a, i) => idMap.set(a.id, placed.atoms[i]));
+    c.captions.forEach((srcCap, i) => {
+      const cid = placed.captions[i];
+      if (!srcCap.attach || cid === undefined) return;
+      const mapped = srcCap.attach.atoms.map((k) => idMap.get(k)).filter((k): k is number => k !== undefined);
+      if (mapped.length) doc.updateCaption(cid, { attach: { ...srcCap.attach, atoms: mapped } });
+    });
+  }
+  return { atoms: new Set(placed.atoms), captions: placed.captions };
+}
+
+/** Extract each item's held structure on `frameId` as a clean `Contents` keyed by 1-based item line. */
+export function readDiagramStructures(doc: Doc, frameId: number, _m: Measure = POINTS): Record<string, Contents> {
+  const frame = doc.shapes.get(frameId);
+  if (!(frame?.diagram && frame.frame)) return {};
+  const slots = itemSlots(frame, (id) => doc.shapes.get(id));
+  const held = holders(doc, slots, doc.fragments(), () => true);
+  const out: Record<string, Contents> = {};
+  for (const [line, atomIds] of held) {
+    const atoms = [...atomIds]
+      .map((id) => doc.atoms.get(id))
+      .filter((a): a is NonNullable<typeof a> => !!a)
+      .map((a) => structuredClone(a));
+    if (!atoms.length) continue;
+    const bonds = [...doc.bonds.values()]
+      .filter((b) => atomIds.has(b.a1) && atomIds.has(b.a2))
+      .map((b) => structuredClone(b));
+    const captions = [...doc.captions.values()]
+      .filter((c) => !frame.frame!.captions.includes(c.id) && c.attach?.atoms.some((id) => atomIds.has(id)))
+      .map((c) => structuredClone(c));
+    out[String(line)] = { atoms, bonds, captions, arrows: [], shapes: [] };
+  }
+  return out;
+}
+
+/** Build a standalone `Doc` containing `d` and any attached `structures` sized and centered inside their item shapes. */
+export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Contents>, style?: Doc['style']): Doc {
+  const tmp = new Doc();
+  if (style) tmp.style = { ...style };
+  tmp.edit('Diagram', () => {
+    if (structures === undefined) {
+      putDiagram(tmp, POINTS, d, { x: 0, y: 0 });
+      return;
+    }
+    const validLines = new Set(wordShapes(layoutParts(d)).keys());
+    const margin = 0.15 * tmp.style.bondLength;
+    const round2 = (v: number) => Math.round(v * 100) / 100;
+    const spaces: NonNullable<DiagramData['figs']> = {};
+    const placedByLine = new Map<number, { atoms: Set<number>; captions: number[] }>();
+    for (const [lineStr, contents] of Object.entries(structures)) {
+      if (!/^\d+$/.test(lineStr) || !contents?.atoms.length) continue;
+      const line = Number(lineStr);
+      if (!validLines.has(line)) continue;
+      const placed = placeHeldContents(tmp, contents);
+      if (!placed.atoms.size) continue;
+      placedByLine.set(line, placed);
+      const b = selectionBox(tmp, justAtoms(placed.atoms), POINTS);
+      if (b) spaces[lineStr] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
+    }
+    const { figs: _was, ...look } = d;
+    const dWithFigs: DiagramData = Object.keys(spaces).length ? { ...look, figs: spaces } : look;
+    const fid = putDiagram(tmp, POINTS, dWithFigs, { x: 0, y: 0 });
+    const now = tmp.shapes.get(fid)!;
+    const slots = itemSlots(now, (id) => tmp.shapes.get(id));
+    const anchors: number[] = [];
+    let shifted = false;
+    for (const [line, placed] of placedByLine) {
+      const room = slots.get(line)?.room;
+      const b = room ? selectionBox(tmp, justAtoms(placed.atoms), POINTS) : null;
+      if (!(room && b)) {
+        for (const cid of placed.captions) tmp.removeCaption(cid);
+        for (const aid of placed.atoms) tmp.removeAtom(aid);
+        continue;
+      }
+      const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2;
+      const dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
+      if (Math.hypot(dx, dy) >= 0.01) {
+        tmp.moveAtoms(placed.atoms, dx, dy);
+        for (const cid of placed.captions) {
+          const c = tmp.captions.get(cid);
+          if (c) tmp.updateCaption(cid, { x: c.x + dx, y: c.y + dy });
+        }
+        shifted = true;
+      }
+      anchors.push(Math.min(...placed.atoms));
+    }
+    anchors.sort((p, q) => p - q);
+    tmp.updateShape(fid, { frame: { ...now.frame!, atoms: anchors } });
+    if (shifted && hasPins(tmp)) followPins(tmp);
+  });
+  return tmp;
+}
+
+/** Replace held structures of placed diagram `frameId` on `doc` with `structures`, updating `figs` and centering each in its item shape. */
+export function applyDiagramStructures(doc: Doc, frameId: number, structures: Record<string, Contents>, m: Measure = POINTS): void {
+  const run = (): void => {
+    const frame = doc.shapes.get(frameId);
+    if (!(frame?.diagram && frame.frame)) return;
+    const oldAtoms = new Set<number>();
+    for (const aid of frame.frame.atoms) {
+      if (doc.atoms.has(aid)) for (const x of doc.fragmentOf(aid)) oldAtoms.add(x);
+    }
+    const curHeld = holders(doc, itemSlots(frame, (id) => doc.shapes.get(id)), doc.fragments(), () => true);
+    for (const atoms of curHeld.values()) for (const x of atoms) oldAtoms.add(x);
+    if (oldAtoms.size) {
+      for (const c of [...doc.captions.values()]) {
+        if (!frame.frame.captions.includes(c.id) && c.attach?.atoms.some((id) => oldAtoms.has(id))) {
+          doc.removeCaption(c.id);
+        }
+      }
+      for (const aid of oldAtoms) doc.removeAtom(aid);
+    }
+
+    const validLines = new Set(wordShapes(layoutParts(frame.diagram)).keys());
+    const margin = 0.15 * doc.style.bondLength;
+    const round2 = (v: number) => Math.round(v * 100) / 100;
+    const spaces: NonNullable<DiagramData['figs']> = {};
+    const placedByLine = new Map<number, { atoms: Set<number>; captions: number[] }>();
+    for (const [lineStr, contents] of Object.entries(structures)) {
+      if (!/^\d+$/.test(lineStr) || !contents?.atoms.length) continue;
+      const line = Number(lineStr);
+      if (!validLines.has(line)) continue;
+      const placed = placeHeldContents(doc, contents);
+      if (!placed.atoms.size) continue;
+      placedByLine.set(line, placed);
+      const b = selectionBox(doc, justAtoms(placed.atoms), m);
+      if (b) spaces[lineStr] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
+    }
+
+    const { figs: _was, ...look } = frame.diagram;
+    const nextDiagram: DiagramData = Object.keys(spaces).length ? { ...look, figs: spaces } : look;
+    const at = { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) };
+    putDiagram(doc, m, nextDiagram, at, frameId);
+
+    const now = doc.shapes.get(frameId)!;
+    const slots = itemSlots(now, (id) => doc.shapes.get(id));
+    const anchors: number[] = [];
+    let shifted = false;
+    for (const [line, placed] of placedByLine) {
+      const room = slots.get(line)?.room;
+      const b = room ? selectionBox(doc, justAtoms(placed.atoms), m) : null;
+      if (!(room && b)) {
+        for (const cid of placed.captions) doc.removeCaption(cid);
+        for (const aid of placed.atoms) doc.removeAtom(aid);
+        continue;
+      }
+      const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2;
+      const dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
+      if (Math.hypot(dx, dy) >= 0.01) {
+        doc.moveAtoms(placed.atoms, dx, dy);
+        for (const cid of placed.captions) {
+          const c = doc.captions.get(cid);
+          if (c) doc.updateCaption(cid, { x: c.x + dx, y: c.y + dy });
+        }
+        shifted = true;
+      }
+      anchors.push(Math.min(...placed.atoms));
+    }
+    anchors.sort((p, q) => p - q);
+    doc.updateShape(frameId, { frame: { ...now.frame!, atoms: anchors } });
+    if (shifted && hasPins(doc)) followPins(doc);
+  };
+
+  if (doc.inStep) run();
+  else doc.edit('Diagram', run);
 }
 
 /**

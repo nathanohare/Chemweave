@@ -4,12 +4,13 @@
 // two routes can be drawn on one diagram. Everything is drawn as ordinary lines, curves and
 // text inside an invisible frame that keeps the numbers; editing the numbers draws it again.
 
-import type { Arrow, Caption, Contents, Doc, Entity, Frame, Shape } from '../model';
+import { Doc, type Arrow, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import type { Rect, Vec } from '../geom';
 import { sweepThrough } from '../objects';
 import { chemRuns } from '../text/chemtext';
 import type { Measure } from '../editor/arrange';
+import { plainMeasure } from '../chem/reaction';
 import { frameBox, frameMembers } from '../editor/frames';
 import { shapeBox } from '../objects';
 import { isInkId } from './geo';
@@ -116,10 +117,18 @@ export interface EnergyData {
   digits: number;
   /** A vertical axis with its title, and "Reaction coordinate" along the bottom. */
   axis: boolean;
+  /** Show the Y-axis title (defaults to true when axis is true). */
+  yLabel?: boolean;
+  /** Show the X-axis title (defaults to true when axis is true). */
+  xLabel?: boolean;
   /** Mark the largest barrier on each pathway (from the lowest point before it to the highest after). */
   barrier: boolean;
+  /** Optional horizontal position of the Largest Barrier (Max ΔG‡) double-arrow, as a fraction of plot width w (0 = left edge, 1 = right edge; may sit slightly outside [0, 1]). */
+  barrierX?: number;
   /** Mark the overall change on each pathway (ΔG), first species to last. */
   overall?: boolean;
+  /** Optional horizontal position of the Overall ΔG double-arrow, as a fraction of plot width w. */
+  overallX?: number;
   /** The level of theory, written at the top left (B3LYP-D3(BJ)/def2-TZVP, SMD(THF)). */
   theory?: string;
   /** Draw each species' geometry (read from its file) beside its level: as balls and sticks (true or '3d') or as a 2-D structure. */
@@ -374,7 +383,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
   });
 
   if (d.overall) {
-    // the overall change: a double arrow past the last species, with a dashed line back to the first
+    // the overall change: a double arrow past the last species (or at overallX), with dashed leader lines
     d.paths.forEach((p, pi) => {
       const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
       if (shown.length < 2) return;
@@ -382,12 +391,33 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       if (Math.abs(b.q.g! - a.q.g!) < 1e-9) return;
       const color = p.color || '#000000';
       const tint = color !== '#000000' ? { color } : {};
+      const q0 = d.quantity.replace(/‡$/, '');
+      if (d.overallX !== undefined && isFinite(d.overallX)) {
+        const xx = at.x + d.overallX * d.w + 1.1 * pi * L;
+        const leaderTo = (k: number, gk: number) => {
+          if (d.style === 'curve') {
+            if (Math.abs(xx - x(k)) > 1e-6) {
+              const dir = xx >= x(k) ? 1 : -1;
+              line(x(k), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
+            }
+          } else if (Math.abs(xx - x(k)) > bar / 2) {
+            const dir = xx > x(k) ? 1 : -1;
+            line(x(k) + dir * (bar / 2), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
+          }
+        };
+        leaderTo(a.k, a.q.g!);
+        leaderTo(b.k, b.q.g!);
+        trace({ x: xx, y: y(a.q.g!) }, { x: xx, y: y(b.q.g!) });
+        arrow({ x: xx, y: y(a.q.g!) }, { x: xx, y: y(b.q.g!) }, { headStyle: 'full', tailStyle: 'full', ...tint });
+        const side: 1 | -1 = xx < x(a.k) ? -1 : 1;
+        caption(`${q0} = ${fmt(b.q.g! - a.q.g!)}`, { x: xx + side * gap, y: (y(a.q.g!) + y(b.q.g!)) / 2 }, side > 0 ? 'right' : 'left', color);
+        return;
+      }
       const xx = x(b.k) + bar / 2 + (0.6 + 1.1 * pi) * L;
       line(x(a.k) + bar / 2, y(a.q.g!), xx + 0.3 * L, y(a.q.g!), { dashed: true, color });
       if (d.style === 'curve') line(x(b.k), y(b.q.g!), xx + 0.3 * L, y(b.q.g!), { dashed: true, color });
       trace({ x: xx, y: y(a.q.g!) }, { x: xx, y: y(b.q.g!) });
       arrow({ x: xx, y: y(a.q.g!) }, { x: xx, y: y(b.q.g!) }, { headStyle: 'full', tailStyle: 'full', ...tint });
-      const q0 = d.quantity.replace(/‡$/, '');
       caption(`${q0} = ${fmt(b.q.g! - a.q.g!)}`, { x: xx + gap, y: (y(a.q.g!) + y(b.q.g!)) / 2 }, 'right', color);
     });
   }
@@ -397,11 +427,15 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
     const ax = at.x - 0.6 * L, top = at.y - 1.6 * L, bottom = at.y + d.h + 2.4 * L;
     const axisLook = { ...(look.axisWidth ? { lineWidth: look.axisWidth } : {}), ...(look.axisColor && look.axisColor !== '#000000' ? { color: look.axisColor } : {}) };
     arrow({ x: ax, y: bottom }, { x: ax, y: top }, { headStyle: 'full', ...axisLook });
-    caption(look.yTitle?.trim() || `${d.quantity} (${d.unit.replace('/mol', ' mol^{−1}')})`, { x: ax - gap, y: (top + bottom) / 2 }, 'left', undefined, {}, 'axis');
-    // the axis title reads up the page
-    const t = doc.captions.get(out.captions[out.captions.length - 1])!;
-    turnUp(doc, m, t, { x: ax - gap, y: (top + bottom) / 2 });
-    caption(look.xTitle?.trim() || 'Reaction coordinate', { x: at.x + d.w / 2, y: bottom + gap }, 'below', undefined, {}, 'axis');
+    if (d.yLabel !== false) {
+      caption(look.yTitle?.trim() || `${d.quantity} (${d.unit.replace('/mol', ' mol^{−1}')})`, { x: ax - gap, y: (top + bottom) / 2 }, 'left', undefined, {}, 'axis');
+      // the axis title reads up the page
+      const t = doc.captions.get(out.captions[out.captions.length - 1])!;
+      turnUp(doc, m, t, { x: ax - gap, y: (top + bottom) / 2 });
+    }
+    if (d.xLabel !== false) {
+      caption(look.xTitle?.trim() || 'Reaction coordinate', { x: at.x + d.w / 2, y: bottom + gap }, 'below', undefined, {}, 'axis');
+    }
     line(ax, bottom, at.x + d.w, bottom, axisLook);
   }
 
@@ -442,10 +476,47 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
     caption(text, { x: xx + side * gap, y: from.y + (to.y - from.y) * f }, side > 0 ? 'right' : 'left', color);
   };
   if (d.barrier) {
-    d.paths.forEach((p) => {
+    d.paths.forEach((p, pi) => {
       const b = largestBarrier(p);
       if (!b) return;
-      span(p.color || '#000000', b.from, b.low, b.top, b.high, `${d.quantity}^‡ = ${fmt(b.high - b.low)}`);
+      const color = p.color || '#000000';
+      const text = `${d.quantity}^‡ = ${fmt(b.high - b.low)}`;
+      if (d.barrierX !== undefined && isFinite(d.barrierX)) {
+        const xx = at.x + d.barrierX * d.w + 1.1 * pi * L;
+        const leaderTo = (k: number, gk: number) => {
+          if (d.style === 'curve') {
+            if (Math.abs(xx - x(k)) > 1e-6) {
+              const dir = xx >= x(k) ? 1 : -1;
+              line(x(k), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
+            }
+          } else if (Math.abs(xx - x(k)) > bar / 2) {
+            const dir = xx > x(k) ? 1 : -1;
+            line(x(k) + dir * (bar / 2), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
+          }
+        };
+        leaderTo(b.from, b.low);
+        leaderTo(b.top, b.high);
+        trace({ x: xx, y: y(b.low) }, { x: xx, y: y(b.high) });
+        const from = { x: xx, y: y(b.low) }, to = { x: xx, y: y(b.high) };
+        arrow(from, to, { headStyle: 'full', tailStyle: 'full', ...(color !== '#000000' ? { color } : {}) });
+        const others = taken();
+        const prefSide: 1 | -1 = xx >= x(b.top) ? 1 : -1;
+        const sides: (1 | -1)[] = [prefSide, prefSide === 1 ? -1 : 1];
+        let side: 1 | -1 = prefSide, f = 0.5, worst = Infinity;
+        searchB: for (const t of [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) {
+          for (const s of sides) {
+            const c = caption(text, { x: xx + s * gap, y: from.y + (to.y - from.y) * t }, s > 0 ? 'right' : 'left', color);
+            const bad = clash(m.captionBox(c), others);
+            doc.removeCaption(c.id);
+            out.captions.pop();
+            if (bad < worst) { worst = bad; side = s; f = t; }
+            if (!bad) break searchB;
+          }
+        }
+        caption(text, { x: xx + side * gap, y: from.y + (to.y - from.y) * f }, side > 0 ? 'right' : 'left', color);
+        return;
+      }
+      span(color, b.from, b.low, b.top, b.high, text);
     });
   }
 
@@ -601,6 +672,461 @@ export function bracketText(d: Pick<EnergyData, 'quantity'>, a: EnergyPoint, b: 
 export function plotFromBox(b: Rect, d: EnergyData, L: number): { at: Vec; w: number; h: number } {
   const g = d.margins ?? { l: d.axis ? 2.6 * L : 0.3 * L, t: 2.2 * L, r: 0.3 * L, b: d.axis ? 4.6 * L : 1.6 * L };
   return { at: { x: b.x1 + g.l, y: b.y1 + g.t }, w: Math.max(4 * L, b.x2 - b.x1 - g.l - g.r), h: Math.max(3 * L, b.y2 - b.y1 - g.t - g.b) };
+}
+
+/** A drawn state bar or peak on an energy diagram, for direct-manipulation hit-testing and dragging. */
+export interface EnergyHitPoint {
+  path: number;
+  col: number;
+  x: number;
+  y: number;
+  g: number;
+  label: string;
+  isPeak: boolean;
+}
+
+/** A reaction-coordinate insertion slot between adjacent states or after the last column. */
+export interface EnergyGapPoint {
+  path: number;
+  afterCol: number;
+  x: number;
+  y: number;
+  suggestedG: number;
+  suggestTs: boolean;
+}
+
+/** Horizontal drag handle geometry for the Largest Barrier (`barrier`) or Overall ΔG (`overall`) span on pathway 0. */
+export interface EnergySpanHandle {
+  kind: 'barrier' | 'overall';
+  x: number;
+  y1: number;
+  y2: number;
+  xFrac: number;
+}
+
+export interface EnergyPlotGeometry {
+  cols: number[];
+  bar: number;
+  lo: number;
+  hi: number;
+  yOf: (g: number) => number;
+  gAtY: (py: number, step?: number) => number;
+  points: EnergyHitPoint[];
+  gaps: EnergyGapPoint[];
+  spans: EnergySpanHandle[];
+}
+
+const barrierSideCache = new Map<string, 1 | -1>();
+
+function autoBarrierSide(d: EnergyData, rawTopX: number, bar: number, L: number): 1 | -1 {
+  const key = previewBoxKey(d, L);
+  const cached = barrierSideCache.get(key);
+  if (cached !== undefined) return cached;
+  let side: 1 | -1 = 1;
+  try {
+    const tmp = new Doc();
+    tmp.style = { ...tmp.style, bondLength: L };
+    const noExtra: EnergyData = { ...d, brackets: undefined, structures: false };
+    tmp.edit('SpanSide', () => { drawEnergy(tmp, plainMeasure(tmp), noExtra, { x: 0, y: 0 }); });
+    const leftX = rawTopX - (bar / 2 + 0.4 * L);
+    const rightX = rawTopX + (bar / 2 + 0.4 * L);
+    const doubles = [...tmp.arrows.values()].filter((r) => r.headStyle === 'full' && r.tailStyle === 'full');
+    if (doubles.some((r) => Math.abs(r.tail.x - leftX) < 1e-3) && !doubles.some((r) => Math.abs(r.tail.x - rightX) < 1e-3)) {
+      side = -1;
+    }
+  } catch {
+    side = 1;
+  }
+  if (barrierSideCache.size >= 32) barrierSideCache.delete(barrierSideCache.keys().next().value!);
+  barrierSideCache.set(key, side);
+  return side;
+}
+
+/**
+ * Pure geometry and inverse energy mapping for an energy diagram whose plot sits at `at` with bond length `L`.
+ * Matches `drawEnergy`'s exact column positions, bar width and vertical scale, and supplies a smooth
+ * vertical span when `hi === lo` so dragging from a flat profile works cleanly.
+ */
+export function energyPlotGeometry(d: EnergyData, at: Vec, L: number): EnergyPlotGeometry {
+  const n = Math.max(1, ...d.paths.map((p) => p.points.length));
+  const rawCols = columnXs(n, d.w, d.xs);
+  const cols = rawCols.map((cx) => at.x + cx);
+  const closest = rawCols.slice(1).reduce((mn, c, k) => {
+    const apart = Math.abs(c - rawCols[k]);
+    return apart > 1e-6 ? Math.min(mn, apart) : mn;
+  }, d.w / n);
+  const bar = Math.min(closest * 0.55, 4 * L);
+  const all = d.paths.flatMap((p) => p.points.map((q) => q.g).filter((g): g is number => g !== null && isFinite(g)));
+  const hi = all.length ? Math.max(...all) : 0;
+  const lo = all.length ? Math.min(...all) : 0;
+  const flatSpan = Math.max(20, Math.abs(hi) || 20);
+  const effHi = hi === lo ? hi + flatSpan / 2 : hi;
+  const effLo = hi === lo ? hi - flatSpan / 2 : lo;
+  const yOf = (g: number): number => (hi === lo && g === hi ? at.y + d.h / 2 : at.y + ((effHi - g) / (effHi - effLo)) * d.h);
+  const gAtY = (py: number, step = 0.5): number => {
+    const raw = effHi - ((py - at.y) / Math.max(1e-6, d.h)) * (effHi - effLo);
+    const snapped = step > 0 ? Math.round(raw / step) * step : raw;
+    const rounded = Math.round(snapped * 1000) / 1000;
+    return rounded === 0 ? 0 : rounded;
+  };
+  const points: EnergyHitPoint[] = [];
+  const gaps: EnergyGapPoint[] = [];
+  const spans: EnergySpanHandle[] = [];
+  const span = Math.max(10, hi - lo || flatSpan);
+  const roundHalf = (v: number) => Math.round(v * 2) / 2;
+
+  d.paths.forEach((p, pi) => {
+    const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
+    const pathPts = shown.map(({ q, k }, i): EnergyHitPoint => {
+      const interiorMax = i > 0 && i + 1 < shown.length && q.g! > shown[i - 1].q.g! && q.g! > shown[i + 1].q.g!;
+      const isPeak = /‡/.test(q.label) || interiorMax;
+      return { path: pi, col: k, x: cols[k] ?? at.x + (k + 0.5) * (d.w / n), y: yOf(q.g!), g: q.g!, label: q.label, isPeak };
+    });
+    points.push(...pathPts);
+
+    for (let i = 0; i + 1 < pathPts.length; i++) {
+      const a = pathPts[i], b = pathPts[i + 1];
+      const suggestTs = !a.isPeak && !b.isPeak;
+      const bothPeaks = a.isPeak && b.isPeak;
+      const suggestedG = suggestTs
+        ? roundHalf(Math.max(a.g, b.g) + Math.max(6, span * 0.35))
+        : bothPeaks
+          ? roundHalf(Math.min(a.g, b.g) - Math.max(4, span * 0.25))
+          : roundHalf((a.g + b.g) / 2);
+      gaps.push({
+        path: pi,
+        afterCol: a.col,
+        x: (a.x + b.x) / 2,
+        y: (a.y + b.y) / 2,
+        suggestedG,
+        suggestTs,
+      });
+    }
+    if (pathPts.length >= 1) {
+      const last = pathPts[pathPts.length - 1];
+      const suggestTs = !last.isPeak;
+      const suggestedG = suggestTs
+        ? roundHalf(last.g + Math.max(8, span * 0.35))
+        : roundHalf(last.g - Math.max(6, span * 0.4));
+      gaps.push({
+        path: pi,
+        afterCol: Math.max(n - 1, last.col),
+        x: at.x + d.w + 0.35 * L,
+        y: last.y,
+        suggestedG,
+        suggestTs,
+      });
+    }
+  });
+
+  const p0 = d.paths[0];
+  if (p0 && all.length) {
+    if (d.barrier) {
+      const b = largestBarrier(p0);
+      if (b) {
+        const rawTop = rawCols[b.top] ?? (b.top + 0.5) * (d.w / n);
+        const topX = at.x + rawTop;
+        const hasCustom = d.barrierX !== undefined && isFinite(d.barrierX);
+        const xx = hasCustom
+          ? at.x + d.barrierX! * d.w
+          : topX + autoBarrierSide(d, rawTop, bar, L) * (bar / 2 + 0.4 * L);
+        const rawFrac = hasCustom ? d.barrierX! : Math.round(((xx - at.x) / Math.max(1, d.w)) * 1000) / 1000;
+        spans.push({
+          kind: 'barrier',
+          x: xx,
+          y1: yOf(b.low),
+          y2: yOf(b.high),
+          xFrac: rawFrac === 0 ? 0 : rawFrac,
+        });
+      }
+    }
+    if (d.overall) {
+      const shown0 = p0.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
+      if (shown0.length >= 2) {
+        const a = shown0[0], b = shown0[shown0.length - 1];
+        if (Math.abs(b.q.g! - a.q.g!) >= 1e-9) {
+          const lastX = cols[b.k] ?? at.x + (b.k + 0.5) * (d.w / n);
+          const hasCustom = d.overallX !== undefined && isFinite(d.overallX);
+          const xx = hasCustom ? at.x + d.overallX! * d.w : lastX + bar / 2 + 0.6 * L;
+          const rawFrac = hasCustom ? d.overallX! : Math.round(((xx - at.x) / Math.max(1, d.w)) * 1000) / 1000;
+          spans.push({
+            kind: 'overall',
+            x: xx,
+            y1: yOf(a.q.g!),
+            y2: yOf(b.q.g!),
+            xFrac: rawFrac === 0 ? 0 : rawFrac,
+          });
+        }
+      }
+    }
+  }
+
+  return { cols, bar, lo, hi, yOf, gAtY, points, gaps, spans };
+}
+
+/** Hit-test `p` against the drawn `barrier` and `overall` vertical span arrows on pathway 0. */
+export function energySpanAt(d: EnergyData, at: Vec, L: number, p: Vec): ('barrier' | 'overall') | null {
+  const { spans } = energyPlotGeometry(d, at, L);
+  const hits = spans.filter((sp) =>
+    Math.abs(p.x - sp.x) <= 0.65 * L
+    && p.y >= Math.min(sp.y1, sp.y2) - 0.4 * L
+    && p.y <= Math.max(sp.y1, sp.y2) + 0.4 * L,
+  );
+  if (!hits.length) return null;
+  hits.sort((a, b) => Math.abs(p.x - a.x) - Math.abs(p.x - b.x));
+  return hits[0].kind;
+}
+
+/** Convert a document X coordinate `px` into a horizontal plot fraction clamped to `[-0.15, 1.25]` and rounded to 3 decimals. */
+export function xFracAtX(d: EnergyData, at: Vec, px: number): number {
+  const raw = (px - at.x) / Math.max(1, d.w);
+  const clamped = Math.max(-0.15, Math.min(1.25, raw));
+  const rounded = Math.round(clamped * 1000) / 1000;
+  return rounded === 0 ? 0 : rounded;
+}
+
+/**
+ * Pure helper inserting a new species column after `afterCol` across all pathways, suggesting a `TS‡`
+ * peak between two minima or an `Int`/`P` well after a peak, and remapping custom `xs` and `brackets`.
+ */
+export function insertEnergySpeciesAt(d: EnergyData, path: number, afterCol: number): EnergyData {
+  if (!d.paths.length) return d;
+  const pathIdx = Math.max(0, Math.min(path, d.paths.length - 1));
+  const n = Math.max(0, ...d.paths.map((p) => p.points.length));
+  const insertIdx = Math.max(0, Math.min(n, afterCol + 1));
+  const atEnd = insertIdx >= n;
+
+  const geom = energyPlotGeometry(d, { x: 0, y: 0 }, 14.4);
+  const matchGap = geom.gaps.find((g) => g.path === pathIdx && (atEnd ? g.x > d.w : g.afterCol === afterCol && g.x <= d.w))
+    ?? geom.gaps.find((g) => g.path === pathIdx && g.afterCol === afterCol);
+
+  let suggestTs = false;
+  let suggestedG = 0;
+  if (matchGap) {
+    suggestTs = matchGap.suggestTs;
+    suggestedG = matchGap.suggestedG;
+  } else {
+    const pathPts = geom.points.filter((pt) => pt.path === pathIdx);
+    const leftPt = [...pathPts].reverse().find((pt) => pt.col < insertIdx);
+    const rightPt = pathPts.find((pt) => pt.col >= insertIdx);
+    const span = Math.max(10, geom.hi - geom.lo || 20);
+    const roundHalf = (v: number) => Math.round(v * 2) / 2;
+    if (leftPt && rightPt) {
+      suggestTs = !leftPt.isPeak && !rightPt.isPeak;
+      suggestedG = suggestTs
+        ? roundHalf(Math.max(leftPt.g, rightPt.g) + Math.max(6, span * 0.35))
+        : leftPt.isPeak && rightPt.isPeak
+          ? roundHalf(Math.min(leftPt.g, rightPt.g) - Math.max(4, span * 0.25))
+          : roundHalf((leftPt.g + rightPt.g) / 2);
+    } else if (leftPt) {
+      suggestTs = !leftPt.isPeak;
+      suggestedG = suggestTs ? roundHalf(leftPt.g + Math.max(8, span * 0.35)) : roundHalf(leftPt.g - Math.max(6, span * 0.4));
+    } else if (rightPt) {
+      suggestTs = !rightPt.isPeak;
+      suggestedG = suggestTs ? roundHalf(rightPt.g + Math.max(8, span * 0.35)) : roundHalf(rightPt.g - Math.max(6, span * 0.4));
+    }
+  }
+
+  const existing = new Set(d.paths[pathIdx].points.map((q) => q.label.trim()).filter(Boolean));
+  let label: string;
+  if (suggestTs) {
+    if (!existing.has('TS‡') && ![...existing].some((s) => /^TS\d*‡$/.test(s))) {
+      label = 'TS‡';
+    } else {
+      label = 'TS‡';
+      for (let k = 1; k <= 99; k++) if (!existing.has(`TS${k}‡`)) { label = `TS${k}‡`; break; }
+    }
+  } else if (atEnd && !existing.has('P')) {
+    label = 'P';
+  } else if (!existing.has('Int') && ![...existing].some((s) => /^Int\d+$/.test(s))) {
+    label = 'Int';
+  } else {
+    label = 'Int';
+    for (let k = 1; k <= 99; k++) if (!existing.has(`Int${k}`)) { label = `Int${k}`; break; }
+  }
+
+  const paths = d.paths.map((p, j) => {
+    const pts = Array.from({ length: n }, (_, k) => (p.points[k] ? { ...p.points[k] } : { label: '', g: null }));
+    pts.splice(insertIdx, 0, j === pathIdx ? { label, g: suggestedG } : { label: '', g: null });
+    return { ...p, points: pts };
+  });
+
+  let xs: (number | null)[] | undefined;
+  if (d.xs?.some((v) => typeof v === 'number' && isFinite(v))) {
+    const padded = Array.from({ length: n }, (_, k) => {
+      const v = d.xs?.[k];
+      return typeof v === 'number' && isFinite(v) ? v : null;
+    });
+    padded.splice(insertIdx, 0, null);
+    xs = padded;
+  }
+
+  const brackets = d.brackets?.map((b) => ({
+    ...b,
+    from: b.from >= insertIdx ? b.from + 1 : b.from,
+    to: b.to >= insertIdx ? b.to + 1 : b.to,
+  }));
+
+  const { xs: _oldXs, brackets: _oldBr, ...rest } = d;
+  return {
+    ...rest,
+    paths,
+    ...(xs ? { xs } : {}),
+    ...(brackets ? { brackets } : {}),
+  };
+}
+
+/**
+ * Hit-test `p` against drawn level bars, prioritizing `preferPath` when two pathways share a spot,
+ * then closest distance to the bar.
+ */
+export function energyLevelAt(d: EnergyData, at: Vec, L: number, p: Vec, preferPath?: number): EnergyHitPoint | null {
+  const { bar, points } = energyPlotGeometry(d, at, L);
+  const hx = bar / 2 + 0.55 * L, hy = 0.65 * L;
+  const hits = points.filter((pt) => Math.abs(p.x - pt.x) <= hx && Math.abs(p.y - pt.y) <= hy);
+  if (!hits.length) return null;
+  const barDist = (pt: EnergyHitPoint) => Math.hypot(Math.max(0, Math.abs(p.x - pt.x) - bar / 2), p.y - pt.y);
+  hits.sort((a, b) => {
+    const da = barDist(a), db = barDist(b);
+    if (Math.abs(da - db) <= 1e-6 && preferPath !== undefined && (a.path === preferPath) !== (b.path === preferPath)) {
+      return a.path === preferPath ? -1 : 1;
+    }
+    if (Math.abs(da - db) > 1e-6) return da - db;
+    return Math.hypot(p.x - a.x, p.y - a.y) - Math.hypot(p.x - b.x, p.y - b.y);
+  });
+  return hits[0];
+}
+
+/**
+ * Immutably update `d.paths[path].points[col]` with energy `g`, omitting `eh` on that modified point
+ * so manual dragging overrides an imported hartree energy just as typing over it does.
+ */
+export function withEnergyPoint(d: EnergyData, path: number, col: number, g: number): EnergyData {
+  if (path < 0 || path >= d.paths.length || col < 0) return d;
+  return {
+    ...d,
+    paths: d.paths.map((p, j) => {
+      if (j !== path) return p;
+      const points = [...p.points];
+      while (points.length <= col) points.push({ label: '', g: null });
+      const { eh: _eh, ...rest } = points[col];
+      points[col] = { ...rest, g };
+      return { ...p, points };
+    }),
+  };
+}
+
+/**
+ * Reverse the reaction coordinate from left to right across all pathways, mirroring custom `xs`
+ * relative spacing and remapping `brackets` so spans stay on the same species.
+ */
+export function mirrorEnergyData(d: EnergyData): EnergyData {
+  const n = Math.max(0, ...d.paths.map((p) => p.points.length));
+  if (n <= 1) return { ...d, paths: d.paths.map((p) => ({ ...p, points: p.points.map((q) => ({ ...q })) })) };
+  const paths = d.paths.map((p) => {
+    const padded = Array.from({ length: n }, (_, k) => (p.points[k] ? { ...p.points[k] } : { label: '', g: null }));
+    return { ...p, points: padded.reverse() };
+  });
+  let xs: (number | null)[] | undefined;
+  if (d.xs?.some((v) => typeof v === 'number' && isFinite(v))) {
+    const padded = Array.from({ length: n }, (_, k) => {
+      const v = d.xs?.[k];
+      return typeof v === 'number' && isFinite(v) ? v : null;
+    });
+    const fin = padded.filter((v): v is number => v !== null);
+    if (fin.length >= 2) {
+      const lo = Math.min(...fin), hi = Math.max(...fin);
+      xs = padded.reverse().map((v) => (v === null ? null : Math.round((hi + lo - v) * 1e6) / 1e6));
+    } else {
+      xs = padded.reverse();
+    }
+  }
+  const brackets = d.brackets?.map((b) => ({
+    ...b,
+    from: n - 1 - b.from,
+    to: n - 1 - b.to,
+  }));
+  const mirrorFrac = (v: number | undefined): number | undefined => {
+    if (v === undefined || !isFinite(v)) return undefined;
+    const r = Math.round((1 - v) * 1e6) / 1e6;
+    return r === 0 ? 0 : r;
+  };
+  const barrierX = mirrorFrac(d.barrierX);
+  const overallX = mirrorFrac(d.overallX);
+  const { xs: _oldXs, brackets: _oldBr, barrierX: _oldBx, overallX: _oldOx, ...rest } = d;
+  return {
+    ...rest,
+    paths,
+    ...(xs ? { xs } : {}),
+    ...(brackets ? { brackets } : {}),
+    ...(barrierX !== undefined ? { barrierX } : {}),
+    ...(overallX !== undefined ? { overallX } : {}),
+  };
+}
+
+export interface EnergyPreviewTransform {
+  box: Rect;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  toCanvas: (p: Vec) => Vec;
+  toDoc: (p: Vec) => Vec;
+}
+
+const previewBoxCache = new Map<string, Rect>();
+
+function previewBoxKey(d: EnergyData, L: number): string {
+  const pts = d.paths.map((p) => `${p.name}|${p.color}|${p.dash ?? ''}:${p.points.map((q) => `${q.label}=${q.g ?? ''}:${q.geom?.length ?? 0}:${q.drawn?.atoms.length ?? 0}`).join(',')}`).join(';');
+  const br = (d.brackets ?? []).map((b) => `${b.path}:${b.from}-${b.to}`).join(',');
+  const xs = (d.xs ?? []).join(',');
+  const lk = d.look ? JSON.stringify(d.look) : '';
+  return `${L}|${d.w}x${d.h}|${d.style}|${d.values}|${d.digits}|${d.axis}|${d.yLabel ?? ''}|${d.xLabel ?? ''}|${d.barrier}|${d.barrierX ?? ''}|${!!d.overall}|${d.overallX ?? ''}|${d.quantity}|${d.unit}|${d.theory ?? ''}|${String(d.structures ?? '')}|${d.look3d ?? ''}|${d.place ?? ''}|${!!d.distances}|${xs}|${br}|${lk}|${pts}`;
+}
+
+/**
+ * Exact coordinate transform between a preview diagram drawn at `{ x: 0, y: 0 }` and a `<canvas>`
+ * of CSS size `canvasW × canvasH` fitted with `pad = 8` (matching `paintEnergyPreview`).
+ */
+export function energyPreviewTransform(d: EnergyData, canvasW: number, canvasH: number, L = 14.4): EnergyPreviewTransform {
+  const w = Math.max(40, canvasW || 360), h = Math.max(40, canvasH || 200);
+  const key = previewBoxKey(d, L);
+  let box: Rect | null = previewBoxCache.get(key) ?? null;
+  if (!box && d.paths.some((p) => p.points.some((q) => q.g !== null && isFinite(q.g)))) {
+    try {
+      const tmp = new Doc();
+      tmp.style = { ...tmp.style, bondLength: L };
+      let id = 0;
+      tmp.edit('Preview', () => { id = putEnergy(tmp, plainMeasure(tmp), d, { x: 0, y: 0 }); });
+      const sh = tmp.shapes.get(id);
+      if (sh) {
+        box = shapeBox(sh);
+        if (previewBoxCache.size >= 16) previewBoxCache.delete(previewBoxCache.keys().next().value!);
+        previewBoxCache.set(key, box);
+      }
+    } catch {
+      box = null;
+    }
+  }
+  if (!box) {
+    box = {
+      x1: -(d.axis ? 2.6 * L : 0.6 * L),
+      y1: -2.0 * L,
+      x2: d.w + 0.8 * L,
+      y2: d.h + (d.axis ? 3.2 * L : 1.6 * L),
+    };
+  }
+  const bw = Math.max(1, box.x2 - box.x1), bh = Math.max(1, box.y2 - box.y1), pad = 8;
+  const scale = Math.min((w - 2 * pad) / bw, (h - 2 * pad) / bh);
+  const offsetX = w / 2 - (box.x1 + bw / 2) * scale;
+  const offsetY = h / 2 - (box.y1 + bh / 2) * scale;
+  return {
+    box,
+    scale,
+    offsetX,
+    offsetY,
+    toCanvas: (p: Vec) => ({ x: offsetX + p.x * scale, y: offsetY + p.y * scale }),
+    toDoc: (p: Vec) => ({ x: (p.x - offsetX) / scale, y: (p.y - offsetY) / scale }),
+  };
 }
 
 /**
