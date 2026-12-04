@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
-import { arrangeSmart, cleanSmart, fillHolder, fillHoldersDrawn, holderToSlotText, insertSlot, makeSmart, markupRuns, moveSlot, readSmart, refitSmart, removeSlot, runsMarkup, setSlotRuns, setSlotText, setStepRuns, setStepText, slotName, slotToHolder, smartFrameOf, smartMarks, ungroupSmart } from '../src/chem/smart-scheme';
+import { arrangeSmart, cleanSmart, fillHolder, fillHoldersDrawn, holderToSlotText, insertSlot, makeSmart, markupRuns, moveSlot, readSmart, refitSmart, removeSlot, resizeSmart, runsMarkup, setSlotRuns, setSlotText, setStepReagentArrows, setStepRuns, setStepText, slotName, slotToHolder, smartFrameOf, smartMarks, ungroupSmart } from '../src/chem/smart-scheme';
 import { chemRuns } from '../src/text/chemtext';
 import { plainText } from '../src/richtext';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -345,5 +345,92 @@ describe('Smart Schemes', () => {
     expect(read.slots.length).toBe(3);
     expect(read.slots[2].holder).toBeDefined();
     expect(plainText(back.shapes.get(read.slots[2].holder!)!.holder!.runs!)).toBe('ArCHO');
+  });
+
+  it('keeps incoming cycle reagent arrows headless on refit after dragging a species', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    let id = 0;
+    doc.edit('cycle', () => {
+      const made = buildCycle(doc, m, CYCLE_PRESETS.find((p) => p.id === 'suzuki')!.spec, { names: 'full', reagentArrows: true }, { x: 300, y: 300 });
+      const s = sel();
+      for (const c of made.captions) s.captions.add(c);
+      for (const r of made.arrows) s.arrows.add(r);
+      id = makeSmart(doc, m, s, { layout: 'cycle', reagentArrows: true })!;
+    });
+    const read = readSmart(doc, m, id)!;
+    const cap = read.slots[0].caption!;
+    doc.beforeCommit = (before) => refitSmart(doc, before, m);
+    doc.edit('drag', () => { const c = doc.captions.get(cap)!; doc.updateCaption(cap, { x: c.x + 25, y: c.y - 15 }); });
+    const smalls = [...doc.arrows.values()].filter((r) => r.reagentFor !== undefined);
+    expect(smalls.length).toBe(6);
+    expect(smalls.filter((r) => r.headStyle === 'none').length).toBe(3);
+    expect(smalls.filter((r) => r.headStyle === 'full').length).toBe(3);
+  });
+
+  it('toggles reagent arrows independently per step and round-trips the override through CDXML', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    let id = 0;
+    doc.edit('cycle', () => {
+      const made = buildCycle(doc, m, CYCLE_PRESETS.find((p) => p.id === 'suzuki')!.spec, { names: 'full', reagentArrows: true }, { x: 300, y: 300 });
+      const s = sel();
+      for (const c of made.captions) s.captions.add(c);
+      for (const r of made.arrows) s.arrows.add(r);
+      id = makeSmart(doc, m, s, { layout: 'cycle', reagentArrows: true })!;
+    });
+    // Suzuki step 1 (ligand exchange) has both incoming (−OR) and outgoing (X−) arrows: 6 total before toggle
+    const read0 = readSmart(doc, m, id)!;
+    const step1ArrowId = read0.links[1].arrow.id;
+    expect([...doc.arrows.values()].filter((r) => r.reagentFor === step1ArrowId).length).toBe(2);
+
+    // Turn off reagent arrows for step 1 only
+    doc.edit('step-ra-off', () => { expect(setStepReagentArrows(doc, m, id, 1, false)).toBe(true); });
+    expect(doc.arrows.get(step1ArrowId)!.step!.reagentArrows).toBe(false);
+    expect([...doc.arrows.values()].filter((r) => r.reagentFor === step1ArrowId).length).toBe(0);
+    // Other steps keep their 4 reagent arrows
+    expect([...doc.arrows.values()].filter((r) => r.reagentFor !== undefined).length).toBe(4);
+
+    // Round-trip through CDXML preserves per-step reagentArrows=false
+    const back = readCdxml(writeCdxml(doc)).doc;
+    const backSteps = [...back.arrows.values()].filter((r) => r.step);
+    expect(backSteps.filter((r) => r.step!.reagentArrows === false).length).toBe(1);
+
+    // Turn step 1 back on -> restores both incoming (headless) and outgoing (full head) arrows
+    doc.edit('step-ra-on', () => { expect(setStepReagentArrows(doc, m, id, 1, true)).toBe(true); });
+    expect(doc.arrows.get(step1ArrowId)!.step!.reagentArrows).toBe(true);
+    const step1Smalls = [...doc.arrows.values()].filter((r) => r.reagentFor === step1ArrowId);
+    expect(step1Smalls.length).toBe(2);
+    expect(step1Smalls.filter((r) => r.headStyle === 'none').length).toBe(1);
+    expect(step1Smalls.filter((r) => r.headStyle === 'full').length).toBe(1);
+
+    // Round-trip through CDXML preserves per-step reagentArrows=true too
+    const back2 = readCdxml(writeCdxml(doc)).doc;
+    expect([...back2.arrows.values()].filter((r) => r.step?.reagentArrows === true).length).toBe(1);
+  });
+
+  it('uniformly resizes a Smart Scheme about its center and supports single-step undo', () => {
+    const { doc, m, id } = line();
+    const s0 = doc.shapes.get(id)!;
+    const w0 = s0.x2 - s0.x1, h0 = s0.y2 - s0.y1;
+    const cx0 = (s0.x1 + s0.x2) / 2, cy0 = (s0.y1 + s0.y2) / 2;
+    const cap0 = doc.captions.get(readSmart(doc, m, id)!.slots[0].caption!)!;
+    const size0 = cap0.runs[0].size ?? doc.style.captionSize;
+
+    // Scale up 1.5x proportionally
+    doc.edit('resize', () => { expect(resizeSmart(doc, m, id, w0 * 1.5, h0 * 1.5)).toBe(true); });
+    const s1 = doc.shapes.get(id)!;
+    expect(s1.x2 - s1.x1).toBeCloseTo(w0 * 1.5, 0);
+    expect(s1.y2 - s1.y1).toBeCloseTo(h0 * 1.5, 0);
+    expect((s1.x1 + s1.x2) / 2).toBeCloseTo(cx0, 0);
+    expect((s1.y1 + s1.y2) / 2).toBeCloseTo(cy0, 0);
+    const cap1 = doc.captions.get(readSmart(doc, m, id)!.slots[0].caption!)!;
+    expect(cap1.runs[0].size).toBeCloseTo(size0 * 1.5, 1);
+
+    // Single-step undo restores exact original bounds
+    doc.undo();
+    const sUndo = doc.shapes.get(id)!;
+    expect(sUndo.x2 - sUndo.x1).toBeCloseTo(w0, 2);
+    expect(sUndo.y2 - sUndo.y1).toBeCloseTo(h0, 2);
   });
 });

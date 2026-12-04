@@ -1,0 +1,9 @@
+Changed: Canvas: the Lab Calculator is now a floating pane with Guided, Two-column, and Compact views, live structure sync with Freeze, structure hover tooltips, and translucent idle fade.
+Added: Canvas: save Lab Calculator results to a calculation history to copy or print together.
+Added: Canvas: setup and edit windows for MO and d-orbital splitting diagrams with nine coordination geometries, textbook complex presets, d-electron warnings, and a floating quick-controls card.
+Changed: Canvas: reorganized Insert ▸ Diagrams into categorized two-column thumbnail cards and moved single-atom Orbital… and Transition State Brackets into Insert ▸ Mechanism.
+Added: Canvas: redesigned Energy Diagram into an interactive studio with draggable energy levels and Max ΔG‡ / Overall ΔG spans (both in the studio and on the canvas), ghost + state insertion, independent axis label toggles, a collapsible bulk table, and a simplified bulk-table mini-pane with a gear settings flyout.
+Added: Design & Slides: redesigned Diagram into a studio with category and theme pills, attached structure thumbnails in the outline and live preview, hierarchy-aware indent controls, a focused two-column Edit Diagram view, and a live outline mini-pane (removed from Canvas mode).
+Changed: Canvas: unified Smart Schemes and catalytic cycles with headless tangential incoming arrows, per-step reagent arrow toggles, physical scheme sizing (px, mm, in), full step names by default, collapsible step cards with drag drop-line indicators, split-button add actions, mini-canvas structure drawing, ungroup confirmation, and a two-column catalytic cycle studio.
+Fixed: Canvas: Flip Horizontal keeps rotated captions (including Energy Diagram Y-axis labels) centered.
+Added: Canvas: new diagrams and cycles follow the pointer as a zoom-synced preview to click into place, and Newman and Sawhorse projections render carbonyl double bonds and CIP (R)/(S) stereocenter labels.

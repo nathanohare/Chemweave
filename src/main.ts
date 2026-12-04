@@ -35,7 +35,7 @@ import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
 import { readRibbons, applyRibbon, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { editPalettes, getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, isDataFrame, type PageSetup, type PageWalls } from './model';
+import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
@@ -194,11 +194,17 @@ import { defaultView, gridLines, guideNear, paintedArea, rulerText, snapMove, ty
 import { effectPatch, effectsMenu, showStyleGallery, styleColours, stylePatch } from './ui/shape-styles';
 import { CommandSearch, uniqueCommands, type CommandItem } from './ui/command-search';
 import { fillTemplate, templateSize } from './design/templates';
-import { putDiagram, type DiagramData } from './design/diagrams';
+import { applyDiagramStructures, putDiagram, readDiagramStructures, renderDiagramDoc, type DiagramData } from './design/diagrams';
 import type { EnergyData } from './design/energy';
 import { newDSplitPlate, newPlate, type PlateData, type PlateKind } from './design/plates';
 import { fitWidth, fromMolecule, toRich, withLevel } from './design/mo';
 import { editMoName } from './ui/mo-name-pop';
+import { askDSplit, askMo } from './ui/mo-dialog';
+import { dSplitChemWarning } from './design/dsplit';
+import { DiagramPane } from './ui/diagram-pane';
+import { popupHost } from './ui/popup-host';
+import { implicitHydrogens, valenceOfBonds } from './chem/elements';
+import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
 import { refreshZooms, summaryParts, zoomGrid, zoomShape } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { newChartBox, sizedBox } from './sheet/chart-box';
@@ -253,7 +259,7 @@ import { buildTextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
-import { setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
+import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeyHandler, isTypingField } from './editor/field-keys';
 import { loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
@@ -435,7 +441,9 @@ const loadChartPane = () => import('./ui/chart-editor');
 const editMedia = later(() => import('./ui/media-dialog'), 'editMedia');
 const pickReuseSlides = later(() => import('./ui/reuse-slides'), 'pickReuseSlides');
 // and windows most sessions never open
-const showLabCalculator = later(() => import('./ui/lab-calc-dialog'), 'showLabCalculator');
+const loadLabCalculator = () => import('./ui/lab-calc-dialog');
+let labCalcPane: import('./ui/lab-calc-dialog').LabCalculatorPane | null = null;
+let diagramPane: DiagramPane | null = null;
 
 // Crash handling (src/diagnostics.ts): errors nothing else caught go to a log kept on this computer,
 // with a notice offering to report them through Send Feedback. The desktop app (not the iPad, whose
@@ -923,9 +931,8 @@ function moTemplate(cmd: string, molecule?: string): PlateData {
 }
 
 const canvasRibbon = new CanvasRibbon({
-  // (a template pane's ready-made MO diagram is put on the page as MO Diagram puts its own, in one step)
   command: (cmd, arg) => {
-    if (cmd === 'mo-diagram' && arg) { finishTyping(); editor.putPlateAt(moTemplate(cmd, arg), pasteCentre(), undefined, deckNow()?.size); return; }
+    if (cmd === 'mo-diagram' && arg) { void plateFigure('mo', null, undefined, arg); return; }
     command(cmd);
   },
   // (the on-or-off commands in the flyouts' lists)
@@ -1753,7 +1760,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
 }
 
 /** How a cycle from the gallery starts out (its species list changes each of these afterwards). */
-const NEW_CYCLE_LOOK: CycleLook = { names: 'short', reagentArrows: true };
+const NEW_CYCLE_LOOK: CycleLook = { names: 'full', reagentArrows: true };
 
 /**
  * Smart Scheme: the gallery of layouts and ready-made catalytic cycles, under the button that
@@ -1768,15 +1775,41 @@ async function smartGallery(): Promise<void> {
   const { showSmartGallery } = await import('./ui/smart-gallery');
   const pick = await showSmartGallery({
     anchor, work,
-    preview: (p) => drawingSvg(editor.cyclePreview(p.spec, NEW_CYCLE_LOOK), null),
+    preview: (p, look) => drawingSvg(editor.cyclePreview(p.spec, look ?? NEW_CYCLE_LOOK), null),
     selected: editor.selectedStructures().length,
     canConvert: editor.selectedSmart() === null && editor.hasSelection(),
     styleKey: JSON.stringify(doc.style),
   });
   if (!pick) return;
   if ('convert' in pick) { command('convert-smart-scheme'); return; }
-  if ('cycle' in pick) { editor.insertCycle(pick.cycle.spec, NEW_CYCLE_LOOK, pasteCentre(), deckNow()?.size); return; }
-  if (pick.layout === 'cycle') { editor.insertCycle(blankCycle(editor.selectedStructures().length), NEW_CYCLE_LOOK, pasteCentre(), deckNow()?.size); return; }
+  if ('cycle' in pick) {
+    const lk = pick.look ?? NEW_CYCLE_LOOK;
+    if (!deckNow() && editor.selectedStructures().length === 0) {
+      const prevDoc = editor.cyclePreview(pick.cycle.spec, lk);
+      const box = prevDoc.bounds();
+      if (box) {
+        const at = await placeWithPointer({ doc: prevDoc, box }, 'Smart Scheme');
+        if (at) editor.insertCycle(pick.cycle.spec, lk, { x: at.x - (box.x1 + box.x2) / 2, y: at.y - (box.y1 + box.y2) / 2 }, undefined, true);
+        return;
+      }
+    }
+    editor.insertCycle(pick.cycle.spec, lk, pasteCentre(), deckNow()?.size);
+    return;
+  }
+  if (pick.layout === 'cycle') {
+    const spec = blankCycle(editor.selectedStructures().length);
+    if (!deckNow() && editor.selectedStructures().length === 0) {
+      const prevDoc = editor.cyclePreview(spec, NEW_CYCLE_LOOK);
+      const box = prevDoc.bounds();
+      if (box) {
+        const at = await placeWithPointer({ doc: prevDoc, box }, 'Smart Scheme');
+        if (at) editor.insertCycle(spec, NEW_CYCLE_LOOK, { x: at.x - (box.x1 + box.x2) / 2, y: at.y - (box.y1 + box.y2) / 2 }, undefined, true);
+        return;
+      }
+    }
+    editor.insertCycle(spec, NEW_CYCLE_LOOK, pasteCentre(), deckNow()?.size);
+    return;
+  }
   editor.insertSmartScheme(pasteCentre(), deckNow()?.size, pick.layout);
 }
 
@@ -1793,7 +1826,13 @@ function paintEnergyPreview(d: EnergyData, canvas: HTMLCanvasElement): void {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const bw = box.x2 - box.x1, bh = box.y2 - box.y1, pad = 8;
   const k = Math.min((w - 2 * pad) / bw, (h - 2 * pad) / bh);
-  ctx.setTransform(k * dpr, 0, 0, k * dpr, (w / 2 - (box.x1 + bw / 2) * k) * dpr, (h / 2 - (box.y1 + bh / 2) * k) * dpr);
+  const ox = w / 2 - (box.x1 + bw / 2) * k;
+  const oy = h / 2 - (box.y1 + bh / 2) * k;
+  canvas.dataset.txScale = String(k);
+  canvas.dataset.txOx = String(ox);
+  canvas.dataset.txOy = String(oy);
+  canvas.dataset.txBond = String(tmp.style.bondLength);
+  ctx.setTransform(k * dpr, 0, 0, k * dpr, ox * dpr, oy * dpr);
   drawDrawing(ctx, tmp);
 }
 
@@ -1803,13 +1842,22 @@ onFrameRedrawn((_d, s) => {
   queueMicrotask(() => flash(`${frameName(s).replace(/^an? /, '').replace(/^./, (c) => c.toUpperCase())} redrawn here. Undo brings back the drawing from the other program.`));
 });
 
+const centerForBox = (clicked: Vec, w: number, h: number, box: Rect): Vec => ({
+  x: clicked.x + w / 2 - (box.x1 + box.x2) / 2,
+  y: clicked.y + h / 2 - (box.y1 + box.y2) / 2,
+});
+
 /** Insert ▸ Energy Diagram…, or the selected diagram's numbers to change (`id`, its frame). */
 async function energyDiagram(id: number | null): Promise<void> {
   finishTyping();
   const L = doc.style.bondLength;
   const now = id !== null ? doc.shapes.get(id)?.energy ?? null : null;
   const got = await askEnergy(now, { w: Math.round(18 * L), h: Math.round(12 * L) }, paintEnergyPreview, async (mb) => (await chem.layouts(mb))[0] ?? null, energyStructureHooks);
-  if (got) editor.putEnergyDiagram(got, pasteCentre(), now ? id! : undefined, deckNow()?.size);
+  if (!got) return;
+  if (now) { editor.putEnergyDiagram(got, pasteCentre(), id!, deckNow()?.size); return; }
+  const prev = editor.energyPreview(got);
+  const at = await placeWithPointer(prev, 'energy diagram');
+  if (at) editor.putEnergyDiagram(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
 }
 
 /** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read). */
@@ -1878,19 +1926,34 @@ function paintPlatePreview(d: PlateData, canvas: HTMLCanvasElement): void {
   drawDrawing(ctx, tmp);
 }
 
-/** Insert ▸ Lab Figures ▸ TLC Plate… or Gel…, or the selected plate's lanes to change (`id`, its frame). */
-async function plateFigure(kind: PlateKind | null, id: number | null, file?: { name: string; text: string }): Promise<void> {
+/** Insert ▸ Lab Figures ▸ TLC Plate… or Gel…, MO Diagram…, or the selected plate to change (`id`, its frame). */
+async function plateFigure(kind: PlateKind | null, id: number | null, file?: { name: string; text: string }, presetArg?: string): Promise<void> {
   finishTyping();
   const now = id !== null ? doc.shapes.get(id)?.plate ?? null : null;
   const k = now?.kind ?? kind ?? 'tlc';
-  // an MO diagram goes straight onto the page and is changed there (its levels dragged and pressed) and in the Side Panel
-  if (k === 'mo') {
-    if (!now) editor.putPlateAt(newPlate('mo', doc.style.bondLength), pasteCentre(), undefined, deckNow()?.size);
-    return;
-  }
-  const got = k === 'crystal' ? await askCrystal(now, doc.style.bondLength, crystalOptions(file))
-    : await askPlate(k, now, doc.style.bondLength, paintPlatePreview);
-  if (got) editor.putPlateAt(got, pasteCentre(), now ? id! : undefined, deckNow()?.size);
+  const L = doc.style.bondLength;
+  const got = k === 'mo'
+    ? (now?.mo?.dsplit ? await askDSplit(now, L, paintPlatePreview) : await askMo(now, L, paintPlatePreview, presetArg))
+    : k === 'crystal' ? await askCrystal(now, L, crystalOptions(file))
+    : await askPlate(k, now, L, paintPlatePreview);
+  if (!got) return;
+  if (now) { editor.putPlateAt(got, pasteCentre(), id!, deckNow()?.size); return; }
+  const prev = editor.platePreview(got);
+  const what = got.mo?.dsplit ? 'd-orbital splitting diagram' : got.kind === 'mo' ? 'MO diagram' : got.kind === 'crystal' ? 'crystal structure' : got.kind === 'tlc' ? 'TLC plate' : 'gel';
+  const at = await placeWithPointer(prev, what);
+  if (at) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
+}
+
+/** Insert ▸ Diagrams ▸ d-Orbital Splitting, or edit an existing splitting diagram (`id`). */
+async function dSplitDiagram(id: number | null): Promise<void> {
+  finishTyping();
+  const now = id !== null ? doc.shapes.get(id)?.plate ?? null : null;
+  const got = await askDSplit(now, doc.style.bondLength, paintPlatePreview);
+  if (!got) return;
+  if (now) { editor.putPlateAt(got, pasteCentre(), id!, deckNow()?.size); return; }
+  const prev = editor.platePreview(got);
+  const at = await placeWithPointer(prev, 'd-orbital splitting diagram');
+  if (at) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
 }
 editor.onPlate = (id) => void plateFigure(null, id);
 
@@ -2089,9 +2152,8 @@ async function editOrbital(): Promise<void> {
 }
 
 /** A diagram drawn as an SVG picture, for the diagram window's preview and its layout buttons. */
-function diagramSvg(d: DiagramData): string {
-  const x = new Doc();
-  x.edit('Diagram', () => putDiagram(x, POINTS, d, { x: 0, y: 0 }));
+function diagramSvg(d: DiagramData, structures?: Record<string, Contents>): string {
+  const x = renderDiagramDoc(d, structures, doc.style);
   const pic = recordPicture(x, 2);
   return pic ? pictureSvg(pic) : '';
 }
@@ -2100,8 +2162,25 @@ function diagramSvg(d: DiagramData): string {
 async function smartDiagram(id: number | null): Promise<void> {
   finishTyping();
   const now = id !== null ? doc.shapes.get(id)?.diagram ?? null : null;
-  const got = await askDiagram(now, { drawing: doc, preview: diagramSvg, scale: deckNow() ? 1 : 0.7 });
-  if (got) editor.putDiagramAt(got, pasteCentre(), now ? id! : undefined, deckNow()?.size);
+  const initialStructs = id !== null ? readDiagramStructures(doc, id, editor.fullMeasure()) : undefined;
+  let savedStructs: Record<string, Contents> | undefined;
+  const got = await askDiagram(now, {
+    drawing: doc,
+    preview: diagramSvg,
+    scale: deckNow() ? 1 : 0.7,
+    structures: initialStructs,
+    structureHooks: energyStructureHooks,
+    onSaveStructures: (s) => { savedStructs = s; },
+  });
+  if (!got) return;
+  if (now) { editor.putDiagramAt(got, pasteCentre(), id!, deckNow()?.size, savedStructs); return; }
+  const tmp = renderDiagramDoc(got, savedStructs, doc.style);
+  tmp.textStyles = doc.textStyles;
+  const fid = [...tmp.shapes.values()].find((s) => s.diagram)?.id;
+  if (fid === undefined) { editor.putDiagramAt(got, pasteCentre(), undefined, deckNow()?.size, savedStructs); return; }
+  const box = shapeBox(tmp.shapes.get(fid)!);
+  const at = await placeWithPointer({ doc: tmp, box }, 'diagram');
+  if (at) editor.putDiagramAt(got, centerForBox(at, got.w, got.h, box), undefined, deckNow()?.size, savedStructs);
 }
 editor.onDiagram = (id) => void smartDiagram(id);
 
@@ -2109,9 +2188,25 @@ editor.onDiagram = (id) => void smartDiagram(id);
 async function documentDiagram(contents: Contents | null): Promise<Contents | null> {
   const d = structureDoc(contents ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, docStyle());
   const frame = [...d.shapes.values()].find((s) => s.diagram);
-  const got = await askDiagram(frame?.diagram ?? null, { drawing: d, preview: diagramSvg, scale: 0.75 });
+  const initialStructs = frame ? readDiagramStructures(d, frame.id, POINTS) : undefined;
+  let savedStructs: Record<string, Contents> | undefined;
+  const got = await askDiagram(frame?.diagram ?? null, {
+    drawing: d,
+    preview: diagramSvg,
+    scale: 0.75,
+    structures: initialStructs,
+    structureHooks: energyStructureHooks,
+    onSaveStructures: (s) => { savedStructs = s; },
+  });
   if (!got) return null;
-  d.edit(frame ? 'Change Diagram' : 'Diagram', () => putDiagram(d, POINTS, got, frame ? { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) } : { x: 0, y: 0 }, frame?.id));
+  d.edit(frame ? 'Change Diagram' : 'Diagram', () => {
+    if (frame && savedStructs) {
+      applyDiagramStructures(d, frame.id, savedStructs, POINTS, { diagram: got });
+    } else {
+      const fid = putDiagram(d, POINTS, got, frame ? { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) } : { x: 0, y: 0 }, frame?.id);
+      if (savedStructs && Object.keys(savedStructs).length > 0) applyDiagramStructures(d, fid, savedStructs, POINTS, { fresh: !frame });
+    }
+  });
   return d.contents();
 }
 
@@ -2745,17 +2840,17 @@ let newmanPrefs: NewmanPrefs = parseNewmanPrefs(null);
 let lastNewman = { kind: null as NewmanChoice['kind'] | null, source: 'stable' as NewmanChoice['source'], linked: true };
 
 /** Work on one structure for its Newman projections: its molfile, and the conformers (searched once per method). */
-function newmanWork(frontId: number, backId: number) {
-  const ids = [...doc.fragmentOf(frontId)];
-  const ex = toMolfile(doc, ids, '');
+function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
+  const ids = [...srcDoc.fragmentOf(frontId)];
+  const ex = toMolfile(srcDoc, ids, '');
   if (ex.generic.length) throw new Error('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.');
   const fi = ex.map.indexOf(frontId), bi = ex.map.indexOf(backId);
   if (fi < 0 || bi < 0) throw new Error('Select a bond between two atoms drawn as atoms, not inside a label.');
   // a group drawn as a label (OTBS, CO2Et) keeps its label in the projection
   const drawn = (i: number): string | null => {
     const id = ex.map[i];
-    const a = id !== undefined && id >= 0 ? doc.atoms.get(id) : undefined;
-    return a?.label && (doc.adj.get(a.id) ?? []).length === 1 ? a.label : null;
+    const a = id !== undefined && id >= 0 ? srcDoc.atoms.get(id) : undefined;
+    return a?.label && (srcDoc.adj.get(a.id) ?? []).length === 1 ? a.label : null;
   };
   // the groups are labelled through the model's atom numbers, so it must number them as the molfile does
   const mismatch = 'The 3-D model numbered this structure\'s atoms differently from the drawing, so its groups can\'t be labeled correctly. Please report this structure (Help ▸ Send Feedback).';
@@ -2783,10 +2878,28 @@ function newmanWork(frontId: number, backId: number) {
     return p;
   };
   const ends = (rev: boolean) => (rev ? [bi, fi] : [fi, bi]);
+  const stereoMap = new Map<number, string>();
+  let stereoDone = false;
+  const stereoReady = chem.stereo([{ molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic }])
+    .then((res) => {
+      for (const [i, l] of res[0]?.atoms ?? []) stereoMap.set(i, l);
+      stereoDone = true;
+    })
+    .catch(() => { stereoDone = true; });
+  const atomRs = (molIdx: number): 'R' | 'S' | undefined => {
+    const id = ex.map[molIdx];
+    const raw = stereoMap.get(molIdx) ?? (srcDoc === doc && id !== undefined && id >= 0 ? live.atom(id) ?? undefined : undefined);
+    return raw === 'R' || raw === 'S' ? raw : undefined;
+  };
   const scans = new Map<string, Promise<ChartScan>>();
   let ended = false;
   return {
-    ids, ex, fi, bi,
+    ids, ex, fi, bi, atomRs,
+    hasStereo(): boolean {
+      if (stereoDone) return !!(atomRs(fi) || atomRs(bi));
+      const poss = possibleStereocentres(srcDoc, ids);
+      return poss.has(frontId) || poss.has(backId);
+    },
     /** The window was cancelled: the xtb runs still to start are not started (the one running is ended by stopXtb). */
     end(): void { ended = true; },
     /** The pairs of groups (one on each atom) a torsion chart can be measured between, the biggest pair first. */
@@ -2810,7 +2923,7 @@ function newmanWork(frontId: number, backId: number) {
       let p = scans.get(key);
       if (!p) {
         p = (async () => {
-          const m = await modelFor('mmff', progress);
+          const [m] = await Promise.all([modelFor('mmff', progress), stereoReady]);
           const [f, b] = ends(rev);
           const xyz0 = m.conformers[0].xyz;
           const r = await model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`));
@@ -2828,7 +2941,7 @@ function newmanWork(frontId: number, backId: number) {
           }
           const profile = fitProfile(points);
           const view = newmanView(m, xyz0, f, b, { drawn });
-          const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, f, b);
+          const centres = newmanCentres(srcDoc, readMolfile(ex.molblock), ex.map, f, b, (mi) => atomRs(mi));
           return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method, ...(centres ? { centres } : {}) };
         })();
         scans.set(key, p);
@@ -2849,15 +2962,17 @@ function newmanWork(frontId: number, backId: number) {
       return [`${cap(end(fi, bi))} in front`, `${cap(end(bi, fi))} in front`];
     },
     async list(rev: boolean, method: 'mmff' | 'xtb', progress: (t: string) => void): Promise<NewmanConformer[]> {
-      const m = await modelFor(method, progress);
+      const [m] = await Promise.all([modelFor(method, progress), stereoReady]);
       const [f, b] = ends(rev);
       return newmanConformers(m, m.conformers, f, b, { drawn });
     },
     async drawn(rev: boolean): Promise<NewmanConformer | string> {
-      const r = await model3d.pose(ex.molblock, depthCues(doc, ex), doc.style.bondLength || 14.4);
+      const [r] = await Promise.all([model3d.pose(ex.molblock, depthCues(srcDoc, ex), srcDoc.style.bondLength || 14.4), stereoReady]);
       if ('problem' in r) return r.message;
       const p = r.pose;
-      const mol = { atoms: p.z.map((z) => ({ z, charge: 0 })), bonds: p.bonds.map(([a, b]) => ({ a, b, order: 1 })) };
+      const fmol = readMolfile(ex.molblock);
+      const orderOf = (a: number, b: number) => fmol?.bonds.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a))?.order ?? 1;
+      const mol = { atoms: p.z.map((z) => ({ z, charge: 0 })), bonds: p.bonds.map(([a, b]) => ({ a, b, order: orderOf(a, b) })) };
       if (!sameAtomOrder(mol, ex.molblock)) return mismatch;
       // bond orders from the molfile (the pose keeps the molfile's atoms first, in order)
       const m = await modelFor('mmff', () => {}).catch(() => null);
@@ -2901,7 +3016,7 @@ function torsionData(s: ChartScan, c: ChartChoice, look = newmanPrefs.look): Tor
   return {
     profile: s.profile, extrema: s.extrema, front: s.front, back: s.back, phi0: s.phi0, a: c.a, d: c.d,
     unit: c.unit, insets: c.insets, names: c.names, barriers: c.barriers, barrierColor: newmanPrefs.chart.barrierColor,
-    digits: 1, w: 26 * L, h: 8 * L, method: s.method, look: structuredClone(look), sawhorse: c.sawhorse, points: s.points, layout: c.layout,
+    digits: 1, w: c.w ?? 26 * L, h: c.h ?? 8 * L, method: s.method, look: structuredClone(look), sawhorse: c.sawhorse, points: s.points, layout: c.layout,
     ...(s.centres ? { centres: s.centres } : {}),
   };
 }
@@ -2909,7 +3024,7 @@ function torsionData(s: ChartScan, c: ChartChoice, look = newmanPrefs.look): Tor
 /** The Energy Chart tab's preview: the chart fitted to the canvas. */
 function paintTorsionPreview(d: TorsionData, canvas: HTMLCanvasElement): void {
   const { doc: tmp, box } = editor.torsionPreview(d);
-  const w = canvas.clientWidth || 560, h = canvas.clientHeight || 300, dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 560, h = canvas.clientHeight || 230, dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   const ctx = canvas.getContext('2d');
@@ -2924,11 +3039,12 @@ function paintTorsionPreview(d: TorsionData, canvas: HTMLCanvasElement): void {
 }
 
 /** The projection a choice in the Newman window makes. */
-function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf: NewmanConformer, frontId: number, backId: number, look = newmanPrefs.look, kind = choice.kind): NewmanData {
+function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf: NewmanConformer, frontId: number, backId: number, look = newmanPrefs.look, kind = choice.kind, srcDoc: Doc = doc): NewmanData {
   const [f, b] = choice.reversed ? [backId, frontId] : [frontId, backId];
   look = { ...look, ideal: choice.ideal, wedges: choice.wedges, rs: choice.rs, text: { ...choice.text } };
   const mol = readMolfile(w.ex.molblock);
-  const centres = choice.reversed ? newmanCentres(doc, mol, w.ex.map, w.bi, w.fi) : newmanCentres(doc, mol, w.ex.map, w.fi, w.bi);
+  const rsLookup = (mi: number) => w.atomRs(mi);
+  const centres = choice.reversed ? newmanCentres(srcDoc, mol, w.ex.map, w.bi, w.fi, rsLookup) : newmanCentres(srcDoc, mol, w.ex.map, w.fi, w.bi, rsLookup);
   return {
     kind, front: conf.view.front, back: conf.view.back, turn: choice.turn,
     conformer: choice.source === 'drawn' ? 0 : choice.index,
@@ -2936,20 +3052,24 @@ function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf
     method: choice.source === 'drawn' ? 'as drawn' : choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+',
     source: choice.source,
     look: structuredClone(look),
-    link: { atoms: w.ids, front: f, back: b, key: structureKey(doc, w.ids) },
+    ...(srcDoc === doc ? { link: { atoms: w.ids, front: f, back: b, key: structureKey(doc, w.ids) } } : {}),
     ...(centres ? { centres } : {}),
   };
 }
 
 /** R or S of a projection's front and back atoms on the structure it shows, for a preview's labels. */
 function linkRs(d: NewmanData): [string | null | undefined, string | null | undefined] | undefined {
-  return d.link && d.look.rs ? [live.atom(d.link.front), live.atom(d.link.back)] : undefined;
+  if (!d.look.rs) return undefined;
+  if (d.link) {
+    return [live.atom(d.link.front) ?? d.centres?.[0]?.rs, live.atom(d.link.back) ?? d.centres?.[1]?.rs];
+  }
+  return d.centres ? [d.centres[0]?.rs ?? null, d.centres[1]?.rs ?? null] : undefined;
 }
 
 /** The Newman window's preview: the projection fitted to the canvas. */
 function paintNewmanPreview(d: NewmanData, canvas: HTMLCanvasElement, eye?: string): void {
   const { doc: tmp, box } = editor.newmanPreview(d, eye, linkRs(d));
-  const w = canvas.clientWidth || 230, h = canvas.clientHeight || 200, dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 280, h = canvas.clientHeight || 220, dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   const ctx = canvas.getContext('2d');
@@ -2964,16 +3084,20 @@ function paintNewmanPreview(d: NewmanData, canvas: HTMLCanvasElement, eye?: stri
 }
 
 /**
- * Chemistry ▸ Newman Projection… (right-click a single bond, or the Newman tool): the bond seen
- * end on, from `frontId`'s end; or projection `editId` (its frame) to change.
+ * Chemistry ▸ Newman Projection… (right-click a single bond, the Newman tool, or a textbook
+ * preset): the bond seen end on, from `frontId`'s end; or projection `editId` (its frame) to change.
  */
-async function newmanProjection(bondId: number | null, frontId: number | null, editId?: number, chartFirst = false): Promise<void> {
+async function newmanProjection(bondId: number | null, frontId: number | null, editId?: number, chartFirst = false, presetId?: string, keep?: Pick<NewmanChoice, 'kind' | 'ideal' | 'wedges' | 'rs' | 'text'>): Promise<void> {
   finishTyping();
   const old = editId !== undefined ? doc.shapes.get(editId)?.newman : undefined;
+  const built = !old && presetId ? (newmanPreset(presetId) ?? NEWMAN_PRESETS[0]).build(doc.style.bondLength) : undefined;
+  const srcDoc = built ? built.doc : doc;
   let front: number, back: number;
   if (old) {
     if (!old.link || !doc.atoms.has(old.link.front) || !doc.atoms.has(old.link.back)) { await newmanLookOnly(editId!, old); return; }
     front = old.link.front; back = old.link.back;
+  } else if (built) {
+    front = built.frontId; back = built.backId;
   } else {
     const b = bondId !== null ? doc.bonds.get(bondId) : undefined;
     if (!b) { flash('Right-click a single bond (or click one with the Newman tool) to see its Newman projection.'); return; }
@@ -2982,27 +3106,41 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
     back = front === b.a1 ? b.a2 : b.a1;
   }
   let w: ReturnType<typeof newmanWork>;
-  try { w = newmanWork(front, back); } catch (e) { flash((e as Error).message); return; }
+  try { w = newmanWork(front, back, srcDoc); } catch (e) { flash((e as Error).message); return; }
   const start: NewmanChoice = {
     reversed: false,
-    kind: old?.kind ?? lastNewman.kind ?? newmanPrefs.kind,
-    source: old ? (old.source === 'drawn' ? 'drawn' : 'stable') : lastNewman.source,
+    kind: keep?.kind ?? old?.kind ?? lastNewman.kind ?? newmanPrefs.kind,
+    source: built ? 'stable' : old ? (old.source === 'drawn' ? 'drawn' : 'stable') : lastNewman.source,
     index: old?.conformer ?? 0,
     turn: old?.turn ?? 0,
     method: newmanPrefs.method,
-    mark: old ? !!old.mark : newmanPrefs.mark,
-    linked: old ? true : lastNewman.linked,
+    mark: built ? false : old ? !!old.mark : newmanPrefs.mark,
+    linked: built ? false : old ? true : lastNewman.linked,
     ...lookChoice(old?.look ?? newmanPrefs.look),
+    ...(keep ? { ideal: keep.ideal, wedges: keep.wedges, rs: keep.rs, text: { ...keep.text } } : {}),
   };
+  const activePreset = !old && presetId ? (newmanPreset(presetId) ?? NEWMAN_PRESETS[0]).id : undefined;
+  const canPick = !old && hasValidNewmanBond(doc);
+  const L0 = doc.style.bondLength || 14.4;
   const got = await askNewman(start, {
     xtb: !!conformerTools(w.ex.molblock).xtb,
+    hasStereo: () => w.hasStereo(),
     list: (rev, method, progress) => w.list(rev, method, progress),
     drawn: (rev) => w.drawn(rev),
-    paint: (choice, conf, canvas, kind) => paintNewmanPreview(newmanData(w, choice, conf, front, back, old?.look, kind), canvas, kind === 'sawhorse' ? old?.mark?.color ?? newmanPrefs.markColor : undefined),
+    paint: (choice, conf, canvas, kind) => paintNewmanPreview(newmanData(w, choice, conf, front, back, old?.look, kind, srcDoc), canvas, kind === 'sawhorse' ? old?.mark?.color ?? newmanPrefs.markColor : undefined),
     stop: () => { w.end(); model3d.stop(); stopXtb(); },
+    ...(!old && (activePreset || canPick) ? {
+      presets: {
+        list: NEWMAN_PRESETS,
+        current: activePreset,
+        onPickPreset: (id, onChart, kept) => { if (id) void newmanProjection(null, null, undefined, onChart, id, kept); },
+        canPickBond: canPick,
+        onPickBond: (onChart) => startBondPick(onChart),
+      },
+    } : {}),
   }, !!old, old ? undefined : {
     first: chartFirst,
-    start: { ...newmanPrefs.chart, step: 10, sawhorse: true, method: newmanPrefs.method },
+    start: { ...newmanPrefs.chart, step: 10, sawhorse: true, method: newmanPrefs.method, w: Math.round(26 * L0), h: Math.round(8 * L0) },
     host: {
       pairs: (rev) => w.pairs(rev),
       scan: (rev, c, progress) => w.scan(rev, c, progress),
@@ -3011,22 +3149,23 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
     },
   });
   if (!got) return;
-  lastNewman = { kind: got.choice.kind, source: got.choice.source, linked: got.choice.linked };
+  lastNewman = { kind: got.choice.kind, source: got.choice.source, linked: built ? lastNewman.linked : got.choice.linked };
   if ('chart' in got) {
     const chart = torsionData(got.scan as ChartScan, got.chart);
     const at = await placeWithPointer(editor.torsionPreview(chart), 'chart');
-    if (at) editor.putTorsionChart(chart, { near: front, page: deckNow()?.size, at });
+    if (at) editor.putTorsionChart(chart, { ...(built ? {} : { near: front }), page: deckNow()?.size, at });
     return;
   }
-  if (!doc.atoms.has(front) || !doc.atoms.has(back)) { flash('The structure was changed while the window was open. Open Newman Projection again.'); return; }
-  const data = newmanData(w, got.choice, got.conf, front, back, old?.look);
-  const mark = got.choice.mark ? (old?.mark?.color ?? newmanPrefs.markColor) : null;
-  if (old) { editor.putNewmanProjection(data, { id: editId, mark, linked: got.choice.linked, page: deckNow()?.size }); return; }
+  if (!built && (!doc.atoms.has(front) || !doc.atoms.has(back))) { flash('The structure was changed while the window was open. Open Newman Projection again.'); return; }
+  const data = newmanData(w, got.choice, got.conf, front, back, old?.look, undefined, srcDoc);
+  const mark = !built && got.choice.mark ? (old?.mark?.color ?? newmanPrefs.markColor) : null;
+  const linked = built ? false : got.choice.linked;
+  if (old) { editor.putNewmanProjection(data, { id: editId, mark, linked, page: deckNow()?.size }); return; }
   // a new one follows the pointer until a click (or, dragged out of the window, until the button is let go) places it
   const at = await placeWithPointer(editor.newmanPreview(data, undefined, linkRs(data)), data.kind === 'sawhorse' ? 'sawhorse' : 'projection', got.drag);
   if (!at) return;
-  if (!doc.atoms.has(front) || !doc.atoms.has(back)) { flash('The structure was changed before the projection was placed. Open Newman Projection again.'); return; }
-  editor.putNewmanProjection(data, { mark, linked: got.choice.linked, page: deckNow()?.size, at });
+  if (!built && (!doc.atoms.has(front) || !doc.atoms.has(back))) { flash('The structure was changed before the projection was placed. Open Newman Projection again.'); return; }
+  editor.putNewmanProjection(data, { mark, linked, page: deckNow()?.size, at });
 }
 
 /** The look choices the Newman window offers, as a projection's look (or the settings) has them. */
@@ -3044,26 +3183,61 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
   return new Promise((resolve) => {
     const over = document.querySelector<HTMLElement>('#overlay');
     if (!over) { resolve(null); return; }
+    const rect0 = over.getBoundingClientRect();
+    if (rect0.width <= 0 || rect0.height <= 0) { resolve(pasteCentre()); return; }
     const { doc: tmp, box } = preview;
-    const o = renderer.toScreen({ x: 0, y: 0 }), u = renderer.toScreen({ x: 1, y: 0 });
-    const k = Math.hypot(u.x - o.x, u.y - o.y) || 1;
-    const w = Math.max(8, (box.x2 - box.x1) * k), h = Math.max(8, (box.y2 - box.y1) * k), dpr = window.devicePixelRatio || 1;
     const ghost = document.createElement('canvas');
     ghost.className = 'place-ghost';
-    ghost.width = Math.round(w * dpr);
-    ghost.height = Math.round(h * dpr);
-    ghost.style.cssText = `position:fixed;z-index:2147482000;pointer-events:none;opacity:0.55;width:${w}px;height:${h}px;left:-9999px;top:0`;
-    const ctx = ghost.getContext('2d');
-    if (ctx) { ctx.setTransform(k * dpr, 0, 0, k * dpr, -box.x1 * k * dpr, -box.y1 * k * dpr); drawDrawing(ctx, tmp); }
-    document.body.append(ghost);
-    const at = (x: number, y: number) => { ghost.style.left = `${x - w / 2}px`; ghost.style.top = `${y - h / 2}px`; };
+    ghost.style.cssText = 'position:fixed;z-index:2147482000;pointer-events:none;opacity:0.55;left:-9999px;top:0';
+    let lastK = 0, lastDpr = 0, w = 8, h = 8;
+    let lastX: number | null = drag ? drag.x : null;
+    let lastY: number | null = drag ? drag.y : null;
+    let rafId = 0;
+    const at = (x: number, y: number) => {
+      lastX = x;
+      lastY = y;
+      ghost.style.left = `${x - w / 2}px`;
+      ghost.style.top = `${y - h / 2}px`;
+    };
+    const syncGhost = () => {
+      const o = renderer.toScreen({ x: 0, y: 0 }), u = renderer.toScreen({ x: 1, y: 0 });
+      const k = Math.hypot(u.x - o.x, u.y - o.y) || 1;
+      const dpr = window.devicePixelRatio || 1;
+      if (Math.abs(k - lastK) < 1e-6 && Math.abs(dpr - lastDpr) < 1e-6) return;
+      lastK = k;
+      lastDpr = dpr;
+      w = Math.max(8, (box.x2 - box.x1) * k);
+      h = Math.max(8, (box.y2 - box.y1) * k);
+      // the backing store kept within 4096 px a side and 4 million pixels (at a high zoom the figure's full size would need gigabytes); it is only a preview
+      const px = Math.min(dpr, 4096 / w, 4096 / h, Math.sqrt(4e6 / (w * h)));
+      ghost.width = Math.max(1, Math.round(w * px));
+      ghost.height = Math.max(1, Math.round(h * px));
+      ghost.style.width = `${w}px`;
+      ghost.style.height = `${h}px`;
+      const ctx = ghost.getContext('2d');
+      if (ctx) {
+        ctx.setTransform(k * px, 0, 0, k * px, -box.x1 * k * px, -box.y1 * k * px);
+        drawDrawing(ctx, tmp);
+      }
+      if (lastX !== null && lastY !== null) at(lastX, lastY);
+    };
+    const onZoomAfterFrame = () => {
+      syncGhost();
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => { rafId = 0; syncGhost(); });
+    };
+    syncGhost();
+    popupHost(over).append(ghost);
     if (drag) at(drag.x, drag.y);
     const inside = (e: PointerEvent) => { const r = over.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
     const done = (e: PointerEvent | null) => {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       window.removeEventListener('pointermove', move, true);
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointerup', up, true);
       window.removeEventListener('keydown', key, true);
+      window.removeEventListener('resize', onZoomAfterFrame, true);
+      window.removeEventListener('wheel', onZoomAfterFrame, true);
       ghost.remove();
       over.style.cursor = '';
       if (!e) { resolve(null); return; }
@@ -3074,7 +3248,7 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
     // goes, and the next click works as usual (review F308)
     const tab = ws.active, key0 = doc.contentsKey;
     const gone = () => ws.active !== tab || doc.contentsKey !== key0;
-    const move = (e: PointerEvent) => { if (gone()) done(null); else at(e.clientX, e.clientY); };
+    const move = (e: PointerEvent) => { if (gone()) done(null); else { syncGhost(); at(e.clientX, e.clientY); } };
     const down = (e: PointerEvent) => {
       if (gone()) { done(null); return; }
       if (drag) return;
@@ -3084,11 +3258,16 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
       done(e.button === 0 && inside(e) ? e : null);
     };
     const up = (e: PointerEvent) => { if (gone()) { done(null); return; } if (drag) { e.stopPropagation(); done(inside(e) ? e : null); } };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+      else onZoomAfterFrame();
+    };
     window.addEventListener('pointermove', move, true);
     window.addEventListener('pointerdown', down, true);
     window.addEventListener('pointerup', up, true);
     window.addEventListener('keydown', key, true);
+    window.addEventListener('resize', onZoomAfterFrame, true);
+    window.addEventListener('wheel', onZoomAfterFrame, true);
     over.style.cursor = 'copy';
     if (!drag) flash(`Click where the ${what} should go. Esc cancels.`, 6000);
   });
@@ -3172,7 +3351,91 @@ async function newmanSettingsPage(): Promise<void> {
   }, count);
 }
 
-editor.onNewman = (bond, front) => void newmanProjection(bond, front);
+function atomSubstituentCount(d: Doc, id: number): number {
+  const a = d.atoms.get(id);
+  if (!a || a.multi) return 0;
+  const adj = d.adj.get(id) ?? [];
+  if (a.label) return adj.length + 1;
+  const real = adj.map((bid) => d.bonds.get(bid)).filter((x): x is Bond => !!x && !outsideValence(x));
+  return real.length + implicitHydrogens(a.z, valenceOfBonds(real.map((x) => x.order), a.z), a.charge, radicalElectrons(a));
+}
+
+function hasValidNewmanBond(d: Doc): boolean {
+  for (const b of d.bonds.values()) {
+    if (b.order !== 1 || outsideValence(b)) continue;
+    if (atomSubstituentCount(d, b.a1) >= 2 && atomSubstituentCount(d, b.a2) >= 2) return true;
+  }
+  return false;
+}
+
+let bondPick: { chartFirst: boolean; close(restoreSelect: boolean): void } | null = null;
+
+function startBondPick(chartFirst: boolean): void {
+  bondPick?.close(false);
+  if (!hasValidNewmanBond(doc)) {
+    void newmanProjection(null, null, undefined, chartFirst, 'butane');
+    return;
+  }
+  pickTool('newman');
+  const banner = document.createElement('div');
+  banner.className = 'bond-pick-banner';
+  banner.setAttribute('role', 'status');
+  const msg = document.createElement('span');
+  msg.textContent = `Click a single bond for ${chartFirst ? 'its torsional energy chart' : 'its Newman projection'}`;
+  const presetBtn = document.createElement('button');
+  presetBtn.type = 'button';
+  presetBtn.className = 'bp-preset';
+  presetBtn.textContent = 'Use Preset…';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'bp-cancel';
+  cancelBtn.textContent = 'Cancel';
+  banner.append(msg, presetBtn, cancelBtn);
+  popupHost().append(banner);
+
+  const placeBanner = () => {
+    const w = $('#work').getBoundingClientRect();
+    banner.style.left = `${Math.round(w.left + w.width / 2)}px`;
+    banner.style.top = `${Math.round(w.top + 10)}px`;
+  };
+  placeBanner();
+
+  const tab0 = ws.active;
+  const close = (restoreSelect: boolean) => {
+    if (!bondPick) return;
+    bondPick = null;
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', placeBanner);
+    banner.remove();
+    if (restoreSelect && editor.toolName === 'newman') pickTool('select');
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (ws.active !== tab0) { close(false); return; }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    }
+  };
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize', placeBanner);
+  cancelBtn.addEventListener('click', () => close(true));
+  presetBtn.addEventListener('click', () => {
+    close(true);
+    void newmanProjection(null, null, undefined, chartFirst, 'butane');
+  });
+  bondPick = { chartFirst, close };
+}
+
+editor.onNewman = (bond, front) => {
+  if (bondPick) {
+    const chartFirst = bondPick.chartFirst;
+    bondPick.close(true);
+    void newmanProjection(bond, front, undefined, chartFirst);
+    return;
+  }
+  void newmanProjection(bond, front);
+};
 editor.onNewmanEdit = (frame) => void newmanProjection(null, null, frame);
 editor.onTorsionEdit = (frame) => void editTorsion(frame);
 
@@ -5752,7 +6015,9 @@ function enterTab(tab: Tab, opened: boolean): void {
   applyModeColours(tab.mode, modeColours);
   for (const el of document.querySelectorAll<HTMLElement>('.slides-only')) el.hidden = !slides;
   showMasterView();
-  canvasRibbon.show(!deck && !sheet && !words && !design && !siTab);
+  const onDrawingCanvas = !deck && !sheet && !words && !design && !siTab;
+  canvasRibbon.show(onDrawingCanvas);
+  if (!onDrawingCanvas) { labCalcPane?.close(); diagramPane?.hide(); }
   fileChecksKey = '';
   placeProblemsBox();
   // another tab: back to Normal view
@@ -9537,15 +9802,55 @@ async function batchConvert(): Promise<void> {
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
 
-/** Chemistry > Lab Calculator: the selected structure's molecular weight filled in. */
-function labCalculator(): void {
+/** A small vector picture of one analyzed Canvas fragment (or molblock), for Lab Calculator hover tooltips. */
+function fragmentPicture(frag: ReadonlySet<number>, molblock?: string): string | undefined {
+  try {
+    let d: Doc;
+    if (frag.size) {
+      const atoms = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is NonNullable<typeof a> => !!a);
+      const bonds = [...doc.bonds.values()].filter((b) => frag.has(b.a1) && frag.has(b.a2));
+      const shapes = [...doc.shapes.values()].filter((s) => (s.ring && s.ring.every((id) => frag.has(id))) || (s.pin && s.pin.ref.length > 0 && s.pin.ref.every((id) => frag.has(id))));
+      d = structureDoc({ atoms, bonds, captions: [], arrows: [], shapes }, doc.style);
+    } else if (molblock) {
+      d = new Doc();
+      d.style = { ...doc.style };
+      d.bulk(() => { addMolfile(d, molblock, 0, 0); });
+    } else return undefined;
+    const pic = recordPicture(d, 4);
+    return pic ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(pictureSvg(pic)) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Chemistry > Lab Calculator (Canvas mode): toggles the floating bench calculator pane. */
+async function labCalculator(): Promise<void> {
+  if (ws.active.mode !== 'drawing') return;
   // (only an analysis of what is selected now, in the drawing showing: the last one finished may be of the structure picked before)
   const last = lastAnalysis;
   const picked = editor.sel.atoms;
-  const r = last && last.shown === doc.contentsKey
-    ? last.results.find((x, i) => !x.error && !x.partial && x.mw > 0 && (!picked.size || [...picked].some((id) => last.frags[i].has(id))))
-    : undefined;
-  void showLabCalculator(r ? { mw: r.mw, label: r.formula } : {});
+  const rIdx = last && last.shown === doc.contentsKey
+    ? last.results.findIndex((x, i) => !x.error && !x.partial && x.mw > 0 && (!picked.size || [...picked].some((id) => last.frags[i].has(id))))
+    : -1;
+  const r = rIdx >= 0 && last ? last.results[rIdx] : undefined;
+  const anchor = canvasRibbon.el.querySelector<HTMLElement>('button.cr-calc');
+  if (!labCalcPane) {
+    const { LabCalculatorPane } = await loadLabCalculator();
+    if (ws.active.mode !== 'drawing') return;
+    labCalcPane ??= new LabCalculatorPane({
+      look: analysisPrefs().labCalcLook,
+      onLookChange: (look) => { setAnalysisPrefs({ ...analysisPrefs(), labCalcLook: look }); storeSettings(); },
+      onSettings: () => { analysisSettingsAt('calculator'); settingsWindow.open('analysis'); },
+      onOpenChange: (open) => {
+        const btn = canvasRibbon.el.querySelector<HTMLElement>('button.cr-calc');
+        btn?.classList.toggle('open', open);
+        btn?.setAttribute('aria-expanded', String(open));
+      },
+      print: (pages) => printPages({ pages, w: 612, h: 792 }),
+    });
+  }
+  const picture = r && last ? fragmentPicture(last.frags[rIdx], last.molblocks[rIdx]) : undefined;
+  labCalcPane.toggle(r ? { mw: r.mw, label: r.formula, ...(picture ? { picture } : {}) } : null, anchor);
 }
 
 async function exportMolfile(): Promise<void> {
@@ -13298,14 +13603,13 @@ const COMMANDS: Record<string, () => unknown> = {
   'energy-diagram': () => void energyDiagram(null),
   'tlc-plate': () => void plateFigure('tlc', null),
   'mo-diagram': () => void plateFigure('mo', null),
-  // (an MO diagram with MoSpec.dsplit: changed on the page and in the Side Panel, as an MO diagram is)
-  'd-orbital-splitting': () => editor.putPlateAt(newDSplitPlate(doc.style.bondLength), pasteCentre(), undefined, deckNow()?.size),
+  'd-orbital-splitting': () => void dSplitDiagram(null),
   'p-orbitals': () => void insertOrbital(true),
   orbital: () => void insertOrbital(false),
   gel: () => void plateFigure('gel', null),
   'crystal-structure': () => void plateFigure('crystal', null),
   'edit-orbital': () => void editOrbital(),
-  'edit-plate': () => { const id = editor.selectedPlate(); if (id === null) flash('Select a lab figure (TLC plate, gel, MO diagram or crystal structure) first.'); else if (doc.shapes.get(id)?.plate?.kind === 'mo') flash('An MO diagram is changed on the page: drag a level, click it to add an electron, and choose the atoms in the Side Panel.', 6000); else void plateFigure(null, id); },
+  'edit-plate': () => { const id = editor.selectedPlate(); if (id === null) flash('Select a lab figure (TLC plate, gel, MO diagram or crystal structure) first.'); else void plateFigure(null, id); },
   'insert-diagram': () => void smartDiagram(null),
   'edit-diagram': () => { const id = editor.selectedDiagram(); if (id === null) flash('Select a diagram first.'); else void smartDiagram(id); },
   'diagram-to-shapes': () => editor.ungroupSelectedDiagram() || flash('Select a diagram first.'),
@@ -13338,12 +13642,16 @@ const COMMANDS: Record<string, () => unknown> = {
   'attach-remove': () => attachPointCommand(null),
   'model-3d': () => void show3dModel(),
   'newman-projection': () => {
-    const b = contextBond ?? (editor.sel.bonds.size === 1 ? [...editor.sel.bonds][0] : null);
-    void newmanProjection(b, null);
+    const selBond = editor.sel.bonds.size === 1 ? [...editor.sel.bonds][0] : null;
+    const b = contextBond ?? (selBond !== null && doc.bonds.get(selBond)?.order === 1 ? selBond : null);
+    if (b === null) startBondPick(false);
+    else void newmanProjection(b, null);
   },
   'torsion-chart': () => {
-    const b = contextBond ?? (editor.sel.bonds.size === 1 ? [...editor.sel.bonds][0] : null);
-    void newmanProjection(b, null, undefined, true);
+    const selBond = editor.sel.bonds.size === 1 ? [...editor.sel.bonds][0] : null;
+    const b = contextBond ?? (selBond !== null && doc.bonds.get(selBond)?.order === 1 ? selBond : null);
+    if (b === null) startBondPick(true);
+    else void newmanProjection(b, null, undefined, true);
   },
   'edit-torsion': () => { const id = editor.selectedTorsion(); if (id === null) flash('Select a torsional energy chart first.'); else void editTorsion(id); },
   'copy-torsion-data': () => { const d = editor.selectedTorsion() !== null ? doc.shapes.get(editor.selectedTorsion()!)?.torsion : undefined; if (d) void copyText(torsionCsv(d), 'Copied the angles and energies: paste them into a spreadsheet.'); },
@@ -13365,7 +13673,12 @@ const COMMANDS: Record<string, () => unknown> = {
   ungroup: () => editor.ungroupSmart() || editor.ungroup() || flash(WHY.ungroup),
   'smart-scheme': () => void smartGallery(),
   'convert-smart-scheme': () => editor.convertToSmart() || flash(editor.selectedSmart() !== null ? 'That is a Smart Scheme already.' : WHY.smart),
-  'ungroup-smart-scheme': () => editor.ungroupSmart() || flash('Select a Smart Scheme first.'),
+  'ungroup-smart-scheme': () => {
+    if (editor.selectedSmart() === null) { flash('Select a Smart Scheme first.'); return; }
+    void askChoice('Ungroup Smart Scheme', 'Ungroup into ordinary structures, text, and arrows? Automatic layout and Smart Scheme controls will no longer be available for this scheme.', [{ value: 'cancel', label: 'Cancel', focus: true }, { value: 'ungroup', label: 'Ungroup', primary: true }], 'cancel').then((pick) => {
+      if (pick === 'ungroup') editor.ungroupSmart();
+    });
+  },
   'smart-add-loop': () => smartPane.ask('loop', editor.smartPicked()) || flash('Select a catalytic cycle first (a Smart Scheme in the Cycle layout).'),
   'smart-add-branch': () => smartPane.ask('branch', editor.smartPicked()) || flash('Select a catalytic cycle first (a Smart Scheme in the Cycle layout).'),
   'smart-add-route': () => { if (!(smartTakesBranch() && smartPane.ask('branch', editor.smartPicked()))) flash('Select a Smart Scheme in the Line, Down or Tree layout first.'); },
@@ -16254,7 +16567,7 @@ function changeAnalysisPrefs(edit: (p: AnalysisPrefs) => void): void {
   storeSettings();
 }
 // whatever changes them, the panel and the ribbon box show them
-onAnalysisPrefs(() => scheduleAnalysis(true));
+onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); scheduleAnalysis(true); });
 
 $('#analysis-gear').addEventListener('click', () => setAnalysisCustomize(!analysisCustomize));
 $('#analysis-body').addEventListener('change', (e) => {
@@ -16777,6 +17090,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     lastAnalysis = null;
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
     analysisBox.set(null);
+    labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;
     return;
   }
@@ -16826,6 +17140,11 @@ async function runAnalysis(force: boolean): Promise<void> {
     rows: prefs.ribbon.lines.map(boxRow),
     simple: boxRow(prefs.ribbon.simple),
   } : null);
+  if (labCalcPane) {
+    const usable = first && !first.partial && first.mw > 0;
+    const pic = usable ? fragmentPicture(frags[firstAt], exports[firstAt]?.molblock) : undefined;
+    labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}) } : null);
+  }
   panel.innerHTML = results.map((r, i) => {
     const p = polymers[i], ex = exports[i], ids = frags[i];
     if (p) return polymerHtml(p, ex.names);
@@ -17195,6 +17514,14 @@ function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; tex
     const w = captionChemWarning(doc, c, editor.measure());
     if (w) list.push({ kind: 'caption', id: c.id, text: [w] });
   }
+  for (const s of doc.shapes.values()) {
+    if (s.plate?.kind !== 'mo' || !s.plate.mo?.dsplit) continue;
+    const capId = s.frame?.captions[0];
+    const cap = capId !== undefined ? doc.captions.get(capId) : undefined;
+    if (!cap || cap.ignoreWarnings) continue;
+    const w = dSplitChemWarning(s.plate.mo);
+    if (w) list.push({ kind: 'caption', id: cap.id, text: [w.message] });
+  }
   return list;
 }
 /** How many problems were chosen to be ignored. */
@@ -17237,7 +17564,7 @@ function updateWarnings(): void {
   const list = drawingProblems();
   const ignored = ignoredProblems();
   $('#warnings-count').textContent = list.length ? String(list.length) : '';
-  warningsBox.set(list.length, doc.atoms.size > 0);
+  warningsBox.set(list.length, doc.atoms.size > 0 || [...doc.shapes.values()].some((s) => s.plate?.kind === 'mo' && !!s.plate.mo?.dsplit));
   const MAX = 100;
   // the same problem in many places is one row, with how many
   const groups = groupWarnings(list);
@@ -17830,7 +18157,10 @@ function drawingMenu(): MenuItem[] {
     ...(editor.selectedTorsion() !== null ? [{ cmd: 'edit-torsion' }, { cmd: 'copy-torsion-data' }, null] : []),
     ...(editor.selectedNewman() !== null ? [{ cmd: 'edit-newman' }, ...(doc.shapes.get(editor.selectedNewman()!)?.newman?.link ? [{ cmd: 'unlink-newman' }] : []), null] : []),
     ...moMenu(),
-    ...(editor.selectedPlate() !== null && doc.shapes.get(editor.selectedPlate()!)?.plate?.kind !== 'mo' ? [{ cmd: 'edit-plate' }, null] : []),
+    ...(editor.selectedPlate() !== null ? [(() => {
+      const p = doc.shapes.get(editor.selectedPlate()!)?.plate;
+      return p?.kind === 'mo' ? { cmd: 'edit-plate', label: p.mo?.dsplit ? 'Edit d-Orbital Splitting…' : 'Edit MO Diagram…' } : { cmd: 'edit-plate' };
+    })(), null] : []),
     ...(selectedOrbitals().length ? [{ cmd: 'edit-orbital' }, null] : []),
     ...(editor.selectedDiagram() !== null ? [{ cmd: 'edit-diagram' }, { cmd: 'diagram-to-shapes' }, null] : []),
     ...(s.captions.size ? [readAsMenu(), ...(texts && !atoms ? [{ cmd: 'expand-label', label: 'Expand Label' }, { cmd: 'expand-label-full', label: 'Expand Label Fully' }] : [])] : []),
@@ -18537,6 +18867,7 @@ $('#dock-left').prepend(makeEditableBtn, convertBtn, compareBtn, structureStart,
  * tool opens one to use it on: a new structure at the text cursor, or the selected cell's.
  */
 function pickTool(name: string): void {
+  if (bondPick && name !== 'newman') bondPick.close(false);
   const mode = ws.active.mode;
   const b = document.body.classList;
   if ((mode === 'document' || mode === 'sheet') && !b.contains('floating-drawing') && !b.contains('split-live')) {
@@ -19394,7 +19725,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   { id: 'style', group: 'Drawing', perFile: true, title: 'Drawing Style', words: 'bond length line width font journal acs rsc wiley elsevier thieme hash spacing margin arrow text reagents conditions above below size smaller reaction arrows gap fit alignment line up structures plus scheme', open: drawingStyleDialog },
   { id: 'schemes', group: 'Drawing', title: 'Schemes', words: 'scheme arrow gap plus text reagents conditions boxes', open: schemeSettings },
   { id: 'newman', group: 'Drawing', title: 'Newman Projections', words: 'newman sawhorse projection conformation torsion dihedral gauche anti eclipsed color largest middle smallest group strain a-value energy chart rotation barrier kcal kj', open: () => newmanSettingsPage() },
-  { id: 'analysis', group: 'Drawing', title: 'Analysis', words: 'analysis panel rows reorder hide show bench properties density boiling melting point vapor pressure flash refractive index lab calculation calculations mmol mass volume solution molarity ribbon box attached descriptors decimal places units celsius fahrenheit kelvin pubchem name hrms elemental', open: () => analysisSettingsPage(analysisHost) },
+  { id: 'analysis', group: 'Drawing', title: 'Analysis', words: 'analysis panel rows reorder hide show bench properties density boiling melting point vapor pressure flash refractive index lab calculator calculation calculations layout guided two-column mmol mass volume solution molarity dilution ribbon box attached descriptors decimal places units celsius fahrenheit kelvin pubchem name hrms elemental', open: () => analysisSettingsPage(analysisHost) },
   ...nmrHere ? [{ id: 'nmr', group: 'Drawing', title: 'NMR Prediction', words: 'nmr prediction predict spectrum spectra proton carbon 1h 13c ppm range width solvent cdcl3 spectrometer frequency mhz quality fast balanced accurate automatic selection color trace blue maroon', open: nmrSettings }] : [],
   { id: 'toolboxes', group: 'Appearance', title: 'Toolboxes and Ribbon', words: 'toolbox ribbon classic simplified one row two rows buttons cells grid lines raised bevel borders tooltips hints keys modifiers shortcuts', open: toolboxPreferences },
   { id: 'navigation', group: 'Appearance', title: 'Navigation', words: 'document map navigator minimap map overview edge arrows off screen lost find dot grid dots tint outside fit go to selection orientation zoom', open: navigationSettings },
@@ -20117,28 +20448,92 @@ const smartPane = new SmartPane({
   toText: (id, k) => editor.smartToText(id, k),
   stepToStructure: (id, k, part) => editor.smartStepToHolder(id, k, part),
   stepToText: (id, k, part) => editor.smartStepToText(id, k, part),
+  drawStructure: (id, k) => {
+    const existing = editor.smartSlotContents(id, k);
+    editCellStructure(existing, `Structure for Species ${k + 1} (Smart Scheme)`, (got) => {
+      if (got && got.atoms.length) editor.smartPutSlotStructure(id, k, structureDoc(got, doc.style));
+    }, doc.style);
+  },
+  drawStepStructure: (id, k, part) => {
+    const existing = editor.smartStepContents(id, k, part);
+    const label = part === 'above' ? 'Entering / Above' : 'Leaving / Below';
+    editCellStructure(existing, `${label} Reagent for Step ${k + 1} (Smart Scheme)`, (got) => {
+      if (got && got.atoms.length) editor.smartPutStepStructure(id, k, part, structureDoc(got, doc.style));
+    }, doc.style);
+  },
   selectHolder: (shape) => editor.selectShape(shape),
   add: (id, after, link) => editor.smartInsert(id, after, link),
   remove: (id, k) => editor.smartRemove(id, k),
   move: (id, from, to) => editor.smartMove(id, from, to),
   arrange: (id, patch) => editor.smartArrange(id, patch),
+  stepReagentArrows: (id, stepIdx, on) => editor.smartStepReagentArrows(id, stepIdx, on),
+  resize: (id, wPt, hPt) => editor.smartResize(id, wPt, hPt),
   format: (id, fmt) => editor.smartFormat(id, fmt),
   addLoop: (id, join, count) => { if (!editor.smartAddLoop(id, join, count)) flash('The loop could not be joined there.', 4000); },
   removeLoop: (id, loop) => editor.smartRemoveLoop(id, loop),
   addBranch: (id, k, dir) => editor.smartAddBranch(id, k, dir),
   removeBranch: (id, run) => editor.smartRemoveBranch(id, run),
   picked: () => editor.smartPicked(),
+  tucked: () => editor.smartSubSelected(),
   hot: (id, slot) => editor.smartHotRow(id, slot),
   reverseStep: (id, k) => { if (!editor.smartReverseStep(id, k)) flash('That step cannot be reversed: it would lead back around to itself.', 4000); },
   loopMiddle: (id, loop, parts) => editor.smartLoopMiddle(id, loop, parts),
   stepNames: (id, how) => editor.smartStepNames(id, how),
   cleanUpCycle: (id) => { if (!editor.smartCleanUpCycle(id)) flash('Clean Up Cycle needs a loop of three or more species.', 4000); },
   ungroup: (id) => editor.ungroupSmart(id),
+  openStudio: () => void smartGallery(),
   dock: (where) => {
     if (where === null) { smartDockBody = null; toolboxes.toggle('smart', false); smartPane.float(); return; }
     toolboxes.put('smart', where);
   },
   work: () => $('#work').getBoundingClientRect(),
+});
+// Contextual quick-controls card beside a selected diagram frame on the Canvas
+diagramPane = new DiagramPane({
+  doc: () => editor.doc,
+  shown: () => ws.active.mode === 'drawing' && !deckNow() && !editor.paused,
+  selected: () => {
+    if (!(editor.sel.shapes.size + editor.sel.captions.size + editor.sel.arrows.size + editor.sel.atoms.size)) return null;
+    if (editor.selectedSmart() !== null) return null;
+    return editor.selectedEnergy() ?? editor.selectedPlate() ?? editor.selectedNewman() ?? editor.selectedTorsion() ?? editor.selectedDiagram();
+  },
+  screenRect: (r) => {
+    const o = overlay.getBoundingClientRect();
+    const a = renderer.toScreen({ x: r.x1, y: r.y1 }), b = renderer.toScreen({ x: r.x2, y: r.y2 });
+    return { x1: a.x + o.left, y1: a.y + o.top, x2: b.x + o.left, y2: b.y + o.top };
+  },
+  area: () => { const o = host.getBoundingClientRect(); return { x1: o.left, y1: o.top, x2: o.right, y2: o.bottom }; },
+  edit: (id) => {
+    const sh = doc.shapes.get(id);
+    if (!sh) return;
+    if (sh.energy) void energyDiagram(id);
+    else if (sh.plate) void plateFigure(null, id);
+    else if (sh.newman) void newmanProjection(null, null, id);
+    else if (sh.torsion) void editTorsion(id);
+    else if (sh.diagram) void smartDiagram(id);
+  },
+  restyleEnergy: (id, patch) => stylePanel.energy?.restyle(id, patch),
+  restylePlate: (id, patch) => stylePanel.plate?.restyle(id, patch),
+  restyleNewman: (id, patch) => stylePanel.newman?.look(id, patch),
+  restyleDiagram: (id, patch, structures) => {
+    const d = doc.shapes.get(id)?.diagram;
+    if (d) editor.putDiagramAt({ ...d, ...patch }, pasteCentre(), id, undefined, structures);
+  },
+  editDiagramStructure: (frameId, line) => {
+    void (async () => {
+      const cur = readDiagramStructures(editor.doc, frameId, editor.fullMeasure());
+      const got = await energyStructureHooks.edit(cur[String(line)] ?? null, `Structure for item ${line} (Diagram)`);
+      if (!got) return;
+      const next = { ...cur };
+      if (got.atoms.length) next[String(line)] = got;
+      else delete next[String(line)];
+      editor.doc.edit('Diagram Structure', () => {
+        applyDiagramStructures(editor.doc, frameId, next, editor.fullMeasure());
+      });
+      editor.changed();
+    })();
+  },
+  thumbStructure: (c, canvas) => energyStructureHooks.thumb(c, canvas),
 });
 // Auto-Animate Steps offered when a scheme of two steps or more (or a Smart Scheme) is selected on a slide
 const buildHint = new BuildHint({
@@ -20163,9 +20558,9 @@ const buildHint = new BuildHint({
   area: () => { const o = host.getBoundingClientRect(); return { x1: o.left, y1: o.top, x2: o.right, y2: o.bottom }; },
   run: () => void autoAnimateSteps(),
 });
-editor.onOverlay = () => { smartPane.place(); buildHint.place(); };
+editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.place(); };
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
-editor.onChange = () => { welcomeWatch?.(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)

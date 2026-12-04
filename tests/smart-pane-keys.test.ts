@@ -53,6 +53,7 @@ function setup(names: string[]) {
     addLoop: noop, removeLoop: noop, addBranch: noop, removeBranch: noop, reverseStep: noop, loopMiddle: noop, stepNames: noop, cleanUpCycle: noop,
   } as unknown as SmartPaneHooks;
   pane = new SmartPane(hooks);
+  pane.setOutlineOpen(true);
   pane.refresh();
   const names2 = () => readSmart(doc, m, id)!.slots.map((sl) => slotName(doc, sl));
   const field = (key: string) => document.querySelector<HTMLElement>(`.smart-pane .sp-rich[data-key="${key}"]`)!;

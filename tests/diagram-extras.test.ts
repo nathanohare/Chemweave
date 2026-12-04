@@ -9,7 +9,8 @@ import { POINTS } from '../src/editor/arrange';
 import { geoDef, HEX_CELL, sectorBox, sectorId } from '../src/design/geo';
 import { axisMarks, parseTaskLine, placeOnAxis } from '../src/design/timescale';
 import {
-  cleanDiagram, diagramContents, diagramParts, laneSplit, newDiagram, putDiagram, refitDiagramStructures, refitDiagrams, textFromShapes,
+  applyDiagramStructures, cleanDiagram, diagramContents, diagramParts, laneSplit, newDiagram, putDiagram,
+  readDiagramStructures, refitDiagramStructures, refitDiagrams, renderDiagramDoc, textFromShapes,
 } from '../src/design/diagrams';
 
 const day = (y: number, m: number, d: number) => Date.UTC(y, m - 1, d) / 86400000;
@@ -257,5 +258,39 @@ describe('structures held in items', () => {
   it('reads only usable structure spaces from a file', () => {
     expect(cleanDiagram({ layout: 'ring', text: 'a', figs: { 3: { w: 20, h: 10 }, y: { w: 1, h: 1 }, 4: { w: 0, h: 9 }, 5: null } })?.figs).toEqual({ 3: { w: 20, h: 10 } });
     expect(cleanDiagram({ layout: 'ring', text: 'a', figs: 'no' })?.figs).toBeUndefined();
+  });
+
+  it('extracts held structures, renders them in renderDiagramDoc previews, and applies updated structures 1:1', () => {
+    const { doc, frame } = withStructure('process', 'Start\nMiddle\nEnd', middle, 30);
+    const extracted = readDiagramStructures(doc, frame, POINTS);
+    expect(Object.keys(extracted)).toEqual(['2']);
+    expect(extracted['2'].atoms).toHaveLength(2);
+    expect(extracted['2'].bonds).toHaveLength(1);
+
+    // renderDiagramDoc renders both the diagram shapes and the attached structures centered inside their slots
+    const previewDoc = renderDiagramDoc(newDiagram('process', 'Start\nMiddle\nEnd'), extracted);
+    expect(previewDoc.atoms.size).toBe(2);
+    expect(previewDoc.bonds.size).toBe(1);
+    const previewFrame = [...previewDoc.shapes.values()].find((s) => s.diagram)!;
+    expect(previewFrame.diagram?.figs?.['2']).toBeDefined();
+
+    // Move the structure from item 2 to item 3 and add a 3-atom propane chain on item 1
+    const propaneDoc = new Doc();
+    propaneDoc.edit('Propane', () => {
+      const a1 = propaneDoc.addAtom(0, 0, 6).id;
+      const a2 = propaneDoc.addAtom(14, 0, 6).id;
+      const a3 = propaneDoc.addAtom(28, 0, 6).id;
+      propaneDoc.addBond(a1, a2, 1);
+      propaneDoc.addBond(a2, a3, 1);
+    });
+    applyDiagramStructures(doc, frame, { 1: propaneDoc.contents(), 3: extracted['2'] }, POINTS);
+
+    const updated = readDiagramStructures(doc, frame, POINTS);
+    expect(Object.keys(updated).sort()).toEqual(['1', '3']);
+    expect(updated['1'].atoms).toHaveLength(3);
+    expect(updated['3'].atoms).toHaveLength(2);
+    expect(doc.shapes.get(frame)!.diagram?.figs?.['2']).toBeUndefined();
+    expect(doc.shapes.get(frame)!.diagram?.figs?.['1']).toBeDefined();
+    expect(doc.shapes.get(frame)!.diagram?.figs?.['3']).toBeDefined();
   });
 });
