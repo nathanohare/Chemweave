@@ -342,7 +342,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.waitForTimeout(300);
 
-  step('the File tab opens every menu as a page, and Esc closes it');
+  step('the File tab opens the single-column File view with zero overflow, and Esc closes it');
   if (!(await page.evaluate(() => document.body.classList.contains('menus-in-file')))) fail('the web app starts with the menu bar showing, not the menus in the File tab');
   if (await page.locator('header > .menu-wrap > button').first().isVisible()) fail('the menu bar shows while the menus are in the File tab');
   await page.locator('.canvas-ribbon .rb-file').click();
@@ -354,17 +354,17 @@ try {
       b.click();
       const m = document.querySelector('.menu.bs-page');
       const items = m ? [...m.querySelectorAll('button[data-cmd]')].filter((x) => x.getClientRects().length) : [];
-      // the page scrolls down when it is long; columns that run past the window's right edge would hide commands
+      // the page scrolls down when it is long; nothing may run past the window's right edge
       const pane = document.querySelector('#backstage .bs-pane');
       const off = items.filter((x) => x.getBoundingClientRect().right > innerWidth + 0.5).length;
       out.push({ name: b.textContent.trim(), shown: !!m && !m.hidden && pane.contains(m), items: items.length, off, wide: pane.scrollWidth > pane.clientWidth + 1 });
     }
     return out;
   });
-  if (pages.length < 7) fail(`the File tab lists ${pages.length} menus, not File, Edit, View, Insert, Format, Chemistry and Help`);
+  if (pages.length !== 9) fail(`the File view lists ${pages.length} sections, not New, Open, Save, Save As, Export, Print, Share, Settings and Help`);
   for (const p of pages) {
-    if (!p.shown || !p.items) fail(`the File tab's ${p.name} page shows no commands`);
-    else if (p.off || p.wide) fail(`the File tab's ${p.name} page runs off a 1280 × 720 window (${p.off} commands off it)`);
+    if (!p.shown || !p.items) fail(`the File view's ${p.name} section shows no commands`);
+    else if (p.off || p.wide) fail(`the File view's ${p.name} section runs off a 1280 × 720 window (${p.off} commands off it)`);
   }
   await page.keyboard.press('Escape');
   await page.waitForTimeout(100);

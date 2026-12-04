@@ -182,6 +182,7 @@ import { MasterPanel } from './ui/master-panel';
 import { PAGE_PROMPTS, refsCaption } from './deck/master-view';
 import { QuickBar } from './ui/quick-bar';
 import { Backstage, addFileTabs } from './ui/backstage';
+import { FILE_VIEW_SECTIONS, renderFileSection } from './ui/file-view-pages';
 import { SmartPane } from './ui/smart-pane';
 import { commandDef } from './commands/registry';
 import { defaultHandout, handoutLayout, handoutPageSvg, notesPageSize, notesPageSvg, type HandoutSetup } from './deck/notes-pages';
@@ -5308,7 +5309,7 @@ function showDevTools(on: boolean): void {
   $('[data-cmd="dev-tools"]')?.setAttribute('aria-checked', String(on));
   if (on) { updatePanels(); renderErrorLog(); }
   // the File tab's list gains or loses Developer
-  if (backstage?.isOpen) backstage.openAt(Math.min(backstage.current, shownMenus().length - 1), false, true);
+  if (backstage?.isOpen) backstage.openAt(Math.min(backstage.current, FILE_VIEW_SECTIONS.length - 1), false, true);
 }
 
 function align(how: Align): void {
@@ -13561,7 +13562,6 @@ for (const m of menus) {
     if (fromPage && (!document.activeElement || document.activeElement === document.body)) focusWork();
   });
   m.list.addEventListener('keydown', (e) => {
-    if (backstage?.isOpen) { backstageKeys(e, m); return; }
     const here = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.menu') ?? m.list;
     const items = menuItems(here);
     const now = document.activeElement as HTMLButtonElement;
@@ -13593,64 +13593,79 @@ addEventListener('resize', () => { if (openMenu && !backstage?.isOpen) showMenu(
 // ---------------------------------------------------------------- the File tab (menu bar off)
 
 // With the menu bar off (the web app's start), a File tab leads each ribbon's tabs and opens the
-// menus as a page over the window, as Office's File tab does (src/ui/backstage.ts). The page is the
-// menu itself (.bs-page), so it greys, ticks and runs its commands just as the menu bar's does.
-/** Every command in the page, top to bottom, for the arrow keys (the submenus' headings are not commands). */
+// full-window File view: one left column (New, Open, Save, Save As, Export, Print, Share, Settings,
+// plus Help at the foot) with the chosen section's options on the right (src/ui/file-view-pages.ts).
+/** Every command in the page, top to bottom, for the arrow keys. */
 const pageItems = (list: HTMLElement) =>
   [...list.querySelectorAll<HTMLButtonElement>('button')].filter((b) => !b.classList.contains('has-sub') && !b.hidden && !b.disabled && b.getClientRects().length > 0);
-function backstageKeys(e: KeyboardEvent, m: Menu): void {
-  // a shortcut (Ctrl+N, Alt+Q…) runs as it would anywhere else; command() closes the page
-  if (e.ctrlKey || e.metaKey || e.altKey) {
-    const chord = chordOf(e);
-    const action = chord ? keymap.lookup('command', chord) : null;
-    const a = action ? parseAction(action) : null;
-    if (a?.verb === 'command') { e.preventDefault(); e.stopPropagation(); command(a.arg); }
-    return;
-  }
-  const items = pageItems(m.list);
-  const i = items.indexOf(document.activeElement as HTMLButtonElement);
-  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); backstage!.close(); }
-  else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
-  else if (e.key === 'ArrowLeft') { e.preventDefault(); backstage!.focusNav(); }
+let recentHome: HTMLElement | null = null;
+function returnRecentFiles(): void {
+  const rec = document.getElementById('recent-files');
+  if (rec && recentHome && rec.parentElement !== recentHome) recentHome.append(rec);
 }
-/** A menu shown as the File tab's page goes back to its place on the menu bar. */
-function putBack(m: Menu): void {
-  m.list.classList.remove('bs-page');
-  for (const head of m.list.querySelectorAll<HTMLButtonElement>('button.has-sub')) head.removeAttribute('tabindex');
-  if (m.list.parentElement !== m.btn.parentElement) m.btn.after(m.list);
-}
-function openBackstage(m: Menu = menus[0], focusPage = false): void {
-  backstage ??= new Backstage({
-    titleStrip: pageTitleStrip,
-    menus: () => shownMenus().map((x) => ({ name: x.btn.textContent!.trim() })),
-    show: (i, focus) => {
-      const x = shownMenus()[i];
-      for (const y of menus) if (y !== x) putBack(y);
-      x.list.classList.add('bs-page');
-      backstage!.pane.append(x.list);
-      showMenu(x, false);
-      // the submenus open in the page, each under its name
-      for (const sub of x.list.querySelectorAll<HTMLElement>('.menu.sub')) {
-        sub.hidden = false;
-        sub.style.removeProperty('left');
-        sub.style.removeProperty('top');
-        const head = sub.parentElement!.querySelector<HTMLButtonElement>(':scope > button')!;
-        head.setAttribute('aria-expanded', 'true');
-        // (a submenu's name is its heading here, not a command: out of the Tab order)
-        head.tabIndex = -1;
-        paintCanRun(sub.querySelectorAll<HTMLButtonElement>(':scope > button[data-cmd]'), 'cmd', (c) => whyCannotRun(c));
+function openBackstage(target?: Menu | number, focusPage = false): void {
+  if (!backstage) {
+    const bs = new Backstage({
+      titleStrip: pageTitleStrip,
+      menus: () => [...FILE_VIEW_SECTIONS],
+      show: (i, focus) => {
+        refreshHistory();
+        returnRecentFiles();
+        const rec = document.getElementById('recent-files');
+        if (rec && !recentHome) recentHome = rec.parentElement;
+        const mode = menuMode();
+        const lazy = menuAsksLazily(mode);
+        const sec = FILE_VIEW_SECTIONS[i] ?? FILE_VIEW_SECTIONS[0];
+        const menuEl = renderFileSection(bs.pane, sec, {
+          mode,
+          sourceButton: (cmd) => document.querySelector<HTMLButtonElement>(`header .menu-wrap .menu [data-cmd="${cmd}"]`),
+          whyCannotRun: (cmd) => whyCannotRun(cmd, lazy),
+          recentEl: rec,
+        });
+        bs.pane.scrollTop = 0;
+        if (focus) pageItems(menuEl)[0]?.focus();
+      },
+      closed: () => {
+        returnRecentFiles();
+        bs.pane.replaceChildren();
+      },
+    });
+    bs.pane.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+      if (!b || b.disabled) return;
+      const recent = b.dataset.recent;
+      if (recent !== undefined) { bs.close(false); void openRecent(recent); return; }
+      const cmd = b.dataset.cmd;
+      if (!cmd) return;
+      const why = cantRun(b) ? whyCannotRun(cmd) : null;
+      if (why) { flash(why); b.focus(); return; }
+      bs.close(false);
+      command(cmd);
+      if (!document.activeElement || document.activeElement === document.body) focusWork();
+    });
+    bs.pane.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        const chord = chordOf(e);
+        const action = chord ? keymap.lookup('command', chord) : null;
+        const a = action ? parseAction(action) : null;
+        if (a?.verb === 'command') { e.preventDefault(); e.stopPropagation(); command(a.arg); }
+        return;
       }
-      backstage!.pane.scrollTop = 0;
-      if (focus) pageItems(x.list)[0]?.focus();
-    },
-    closed: () => {
-      for (const y of menus) putBack(y);
-      showMenu(null);
-    },
-  });
-  if (backstage.isOpen && backstage.current === shownMenus().indexOf(m) && !focusPage) { backstage.close(); return; }
-  backstage.openAt(Math.max(0, shownMenus().indexOf(m)), focusPage);
+      const list = bs.pane.querySelector<HTMLElement>('.menu.bs-page') ?? bs.pane;
+      const items = pageItems(list);
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); bs.close(); }
+      else if (e.key === 'ArrowDown' && items.length) { e.preventDefault(); items[(idx + 1) % items.length]?.focus(); }
+      else if (e.key === 'ArrowUp' && items.length) { e.preventDefault(); items[(idx - 1 + items.length) % items.length]?.focus(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); bs.focusNav(); }
+    });
+    backstage = bs;
+  }
+  if (openMenu) showMenu(null, false);
+  const idx = typeof target === 'number' ? target : target?.btn.id === 'btn-help' ? FILE_VIEW_SECTIONS.findIndex((s) => s.id === 'help') : 0;
+  const want = Math.max(0, idx);
+  if (backstage.isOpen && backstage.current === want && !focusPage) { backstage.close(); return; }
+  backstage.openAt(want, focusPage);
 }
 /** The menu bar on (the menus as in other desktop programs) or off (the menus in the File tab). View ▸ Window and Colors. */
 function setMenusInFile(on: boolean): void {
@@ -13781,12 +13796,15 @@ window.addEventListener('keydown', (e) => {
   const step = chord && !(e.target as HTMLElement | null)?.closest?.('dialog')
     ? keymap.keysFor('command', 'command next-region').includes(chord) ? 1 : keymap.keysFor('command', 'command prev-region').includes(chord) ? -1 : 0 : 0;
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
-  // Escape shuts an open menu wherever the keys are (one with every item greyed out never takes them)
+  // Escape shuts the File view or an open menu wherever the keys are
+  if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    backstage.close();
+    return;
+  }
   if (e.key === 'Escape' && openMenu && !openMenu.list.contains(e.target as Node | null)) {
     e.preventDefault(); e.stopImmediatePropagation();
-    // the File tab's page closes with the keys going back where they were
-    if (backstage?.isOpen) backstage.close();
-    else showMenu(null);
+    showMenu(null);
     return;
   }
   if (isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog')) return;

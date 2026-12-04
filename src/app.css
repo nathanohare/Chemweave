@@ -6215,41 +6215,54 @@ body.menus-in-file .rb-file { display: inline-block; }
 /* the page: under the title row, over the ribbon and the work */
 #backstage { position: fixed; z-index: 28; top: var(--bs-top, 32px); left: 0; right: 0; bottom: 0; display: flex; background: var(--panel); color: var(--text); }
 #backstage[hidden] { display: none; }
-.bs-nav { display: flex; flex-direction: column; gap: 1px; width: 168px; flex: none; padding: 6px 0; background: color-mix(in srgb, var(--text) 7%, var(--panel)); border-right: 1px solid var(--line); }
-.bs-nav button { display: block; width: 100%; padding: 7px 20px; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; font-size: var(--fs-md); }
-.bs-nav button:hover { background: var(--accent-soft); }
-.bs-nav button[aria-current='page'] { background: var(--accent-soft); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.bs-nav { display: flex; flex-direction: column; width: 164px; flex: none; padding: 6px 0; overflow-y: auto; overflow-x: hidden; background: color-mix(in srgb, var(--text) 7%, var(--panel)); border-right: 1px solid var(--line); }
+.bs-nav-main { display: flex; flex-direction: column; gap: 1px; }
+.bs-nav-foot { margin-top: auto; padding-top: 4px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+.bs-nav button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 16px; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; font-size: var(--fs-md); }
+.bs-nav button.bs-foot-btn { padding: 6px 16px; font-size: var(--fs-sm); color: var(--muted); }
+.bs-nav .bs-ic { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; color: var(--muted); }
+.bs-nav button:hover { background: var(--accent-soft); color: var(--text); }
+.bs-nav button[aria-current='page'] { background: var(--accent-soft); color: var(--accent); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.bs-nav button[aria-current='page'] .bs-ic { color: var(--accent); }
 .bs-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html.touch-ui .bs-nav button { min-height: 40px; }
 /* the ribbon under the page is out of reach (and out of the keys' way) while it shows */
 body.backstage-open .ribbon { visibility: hidden; }
-.bs-nav .bs-back { width: 36px; height: 30px; margin: 0 0 6px 10px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
-/* the chosen menu, as a page: its parts in columns, each submenu under its name */
-.bs-pane { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 14px 20px; }
-.menu.bs-page { position: static; z-index: auto; max-height: none; min-width: 0; translate: none !important; display: block; column-width: 250px; column-gap: 20px; padding: 0; overflow: visible; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-.menu.bs-page button { width: 100%; break-inside: avoid; }
-.menu.bs-page hr { break-after: avoid; }
-.menu.bs-page .submenu { display: block; break-inside: avoid; margin: 4px 0 6px; }
-.menu.bs-page .submenu[hidden] { display: none; }
-.menu.bs-page .menu.sub { position: static; display: flex; max-height: none; min-width: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-.menu.bs-page button.has-sub { pointer-events: none; color: var(--muted); font-size: var(--fs-xs, 11px); font-weight: 600; text-transform: none; background: transparent; }
-.menu.bs-page button.has-sub::after { content: none; }
-/* every command in the page starts at the same place, ticked or not (the menus keep room for a tick) */
-.menu.bs-page button:not([role='menuitemcheckbox'], [role='menuitemradio']) { padding-left: calc(8px + 1.2em); }
-.menu.bs-page { max-width: 1180px; }
-/* a narrow window (a phone, a tablet upright): the menus' names run along the top and the page is one column */
+.bs-nav .bs-back { width: 32px; height: 28px; margin: 0 0 6px 12px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); }
+/* the chosen section's options on the right: vertical scroll only, never horizontal overflow */
+.bs-pane { flex: 1 1 auto; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 14px 20px; display: flex; flex-direction: column; gap: 12px; }
+.bs-sec-head { display: flex; align-items: center; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.bs-sec-title { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xl); font-weight: 600; color: var(--text); }
+.menu.bs-page { position: static; z-index: auto; max-height: none; min-width: 0; max-width: 960px; translate: none !important; display: flex; flex-direction: column; gap: 12px; padding: 0; overflow: visible; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.bs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(186px, 1fr)); gap: 8px; }
+.menu.bs-page button.bs-card { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; width: 100%; min-height: 0; height: auto; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-tab); background: color-mix(in srgb, var(--text) 3%, var(--panel)); color: var(--text); text-align: left; white-space: normal; }
+.menu.bs-page button.bs-card:hover:not(:disabled), .menu.bs-page button.bs-card:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.bs-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; width: 100%; }
+.bs-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-tab); overflow: hidden; background: var(--panel); }
+.menu.bs-page button.bs-row-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; height: auto; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--text); text-align: left; white-space: normal; }
+.menu.bs-page button.bs-row-btn:last-child { border-bottom: 0; }
+.menu.bs-page button.bs-row-btn:hover:not(:disabled), .menu.bs-page button.bs-row-btn:focus-visible { background: var(--accent-soft); }
+.bs-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.bs-item-title { font-size: var(--fs-md); font-weight: 600; color: var(--text); }
+.bs-item-sub { font-size: var(--fs-xs); color: var(--muted); line-height: 1.3; }
+.bs-key { flex: none; font-size: var(--fs-xs); color: var(--muted); font-family: var(--mono-font); }
+.bs-check { width: 16px; flex: none; text-align: center; font-weight: 700; color: var(--accent); }
+.bs-recent-wrap .recent-files { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-tab); overflow: hidden; }
+.bs-recent-wrap .recent-files > button { width: 100%; padding: 7px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; white-space: normal; }
+.bs-recent-wrap .recent-files > button:last-child { border-bottom: 0; }
+/* a narrow window (a phone, a tablet upright): the sections run along the top and the options scroll underneath */
 @media (max-width: 640px) {
   #backstage { flex-direction: column; }
-  .bs-nav { flex-direction: row; width: auto; padding: 0 4px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
-  .bs-nav button { width: auto; flex: none; padding: 7px 10px; }
+  .bs-nav { flex-direction: row; align-items: center; width: auto; padding: 0 4px; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line); }
+  .bs-nav-main, .bs-nav-foot { flex-direction: row; margin-top: 0; padding-top: 0; border-top: 0; }
+  .bs-nav button, .bs-nav button.bs-foot-btn { width: auto; flex: none; padding: 7px 9px; white-space: nowrap; }
   .bs-nav button[aria-current='page'] { box-shadow: inset 0 -3px 0 var(--accent); }
-  .bs-nav .bs-back { margin: 0 4px 0 0; align-self: center; }
-  .bs-pane { padding: 8px 10px; }
-  .menu.bs-page { columns: 1; }
-  .menu.bs-page button { white-space: normal; }
+  .bs-nav .bs-back { margin: 0 4px 0 0; flex: none; }
+  .bs-pane { padding: 10px 12px; }
+  .bs-grid { grid-template-columns: 1fr; }
 }
 /* Focus View hides the ribbon, and with it the File tab: the menu bar shows instead, so the menus stay a click away */
 body.menus-in-file.focus-view header > .menu-wrap > button { display: inline-block; }
-html.touch-ui .bs-nav button { min-height: 40px; }
 
 /* ---- the web app's one row (no title row): Quick Access, the file tabs and Search in the ribbon's row of tabs */
 body.one-row:not(.focus-view) > header { display: none; }

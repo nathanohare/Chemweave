@@ -23,10 +23,11 @@ describe('the menus\' commands by kind of tab are worked out again when menus ar
     expect(b).toMatch(/menusChanged = true;[\s\S]*b = document\.createElement/);
     expect(b).toMatch(/b\.remove\(\); menusChanged = true;/);
   });
-  it('the File page moves the menus into itself rather than building new items (so none are missed)', () => {
+  it('the File page renders from the canonical header menu buttons rather than hardcoding unlinked commands', () => {
     const backstage = readFileSync(join(__dirname, '..', 'src/ui/backstage.ts'), 'utf8');
     expect(backstage).not.toMatch(/dataset\.cmd\s*=/);
-    expect(main).toContain('backstage!.pane.append(x.list)');
+    expect(main).toContain('renderFileSection(bs.pane, sec,');
+    expect(main).toContain('header .menu-wrap .menu [data-cmd="${cmd}"]');
   });
 });
 

@@ -1,0 +1,1 @@
+Changed: Files: the File view now uses a single left column (New, Open, Save, Save As, Export, Print, Share, Settings and Help) with options on the right that scroll vertically without overflowing narrow windows.
