@@ -10331,7 +10331,8 @@ export function ownSymbols(doc: Doc, a: Atom, kinds: string[]): Shape[] {
     if (s.pin) return true;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     const mine = dist(c, a);
-    return ![...doc.atomsNear(c, 0.8 * L)].some((o) => o.id !== a.id && dist(c, o) < mine);
+    // (a multicentre point or a point of attachment is not an atom, so a sign beside it is still this one's)
+    return ![...doc.atomsNear(c, 0.8 * L)].some((o) => o.id !== a.id && !o.multi && !o.attach && dist(c, o) < mine);
   });
 }
 

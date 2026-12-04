@@ -115,10 +115,13 @@ export function prefsOf(doc: Doc): SchemePrefs {
 export function withSchemePrefs<T>(p: Partial<SchemePrefs>, fn: () => T): T {
   const was = { ...schemePrefs };
   Object.assign(schemePrefs, p);
+  // (how far a structure can be from an arrow and still be its starting material or product, too)
+  setRoleLimits({ reach: schemePrefs.roleReach, lane: schemePrefs.roleLane });
   try { return fn(); } finally {
     // exactly as they were: a setting the saved ones don't have (a Smart Scheme's own shortest arrow) goes again
     for (const k of Object.keys(schemePrefs)) if (!(k in was)) delete (schemePrefs as unknown as Record<string, unknown>)[k];
     Object.assign(schemePrefs, was);
+    setRoleLimits({ reach: schemePrefs.roleReach, lane: schemePrefs.roleLane });
   }
 }
 

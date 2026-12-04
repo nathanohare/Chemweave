@@ -51,6 +51,7 @@ import { GEOS } from '../design/geo';
 import { cleanDiagram, textFromShapes } from '../design/diagrams';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
+import { cleanSmart } from '../chem/smart-scheme';
 import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objects';
 import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
@@ -3881,6 +3882,11 @@ function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
   }
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   if (out.plate) out.plate = soundPlateDSplit(out.plate);
+  // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
+  if (out.smart) {
+    const smart = cleanSmart(out.smart);
+    if (smart) out.smart = smart; else delete out.smart;
+  }
   return out as Partial<Shape>;
 }
 

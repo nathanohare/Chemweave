@@ -16,6 +16,7 @@ import { emptyTable } from '../table';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS } from '../design/energy';
 import { newPlate } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
+import { cleanSmart } from '../chem/smart-scheme';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { newDiagram } from '../design/diagrams';
 import { newChartBox } from '../sheet/chart-box';
@@ -272,6 +273,13 @@ export function soundContents(c: unknown): Contents | null {
   });
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   got.shapes = got.shapes.map((s) => (obj(s.plate) ? { ...s, plate: soundPlateDSplit(s.plate) } : s));
+  // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
+  got.shapes = got.shapes.map((s) => {
+    if (s.smart === undefined) return s;
+    const { smart, ...rest } = s;
+    const sound = cleanSmart(smart);
+    return sound ? { ...rest, smart: sound } : rest;
+  });
   const have = new Set(got.atoms.map((a) => a.id));
   // (a bond to an atom that isn't there is left out)
   got.bonds = got.bonds.filter((b) => have.has(b.a1) && have.has(b.a2) && b.a1 !== b.a2);
