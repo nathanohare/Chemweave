@@ -18,7 +18,7 @@ import { CHEM_FUNCTIONS } from './fn-chem';
 import { MolProps, PROPERTIES, propertyValue } from './properties';
 import { hammettValue, hammettWhat, orthoAsPara } from './hammett-fn';
 import type { HammettResult } from '../chem/hammett-match';
-import { ISOTOPE_FUNCTIONS, isotopeValue, readsAsFormula, type IsotopeSource } from './isotopes';
+import { ISOTOPE_FUNCTIONS, isotopeValue, noAtoms, readsAsFormula, type IsotopeSource } from './isotopes';
 
 /** Where a formula reads its cells and structures from. */
 export interface EvalHost {
@@ -988,6 +988,7 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
   // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: the structure is what counts, #373)
   const cellRef = first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken ? first.v : null;
   const drawn = !!cellRef && !!host.hasStructure?.(cellRef.sheet, cellRef.a.row, cellRef.a.col);
+  if (!drawn && typeof v === 'string' && noAtoms(v)) return ERR.value(`"${v.trim()}" has no atoms`);
   if (!drawn && typeof v === 'string' && readsAsFormula(v)) src = { formula: v };
   else {
     let mol: MolProps | CellError | null;
