@@ -153,10 +153,12 @@ export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (mo
 
 /**
  * Each molfile laid out flat where it is 3-D, one at a time (as in flattenFile), with
- * `progress(done, total)` after each 3-D one. A flat molfile makes no trip to the engine.
+ * `progress(done, total)` after each 3-D one. A flat molfile makes no trip to the engine, nor does
+ * one that `wanted` turns away (a record already found unreadable).
  */
-export async function flattenEach(molblocks: string[], flatten: (molblock: string) => Promise<Flattened>, progress?: (done: number, total: number) => void): Promise<Flattened[]> {
-  const threeD = molblocks.map((mb) => is3D(mb));
+export async function flattenEach(molblocks: string[], flatten: (molblock: string) => Promise<Flattened>, progress?: (done: number, total: number) => void, wanted?: (i: number) => boolean): Promise<Flattened[]> {
+  // (a record not `wanted`, one already turned away, is passed through as it is and not counted)
+  const threeD = molblocks.map((mb, i) => (!wanted || wanted(i)) && is3D(mb));
   const total = threeD.filter(Boolean).length;
   const out: Flattened[] = [];
   let done = 0;

@@ -79,7 +79,7 @@ import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestSt
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
-import { genericSites, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
+import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
@@ -226,7 +226,7 @@ import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs, ELECTRON_METHODS, type ElectronMethod } from './chem/electrons';
-import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList, anyGroupNames } from './chem/labels';
+import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -3978,7 +3978,7 @@ async function stoichiometryTable(): Promise<void> {
   // starting materials, then reagents, then products (the conditions go on a line under the table)
   const order: StoichRole[] = ['Starting material', 'Reagent', 'Product', 'Conditions'];
   rows.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
-  if (!rows.some((r) => r.mw)) { flash('None of this step could be read as a compound.', 6000); return; }
+  if (!rows.some((r) => r.mw || r.generic)) { flash('None of this step could be read as a compound.', 6000); return; }
   finishTyping();
   ws.newSheet(stoichiometryBook(rows));
   flash('Stoichiometry table: enter the equivalents, the mmol of the first starting material, and any purities, densities or solution concentrations; the rest is calculated. Type the mass isolated under the table for the yield.', 8000);
@@ -7988,7 +7988,8 @@ const compoundHost = {
     const w = await weighMolfiles(mbs);
     // (a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it, one at a time; the record itself is what is kept)
-    const flat = await flattenEach(mbs, (mb) => flatten3D(mb, chem), sdProgress);
+    // (only the records the engine could read: the others are skipped, so not laid out or counted)
+    const flat = await flattenEach(mbs, (mb) => flatten3D(mb, chem), sdProgress, (i) => !!w[i]);
     const drawn = flat.map((f) => f.molblock);
     const made = mbs.map((mb, i) => {
       const r = w[i];
@@ -16638,26 +16639,8 @@ function scheduleAnalysis(force = false): void {
   analysisTimer = window.setTimeout(() => runAnalysis(force), 30);
 }
 
-/** The R groups (R1, R2, X, Ar…) written in a structure's labels, alone or inside longer ones (OR1). */
-function rGroupNames(ids: Set<number>): string[] {
-  const out = new Set<string>();
-  for (const id of ids) {
-    const a = doc.atoms.get(id);
-    // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
-    if (a) for (const t of anyGroupNames(a)) out.add(t);
-  }
-  return [...out].sort((p, q) => p.localeCompare(q, undefined, { numeric: true }));
-}
-
-/**
- * rGroupNames and the element lists of two or more elements ([Cl, Br, I], as Expand Generic
- * Structure takes them; [Pd] is one metal): what makes a structure stand for several compounds,
- * with no masses of its own.
- */
-function genericNames(ids: Set<number>): string[] {
-  const lists = new Set(genericSites(doc, ids).flatMap((s) => (s.kind === 'list' ? [s.label] : [])));
-  return [...rGroupNames(ids), ...[...lists].sort()];
-}
+/** What makes a structure on the drawing stand for several compounds (genericNamesOf). */
+const genericNames = (ids: Set<number>): string[] => genericNamesOf(doc, ids);
 
 let saidSelection = '';
 /** Tell screen readers what is selected: "Selected C6H5Br, 7 atoms". */

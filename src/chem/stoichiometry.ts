@@ -28,6 +28,8 @@ export interface StoichRow {
   equiv?: number;
   /** A solution's concentration written with it, as "n-BuLi (2.5 M in hexanes)" (mol/L). */
   conc?: number;
+  /** Drawn with an R group or an element list: several compounds, so no formula or weight of its own. */
+  generic?: boolean;
 }
 
 /** The column headings, in order (A to K). */

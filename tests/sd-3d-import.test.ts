@@ -68,6 +68,15 @@ describe('3-D records the engine couldn\'t lay out flat (coordinators #455)', ()
     expect(out.map((f) => f.flattened)).toEqual([false, true]);
   });
 
+  it('records already turned away make no trip to the engine and are not counted (coordinators #653)', async () => {
+    const flatten = vi.fn(async (mb: string) => ({ molblock: mb, flattened: true, failed: false }));
+    const progress = vi.fn();
+    const out = await flattenEach([ethanol(0.8), ethanol(0.9), ethanol(0.7)], flatten, progress, (i) => i !== 1);
+    expect(flatten).toHaveBeenCalledTimes(2);
+    expect(progress.mock.calls).toEqual([[1, 2], [2, 2]]);
+    expect(out.map((f) => f.flattened)).toEqual([true, false, true]);
+  });
+
   it('progress is shown for 50 or more, every 25, and at the end', () => {
     expect(flattenProgressNote(25, 49)).toBeNull();
     expect(flattenProgressNote(24, 60)).toBeNull();

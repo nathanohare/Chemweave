@@ -486,12 +486,20 @@ function scaleConflict(c: SiCompound, gp: Json): string {
   return `The {scale} box of “${partText(gp.name) || 'the general procedure'}” says “${plain}”, but the Reaction scale field says ${value} ${unit}. The Reaction scale field is printed: change whichever is wrong.`;
 }
 
+/**
+ * Whether a structure has atoms of one nucleus: the element as found in nature, or labeled with
+ * that mass number. Fluorine and phosphorus are all ¹⁹F and ³¹P in nature, and boron mostly ¹¹B
+ * (IUPAC, Isotopic compositions of the elements 2013, Pure Appl. Chem. 2016, 88, 293), so an ¹⁸F,
+ * ³²P or ¹⁰B label is another nucleus, with no such spectrum or couplings.
+ */
+const hasNucleus = (info: MolInfo, sym: string, mass: number): boolean => (info.counts.get(sym) ?? 0) > 0 || (info.counts.get(`${mass}${sym}`) ?? 0) > 0;
+
 /** The NMR reports a structure calls for beyond ¹H and ¹³C. */
 export function heteroatomNuclei(settings: Json, info: MolInfo): string[] {
   const out: string[] = [];
-  if (info.elements.has('F')) out.push('19F');
-  if (info.elements.has('P') && settings.auto_nmr_31P) out.push('31P');
-  if (info.elements.has('B') && settings.auto_nmr_11B) out.push('11B');
+  if (hasNucleus(info, 'F', 19)) out.push('19F');
+  if (hasNucleus(info, 'P', 31) && settings.auto_nmr_31P) out.push('31P');
+  if (hasNucleus(info, 'B', 11) && settings.auto_nmr_11B) out.push('11B');
   return out;
 }
 
@@ -645,7 +653,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   });
 
   // 4b. large ¹H coupling constants (H–F and H–P can be that large)
-  const fpAtoms = info ? ['F', 'P'].filter((a) => info.elements.has(a)) : [];
+  const fpAtoms = info ? (['F', 'P'] as const).filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
   reports.forEach((r, i) => {
     if (r.nucleus !== '1H') return;
     const large = nmr.couplings(textOf(r, i)).filter((x) => x.value > LARGE_J_HZ);

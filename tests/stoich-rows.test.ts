@@ -79,3 +79,33 @@ describe('the rows of a Stoichiometry Table', () => {
     expect(rows).toEqual([{ role: 'Product', name: '' }]);
   });
 });
+
+describe('Stoichiometry Table rows drawn with R groups or element lists (coordinators #652)', () => {
+  /** A two-atom structure whose second atom carries this label. */
+  const labeled = (doc: Doc, label: string) => doc.edit('build', () => {
+    const a = doc.addAtom(0, 0, 6), b = doc.addAtom(20, 0, 6, { label } as never);
+    doc.addBond(a.id, b.id, 1);
+    return [a.id, b.id];
+  });
+
+  it('gives a structure with an R group or an element list no formula or weight, named as its core', async () => {
+    for (const label of ['R1', '[Cl, Br, I]']) {
+      const doc = new Doc();
+      const [row] = await stoichRows(doc, [{ role: 'Starting material', atoms: labeled(doc, label), species: [] }], analyze);
+      expect(row.formula).toBeUndefined();
+      expect(row.mw).toBeUndefined();
+      expect(row.generic).toBe(true);
+      expect(row.name).toBe('n2 (core only)');
+    }
+  });
+
+  it('keeps a written name, and weighs a structure with neither', async () => {
+    const doc = new Doc();
+    const [named] = await stoichRows(doc, [{ role: 'Product', atoms: labeled(doc, 'R'), species: [], cap: caption(doc, 'aryl ester') }], analyze);
+    expect([named.name, named.mw]).toEqual(['aryl ester', undefined]);
+    const plain = new Doc();
+    const [row] = await stoichRows(plain, [{ role: 'Product', atoms: labeled(plain, 'OMe'), species: [] }], analyze);
+    // (the stand-in weighs 10 a molfile atom: OMe is written out as O and C, so three atoms)
+    expect([row.mw, row.generic]).toEqual([30, undefined]);
+  });
+});
