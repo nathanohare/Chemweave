@@ -305,12 +305,12 @@ describe('Energy Diagram import: files left out and excited states', () => {
 // ---------------------------------------------------------------- Lab Calculator
 
 describe('the Lab Calculator', () => {
-  afterEach(() => { for (const d of document.querySelectorAll('dialog')) d.remove(); });
+  afterEach(() => { for (const d of document.querySelectorAll('dialog, .calc-pane')) d.remove(); });
 
   it('typing the limiting reagent\'s amount a digit at a time leaves the amount typed for the reagent', () => {
     void showLabCalculator({ mw: 100 });
-    const d = document.querySelector('dialog.calc-dialog')!;
-    const input = (label: string) => [...d.querySelectorAll<HTMLElement>('label.calc-row')].find((r) => r.querySelector('span')!.textContent === label)!.querySelector('input')!;
+    const d = document.querySelector('.calc-pane')!;
+    const input = (label: string) => [...d.querySelectorAll<HTMLElement>('label.calc-row')].find((r) => { const t = r.querySelector('span')!.textContent ?? ''; return t === label || t === `Known ${label.toLowerCase()}`; })!.querySelector('input')!;
     const amount = input('Amount');
     amount.value = '2';
     fire(amount);

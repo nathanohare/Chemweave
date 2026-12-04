@@ -148,10 +148,13 @@ describe('Energy Diagram: Import Gaussian/ORCA', () => {
     const x = d.querySelector<HTMLInputElement>('.energy-table tbody input[data-x]')!;
     x.value = '3';
     fire(x);
-    d.querySelector<HTMLButtonElement>('[data-act=bracket]')!.click();
-    expect(d.querySelectorAll('.energy-bracket-list li').length).toBe(1);
+    d.querySelector<HTMLButtonElement>('[data-act=span-mode]')!.click();
+    const svg = d.querySelector<SVGSVGElement>('svg.energy-stage-overlay')!;
+    svg.querySelector<SVGGElement>('[data-hit-path="0"][data-hit-col="0"]')!.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, bubbles: true }));
+    svg.querySelector<SVGGElement>('[data-hit-path="0"][data-hit-col="1"]')!.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, bubbles: true }));
+    expect(d.querySelectorAll('.energy-span-chip').length).toBe(1);
     await importFiles(d, [file('1_sm.log', gLog(-76.50)), file('2_p.log', gLog(-76.49))]);
-    expect(d.querySelectorAll('.energy-bracket-list li').length).toBe(0);
+    expect(d.querySelectorAll('.energy-span-chip').length).toBe(0);
     submit(d);
     const out = (await got)!;
     expect(out.xs).toBeUndefined();
@@ -203,12 +206,12 @@ describe('Energy Diagram: brackets', () => {
     const got = askEnergy(base([{ name: '', color: '#000000', points: [{ label: 'A', g: 0 }, { label: 'B', g: 5 }] }], { quantity: 'ΔE', brackets: [{ path: 0, from: 0, to: 1 }] }), { w: 300, h: 180 });
     await tick();
     const d = energyWindow();
-    const out = () => d.querySelector('.energy-bracket-list output')!.textContent;
-    expect(out()).toBe('ΔE = 5.0');
+    const out = () => d.querySelector('.energy-span-chip')!.textContent ?? '';
+    expect(out()).toContain('ΔE = 5.0');
     const g = d.querySelector<HTMLInputElement>('.energy-table tbody tr:nth-child(2) input[data-g="0"]')!;
     g.value = '7,5';
     fire(g);
-    expect(out()).toBe('ΔE = 7.5');
+    expect(out()).toContain('ΔE = 7.5');
     submit(d);
     await got;
   });
@@ -538,9 +541,9 @@ describe('Energy Diagram: brackets, further cases', () => {
     for (const v of ['-1', '200']) {
       digits.value = v;
       fire(digits);
-      expect(d.querySelectorAll('.energy-bracket-list li')).toHaveLength(1);
+      expect(d.querySelectorAll('.energy-span-chip')).toHaveLength(1);
     }
-    expect(d.querySelector('.energy-bracket-list output')!.textContent).toBe('ΔE = 5.000');
+    expect(d.querySelector('.energy-span-chip')!.textContent).toContain('ΔE = 5.000');
     submit(d);
     await got;
   });

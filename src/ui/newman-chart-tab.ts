@@ -4,6 +4,7 @@
 // and barrier arrows. Copy Data puts the scan on the clipboard for a spreadsheet.
 
 import { infoIcon, setInfo } from './info-tip';
+import { bindSizeInputs } from './size-units';
 
 /** What the chart tab settles on. */
 export interface ChartChoice {
@@ -20,6 +21,9 @@ export interface ChartChoice {
   method: 'mmff' | 'xtb';
   /** Where the maxima's projections go: in a row above the plot, or each above its own peak. */
   layout: 'rows' | 'follow';
+  /** Plot width and height in points (defaults to 26 × 14.4 = 374 by 8 × 14.4 = 115 pt). */
+  w?: number;
+  h?: number;
 }
 
 export interface ChartHost<S> {
@@ -35,20 +39,28 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 /** Fill the tab's page and run it; returns what the window needs to show, scan and insert it. */
 export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<ChartChoice, 'a' | 'd'>, reversed: () => boolean, xtb: boolean, changed: () => void, reverse: () => void = () => {}) {
-  page.innerHTML = `<div class="np-chart-box"><button type="button" class="np-swap" data-act="swap" title="Reverse Direction" aria-label="Reverse Direction">⇄</button><canvas class="np-chart" role="img" aria-label="Torsional energy chart"></canvas></div>
-    <p class="muted small np-chart-status" aria-live="polite"></p>
-    <div class="np-chart-grid">
+  const defaultW = Math.round(26 * 14.4);
+  const defaultH = Math.round(8 * 14.4);
+  page.innerHTML = `<div class="dlg-periph-bar np-chart-periph">
       <label class="ask-row"><span>Torsion between</span><select name="pair"></select></label>
       <label class="ask-row"><span>Step</span><select name="step"><option value="5">5°</option><option value="10">10°</option><option value="15">15°</option><option value="30">30° (quick)</option></select></label>
+      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="xtb">GFN2-xTB at those shapes (your xtb)</option></select></label>
+      <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
+      <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="120" step="any" aria-label="Width" /> × <input name="h" type="number" min="50" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
+    </div>
+    <div class="np-chart-box"><canvas class="np-chart hero-preview-canvas" role="img" aria-label="Torsional energy chart"></canvas></div>
+    <p class="muted small np-chart-status" aria-live="polite"></p>
+    <div class="dlg-periph-bar np-chart-grid">
       <label class="ask-row"><span>Layout</span><select name="layout"><option value="rows">Projections in rows</option><option value="follow">Projections above each peak</option></select></label>
       <label class="ask-row"><span>Projections</span><select name="insets"><option value="all">At every minimum and maximum</option><option value="minima">At the minima</option><option value="none">None</option></select></label>
       <label class="ask-row"><span>Names</span><select name="names"><option value="textbook">Textbook (gauche, eclipsed, anti…)</option><option value="klyne">Klyne–Prelog (synclinal…)</option><option value="none">None</option></select></label>
       <label class="ask-row"><span>Units</span><select name="unit"><option value="kcal/mol">kcal/mol</option><option value="kJ/mol">kJ/mol</option></select></label>
-      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="xtb">GFN2-xTB at those shapes (your xtb)</option></select></label>
+    </div>
+    <div class="dlg-periph-opts np-chart-opts">
       <label class="ask-row ask-check"><input name="barriers" type="checkbox" /><span>Energies and Barrier Arrows</span></label>
       <label class="ask-row ask-check"><input name="sawhorse" type="checkbox" /><span>Sawhorse with Viewing Mark</span></label>
-    </div>
-    <p class="np-chart-copy"><button type="button" data-act="copy" title="Copy each angle and its energy, tab-separated, to paste into a spreadsheet">Copy Data</button></p>`;
+      <button type="button" class="np-copy-btn" data-act="copy" title="Copy each angle and its energy, tab-separated, to paste into a spreadsheet">Copy Data</button>
+    </div>`;
   const $ = <T extends Element>(q: string) => page.querySelector<T>(q)!;
   const canvas = $<HTMLCanvasElement>('.np-chart');
   const status = $<HTMLParagraphElement>('.np-chart-status');
@@ -58,18 +70,39 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
   let pairs: { label: string; a: number; d: number }[] = [];
   let scan: S | null = null;
   let asked = 0;
-  const c: ChartChoice = { ...start, a: -1, d: -1, method: start.method === 'xtb' && xtb ? 'xtb' : 'mmff' };
+  const c: ChartChoice = {
+    ...start,
+    a: -1,
+    d: -1,
+    method: start.method === 'xtb' && xtb ? 'xtb' : 'mmff',
+    w: start.w ?? defaultW,
+    h: start.h ?? defaultH,
+  };
+  const sizeBox = bindSizeInputs(
+    $<HTMLInputElement>('input[name=w]'),
+    $<HTMLInputElement>('input[name=h]'),
+    $<HTMLSelectElement>('select[name="size-unit"]'),
+    c.w!,
+    c.h!,
+    { w: 120, h: 50 },
+    () => {
+      const { w, h } = sizeBox.getPt();
+      c.w = w;
+      c.h = h;
+      paint();
+    },
+  );
   $<HTMLSelectElement>('select[name=step]').value = String(c.step);
   $<HTMLSelectElement>('select[name=insets]').value = c.insets;
   $<HTMLSelectElement>('select[name=layout]').value = c.layout;
   const scanInfo = infoIcon('A relaxed scan: the torsion is held at each angle and everything else relaxed, then fitted with a cosine series.');
   $<HTMLElement>('select[name=step]').previousElementSibling!.append(' ', scanInfo);
-  $<HTMLButtonElement>('[data-act=swap]').addEventListener('click', () => reverse());
   $<HTMLSelectElement>('select[name=names]').value = c.names;
   $<HTMLSelectElement>('select[name=unit]').value = c.unit;
   methodSel.value = c.method;
   $<HTMLInputElement>('input[name=barriers]').checked = c.barriers;
   $<HTMLInputElement>('input[name=sawhorse]').checked = c.sawhorse;
+  page.querySelector('[data-act="swap"]')?.addEventListener('click', reverse);
 
   const paint = () => { if (scan) { try { host.paint(reversed(), c, scan, canvas); } catch { /* next change */ } } };
   const run = async () => {
@@ -117,6 +150,8 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
     /** Start (or start again, after the end looked from changed). */
     open(again = false) { if (again) { pairs = []; c.a = -1; } if (again || (!scan && asked === 0)) void run(); else paint(); },
     stop() { asked++; },
-    result(): { chart: ChartChoice; scan: S } | null { return scan ? { chart: { ...c }, scan } : null; },
+    result(): { chart: ChartChoice; scan: S } | null {
+      return scan ? { chart: { ...c, ...sizeBox.getPt() }, scan } : null;
+    },
   };
 }

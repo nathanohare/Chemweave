@@ -1,95 +1,849 @@
-// Insert ▸ Diagram… (and Edit Diagram…): SmartArt-style diagrams from text. On the left the
-// layouts (lists, processes, cycles, hierarchies…), in the middle the text (one item per line,
-// Tab for a level down), on the right the diagram as it will look; below, its colours and look.
+// Insert ▸ Diagram… (and Edit Diagram…): SmartArt Diagram Studio.
+// Insert Diagram offers category filter pills, a collapsible visual layout gallery, structured
+// outline cards with contextual chips and structure attachments, and a live interactive SVG preview.
+// Edit Diagram omits layout switching and presents a spacious 2-column studio: a detailed outline
+// table on the left and a large live preview (with attached structures) + style settings on the right.
 
 import {
-  DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS, newDiagram,
-  type DiagramColours, type DiagramData,
+  DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS,
+  diagramParts, diagramStructureLines, heldLines, newDiagram, renderDiagramDoc, shownText,
+  type DiagramCategory, type DiagramColours, type DiagramData,
 } from '../design/diagrams';
-import { iconsLoaded, loadIcons } from '../design/icons';
+import {
+  findIcons, ICON_PREFIX, iconName, iconsLoaded, iconSvg, LAB_GROUP, loadIcons, whenIconsLoaded,
+} from '../design/icons';
 import { colourButton } from './colour-picker';
-import type { Doc } from '../model';
-import { fromRows, rowsOf, sliceParts, withoutIcons, type DiagramRow } from '../design/diagram-rows';
+import type { Contents, Doc } from '../model';
+import {
+  fromRows, moveDiagramBlock, rowDate, rowFlowKind, rowIcon, rowLane, rowsOf,
+  setRowDate, setRowFlowKind, setRowIcon, setRowLane, sliceParts, usesHierarchy, withoutIcons,
+  type DiagramRow, type FlowNodeKind,
+} from '../design/diagram-rows';
 import { labelFromParts, type LabelPart } from '../design/energy';
+import type { EnergyStructureHooks } from './energy-dialog';
+import { ask } from './ask';
+import { addInfo, infoIcon } from './info-tip';
+import { dialogChanged, markDialogChanged } from './outside-click';
+import { popupHost } from './popup-host';
+import { popupMenu } from './popup-menu';
 import type { RichField } from './rich-field';
-import { nameFields } from './rich-names';
+import { nameFields, type RichName } from './rich-names';
+import { bindSizeInputs } from './size-units';
 
-/** How the last diagram looked, so a new one starts the same way. */
-let lastLook: Pick<DiagramData, 'colours' | 'accent' | 'rounded' | 'shadow'> & { layout: string } = { ...DIAGRAM_DEFAULTS, layout: 'process' };
+export type DiagramStructureHooks = EnergyStructureHooks;
+
+/** How the last diagram was styled, so a new one starts the same way. */
+let lastLook: Pick<DiagramData, 'colours' | 'accent' | 'rounded' | 'shadow'> & { layout: string } = {
+  ...DIAGRAM_DEFAULTS,
+  layout: 'process',
+};
+
+let studioSeq = 0;
+
+/** Crisp visual theme pills mapped 1-to-1 onto `DIAGRAM_COLOURS`. */
+const THEME_PILLS: readonly [DiagramColours, string, string][] = [
+  ['accent', 'Solid', 'Accent color'],
+  ['shades', 'Shades', 'Shades of the accent'],
+  ['light', 'Soft Tint', 'Light fill, colored line'],
+  ['outline', 'Outline', 'Outline only'],
+  ['colourful', 'Multi', 'Colorful'],
+  ['grey', 'Grayscale', 'Grays'],
+  ['mono', 'Journal B&W', 'Black and white (journals)'],
+];
+
+/** Curated chemistry, lab and workflow icons surfaced first in the Icon List picker. */
+const CURATED_ICON_TAGS: readonly string[] = [
+  'flask-round-bottom', 'flask', 'test-tube', 'beaker-outline', 'microscope', 'atom',
+  'molecule', 'scale-balance', 'fire', 'snowflake', 'water', 'shield-alert',
+  'chart-line', 'chart-bar', 'magnify', 'file-document', 'check-circle-outline', 'cog',
+  'lightbulb-outline', 'sync',
+];
+
+const FLOW_CYCLE: readonly FlowNodeKind[] = ['step', 'decision', 'terminal'];
+const FLOW_BADGES: Record<FlowNodeKind, string> = {
+  step: '▭ Step',
+  decision: '◇ Decision',
+  terminal: '◯ Start/End',
+};
+
+const OUTLINE_HELP = 'One item per card: Enter starts the next; in hierarchical layouts Tab moves an item a level down and Shift+Tab moves it up. Formulas are subscripted automatically (CO₂); the bar (or Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+=, Ctrl+Shift+=) sets bold, italic, underline, subscript and superscript.';
+const STRUCT_HELP = 'Attach a structure directly on any item row, or drag a structure on the Canvas onto any diagram shape to hold and center it automatically.';
 
 export interface DiagramDialogOptions {
   /** The diagram drawn as an SVG picture (for the preview and the layout buttons). */
-  preview(d: DiagramData): string;
+  preview(d: DiagramData, structures?: Record<string, Contents>): string;
   /** New diagrams' size as a part of each layout's usual size (smaller in documents). */
   scale: number;
-  /** The drawing the diagram goes in: when given, the accent is chosen from its color menu (its colors and your palettes), as in the Style panel. */
+  /** The drawing the diagram goes in: when given, the accent is chosen from its color menu. */
   drawing?: Doc;
+  /** Held structures keyed by 1-based item line when editing a placed diagram. */
+  structures?: Record<string, Contents>;
+  /** Hooks for drawing, pasting, looking up and painting thumbnails of structures. */
+  structureHooks?: EnergyStructureHooks;
+  /** Called right before resolving on submit with the updated structures keyed by 1-based item line. */
+  onSaveStructures?(structures: Record<string, Contents>): void;
 }
 
-/** Ask for a diagram: a new one, or `editing` with its text and look to change. */
+/** Extract clean words + rich formatting shown inside a card's `RichField` for the active `layout`. */
+function cardWordsOf(row: DiagramRow, layout: string): RichName {
+  if (/^\[\s*\]$/.test(row.label.trim())) return { label: '' };
+  if (layout === 'icon-list' && row.level === 0) {
+    const p = rowIcon(row);
+    return { label: p.words, ...(p.wordsRich ? { rich: p.wordsRich } : {}) };
+  }
+  if (layout === 'swimlane' && row.level === 0) {
+    const ln = rowLane(row);
+    const stepRow: DiagramRow = { level: row.level, label: ln.words, ...(ln.wordsRich ? { rich: ln.wordsRich } : {}) };
+    const fl = rowFlowKind(stepRow);
+    return { label: fl.words, ...(fl.wordsRich ? { rich: fl.wordsRich } : {}) };
+  }
+  if (layout === 'flowchart' && row.level === 0) {
+    const fl = rowFlowKind(row);
+    return { label: fl.words, ...(fl.wordsRich ? { rich: fl.wordsRich } : {}) };
+  }
+  if (layout === 'gantt' || (layout === 'dated-timeline' && row.level === 0)) {
+    const dt = rowDate(row, layout);
+    return { label: dt.words, ...(dt.wordsRich ? { rich: dt.wordsRich } : {}) };
+  }
+  return { label: row.label, ...(row.rich ? { rich: row.rich } : {}) };
+}
+
+/** Rebuild a `DiagramRow` when its clean words (or level) change, keeping active layout chips intact. */
+function applyWordsToRow(prev: DiagramRow, words: RichName, level: number, layout: string): DiagramRow {
+  const base: DiagramRow = { level, label: words.label, ...(words.rich ? { rich: words.rich } : {}) };
+  if (layout === 'icon-list') {
+    if (level === 0) return setRowIcon(base, rowIcon(prev).icon);
+    return withoutIcons([base])[0];
+  }
+  if (layout === 'swimlane') {
+    if (level > 0) return base;
+    const ln = rowLane(prev);
+    const stepPrev: DiagramRow = { level: 0, label: ln.words, ...(ln.wordsRich ? { rich: ln.wordsRich } : {}) };
+    const wasKind = rowFlowKind(stepPrev).kind;
+    let stepNext = base;
+    if (wasKind === 'decision') {
+      stepNext = setRowFlowKind(base, 'decision');
+    }
+    return setRowLane(stepNext, ln.lane);
+  }
+  if (layout === 'flowchart') {
+    if (level > 0) return base;
+    const wasKind = rowFlowKind(prev).kind;
+    return wasKind === 'decision' ? setRowFlowKind(base, 'decision') : base;
+  }
+  if (layout === 'gantt' || (layout === 'dated-timeline' && level === 0)) {
+    return setRowDate(base, layout, rowDate(prev, layout).date);
+  }
+  return base;
+}
+
+/** Move top-level block `fromTopIdx` to `toTopIdx` in a parallel array grouped by `rows`'s levels. */
+function moveParallelBlock<T>(rows: DiagramRow[], items: T[], fromTopIdx: number, toTopIdx: number): T[] {
+  if (!rows.length) return [];
+  const top = Math.min(...rows.map((r) => r.level));
+  const blocks: T[][] = [];
+  rows.forEach((r, idx) => {
+    if (!blocks.length || r.level <= top) blocks.push([items[idx]]);
+    else blocks[blocks.length - 1].push(items[idx]);
+  });
+  if (blocks.length <= 1 || fromTopIdx < 0 || fromTopIdx >= blocks.length) return blocks.flat();
+  const target = Math.max(0, Math.min(blocks.length - 1, toTopIdx));
+  if (fromTopIdx === target) return blocks.flat();
+  const [moved] = blocks.splice(fromTopIdx, 1);
+  blocks.splice(target, 0, moved);
+  return blocks.flat();
+}
+
+/** Ask for a diagram: a new one, or `editing` with its text and style to change. */
 export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions): Promise<DiagramData | null> {
   return new Promise((resolve) => {
+    const uid = ++studioSeq;
+    const laneListId = `dg-lanes-${uid}`;
+    const isEditing = editing !== null;
+
     const d = document.createElement('dialog');
-    d.className = 'ask diagram-dialog';
-    d.setAttribute('aria-label', 'Diagram');
-    const form = document.createElement('form');
-    form.method = 'dialog';
-    form.innerHTML = `<h2>${editing ? 'Edit Diagram' : 'Diagram'}</h2>
-      <div class="dg-body">
-        <div class="dg-layouts" role="listbox" aria-label="Layout"></div>
-        <div class="dg-text">
-          <div class="dg-text-head" data-info="One item per box: Enter starts the next, Tab moves an item a level down, Shift+Tab up. Formulas are subscripted automatically (CO2); the bar (or Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+=, Ctrl+Shift+=) sets bold, italic, underline, subscript and superscript."><b>Text</b></div>
-          <div class="dg-rows" role="group" aria-label="Text: one item per box"></div>
+    d.className = 'ask diagram-dialog dlg-hero diagram-studio';
+    if (isEditing) d.classList.add('is-editing', 'dg-gallery-collapsed');
+    d.setAttribute('aria-label', isEditing ? 'Edit Diagram' : 'Diagram');
+
+    const lookBarHtml = `<div class="dg-look dlg-periph-bar">
+        <div class="dg-themes" role="radiogroup" aria-label="Color style"></div>
+        <select name="colours" aria-label="Colors" hidden></select>
+        <label class="ask-row dg-accent-row"><span>Accent</span><input name="accent" type="color" aria-label="Accent color" /></label>
+        <label class="ask-row ask-check"><input name="rounded" type="checkbox" /><span>Rounded</span></label>
+        <label class="ask-row ask-check"><input name="shadow" type="checkbox" /><span>Shadow</span></label>
+        <label class="ask-row"><span>Text size</span><span class="energy-pair"><input name="size" type="number" min="4" max="96" step="0.5" placeholder="fit" aria-label="Text size in points" /> pt</span></label>
+        <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="40" step="any" aria-label="Width" /> × <input name="h" type="number" min="30" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
+      </div>`;
+
+    const outlineHtml = `<div class="dg-text">
+        <div class="dg-text-head"><span class="dg-text-title"><b>Outline</b></span></div>
+        <div class="dg-rows" role="group" aria-label="Diagram items"></div>
+        <div class="dg-outline-foot">
+          <div class="dg-outline-actions">
+            <button type="button" class="dg-add-btn" data-act="add-row">+ Add Item</button>
+          </div>
+          <p class="muted small dg-struct-note" hidden></p>
           <p class="muted small dg-blurb"></p>
         </div>
-        <div class="dg-preview" aria-label="How it will look"></div>
-      </div>
-      <div class="dg-look">
-        <label class="ask-row"><span>Colors</span><select name="colours"></select></label>
-        <label class="ask-row"><span>Accent color</span><input name="accent" type="color" /></label>
-        <label class="ask-row"><span>Text size</span><span class="energy-pair"><input name="size" type="number" min="4" max="96" step="0.5" placeholder="fit" aria-label="Text size in points (empty: as big as fits)" /> pt</span></label>
-        <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="40" step="any" aria-label="Width" /> × <input name="h" type="number" min="30" step="any" aria-label="Height" /> pt</span></label>
-        <label class="ask-row ask-check"><input name="rounded" type="checkbox" /><span>Rounded corners</span></label>
-        <label class="ask-row ask-check"><input name="shadow" type="checkbox" /><span>Shadow</span></label>
-      </div>
-      <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">${editing ? 'Change' : 'Insert'}</button></p>`;
+      </div>`;
+
+    const form = document.createElement('form');
+    form.method = 'dialog';
+    if (isEditing) {
+      const layoutLabel = DIAGRAM_BY_ID.get(editing.layout)?.name ?? 'Diagram';
+      form.innerHTML = `<div class="dlg-hero-head dg-studio-head">
+          <h2>Edit Diagram</h2>
+          <span class="muted small dg-layout-badge">${layoutLabel}</span>
+        </div>
+        <div class="dg-body dg-gallery-collapsed">
+          ${outlineHtml}
+          <div class="dg-stage-col">
+            <div class="dg-preview hero-preview-canvas" aria-label="Diagram preview"></div>
+            ${lookBarHtml}
+          </div>
+        </div>
+        <datalist id="${laneListId}"></datalist>
+        <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">Change</button></p>`;
+    } else {
+      form.innerHTML = `<div class="dlg-hero-head dg-studio-head">
+          <h2>Diagram</h2>
+          <div class="dg-cats" role="group" aria-label="Layout categories"></div>
+          <button type="button" class="dg-gallery-btn" data-act="toggle-gallery" aria-expanded="true" title="Hide Layout Gallery" aria-label="Layout Gallery">Gallery ‹</button>
+        </div>
+        ${lookBarHtml}
+        <div class="dg-body">
+          <div class="dg-rail">
+            <input type="search" class="dg-search" placeholder="Filter 26 layouts…" aria-label="Filter layouts" />
+            <div class="dg-layouts" role="listbox" aria-label="Layout"></div>
+            <p class="muted small dg-empty-layouts" hidden>No matching layouts.</p>
+          </div>
+          ${outlineHtml}
+          <div class="dg-preview hero-preview-canvas" aria-label="Diagram preview"></div>
+        </div>
+        <datalist id="${laneListId}"></datalist>
+        <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">Insert</button></p>`;
+    }
+
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
-    const rowsBox = $<HTMLDivElement>('.dg-rows');
+    const body = $<HTMLDivElement>('.dg-body');
+    const rail = form.querySelector<HTMLDivElement>('.dg-rail');
+    const catsBox = form.querySelector<HTMLDivElement>('.dg-cats');
+    const galleryBtn = form.querySelector<HTMLButtonElement>('[data-act="toggle-gallery"]');
+    const themesBox = $<HTMLDivElement>('.dg-themes');
     const coloursSel = $<HTMLSelectElement>('select[name=colours]');
     for (const [k, name] of DIAGRAM_COLOURS) coloursSel.append(new Option(name, k));
+
     const accent = $<HTMLInputElement>('input[name=accent]');
     const size = $<HTMLInputElement>('input[name=size]');
     const wIn = $<HTMLInputElement>('input[name=w]'), hIn = $<HTMLInputElement>('input[name=h]');
     const rounded = $<HTMLInputElement>('input[name=rounded]'), shadow = $<HTMLInputElement>('input[name=shadow]');
+    const rowsBox = $<HTMLDivElement>('.dg-rows');
+    const structNote = $<HTMLParagraphElement>('.dg-struct-note');
+    const laneDatalist = $<HTMLDataListElement>(`#${laneListId}`);
+
+    addInfo($<HTMLElement>('.dg-text-title'), OUTLINE_HELP);
+    $<HTMLDivElement>('.dg-outline-actions').append(infoIcon(STRUCT_HELP, 'dg-struct-info'));
+
     const look = editing ?? newDiagram(lastLook.layout, null, lastLook, o.scale);
     let layout = look.layout;
-    // the items as rows of rich text boxes (F8b), as the Energy Diagram window's names
     let rows: DiagramRow[] = rowsOf(look);
+    let rowStructs: (Contents | null)[] = rows.map((_, idx) => {
+      const c = o.structures?.[String(idx + 1)];
+      return c?.atoms.length ? structuredClone(c) : null;
+    });
+    let structsTouched = false;
     let sample = !editing;
-    const names = nameFields(() => { sample = false; later(); });
-    rowsBox.before(names.bar);
-    let fields: RichField[] = [];
-    const rowOf = (parts: LabelPart[], level: number): DiagramRow => {
-      const n = labelFromParts(parts.filter((p) => p.text));
-      return { level, label: n.label, ...(n.rich ? { rich: n.rich } : {}) };
+    let activeCat: 'all' | DiagramCategory = 'all';
+    let galleryOpen = !isEditing;
+    let dragFrom: number | null = null;
+    let openPop: { el: HTMLElement; close: () => void } | null = null;
+    // Remember each row's last non-terminal step text so cycling Step -> Decision -> Start/End -> Step restores it
+    const savedStepWords = new WeakMap<DiagramRow, RichName>();
+
+    const showStructColumn = (): boolean =>
+      Boolean(isEditing || o.structureHooks || o.structures || rowStructs.some((s) => s?.atoms.length));
+
+    const setStructError = (msg: string | null): void => {
+      if (!msg) {
+        structNote.hidden = true;
+        structNote.textContent = '';
+      } else {
+        structNote.hidden = false;
+        structNote.textContent = msg;
+      }
     };
-    const showRows = (focus?: { i: number; at: number }) => {
-      if (!rows.length) rows = [{ level: 0, label: '' }];
-      fields = rows.map((row, i) => {
-        const f = names.field({ label: row.label, ...(row.rich ? { rich: row.rich } : {}) }, `Item ${i + 1}`, (n) => {
-          row.label = n.label;
-          if (n.rich) row.rich = n.rich; else delete row.rich;
-        }, { keys: (e, f) => rowKey(e, f, i) });
-        f.el.classList.add('dg-row');
-        f.el.style.marginLeft = `${row.level * 1.25}em`;
-        f.el.addEventListener('paste', (e) => pasteLines(e, i));
-        return f;
+
+    const effectiveRows = (): DiagramRow[] =>
+      rows.map((r, idx) => (!r.label.trim() && rowStructs[idx]?.atoms.length ? { ...r, label: '[]' } : r));
+
+    const currentStructures = (): Record<string, Contents> => {
+      const out: Record<string, Contents> = {};
+      const eff = effectiveRows();
+      const valid = diagramStructureLines({ layout, text: fromRows(eff, layout).text });
+      let n = 0;
+      eff.forEach((r, idx) => {
+        const line = '\t'.repeat(Math.max(0, r.level)) + r.label;
+        if (!line.trim()) return;
+        n++;
+        const st = rowStructs[idx];
+        if (st?.atoms.length && valid.has(n)) out[String(n)] = structuredClone(st);
       });
-      rowsBox.replaceChildren(...fields.map((f) => f.el));
-      if (focus) { const f = fields[Math.max(0, Math.min(fields.length - 1, focus.i))]; f.el.focus(); f.select(focus.at); }
+      return out;
     };
-    const edited = () => { sample = false; later(); };
-    /** Enter, Tab, Shift+Tab, Backspace at the start, and the up and down arrows move between and change the rows. */
+
+    const closeIconPop = (): void => {
+      if (!openPop) return;
+      const cur = openPop;
+      openPop = null;
+      cur.close();
+    };
+
+    const names = nameFields(() => { sample = false; later(); });
+    $<HTMLDivElement>('.dg-text-head').append(names.bar);
+
+    let fields: RichField[] = [];
+
+    const syncLaneDatalist = (): void => {
+      if (layout !== 'swimlane') { laneDatalist.replaceChildren(); return; }
+      const seen = new Set<string>();
+      for (const r of rows) {
+        if (r.level !== 0) continue;
+        const ln = rowLane(r).lane.trim();
+        if (ln) seen.add(ln);
+      }
+      laneDatalist.replaceChildren(...[...seen].map((ln) => new Option(ln, ln)));
+    };
+
+    const nameOfParts = (parts: LabelPart[]): RichName => labelFromParts(parts.filter((p) => p.text));
+
+    /** Open the searchable visual icon picker in `popupHost()` anchored to `chip`. */
+    const openIconPicker = (chip: HTMLButtonElement, rowIndex: number): void => {
+      if (openPop) {
+        const same = openPop.el.dataset.ownerRow === String(rowIndex);
+        closeIconPop();
+        if (same) return;
+      }
+      const pop = document.createElement('div');
+      pop.className = 'dg-icon-pop';
+      pop.dataset.ownerRow = String(rowIndex);
+      pop.setAttribute('role', 'dialog');
+      pop.setAttribute('aria-label', 'Choose icon');
+
+      const topRow = document.createElement('div');
+      topRow.className = 'dg-icon-pop-head';
+      const qIn = document.createElement('input');
+      qIn.type = 'search';
+      qIn.className = 'dg-icon-search';
+      qIn.placeholder = 'Search icons…';
+      qIn.setAttribute('aria-label', 'Search icons');
+      topRow.append(qIn);
+
+      const curIcon = rowIcon(rows[rowIndex]).icon;
+      if (curIcon) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'dg-icon-auto';
+        clearBtn.dataset.icon = '';
+        clearBtn.textContent = 'Auto';
+        clearBtn.title = 'Match icon automatically from item text';
+        clearBtn.addEventListener('click', () => {
+          rows[rowIndex] = setRowIcon(rows[rowIndex], null);
+          closeIconPop();
+          edited();
+          showRows({ i: rowIndex, at: fields[rowIndex]?.text().length ?? 0 });
+          draw();
+        });
+        topRow.append(clearBtn);
+      }
+
+      const grid = document.createElement('div');
+      grid.className = 'dg-icon-grid';
+
+      const chooseIcon = (tag: string): void => {
+        rows[rowIndex] = setRowIcon(rows[rowIndex], tag);
+        closeIconPop();
+        edited();
+        showRows({ i: rowIndex, at: fields[rowIndex]?.text().length ?? 0 });
+        draw();
+      };
+
+      const renderIcons = (): void => {
+        const q = qIn.value.trim();
+        const tags: string[] = [];
+        const addTag = (idOrTag: string) => {
+          const t = idOrTag.startsWith(ICON_PREFIX) ? idOrTag.slice(ICON_PREFIX.length) : idOrTag;
+          if (t && !tags.includes(t)) tags.push(t);
+        };
+        if (!q) {
+          for (const t of CURATED_ICON_TAGS) addTag(t);
+          if (iconsLoaded()) {
+            for (const info of findIcons('', LAB_GROUP).slice(0, 28)) addTag(info.id);
+          }
+        } else {
+          const ql = q.toLowerCase();
+          for (const t of CURATED_ICON_TAGS) {
+            if (t.includes(ql) || iconName(t).toLowerCase().includes(ql)) addTag(t);
+          }
+          if (iconsLoaded()) {
+            for (const info of findIcons(q).slice(0, 48)) addTag(info.id);
+          }
+        }
+        grid.replaceChildren();
+        for (const tag of tags.slice(0, 48)) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'dg-icon-opt';
+          if (curIcon === tag) b.classList.add('on');
+          b.dataset.icon = tag;
+          const label = iconName(tag);
+          b.title = label;
+          b.setAttribute('aria-label', label);
+          b.innerHTML = `${iconSvg(ICON_PREFIX + tag, 20)}<span>${label}</span>`;
+          b.addEventListener('click', () => chooseIcon(tag));
+          grid.append(b);
+        }
+      };
+
+      qIn.addEventListener('input', renderIcons);
+      pop.append(topRow, grid);
+      popupHost(chip).append(pop);
+
+      const r = chip.getBoundingClientRect();
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - 280));
+      const top = r.bottom + 4 + 240 < window.innerHeight ? r.bottom + 4 : Math.max(8, r.top - 244);
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+
+      renderIcons();
+      if (!iconsLoaded()) {
+        void loadIcons().then(() => { if (openPop?.el === pop) renderIcons(); }, () => {});
+      }
+
+      const onDocDown = (e: Event) => {
+        const t = e.target as Node | null;
+        if (t && !pop.contains(t) && !chip.contains(t)) closeIconPop();
+      };
+      const onEsc = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          e.preventDefault();
+          closeIconPop();
+          chip.focus();
+        }
+      };
+      document.addEventListener('pointerdown', onDocDown, true);
+      document.addEventListener('keydown', onEsc, true);
+      openPop = {
+        el: pop,
+        close: () => {
+          document.removeEventListener('pointerdown', onDocDown, true);
+          document.removeEventListener('keydown', onEsc, true);
+          pop.remove();
+        },
+      };
+      qIn.focus();
+    };
+
+    const setRowStructure = (i: number, next: Contents | null): void => {
+      if (i < 0 || i >= rows.length) return;
+      rowStructs[i] = next && next.atoms.length ? structuredClone(next) : null;
+      structsTouched = true;
+      setStructError(null);
+      sample = false;
+      markDialogChanged(d);
+      showRows({ i, at: fields[i]?.text().length ?? 0 });
+      draw();
+    };
+
+    const editRowStructure = async (i: number): Promise<void> => {
+      if (!o.structureHooks || i < 0 || i >= rows.length) return;
+      const who = shownText(cardWordsOf(rows[i], layout).label).trim() || `item ${i + 1}`;
+      const was = dialogChanged(d);
+      d.close();
+      const got = await o.structureHooks.edit(rowStructs[i] ?? null, `Structure for ${who} (Diagram)`);
+      d.showModal();
+      if (was || got) markDialogChanged(d);
+      if (got) setRowStructure(i, got);
+    };
+
+    const pasteRowStructure = async (i: number): Promise<void> => {
+      if (!o.structureHooks || i < 0 || i >= rows.length) return;
+      const got = await o.structureHooks.paste();
+      if ('error' in got) setStructError(got.error);
+      else setRowStructure(i, got);
+    };
+
+    const fromTextRowStructure = async (i: number): Promise<void> => {
+      if (!o.structureHooks || i < 0 || i >= rows.length) return;
+      const who = shownText(cardWordsOf(rows[i], layout).label).trim() || `item ${i + 1}`;
+      const typed = await ask(
+        'From Name or SMILES',
+        [{ name: 'text', label: `Name, SMILES or CAS number for ${who}`, value: '' }],
+        { ok: 'Draw', note: `A name, SMILES or CAS number for ${who}.` },
+      );
+      const text = typed?.text.trim();
+      if (!text) return;
+      const got = await o.structureHooks.fromText(text);
+      if ('error' in got) setStructError(got.error);
+      else setRowStructure(i, got);
+    };
+
+    const openStructureMenu = (btn: HTMLButtonElement, i: number): void => {
+      const has = !!rowStructs[i]?.atoms.length;
+      const r = btn.getBoundingClientRect();
+      const hooks = o.structureHooks;
+      const m = popupMenu(r.left, r.bottom + 2, [
+        ...(hooks
+          ? [
+              [has ? 'Edit Structure…' : 'Draw Structure…', () => void editRowStructure(i)] as [string, () => void],
+              ['Paste Structure', () => void pasteRowStructure(i)] as [string, () => void],
+              ['From Name or SMILES…', () => void fromTextRowStructure(i)] as [string, () => void],
+            ]
+          : []),
+        ...(has && hooks ? [null] : []),
+        ...(has ? [['Remove Structure', () => setRowStructure(i, null)] as [string, () => void]] : []),
+      ]);
+      const host = popupHost(btn);
+      if (m.parentElement !== host) host.append(m);
+    };
+
+    const buildStructButton = (i: number): HTMLButtonElement => {
+      const st = rowStructs[i];
+      const has = !!st?.atoms.length;
+      const who = shownText(cardWordsOf(rows[i], layout).label).trim() || `item ${i + 1}`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dg-struct-btn';
+      btn.dataset.structRow = String(i);
+      if (has) {
+        btn.classList.add('has-struct');
+        if (o.structureHooks) {
+          const pic = document.createElement('canvas');
+          pic.width = 52;
+          pic.height = 26;
+          btn.append(pic);
+          o.structureHooks.thumb(st!, pic);
+        } else {
+          btn.textContent = '⎔ Structure';
+        }
+        btn.title = `Attached structure for ${who} (click to edit or remove)`;
+        btn.setAttribute('aria-label', `Structure for ${who}`);
+      } else {
+        btn.textContent = '+ Structure';
+        btn.title = o.structureHooks ? `Draw, paste or look up a structure for ${who}` : `No structure attached to ${who}`;
+        btn.setAttribute('aria-label', `Structure for ${who}`);
+        if (!o.structureHooks) btn.disabled = true;
+      }
+      btn.addEventListener('click', () => {
+        if (!rowStructs[i]?.atoms.length && o.structureHooks) {
+          void editRowStructure(i);
+          return;
+        }
+        if (rowStructs[i]?.atoms.length || o.structureHooks) openStructureMenu(btn, i);
+      });
+      btn.addEventListener('contextmenu', (e) => {
+        if (!o.structureHooks && !rowStructs[i]?.atoms.length) return;
+        e.preventDefault();
+        openStructureMenu(btn, i);
+      });
+      return btn;
+    };
+
+    const showRows = (focus?: { i: number; at: number }): void => {
+      closeIconPop();
+      if (!rows.length) {
+        rows = [{ level: 0, label: '' }];
+        rowStructs = [null];
+      }
+      while (rowStructs.length < rows.length) rowStructs.push(null);
+      if (rowStructs.length > rows.length) rowStructs.length = rows.length;
+
+      const hier = usesHierarchy(layout);
+      const withStructs = showStructColumn();
+      const probeRows = rows.map((r) => (r.label.trim() ? r : { ...r, label: '[]' }));
+      const validStructLines = diagramStructureLines({ layout, text: fromRows(probeRows, layout).text });
+      syncLaneDatalist();
+      fields = [];
+      const cards: HTMLDivElement[] = [];
+
+      rows.forEach((row, i) => {
+        const shownLevel = hier ? row.level : 0;
+        const card = document.createElement('div');
+        card.className = 'dg-card';
+        card.dataset.row = String(i);
+        card.dataset.level = String(shownLevel);
+        card.style.setProperty('--dg-level', String(shownLevel));
+
+        const grip = document.createElement('span');
+        grip.className = 'dg-grip';
+        grip.textContent = '⋮⋮';
+        grip.title = 'Drag to reorder';
+        grip.draggable = true;
+        grip.addEventListener('dragstart', (e) => {
+          dragFrom = i;
+          card.classList.add('is-dragging');
+          e.dataTransfer?.setData('text/plain', String(i));
+        });
+        grip.addEventListener('dragend', () => {
+          dragFrom = null;
+          card.classList.remove('is-dragging');
+          for (const el of rowsBox.querySelectorAll('.is-drop-target')) el.classList.remove('is-drop-target');
+        });
+        card.addEventListener('dragover', (e) => {
+          if (dragFrom === null || dragFrom === i) return;
+          e.preventDefault();
+          card.classList.add('is-drop-target');
+        });
+        card.addEventListener('dragleave', () => card.classList.remove('is-drop-target'));
+        card.addEventListener('drop', (e) => {
+          e.preventDefault();
+          card.classList.remove('is-drop-target');
+          if (dragFrom === null || dragFrom === i) return;
+          const fromIdx = dragFrom;
+          dragFrom = null;
+          const topLevel = Math.min(...rows.map((r) => r.level));
+          if (!hier || rows[fromIdx].level <= topLevel) {
+            if (!hier) {
+              const [movedRow] = rows.splice(fromIdx, 1);
+              const [movedSt] = rowStructs.splice(fromIdx, 1);
+              rows.splice(i, 0, movedRow);
+              rowStructs.splice(i, 0, movedSt);
+            } else {
+              let blockIdx = -1;
+              let fromBlock = 0;
+              let toBlock = 0;
+              rows.forEach((r, k) => {
+                if (blockIdx < 0 || r.level <= topLevel) blockIdx++;
+                if (k === fromIdx) fromBlock = blockIdx;
+                if (k === i) toBlock = blockIdx;
+              });
+              const prevRows = rows;
+              rows = moveDiagramBlock(prevRows, fromBlock, toBlock);
+              rowStructs = moveParallelBlock(prevRows, rowStructs, fromBlock, toBlock);
+            }
+          } else {
+            const subLevel = rows[fromIdx].level;
+            let end = fromIdx + 1;
+            while (end < rows.length && rows[end].level > subLevel) end++;
+            if (i < fromIdx || i >= end) {
+              const moved = rows.splice(fromIdx, end - fromIdx);
+              const movedStructs = rowStructs.splice(fromIdx, end - fromIdx);
+              const insertAt = i > fromIdx ? Math.max(0, i - moved.length + 1) : i;
+              rows.splice(insertAt, 0, ...moved);
+              rowStructs.splice(insertAt, 0, ...movedStructs);
+            }
+          }
+          edited();
+          showRows();
+          draw();
+        });
+
+        card.append(grip);
+
+        let outdentBtn: HTMLButtonElement | null = null;
+        let indentBtn: HTMLButtonElement | null = null;
+        if (hier) {
+          const stepBtns = document.createElement('span');
+          stepBtns.className = 'dg-indent-btns';
+          outdentBtn = document.createElement('button');
+          outdentBtn.type = 'button';
+          outdentBtn.className = 'dg-step-btn';
+          outdentBtn.dataset.act = 'outdent';
+          outdentBtn.textContent = '⇤';
+          outdentBtn.title = 'Outdent (Shift+Tab)';
+          outdentBtn.setAttribute('aria-label', 'Outdent item');
+          outdentBtn.disabled = row.level <= 0;
+          indentBtn = document.createElement('button');
+          indentBtn.type = 'button';
+          indentBtn.className = 'dg-step-btn';
+          indentBtn.dataset.act = 'indent';
+          indentBtn.textContent = '⇥';
+          indentBtn.title = 'Indent (Tab)';
+          indentBtn.setAttribute('aria-label', 'Indent item');
+          stepBtns.append(outdentBtn, indentBtn);
+          card.append(stepBtns);
+        }
+
+        // Contextual visual chips (zero raw bracket/colon/question-mark syntax in RichField!)
+        let syncFlowChip: ((r: DiagramRow) => void) | null = null;
+
+        if (layout === 'icon-list' && row.level === 0) {
+          const ic = rowIcon(row).icon;
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'dg-chip dg-icon-chip';
+          if (ic) {
+            chip.dataset.icon = ic;
+            chip.title = `Icon: ${iconName(ic)} (click to change)`;
+            chip.setAttribute('aria-label', `Icon: ${iconName(ic)}`);
+            chip.innerHTML = `${iconSvg(ICON_PREFIX + ic, 16)}<span class="dg-chip-label">${iconName(ic)}</span>`;
+          } else {
+            chip.textContent = '+ Icon';
+            chip.title = 'Choose an icon for this item';
+            chip.setAttribute('aria-label', 'Choose icon');
+          }
+          chip.addEventListener('click', () => openIconPicker(chip, i));
+          card.append(chip);
+        } else if ((layout === 'swimlane' || layout === 'flowchart') && row.level === 0) {
+          if (layout === 'swimlane') {
+            const ln = rowLane(row);
+            const laneIn = document.createElement('input');
+            laneIn.type = 'text';
+            laneIn.className = 'dg-chip dg-lane-chip';
+            laneIn.placeholder = 'Lane';
+            laneIn.value = ln.lane;
+            laneIn.setAttribute('list', laneListId);
+            laneIn.setAttribute('aria-label', `Lane for item ${i + 1}`);
+            laneIn.addEventListener('input', () => {
+              rows[i] = setRowLane(rows[i], laneIn.value);
+              syncLaneDatalist();
+              edited();
+            });
+            card.append(laneIn);
+          }
+
+          const stepRowOf = (r: DiagramRow): DiagramRow => {
+            if (layout !== 'swimlane') return r;
+            const ln = rowLane(r);
+            return { level: r.level, label: ln.words, ...(ln.wordsRich ? { rich: ln.wordsRich } : {}) };
+          };
+
+          const flowChip = document.createElement('button');
+          flowChip.type = 'button';
+          flowChip.className = 'dg-chip dg-flow-chip';
+          flowChip.title = 'Step shape (click to cycle Step, Decision, Start/End)';
+
+          syncFlowChip = (r: DiagramRow): void => {
+            const fk = rowFlowKind(stepRowOf(r)).kind;
+            flowChip.dataset.kind = fk;
+            flowChip.textContent = FLOW_BADGES[fk];
+            flowChip.setAttribute('aria-label', `Flowchart shape: ${FLOW_BADGES[fk]}`);
+          };
+          syncFlowChip(row);
+
+          flowChip.addEventListener('click', () => {
+            const curRow = rows[i];
+            const curStep = stepRowOf(curRow);
+            const curFlow = rowFlowKind(curStep);
+            if (curFlow.kind !== 'terminal' && curFlow.words.trim()) {
+              savedStepWords.set(curRow, { label: curFlow.words, ...(curFlow.wordsRich ? { rich: curFlow.wordsRich } : {}) });
+            }
+            const nextKind = FLOW_CYCLE[(FLOW_CYCLE.indexOf(curFlow.kind) + 1) % FLOW_CYCLE.length];
+            let nextRow: DiagramRow;
+            if (nextKind === 'step' && curFlow.kind === 'terminal') {
+              const remembered = savedStepWords.get(curRow);
+              if (remembered) {
+                const restored: DiagramRow = { level: curRow.level, label: remembered.label, ...(remembered.rich ? { rich: remembered.rich } : {}) };
+                nextRow = layout === 'swimlane' ? setRowLane(restored, rowLane(curRow).lane) : restored;
+              } else {
+                nextRow = setRowFlowKind(curRow, 'step');
+              }
+            } else {
+              nextRow = setRowFlowKind(curRow, nextKind);
+            }
+            const prevMem = savedStepWords.get(curRow);
+            if (prevMem) savedStepWords.set(nextRow, prevMem);
+            rows[i] = nextRow;
+            edited();
+            showRows({ i, at: cardWordsOf(nextRow, layout).label.length });
+            draw();
+          });
+          card.append(flowChip);
+        } else if (layout === 'gantt' || (layout === 'dated-timeline' && row.level === 0)) {
+          const dt = rowDate(row, layout);
+          const dateIn = document.createElement('input');
+          dateIn.type = 'text';
+          dateIn.className = 'dg-chip dg-date-chip';
+          dateIn.placeholder = layout === 'gantt' ? 'Jan – Mar 2026' : '2026-03';
+          dateIn.value = dt.date;
+          dateIn.setAttribute('aria-label', `Date or range for item ${i + 1}`);
+          dateIn.addEventListener('input', () => {
+            const cleanWords = cardWordsOf(rows[i], layout);
+            const rawDate = dateIn.value.trim();
+            if (!rawDate) {
+              rows[i] = { level: rows[i].level, label: cleanWords.label, ...(cleanWords.rich ? { rich: cleanWords.rich } : {}) };
+            } else {
+              const updated = setRowDate(
+                { level: rows[i].level, label: cleanWords.label, ...(cleanWords.rich ? { rich: cleanWords.rich } : {}) },
+                layout,
+                rawDate,
+              );
+              rows[i] = updated;
+            }
+            edited();
+          });
+          card.append(dateIn);
+        }
+
+        const initialWords = cardWordsOf(row, layout);
+        const f = names.field(initialWords, `Item ${i + 1}`, (n) => {
+          rows[i] = applyWordsToRow(rows[i], n, rows[i].level, layout);
+          syncFlowChip?.(rows[i]);
+        }, { keys: (e, rf) => rowKey(e, rf, i) });
+        f.el.classList.add('dg-row');
+        f.el.style.marginLeft = row.level > 0 ? `${row.level * 1.25}em` : '0px';
+        f.el.addEventListener('paste', (e) => pasteLines(e, i));
+        f.el.addEventListener('focus', () => {
+          for (const c of rowsBox.querySelectorAll('.dg-card.is-focused')) c.classList.remove('is-focused');
+          card.classList.add('is-focused');
+        });
+
+        outdentBtn?.addEventListener('click', () => {
+          if (rows[i].level <= 0) return;
+          const parts = f.parts() as LabelPart[];
+          const [a] = f.selection() ?? [f.text().length, f.text().length];
+          rows[i] = applyWordsToRow(rows[i], nameOfParts(parts), Math.max(0, rows[i].level - 1), layout);
+          edited();
+          showRows({ i, at: a });
+          draw();
+        });
+        indentBtn?.addEventListener('click', () => {
+          const parts = f.parts() as LabelPart[];
+          const [a] = f.selection() ?? [f.text().length, f.text().length];
+          rows[i] = applyWordsToRow(rows[i], nameOfParts(parts), rows[i].level + 1, layout);
+          edited();
+          showRows({ i, at: a });
+          draw();
+        });
+
+        card.append(f.el);
+        if (withStructs && validStructLines.has(i + 1)) card.append(buildStructButton(i));
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'dg-del';
+        delBtn.dataset.act = 'delete-row';
+        delBtn.textContent = '×';
+        delBtn.disabled = rows.length <= 1;
+        delBtn.title = rows.length <= 1 ? 'At least one item is required' : 'Remove item';
+        delBtn.setAttribute('aria-label', `Remove item ${i + 1}`);
+        delBtn.addEventListener('click', () => {
+          if (rows.length <= 1) return;
+          rows.splice(i, 1);
+          rowStructs.splice(i, 1);
+          edited();
+          showRows({ i: Math.max(0, i - 1), at: 0 });
+          draw();
+        });
+
+        card.append(delBtn);
+        fields.push(f);
+        cards.push(card);
+      });
+
+      rowsBox.replaceChildren(...cards);
+      if (focus) {
+        const idx = Math.max(0, Math.min(fields.length - 1, focus.i));
+        const target = fields[idx];
+        target.el.focus();
+        target.select(Math.max(0, Math.min(target.text().length, focus.at)));
+      }
+    };
+
+    const edited = (): void => { sample = false; later(); };
+
+    /** Enter, Tab, Shift+Tab, Backspace at start, and ArrowUp/ArrowDown navigate and structure cards. */
     const rowKey = (e: KeyboardEvent, f: RichField, i: number): boolean => {
       if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return false;
       const parts = f.parts() as LabelPart[];
@@ -97,13 +851,33 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const [a, b] = f.selection() ?? [len, len];
       const row = rows[i];
       if (e.key === 'Enter' && !e.shiftKey) {
-        rows.splice(i, 1, rowOf(sliceParts(parts, 0, a), row.level), rowOf(sliceParts(parts, b, len), row.level));
+        const leftRow = applyWordsToRow(row, nameOfParts(sliceParts(parts, 0, a)), row.level, layout);
+        const rightWords = nameOfParts(sliceParts(parts, b, len));
+        let rightRow: DiagramRow = { level: row.level, label: rightWords.label, ...(rightWords.rich ? { rich: rightWords.rich } : {}) };
+        if (layout === 'swimlane' && row.level === 0) {
+          const ln = rowLane(row).lane;
+          if (ln) rightRow = setRowLane(rightRow, ln);
+        }
+        const curStruct = rowStructs[i] ?? null;
+        rows.splice(i, 1, leftRow, rightRow);
+        if (a === 0 && b === 0 && len > 0) rowStructs.splice(i, 1, null, curStruct);
+        else rowStructs.splice(i, 1, curStruct, null);
         showRows({ i: i + 1, at: 0 });
         edited();
         return true;
       }
       if (e.key === 'Tab') {
-        Object.assign(row, rowOf(parts, Math.max(0, row.level + (e.shiftKey ? -1 : 1))));
+        if (!usesHierarchy(layout)) {
+          const nextIdx = i + (e.shiftKey ? -1 : 1);
+          if (nextIdx >= 0 && nextIdx < fields.length) {
+            fields[nextIdx].el.focus();
+            fields[nextIdx].select(fields[nextIdx].text().length);
+            return true;
+          }
+          return false;
+        }
+        const nextLevel = Math.max(0, row.level + (e.shiftKey ? -1 : 1));
+        rows[i] = applyWordsToRow(row, nameOfParts(parts), nextLevel, layout);
         showRows({ i, at: a });
         edited();
         return true;
@@ -111,45 +885,123 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (e.key === 'Backspace' && a === 0 && b === 0 && i > 0) {
         const prev = fields[i - 1].parts() as LabelPart[];
         const at = prev.reduce((x, p) => x + p.text.length, 0);
-        rows.splice(i - 1, 2, rowOf([...prev, ...parts], rows[i - 1].level));
+        const merged = applyWordsToRow(rows[i - 1], nameOfParts([...prev, ...parts]), rows[i - 1].level, layout);
+        const mergedStruct = rowStructs[i - 1] ?? rowStructs[i] ?? null;
+        rows.splice(i - 1, 2, merged);
+        rowStructs.splice(i - 1, 2, mergedStruct);
         showRows({ i: i - 1, at });
         edited();
         return true;
       }
-      if (e.key === 'ArrowUp' && i > 0) { fields[i - 1].el.focus(); fields[i - 1].select(Math.min(a, fields[i - 1].text().length)); return true; }
-      if (e.key === 'ArrowDown' && i < fields.length - 1) { fields[i + 1].el.focus(); fields[i + 1].select(Math.min(a, fields[i + 1].text().length)); return true; }
+      if (e.key === 'ArrowUp' && i > 0) {
+        fields[i - 1].el.focus();
+        fields[i - 1].select(Math.min(a, fields[i - 1].text().length));
+        return true;
+      }
+      if (e.key === 'ArrowDown' && i < fields.length - 1) {
+        fields[i + 1].el.focus();
+        fields[i + 1].select(Math.min(a, fields[i + 1].text().length));
+        return true;
+      }
       return false;
     };
-    /** Lines pasted into a row: the first goes in it, each of the others becomes a row (Tabs in front set its level). */
-    const pasteLines = (e: ClipboardEvent, i: number) => {
+
+    /** Multi-line paste: first line inserts in current row, remaining lines become cards below it. */
+    const pasteLines = (e: ClipboardEvent, i: number): void => {
       const t = e.clipboardData?.getData('text/plain') ?? '';
       if (!/\r?\n/.test(t)) return;
       e.preventDefault();
       const [first, ...more] = t.split(/\r?\n/);
       fields[i].insert(first);
-      const base = rows[i].level;
-      const added = more.filter((l) => l.trim()).map((l) => rowsOf({ text: l })[0]).map((r) => ({ ...r, level: base + r.level }));
+      rows[i] = applyWordsToRow(rows[i], nameOfParts(fields[i].parts() as LabelPart[]), rows[i].level, layout);
+      const hier = usesHierarchy(layout);
+      const base = hier ? rows[i].level : 0;
+      const added = more
+        .filter((l) => l.trim())
+        .map((l) => rowsOf({ text: l, layout })[0])
+        .map((r) => ({ ...r, level: hier ? base + r.level : 0 }));
       rows.splice(i + 1, 0, ...added);
+      rowStructs.splice(i + 1, 0, ...added.map(() => null));
       showRows({ i: i + added.length, at: 0 });
       edited();
     };
-    showRows();
+
+    // `+ Add Item` button at the bottom of the outline column
+    form.querySelector('[data-act="add-row"]')!.addEventListener('click', () => {
+      const last = rows[rows.length - 1];
+      const nextLevel = usesHierarchy(layout) && last ? last.level : 0;
+      let nextRow: DiagramRow = { level: nextLevel, label: '' };
+      if (layout === 'swimlane' && nextLevel === 0 && last) {
+        const ln = rowLane(last).lane;
+        if (ln) nextRow = setRowLane(nextRow, ln);
+      }
+      rows.push(nextRow);
+      rowStructs.push(null);
+      edited();
+      showRows({ i: rows.length - 1, at: 0 });
+      draw();
+    });
+
+    // Visual Theme Pills synced with hidden `<select name="colours">`
+    const themeBtns = new Map<DiagramColours, HTMLButtonElement>();
+    const syncThemePills = (): void => {
+      const cur = coloursSel.value as DiagramColours;
+      for (const [k, btn] of themeBtns) {
+        const on = k === cur;
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-checked', String(on));
+      }
+      form.style.setProperty('--dg-accent', accent.value);
+    };
+    for (const [key, shortName, desc] of THEME_PILLS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'dg-theme-pill';
+      b.dataset.theme = key;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', 'false');
+      b.title = desc;
+      const sw = document.createElement('span');
+      sw.className = 'dg-theme-swatch';
+      sw.dataset.swatch = key;
+      const lbl = document.createElement('span');
+      lbl.textContent = shortName;
+      b.append(sw, lbl);
+      b.addEventListener('click', () => {
+        coloursSel.value = key;
+        syncThemePills();
+        later();
+      });
+      themeBtns.set(key, b);
+      themesBox.append(b);
+    }
+
     coloursSel.value = look.colours;
     accent.value = look.accent;
+    syncThemePills();
+
     size.value = look.size ? String(look.size) : '';
-    wIn.value = String(Math.round(look.w));
-    hIn.value = String(Math.round(look.h));
+    const sizeBox = bindSizeInputs(
+      wIn,
+      hIn,
+      $<HTMLSelectElement>('select[name=size-unit]'),
+      Math.round(look.w),
+      Math.round(look.h),
+      { w: 40, h: 30 },
+      () => later(),
+    );
     rounded.checked = look.rounded;
     shadow.checked = look.shadow;
-    // with a drawing, the accent box becomes that drawing's color button (its colors, your palettes, More Colors…)
+
     const drawing = o.drawing;
     const putAccentButton = (): void => {
       if (!drawing) return;
       const holder = accent.parentElement!;
       holder.querySelector('.dg-accent')?.remove();
-      const btn = colourButton(drawing, accent.value, (picked) => {
-        if (!picked) return;
-        accent.value = picked;
+      const btn = colourButton(drawing, accent.value, (chosen) => {
+        if (!chosen) return;
+        accent.value = chosen;
+        syncThemePills();
         putAccentButton();
         later();
       }, { autoLabel: 'Default blue', autoSwatch: DIAGRAM_DEFAULTS.accent });
@@ -158,76 +1010,232 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     };
     accent.hidden = !!drawing;
     putAccentButton();
-    // (a layout's sample text is replaced by the next layout's sample until the text is changed)
 
-    const data = (): DiagramData => ({
-      layout, ...fromRows(rows, layout),
-      colours: coloursSel.value as DiagramColours, accent: accent.value,
-      rounded: rounded.checked, shadow: shadow.checked,
-      ...(Number(size.value) > 0 ? { size: Number(size.value) } : {}),
-      w: Math.max(40, Number(wIn.value) || look.w), h: Math.max(30, Number(hIn.value) || look.h),
-      // spaces held for structures carry over; the next refit works them out again
-      ...(editing?.figs && { figs: editing.figs }),
-    });
+    const data = (): DiagramData => {
+      const base: DiagramData = {
+        layout,
+        ...fromRows(effectiveRows(), layout),
+        colours: coloursSel.value as DiagramColours,
+        accent: accent.value,
+        rounded: rounded.checked,
+        shadow: shadow.checked,
+        ...(Number(size.value) > 0 ? { size: Number(size.value) } : {}),
+        ...sizeBox.getPt(),
+      };
+      const structs = currentStructures();
+      const manageStructs = Boolean(o.structures !== undefined || o.structureHooks !== undefined || structsTouched);
+      if (manageStructs) {
+        if (!Object.keys(structs).length) return base;
+        const rendered = renderDiagramDoc(base, structs, drawing?.style);
+        const f = [...rendered.shapes.values()].find((s) => s.diagram);
+        return f?.diagram?.figs ? { ...base, figs: f.diagram.figs } : base;
+      }
+      return editing?.figs ? { ...base, figs: editing.figs } : base;
+    };
 
-    // the layouts, by kind, each a button with a small picture of it
-    const list = $<HTMLDivElement>('.dg-layouts');
+    // Category Filter Pills + Visual Layout Gallery (Insert Diagram mode only)
     const buttons = new Map<string, HTMLButtonElement>();
-    const thumb = (id: string) => o.preview({ ...newDiagram(id, null, { colours: 'accent', accent: '#4472c4', rounded: true, shadow: false }), size: 0.1 });
     const thumbs: [HTMLElement, string][] = [];
-    for (const cat of DIAGRAM_CATEGORIES) {
-      const ls = DIAGRAM_LAYOUTS.filter((l) => l.category === cat);
-      if (!ls.length) continue;
-      list.append(Object.assign(document.createElement('h3'), { textContent: cat }));
-      const grid = document.createElement('div');
-      grid.className = 'dg-grid';
-      for (const l of ls) {
+    const thumb = (id: string) => o.preview({ ...newDiagram(id, null, { colours: 'accent', accent: '#4472c4', rounded: true, shadow: false }), size: 0.1 });
+
+    if (!isEditing && rail && catsBox && galleryBtn) {
+      const searchIn = $<HTMLInputElement>('.dg-search');
+      const emptyLayouts = $<HTMLParagraphElement>('.dg-empty-layouts');
+      const catBtns = new Map<string, HTMLButtonElement>();
+      const setGalleryOpen = (open: boolean): void => {
+        galleryOpen = open;
+        rail.hidden = !open;
+        rail.style.display = open ? '' : 'none';
+        d.classList.toggle('dg-gallery-collapsed', !open);
+        body.classList.toggle('dg-gallery-collapsed', !open);
+        galleryBtn.setAttribute('aria-expanded', String(open));
+        galleryBtn.textContent = open ? 'Gallery ‹' : 'Gallery ›';
+        galleryBtn.title = open ? 'Hide Layout Gallery' : 'Show Layout Gallery';
+      };
+      galleryBtn.addEventListener('click', () => setGalleryOpen(!galleryOpen));
+
+      const sections: { cat: DiagramCategory; head: HTMLElement; grid: HTMLElement; items: { id: string; hay: string; btn: HTMLButtonElement }[] }[] = [];
+      const filterLayouts = (): void => {
+        const terms = searchIn.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        let shownCount = 0;
+        for (const sec of sections) {
+          const catMatch = activeCat === 'all' || sec.cat === activeCat;
+          let secShown = 0;
+          for (const it of sec.items) {
+            const ok = catMatch && terms.every((t) => it.hay.includes(t));
+            it.btn.hidden = !ok;
+            if (ok) secShown++;
+          }
+          sec.head.hidden = secShown === 0;
+          sec.grid.hidden = secShown === 0;
+          shownCount += secShown;
+        }
+        emptyLayouts.hidden = shownCount > 0;
+      };
+
+      const addCatPill = (key: 'all' | DiagramCategory, label: string): void => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'dg-layout';
-        b.setAttribute('role', 'option');
-        b.title = `${l.name}: ${l.blurb}`;
-        b.setAttribute('aria-label', l.name);
-        const pic = document.createElement('span');
-        pic.className = 'dg-thumb';
-        pic.innerHTML = thumb(l.id);
-        thumbs.push([pic, l.id]);
-        b.append(pic, Object.assign(document.createElement('span'), { textContent: l.name }));
-        b.addEventListener('click', () => pick(l.id));
-        buttons.set(l.id, b);
-        grid.append(b);
+        b.className = 'dg-cat-pill';
+        b.dataset.cat = key;
+        b.textContent = label;
+        b.classList.toggle('on', key === activeCat);
+        b.setAttribute('aria-pressed', String(key === activeCat));
+        b.addEventListener('click', () => {
+          activeCat = key;
+          for (const [k, pill] of catBtns) {
+            pill.classList.toggle('on', k === key);
+            pill.setAttribute('aria-pressed', String(k === key));
+          }
+          if (!galleryOpen) setGalleryOpen(true);
+          filterLayouts();
+        });
+        catBtns.set(key, b);
+        catsBox.append(b);
+      };
+      addCatPill('all', 'All');
+      for (const cat of DIAGRAM_CATEGORIES) addCatPill(cat, cat);
+
+      const list = $<HTMLDivElement>('.dg-layouts');
+      for (const cat of DIAGRAM_CATEGORIES) {
+        const ls = DIAGRAM_LAYOUTS.filter((l) => l.category === cat);
+        if (!ls.length) continue;
+        const head = Object.assign(document.createElement('h3'), { className: 'dg-cat-title', textContent: cat });
+        const grid = document.createElement('div');
+        grid.className = 'dg-grid';
+        const secItems: { id: string; hay: string; btn: HTMLButtonElement }[] = [];
+        for (const l of ls) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'dg-layout';
+          b.dataset.layout = l.id;
+          b.setAttribute('role', 'option');
+          b.title = `${l.name}: ${l.blurb}`;
+          b.setAttribute('aria-label', l.name);
+          const pic = document.createElement('span');
+          pic.className = 'dg-thumb';
+          pic.innerHTML = thumb(l.id);
+          thumbs.push([pic, l.id]);
+          const nm = document.createElement('span');
+          nm.className = 'dg-layout-name';
+          nm.textContent = l.name;
+          b.append(pic, nm);
+          b.addEventListener('click', () => chooseLayout(l.id));
+          buttons.set(l.id, b);
+          grid.append(b);
+          secItems.push({ id: l.id, hay: `${l.name} ${l.category} ${l.blurb} ${l.id}`.toLowerCase(), btn: b });
+        }
+        list.append(head, grid);
+        sections.push({ cat, head, grid, items: secItems });
       }
-      list.append(grid);
+      searchIn.addEventListener('input', filterLayouts);
     }
-    const pick = (id: string) => {
+
+    const view = $<HTMLDivElement>('.dg-preview');
+    const draw = (): void => {
+      const cur = data();
+      const structs = currentStructures();
+      const passStructs = Object.keys(structs).length > 0 || o.structures !== undefined || o.structureHooks !== undefined;
+      view.innerHTML = passStructs ? o.preview(cur, structs) : o.preview(cur);
+      const svg = view.querySelector('svg');
+      if (svg && !svg.querySelector('[data-item]')) {
+        const parts = diagramParts(cur);
+        const ns = 'http://www.w3.org/2000/svg';
+        for (const s of parts.shapes) {
+          const line = heldLines(s)?.[0];
+          if (!line) continue;
+          const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
+          const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
+          if (w <= 0 || h <= 0) continue;
+          const hit = document.createElementNS(ns, 'rect');
+          hit.setAttribute('class', 'dg-hit-shape');
+          hit.setAttribute('data-item', String(line - 1));
+          hit.setAttribute('data-line', String(line));
+          hit.setAttribute('x', String(Math.round(x * 100) / 100));
+          hit.setAttribute('y', String(Math.round(y * 100) / 100));
+          hit.setAttribute('width', String(Math.round(w * 100) / 100));
+          hit.setAttribute('height', String(Math.round(h * 100) / 100));
+          hit.setAttribute('fill', 'transparent');
+          svg.append(hit);
+        }
+      }
+    };
+
+    // Clicking a shape in the live SVG preview focuses the corresponding card's RichField
+    view.addEventListener('click', (e) => {
+      const target = e.target as Element | null;
+      if (!target) return;
+      const hit = target.closest('[data-item]');
+      if (hit) {
+        const raw = Number(hit.getAttribute('data-item'));
+        const idx = Number.isInteger(raw)
+          ? (raw >= 0 && raw < fields.length ? raw : raw >= 1 && raw <= fields.length ? raw - 1 : -1)
+          : -1;
+        if (idx >= 0 && fields[idx]) {
+          fields[idx].el.focus();
+          fields[idx].select(fields[idx].text().length);
+          return;
+        }
+      }
+      const txtEl = target.closest('text');
+      const txt = txtEl?.textContent?.trim();
+      if (txt) {
+        const idx = rows.findIndex((r) => shownText(cardWordsOf(r, layout).label).trim() === txt);
+        if (idx >= 0 && fields[idx]) {
+          fields[idx].el.focus();
+          fields[idx].select(fields[idx].text().length);
+        }
+      }
+    });
+
+    const chooseLayout = (id: string, initial = false): void => {
       const l = DIAGRAM_BY_ID.get(id);
       if (!l) return;
       const was = DIAGRAM_BY_ID.get(layout);
       layout = id;
-      if (sample) { rows = rowsOf({ text: l.sample }); showRows(); }
-      // (leaving the icon list: the icons named in brackets go, as the other layouts draw none)
-      else if (was?.id === 'icon-list' && id !== 'icon-list') { rows = withoutIcons(rows); showRows(); }
-      // a new diagram takes the layout's own shape (a cycle is square, a process wide) unless the size was typed
-      if (!editing && was && Math.round(was.size[0] * o.scale) === Number(wIn.value) && Math.round(was.size[1] * o.scale) === Number(hIn.value)) {
-        wIn.value = String(Math.round(l.size[0] * o.scale));
-        hIn.value = String(Math.round(l.size[1] * o.scale));
+      if (sample && !initial) {
+        rows = rowsOf({ text: l.sample, layout: id });
+        rowStructs = rows.map(() => null);
+      } else if (!initial && was?.id === 'icon-list' && id !== 'icon-list') {
+        rows = withoutIcons(rows);
       }
-      for (const [k, b] of buttons) { b.classList.toggle('on', k === id); b.setAttribute('aria-selected', String(k === id)); }
+      showRows();
+      const cur = sizeBox.getPt();
+      if (!editing && !initial && was && Math.round(was.size[0] * o.scale) === Math.round(cur.w) && Math.round(was.size[1] * o.scale) === Math.round(cur.h)) {
+        sizeBox.setPt(Math.round(l.size[0] * o.scale), Math.round(l.size[1] * o.scale));
+      }
+      for (const [k, b] of buttons) {
+        b.classList.toggle('on', k === id);
+        b.setAttribute('aria-selected', String(k === id));
+      }
       $('.dg-blurb').textContent = l.blurb;
       draw();
     };
 
-    const view = $<HTMLDivElement>('.dg-preview');
-    const draw = () => { view.innerHTML = o.preview(data()); };
     let timer = 0;
     const later = () => { clearTimeout(timer); timer = window.setTimeout(draw, 120); };
-    // icon lists show icons from the icon library, loaded the first time a diagram is made
-    if (!iconsLoaded()) void loadIcons().then(() => { for (const [pic, id] of thumbs) pic.innerHTML = thumb(id); draw(); }, () => {});
-    for (const el of [coloursSel, accent, size, wIn, hIn, rounded, shadow]) el.addEventListener('input', later);
+
+    if (!iconsLoaded()) void loadIcons().catch(() => {});
+    whenIconsLoaded(() => {
+      for (const [pic, id] of thumbs) pic.innerHTML = thumb(id);
+      if (layout === 'icon-list') showRows();
+      draw();
+    });
+
+    coloursSel.addEventListener('change', () => { syncThemePills(); later(); });
+    coloursSel.addEventListener('input', () => { syncThemePills(); later(); });
+    accent.addEventListener('input', () => { syncThemePills(); later(); });
+    for (const el of [size, rounded, shadow]) el.addEventListener('input', later);
+    for (const el of [rounded, shadow]) el.addEventListener('change', later);
 
     d.append(form);
     document.body.append(d);
-    const finish = (v: DiagramData | null) => { clearTimeout(timer); d.remove(); resolve(v); };
+    const finish = (v: DiagramData | null) => {
+      clearTimeout(timer);
+      closeIconPop();
+      d.remove();
+      resolve(v);
+    };
     form.querySelector('[data-act=cancel]')!.addEventListener('click', () => { d.close(); finish(null); });
     d.addEventListener('cancel', () => finish(null));
     d.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
@@ -236,10 +1244,12 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const out = data();
       if (!out.text.trim()) { fields[0]?.el.focus(); return; }
       lastLook = { layout: out.layout, colours: out.colours, accent: out.accent, rounded: out.rounded, shadow: out.shadow };
+      o.onSaveStructures?.(currentStructures());
       d.close();
       finish(out);
     });
-    pick(layout);
+
+    chooseLayout(layout, true);
     d.showModal();
     fields[0]?.el.focus();
   });

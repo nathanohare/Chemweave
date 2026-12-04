@@ -36,6 +36,14 @@ export interface NewmanChoice {
   text: NewmanText;
 }
 
+export interface NewmanPresetControls {
+  list: readonly { id: string; name: string }[];
+  current?: string;
+  onPickPreset?: (id: string, chartFirst: boolean, keep?: Pick<NewmanChoice, 'kind' | 'ideal' | 'wedges' | 'rs' | 'text'>) => void;
+  canPickBond?: boolean;
+  onPickBond?: (chartFirst: boolean) => void;
+}
+
 export interface NewmanHost {
   /**
    * The conformers seen down the bond, lowest first (`progress` tells how a search is going).
@@ -47,10 +55,14 @@ export interface NewmanHost {
   drawn(reversed: boolean): Promise<NewmanConformer | string>;
   /** Draw the choice as a Newman projection or as a sawhorse (with the eye at the end looked from) on a preview canvas. */
   paint(choice: NewmanChoice, conf: NewmanConformer, canvas: HTMLCanvasElement, kind: NewmanChoice['kind']): void;
+  /** Whether either atom of the bond is an R/S stereocenter (when false, R/S Labels is disabled). */
+  hasStereo?: (reversed: boolean) => boolean;
   /** xTB can be used (the desktop app, which runs the person's xtb). */
   xtb: boolean;
   /** Stop a search under way. */
   stop(): void;
+  /** Optional molecule preset selector and canvas bond selector shown in the header. */
+  presets?: NewmanPresetControls;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
@@ -81,34 +93,52 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     let drawnConf: NewmanConformer | null = null;
     /** Each search made (a newer one makes the answer of an older one not count), whether the newest is still running, and whether the window is over. */
     let req = 0, loading = false, over = false;
-    const d = el('dialog', { className: 'ask newman-dialog' });
+    let chartStale = false;
+    const d = el('dialog', { className: 'ask newman-dialog dlg-hero' });
     d.setAttribute('aria-label', 'Newman projection');
     const form = el('form', { method: 'dialog' });
     const fontOptions = FONT_GROUPS.map((g) => `<optgroup label="${esc(g.name)}">${g.fonts.map((f) => `<option>${esc(f)}</option>`).join('')}</optgroup>`).join('');
-    form.innerHTML = `<h2>${editing ? 'Edit Newman Projection' : 'Newman Projection'}</h2>
+    const presetCtrls = host.presets;
+    const presetHeadHtml = presetCtrls
+      ? `<div class="np-head-source">${
+          presetCtrls.list.length
+            ? `<label class="ask-row"><span>Source</span><select name="preset" aria-label="Source">${
+                presetCtrls.current ? '' : '<option value="">Selected bond</option>'
+              }${presetCtrls.list.map((p) => `<option value="${esc(p.id)}"${p.id === presetCtrls.current ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>`
+            : ''
+        }${
+          presetCtrls.canPickBond && presetCtrls.onPickBond
+            ? '<button type="button" data-act="pick-bond" title="Select a single bond on the canvas">Select Bond…</button>'
+            : ''
+        }</div>`
+      : '';
+    form.innerHTML = `<div class="dlg-hero-head"><h2>${editing ? 'Edit Newman Projection' : 'Newman Projection'}</h2>${presetHeadHtml}</div>
       ${offer ? '<div class="np-tabs" role="tablist"><button type="button" role="tab" data-tab="proj">Projection</button><button type="button" role="tab" data-tab="chart">Energy Chart</button></div>' : ''}
       <div class="np-page" data-page="proj">
+      <div class="dlg-periph-bar np-periph-bar">
+        <label class="ask-row"><span>Conformation</span><select name="source"><option value="stable">Most stable (conformer search)</option><option value="drawn">As drawn (wedges)</option></select></label>
+        <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="xtb">GFN2-xTB (your xtb)</option></select></label>
+        <label class="ask-row np-turn"><span>Turn</span><input name="turn" type="range" min="-180" max="180" step="5" aria-label="Turn the back atom" /><output class="muted"></output></label>
+        <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
+      </div>
       <div class="np-views" role="radiogroup" aria-label="Draw as">
-        <div class="np-view" data-kind="newman" role="radio" tabindex="0"><span class="np-cap">Newman</span><canvas class="np-preview" role="img" aria-label="Newman projection preview"></canvas></div>
-        <div class="np-view" data-kind="sawhorse" role="radio" tabindex="0"><span class="np-cap">Sawhorse</span><button type="button" class="np-swap" data-act="swap" title="Reverse Direction" aria-label="Reverse Direction">⇄</button><canvas class="np-preview" role="img" aria-label="Sawhorse preview"></canvas></div>
+        <div class="np-view" data-kind="newman" role="radio" tabindex="0"><span class="np-cap">Newman</span><canvas class="np-preview hero-preview-canvas" role="img" aria-label="Newman projection preview"></canvas></div>
+        <div class="np-view" data-kind="sawhorse" role="radio" tabindex="0"><span class="np-cap">Sawhorse</span><canvas class="np-preview hero-preview-canvas" role="img" aria-label="Sawhorse preview"></canvas></div>
       </div>
       <div class="np-grid">
-        <div class="np-left">
-          <label class="ask-row"><span>Conformation</span><select name="source"><option value="stable">Most stable (conformer search)</option><option value="drawn">As drawn (wedges)</option></select></label>
-          <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="xtb">GFN2-xTB (your xtb)</option></select></label>
-          <label class="ask-row np-turn"><span>Turn</span><input name="turn" type="range" min="-180" max="180" step="5" aria-label="Turn the back atom" /><output class="muted"></output></label>
-          <div class="ask-row np-text"><span>Text</span><span class="np-textrow"><select name="font" aria-label="Font"><option value="">Drawing font</option>${fontOptions}</select><input name="size" type="number" min="4" max="72" step="0.5" placeholder="Auto" aria-label="Font size, points" /><button type="button" class="np-face" data-face="bold" aria-pressed="false" title="Bold"><b>B</b></button><button type="button" class="np-face" data-face="italic" aria-pressed="false" title="Italic"><i>I</i></button></span></div>
-        </div>
         <div class="np-right">
           <div class="np-list" role="listbox" aria-label="Conformers"><table><thead><tr><th>#</th><th class="np-th-torsion">Torsion</th><th class="num">kcal/mol</th><th class="num">Share</th></tr></thead><tbody></tbody></table></div>
           <p class="muted small np-status" aria-live="polite"></p>
         </div>
+        <div class="np-left">
+          <div class="ask-row np-text"><span>Text</span><span class="np-textrow"><select name="font" aria-label="Font"><option value="">Drawing font</option>${fontOptions}</select><input name="size" type="number" min="4" max="72" step="0.5" placeholder="Auto" aria-label="Font size, points" /><button type="button" class="np-face" data-face="bold" aria-pressed="false" title="Bold"><b>B</b></button><button type="button" class="np-face" data-face="italic" aria-pressed="false" title="Italic"><i>I</i></button></span></div>
+        </div>
       </div>
-      <div class="np-checks">
+      <div class="np-checks dlg-periph-opts">
         <label title="Draw the bonds 120° apart and staggered at exactly 60°, as textbooks do. Off: the conformer's own angles."><input name="ideal" type="checkbox" /> Idealized Angles</label>
         <label title="Make the labels smaller, down to 70%, where they would not fit at full size."><input name="auto" type="checkbox" /> Auto-Scale Text</label>
         <label title="On the sawhorse, a wedge and a hashed wedge on each atom show which groups point toward and away from you."><input name="wedges" type="checkbox" /> Wedges</label>
-        <label title="On the sawhorse, show R or S beside each stereocenter."><input name="rs" type="checkbox" /> R/S Labels</label>
+        <label title="Show (R) or (S) beside each stereocenter on the Newman and sawhorse projections."><input name="rs" type="checkbox" /> R/S Labels</label>
         <label title="Mark the viewing direction on the structure with an eye and a dotted arrow."><input name="mark" type="checkbox" /> Viewing Mark</label>
         <label title="Draw the projection again whenever its structure changes."><input name="linked" type="checkbox" /> Linked</label>
       </div>
@@ -137,13 +167,26 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     const current = (): NewmanConformer | null => (choice.source === 'drawn' ? drawnConf : confs[choice.index] ?? null);
     let tab: 'proj' | 'chart' = offer?.first ? 'chart' : 'proj';
     const chart = offer ? chartTab(form.querySelector<HTMLElement>('[data-page=chart]')!, offer.host, offer.start, () => choice.reversed, host.xtb, () => { if (tab === 'chart') paint(); }, () => reverse()) : null;
+    const rsBox = $<HTMLInputElement>('input[name=rs]');
+    const rsLabel = rsBox.closest('label')!;
+    const stereoAvail = () => (host.hasStereo ? host.hasStereo(choice.reversed) : true);
+    const effectiveChoice = (): NewmanChoice => (stereoAvail() ? choice : { ...choice, rs: false });
+    const syncRsAvail = () => {
+      const ok = stereoAvail();
+      rsBox.disabled = !ok;
+      rsBox.checked = ok ? choice.rs : false;
+      rsLabel.title = ok
+        ? 'Show (R) or (S) beside each stereocenter on the Newman and sawhorse projections.'
+        : 'Neither atom on this bond is an R/S stereocenter.';
+    };
     const paint = () => {
       if (tab === 'chart') { submit.disabled = !chart?.result(); return; }
       const c = current();
       submit.disabled = !c || loading;
+      const eff = effectiveChoice();
       for (const [kind, cv] of canvases) {
         if (!c) { cv.getContext('2d')?.clearRect(0, 0, cv.width, cv.height); continue; }
-        try { host.paint(choice, c, cv, kind); } catch { /* drawn on the next change */ }
+        try { host.paint(eff, c, cv, kind); } catch { /* drawn on the next change */ }
       }
     };
     const pickKind = (kind: NewmanChoice['kind']) => {
@@ -208,6 +251,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       } finally {
         if (ask === req) loading = false;
       }
+      syncRsAvail();
       fillList();
       paint();
     };
@@ -226,6 +270,16 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       box.checked = choice[k];
       box.addEventListener('change', () => { choice[k] = box.checked; paint(); });
     }
+    const reverse = () => {
+      choice.reversed = !choice.reversed;
+      choice.index = 0;
+      drawnConf = null;
+      void load();
+      if (tab === 'chart') { chartStale = false; chart?.open(true); }
+      else { chartStale = true; chart?.stop(); }
+    };
+    form.querySelector('[data-page="proj"] [data-act="swap"]')?.addEventListener('click', reverse);
+    syncRsAvail();
     const autoBox = $<HTMLInputElement>('input[name=auto]'), fontSel = $<HTMLSelectElement>('select[name=font]'), sizeBox = $<HTMLInputElement>('input[name=size]');
     autoBox.checked = choice.text.auto;
     autoBox.addEventListener('change', () => { choice.text.auto = autoBox.checked; paint(); });
@@ -242,9 +296,6 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
 
     turn.addEventListener('input', () => { choice.turn = Number(turn.value) || 0; turnOut.textContent = `${minusText(choice.turn)}°`; paint(); });
     turn.addEventListener('dblclick', () => { choice.turn = 0; turn.value = '0'; turnOut.textContent = '0°'; paint(); });
-    const reverse = () => { choice.reversed = !choice.reversed; choice.index = 0; void load(); chartStale = true; if (tab === 'chart') { chartStale = false; chart?.open(true); } };
-    // (the Energy Chart tab's own Reverse Direction button calls reverse itself)
-    for (const b of form.querySelectorAll<HTMLButtonElement>('[data-page=proj] [data-act=swap]')) b.addEventListener('click', (e) => { e.stopPropagation(); reverse(); });
     sourceSel.addEventListener('change', () => { choice.source = sourceSel.value as NewmanChoice['source']; methodSel.disabled = choice.source === 'drawn'; void load(); });
     methodSel.addEventListener('change', () => { choice.method = methodSel.value as NewmanChoice['method']; choice.index = 0; void load(); });
     // a picture is selected by a click (or Space), and dragged out of the window onto the canvas
@@ -261,7 +312,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
           if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
           stopDrag();
           d.close();
-          finish({ choice: { ...choice, text: { ...choice.text } }, conf: c, drag: { x: ev.clientX, y: ev.clientY } });
+          const eff = effectiveChoice();
+          finish({ choice: { ...eff, text: { ...eff.text } }, conf: c, drag: { x: ev.clientX, y: ev.clientY } });
         };
         const stopDrag = () => { window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', stopDrag, true); window.removeEventListener('pointercancel', stopDrag, true); };
         window.addEventListener('pointermove', move, true);
@@ -282,7 +334,6 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     });
 
     // the tabs: the chart's scan starts the first time its tab is shown
-    let chartStale = false;
     const show = (t: 'proj' | 'chart') => {
       tab = t;
       for (const b of form.querySelectorAll<HTMLButtonElement>('[data-tab]')) { b.setAttribute('aria-selected', String(b.dataset.tab === t)); b.tabIndex = b.dataset.tab === t ? 0 : -1; }
@@ -298,7 +349,31 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
 
     d.append(form);
     document.body.append(d);
-    const finish = (v: NewmanResult<S> | null) => { over = true; loading = false; chart?.stop(); if (!v) host.stop(); d.remove(); resolve(v); };
+    const finish = (v: NewmanResult<S> | null) => {
+      if (over) return;
+      over = true;
+      loading = false;
+      chart?.stop();
+      if (!v) host.stop();
+      d.remove();
+      resolve(v);
+    };
+    form.querySelector<HTMLSelectElement>('select[name=preset]')?.addEventListener('change', (e) => {
+      const id = (e.target as HTMLSelectElement).value;
+      if (!id || !presetCtrls?.onPickPreset) return;
+      const onChart = tab === 'chart';
+      const keep = { kind: choice.kind, ideal: choice.ideal, wedges: choice.wedges, rs: choice.rs, text: { ...choice.text } };
+      d.close();
+      finish(null);
+      presetCtrls.onPickPreset(id, onChart, keep);
+    });
+    form.querySelector<HTMLButtonElement>('[data-act=pick-bond]')?.addEventListener('click', () => {
+      if (!presetCtrls?.onPickBond) return;
+      const onChart = tab === 'chart';
+      d.close();
+      finish(null);
+      presetCtrls.onPickBond(onChart);
+    });
     $<HTMLButtonElement>('[data-act=cancel]').addEventListener('click', () => { d.close(); finish(null); });
     d.addEventListener('cancel', () => finish(null));
     d.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
@@ -314,7 +389,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       const c = current();
       if (!c) return;
       d.close();
-      finish({ choice: { ...choice, text: { ...choice.text } }, conf: c });
+      const eff = effectiveChoice();
+      finish({ choice: { ...eff, text: { ...eff.text } }, conf: c });
     });
     d.showModal();
     if (offer) show(tab);

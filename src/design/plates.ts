@@ -227,8 +227,8 @@ export interface PlateParts { captions: number[]; arrows: number[]; shapes: numb
 export function newPlate(kind: PlateKind, L: number): PlateData {
   if (kind === 'crystal') return { kind, look: '', w: Math.round(20 * L), h: Math.round(14 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [] };
   if (kind === 'mo') {
-    // H₂ to start with, big enough to press its levels; the Side Panel picks the atoms
-    return { kind, look: '', w: Math.round(20 * L), h: Math.round(16 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: { ...fromAtoms('H', 'H')!, labelBack: 'white' } };
+    // H₂ to start with, medium size; the setup window or Side Panel sets the atoms
+    return { kind, look: '', w: Math.round(15 * L), h: Math.round(12 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: { ...fromAtoms('H', 'H')!, labelBack: 'white' } };
   }
   if (kind === 'tlc') {
     return {
@@ -243,9 +243,9 @@ export function newPlate(kind: PlateKind, L: number): PlateData {
   };
 }
 
-/** A new d-orbital splitting diagram (an MO diagram with MoSpec.dsplit): Co³⁺, octahedral and low spin to start with; the Side Panel changes it. */
+/** A new d-orbital splitting diagram (an MO diagram with MoSpec.dsplit): Co³⁺, octahedral and low spin to start with; the setup window or Side Panel changes it. */
 export function newDSplitPlate(L: number): PlateData {
-  return { kind: 'mo', look: '', w: Math.round(20 * L), h: Math.round(14 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: newDSplit() };
+  return { kind: 'mo', look: '', w: Math.round(15 * L), h: Math.round(11 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: newDSplit() };
 }
 
 /**

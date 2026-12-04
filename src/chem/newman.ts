@@ -27,6 +27,8 @@ export interface NewmanGroup {
   size: number;
   /** The group is part of a ring that runs through the bond (drawn joined to its partner by an arc). */
   ring?: number;
+  /** Bond order from the atom to this group when not a single bond (2 for =O or =CH2, 3 for ≡N). */
+  order?: number;
 }
 
 export interface NewmanView {
@@ -129,6 +131,7 @@ export function newmanView(mol: NewmanMol, xyz: number[], front: number, back: n
   const groups = (centre: number, other: number): NewmanGroup[] => nb[centre].filter((n) => n.atom !== other).map((n) => ({
     atom: n.atom, angle: 0, label: opts.drawn?.(n.atom) ?? groupLabel(mol, n.atom, centre, nb),
     size: groupSize(mol, n.atom, centre, nb), ...(ring && ring.includes(n.atom) ? { ring: ring.indexOf(n.atom) } : {}),
+    ...(n.order !== 1 ? { order: n.order } : {}),
   }));
   const fg = groups(front, back), bg = groups(back, front);
   // up: square to the bond, towards the largest front group (or any group)
