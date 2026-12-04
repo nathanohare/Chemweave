@@ -10,10 +10,11 @@
 
 import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
 import { zlibSync } from 'fflate';
-import { MOST_UNPACKED, inflateCapped } from './inflate-capped';
+import { MOST_UNPACKED, inflateCapped, inflateHead } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import { isBmp, looksLikeMolfile } from '../render/images';
 import { drawingInEmf, withDrawing } from '../render/emf';
+import { pdfAttachments } from './pdf-attached';
 
 /** Whether a drawing is small enough to go inside a picture (and be read back: inflate-capped.ts). */
 export const fitsInside = (cdxml: string) => cdxml.length * 3 <= MOST_UNPACKED || new TextEncoder().encode(cdxml).length <= MOST_UNPACKED;
@@ -191,28 +192,47 @@ export function drawingInSvg(svg: string): string | null {
 // ---------------------------------------------------------------- PDF
 
 /**
- * The latest CDXML file attached to a PDF (ours, or one another program attached), or null:
- * the one furthest into the file, as a PDF saved again incrementally appends a replaced one.
- * (One removed in an incremental save is not given: the newest catalog found, which names none,
- * ends the search; see catalogHasNoAttachments. The cross-reference chain itself isn't followed.) Reads
- * the embedded file streams (ISO 32000-1, 7.11.4) directly: stream objects are never inside object
- * streams, so this finds them in files other programs saved again, unless the file is encrypted.
+ * The latest CDXML file attached to a PDF (ours, or one another program attached), or null: the one
+ * furthest into the file, as a PDF saved again incrementally appends a replaced one. When the PDF's
+ * cross-reference chain and catalog can be read (pdf-attached.ts), only the files the current
+ * catalog lists are tried, so one removed in a later incremental save is not read. Otherwise (a
+ * damaged file) the embedded file streams (ISO 32000-1, 7.11.4) are looked for in its bytes: stream
+ * objects are never inside object streams, so this finds them in files other programs saved again,
+ * unless the file is encrypted. Only a stream whose start reads as CDXML is unpacked whole, and only
+ * a few of those that fail; whatever the file holds, this gives a drawing or null, never an error.
+ * (When the catalog can't be followed, a newest catalog that names no file still ends the search:
+ * catalogHasNoAttachments.)
  */
 export function drawingInPdf(pdf: Uint8Array): string | null {
+  try {
+    return pdfDrawing(pdf);
+  } catch {
+    // (whatever a damaged or hostile file brings about, it gives no drawing rather than an error)
+    return null;
+  }
+}
+
+function pdfDrawing(pdf: Uint8Array): string | null {
   if (!isPdf(pdf)) return null;
   // (a PDF over 256 MB is a scan or a book, not a drawing exported from here)
   if (pdf.length > 256 * 1024 * 1024) return null;
   // (Latin-1, one character for each byte, so places in the text are places in the file)
   const text = new TextDecoder('latin1').decode(pdf);
   if (/\/Encrypt\b/.test(text.slice(Math.max(0, text.length - 4096)))) return null;
-  // an attachment removed by a later save: the latest catalog has none, so none of the older ones count
-  if (catalogHasNoAttachments(text)) return null;
-  // where the attached files' streams start: objects marked /Type /EmbeddedFile, then the objects
+  // (streams that start as CDXML but can't be unpacked whole, damaged or larger than a drawing may
+  // be, each cost up to MOST_UNPACKED: after a few, no more are tried)
+  const failed = { left: MOST_FAILED };
+  // the files the current catalog lists, when it can be read; else (a damaged file) its bytes are
+  // looked through: where the attached files' streams start: objects marked /Type /EmbeddedFile, then the objects
   // the file specifications' /EF entries name (/Type is optional on the stream, ISO 32000-1 table 44)
-  const starts: number[] = [];
+  const listed = pdfAttachments(pdf, text);
+  // (an attachment removed by a later save: when the chain can't be followed, the latest catalog
+  // found that names none means none of the older ones count)
+  if (!listed && catalogHasNoAttachments(text)) return null;
+  const starts: number[] = listed ?? [];
   // (from the end: a PDF saved again incrementally appends a changed attachment after the old one,
   // and the candidates are capped, so the latest must be among those looked at)
-  for (let i = text.lastIndexOf('/EmbeddedFile'), k = 0; i >= 0 && k < MOST_CANDIDATES * 4; i = i > 0 ? text.lastIndexOf('/EmbeddedFile', i - 1) : -1, k++) {
+  for (let i = listed ? -1 : text.lastIndexOf('/EmbeddedFile'), k = 0; i >= 0 && k < MOST_CANDIDATES * 4; i = i > 0 ? text.lastIndexOf('/EmbeddedFile', i - 1) : -1, k++) {
     // (not /EmbeddedFiles, the name tree in the catalog)
     if (/[A-Za-z0-9]/.test(text[i + 13] ?? '')) continue;
     // (" obj" looked for only just before the name)
@@ -224,8 +244,8 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
   // (the objects named, then where each is defined, found in one pass: a reference is then looked
   // up, not searched for)
   const wanted: string[] = [];
-  for (let m = ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) wanted.push(`${Number(m[1])} ${Number(m[2])}`);
-  if (wanted.length) {
+  for (let m = listed ? null : ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) wanted.push(`${Number(m[1])} ${Number(m[2])}`);
+  if (wanted.length && !listed) {
     const objects = objectsIn(text, new Set(wanted));
     for (const key of new Set(wanted)) starts.push(...objects.get(key) ?? []);
   }
@@ -234,11 +254,18 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
   const all = [...new Set(starts)].sort((a, b) => b - a);
   const tried = all.length <= MOST_CANDIDATES + EARLIEST ? all : [...all.slice(0, MOST_CANDIDATES), ...all.slice(-EARLIEST)];
   for (const objAt of tried) {
-    const t = streamText(pdf, text, objAt);
+    if (!failed.left) break;
+    const t = streamText(pdf, text, objAt, failed);
     if (t && looksLikeCdxml(t)) return t;
   }
   return null;
 }
+
+/** How much of a stream is unpacked first, to tell whether it is CDXML; and how much when that is all prolog (a prolog this long included). */
+const FIRST_HEAD = 64 * 1024;
+const HEAD = 1024 * 1024;
+/** How many streams that start as CDXML may fail to unpack whole before no more are tried. */
+const MOST_FAILED = 4;
 
 /**
  * Whether the file's latest catalog (the last /Root named, as its latest definition) shows that no
@@ -335,7 +362,7 @@ function objectsIn(text: string, wanted: Set<string>): Map<string, number[]> {
 }
 
 /** The stream of the object starting at `objAt` (at its " obj"), unpacked, as text; null when it has none or can't be read. */
-function streamText(pdf: Uint8Array, text: string, objAt: number): string | null {
+function streamText(pdf: Uint8Array, text: string, objAt: number, failed: { left: number }): string | null {
   // (the keyword after the dictionary's closing >>, not the word "stream" inside a name or a string in it)
   // (looked for in the window only, not on to the end of a big file)
   const found = />>\s*stream(?:\r\n|\n|\r)/.exec(text.slice(objAt, objAt + WINDOW + 32));
@@ -352,7 +379,19 @@ function streamText(pdf: Uint8Array, text: string, objAt: number): string | null
   const raw = pdf.subarray(dataAt, endAt);
   const filter = /\/Filter\s*(\[\s*)?\/(\w+)/.exec(dict)?.[2];
   if (filter && filter !== 'FlateDecode') return null;
-  const bytes = filter ? unzlibCapped(raw) : raw.length <= MOST_UNPACKED ? raw : null;
+  // (only a stream that starts as CDXML is unpacked whole: others, however large, cost a little)
+  // (64 KB first; up to HEAD when that much is still prolog: <?xml…?>, a comment or a DOCTYPE)
+  const headOf = (n: number) => (filter ? inflateHead(raw, n) : raw.subarray(0, n));
+  let head = headOf(FIRST_HEAD);
+  if (!head) return null;
+  let start = new TextDecoder().decode(head);
+  if (!looksLikeCdxml(start) && head.length >= FIRST_HEAD && /^\s*<[?!]/.test(start.slice(0, 256))) {
+    head = headOf(HEAD);
+    start = head ? new TextDecoder().decode(head) : '';
+  }
+  if (!looksLikeCdxml(start)) return null;
+  const bytes = filter ? inflateCapped(raw) : raw.length <= MOST_UNPACKED ? raw : null;
+  if (!bytes) failed.left--;
   return bytes ? new TextDecoder().decode(bytes) : null;
 }
 
