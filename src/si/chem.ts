@@ -325,7 +325,10 @@ export interface Adduct {
 export const ADDUCT_ABBREVIATIONS: Record<string, string> = {
   OTf: 'CF3SO3', TfO: 'CF3SO3', OTs: 'C7H7SO3', TsO: 'C7H7SO3', OMs: 'CH3SO3', MsO: 'CH3SO3',
   NTf2: 'C2F6NO4S2', Tf2N: 'C2F6NO4S2', OAc: 'C2H3O2', AcO: 'C2H3O2', TFA: 'C2F3O2',
-  BArF: 'C32H12BF24', BPh4: 'C24H20B',
+  BArF: 'C32H12BF24', BPh4: 'C24H20B', OTF: 'CF3SO3', OTS: 'C7H7SO3', OMS: 'CH3SO3', BARF: 'C32H12BF24',
+  // (their acids, never H + O + Ts: kept in step with the Analysis panel's, src/chem/hrms.ts)
+  TfOH: 'CHF3O3S', HOTf: 'CHF3O3S', TsOH: 'C7H8O3S', HOTs: 'C7H8O3S', MsOH: 'CH4O3S', HOMs: 'CH4O3S',
+  HNTf2: 'C2HF6NO4S2', AcOH: 'C2H4O2', HOAc: 'C2H4O2',
 };
 
 const ADDUCT = /^\[(\d*)M((?:[+\-−][^+\-−\]]+)*)\](\d*)([+\-−])([•·.]?)$/;
