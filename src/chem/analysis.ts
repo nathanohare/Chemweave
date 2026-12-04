@@ -11,11 +11,11 @@
 //   an average error of about 13 K for Tb and 23 K for Tm, worse for large molecules), so the
 //   panel calls these estimates.
 
-import { ALIASES, ELECTRON, type Adduct } from './hrms';
+import { ELECTRON, unalias, type Adduct } from './hrms';
 
 /** Element counts of a neutral formula such as C9H8O4, CH2Cl2, C2H5D or an adduct's NH4. */
 export function formulaCounts(formula: string): Map<string, number> | null {
-  const f = ALIASES[formula] ?? formula;
+  const f = unalias(formula);
   const counts = new Map<string, number>();
   // an element, or one labeled with its mass number: [13C]
   const re = /(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g;

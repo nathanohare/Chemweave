@@ -9,6 +9,7 @@
 // lines, arrows and tables. What has no place here yet (charts, rotated things) is noted in
 // warnings, never refused.
 
+import { MOST_UNPACKED } from './inflate-capped';
 import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture } from './ole-kept';
 import type { Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
@@ -24,7 +25,7 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, emuOf, bytesHash } from './ooxml';
+import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, emuOf, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
@@ -37,14 +38,14 @@ import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
 import { dataUrl, imageSize } from '../render/images';
 import { knownShape, tidyFx } from '../render/picture-fx';
-import { applyColorMods, dmlFraction, hslHex, linearHex } from './dml-color';
+import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
 import { readPictureFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { readFill, readOneFill, type FillContext } from './pptx-background';
 import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
-import { ommlToTex, toOmml } from '../document/math';
+import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
 import { cleanDiagram, textFromShapes } from '../design/diagrams';
@@ -198,6 +199,27 @@ function hexToRgb(h: string): [number, number, number] {
 }
 const rgbHex = (r: number, g: number, b: number) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 
+/**
+ * Elements as the program that reads them shows them, with each mc:AlternateContent (markup
+ * compatibility, ECMA-376 part 3) replaced by what it chooses: the choice that holds an equation
+ * (a14:m), else the fallback, else the first choice. PowerPoint wraps a paragraph with an equation
+ * in one (and so can a run's place in a paragraph).
+ */
+function unwrapAlt(list: Element[], depth = 0): Element[] {
+  const out: Element[] = [];
+  for (const k of list) {
+    if (k.localName !== 'AlternateContent' || depth > 8) { out.push(k); continue; }
+    const choices = kids(k, 'Choice');
+    const fb = kids(k, 'Fallback')[0];
+    const branch = choices.find((c) => c.getElementsByTagNameNS(NS_A14, 'm').length) ?? (fb && kids(fb).length ? fb : choices[0]);
+    out.push(...unwrapAlt(kids(branch), depth + 1));
+  }
+  return out;
+}
+
+/** A text body's paragraphs, those inside an mc:AlternateContent too. */
+const paragraphsOf = (body: Element | null): Element[] => unwrapAlt(kids(body)).filter((k) => k.localName === 'p');
+
 /** The colour in a fill or colour element (srgbClr, schemeClr…, with its changes: lighter, darker, more saturated…). */
 function colorIn(el: Element | null, theme: Theme, clrMap: Record<string, string>, ph: string | null = null): string | null {
   if (!el) return null;
@@ -208,7 +230,7 @@ function colorIn(el: Element | null, theme: Theme, clrMap: Record<string, string
   switch (c.localName) {
     case 'srgbClr': hex = v; break;
     // (phClr: the colour a theme's fill style is used with)
-    case 'schemeClr': hex = v === 'phClr' ? ph : theme.colors[clrMap[v] ?? v] ?? null; break;
+    case 'schemeClr': hex = v === 'phClr' ? ph : themeColorHex(theme.colors, v, clrMap); break;
     case 'prstClr': hex = PRESET[v] ?? '000000'; break;
     case 'sysClr': hex = c.getAttribute('lastClr') ?? (v === 'window' ? 'FFFFFF' : '000000'); break;
     case 'scrgbClr': hex = linearHex(dmlFraction(c.getAttribute('r')), dmlFraction(c.getAttribute('g')), dmlFraction(c.getAttribute('b'))); break;
@@ -563,9 +585,11 @@ class Reader {
     this.masterClrMap = { ...USUAL_CLRMAP, ...t.clrMap };
     this.clrMap = { ...this.masterClrMap };
     this.otherTheme = true;
+    this.slideMaster = this.part(mp);
     try {
       return read();
     } finally {
+      this.slideMaster = null;
       this.theme = was.theme;
       this.themeFills = was.fills;
       this.themePath = was.path;
@@ -575,8 +599,17 @@ class Reader {
     }
   }
 
+  /** While a table cell's text is read (an equation in it comes in as text). */
+  private inCell = false;
+
   /** While a slide on another master's layout is read (its theme colors aren't the deck theme's). */
   private otherTheme = false;
+
+  /** The master of the slide being read when that isn't the deck's (its placeholders and text styles are that master's). */
+  private slideMaster: Part | null = null;
+
+  /** The master whose placeholders and text styles the slide being read inherits. */
+  private get styleMaster(): Part { return this.slideMaster ?? this.master; }
 
   private color(el: Element | null, ph: Element | null = null): string | null {
     const p = ph ? colorIn(ph, this.theme, this.clrMap)?.slice(1) ?? null : null;
@@ -666,12 +699,12 @@ class Reader {
   }
 
   /** The master's fonts, title and text sizes and colors, and background color, as PowerPoint has them. */
-  private masterLook(): MasterPrint {
-    const tx = kid(this.master.doc.documentElement, 'txStyles');
+  private masterLook(part: Part = this.master): MasterPrint {
+    const tx = kid(part.doc.documentElement, 'txStyles');
     const title = lvlOf(kid(tx, 'titleStyle'), 0), body = lvlOf(kid(tx, 'bodyStyle'), 0);
     const tR = kid(title, 'defRPr'), bR = kid(body, 'defRPr');
     const size = (r: Element | null) => (r?.getAttribute('sz') ? Number(r.getAttribute('sz')) / 100 : undefined);
-    const bg = this.background(this.master);
+    const bg = this.background(part);
     return {
       titleFont: this.font(kid(tR, 'latin')?.getAttribute('typeface') ?? null, true),
       bodyFont: this.font(kid(bR, 'latin')?.getAttribute('typeface') ?? null, false),
@@ -744,7 +777,7 @@ class Reader {
 
   /** The text of a shape as plain text (paragraphs on lines of their own). */
   private plain(sp: Element): string {
-    return kids(kid(sp, 'txBody'), 'p').map((p) => kids(p).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br').map((k) => (k.localName === 'br' ? '\n' : kid(k, 't')?.textContent ?? '')).join('')).join('\n');
+    return paragraphsOf(kid(sp, 'txBody')).map((p) => unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br').map((k) => (k.localName === 'br' ? '\n' : kid(k, 't')?.textContent ?? '')).join('')).join('\n');
   }
 
   // ---------------------------------------------------------------- the template's artwork
@@ -1138,6 +1171,17 @@ class Reader {
         captions: new Set([...p.sel.captions].filter((id) => doc.captions.has(id))), arrows: new Set([...p.sel.arrows].filter((id) => doc.arrows.has(id))), shapes: new Set([...p.sel.shapes].filter((id) => doc.shapes.has(id))),
       };
       const got = picturePrint(doc, sel);
+      // the same print for pictures that differ (the same structure drawn twice, each with its own
+      // picture): which one a structure of that print had can't be told, so none is kept for it
+      // and every such structure is drawn afresh, never with another one's picture
+      const was = this.picKept.get(got.print);
+      if (this.picAmbiguous.has(got.print)) continue;
+      // (the SVG holds where the structure stood, so only the PNG and the size tell pictures apart)
+      if (was && (!sameBytes(was.png, p.png) || Math.abs((was.frame.x2 - was.frame.x1) - (p.frame.x2 - p.frame.x1)) > 1e-6 || Math.abs((was.frame.y2 - was.frame.y1) - (p.frame.y2 - p.frame.y1)) > 1e-6)) {
+        this.picKept.delete(got.print);
+        this.picAmbiguous.add(got.print);
+        continue;
+      }
       this.picKept.set(got.print, { svg: p.svg, png: p.png, x: got.x, y: got.y, frame: p.frame });
     }
     // (with the slide read, its things' ids for good: those saved, then new ones)
@@ -1427,7 +1471,11 @@ class Reader {
   private equation(s: Part, layout: Part | null, sp: Element, t: Xf, doc: Doc): boolean {
     // (every equation in the box: PowerPoint puts one in each paragraph that has one; coordinators #234)
     const all = Array.from(sp.getElementsByTagNameNS(NS_A14, 'm'));
-    const frame = boxOf(kid(sp, 'spPr', 'xfrm'), t);
+    // (a placeholder with no place of its own has its layout's or master's, as shape() gives it)
+    const own = kid(sp, 'spPr', 'xfrm');
+    const ph = phOf(sp);
+    const xfrm = own ?? (ph ? this.inherited(layout, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null : null);
+    const frame = boxOf(xfrm, own ? t : IDENTITY);
     if (!frame) return false;
     const eqs = all.map((m) => ({ m, tex: Array.from(m.getElementsByTagNameNS(NS_M, 'oMath')).map((x) => ommlToTex(x)).join(' \\quad ') })).filter((e) => e.tex.trim());
     if (!eqs.length) return false;
@@ -1446,8 +1494,9 @@ class Reader {
       const math: ShapeMath = {
         tex: same ? ours!.tex : fromFile,
         size: same ? ours!.size : sz > 0 ? sz / 100 : 18,
-        color: this.color(kid(rPr, 'solidFill')) ?? ours?.color ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
-        font: ours?.font ?? this.masterOut.bodyFont,
+        // (a slide on another master: that master's text color and font)
+        color: this.color(kid(rPr, 'solidFill')) ?? ours?.color ?? (this.slideMaster && this.masterLook(this.slideMaster).textColor) ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
+        font: ours?.font ?? (this.slideMaster && this.masterLook(this.slideMaster).bodyFont) ?? this.masterOut.bodyFont,
       };
       const nat = shapeMathSize(math, arialMeasure);
       const k = sz > 0 ? sz / 100 / math.size : 1;
@@ -1620,7 +1669,7 @@ class Reader {
       if (!placed) return false;
       const made = mergeDrawing(doc, src, placed, true);
       // (kept as the file had it when saved here: its things get the ids they had)
-      const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds]) : null;
+      const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
     }
     const mark = { id: ++this.oleCount, prog };
@@ -1642,6 +1691,8 @@ class Reader {
   private oleCount = 0;
   private oleKept = new Map<number, KeptOle>();
   private picKept = new Map<string, KeptPicture>();
+  /** Prints that more than one different picture was saved with (picKept holds none of them). */
+  private picAmbiguous = new Set<string>();
   /** This slide's structure pictures to keep, with what came from each (printed once the slide is read). */
   private picPending: { sel: Selection; svg: Uint8Array; png: Uint8Array; frame: Rect }[] = [];
   /** Structures brought back from inside their pictures, the file's tags being gone. */
@@ -1675,7 +1726,11 @@ class Reader {
     const path = ref ? this.r.rels(s.path).get(rAttr(ref, 'id') ?? '')?.target : undefined;
     if (!box || !path) return;
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
-    const got = readChart(this.r, path, w, h, this.theme.colors);
+    // (only the color map this slide or its layout overrides the master's with: the master's own is the theme's usual mapping, which a chart's text and background are shown through)
+    const lp = this.r.relOfType(s.path, REL.slideLayout);
+    const layout = this.part(lp);
+    const ovr = { ...((layout && this.overrideOf(layout)) ?? {}), ...(this.overrideOf(s) ?? {}) };
+    const got = readChart(this.r, path, w, h, this.theme.colors, Object.keys(ovr).length ? ovr : undefined);
     if (!got) { this.warnings.add('Some charts could not be read and were left out.'); return; }
     let kept: (ChartBox & { pr?: unknown }) | null = null;
     try {
@@ -1687,7 +1742,7 @@ class Reader {
     const ours = kept?.chart && Array.isArray(kept.cells) && sameBoxData(kept, got.box) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
     const chosen = sizedBox(ours ? freshBox(kept!) : got.box, w, h);
     // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)
-    if (ours) rethemed(chosen.chart, this.theme.colors);
+    if (ours) rethemed(chosen.chart, this.theme.colors, got.clrMap);
     if (chosen === got.box && got.partial) this.warnings.add('Some charts mix chart types (a line over columns, a second axis): they show as one type.');
     const alt = kid(el, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
     doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: chartBoxPng(chosen, w, h), px: { w: chosen.chart.w, h: chosen.chart.h }, chart: chosen, ...(alt ? { alt } : {}) });
@@ -2004,6 +2059,8 @@ class Reader {
 
   /** A structure or scheme saved here: its drawing, moved and sized as the picture now is. */
   private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, record = false): boolean {
+    // (kept text is held to the cap packed data has)
+    if (cdxml.length > MOST_UNPACKED) return false;
     let src: Doc, fileIds: Map<string, { kind: RefKind; id: number }>;
     try {
       ({ doc: src, fileIds } = readCdxml(cdxml));
@@ -2091,7 +2148,7 @@ class Reader {
     const l = match(layout?.tree ?? null, true) ?? match(layout?.tree ?? null, false);
     if (l) out.push(l);
     const lp = l ? phOf(l)! : ph;
-    const m = kids(this.master.tree, 'sp').find((sp) => {
+    const m = kids(this.styleMaster.tree, 'sp').find((sp) => {
       const p = phOf(sp);
       return !!p && (isTitle(lp.type) ? isTitle(p.type) : SKIP_PH.has(lp.type) ? p.type === lp.type : p.type === 'body');
     });
@@ -2552,7 +2609,9 @@ class Reader {
         // (a cell covered by a joined one shows none of its own lines)
         if (!tc || tc.getAttribute('hMerge') === '1' || tc.getAttribute('vMerge') === '1') { bs.push({ left: 0, top: 0, bottom: 0, right: 0 }); row.push({ runs: [] }); covered.add(`${rows.length},${c}`); continue; }
         bs.push({ left: width(tcPr, 'lnL'), top: width(tcPr, 'lnT'), bottom: width(tcPr, 'lnB'), right: width(tcPr, 'lnR') });
-        const cap = this.text(tc, { x1: 0, y1: 0, x2: cols[c], y2: 100 }, null, []);
+        this.inCell = true;
+        let cap: ReturnType<Reader['text']>;
+        try { cap = this.text(tc, { x1: 0, y1: 0, x2: cols[c], y2: 100 }, null, []); } finally { this.inCell = false; }
         const cell: TableCell = { runs: cap?.runs ?? [] };
         const down = Number(tc.getAttribute('rowSpan') ?? 1);
         if (down > 1) cell.rowSpan = down;
@@ -2620,7 +2679,7 @@ class Reader {
     }
     // what was saved here, when the table still has its rows and columns (and its text, for its formatting)
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
-    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown } | null = null;
+    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown; nm?: unknown } | null = null;
     try { saved = tags[TAG.table] ? JSON.parse(tags[TAG.table]) : null; } catch { saved = null; }
     // (JSON that isn't a table of ours is no table of ours)
     if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
@@ -2636,7 +2695,8 @@ class Reader {
     // nameNew has looked for what the element made: coordinators #231)
     const cNvPr = kid(el, 'nvGraphicFramePr', 'cNvPr');
     const name = cNvPr?.getAttribute('name')?.trim() ?? '';
-    const shown = { ...(name && !PPT_NAME.test(name) ? { name } : {}), ...(['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}) };
+    // (a name like PowerPoint's own that was given here, "Table 3", is kept in the tag: PowerPoint's own are not names)
+    const shown = { ...(name && (!PPT_NAME.test(name) || saved?.nm === name) ? { name } : {}), ...(['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}) };
     // rows made taller or shorter in PowerPoint (a:tr h, a row's least height, 21.1.3.18): that
     // height, where the row was written at another (rh: each row's height as written, in EMU)
     // (a row without a height, or one of none, is as tall as its text; a difference of up to 2 pt
@@ -2835,7 +2895,7 @@ class Reader {
   private linkLook(click: Element | null, own: string | undefined): { underline: true; color: string } {
     const tx = click ? Array.from(click.getElementsByTagNameNS('*', 'hlinkClr')).some((e) => e.getAttribute('val') === 'tx') : false;
     if (tx && own) return { underline: true, color: own };
-    const hex = this.theme.colors[this.clrMap.hlink ?? 'hlink'];
+    const hex = themeColorHex(this.theme.colors, 'hlink', this.clrMap);
     return { underline: true, color: hex ? `#${hex}` : HLINK };
   }
 
@@ -3094,7 +3154,7 @@ class Reader {
   private text(sp: Element, box: Rect, ph: PhInfo | null, from: Element[]): Omit<Caption, 'id'> | null {
     const body = kid(sp, 'txBody');
     const title = !!ph && isTitle(ph.type);
-    const txStyles = kid(this.master.doc.documentElement, 'txStyles');
+    const txStyles = kid(this.styleMaster.doc.documentElement, 'txStyles');
     const chain: Chain = [kid(body, 'lstStyle'), ...from.map((e) => kid(e, 'txBody', 'lstStyle'))];
     // (the shape's own part of the chain, and its style's text color and font: not a placeholder's)
     const ownChain = chain.slice();
@@ -3113,7 +3173,7 @@ class Reader {
     const runs: TextRun[] = [];
     const paras: ParaStyle[] = [];
     let lineSpacing: number | undefined, lineHeight: number | undefined;
-    const ps = kids(body, 'p');
+    const ps = paragraphsOf(body);
     const mathAt: { at: number; i: number }[] = [];
     ps.forEach((p, pi) => {
       const pPr = kid(p, 'pPr');
@@ -3166,9 +3226,11 @@ class Reader {
       const kept = readParaKept(pPr, !!list);
       if (kept) para.ppx = JSON.stringify(kept);
       // our lists put the marker one step in per level; anything further in is extra indent
-      const pieces = kids(p).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br' || (k.localName === 'm' && k.namespaceURI === NS_A14 && !!this.inlineMath));
+      const pieces = unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br' || (k.localName === 'm' && k.namespaceURI === NS_A14));
       const firstSize = (() => {
-        const rPr = kid(pieces.find((k) => k.localName !== 'br'), 'rPr');
+        const first = pieces.find((k) => k.localName !== 'br');
+        // (an equation's size is its own runs')
+        const rPr = first?.localName === 'm' ? first.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(first, 'rPr');
         const v = inherit(rPr, chain, lvl, (e) => e.getAttribute('sz'), true) ?? kid(p, 'endParaRPr')?.getAttribute('sz') ?? null;
         return (v ? Number(v) / 100 : 18) * scale;
       })();
@@ -3191,7 +3253,11 @@ class Reader {
           paras.push(list ? { ...para, cont: true } : { ...para });
           continue;
         }
-        if (k.localName === 'm') {
+        // an equation in text that isn't placed as one (a table cell's) comes in as its text, as Word's reader does
+        const mathTex = k.localName === 'm' && !this.inlineMath ? Array.from(k.getElementsByTagNameNS(NS_M, 'oMath')).map((x) => ommlToTex(x)).join(' ') : null;
+        if (mathTex !== null && !mathTex.trim()) continue;
+        if (mathTex !== null) this.warnings.add(this.inCell ? 'Equations in PowerPoint table cells came in as plain text.' : 'Some equations in PowerPoint text came in as plain text.');
+        if (k.localName === 'm' && mathTex === null) {
           // the equation's room: en spaces as wide as it (it is drawn over them)
           const size = Math.round(firstSize * 10) / 10;
           const i = this.inlineMath!.list.findIndex((e) => e.m === k);
@@ -3200,9 +3266,9 @@ class Reader {
           runs.push({ text: '\u2002'.repeat(Math.max(1, Math.ceil(this.inlineMath!.list[i].w / (size / 2)))), size });
           continue;
         }
-        const rPr = kid(k, 'rPr');
+        const rPr = mathTex !== null ? k.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(k, 'rPr');
         const get = (a: string) => inherit(rPr, chain, lvl, (e) => e.getAttribute(a), true);
-        const r: TextRun = { text: kid(k, 't')?.textContent ?? '' };
+        const r: TextRun = { text: mathTex !== null ? mathText(mathTex) : kid(k, 't')?.textContent ?? '' };
         // a slide number or date field stays one (PowerPoint fills it in again)
         const ftype = k.localName === 'fld' ? k.getAttribute('type') ?? '' : '';
         if (/^(slidenum|datetime\d*)$/.test(ftype)) r.field = ftype;

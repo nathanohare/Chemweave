@@ -31,7 +31,7 @@ export async function writeDocumentFile(t: DocText, name: string, deps: DocxDeps
   const ext = extOf(name);
   const warn = (n: string) => { if (notes && !notes.includes(n)) notes.push(n); };
   if (ext === 'rtf') return writeRtf(t, { picture: deps.picture, pictureToPng: deps.pictureToPng, svgToPng: deps.svgToPng, cropPicture: deps.cropPicture, warn });
-  if (ext === 'odt') return writeOdt(t, { picture: deps.picture, cropPicture: deps.cropPicture, svgToPng: deps.svgToPng, warn });
+  if (ext === 'odt') return writeOdt(t, { picture: deps.picture, pictureToPng: deps.pictureToPng, cropPicture: deps.cropPicture, svgToPng: deps.svgToPng, warn });
   return (await import('./docx-write')).writeDocx(t, { ...deps, warn });
 }
 

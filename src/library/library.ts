@@ -117,7 +117,8 @@ const uniq = (xs: string[]): string[] => [...new Set(xs)];
 
 /** A new id starting with `prefix` that none of `taken` has. */
 export function newId(prefix: string, taken: Iterable<string> = []): string {
-  const used = new Set(taken);
+  // (a Set given is used as it is, not copied: one id at a time for thousands of compounds)
+  const used = taken instanceof Set ? (taken as Set<string>) : new Set(taken);
   for (;;) {
     const id = `${prefix}-${Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0')}${Math.floor(Math.random() * 0x100).toString(16).padStart(2, '0')}`;
     if (!used.has(id)) return id;

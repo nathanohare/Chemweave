@@ -431,19 +431,25 @@ function formatDate(v: number, sec: Section): string {
   const Y = p.y, M = p.m - 1, D = p.d, wd = p.weekday;
   const h = Math.floor(p.secs / 3600), mi = Math.floor(p.secs / 60) % 60, s = p.secs % 60;
   const ampm = sec.parts.some((p) => p.k === 'code' && /AM\/PM|A\/P/i.test(p.s));
+  // each code part's pieces, and the letters of the whole section in order (an elapsed part's opening
+  // bracket left off), so m between h and s is minutes across quoted text too: h"h "mm"m" (coordinators #384)
+  const pieces = sec.parts.map((p) => (p.k !== 'lit' ? p.s.match(/AM\/PM|A\/P|\[[hms]+\]|y+|m+|d+|h+|s+|\.0+|[^ymdhs]/gi) ?? [] : []));
+  const letters: string[] = [];
+  const at = pieces.map((toks) => toks.map((x) => (/^\[?[a-z]/i.test(x) ? letters.push(x.toLowerCase().replace(/^\[/, '')) - 1 : -1)));
   let out = '';
-  for (const p of sec.parts) {
-    if (p.k === 'lit') { out += p.s; continue; }
-    const toks = p.s.match(/AM\/PM|A\/P|\[[hms]+\]|y+|m+|d+|h+|s+|\.0+|[^ymdhs]/gi) ?? [];
-    toks.forEach((t, i) => {
+  sec.parts.forEach((p, j) => {
+    if (p.k === 'lit') { out += p.s; return; }
+    pieces[j].forEach((t, i) => {
       const low = t.toLowerCase();
       // (an elapsed [h] or [s] beside m makes it minutes too: [h]:mm)
-      // (the letters of the code part before and after, an elapsed part's opening bracket left off)
-      const prev = toks.slice(0, i).reverse().find((x) => /^\[?[a-z]/i.test(x))?.toLowerCase().replace(/^\[/, '') ?? '';
-      const next = toks.slice(i + 1).find((x) => /^\[?[a-z]/i.test(x))?.toLowerCase().replace(/^\[/, '') ?? '';
+      // (the letters before and after in the section)
+      const n = at[j][i];
+      const prev = n > 0 ? letters[n - 1] : '';
+      const next = n >= 0 && n + 1 < letters.length ? letters[n + 1] : '';
       if (/^y+$/.test(low)) out += low.length <= 2 ? String(Y % 100).padStart(2, '0') : String(Y);
       else if (/^m+$/.test(low)) {
-        const minutes = prev.startsWith('h') || next.startsWith('s');
+        // (mmm and longer are always the month's name)
+        const minutes = low.length <= 2 && (prev.startsWith('h') || next.startsWith('s'));
         if (minutes) out += low.length >= 2 ? String(mi).padStart(2, '0') : String(mi);
         else out += low.length === 1 ? String(M + 1) : low.length === 2 ? String(M + 1).padStart(2, '0') : low.length === 3 ? MONTHS[M].slice(0, 3) : low.length === 5 ? MONTHS[M][0] : MONTHS[M];
       } else if (/^d+$/.test(low)) out += low.length === 1 ? String(D) : low.length === 2 ? String(D).padStart(2, '0') : low.length === 3 ? DAYS[wd].slice(0, 3) : DAYS[wd];
@@ -457,7 +463,7 @@ function formatDate(v: number, sec: Section): string {
       else if (/^\.0+$/.test(low)) out += (ms / 1000).toFixed(low.length - 1).slice(1);
       else out += t;
     });
-  }
+  });
   return out;
 }
 

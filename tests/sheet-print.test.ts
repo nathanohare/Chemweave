@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, XlsxPictures } from '../src/io/xlsx';
-import { paginate, PageSetup, headerRuns, readHeaderFooter, headerFooterText, codesToWords, wordsToCodes, withSetup, toggleBreak } from '../src/sheet/page-setup';
+import { paginate, shiftSetup, PageSetup, headerRuns, readHeaderFooter, headerFooterText, codesToWords, wordsToCodes, withSetup, toggleBreak } from '../src/sheet/page-setup';
 import { SheetObject, shapePath, newObjectId } from '../src/sheet/sheet-objects';
 import { readBlock, drawingColour } from '../src/io/xlsx-print';
 
@@ -25,6 +25,33 @@ const u8copy = (b: Uint8Array) => { const o = new Uint8Array(b.length); o.set(b)
 const sizes = (colW = 64, rowH = 20) => ({ colW: () => colW, rowH: () => rowH });
 
 describe('pagination', () => {
+  it('prints a whole-column or whole-row print area only as far as the sheet is in use (coordinators #375)', () => {
+    // $A:$F as Excel writes a whole-column print area; Excel prints only the rows in use
+    const used = { r1: 0, c1: 0, r2: 99, c2: 19 };
+    const cols = paginate({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, sizes(), used);
+    const block = paginate({ printArea: [{ r1: 0, c1: 0, r2: 99, c2: 5 }] }, sizes(), used);
+    expect(cols.pages.length).toBe(block.pages.length);
+    expect(Math.max(...cols.pages.map((p) => p.rows[1]))).toBe(99);
+    const rows = paginate({ printArea: [{ r1: 2, c1: 0, r2: 4, c2: 16383 }] }, sizes(), used);
+    expect(Math.max(...rows.pages.map((p) => p.cols[1]))).toBe(19);
+    // whole columns stay whole when rows are deleted or inserted, and never run past the sheet's end
+    for (const count of [-1, 3]) {
+      const moved = shiftSetup({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, 'row', 2, count);
+      expect(moved.printArea).toEqual([{ r1: 0, c1: 0, r2: 1048575, c2: 5 }]);
+      expect(paginate(moved, sizes(), used).pages.length).toBe(block.pages.length);
+    }
+    expect(shiftSetup({ printArea: [{ r1: 2, c1: 0, r2: 4, c2: 16383 }] }, 'col', 1, -2).printArea).toEqual([{ r1: 2, c1: 0, r2: 4, c2: 16383 }]);
+    // rows inserted above row 1 leave whole columns whole
+    expect(shiftSetup({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, 'row', 0, 1).printArea).toEqual([{ r1: 0, c1: 0, r2: 1048575, c2: 5 }]);
+    // a block that only ends on the last row moves up like any block when rows above it are deleted
+    expect(shiftSetup({ printArea: [{ r1: 1048570, c1: 0, r2: 1048575, c2: 5 }] }, 'row', 0, -10).printArea).toEqual([{ r1: 1048560, c1: 0, r2: 1048565, c2: 5 }]);
+    // a block pushed wholly off the sheet is dropped, one pushed partly off is cut at the sheet's end
+    expect(shiftSetup({ printArea: [{ r1: 0, c1: 16383, r2: 1048575, c2: 16383 }] }, 'col', 0, 1).printArea).toBeUndefined();
+    expect(shiftSetup({ printArea: [{ r1: 0, c1: 16380, r2: 9, c2: 16383 }] }, 'col', 0, 2).printArea).toEqual([{ r1: 0, c1: 16382, r2: 9, c2: 16383 }]);
+    // nothing in use: the area's first row or column only
+    expect(paginate({ printArea: [{ r1: 0, c1: 0, r2: 1048575, c2: 5 }] }, sizes(), null).pages.length).toBe(1);
+  });
+
   it('cuts pages down then across, with titles on every page and manual breaks', () => {
     // letter, 0.7 in side margins: 7.1 in = 511.2 pt = 681.6 px across; 9.5 in = 684 pt = 912 px down
     const used = { r1: 0, c1: 0, r2: 99, c2: 19 };

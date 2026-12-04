@@ -294,6 +294,21 @@ export function adductText(raw: string): string {
   return '[' + inner.replaceAll('-', '−') + t.slice(close);
 }
 
+const SUP_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/**
+ * Superscript mass numbers directly before an element symbol in a formula the reader is already
+ * taking ("C5H6¹⁵N", "C¹³CH5O2") as the bracketed labels the rest of the program uses
+ * ("C5H6[15N]"). A mass number that is no isotope of the element, or a symbol running on into
+ * lowercase letters (a word), is left as it is.
+ */
+export function labelsFromSuperscripts(f: string): string {
+  return f.replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})([A-Z][a-z]?)(?![a-z])/g, (all, mass: string, sym: string) => {
+    const n = [...mass].map((c) => SUP_DIGITS.indexOf(c)).join('');
+    try { chem.labeledFormula(`[${n}${sym}]`); } catch { return all; }
+    return `[${n}${sym}]`;
+  });
+}
+
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed] from an HRMS sentence. */
 export function parseHrms(text: string): [Values, string, string] {
   const value: Values = {};
@@ -312,9 +327,10 @@ export function parseHrms(text: string): [Values, string, string] {
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
   // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off)
-  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9])*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
+  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
   if (c) {
-    const f = (c.group('f') ?? '').replace(/\s/g, '').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    f = labelsFromSuperscripts(f);
     if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && /\d/.test(f.replace(/\[\d+/g, '['))) formula = f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
@@ -485,8 +501,9 @@ export function parseRotation(text: string): Values {
 
 export function parseEa(text: string): Values {
   const value: Values = {};
-  const f = search(rx('calc(?:ulate)?d\\.?\\s*(?:for\\s*)?(?P<f>[A-Z][A-Za-z0-9·•.]*)\\s*[:;,]?', 'i'), text);
-  if (f && /\d/.test(f.group('f')!)) value.formula = rstrip(f.group('f')!, ':;,.');
+  const f = search(rx('calc(?:ulate)?d\\.?\\s*(?:for\\s*)?(?P<f>[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*)\\s*[:;,]?', 'i'), text);
+  const typed = f ? labelsFromSuperscripts(f.group('f')!) : '';
+  if (f && /\d/.test(typed)) value.formula = rstrip(typed, ':;,.');
   const calcd = search(rx('calc(?:ulate)?d[^:]*?:?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
   const found = search(rx('found\\s*[:]?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
   if (calcd) value.calcd = strip(calcd.group('v')!, ' ;,.');

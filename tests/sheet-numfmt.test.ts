@@ -225,6 +225,21 @@ describe('fractions and times with tenths', () => {
     // (a date's digits after its / stay the date's)
     expect(show(45000, 'm/d/1900')).toBe('3/15/1900');
   });
+  it('shows minutes for m after h with quoted text between (coordinators #384)', () => {
+    // 6:50 as [h]"h "mm"m" shows 6h 50m: the duration format given in Microsoft Q&A 5658300,
+    // https://learn.microsoft.com/en-us/answers/questions/5658300 ; m right after h (or right before s)
+    // is minutes (ECMA-376 Part 1, 18.8.31 numFmts), the quoted text being no code
+    expect(show(6 / 24 + 50 / 1440, '[h]"h "mm"m"')).toBe('6h 50m');
+    expect(show(6 / 24 + 50 / 1440, 'h"h "mm"m"')).toBe('6h 50m');
+    expect(show(2.5 / 24, 'h" hours "m" minutes"')).toBe('2 hours 30 minutes');
+    expect(show(50 / 1440 + 15 / 86400, 'mm" min "ss" s"')).toBe('50 min 15 s');
+    // (a date's month stays the month; mmm, mmmm and mmmmm are the month's name even after h, as in
+    // Microsoft's "Review guidelines for customizing a number format": only m and mm become minutes)
+    expect(show(45000, 'd" "mmm" "yyyy')).toBe('15 Mar 2023');
+    expect(show(45000 + 6 / 24 + 50 / 1440, 'hh"h "mmmm')).toBe('06h March');
+    expect(show(45000 + 6 / 24 + 50 / 1440, 'h" hrs on "mmm d')).toBe('6 hrs on Mar 15');
+    expect(show(45000 + 6 / 24 + 50 / 1440, 'h:mmm')).toBe('6:Mar');
+  });
   it('leaves fractions and times as they are on More or Fewer Decimals, and names them', () => {
     expect(changeDecimals('# ?/?', 1)).toBe('# ?/?');
     expect(changeDecimals('mm:ss.0', 1)).toBe('mm:ss.0');

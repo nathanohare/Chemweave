@@ -5,7 +5,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 
-const KEYS = ['list', 'level', 'cont', 'soft', 'align', 'rtl', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'pageBreak', 'colBreak', 'firstLine', 'line', 'keepNext', 'keepLines', 'clear', 'frame', 'noWidow', 'indentRight', 'linePt', 'lineRule', 'section', 'noLineNumbers', 'noHyphen', 'marks', 'tabs', 'scheme', 'bullet', 'numType', 'startAt', 'numLook', 'border', 'shade', 'xe', 'ta', 'cc', 'ppx', 'wpx'] as const;
+const KEYS = ['list', 'level', 'cont', 'soft', 'align', 'rtl', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'pageBreak', 'colBreak', 'firstLine', 'line', 'keepNext', 'keepLines', 'clear', 'frame', 'noWidow', 'indentRight', 'linePt', 'lineRule', 'section', 'noLineNumbers', 'noHyphen', 'marks', 'tabs', 'scheme', 'bullet', 'numType', 'startAt', 'restart', 'numLook', 'border', 'shade', 'xe', 'ta', 'cc', 'ppx', 'wpx'] as const;
 
 /** A paragraph style with nothing unset or zero, so two styles compare simply. */
 export function cleanPara(p: ParaStyle | undefined): ParaStyle {
@@ -13,13 +13,14 @@ export function cleanPara(p: ParaStyle | undefined): ParaStyle {
   if (!p) return o;
   for (const k of KEYS) {
     const v = p[k];
-    if (v === undefined || v === null || v === false || v === 0 || v === '') continue;
+    // (a list can start at 0: its startAt is kept)
+    if (v === undefined || v === null || v === false || (v === 0 && k !== 'startAt') || v === '') continue;
     if (Array.isArray(v) && !v.length) continue;
     o[k] = v;
   }
   // a level or a continuation means nothing outside a list
-  if (!o.list) { delete o.level; delete o.cont; delete o.scheme; delete o.bullet; delete o.numType; delete o.startAt; delete o.numLook; }
-  else if (o.list === 'bullet') { delete o.scheme; delete o.numType; delete o.startAt; delete o.numLook; }
+  if (!o.list) { delete o.level; delete o.cont; delete o.scheme; delete o.bullet; delete o.numType; delete o.startAt; delete o.restart; delete o.numLook; }
+  else if (o.list === 'bullet') { delete o.scheme; delete o.numType; delete o.startAt; delete o.restart; delete o.numLook; }
   else delete o.bullet;
   return o as ParaStyle;
 }
@@ -245,7 +246,9 @@ export function formatNumber(n: number, fmt: NumFormat): string {
 export function schemeLabel(scheme: ListScheme, level: number, counts: number[]): string {
   return scheme.levels[level].text.replace(/%(\d)/g, (_, d: string) => {
     const k = Number(d) - 1;
-    return formatNumber(Math.max(1, counts[k] ?? 1), scheme.levels[k]?.fmt ?? 'decimal');
+    // (a decimal count can be 0, a list that starts there; letters and Roman numerals begin at 1)
+    const fmt = scheme.levels[k]?.fmt ?? 'decimal';
+    return formatNumber(Math.max(fmt === 'decimal' ? 0 : 1, counts[k] ?? 1), fmt);
   });
 }
 
@@ -308,8 +311,10 @@ export class ListCounter {
     const level = Math.max(0, Math.min(8, p.level ?? 0));
     if (p.cont) return { marker: null, start: false };
     const kind = p.list === 'number' ? `n${p.scheme ?? ''}${p.numType ?? ''}` : 'b';
-    if (kinds[level] !== kind) counts[level] = p.list === 'number' && p.startAt && p.startAt > 1 ? p.startAt - 1 : 0;
-    else if (p.list === 'number' && p.startAt && p.startAt >= 1 && p.startAt !== ats[level]) counts[level] = p.startAt - 1;
+    // (a start from 0 up; restart: the numbering starts again here even at the start the item before had)
+    const at = p.list === 'number' && p.startAt !== undefined && p.startAt >= 0 ? p.startAt : undefined;
+    if (kinds[level] !== kind) counts[level] = at !== undefined && at !== 1 ? at - 1 : 0;
+    else if (p.list === 'number' && (p.restart || (at !== undefined && at !== ats[level]))) counts[level] = (at ?? 1) - 1;
     kinds[level] = kind;
     ats[level] = p.startAt;
     counts[level] = (counts[level] ?? 0) + 1;
@@ -318,7 +323,7 @@ export class ListCounter {
     ats.length = level + 1;
     if (p.list === 'bullet') return { marker: p.bullet || BULLETS[level % BULLETS.length], start: false };
     const own = p.numType ? autoNumLabel(p.numType, counts[level]) : null;
-    return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (p.startAt && p.startAt > 1 ? p.startAt : 1), n: counts[level] };
+    return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (at !== undefined && at !== 1 ? at : 1), n: counts[level] };
   }
 }
 

@@ -1,0 +1,4 @@
+Fixed: Exports: the drawing kept inside a picture file (Export Picture, Export PDF, Copy as SVG, Batch Convert, and the picture in a copy for Word or a Slides file) now holds only what the picture shows, so hidden notes, shapes and diagram labels are left out. The drawing you edit again (Ctrl+C, Word objects, Slides files, SI table cells) still keeps them.
+Fixed: Export Picture and Export PDF: the drawing and picture are taken before the Save As window opens, and a PNG or TIFF is painted after it from that copy, so switching tabs while it is open no longer saves another tab's drawing.
+Fixed: Export PDF: a drawing with a cropped picture no longer keeps the drawing inside the PDF, as for the other pictures, so the cropped-away part is not in the file.
+Fixed: Copy and paste: pasting a picture with its drawing inside offers Insert as Picture, which takes back exactly the paste and places the picture where the drawing went.
