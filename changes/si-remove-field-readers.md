@@ -1,0 +1,1 @@
+Changed: SI Project: a field removed from a compound's page is now ignored everywhere else too: general procedure and reference uses, Dashboard columns and flag counts, the Canvas SI card, import of spectra and naming. Restoring a removed field's file from the Trash puts the field back.

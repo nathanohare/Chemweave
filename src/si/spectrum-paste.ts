@@ -5,7 +5,7 @@
 // "original" so it can be converted again later.
 
 import { SPECTRUM_TYPES, SPECTRUM_TYPE_LABELS, partText } from './fields';
-import { valuesOf, type Json, type SiCompound } from './project';
+import { offPage, valuesOf, type Json, type SiCompound } from './project';
 
 export type SpectrumType = (typeof SPECTRUM_TYPES)[number];
 
@@ -36,7 +36,8 @@ const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.
  */
 export function guessPastedType(c: SiCompound, fluorinated = false): SpectrumType {
   const v = valuesOf(c);
-  const reports = Array.isArray(v.nmr) ? v.nmr.filter(isObj) : [];
+  // (no reports of an NMR field taken off the page on purpose)
+  const reports = Array.isArray(v.nmr) && !offPage(c).has('nmr') ? v.nmr.filter(isObj) : [];
   const spectra = Array.isArray(v.spectra) ? v.spectra.filter(isObj) : [];
   const have = new Set(spectra.map((s) => partText(s.type)));
   const noneTyped = !reports.some((r) => partText(r.text).trim());
