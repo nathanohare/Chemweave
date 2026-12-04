@@ -29,7 +29,7 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
     },
     uses: () => citeCounts(file.t),
     useText: (n) => (n ? `cited ${times(n)}` : 'not cited'),
-    deleteNote: (n) => `${n === 1 ? 'a citation of it shows' : `${n} citations of them show`} [?] (or omits it), and the bibliography omits it.`,
+    deleteNote: (n) => `${n === 1 ? 'a citation of it shows [?] or is omitted' : `${n} citations of them show [?] or are omitted`}, and the bibliography omits it.`,
     warning: () => citationWarning(file.t),
     manager: {
       get: () => file.t.citeManager,

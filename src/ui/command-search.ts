@@ -45,6 +45,8 @@ const FORMER_NAMES: [RegExp, string][] = [
   [/^Flip Vertical/, 'flip top to bottom'],
   [/Preserve Stereochemistry/, 'keeping configuration'],
   [/^Rotate\b/, 'turn'],
+  // (the Edit menu and Arrange toolbox said "Rotate 90° Clockwise/Counterclockwise" until 2026-12)
+  [/^Rotate (Right|Left) 90°$/, 'clockwise counterclockwise'],
   [/3-D Rotation/, 'turn in 3-d'],
   [/Collapse/, 'fold'],
   [/^(Select|Deselect) All$/, 'tick all none'],

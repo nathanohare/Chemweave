@@ -9,7 +9,7 @@ import { Doc } from '../model';
 import { Master, SlideSize, LayoutId, layoutFrames, frameFields, textStyles, slideColours } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
 import { forgetTextWidths } from '../render/renderer';
-import { SLIDE_TEMPLATES, SlideTemplate, applyTemplate, themeFromMaster, newThemeId } from '../deck/templates';
+import { SLIDE_TEMPLATES, SlideTemplate, applyTemplate, themeFromMaster, newThemeId, templateName } from '../deck/templates';
 import { editTheme } from './theme-editor';
 
 export interface TemplateChoice {
@@ -25,6 +25,8 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
   return new Promise((resolve) => {
     let mine = mine0.map((t) => ({ ...t }));
     let changed = false;
+    // (a deck saved before a template was renamed keeps the old name: it is still that template)
+    const inUse = templateName(m.template);
     const d = document.createElement('dialog');
     d.className = 'ask template-gallery slide-templates';
     const h = document.createElement('h2');
@@ -66,7 +68,7 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
       return n;
     };
     tool('New Theme…', 'A custom theme, starting from the Plain template', () => void edit(fresh(SLIDE_TEMPLATES[0], uniqueName('Custom Theme')), true));
-    tool('New Theme from This Presentation…', 'A custom theme with this presentation\'s fonts, colors and shapes', () => void edit(themeFromMaster(m, uniqueName(m.template ? `${m.template} (Custom)` : 'Custom Theme'), newThemeId(mine)), true));
+    tool('New Theme from This Presentation…', 'A custom theme with this presentation\'s fonts, colors and shapes', () => void edit(themeFromMaster(m, uniqueName(inUse ? `${inUse} (Custom)` : 'Custom Theme'), newThemeId(mine)), true));
 
     function card(t: SlideTemplate): HTMLElement {
       const wrap = document.createElement('div');
@@ -74,14 +76,14 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'tg-card';
-      if (m.template === t.name) b.classList.add('current');
+      if (inUse === t.name) b.classList.add('current');
       const c = document.createElement('canvas');
       c.className = 'tg-thumb';
       const look = applyTemplate(m, t);
       paintTemplate(c, look, size, W, H);
       repaint.push(() => paintTemplate(c, look, size, W, H));
       const name = document.createElement('strong');
-      name.textContent = t.name + (m.template === t.name ? ' (in use)' : '') + (defaultId === t.id ? ' · for new presentations' : '');
+      name.textContent = t.name + (inUse === t.name ? ' (in use)' : '') + (defaultId === t.id ? ' · for new presentations' : '');
       const fonts = document.createElement('span');
       fonts.className = 'muted tg-size';
       fonts.textContent = t.titleFont === t.bodyFont ? t.titleFont : `${t.titleFont} and ${t.bodyFont}`;

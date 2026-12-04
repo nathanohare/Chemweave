@@ -208,18 +208,18 @@ export function columnXs(n: number, w: number, xs?: (number | null)[]): number[]
 /** The colours pathways take in turn. */
 export const PATH_COLOURS = ['#000000', '#c00000', '#2f5597', '#548235'];
 
-export interface EnergyPreset { id: string; name: string; htmlName?: string; blurb: string; data: Omit<EnergyData, 'w' | 'h' | 'values' | 'digits' | 'axis' | 'barrier' | 'style'> }
+export interface EnergyPreset { id: string; name: string; blurb: string; data: Omit<EnergyData, 'w' | 'h' | 'values' | 'digits' | 'axis' | 'barrier' | 'style'> }
 
 const pts = (list: [string, number | null][]): EnergyPoint[] => list.map(([label, g]) => ({ label, g }));
 
 /** Starting points, with made-up numbers to be typed over. */
 export const ENERGY_PRESETS: EnergyPreset[] = [
   {
-    id: 'one-step', name: 'One step (SN2, E2, Diels–Alder)', htmlName: 'One step (S<sub>N</sub>2, E2, Diels–Alder)', blurb: 'Starting materials, one transition state, products.',
+    id: 'one-step', name: 'One step (SN2, E2, Diels–Alder)', blurb: 'Starting materials, one transition state, products.',
     data: { quantity: 'ΔG', unit: 'kcal/mol', paths: [{ name: '', color: '#000000', points: pts([['SM', 0], ['TS‡', 22], ['P', -8]]) }] },
   },
   {
-    id: 'two-step', name: 'Two steps through an intermediate (SN1, E1)', htmlName: 'Two steps through an intermediate (S<sub>N</sub>1, E1)', blurb: 'An intermediate between two transition states; the first is rate-limiting.',
+    id: 'two-step', name: 'Two steps through an intermediate (SN1, E1)', blurb: 'An intermediate between two transition states; the first is rate-limiting.',
     data: { quantity: 'ΔG', unit: 'kcal/mol', paths: [{ name: '', color: '#000000', points: pts([['SM', 0], ['TS1‡', 24], ['Int', 12], ['TS2‡', 16], ['P', -6]]) }] },
   },
   {

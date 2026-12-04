@@ -872,7 +872,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
 
     const presetSel = $<HTMLSelectElement>('select[name=preset]');
-    // Native <option> elements only render plain text (HTML <sub> tags from p.htmlName cannot render inside <select>)
     for (const p of ENERGY_PRESETS) presetSel.append(new Option(p.name, p.id));
     const fillPreset = () => {
       const p = ENERGY_PRESETS.find((x) => x.id === presetSel.value) ?? ENERGY_PRESETS[0];

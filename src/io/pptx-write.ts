@@ -35,6 +35,7 @@ import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
 import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems } from '../deck/deck';
+import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
 import { notesParagraphs, notesLookKey, type NotesLook } from '../deck/notes-look';
 import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, type KeptParts } from './kept-parts';
@@ -828,7 +829,7 @@ class Writer {
     const masterRel = pkg.relate(P, REL.slideMaster, 'slideMasters/slideMaster1.xml');
     // a PowerPoint template's own theme (its artwork's colors and styles refer to it), else ours
     const keptTheme = deck.master.art?.theme ? this.keptTheme(deck.master) : null;
-    pkg.add('ppt/theme/theme1.xml', keptTheme ?? theme(deck.master, deck.master.template || 'Chemweave'), CT.theme);
+    pkg.add('ppt/theme/theme1.xml', keptTheme ?? theme(deck.master, templateName(deck.master.template) || 'Chemweave'), CT.theme);
     if (keptTheme) this.artIds.theme = true;
     pkg.relate('ppt/slideMasters/slideMaster1.xml', REL.theme, '../theme/theme1.xml');
     // layouts first, so the master can list them

@@ -44,6 +44,14 @@ const LOCK_MS = 15000;
 const SESSION_LOCK = 'chemweave-session:';
 
 /** Where a file's versions are filed: its path, or in a browser its name. */
+/** When a kept version was saved, for the name of the tab that opens it ("Dec 4, 14.05"). Save As
+ *  suggests the tab name, so it holds no character a Windows file name can't (a dot, not a colon,
+ *  between hours and minutes). */
+export function versionStamp(at: number): string {
+  const d = new Date(at), two = (n: number) => String(n).padStart(2, '0');
+  return `${d.toLocaleDateString('en-US', { month: 'short' })} ${d.getDate()}, ${two(d.getHours())}.${two(d.getMinutes())}`;
+}
+
 function versionKey(ref: FileRef, name: string): string | null {
   if (ref.kind === 'path') return ref.path;
   if (ref.kind === 'handle') return `browser:${ref.handle.name || name}`;
@@ -624,7 +632,7 @@ export class Keeper {
       this.conflicts.set(t.id, there);
       if (there && before === false) {
         notice(`onedrive-${t.id}`, 'OneDrive kept a second copy', `OneDrive created ${baseName(copy)} beside ${t.name} because the file was changed in two places at once. Open it to compare and copy over what you need.`, [
-          { label: 'Open Copy', run: () => void readPath(copy).then((b) => this.ws.openBytes(b, baseName(copy), { kind: 'path', path: copy })), main: true },
+          { label: 'Open a Copy', run: () => void readPath(copy).then((b) => this.ws.openBytes(b, baseName(copy), { kind: 'path', path: copy })), main: true },
           { label: 'Dismiss', run: () => {} },
         ]);
       }
@@ -753,7 +761,7 @@ export class Keeper {
       if (atStart && s.tabs.length && done.length < s.tabs.length) await this.recovery.markOffered(s).catch(() => {});
     }
     const kept = unread ? ` ${unread === 1 ? 'One copy' : `${unread} copies`} couldn’t be opened; ${unread === 1 ? 'it is' : 'they are'} kept, and File ▸ Versions and Recovery ▸ Recover Unsaved Work can try again.` : '';
-    if (r.action === 'reopen') this.host.flash((opened ? `Recovered ${opened} file${opened === 1 ? '' : 's'}, not saved yet: Save keeps ${opened === 1 ? 'it' : 'them'} (files that had been saved save back to their original location).` : 'The copies couldn’t be read.') + kept, 8000);
+    if (r.action === 'reopen') this.host.flash((opened ? `Recovered ${opened} file${opened === 1 ? '' : 's'}, not saved yet: Save keeps ${opened === 1 ? 'it' : 'them'} (files that had been saved are saved to their original location).` : 'The copies couldn’t be read.') + kept, 8000);
     else this.host.flash('Deleted the copies.');
   }
 
@@ -784,9 +792,7 @@ export class Keeper {
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return; }
     const ext = '.' + (extensionOf(v.file) || extensionOf(tab.name));
     const stem = tab.name.replace(/\.[^.]*$/, '');
-    const d = new Date(v.at), two = (n: number) => String(n).padStart(2, '0');
-    const stampText = `${d.toLocaleDateString('en-US', { month: 'short' })} ${d.getDate()}, ${two(d.getHours())}:${two(d.getMinutes())}`;
-    await this.ws.openAs(bytes, withExtension(v.file, ext.slice(1)), { name: `${stem} (${stampText})${ext}`, ref: { kind: 'none' }, dirty: false, stamp: null });
+    await this.ws.openAs(bytes, withExtension(v.file, ext.slice(1)), { name: `${stem} (${versionStamp(v.at)})${ext}`, ref: { kind: 'none' }, dirty: false, stamp: null });
   }
 
   private async restoreVersion(tab: Tab, key: string, v: Version): Promise<boolean> {

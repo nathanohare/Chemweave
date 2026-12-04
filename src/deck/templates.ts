@@ -96,7 +96,7 @@ export const SLIDE_TEMPLATES: SlideTemplate[] = [
     titleSlide: { background: '#3a2618', titleColor: '#f3e9d8', textColor: '#d9c7ae' } }),
   T('oxford', 'Academic Navy', 'Classic', { background: '#f2f4f8', titleFont: 'Merriweather', bodyFont: 'Source Sans 3', titleColor: '#002147', textColor: '#26303d', footerColor: '#7f8996', accent: '#c4a35a', accent2: '#b9c7d9', decor: 'header-block',
     titleSlide: { background: '#002147', titleColor: '#ffffff', textColor: '#b9c7d9' } }),
-  T('cambridge', 'Sage Blue', 'Classic', { background: '#f1f7f3', titleFont: 'Source Serif 4', bodyFont: 'Source Sans 3', titleColor: '#1f3b2d', textColor: '#2d3a33', footerColor: '#87958d', accent: '#85b09a', accent2: '#d5e6dc', decor: 'top-bar',
+  T('cambridge', 'Sage Green', 'Classic', { background: '#f1f7f3', titleFont: 'Source Serif 4', bodyFont: 'Source Sans 3', titleColor: '#1f3b2d', textColor: '#2d3a33', footerColor: '#87958d', accent: '#85b09a', accent2: '#d5e6dc', decor: 'top-bar',
     titleSlide: { background: '#1f3b2d', titleColor: '#ffffff', textColor: '#d5e6dc' } }),
   T('claret', 'Claret', 'Classic', { background: '#faf5f3', titleFont: 'Libre Baskerville', bodyFont: 'Lato', titleColor: '#4a1022', textColor: '#3a2e31', footerColor: '#968a8d', accent: '#7b1e3a', accent2: '#c98a9d', decor: 'two-tone-footer', titleBold: false,
     titleSlide: { background: '#4a1022', titleColor: '#ffffff', textColor: '#ecd3da' } }),
@@ -121,6 +121,16 @@ export const SLIDE_TEMPLATES: SlideTemplate[] = [
   T('silica', 'Silica', 'Chemistry', { background: '#f3f3ec', titleFont: 'Source Sans 3', bodyFont: 'Source Sans 3', titleColor: '#1e293b', textColor: '#334155', footerColor: '#8d96a3', accent: '#64748b', accent2: '#cbd5e1', decor: 'hexagons',
     titleSlide: { background: '#334155', titleColor: '#ffffff', textColor: '#cbd5e1' } }),
 ];
+
+/** Names templates had before (a deck saved then keeps the old name in its master): the name now. */
+const FORMER_TEMPLATE_NAMES: Record<string, string> = { Oxford: 'Academic Navy', 'Cambridge Blue': 'Sage Green' };
+
+/** A template name as stored in a master, under the name the template has now. */
+export function templateName(name: string): string;
+export function templateName(name: string | undefined): string | undefined;
+export function templateName(name: string | undefined): string | undefined {
+  return name !== undefined && Object.prototype.hasOwnProperty.call(FORMER_TEMPLATE_NAMES, name) ? FORMER_TEMPLATE_NAMES[name] : name;
+}
 
 /** The master with a template's look: its fonts, colours, background and shapes; everything else is kept. */
 export function applyTemplate(m: Master, t: SlideTemplate): Master {

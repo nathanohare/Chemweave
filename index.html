@@ -406,7 +406,7 @@
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-highlight" title="Highlight the selection, turn its soft edges, outline, shadow and glow on or off, and give it a ready-made or saved style"><span>Toolbox: Highlight</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-text"><span>Toolbox: Text Formatting</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-guides"><span>Toolbox: Guides</span></button>
-    <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-custom" title="Custom toolbox: any tools and commands you choose"><span>Toolbox: Custom Toolbox</span></button>
+    <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-custom" title="Custom Toolbox: any tools and commands you choose"><span>Toolbox: Custom Toolbox</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-schemes"><span>Toolbox: Smart Schemes</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-diagrams"><span>Toolbox: Diagrams</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-tables"><span>Toolbox: Tables and Charts</span></button>
@@ -563,8 +563,8 @@
     <button role="menuitem" data-cmd="flip-v">Flip Vertical (Top-Bottom)</button>
     <button role="menuitem" data-cmd="flip-h-keep" title="Flip the structure horizontally and swap wedges and hashes to preserve R/S stereochemistry">Flip Horizontal, Preserve Stereochemistry</button>
     <button role="menuitem" data-cmd="flip-v-keep" title="Flip the structure vertically and swap wedges and hashes to preserve R/S stereochemistry">Flip Vertical, Preserve Stereochemistry</button>
-    <button role="menuitem" data-cmd="rotate-cw">Rotate 90° Clockwise</button>
-    <button role="menuitem" data-cmd="rotate-ccw">Rotate 90° Counterclockwise</button>
+    <button role="menuitem" data-cmd="rotate-cw">Rotate Right 90°</button>
+    <button role="menuitem" data-cmd="rotate-ccw">Rotate Left 90°</button>
     <button role="menuitem" data-cmd="rotate-180">Rotate 180°</button>
     <button role="menuitem" data-cmd="rotate-dialog">Rotate…</button>
     <button role="menuitem" data-cmd="turn-3d" title="Rotate the selected structures in 3-D by exact angles about X, Y and Z (as 3-D shapes or as a flat sheet). The Perspective tools rotate by dragging">3-D Rotation…</button>
@@ -1163,7 +1163,7 @@
       </div>
       <div class="rb-group">
         <div class="rb-row">
-          <button class="rb-big" data-sh="insert-picture-sheet" title="Insert a picture (PNG, JPEG, GIF, SVG…) over the cells. Saved as an Excel picture"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="1"/><path d="M2.5 13.5l4-4 3 3 2.5-2.5 5.5 5.5"/><circle cx="13" cy="7.5" r="1.3"/></svg></span>Picture</button>
+          <button class="rb-big" data-sh="insert-picture-sheet" title="Insert a picture (PNG, JPEG, GIF, SVG…) over the cells. Saved as an Excel picture"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="1"/><path d="M2.5 13.5l4-4 3 3 2.5-2.5 5.5 5.5"/><circle cx="13" cy="7.5" r="1.3"/></svg></span>Pictures</button>
           <button class="rb-big" data-sh="insert-shapes" title="Insert lines, arrows, rectangles, ovals, and block arrows over the worksheet"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="9" width="8" height="8"/><circle cx="13" cy="7" r="4.5"/></svg></span>Shapes ▾</button>
           <button class="rb-big" data-sh="insert-text-box" title="A box of text floating over the cells, for notes beside a table"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13"/><path d="M6.5 7h7M10 7v6.5"/></svg></span>Text Box</button>
         </div>
@@ -2150,7 +2150,7 @@
           <div class="rb-col">
             <button class="rb-labelled" data-doc="hf-info" aria-haspopup="true" title="Document Info: the author, title, file name or number of pages, as a field that keeps itself up to date (Insert ▸ Quick Parts ▸ Document Properties…)"><span class="rb-lead" data-ic-lead="quick-parts"></span>Document Info ▾</button>
             <button class="rb-labelled" data-doc="quick-parts" aria-haspopup="true" title="Quick Parts: text you saved to use again, the document's properties and fields"><span class="rb-lead" data-ic-lead="quick-parts"></span>Quick Parts ▾</button>
-            <button class="rb-labelled" data-doc="insert-picture" title="A picture from a file (a logo or crest), at the cursor"><span class="rb-lead" data-ic-lead="picture"></span>Picture</button>
+            <button class="rb-labelled" data-doc="insert-picture" title="A picture from a file (a logo or crest), at the cursor"><span class="rb-lead" data-ic-lead="picture"></span>Pictures</button>
           </div>
         </div>
         <div class="rb-label">Insert</div>
@@ -2432,8 +2432,8 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-icongrid">
-            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate 90° Clockwise: rotate the selection 90° clockwise" aria-label="Rotate 90° Clockwise">↻</button>
-            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate 90° Counterclockwise: rotate the selection 90° counterclockwise" aria-label="Rotate 90° Counterclockwise">↺</button>
+            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate Right 90°: rotate the selection 90° clockwise" aria-label="Rotate Right 90°">↻</button>
+            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate Left 90°: rotate the selection 90° counterclockwise" aria-label="Rotate Left 90°">↺</button>
             <button class="rb-iconbtn" data-cmd="rotate-dialog" title="Rotate by any angle (Ctrl+R), or drag the round handle above the selection" aria-label="Rotate">∠</button>
             <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal (Left-Right)" aria-label="Flip Horizontal (Left-Right)">⇋</button>
             <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical (Top-Bottom)" aria-label="Flip Vertical (Top-Bottom)">⇵</button>
@@ -2598,8 +2598,8 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-icongrid">
-            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate 90° Clockwise: rotate the selection 90° clockwise" aria-label="Rotate 90° Clockwise">↻</button>
-            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate 90° Counterclockwise: rotate the selection 90° counterclockwise" aria-label="Rotate 90° Counterclockwise">↺</button>
+            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate Right 90°: rotate the selection 90° clockwise" aria-label="Rotate Right 90°">↻</button>
+            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate Left 90°: rotate the selection 90° counterclockwise" aria-label="Rotate Left 90°">↺</button>
             <button class="rb-iconbtn" data-cmd="rotate-dialog" title="Rotate by any angle (Ctrl+R), or drag the round handle above the selection" aria-label="Rotate">∠</button>
             <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal (Left-Right)" aria-label="Flip Horizontal (Left-Right)">⇋</button>
             <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical (Top-Bottom)" aria-label="Flip Vertical (Top-Bottom)">⇵</button>
@@ -2633,8 +2633,8 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-icongrid">
-            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate 90° Clockwise: rotate the selection 90° clockwise" aria-label="Rotate 90° Clockwise">↻</button>
-            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate 90° Counterclockwise: rotate the selection 90° counterclockwise" aria-label="Rotate 90° Counterclockwise">↺</button>
+            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate Right 90°: rotate the selection 90° clockwise" aria-label="Rotate Right 90°">↻</button>
+            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate Left 90°: rotate the selection 90° counterclockwise" aria-label="Rotate Left 90°">↺</button>
             <button class="rb-iconbtn" data-cmd="rotate-dialog" title="Rotate by any angle (Ctrl+R), or drag the round handle above the selection" aria-label="Rotate">∠</button>
             <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal (Left-Right)" aria-label="Flip Horizontal (Left-Right)">⇋</button>
             <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical (Top-Bottom)" aria-label="Flip Vertical (Top-Bottom)">⇵</button>
@@ -2969,8 +2969,8 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-icongrid">
-            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate 90° Clockwise: rotate the selection 90° clockwise" aria-label="Rotate 90° Clockwise">↻</button>
-            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate 90° Counterclockwise: rotate the selection 90° counterclockwise" aria-label="Rotate 90° Counterclockwise">↺</button>
+            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate Right 90°: rotate the selection 90° clockwise" aria-label="Rotate Right 90°">↻</button>
+            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate Left 90°: rotate the selection 90° counterclockwise" aria-label="Rotate Left 90°">↺</button>
             <button class="rb-iconbtn" data-cmd="rotate-dialog" title="Rotate by any angle (Ctrl+R), or drag the round handle above the selection" aria-label="Rotate">∠</button>
             <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal (Left-Right)" aria-label="Flip Horizontal (Left-Right)">⇋</button>
             <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical (Top-Bottom)" aria-label="Flip Vertical (Top-Bottom)">⇵</button>
@@ -3119,7 +3119,7 @@
     </div>
     <div id="drawing-backdrop" aria-hidden="true" hidden></div>
     <div id="structure-bar" role="toolbar" aria-label="Structure" hidden>
-      <span class="has-info" style="margin-right: auto"><span id="structure-title"></span><span class="info-icon" tabindex="0" role="img" title="Draw with the tools on the left." aria-label="Draw with the tools on the left.">i</span></span>
+      <span style="margin-right: auto" data-info="Draw with the tools on the left."><span id="structure-title"></span></span>
       <button id="structure-bigger" type="button" title="Make the drawing area larger (again: larger still, then back to 6 × 4 in)">Enlarge</button>
       <button id="structure-done" type="button" class="primary" title="Apply structure changes (Ctrl+Enter)">Apply</button>
       <button id="structure-cancel" type="button" title="Discard changes">Cancel</button>

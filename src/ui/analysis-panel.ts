@@ -342,7 +342,7 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
     case 'mw': return { label: 'Mol. wt.', short: SHORT.mw, value: r.mw.toFixed(prefs.dp.mw) };
     case 'mz': {
       const ion = ionInfo(r, adductText);
-      return ion ? { label: `<i>m/z</i> ${adductHtml(ion.adduct.label)}`, short: SHORT.mz, value: ion.mz.toFixed(prefs.dp.mz) } : null;
+      return ion ? { label: `<i>m</i>/<i>z</i> ${adductHtml(ion.adduct.label)}`, short: SHORT.mz, value: ion.mz.toFixed(prefs.dp.mz) } : null;
     }
     case 'ea': {
       const ea = analysisPercents(r);

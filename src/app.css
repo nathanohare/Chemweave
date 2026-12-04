@@ -1654,7 +1654,6 @@ body.sheet-mode.floating-drawing #canvas-host { align-self: start; height: min(v
 body.sheet-mode.floating-drawing[data-structure-size='fill'] #canvas-host,
 body.sheet-mode.floating-drawing[data-structure-size='fill'] #structure-bar { width: auto; justify-self: stretch; }
 body.sheet-mode.floating-drawing[data-structure-size='fill'] #canvas-host { height: auto; align-self: stretch; }
-body.sheet-mode.floating-drawing #structure-bar .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 #structure-bigger { display: none; }
 body.sheet-mode.floating-drawing #structure-bigger { display: inline-block; }
 /* Canvas, Presentation and Design: a structure for a window's cell (an energy diagram's species) is drawn the same way,
@@ -1677,7 +1676,6 @@ body.boxed-drawing #canvas-host, body.boxed-drawing #structure-bar {
 }
 body.boxed-drawing[data-structure-size='fill'] #canvas-host, body.boxed-drawing[data-structure-size='fill'] #structure-bar { width: auto; justify-self: stretch; }
 body.boxed-drawing[data-structure-size='fill'] #canvas-host { height: auto; align-self: stretch; }
-body.boxed-drawing #structure-bar .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 body.boxed-drawing #structure-bigger { display: inline-block; }
 /* the pop-out drawing area has no scroll bars (the wheel and Space+drag move round it) */
 body.floating-drawing #canvas-host .scrollbar { display: none; }
@@ -1696,7 +1694,6 @@ body.drawing-in-place #canvas-host #scene { visibility: hidden; }
 body.drawing-in-place #canvas-host .navigator, body.drawing-in-place #canvas-host .edge-arrows { display: none; }
 body.drawing-in-place #doc-pane { opacity: 1; }
 body.drawing-in-place #structure-bar { position: fixed; margin: 0; transform: translateX(-50%); }
-body.drawing-in-place #structure-bar .muted { display: none; }
 /* the Knowledge Base's Draw window: the drawing area sits exactly over the window's box (placed
    from script), above the window; the window's own buttons stand in for the bar */
 body.kb-drawing #canvas-host, body.kb-drawing.floating-drawing #canvas-host {
@@ -1726,7 +1723,6 @@ body.kb-drawing #canvas-host .navigator, body.kb-drawing #canvas-host .edge-arro
 }
 #structure-bar[hidden] { display: none; }
 #structure-title { font-weight: 600; }
-#structure-bar .muted { flex: 1 1 auto; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.primary:hover { filter: brightness(1.08); }
 

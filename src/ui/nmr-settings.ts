@@ -70,5 +70,5 @@ export function setPeakLabels(v: PeakLabels): void { put('ci-nmr-peak-labels', J
 export type TraceColor = 'blue' | 'maroon';
 export function nmrTraceColor(): TraceColor { return get('ci-nmr-trace') === 'blue' ? 'blue' : 'maroon'; }
 export function setNmrTraceColor(v: TraceColor): void { put('ci-nmr-trace', v === 'blue' ? 'blue' : null); }
-/** The trace on white paper (Copy as Picture, Put on Canvas). */
+/** The trace on white paper (Copy as Picture, Insert on Canvas). */
 export const TRACE_ON_PAPER: Record<TraceColor, string> = { blue: '#1b3f9c', maroon: '#800000' };

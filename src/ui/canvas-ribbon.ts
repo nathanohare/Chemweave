@@ -98,7 +98,7 @@ export const CANVAS_TABS: RibbonTab[] = [
           c('arrange-row', 'Arrange in a Row'), c('arrange-column', 'Arrange in a Column'), c('arrange-grid', 'Arrange in a Grid…'),
         ] },
         { fly: 'rotate', label: 'Rotate', icon: 'rotate-cw', tip: 'Rotate or flip the selected objects', items: [
-          c('rotate-cw', 'Rotate 90° Clockwise'), c('rotate-ccw', 'Rotate 90° Counterclockwise'), c('rotate-dialog', 'Rotate…'), null,
+          c('rotate-cw', 'Rotate Right 90°'), c('rotate-ccw', 'Rotate Left 90°'), c('rotate-dialog', 'Rotate…'), null,
           c('flip-h', 'Flip Horizontal (Left-Right)'), c('flip-v', 'Flip Vertical (Top-Bottom)'),
         ] },
         { fly: 'order', label: 'Order', icon: 'shape-front', tip: 'Bring the selected objects forward or send them back', items: [
@@ -114,7 +114,7 @@ export const CANVAS_TABS: RibbonTab[] = [
     id: 'insert', title: 'Insert', groups: [
       { name: 'Structures', items: [
         { fly: 'structure-from', label: 'Structure From…', icon: 'name-to-structure', tip: 'Structure From: a name or SMILES, a picture or PDF, or a peptide or nucleic acid sequence', items: [
-          c('name-to-structure', 'Name or SMILES…'), c('import-picture', 'Structures from Picture…'), c('sequence-to-structure', 'Structure from Sequence…'),
+          c('name-to-structure', 'Structure from Name or SMILES…'), c('import-picture', 'Structures from Picture…'), c('sequence-to-structure', 'Structure from Sequence…'),
         ] },
         c('crystal-structure', 'Crystal Structure (CIF)…'), c('ligand-library', 'Ligand Library…'), c('compound-library', 'Compound Library…'),
       ] },

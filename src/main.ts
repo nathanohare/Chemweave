@@ -5192,7 +5192,7 @@ const nameDialog = new NameDialog(async (name, closed) => {
   const c = pasteCentre();
   try {
     let ids: number[] = [];
-    doc.edit('Name to Structure', () => {
+    doc.edit('Structure from Name or SMILES', () => {
       ids = addNamed(got, c.x, c.y);
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
@@ -5223,7 +5223,7 @@ const sequenceDialog = new SequenceDialog((t) => {
 });
 
 /**
- * Chemistry > Name to Structure. Selected captions are read as names and replaced by their
+ * Insert > Structure from Name or SMILES. Selected captions are read as names and replaced by their
  * structures (Undo puts them back); with no caption selected, a window asks for a name.
  */
 async function nameToStructure(): Promise<void> {
@@ -5245,7 +5245,7 @@ async function nameToStructure(): Promise<void> {
   if (found.length) {
     let ids: number[] = [];
     try {
-      doc.edit('Name to Structure', () => {
+      doc.edit('Structure from Name or SMILES', () => {
         for (const f of found) {
           // a text box deleted during the lookup gets no structure; one moved puts it where it is now (review F315)
           const cap = doc.captions.get(f.cap.id);
@@ -10646,6 +10646,8 @@ function setStructureSize(i: number): void {
   b.title = last ? 'Back to the 6 × 4 in drawing area' : 'Make the drawing area larger';
   if (cellEdit) { const before = { w: renderer.width, h: renderer.height }; resize(); renderer.view = { ...renderer.view, ox: renderer.view.ox + (renderer.width - before.w) / 2, oy: renderer.view.oy + (renderer.height - before.h) / 2 }; renderer.repaintAll(); editor.requestScene(); }
 }
+// the bar's "i" (hover, Tab or a tap shows its tip)
+infoFromAttrs($('#structure-bar'));
 $('#structure-bigger').addEventListener('click', () => setStructureSize(structureSize + 1));
 $('#structure-done').addEventListener('click', () => void doneCellStructure());
 $('#structure-cancel').addEventListener('click', () => finishCellStructure(false));
@@ -18898,7 +18900,7 @@ function looksList(vertical: boolean): HTMLElement {
 
 /** The toolboxes' names, as they come. */
 const BOX_TITLES: Record<string, string> = {
-  main: 'Drawing Tools', structure: 'Structure', arrange: 'Object', templates: 'Templates', colours: 'Colors', highlight: 'Highlight', text: 'Text Formatting', guides: 'Guides', custom: 'My Toolbox', smart: 'Smart Scheme Species Table', details: 'Side Panel',
+  main: 'Drawing Tools', structure: 'Structure', arrange: 'Object', templates: 'Templates', colours: 'Colors', highlight: 'Highlight', text: 'Text Formatting', guides: 'Guides', custom: 'Custom Toolbox', smart: 'Smart Scheme Species Table', details: 'Side Panel',
   schemes: 'Smart Schemes', diagrams: 'Diagrams', tables: 'Tables and Charts', biopolymers: 'Biopolymers', perspective: 'Perspective and 3-D',
 };
 /** What the toolboxes of buttons come with ("cmd:", "tool:", "pal:", "w:looks", "sep"): see toolbox-defaults.ts. */
@@ -19422,7 +19424,7 @@ const toolboxEditor = new ToolboxEditor({
   set: (st) => { toolboxState = st; tickToolboxes(); storeSettings(); toolboxes.render(); placeSidePanel(); },
   catalogue: toolboxCatalogue,
   describe: describeItem,
-  title: (id) => BOX_TITLES[id] ?? 'My Toolbox',
+  title: (id) => BOX_TITLES[id] ?? 'Custom Toolbox',
   given: (id) => BOX_ITEMS[id] ?? [],
   palette: (name) => { const p = PALETTES.get(name); return p && name !== 'tpl-own' ? { title: p.title } : null; },
   flyGrid: paletteGrid,
@@ -19507,7 +19509,7 @@ function siRibbonMade(el: HTMLElement): void {
   ribbonContextMenu('si', el);
 }
 
-/** View > Toolboxes > Customize Toolboxes, at a toolbox (My Toolbox unless one is named). */
+/** View > Toolboxes > Customize Toolboxes, at a toolbox (Custom Toolbox unless one is named). */
 function openCustomToolbox(id?: string): void {
   toolboxEditor.open(id);
 }

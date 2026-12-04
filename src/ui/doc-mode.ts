@@ -884,9 +884,9 @@ export class DocumentMode {
       case 'table-fit': this.setTable(id, fitDocColumns(t, f, lay.textW), 'Fit columns'); break;
       case 'table-even': this.setTable(id, { ...t, cols: evenColumns(t.cols, lay.textW) }, 'Even columns'); break;
       case 'table-fill-width': this.setTable(id, { ...t, cols: fillColumns(t.cols, lay.textW) }, 'Fit to page'); break;
-      // (heading rows set here repeat at the top of each page, as Word's Repeat Header Rows)
-      case 'table-head-more': this.setTable(id, { ...t, head: Math.min(t.rows.length, t.head + 1), noRepeat: undefined }, 'Heading rows'); break;
-      case 'table-head-less': this.setTable(id, { ...t, head: Math.max(0, t.head - 1), noRepeat: undefined }, 'Heading rows'); break;
+      // (header rows set here repeat at the top of each page, as Word's Repeat Header Rows)
+      case 'table-head-more': this.setTable(id, { ...t, head: Math.min(t.rows.length, t.head + 1), noRepeat: undefined }, 'Header Rows'); break;
+      case 'table-head-less': this.setTable(id, { ...t, head: Math.max(0, t.head - 1), noRepeat: undefined }, 'Header Rows'); break;
       case 'table-styles': {
         const r0 = this.view.host.getBoundingClientRect();
         this.tables.styleGallery(r0.left + 40, r0.top + 8);
@@ -6446,7 +6446,7 @@ export class DocumentMode {
     go(head, () => {
       const tg = this.tableTarget();
       const n = Math.round(Number(head.value));
-      if (tg && Number.isFinite(n)) this.setTable(tg.id, { ...tg.t, head: Math.max(0, Math.min(tg.t.rows.length, n)) }, 'Heading rows');
+      if (tg && Number.isFinite(n)) this.setTable(tg.id, { ...tg.t, head: Math.max(0, Math.min(tg.t.rows.length, n)) }, 'Header Rows');
     });
     // Table Design: the style options, and the pen the borders are drawn with
     for (const box of r.querySelectorAll<HTMLInputElement>('[data-tbl-look]')) {

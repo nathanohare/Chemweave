@@ -150,9 +150,9 @@ describe('Canvas ribbon flyouts', () => {
   it('Structure From… and Schemes hold their commands; Predict NMR its four', () => {
     const cmds = (slug: string) => [...menuOf(slug).querySelectorAll<HTMLElement>('button')].map((b) => b.dataset.cmd);
     expect(cmds('structure-from')).toEqual(['name-to-structure', 'import-picture', 'sequence-to-structure']);
-    expect(menuOf('structure-from').querySelector('[data-cmd="name-to-structure"] .cr-fly-name')!.textContent).toBe('Name or SMILES…');
+    expect(menuOf('structure-from').querySelector('[data-cmd="name-to-structure"] .cr-fly-name')!.textContent).toBe('Structure from Name or SMILES…');
     expect([...menuOf('rotate').querySelectorAll<HTMLElement>('.cr-fly-name')].map((x) => x.textContent)).toEqual([
-      'Rotate 90° Clockwise', 'Rotate 90° Counterclockwise', 'Rotate…', 'Flip Horizontal (Left-Right)', 'Flip Vertical (Top-Bottom)',
+      'Rotate Right 90°', 'Rotate Left 90°', 'Rotate…', 'Flip Horizontal (Left-Right)', 'Flip Vertical (Top-Bottom)',
     ]);
     expect(fly('structure-from').querySelector('.rb-fly-btn')!.textContent).toContain('Structure From…');
     expect(cmds('schemes')).toEqual(['smart-scheme', 'convert-smart-scheme', 'show-roles', 'stoichiometry-table', 'check-balance', 'map-atoms']);

@@ -1,6 +1,6 @@
 // The predicted spectrum drawings for Analysis ▸ NMR: a small strip in the panel and a movable
 // Spectrum window popped out from it, with zoom, labels, field and quality choices, Copy as Picture
-// and Put on Canvas. 1H is the simulated spectrum; 13C is one line per carbon set.
+// and Insert on Canvas. 1H is the simulated spectrum; 13C is one line per carbon set.
 
 import { DEFAULT_PEAK_LABELS, nmrTraceColor, peakLabels, rangeFor, TRACE_ON_PAPER, type PeakLabels, type TraceColor } from './nmr-settings';
 import { multipletHalfWidth, sampleSpectrum, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';

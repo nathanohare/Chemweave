@@ -92,9 +92,17 @@ const DASH = String.raw`\s*[-–—−]\s*`;
  */
 const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Anal\.|Rf|Rƒ|R_f)\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
 
+const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/** Superscript and subscript digits as plain ones: "¹³C NMR (101 MHz, CDCl₃)" → "13C NMR (101 MHz,
+ *  CDCl3)", as Copy as SI Text in the NMR pane writes it (src/si/nmr.ts plainChars reads
+ *  subscripts the same way). */
+export const plainDigits = (t: string): string => t
+  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUPER_DIGITS.indexOf(c)))
+  .replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080));
+
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export function parsePeakLists(text: string): MeasuredList[] {
-  const t = text.replace(/ /g, ' ').replace(/[¹]H/g, '1H').replace(/[¹][³]C/g, '13C');
+  const t = plainDigits(text.replace(/ /g, ' '));
   const marks: { at: number; nuc: CheckNucleus }[] = [];
   const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])\b/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C' });

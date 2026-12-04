@@ -103,7 +103,7 @@ export class RibbonLive {
       btn('Export…', 'Save this ribbon layout to a file to load on another computer or share with others', () => void this.exportLayout()),
       btn('Import…', 'Load a layout saved with Export', () => void this.importLayout()),
       btn('Reset to Default', 'Restore this ribbon to its default layout with all groups shown in order', () => this.save({})),
-      btn('Finish', 'Finish customizing the ribbon', () => this.stop(), true));
+      btn('Done', 'Stop customizing the ribbon', () => this.stop(), true));
     info.el.querySelector(':scope > .rb-tabs')!.after(bar);
     this.bar = bar;
     this.decorate();

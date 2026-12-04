@@ -252,7 +252,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     const ok = document.createElement('button');
     ok.type = 'submit';
     ok.className = 'primary';
-    ok.textContent = opts.ok ?? (opts.noCancel ? 'Close' : 'Apply');
+    ok.textContent = opts.ok ?? 'OK';
     if (opts.noCancel) buttons.append(ok);
     else buttons.append(cancel, ok);
     form.append(buttons);
