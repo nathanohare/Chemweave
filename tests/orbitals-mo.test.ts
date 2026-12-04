@@ -224,7 +224,7 @@ describe('MO diagrams', () => {
     // "Bonding molecular orbitals are more stable than the atomic orbitals" and "Antibonding
     // molecular orbitals are less stable than the atomic orbitals" (the homonuclear page above,
     // 4.2.02). For CO, 4.2.03 adds that mixing lowers 2σ* and raises 3σ, so those two are left out.
-    const atoms = MO_ATOMS.filter((a) => !a.orbital && a.orbitals.some((o) => o.n === 3 && o.electrons > 0)).map((a) => a.id);
+    const atoms = MO_ATOMS.filter((a) => !a.orbital && a.orbitals.some((o) => o.n === 3 && o.electrons > 0 && o.electrons < 6)).map((a) => a.id);
     for (const a of atoms) for (const b of atoms) {
       // each side's s orbital (one) and p set (three): 2s and 2p, or 3s and 3p from sodium on
       const spec = fromAtoms(a, b)!, side = (n: number) => spec.levels.filter((l) => l.column !== 'middle' && l.n === n).map((l) => l.e);

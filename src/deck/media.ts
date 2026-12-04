@@ -14,8 +14,8 @@ export const AUDIO_TYPES: Record<string, string> = { mp3: 'audio/mpeg', m4a: 'au
 /** A video or sound file's type from its name, or null when it isn't one we take. */
 export function mediaMime(name: string): { mime: string; audio: boolean } | null {
   const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? '';
-  if (VIDEO_TYPES[ext]) return { mime: VIDEO_TYPES[ext], audio: false };
-  if (AUDIO_TYPES[ext]) return { mime: AUDIO_TYPES[ext], audio: true };
+  if (Object.hasOwn(VIDEO_TYPES, ext)) return { mime: VIDEO_TYPES[ext], audio: false };
+  if (Object.hasOwn(AUDIO_TYPES, ext)) return { mime: AUDIO_TYPES[ext], audio: true };
   return null;
 }
 

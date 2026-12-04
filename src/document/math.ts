@@ -664,6 +664,7 @@ export function drawMath(ctx: CanvasRenderingContext2D, b: MathBox, x: number, y
 export function mathSvg(b: MathBox, family: string, color = '#000'): string {
   const w = Math.max(1, b.w), h = Math.max(1, b.ascent + b.descent), y0 = b.ascent;
   const n = (v: number) => +v.toFixed(2);
+  const col = esc(color);
   const out: string[] = [];
   for (const it of b.items) {
     if (it.k === 'text') {
@@ -672,10 +673,10 @@ export function mathSvg(b: MathBox, family: string, color = '#000'): string {
       continue;
     }
     const d = it.d.map((c) => (c[0] === 'Z' ? 'Z' : c[0] === 'Q' ? `Q${n(c[1])} ${n(y0 + c[2])} ${n(c[3])} ${n(y0 + c[4])}` : `${c[0]}${n(c[1])} ${n(y0 + c[2])}`)).join('');
-    out.push(it.fill ? `<path d="${d}" fill="${color}"/>` : `<path d="${d}" fill="none" stroke="${color}" stroke-width="${n(it.width)}" stroke-linecap="round" stroke-linejoin="round"/>`);
+    out.push(it.fill ? `<path d="${d}" fill="${col}"/>` : `<path d="${d}" fill="none" stroke="${col}" stroke-width="${n(it.width)}" stroke-linecap="round" stroke-linejoin="round"/>`);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(w)}" height="${n(h)}" viewBox="0 0 ${n(w)} ${n(h)}">` +
-    `<g font-family="${esc(family)}" fill="${color}">${out.join('')}</g></svg>`;
+    `<g font-family="${esc(family)}" fill="${col}">${out.join('')}</g></svg>`;
 }
 
 // ---------------------------------------------------------------- Word's equations (OMML)

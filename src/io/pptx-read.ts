@@ -1500,7 +1500,7 @@ class Reader {
         tex: same ? ours!.tex : fromFile,
         size: same ? ours!.size : sz > 0 ? sz / 100 : 18,
         // (a slide on another master: that master's text color and font)
-        color: this.color(kid(rPr, 'solidFill')) ?? ours?.color ?? (this.slideMaster && this.masterLook(this.slideMaster).textColor) ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
+        color: this.color(kid(rPr, 'solidFill')) ?? (typeof ours?.color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(ours.color) ? ours.color : undefined) ?? (this.slideMaster && this.masterLook(this.slideMaster).textColor) ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
         font: ours?.font ?? (this.slideMaster && this.masterLook(this.slideMaster).bodyFont) ?? this.masterOut.bodyFont,
       };
       const nat = shapeMathSize(math, arialMeasure);
