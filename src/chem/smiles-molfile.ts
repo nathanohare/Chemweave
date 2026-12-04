@@ -15,10 +15,19 @@ export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, 
   const cx = cxSmiles(smiles);
   const mol = rdkit.get_mol(smiles.trim());
   if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
-  // (CoordGen takes minutes over a big ring, and the one engine here answers one request at a time: a
-  // macrocycle gets the engine's classic layout instead, as the layouts for Clean Up do)
-  if (!cx || !/(^|,)\(/.test(cx.extras)) mol.set_new_coords(!hasMacrocycle(smilesGraph(smiles)));
-  const mb = cx ? mol.get_v3Kmolblock() : mol.get_molblock();
-  mol.delete();
-  return mb;
+  try {
+    // (CoordGen takes minutes over a big ring, and the one engine here answers one request at a time: a
+    // macrocycle gets the engine's classic layout instead, as the layouts for Clean Up do; when
+    // CoordGen fails or throws, the classic layout is tried)
+    if (!cx || !/(^|,)\(/.test(cx.extras)) {
+      let laid = false;
+      if (!hasMacrocycle(smilesGraph(smiles))) {
+        try { laid = mol.set_new_coords(true) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
+      }
+      if (!laid) mol.set_new_coords(false);
+    }
+    return cx ? mol.get_v3Kmolblock() : mol.get_molblock();
+  } finally {
+    mol.delete();
+  }
 }

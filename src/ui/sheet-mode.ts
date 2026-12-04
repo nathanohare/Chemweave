@@ -11,7 +11,7 @@ import { SheetView, popupMenu, selectionName, CELL_SIZE } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange } from '../sheet/workbook';
-import { Range, MAX_ROWS, MAX_COLS, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
@@ -25,7 +25,7 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, Value, maxOf } from '../sheet/values';
-import { isotopeCell, listedPeaks, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
+import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { parsePasted, toDelimited } from '../sheet/csv';
@@ -45,6 +45,7 @@ import { SheetValidation } from './sheet-validation-ui';
 import { SheetData } from './sheet-data-ui';
 import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
+import { nameProblem } from '../sheet/names';
 import { cellMarks } from '../sheet/print-marks';
 import { pasteSpecial, goToSpecial, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
@@ -597,7 +598,10 @@ export class SheetMode {
       const t = table();
       const v = name.value.trim().replace(/\s+/g, '_');
       if (!t || !v) return;
-      if (!/^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(v)) { this.host.flash('A table name starts with a letter and has no spaces (Excel\'s rule).'); name.value = t.name; return; }
+      // (Excel's rules for a name: a letter or _ first, and nothing that reads as a cell, such as
+      // Run1 or R1C1, which a PivotTable's source would read as cells)
+      const problem = nameProblem(v);
+      if (problem) { this.host.flash(problem.replace(/^A name/, 'A table name')); name.value = t.name; return; }
       // (a table's name is the workbook's: another table, on any sheet, or a defined name, may not have it)
       if (tableNames(this.book!).some((n) => n.toLowerCase() === v.toLowerCase() && !(n === t.name))) { this.host.flash(`The name ${v} is already used in this workbook: a table needs a name of its own.`); name.value = t.name; return; }
       this.formatting.setTable(t, { name: v }, 'Rename table');
@@ -1375,6 +1379,11 @@ export class SheetMode {
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
     if (!kind) { const b = this.ribbon.querySelector('[data-sh=insert]')!.getBoundingClientRect(); this.insertMenu(b.left, b.bottom + 2); return; }
     const n = kind === 'row' ? Math.min(R.r2, R.r1 + 999) - R.r1 + 1 : Math.min(R.c2, R.c1 + 199) - R.c1 + 1;
+    // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
+    if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
+      this.host.flash(SHIFT_OFF_SHEET, 8000);
+      return;
+    }
     this.edit(kind === 'row' ? 'Insert Sheet Rows' : 'Insert Sheet Columns', (s) => (kind === 'row' ? s.insertRows(R.r1, n) : s.insertCols(R.c1, n)));
   }
 
@@ -1798,6 +1807,8 @@ export class SheetMode {
       }
     }
     if (texts.length) {
+      // (the structures go in a column of their own beside the names: not when that pushes cells off the sheet)
+      if (s.insertLosesData('col', R.c1 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
       // a header (a word over names) is left alone when the column has several names
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
@@ -1952,16 +1963,23 @@ export class SheetMode {
     // (a formula with real subscripts, C₁₀H₁₂N₂O as the messages write it, is the same formula)
     const text = got.source.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
     if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C10H12N2O.', 6000); return; }
-    // (a cell counts as filled only with a structure or text: a number or an error is no compound)
-    const cellRef = isotopeCell(text, (rr, cc) => { const v = s.value(rr, cc); return !!s.cell(rr, cc)?.structure || (typeof v === 'string' && v !== ''); });
+    // (a cell counts as filled only with a structure or text, or a formula still being worked out:
+    // a number or another error is no compound)
+    const cellRef = isotopeCell(text, (rr, cc) => holdsCompound(s.value(rr, cc), !!s.cell(rr, cc)?.structure));
     let source: string, compound: string, iso: IsotopeSource | null = null;
     if (cellRef) {
-      const ref = `$${cellRef[1].toUpperCase()}$${cellRef[2]}`;
+      const ref = `$${cellRef[1].toUpperCase()}$${Number(cellRef[2])}`;
       const rr = Number(cellRef[2]) - 1, cc = colIndex(cellRef[1].toUpperCase());
-      const val = s.value(rr, cc);
+      let val = s.value(rr, cc);
+      // a formula still being worked out (=FORMULA(A1) while the engine answers): wait for its value
+      if (isError(val) && val.code === '#BUSY!') {
+        await this.chem.settled();
+        val = s.value(rr, cc);
+        if (isError(val) && val.code === '#BUSY!') { this.book?.recalc(); await this.chem.settled(); val = s.value(rr, cc); }
+      }
       source = ref;
       // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: #373)
-      if (typeof val === 'string' && !s.cell(rr, cc)?.structure && readsAsFormula(val)) { compound = `=${ref}`; iso = { formula: val }; }
+      if (typeof val === 'string' && !s.cell(rr, cc)?.structure && readsAsFormula(val, anyElement)) { compound = `=${ref}`; iso = { formula: val }; }
       else {
         compound = `=FORMULA(${ref})`;
         // the structure's formula, to know how many peaks to list
@@ -1972,7 +1990,11 @@ export class SheetMode {
         if (!m || isError(m)) { this.host.flash(`${text} has no structure, SMILES or formula the isotope pattern can read.`, 6000); return; }
         iso = { mol: m };
       }
-    } else if (readsAsFormula(text)) {
+    } else if (noAtoms(text)) {
+      this.host.flash(`"${text}" has no atoms.`, 6000);
+      return;
+    } else if (readsAsFormula(text, anyElement)) {
+      // (any element: TcO2 is a formula, and is then told it has no isotope pattern)
       source = `"${text.replace(/"/g, '')}"`;
       compound = text;
       iso = { formula: text };
@@ -2009,7 +2031,8 @@ export class SheetMode {
     // the sheet it was asked on, even if another is showing now (the chemistry engine may have
     // taken a while): the free cells were found there
     const shown = v.sheet === s;
-    const chart = t.chart ? (shown ? v.clearOfCharts(t.chart) : t.chart) : null;
+    // (clear of the charts on that sheet; placed by the rows and columns showing, as near as they tell)
+    const chart = t.chart ? v.clearOfCharts(t.chart, s) : null;
     const range = { r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 };
     const fill = (sh: Sheet) => {
       for (const x of t.cells) {
@@ -2103,6 +2126,7 @@ export class SheetMode {
     const ref = cellName(first, col);
     const headStyle = header >= 0 ? s.styleAt(header, col) : undefined;
     const hm = hammett?.columns ?? [];
+    if (s.insertLosesData('col', at, props.length + hm.length)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.edit(props.length + hm.length > 1 ? 'Insert property columns' : 'Insert property column', (sh) => {
       sh.insertCols(at, props.length + hm.length);
       props.forEach((p, i) => {
@@ -2443,16 +2467,18 @@ export class SheetMode {
     const wb = this.book;
     if (!s || !wb) return;
     v.commitEdit();
+    // (the cell asked for: reading the clipboard can take a while, and another sheet be showing by then)
+    const at = v.sel.active;
     const read = await this.readBlock(e);
     if (!read) return;
     const { got, fromClip, block } = read;
-    const { r, c } = v.sel.active;
+    const { r, c } = !block && got.drawing ? at : v.sel.active;
     if (!block && got.drawing) {
       if (isBlankDrawing(got.drawing)) { this.host.flash('There is nothing to paste.'); return; }
       const m = s.mergeAt(r, c);
       const rr = m?.r1 ?? r, cc = m?.c1 ?? c;
       if (s.colDefs.has(cc) && rr >= s.colDefs.get(cc)!.firstRow) { this.host.flash('This column calculates a property: paste structures into the column of structures.'); return; }
-      this.edit('Paste structure', (sh) => sh.setStructure(rr, cc, got.drawing!));
+      if (!this.editSheet(s, 'Paste structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
       this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.`);
       return;
     }

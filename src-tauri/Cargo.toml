@@ -48,6 +48,11 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri = { version = "2.12", features = ["devtools"] }
 
+# files the user chose are opened without waiting, so a pipe given in a file's place can't hang the
+# app (read_user_file in src/lib.rs); the version the Rust standard library and Tauri use already
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # the page's own title bar under Wayland (linux_title_bar in src/lib.rs); the version Tauri uses
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"

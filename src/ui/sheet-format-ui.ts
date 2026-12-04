@@ -10,7 +10,7 @@ import { ask, Field } from './ask';
 import type { Cell, Sheet } from '../sheet/workbook';
 import { cellHoldsContent } from '../sheet/cell-holds';
 import { tableNames } from '../sheet/query-sheet';
-import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from '../sheet/refs';
+import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour,
@@ -561,6 +561,8 @@ export class SheetFormatting {
     let k = Number(t0.name.slice(5));
     while (taken.has(`table${k}`)) k++;
     const t = { ...t0, name: `Table${k}` };
+    // (a header row goes in above: not when that pushes cells off the sheet)
+    if (!header && s.insertLosesData('row', range.r1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit('Format as table', (sh) => {
       let tr = range;
       if (!header) {
@@ -616,6 +618,7 @@ export class SheetFormatting {
       else if (!besideTable(s, row, R0.c1, R0.c2)) mode = 'delete';
       else mode = 'gap';
     }
+    if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit(on ? 'Totals row' : 'No totals row', (sh) => {
       const R = sh.tables.find((x) => x.id === t.id)!.range;
       if (on) {

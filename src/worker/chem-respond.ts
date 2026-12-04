@@ -35,7 +35,7 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
     return { formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: UNREADABLE };
   }
   try {
-    const { formula, charge } = formulaFromJson(mol.get_json());
+    const { formula, charge, labeled } = formulaFromJson(mol.get_json());
     const d = JSON.parse(mol.get_descriptors());
     let props: PanelProps | undefined;
     try {
@@ -46,7 +46,7 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
     }
     // (a run of atoms too long for SMILES: formula, masses and properties without it)
     const deep = tooDeep(molblock);
-    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: deep ? '' : smilesOf(mol, molblock), props, ...(deep ? { tooDeep: true } : {}) };
+    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: deep ? '' : smilesOf(mol, molblock), ...(labeled ? { labeled } : {}), props, ...(deep ? { tooDeep: true } : {}) };
   } finally {
     mol.delete();
   }
@@ -130,7 +130,7 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
   } else if (m.type === 'flatten3D') {
     // a 3-D molfile laid out flat by the engine, its stereochemistry read from the geometry
     if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
-    return { type: 'flatten3D', id: m.id, molblock: flatMolblock(RDKit, m.molblock) };
+    return { type: 'flatten3D', id: m.id, molblock: flatMolblock(RDKit, m.molblock, m.keepHs) };
   } else if (m.type === 'layouts') {
     // the engine's own 2-D layouts (its classic one and CoordGen's), for Clean Up to start from
     const coords: [number, number][][] = [];
@@ -140,17 +140,19 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     const g = graphOf(m.molblock);
     const ways = g && hasMacrocycle(g) ? [false] : [false, true];
     const mol = RDKit.get_mol(m.molblock, JSON.stringify({ sanitize: false, removeHs: false }));
-    if (mol && mol.is_valid()) {
-      for (const coordGen of ways) {
+    try {
+      if (mol && mol.is_valid()) for (const coordGen of ways) {
         try {
-          mol.set_new_coords(coordGen);
+          // (a layout the engine says failed left the file's own coordinates: not a layout)
+          if (mol.set_new_coords(coordGen) === false) continue;
           const lines = mol.get_molblock().split(/\r?\n/);
           const n = parseInt(lines[3].slice(0, 3), 10);
           coords.push(Array.from({ length: n }, (_, i) => [parseFloat(lines[4 + i].slice(0, 10)), -parseFloat(lines[4 + i].slice(10, 20))] as [number, number]));
         } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; /* that layout failed: use the other */ }
       }
+    } finally {
+      mol?.delete();
     }
-    mol?.delete();
     return { type: 'layouts', id: m.id, coords };
   } else if (m.type === 'molToSmiles') {
     if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
@@ -214,20 +216,26 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
  * gives one enantiomer, not a racemate.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function flatMolblock(RDKit: any, molblock: string): string | null {
-  const mol = RDKit.get_mol(molblock);
+export function flatMolblock(RDKit: any, molblock: string, keepHs = false): string | null {
+  // (with keepHs the hydrogen atoms stay, so the atoms keep their numbers)
+  const keep = JSON.stringify({ removeHs: false });
+  const mol = keepHs ? RDKit.get_mol(molblock, keep) : RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
   try {
-    try { mol.remove_hs_in_place(); } catch { /* keep them */ }
+    // (a hydrogen with an atom-map number, a reaction's mapped atom, stays like an isotope-labeled one)
+    if (!keepHs) try { mol.remove_hs_in_place(JSON.stringify({ removeMapped: false })); } catch { /* keep them */ }
     const want = mol.get_smiles() as string;
     const g = graphOf(molblock);
     const ways = g && hasMacrocycle(g) ? [false] : [true, false];
     for (const coordGen of ways) {
-      mol.set_new_coords(coordGen);
+      // (a layout that fails, or throws, leaves the 3-D coordinates: the other layout is tried)
+      let laid = false;
+      try { laid = mol.set_new_coords(coordGen) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
+      if (!laid) continue;
       const out = mol.get_molblock() as string;
-      const back = RDKit.get_mol(out);
-      const same = !!back && back.is_valid() && back.get_smiles() === want;
-      back?.delete();
+      const back = keepHs ? RDKit.get_mol(out, keep) : RDKit.get_mol(out);
+      let same = false;
+      try { same = !!back && back.is_valid() && back.get_smiles() === want; } finally { back?.delete(); }
       if (same) return withHeader(out, molblock, /@/.test(want));
     }
     return null;

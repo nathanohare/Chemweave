@@ -6,7 +6,7 @@
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
-import { colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, type Range } from '../sheet/refs';
+import { colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
 import { isError } from '../sheet/values';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
 import { pubchemCard, PubChemError } from '../chem/pubchem';
@@ -190,6 +190,7 @@ export class SheetCompounds {
     const head = r1 > 0 && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
     let used = false;
     for (let row = head >= 0 ? head : r1; row <= r2; row++) if (s.cell(row, col)?.input || s.cell(row, col)?.structure) used = true;
+    if (used && s.insertLosesData('col', col, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit(`Insert ${field}`, (sh) => {
       if (used) sh.insertCols(col, 1);
       if (head >= 0) sh.setInput(head, col, field);

@@ -131,7 +131,7 @@ function bridgesOf(adj: number[][]): Set<number> {
 
 /** A molfile or SMILES string's graph (null when it can't be read). */
 export function graphOf(input: string): Graph | null {
-  const molfile = /\n/.test(input) && /M {2}END|V[23]000/.test(input);
+  const molfile = /[\r\n]/.test(input) && /M {2}END|V[23]000/.test(input);
   return molfile ? molfileGraph(input) : smilesGraph(input);
 }
 
@@ -165,7 +165,7 @@ export interface Graph { n: number; edges: [number, number][] }
  * V3000 bonds name their atoms by the atoms' own IDs, which needn't run 1, 2, 3… without gaps.
  */
 export function molfileGraph(text: string): Graph | null {
-  const lines = text.split(/\r?\n/);
+  const lines = text.split(/\r\n?|\n/);
   const counts = lines[3] ?? '';
   if (/V3000/.test(counts)) {
     // atom IDs belong to their own CTAB (a reaction or R-group file has several, each from 1)
