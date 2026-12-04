@@ -141,19 +141,37 @@ export function graphOf(input: string): Graph | null {
  */
 export function joinV3000(lines: string[]): string[] {
   const joined: string[] = [];
-  let carry = '';
+  const pieces: string[] = [];
   for (const l of lines) {
-    const body = carry ? carry + l.replace(/^M {2}V30 ?/, '') : l;
-    if (/^M {2}V30 .*-[ \t]*$/.test(l)) { carry = body.replace(/-[ \t]*$/, ''); continue; }
-    joined.push(body);
-    carry = '';
+    const body = pieces.length ? l.replace(/^M {2}V30 ?/, '') : l;
+    if (/^M {2}V30 .*-[ \t]*$/.test(l)) {
+      pieces.push(body.replace(/-[ \t]*$/, ''));
+    } else if (pieces.length) {
+      pieces.push(body);
+      joined.push(pieces.join(''));
+      pieces.length = 0;
+    } else {
+      joined.push(body);
+    }
   }
-  if (carry) joined.push(carry);
+  if (pieces.length) joined.push(pieces.join(''));
   return joined;
 }
 
-/** A V2000 atom line (x, y and z in 10-column fields, then the symbol) and bond line (two atom numbers). */
-const V2000_ATOM = /^[ \t]*[-+]?\d*\.?\d+[ \t]+[-+]?\d*\.?\d+[ \t]+[-+]?\d*\.?\d+[ \t]+\S/;
+/** A coordinate in its 10-column field (nothing that can try many ways to split a run of digits). */
+const V2000_COORDINATE = /^[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)[ \t]*$/;
+
+/**
+ * A V2000 atom line: x, y and z in 10-column fields, which a coordinate can fill (-1000.0000), a
+ * space and the atom symbol (CTfile Formats, atom block); only those columns are read.
+ */
+export function isV2000AtomLine(line: string): boolean {
+  return line[30] === ' ' && /\S/.test(line.slice(31, 34))
+    && V2000_COORDINATE.test(line.slice(0, 10))
+    && V2000_COORDINATE.test(line.slice(10, 20))
+    && V2000_COORDINATE.test(line.slice(20, 30));
+}
+
 const V2000_BOND = /^[ \d]{2}\d[ \d]{2}\d/;
 
 /** A structure's atoms (0…n−1) and bonds, enough to bound the engine's walk. */
@@ -196,7 +214,7 @@ export function molfileGraph(text: string): Graph | null {
   // in three columns): an atom line starts with three coordinates, a bond line with two atom
   // numbers, and the block ends at the first line that isn't one
   let n = 0;
-  while (n < stated && V2000_ATOM.test(lines[4 + n] ?? '')) n++;
+  while (n < stated && isV2000AtomLine(lines[4 + n] ?? '')) n++;
   const edges: [number, number][] = [];
   for (let k = 0; k < m; k++) {
     const l = lines[4 + n + k] ?? '';
