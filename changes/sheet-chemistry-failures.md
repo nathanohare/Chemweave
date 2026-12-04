@@ -1,0 +1,1 @@
+Fixed: Spreadsheet saves and copies stop when a chemistry calculation failed, even when its formula shows a fallback value. Ordinary formula errors can still be saved, and Convert Column to Values protects failed chemistry formulas while preserving manually entered overrides.

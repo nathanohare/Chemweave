@@ -5393,6 +5393,7 @@ const FILE_PICTURE_SCALE = 2;
 
 const sheetFiles: SheetFileDeps = {
   settled: () => sheetChem.settled(),
+  busy: () => sheetChem.busy,
   failure: () => sheetChem.failure(),
   flattenMolfile: (molblock) => flatten3D(molblock, chem),
   box: (s, style) => picturesFor(style).box(s),
@@ -5539,7 +5540,10 @@ const ws: Workspace = new Workspace(doc, {
   measure: measureText,
   sheets: {
     read: async (bytes, name) => (await import('./io/sheet-files')).readSheetFile(bytes, name, sheetFiles),
-    write: async (book, name) => (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles),
+    write: async (book, name) => {
+      book.chem ??= sheetChem;
+      return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles);
+    },
   },
   documents: {
     read: async (bytes, name) => (await import('./io/doc-files')).readDocumentFile(bytes, name, docRead),
