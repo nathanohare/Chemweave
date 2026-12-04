@@ -66,10 +66,19 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
   const sd = ext === 'sdf' || ext === 'sd';
   // structures' SMILES (and property columns) must be worked out before saving
   book.recalc();
-  do {
+  // (bounded: a formula that asks the engine something new on every recalculation can't hold a save forever)
+  for (let round = 0; round < 20; round++) {
     await deps.settled();
     book.recalc();
-  } while (deps.busy?.());
+    if (!deps.busy?.()) break;
+  }
+  // only while the engine can't work anything out: one structure it skipped while it works is that
+  // cell's own error, saved as the error it is, not a reason to refuse the whole file
+  if (!deps.failure?.()) {
+    if (ext === 'csv') return '\ufeff' + csvText(book.sheet);
+    if (sd) return sdfText(book.sheet, book.drawingStyle);
+    return writeXlsx(book, deps, { macros: ext === 'xlsm' });
+  }
   const sheets = ext === 'csv' || sd ? [book.sheet] : book.sheets;
   for (const s of sheets) {
     const failed = s.chemistryFailures.values().next().value;

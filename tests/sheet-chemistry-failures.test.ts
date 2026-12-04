@@ -26,6 +26,7 @@ function failedChemistry(book: Workbook): SheetChem {
 
 const fileDeps = (chem: SheetChem) => ({
   settled: () => chem.settled(),
+  busy: () => chem.busy,
   failure: () => chem.failure(),
   box: () => ({ w: 60, h: 40 }),
   picture: async () => null,
@@ -51,6 +52,19 @@ it.each(['csv', 'sd', 'sdf', 'xlsx', 'xlsm'])('refuses to save a failed property
   });
   expect(s.cell(1, 1)?.input).toBeUndefined();
   await expect(writeSheetFile(wb, `Example.${ext}`, fileDeps(chem))).rejects.toThrow(/Restart Chemweave/);
+});
+
+it('saves when the engine works and only one structure could not be worked out (review of the fixes)', async () => {
+  // the engine is up: a structure it skipped is that cell's own error, and the file still saves with it
+  const wb = new Workbook();
+  const chem = failedChemistry(wb);
+  wb.edit('Set up the property column', () => {
+    wb.sheet.setInput(0, 1, 'Molecular Weight');
+    wb.sheet.setInput(1, 0, methane);
+    wb.sheet.setColDef(1, { formula: '=MW(A2)', firstRow: 1 });
+  });
+  const csv = await writeSheetFile(wb, 'Example.csv', { ...fileDeps(chem), failure: () => undefined });
+  expect(String(csv)).toContain('#VALUE!');
 });
 
 it('refuses a fallback value derived from a failed calculation on another sheet', async () => {
@@ -97,6 +111,8 @@ it('keeps the column formula and blocks copying its fallback value after the eng
   await mode.copy();
   expect(writeCells).not.toHaveBeenCalled();
   expect(flashes.filter((message) => message.includes(reason))).toHaveLength(2);
+  // the selection sent to the Assistant carries the error, not the fallback 0 (review of the fixes)
+  expect(mode.selectedCellsText()?.text).toBe('#VALUE!');
   settleFrames();
 });
 
