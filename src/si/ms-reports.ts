@@ -37,7 +37,7 @@ const MAX_PEAKS = 50000;
 export const MAX_FILE_BYTES = 400 * 1024 * 1024;
 const MAX_ARRAY_BYTES = 256 * 1024 * 1024;
 /** The most all of one file's packed data arrays may unpack to together (each is also at most MAX_ARRAY_BYTES). */
-export const MAX_UNPACKED_BYTES = 1024 * 1024 * 1024;
+export const MAX_UNPACKED_BYTES = 4 * 1024 * 1024 * 1024;
 /** A sheet's XML (or the shared strings) unpacked, at most (a damaged or "zip bomb" workbook is not unpacked). */
 const XLSX_MAX_PART_BYTES = 200 * 1024 * 1024;
 /** All the sheets and the shared strings unpacked together, at most (as for an Office file: src/io/ooxml.ts). */

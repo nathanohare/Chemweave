@@ -177,6 +177,24 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(out.atoms.get(ids.n)!.label).toBeNull();
   });
 
+  it('reads the C⁻ of cyclopentadienide as having a lone pair to give (coordinators #589)', () => {
+    // cyclopentadienide, C₅H₅⁻: the charged carbon has a lone pair and one H (PubChem CID 3490527)
+    const doc = new Doc();
+    const ids = doc.edit('build', () => {
+      const ring = Array.from({ length: 5 }, (_, k) => doc.addAtom(100 + 0.85 * L * Math.cos((2 * Math.PI * k) / 5), 100 + 0.85 * L * Math.sin((2 * Math.PI * k) / 5), 6, k ? {} : { charge: -1 }).id);
+      ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 5], 1.5));
+      const h = doc.addAtom(100 + 2.5 * L, 100, 1).id;
+      const cl = doc.addAtom(100 + 3.5 * L, 100, 17).id;
+      doc.addBond(h, cl, 1);
+      return { c: ring[0], h, cl };
+    });
+    push(doc, atom(ids.c), atom(ids.h));
+    push(doc, bond(doc, ids.h, ids.cl), atom(ids.cl));
+    const { reading, errors } = run(doc);
+    expect(errors).toEqual([]);
+    expect(reading.issues.filter((i) => /unpaired|lone pair/.test(i.text))).toEqual([]);
+  });
+
   it('says a methyl carbon has no lone pair to give', () => {
     const doc = new Doc();
     const [c, o] = doc.edit('build', () => [doc.addAtom(100, 100, 6).id, doc.addAtom(100 + 2 * L, 100, 8, { charge: 1 }).id]);

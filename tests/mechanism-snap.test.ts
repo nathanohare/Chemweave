@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { arcClash, bendSide, cleanUpArrow, pushArrow, pushEndAt } from '../src/chem/mechanism';
+import { pinSymbol } from '../src/chem/pins';
 import { dist } from '../src/geom';
 
 /** Acetone with hydroxide up and to the left, and a lone pair drawn on the hydroxide (as two dots, or as a bar). */
@@ -42,6 +43,8 @@ describe('mechanism arrows from drawn lone pairs', () => {
     const m = plainMeasure(doc);
     expect(dist(pushArrow(doc, m, { kind: 'atom', id: oh }, { kind: 'atom', id: c })!.tail, { x: 116.5, y: 85 })).toBeLessThan(0.15 * doc.style.bondLength);
     expect(pushEndAt(doc, m, { x: 117, y: 86 })).toEqual({ kind: 'pair', id: pair });
+    // and it moves with its atom, as two dots do
+    expect(pinSymbol(doc, doc.shapes.get(pair)!)?.ref[0]).toBe(oh);
   });
 
   it('works out what an arrow end sits on', () => {

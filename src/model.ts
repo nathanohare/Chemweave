@@ -293,22 +293,27 @@ function ringNH(doc: Doc, start: number): Map<number, boolean> {
 
 /**
  * Whether the aromatic ring system holding `start` (atoms joined by 1½ bonds in rings) is all plain
- * carbons, and an odd number of them: one of them then has no double bond in a Kekulé structure.
+ * carbons, an odd number of them, with `start` its only charged one and none with a double bond out
+ * of the system (a fulvene's =CH₂, a tropone's =O, which is then the carbon without one in the
+ * ring): `start` then has no double bond in its Kekulé structures.
  */
-function oddCarbonSystem(doc: Doc, start: number): boolean {
+export function oddCarbonSystem(doc: Doc, start: number): boolean {
   const atoms = [start];
   const seen = new Set(atoms);
   for (let k = 0; k < atoms.length; k++) {
     const a = doc.atoms.get(atoms[k]);
-    if (!a || a.z !== 6 || a.label) return false;
+    if (!a || a.z !== 6 || a.label || (k > 0 && a.charge)) return false;
     for (const bid of doc.adj.get(atoms[k]) ?? []) {
-      if (!aromaticBondInRing(doc, bid)) continue;
       const b = doc.bonds.get(bid)!;
+      if (!aromaticBondInRing(doc, bid)) {
+        if (b.order >= 2 && !outsideValence(b)) return false;
+        continue;
+      }
       const o = b.a1 === atoms[k] ? b.a2 : b.a1;
       if (!seen.has(o)) { seen.add(o); atoms.push(o); }
     }
   }
-  return atoms.length % 2 === 1;
+  return atoms.length >= 3 && atoms.length % 2 === 1;
 }
 
 /**

@@ -8,7 +8,7 @@
 // bonds), so they don't depend on how the arrows look.
 
 import type { Arrow, Atom, Doc, Shape } from '../model';
-import { Doc as Drawing, isMetalAtom, outsideValence } from '../model';
+import { Doc as Drawing, isMetalAtom, oddCarbonSystem, outsideValence, radicalElectrons } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -116,7 +116,10 @@ function electronsOf(doc: Doc, id: number): Electrons | null {
     if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) return null;
     orders.push(b.order);
   }
-  const bonds = valenceOfBonds(orders, a.z);
+  // (a ring C⁻ or C⁺ of an odd carbon system, cyclopentadienide's or tropylium's, has no double
+  // bond in its Kekulé structures: its two 1½ bonds count as single, as in Doc.valenceSum)
+  const oddIon = a.z === 6 && Math.abs(a.charge) === 1 && !radicalElectrons(a) && orders.length === 2 && orders.every((o) => o === 1.5) && oddCarbonSystem(doc, id);
+  const bonds = oddIon ? 2 : valenceOfBonds(orders, a.z);
   const h = hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
   return { v, h, bonds, nb: v - a.charge - bonds - h };
 }

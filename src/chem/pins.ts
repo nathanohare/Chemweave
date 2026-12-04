@@ -166,7 +166,7 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
 }
 
 /** Symbols that sit on an atom and go with it. */
-const ON_ATOM = new Set(['LonePair', 'Electron', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
+const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 
 /** A lone pair, radical dot or circled charge, pinned to the atom it sits on (the nearest, within most of a bond length). */
 export function pinSymbol(doc: Doc, s: Shape): Pin | undefined {
