@@ -267,13 +267,16 @@ export function nmrReportHtml(rows: NmrRow[], solvent: string, mhz = 400): strin
   return `<p class="nmr-report"><sup>1</sup>H NMR (${mhz} MHz, ${sol}) δ ${h || '—'}.</p><p class="nmr-report"><sup>13</sup>C NMR (${Math.round(mhz / 3.97)} MHz, ${sol}) δ ${c || '—'}.</p>${x}`;
 }
 
+const X_NUC_SUP: Record<XNucleus, string> = { '19F': '¹⁹F', '31P': '³¹P' };
+
 /** The predicted spectra as an SI writes them (ACS style), highest shift first. */
 export function siText(rows: NmrRow[], solvent: string, mhz = 400): string {
+  const sol = solventLabel(solvent);
   const merged = mergedH(rows);
   const cs = rows.filter((r) => r.c13).map((r) => r.c13!.value).sort((a, b) => b - a);
   const c = Math.round(mhz / 3.97);
-  const x = xShifts(rows).map(([n, l]) => `; ${n} NMR (${NUC_MHZ(n, mhz)} MHz, ${solvent}) δ ${l.map((e) => e.v.toFixed(1)).join(', ')}`).join('');
-  return `1H NMR (${mhz} MHz, ${solvent}) δ ${merged.map((h) => `${h.v.toFixed(2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; 13C NMR (${c} MHz, ${solvent}) δ ${cs.map((v) => v.toFixed(1)).join(', ')}${x}.`;
+  const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => e.v.toFixed(1)).join(', ')}`).join('');
+  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${h.v.toFixed(2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => v.toFixed(1)).join(', ')}${x}.`;
 }
 
 interface Item { molblock: string; map: number[] }

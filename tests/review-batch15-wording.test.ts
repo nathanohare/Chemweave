@@ -86,7 +86,7 @@ describe('buttons (F680, F770)', () => {
   };
   it('the PubChem caption buttons are Title Case', () => {
     const html = pubchemHtml({ kind: 'found', c: found } as never, 0);
-    for (const b of ['>Name Caption<', '>CAS Caption<', '>Hazards Caption<']) expect(html).toContain(b);
+    for (const b of ['>Insert Name<', '>Insert CAS<', '>Insert Hazards<']) expect(html).toContain(b);
   });
   it('the PubChem helper sentence sits behind an "i", not on a line of its own (F769)', () => {
     const html = pubchemHtml({ kind: 'found', c: found } as never, 0);

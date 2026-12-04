@@ -361,7 +361,7 @@ describe('while the person works in the project', () => {
     const before = projectFiles(o);
     pageInput('name').focus();
     const got = await call(o, { op: 'si-set-field', compound: '2b', field: 'physical_state', value: 'colorless oil' });
-    expect(got.error).toBe('The person is typing in the SI project in Chemweave. Try again in a moment.');
+    expect(got.error).toBe('The user is typing in the SI project in Chemweave. Try again in a moment.');
     // (a contenteditable text box counts too)
     pageInput('name').blur();
     // (jsdom has no contentEditable property: the attribute, as a text box has it in the app)
@@ -379,7 +379,7 @@ describe('while the person works in the project', () => {
     await tick(10);
     pageInput('name').focus();
     free();
-    expect((await later).error).toMatch(/^Nothing was saved\. The person is typing/);
+    expect((await later).error).toMatch(/^Nothing was saved\. The user is typing/);
     expect(projectFiles(o)).toBe(before);
   });
 

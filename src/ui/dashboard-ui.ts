@@ -395,7 +395,7 @@ export class DashboardUi {
         out.push(row('Structures in', select(names, t.structure, (v) => this.update(t.id, { structure: v } as Partial<GalleryTile>))));
         out.push(row('Card width', numberBox(t.size, (v) => this.update(t.id, { size: v } as Partial<GalleryTile>), '120', 'px')));
         const labels = new Set(t.labels ?? []);
-        out.push(note('Written under each structure:'));
+        out.push(withInfo(head('Card Labels'), 'Choose the columns shown under each structure.'));
         for (const [n] of names) if (n !== t.structure) out.push(row('', check(labels.has(n), (v) => this.update(t.id, { labels: (res?.names ?? []).filter((m) => (m === n ? v : labels.has(m))) } as Partial<GalleryTile>, 'Gallery labels'), n)));
         break;
       }

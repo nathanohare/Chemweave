@@ -417,7 +417,7 @@ export class RibbonLive {
 
   private async exportLayout(): Promise<void> {
     const info = this.editing!;
-    const text = JSON.stringify({ app: 'Chem Illustrator', ribbon: info.id, layout: this.prefs() }, null, 2);
+    const text = JSON.stringify({ app: 'Chemweave', ribbon: info.id, layout: this.prefs() }, null, 2);
     await this.hooks.saveText(`${info.title} ribbon.json`, text);
   }
 

@@ -106,7 +106,7 @@ export class SheetViews {
     const g = w.group('Include in view');
     const print = w.check('Print settings', true, g);
     const hidden = w.check('Hidden rows, columns and filter settings', true, g);
-    w.actions('OK', () => {
+    w.actions('Save View', () => {
       const n = name.value.trim();
       if (!n) return 'Give the view a name.';
       const was = wb.customViews.find((v) => v.name.toLowerCase() === n.toLowerCase());

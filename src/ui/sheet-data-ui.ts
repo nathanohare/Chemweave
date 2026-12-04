@@ -80,7 +80,7 @@ function radios<T extends string>(name: string, legend: string, options: [T, str
 }
 
 /** A window with a title, a form, a line for problems and OK and Cancel; `ok` returns a problem to show, or nothing to close. */
-function windowOf(title: string, cls: string, okLabel = 'OK'): {
+function windowOf(title: string, cls: string, okLabel = 'Apply'): {
   d: HTMLDialogElement; form: HTMLFormElement; problem: HTMLElement; buttons: HTMLElement; fail: (msg: string) => void; onOk: (fn: () => string | void) => void; close: () => void;
 } {
   const d = el('dialog', `ask ${cls}`);
@@ -363,7 +363,7 @@ export class SheetData {
     const v = this.view;
     if (!v.sheet || v.sheet.dashboard) return;
     v.commitEdit();
-    const w = windowOf('Go To', 'sd-goto');
+    const w = windowOf('Go To', 'sd-goto', 'Go To');
     const ref = el('input');
     ref.placeholder = 'B5, A1:C9, Sheet2!A1 or Sheet2';
     ref.spellcheck = false;
@@ -385,7 +385,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
-    const w = windowOf('Go To Special', 'sd-special');
+    const w = windowOf('Go To Special', 'sd-special', 'Select');
     const kinds: [SpecialKind | 'objects', string][] = [
       ['notes', 'Notes and comments'], ['constants', 'Constants'], ['formulas', 'Formulas'], ['blanks', 'Blanks'],
       ['region', 'Current region'], ['objects', 'Objects (charts)'], ['structures', 'Structures'],
@@ -448,7 +448,7 @@ export class SheetData {
     if (!s || s.dashboard) return;
     v.commitEdit();
     const R = v.sel.range;
-    const w = windowOf('Series', 'sd-series');
+    const w = windowOf('Series', 'sd-series', 'Fill');
     const tall = R.r2 - R.r1 >= R.c2 - R.c1;
     const by = radios('sd-by', 'Series in', [['rows', 'Rows'], ['cols', 'Columns']], tall ? 'cols' : 'rows');
     const type = radios<SeriesOptions['type']>('sd-type', 'Type', [['linear', 'Linear'], ['growth', 'Growth'], ['date', 'Date'], ['auto', 'AutoFill']], 'linear');
@@ -494,7 +494,7 @@ export class SheetData {
     const v = this.view;
     if (!v.sheet || v.sheet.dashboard) return;
     v.commitEdit();
-    const w = windowOf('Paste Special', 'sd-paste');
+    const w = windowOf('Paste Special', 'sd-paste', 'Paste');
     const what = radios<PasteWhat>('sd-what', 'Paste', [
       ['all', 'All'], ['formulas', 'Formulas'], ['values', 'Values'], ['formats', 'Formats'], ['notes', 'Notes and comments'], ['validation', 'Validation'],
       ['no-borders', 'All except borders'], ['widths', 'Column widths'], ['formulas-numfmt', 'Formulas and number formats'], ['values-numfmt', 'Values and number formats'],
@@ -558,7 +558,9 @@ export class SheetData {
     const dest = el('input');
     dest.value = absName({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 });
     const preview = el('div', 'sd-preview');
-    w.form.append(mode.box, delim, breakRow, row('Destination', dest), el('p', 'muted small', 'Data preview (choose each column\'s format above it):'), preview);
+    const previewHead = el('p', 'muted small', 'Data Preview');
+    addInfo(previewHead, 'Choose each column’s format from the drop-down above it.');
+    w.form.append(mode.box, delim, breakRow, row('Destination', dest), previewHead, preview);
     let formats: SplitOptions['formats'] = [];
     const options = (): SplitOptions => ({
       mode: mode.value(),
@@ -637,7 +639,7 @@ export class SheetData {
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['remove-duplicates']); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
-    const w = windowOf('Remove Duplicates', 'sd-dups');
+    const w = windowOf('Remove Duplicates', 'sd-dups', 'Remove Duplicates');
     const header = check('My data has headers', t.header !== null);
     const list = el('div', 'sd-cols');
     const boxes: HTMLInputElement[] = [];
@@ -737,7 +739,7 @@ export class SheetData {
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['custom-sort']); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
-    const w = windowOf('Sort', 'sd-sort');
+    const w = windowOf('Sort', 'sd-sort', 'Sort');
     const header = check('My data has headers', t.header !== null);
     const caseBox = check('Case sensitive');
     const across = check('Sort left to right (sort the columns, by rows)');
@@ -842,7 +844,7 @@ export class SheetData {
     v.commitEdit();
     const t = this.host.table();
     const listRange = t ? { ...t.data, r1: t.header ?? t.data.r1 } : null;
-    const w = windowOf('Advanced Filter', 'sd-adv');
+    const w = windowOf('Advanced Filter', 'sd-adv', 'Apply Filter');
     const action = radios('sd-adv-action', 'Action', [['place', 'Filter the list, in place'], ['copy', 'Copy to another location']], 'place');
     const list = el('input');
     list.value = listRange ? absName(listRange) : '';

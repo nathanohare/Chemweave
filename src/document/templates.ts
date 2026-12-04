@@ -29,7 +29,7 @@ export interface DocTemplate {
 }
 
 /** A paragraph of a template: its style and its text (an object in a paragraph of its own instead, with `obj`). */
-type Line = { style?: string; text?: string; bold?: boolean; italic?: boolean; obj?: DocObject; para?: Partial<ParaStyle> };
+type Line = { style?: string; text?: string; runs?: TextRun[]; bold?: boolean; italic?: boolean; obj?: DocObject; para?: Partial<ParaStyle> };
 
 const cell = (text: string, bold = false): TableCell => ({ runs: text ? [{ text, ...(bold ? { bold: true } : {}) }] : [] });
 
@@ -60,6 +60,8 @@ function build(lines: Line[], setup?: (t: DocText) => void): DocText {
     if (l.obj) {
       objects[id] = l.obj;
       runs.push(objectRun(id++, runStyleOf(styleOf(t, undefined))));
+    } else if (l.runs) {
+      for (const r of l.runs) runs.push({ ...look, ...r });
     } else if (l.text) runs.push({ ...look, text: l.text });
     if (i < lines.length - 1) runs.push({ ...look, text: '\n' });
     paras.push({ ...paraFromStyle(s, {}), ...(l.para ?? {}) });
@@ -70,6 +72,9 @@ function build(lines: Line[], setup?: (t: DocText) => void): DocText {
 const H1 = (text: string): Line => ({ style: 'Heading1', text });
 const H2 = (text: string): Line => ({ style: 'Heading2', text });
 const P = (text: string): Line => ({ text });
+const RF: TextRun[] = [{ text: 'R', italic: true }, { text: 'f', sub: true }];
+const MZ: TextRun[] = [{ text: 'm', italic: true }, { text: '/' }, { text: 'z', italic: true }];
+const PR = (...parts: (string | TextRun)[]): Line => ({ runs: parts.map((p) => (typeof p === 'string' ? { text: p } : p)) });
 const CAPTION = (text: string): Line => ({ style: 'Caption', text });
 const BULLET = (text: string): Line => ({ text, para: { list: 'bullet', align: 'left' } });
 const NUM = (text: string): Line => ({ text, para: { list: 'number', align: 'left' } });
@@ -88,7 +93,7 @@ function labReport(): DocText {
     H1('Reagents'),
     { obj: table(['Reagent', 'MW (g/mol)', 'equiv', 'mmol', 'Amount', 'Supplier / lot'], [118, 66, 46, 50, 70, 118], 4, [['[limiting reagent]', '', '1.0']]) },
     H1('Procedure'),
-    P('[What was done, in order, with times and temperatures: set-up, addition, monitoring (TLC, eluent, Rf), work-up and purification.]'),
+    PR('[What was done, in order, with times and temperatures: set-up, addition, monitoring (TLC, eluent, ', ...RF, '), work-up and purification.]'),
     H1('Observations'),
     P('[Color changes, exotherms, precipitates, anything unexpected.]'),
     H1('Results'),
@@ -117,7 +122,7 @@ function supportingInformation(): DocText {
     P('[A procedure used for several compounds, written once.]'),
     H2('[Compound name] ([number])'),
     P('[Procedure or "Following General Procedure A with…", amounts, purification, and the yield.]'),
-    P('[Appearance]; Rf = [value] ([eluent]); ¹H NMR ([MHz] MHz, [solvent]) δ [shifts]; ¹³C NMR ([MHz] MHz, [solvent]) δ [shifts]; HRMS ([method]) m/z [M+H]⁺ calcd for [formula] [mass], found [mass].'),
+    PR('[Appearance]; ', ...RF, ' = [value] ([eluent]); ¹H NMR ([MHz] MHz, [solvent]) δ [shifts]; ¹³C NMR ([MHz] MHz, [solvent]) δ [shifts]; HRMS ([method]) ', ...MZ, ' [M+H]⁺ calcd for [formula] [mass], found [mass].'),
     H1('NMR Spectra'),
     P('[One spectrum per compound, each labeled with its number, nucleus and solvent.]'),
     H1('References'),
@@ -164,7 +169,7 @@ function notebookEntry(): DocText {
     H1('Procedure'),
     P('[Time-stamped steps as they happen: 09:40 added…, 10:15 TLC (eluent) shows…]'),
     H1('Work-up and Purification'),
-    P('[Quench, extraction, drying agent, column (silica, eluent, Rf of the product).]'),
+    PR('[Quench, extraction, drying agent, column (silica, eluent, ', ...RF, ' of the product).]'),
     H1('Result'),
     P('[Mass, yield, appearance. Spectra saved as: file names.]'),
     H1('Next Time'),

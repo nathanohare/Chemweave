@@ -11,6 +11,23 @@ import { textBlockName } from '../si/front-layout';
 import { dropFailureReason, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
+
+/** Render a static rich field/part label containing `<i>`, `<sub>`, or `<sup>` tags as DOM nodes. */
+export function richLabelNodes(html: string): Node[] {
+  const out: Node[] = [];
+  const re = /<(i|sub|sup)>([^<]*)<\/\1>/g;
+  let at = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    if (m.index > at) out.push(document.createTextNode(html.slice(at, m.index)));
+    const tag = document.createElement(m[1]);
+    tag.textContent = m[2];
+    out.push(tag);
+    at = m.index + m[0].length;
+  }
+  if (at < html.length || !out.length) out.push(document.createTextNode(html.slice(at)));
+  return out;
+}
 import { MentionTip, type MentionInfo } from './si-mention-tip';
 import type { Tab } from '../workspace';
 import type { Contents, Doc } from '../model';
@@ -1229,7 +1246,7 @@ export class SiMode {
     if (!on) { this.host.flash('Click in a section’s or a compound’s text first: the cover page and the text block take no comments.'); return; }
     const where = 'compound' in on ? `${(() => { try { return compoundName(p.compound(on.compound)) || displayId(p.idReport(), on.compound); } catch { return 'the compound'; } })()} ▸ ${fieldDef({ key: on.field })?.label ?? on.field}` : (() => { try { return p.section(on.section).name; } catch { return 'the section'; } })();
     const asking = ask('New Comment', [
-      { name: 'text', label: 'Comment', value: '', placeholder: 'e.g. @Alex Example, is this yield isolated?', type: 'textarea' },
+      { name: 'text', label: 'Comment', value: '', placeholder: 'e.g. @Reviewer, is this yield isolated?', type: 'textarea' },
       { name: 'flag', label: 'Flag for checking', value: 'true', type: 'checkbox', help: 'A flag shows on the SI page’s field and is counted until it is resolved; a comment is a note only.' },
     ], { ok: 'Add Comment', note: `On ${where}.` });
     // (@ and a name's start offers the people to mention, as in a card's reply box)
@@ -3159,7 +3176,7 @@ export class SiMode {
       this.host.flash(`${added ? `Added ${added} reference${added === 1 ? '' : 's'}` : 'Nothing new was added'}${same ? `; ${same} ${same === 1 ? 'was' : 'were'} on the list already (same DOI)` : ''}.`);
     };
     if (cmd === 'ref-doi') {
-      const got = await ask('Add by DOI', [{ name: 'doi', label: 'DOI', value: '', placeholder: '10.1021/acs.orglett.0c01234, or several on lines of their own', type: 'textarea' }], { ok: 'Add', note: 'Each is filled in from Crossref (needs the internet). Check them on the list after.' });
+      const got = await ask('Add by DOI', [{ name: 'doi', label: 'DOI', value: '', placeholder: '10.1000/xyz123, or one per line', type: 'textarea' }], { ok: 'Add', note: 'Each is filled in from Crossref (needs the internet). Check them on the list after.' });
       const dois = splitDois(got?.doi ?? '');
       if (!dois.length) return;
       this.host.flash(`Looking up ${dois.length === 1 ? 'the DOI' : `${dois.length} DOIs`} on Crossref…`, 15000);
@@ -3524,7 +3541,7 @@ export class SiMode {
     const got = await lookupName(facts.inchikey ?? '', facts.pieces.length || 1);
     // (the lookup takes up to 10 s: the name is for the structure it was asked for, in this project)
     if (!this.sameStructure(p, c, mol!)) { this.host.flash('The structure changed (or another project is showing) while PubChem was asked, so its name was not used. Look it up again.', 8000); return; }
-    if (got.status === 'error' || got.status === 'not_found') { await ask('Name from PubChem', [], { ok: 'OK', noCancel: true, note: got.message }); return; }
+    if (got.status === 'error' || got.status === 'not_found') { await ask('Name from PubChem', [], { ok: 'Close', noCancel: true, note: got.message }); return; }
     const v = valuesOf(c).name;
     const now = v && typeof v === 'object' && !Array.isArray(v) ? String((v as Json).text ?? '') : '';
     if (got.status === 'no_stereo') {
@@ -3850,7 +3867,7 @@ export class SiMode {
         const b = el('button', 'si-chip si-chip-btn si-removed-btn');
         b.type = 'button';
         b.innerHTML = svg('add', 11);
-        b.append(...fieldLabelNodes(d.label));
+        b.append(...(d.htmlLabel ? richLabelNodes(d.htmlLabel) : fieldLabelNodes(d.label)));
         b.title = `Add ${d.label} back to this compound’s page`;
         b.disabled = p.readOnly;
         b.addEventListener('click', () => void this.act(() => p.addField(c, { key: d.key }), true, undefined, undefined, 'Add Field'));
@@ -3899,7 +3916,7 @@ export class SiMode {
     // (the field Remove Field… on the ribbon offers first)
     row.addEventListener('focusin', () => { this.lastField = { compound: c.id, key: def.key }; });
     const lab = el('div', 'si-flabel');
-    lab.append(...fieldLabelNodes(def.label.replace(/ \(private, never printed\)$/, '')));
+    lab.append(...(def.htmlLabel ? richLabelNodes(def.htmlLabel) : fieldLabelNodes(def.label.replace(/ \(private, never printed\)$/, ''))));
     if (required) lab.append(el('span', 'si-req', '*'));
     if (def.description) addInfo(lab, def.description);
     const body = el('div', 'si-fbody');
@@ -5884,7 +5901,11 @@ export class SiMode {
     for (const part of def.parts ?? []) {
       const cell = el('label', 'si-part');
       cell.dataset.part = part.key;
-      if (part.label && (def.parts?.length ?? 0) > 1) cell.append(el('span', 'si-plabel', part.label));
+      if (part.label && (def.parts?.length ?? 0) > 1) {
+        const plab = el('span', 'si-plabel');
+        plab.append(...(part.htmlLabel ? richLabelNodes(part.htmlLabel) : [document.createTextNode(part.label)]));
+        cell.append(plab);
+      }
       const now = partText(value[part.key]);
       let input: HTMLInputElement | HTMLSelectElement;
       if (part.kind === 'choice') {
@@ -6165,7 +6186,7 @@ export class SiMode {
     if (!(a instanceof HTMLElement) || !this.pane.contains(a)) return null;
     const typing = a.isContentEditable || a.closest('[contenteditable="true"]') !== null || a instanceof HTMLTextAreaElement
       || (a instanceof HTMLInputElement && ['', 'text', 'search', 'number', 'email', 'url', 'tel'].includes(a.type));
-    return typing ? 'The person is typing in the SI project in Chemweave. Try again in a moment.' : null;
+    return typing ? 'The user is typing in the SI project in Chemweave. Try again in a moment.' : null;
   }
 
   /**
@@ -6738,7 +6759,7 @@ export class SiMode {
       this.compiling = false;
     }
     if (got.notes.length) {
-      await ask('Compile Notes', [], { noCancel: true, ok: 'OK', note: `The SI was compiled with ${got.notes.length === 1 ? '1 note' : `${got.notes.length} notes`}:`, points: got.notes });
+      await ask('Compile Notes', [], { noCancel: true, ok: 'Close', note: `The SI was compiled with ${got.notes.length === 1 ? '1 note' : `${got.notes.length} notes`}:`, points: got.notes });
     }
   }
 
@@ -6800,7 +6821,7 @@ export class SiMode {
         return;
       }
       if (busy.cancelled || read.stopped) return;
-      if (read.error) { busy.hide(); await ask('Import SI', [], { noCancel: true, ok: 'OK', note: read.error }); return; }
+      if (read.error) { busy.hide(); await ask('Import SI', [], { noCancel: true, ok: 'Close', note: read.error }); return; }
       busy.say('Finding the compounds…');
       await new Promise((r) => setTimeout(r, 0));
       const plan = I.analyse(read.paras);
@@ -6831,7 +6852,7 @@ export class SiMode {
       if (busy.cancelled) return;
       busy.hide();
       if (!plan.compounds.length && !plan.gps.length && !plan.sections.length) {
-        await ask('Import SI', [], { noCancel: true, ok: 'OK', note: `No compounds, general procedures or sections were recognized in “${f.name}”. Compounds are found by a heading with the name and ID, such as “1-Phenylethanol (2a).”, followed by its data.`, points: read.notes });
+        await ask('Import SI', [], { noCancel: true, ok: 'Close', note: `No compounds, general procedures or sections were recognized in “${f.name}”. Compounds are found by a heading with the name and ID, such as “1-Phenylethanol (2a).”, followed by its data.`, points: read.notes });
         return;
       }
       const p = this.project;
@@ -6879,7 +6900,7 @@ export class SiMode {
         this.host.changed();
       }
       busy.close();
-      await ask('Import SI', [], { noCancel: true, ok: 'OK', note: `Imported “${read.file_name}”. Edit ▸ Undo takes the whole import back.`, points: importSummary(result, plan) });
+      await ask('Import SI', [], { noCancel: true, ok: 'Close', note: `Imported “${read.file_name}”. Edit ▸ Undo takes the whole import back.`, points: importSummary(result, plan) });
     } finally {
       pdf?.close();
       busy.close();
@@ -7086,7 +7107,7 @@ export class SiMode {
       case 'snapshot': {
         const why = this.host.noSnapshotWhy?.(p);
         if (why) { this.host.flash(why, 8000); return; }
-        const got = await ask('Save Snapshot', [{ name: 'label', label: 'Name', value: '', placeholder: 'e.g. submitted' }], { ok: 'Save Snapshot', note: 'The whole project is zipped into its snapshots folder, named with today’s date and time and this name. Snapshots, the Word snapshot and build files are left out.' });
+        const got = await ask('Save Snapshot', [{ name: 'label', label: 'Name', value: '', placeholder: 'e.g. submitted' }], { ok: 'Save Snapshot', note: 'The whole project is zipped into its snapshots folder, named with today’s date and time and this name. Snapshots, the Word snapshot and build files are omitted.' });
         if (!got) return;
         this.host.flash('Saving the snapshot…', 1500);
         await this.act(async () => { const path = await saveSnapshot(p, got.label); this.host.flash(`Saved the snapshot ${path}.`, 5000); }, false);

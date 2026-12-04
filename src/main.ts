@@ -6627,7 +6627,7 @@ function keyframeMenu(): MenuItem[] {
   return [
     { cmd: 'add-keyframe' }, { cmd: 'keyframe-here' }, { cmd: 'fit-keyframe' }, null,
     { cmd: 'keyframe-title' }, { cmd: 'keyframe-zone' }, { cmd: 'canvas-background' }, null,
-    { cmd: 'keyframe-spotlight' }, ...(key?.spot ? [{ cmd: 'keyframe-unspot' }] : []), { cmd: 'keyframe-detour', ...(key?.detour ? { label: 'Put Back on Route' } : {}) }, { cmd: 'canvas-show-options' }, null,
+    { cmd: 'keyframe-spotlight' }, ...(key?.spot ? [{ cmd: 'keyframe-unspot' }] : []), { cmd: 'keyframe-detour', ...(key?.detour ? { label: 'Restore to Route' } : {}) }, { cmd: 'canvas-show-options' }, null,
     { cmd: 'delete-keyframe' },
   ];
 }
@@ -8441,7 +8441,7 @@ async function insertReference(): Promise<void> {
   const groups = (): RefGroup[] => refHolders().map((h) => ({ key: h.key, name: h.name, refs: h.refs(), style: h.citeStyle() }));
   const here = sameDrawing('The reference');
   const got = await chooseRefsToInsert(groups(), async () => {
-    const asked = await ask('Reference by DOI', [{ name: 'doi', label: 'DOI', value: '' }], { ok: 'Look Up', note: 'Paste a DOI (10.1021/om100106e) or a doi.org link. The details are filled in from Crossref, which needs the internet.' });
+    const asked = await ask('Reference by DOI', [{ name: 'doi', label: 'DOI', value: '' }], { ok: 'Look Up', note: 'Paste a DOI (10.1000/xyz123) or a doi.org link. Details are fetched from Crossref (requires internet).' });
     if (!asked?.doi.trim()) return null;
     let found: Reference;
     try { found = await fetchDoi(asked.doi); } catch (e) { flash(e instanceof Error ? e.message : String(e), 8000); return null; }

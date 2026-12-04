@@ -232,7 +232,7 @@ export class SheetPage {
     ];
     // Custom Margins… opens with the margins first
     if (focus === 'margins') fields.sort((a, b) => Number(!/margin|header|footer|center/.test(a.name + a.label.toLowerCase())) - Number(!/margin|header|footer|center/.test(b.name + b.label.toLowerCase())));
-    const got = await ask('Page Setup', fields, { ok: 'OK', note: 'Saved with the sheet in .xlsx files, as Excel\'s own page setup. Headers and footers are in File ▸ Print ▸ Header and Footer.' });
+    const got = await ask('Page Setup', fields, { ok: 'Apply', note: 'Saved with the sheet in .xlsx files, as Excel\'s own page setup. Headers and footers are in File ▸ Print ▸ Header and Footer.' });
     if (!got) return;
     const num = (k: string, d: number, lo: number, hi: number) => { const x = Number(got[k]); return Number.isFinite(x) && got[k].trim() !== '' ? Math.min(hi, Math.max(lo, x)) : d; };
     const area = got.area.trim() ? readRanges(got.area) : [];
@@ -274,7 +274,7 @@ export class SheetPage {
       { name: 'first', label: 'Different first page', value: String(!!ps.differentFirst), type: 'checkbox' },
       ...part('fh', 'First page header', ps.firstHeader),
       ...part('ff', 'First page footer', ps.firstFooter),
-    ], { ok: 'OK', note: 'Type &[Page] for the page number, &[Pages] for the number of pages, &[Date], &[Time], &[File] for the file\'s name and &[Tab] for the sheet\'s. Saved as Excel\'s own header and footer.' });
+    ], { ok: 'Apply', note: 'Type &[Page] for the page number, &[Pages] for the number of pages, &[Date], &[Time], &[File] for the file\'s name and &[Tab] for the sheet\'s. Saved as Excel\'s own header and footer.' });
     if (!got) return;
     const read = (prefix: string): HeaderFooter | undefined => {
       const h: HeaderFooter = {};

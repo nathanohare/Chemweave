@@ -44,7 +44,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
       <label class="ask-row"><span>Projections</span><select name="insets"><option value="all">At every minimum and maximum</option><option value="minima">At the minima</option><option value="none">None</option></select></label>
       <label class="ask-row"><span>Names</span><select name="names"><option value="textbook">Textbook (gauche, eclipsed, anti…)</option><option value="klyne">Klyne–Prelog (synclinal…)</option><option value="none">None</option></select></label>
       <label class="ask-row"><span>Units</span><select name="unit"><option value="kcal/mol">kcal/mol</option><option value="kJ/mol">kJ/mol</option></select></label>
-      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="xtb">GFN2-xTB at those shapes (your xtb)</option></select></label>
+      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="xtb">GFN2-xTB single-point (local xtb)</option></select></label>
       <label class="ask-row ask-check"><input name="barriers" type="checkbox" /><span>Energies and Barrier Arrows</span></label>
       <label class="ask-row ask-check"><input name="sawhorse" type="checkbox" /><span>Sawhorse with Viewing Mark</span></label>
     </div>

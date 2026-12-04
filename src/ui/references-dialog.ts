@@ -94,7 +94,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     for (const [k, v] of Object.entries(REF_TYPES)) type.add(new Option(v, k, false, k === start.type));
     inputs.set('type', type);
     row('Type', type);
-    const authors = el('textarea', { rows: 4, value: start.authors.join('\n'), placeholder: 'One per line, Last, First: Fulmer, Gregory R.' });
+    const authors = el('textarea', { rows: 4, value: start.authors.join('\n'), placeholder: 'One per line, Last, First: Doe, Jane A.' });
     authors.setAttribute('autofocus', '');
     inputs.set('authors', authors);
     row('Authors', authors, undefined, 'One author per line, as "Last, First" (initials are derived). A name without a comma, such as a group, is printed as typed.');
@@ -253,7 +253,7 @@ const STYLE_GROUPS: [string, Control[]][] = [
     { key: 'label', label: 'Number before each entry', kind: 'select', options: [['(n)', '(1)'], ['[n]', '[1]'], ['n.', '1.'], ['n', '1']] },
   ]],
   ['Authors', [
-    { key: 'familyFirst', label: 'Order', kind: 'select', options: [['true', 'Fulmer, G. R.'], ['false', 'G. R. Fulmer']] },
+    { key: 'familyFirst', label: 'Order', kind: 'select', options: [['true', 'Doe, J. A.'], ['false', 'J. A. Doe']] },
     { key: 'initials', label: 'Initials', kind: 'select', options: [['G. R.', 'G. R.'], ['G.R.', 'G.R.'], ['GR', 'GR']] },
     { key: 'authorSep', label: 'Between authors', kind: 'select', options: [['; ', 'Semicolon ( ; )'], [', ', 'Comma ( , )']] },
     { key: 'lastAuthor', label: 'Before the last author', kind: 'select', options: [['none', 'Nothing'], ['and', '"and"'], ['&', '"&"']] },
@@ -283,18 +283,18 @@ const STYLE_GROUPS: [string, Control[]][] = [
   ]],
 ];
 
-/** Real references the preview shows each style with. */
+/** Sample references the preview shows each style with. */
 const SAMPLES: Reference[] = [
-  { ...blankRef('article', 's1'), authors: ['Fulmer, Gregory R.', 'Miller, Alexander J. M.', 'Sherden, Nathaniel H.', 'Gottlieb, Hugo E.', 'Nudelman, Abraham', 'Stoltz, Brian M.', 'Bercaw, John E.', 'Goldberg, Karen I.'], title: 'NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist', journal: 'Organometallics', year: '2010', volume: '29', issue: '9', pages: '2176–2179', doi: '10.1021/om100106e' },
-  { ...blankRef('article', 's2'), authors: ['Gottlieb, Hugo E.', 'Kotlyar, Vadim', 'Nudelman, Abraham'], title: 'NMR Chemical Shifts of Common Laboratory Solvents as Trace Impurities', journal: 'J. Org. Chem.', year: '1997', volume: '62', issue: '21', pages: '7512–7515', doi: '10.1021/jo971176v' },
-  { ...blankRef('book', 's3'), authors: ['Clayden, Jonathan', 'Greeves, Nick', 'Warren, Stuart'], title: 'Organic Chemistry', year: '2012', publisher: 'Oxford University Press' },
+  { ...blankRef('article', 's1'), authors: ['Doe, Jane A.', 'Smith, John B.', 'Patel, Priya C.', 'Kim, Min-Jae', 'Garcia, Elena R.', 'Chen, Wei L.', 'Novak, Tomas', 'Okafor, Chidi'], title: 'Catalytic Cross-Coupling of Aryl Halides under Mild Conditions', journal: 'J. Sample Chem.', year: '2024', volume: '42', issue: '3', pages: '1120–1128', doi: '10.1000/jsc.2024.01120' },
+  { ...blankRef('article', 's2'), authors: ['Smith, John B.', 'Lee, Hannah K.', 'Rivera, Mateo'], title: 'Solvent Effects in Enantioselective Hydrogenation of Ketones', journal: 'Org. Synth. Lett.', year: '2022', volume: '18', issue: '11', pages: '4510–4514', doi: '10.1000/osl.2022.04510' },
+  { ...blankRef('book', 's3'), authors: ['Doe, Jane A.', 'Patel, Priya C.', 'Kim, Min-Jae'], title: 'Principles of Modern Organic Synthesis', year: '2023', publisher: 'Academic Science Press' },
 ];
 
 export interface StyleChoice { style: string; options: Partial<CiteFormat>; forNew: boolean }
 
 /**
  * References > Manage References > Style options: a style from the list, and any of its
- * details changed, with a preview of real references as they will print.
+ * details changed, with a preview of sample references as they will print.
  */
 export function editCiteStyle(style: string, options: Partial<CiteFormat>): Promise<StyleChoice | null> {
   return modal<StyleChoice>('cite-style-dialog', (d, done) => {
@@ -353,7 +353,7 @@ export function editCiteStyle(style: string, options: Partial<CiteFormat>): Prom
     const reset = button('Reset', 'Restore all options to the style defaults', () => { f = citeFormat(cur, {}); show(); });
     const forNew = el('input', { type: 'checkbox' });
     d.append(
-      withInfo(el('h2', { textContent: 'Reference Style' }), 'Change any detail below; the preview shows real references as they will print. Choosing another style starts from that style\'s own details.'),
+      withInfo(el('h2', { textContent: 'Reference Style' }), 'Change any detail below; the preview shows sample references as they will print. Choosing another style starts from that style\'s own details.'),
       el('label', { className: 'ask-row refs-style' }, el('span', { textContent: 'Style' }), pick),
       source,
       el('div', { className: 'cite-groups' }, ...groups),

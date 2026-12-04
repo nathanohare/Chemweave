@@ -103,7 +103,7 @@ const speciesOption = (s: Species) => new Option(`${s.k + 1}  ${s.name}`, String
 export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJoin; count: number } | null> {
   return popout(anchor, 'Add Loop', (_pop, row) => {
     const kind = document.createElement('select');
-    kind.append(new Option('Shares a species', 'share'), new Option('Shares a stretch of species', 'fused'), new Option('Turns with a step', 'mesh'), new Option('Beside the cycle', 'beside'));
+    kind.append(new Option('Shares a species', 'share'), new Option('Shares a stretch of species', 'fused'), new Option('Coupled with a step', 'mesh'), new Option('Beside the cycle', 'beside'));
     if (!o.steps.length) kind.options[2].disabled = true;
     kind.value = o.step !== undefined && o.steps.some((s) => s.k === o.step) ? 'mesh' : 'share';
     row(labelled('Join', 'How the new loop connects to the cycle', kind));
@@ -142,7 +142,7 @@ export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJo
     const step = document.createElement('select');
     for (const s of o.steps) step.append(new Option(`${s.from + 1} → ${s.to + 1}${s.name ? `  ${s.name}` : ''}`, String(s.k)));
     if (o.step !== undefined && o.steps.some((s) => s.k === o.step)) step.value = String(o.step);
-    const stepRow = row(labelled('Step', 'The step the new loop turns with, like two gears: one of its own steps faces this one', step));
+    const stepRow = row(labelled('Step', 'The step the new loop is coupled with, like two gears: one of its own steps faces this one', step));
 
     const count = document.createElement('input');
     count.type = 'number';

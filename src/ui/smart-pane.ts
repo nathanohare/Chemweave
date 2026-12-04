@@ -370,7 +370,7 @@ export class SmartPane {
     info.innerHTML = '<svg viewBox="0 0 14 14" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="7" cy="7" r="5.9"/><path d="M7 6.2v3.9" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="4.1" r=".85" fill="currentColor" stroke="none"/></svg>';
     const tree = read.tree;
     const help = data.layout === 'cycle'
-      ? 'Each row is a species in the cycle; the T row below it is the arrow text to the next species (step name, what enters and leaves). Type in the rows, drag a row\'s handle to reorder, or drag a species on the page. Use + on the page to add a species. + Add at the bottom adds another loop (sharing a species or a stretch of them, turning with a step, or beside the cycle) or a species off the cycle; each loop then has its own heading here.'
+      ? 'Each row is a species in the cycle; the T row below it is the arrow text to the next species (step name, what enters and leaves). Type in the rows, drag a row\'s handle to reorder, or drag a species on the page. Use + on the page to add a species. + Add at the bottom adds another loop (sharing a species or a stretch of them, coupled with a step, or beside the cycle) or a species off the cycle; each loop then has its own heading here.'
       : 'Each row is a species in the scheme; the T row below it is the text above and below the arrow to the next species. Type in the rows: Enter goes on to the next species, and adds one at the end of a line or a branch. Drag a row\'s handle to reorder (or Alt+Up and Alt+Down), or drag a species on the page. Use + on the page to add a species; click a species on the page for a + on each side that starts a branch there. + Add at the bottom adds a species or a branch (a side product, another route, a fragment that comes in); each branch then has its own heading here.';
     info.title = help;
     info.setAttribute('aria-label', help);
@@ -620,12 +620,12 @@ export class SmartPane {
     const names = (ks: number[]) => ks.map((k) => k + 1).join(', ');
     net.loops.forEach((lp, i) => {
       const j = net.joins.find((x) => x.child === i);
-      const how = !j ? 'The first loop' : j.kind === 'share' ? `Shares species ${j.node + 1} with loop ${j.parent + 1}` : j.kind === 'fused' ? `Shares species ${names(j.path)} with loop ${j.parent + 1}` : j.kind === 'mesh' ? `Turns with loop ${j.parent + 1} where two steps meet` : 'Beside the rest';
+      const how = !j ? 'The first loop' : j.kind === 'share' ? `Shares species ${j.node + 1} with loop ${j.parent + 1}` : j.kind === 'fused' ? `Shares species ${names(j.path)} with loop ${j.parent + 1}` : j.kind === 'mesh' ? `Coupled with loop ${j.parent + 1} where two steps meet` : 'Beside the rest';
       const head = heading(`Loop ${i + 1}`, how);
       if (j && j.kind !== 'beside') {
         const tag = document.createElement('span');
         tag.className = 'sp-loop-how';
-        tag.textContent = j.kind === 'mesh' ? `turns with loop ${j.parent + 1}` : `shares ${j.kind === 'share' ? j.node + 1 : `${j.path[0] + 1}–${j.path[j.path.length - 1] + 1}`}`;
+        tag.textContent = j.kind === 'mesh' ? `coupled with loop ${j.parent + 1}` : `shares ${j.kind === 'share' ? j.node + 1 : `${j.path[0] + 1}–${j.path[j.path.length - 1] + 1}`}`;
         tag.title = how;
         head.append(tag);
       }

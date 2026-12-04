@@ -592,7 +592,9 @@ export class SheetFormulas {
     if (R.r1 === R.r2 && R.c1 === R.c2) { this.host.flash('Select the headings and the cells under them (or beside them) first.'); return; }
     const d = el('dialog', 'ask');
     const form = el('form');
-    form.append(el('h2', undefined, 'Create Names from Selection'), el('p', 'ask-help', 'Name the cells by the headings in the selection\'s:'));
+    const group = el('fieldset', 'sd-sub');
+    group.append(el('legend', undefined, 'Create names from values in the:'));
+    form.append(el('h2', undefined, 'Create Names from Selection'), group);
     const boxes: Record<'top' | 'left' | 'bottom' | 'right', HTMLInputElement> = {} as never;
     const labels = { top: 'Top row', left: 'Left column', bottom: 'Bottom row', right: 'Right column' } as const;
     // Excel's guess: headings along the top when the first row is text, down the left when the first column is
@@ -606,7 +608,7 @@ export class SheetFormulas {
       b.checked = k === 'top' ? topGuess || !leftGuess : k === 'left' ? leftGuess : false;
       boxes[k] = b;
       r.append(b, el('span', undefined, labels[k]));
-      form.append(r);
+      group.append(r);
     }
     const buttons = el('p', 'ask-buttons');
     const cancel = button('Cancel');

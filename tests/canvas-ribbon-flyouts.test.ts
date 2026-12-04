@@ -118,6 +118,9 @@ describe('Canvas ribbon flyouts', () => {
       expect(b.querySelector('.cr-tpl-pic svg'), b.title).not.toBeNull();
       expect(b.title.length).toBeGreaterThan(b.getAttribute('aria-label')!.length);
     }
+    const dsplit = pane.querySelector<HTMLButtonElement>('[data-cmd="d-orbital-splitting"]')!;
+    expect(dsplit.getAttribute('aria-label')).toBe('d-Orbital Splitting');
+    expect(dsplit.querySelector('.cr-tpl-name')!.innerHTML).toBe('<i>d</i>-Orbital Splitting');
     expect(pane.querySelector('[data-arg="H2O"] [data-drawn-by-app]')).toBeNull();
     open('diagrams');
     expect(pane.querySelector('[data-arg="H2O"] [data-drawn-by-app]')).not.toBeNull();
@@ -131,6 +134,10 @@ describe('Canvas ribbon flyouts', () => {
   it('Structure From… and Schemes hold their commands; Predict NMR its four', () => {
     const cmds = (slug: string) => [...menuOf(slug).querySelectorAll<HTMLElement>('button')].map((b) => b.dataset.cmd);
     expect(cmds('structure-from')).toEqual(['name-to-structure', 'import-picture', 'sequence-to-structure']);
+    expect(menuOf('structure-from').querySelector('[data-cmd="name-to-structure"] .cr-fly-name')!.textContent).toBe('Name or SMILES…');
+    expect([...menuOf('rotate').querySelectorAll<HTMLElement>('.cr-fly-name')].map((x) => x.textContent)).toEqual([
+      'Rotate 90° Clockwise', 'Rotate 90° Counterclockwise', 'Rotate…', 'Flip Horizontal (Left-Right)', 'Flip Vertical (Top-Bottom)',
+    ]);
     expect(fly('structure-from').querySelector('.rb-fly-btn')!.textContent).toContain('Structure From…');
     expect(cmds('schemes')).toEqual(['smart-scheme', 'convert-smart-scheme', 'show-roles', 'stoichiometry-table', 'check-balance', 'map-atoms']);
     expect(cmds('nmr')).toEqual(['nmr-1h', 'nmr-13c', 'nmr-marks', 'nmr-window']);

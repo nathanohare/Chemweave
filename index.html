@@ -406,7 +406,7 @@
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-highlight" title="Highlight the selection, turn its soft edges, outline, shadow and glow on or off, and give it a ready-made or saved style"><span>Toolbox: Highlight</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-text"><span>Toolbox: Text Formatting</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-guides"><span>Toolbox: Guides</span></button>
-    <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-custom" title="Custom toolbox: any tools and commands you choose"><span>Toolbox: My Toolbox</span></button>
+    <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-custom" title="Custom toolbox: any tools and commands you choose"><span>Toolbox: Custom Toolbox</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-schemes"><span>Toolbox: Smart Schemes</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-diagrams"><span>Toolbox: Diagrams</span></button>
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="toolbox-tables"><span>Toolbox: Tables and Charts</span></button>
@@ -801,7 +801,7 @@
     <button role="menuitem" data-cmd="edit-orbital" title="Change the selected orbitals' type, phases, angle or size (or double-click one)">Edit Orbital…</button>
     <hr />
     <button role="menuitem" data-cmd="mo-diagram" title="Insert a molecular orbital diagram. Choose each atom in the Side Panel; drag a level to move it and click to add an electron">MO Diagram</button>
-    <button role="menuitem" data-cmd="d-orbital-splitting" title="Insert a crystal field splitting diagram showing a metal ion's five d orbitals and split energy levels. Choose geometry, ion, and spin in the Side Panel">d-Orbital Splitting</button>
+    <button role="menuitem" data-cmd="d-orbital-splitting" title="Insert a crystal field splitting diagram showing a metal ion's five d orbitals and split energy levels. Choose geometry, ion, and spin in the Side Panel"><i>d</i>-Orbital Splitting</button>
     </div>
     </div>
     <div class="submenu">
@@ -1020,7 +1020,7 @@
             <button data-sh="autosum" title="Sum the numbers above">Σ AutoSum</button>
           </div>
           <div class="rb-col">
-            <button data-sh="data-validation" title="Restrict what can be entered in the selected cells (number range, dates, a drop-down list), with an input message and error alert">Validation…</button>
+            <button data-sh="data-validation" title="Restrict what can be entered in the selected cells (number range, dates, a drop-down list), with an input message and error alert">Validation</button>
             <button data-sh="circle-invalid" aria-pressed="false" title="Circle Invalid Data: highlight cells that violate their validation rules with red circles (click again to clear)">Circle Invalid</button>
           </div>
         </div>
@@ -1063,11 +1063,11 @@
             <button data-sh="sort-up" title="Sort the table by this column, smallest first (structures by molecular weight)">Sort ↑</button>
             <button data-sh="sort-down" title="Sort the table by this column, largest first">Sort ↓</button>
           </div>
-          <button class="rb-big" data-sh="custom-sort" title="Sort by multiple columns, ascending, descending or by a custom list; optionally case-sensitive or left to right"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 3v13M2.5 13.5L5 16l2.5-2.5"/><path d="M10 4h7M10 8h5M10 12h3"/></svg></span>Sort…</button>
+          <button class="rb-big" data-sh="custom-sort" title="Sort by multiple columns, ascending, descending or by a custom list; optionally case-sensitive or left to right"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 3v13M2.5 13.5L5 16l2.5-2.5"/><path d="M10 4h7M10 8h5M10 12h3"/></svg></span>Sort</button>
           <div class="rb-col">
             <button data-sh="filter" aria-pressed="false" title="Filter buttons on the table's headers">Filter</button>
             <button data-sh="clear-filter" title="Clear: show every row of the table again">Clear</button>
-            <button data-sh="advanced-filter" title="Advanced Filter: filter or copy rows matching a criteria range, optionally keeping only unique records">Advanced…</button>
+            <button data-sh="advanced-filter" title="Advanced Filter: filter or copy rows matching a criteria range, optionally keeping only unique records">Advanced</button>
           </div>
           <div class="rb-col">
             <button data-sh="filter-structure" title="Show only rows whose structure contains a part you draw">By Substructure</button>
@@ -1083,7 +1083,7 @@
             <button data-sh="remove-duplicates" title="Remove Duplicates: rows that repeat an earlier row in the columns you check are removed">Remove Duplicates</button>
           </div>
           <div class="rb-col">
-            <button data-sh="data-validation" title="Data Validation: what may be typed in the selected cells, a message shown when one is selected, and the alert for anything else">Validation…</button>
+            <button data-sh="data-validation" title="Data Validation: what may be typed in the selected cells, a message shown when one is selected, and the alert for anything else">Validation</button>
             <button data-sh="circle-invalid" aria-pressed="false" title="Circle Invalid Data: highlight cells that violate their validation rules with red circles (click again to clear)">Circle Invalid</button>
           </div>
         </div>
@@ -1107,12 +1107,12 @@
           <div class="rb-col">
             <button data-sh="group-menu" title="Group (Shift+Alt+Right): put the selected rows or columns in a group that collapses; or Auto Outline from the totals formulas">Group ▾</button>
             <button data-sh="ungroup-menu" title="Ungroup (Shift+Alt+Left): promote selected rows or columns out of an outline level, or clear the outline">Ungroup ▾</button>
-            <button data-sh="subtotal" title="Insert SUBTOTAL rows at each change in a column, with a grand total and outline grouping">Subtotal…</button>
+            <button data-sh="subtotal" title="Insert SUBTOTAL rows at each change in a column, with a grand total and outline grouping">Subtotal</button>
           </div>
           <div class="rb-col">
             <button data-sh="show-detail" title="Show Detail: expand the collapsed group at the selection">Show Detail</button>
             <button data-sh="hide-detail" title="Collapse the group at the selection">Hide Detail</button>
-            <button data-sh="outline-settings" title="Outline settings: summary rows below or above their details, summary columns right or left">Settings…</button>
+            <button data-sh="outline-settings" title="Outline settings: summary rows below or above their details, summary columns right or left">Settings</button>
           </div>
         </div>
         <div class="rb-label">Outline</div>
@@ -1125,7 +1125,7 @@
           <button class="rb-big" data-sh="view-break-preview" aria-pressed="false" title="Page Break Preview: what prints, page by page, with the breaks as blue lines you can drag; what doesn't print is gray"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="15" height="14" rx="1" stroke-opacity="0.5"/><path d="M10 3v14M2.5 10h15" stroke-dasharray="2 1.5"/></svg></span>Page Break Preview</button>
           <button class="rb-big" data-sh="view-page-layout" aria-pressed="false" title="Page Layout: the cells on sheets of paper, with margins, headers and footers, as they will print (double-click a header to change it)"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="2.5" width="9" height="12" rx="0.5"/><rect x="8" y="5.5" width="9" height="12" rx="0.5" fill="var(--rb-bg, #fff)"/></svg></span>Page Layout</button>
           <div class="rb-col">
-            <button data-sh="custom-views" title="Save the current view (sheet, hidden rows and columns, filters, print settings) by name and return to it later">Custom Views…</button>
+            <button data-sh="custom-views" title="Save the current view (sheet, hidden rows and columns, filters, print settings) by name and return to it later">Custom Views</button>
           </div>
         </div>
         <div class="rb-label">Workbook Views</div>
@@ -1163,7 +1163,7 @@
       </div>
       <div class="rb-group">
         <div class="rb-row">
-          <button class="rb-big" data-sh="insert-picture-sheet" title="Insert a picture (PNG, JPEG, GIF, SVG…) over the cells. Saved as an Excel picture"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="1"/><path d="M2.5 13.5l4-4 3 3 2.5-2.5 5.5 5.5"/><circle cx="13" cy="7.5" r="1.3"/></svg></span>Pictures</button>
+          <button class="rb-big" data-sh="insert-picture-sheet" title="Insert a picture (PNG, JPEG, GIF, SVG…) over the cells. Saved as an Excel picture"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="1"/><path d="M2.5 13.5l4-4 3 3 2.5-2.5 5.5 5.5"/><circle cx="13" cy="7.5" r="1.3"/></svg></span>Picture</button>
           <button class="rb-big" data-sh="insert-shapes" title="Insert lines, arrows, rectangles, ovals, and block arrows over the worksheet"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="9" width="8" height="8"/><circle cx="13" cy="7" r="4.5"/></svg></span>Shapes ▾</button>
           <button class="rb-big" data-sh="insert-text-box" title="A box of text floating over the cells, for notes beside a table"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13"/><path d="M6.5 7h7M10 7v6.5"/></svg></span>Text Box</button>
         </div>
@@ -1231,7 +1231,7 @@
           <button class="rb-big" data-sh="page-orientation" title="Orientation: portrait or landscape pages"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="15" height="10"/><path d="M6 3h7l-1.5-1.5M13 3l-1.5 1.5"/></svg></span>Orientation ▾</button>
           <button class="rb-big" data-sh="page-size" title="Size: the paper (Letter, A4, Legal…)"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M5 2.5h7l3.5 3.5v11.5H5z"/><path d="M12 2.5V6h3.5"/></svg></span>Size ▾</button>
           <button class="rb-big" data-sh="print-area" title="Print Area: Set prints only the selected cells, Add appends another range on a separate page, Clear prints the entire sheet. Saved in .xlsx"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="14" height="14"/><rect x="6" y="6" width="8" height="6" stroke-dasharray="2 1.5"/></svg></span>Print Area ▾</button>
-          <button class="rb-big" data-sh="print-titles" title="Print Titles: rows printed at the top of every page (a header row) and columns at the left (compound numbers)"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="14" height="14"/><path d="M3 7h14" stroke-width="3"/></svg></span>Print Titles…</button>
+          <button class="rb-big" data-sh="print-titles" title="Print Titles: rows printed at the top of every page (a header row) and columns at the left (compound numbers)"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="14" height="14"/><path d="M3 7h14" stroke-width="3"/></svg></span>Print Titles</button>
         </div>
         <div class="rb-label">Page Setup</div>
         <button class="rb-launch" data-sh="page-setup" title="Page Setup: paper, orientation, scaling, margins, centering, print area, titles and page order in one window">⬊</button>
@@ -1273,9 +1273,9 @@
         <div class="rb-row">
           <button class="rb-big" data-sh="name-manager" title="See, add, change and delete the workbook's names (Ctrl+F3)"><span class="rb-icon">🏷</span>Name Manager</button>
           <div class="rb-col">
-            <button data-sh="define-name" title="Give the selected cells, a number or a formula a name to use in formulas">Define Name…</button>
+            <button data-sh="define-name" title="Give the selected cells, a number or a formula a name to use in formulas">Define Name</button>
             <button data-sh="use-in-formula" title="Insert a defined name into the formula">Use in Formula ▾</button>
-            <button data-sh="names-from-selection" title="Name each column or row of the selection by its heading (Ctrl+Shift+F3)">Create from Selection…</button>
+            <button data-sh="names-from-selection" title="Name each column or row of the selection by its heading (Ctrl+Shift+F3)">Create from Selection</button>
           </div>
         </div>
         <div class="rb-label">Defined Names</div>
@@ -1285,7 +1285,7 @@
       <div class="rb-group">
         <div class="rb-row">
           <button class="rb-big" data-cmd="check-accessibility" title="Check Accessibility: missing alt text, low-contrast text, merged cells, sheets without names. Click an item to go to it"><span class="rb-icon">♿</span>Check Accessibility</button>
-          <button class="rb-big" data-cmd="alt-text" title="Describe the selected picture, chart or structure for screen readers"><span class="rb-icon">🏷</span>Alt Text…</button>
+          <button class="rb-big" data-cmd="alt-text" title="Describe the selected picture, chart or structure for screen readers"><span class="rb-icon">🏷</span>Alt Text</button>
         </div>
         <div class="rb-label">Accessibility</div>
       </div>
@@ -1343,7 +1343,7 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-col">
-            <label class="rb-field">Table name <input id="sh-table-name" class="rb-text" spellcheck="false" aria-label="Table name" /></label>
+            <label class="rb-field">Table Name <input id="sh-table-name" class="rb-text" spellcheck="false" aria-label="Table Name" /></label>
             <button data-sh="table-convert" title="Convert the table to plain cells, keeping its formatting">Convert to Range</button>
           </div>
         </div>
@@ -1370,7 +1370,7 @@
           <div class="rb-col">
             <label class="rb-field">Header <input type="color" id="sh-table-header" title="Custom header color" aria-label="Header color" /></label>
             <label class="rb-field">Bands <input type="color" id="sh-table-band" title="Custom band color" aria-label="Band color" /></label>
-            <button data-sh="table-colours-reset" title="Use the table style's own colors again">Style's Colors</button>
+            <button data-sh="table-colours-reset" title="Use the table style's own colors again">Reset Colors</button>
           </div>
         </div>
         <div class="rb-label">Table Styles</div>
@@ -1388,7 +1388,7 @@
           <button class="rb-big" data-sh="pivot-refresh" title="Refresh: read the records again (after they change)"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M15.5 7.5A6 6 0 1 0 16 12"/><path d="M16 3.5v4h-4"/></svg></span>Refresh</button>
           <div class="rb-col">
             <button data-sh="refresh-all" title="Refresh every PivotTable in the workbook">Refresh All</button>
-            <button data-sh="pivot-source" title="Change Data Source: the block of records, or table, the PivotTable reads">Change Data Source…</button>
+            <button data-sh="pivot-source" title="Change Data Source: the block of records, or table, the PivotTable reads">Change Data Source</button>
           </div>
         </div>
         <div class="rb-label">Data</div>
@@ -1473,7 +1473,7 @@
         <div class="rb-row">
           <button class="rb-big" data-sh="chart-type" title="Change to another chart type"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 2v15h15" stroke-opacity="0.6"/><path d="M6 16V9M10 16V5M14 16v-5" stroke-width="2.6"/></svg></span>Change Type ▾</button>
           <div class="rb-col">
-            <button data-sh="chart-add-series" title="Add another column of numbers to the chart">Add Series…</button>
+            <button data-sh="chart-add-series" title="Add another column of numbers to the chart">Add Series</button>
             <button data-sh="chart-edit" title="Open all chart settings in the Side Panel (or double-click the chart)">All Settings</button>
           </div>
         </div>
@@ -1483,13 +1483,13 @@
         <div class="rb-row">
           <button class="rb-big" data-sh="chart-fit" title="A fitted line (trendline) through the points, with its equation and R²"><span class="rb-icon"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 2v15h15" stroke-opacity="0.6"/><circle cx="7" cy="12" r="1.3" fill="currentColor"/><circle cx="10" cy="9" r="1.3" fill="currentColor"/><circle cx="13" cy="8" r="1.3" fill="currentColor"/><circle cx="16" cy="4.5" r="1.3" fill="currentColor"/><path d="M5 14L18 3" stroke-dasharray="2 1.5"/></svg></span>Fit Line ▾</button>
           <div class="rb-col">
-            <button data-sh="chart-titles" title="The chart title and the axis titles (k_{obs} gives a subscript, s^{-1} a superscript)">Titles…</button>
+            <button data-sh="chart-titles" title="The chart title and the axis titles (k_{obs} gives a subscript, s^{-1} a superscript)">Titles</button>
             <button data-sh="chart-legend" title="Choose the legend position">Legend ▾</button>
             <button data-sh="chart-palette" title="Colors for the series">Colors ▾</button>
           </div>
           <div class="rb-col">
             <button data-sh="chart-errors" title="Error bars: a fixed amount, a percentage, the standard deviation, or custom values from cells">Error Bars ▾</button>
-            <button data-sh="chart-axes" title="Axis limits, log scale, grid lines and number format">Axes…</button>
+            <button data-sh="chart-axes" title="Axis limits, log scale, grid lines and number format">Axes</button>
             <button data-sh="chart-labels" title="Show each point's value beside it">Data Labels</button>
           </div>
         </div>
@@ -1499,7 +1499,7 @@
         <div class="rb-row">
           <div class="rb-col">
             <button data-sh="chart-copy" title="Copy the chart as a picture, to paste into Word, PowerPoint, or a document or slide here">Copy as Picture</button>
-            <button data-sh="chart-save" title="Save the chart as a PNG or SVG picture">Save as Picture…</button>
+            <button data-sh="chart-save" title="Save the chart as a PNG or SVG picture">Save as Picture</button>
             <button data-sh="chart-delete" title="Delete the chart (Delete key)">Delete Chart</button>
           </div>
         </div>
@@ -1563,7 +1563,7 @@
               <button class="rb-sq" data-doc="doc-align-center" aria-pressed="false" title="Center">Center</button>
               <button class="rb-sq" data-doc="doc-align-right" aria-pressed="false" title="Align right">Right</button>
               <button class="rb-sq" data-doc="doc-justify" aria-pressed="false" title="Justify (both edges straight)">Justify</button>
-              <button class="rb-sq" data-doc="para-tabs" title="Set tab stops for the selected paragraphs (left, center, right or decimal, with leaders), or click the ruler (View ▸ Ruler)">Tabs…</button>
+              <button class="rb-sq" data-doc="para-tabs" title="Set tab stops for the selected paragraphs (left, center, right or decimal, with leaders), or click the ruler (View ▸ Ruler)">Tabs</button>
               <button class="rb-sq" data-doc="para-sort" title="Sort: put the selected paragraphs (or the rows of the table the cursor is in) in order, by text, number or date">A↓Z</button>
               <label class="rb-sq rb-colour" title="Shading: a background color behind the selected paragraphs (Borders and Shading removes it)"><span>▧</span><input id="doc-shading" type="color" value="#d9e2f3" aria-label="Paragraph shading" /></label>
               <span class="rb-split">
@@ -1699,7 +1699,7 @@
           <div class="rb-fly rb-colgal">
             <button class="rb-big rb-fly-btn" data-ic="page-color" title="Page Color: the color of the paper on screen and in print (Word prints it only when set to)"><span class="rb-icon"></span>Page Color ▾</button>
             <div class="rb-fly-menu" role="menu" hidden>
-              <div class="rb-fly-head">Paper colors</div>
+              <div class="rb-fly-head">Paper Colors</div>
               <div class="gal-swatches" data-colours="#fffdf5 #fdf6e3 #fff8dc #fef3e2 #fdecec #f3e8fd #e8f0fe #e6f4f1 #eaf6e7 #f2f2f2 #e0e0e0 #263238"></div>
               <hr/>
               <button type="button" class="gal-more">More Colors…</button>
@@ -1799,7 +1799,7 @@
           <div class="rb-col">
             <button data-doc="hf-header" data-ic="header-edit" class="rb-labelled" aria-haspopup="true" title="Header: a ready-made header for this section, or edit or remove it (or double-click the top of a page)"><span class="rb-lead"></span>Header ▾</button>
             <button data-doc="hf-footer" data-ic="footer-edit" class="rb-labelled" aria-haspopup="true" title="Footer: a ready-made footer for this section, or edit or remove it (or double-click the bottom of a page)"><span class="rb-lead"></span>Footer ▾</button>
-            <button data-doc="page-number-format" class="rb-labelled" title="Page numbers as 1, 2, 3 or i, ii, iii, and where this section's numbering starts"><span class="rb-lead"></span>Number Format…</button>
+            <button data-doc="page-number-format" class="rb-labelled" title="Page numbers as 1, 2, 3 or i, ii, iii, and where this section's numbering starts"><span class="rb-lead"></span>Number Format</button>
           </div>
           <div class="rb-col">
             <button data-doc="numbers-s" class="rb-labelled" aria-pressed="false" title="Number pages S1, S2… for Supporting Information"><span class="rb-lead"></span>S1, S2…</button>
@@ -1843,7 +1843,7 @@
           <button class="rb-big" data-doc="insert-footnote" title="Insert a footnote (Ctrl+Alt+F). Esc returns to the text; deleting the number deletes the note"><span class="rb-icon">AB<sup>1</sup></span>Insert Footnote</button>
           <div class="rb-col">
             <button class="rb-labelled" data-doc="insert-endnote" title="Insert Endnote (Ctrl+Alt+D): a number in the text and its note after the end of the text"><span class="rb-lead"></span>Insert Endnote</button>
-            <button class="rb-labelled" data-doc="note-options" title="Configure footnote and endnote numbering (1, 2, 3; i, ii, iii; a, b, c; *, †, ‡) and convert between footnotes and endnotes"><span class="rb-lead"></span>Note Options…</button>
+            <button class="rb-labelled" data-doc="note-options" title="Configure footnote and endnote numbering (1, 2, 3; i, ii, iii; a, b, c; *, †, ‡) and convert between footnotes and endnotes"><span class="rb-lead"></span>Note Options</button>
           </div>
         </div>
         <div class="rb-label">Footnotes</div>
@@ -1881,8 +1881,8 @@
           <button class="rb-big" data-doc="compound-number" title="A bold compound number: a new compound gets the next number, and mentions of it follow when numbers change"><span class="rb-icon"><b>1</b></span>Compound Number</button>
           <button class="rb-big si-accent" data-doc="si-link" data-ic="si-link" title="Link this manuscript to its SI project: compound numbers, labels (Table S1) and pages (S6) follow the SI. Ctrl+click a linked number to open it in the SI"><span class="rb-icon">🔗</span>Linked SI</button>
           <div class="rb-col">
-            <button class="rb-labelled si-accent" data-doc="si-compound" data-ic="si-compound" title="A compound's ID from the linked SI, in bold, which changes when the SI renumbers"><span class="rb-lead"></span>SI Compound…</button>
-            <button class="rb-labelled si-accent" data-doc="si-reference" data-ic="si-reference" title="A table's, figure's or scheme's label in the SI (Table S1), or the SI page something is on (S6)"><span class="rb-lead"></span>SI Reference…</button>
+            <button class="rb-labelled si-accent" data-doc="si-compound" data-ic="si-compound" title="A compound's ID from the linked SI, in bold, which changes when the SI renumbers"><span class="rb-lead"></span>SI Compound</button>
+            <button class="rb-labelled si-accent" data-doc="si-reference" data-ic="si-reference" title="A table's, figure's or scheme's label in the SI (Table S1), or the SI page something is on (S6)"><span class="rb-lead"></span>SI Reference</button>
             <button class="rb-labelled si-accent" data-doc="si-check" data-ic="si-check" title="Compare the manuscript with the SI: compounds missing from the SI, and yields, ee and dr that differ"><span class="rb-lead"></span>Check Against SI</button>
           </div>
         </div>
@@ -1893,7 +1893,7 @@
           <button class="rb-big" data-doc="insert-citation" title="Cite one or more references as superscript numbers that renumber automatically. Double-click a citation to edit it"><span class="rb-icon">¹²</span>Insert Citation</button>
           <div class="rb-col">
             <button class="rb-labelled" data-doc="insert-bibliography" title="A References heading and the list of references cited, numbered, in the citation style"><span class="rb-lead"></span>Bibliography</button>
-            <button class="rb-labelled" data-doc="manage-references" title="Manage the references in this and other open files: add by DOI, manually or from BibTeX/RIS; edit, delete, copy between files; set the citation style"><span class="rb-lead"></span>Manage References…</button>
+            <button class="rb-labelled" data-doc="manage-references" title="Manage the references in this and other open files: add by DOI, manually or from BibTeX/RIS; edit, delete, copy between files; set the citation style"><span class="rb-lead"></span>Manage References</button>
           </div>
         </div>
         <div class="rb-label">Citations and Bibliography</div>
@@ -1925,14 +1925,14 @@
       <div class="rb-group">
         <div class="rb-row">
           <button class="rb-big" data-cmd="check-accessibility" title="Check Accessibility: missing alt text, low-contrast text, headings that skip a level, tables without header rows. Click an item to go to it"><span class="rb-icon">♿</span>Check Accessibility</button>
-          <button class="rb-big" data-cmd="alt-text" title="Describe the selected picture, chart or structure for screen readers"><span class="rb-icon">🏷</span>Alt Text…</button>
+          <button class="rb-big" data-cmd="alt-text" title="Describe the selected picture, chart or structure for screen readers"><span class="rb-icon">🏷</span>Alt Text</button>
         </div>
         <div class="rb-label">Accessibility</div>
       </div>
       <div class="rb-group">
         <div class="rb-row">
           <button class="rb-big" data-doc="track-changes" aria-pressed="false" title="Track Changes (Ctrl+Shift+E): mark insertions and deletions, with author and time, until accepted or rejected"><span class="rb-icon">✎</span>Track Changes</button>
-          <button class="rb-big" data-doc="review-name" title="The name put on your changes"><span class="rb-icon">👤</span>Your Name…</button>
+          <button class="rb-big" data-doc="review-name" title="The name put on your changes"><span class="rb-icon">👤</span>Your Name</button>
           <div class="rb-col">
             <label class="rb-field" title="Choose how changes display: All Markup (every change in color), Simple Markup (final text with a bar by changed lines), No Markup (final text), Original (before changes)">Display <select id="doc-markup" data-doc-prefix="markup">
               <option value="all">All Markup</option>
@@ -1962,8 +1962,8 @@
       </div>
       <div class="rb-group">
         <div class="rb-row">
-          <button class="rb-big" data-doc="compare-docs" title="Compare two versions of a document: a new document shows what changed between them as tracked changes, to accept or reject"><span class="rb-icon">⇆</span>Compare…</button>
-          <button class="rb-big" data-doc="combine-docs" title="Combine two reviewers' copies of a document: a new document with the tracked changes of both, each under its reviewer's name"><span class="rb-icon">⧉</span>Combine…</button>
+          <button class="rb-big" data-doc="compare-docs" title="Compare two versions of a document: a new document shows what changed between them as tracked changes, to accept or reject"><span class="rb-icon">⇆</span>Compare</button>
+          <button class="rb-big" data-doc="combine-docs" title="Combine two reviewers' copies of a document: a new document with the tracked changes of both, each under its reviewer's name"><span class="rb-icon">⧉</span>Combine</button>
         </div>
         <div class="rb-label">Compare</div>
       </div>
@@ -2111,8 +2111,8 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-col">
-            <button class="rb-labelled" data-doc="alt-text" title="Describe the picture for screen readers (saved as alt text in Word)"><span class="rb-lead"></span>Alt Text…</button>
-            <button class="rb-labelled" data-doc="insert-caption" title="A numbered caption: Figure 1, Scheme 2, Table S1…"><span class="rb-lead"></span>Insert Caption…</button>
+            <button class="rb-labelled" data-doc="alt-text" title="Describe the picture for screen readers (saved as alt text in Word)"><span class="rb-lead"></span>Alt Text</button>
+            <button class="rb-labelled" data-doc="insert-caption" title="A numbered caption: Figure 1, Scheme 2, Table S1…"><span class="rb-lead"></span>Insert Caption</button>
           </div>
         </div>
         <div class="rb-label">Accessibility</div>
@@ -2150,7 +2150,7 @@
           <div class="rb-col">
             <button class="rb-labelled" data-doc="hf-info" aria-haspopup="true" title="Document Info: the author, title, file name or number of pages, as a field that keeps itself up to date (Insert ▸ Quick Parts ▸ Document Properties…)"><span class="rb-lead" data-ic-lead="quick-parts"></span>Document Info ▾</button>
             <button class="rb-labelled" data-doc="quick-parts" aria-haspopup="true" title="Quick Parts: text you saved to use again, the document's properties and fields"><span class="rb-lead" data-ic-lead="quick-parts"></span>Quick Parts ▾</button>
-            <button class="rb-labelled" data-doc="insert-picture" title="A picture from a file (a logo or crest), at the cursor"><span class="rb-lead" data-ic-lead="picture"></span>Pictures</button>
+            <button class="rb-labelled" data-doc="insert-picture" title="A picture from a file (a logo or crest), at the cursor"><span class="rb-lead" data-ic-lead="picture"></span>Picture</button>
           </div>
         </div>
         <div class="rb-label">Insert</div>
@@ -2273,7 +2273,7 @@
               <option value="acs">ACS rules</option>
               <option value="none">None</option>
             </select></label>
-            <label class="rb-field" title="How many rows at the top are headings (the ACS rule goes under them; Word repeats them on each page)">Heading rows <input id="doc-tbl-head" class="rb-text rb-num" spellcheck="false" /></label>
+            <label class="rb-field" title="How many rows at the top are headings (the ACS rule goes under them; Word repeats them on each page)">Header Rows <input id="doc-tbl-head" class="rb-text rb-num" spellcheck="false" /></label>
           </div>
           <div class="rb-col">
             <label class="rb-field" title="Cell background color (whole table when selected)">Shading <input id="doc-tbl-shade" type="color" value="#ffffff" /></label>
@@ -2285,11 +2285,11 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-col">
-            <div class="rb-row"><span class="rb-caption">Across</span>
+            <div class="rb-row"><span class="rb-caption">Horizontal</span>
             <button data-doc="table-align-left" title="The column's text and structures to the left">Left</button>
             <button data-doc="table-align-center" title="Center the column's text and structures (aligns structures vertically in the column)">Center</button>
             <button data-doc="table-align-right" title="The column's text and structures to the right">Right</button></div>
-            <div class="rb-row"><span class="rb-caption">Down</span>
+            <div class="rb-row"><span class="rb-caption">Vertical</span>
             <button data-doc="table-valign-top" title="The cell's text at the top">Top</button>
             <button data-doc="table-valign-center" title="Vertically center the cell's text in its row (beside a tall structure)">Middle</button>
             <button data-doc="table-valign-bottom" title="The cell's text at the bottom">Bottom</button></div>
@@ -2300,13 +2300,13 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-col">
-            <label class="rb-field" title="Width of this column, in inches (or type cm, mm or pt)">Column width <input id="doc-tbl-width" class="rb-text rb-num" spellcheck="false" /></label>
+            <label class="rb-field" title="Width of this column, in inches (or type cm, mm or pt)">Column Width <input id="doc-tbl-width" class="rb-text rb-num" spellcheck="false" /></label>
             <button data-doc="table-fit" title="Each column as wide as its widest cell, structures at their own size (Word's AutoFit to Contents)">Fit to Contents</button>
           </div>
           <div class="rb-col">
             <button data-doc="table-fill-width" title="Stretch the table to the width of the text">Fit to Page</button>
-            <button data-doc="table-even" title="Every column the same width">Even Columns</button>
-            <button data-doc="table-margins" title="Cell Margins: room between each cell's edge and its text, for the whole table or this cell">Cell Margins…</button>
+            <button data-doc="table-even" title="Every column the same width">Distribute Columns</button>
+            <button data-doc="table-margins" title="Cell Margins: room between each cell's edge and its text, for the whole table or this cell">Cell Margins</button>
           </div>
         </div>
         <div class="rb-label">Cell Size</div>
@@ -2350,7 +2350,7 @@
             <button class="rb-big" data-cmd="new-slide" title="New Slide (Ctrl+M): a slide after this one, with this one's layout"><span class="rb-icon">＋</span>New Slide</button>
             <button class="rb-fly-btn" title="Choose a layout, duplicate the selected slides, or reuse slides from another file" aria-label="New Slide options">▾</button>
             <div class="rb-fly-menu" id="new-slide-menu" role="menu" hidden>
-              <div class="rb-fly-head">New slide with this layout</div>
+              <div class="rb-fly-head">New Slide with This Layout</div>
               <div class="rb-layouts"><button data-cmd="new-slide-layout-title" title="Title Slide"><span class="rb-layout-pic"><i style="left:10px;top:8px;width:60px;height:14px"></i><i style="left:18px;top:26px;width:44px;height:8px"></i></span>Title Slide</button><button data-cmd="new-slide-layout-title-content" title="Title and Content"><span class="rb-layout-pic"><i style="left:6px;top:4px;width:68px;height:8px"></i><i style="left:6px;top:15px;width:68px;height:26px"></i></span>Title and Content</button><button data-cmd="new-slide-layout-two-content" title="Two Content"><span class="rb-layout-pic"><i style="left:6px;top:4px;width:68px;height:8px"></i><i style="left:6px;top:15px;width:32px;height:26px"></i><i style="left:42px;top:15px;width:32px;height:26px"></i></span>Two Content</button><button data-cmd="new-slide-layout-title-only" title="Title Only"><span class="rb-layout-pic"><i style="left:6px;top:4px;width:68px;height:8px"></i></span>Title Only</button><button data-cmd="new-slide-layout-blank" title="Blank"><span class="rb-layout-pic"></span>Blank</button></div>
               <hr />
               <button data-cmd="duplicate-slide" title="Duplicate the selected slides"><span class="rb-icon"></span>Duplicate Selected Slides</button>
@@ -2373,14 +2373,14 @@
             <button data-cmd="delete-keyframe" title="Delete the selected keyframe">Delete</button>
           </div>
           <div class="rb-col">
-            <button data-cmd="keyframe-title" title="Title shown on screen while the show is at the selected keyframe">Title…</button>
-            <button data-cmd="keyframe-zone" title="Add a soft background tint around the selected keyframe to color-code part of the route">Zone…</button>
+            <button data-cmd="keyframe-title" title="Title shown on screen while the show is at the selected keyframe">Title</button>
+            <button data-cmd="keyframe-zone" title="Add a soft background tint around the selected keyframe to color-code part of the route">Zone</button>
             <button data-cmd="canvas-heading" title="A large, faint label marking a part of the route, such as Fragment A or Endgame">Heading</button>
           </div>
           <div class="rb-col">
             <button data-cmd="keyframe-spotlight" title="In the show, keep the selection bright and dim the rest of the keyframe (with nothing selected, removes the spotlight)">Spotlight</button>
             <button data-cmd="keyframe-detour" title="Make the selected keyframe a detour (a side reaction or failed attempt): the show then returns to the main route. Click again to undo">Detour</button>
-            <button data-cmd="canvas-show-options" title="In the show: dim what is outside the keyframe, a mini-map of the whole canvas, compound numbers that fly back to where the compound was made">Show Options…</button>
+            <button data-cmd="canvas-show-options" title="In the show: dim what is outside the keyframe, a mini-map of the whole canvas, compound numbers that fly back to where the compound was made">Show Options</button>
           </div>
         </div>
         <div class="rb-label">Keyframes</div>
@@ -2424,7 +2424,7 @@
           <button class="rb-big" data-cmd="shape-styles" aria-haspopup="dialog" title="Apply a preset fill, outline and effect to the selected shapes, in theme colors"><span class="rb-icon">◩</span>Shape Styles ▾</button>
           <div class="rb-col">
             <button data-cmd="shape-effects" aria-haspopup="menu" class="rb-labelled" title="Shape Effects: a shadow, reflection, glow, soft edges or a bevel for the selected shapes. Saved as PowerPoint's own"><span class="rb-lead"></span>Effects ▾</button>
-            <button data-cmd="shape-picture-fill" class="rb-labelled" title="Shape Fill ▸ Picture: fill the selected shapes with a picture from a file, stretched to each"><span class="rb-lead"></span>Picture Fill…</button>
+            <button data-cmd="shape-picture-fill" class="rb-labelled" title="Shape Fill ▸ Picture: fill the selected shapes with a picture from a file, stretched to each"><span class="rb-lead"></span>Picture Fill</button>
           </div>
         </div>
         <div class="rb-label">Drawing</div>
@@ -2432,11 +2432,11 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-icongrid">
-            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate Right 90°: rotate the selection 90° clockwise" aria-label="Rotate Right 90°">↻</button>
-            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate Left 90°: rotate the selection 90° counterclockwise" aria-label="Rotate Left 90°">↺</button>
+            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate 90° Clockwise: rotate the selection 90° clockwise" aria-label="Rotate 90° Clockwise">↻</button>
+            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate 90° Counterclockwise: rotate the selection 90° counterclockwise" aria-label="Rotate 90° Counterclockwise">↺</button>
             <button class="rb-iconbtn" data-cmd="rotate-dialog" title="Rotate by any angle (Ctrl+R), or drag the round handle above the selection" aria-label="Rotate">∠</button>
-            <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal: left to right" aria-label="Flip Horizontal">⇋</button>
-            <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical: top to bottom" aria-label="Flip Vertical">⇵</button>
+            <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal (Left-Right)" aria-label="Flip Horizontal (Left-Right)">⇋</button>
+            <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical (Top-Bottom)" aria-label="Flip Vertical (Top-Bottom)">⇵</button>
             <button class="rb-iconbtn" data-cmd="group" title="Group the selected pictures and shapes (Ctrl+G)" aria-label="Group">▣</button>
             <button class="rb-iconbtn" data-cmd="shape-front" title="Bring to Front: the selected pictures and shapes in front of all the others, and the selected bonds in front of the bonds they cross" aria-label="Bring to Front">⧉</button>
             <button class="rb-iconbtn" data-cmd="shape-back" title="Send to Back: the selected pictures and shapes behind all the others, and the selected bonds behind the bonds they cross" aria-label="Send to Back">⧉</button>
@@ -2530,7 +2530,7 @@
             </div>
           </div>
           <button class="rb-big" data-cmd="action-settings" title="Set what clicking the selected shape does in the show (next slide, a slide, last viewed, end show, web page). Action buttons are under Shapes"><span class="rb-icon"></span>Action</button>
-          <button class="rb-big" data-cmd="insert-action-button" title="Insert a preset action button (back, next, home, return, information…) and set its action, or add a back/home/next set"><span class="rb-icon">▶</span>Action Button…</button>
+          <button class="rb-big" data-cmd="insert-action-button" title="Insert a preset action button (back, next, home, return, information…) and set its action, or add a back/home/next set"><span class="rb-icon">▶</span>Action Button</button>
         </div>
         <div class="rb-label">Links</div>
       </div>
@@ -2590,7 +2590,7 @@
           <button class="rb-big" data-cmd="shape-styles" aria-haspopup="dialog" title="Shape Styles: a ready-made fill, outline and effects for the selected shapes, in the deck's colors"><span class="rb-icon">◩</span>Shape Styles ▾</button>
           <div class="rb-col">
             <button data-cmd="shape-effects" aria-haspopup="menu" class="rb-labelled" title="Shape Effects: a shadow, reflection, glow, soft edges or a bevel for the selected shapes"><span class="rb-lead"></span>Effects ▾</button>
-            <button data-cmd="shape-picture-fill" class="rb-labelled" title="Fill the selected shapes with a picture from a file, stretched to each"><span class="rb-lead"></span>Picture Fill…</button>
+            <button data-cmd="shape-picture-fill" class="rb-labelled" title="Fill the selected shapes with a picture from a file, stretched to each"><span class="rb-lead"></span>Picture Fill</button>
           </div>
         </div>
         <div class="rb-label">Shape Styles</div>
@@ -2598,11 +2598,11 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-icongrid">
-            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate Right 90°: rotate the selection 90° clockwise" aria-label="Rotate Right 90°">↻</button>
-            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate Left 90°: rotate the selection 90° counterclockwise" aria-label="Rotate Left 90°">↺</button>
+            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate 90° Clockwise: rotate the selection 90° clockwise" aria-label="Rotate 90° Clockwise">↻</button>
+            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate 90° Counterclockwise: rotate the selection 90° counterclockwise" aria-label="Rotate 90° Counterclockwise">↺</button>
             <button class="rb-iconbtn" data-cmd="rotate-dialog" title="Rotate by any angle (Ctrl+R), or drag the round handle above the selection" aria-label="Rotate">∠</button>
-            <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal: left to right" aria-label="Flip Horizontal">⇋</button>
-            <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical: top to bottom" aria-label="Flip Vertical">⇵</button>
+            <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal (Left-Right)" aria-label="Flip Horizontal (Left-Right)">⇋</button>
+            <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical (Top-Bottom)" aria-label="Flip Vertical (Top-Bottom)">⇵</button>
             <button class="rb-iconbtn" data-cmd="group" title="Group the selected pictures and shapes (Ctrl+G)" aria-label="Group">▣</button>
             <button class="rb-iconbtn" data-cmd="shape-front" title="Bring to Front: the selected pictures and shapes in front of all the others, and the selected bonds in front of the bonds they cross" aria-label="Bring to Front">⧉</button>
             <button class="rb-iconbtn" data-cmd="shape-back" title="Send to Back: the selected pictures and shapes behind all the others, and the selected bonds behind the bonds they cross" aria-label="Send to Back">⧉</button>
@@ -2633,11 +2633,11 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-icongrid">
-            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate Right 90°: rotate the selection 90° clockwise" aria-label="Rotate Right 90°">↻</button>
-            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate Left 90°: rotate the selection 90° counterclockwise" aria-label="Rotate Left 90°">↺</button>
+            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate 90° Clockwise: rotate the selection 90° clockwise" aria-label="Rotate 90° Clockwise">↻</button>
+            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate 90° Counterclockwise: rotate the selection 90° counterclockwise" aria-label="Rotate 90° Counterclockwise">↺</button>
             <button class="rb-iconbtn" data-cmd="rotate-dialog" title="Rotate by any angle (Ctrl+R), or drag the round handle above the selection" aria-label="Rotate">∠</button>
-            <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal: left to right" aria-label="Flip Horizontal">⇋</button>
-            <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical: top to bottom" aria-label="Flip Vertical">⇵</button>
+            <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal (Left-Right)" aria-label="Flip Horizontal (Left-Right)">⇋</button>
+            <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical (Top-Bottom)" aria-label="Flip Vertical (Top-Bottom)">⇵</button>
             <button class="rb-iconbtn" data-cmd="group" title="Group the selected pictures and shapes (Ctrl+G)" aria-label="Group">▣</button>
             <button class="rb-iconbtn" data-cmd="shape-front" title="Bring to Front: the selected pictures and shapes in front of all the others, and the selected bonds in front of the bonds they cross" aria-label="Bring to Front">⧉</button>
             <button class="rb-iconbtn" data-cmd="shape-back" title="Send to Back: the selected pictures and shapes behind all the others, and the selected bonds behind the bonds they cross" aria-label="Send to Back">⧉</button>
@@ -2710,7 +2710,7 @@
             <label class="rb-field check" title="Show the selected structure's formula, masses and isotope pattern in the side panel"><input type="checkbox" data-cmd="view-analysis-pane" /> Analysis</label>
           </div>
           <div class="rb-col">
-            <button data-cmd="grid-settings" title="Grid and Guides: snap to the grid and its spacing, show the gridlines, guides and smart guides, add guides, the rulers' units">Grid Settings…</button>
+            <button data-cmd="grid-settings" title="Grid and Guides: snap to the grid and its spacing, show the gridlines, guides and smart guides, add guides, the rulers' units">Grid Settings</button>
             <button data-cmd="add-vertical-guide" title="Add a vertical guide down the center of the slide (drag to reposition)">Add Vertical Guide</button>
             <button data-cmd="add-horizontal-guide" title="Add a horizontal guide across the center of the slide (drag to reposition)">Add Horizontal Guide</button>
           </div>
@@ -2722,8 +2722,8 @@
           <button class="rb-big" data-cmd="slide-master" title="Slide Master view: edit the master and layout placeholders, add layouts, and place background elements shared across slides"><span class="rb-icon">▤</span>Slide Master</button>
           <button class="rb-big" data-cmd="slide-templates" title="Ready-made styles and custom themes: make, change or delete themes"><span class="rb-icon">◧</span>Themes</button>
           <div class="rb-col">
-            <button data-cmd="notes-master" title="Set the layout of notes pages: orientation, slide image size, notes font, header, footer, date and page number">Notes Master…</button>
-            <button data-cmd="handout-master" title="Set how handouts print: slides per page, orientation, slide borders, header, footer, date and page number">Handout Master…</button>
+            <button data-cmd="notes-master" title="Set the layout of notes pages: orientation, slide image size, notes font, header, footer, date and page number">Notes Master</button>
+            <button data-cmd="handout-master" title="Set how handouts print: slides per page, orientation, slide borders, header, footer, date and page number">Handout Master</button>
           </div>
         </div>
         <div class="rb-label">Master Views</div>
@@ -2743,9 +2743,9 @@
         <div class="rb-row">
           <button class="rb-big" data-cmd="preflight" title="Check the slide's figure against a journal's print width, minimum text size and line width, fonts and picture resolution"><span class="rb-icon">✓</span>Check for Journal</button>
           <div class="rb-col">
-            <button class="rb-labelled" data-cmd="check-structure" title="Check Structure: go to the next structure warning (valence, charge, stereo) on the slide"><span class="rb-lead"></span>Check Structures</button>
+            <button class="rb-labelled" data-cmd="check-structure" title="Check Structure: go to the next structure warning (valence, charge, stereo) on the slide"><span class="rb-lead"></span>Check Structure</button>
             <button class="rb-labelled" data-cmd="check-arrows" title="Check that curved arrows start at electrons, end where electrons can go, and leave no five-bond carbon or one-electron bond. Click again for the next problem"><span class="rb-lead"></span>Check Arrows</button>
-            <button class="rb-labelled" data-cmd="check-balance" title="Check Balance: count every element and the charge on each side of the selected reaction step and say what is missing, such as water or HCl"><span class="rb-lead"></span>Check Balance…</button>
+            <button class="rb-labelled" data-cmd="check-balance" title="Check Balance: count every element and the charge on each side of the selected reaction step and say what is missing, such as water or HCl"><span class="rb-lead"></span>Check Balance</button>
           </div>
         </div>
         <div class="rb-label">Chemistry</div>
@@ -2753,13 +2753,13 @@
       <div class="rb-group">
         <div class="rb-row">
           <button class="rb-big" data-cmd="check-accessibility" title="Check Accessibility: missing alt text, low-contrast text, slides without titles, reading order. Click an item to go to it"><span class="rb-icon">♿</span>Check Accessibility</button>
-          <button class="rb-big" data-cmd="alt-text" title="Describe the selected picture, chart or structure for screen readers"><span class="rb-icon">🏷</span>Alt Text…</button>
+          <button class="rb-big" data-cmd="alt-text" title="Describe the selected picture, chart or structure for screen readers"><span class="rb-icon">🏷</span>Alt Text</button>
         </div>
         <div class="rb-label">Accessibility</div>
       </div>
       <div class="rb-group">
         <div class="rb-row">
-          <button class="rb-big" data-cmd="compare-slides" title="Compare with another version of this presentation; each changed slide is listed to accept or reject"><span class="rb-icon">⇆</span>Compare…</button>
+          <button class="rb-big" data-cmd="compare-slides" title="Compare with another version of this presentation; each changed slide is listed to accept or reject"><span class="rb-icon">⇆</span>Compare</button>
         </div>
         <div class="rb-label">Compare</div>
       </div>
@@ -2790,13 +2790,13 @@
               <option value="pick">Custom Slide Size…</option>
             </select></label>
             <div class="rb-pair">
-              <button data-cmd="slide-templates" title="Ready-made styles for the whole deck: fonts, colors, background and shapes">Templates…</button>
+              <button data-cmd="slide-templates" title="Ready-made styles for the whole deck: fonts, colors, background and shapes">Templates</button>
               <button data-cmd="slide-master" title="Slide Master view: the master and its layouts as pages, to edit fonts, colors, placeholders, logo, numbers and footer for every slide">Slide Master</button>
-              <button data-cmd="drawing-style" title="How structures are drawn on every slide: a journal's style or a custom one">Drawing Style…</button>
+              <button data-cmd="drawing-style" title="How structures are drawn on every slide: a journal's style or a custom one">Drawing Style</button>
             </div>
             <div class="rb-pair">
               <button data-cmd="edit-layouts" title="Slide Master view at this slide's layout: move and size its placeholders, add custom layouts, rename them">Edit Layouts</button>
-              <button data-cmd="size-custom" title="Set any slide size, scaling slide content to fit or keeping its current size">Custom Size…</button>
+              <button data-cmd="size-custom" title="Set any slide size, scaling slide content to fit or keeping its current size">Custom Size</button>
             </div>
           </div>
         </div>
@@ -2834,7 +2834,7 @@
             <label class="rb-field" title="How long the transition takes, in seconds (type any length)">Duration <input id="tr-dur" type="number" min="0.1" max="60" step="0.05" style="width: 64px" /> s</label>
           </div>
           <div class="rb-col">
-            <label class="rb-field check" title="Advance to the next slide on click (always on, as in PowerPoint)"><input type="checkbox" checked disabled /> Advance on mouse click</label>
+            <label class="rb-field check" title="Advance to the next slide on click (always on, as in PowerPoint)"><input type="checkbox" checked disabled /> Advance on Mouse Click</label>
             <label class="rb-field check" title="Advance automatically after this time, once the slide's animations finish"><input id="tr-after-on" type="checkbox" /> After <input id="tr-after" type="number" min="0" max="3600" step="0.5" style="width: 56px" /> s</label>
           </div>
           <div class="rb-col">
@@ -2876,7 +2876,7 @@
             <label class="rb-field" title="Wipe and Fly: the side it comes in from (or goes out to)">Effect <select id="an-from"></select></label>
             <label class="rb-field" id="an-amount-box" style="display: none">Amount <input id="an-amount" type="number" step="5" style="width: 60px" /> <span id="an-amount-unit"></span></label>
             <label class="rb-field" id="an-colour-box" style="display: none" title="Color Change: the color it changes to">Color <input id="an-colour" type="color" /></label>
-            <button id="an-views" style="display: none" title="3-D Rotation: set the views the structure rotates to, one per click, and watch them play">Key Views…</button>
+            <button id="an-views" style="display: none" title="3-D Rotation: set the views the structure rotates to, one per click, and watch them play">Key Views</button>
             <label class="rb-field" id="an-move-box" style="display: none" title="Keyframe move: how the view gets to this keyframe on a canvas slide">Move <select id="an-move"></select></label>
             <label class="rb-field" id="an-bydist-box" style="display: none" title="Scale duration with distance (0.6 s short to 1.5 s long). Typing a duration turns this off"><input id="an-bydist" type="checkbox" /> By Distance</label>
             <label class="rb-field" title="Animate text as one object or by paragraph (each paragraph starts like the first: on click, with or after previous)">Sequence <select id="an-seq">
@@ -2969,11 +2969,11 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-icongrid">
-            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate Right 90°: rotate the selection 90° clockwise" aria-label="Rotate Right 90°">↻</button>
-            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate Left 90°: rotate the selection 90° counterclockwise" aria-label="Rotate Left 90°">↺</button>
+            <button class="rb-iconbtn" data-cmd="rotate-cw" title="Rotate 90° Clockwise: rotate the selection 90° clockwise" aria-label="Rotate 90° Clockwise">↻</button>
+            <button class="rb-iconbtn" data-cmd="rotate-ccw" title="Rotate 90° Counterclockwise: rotate the selection 90° counterclockwise" aria-label="Rotate 90° Counterclockwise">↺</button>
             <button class="rb-iconbtn" data-cmd="rotate-dialog" title="Rotate by any angle (Ctrl+R), or drag the round handle above the selection" aria-label="Rotate">∠</button>
-            <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal: left to right" aria-label="Flip Horizontal">⇋</button>
-            <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical: top to bottom" aria-label="Flip Vertical">⇵</button>
+            <button class="rb-iconbtn" data-cmd="flip-h" title="Flip Horizontal (Left-Right)" aria-label="Flip Horizontal (Left-Right)">⇋</button>
+            <button class="rb-iconbtn" data-cmd="flip-v" title="Flip Vertical (Top-Bottom)" aria-label="Flip Vertical (Top-Bottom)">⇵</button>
             <button class="rb-iconbtn" data-cmd="group" title="Group the selected pictures and shapes (Ctrl+G)" aria-label="Group">▣</button>
             <button class="rb-iconbtn" data-cmd="shape-front" title="Bring to Front: the selected pictures and shapes in front of all the others, and the selected bonds in front of the bonds they cross" aria-label="Bring to Front">⧉</button>
             <button class="rb-iconbtn" data-cmd="shape-back" title="Send to Back: the selected pictures and shapes behind all the others, and the selected bonds behind the bonds they cross" aria-label="Send to Back">⧉</button>
@@ -3027,7 +3027,7 @@
           <div class="rb-col">
             <button data-cmd="shape-effects" aria-haspopup="menu" class="rb-labelled" title="Shape Effects: a shadow, reflection, glow, soft edges or a bevel"><span class="rb-lead"></span>Effects ▾</button>
             <button data-cmd="shape-fill-menu" aria-haspopup="menu" class="rb-labelled" title="Shape Fill: a color, gradient, pattern or picture"><span class="rb-lead"></span>Fill ▾</button>
-            <button data-cmd="shape-picture-fill" class="rb-labelled" title="Fill the selected shapes with a picture from a file, stretched to each"><span class="rb-lead"></span>Picture Fill…</button>
+            <button data-cmd="shape-picture-fill" class="rb-labelled" title="Fill the selected shapes with a picture from a file, stretched to each"><span class="rb-lead"></span>Picture Fill</button>
           </div>
         </div>
         <div class="rb-label">Shape Styles</div>
@@ -3049,7 +3049,7 @@
           <button class="rb-big" data-cmd="design-size" title="Change the page size: journal TOC graphics, graphical abstracts, posters, slides, paper or a custom size"><span class="rb-icon">▭</span>Page Size</button>
           <div class="rb-col">
             <span id="dz-size" class="muted small"></span>
-            <span class="rb-pair"><label class="rb-field" title="The page's color (saved with the design)">Background <input id="dz-bg" type="color" value="#ffffff" /></label> <button type="button" data-cmd="format-background" title="Set a gradient, picture, or pattern background with optional transparency">Format…</button></span>
+            <span class="rb-pair"><label class="rb-field" title="The page's color (saved with the design)">Background <input id="dz-bg" type="color" value="#ffffff" /></label> <button type="button" data-cmd="format-background" title="Set a gradient, picture, or pattern background with optional transparency">Format</button></span>
             <div class="rb-pair">
               <label class="check small" title="Show gridlines for aligning objects (on screen only; never saved or printed)"><input id="dz-grid" type="checkbox" /> Grid</label>
               <label class="check small" title="Snap edges and centers to other objects and the page while moving (pink lines; hold Alt to move freely)"><input id="dz-guides" type="checkbox" checked /> Guides</label>
@@ -3119,8 +3119,7 @@
     </div>
     <div id="drawing-backdrop" aria-hidden="true" hidden></div>
     <div id="structure-bar" role="toolbar" aria-label="Structure" hidden>
-      <span id="structure-title"></span>
-      <span class="muted">Draw with the tools on the left.</span>
+      <span class="has-info" style="margin-right: auto"><span id="structure-title"></span><span class="info-icon" tabindex="0" role="img" title="Draw with the tools on the left." aria-label="Draw with the tools on the left.">i</span></span>
       <button id="structure-bigger" type="button" title="Make the drawing area larger (again: larger still, then back to 6 × 4 in)">Enlarge</button>
       <button id="structure-done" type="button" class="primary" title="Apply structure changes (Ctrl+Enter)">Apply</button>
       <button id="structure-cancel" type="button" title="Discard changes">Cancel</button>
@@ -3234,9 +3233,8 @@
   <div id="sr-say" class="sr-only" aria-live="polite"></div>
 
   <dialog id="help">
-    <h2>Keyboard Shortcuts and Tips</h2>
+    <h2 data-info="Hotkeys (one-key atom and bond keys) work ChemDraw-style: point at an atom or bond (it highlights blue) and press a key. A key that grows something moves the highlight to the new atom, so you can keep typing (8 then 1 makes an E double bond). 1 and 0 keep the highlight under the mouse, so pressing 1 three times adds three bonds; after a click or another key they move it, so 1 1 1 draws a chain. Every key can be changed.">Keyboard Shortcuts and Tips</h2>
     <p class="muted"><span id="app-version"></span>. Free software under the GNU General Public License, version 3 or later.</p>
-    <p class="muted">Hotkeys (one-key atom and bond keys) work ChemDraw-style: point at an atom or bond (it highlights blue) and press a key. A key that grows something moves the highlight to the new atom, so you can keep typing (<kbd>8</kbd> then <kbd>1</kbd> makes an <i>E</i> double bond). <kbd>1</kbd> and <kbd>0</kbd> keep the highlight under the mouse, so pressing 1 three times adds three bonds; after a click or another key they move it, so 1 1 1 draws a chain. Every key can be changed.</p>
     <p><button id="help-hotkeys" type="button">Customize Keyboard Shortcuts…</button></p>
     <div class="cols">
       <div>

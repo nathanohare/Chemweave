@@ -301,7 +301,10 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     function unmatchedPage(): HTMLElement {
       const f = el('div', 'si-imp-form');
       const left = spectraOf(null);
-      f.append(el('p', 'muted', left.length ? 'No compound could be identified for these spectra. Assign a compound to import each spectrum; any left as “not matched” will not be imported.' : 'Every spectrum has its compound (shown on the compound’s page).'));
+      const h3 = el('h3', 'si-imp-title', left.length ? `Unmatched Spectra (${left.length})` : 'Unmatched Spectra');
+      addInfo(h3, 'No compound could be identified for these spectra. Assign a compound to import each spectrum; any left as “not matched” will not be imported.');
+      f.append(h3);
+      if (!left.length) f.append(el('p', 'muted', 'Every spectrum has its compound (shown on the compound’s page).'));
       for (const s of left) spectrumRow(f, s);
       return f;
     }

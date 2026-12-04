@@ -241,7 +241,7 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
   it('Solver run a second time from its answer: Cancel leaves the first run as it was', async () => {
     const w = solveModel();
     const first = await solveAgain(w);
-    button(first, 'OK').click();
+    button(first, 'Apply').click();
     const kept = w.wb.sheets[0].cell(0, 0)?.input;
     expect(w.wb.undoLabel).toBe('Solver');
     const second = await solveAgain(w);
@@ -260,7 +260,7 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
       w.state.cur = w.wb.sheets.findIndex((s) => s.name === 'Sheet1');
       const results = await solveAgain(w);
       [...results.querySelectorAll<HTMLInputElement>('input[type=checkbox]')][0].checked = true;
-      button(results, 'OK').click();
+      button(results, 'Apply').click();
     }
     expect(w.wb.sheets.filter((s) => s.name.startsWith('Answer Report')).length).toBe(2);
     w.wb.undo();
@@ -272,7 +272,7 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     wb.undo();
     expect(wb.sheets[0].value(0, 0)).toBe(1);
     [...results.querySelectorAll<HTMLInputElement>('input[type=checkbox]')][0].checked = true;
-    button(results, 'OK').click();
+    button(results, 'Apply').click();
     expect(wb.sheets.find((x) => x.name === 'Sheet1')!.value(0, 0)).toBeCloseTo(3, 2);
     const report = wb.sheets.find((x) => x.name.startsWith('Answer Report'))!;
     // y = 10 - (x - 3)^2 is 10 at its top: the report's final objective value (it was 6 at x = 1)
@@ -308,7 +308,7 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
   it('Solver: something else edited while the results show: OK still keeps the answer and Undo reaches every step', async () => {
     const { wb, results } = await solve();
     wb.edit('Type', () => wb.sheets[0].setInput(5, 3, 'note'));
-    button(results, 'OK').click();
+    button(results, 'Apply').click();
     expect(wb.sheets[0].value(0, 0)).toBeCloseTo(3, 2);
     expect(wb.sheets[0].cell(5, 3)?.input).toBe('note');
     let n = 0;
@@ -321,7 +321,7 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     const { wb, results } = await solve();
     const report = [...results.querySelectorAll<HTMLInputElement>('input[type=checkbox]')][0];
     report.checked = true;
-    button(results, 'OK').click();
+    button(results, 'Apply').click();
     expect(wb.sheetNamed('Sheet1')!.value(0, 0)).toBeCloseTo(3, 2);
     expect(wb.sheets.length).toBe(2);
     expect(wb.undoLabel).toBe('Solver');

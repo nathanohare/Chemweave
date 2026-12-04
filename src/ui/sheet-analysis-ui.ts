@@ -126,7 +126,7 @@ export class SheetAnalysis {
     w.note('Analysis Tools');
     w.body.append(list);
     list.addEventListener('dblclick', () => w.form.requestSubmit());
-    w.actions('OK', () => {
+    w.actions('Open', () => {
       const t = list.value as Tool;
       this.lastTool = t;
       // the tool's own window takes this one's place
@@ -209,7 +209,7 @@ export class SheetAnalysis {
     const kl = w.num('K', 1, g);
     const small = w.check('Kth Smallest:', false, g);
     const ks = w.num('K', 1, g);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(inp.input.value, inp.byRows(), inp.labels.checked);
       if (typeof gs === 'string') return gs;
       const lv = conf.checked ? this.numberOf(level, 'Confidence level', (x) => x > 0 && x < 100) : undefined;
@@ -230,7 +230,7 @@ export class SheetAnalysis {
     const pareto = w.check('Pareto (sorted histogram)');
     const cum = w.check('Cumulative Percentage');
     const chart = w.check('Chart Output');
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(input.value, false, labels.checked);
       if (typeof gs === 'string') return gs;
       const data = gs.flatMap((x) => x.values).filter((v): v is number => v !== null);
@@ -262,7 +262,7 @@ export class SheetAnalysis {
     const std = w.check('Standardized Residuals', false, rg);
     const ng = w.group('Normal Probability');
     const normal = w.check('Normal Probability (the table for the plot)', false, ng);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const yc = this.cells(y.value, 'input Y range');
       if (typeof yc === 'string') return yc;
       const xc = this.cells(x.value, 'input X range');
@@ -292,7 +292,7 @@ export class SheetAnalysis {
     const inp = this.inputGroup(w);
     const a = this.alpha(w);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const al = this.numberOf(a, 'Alpha', (v) => v > 0 && v < 1);
       if (typeof al === 'string') return al;
       const gs = this.groups(inp.input.value, inp.byRows(), inp.labels.checked);
@@ -310,7 +310,7 @@ export class SheetAnalysis {
     const a = this.alpha(w, g);
     w.info('Select the column labels too (first row) and the sample labels (first column), as Excel does.');
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const al = this.numberOf(a, 'Alpha', (v) => v > 0 && v < 1);
       if (typeof al === 'string') return al;
       const p = this.numberOf(per, 'Rows per sample', (v) => v >= 2);
@@ -329,7 +329,7 @@ export class SheetAnalysis {
     const labels = w.check('Labels', false, g);
     const a = this.alpha(w, g);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const al = this.numberOf(a, 'Alpha', (v) => v > 0 && v < 1);
       if (typeof al === 'string') return al;
       const c = this.cells(input.value, 'input range');
@@ -353,7 +353,7 @@ export class SheetAnalysis {
     const w = this.window(t);
     const inp = this.inputGroup(w);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(inp.input.value, inp.byRows(), inp.labels.checked);
       if (typeof gs === 'string') return gs;
       return this.write(matrix(gs, t === 'Correlation' ? 'correlation' : 'covariance'), out(), t);
@@ -370,7 +370,7 @@ export class SheetAnalysis {
     const out = this.outputGroup(w, true);
     const chart = w.check('Chart Output');
     const errs = w.check('Standard Errors');
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const c = this.cells(input.value, 'input range');
       if (typeof c === 'string') return c;
       if (c.range.r1 !== c.range.r2 && c.range.c1 !== c.range.c2) return 'The input range must be one row or one column.';
@@ -413,7 +413,7 @@ export class SheetAnalysis {
     const labels = w.check('Labels', false, g);
     const a = this.alpha(w, g);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const al = this.numberOf(a, 'Alpha', (v) => v > 0 && v < 1);
       if (typeof al === 'string') return al;
       const g1 = this.groups(v1.value, false, labels.checked);
@@ -440,7 +440,7 @@ export class SheetAnalysis {
     const labels = w.check('Labels in First Row', false, g);
     const out = this.outputGroup(w);
     const inv = w.check('Inverse');
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const c = this.cells(input.value, 'input range');
       if (typeof c === 'string') return c;
       const vals = this.values(c).flat();
@@ -475,7 +475,7 @@ export class SheetAnalysis {
     };
     dist.addEventListener('change', params);
     params();
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const num = (k: string) => Number(fields[k]?.value);
       const d = dist.value;
       let spec: RandomDistribution;
@@ -507,7 +507,7 @@ export class SheetAnalysis {
     const w = this.window('Rank and Percentile');
     const inp = this.inputGroup(w);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(inp.input.value, inp.byRows(), inp.labels.checked);
       if (typeof gs === 'string') return gs;
       return this.write(rankPercentile(gs), out(), 'Rank and Percentile');
@@ -525,7 +525,7 @@ export class SheetAnalysis {
     const period = w.num('Period:', 2, mg);
     const count = w.num('Number of Samples:', 10, mg);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(input.value, false, labels.checked);
       if (typeof gs === 'string') return gs;
       const xs = gs.flatMap((x) => x.values).filter((v): v is number => v !== null);
@@ -644,7 +644,7 @@ export class SheetAnalysis {
     const set = w.ref('Set cell:', s.formulas.has(keyOf(this.view.sel.active.r, this.view.sel.active.c)) ? absText({ r1: this.view.sel.active.r, c1: this.view.sel.active.c, r2: this.view.sel.active.r, c2: this.view.sel.active.c }, null) : '');
     const to = w.num('To value:', '');
     const by = w.ref('By changing cell:', '');
-    w.actions('OK', () => {
+    w.actions('Solve', () => {
       const a = this.cells(set.value, 'set cell'), b = this.cells(by.value, 'changing cell');
       if (typeof a === 'string') return a;
       if (typeof b === 'string') return b;
@@ -699,7 +699,7 @@ export class SheetAnalysis {
     w.info('Put the input values in the top row (row input cell) or left column (column input cell), and the formula in the other, or in the top-left corner for two input cells.');
     const row = w.ref('Row input cell:', '');
     const col = w.ref('Column input cell:', '');
-    w.actions('OK', () => {
+    w.actions('Apply', () => {
       const read = (inp: HTMLInputElement, what: string) => {
         if (!inp.value.trim()) return null;
         const c = this.cells(inp.value, what);
@@ -895,7 +895,7 @@ export class SheetAnalysis {
       show(false);
       this.saveSolverModel(s, m);
     };
-    w.actions('OK', () => {
+    w.actions('Apply', () => {
       finished = true;
       const wantKeep = keep.get() === 'keep';
       // the report reads the values as they will stand, so it is made while the sheet shows them

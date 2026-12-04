@@ -31,9 +31,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 interface Box { input: HTMLInputElement; unit?: HTMLSelectElement; units?: Unit[]; row: HTMLElement }
 
 /** A labelled number box with an optional unit picker. */
-function box(label: string, units?: Unit[] | string, title?: string): Box {
+function box(label: string, units?: Unit[] | string, title?: string, htmlLabel?: string): Box {
   const row = el('label', 'ask-row calc-row');
-  const name = el('span', '', label);
+  const name = el('span', '', htmlLabel ? undefined : label);
+  if (htmlLabel) name.innerHTML = htmlLabel;
   if (title) row.title = title;
   const input = el('input');
   input.type = 'number';
@@ -183,10 +184,10 @@ export function showLabCalculator(start: CalcStart = {}): Promise<void> {
 
     // ---- Dilution: c1·V1 = c2·V2, leave one blank
     const dl = page('Dilution');
-    const c1 = box('Stock concentration (c₁)', CONC);
-    const v1 = box('Stock volume (V₁)', VOL);
-    const c2 = box('Final concentration (c₂)', CONC);
-    const v2 = box('Final volume (V₂)', VOL);
+    const c1 = box('Stock concentration (c₁)', CONC, undefined, 'Stock concentration (<i>c</i><sub>1</sub>)');
+    const v1 = box('Stock volume (V₁)', VOL, undefined, 'Stock volume (<i>V</i><sub>1</sub>)');
+    const c2 = box('Final concentration (c₂)', CONC, undefined, 'Final concentration (<i>c</i><sub>2</sub>)');
+    const v2 = box('Final volume (V₂)', VOL, undefined, 'Final volume (<i>V</i><sub>2</sub>)');
     const dGroup = el('div', 'calc-group');
     dGroup.append(c1.row, v1.row, c2.row, v2.row);
     addInfo(c1.row.querySelector('span'), 'Leave one box empty and it is calculated (c₁V₁ = c₂V₂).');

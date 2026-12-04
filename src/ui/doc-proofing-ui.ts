@@ -13,6 +13,7 @@ import { grammarIssues } from '../text/grammar';
 import type { Speller } from '../text/spelling';
 import { matchCase } from '../text/spelling';
 import { FloatBox } from './float-box';
+import { addInfo } from './info-tip';
 
 export interface DocProofingHost {
   file(): DocFile | null;
@@ -357,6 +358,7 @@ export class DocProofingUI {
       this.thesaurus = new FloatBox('Thesaurus', () => {});
       this.thesaurus.el.classList.add('thesaurus');
       this.thesaurus.el.querySelector<HTMLElement>('.fb-pin')?.style.setProperty('display', 'none');
+      addInfo(this.thesaurus.el.querySelector('.fb-title'), 'Words from Datamuse (datamuse.com); only the word looked up is sent.');
     }
     const box = this.thesaurus;
     box.body.innerHTML = '';
@@ -395,9 +397,5 @@ export class DocProofingUI {
     section('Same meaning', got.synonyms);
     section('Related', got.related);
     if (!got.synonyms.length && !got.related.length) head.textContent = `${word}: no words found.`;
-    const note = document.createElement('p');
-    note.className = 'th-note';
-    note.textContent = 'Words from Datamuse (datamuse.com); only the word looked up is sent.';
-    box.body.append(note);
   }
 }

@@ -95,7 +95,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       <div class="np-grid">
         <div class="np-left">
           <label class="ask-row"><span>Conformation</span><select name="source"><option value="stable">Most stable (conformer search)</option><option value="drawn">As drawn (wedges)</option></select></label>
-          <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="xtb">GFN2-xTB (your xtb)</option></select></label>
+          <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="xtb">GFN2-xTB (local xtb)</option></select></label>
           <label class="ask-row np-turn"><span>Rotate</span><input name="turn" type="range" min="-180" max="180" step="5" aria-label="Rotate the back atom" /><output class="muted"></output></label>
           <div class="ask-row np-text"><span>Text</span><span class="np-textrow"><select name="font" aria-label="Font"><option value="">Drawing font</option>${fontOptions}</select><input name="size" type="number" min="4" max="72" step="0.5" placeholder="Auto" aria-label="Font size, points" /><button type="button" class="np-face" data-face="bold" aria-pressed="false" title="Bold"><b>B</b></button><button type="button" class="np-face" data-face="italic" aria-pressed="false" title="Italic"><i>I</i></button></span></div>
         </div>

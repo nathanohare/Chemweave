@@ -127,7 +127,7 @@ describe('Panels and windows', () => {
     has('src/ui/typing-dialog.ts', '>Add a Replacement</button>', '>Use the Standard List</button>');
   });
   it('F800, F801, F803, F805 Style panel', () => {
-    has('src/ui/style-panel.ts', "'Lone Pair Style'", "button('Crop',", "'Remove White…'", "'Original Size'", "'Edit Chart…'", "'Edit Equation…'", "'Split into Single Bonds'", "'Tie the Others Too'",
+    has('src/ui/style-panel.ts', "'Lone Pair Style'", "button('Crop',", "'Remove White…'", "'Original Size'", "'Edit Chart…'", "'Edit Equation…'", "'Split into Single Bonds'", "'Pin Others to Structure'",
       "'Insert Row Above'", "'Insert Column Right'", "'Merge Right'", "'Split Cells'", "'Fit Columns to Text'", "'Edit Title' : 'Add Title'", "['CH3', 'CH₃']",
       "this.help(cell ? 'Double-click a cell to edit; Tab moves to the next.'", "this.help('It counts in the formula, mass and SMILES");
     hasNot('src/ui/style-panel.ts', "'Lone pair look'", "'Crop with mouse'", "'Original size'", "'Row above'", "'Delete row'", "'Fit columns to text'", "['CH3', 'CH3']",

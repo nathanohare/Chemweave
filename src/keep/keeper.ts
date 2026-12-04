@@ -785,7 +785,7 @@ export class Keeper {
     const ext = '.' + (extensionOf(v.file) || extensionOf(tab.name));
     const stem = tab.name.replace(/\.[^.]*$/, '');
     const d = new Date(v.at), two = (n: number) => String(n).padStart(2, '0');
-    const stampText = `${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })} ${two(d.getHours())}.${two(d.getMinutes())}`;
+    const stampText = `${d.toLocaleDateString('en-US', { month: 'short' })} ${d.getDate()}, ${two(d.getHours())}:${two(d.getMinutes())}`;
     await this.ws.openAs(bytes, withExtension(v.file, ext.slice(1)), { name: `${stem} (${stampText})${ext}`, ref: { kind: 'none' }, dirty: false, stamp: null });
   }
 

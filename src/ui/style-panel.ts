@@ -1033,13 +1033,13 @@ export class StylePanel {
     const set = (patch: Partial<PlateData>) => this.plate?.restyle(sh.id, patch);
     if (tlc) this.select('Stain', TLC_LOOKS.map((l) => [l.id, l.name]), d.look, (v) => set({ look: v }));
     else this.select('Dye', GEL_LOOKS.map((l) => [l.id, l.name]), d.look, (v) => set({ look: v }));
-    if (tlc) this.check('Write the Rf values', d.rf, (v) => set({ rf: v }));
+    if (tlc) this.check('Show <i>R</i><sub>f</sub> values', d.rf, (v) => set({ rf: v }), undefined, true);
     if (tlc) this.check('Start and solvent-front lines', d.lines, (v) => set({ lines: v }));
     if (tlc) {
       this.check('Lock spots', !!d.locked, (v) => set({ locked: v }));
       addInfo(this.body.lastElementChild?.querySelector('span'), LOCK_SPOTS_INFO);
     }
-    if (!tlc) this.check('Write the marker sizes', d.sizes, (v) => set({ sizes: v }));
+    if (!tlc) this.check('Show marker sizes', d.sizes, (v) => set({ sizes: v }));
     this.check('Lane names', d.labels, (v) => set({ labels: v }));
     this.note(`${d.lanes.length} lane${d.lanes.length === 1 ? '' : 's'}.`);
     this.help(`Change the ${tlc ? 'spots' : 'bands'} in the window; drag a corner to resize it.`);
@@ -1458,7 +1458,7 @@ export class StylePanel {
       this.edit('Reset to Default Style', () => { for (const x of tied) this.doc.updateCaption(x.id, lookPatch(this.doc, x, attachedAtoms(this.doc, x.attach!))); }));
     button('Unpin from Structure', 'Leave the caption where it is as ordinary text: it no longer follows the structure', () =>
       this.edit('Unpin Caption', () => { for (const x of tied) this.doc.updateCaption(x.id, { attach: undefined }); }));
-    if (loose.length && this.tie) button('Tie the Others Too', 'Tie the selected captions that are loose to the structure nearest each', () => this.tie?.(loose.map((x) => x.id)));
+    if (loose.length && this.tie) button('Pin Others to Structure', 'Pin the remaining unpinned captions to their nearest structure', () => this.tie?.(loose.map((x) => x.id)));
   }
 
   // ------------------------------------------------------------------ building blocks
@@ -2216,7 +2216,7 @@ export class StylePanel {
     this.row(label, sel);
   }
 
-  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string): void {
+  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string, html = false): void {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = value;
@@ -2224,7 +2224,8 @@ export class StylePanel {
     const l = document.createElement('label');
     l.className = 'style-row check';
     const span = document.createElement('span');
-    span.textContent = label;
+    if (html) span.innerHTML = label;
+    else span.textContent = label;
     l.append(box, span);
     if (help) l.title = help;
     this.body.appendChild(l);

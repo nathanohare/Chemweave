@@ -303,7 +303,7 @@ const SPECS: Spec[] = [
   },
   {
     id: 'poster-sar', name: 'Medicinal chemistry', blurb: 'The lead compound, a grid of analogs with their activity, and the SAR summary.', sizeId: 'poster-48x36', theme: T.crimson, banner: 'stripe', head: 'bar', body: 'card', colW: [1, 1.8, 1],
-    cols: [[{ t: 'Target' }, { t: 'Lead compound', spot: 'Lead structure' }], [{ t: 'Analogs', grid: [3, 4, 'Analog #, IC50'], w: 2 }], [{ t: 'SAR summary' }, { t: 'Next steps' }, refs]],
+    cols: [[{ t: 'Target' }, { t: 'Lead compound', spot: 'Lead structure' }], [{ t: 'Analogs', grid: [3, 4, 'Analog #, IC₅₀'], w: 2 }], [{ t: 'SAR summary' }, { t: 'Next steps' }, refs]],
   },
   {
     id: 'poster-undergrad', name: 'Undergraduate research', blurb: 'A simple two-column poster for a first project.', sizeId: 'poster-36x48', theme: T.orange, banner: 'band', head: 'pill', body: 'card',

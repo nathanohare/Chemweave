@@ -89,7 +89,7 @@ export function askProperties(opts: PropertyDialogOptions): Promise<PropertyAnsw
             <label class="hm-row"><span data-info="${HAMMETT_REF_INFO}">Reference position</span><select name="hm-ref"></select></label>
             <p class="hm-note"></p>
             <div class="hm-cols" role="group" aria-label="Hammett columns"></div>
-            <label class="hm-row"><span>Ortho groups</span><select name="hm-ortho"><option value="">Leave blank (#N/A)</option><option value="sp">Use σp</option></select></label>
+            <label class="hm-row"><span>Ortho groups</span><select name="hm-ortho"><option value="">Leave blank (#N/A)</option><option value="sp">Use σₚ</option></select></label>
           </div>
         </div>
       </section>

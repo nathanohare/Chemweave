@@ -149,7 +149,7 @@ export class SheetPivots {
     const loc = w.ref('Location:', '', g);
     loc.addEventListener('input', () => { where.inputs[1].checked = true; });
     loc.addEventListener('focus', () => { where.inputs[1].checked = true; });
-    w.actions('OK', async () => {
+    w.actions('Create', async () => {
       const home = this.wb.sheetNamed(w.home ?? '') ?? s;
       const text = src.value.trim();
       if (!text) return 'Enter the source table or cell range.';
@@ -439,7 +439,7 @@ export class SheetPivots {
     const items = fieldItems(src, field);
     const hid = new Set(hiddenItems(c.pt, field));
     if (items.length > 200) { this.host.flash(`${field} has ${items.length} different items: too many to list. Filter the source instead.`); return; }
-    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.text, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'OK', note: 'Clear the items to exclude from the report.' });
+    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.text, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
     if (!got) return;
     const hidden = items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.text);
     if (hidden.length === items.length) { this.host.flash('Keep at least one item checked.'); return; }
@@ -516,7 +516,7 @@ export class SheetPivots {
     w.home = c.sheet;
     w.bind(() => this.view.wb, this.wb, c.sheet);
     const src = w.ref('Table/Range:', c.pt.source.replace(/^=/, ''));
-    w.actions('OK', () => {
+    w.actions('Update Source', () => {
       const text = src.value.trim();
       const at = sourceRange(this.wb, text, c.sheet);
       if (typeof at === 'string') return at;

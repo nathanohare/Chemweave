@@ -37,7 +37,7 @@ describe('help behind an "i"', () => {
   it('SI Project Settings ▸ NMR Impurities: on the Solvent and δ column heads', () => {
     const s = src('src/ui/si-settings.ts');
     expect(s).toContain("if (h === 'Solvent') addInfo(th,");
-    expect(s).toContain("if (h === 'δ (ppm)') addInfo(th, 'Rows without a number in δ are left out.')");
+    expect(s).toContain("if (h === 'δ (ppm)') addInfo(th, 'Rows without a number in δ are skipped.')");
     expect(s).not.toContain("note.textContent = 'Rows without a number");
   });
   it('Settings ▸ Apps and System: the File Types heading carries the platform note', () => {

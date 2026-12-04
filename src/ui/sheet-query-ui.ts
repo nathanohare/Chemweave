@@ -270,7 +270,7 @@ export class SheetQueries {
   async fromWeb(): Promise<void> {
     const wb = this.wb;
     const ans = await ask('From Web', [{ name: 'url', label: 'URL', value: 'https://', placeholder: 'https://example.org/data' }], {
-      ok: 'OK', note: 'A web page\'s tables, or a CSV or JSON file on the web. Only the address is sent; the page is read as it is now each time the query refreshes.',
+      ok: 'Connect', note: 'A web page\'s tables, or a CSV or JSON file on the web. Only the address is sent; the page is read as it is now each time the query refreshes.',
     });
     const url = ans?.url.trim();
     if (!url || url === 'https://') return;
@@ -680,7 +680,7 @@ export class SheetQueries {
       const a = await ask('Import Data', [
         { name: 'where', label: 'Where do you want to put the data?', value: place ? 'here' : old && !old.table ? 'none' : 'new', options: [{ value: 'new', label: 'New worksheet' }, { value: 'here', label: 'Existing worksheet' }, { value: 'none', label: 'Only Create Connection' }] },
         { name: 'cell', label: 'Existing worksheet: top left cell', value: place ? `${place.sheet.name}!${cellName(place.table.range.r1, place.table.range.c1)}` : `${s.name}!${cellName(v.sel.active.r, v.sel.active.c)}` },
-      ], { ok: 'OK', note: 'The data is loaded as a table that updates when you click Refresh.' });
+      ], { ok: 'Load', note: 'The data is loaded as a table that updates when you click Refresh.' });
       if (!a) return false;
       if (this.wb !== wb) return moved;
       if (a.where === 'none') target = { kind: 'none' };

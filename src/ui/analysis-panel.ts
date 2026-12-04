@@ -178,7 +178,7 @@ function pkaRows(sites: PkaSite[]): string {
   const acid = sites.find((s) => s.kind === 'acid'), base = sites.find((s) => s.kind === 'base');
   const row = (label: string, title: string, s: PkaSite | undefined) =>
     `<tr><th title="${esc(title)}">${label}</th><td>${s ? `${fmtPka(s.pka)} <span class="muted">(${esc(s.group)})</span>` : '<span class="muted">—</span>'}</td></tr>`;
-  return row('pKa (est.)', `Most acidic proton. ${PKA_TIP}`, acid) + row('pKaH (est.)', `pKa of the conjugate acid of the most basic atom. ${PKA_TIP}`, base);
+  return row('p<i>K</i><sub>a</sub> (est.)', `Most acidic proton. ${PKA_TIP}`, acid) + row('p<i>K</i><sub>aH</sub> (est.)', `pKa of the conjugate acid of the most basic atom. ${PKA_TIP}`, base);
 }
 
 const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
@@ -187,7 +187,7 @@ const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
 function pkaSitesHtml(sites: PkaSite[]): string {
   if (sites.length <= 2) return '';
   const rows = sites.map((s) => `<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td>${esc(s.group)}</td><td>${fmtPka(s.pka)}</td></tr>`);
-  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All pKa sites</summary><table>${rows.join('')}</table></details>`;
+  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table></details>`;
 }
 
 /** Joback's critical constants and thermochemistry, and the volatility worked out from them. */
@@ -359,7 +359,9 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
     }
     case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
       const x = propertyCell(key, r);
-      return x ? { label: esc(ROW_NAMES[key]), short: esc(ROW_NAMES[key].replace(/ \(.*\)$/, '')), value: x.plain } : null;
+      const label = key === 'pka' ? 'p<i>K</i><sub>a</sub> (most acidic)' : key === 'pkah' ? 'p<i>K</i><sub>aH</sub> (most basic)' : esc(ROW_NAMES[key]);
+      const short = key === 'pka' ? 'p<i>K</i><sub>a</sub>' : key === 'pkah' ? 'p<i>K</i><sub>aH</sub>' : esc(ROW_NAMES[key].replace(/ \(.*\)$/, ''));
+      return x ? { label, short, value: x.plain } : null;
     }
     default: {
       const c = calcOf(prefs, key);
@@ -458,7 +460,8 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
         if (core) return '';
         const x = propertyCell(key, r);
-        return row(esc(ROW_NAMES[key]), x ? x.value : '<span class="muted">—</span>', '', x?.title ?? '');
+        const label = key === 'pka' ? 'p<i>K</i><sub>a</sub> (most acidic)' : key === 'pkah' ? 'p<i>K</i><sub>aH</sub> (most basic)' : esc(ROW_NAMES[key]);
+        return row(label, x ? x.value : '<span class="muted">—</span>', '', x?.title ?? '');
       }
       default: {
         const c = calcOf(prefs, key);
@@ -699,9 +702,9 @@ export function polymerHtml(p: NonNullable<ReturnType<typeof withRepeats>['polym
   if (p.partial || names.length) return `<div class="frag"><div class="formula"><b>${formula}</b> <span class="muted">(core only)</span></div>${genericNote(names)}</div>`;
   const rows = p.units.map((u) => `<tr><th>Unit (${formulaHtml(u.formula)})<sub><i>${esc(u.text)}</i></sub></th><td>${u.exact.toFixed(4)}<br>${u.mw.toFixed(2)} g/mol</td></tr>`);
   if (p.ends) rows.push(`<tr><th>End groups ${formulaHtml(p.ends)}</th><td>${p.endExact.toFixed(4)}<br>${p.endMw.toFixed(2)} g/mol</td></tr>`);
+  const tip = `A polymer: exact mass and molecular weight per repeat unit (and of the end groups). Type a number in place of ${p.units[0].text} for a molecule of that length.`;
   return `<div class="frag">
-    <div class="formula"><b>${formula}</b></div>
+    <div class="formula" data-info="${esc(tip)}"><b>${formula}</b></div>
     <table>${rows.join('')}</table>
-    <p class="muted small">A polymer: exact mass and molecular weight per repeat unit (and of the end groups). Type a number in place of ${esc(p.units[0].text)} for a molecule of that length.</p>
   </div>`;
 }

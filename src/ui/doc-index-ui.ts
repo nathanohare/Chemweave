@@ -360,7 +360,7 @@ export class DocIndexUI {
     const known = authorities(f.t);
     const same = known.find((a) => a.short.toLowerCase() === text.toLowerCase() || a.long.toLowerCase() === text.toLowerCase());
     const got = await ask('Mark Citation', [
-      { name: 'long', label: 'Long citation (as listed)', value: same?.long ?? text, placeholder: 'Brown v. Board of Education, 347 U.S. 483 (1954)' },
+      { name: 'long', label: 'Long citation (as listed)', value: same?.long ?? text, placeholder: 'Smith v. Jones, 100 U.S. 200 (2020)' },
       { name: 'short', label: 'Short citation', value: same?.short ?? text, suggestions: known.map((a) => a.short), help: 'Later mentions are marked by it' },
       { name: 'cat', label: 'Category', value: String(same?.cat ?? 1), options: TOA_CATEGORIES.map((c, i) => ({ value: String(i + 1), label: c })) },
       { name: 'all', label: 'Mark All: every paragraph where the short citation appears', type: 'checkbox', value: 'false' },

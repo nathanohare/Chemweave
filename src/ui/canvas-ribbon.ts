@@ -23,6 +23,8 @@ import { closeRibbonFlyout } from './ribbon-flyout';
 export interface RibbonCmd {
   cmd: string;
   label: string;
+  /** Optional safe inline-italic markup for visible button text (`<i>…</i>`); `label` stays plain text for aria-label and title. */
+  labelHtml?: string;
   major?: boolean;
   tip?: string;
   /** A small ▾ on the button opens its options (CanvasRibbonHost.itemMenu). */
@@ -66,7 +68,7 @@ export interface RibbonTab { id: string; title: string; groups: RibbonGroup[] }
 
 const c = (cmd: string, label: string, major = false): RibbonCmd => ({ cmd, label, major });
 /** A picture in a template pane. */
-const t = (cmd: string, label: string, thumb: string, tip: string, arg?: string): RibbonCmd => ({ cmd, label, thumb, tip, ...(arg ? { arg } : {}) });
+const t = (cmd: string, label: string, thumb: string, tip: string, arg?: string, labelHtml?: string): RibbonCmd => ({ cmd, label, thumb, tip, ...(arg ? { arg } : {}), ...(labelHtml ? { labelHtml } : {}) });
 export const isFlyout = (it: RibbonItem): it is RibbonFlyout => 'fly' in it;
 /** A command that is on or off. */
 const onOff = (cmd: string, label: string): RibbonCmd => ({ cmd, label, check: true });
@@ -94,8 +96,8 @@ export const CANVAS_TABS: RibbonTab[] = [
           c('arrange-row', 'Arrange in a Row'), c('arrange-column', 'Arrange in a Column'), c('arrange-grid', 'Arrange in a Grid…'),
         ] },
         { fly: 'rotate', label: 'Rotate', icon: 'rotate-cw', tip: 'Rotate or flip the selected objects', items: [
-          c('rotate-cw', 'Rotate Right 90°'), c('rotate-ccw', 'Rotate Left 90°'), c('rotate-dialog', 'Rotate…'), null,
-          c('flip-h', 'Flip Horizontal'), c('flip-v', 'Flip Vertical'),
+          c('rotate-cw', 'Rotate 90° Clockwise'), c('rotate-ccw', 'Rotate 90° Counterclockwise'), c('rotate-dialog', 'Rotate…'), null,
+          c('flip-h', 'Flip Horizontal (Left-Right)'), c('flip-v', 'Flip Vertical (Top-Bottom)'),
         ] },
         { fly: 'order', label: 'Order', icon: 'shape-front', tip: 'Bring the selected objects forward or send them back', items: [
           c('shape-front', 'Bring to Front'), c('shape-forward', 'Bring Forward'), c('shape-back', 'Send to Back'), c('shape-backward', 'Send Backward'),
@@ -110,7 +112,7 @@ export const CANVAS_TABS: RibbonTab[] = [
     id: 'insert', title: 'Insert', groups: [
       { name: 'Structures', items: [
         { fly: 'structure-from', label: 'Structure From…', icon: 'name-to-structure', tip: 'Structure From: a name or SMILES, a picture or PDF, or a peptide or nucleic acid sequence', items: [
-          c('name-to-structure', 'Name to Structure…'), c('import-picture', 'Structures from Picture…'), c('sequence-to-structure', 'Structure from Sequence…'),
+          c('name-to-structure', 'Name or SMILES…'), c('import-picture', 'Structures from Picture…'), c('sequence-to-structure', 'Structure from Sequence…'),
         ] },
         c('crystal-structure', 'Crystal Structure (CIF)…'), c('ligand-library', 'Ligand Library…'), c('compound-library', 'Compound Library…'),
       ] },
@@ -131,7 +133,7 @@ export const CANVAS_TABS: RibbonTab[] = [
           t('mo-diagram', 'MO Diagram', 'mo', 'MO Diagram: two atoms (H₂ to start); choose the atoms in the Side Panel'),
           t('mo-diagram', 'MO Diagram: H₂O', 'mo', 'MO Diagram of water (H₂O), with its group orbitals', 'H2O'),
           t('mo-diagram', 'MO Diagram: NH₃', 'mo', 'MO Diagram of ammonia (NH₃), with its group orbitals', 'NH3'),
-          t('d-orbital-splitting', 'd-Orbital Splitting', 'dsplit', 'd-Orbital Splitting: a metal ion\'s five d orbitals and the levels they split into; choose the geometry in the Side Panel'),
+          t('d-orbital-splitting', 'd-Orbital Splitting', 'dsplit', 'd-Orbital Splitting: a metal ion\'s five d orbitals and the levels they split into; choose the geometry in the Side Panel', undefined, '<i>d</i>-Orbital Splitting'),
           t('orbital', 'Orbital', 'orbital', 'Orbital: an s, p, d or hybrid orbital on each selected atom'),
         ] },
       ] },
@@ -196,6 +198,8 @@ export interface CanvasRibbonHost {
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
+/** Escape HTML while allowing only bare `<i>` and `</i>` tags (for italic orbital letters in visible labels). */
+const escItalic = (s: string) => esc(s).replace(/&lt;(\/?)i&gt;/g, '<$1i>');
 
 export class CanvasRibbon {
   readonly el: HTMLDivElement;
@@ -429,7 +433,8 @@ export class CanvasRibbon {
     if ('cmd' in it && it.check) b.setAttribute('aria-checked', 'false');
     if ('cmd' in it) b.dataset.cmd = it.cmd; else b.dataset.crTool = it.tool;
     b.title = it.tip ?? it.label;
-    b.innerHTML = `<span class="rb-icon">${this.host.icon(it) ?? ''}</span><span class="cr-fly-name">${esc(it.label)}</span>`;
+    const shown = 'labelHtml' in it && it.labelHtml ? escItalic(it.labelHtml) : esc(it.label);
+    b.innerHTML = `<span class="rb-icon">${this.host.icon(it) ?? ''}</span><span class="cr-fly-name">${shown}</span>`;
     if ('cmd' in it && it.menu) {
       b.classList.add('cr-has-drop');
       b.insertAdjacentHTML('beforeend', '<span class="cr-drop" aria-hidden="true">▸</span>');
@@ -448,7 +453,8 @@ export class CanvasRibbon {
     if (it.arg) b.dataset.arg = it.arg;
     b.title = it.tip ?? it.label;
     b.setAttribute('aria-label', it.label);
-    b.innerHTML = `<span class="cr-tpl-pic" aria-hidden="true">${(it.thumb && DIAGRAM_THUMBS[it.thumb]) ?? this.host.icon(it) ?? ''}</span><span class="cr-tpl-name">${esc(it.label)}</span>`;
+    const shown = it.labelHtml ? escItalic(it.labelHtml) : esc(it.label);
+    b.innerHTML = `<span class="cr-tpl-pic" aria-hidden="true">${(it.thumb && DIAGRAM_THUMBS[it.thumb]) ?? this.host.icon(it) ?? ''}</span><span class="cr-tpl-name">${shown}</span>`;
     return b;
   }
 

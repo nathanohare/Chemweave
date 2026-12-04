@@ -20,19 +20,19 @@ export type HammettWhat = 'sigma' | 'sm' | 'sp' | 'spPlus' | 'spMinus' | 'F' | '
 /** The quantities HAMMETT gives, with their column headings and help. */
 export const HAMMETT_QUANTITIES: { what: HammettWhat; label: string; help: string }[] = [
   { what: 'group', label: 'Group', help: 'The group at the marked position (OCH₃, Cl…)' },
-  { what: 'sigma', label: 'σ', help: 'σm for a meta group, σp for a para one' },
+  { what: 'sigma', label: 'σ', help: 'σₘ for a meta group, σₚ for a para one' },
   { what: 'F', label: 'F', help: 'Field parameter F' },
   { what: 'R', label: 'R', help: 'Resonance parameter R' },
-  { what: 'sm', label: 'σm', help: 'σm, whatever the position' },
-  { what: 'sp', label: 'σp', help: 'σp, whatever the position' },
-  { what: 'spPlus', label: 'σp⁺', help: 'σp⁺ (Brown–Okamoto), for positive charge in conjugation with the group' },
-  { what: 'spMinus', label: 'σp⁻', help: 'σp⁻, for negative charge in conjugation with the group' },
+  { what: 'sm', label: 'σₘ', help: 'σₘ, whatever the position' },
+  { what: 'sp', label: 'σₚ', help: 'σₚ, whatever the position' },
+  { what: 'spPlus', label: 'σₚ⁺', help: 'σₚ⁺ (Brown–Okamoto), for positive charge in conjugation with the group' },
+  { what: 'spMinus', label: 'σₚ⁻', help: 'σₚ⁻, for negative charge in conjugation with the group' },
 ];
 
 /** What is asked for, from the ways it may be written ("σ", "sigma_p", "σp"…); null when unknown. */
 export function hammettWhat(text: string): HammettWhat | null {
   const sign = /[+⁺]\s*$/.test(text) ? '+' : /[-−⁻]\s*$/.test(text) ? '-' : '';
-  const t = text.trim().replace(/σ/g, 's').replace(/[+⁺\-−⁻]\s*$/, '').replace(/[\s_-]/g, '').toLowerCase();
+  const t = text.trim().replace(/σ/g, 's').replace(/ₘ/g, 'm').replace(/ₚ/g, 'p').replace(/[+⁺\-−⁻]\s*$/, '').replace(/[\s_-]/g, '').toLowerCase();
   if (sign) return t === 's' || t === 'sp' || t === 'sigma' || t === 'sigmap' || t === 'para' ? (sign === '+' ? 'spPlus' : 'spMinus') : null;
   if (t === 's' || t === 'sigma') return 'sigma';
   if (t === 'sm' || t === 'sigmam' || t === 'meta') return 'sm';
@@ -45,7 +45,7 @@ export function hammettWhat(text: string): HammettWhat | null {
 
 /** Ortho groups get σp (rather than no value) when the fourth argument says so: "sp", "σp" or "ortho=sp". */
 export function orthoAsPara(text: string): boolean {
-  const t = text.trim().replace(/σ/g, 's').replace(/^ortho\s*=\s*/i, '').replace(/[\s_-]/g, '').toLowerCase();
+  const t = text.trim().replace(/σ/g, 's').replace(/ₘ/g, 'm').replace(/ₚ/g, 'p').replace(/^ortho\s*=\s*/i, '').replace(/[\s_-]/g, '').toLowerCase();
   return t === 'sp' || t === 'sigmap' || t === 'para';
 }
 

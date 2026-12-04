@@ -3,7 +3,7 @@
 // and the Table Design settings (header row, totals row, bands, first and last column).
 
 import { dismissPopupMenu } from './popup-menu';
-import { foldIntoInfo } from './info-tip';
+import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
@@ -398,15 +398,13 @@ export class SheetFormatting {
     d.className = 'ask cf-manage';
     const h = document.createElement('h2');
     h.textContent = 'Conditional Formatting Rules';
+    addInfo(h, 'Rules higher in the list take precedence.');
     const show = document.createElement('select');
     show.add(new Option('Rules for the selected cells', 'sel'));
     show.add(new Option('Every rule on this sheet', 'all'));
     show.value = rulesAt(this.sheet.condFormats, this.host.view.sel.active.r, this.host.view.sel.active.c).length ? 'sel' : 'all';
     const list = document.createElement('div');
     list.className = 'cf-list';
-    const note = document.createElement('p');
-    note.className = 'muted';
-    note.textContent = 'Rules higher in the list take precedence.';
     const buttons = document.createElement('p');
     buttons.className = 'ask-buttons';
     const btn = (label: string, fn: () => void) => {
@@ -483,8 +481,7 @@ export class SheetFormatting {
       spacer,
       btn('Close', () => d.close()),
     );
-    foldIntoInfo(note, h);
-    d.append(h, show, list, note, buttons);
+    d.append(h, show, list, buttons);
     d.addEventListener('close', () => { d.remove(); this.host.view.focus(); });
     document.body.append(d);
     render();

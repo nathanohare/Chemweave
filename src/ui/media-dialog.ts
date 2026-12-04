@@ -5,6 +5,7 @@
 
 import type { Media } from '../model';
 import { VOLUMES, mediaTime, playWindow, playableUrl } from '../deck/media';
+import { addInfo } from './info-tip';
 
 /** Resolves with the media's new settings, or null when cancelled. */
 export function editMedia(m: Media): Promise<Media | null> {
@@ -64,8 +65,11 @@ export function editMedia(m: Media): Promise<Media | null> {
     const plays = document.createElement('p');
     plays.className = 'muted small';
     const say = () => {
-      const w = playWindow({ ...m, trimStart: Number(trimStart.value) || 0, trimEnd: Number(trimEnd.value) || 0 }, length() || undefined);
-      plays.textContent = length() ? `Plays ${mediaTime(w.start)} to ${mediaTime(w.end)} of ${mediaTime(length())} (${mediaTime(Math.max(0, w.end - w.start))} long).` : 'Trim cuts seconds off the start and the end.';
+      const len = length();
+      plays.hidden = !len;
+      if (!len) { plays.textContent = ''; return; }
+      const w = playWindow({ ...m, trimStart: Number(trimStart.value) || 0, trimEnd: Number(trimEnd.value) || 0 }, len);
+      plays.textContent = `Plays ${mediaTime(w.start)} to ${mediaTime(w.end)} of ${mediaTime(len)} (${mediaTime(Math.max(0, w.end - w.start))} long).`;
     };
     trimStart.addEventListener('input', say);
     trimEnd.addEventListener('input', say);
@@ -120,8 +124,10 @@ export function editMedia(m: Media): Promise<Media | null> {
     buttons.append(cancel, ok);
     const pair = document.createElement('span');
     pair.append(setStart, ' ', setEnd);
+    const trimStartRow = row('Trim start (s)', trimStart, 'Seconds cut off the start');
+    addInfo(trimStartRow.querySelector('span'), 'Trim removes seconds from the start and end.');
     d.append(h, player,
-      row('Trim start (s)', trimStart, 'Seconds cut off the start'), row('Trim end (s)', trimEnd, 'Seconds cut off the end', pair), plays,
+      trimStartRow, row('Trim end (s)', trimEnd, 'Seconds cut off the end', pair), plays,
       row('Fade in (s)', fadeIn, 'Seconds the sound takes to come up at the start'), row('Fade out (s)', fadeOut, 'Seconds the sound takes to die away at the end'),
       row('Volume', vol), row('Start', start, 'When it starts in the slide show: automatically, or when you click it (a click on it pauses it too)'),
       loop.r, rewind.r, ...(m.audio ? [hide.r, across.r] : [full.r]), buttons);

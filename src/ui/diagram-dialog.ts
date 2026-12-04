@@ -13,6 +13,7 @@ import { fromRows, rowsOf, sliceParts, withoutIcons, type DiagramRow } from '../
 import { labelFromParts, type LabelPart } from '../design/energy';
 import type { RichField } from './rich-field';
 import { nameFields } from './rich-names';
+import { addInfo, setInfo } from './info-tip';
 
 /** How the last diagram looked, so a new one starts the same way. */
 let lastLook: Pick<DiagramData, 'colours' | 'accent' | 'rounded' | 'shadow'> & { layout: string } = { ...DIAGRAM_DEFAULTS, layout: 'process' };
@@ -40,7 +41,6 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         <div class="dg-text">
           <div class="dg-text-head" data-info="One item per box: Enter starts the next, Tab moves an item a level down, Shift+Tab up. Formulas are subscripted automatically (CO2); the bar (or Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+=, Ctrl+Shift+=) sets bold, italic, underline, subscript and superscript."><b>Text</b></div>
           <div class="dg-rows" role="group" aria-label="Text: one item per box"></div>
-          <p class="muted small dg-blurb"></p>
         </div>
         <div class="dg-preview" aria-label="Diagram preview"></div>
       </div>
@@ -52,8 +52,9 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         <label class="ask-row ask-check"><input name="rounded" type="checkbox" /><span>Rounded corners</span></label>
         <label class="ask-row ask-check"><input name="shadow" type="checkbox" /><span>Shadow</span></label>
       </div>
-      <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">${editing ? 'Change' : 'Insert'}</button></p>`;
+      <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">${editing ? 'Apply' : 'Insert'}</button></p>`;
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
+    const layoutInfo = addInfo($<HTMLElement>('h2'), ' ');
     const rowsBox = $<HTMLDivElement>('.dg-rows');
     const coloursSel = $<HTMLSelectElement>('select[name=colours]');
     for (const [k, name] of DIAGRAM_COLOURS) coloursSel.append(new Option(name, k));
@@ -213,7 +214,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         hIn.value = String(Math.round(l.size[1] * o.scale));
       }
       for (const [k, b] of buttons) { b.classList.toggle('on', k === id); b.setAttribute('aria-selected', String(k === id)); }
-      $('.dg-blurb').textContent = l.blurb;
+      if (layoutInfo) setInfo(layoutInfo, `${l.name}: ${l.blurb}`);
       draw();
     };
 

@@ -290,7 +290,7 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
     const th = head.appendChild(document.createElement('th'));
     th.textContent = h;
     if (h === 'Solvent') addInfo(th, 'Solvents are recognized however the NMR report writes them (CD₃OD, MeOD or methanol-d₄; DMSO-d₆ or (CD₃)₂SO; CDCl₃ or chloroform-d).');
-    if (h === 'δ (ppm)') addInfo(th, 'Rows without a number in δ are left out.');
+    if (h === 'δ (ppm)') addInfo(th, 'Rows without a number in δ are skipped.');
   }
   const tbody = table.createTBody();
   wrap.append(table);
