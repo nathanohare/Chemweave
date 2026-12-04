@@ -279,9 +279,14 @@ describe('compressed pictures in CDXML', () => {
     };
     // zip files whose entries' stated sizes are added up and checked against a limit first (a
     // filter pass that unpacks nothing; fflate unpacks an entry into a buffer of its stated size)
-    const SIZED_FIRST: Record<string, string> = {
-      'src/io/ooxml.ts': 'Office files: at most 256 MB a part and 1 GB in all',
-      'src/si/ms-read.ts': 'Word files of mass spectra: at most 512 MB in all',
+    // A call with a filter in one of these files passes; `plain` is how many calls with neither a
+    // filter nor an output buffer each may have (the second pass, once the sizes are checked)
+    const SIZED_FIRST: Record<string, { why: string; plain: number }> = {
+      'src/io/ooxml.ts': { why: 'Office files: at most 256 MB a part and 1 GB in all', plain: 1 },
+      'src/si/ms-read.ts': { why: 'Word files of mass spectra: at most 512 MB in all', plain: 1 },
+      'src/si/ms-reports.ts': { why: 'Excel mass-spec reports: a size limit a part and in all; other zips have their names listed only', plain: 0 },
+      'src/si/snapshot-docx.ts': { why: 'only docProps/app.xml, at most 1 MB, of a Word file within the Word budget', plain: 0 },
+      'src/si/unpack-memory.ts': { why: 'SI project zips: the entries and stated sizes are counted and refused over the limit before unpacking', plain: 0 },
     };
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : d.name.endsWith('.ts') ? [join(dir, d.name)] : []));
     for (const path of files('src')) {
@@ -289,10 +294,14 @@ describe('compressed pictures in CDXML', () => {
       const f = path.split(sep).join('/');
       if (f in OWN) continue;
       const src = readFileSync(path, 'utf8');
+      let plain = 0;
       for (const m of src.matchAll(/\b(unzlibSync|inflateSync|gunzipSync|decompressSync|unzipSync)\(([^)]*)\)/g)) {
-        // (with an output buffer, or with its own limits checked first, as the zip readers do)
-        if (/\bout\s*:|filter\s*:/.test(m[2])) continue;
-        if (f in SIZED_FIRST && /\bfilter\s*:/.test(src)) continue;
+        // (with an output buffer, or in a zip reader listed above that checks its sizes first: a
+        // filter elsewhere may only pick entries by name and unpack them uncapped)
+        if (/\bout\s*:/.test(m[2])) continue;
+        const sized = SIZED_FIRST[f];
+        if (sized && /\bfilter\s*:/.test(m[2])) continue;
+        if (sized && ++plain <= sized.plain) continue;
         expect.soft(`${f}: ${m[0]}`).toBe('a capped unpack');
       }
     }

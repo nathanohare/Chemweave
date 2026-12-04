@@ -618,8 +618,8 @@ export function morphKey(doc: Doc, part: Part): { kind: string; key: string; rol
       return { kind: `shape ${sh?.kind}${sh?.geo ? ` ${sh.geo.slice(0, 24)}` : ''}`, key: sh?.text ? plainText(sh.text.runs).trim() : '', role: '' };
     }
     case 'drawing': {
-      // a structure: its atoms (by element) and bonds
-      const zs = [...s.atoms].map((id) => { const a = doc.atoms.get(id); return a ? `${a.z}${a.label ?? ''}` : ''; }).sort();
+      // a structure: its atoms (by element, label and isotope) and bonds
+      const zs = [...s.atoms].map((id) => { const a = doc.atoms.get(id); return a ? `${a.z}${a.label ?? ''}${a.isotope ? `@${a.isotope}` : ''}${a.charge ? `^${a.charge}` : ''}${a.radical ? `.${a.radical}` : ''}` : ''; }).sort();
       return { kind: 'drawing', key: `${zs.join(',')}|${s.bonds.size}|${s.arrows.size}|${s.captions.size}`, role: '' };
     }
     default: return { kind: part.kind, key: '', role: '' };

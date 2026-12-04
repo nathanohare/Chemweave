@@ -24,8 +24,11 @@ import { parseIdStart, planNumbers } from '../src/chem/compound-numbers';
 import { foundInContents, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
-import { isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
+import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
 import { addMolfile, readMolfile } from '../src/io/chem-formats';
+import { is3D } from '../src/io/molfile-3d';
+import { sharedStereoGroups } from '../src/io/ole-kept';
+import { addMolfileRow, pastedRecords, pastedRecordsNote } from '../src/io/sd-paste';
 import { atomsBox } from '../src/editor/arrange';
 import { chartTab, type ChartChoice } from '../src/ui/newman-chart-tab';
 
@@ -468,6 +471,43 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     expect(doc.arrows.size).toBe(0);
     expect(doc.canUndo()).toBe(false);
     expect(flashes.join(' ')).toMatch(/Clean Up Reaction failed/);
+  });
+});
+
+describe('stereo groups in pasted SD records', () => {
+  it.each(['unreadable record', 'record without a terminator'])('checks the surviving record after skipping an earlier %s', async (skipped) => {
+    // 2-butanol connectivity: NIST Chemistry WebBook, 2-Butanol.
+    // BIOVIA CTfile Formats (2020), V3000 enhanced stereo collection.
+    const record = ['2-Butanol', '  Example', '', '  0  0  0     0  0            999 V3000',
+      'M  V30 BEGIN CTAB', 'M  V30 COUNTS 5 4 0 0 0', 'M  V30 BEGIN ATOM',
+      'M  V30 1 C 0 0 0 0', 'M  V30 2 C 1.3 0.75 0 0', 'M  V30 3 O 1.3 2.25 0 0',
+      'M  V30 4 C 2.6 0 0 0', 'M  V30 5 C 3.9 0.75 0 0', 'M  V30 END ATOM',
+      'M  V30 BEGIN BOND', 'M  V30 1 1 1 2', 'M  V30 2 1 2 3 CFG=1',
+      'M  V30 3 1 2 4', 'M  V30 4 1 4 5', 'M  V30 END BOND',
+      'M  V30 BEGIN COLLECTION', 'M  V30 MDLV30/STERAC2 ATOMS=(1 2)', 'M  V30 END COLLECTION',
+      'M  V30 END CTAB', 'M  END'].join('\n');
+    const first = skipped === 'unreadable record'
+      ? 'Unreadable\n  Example\n\nnot a counts line\nM  END'
+      : record.replace('STERAC2', 'STERAC1').replace(/\nM  END$/, '');
+    const doc = new Doc();
+    doc.edit('Draw', () => { addMolfile(doc, record, 0, 0); });
+    const before = [...doc.atoms.keys()];
+    const clashes: string[][] = [];
+    const pasteChemistry = runnable<(text: string) => Promise<boolean>>(body('async function pasteChemistry('), 'pasteChemistry', {
+      chem: { ready: true }, Doc, doc, pastePoint: () => ({ x: 100, y: 0 }), sameDrawing: () => ({ left: () => false }),
+      isRxn, isReactionSmiles, is3D, pastedRecords, pastedRecordsNote, addMolfile, addMolfileRow, flash: () => {},
+      editor: { placeClear: () => {} }, placingPage: () => undefined, selectNewAtoms: () => {}, keepPasteInside: async () => {},
+      askStereoGroups: async (target: Doc, probe: Doc) => {
+        const shared = sharedStereoGroups(target, probe);
+        clashes.push(shared);
+        return shared.includes('&2') ? 'keep' : 'renumber';
+      },
+    });
+    expect(await pasteChemistry(`${first}\n$$$$\n${record}\n$$$$\n`)).toBe(true);
+    expect(clashes).toEqual([['&2']]);
+    expect([...doc.atoms.values()].filter((a) => a.enhStereo?.type === 'and').map((a) => a.enhStereo!.group)).toEqual([2, 2]);
+    expect(doc.undo()).toBe(true);
+    expect([...doc.atoms.keys()]).toEqual(before);
   });
 });
 

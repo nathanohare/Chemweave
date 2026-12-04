@@ -16,8 +16,9 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
   let wedged = false;
   if (/V3000/.test(lines[3] ?? '')) {
     let part = '';
-    // (a V3000 line ending in "-" goes on in the next "M  V30" line)
-    for (const l of joinV3000(lines)) {
+    // (a V3000 line ending in "-" goes on in the next "M  V30" line; the atoms end at M  END)
+    for (const l of joinV3000(lines.slice(4))) {
+      if (l.startsWith('M  END')) break;
       const f = l.trim().split(/\s+/);
       if (f[0] !== 'M' || f[1] !== 'V30') continue;
       if (f[2] === 'BEGIN' || f[2] === 'END') { part = f[2] === 'BEGIN' ? f[3] : ''; continue; }
@@ -80,17 +81,21 @@ export interface Flattened { molblock: string; flattened: boolean; failed: boole
  * A 3-D molfile laid out flat with its stereochemistry kept. A flat molfile is returned as it is;
  * so is one with parts the engine would not keep (S-groups, R groups, attachment points, atom
  * lists), and one the engine can't read (`failed`). With `keepHs` the hydrogen atoms stay, so the
- * atoms keep their numbers (for an SD record's data fields that are numbered by atom).
+ * atoms keep their numbers (for an SD record's data fields that are numbered by atom). Any SD data
+ * fields after M  END are kept.
  */
 export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs = false): Promise<Flattened> {
   // (old Mac line ends, CR alone, as every other line end: the engine reads only LF and CR LF)
   if (/\r(?!\n)/.test(molblock)) molblock = molblock.replace(/\r\n?/g, '\n');
   if (!is3D(molblock)) return { molblock, flattened: false, failed: false };
+  const end = recordEnd(molblock);
+  const head = end < 0 ? molblock : molblock.slice(0, end);
+  const tail = end < 0 ? '' : molblock.slice(end);
   // (superatoms, data and polymer brackets; R groups, attachment points, atom lists)
-  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(molblock)) return { molblock, flattened: false, failed: true };
+  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(head)) return { molblock, flattened: false, failed: true };
   try {
-    const flat = await engine.flatten3D(molblock, keepHs);
-    return flat ? { molblock: flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
+    const flat = await engine.flatten3D(head, keepHs);
+    return flat ? { molblock: tail ? flat.replace(/\s*$/, '\n') + tail : flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
   } catch {
     return { molblock, flattened: false, failed: true };
   }
@@ -144,6 +149,37 @@ export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (mo
   const out: string[] = [];
   for (const r of sdRecords(text)) out.push(await one(r));
   return { text: out.join(''), flattened, failed };
+}
+
+/**
+ * Each molfile laid out flat where it is 3-D, one at a time (as in flattenFile), with
+ * `progress(done, total)` after each 3-D one. A flat molfile makes no trip to the engine.
+ */
+export async function flattenEach(molblocks: string[], flatten: (molblock: string) => Promise<Flattened>, progress?: (done: number, total: number) => void): Promise<Flattened[]> {
+  const threeD = molblocks.map((mb) => is3D(mb));
+  const total = threeD.filter(Boolean).length;
+  const out: Flattened[] = [];
+  let done = 0;
+  for (let i = 0; i < molblocks.length; i++) {
+    if (!threeD[i]) { out.push({ molblock: molblocks[i], flattened: false, failed: false }); continue; }
+    out.push(await flatten(molblocks[i]));
+    progress?.(++done, total);
+  }
+  return out;
+}
+
+/**
+ * flattenNote for the records the engine couldn't lay out flat, counting only those that were then
+ * read (`read(i)`): a record that couldn't be read at all is said once, as unreadable.
+ */
+export function flattenNoteFor(results: Flattened[], read: (i: number) => boolean): string {
+  return flattenNote(results.filter((f, i) => f.failed && read(i)).length);
+}
+
+/** What to show while a big file's 3-D structures are laid out (every 25 of them, from 50 up), or null. */
+export function flattenProgressNote(done: number, total: number): string | null {
+  if (total < 50 || (done % 25 && done !== total)) return null;
+  return done === total ? `Read ${total} 3-D structures.` : `Laying out 3-D structures: ${done} of ${total}…`;
 }
 
 /** What to say when 3-D structures couldn't be laid out flat (their stereochemistry is read as drawn), or ''. */

@@ -10,6 +10,9 @@ export class CellError {
   toString(): string { return this.code; }
 }
 
+/** The chemistry engine could not finish a request. It keeps the usual spreadsheet error code. */
+export class ChemistryEngineError extends CellError {}
+
 export const ERR = {
   div0: (detail = 'Divided by zero') => new CellError('#DIV/0!', detail),
   value: (detail = 'A value of the wrong kind') => new CellError('#VALUE!', detail),

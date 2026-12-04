@@ -13,6 +13,7 @@ import type { Compound } from '../chem/pubchem';
 import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
+import { isElementList } from '../chem/labels';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -38,6 +39,8 @@ export interface IonInfo {
 
 /** The ion of a structure for an adduct, or null when it can't be made (e.g. losing water from CH4). */
 export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
+  // a wildcard atom (*) stands for any atom: no one formula, so no ion or pattern
+  if (r.props?.unknownAtoms) return null;
   let adduct: Adduct;
   try {
     adduct = parseAdduct(adductText);
@@ -67,7 +70,7 @@ export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
 
 /** Elemental analysis numbers for a structure, Hill order. */
 export function analysisPercents(r: FragmentResult): { el: string; pct: number }[] | null {
-  if (!r.props) return null;
+  if (!r.props || r.props.unknownAtoms) return null;
   return elementalAnalysis(new Map(Object.entries(r.props.counts)), r.props.weights);
 }
 
@@ -372,12 +375,25 @@ export interface PanelExtras {
   customize?: boolean;
 }
 
+/**
+ * Why a generic structure has no masses, and where to get each compound's: the R-Group Table for
+ * R groups, Expand Generic Structure when an element list ([Cl, Br, I]) is among them.
+ */
+function genericNote(names: string[]): string {
+  if (!names.length) return '<p class="muted small">Part of the structure is undefined, so there are no masses.</p>';
+  const lists = names.some((g) => isElementList(g));
+  const what = lists && names.every((g) => isElementList(g)) ? 'more than one thing' : 'anything';
+  const where = lists ? 'Expand Generic Structure… draws' : 'R-Group Table… calculates';
+  return `<p class="muted small">${names.map(esc).join(', ')} could be ${what}, so there are no masses. Chemistry ▸ Polymers and R-Groups ▸ ${where} each compound.</p>`;
+}
+
 export function analysisHtml(r: FragmentResult, i: number, adductText: string, extras: PanelExtras): string {
   if (r.error) return `<div class="frag"><p class="warn">${esc(r.error)}</p></div>`;
   const prefs = extras.prefs ?? DEFAULT_ANALYSIS;
   const edit = !!extras.customize;
-  // with R groups only the core is known: no ion or elemental analysis for a compound not drawn
-  const core = !!extras.rGroups?.length;
+  // A generic structure supplies only the known core.
+  const names = extras.rGroups ?? [];
+  const core = r.partial || names.length > 0;
   const ion = core ? null : ionInfo(r, adductText);
   const ea = core ? null : analysisPercents(r);
   const bench = extras.bench ?? benchValues(r);
@@ -448,8 +464,8 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       ${patternSvg(top)}
       <table class="iso-table">${top.map((q) => `<tr><td>${q.mz.toFixed(4)}</td><td>${q.rel.toFixed(1)}%</td></tr>`).join('')}</table></details>`);
       }
-      case 'props': return p ? wrap(propsHtml(r, p)) : '';
-      case 'pubchem': return extras.pubchem ? wrap(extras.pubchem) : '';
+      case 'props': return !core && p ? wrap(propsHtml(r, p)) : '';
+      case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');
     }
@@ -482,12 +498,12 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
   // the journal-text buttons whose rows are hidden go with the others
   html = html.replace('@@HRMS@@', (hrmsPlaced ? '' : hrmsBtn.replace('an-icon-btn an-act', 'an-icon-btn')) + (eaPlaced ? '' : eaBtn.replace('an-icon-btn an-act', 'an-icon-btn')));
   const nameOn = on.get('name') !== false;
-  const name = core ? `·${extras.rGroups!.map(esc).join('·')} <span class="muted">(core only)</span>`
+  const name = core ? `${names.map((g) => `·${esc(g)}`).join('')} <span class="muted">(core only)</span>`
     : edit ? `<label class="an-name-ctl" title="Show the systematic name"><input type="checkbox" data-show="name"${nameOn ? ' checked' : ''}> name</label>${nameOn ? extras.name ?? '' : ''}`
     : nameOn ? extras.name ?? '' : '';
   return `<div class="frag${edit ? ' an-customize' : ''}">
     <div class="formula"><b>${formulaHtml(r.formula)}</b>${name}</div>
-    ${core ? `<p class="muted small">${extras.rGroups!.map(esc).join(', ')} could be anything, so there are no masses. Chemistry ▸ Polymers and R-Groups ▸ R-Group Table… calculates each compound.</p>` : ''}
+    ${core ? genericNote(names) : ''}
     ${html}
     ${extras.unknown?.length ? `<p class="warn">Not recognized (skipped): ${extras.unknown.map(esc).join(', ')}</p>` : ''}
     ${edit ? `<div class="an-buttons an-edit-add"><button type="button" data-analysis-calc="new" title="A row that calculates an amount for the selection: mass, volume or mmol">Add Lab Calculation…</button></div>` : ''}
@@ -529,6 +545,7 @@ const fc = (formula: string, charge: number): TextRun[] =>
 
 /** The text a button puts in the drawing, as caption runs. Null when it can't be made. */
 export function analysisRuns(kind: 'formula' | 'hrms' | 'ea', r: FragmentResult, adductText: string): TextRun[] | null {
+  if (r.partial) return null;
   if (kind === 'formula') {
     return [...fc(r.formula, r.charge), { text: `\nExact Mass: ${r.exact.toFixed(4)}\nMol. Wt.: ${r.mw.toFixed(2)}` }];
   }
@@ -584,6 +601,7 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
   const dpOf = (k: DescriptorKey, d: number) => fmt(k)?.dp ?? d;
   const label = (k: DescriptorKey) => fmt(k)?.label ?? DESC_LABELS[k] ?? '';
   for (const k of keys) {
+    if (r.partial && k !== 'formula') continue;
     if (k === 'formula') line([...labelRuns(label(k)), ...fc(r.formula, r.charge)]);
     else if (k === 'name') { if (name) line([...labelRuns(label(k)), ...nameRuns(name)]); }
     else if (k === 'exact') line([...labelRuns(label(k)), { text: r.exact.toFixed(dpOf(k, 4)) }]);
@@ -613,6 +631,7 @@ export interface RepeatUnit {
   counts: Record<string, number>;
   exact: number;
   mw: number;
+  partial?: boolean;
 }
 
 /**
@@ -620,7 +639,8 @@ export interface RepeatUnit {
  * times in all, so the result is an ordinary molecule. A polymer (n) can't be weighed whole: its
  * formula is written with the unit in brackets, (C2H4)n, and `polymer` describes the parts.
  */
-export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: FragmentResult; polymer?: { ends: string; units: { text: string; formula: string; exact: number; mw: number }[]; endExact: number; endMw: number } } {
+export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: FragmentResult; polymer?: { ends: string; units: { text: string; formula: string; exact: number; mw: number }[]; endExact: number; endMw: number; partial?: boolean } } {
+  if (units.some((u) => u.partial)) r = { ...r, partial: true };
   if (!units.length || r.error || !r.props) return { r };
   let counts = { ...r.props.counts };
   let exact = r.exact, mw = r.mw;
@@ -642,7 +662,7 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
   const ends = Object.keys(counts).length ? hillFormula(counts, r.charge) : '';
   const parts = letters.map((u) => ({ text: u.text, formula: hillFormula(u.counts), exact: u.exact, mw: u.mw }));
   const formula = ends + parts.map((p) => `(${p.formula})${p.text}`).join('');
-  return { r: { ...r, formula, exact, mw, props: undefined }, polymer: { ends, units: parts, endExact: exact, endMw: mw } };
+  return { r: { ...r, formula, exact, mw, props: undefined }, polymer: { ends, units: parts, endExact: exact, endMw: mw, partial: r.partial } };
 }
 
 /** A polymer's formula as HTML: (C<sub>2</sub>H<sub>4</sub>)<i>n</i>. */
@@ -651,11 +671,13 @@ export function polymerFormulaHtml(ends: string, units: { text: string; formula:
 }
 
 /** The panel for a structure holding a polymer's repeat unit: its formula and the masses of the parts. */
-export function polymerHtml(p: NonNullable<ReturnType<typeof withRepeats>['polymer']>): string {
+export function polymerHtml(p: NonNullable<ReturnType<typeof withRepeats>['polymer']>, names: string[] = []): string {
+  const formula = polymerFormulaHtml(p.ends, p.units);
+  if (p.partial || names.length) return `<div class="frag"><div class="formula"><b>${formula}</b> <span class="muted">(core only)</span></div>${genericNote(names)}</div>`;
   const rows = p.units.map((u) => `<tr><th>Unit (${formulaHtml(u.formula)})<sub><i>${esc(u.text)}</i></sub></th><td>${u.exact.toFixed(4)}<br>${u.mw.toFixed(2)} g/mol</td></tr>`);
   if (p.ends) rows.push(`<tr><th>End groups ${formulaHtml(p.ends)}</th><td>${p.endExact.toFixed(4)}<br>${p.endMw.toFixed(2)} g/mol</td></tr>`);
   return `<div class="frag">
-    <div class="formula"><b>${polymerFormulaHtml(p.ends, p.units)}</b></div>
+    <div class="formula"><b>${formula}</b></div>
     <table>${rows.join('')}</table>
     <p class="muted small">A polymer: exact mass and molecular weight per repeat unit (and of the end groups). Type a number in place of ${esc(p.units[0].text)} for a molecule of that length.</p>
   </div>`;
