@@ -52,6 +52,31 @@ describe('the Analysis panel and spreadsheet adduct reader', () => {
     expect(() => parseAdduct('[M+constructor]+')).toThrow(/weigh|read/);
   });
 
+  it('never reads an abbreviation as a superheavy or other unlisted element', () => {
+    for (const a of ['[M-Ts]+', '[M-Og]+', '[M+Pr]+', '[M-BArF4]+']) expect(() => parseAdduct(a)).toThrow(/weigh/);
+    // tosic acid C7H8O3S: 84 + 8.0626003 + 47.9847439 + 31.9720712 = 172.0194154
+    expect(formulaMass('TsOH')).toBeCloseTo(172.0194154, 4);
+    expect(formulaMass('HOTs')).toBeCloseTo(172.0194154, 4);
+    expect(parseAdduct('[M-OTF]+').z).toBe(1);
+  });
+
+  it('reads TFA added as the acid and taken away as the anion', () => {
+    // C2HF3O2 = 24 + 1.0078250 + 56.9952095 + 31.9898292 = 113.9928637; less H: 112.9850387
+    expect(ionMz(500, '[M+TFA-H]-')).toBeCloseTo(500 + 112.9850387 + ELECTRON, 4);
+    // CF3CO2⁻ taken away: 500 − 112.9850387 − e
+    const a = parseAdduct('M-TFA');
+    expect(a.z).toBe(1);
+    expect(ionMz(500, a)).toBeCloseTo(500 - 112.9850387 - ELECTRON, 4);
+  });
+
+  it('leaves the usual adducts as they were', () => {
+    // Na 22.989769282, HCOO = CHO2 = 12 + 1.0078250 + 31.9898292 = 44.9976542
+    expect(ionMz(500, '[M+Na]+')).toBeCloseTo(500 + 22.989769282 - ELECTRON, 5);
+    expect(ionMz(500, '[M+HCOO]-')).toBeCloseTo(500 + 44.9976542 + ELECTRON, 4);
+    expect(parseAdduct('[M+⁷Li]+').z).toBe(1);
+    expect(parseAdduct('[M‐OTf]+').z).toBe(1);   // (U+2010 hyphen)
+  });
+
   it('lists the counter-ion losses', () => {
     for (const a of ['[M-Cl]+', '[M-Br]+', '[M-I]+', '[M-BF4]+', '[M-PF6]+', '[M-OTf]+', '[M-OTs]+', '[M-NTf2]+']) {
       expect(COMMON_ADDUCTS).toContain(a);

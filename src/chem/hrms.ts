@@ -9,7 +9,7 @@
 // off for a cation and added for an anion. An isotope written in an adduct ([M+⁷Li]+) is weighed
 // as that isotope (isotope-masses.ts, from the same evaluation).
 
-import { isotopeMassOf, mostCommonIsotope } from '../si/isotope-masses';
+import { isotopeMassOf } from '../si/isotope-masses';
 
 /** Mass of the electron, u (CODATA 2018). */
 export const ELECTRON = 0.000548579909065;
@@ -19,7 +19,7 @@ export const MONOISOTOPIC: Record<string, number> = {
   H: 1.00782503223, D: 2.01410177812, Li: 7.0160034366, B: 11.00930536, C: 12, N: 14.00307400443, O: 15.99491461957,
   F: 18.99840316273, Na: 22.989769282, Mg: 23.985041697, Si: 27.97692653465, P: 30.97376199842, S: 31.9720711744,
   Cl: 34.968852682, K: 38.9637064864, Ca: 39.962590863, Fe: 55.93493633, Cu: 62.92959772, Zn: 63.92914201,
-  Se: 79.9165218, Br: 78.9183376, Rb: 84.9117897379, Ag: 106.9050916, Pd: 105.9034804, Sn: 119.90220163,
+  As: 74.92159457, Se: 79.9165218, Br: 78.9183376, Rb: 84.9117897379, Ag: 106.9050916, Pd: 105.9034804, Sn: 119.90220163, Sb: 120.903812,
   I: 126.9044719, Cs: 132.905451961, Pt: 194.9647917, Au: 196.96656879,
 };
 
@@ -29,6 +29,10 @@ export const ALIASES: Record<string, string> = {
   // counter-anions a salt's ion loses, as in [M−OTf]+ (each read whole: OTs is tosylate, never O + Ts)
   OTf: 'CF3SO3', TfO: 'CF3SO3', OTs: 'C7H7SO3', TsO: 'C7H7SO3', OMs: 'CH3SO3', MsO: 'CH3SO3',
   NTf2: 'C2F6NO4S2', Tf2N: 'C2F6NO4S2', BArF: 'C32H12BF24', BPh4: 'C24H20B', CF3CO2: 'C2F3O2',
+  OTF: 'CF3SO3', OTS: 'C7H7SO3', OMS: 'CH3SO3', BARF: 'C32H12BF24', AcO: 'C2H3O2',
+  // their acids, lost from a salt drawn with the acid ([M−TsOH]+): never H + O + Ts
+  TfOH: 'CHF3O3S', HOTf: 'CHF3O3S', TsOH: 'C7H8O3S', HOTs: 'C7H8O3S', MsOH: 'CH4O3S', HOMs: 'CH4O3S',
+  HNTf2: 'C2HF6NO4S2', AcOH: 'C2H4O2', HOAc: 'C2H4O2',
 };
 
 /** An alias's formula, or the text itself (an own key only: "constructor" is not an alias). */
@@ -37,8 +41,9 @@ export const unalias = (formula: string): string => (Object.hasOwn(ALIASES, form
 /** The charge each ion brings when it is added (taking it away brings the opposite). Anything else is neutral. */
 const ION_CHARGE: Record<string, number> = {
   H: 1, D: 1, Li: 1, Na: 1, K: 1, Rb: 1, Cs: 1, Ag: 1, NH4: 1, Cu: 1,
-  Cl: -1, Br: -1, I: -1, F: -1, HCOO: -1, CH3COO: -1, OAc: -1, CF3COO: -1, CF3CO2: -1,
+  Cl: -1, Br: -1, I: -1, F: -1, HCOO: -1, CH3COO: -1, OAc: -1, AcO: -1, CF3COO: -1, CF3CO2: -1,
   OTf: -1, TfO: -1, OTs: -1, TsO: -1, OMs: -1, MsO: -1, NTf2: -1, Tf2N: -1, BArF: -1, BPh4: -1,
+  OTF: -1, OTS: -1, OMS: -1, BARF: -1, CF3SO3: -1, C7H7SO3: -1, CH3SO3: -1, C2F6NO4S2: -1,
   BF4: -1, PF6: -1, SbF6: -1, AsF6: -1, ClO4: -1, NO3: -1,
 };
 
@@ -52,7 +57,7 @@ export function formulaMass(formula: string): number | null {
   for (let g; (g = re.exec(f)); ) {
     if (g.index !== pos || !g[0]) return null;
     pos = g.index + g[0].length;
-    const mass = g[1] ? isotopeMassOf(g[2], Number(g[1])) ?? undefined : (Object.hasOwn(MONOISOTOPIC, g[3]) ? MONOISOTOPIC[g[3]] : mostCommonIsotope(g[3])?.[1]);
+    const mass = g[1] ? isotopeMassOf(g[2], Number(g[1])) ?? undefined : (Object.hasOwn(MONOISOTOPIC, g[3]) ? MONOISOTOPIC[g[3]] : undefined);
     if (mass === undefined) return null;
     m += mass * (g[4] ? Number(g[4]) : 1);
   }
@@ -100,7 +105,7 @@ export function parseAdduct(text: string): Adduct {
   // kept, so it is refused rather than read as 15+)
   tail = plain(tail).replace(/[·•.]+(?=[+-]$)/, '').replace(/([+-])[·•.]+$/, '$1');
   t = head + tail;
-  const s = t.replace(/[−–]/g, '-');
+  const s = t.replace(/[−–‐‑‒]/g, '-');
   const m = /^\[?(\d*)M((?:[+-]\d*(?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)*)\]?(\d*)([+-]?)$/.exec(s);
   if (!m) throw new Error(`“${text}” is not an adduct Chemweave can read. Write it like “[M+H]+”, “[M+Na]+” or “[M-H]-”.`);
   const n = m[1] ? Number(m[1]) : 1;
@@ -109,10 +114,12 @@ export function parseAdduct(text: string): Adduct {
   for (const p of m[2].matchAll(/([+-])(\d*)((?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)/g)) {
     const sign = p[1] === '+' ? 1 : -1;
     const count = p[2] ? Number(p[2]) : 1;
-    const mass = formulaMass(p[3]);
+    // (TFA added, as in [M+TFA−H]−, is the acid; taken away from a TFA salt, its anion CF3CO2⁻)
+    const formula = p[3] === 'TFA' && sign < 0 ? 'CF3CO2' : p[3];
+    const mass = formulaMass(formula);
     if (mass === null) throw new Error(`"${p[3]}" in ${text} is not a formula Chemweave can weigh.`);
-    parts.push({ sign, count, formula: p[3], mass });
-    const bare = p[3].replace(/\[\d+([A-Z][a-z]?)\]/g, '$1');
+    parts.push({ sign, count, formula, mass });
+    const bare = formula.replace(/\[\d+([A-Z][a-z]?)\]/g, '$1');
     ionCharge += sign * count * (Object.hasOwn(ION_CHARGE, bare) ? ION_CHARGE[bare] : 0);
   }
   let z: number;
