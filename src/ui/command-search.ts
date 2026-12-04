@@ -41,6 +41,7 @@ const FORMER_NAMES: [RegExp, string][] = [
   [/^Align (Left|Right|Top|Bottom)$/, 'line up edges'],
   [/^Align (Center|Middle)$/, 'line up centres centers middles across down'],
   [/^Distribute (Horizontally|Vertically)$/, 'space evenly across down'],
+  [/^Structure from Name or SMILES/, 'name to structure'],
   [/^Flip Horizontal/, 'flip left to right'],
   [/^Flip Vertical/, 'flip top to bottom'],
   [/Preserve Stereochemistry/, 'keeping configuration'],

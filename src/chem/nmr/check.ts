@@ -97,8 +97,10 @@ const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
  *  CDCl3)", as Copy as SI Text in the NMR pane writes it (src/si/nmr.ts plainChars reads
  *  subscripts the same way). */
 export const plainDigits = (t: string): string => t
-  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUPER_DIGITS.indexOf(c)))
-  .replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080));
+  // (only a mass number before an element (¹³C, ³¹P, ²H) and a count after a letter (CDCl₃, d₆): a
+  // superscript footnote mark after a shift, as in "7.26¹", must not run into the number)
+  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Z])/g, (r) => [...r].map((c) => String(SUPER_DIGITS.indexOf(c))).join(''))
+  .replace(/(?<=[A-Za-z-])[₀-₉]+/g, (r) => [...r].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
 
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export function parsePeakLists(text: string): MeasuredList[] {

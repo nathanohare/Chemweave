@@ -61,6 +61,12 @@ describe('Check NMR Data reads what Copy as SI Text writes', () => {
     const [c] = lists;
     expect(c.peaks.map((p) => p.value)).toEqual([130.1, 125.4]);
   });
+
+  it('keeps a superscript footnote mark after a shift out of the number', () => {
+    // (placeholder shifts, not chemistry)
+    const [c] = parsePeakLists('¹³C NMR (101 MHz, CDCl₃) δ 130.1, 125.4¹, 20.2.');
+    expect(c.peaks.map((p) => p.value)).toEqual([130.1, 125.4, 20.2]);
+  });
 });
 
 describe('slide themes renamed', () => {
