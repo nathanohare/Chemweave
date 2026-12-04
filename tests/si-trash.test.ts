@@ -127,9 +127,9 @@ describe('the Trash', () => {
       ['scheme_file', 'paper.png'],
     ]);
     expect(list[2]).toMatchObject({ deletedAt: '2026-11-01T12:00:00', deletedBy: 'Robin' });
-    await expect(restoreFromTrash(p, list[2].id)).rejects.toThrow(/can't be put back here/);
-    await expect(restoreFromTrash(p, list[1].id)).rejects.toThrow(/can't tell where/);
-    await expect(restoreFromTrash(p, list[0].id)).rejects.toThrow(/damaged/);
+    await expect(restoreFromTrash(p, list[2].id)).rejects.toThrow(/cannot be restored here/);
+    await expect(restoreFromTrash(p, list[1].id)).rejects.toThrow(/cannot determine where/);
+    await expect(restoreFromTrash(p, list[0].id)).rejects.toThrow(/corrupted/);
     expect(f.files.has('project.json')).toBe(true);
     await deleteFromTrash(p, list[1].id);
     expect((await listTrash(p)).length).toBe(2);

@@ -54,7 +54,7 @@ function cycle(): DesignTemplate {
   const cx = GA_W / 2, cy = 72, R = 52;
   return {
     id: 'ga-cycle', name: 'Catalytic cycle', category: 'abstract', sizeId: 'ga-elsevier',
-    blurb: 'Starting material and product either side of a catalytic cycle with three intermediates.',
+    blurb: 'Starting material and product on either side of a catalytic cycle with three intermediates.',
     boxes: [
       spot(8, 36, 86, 72, 'Starting material', 7.5),
       spot(GA_W - 94, 36, 86, 72, 'Product', 7.5),
@@ -314,7 +314,7 @@ function keyIntermediate(): DesignTemplate {
   const th = T.crimson;
   return {
     id: 'ga-key-int', name: 'Key intermediate', category: 'abstract', sizeId: 'ga-elsevier',
-    blurb: 'The intermediate large in the middle, how it forms on the left and what it becomes on the right.',
+    blurb: 'The intermediate large in the center, how it forms on the left and what it becomes on the right.',
     boxes: [
       spot(8, 40, 76, 62, 'Precursor', 7),
       { geo: 'ellipse', x: 112, y: 4, w: 144, h: 134, fill: th.soft, line: null, name: 'Backdrop' },
@@ -350,7 +350,7 @@ function tocHero(): DesignTemplate {
   const th = T.navy;
   return {
     id: 'toc-hero', name: 'Product in the spotlight', category: 'toc', sizeId: 'toc-acs',
-    blurb: 'A short title on top and the product large in the middle, on a soft round backdrop.',
+    blurb: 'A short title on top and the product large in the center, on a soft round backdrop.',
     boxes: [
       words(6, 4, 222, 18, 'Short title of the work', 10, { bold: true, ink: th.dark }),
       { geo: 'ellipse', x: 47, y: 24, w: 140, h: 92, fill: th.soft, line: null, name: 'Backdrop' },

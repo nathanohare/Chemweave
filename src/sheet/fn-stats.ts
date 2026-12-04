@@ -107,7 +107,7 @@ const T_INV_2T: FnDef = {
     const n = nums(args, 0, 1);
     if (isError(n)) return n;
     const [p, df] = [n[0], Math.trunc(n[1])];
-    if (p <= 0 || p > 1) return ERR.num('The chance must be above 0 and at most 1');
+    if (p <= 0 || p > 1) return ERR.num('Probability must be greater than 0 and at most 1');
     if (df < 1) return tooFewDf();
     return Math.abs(tInv(p / 2, df));
   },
@@ -118,7 +118,7 @@ const NORM_S_INV: FnDef = {
   fn: (args) => {
     const p = numArg(args, 0);
     if (isError(p)) return p;
-    return p <= 0 || p >= 1 ? ERR.num('The chance must be between 0 and 1') : normInv(p);
+    return p <= 0 || p >= 1 ? ERR.num('Probability must be between 0 and 1') : normInv(p);
   },
 };
 
@@ -128,7 +128,7 @@ const NORM_INV: FnDef = {
     const n = nums(args, 0, 1, 2);
     if (isError(n)) return n;
     const [p, m, sd] = n;
-    if (p <= 0 || p >= 1) return ERR.num('The chance must be between 0 and 1');
+    if (p <= 0 || p >= 1) return ERR.num('Probability must be between 0 and 1');
     if (sd <= 0) return ERR.num('The standard deviation must be above 0');
     return m + sd * normInv(p);
   },
@@ -210,7 +210,7 @@ function fitData(args: Arg[]): { y: number[]; xs: number[][]; k: number } | Cell
     }
     return { y, xs, k: X.h };
   }
-  return ERR.ref('The known x\'s don\'t line up with the known y\'s');
+  return ERR.ref('Known x values and known y values must have matching dimensions');
 }
 
 const linest = (log: boolean): FnDef => ({
@@ -326,7 +326,7 @@ export const STATS_FUNCTIONS: Record<string, FnDef> = {
       const n = nums(args, 0, 1);
       if (isError(n)) return n;
       const [p, df] = [n[0], Math.trunc(n[1])];
-      if (p <= 0 || p >= 1) return ERR.num('The chance must be between 0 and 1');
+      if (p <= 0 || p >= 1) return ERR.num('Probability must be between 0 and 1');
       if (df < 1) return tooFewDf();
       return tInv(p, df);
     },

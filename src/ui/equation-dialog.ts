@@ -20,7 +20,7 @@ const PIECES: { label: string; tex: string; title: string }[] = [
   { label: '∫', tex: '\\int_{|}^{}', title: 'Integral with limits' },
   { label: '→ᵃ', tex: '\\xrightarrow{|}', title: 'Arrow with conditions over it (\\xrightarrow[under]{over}; also \\xrightleftharpoons)' },
   { label: 'x̄', tex: '\\bar{|}', title: 'Bar over (also \\hat, \\vec, \\dot, \\tilde)' },
-  { label: 'abc', tex: '\\text{|}', title: 'Upright words and units: \\text{mol L}^{-1}, \\mathrm{Pd} for symbols' },
+  { label: 'abc', tex: '\\text{|}', title: 'Upright text and units: \\text{mol L}^{-1}, \\mathrm{Pd} for symbols' },
 ];
 const GREEK = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'eta', 'theta', 'kappa', 'lambda', 'mu', 'nu', 'pi', 'rho', 'sigma', 'tau', 'phi', 'chi', 'psi', 'omega', 'Gamma', 'Delta', 'Theta', 'Lambda', 'Sigma', 'Phi', 'Psi', 'Omega'];
 const GREEK_CH: Record<string, string> = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', eta: 'η', theta: 'θ', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'ϕ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω' };
@@ -58,11 +58,11 @@ export function askEquation(opts: { tex: string; display?: boolean; font: string
     d.setAttribute('aria-label', 'Equation');
     const form = document.createElement('form');
     form.innerHTML = `<h2>Equation</h2>
-      <p class="muted">Type LaTeX: <code>x^2</code>, <code>k_{obs}</code>, <code>\\frac{a}{b}</code>, <code>\\alpha</code>. Letters are italic; use <code>\\mathrm{…}</code> for element symbols and <code>\\text{…}</code> for words and units. ${opts.app ?? 'Word'} opens it as a separate equation.</p>
+      <p class="muted">Type LaTeX: <code>x^2</code>, <code>k_{obs}</code>, <code>\\frac{a}{b}</code>, <code>\\alpha</code>. Letters are italic; use <code>\\mathrm{…}</code> for element symbols and <code>\\text{…}</code> for text and units. ${opts.app ?? 'Word'} opens it as a native equation.</p>
       <div class="eq-palette" role="toolbar" aria-label="Pieces"></div>
       <div class="eq-palette eq-symbols" role="toolbar" aria-label="Greek letters and signs"></div>
       <textarea name="tex" rows="3" spellcheck="false" aria-label="Equation (LaTeX)"></textarea>
-      <div class="eq-preview" aria-label="How it looks"><canvas></canvas></div>
+      <div class="eq-preview" aria-label="Equation preview"><canvas></canvas></div>
       <label class="ask-row"><span>Start from</span><select name="example"><option value="">An equation chemists use often…</option></select></label>
       <label class="ask-row ask-check" data-display><input type="checkbox" name="display"><span>On a line of its own, centered</span></label>
       <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary"></button></p>`;

@@ -158,7 +158,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           <summary>Structures and formatting</summary>
           <div class="energy-style-top">
             <label class="ask-row"><span>Decimals</span><span class="energy-pair"><input name="digits" type="number" min="0" max="3" /></span></label>
-            <label class="ask-row"><span>File geometries</span><select name="structures" title="Geometries read from Gaussian or ORCA files, drawn beside their levels (structures drawn in Structure always show)"><option value="">None</option><option value="3d">3-D, balls and sticks</option><option value="3d-stick">3-D, sticks</option><option value="3d-fill">3-D, space-filling</option><option value="3d-wire">3-D, lines</option><option value="2d">2-D structures</option></select></label>
+            <label class="ask-row"><span>File geometries</span><select name="structures" title="Geometries read from Gaussian or ORCA files, drawn beside their levels (structures drawn in Structure always show)"><option value="">None</option><option value="3d">3-D, ball-and-stick</option><option value="3d-stick">3-D, sticks</option><option value="3d-fill">3-D, space-filling</option><option value="3d-wire">3-D, lines</option><option value="2d">2-D structures</option></select></label>
             <label class="ask-row"><span>Place structures</span><select name="place"><option value="above">Above each level</option><option value="auto">Above peaks, below valleys</option><option value="below">Below each level</option></select></label>
             <label class="ask-row ask-check"><input name="distances" type="checkbox" /><span>Bond distances on transition states (Å)</span></label>
             <label class="ask-row energy-theory-row"><span>Level of theory</span><input name="theory" placeholder="e.g. B3LYP-D3(BJ)/def2-TZVP, SMD(THF)" /></label>
@@ -175,7 +175,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
               <label class="wide"><span>Y-axis label</span><input name="f-yTitle" placeholder="as the axis says (ΔG, kcal/mol)" /></label>
               <label class="wide"><span>X-axis label</span><input name="f-xTitle" placeholder="Reaction coordinate" /></label>
               <label><span>Background</span><span><input name="f-back" type="checkbox" aria-label="Fill the background" /> <input name="f-background" type="color" value="#f2f2f2" aria-label="Background color" /></span></label>
-              <label><span>Border</span><span><input name="f-bord" type="checkbox" aria-label="Draw border" /> <input name="f-border" type="color" value="#000000" aria-label="Border color" /> <input name="f-borderWidth" type="number" min="0" step="0.1" placeholder="auto" aria-label="Border width" /> pt</span></label>
+              <label><span>Border</span><span><input name="f-bord" type="checkbox" aria-label="Show border" /> <input name="f-border" type="color" value="#000000" aria-label="Border color" /> <input name="f-borderWidth" type="number" min="0" step="0.1" placeholder="auto" aria-label="Border width" /> pt</span></label>
             </div>
             <p class="ask-buttons"><button type="button" data-act="format-reset" title="Clear custom sizes, colors and titles so text and lines follow the drawing style">Use Drawing Style</button></p>
           </details>
@@ -705,7 +705,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const name = (k: number, j: number) => rows[k]?.[j]?.label || rows[k]?.find((c) => c.label)?.label || `species ${k + 1}`;
       const g = (k: number) => num(rows[k]?.[b.path]?.g ?? '');
       const a = g(b.from), z = g(b.to);
-      if (a === null || z === null || b.from === b.to) return 'select two species with energies';
+      if (a === null || z === null || b.from === b.to) return 'Select two species with energies';
       const digits = Math.max(0, Math.min(3, Math.round(Number($<HTMLInputElement>('input[name=digits]').value)) || 0));
       return bracketText(
         { quantity: $<HTMLSelectElement>('select[name=quantity]').value },
@@ -853,7 +853,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const unitNote = (show: boolean) => {
       const n = form.querySelector<HTMLParagraphElement>('.energy-unit-note')!;
       n.hidden = !show;
-      n.textContent = show ? `Energies typed by hand are kept as typed and now read as ${form.querySelector<HTMLSelectElement>('select[name=unit]')!.value}; only energies read from files are converted. Type over any that were in another unit.` : '';
+      n.textContent = show ? `Manually entered energies are kept as entered and now treated as ${form.querySelector<HTMLSelectElement>('select[name=unit]')!.value}; only energies imported from files are converted. Edit any values that were in another unit.` : '';
     };
 
     const load = (ps: EnergyPath[]) => {

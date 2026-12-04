@@ -86,7 +86,7 @@ describe('buttons (F680, F770)', () => {
   };
   it('the PubChem caption buttons are Title Case', () => {
     const html = pubchemHtml({ kind: 'found', c: found } as never, 0);
-    for (const b of ['>Name Caption<', '>CAS Caption<', '>Hazards Caption<']) expect(html).toContain(b);
+    for (const b of ['>Insert Name<', '>Insert CAS<', '>Insert Hazards<']) expect(html).toContain(b);
   });
   it('the PubChem helper sentence sits behind an "i", not on a line of its own (F769)', () => {
     const html = pubchemHtml({ kind: 'found', c: found } as never, 0);
@@ -147,7 +147,7 @@ describe('Trash (F958)', () => {
     f.files.set('trash/20261101-120000-aaaa/entry.json', new TextEncoder().encode('{"kind": "scheme_file", "name": "paper.png", "item": "paper.png"}'));
     f.files.set('trash/20261101-120000-aaaa/paper.png', new Uint8Array([1]));
     const [e] = await listTrash(p);
-    await expect(restoreFromTrash(p, e.id)).rejects.toThrow(/^This scheme picture can't be put back here\. It is still/);
+    await expect(restoreFromTrash(p, e.id)).rejects.toThrow(/^This scheme picture cannot be restored here\. It remains/);
   });
   it('an unknown kind is "This kind of item", not "items"', async () => {
     const f = folder();
@@ -155,7 +155,7 @@ describe('Trash (F958)', () => {
     f.files.set('trash/20261101-120000-bbbb/entry.json', new TextEncoder().encode('{"kind": "hologram", "name": "x", "item": "x"}'));
     f.files.set('trash/20261101-120000-bbbb/x', new Uint8Array([1]));
     const [e] = await listTrash(p);
-    await expect(restoreFromTrash(p, e.id)).rejects.toThrow(/^This kind of item can't be put back here\. It is still/);
+    await expect(restoreFromTrash(p, e.id)).rejects.toThrow(/^This item type cannot be restored here\. It remains/);
   });
 });
 

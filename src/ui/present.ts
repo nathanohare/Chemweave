@@ -298,7 +298,7 @@ export class Presenter {
       rec = new Recorder();
       if (!(await rec.open())) {
         rec = null;
-        await ask('Record', [], { noCancel: true, note: 'The microphone could not be used (there is none, or it was not allowed), so the show will only be timed. Allow the microphone in your system settings to record narration.' });
+        await ask('Record', [], { ok: 'Continue', noCancel: true, note: 'The microphone could not be used (there is none, or it was not allowed), so the show will only be timed. Allow the microphone in your system settings to record narration.' });
       }
     }
     // the show may have been ended while the microphone or its question was waited for
@@ -322,7 +322,7 @@ export class Presenter {
       x.addEventListener('click', (e) => { e.stopPropagation(); f(); root.focus(); });
       return x;
     };
-    const next = b('Next ▶', 'Go on to the next animation or slide (→ or a click)', () => this.next());
+    const next = b('Next ▶', 'Advance to the next animation or slide (→ or click)', () => this.next());
     const pause = b('❚❚ Pause', 'Stop the clock (and the recording) for now', () => this.pauseRehearsal());
     const repeat = b('↺ Repeat', 'Start this slide\'s time again (and its recording)', () => this.repeatSlide());
     const notesBtn = b('Notes', 'Show your speaker notes for each slide under it while you practice or record (only you see them here)', () => this.toggleNotes());
@@ -476,7 +476,7 @@ export class Presenter {
       { name: 'narration', label: 'Keep the narration too', type: 'checkbox', value: 'true', help: 'Clear to keep only the times (the slides keep any narration they had)' },
     ] : [], {
       ok: 'Keep',
-      note: `This run took ${clockText(r.before)}. Save each slide's timing${recorded ? ' and its narration' : ''} so the show advances automatically? Slides not shown keep their timings. (${recorded ? 'Narration goes on each slide as a sound that plays as it comes in. ' : ''}Set Up Show can turn timings off.)`,
+      note: `This run took ${clockText(r.before)}. Save each slide's timing${recorded ? ' and its narration' : ''} so the show advances automatically? Slides not shown keep their timings. (${recorded ? 'Narration is saved on each slide as audio that plays automatically. ' : ''}Timings can be disabled in Set Up Show.)`,
       lines,
     });
     // (waited for: the narration is converted before it goes on the slides, and a quit must not go first)
@@ -877,6 +877,6 @@ export function systemShortcut(e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'a
 /** At the end of a show with ink: keep it on the slides, or throw it away (as PowerPoint asks). */
 
 export async function askKeepInk(): Promise<boolean> {
-  const got = await ask('Keep Ink?', [], { ok: 'Keep', note: 'Do you want to keep your ink annotations? Kept, they go on the slides as shapes you can move, recolor or delete (and they go to PowerPoint). Cancel discards them.' });
+  const got = await ask('Keep Ink?', [], { ok: 'Keep', note: 'Do you want to keep your ink annotations? Kept annotations are added to slides as editable shapes (and exported to PowerPoint). Cancel discards them.' });
   return !!got;
 }

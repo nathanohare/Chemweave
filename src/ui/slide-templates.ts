@@ -9,7 +9,7 @@ import { Doc } from '../model';
 import { Master, SlideSize, LayoutId, layoutFrames, frameFields, textStyles, slideColours } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
 import { forgetTextWidths } from '../render/renderer';
-import { SLIDE_TEMPLATES, SlideTemplate, applyTemplate, themeFromMaster, newThemeId } from '../deck/templates';
+import { SLIDE_TEMPLATES, SlideTemplate, applyTemplate, themeFromMaster, newThemeId, templateName } from '../deck/templates';
 import { editTheme } from './theme-editor';
 
 export interface TemplateChoice {
@@ -25,6 +25,8 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
   return new Promise((resolve) => {
     let mine = mine0.map((t) => ({ ...t }));
     let changed = false;
+    // (a deck saved before a built-in template was renamed keeps the old name)
+    const inUse = templateName(m.template, m.templateCustom);
     const d = document.createElement('dialog');
     d.className = 'ask template-gallery slide-templates';
     const h = document.createElement('h2');
@@ -65,8 +67,8 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
       while (mine.some((x) => x.name === n)) n = `${base} ${k++}`;
       return n;
     };
-    tool('New Theme…', 'A custom theme, starting from the Plain template', () => void edit(fresh(SLIDE_TEMPLATES[0], uniqueName('My Theme')), true));
-    tool('New Theme from This Deck…', 'A custom theme with this deck\'s fonts, colors and shapes', () => void edit(themeFromMaster(m, uniqueName(m.template ? `${m.template} (mine)` : 'My Theme'), newThemeId(mine)), true));
+    tool('New Theme…', 'A custom theme, starting from the Plain template', () => void edit(fresh(SLIDE_TEMPLATES[0], uniqueName('Custom Theme')), true));
+    tool('New Theme from This Presentation…', 'A custom theme with this presentation\'s fonts, colors and shapes', () => void edit(themeFromMaster(m, uniqueName(inUse ? `${inUse} (Custom)` : 'Custom Theme'), newThemeId(mine)), true));
 
     function card(t: SlideTemplate): HTMLElement {
       const wrap = document.createElement('div');
@@ -74,14 +76,15 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'tg-card';
-      if (m.template === t.name) b.classList.add('current');
+      const current = inUse === t.name && (m.templateCustom === undefined || m.templateCustom === (t.group === 'Mine'));
+      if (current) b.classList.add('current');
       const c = document.createElement('canvas');
       c.className = 'tg-thumb';
       const look = applyTemplate(m, t);
       paintTemplate(c, look, size, W, H);
       repaint.push(() => paintTemplate(c, look, size, W, H));
       const name = document.createElement('strong');
-      name.textContent = t.name + (m.template === t.name ? ' (in use)' : '') + (defaultId === t.id ? ' · for new decks' : '');
+      name.textContent = t.name + (current ? ' (in use)' : '') + (defaultId === t.id ? ' · for new presentations' : '');
       const fonts = document.createElement('span');
       fonts.className = 'muted tg-size';
       fonts.textContent = t.titleFont === t.bodyFont ? t.titleFont : `${t.titleFont} and ${t.bodyFont}`;
@@ -99,12 +102,12 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
       };
       if (t.group === 'Mine') {
         act('Edit', `Change ${t.name}`, () => void edit({ ...t }, false));
-        act('Delete', `Delete ${t.name} (decks that use it keep their formatting)`, () => {
+        act('Delete', `Delete ${t.name} (presentations that use it keep their formatting)`, () => {
           mine = mine.filter((x) => x.id !== t.id);
           changed = true;
           render();
         });
-      } else act('Copy', `A custom theme made from ${t.name}, to change`, () => void edit(fresh(t, uniqueName(`${t.name} (mine)`)), true));
+      } else act('Copy', `A custom theme made from ${t.name}, to change`, () => void edit(fresh(t, uniqueName(`${t.name} (Custom)`)), true));
       wrap.append(b, acts);
       return wrap;
     }
@@ -116,7 +119,7 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
         const list = group === 'Mine' ? mine : SLIDE_TEMPLATES.filter((x) => x.group === group);
         if (!list.length) continue;
         const g = document.createElement('h3');
-        g.textContent = group === 'Mine' ? 'Your themes' : group === 'Dark title slide' ? 'Dark title slide (light content slides)' : group;
+        g.textContent = group === 'Mine' ? 'Custom Themes' : group === 'Dark title slide' ? 'Dark title slide (light content slides)' : group;
         const grid = document.createElement('div');
         grid.className = 'tg-grid';
         grid.append(...list.map(card));

@@ -141,7 +141,7 @@ export function electronsHtml(counts: MetalCount[]): string {
     const closed = c.electrons === 18 ? ' (a closed shell)' : '';
     // (with a Z ligand, Green's valence number and dⁿ differ from the oxidation state's: both are shown, each named)
     const green = c.green
-      ? `<p class="ec-green" title="Green's covalent bond classification counts each Z ligand as taking two of the metal's electrons (M. L. H. Green, J. Organomet. Chem. 1995, 500, 127; M. L. H. Green and G. Parkin, J. Chem. Educ. 2014, 91, 807). The oxidation state above leaves a Z ligand's bond out (IUPAC, Pure Appl. Chem. 2016, 88, 831).">Green's CBC: valence number ${c.green.vn}, d${sup(c.green.dn)}</p>`
+      ? `<p class="ec-green" title="Green's covalent bond classification counts each Z ligand as taking two of the metal's electrons (M. L. H. Green, J. Organomet. Chem. 1995, 500, 127; M. L. H. Green and G. Parkin, J. Chem. Educ. 2014, 91, 807). The oxidation state above omits a Z ligand's bond (IUPAC, Pure Appl. Chem. 2016, 88, 831).">Green's CBC: valence number ${c.green.vn}, d${sup(c.green.dn)}</p>`
       : '';
     return `<p class="ec-head"><b>${esc(c.symbol)}(${roman(c.oxidation)})</b>, d${sup(c.dn)}, <b>${c.electrons} electrons</b>${closed} · ${esc(c.classification)}</p>${green}
       <table class="ec-table">
@@ -178,7 +178,7 @@ function pkaRows(sites: PkaSite[]): string {
   const acid = sites.find((s) => s.kind === 'acid'), base = sites.find((s) => s.kind === 'base');
   const row = (label: string, title: string, s: PkaSite | undefined) =>
     `<tr><th title="${esc(title)}">${label}</th><td>${s ? `${fmtPka(s.pka)} <span class="muted">(${esc(s.group)})</span>` : '<span class="muted">—</span>'}</td></tr>`;
-  return row('pKa (est.)', `Most acidic proton. ${PKA_TIP}`, acid) + row('pKaH (est.)', `pKa of the conjugate acid of the most basic atom. ${PKA_TIP}`, base);
+  return row('p<i>K</i><sub>a</sub> (est.)', `Most acidic proton. ${PKA_TIP}`, acid) + row('p<i>K</i><sub>aH</sub> (est.)', `pKa of the conjugate acid of the most basic atom. ${PKA_TIP}`, base);
 }
 
 const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
@@ -187,7 +187,7 @@ const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
 function pkaSitesHtml(sites: PkaSite[]): string {
   if (sites.length <= 2) return '';
   const rows = sites.map((s) => `<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td>${esc(s.group)}</td><td>${fmtPka(s.pka)}</td></tr>`);
-  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All pKa sites</summary><table>${rows.join('')}</table></details>`;
+  return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table></details>`;
 }
 
 /** Joback's critical constants and thermochemistry, and the volatility worked out from them. */
@@ -226,7 +226,7 @@ export function adductText(label: string): string {
 /** The ion list that stands in for the m/z row's label: "m/z" and a short drop-down of the common ions. */
 export function ionSelectHtml(chosen: string, ions: readonly string[]): string {
   const list = ions.includes(chosen) ? ions : [chosen, ...ions];
-  return `<span class="an-ion">m/z <select data-adduct title="The ion for m/z, the isotope pattern and the HRMS text" aria-label="Ion">${list.map((a) => `<option value="${esc(a)}"${a === chosen ? ' selected' : ''}>${esc(adductText(a))}</option>`).join('')}</select></span>`;
+  return `<span class="an-ion"><i>m</i>/<i>z</i> <select data-adduct title="The ion for m/z, the isotope pattern and the HRMS text" aria-label="Ion">${list.map((a) => `<option value="${esc(a)}"${a === chosen ? ' selected' : ''}>${esc(adductText(a))}</option>`).join('')}</select></span>`;
 }
 
 /**
@@ -315,7 +315,7 @@ function propertyCell(key: string, r: FragmentResult): { value: string; plain: s
     case 'hba': return { ...num(p.hba, 0), title: 'N and O atoms (Lipinski)' };
     case 'rotb': return { ...num(p.rotb, 0), title: 'Rotatable bonds' };
     case 'heavy': return { ...num(p.heavy, 0), title: 'Atoms other than hydrogen' };
-    case 'fsp3': return { ...num(p.fsp3, 2), title: 'Fraction of carbons that are sp3' };
+    case 'fsp3': return { ...num(p.fsp3, 2), title: 'Fraction of carbons that are sp³' };
     case 'logs': {
       if (p.logS === null) return null;
       const t = p.logS.toFixed(2).replace('-', '−');
@@ -342,7 +342,7 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
     case 'mw': return { label: 'Mol. wt.', short: SHORT.mw, value: r.mw.toFixed(prefs.dp.mw) };
     case 'mz': {
       const ion = ionInfo(r, adductText);
-      return ion ? { label: `<i>m/z</i> ${adductHtml(ion.adduct.label)}`, short: SHORT.mz, value: ion.mz.toFixed(prefs.dp.mz) } : null;
+      return ion ? { label: `<i>m</i>/<i>z</i> ${adductHtml(ion.adduct.label)}`, short: SHORT.mz, value: ion.mz.toFixed(prefs.dp.mz) } : null;
     }
     case 'ea': {
       const ea = analysisPercents(r);
@@ -359,7 +359,9 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
     }
     case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
       const x = propertyCell(key, r);
-      return x ? { label: esc(ROW_NAMES[key]), short: esc(ROW_NAMES[key].replace(/ \(.*\)$/, '')), value: x.plain } : null;
+      const label = key === 'pka' ? 'p<i>K</i><sub>a</sub> (most acidic)' : key === 'pkah' ? 'p<i>K</i><sub>aH</sub> (most basic)' : esc(ROW_NAMES[key]);
+      const short = key === 'pka' ? 'p<i>K</i><sub>a</sub>' : key === 'pkah' ? 'p<i>K</i><sub>aH</sub>' : esc(ROW_NAMES[key].replace(/ \(.*\)$/, ''));
+      return x ? { label, short, value: x.plain } : null;
     }
     default: {
       const c = calcOf(prefs, key);
@@ -405,7 +407,7 @@ export interface PanelExtras {
 function genericNote(names: string[]): string {
   if (!names.length) return '<p class="muted small">Part of the structure is undefined, so there are no masses.</p>';
   const lists = names.some((g) => isElementList(g));
-  const what = lists && names.every((g) => isElementList(g)) ? 'more than one thing' : 'anything';
+  const what = lists && names.every((g) => isElementList(g)) ? 'more than one element' : 'anything';
   const where = lists ? 'Expand Generic Structure… draws' : 'R-Group Table… calculates';
   return `<p class="muted small">${names.map(esc).join(', ')} could be ${what}, so there are no masses. Chemistry ▸ Polymers and R-Groups ▸ ${where} each compound.</p>`;
 }
@@ -438,7 +440,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         hrmsPlaced = !!hrmsBtn;
         // the ion list stands in for the row's label; a charged structure is its own ion, so it has none
         if (r.charge === 0) return row(ionSelectHtml(adductText, extras.ions ?? [adductText]), ion ? ion.mz.toFixed(prefs.dp.mz) : '<span class="muted" title="This ion can\'t be made from this structure">—</span>', hrmsBtn);
-        return ion ? row(`m/z ${adductHtml(ion.adduct.label)}`, ion.mz.toFixed(prefs.dp.mz), hrmsBtn) : '';
+        return ion ? row(`<i>m</i>/<i>z</i> ${adductHtml(ion.adduct.label)}`, ion.mz.toFixed(prefs.dp.mz), hrmsBtn) : '';
       case 'ea':
         if (!ea) return '';
         eaPlaced = true;
@@ -449,7 +451,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (core) return '';
         const x = bench[key];
         const name = ROW_NAMES[key];
-        if (!x) return row(name, '<span class="muted">—</span>', '', key === 'flash' || key === 'ri' ? 'Measured values come from PubChem: Look up on PubChem' : '');
+        if (!x) return row(name, '<span class="muted">—</span>', '', key === 'flash' || key === 'ri' ? 'Measured values come from PubChem: click Look Up on PubChem' : '');
         const tag = x.measured ? '<span class="an-src" title="Measured, as PubChem\'s sources report it">PubChem</span>' : `<span class="an-est" title="${esc(BENCH_TIPS[key] ?? 'Estimated')}">est.</span>`;
         // (an estimate is for 25 °C; a measured one for the temperature its source gives, if it gives one)
         const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
@@ -458,7 +460,8 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
         if (core) return '';
         const x = propertyCell(key, r);
-        return row(esc(ROW_NAMES[key]), x ? x.value : '<span class="muted">—</span>', '', x?.title ?? '');
+        const label = key === 'pka' ? 'p<i>K</i><sub>a</sub> (most acidic)' : key === 'pkah' ? 'p<i>K</i><sub>aH</sub> (most basic)' : esc(ROW_NAMES[key]);
+        return row(label, x ? x.value : '<span class="muted">—</span>', '', x?.title ?? '');
       }
       default: {
         const c = calcOf(prefs, key);
@@ -544,14 +547,14 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): 
   const groups = jobackGroupList(jb.groups);
   const tip = `Joback–Reid group contributions (Chem. Eng. Commun. 1987, 57, 233). Rough: typical errors are 10–25 °C, more for large molecules.${groups ? ' Groups: ' + groups + '.' : ''}`;
   return `<details class="props"><summary>Properties</summary><table>
-      <tr><th title="Wildman–Crippen logP">cLogP</th><td>${p.clogp.toFixed(2)}</td></tr>
+      <tr><th title="Wildman–Crippen logP">cLogP</th><td>${p.clogp.toFixed(2).replace('-', '−')}</td></tr>
       <tr><th title="Wildman–Crippen molar refractivity">Molar refractivity</th><td>${p.mr.toFixed(2)}</td></tr>
       <tr><th title="Topological polar surface area (Ertl), Å²">tPSA</th><td>${p.tpsa.toFixed(1)} Å²</td></tr>
       <tr><th title="OH and NH hydrogens (Lipinski)">H-bond donors</th><td>${p.hbd}</td></tr>
       <tr><th title="N and O atoms (Lipinski)">H-bond acceptors</th><td>${p.hba}</td></tr>
       <tr><th>Rotatable bonds</th><td>${p.rotb}</td></tr>
       <tr><th>Heavy atoms</th><td>${p.heavy}</td></tr>
-      <tr><th title="Fraction of carbons that are sp3">Fsp3</th><td>${p.fsp3.toFixed(2)}</td></tr>
+      <tr><th title="Fraction of carbons that are sp³">Fsp<sup>3</sup></th><td>${p.fsp3.toFixed(2)}</td></tr>
       <tr><th title="${esc(tip)}">Boiling point (est.)</th><td>${jb.tb === null ? '<span class="muted">—</span>' : deg(jb.tb)}</td></tr>
       <tr><th title="${esc(tip)}">Melting point (est.)</th><td>${jb.tm === null ? '<span class="muted">—</span>' : deg(jb.tm)}</td></tr>
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
@@ -699,9 +702,9 @@ export function polymerHtml(p: NonNullable<ReturnType<typeof withRepeats>['polym
   if (p.partial || names.length) return `<div class="frag"><div class="formula"><b>${formula}</b> <span class="muted">(core only)</span></div>${genericNote(names)}</div>`;
   const rows = p.units.map((u) => `<tr><th>Unit (${formulaHtml(u.formula)})<sub><i>${esc(u.text)}</i></sub></th><td>${u.exact.toFixed(4)}<br>${u.mw.toFixed(2)} g/mol</td></tr>`);
   if (p.ends) rows.push(`<tr><th>End groups ${formulaHtml(p.ends)}</th><td>${p.endExact.toFixed(4)}<br>${p.endMw.toFixed(2)} g/mol</td></tr>`);
+  const tip = `A polymer: exact mass and molecular weight per repeat unit (and of the end groups). Type a number in place of ${p.units[0].text} for a molecule of that length.`;
   return `<div class="frag">
-    <div class="formula"><b>${formula}</b></div>
+    <div class="formula" data-info="${esc(tip)}"><b>${formula}</b></div>
     <table>${rows.join('')}</table>
-    <p class="muted small">A polymer: exact mass and molecular weight per repeat unit (and of the end groups). Type a number in place of ${esc(p.units[0].text)} for a molecule of that length.</p>
   </div>`;
 }

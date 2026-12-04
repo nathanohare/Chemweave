@@ -79,7 +79,7 @@ export function placeProblem(s: Sheet, pt: PivotTable, R: Range): string | null 
     if (rangesOverlap(other.last, R)) return `A PivotTable can't overlap another PivotTable (${other.name} is in ${rangeName(other.last)}).`;
   }
   const src = sourceRange(s.wb, pt.source, s);
-  if (typeof src !== 'string' && src.sheet === s && rangesOverlap(src.range, R)) return 'The PivotTable would cover its own source data: put it somewhere else.';
+  if (typeof src !== 'string' && src.sheet === s && rangesOverlap(src.range, R)) return 'The PivotTable would overlap its own source data. Choose a different location.';
   return null;
 }
 

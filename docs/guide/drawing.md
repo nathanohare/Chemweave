@@ -13,7 +13,7 @@ If you use ChemDraw, most of this will feel familiar: the keyboard shortcuts are
 Above the drawing, a compact ribbon holds the clipboard and text formatting commands and the chemistry commands that have no toolbox of their own. Its tabs are:
 
 - **Home**: Clipboard, Font, Paragraph, Format Favorites, Clean Up (**Smart Clean** and **Number Compounds**), then **Align**, **Rotate**, **Order** and **Focal Point**. Align holds the six Align commands, Distribute Horizontally and Vertically (the **▸** beside each picks Equal Gaps or Equal Focal Point Spacing) and Arrange in a Row, Column or Grid; Rotate holds Rotate Right and Left 90°, Rotate… and the two flips; Order brings forward or sends back. The **Arrange** toolbox (**View ▸ Toolboxes**) has all of them as buttons, if you'd rather keep them in view.
-- **Insert**: **Structure From…** (Name to Structure, Structures from Picture, Structure from Sequence), Crystal Structure (CIF), Ligand Library and Compound Library; **Schemes** (Smart Scheme, Convert to Smart Scheme, Show Reaction Roles, Stoichiometry Table, Check Balance, Map Atoms); **Diagrams**; Mechanism (Animate, Check Arrows, Draw Next Intermediate, Homolysis Arrows, Transition State Brackets, Orbital, 3-D Model); and Lab (TLC Plate, Table, R-Group Table, Expand Generic Structure).
+- **Insert**: **Structure From…** (Structure from Name or SMILES, Structures from Picture, Structure from Sequence), Crystal Structure (CIF), Ligand Library and Compound Library; **Schemes** (Smart Scheme, Convert to Smart Scheme, Show Reaction Roles, Stoichiometry Table, Check Balance, Map Atoms); **Diagrams**; Mechanism (Animate, Check Arrows, Draw Next Intermediate, Homolysis Arrows, Transition State Brackets, Orbital, 3-D Model); and Lab (TLC Plate, Table, R-Group Table, Expand Generic Structure).
 - **Chemistry**: Structure, Reaction, **Predict NMR** (where NMR prediction is offered) and Look Up.
 - **View**: Zoom, Show and 3-D (the Perspective tools, 3-D Rotation… and Flatten).
 
@@ -281,7 +281,7 @@ The **Format** menu has:
 - **Arrange in a Row**, **Arrange in a Column** and **Arrange in a Grid…** (two or more things): sets them out in reading order (left to right, then down) with the same space between each, each centered in its place. **Arrange in a Grid…** opens a small window that says how many items are selected, with **Rows** and **Columns** (they stay in step: 10 items in 3 columns need 4 rows; it starts as near square as can be), **Row spacing** and **Column spacing**, and a live preview beside them. Compound numbers under structures move with them, selected or not. Structures that share a ring (a set of pyridines, say) line up on that ring rather than on their outlines, so a substituent sticking up doesn't knock one out of line. Structures with [focal points](#focal-points) line up on those instead;
 - **Flip Horizontal (Left-Right)** (Ctrl+Shift+H), **Flip Vertical (Top-Bottom)** (Ctrl+Shift+V). A flip makes the mirror image: wedged stereocenters turn over (S becomes R). When that happens a note says so, with an **Undo** button;
 - **Flip Horizontal, Preserve Stereochemistry** and **Flip Vertical, Preserve Stereochemistry**: the structure is turned over and its wedges and hashes swap, so every stereocenter keeps its R or S;
-- **Rotate 90° Clockwise**, **Rotate 90° Counterclockwise**, **Rotate 180°** and **Rotate…** (Ctrl+R, any angle);
+- **Rotate Right 90°**, **Rotate Left 90°**, **Rotate 180°** and **Rotate…** (Ctrl+R, any angle);
 - **Scale…** (Ctrl+K): by a percentage, or to a bond length in points;
 - **Join** (Ctrl+J): joins two selected atoms, or two selected bonds, into one. You can also drag an atom onto another one: it snaps on, the atom it will join lights up, and the two become one when you let go. Drag a chain's end onto its start to close a ring. Hold Alt to drop it without joining;
 - **Group** (Ctrl+G) and **Ungroup** (Ctrl+Shift+G): grouped structures, text, arrows and shapes select and move as one. Clicking any part selects the whole group, and a gray dashed box shows it; **Edit ▸ Settings** can make a click pick just the one thing instead. Groups are kept in CDXML files, so ChemDraw opens them as groups too;
@@ -333,9 +333,9 @@ To start a reaction quickly, select a structure and press Ctrl+→ (or Ctrl+←,
 - **Contract Label…**: turns a selected group into one label (such as PMP) that keeps its chemistry. ChemDraw opens it as a contracted label.
 - **Expand Label**: the other way around: the selected labels drawn out as atoms and bonds (ligands on a metal from their templates). **Expand Label Fully** draws out the labels that brings in too (PPh2 down to its phenyls). See [Metal complexes](#metal-complexes).
 - **Define Abbreviation…**: select a group that hangs off a structure by one bond and give it a name. Typing that name as a label anywhere then counts as the full group for formula and mass. **Delete Abbreviation…** removes one.
-- **Insert ▸ Structure from Name or SMILES…** (Ctrl+Shift+N; its window is called Name to Structure): type a systematic, CAS-style or common name and the structure is drawn. Select a caption holding a name first to turn the caption into the structure. Names are read on your computer, so this works offline; names it can't read (DMAP, DIPEA) are looked up on PubChem unless you turn that off in **Settings ▸ Online**. You can type a CAS RN (50-78-2) too; see [CAS RNs](#cas-rns). When a name can't be read, the window says so, underlines the part the name reader stopped at, and keeps the reader's own explanation under **Details**.
+- **Insert ▸ Structure from Name or SMILES…** (Ctrl+Shift+N): type a systematic, CAS-style or common name and the structure is drawn. Select a caption holding a name first to turn the caption into the structure. Names are read on your computer, so this works offline; names it can't read (DMAP, DIPEA) are looked up on PubChem unless you turn that off in **Settings ▸ Online**. You can type a CAS RN (50-78-2) too; see [CAS RNs](#cas-rns). When a name can't be read, the window says so, underlines the part the name reader stopped at, and keeps the reader's own explanation under **Details**.
 
-![Typing an IUPAC name into Name to Structure draws ibuprofen, and the Analysis box shows its formula and masses](../images/name-to-structure.gif)
+![Typing an IUPAC name into Structure from Name or SMILES draws ibuprofen, and the Analysis box shows its formula and masses](../images/name-to-structure.gif)
 
 ### Frames, highlights and fills
 
@@ -842,7 +842,7 @@ Each nucleus keeps its own view while the window is open, and resizing the windo
 
 In a crowded group (long alkyl chains, cages), the weakest couplings to protons outside the group are left out so the spectrum stays quick to draw; equal couplings (as at the two ends of a symmetric molecule) are kept or left out together. Where a fluorine's coupling would be left out, the group is drawn as first-order multiplets instead, with every coupling, as on **Fast**.
 
-**Copy as Picture** copies the spectrum as it is shown (range and peak height); **Put on Canvas** adds it to the drawing as a picture.
+**Copy as Picture** copies the spectrum as it is shown (range and peak height); **Insert on Canvas** adds it to the drawing as a picture.
 
 Peaks on the predicted spectrum carry labels. In **Settings ▸ NMR Prediction**, pick any of the atoms, the shift (a range for a multiplet), the multiplicity, the number of H and the *J* values, the label size, and where the labels go: above each peak one part per line, all on one line along the top, or upright. With **show only the first part** checked, each peak shows just its first part until you hover it.
 
@@ -903,7 +903,7 @@ Every color button opens a palette: Automatic, the standard colors, the colors a
 - **Toolbox: Highlight**: Highlight, Remove Highlight and **Save Style…**, then Smooth, Center, Soft, Outline, Shadow and Glow switches for the selected highlight, and every style, ready to click.
 - **Toolbox: Text Formatting**: the same bar that shows while you type, kept in a toolbox you can dock or float (while it shows, the bar above the text stays hidden, so there is only one): bold, italic, underline, sub- and superscript, **CH₃** (a formula in one click: CH2Cl2 becomes CH₂Cl₂, charges go up), **(R)** (stereodescriptors and prefixes in italics in one click: (2R,3S)-, (E)-, cis-, tert-, n-Bu; again restores them upright), font, size and color, alignment, bullets, numbering and indents, line and paragraph spacing and the box width, links, and the Greek letters and symbols (**αΩ**; Insert ▸ Symbol has every other character). It works on the text being typed, on the whole of each selected caption, and in documents (where the Home tab sets the font, size and spacing).
 - **Toolbox: Guides**: your own guides and grid, with ruler ticks and snapping (see [Moving, rotating and the Format menu](#moving-rotating-and-the-format-menu)).
-- **Toolbox: My Toolbox**: the tools and commands you choose yourself (see below).
+- **Toolbox: Custom Toolbox**: the tools and commands you choose yourself (see below).
 
 Five more toolboxes stay hidden until you open them, and come out on their own while their kind of object is selected (and go away again after). One you open yourself stays open, and one you close stays closed until you select something else.
 
@@ -932,7 +932,7 @@ Five more toolboxes stay hidden until you open them, and come out on their own w
 - Every change shows at once in the toolbox itself. **Undo** (or Ctrl+Z) takes changes back one at a time, and **Reset This Toolbox** puts a toolbox back as it came, grid and all. The grids are kept with your settings, so **Edit ▸ Settings File ▸ Export Settings** takes them to another computer.
 - Clear **Jiggle icons** to keep them still. They never jiggle when Windows is set to show fewer animations (Settings ▸ Accessibility ▸ Visual effects ▸ Animation effects off), or the same setting on a Mac.
 
-The toolboxes come with only the commands that make or act on things: a command that edits or sets up one selected object (Edit Energy Diagram, Depth Shading Settings, Convert Diagram to Shapes and so on) is on that object's right-click menu. Each fills its grid, with no empty cells; Customize Toolboxes can put any command in My Toolbox or a toolbox of your own.
+The toolboxes come with only the commands that make or act on things: a command that edits or sets up one selected object (Edit Energy Diagram, Depth Shading Settings, Convert Diagram to Shapes and so on) is on that object's right-click menu. Each fills its grid, with no empty cells; Customize Toolboxes can put any command in Custom Toolbox or a toolbox of your own.
 
 The Highlight, Colors and side panel toolboxes are laid out by the app; they can be renamed, hidden, moved in the list and (except the side panel) deleted.
 

@@ -71,7 +71,7 @@ export class DocInsertUI {
     const now = fieldEnv.now();
     const got = await ask('Date and Time', [
       { name: 'format', label: 'Available formats', value: DATE_FORMATS[0], options: DATE_FORMATS.map((p) => ({ value: p, label: formatDate(now, p) })) },
-      { name: 'own', label: 'Or a custom format', value: '', placeholder: "d MMMM yyyy, 'at' HH:mm", help: 'Word\'s letters: d dd ddd dddd (day), M MM MMM MMMM (month), yy yyyy, h H (hour), mm (minutes), ss, am/pm; words in \'quotes\'.' },
+      { name: 'own', label: 'Or a custom format', value: '', placeholder: "d MMMM yyyy, 'at' HH:mm", help: 'Format codes: d dd ddd dddd (day), M MM MMM MMMM (month), yy yyyy, h H (hour), mm (minutes), ss, am/pm; literal text in \'quotes\'.' },
       { name: 'update', label: 'Update automatically (a field, saved as Word\'s DATE field)', value: 'false', type: 'checkbox' },
     ], { ok: 'Insert' });
     this.host.focus();
@@ -135,7 +135,7 @@ export class DocInsertUI {
       { name: 'author', label: 'Author', value: p.author ?? this.host.author() },
       { name: 'company', label: 'Company or institution', value: p.company ?? '' },
       { name: 'keywords', label: 'Keywords', value: p.keywords ?? '' },
-    ], { ok: 'OK', note });
+    ], { ok: 'Save', note });
     this.host.focus();
     if (!got || this.f !== f) return false;
     const props: DocProps = { ...p };

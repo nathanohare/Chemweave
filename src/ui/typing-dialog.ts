@@ -30,10 +30,10 @@ export class TypingDialog {
     d.setAttribute('aria-label', 'Typing and Spelling');
     d.innerHTML = `
       <h2>Typing and Spelling</h2>
-      <label class="hk-opt"><input type="checkbox" data-opt="chem" /><span data-info="CH2Cl2 becomes CH₂Cl₂, 1H NMR becomes ¹H NMR, DMSO-d6 becomes DMSO-d₆ with an italic d. Press Ctrl+Z straight after to take one back. (Text in formula style already shows its subscripts.)">Format chemistry as I type</span></label>
+      <label class="hk-opt"><input type="checkbox" data-opt="chem" /><span data-info="CH2Cl2 → CH₂Cl₂, 1H NMR → ¹H NMR, DMSO-d6 → DMSO-d₆ with an italic d. Press Ctrl+Z immediately after to undo one. (Text in formula style already shows its subscripts.)">Format chemistry as I type</span></label>
       <label class="hk-opt"><input type="checkbox" data-opt="stereo" /><span data-info="(S)-proline and (2E,4Z)- get an italic S, E and Z.">Stereodescriptors in italics as I type a name</span></label>
-      <label class="hk-opt"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold 4 and 4a. Press Ctrl+Z straight after to keep a number plain (a list item, an equation). References ▸ Compound Number (Alt+Shift+N in documents) numbers compounds for you.">Compound numbers in bold as I type</span></label>
-      <label class="hk-opt"><input type="checkbox" data-opt="links" /><span data-info="When a space or a new line ends them. Ctrl+Z straight after keeps one as plain text.">Make web addresses, doi:10.… and e-mail addresses into links as I type them</span></label>
+      <label class="hk-opt"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold 4 and 4a. Press Ctrl+Z immediately after to keep a number plain (e.g., a list item or equation). References ▸ Compound Number (Alt+Shift+N in documents) numbers compounds automatically.">Compound numbers in bold as I type</span></label>
+      <label class="hk-opt"><input type="checkbox" data-opt="links" /><span data-info="When followed by a space or line break. Press Ctrl+Z immediately after to keep one as plain text.">Make web addresses, doi:10.… and email addresses into links as I type</span></label>
       <label class="hk-opt"><input type="checkbox" data-opt="ctrl" /><span data-info="As Word does. Off: a plain click follows links in canvases, presentations and spreadsheets (in text being typed, and in documents, it is still Ctrl+click, so a click can place the cursor).">Use <kbd>Ctrl+click</kbd> to follow a link</span></label>
       <label class="hk-opt"><input type="checkbox" data-opt="spell" /><span data-info="Red underlines for spelling, with chemistry words known; blue underlines for chemistry formatting. Right-click an underlined word for suggestions.">Check spelling and chemistry formatting in text being typed</span></label>
       <h3 data-info="When you finish a word with a space or punctuation, text on the left becomes text on the right. A replacement that starts with a letter only applies as a whole word (65 oC, not ZnoC).">Replacements as you type</h3>
@@ -87,7 +87,7 @@ export class TypingDialog {
     const mine = this.opts.get().replacements;
     const same = mine.length === DEFAULT_REPLACEMENTS.length && mine.every(([a, b], i) => a === DEFAULT_REPLACEMENTS[i][0] && b === DEFAULT_REPLACEMENTS[i][1]);
     if (!same) {
-      const pick = await askChoice('Use the Standard List?', 'The standard list replaces the custom replacements here, and they can\'t be brought back.',
+      const pick = await askChoice('Use the Standard List?', 'The standard list replaces your custom replacements here. This cannot be undone.',
         [{ value: 'keep', label: 'Cancel' }, { value: 'use', label: 'Use the Standard List', primary: true }], 'keep');
       if (pick !== 'use') return;
     }

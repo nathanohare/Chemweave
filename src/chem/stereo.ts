@@ -9,6 +9,7 @@
 import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
+import { v2000Lines } from './engine-guard';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
 import { labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
 import { doubleBondGap, wedgeWidth } from '../style';
@@ -325,7 +326,7 @@ const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P
 const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'];
 
 /** A molfile's connection table, V2000 or V3000, and a way to write it again with atoms changed and added. */
-interface Ctab {
+export interface Ctab {
   atoms: { sym: string; x: number; y: number }[];
   bonds: { a: number; b: number; order: number }[];
   /** The molfile with these atoms' elements changed, and these atoms (each on a single bond to atom `to`) added. */
@@ -336,13 +337,16 @@ interface Ctab {
 const ctabOrder = (t: number) => (t >= 1 && t <= 3 ? t : t === 4 ? 1.5 : 0);
 
 /** Read a molfile's connection table, V2000 or V3000 (BIOVIA CTfile Formats); null when it can't be read. */
-function readCtab(molblock: string): Ctab | null {
-  const lines = molblock.split('\n');
+export function readCtab(molblock: string): Ctab | null {
+  const lines = molblock.split(/\r?\n/);
   if (lines[3]?.includes('V3000')) return readV3000(lines);
-  const na = parseInt(lines[3]?.slice(0, 3) ?? '', 10), nb = parseInt(lines[3]?.slice(3, 6) ?? '', 10);
-  if (!(na > 0) || !(nb >= 0) || lines.length < 4 + na + nb) return null;
+  // (the atom and bond lines the file has; one that has fewer than its counts line says is unreadable)
+  const table = v2000Lines(lines);
+  const na = table?.atoms.length ?? 0, nb = table?.bonds.length ?? 0;
+  if (!table || !(na > 0) || na !== Number(lines[3].slice(0, 3)) || nb !== Number(lines[3].slice(3, 6))) return null;
   const atoms = lines.slice(4, 4 + na).map((l) => ({ sym: l.slice(31, 34).trim(), x: parseFloat(l.slice(0, 10)), y: parseFloat(l.slice(10, 20)) }));
   const bonds = lines.slice(4 + na, 4 + na + nb).map((l) => ({ a: parseInt(l.slice(0, 3), 10) - 1, b: parseInt(l.slice(3, 6), 10) - 1, order: ctabOrder(parseInt(l.slice(6, 9), 10)) }));
+  if (bonds.some((b) => !(b.a >= 0 && b.a < na) || !(b.b >= 0 && b.b < na))) return null;
   return {
     atoms, bonds,
     write(sym, added) {
@@ -377,10 +381,23 @@ function readV3000(lines: string[]): Ctab | null {
   const ci = body.findIndex((t) => t.startsWith('COUNTS '));
   if (a0 < 0 || a1 < a0 || ci < 0 || ci > a0 || (b0 >= 0) !== (b1 > b0) || (b0 >= 0 && b0 < a1)) return null;
   const words = (t: string) => t.trim().split(/\s+/);
-  const atoms = body.slice(a0 + 1, a1).map((t) => { const w = words(t); return { sym: w[1], x: parseFloat(w[2]), y: parseFloat(w[3]) }; });
+  // bonds name their atoms by the atoms' own IDs, which needn't run 1, 2, 3… without gaps (BIOVIA
+  // CTfile Formats, V3000 atom block); a repeated ID or a bond to an ID the block hasn't got is unreadable
+  const ids = new Map<number, number>();
+  const atoms = body.slice(a0 + 1, a1).map((t, k) => {
+    const w = words(t);
+    const id = /^\d+$/.test(w[0]) ? Number(w[0]) : NaN;
+    if (Number.isFinite(id) && !ids.has(id)) ids.set(id, k);
+    return { sym: w[1], x: parseFloat(w[2]), y: parseFloat(w[3]) };
+  });
   const bondRows = b0 >= 0 ? body.slice(b0 + 1, b1) : [];
-  const bonds = bondRows.map((t) => { const w = words(t); return { a: parseInt(w[2], 10) - 1, b: parseInt(w[3], 10) - 1, order: ctabOrder(parseInt(w[1], 10)) }; });
-  if (atoms.some((a) => !a.sym || !Number.isFinite(a.x)) || bonds.some((b) => !(b.a >= 0) || !(b.b >= 0))) return null;
+  const atomOf = (w: string | undefined) => (w !== undefined && /^\d+$/.test(w) ? ids.get(Number(w)) ?? -1 : -1);
+  const bonds = bondRows.map((t) => { const w = words(t); return { a: atomOf(w[2]), b: atomOf(w[3]), order: ctabOrder(parseInt(w[1], 10)) }; });
+  if (ids.size !== atoms.length || atoms.some((a) => !a.sym || !Number.isFinite(a.x)) || bonds.some((b) => b.a < 0 || b.b < 0)) return null;
+  // IDs for added atoms and bonds: after the largest the file uses, so none is used twice
+  const idOf = [...ids].sort((p, q) => p[1] - q[1]).map(([id]) => id);
+  const lastAtomId = idOf.reduce((m, id) => Math.max(m, id), 0);
+  const lastBondId = bondRows.reduce((m, t) => Math.max(m, parseInt(words(t)[0], 10) || 0), 0);
   return {
     atoms, bonds,
     write(sym, added) {
@@ -392,10 +409,12 @@ function readV3000(lines: string[]): Ctab | null {
         return w.join(' ');
       });
       const bondOut = [...bondRows];
-      for (const p of added) {
-        atomRows.push(`${atomRows.length + 1} ${p.sym} ${p.x.toFixed(4)} ${p.y.toFixed(4)} 0 0`);
-        bondOut.push(`${bondOut.length + 1} 1 ${p.to + 1} ${atomRows.length}`);
-      }
+      added.forEach((p, k) => {
+        const id = lastAtomId + k + 1;
+        atomRows.push(`${id} ${p.sym} ${p.x.toFixed(4)} ${p.y.toFixed(4)} 0 0`);
+        // (p.to is one of the file's own atoms, by position)
+        bondOut.push(`${lastBondId + k + 1} 1 ${idOf[p.to]} ${id}`);
+      });
       const cw = words(body[ci]);
       cw[1] = String(atomRows.length); cw[2] = String(bondOut.length);
       const out = body.slice(0, a0 + 1).map((t, k) => (k === ci ? cw.join(' ') : t));

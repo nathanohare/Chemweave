@@ -198,7 +198,7 @@ describe('setting a field', () => {
     const o = await open();
     const before = projectFiles(o);
     const cases: [Json, RegExp][] = [
-      [{ field: 'hrms', value: { adduct: 'M plus H', found: '176.0482' } }, /HRMS ▸ Adduct: .*not an adduct/],
+      [{ field: 'hrms', value: { adduct: 'M plus H', found: '176.0482' } }, /HRMS ▸ Adduct: .*Could not parse adduct/],
       [{ field: 'hrms', value: { found: 'about 176' } }, /HRMS ▸ Found m\/z: "about 176" is not a number/],
       [{ field: 'yield', value: { percent: 57 } }, /Yield ▸ percent: give it as text, with the digits as printed \("57"\)/],
       [{ field: 'yield', value: { mass_unit: 'kg' } }, /"kg" is not one of its choices: "mg", "g" and "µg"/],
@@ -361,7 +361,7 @@ describe('while the person works in the project', () => {
     const before = projectFiles(o);
     pageInput('name').focus();
     const got = await call(o, { op: 'si-set-field', compound: '2b', field: 'physical_state', value: 'colorless oil' });
-    expect(got.error).toBe('The person is typing in the SI project in Chemweave. Try again in a moment.');
+    expect(got.error).toBe('The user is typing in the SI project in Chemweave. Try again in a moment.');
     // (a contenteditable text box counts too)
     pageInput('name').blur();
     // (jsdom has no contentEditable property: the attribute, as a text box has it in the app)
@@ -379,7 +379,7 @@ describe('while the person works in the project', () => {
     await tick(10);
     pageInput('name').focus();
     free();
-    expect((await later).error).toMatch(/^Nothing was saved\. The person is typing/);
+    expect((await later).error).toMatch(/^Nothing was saved\. The user is typing/);
     expect(projectFiles(o)).toBe(before);
   });
 
@@ -434,7 +434,7 @@ describe('while the person works in the project', () => {
       { compound: '2b', nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.45 (m, 2H).' },
       { compound: '2a', nucleus: '13C', text: '13C NMR (101 MHz, CDCl3) δ 168.5.' },
     ] });
-    expect(got.error).toMatch(/^Nothing was saved: the change failed part way, and what it had written was taken back\. .*The disk is full/);
+    expect(got.error).toMatch(/^Nothing was saved: the change failed partway through, and partial writes were rolled back\. .*The disk is full/);
     o.f.writeText = write;
     expect(projectFiles(o)).toBe(before);
     expect(o.j.history(false)).toBeNull();

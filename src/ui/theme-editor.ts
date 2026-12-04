@@ -70,7 +70,7 @@ export function editTheme(t: SlideTemplate, master: Master, size: SlideSize, tit
     row('Name', name);
     const base = document.createElement('select');
     base.add(new Option('(keep these settings)', ''));
-    for (const x of [...SLIDE_TEMPLATES, ...mine.filter((m) => m.id !== t.id)]) base.add(new Option(x.group === 'Mine' ? `${x.name} (yours)` : x.name, x.id));
+    for (const x of [...SLIDE_TEMPLATES, ...mine.filter((m) => m.id !== t.id)]) base.add(new Option(x.group === 'Mine' ? `${x.name} (Custom)` : x.name, x.id));
     row('Start from', base);
 
     section('Fonts');
@@ -113,7 +113,7 @@ export function editTheme(t: SlideTemplate, master: Master, size: SlideSize, tit
 
     /** The theme as the window has it now. */
     const now = (): SlideTemplate => ({
-      id: t.id, name: name.value.trim() || 'My Theme', group: 'Mine',
+      id: t.id, name: name.value.trim() || 'Custom Theme', group: 'Mine',
       background: bg.value, titleFont: titleFont.value.trim() || 'Arial', bodyFont: bodyFont.value.trim() || 'Arial',
       titleColor: titleColor.value, textColor: textColor.value, footerColor: footerColor.value,
       accent: accent.value, accent2: accent2.value, decor: decor.value as Decor, titleBold: titleBold.checked,

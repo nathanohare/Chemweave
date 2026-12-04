@@ -189,7 +189,7 @@ export async function readSi(ctx: LiveSiContext, what: SiReadWhat = {}): Promise
     const pending = ctx.warnings ? picked.some((c) => ctx.warnings!(c) === null) : true;
     out.warnings = ctx.warnings ? picked.flatMap((c) => (ctx.warnings!(c) ?? []).map((w) => ({ compound: ctx.ids.ids.get(c.id) ?? c.id, field: w.field, message: w.message }))) : null;
     if (!sec) out.project_warnings = ctx.projectWarnings ? ctx.projectWarnings.map((w) => ({ place: w.place.filter(Boolean).join(' '), ...(w.field ? { field: w.field } : {}), message: w.message })) : null;
-    if (pending) out.warnings_note = ctx.warnings ? 'Some structures are still being read, so their warnings are not listed yet: read again in a moment.' : 'Warnings are calculated only for the SI Project tab in front: ask the person to bring this tab to the front to read them.';
+    if (pending) out.warnings_note = ctx.warnings ? 'Some structures are still being read, so their warnings are not listed yet: read again in a moment.' : 'Warnings are calculated only for the SI Project tab in front: ask the user to bring this tab to the front to read them.';
   }
   return out;
 }
@@ -243,7 +243,7 @@ const flagReminder = (c: SiCompound, key: string, text: string): string =>
 /** Parts a field keeps besides its boxes, settable as text (the HRMS species and formula, chosen elsewhere on its page). */
 const EXTRA_PARTS: Record<string, readonly string[]> = { hrms: ['species', 'formula'] };
 /** Parts that can't be set here, and why. */
-const FIXED_PARTS: Record<string, Record<string, string>> = { hrms: { reports: 'HRMS ▸ reports lists the instrument\'s report files, which can\'t be added through the live link: ask the person to add them on the compound\'s page.' } };
+const FIXED_PARTS: Record<string, Record<string, string>> = { hrms: { reports: 'HRMS ▸ reports lists the instrument\'s report files, which can\'t be added through the live link: ask the user to add them on the compound\'s page.' } };
 
 /** A change worked out and checked: what it says, and the writes that make it (`structure`: the compound whose structure they change; `hrms`: whose HRMS). */
 export interface Planned { said: string; write: (() => Promise<void>) | null; structure?: SiCompound; hrms?: SiCompound; touched?: SiCompound[] }
@@ -468,7 +468,7 @@ function fieldFor(c: SiCompound, key: unknown): { def: FieldDef; add: boolean } 
   const gone = removedFieldsOf(c).find((e) => e.key === k);
   const own = gone ? fieldDef(gone) : null;
   if (own) return { def: own, add: true };
-  throw new LiveSiError(`"${k}" is not a field of this compound's page, nor one Chemweave has. Its fields: ${listed(fieldKeys(c).map((x) => `"${x}"`))}. Other fields: ${listed([...ALL_FIELDS.keys()].filter((x) => !fieldKeys(c).includes(x)).map((x) => `"${x}"`))}. A custom field is added by the person (Insert ▸ Field).`);
+  throw new LiveSiError(`"${k}" is not a field of this compound's page, nor one Chemweave has. Its fields: ${listed(fieldKeys(c).map((x) => `"${x}"`))}. Other fields: ${listed([...ALL_FIELDS.keys()].filter((x) => !fieldKeys(c).includes(x)).map((x) => `"${x}"`))}. A custom field is added by the user (Insert ▸ Field).`);
 }
 
 /** Set one field of one compound (`field`, `value`, `replace`), or why not. */
@@ -486,7 +486,7 @@ export function planField(ctx: LiveSiContext, args: Json): Planned {
   else if (def.kind === 'nmr') {
     if (!Array.isArray(args.value)) throw new LiveSiError('NMR peak reports: give a list of {"nucleus", "text"}, or use app_add_si_nmr.');
     plan = planNmrList(ctx, c, args.value, replace);
-  } else throw new LiveSiError(`${def.label} holds files, which can't be added through the live link: ask the person to add them on the compound's page in Chemweave.`);
+  } else throw new LiveSiError(`${def.label} holds files, which can't be added through the live link: ask the user to add them on the compound's page in Chemweave.`);
   if (!add || !plan.write) return plan;
   const write = plan.write;
   const back = removedFieldsOf(c).some((e) => e.key === def.key);
@@ -690,7 +690,7 @@ export function planFlag(ctx: LiveSiContext, args: Json, who: string): Planned {
 // ---------------------------------------------------------------- the changes, as the link sends them
 
 /** Said when the project is open read-only. */
-export const READ_ONLY_LIVE = 'This SI project is open read-only in Chemweave, so nothing can be changed. Ask the person whether they can open it for editing.';
+export const READ_ONLY_LIVE = 'This SI project is open read-only in Chemweave, so nothing can be changed. Ask the user whether they can open it for editing.';
 
 export type SiChange = 'si-set-field' | 'si-add-nmr' | 'si-flag';
 

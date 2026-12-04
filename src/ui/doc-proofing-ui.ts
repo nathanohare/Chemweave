@@ -13,6 +13,7 @@ import { grammarIssues } from '../text/grammar';
 import type { Speller } from '../text/spelling';
 import { matchCase } from '../text/spelling';
 import { FloatBox } from './float-box';
+import { addInfo } from './info-tip';
 
 export interface DocProofingHost {
   file(): DocFile | null;
@@ -275,13 +276,13 @@ export class DocProofingUI {
     let pick = 0;
     const items: HTMLButtonElement[] = [];
     p.choices.forEach((c, i) => {
-      const b = button(c === '' ? '(take it out)' : c, p.kind === 'chemistry' ? 'Fix it like this' : 'Change it to this', () => { pick = i; this.change(p, c); });
+      const b = button(c === '' ? '(remove)' : c, p.kind === 'chemistry' ? 'Fix it like this' : 'Change it to this', () => { pick = i; this.change(p, c); });
       b.setAttribute('role', 'option');
       b.addEventListener('focus', () => { pick = i; });
       items.push(b);
       list.append(b);
     });
-    if (!p.choices.length) list.append(el('div', 'pp-none', p.kind === 'spelling' ? 'No suggestions' : 'Change it by hand in the text'));
+    if (!p.choices.length) list.append(el('div', 'pp-none', p.kind === 'spelling' ? 'No suggestions' : 'Edit manually in the document'));
     pane.body.append(list);
     const row = el('div', 'pp-buttons');
     const word = text.slice(p.start, p.end);
@@ -357,6 +358,7 @@ export class DocProofingUI {
       this.thesaurus = new FloatBox('Thesaurus', () => {});
       this.thesaurus.el.classList.add('thesaurus');
       this.thesaurus.el.querySelector<HTMLElement>('.fb-pin')?.style.setProperty('display', 'none');
+      addInfo(this.thesaurus.el.querySelector('.fb-title'), 'Words from Datamuse (datamuse.com); only the word looked up is sent.');
     }
     const box = this.thesaurus;
     box.body.innerHTML = '';
@@ -395,9 +397,5 @@ export class DocProofingUI {
     section('Same meaning', got.synonyms);
     section('Related', got.related);
     if (!got.synonyms.length && !got.related.length) head.textContent = `${word}: no words found.`;
-    const note = document.createElement('p');
-    note.className = 'th-note';
-    note.textContent = 'Words from Datamuse (datamuse.com); only the word looked up is sent.';
-    box.body.append(note);
   }
 }

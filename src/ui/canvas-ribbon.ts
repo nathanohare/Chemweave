@@ -23,6 +23,8 @@ import { closeRibbonFlyout } from './ribbon-flyout';
 export interface RibbonCmd {
   cmd: string;
   label: string;
+  /** Optional safe inline-italic markup for visible button text (`<i>…</i>`); `label` stays plain text for aria-label and title. */
+  labelHtml?: string;
   major?: boolean;
   tip?: string;
   /** A small ▾ on the button opens its options (CanvasRibbonHost.itemMenu). */
@@ -68,7 +70,7 @@ export interface RibbonTab { id: string; title: string; groups: RibbonGroup[] }
 
 const c = (cmd: string, label: string, major = false): RibbonCmd => ({ cmd, label, major });
 /** A picture in a template pane. */
-const t = (cmd: string, label: string, thumb: string, tip: string, sub?: string, arg?: string): RibbonCmd => ({ cmd, label, thumb, tip, ...(sub ? { sub } : {}), ...(arg ? { arg } : {}) });
+const t = (cmd: string, label: string, thumb: string, tip: string, sub?: string, arg?: string, labelHtml?: string): RibbonCmd => ({ cmd, label, thumb, tip, ...(sub ? { sub } : {}), ...(arg ? { arg } : {}), ...(labelHtml ? { labelHtml } : {}) });
 export const isFlyout = (it: RibbonItem): it is RibbonFlyout => 'fly' in it;
 /** A command that is on or off. */
 const onOff = (cmd: string, label: string): RibbonCmd => ({ cmd, label, check: true });
@@ -97,12 +99,12 @@ export const CANVAS_TABS: RibbonTab[] = [
         ] },
         { fly: 'rotate', label: 'Rotate', icon: 'rotate-cw', tip: 'Rotate or flip the selected objects', items: [
           c('rotate-cw', 'Rotate Right 90°'), c('rotate-ccw', 'Rotate Left 90°'), c('rotate-dialog', 'Rotate…'), null,
-          c('flip-h', 'Flip Horizontal'), c('flip-v', 'Flip Vertical'),
+          c('flip-h', 'Flip Horizontal (Left-Right)'), c('flip-v', 'Flip Vertical (Top-Bottom)'),
         ] },
         { fly: 'order', label: 'Order', icon: 'shape-front', tip: 'Bring the selected objects forward or send them back', items: [
           c('shape-front', 'Bring to Front'), c('shape-forward', 'Bring Forward'), c('shape-back', 'Send to Back'), c('shape-backward', 'Send Backward'),
         ] },
-        { fly: 'focal', label: 'Focal Point', icon: 'set-focal-point', tip: 'Focal points: the spot each structure lines up by when aligned, distributed or arranged', items: [
+        { fly: 'focal', label: 'Focal Point', icon: 'set-focal-point', tip: 'Focal points: the reference point each structure aligns by when aligned, distributed, or arranged', items: [
           c('set-focal-point', 'Set as Focal Point'), c('match-focal-points', 'Match Focal Points'), c('reset-focal-point', 'Reset Focal Point'), null, onOff('show-focal-points', 'Show Focal Points'),
         ] },
       ] },
@@ -112,7 +114,7 @@ export const CANVAS_TABS: RibbonTab[] = [
     id: 'insert', title: 'Insert', groups: [
       { name: 'Structures', items: [
         { fly: 'structure-from', label: 'Structure From…', icon: 'name-to-structure', tip: 'Structure From: a name or SMILES, a picture or PDF, or a peptide or nucleic acid sequence', items: [
-          c('name-to-structure', 'Name to Structure…'), c('import-picture', 'Structures from Picture…'), c('sequence-to-structure', 'Structure from Sequence…'),
+          c('name-to-structure', 'Structure from Name or SMILES…'), c('import-picture', 'Structures from Picture…'), c('sequence-to-structure', 'Structure from Sequence…'),
         ] },
         c('crystal-structure', 'Crystal Structure (CIF)…'), c('ligand-library', 'Ligand Library…'), c('compound-library', 'Compound Library…'),
       ] },
@@ -123,14 +125,14 @@ export const CANVAS_TABS: RibbonTab[] = [
         ] },
       ] },
       { name: 'Diagrams', items: [
-        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, Newman projections and torsional charts. Look them over, then choose one', items: [
+        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, Newman projections and torsional charts', items: [
           { head: 'Energy and Electronic Structure' },
-          t('energy-diagram', 'Energy Diagram', 'energy', 'Energy Diagram: a reaction energy diagram from a table of energies (opens its window)', 'Pathways and barriers'),
-          t('mo-diagram', 'MO Diagram', 'mo', 'MO Diagram: atomic and molecular orbitals with electron filling (opens its window)', 'Diatomic and polyatomic'),
-          t('d-orbital-splitting', 'd-Orbital Splitting', 'dsplit', 'd-Orbital Splitting: metal d-orbital splitting across coordination geometries (opens its window)', 'Crystal and ligand fields'),
+          t('energy-diagram', 'Energy Diagram', 'energy', 'Energy Diagram: a reaction energy diagram from a table of energies', 'Pathways and barriers'),
+          t('mo-diagram', 'MO Diagram', 'mo', 'MO Diagram: atomic and molecular orbitals with electron filling', 'Diatomic and polyatomic'),
+          t('d-orbital-splitting', 'd-Orbital Splitting', 'dsplit', 'd-Orbital Splitting: metal d-orbital splitting across coordination geometries', 'Crystal and ligand fields', undefined, '<i>d</i>-Orbital Splitting'),
           { head: 'Conformations' },
-          t('newman-projection', 'Newman Projection', 'newman', 'Newman Projection: the selected single bond seen end on or as a sawhorse (opens its window)', 'Newman and sawhorse'),
-          t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond (opens its window)', 'Dihedral rotation scan'),
+          t('newman-projection', 'Newman Projection', 'newman', 'Newman Projection: the selected single bond viewed down the bond axis or as a sawhorse', 'Newman and sawhorse'),
+          t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond', 'Dihedral rotation scan'),
         ] },
       ] },
       { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('ts-brackets', 'Transition State Brackets'), c('orbital', 'Orbital…'), c('model-3d', '3-D Model…')] },
@@ -194,6 +196,8 @@ export interface CanvasRibbonHost {
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
+/** Escape HTML while allowing only bare `<i>` and `</i>` tags (for italic orbital letters in visible labels). */
+const escItalic = (s: string) => esc(s).replace(/&lt;(\/?)i&gt;/g, '<$1i>');
 
 export class CanvasRibbon {
   readonly el: HTMLDivElement;
@@ -313,7 +317,7 @@ export class CanvasRibbon {
         launch.className = 'rb-launch';
         launch.dataset.cmd = 'toolbox-text';
         launch.title = 'Font settings: the Text Formatting toolbox, with character and line spacing, symbols and every text setting';
-        launch.setAttribute('aria-label', 'Font settings');
+        launch.setAttribute('aria-label', 'Font Settings');
         launch.textContent = '⬊';
         group.append(launch);
       }
@@ -350,8 +354,8 @@ export class CanvasRibbon {
     col.className = 'rb-col';
     col.append(
       btn('cut', 'Cut', 'Cut (Ctrl+X)'),
-      btn('copy', 'Copy', 'Copy (Ctrl+C): structures go as a drawing for ChemDraw, Word and PowerPoint'),
-      btn('format-painter', '<span class="rb-lead" data-ic-lead="format-painter"></span>Format Painter', 'Format Painter: copy the style of the selection (or of the text where the cursor is) to what you click next. Double-click to keep painting until Esc'),
+      btn('copy', 'Copy', 'Copy (Ctrl+C): copies structures as drawings for ChemDraw, Word, and PowerPoint'),
+      btn('format-painter', '<span class="rb-lead" data-ic-lead="format-painter"></span>Format Painter', 'Format Painter: copy the formatting of the selection (or text at the cursor) to the next object you click. Double-click to apply repeatedly until Esc'),
     );
     col.lastElementChild!.setAttribute('aria-pressed', 'false');
     row.append(paste, col);
@@ -429,7 +433,8 @@ export class CanvasRibbon {
     if ('cmd' in it && it.check) b.setAttribute('aria-checked', 'false');
     if ('cmd' in it) b.dataset.cmd = it.cmd; else b.dataset.crTool = it.tool;
     b.title = it.tip ?? it.label;
-    b.innerHTML = `<span class="rb-icon">${this.host.icon(it) ?? ''}</span><span class="cr-fly-name">${esc(it.label)}</span>`;
+    const shown = 'labelHtml' in it && it.labelHtml ? escItalic(it.labelHtml) : esc(it.label);
+    b.innerHTML = `<span class="rb-icon">${this.host.icon(it) ?? ''}</span><span class="cr-fly-name">${shown}</span>`;
     if ('cmd' in it && it.menu) {
       b.classList.add('cr-has-drop');
       b.insertAdjacentHTML('beforeend', '<span class="cr-drop" aria-hidden="true">▸</span>');
@@ -448,7 +453,8 @@ export class CanvasRibbon {
     if (it.arg) b.dataset.arg = it.arg;
     b.title = it.tip ?? it.label;
     b.setAttribute('aria-label', it.label);
-    b.innerHTML = `<span class="cr-tpl-pic" aria-hidden="true">${(it.thumb && DIAGRAM_THUMBS[it.thumb]) ?? this.host.icon(it) ?? ''}</span><span class="cr-tpl-text"><span class="cr-tpl-name">${esc(it.label)}</span>${it.sub ? `<span class="cr-tpl-sub" aria-hidden="true">${esc(it.sub)}</span>` : ''}</span>`;
+    const shown = it.labelHtml ? escItalic(it.labelHtml) : esc(it.label);
+    b.innerHTML = `<span class="cr-tpl-pic" aria-hidden="true">${(it.thumb && DIAGRAM_THUMBS[it.thumb]) ?? this.host.icon(it) ?? ''}</span><span class="cr-tpl-text"><span class="cr-tpl-name">${shown}</span>${it.sub ? `<span class="cr-tpl-sub" aria-hidden="true">${esc(it.sub)}</span>` : ''}</span>`;
     return b;
   }
 

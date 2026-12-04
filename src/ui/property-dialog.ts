@@ -82,7 +82,7 @@ export function askProperties(opts: PropertyDialogOptions): Promise<PropertyAnsw
       <label class="ask-row"><span>Structures in</span><select name="col"></select></label>
       <div class="prop-list" role="group" aria-label="Properties"></div>
       <section class="hm-section" aria-label="Hammett Constants" hidden>
-        <h3>Hammett Constants <span class="muted">(Hansch, Leo and Taft, Chem. Rev. 1991)</span></h3>
+        <h3>Hammett Constants <span class="muted">(Hansch, Leo and Taft, <i>Chem. Rev.</i> 1991)</span></h3>
         <div class="hm-body">
           <div class="hm-pic" aria-hidden="true"></div>
           <div>

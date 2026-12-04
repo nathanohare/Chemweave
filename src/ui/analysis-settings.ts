@@ -79,13 +79,13 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
           <div class="as-row"><span>Temperatures in</span>${select('temp', w.units.temp, ['°C', '°F', 'K'])}</div>
           <div class="as-row"><span>Vapor pressure in</span>${select('pressure', w.units.pressure, ['kPa', 'mmHg', 'Pa', 'bar'])}</div>
           <label class="as-row as-check"><input type="checkbox" data-k="autoName"${w.autoName ? ' checked' : ''}> Name structures automatically <span class="info-slot" data-info="The offline naming engine loads a few seconds after the first structure is analyzed (about 14 MB, once per session). Off: no name is generated."></span></label>
-          <label class="as-row as-check"><input type="checkbox" data-k="autoPubchem"${w.autoPubchem ? ' checked' : ''}> Look up measured values on PubChem automatically <span class="info-slot" data-info="Sends each analyzed structure (as SMILES) to PubChem, the free NIH database, for its measured density, boiling and melting points, vapor pressure, flash point and refractive index. Off: only when you click Look up on PubChem."></span></label>
+          <label class="as-row as-check"><input type="checkbox" data-k="autoPubchem"${w.autoPubchem ? ' checked' : ''}> Look up measured values on PubChem automatically <span class="info-slot" data-info="Sends each analyzed structure (as SMILES) to PubChem, the free NIH database, for its measured density, boiling and melting points, vapor pressure, flash point and refractive index. Off: only when you click Look Up on PubChem."></span></label>
         </div>
         <div class="as-col">
           <h3 data-info="What the Analysis box on the Canvas ribbon shows under the formula: three lines in the full-size ribbon, one value in the Simplified ribbon. Any panel row can go here, lab calculations too.">Ribbon box</h3>
           ${[0, 1, 2].map((n) => `<div class="as-row"><span>${n ? `Line ${n + 1}` : 'Full-size ribbon, line 1'}</span>${ribbonSelect(`line${n}`, w.ribbon.lines[n])}</div>`).join('')}
           <div class="as-row"><span>Simplified ribbon</span>${ribbonSelect('simple', w.ribbon.simple)}</div>
-          <h3 data-info="What Attach Descriptors puts under a structure, in this order, and the words before each value. Descriptors already in a drawing keep what they show; the Style panel changes one structure's.">Attached descriptors</h3>
+          <h3 data-info="What Attach Descriptors places under a structure, in this order, and the prefix before each value. Descriptors already in a drawing keep what they show; the Style panel changes one structure's.">Attached descriptors</h3>
           <div class="as-list" data-list="desc">${w.descriptors.map((x) => descItem(x)).join('')}</div>
           <h3 data-calc-sec data-info="How the floating Lab Calculator pane in Canvas mode arranges its inputs and results. Guided chooses the known quantity first and shows calculated values in a read-only card; Two-column lets you type directly into any quantity box; Compact shrinks the pane into a 2×2 grid.">Lab Calculator</h3>
           <div class="as-row"><span>Layout</span><select data-k="labCalcLook"><option value="guided"${w.labCalcLook === 'guided' ? ' selected' : ''}>Guided (choose known quantity)</option><option value="standard"${w.labCalcLook === 'standard' ? ' selected' : ''}>Two-column (type in any box)</option><option value="compact"${w.labCalcLook === 'compact' ? ' selected' : ''}>Compact (2×2 grid)</option></select></div>
@@ -118,7 +118,7 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
 
   function descItem(x: AnalysisPrefs['descriptors'][number]): string {
     const plain = x.key === 'formula' || x.key === 'name' || x.key === 'hrms';
-    return `<div class="as-item" data-key="${esc(x.key)}"><span class="as-grip" data-grip title="Drag to move">${GRIP}</span><input type="checkbox" data-don="${esc(x.key)}"${x.on ? ' checked' : ''} aria-label="Show ${esc(nameOf(w, x.key))}"><span class="as-name">${esc(nameOf(w, x.key))}${x.key.startsWith('calc:') ? '<span class="as-tag calc">calculation</span>' : ''}</span><span class="as-f">${plain ? '' : `<input type="text" data-label="${esc(x.key)}" value="${esc(x.label)}" placeholder="${x.key.startsWith('calc:') ? esc(nameOf(w, x.key)) + ':' : ''}" title="Prefix" aria-label="Words before the value">`}${x.dp === null || x.key.startsWith('calc:') ? '' : dpBox('d:' + x.key, x.dp)}</span></div>`;
+    return `<div class="as-item" data-key="${esc(x.key)}"><span class="as-grip" data-grip title="Drag to move">${GRIP}</span><input type="checkbox" data-don="${esc(x.key)}"${x.on ? ' checked' : ''} aria-label="Show ${esc(nameOf(w, x.key))}"><span class="as-name">${esc(nameOf(w, x.key))}${x.key.startsWith('calc:') ? '<span class="as-tag calc">calculation</span>' : ''}</span><span class="as-f">${plain ? '' : `<input type="text" data-label="${esc(x.key)}" value="${esc(x.label)}" placeholder="${x.key.startsWith('calc:') ? esc(nameOf(w, x.key)) + ':' : ''}" title="Prefix" aria-label="Prefix">`}${x.dp === null || x.key.startsWith('calc:') ? '' : dpBox('d:' + x.key, x.dp)}</span></div>`;
   }
 
   /** Read the boxes into the working copy. */
@@ -257,7 +257,7 @@ export async function askLabCalc(c: LabCalc, sample: FragmentResult | null, benc
   const isNew = !p.calcs.some((x) => x.id === c.id);
   // (more would not be kept when the settings are saved: say so, rather than discarding the new one)
   if (isNew && p.calcs.length >= MAX_CALCS) {
-    await ask('Add Lab Calculation', [], { ok: 'OK', noCancel: true, note: `Settings keep up to ${MAX_CALCS} lab calculations. Delete one to add another.` });
+    await ask('Add Lab Calculation', [], { ok: 'Close', noCancel: true, note: `Settings keep up to ${MAX_CALCS} lab calculations. Delete one to add another.` });
     return null;
   }
   const inPanel = isNew || p.rows.some((r) => r.key === key && r.on);

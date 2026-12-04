@@ -121,7 +121,7 @@ export function pickSlideSize(now: SlideSize): Promise<SlideSizeChoice | null> {
     const ok = document.createElement('button');
     ok.type = 'submit';
     ok.className = 'primary';
-    ok.textContent = 'OK';
+    ok.textContent = 'Apply';
     buttons.append(cancel, ok);
     form.append(buttons);
 

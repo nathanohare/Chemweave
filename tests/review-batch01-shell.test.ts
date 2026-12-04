@@ -270,7 +270,7 @@ describe('F314: Map Atoms is one undo step, and changes the box look only when i
 describe('F315: Name to Structure skips a text box deleted during its lookup', () => {
   it('reads each text box again before placing its structure', () => {
     const b = body('nameToStructure', 'async function nameToStructure(');
-    const edit = b.slice(b.indexOf("doc.edit('Name to Structure'"));
+    const edit = b.slice(b.indexOf("doc.edit('Structure from Name or SMILES'"));
     expect(edit).toMatch(/const cap = doc\.captions\.get\(f\.cap\.id\);\s*\n\s*if \(!cap\) continue;\s*\n\s*const box = renderer\.captionBox\(cap\);/);
   });
 });

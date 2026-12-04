@@ -99,7 +99,7 @@ export class PresenterView {
         <span class="pv-where"></span>
         <span class="pv-gap"></span>
         <button type="button" data-pv="audience" title="Open the audience's window again (full screen on the second screen when there is one)">Audience Window</button>
-        <button type="button" data-pv="black" title="Black screen for the audience (B); press again to go back">Black Screen</button>
+        <button type="button" data-pv="black" title="Show a black screen for the audience (B); press again to resume">Black Screen</button>
         <button type="button" data-pv="end" title="End the show (Esc)">End Show</button>
       </div>
       <div class="pv-body">
@@ -108,7 +108,7 @@ export class PresenterView {
           <div class="pv-label pv-next-label">Next</div>
           <div class="pv-next"><canvas></canvas></div>
           <div class="pv-label pv-keys-label" hidden>Keyframes</div>
-          <div class="pv-keys" hidden title="Fly the show to a keyframe; it goes on from there"></div>
+          <div class="pv-keys" hidden title="Jump to a keyframe and continue from there"></div>
           <div class="pv-label">Notes
             <span class="pv-gap"></span>
             <button type="button" data-pv="smaller" title="Smaller notes" aria-label="Smaller notes">A−</button>
@@ -369,7 +369,7 @@ export class PresenterView {
         : 'Audience window closed';
     const b = this.els.blank;
     b.hidden = !this.blank;
-    b.textContent = this.blank === 'end' ? 'End of slide show. Next ends it.' : this.blank === 'white' ? 'White screen (press W or click to go back)' : 'Black screen (press B or click to go back)';
+    b.textContent = this.blank === 'end' ? 'End of slide show. Click Next to exit.' : this.blank === 'white' ? 'White screen (press W or click to resume)' : 'Black screen (press B or click to resume)';
     b.className = `pv-blank ${this.blank ?? ''}`;
     this.paintNext();
   }

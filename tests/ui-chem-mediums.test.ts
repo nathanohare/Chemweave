@@ -110,7 +110,7 @@ describe('Energy Diagram: changing the energy unit', () => {
     fire(unit, 'change');
     const note = d.querySelector<HTMLElement>('.energy-unit-note')!;
     expect(note.hidden).toBe(false);
-    expect(note.textContent).toContain('typed by hand are kept as typed and now read as kJ/mol');
+    expect(note.textContent).toContain('Manually entered energies are kept as entered and now treated as kJ/mol');
     submit(d);
     const out = (await got)!;
     expect(out.unit).toBe('kJ/mol');
@@ -518,7 +518,7 @@ describe('Energy Diagram: the note on a unit change, further cases', () => {
     fire(unit, 'change');
     const note = d.querySelector<HTMLElement>('.energy-unit-note')!;
     expect(note.hidden).toBe(false);
-    expect(note.textContent).toContain('now read as kJ/mol');
+    expect(note.textContent).toContain('now treated as kJ/mol');
     expect(importNote.textContent).toBe('Did not finish normally: B.');
     // the typed energy taken away: the note goes at the next unit change
     const g = d.querySelector<HTMLInputElement>('.energy-table tbody tr:nth-child(3) input[data-g="0"]')!;

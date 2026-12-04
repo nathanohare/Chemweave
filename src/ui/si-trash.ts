@@ -35,7 +35,7 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
   form.addEventListener('submit', (e) => e.preventDefault());
   const h = document.createElement('h2');
   h.textContent = 'Trash';
-  addInfo(h, 'What was deleted from this project, newest first. Sections, compounds, scheme pages, general procedures, figures, tables and files can be put back here; the rest (old pasted scheme pictures, manuscript check files, unfinished deletions) stay in the project’s trash folder, to move back by hand.');
+  addInfo(h, 'Deleted items from this project, newest first. Sections, compounds, scheme pages, general procedures, figures, tables, and files can be restored here; other items (old pasted scheme images, manuscript check files, incomplete deletions) remain in the project’s trash folder and can be moved back manually.');
   const list = document.createElement('div');
   list.className = 'si-trash-list';
   list.setAttribute('role', 'listbox');
@@ -98,7 +98,7 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
       const more = document.createElement('span');
       more.className = 'si-trash-more muted';
       more.textContent = [origin(e), when(e.deletedAt), e.deletedBy ? `by ${e.deletedBy}` : ''].filter(Boolean).join(' · ');
-      if (!RESTORABLE.has(e.kind)) { r.classList.add('si-trash-elsewhere'); r.title = 'Can’t be put back here: move it back by hand from the project’s trash folder'; }
+      if (!RESTORABLE.has(e.kind)) { r.classList.add('si-trash-elsewhere'); r.title = 'Cannot be restored here; move it back manually from the project’s trash folder'; }
       r.append(kind, name, more);
       r.addEventListener('click', () => { picked = e.id; say.textContent = ''; update(); });
       r.addEventListener('dblclick', () => { if (inFlight) return; picked = e.id; void doRestore(); });

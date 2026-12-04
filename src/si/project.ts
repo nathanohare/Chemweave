@@ -337,7 +337,7 @@ export class SiProject {
 
   /** Make a new, empty project in `folder` (which should be empty). */
   static async create(folder: SiFolder, title: string, opts: { programVersion?: string } = {}): Promise<SiProject> {
-    if (!title.trim()) throw new SiProjectError('Please give the project a name.');
+    if (!title.trim()) throw new SiProjectError('Enter a project name.');
     if (await folder.exists(PROJECT_FILE)) throw new SiProjectError(`There is an SI project in ${folder.where} already: open it instead.`);
     const settings = defaultSettings(title.trim());
     // a new project prints two spectra on a page (as SI Assistant's): carried into the Spectra section when it is added
@@ -376,7 +376,7 @@ export class SiProject {
     try {
       return { ok: true, data: parsePyJson(text) };
     } catch {
-      return { ok: false, why: 'could not be read (it is damaged, or was edited by hand)' };
+      return { ok: false, why: 'could not be read (corrupted or manually edited)' };
     }
   }
 
@@ -930,7 +930,7 @@ export class SiProject {
   async renameSection(id: string, name: string): Promise<void> {
     this.checkWritable();
     const s = this.section(id);
-    if (!name.trim()) throw new SiProjectError('Please give the section a name.');
+    if (!name.trim()) throw new SiProjectError('Enter a section name.');
     s.name = name.trim();
     await this.saveSection(s);
   }
@@ -1155,7 +1155,7 @@ export class SiProject {
    */
   private async frontDataToChange(): Promise<Json> {
     const why = await this.frontDamage();
-    if (why) throw new SiProjectError(`front/front.json (the figures of General Information) ${why}, so no figure of General Information was added or changed. Mend the file, or restore it from a backup, and try again.`);
+    if (why) throw new SiProjectError(`front/front.json (the figures of General Information) ${why}, so no figure of General Information was added or changed. Repair the file or restore it from a backup, then try again.`);
     const got = await this.readJson('front/front.json');
     return got.ok && isObj(got.data) ? got.data : {};
   }
@@ -1808,7 +1808,7 @@ export class SiProject {
   }
 
   private flagFileToChange(): FlagFile {
-    if (this.flagFileUnread) throw new SiProjectError(`${FLAGS_FILE} in the project folder can’t be read (half synced, or changed by hand), so it wasn’t saved over. Fix or remove it, then try again.`);
+    if (this.flagFileUnread) throw new SiProjectError(`${FLAGS_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
     return this.flagFile;
   }
 

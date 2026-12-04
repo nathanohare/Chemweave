@@ -167,7 +167,7 @@ export class DocSiUI {
         const pick = await askChoice('Make Compound Numbers',
           `${r.made} bold number${r.made === 1 ? '' : 's'} will become Compound Number fields:\n\n${short(shown.join(', '), 600)}${r.changed.length ? `\n\nNumbered by first mention, these change: ${r.changed.map((x) => `${x.from} → ${x.to}`).join(', ')}` : ''}`,
           [{ value: 'yes', label: 'Make Compound Numbers', primary: true }, { value: 'no', label: 'Leave as Typed' }], 'no',
-          'Numbers after Table, Figure or entry, amounts (1.5 equiv, 3 h), headings and the reference list are left alone. If a number listed here is not a compound, choose Leave as Typed, take its bold off and try again. Undo puts everything back.');
+          'Numbers after Table, Figure, or entry, amounts (1.5 equiv, 3 h), headings, and the reference list are skipped. If a listed number is not a compound, choose Leave as Typed, remove bold formatting, and try again. Undo restores everything.');
         this.host.focus();
         if (this.f !== f) return;
         // (the document may have been typed into meanwhile: worked out again from it as it is now)
@@ -267,11 +267,11 @@ export class DocSiUI {
     // IDs two SI compounds would share afterwards (a compound the manuscript doesn't mention keeps its ID): said first, never stopped
     const twice = renumberClashes(plan, got.view);
     const warn = twice.length
-      ? `\n\n⚠ ${twice.length === 1 ? 'One ID' : `${twice.length} IDs`} would then be used twice in the SI:\n${twice.slice(0, 12).map((x) => `${x.id}: ${x.compounds.map((c) => (c.renumbered ? `${c.was || 'ID?'} (renumbered)` : `${c.was}${c.caption ? ' ' + short(c.caption, 30) : ''} (not renumbered)`)).join(' and ')}`).join('\n')}${twice.length > 12 ? '\n…' : ''}\nMention the other compounds in the manuscript, or give them other IDs in the SI afterwards.`
+      ? `\n\n⚠ ${twice.length === 1 ? 'One ID' : `${twice.length} IDs`} would then be used twice in the SI:\n${twice.slice(0, 12).map((x) => `${x.id}: ${x.compounds.map((c) => (c.renumbered ? `${c.was || 'ID?'} (renumbered)` : `${c.was}${c.caption ? ' ' + short(c.caption, 30) : ''} (not renumbered)`)).join(' and ')}`).join('\n')}${twice.length > 12 ? '\n…' : ''}\nMention the other compounds in the manuscript, or give them other IDs in the SI afterward.`
       : '';
     const sure = await askChoice('Renumber SI', `Give ${plan.length} SI compound${plan.length === 1 ? '' : 's'} the manuscript’s ID${plan.length === 1 ? '' : 's'}?\n\n${plan.map((x) => `${x.from || 'ID?'} → ${x.to}`).join('\n')}${warn}`,
       [{ value: 'yes', label: twice.length ? 'Renumber SI Anyway' : 'Renumber SI', primary: true }, { value: 'no', label: 'Cancel' }], 'no',
-      'Each becomes the compound’s Manual ID in the SI project. The ID table is left as it is; clear a Manual ID on the compound’s page to go back to it.');
+      'Each becomes the compound’s Manual ID in the SI project. The ID table remains unchanged; clear a Manual ID on the compound’s page to revert to it.');
     this.host.focus();
     if (sure !== 'yes') return;
     const n = await si.renumber(got.link, plan);

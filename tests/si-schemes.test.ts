@@ -125,7 +125,7 @@ describe('scheme pages in the compiled SI', () => {
     (ed.steps as Json[])[0].top = 'NaBH_{4} @struct{s-1234abcd}';
     put(f, rel, k);
     const got = await compile(f);
-    expect(got.notes.some((n) => /an empty box was left out/.test(n))).toBe(true);
+    expect(got.notes.some((n) => /an empty box was omitted/.test(n))).toBe(true);
     // (a structure in the conditions with no structure file: a picture pasted in SI Assistant)
     expect(got.notes.some((n) => /a structure in the conditions is only a picture/.test(n))).toBe(true);
   });

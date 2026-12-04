@@ -40,7 +40,7 @@ export interface SiImportChoice {
 const WARN = '⚠ ';
 const NEW_SECTION = '__new__';
 const KIND_NOTES: Record<string, string> = {
-  general: 'Goes to the text block on the project’s page',
+  general: 'Added to the text block on the project page',
   text: 'A section', data: 'A section of compounds',
   references: 'The reference list (see “References”)',
   spectra: 'Spectra: not imported (Chemweave prints its own Spectra section)',
@@ -141,7 +141,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     form.method = 'dialog';
     const nC = plan.compounds.length, nG = plan.gps.length;
     const h = el('h2', '', `Import SI: ${read.file_name}`);
-    addInfo(h, 'Check what was read, change anything read wrongly, and uncheck what you don’t want, then import. Nothing is written until you click Import, and the import is one step of Edit ▸ Undo.');
+    addInfo(h, 'Review what was extracted, correct any errors, and uncheck items you do not want, then click Import. Nothing is written until you click Import, and the entire import is one Edit ▸ Undo step.');
     const intro = el('p', 'si-imp-intro', `Found ${nC} compound${nC === 1 ? '' : 's'} and ${nG} general procedure${nG === 1 ? '' : 's'}.`);
     const notes = [...read.notes, ...plan.warnings];
     const other = (plan.sections as ImportedSection[]).filter((s) => s.kind !== 'data' && s.kind !== 'references');
@@ -301,7 +301,11 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     function unmatchedPage(): HTMLElement {
       const f = el('div', 'si-imp-form');
       const left = spectraOf(null);
-      f.append(el('p', 'muted', left.length ? 'No compound could be told for these spectra. Choose each one’s compound to import it; one left “not matched” is not imported.' : 'Every spectrum has its compound (shown on the compound’s page).'));
+      const h3 = el('h3', 'si-imp-title', left.length ? `Unmatched Spectra (${left.length})` : 'Unmatched Spectra');
+      // (the tip is for spectra still unmatched: with none left, the line below says so)
+      if (left.length) addInfo(h3, 'No compound could be identified for these spectra. Assign a compound to import each spectrum; any left as “not matched” will not be imported.');
+      f.append(h3);
+      if (!left.length) f.append(el('p', 'muted', 'Every spectrum has its compound (shown on the compound’s page).'));
       for (const s of left) spectrumRow(f, s);
       return f;
     }
@@ -313,7 +317,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       row(f, 'Name', lineBox(g.name, (v) => { g.name = v.trim(); name(); }, 'Name'));
       row(f, 'Title', lineBox(g.title, (v) => { g.title = v.trim(); name(); }, 'Title'));
       const s = row(f, 'Compound sentence', lineBox(g.sentence, (v) => { g.sentence = v; }, 'Compound sentence'));
-      addInfo(s.firstElementChild, 'The sentence printed in each compound made by this procedure. Words in {braces} are filled in for each compound; {GP}, {product}, {scale} and {yield} are filled in by Chemweave.');
+      addInfo(s.firstElementChild, 'The sentence printed for each compound prepared by this procedure. Words in {braces} are filled in per compound; {GP}, {product}, {scale}, and {yield} are filled in automatically by Chemweave.');
       row(f, 'Text', textBox(g.text, (v) => { g.text = v; }, 12, 'Text'));
       row(f, '', el('span', 'muted', users.length ? `Used by: ${users.join(', ')}` : 'No compound was found citing this procedure.'));
       row(f, 'As printed', textBox(g.original, null, 8, 'As printed'));
@@ -383,7 +387,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
         }
       }
       const un = row(f, 'Not recognized', textBox(c.unrecognised.join('\n'), (v) => { c.unrecognised = v.split('\n').filter((t) => t.trim()); }, 6, 'Not recognized'));
-      addInfo(un.firstElementChild, 'Text of this compound that is neither its procedure nor a recognized value. It goes to the compound’s private Notes (never printed); delete what you don’t need.');
+      addInfo(un.firstElementChild, 'Text for this compound that is neither its procedure nor a recognized field. It is saved to the compound’s private Notes (never printed); delete anything you do not need.');
       for (const s of spectraOf(c)) spectrumRow(f, s);
       row(f, 'As printed', textBox(c.original, null, 10, 'As printed'));
       return f;
@@ -698,7 +702,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       const doubled = [...new Set(ids.filter((i, k) => i && ids.indexOf(i) !== k))].sort();
       const problems = [...(missing.length ? [`These compounds have no ID: ${missing.slice(0, 5).join(', ')}.`] : []), ...(doubled.length ? [`These IDs are used by more than one checked compound: ${doubled.join(', ')}.`] : [])];
       if (problems.length) {
-        const sure = await askChoice('Import Anyway?', `${problems.join(' ')} You can correct the IDs afterwards, in the section’s ID table.`, [{ value: 'go', label: 'Import Anyway', primary: true }, { value: 'no', label: 'Go Back' }], 'no');
+        const sure = await askChoice('Import Anyway?', `${problems.join(' ')} You can correct the IDs afterward in the section’s ID table.`, [{ value: 'go', label: 'Import Anyway', primary: true }, { value: 'no', label: 'Go Back' }], 'no');
         if (sure !== 'go') return;
       }
       d.close();
@@ -757,7 +761,7 @@ export function importSummary(result: ApplyResult, plan: ImportPlan): string[] {
   if (merged.length) {
     lines.push(`${merged.length} compound(s) already in the section: only their empty fields were filled.`);
     const kept = merged.filter(([, l]) => l.length).map(([cid, l]) => `${cid}: ${l.join(', ')}`);
-    if (kept.length) lines.push(`Kept as they were (already filled): ${kept.slice(0, 8).join('; ')}${kept.length > 8 ? ' …' : ''}`);
+    if (kept.length) lines.push(`Unchanged (already filled): ${kept.slice(0, 8).join('; ')}${kept.length > 8 ? ' …' : ''}`);
   }
   const withNotes = plan.compounds.filter((c) => c.keep && c.unrecognised.length).length;
   if (withNotes) lines.push(`${withNotes} compound(s) have text that was not recognized: it is in their Notes field.`);
