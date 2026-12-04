@@ -3289,14 +3289,20 @@ export class Workbook {
 
   /**
    * Fill every data table's results: for each result cell, its input values tried in the input
-   * cells and its formula's answer read. Then the formulas that read the results are worked out
-   * again.
+   * cells and its formula's answer read. Each table's results are written, and the formulas that
+   * read them (INDIRECT and OFFSET too) worked out again, before the next table is tried, so a
+   * table whose formula reads another's results sees them; tables listed before the ones they read
+   * are tried again until nothing changes.
    */
   private workOutDataTables(): void {
-    if (!this.sheets.some((s) => s.dataTables.length)) return;
-    const results: { s: Sheet; key: number; v: Value; failure?: ChemistryEngineError }[] = [];
-    for (const s of this.sheets) {
-      for (const t of s.dataTables) {
+    const tables = this.sheets.flatMap((s) => s.dataTables.map((t) => ({ s, t })));
+    if (!tables.length) return;
+    const touched = new Set<Sheet>();
+    for (let pass = 0; pass <= tables.length; pass++) {
+      // (the last table whose results moved: only a table tried before it can have read them stale)
+      let lastMoved = -1;
+      for (const [ti, { s, t }] of tables.entries()) {
+        const results: { s: Sheet; key: number; v: Value; failure?: ChemistryEngineError }[] = [];
         const input = (ref: string | undefined) => {
           if (!ref) return null;
           const R = parseRange(ref.replace(/^=/, '').replace(/\$/g, '').toUpperCase());
@@ -3316,15 +3322,27 @@ export class Workbook {
           const result = this.whatIf(inputs, () => ({ v: s.values.get(fk) ?? 0, failure: s.chemistryFailureAt(fk) }));
           results.push({ s, key, ...result });
         }
+        const moved: typeof results = [];
+        for (const x of results) {
+          const before = x.s.values.get(x.key), beforeFailure = x.s.chemistryFailures.get(x.key);
+          x.s.values.set(x.key, x.v);
+          if (x.failure) x.s.chemistryFailures.set(x.key, x.failure);
+          else x.s.chemistryFailures.delete(x.key);
+          const same = before === x.v || (isError(before) && isError(x.v) && before.code === x.v.code);
+          if (!same || beforeFailure !== x.s.chemistryFailures.get(x.key)) moved.push(x);
+          touched.add(x.s);
+        }
+        if (!moved.length) continue;
+        lastMoved = ti;
+        // (sums of ranges kept from before are of the old results)
+        this.identityCache.clear();
+        this.forgetRunningSums();
+        this.workOutReaders(moved);
+        if (this.graph) this.settleVolatile(this.graph);
       }
+      if (lastMoved <= 0) break;
     }
-    for (const x of results) {
-      x.s.values.set(x.key, x.v);
-      if (x.failure) x.s.chemistryFailures.set(x.key, x.failure);
-      else x.s.chemistryFailures.delete(x.key);
-    }
-    this.workOutReaders(results);
-    for (const s of new Set(results.map((x) => x.s))) s.valuesGen++;
+    for (const s of touched) s.valuesGen++;
   }
 
   /** Work out again the formulas that read some cells whose values changed (and those that read those). */
