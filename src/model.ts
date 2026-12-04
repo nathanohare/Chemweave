@@ -18,7 +18,7 @@ import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
 import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
 import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
-import { aromaticBondInRing, forgetAromaticRings, systemKekule } from './chem/aromatic';
+import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
 
@@ -276,14 +276,14 @@ export function isMetalAtom(a: Atom | undefined): boolean {
  */
 /**
  * Whether a ring atom's label graph is a ring carbon that can take one of the ring's double bonds:
- * an uncharged carbon first, with no double bond inside the label and at most one hydrogen or atom
- * on it besides its two ring bonds (CH, CMe, CPh, CCl; not CO, CH2 or CMe2).
+ * an uncharged carbon first, with single bonds in the label and room for one more bond after
+ * counting its drawn bonds, the label's own bonds, and its written hydrogens.
  */
-function ringCarbonLabel(g: MiniGraph | null): boolean {
+function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
   const head = g?.atoms[0];
   if (!g || !head || head.dummy || head.z !== 6 || head.charge) return false;
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
-  return !own.some((b) => b.order !== 1) && own.length + (head.hCount ?? 0) <= 1;
+  return !own.some((b) => b.order !== 1) && drawn + own.length + (head.hCount ?? 0) < 4;
 }
 
 function ringNH(doc: Doc, start: number): Map<number, boolean> {
@@ -2949,41 +2949,41 @@ export class Doc {
   }
 
   /**
-   * The smallest rings through an atom's 1½ bonds (up to 9 atoms) that have an odd number of atoms
-   * and only 1½ bonds round them: a cyclopentadienide's or pyrrole's ring, not indane's saturated one.
+   * The smallest rings through an atom's counted aromatic bonds (up to 9 atoms), keeping the
+   * odd-sized ones. Only counted 1½ bonds between nonmetals can close these rings.
    */
   oddAromaticRings(atomId: number): number[][] {
     const out: number[][] = [];
+    const aromatic = (b: Bond) => ringAromatic(this, b);
     for (const bid of this.adj.get(atomId) ?? []) {
-      if (this.bonds.get(bid)!.order !== 1.5) continue;
-      const ring = this.ringThroughBond(bid, 9);
-      if (ring && ring.length % 2 === 1 && this.allAromatic(ring)) out.push(ring);
+      const ring = this.ringThroughBond(bid, 9, aromatic);
+      if (ring && ring.length % 2 === 1) out.push(ring);
     }
     return out;
-  }
-
-  /** Whether every bond round a ring (atom ids in order) is a 1½ bond: an aromatic ring, not indane's saturated one. */
-  private allAromatic(ring: number[]): boolean {
-    return ring.every((id, k) => this.bondBetween(id, ring[(k + 1) % ring.length])?.order === 1.5);
   }
 
   /** Whether a ring atom can give an aromatic ring two π electrons or an empty orbital (see inOddAromaticRing). */
   private ringDonor(id: number): boolean {
     const a = this.atoms.get(id);
     if (!a) return false;
-    // (a label stands for its first atom here: a ring carbon labeled CH, CMe or CPh, with room for a
-    // ring double bond, is a carbon as drawn without its label; CO, CH2 or CMe2 has none and, like a
-    // labeled N, O or B or a label that can't be read, brings the pair or orbital instead)
-    if (a.label) return a.charge !== 0 || !ringCarbonLabel(atomLabelGraph(a, 1));
+    // A bare N or P symbol follows the element's donor rule. A carbon label such as
+    // CMe still takes a ring double bond if it has room after all its bonds are counted.
+    const pnictogen = a.z === 7 || a.z === 15;
+    if (a.label && (!pnictogen || a.group || a.label !== SYMBOLS[a.z])) {
+      // Count the aromatic bonds as singles to see if the label can take a double bond.
+      const drawn = this.countedBonds(id).filter((b) => !b.metal)
+        .reduce((sum, b) => sum + (b.order === 1.5 ? 1 : b.order), 0);
+      return a.charge !== 0 || !ringCarbonLabel(atomLabelGraph(a, 1), drawn);
+    }
     if (a.charge || a.z === 5) return true;
     if (AROMATIC_CHALCOGENS.has(a.z)) return true;
-    return (a.z === 7 || a.z === 15) && this.countedBonds(id).length >= 3;
+    return pnictogen && this.countedBonds(id).length >= 3;
   }
 
-  /** Smallest ring through a bond (atom ids in order), or null. Used to place double bonds. */
-  ringThroughBond(bondId: number, maxSize = 8): number[] | null {
+  /** Smallest ring through a bond (atom ids in order) using only accepted bonds if specified. */
+  ringThroughBond(bondId: number, maxSize = 8, accept?: (b: Bond) => boolean): number[] | null {
     const b = this.bonds.get(bondId);
-    if (!b) return null;
+    if (!b || (accept && !accept(b))) return null;
     // BFS from a2 back to a1 without using the bond itself.
     const prev = new Map<number, number>([[b.a2, -1]]);
     let frontier = [b.a2];
@@ -2993,6 +2993,7 @@ export class Doc {
         for (const bid of this.adj.get(id) ?? []) {
           if (bid === bondId) continue;
           const bb = this.bonds.get(bid)!;
+          if (accept && !accept(bb)) continue;
           const o = bb.a1 === id ? bb.a2 : bb.a1;
           if (prev.has(o)) continue;
           prev.set(o, id);

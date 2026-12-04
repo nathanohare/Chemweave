@@ -44,7 +44,7 @@ import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelS
 import { TABLE_TAG, TABLE_PART_TAG, isTableGroup, savedBorders, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
-import { circleIn, ellipseAxes, isCircleRing, ringBonds, ringCircle, ringsThroughBond } from '../chem/aromatic';
+import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
 import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
@@ -1492,9 +1492,9 @@ class CdxmlWriter {
     const seen = new Set<string>();
     for (const b of doc.bonds.values()) {
       if (!b.circle || b.order !== 1.5) continue;
-      for (const ring of ringsThroughBond(doc, b.id)) {
+      for (const ring of circledRingsThroughBond(doc, b.id)) {
         const key = [...ring].sort((p, q) => p - q).join(',');
-        if (seen.has(key) || !isCircleRing(doc, ring)) continue;
+        if (seen.has(key)) continue;
         seen.add(key);
         const { center: c, radius: r, ellipse } = ringCircle(doc, ring);
         // a ring seen at an angle: its circle is an ellipse, written with its two axes

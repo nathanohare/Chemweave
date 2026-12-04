@@ -2,8 +2,8 @@
 // isotopes, atoms sitting on top of each other and lone bonds. They are shown as red boxes
 // on screen (never printed, saved or copied) and never stop anything; each can be ignored.
 //
-// The checks are worked out per atom and kept, so after an edit only the changed atoms and
-// their close neighbours are looked at again.
+// Checks are kept per atom and refreshed for edited atoms, nearby atoms, and affected
+// aromatic ring systems.
 
 import { isMetalAtom, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
@@ -96,11 +96,10 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
   // metals: no valence check (how many ligands a metal holds varies too much)
   const metal = isMetalAtom(a);
   if (metal && !a.label) { if (isotope) out.push(isotope); return out; }
-  // (in an odd aromatic ring a label's 1½ bonds count as its first atom's would: a ring N labeled NH
-  // gives the ring its pair, as pyrrole's N does, rather than taking a double bond as a carbon would;
-  // in a six-membered ring an NH, O or BH still needs its charge, as pyridinium's NH⁺ does)
+  // A label such as pyrrole's NH supplies the lone pair in an odd aromatic ring with no
+  // other donor. Otherwise the count includes a double bond.
   const head = a.label ? atomLabelGraph(a, 1)?.atoms[0] : undefined;
-  const z = !a.label ? a.z : head && !head.dummy && LONE_PAIR_DONORS.has(head.z) && doc.oddAromaticRings(a.id).length ? head.z : 6;
+  const z = !a.label ? a.z : head && !head.dummy && LONE_PAIR_DONORS.has(head.z) && doc.inOddAromaticRing(a.id) ? head.z : 6;
   // (a charge lets a ring carbon go without a double bond only in an odd-sized carbocyclic ring: cyclopentadienide, not a phenyl anion or a 2-thienyl anion)
   const bonds = valenceOfBonds(orders, z, a.label || !a.charge || !doc.inOddAromaticRing(a.id) ? 0 : a.charge);
   // a label giving a metal a lone pair or π-bond (PPh3, NH3, COD) takes no valence from it
@@ -229,6 +228,7 @@ export class StructureChecks {
     w.ids.clear();
     const todo = new Set(queue);
     const add = (o: number) => { if (!todo.has(o)) { todo.add(o); queue.push(o); } };
+    const aromatic = new Set(queue);
     const dirty = queue.length;
     for (let k = 0; k < dirty; k++) {
       const id = queue[k];
@@ -243,8 +243,19 @@ export class StructureChecks {
       if (!a) continue;
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {
+        aromatic.add(n.id);
         const mid = { x: (a.x + n.x) / 2, y: (a.y + n.y) / 2 };
         for (const o of doc.atomsNear(mid, Math.hypot(a.x - n.x, a.y - n.y) / 2 + r)) add(o.id);
+      }
+    }
+    // A distant bond or donor can change the valence at a ring atom. Follow 1½ bonds
+    // from the edited atoms and their neighbors even if an edit has opened the ring.
+    for (const id of aromatic) {
+      for (const bid of doc.adj.get(id) ?? []) {
+        const b = doc.bonds.get(bid)!;
+        if (b.order !== 1.5) continue;
+        aromatic.add(b.a1 === id ? b.a2 : b.a1);
+        add(id);
       }
     }
     const changed: number[] = [];
