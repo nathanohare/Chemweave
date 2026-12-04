@@ -613,7 +613,7 @@ export class SheetMode {
       const problem = nameProblem(v);
       if (problem) { this.host.flash(problem.replace(/^A name/, 'A table name')); name.value = t.name; return; }
       // (a table's name is the workbook's: another table, on any sheet, or a defined name, may not have it)
-      if (tableNames(this.book!).some((n) => n.toLowerCase() === v.toLowerCase() && !(n === t.name))) { this.host.flash(`The name ${v} is already used in this workbook: a table needs a name of its own.`); name.value = t.name; return; }
+      if (tableNames(this.book!).some((n) => n.toLowerCase() === v.toLowerCase() && !(n === t.name))) { this.host.flash(`The name ${v} is already used in this workbook. Choose a unique table name.`); name.value = t.name; return; }
       this.formatting.setTable(t, { name: v }, 'Rename table');
     });
     for (const [id, key] of [['#sh-table-header', 'header'], ['#sh-table-band', 'band']] as const) {
@@ -1752,7 +1752,7 @@ export class SheetMode {
         l.append(b, ` ${t === '' ? '(Blanks)' : t}`);
         list.append(l);
       }
-      const ok = btn('OK', () => {
+      const ok = btn('Apply', () => {
         // the values not listed are not in a box: they follow (Select All), or an earlier choice if it was left alone
         const picked = boxes.filter((b) => b.checked).map((b) => b.value);
         const unlisted = everyValue.filter((t) => !listed.has(t) && (allTouched ? allBox.checked : !allowed || allowed.has(t)));
@@ -1994,11 +1994,11 @@ export class SheetMode {
       { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '% of the tallest' },
       { name: 'found', label: 'Columns for the peaks found, with the error in ppm', value: 'true', type: 'checkbox' },
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
-    ], { ok: 'Insert', note: 'The compound is a cell with a structure, SMILES or formula, or a formula or SMILES typed here (text that could also be a cell, such as C10, is the formula unless that cell has something in it; write $C$10 for the cell). The masses and heights calculate themselves (ISOMZ, ISOABUND) and update with the structure; the list of peaks is the one for the compound as it is now. Enter your measured peaks in the Found columns.' });
+    ], { ok: 'Insert', note: 'Enter a cell containing a structure, SMILES, or formula, or type a formula or SMILES directly (text that resembles a cell reference, such as C10, is read as a formula unless that cell is non-empty; use $C$10 for the cell). Masses and abundances update automatically (ISOMZ, ISOABUND) when the structure changes; the peak list reflects the current compound. Enter measured peaks in the Found columns.' });
     if (!got) return;
     // (a formula with real subscripts, C₁₀H₁₂N₂O as the messages write it, is the same formula)
     const text = got.source.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
-    if (!text) { this.host.flash('Give the compound: a cell such as B2, or a formula such as C₁₀H₁₂N₂O.', 6000); return; }
+    if (!text) { this.host.flash('Enter a compound: a cell such as B2, or a formula such as C₁₀H₁₂N₂O.', 6000); return; }
     // (a cell counts as filled only with a structure or text, or a formula still being worked out:
     // a number or another error is no compound)
     const cellRef = isotopeCell(text, (rr, cc) => holdsCompound(s.value(rr, cc), !!s.cell(rr, cc)?.structure));
@@ -2084,7 +2084,7 @@ export class SheetMode {
     if (shown) this.edit('Insert isotope pattern', fill, () => range);
     else if (!this.editSheet(s, 'Insert isotope pattern', fill, range)) return;
     if (chart && shown) v.pickChart(chart.id);
-    this.host.flash(found ? 'Type the m/z and heights you measured into the Found columns; the chart and the ppm errors follow. The peaks listed stay as made if the structure changes.' : 'The ion can be changed in its cell; the masses and heights follow. The peaks listed stay as made if the structure changes.', 8000);
+    this.host.flash(found ? 'Enter your measured m/z and intensity values in the Found columns; the chart and ppm errors update automatically. The listed peaks remain fixed if the structure changes.' : 'You can edit the ion in its cell; the masses and abundances update automatically. The listed peaks remain fixed if the structure changes.', 8000);
   }
 
   /** Chemistry > Insert Property Column…: pick properties to work out from a column of structures. */
@@ -2136,7 +2136,7 @@ export class SheetMode {
         let note = once === n ? (n === 1 ? 'Found in the structure.' : `Found once in each of the ${n} structures.`)
           : once || several ? `Found once in ${once} of the ${n} structures${none ? `; ${none} ${none === 1 ? 'has' : 'have'} none and will show #N/A` : ''}${several ? `; ${several} ${several === 1 ? 'has' : 'have'} more than one and will show #N/A` : ''}.`
           : `None of the structures has a ${name} attachment point yet: right-click a ring carbon and choose Attachment Point.`;
-        if (once + several && !onRing) note += ' It must sit on a benzene ring carbon, with nothing between it and the ring.';
+        if (once + several && !onRing) note += ' It must be attached directly to a benzene ring carbon.';
         const fit = onRing && this.pictures.fitted(onRing, w, h);
         const m = fit && refMarks(fit.doc, ref);
         if (!fit || !m) return { picture: null, note };
@@ -2258,7 +2258,7 @@ export class SheetMode {
     const areas = v.areas().map((a) => growToMerges(s, a));
     const side = areas.every((a) => a.r1 === areas[0].r1 && a.r2 === areas[0].r2);
     const stack = areas.every((a) => a.c1 === areas[0].c1 && a.c2 === areas[0].c2);
-    if (areas.length > 1 && (!side && !stack || cut)) { this.host.flash(cut && (side || stack) ? 'Cut can\'t be used on several selected areas at once.' : 'That command can\'t be used on a selection of several areas that don\'t line up.'); return; }
+    if (areas.length > 1 && (!side && !stack || cut)) { this.host.flash(cut && (side || stack) ? 'Cut cannot be used on multiple selected ranges at once.' : 'This command cannot be used on multiple ranges that do not align.'); return; }
     const sel = { r1: Math.min(...areas.map((a) => a.r1)), c1: Math.min(...areas.map((a) => a.c1)), r2: Math.max(...areas.map((a) => a.r2)), c2: Math.max(...areas.map((a) => a.c2)) };
     // (one block is copied as selected, blank cells included, as Excel copies it, with whole columns,
     // rows and huge selections only as far as the cells in use; of several, only a whole column or
@@ -2439,7 +2439,7 @@ export class SheetMode {
     const s = v.sheet;
     if (!s || !this.book) return;
     v.commitEdit();
-    if (isBlankDrawing(contents)) { this.host.flash('There is nothing to put in the cell.'); return; }
+    if (isBlankDrawing(contents)) { this.host.flash('There is nothing to insert into the cell.'); return; }
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
@@ -2815,7 +2815,7 @@ export class SheetMode {
       }
       sh.setColDef(col, undefined);
     });
-    if (errors) this.host.flash(`${errors === 1 ? 'One cell showed an error' : `${errors} cells showed errors`}: ${errors === 1 ? 'it is' : 'they are'} kept as text.`, 6000);
+    if (errors) this.host.flash(`${errors === 1 ? 'One cell contained an error' : `${errors} cells contained errors`}, kept as text.`, 6000);
     if (unfinished) this.host.flash(`${unfinished === 1 ? 'One result was' : `${unfinished} results were`} not calculated yet, so ${unfinished === 1 ? 'its cell is' : 'those cells are'} empty.`, 6000);
   }
 

@@ -60,26 +60,27 @@ function setup(first: string[], second: string[]) {
     addLoop: noop, removeLoop: noop, addBranch: noop, removeBranch: noop, reverseStep: noop, loopMiddle: noop, stepNames: noop, cleanUpCycle: noop,
   } as unknown as SmartPaneHooks;
   const pane = new SmartPane(hooks);
+  pane.setOutlineOpen(true);
   pane.refresh();
   return { pane, ids, show: (i: number) => { shown = ids[i]; pane.refresh(); }, added, docked };
 }
 
-describe('F796: + Add', () => {
+describe('F796: + Step split-button', () => {
   it('puts a species at the end of the scheme shown, not after a row typed in on another scheme', () => {
     const t = setup(['A', 'B', 'C', 'D', 'E', 'F'], ['X', 'Y', 'Z']);
     document.querySelector<HTMLElement>('.sp-rich[data-key="s5"]')!.focus();
     t.show(1);
-    document.querySelector<HTMLButtonElement>('.sp-add-menu')!.click();
-    menu.items.find(([label]) => label === 'Species')![1]();
+    document.querySelector<HTMLButtonElement>('.sp-add-step')!.click();
     expect(t.added).toEqual([[t.ids[1], 2]]);
   });
 
-  it('still adds after the row being typed in, on the scheme it was typed in', () => {
+  it('still adds after the row being typed in, on the scheme it was typed in, and omits duplicate Species from ▾ menu', () => {
     const t = setup(['A', 'B', 'C', 'D'], ['X', 'Y', 'Z']);
     document.querySelector<HTMLElement>('.sp-rich[data-key="s1"]')!.focus();
-    document.querySelector<HTMLButtonElement>('.sp-add-menu')!.click();
-    menu.items.find(([label]) => label === 'Species')![1]();
+    document.querySelector<HTMLButtonElement>('.sp-add-step')!.click();
     expect(t.added).toEqual([[t.ids[0], 1]]);
+    document.querySelector<HTMLButtonElement>('.sp-add-menu')!.click();
+    expect(menu.items.map(([label]) => label)).toEqual(['Branch…']);
   });
 });
 

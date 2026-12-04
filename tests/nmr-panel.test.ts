@@ -26,7 +26,7 @@ describe('NMR panel rows', () => {
       { atom: 1, c13: hit(58.3), h1: hit(3.70), hCount: 2 },
       { atom: 2, c13: null, h1: hit(1.5), hCount: 1 },
     ]);
-    expect(siText(rows, 'CDCl3')).toBe('1H NMR (400 MHz, CDCl3) δ 3.70 (2H), 1.50 (1H), 1.22 (3H); 13C NMR (101 MHz, CDCl3) δ 58.3, 18.4.');
+    expect(siText(rows, 'CDCl3')).toBe('¹H NMR (400 MHz, CDCl₃) δ 3.70 (2H), 1.50 (1H), 1.22 (3H); ¹³C NMR (101 MHz, CDCl₃) δ 58.3, 18.4.');
   });
 
   it('skips hydrogens in a V2000 molfile', () => {
@@ -54,7 +54,7 @@ describe('NMR panel views', () => {
     const h = nmrListHtml(r2, '1H');
     expect(h).not.toContain('<td>OH</td>');
     expect(h).toContain('OH shifts are not predicted');
-    expect(siText(r2, 'CDCl3')).toBe('1H NMR (400 MHz, CDCl3) δ 3.70 (2H), 1.22 (3H); 13C NMR (101 MHz, CDCl3) δ 58.3, 18.4.');
+    expect(siText(r2, 'CDCl3')).toBe('¹H NMR (400 MHz, CDCl₃) δ 3.70 (2H), 1.22 (3H); ¹³C NMR (101 MHz, CDCl₃) δ 58.3, 18.4.');
   });
   it('peak report subscripts the solvent and links each peak to its row', () => {
     const r = nmrReportHtml(rows, 'CDCl3');

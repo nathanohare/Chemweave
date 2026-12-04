@@ -124,7 +124,7 @@ const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft:
 const enh = { type: oneOf('abs', 'and', 'or'), group: 0 } satisfies Record<keyof EnhancedStereo, Spec>;
 const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'), gap: 0, shift: 0, align: oneOf('left', 'right'),
   role: oneOf('label', 'caption', 'descriptors'), show: [''], adduct: '', sig: '', keepText: true } satisfies Record<keyof Attachment, Spec>;
-const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true } satisfies Record<keyof StepRoles, Spec>;
+const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
 const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', valign: '', fig: { w: 0, h: 0 }, borders: null, pad: null } satisfies Record<keyof TableCell, Spec>;
@@ -180,7 +180,7 @@ function energySpec(): Spec {
   const s = specimenOf({ ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data }, ...ENERGY_PRESETS.map((p) => p.data)) as { [k: string]: Spec };
   const path = (s.paths as Spec[])[0] as { [k: string]: Spec };
   const point = (path.points as Spec[])[0] as { [k: string]: Spec };
-  return { ...s, paths: [{ ...path, points: [{ ...point, g: orNull(num) }] }] };
+  return { ...s, barrierX: 0, overallX: 0, yLabel: true, xLabel: true, paths: [{ ...path, points: [{ ...point, g: orNull(num) }] }] };
 }
 const shape = {
   ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
@@ -273,6 +273,21 @@ export function soundContents(c: unknown): Contents | null {
   });
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   got.shapes = got.shapes.map((s) => (obj(s.plate) ? { ...s, plate: soundPlateDSplit(s.plate) } : s));
+  // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
+  const clampSpan = (v: unknown) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);
+  got.shapes = got.shapes.map((s) => {
+    if (!obj(s.energy)) return s;
+    const e = s.energy;
+    if (e.barrierX === undefined && e.overallX === undefined) return s;
+    return {
+      ...s,
+      energy: {
+        ...e,
+        ...(e.barrierX !== undefined ? { barrierX: clampSpan(e.barrierX) } : {}),
+        ...(e.overallX !== undefined ? { overallX: clampSpan(e.overallX) } : {}),
+      },
+    };
+  });
   // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
   got.shapes = got.shapes.map((s) => {
     if (s.smart === undefined) return s;

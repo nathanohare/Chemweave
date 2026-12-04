@@ -196,7 +196,7 @@ describe('typing while Undo is putting files back', () => {
     expect({ diskHasUndone: disk.includes('STEP-ONE'), memHasUndone: mem.includes('STEP-ONE'), diskTyped: disk.includes('TYPED-DURING-UNDO'), memTyped: mem.includes('TYPED-DURING-UNDO') })
       .toEqual({ diskHasUndone: false, memHasUndone: false, diskTyped: false, memTyped: false });
     // (a change that did get in from the page of before is refused, and said)
-    expect(flashes.join('\n')).toMatch(/being read again.*not saved/);
+    expect(flashes.join('\n')).toMatch(/reloading.*not saved/);
     expect(document.querySelector<HTMLElement>('.si-page')!.inert).toBe(false);
   });
 

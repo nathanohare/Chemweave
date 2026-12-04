@@ -268,7 +268,7 @@ export class DashboardView {
     body.append(big);
     if (!t.formula) {
       const res = resolveSource(wb, t.source);
-      if (!res) { this.missing(body, `The table ${sourceName(t.source)} isn't in this workbook any more.`); return; }
+      if (!res) { this.missing(body, `The table ${sourceName(t.source)} is no longer in this workbook.`); return; }
       const shown = shownRows(res, mask).length;
       const sub = document.createElement('div');
       sub.className = 'dash-sub';
@@ -280,7 +280,7 @@ export class DashboardView {
   private tableTile(t: TableTile, body: HTMLElement, mask: Map<Sheet, Set<number>>): void {
     const wb = this.host.wb!;
     const res = resolveSource(wb, t.source);
-    if (!res) { this.missing(body, `The table ${sourceName(t.source)} isn't in this workbook any more.`); return; }
+    if (!res) { this.missing(body, `The table ${sourceName(t.source)} is no longer in this workbook.`); return; }
     const cols = (t.columns?.length ? t.columns : res.names).map((n) => ({ n, c: columnOf(res, n) })).filter((x): x is { n: string; c: number } => x.c !== null);
     let rows = shownRows(res, mask);
     const sc = columnOf(res, t.sortBy);

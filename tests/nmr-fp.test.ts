@@ -58,7 +58,7 @@ describe('19F and 31P rows', () => {
     expect(nmrListHtml(rows, '19F')).toContain('-62.7');
     expect(nmrListHtml(rows, '19F')).toContain('3F');
     expect(nmrReportHtml(rows, 'CDCl3')).toContain('<sup>19</sup>F NMR (376 MHz');
-    expect(siText(rows, 'CDCl3')).toMatch(/; 19F NMR \(376 MHz, CDCl3\) δ -62\.7\.$/);
+    expect(siText(rows, 'CDCl3')).toMatch(/; ¹⁹F NMR \(376 MHz, CDCl₃\) δ -62\.7\.$/);
   });
 
   it('the shipped table predicts PhCF3 near -63 ppm and a phosphine oxide P downfield of 20 ppm', () => {

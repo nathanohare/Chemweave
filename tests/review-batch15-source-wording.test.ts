@@ -73,7 +73,7 @@ const rows: Record<string, Row[]> = {
   'F768 Insert Property Columns': [
     ['src/ui/property-dialog.ts', '>Insert property columns</h2>', '>Insert Property Columns</h2>'], ['src/ui/property-dialog.ts', '<h3>Hammett constants', '<h3>Hammett Constants'],
   ],
-  'F770 PubChem caption buttons': [['src/ui/pubchem-panel.ts', '>Name caption<', '>Name Caption<'], ['src/ui/pubchem-panel.ts', '>Hazards caption<', '>Hazards Caption<']],
+  'F770 PubChem caption buttons': [['src/ui/pubchem-panel.ts', '>Name caption<', '>Insert Name<'], ['src/ui/pubchem-panel.ts', '>Hazards caption<', '>Insert Hazards<']],
   'F785 ruler tooltips describe the command': [
     ['src/ui/ruler.ts', 'click the ruler to put one there', 'Tab Type: '], ['src/ui/ruler.ts', "'Click to put a tab stop here", "'Tab Stop (the button at the left"],
   ],

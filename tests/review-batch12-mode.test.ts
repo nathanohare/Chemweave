@@ -113,7 +113,7 @@ describe('F253: a filter list with more than 1000 values', () => {
     const boxes = [...document.querySelectorAll<HTMLInputElement>('.filter-menu .fm-values input[type=checkbox]')];
     expect(boxes.length).toBeGreaterThan(900); // the list is shown (cut at 1000)
     boxes[1].checked = false; // the first value
-    [...document.querySelectorAll<HTMLButtonElement>('.filter-menu button')].find((b) => b.textContent === 'OK')!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('.filter-menu button')].find((b) => b.textContent === 'Apply')!.click();
     await tick(); await tick();
     expect([...s.hiddenRows.keys()]).toEqual([1]);
   });
@@ -131,7 +131,7 @@ describe('F253: one value alone in a filter list of more than 1000 values', () =
     all.checked = false;
     all.dispatchEvent(new Event('change'));
     boxes[2].checked = true; // the second value
-    [...document.querySelectorAll<HTMLButtonElement>('.filter-menu button')].find((b) => b.textContent === 'OK')!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('.filter-menu button')].find((b) => b.textContent === 'Apply')!.click();
     await tick(); await tick();
     const shown = [];
     for (let r = 1; r <= 1500; r++) if (!s.hiddenRows.has(r)) shown.push(r);

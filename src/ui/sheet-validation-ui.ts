@@ -3,7 +3,7 @@
 // (or, in any cell, the entries already in its column: Excel's Pick From Drop-down List), the
 // alert when typing breaks a rule, and Circle Invalid Data.
 
-import { addInfo, foldIntoInfo } from './info-tip';
+import { addInfo, setInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
@@ -145,8 +145,8 @@ export class SheetValidation {
       if (style === 'stop') { first = btn('Retry', 'retry', true); btn('Cancel', 'cancel'); }
       else if (style === 'warning') {
         msg.append(el('br'), el('span', 'muted', 'Keep it anyway?'));
-        first = btn('Yes', 'keep', true); btn('No', 'retry'); btn('Cancel', 'cancel');
-      } else { first = btn('OK', 'keep', true); btn('Cancel', 'cancel'); }
+        first = btn('Keep Value', 'keep', true); btn('Retry', 'retry'); btn('Cancel', 'cancel');
+      } else { first = btn('Keep Value', 'keep', true); btn('Cancel', 'cancel'); }
       d.append(h, msg, buttons);
       // Escape is Cancel (for Stop, back to typing as Excel's Retry would leave it is the safer choice)
       d.addEventListener('cancel', (e) => { e.preventDefault(); done(style === 'stop' ? 'retry' : 'cancel'); });
@@ -221,13 +221,12 @@ export class SheetValidation {
     addInfo(blank.row.querySelector('span'), 'Empty cells pass, and when a limit is an empty cell only the type is checked. Uncheck Ignore blank and an empty limit counts as 0.');
     const drop = check('In-cell drop-down', !rule?.noDropDown);
     const rows = { op: row('Data', op), v1: row('Minimum', v1), v2: row('Maximum', v2) };
-    const hint = el('p', 'muted small');
     const where = el('input');
     where.value = rule ? rangesText(rule.ranges) : rangeName(target);
     const allow = row('Allow', kind);
-    settings.append(allow, rows.op, rows.v1, rows.v2, blank.row, drop.row, hint, row('Applies to', where));
     // the help follows the kind of rule, in an "i" beside Allow
-    foldIntoInfo(hint, allow.firstElementChild);
+    const allowInfo = addInfo(allow.firstElementChild, ' ');
+    settings.append(allow, rows.op, rows.v1, rows.v2, blank.row, drop.row, row('Applies to', where));
     const sync = () => {
       const k = kind.value as ValidationKind;
       const comparing = k !== 'any' && k !== 'list' && k !== 'custom';
@@ -243,9 +242,11 @@ export class SheetValidation {
       (rows.v2.firstChild as HTMLElement).textContent = `Maximum${unit}`;
       v1.placeholder = k === 'list' ? 'Pd(OAc)2, PdCl2, Pd(PPh3)4  or  =$H$2:$H$20' : k === 'custom' ? `=ISNUMBER(${colName(target.c1)}${target.r1 + 1})` : k === 'date' ? '2026-01-31 or =TODAY()' : k === 'time' ? '08:00' : '0 or =B1';
       v2.placeholder = k === 'date' ? '2026-12-31' : k === 'time' ? '18:00' : '100';
-      hint.textContent = k === 'list' ? 'Items separated by commas, or a reference to cells holding them (=$H$2:$H$20, or =Reagents!$A$2:$A$40).'
-        : k === 'custom' ? `A formula for the first cell (${colName(target.c1)}${target.r1 + 1}) that is TRUE for values to allow; it moves to each other cell as a copied formula does.`
-          : k === 'any' ? 'Anything can be typed. An input message can still be shown.' : 'A limit can be a number or a formula (=B1, =TODAY()).';
+      if (allowInfo) {
+        setInfo(allowInfo, k === 'list' ? 'Items separated by commas, or a reference to cells holding them (=$H$2:$H$20, or =Reagents!$A$2:$A$40).'
+          : k === 'custom' ? `A formula for the first cell (${colName(target.c1)}${target.r1 + 1}) that is TRUE for values to allow; it moves to each other cell as a copied formula does.`
+            : k === 'any' ? 'Anything can be typed. An input message can still be shown.' : 'A limit can be a number or a formula (=B1, =TODAY()).');
+      }
     };
     kind.addEventListener('change', sync);
     op.addEventListener('change', sync);
@@ -285,10 +286,10 @@ export class SheetValidation {
     const buttons = el('p', 'ask-buttons');
     const clearAll = el('button', 'dv-clear', 'Clear All');
     clearAll.type = 'button';
-    clearAll.title = 'Take the rules off the selected cells';
+    clearAll.title = 'Remove validation rules from the selected cells';
     const cancel = el('button', undefined, 'Cancel');
     cancel.type = 'button';
-    const ok = el('button', 'primary', 'OK');
+    const ok = el('button', 'primary', 'Apply');
     ok.type = 'submit';
     buttons.append(clearAll, cancel, ok);
     form.append(tabs, ...pages, problem, buttons);
@@ -296,7 +297,7 @@ export class SheetValidation {
     pick(0);
     sync();
     if (others.length) {
-      const note = el('p', 'muted small', 'Some of the selected cells have another rule: OK replaces it there with this one.');
+      const note = el('p', 'muted small', 'Some of the selected cells already have a different rule: Apply replaces it with this one.');
       settings.append(note);
     }
 

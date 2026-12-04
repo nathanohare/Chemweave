@@ -1131,6 +1131,8 @@ export interface StepRoles {
   inside?: string[];
   /** Chosen by hand: Clean Up Reaction keeps these instead of working the roles out again. */
   manual?: boolean;
+  /** Per-step override for showing incoming/outgoing reagent arrows on a cycle step; falls back to the scheme's `reagentArrows` when undefined. */
+  reagentArrows?: boolean;
 }
 
 /**

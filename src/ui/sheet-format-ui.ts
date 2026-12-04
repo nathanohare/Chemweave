@@ -3,7 +3,7 @@
 // and the Table Design settings (header row, totals row, bands, first and last column).
 
 import { dismissPopupMenu } from './popup-menu';
-import { foldIntoInfo } from './info-tip';
+import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
@@ -173,7 +173,7 @@ export class SheetFormatting {
     if (kind === 'between') fields.push({ name: 'a', label: 'From', value: '' }, { name: 'b', label: 'To', value: '' });
     else if (kind === 'text') fields.push({ name: 'a', label: 'Text', value: '' });
     else if (kind === 'duplicates') fields.push({ name: 'a', label: 'Show', value: 'dup', options: [{ value: 'dup', label: 'Duplicate values' }, { value: 'unique', label: 'Unique values' }] });
-    else if (kind === 'blank') fields.push({ name: 'a', label: 'Show', value: 'blank', options: [{ value: 'blank', label: 'Empty cells' }, { value: 'filled', label: 'Cells with something in them' }] });
+    else if (kind === 'blank') fields.push({ name: 'a', label: 'Show', value: 'blank', options: [{ value: 'blank', label: 'Empty cells' }, { value: 'filled', label: 'Non-blank cells' }] });
     else fields.push({ name: 'a', label: 'Value', value: '' });
     const ruleOf = (g: Record<string, string>, l: CfLook): CfRule =>
       kind === 'text' ? { kind: 'text', op: 'contains', text: g.a, look: l }
@@ -400,15 +400,13 @@ export class SheetFormatting {
     d.className = 'ask cf-manage';
     const h = document.createElement('h2');
     h.textContent = 'Conditional Formatting Rules';
+    addInfo(h, 'Rules higher in the list take precedence.');
     const show = document.createElement('select');
     show.add(new Option('Rules for the selected cells', 'sel'));
     show.add(new Option('Every rule on this sheet', 'all'));
     show.value = rulesAt(this.sheet.condFormats, this.host.view.sel.active.r, this.host.view.sel.active.c).length ? 'sel' : 'all';
     const list = document.createElement('div');
     list.className = 'cf-list';
-    const note = document.createElement('p');
-    note.className = 'muted';
-    note.textContent = 'Rules higher in the list take precedence.';
     const buttons = document.createElement('p');
     buttons.className = 'ask-buttons';
     const btn = (label: string, fn: () => void) => {
@@ -485,8 +483,7 @@ export class SheetFormatting {
       spacer,
       btn('Close', () => d.close()),
     );
-    foldIntoInfo(note, h);
-    d.append(h, show, list, note, buttons);
+    d.append(h, show, list, buttons);
     d.addEventListener('close', () => { d.remove(); this.host.view.focus(); });
     document.body.append(d);
     render();
@@ -640,7 +637,7 @@ export class SheetFormatting {
         if (mode === 'delete') sh.deleteRows(row, 1);
       }
     });
-    if (mode === 'gap') this.host.flash('The totals row is cleared. The cells under it stayed where they are, because other cells sit beside them.', 6000);
+    if (mode === 'gap') this.host.flash('The totals row is cleared. The cells below it were not shifted up because adjacent cells contain data.', 6000);
   }
 
   /** Make the table plain cells again, keeping its look as ordinary formatting (Excel's Convert to Range). */

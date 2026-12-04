@@ -129,7 +129,7 @@ export class SheetOutline {
     const below = w.check('Summary rows below detail', !s.outline?.summaryAbove);
     const right = w.check('Summary columns to right of detail', !s.outline?.summaryLeft);
     const symbols = w.check('Show outline symbols', s.viewOpts?.outlineSymbols !== false);
-    w.actions('OK', () => {
+    w.actions('Apply', () => {
       this.host.edit('Outline Settings', (sh) => {
         const o = { summaryAbove: below.checked ? undefined : true, summaryLeft: right.checked ? undefined : true };
         setSummaryPlaces(sh, o.summaryAbove || o.summaryLeft ? o : null);
@@ -167,11 +167,11 @@ export class SheetOutline {
     const below = w.check('Summary below data', !s.outline?.summaryAbove);
     // the window floats beside the sheet, so it may be used after another sheet is showing
     const stillHere = () => {
-      if (this.view.sheet !== s) return `Go back to ${s.name} to add subtotals there (the window was opened on it).`;
+      if (this.view.sheet !== s) return `Switch back to ${s.name} to add subtotals (this dialog was opened on that sheet).`;
       // (and the table may have grown or moved while it stayed open: looked for where it was found, not where the selection is now)
       return JSON.stringify(this.host.table(here)) === JSON.stringify(t) ? null : 'The table has changed since this window was opened. Close it and open Subtotal again.';
     };
-    w.actions('OK', () => {
+    w.actions('Apply Subtotals', () => {
       const away = stillHere();
       if (away) return away;
       const picked = ticks.filter(([, b]) => b.checked).map(([c]) => c);

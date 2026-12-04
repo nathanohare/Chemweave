@@ -142,8 +142,9 @@ describe('curved arrows and the next intermediate', () => {
       expect(atomWarnings(doc, doc.atoms.get(c)!)).toEqual([]);
       if (charge < 0) push(doc, atomEnd(c), atomEnd(other));
       else push(doc, atomEnd(other), atomEnd(c));
-      const { reading, errors } = readArrows(doc);
-      expect(errors).toEqual([]);
+      const { reading, out, errors } = readArrows(doc);
+      expect(errors).toEqual([expect.stringContaining('single and double bonds')]);
+      expect(out).toBeNull();
       expect(reading.after.get(c)).toMatchObject({ charge: 0, h: explicit ? 0 : 1 });
     }
   });
@@ -240,10 +241,10 @@ describe('curved arrows and the next intermediate', () => {
     expect(readArrows(doc).errors).toEqual([]);
   });
 
-  it('pyrrole\'s N with a methyl on it still has its lone pair in the ring: no complaint from one arrow it gives', () => {
+  it('reads the lone pair on N-methylpyrrole and requires explicit ring bonds for the product', () => {
     // N-methylpyrrole: the N's lone pair is part of the aromatic sextet; it has two non-bonding
     // electrons (Organic Chemistry, 2nd ed., Oxford University Press, 2012, aromatic heterocycles).
-    // A proton taking that pair leaves N with four bonds and no lone pair: an octet, so no error.
+    // Giving that pair to H⁺ leaves N with four single bonds and breaks the ring's conjugation.
     const doc = new Doc();
     const ids = doc.edit('build', () => {
       const ring: number[] = [];
@@ -255,8 +256,9 @@ describe('curved arrows and the next intermediate', () => {
       return { n: ring[0], h };
     });
     push(doc, atomEnd(ids.n), atomEnd(ids.h));
-    const { errors } = readArrows(doc);
-    expect(errors.filter((t) => /nitrogen/.test(t))).toEqual([]);
+    const { out, errors } = readArrows(doc);
+    expect(errors).toEqual([expect.stringContaining('single and double bonds')]);
+    expect(out).toBeNull();
   });
 
   it('a lone H (with its implicit H, as H2) can\'t take another bond', () => {

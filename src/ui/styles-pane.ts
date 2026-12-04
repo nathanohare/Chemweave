@@ -49,15 +49,15 @@ export class StylesPane {
       buttons.append(b);
       return b;
     };
-    button('New Style…', 'A new style with the formatting of the text the cursor is in (a paragraph style, or a character style for words)', () => this.host.newStyle());
-    this.mod = button('Modify…', 'Change how the style selected looks: every paragraph or word in it follows (except what was formatted by hand)', () => {
+    button('New Style…', 'Create a style from the current text formatting (a paragraph style, or a character style for selected text)', () => this.host.newStyle());
+    this.mod = button('Modify…', 'Edit the selected style’s formatting: every paragraph or text span using it updates automatically (except manually formatted text)', () => {
       const p = this.picked ?? this.current();
       if (p) this.host.modify(p.kind, p.id);
     });
-    this.del = button('Delete', 'Delete a style you made: its paragraphs go back to Normal, its words to their paragraph’s formatting', () => {
+    this.del = button('Delete', 'Delete a custom style: its paragraphs revert to Normal and character-styled text reverts to paragraph formatting', () => {
       if (this.picked) this.host.remove(this.picked.kind, this.picked.id);
     });
-    button('Clear Character Style', 'Take the selected words out of their character style (Word’s Default Paragraph Font)', () => this.host.applyChar(null));
+    button('Clear Character Style', 'Remove the character style from the selected text (Word’s Default Paragraph Font)', () => this.host.applyChar(null));
     const pv = document.createElement('label');
     pv.className = 'sp-preview';
     this.preview = document.createElement('input');

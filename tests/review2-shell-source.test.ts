@@ -23,10 +23,17 @@ describe('the menus\' commands by kind of tab are worked out again when menus ar
     expect(b).toMatch(/menusChanged = true;[\s\S]*b = document\.createElement/);
     expect(b).toMatch(/b\.remove\(\); menusChanged = true;/);
   });
-  it('the File page moves the menus into itself rather than building new items (so none are missed)', () => {
+  it('the File page draws every section from the menu bar\'s own items (so none are missed)', () => {
     const backstage = readFileSync(join(__dirname, '..', 'src/ui/backstage.ts'), 'utf8');
     expect(backstage).not.toMatch(/dataset\.cmd\s*=/);
-    expect(main).toContain('backstage!.pane.append(x.list)');
+    // the sections come from the header menus, in the document the app runs in, for the mode the menus serve
+    expect(main).toContain('renderFileSection(bs.pane, sec, {');
+    expect(fn('function openBackstage(')).toMatch(/mode,\n\s*root: document,/);
+    expect(fn('function listSections(')).toContain('fileViewSections({ developer })');
+    // (that every command of every menu is reached from a section, in each kind of tab, is checked
+    // for real in backstage.test.ts: 'reaches every command in every header menu')
+    const pages = readFileSync(join(__dirname, '..', 'src/ui/file-view-pages.ts'), 'utf8');
+    expect(pages).toContain('header .menu-wrap .menu [data-cmd="${cmd}"]');
   });
 });
 

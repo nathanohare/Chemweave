@@ -158,7 +158,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         const box = input, sel = document.createElement('select');
         sel.className = 'ask-inserts';
         sel.setAttribute('aria-label', `${f.inserts.label} in ${f.label}`);
-        sel.title = `${f.inserts.label}: types it where the cursor is`;
+        sel.title = `${f.inserts.label}: inserts at the cursor`;
         sel.add(new Option(`${f.inserts.label} ▾`, '', true, true));
         sel.options[0].disabled = true;
         for (const it of f.inserts.items) sel.add(new Option(it.label, it.text));

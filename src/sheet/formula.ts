@@ -303,7 +303,7 @@ export function parseFormula(text: string): Node {
       case 'name': return { t: 'name', v: t.v };
       case '(': {
         const e = expr(1);
-        if (toks[p++]?.t !== ')') throw new FormulaSyntaxError('A bracket is not closed: add )');
+        if (toks[p++]?.t !== ')') throw new FormulaSyntaxError('Unclosed parenthesis: add )');
         return e;
       }
       case 'fn': {

@@ -99,9 +99,9 @@ export function loadProblem(s: Sheet, R: Range, own: TableDef | null): string | 
   if (size) return size;
   if (s.dashboard) return 'Results can\'t go on a dashboard sheet.';
   const other = s.tables.find((t) => t.id !== own?.id && rangesOverlap(t.range, R));
-  if (other) return `The results (${rangeName(R)}) would run into the table ${other.name}. Move it, or load the query somewhere else.`;
-  if (s.pivots.some((p) => p.last && rangesOverlap(p.last, R))) return `The results (${rangeName(R)}) would run into a PivotTable.`;
-  if (s.merges.some((m) => rangesOverlap(m, R))) return `The results (${rangeName(R)}) would cover merged cells.`;
+  if (other) return `The results (${rangeName(R)}) would overlap table ${other.name}. Move the table or load the query elsewhere.`;
+  if (s.pivots.some((p) => p.last && rangesOverlap(p.last, R))) return `The results (${rangeName(R)}) would overlap a PivotTable.`;
+  if (s.merges.some((m) => rangesOverlap(m, R))) return `The results (${rangeName(R)}) would overlap merged cells.`;
   return null;
 }
 

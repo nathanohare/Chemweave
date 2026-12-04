@@ -69,8 +69,8 @@ export class SlideComparePane {
     };
     bar.append(
       btn('Accept All', 'Take every remaining change from the other version', () => this.all(true)),
-      btn('Reject All', 'Keep this deck as it is for every remaining change', () => this.all(false)),
-      btn('End Review', 'Close the comparison (changes not accepted are left out)', () => this.close()),
+      btn('Reject All', 'Keep this presentation as is for every remaining change', () => this.all(false)),
+      btn('End Review', 'Close the comparison (unaccepted changes are not applied)', () => this.close()),
     );
     this.list = document.createElement('div');
     this.list.className = 'sc-list';
@@ -204,7 +204,7 @@ export class SlideComparePane {
 
   private ready(): boolean {
     if (!this.mine || this.host.deck() !== this.mine) {
-      this.host.flash('Go back to the deck being compared to accept changes.');
+      this.host.flash('Switch back to the presentation being compared to accept changes.');
       return false;
     }
     return true;
@@ -222,7 +222,7 @@ export class SlideComparePane {
       const i = this.where(it.slide!);
       if (i < 0) return false;
       const gone = mine.slides[i];
-      if (!mine.remove([i])) { this.host.flash("The deck's last slide can't be deleted."); return false; }
+      if (!mine.remove([i])) { this.host.flash("The presentation's last slide can't be deleted."); return false; }
       it.made = gone;
     } else {
       const i = this.where(it.slide!);
@@ -379,7 +379,7 @@ export class SlideComparePane {
     const thumbs = document.createElement('div');
     thumbs.className = 'sc-thumbs';
     const mineAt = c.kind === 'inserted' ? -1 : state === 'open' && it.slide ? this.where(it.slide) : -1;
-    if (state === 'open') thumbs.append(this.thumb(this.mine!, mineAt, 'This deck', true));
+    if (state === 'open') thumbs.append(this.thumb(this.mine!, mineAt, 'This presentation', true));
     thumbs.append(this.thumb(this.theirs!, c.kind === 'deleted' ? -1 : c.theirs, 'Other version'));
     row.append(head, ul, thumbs);
     if (state === 'open') {
@@ -393,7 +393,7 @@ export class SlideComparePane {
       const no = document.createElement('button');
       no.type = 'button';
       no.textContent = 'Reject';
-      no.title = 'Keep this deck as it is';
+      no.title = 'Keep this presentation as is';
       no.addEventListener('click', () => this.decide(it, false));
       bar.append(ok, no);
       row.append(bar);
