@@ -20,6 +20,7 @@ import { checkData, measuredLines, parsePeakLists, type CheckNucleus, type Check
 import { knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
+import { v2000Lines } from '../chem/engine-guard';
 
 export const NMR_SOLVENTS = ['CDCl3', 'DMSO-d6', 'CD3OD', 'C6D6', 'acetone-d6', 'CD2Cl2', 'CD3CN', 'D2O'] as const;
 export type NmrSolvent = (typeof NMR_SOLVENTS)[number];
@@ -154,11 +155,10 @@ export function molfileHeavyAtoms(molblock: string): number[] {
     }
     return out;
   }
-  const n = parseInt(lines[3]?.slice(0, 3) ?? '', 10) || 0;
-  for (let i = 0; i < n; i++) {
-    const el = (lines[4 + i] ?? '').slice(31, 34).trim();
-    if (el !== 'H') out.push(i);
-  }
+  // (only the atom lines the file has, however many atoms its counts line claims)
+  (v2000Lines(lines)?.atoms ?? []).forEach((l, i) => {
+    if (l.slice(31, 34).trim() !== 'H') out.push(i);
+  });
   return out;
 }
 
