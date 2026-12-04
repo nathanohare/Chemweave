@@ -17,7 +17,7 @@
 import { ALL_FIELDS, partText, type FieldDef, type FieldEntry } from './fields';
 import { journalOf } from './journal';
 import { clean as cleanLayout } from './spectra';
-import { compoundName, compoundsOf, fieldKeys, idTableOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
+import { compoundName, compoundsOf, fieldKeys, idTableOf, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import { citationMap, linkCitations, type ImportedReference } from './si-import-refs';
 import type { ImportedCompound, ImportedGP, ImportPlan } from './si-import';
 import type { ImportedCover, ImportedFigure, ImportedSection } from './si-import-text';
@@ -576,9 +576,13 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
   const values = valuesFor(c, citer);
   const added: string[] = [];
   const v = valuesOf(comp);
-  if (c.name && !compoundName(comp)) { v.name = { text: c.name }; added.push('name'); }
+  // (a field the person took off this page on purpose stays off, and its kept value as it was)
+  const removed = new Set(removedFieldsOf(comp).map((e) => e.key));
+  if (c.name && removed.has('name')) kept.push(ALL_FIELDS.get('name')!.label);
+  else if (c.name && !compoundName(comp)) { v.name = { text: c.name }; added.push('name'); }
   for (const [key, value] of Object.entries(values)) {
     const def = ALL_FIELDS.get(key)!;
+    if (removed.has(key)) { kept.push(def.label); continue; }
     // (a value typed in is kept even when its field was taken off the page: removing a field keeps its value)
     // (a field with only some of its boxes typed in is not empty either: the imported value would replace what was typed)
     if (project.fieldFilled(comp, def) || partlyTyped(def, v[key])) { kept.push(def.label); continue; }
@@ -589,7 +593,9 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     added.push(key);
   }
   const proc = ALL_FIELDS.get('procedure')!;
-  if (project.fieldFilled(comp, proc)) {
+  if (removed.has('procedure')) {
+    if (c.procedure || c.gp_sentence) kept.push(proc.label);
+  } else if (project.fieldFilled(comp, proc)) {
     if (c.procedure || c.gp_sentence) kept.push(proc.label);
   } else {
     const linked = !!(c.gp_key && gpIds.has(c.gp_key));
@@ -597,7 +603,7 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     await project.writeCompoundText(comp, 'procedure', citer.cite(procedureText(c, linked)));
     added.push('procedure');
   }
-  if (mode === PRINT_AS_IMPORTED && !project.compoundText(comp, 'si_text').trim()) {
+  if (mode === PRINT_AS_IMPORTED && !removed.has('si_text') && !project.compoundText(comp, 'si_text').trim()) {
     await project.writeCompoundText(comp, 'si_text', citer.cite(c.original));
     added.push('si_text');
   }
