@@ -17,7 +17,7 @@ import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
 import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
-import { atomLabelGraph, labelGraph, NICKNAMES } from './chem/labels';
+import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
@@ -274,6 +274,18 @@ export function isMetalAtom(a: Atom | undefined): boolean {
  * N3), from the system's Kekulé structure (systemKekule, which also says how tautomers are
  * settled). A system with no Kekulé structure gives none an H, as before.
  */
+/**
+ * Whether a ring atom's label graph is a ring carbon that can take one of the ring's double bonds:
+ * an uncharged carbon first, with no double bond inside the label and at most one hydrogen or atom
+ * on it besides its two ring bonds (CH, CMe, CPh, CCl; not CO, CH2 or CMe2).
+ */
+function ringCarbonLabel(g: MiniGraph | null): boolean {
+  const head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.z !== 6 || head.charge) return false;
+  const own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
+  return !own.some((b) => b.order !== 1) && own.length + (head.hCount ?? 0) <= 1;
+}
+
 function ringNH(doc: Doc, start: number): Map<number, boolean> {
   const atoms = [start];
   const seen = new Set(atoms);
@@ -2933,24 +2945,36 @@ export class Doc {
    * on the order its bonds were drawn in; rings of up to 9 (cyclononatetraenide) are found.
    */
   inOddAromaticRing(atomId: number): boolean {
+    return this.oddAromaticRings(atomId).some((ring) => !ring.some((id) => id !== atomId && this.ringDonor(id)));
+  }
+
+  /**
+   * The smallest rings through an atom's 1½ bonds (up to 9 atoms) that have an odd number of atoms
+   * and only 1½ bonds round them: a cyclopentadienide's or pyrrole's ring, not indane's saturated one.
+   */
+  oddAromaticRings(atomId: number): number[][] {
+    const out: number[][] = [];
     for (const bid of this.adj.get(atomId) ?? []) {
       if (this.bonds.get(bid)!.order !== 1.5) continue;
       const ring = this.ringThroughBond(bid, 9);
-      if (ring && ring.length % 2 === 1 && !ring.some((id) => id !== atomId && this.ringDonor(id))) return true;
+      if (ring && ring.length % 2 === 1 && this.allAromatic(ring)) out.push(ring);
     }
-    return false;
+    return out;
+  }
+
+  /** Whether every bond round a ring (atom ids in order) is a 1½ bond: an aromatic ring, not indane's saturated one. */
+  private allAromatic(ring: number[]): boolean {
+    return ring.every((id, k) => this.bondBetween(id, ring[(k + 1) % ring.length])?.order === 1.5);
   }
 
   /** Whether a ring atom can give an aromatic ring two π electrons or an empty orbital (see inOddAromaticRing). */
   private ringDonor(id: number): boolean {
     const a = this.atoms.get(id);
     if (!a) return false;
-    // (a label stands for its first atom here: a ring carbon labeled CMe or CH is a carbon, as drawn
-    // without its label; a labeled N, O or B, or a label that can't be read, brings a pair or orbital)
-    if (a.label) {
-      const head = atomLabelGraph(a, 1)?.atoms[0];
-      return !head || head.dummy || head.z !== 6 || !!head.charge || !!a.charge;
-    }
+    // (a label stands for its first atom here: a ring carbon labeled CH, CMe or CPh, with room for a
+    // ring double bond, is a carbon as drawn without its label; CO, CH2 or CMe2 has none and, like a
+    // labeled N, O or B or a label that can't be read, brings the pair or orbital instead)
+    if (a.label) return a.charge !== 0 || !ringCarbonLabel(atomLabelGraph(a, 1));
     if (a.charge || a.z === 5) return true;
     if (AROMATIC_CHALCOGENS.has(a.z)) return true;
     return (a.z === 7 || a.z === 15) && this.countedBonds(id).length >= 3;

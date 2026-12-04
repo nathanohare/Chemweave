@@ -1,2 +1,2 @@
-Fixed: Canvas: a ring nitrogen labeled NH in an aromatic ring drawn with a circle, as in pyrrole, no longer warns that it has too many bonds.
+Fixed: Canvas: a ring nitrogen labeled NH in an aromatic ring drawn with 1½ bonds, as in pyrrole, no longer warns that it has too many bonds.
 Fixed: Canvas: a charged carbon in an aromatic ring keeps its hydrogen when another ring carbon carries a label such as CMe, in a nine-membered ring (cyclononatetraenide), and when the charge is on a carbon shared by two rings, whatever order the bonds were drawn in.

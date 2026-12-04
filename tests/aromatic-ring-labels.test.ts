@@ -6,8 +6,12 @@
 //   (methylcyclopentadienide, C6H7⁻) the charged carbon still has its H.
 // - Cyclononatetraenide is C9H9⁻, a planar aromatic ring of nine CH (T. J. Katz and P. J. Garratt,
 //   J. Am. Chem. Soc. 1963, 85, 2852): every carbon has one H, the charged one too.
-// - Indenide is C9H7⁻; drawn with its charge on a fusion carbon, that carbon has three ring bonds
-//   and no H, and the charge doesn't make it over its valence whichever order its bonds were drawn in.
+// - Indenide is indene (C9H8, PubChem CID 7219) less a proton, C9H7⁻; drawn with its charge on a
+//   fusion carbon, that carbon has three ring bonds and no H, and the charge doesn't make it over its
+//   valence whichever order its bonds were drawn in.
+// - Pyridinium (C5H5NH⁺) and pyrylium (C5H5O⁺) carry their charge; N-methylpyrrole is deprotonated
+//   at C2 to a 2-pyrrolyl anion with no H there (J. A. Joule and K. Mills, Heterocyclic Chemistry,
+//   5th ed., Wiley, 2010: pyridinium and pyrylium salts; lithiation of N-substituted pyrroles).
 
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
@@ -35,6 +39,14 @@ describe('a labeled N in an aromatic ring (chemweavecoordinators #662)', () => {
     const { doc, ids } = ring(5, (k) => (k === 0 ? [7, { label: 'NH' }] : [6, {}]));
     expect(atomWarnings(doc, doc.atoms.get(ids[0])!).filter((w) => /bonds/.test(w))).toEqual([]);
   });
+
+  it('in a six-membered ring an NH or O label still needs its charge', () => {
+    // pyridinium is C5H5NH⁺ and pyrylium C5H5O⁺ (Joule and Mills, above): uncharged, they are over their valence
+    for (const label of ['NH', 'O']) {
+      const { doc, ids } = ring(6, (k) => (k === 0 ? [label === 'O' ? 8 : 7, { label }] : [6, {}]));
+      expect(atomWarnings(doc, doc.atoms.get(ids[0])!).some((w) => /bonds/.test(w))).toBe(true);
+    }
+  });
 });
 
 describe('charged carbons in odd aromatic rings (chemweavecoordinators #662)', () => {
@@ -47,6 +59,31 @@ describe('charged carbons in odd aromatic rings (chemweavecoordinators #662)', (
     // (an N-methylpyrrole ring with a C⁻ on it: a 2-pyrrolyl anion, its charged carbon with no H)
     const { doc, ids } = ring(5, (k) => (k === 0 ? [6, { charge: -1 }] : k === 1 ? [7, { label: 'NMe' }] : [6, {}]));
     expect(hOf(doc, ids[0])).toBe(0);
+  });
+
+  it('a ring carbon labeled CO or CH2 has no room for a ring double bond: the charged carbon takes one', () => {
+    // (cyclopentadienone's enolate-like anion C5H3O⁻ drawn with a CO label: its only Kekulé structure
+    // has C=O outside the ring, the C⁻ in a ring double bond and no H on it)
+    for (const label of ['CO', 'CH2']) {
+      const { doc, ids } = ring(5, (k) => (k === 0 ? [6, { charge: -1 }] : k === 1 ? [6, { label }] : [6, {}]));
+      expect(hOf(doc, ids[0])).toBe(0);
+    }
+  });
+
+  it('a ring of 1½ bonds fused to a saturated ring is not an odd aromatic ring', () => {
+    // indane's five-membered ring has two CH2: only its benzene ring is aromatic
+    const doc = new Doc();
+    const c = doc.edit('build', () => {
+      const at = (x: number, y: number, charge = 0) => doc.addAtom(x, y, 6, charge ? { charge } : {}).id;
+      const c3a = at(100, 100), c7a = at(100, 70);
+      const six = [at(74, 115), at(48, 100), at(48, 70), at(74, 55)];
+      const ch2 = [at(128, 61), at(146, 85), at(128, 109)];
+      doc.addBond(c3a, c7a, 1.5);
+      doc.addBond(c3a, six[0], 1.5); for (let k = 0; k < 3; k++) doc.addBond(six[k], six[k + 1], 1.5); doc.addBond(six[3], c7a, 1.5);
+      doc.addBond(c7a, ch2[0], 1); doc.addBond(ch2[0], ch2[1], 1); doc.addBond(ch2[1], ch2[2], 1); doc.addBond(ch2[2], c3a, 1);
+      return c3a;
+    });
+    expect(doc.inOddAromaticRing(c)).toBe(false);
   });
 
   it('cyclononatetraenide keeps one H on its charged carbon', () => {
