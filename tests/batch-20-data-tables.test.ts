@@ -77,4 +77,14 @@ describe('data tables that don\'t read each other', () => {
     expect([s.value(3, 2), s.value(4, 2), s.value(3, 7), s.value(4, 7)]).toEqual([3, 5, 3, 6]);
     expect(tries).toHaveBeenCalledTimes(4);
   });
+  it('give a table that reads its own results the same answer however many other tables there are', () => {
+    // C3 = B1+SUM(C4:C5) reads its own results: tried once, against the blank results, C4 is 1
+    const own = (extra: number) => {
+      const { wb, s } = book({ B1: '1', C3: '=B1+SUM(C4:C5)', B4: '1', B5: '2', F1: '1', H3: '=F1*3', G4: '1', G5: '2' });
+      const others = Array.from({ length: extra }, (): DataTable => ({ id: newDataTableId(), ref: { r1: 3, c1: 7, r2: 4, c2: 7 }, colInput: '=$F$1' }));
+      wb.edit('table', () => s.setDataTables([...others, first()]));
+      return s.value(3, 2);
+    };
+    expect([own(0), own(1), own(3)]).toEqual([1, 1, 1]);
+  });
 });
