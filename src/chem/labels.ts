@@ -1165,8 +1165,8 @@ export function sameGroupGraph(a: MiniGraph, b: MiniGraph, attachment?: number, 
 }
 
 /**
- * Pairs of nickname SMILES already compared (sameNicknameSmiles), as "a NUL b": a file names the
- * same group on every atom that carries it, and a large group takes a while to compare.
+ * Cache comparisons for nicknames repeated on many atoms. A length prefix separates the SMILES
+ * even when either contains a NUL. Keep argument order because the graph search is bounded.
  */
 const SAME_NICKNAME = new Map<string, boolean>();
 let nicknameKeyChars = 0;
@@ -1174,7 +1174,7 @@ let nicknameKeyChars = 0;
 /** Nickname SMILES are rooted at their first atom, where they bond to the drawing. */
 function sameNicknameSmiles(a: string, b: string): boolean {
   if (a === b) return true;
-  const key = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
+  const key = `${a.length}:${a}${b}`;
   let same = SAME_NICKNAME.get(key);
   if (same === undefined) {
     same = compareNicknameSmiles(a, b);
