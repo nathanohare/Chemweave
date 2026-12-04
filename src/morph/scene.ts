@@ -10,6 +10,7 @@
 
 import type { Atom, Bond, BondDisplay, DoublePos, Doc } from '../model';
 import { labelSpec, type GlyphRun } from '../chem/labels';
+import { kindOf } from './kind';
 import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { isCircleRing } from '../chem/aromatic';
@@ -54,8 +55,10 @@ export interface MNode {
   frag: string;
   /** ChemDraw's AtomID from the file, for mapping files shared with the Python cdxmorph. */
   num?: string;
-  /** The element as its atomic number ("6"), for pairing two drawings of one molecule. */
+  /** The element as its atomic number ("6"), with its isotope ("8^18"), or a group label ("group:…"), for pairing (atomKind in kind.ts). */
   el: string;
+  /** For a group label, the element and mass of the atom its bonds meet ("8^18" for an ¹⁸OMe), so an isotope on a label is held to as on an atom. */
+  at?: string;
   /** A 3-D position (a pose ChemDraw built from a crystal file): x and y are where it is drawn. */
   xyz?: [number, number, number];
   /** ChemDraw's own atom number on such a pose (AtomNumber), which survives a change of pose. */
@@ -308,7 +311,9 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const w = r.measure(text, size);
     charge = { value: a.charge, glyph: { text, dx: away.x * size * 0.8 - w / 2, dy: away.y * size * 0.8 + size * 0.35, size }, color };
   }
-  const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: String(a.z) };
+  const kind = kindOf(a);
+  const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key };
+  if (kind.attach) out.at = kind.attach;
   if (a.xyz) out.xyz = a.xyz;
   return out;
 }

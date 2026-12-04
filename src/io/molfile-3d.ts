@@ -5,26 +5,32 @@
 // (src/cli/ops.ts) and the app (opening a molfile or SD file, pasting one, Batch Convert, a
 // molfile typed into a structure cell) do the same.
 
+import { joinV3000 } from '../chem/engine-guard';
+
 /** The atoms' z values and whether the bonds carry wedges, as a molfile gives them. */
 function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean } {
-  const lines = mol.replace(/\r\n?/g, '\n').split('\n');
+  const lines = mol.split(/\r\n?|\n/);
   // (the header's second line: columns 21-22 are the dimensional code, "2D" or "3D"; CTfile Formats, header block)
   const header3D = (lines[1] ?? '').slice(20, 22) === '3D';
   const zs: number[] = [];
   let wedged = false;
   if (/V3000/.test(lines[3] ?? '')) {
     let part = '';
-    for (let i = 4; i < lines.length; i++) {
-      const l = lines[i];
+    // (a V3000 line ending in "-" goes on in the next "M  V30" line; the atoms end at M  END)
+    for (const l of joinV3000(lines.slice(4))) {
       if (l.startsWith('M  END')) break;
       const f = l.trim().split(/\s+/);
       if (f[0] !== 'M' || f[1] !== 'V30') continue;
       if (f[2] === 'BEGIN' || f[2] === 'END') { part = f[2] === 'BEGIN' ? f[3] : ''; continue; }
       if (part === 'ATOM' && /^\d+$/.test(f[2]) && f.length > 6) zs.push(Number(f[6]));
-      if (part === 'BOND' && /\bCFG=[123]\b/.test(l)) wedged = true;
+      // (CFG=1 and 3 are wedges; CFG=2 is a wavy single bond, but on a double bond the crossed "either"
+      // bond, V2000's stereo 3, which says nothing about the atoms' depth)
+      if (part === 'BOND' && (/\bCFG=[13]\b/.test(l) || (/\bCFG=2\b/.test(l) && f[3] === '1'))) wedged = true;
     }
   } else {
-    const na = Number(lines[3]?.slice(0, 3)), nb = Number(lines[3]?.slice(3, 6));
+    // (the counts are whole numbers in three columns, and there can't be more rows than lines)
+    const count = (t: string | undefined) => (/^\s*\d+\s*$/.test(t ?? '') ? Number(t) : 0);
+    const na = Math.min(count(lines[3]?.slice(0, 3)), lines.length), nb = Math.min(count(lines[3]?.slice(3, 6)), lines.length);
     for (let i = 0; i < na; i++) zs.push(Number(lines[4 + i]?.slice(20, 30)));
     for (let i = 0; i < nb; i++) if (/^[146]$/.test((lines[4 + na + i] ?? '').slice(9, 12).trim())) wedged = true;
   }
@@ -79,6 +85,8 @@ export interface Flattened { molblock: string; flattened: boolean; failed: boole
  * fields after M  END are kept.
  */
 export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs = false): Promise<Flattened> {
+  // (old Mac line ends, CR alone, as every other line end: the engine reads only LF and CR LF)
+  if (/\r(?!\n)/.test(molblock)) molblock = molblock.replace(/\r\n?/g, '\n');
   if (!is3D(molblock)) return { molblock, flattened: false, failed: false };
   const end = recordEnd(molblock);
   const head = end < 0 ? molblock : molblock.slice(0, end);
@@ -125,6 +133,8 @@ export function sdRecords(text: string): string[] {
  */
 export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (molblock: string) => Promise<Flattened>): Promise<{ text: string; flattened: number; failed: number }> {
   let flattened = 0, failed = 0;
+  // (old Mac line ends, CR alone, and Windows ones read as any other)
+  text = text.replace(/\r\n?/g, '\n');
   const one = async (record: string) => {
     const end = recordEnd(record);
     if (end < 0) return record;
