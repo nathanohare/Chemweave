@@ -61,9 +61,10 @@ interface Box {
 }
 
 /** A labeled number box with an optional unit picker and optional status tag. */
-function box(label: string, units?: Unit[] | string, title?: string, withTag = false, short?: string): Box {
+function box(label: string, units?: Unit[] | string, title?: string, withTag = false, short?: string, htmlLabel?: string): Box {
   const row = el('label', 'ask-row calc-row');
-  const name = el('span', 'calc-name', label);
+  const name = el('span', 'calc-name', htmlLabel ? undefined : label);
+  if (htmlLabel) name.innerHTML = htmlLabel;
   if (short) name.dataset.short = short;
   if (title) row.title = title;
   const input = el('input');
@@ -789,7 +790,7 @@ export class LabCalculatorPane {
     const sGroup = el('div', 'calc-sec calc-sol-list');
     sGroup.append(sConc.row, sVol.row, sMw.row, sPurity.row);
     const sOut = el('div', 'calc-result-card calc-results');
-    addInfo(sMass.row.querySelector('span'), 'Dissolve, then make up to the volume in a volumetric flask.');
+    addInfo(sMass.row.querySelector('span'), 'Dissolve, then dilute to volume in a volumetric flask.');
     const sSub = el('div', 'calc-result-sub muted');
     sSub.hidden = true;
     sOut.append(sMass.row, sSub);
@@ -844,10 +845,10 @@ export class LabCalculatorPane {
     }
     dlGuidedTop.append(dlGuidedHead, dlSeg);
 
-    const c1 = box('Stock concentration (c₁)', CONC, undefined, true, 'c₁');
-    const v1 = box('Stock volume (V₁)', VOL, undefined, true, 'V₁');
-    const c2 = box('Final concentration (c₂)', CONC, undefined, true, 'c₂');
-    const v2 = box('Final volume (V₂)', VOL, undefined, true, 'V₂');
+    const c1 = box('Stock concentration (c₁)', CONC, undefined, true, 'c₁', 'Stock concentration (<i>c</i><sub>1</sub>)');
+    const v1 = box('Stock volume (V₁)', VOL, undefined, true, 'V₁', 'Stock volume (<i>V</i><sub>1</sub>)');
+    const c2 = box('Final concentration (c₂)', CONC, undefined, true, 'c₂', 'Final concentration (<i>c</i><sub>2</sub>)');
+    const v2 = box('Final volume (V₂)', VOL, undefined, true, 'V₂', 'Final volume (<i>V</i><sub>2</sub>)');
     addInfo(c1.row.querySelector('span'), 'Leave one box empty and it is calculated (c₁V₁ = c₂V₂).');
 
     const dStockCard = el('div', 'calc-dl-col');

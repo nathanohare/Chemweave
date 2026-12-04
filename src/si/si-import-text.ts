@@ -371,7 +371,7 @@ export function outline(plan: ImportPlan, bodySize: number): void {
       if (!h && !texts.some((p) => paraText(p) || p.objects.length)) return;
       const general = !generalDone && !!h && n <= 3 && !!match(GENERAL, name);
       generalDone = generalDone || general;
-      const s = make(general ? 'general' : 'text', name || 'Other text', { heading: h ? paraText(h) : '', note: general ? "Goes to the front matter's General Information page." : '' });
+      const s = make(general ? 'general' : 'text', name || 'Other text', { heading: h ? paraText(h) : '', note: general ? 'Added to the General Information text block on the project page.' : '' });
       [s.text, s.figures] = builder.text(its, 1);
       return;
     }

@@ -34,7 +34,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
       <div class="plate-body dlg-hero-body">
         <canvas class="plate-preview hero-preview-canvas" aria-label="Preview" role="img"></canvas>
         <div class="plate-data">
-          <div class="plate-table-wrap"><table class="plate-table plate-spots"><thead><tr><th>Lane</th>${tlc ? '<th class="plate-rf">Rf</th>' : '<th class="plate-rf">Size</th>'}<th>Description</th><th></th></tr></thead><tbody></tbody></table></div>
+          <div class="plate-table-wrap"><table class="plate-table plate-spots"><thead><tr><th>Lane</th>${tlc ? '<th class="plate-rf"><i>R</i><sub>f</sub></th>' : '<th class="plate-rf">Size</th>'}<th>Description</th><th></th></tr></thead><tbody></tbody></table></div>
           <p class="plate-rows"><button type="button" data-act="lane">+ Lane</button>${tlc ? ' <button type="button" data-act="co" title="A lane with every spot of the lanes either side of it, as a co-spot shows">+ Co-Spot Lane</button>' : ` <label class="plate-ladder">Marker <select name="ladder"><option value="">Add a marker lane…</option>${LADDERS.map((l) => `<option value="${l.id}">${l.name}</option>`).join('')}</select></label>`}</p>
           <p class="muted small plate-help">${tlc
             ? 'Each spot\'s Rf, from 0 (the start line) to 1 (the solvent front). + Spot adds one to the lane. On the canvas, drag a spot up or down to change its Rf.'
@@ -43,7 +43,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
         </div>
       </div>
       <div class="dlg-periph-opts">
-        ${tlc ? '<label class="ask-row ask-check"><input name="rf" type="checkbox" /><span>Write the Rf values</span></label><label class="ask-row ask-check"><input name="lines" type="checkbox" /><span>Start and solvent-front lines</span></label>' : '<label class="ask-row ask-check"><input name="sizes" type="checkbox" /><span>Write the marker sizes</span></label>'}
+        ${tlc ? '<label class="ask-row ask-check"><input name="rf" type="checkbox" /><span>Show <i>R</i><sub>f</sub> values</span></label><label class="ask-row ask-check"><input name="lines" type="checkbox" /><span>Start and solvent-front lines</span></label>' : '<label class="ask-row ask-check"><input name="sizes" type="checkbox" /><span>Show marker sizes</span></label>'}
         <label class="ask-row ask-check"><input name="labels" type="checkbox" /><span>Lane names</span></label>
         ${tlc ? '<label class="ask-row ask-check"><input name="locked" type="checkbox" /><span class="plate-lock">Lock spots</span></label>' : ''}
       </div>

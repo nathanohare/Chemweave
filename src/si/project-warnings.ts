@@ -139,10 +139,10 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
         figures ??= await p.ownerFigures(o.section ?? 'general');
         const file = text(dict(figures[obj.id]).file);
         if (!file || !(await p.folder.exists(join(o.folder, file)))) {
-          out.push(pw('object', `${o.name}: a figure's picture is missing, so the figure is left out of the SI. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
+          out.push(pw('object', `${o.name}: a figure's picture is missing, so the figure is omitted from the SI. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
         }
       } else if (obj.kind === 'table' && !(await p.folder.exists(join(o.folder, 'tables', `${safeFilename(obj.id)}.json`)))) {
-        out.push(pw('object', `${o.name}: a table's file is missing, so the table is left out of the SI. Restore it from the Trash if it was removed.`, place));
+        out.push(pw('object', `${o.name}: a table's file is missing, so the table is omitted from the SI. Restore it from the Trash if it was removed.`, place));
       }
     }
   }
@@ -250,7 +250,7 @@ async function xrayProblems(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
   for (const s of [...p.sections.filter((x) => x.type === 'xray'), ...[...p.anchored.values()].flat()]) {
     const error = await xrayError(p, s);
-    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${error} It is left out of the SI until it can be drawn.`, ['section', s.id]));
+    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${error} It is omitted from the SI until it can be drawn.`, ['section', s.id]));
   }
   return out;
 }
@@ -300,7 +300,7 @@ export async function projectWarnings(p: SiProject, labels?: SiLabels): Promise<
     if (!gone.length && !missing.length) continue;
     const target = textPlace(p, t);
     for (const id of gone) out.push(pw('mention', `${t.where}: ` + goneText(p, id), target));
-    for (let i = 0; i < missing.length; i++) out.push(pw('citation', `${t.where}: cites a reference that is no longer in the References list; it will be left out of the SI.`, target));
+    for (let i = 0; i < missing.length; i++) out.push(pw('citation', `${t.where}: cites a reference that is no longer in the References list; it will be omitted from the SI.`, target));
   }
   out.push(...(await missingObjects(p)));
   out.push(...(await undrawnPdfs(p)));

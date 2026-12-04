@@ -117,8 +117,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       <div class="np-page" data-page="proj">
       <div class="dlg-periph-bar np-periph-bar">
         <label class="ask-row"><span>Conformation</span><select name="source"><option value="stable">Most stable (conformer search)</option><option value="drawn">As drawn (wedges)</option></select></label>
-        <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="xtb">GFN2-xTB (your xtb)</option></select></label>
-        <label class="ask-row np-turn"><span>Turn</span><input name="turn" type="range" min="-180" max="180" step="5" aria-label="Turn the back atom" /><output class="muted"></output></label>
+        <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="xtb">GFN2-xTB (local xtb)</option></select></label>
+        <label class="ask-row np-turn"><span>Rotate</span><input name="turn" type="range" min="-180" max="180" step="5" aria-label="Rotate the back atom" /><output class="muted"></output></label>
         <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
       </div>
       <div class="np-views" role="radiogroup" aria-label="Draw as">
@@ -140,13 +140,13 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
         <label title="On the sawhorse, a wedge and a hashed wedge on each atom show which groups point toward and away from you."><input name="wedges" type="checkbox" /> Wedges</label>
         <label title="Show (R) or (S) beside each stereocenter on the Newman and sawhorse projections."><input name="rs" type="checkbox" /> R/S Labels</label>
         <label title="Mark the viewing direction on the structure with an eye and a dotted arrow."><input name="mark" type="checkbox" /> Viewing Mark</label>
-        <label title="Draw the projection again whenever its structure changes."><input name="linked" type="checkbox" /> Linked</label>
+        <label title="Update the projection automatically whenever its structure changes."><input name="linked" type="checkbox" /> Linked</label>
       </div>
       </div>
       ${offer ? '<div class="np-page" data-page="chart" hidden></div>' : ''}
       <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">${editing ? 'Redraw' : 'Insert'}</button></p>`;
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
-    addInfo(form.querySelector('h2'), `${editing ? 'Select the Newman projection or the sawhorse, then click Redraw.' : 'Drag the Newman projection or the sawhorse onto the canvas, or select one and click Insert, then click where it should go.'} The eye on the sawhorse shows which end you are looking from. Groups are colored by size on each atom (largest, middle, smallest by A-value): change this in Settings ▸ Newman Projections.`);
+    addInfo(form.querySelector('h2'), `${editing ? 'Select the Newman projection or the sawhorse, then click Redraw.' : 'Drag the Newman projection or the sawhorse onto the canvas, or select one and click Insert, then click on the canvas to place it.'} The eye on the sawhorse shows which end you are looking from. Groups are colored by size on each atom (largest, middle, smallest by A-value): change this in Settings ▸ Newman Projections.`);
     const listInfo = infoIcon('Conformers looking down this bond, most stable first. Tab in a preview: next conformer. Shift+Tab: previous.');
     $<HTMLElement>('.np-th-torsion').append(' ', listInfo);
     const views = [...form.querySelectorAll<HTMLElement>('.np-view')];

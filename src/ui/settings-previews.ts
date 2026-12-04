@@ -354,7 +354,7 @@ export function navigationPreview(o: Pick<OrientPrefs, 'dotGrid' | 'gridSpacing'
   wrap.append(canvas);
   const p = document.createElement('p');
   p.className = 'muted sw-cap';
-  p.textContent = 'At 50 % zoom; the dots spread out as you zoom out.';
+  p.textContent = 'At 50% zoom; dots spread out as you zoom out.';
   wrap.append(p);
   return wrap;
 }

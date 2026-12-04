@@ -102,7 +102,7 @@ const HL_SHAPES: Opt<HighlightShape>[] = [['round', 'Round (discs and bands)'], 
 const HL_ENDS: Opt<HighlightEnds>[] = [['round', 'Round'], ['square', 'Square'], ['pointed', 'Pointed']];
 const HL_FILLS: Opt<HighlightFill>[] = [['solid', 'One color'], ['linear', 'Gradient across'], ['edge', 'Gradient (bonds to edge)'], ['none', 'None (outline or texture only)']];
 const HL_LINES: Opt<HighlightLine>[] = [['none', 'None'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']];
-const HL_SOFT_SIDES: Opt<HighlightSoftSide>[] = [['outer', 'At the outer edge'], ['inner', 'Inside (along the middle)'], ['both', 'Both (half each)']];
+const HL_SOFT_SIDES: Opt<HighlightSoftSide>[] = [['outer', 'At the outer edge'], ['inner', 'Inside (along the center)'], ['both', 'Both (half each)']];
 const SHADOW_DIRS: Opt<string>[] = [['45', 'Down and right'], ['90', 'Down'], ['135', 'Down and left'], ['0', 'Right'], ['180', 'Left'], ['-45', 'Up and right'], ['-90', 'Up'], ['-135', 'Up and left']];
 /** The Style panel's folding groups that are open. */
 const OPEN_GROUPS = new Set<string>();
@@ -117,7 +117,7 @@ const LABEL_ALIGNS: Opt<LabelAlign>[] = [['auto', 'Auto (away from the bonds)'],
 
 type Fill = 'none' | 'solid' | 'faded' | 'shaded' | 'gradient';
 const FILLS: Opt<Fill>[] = [['none', 'None'], ['solid', 'Solid color'], ['faded', 'Faded (light tint)'], ['shaded', 'Shaded (light to dark)'], ['gradient', 'Gradient (two colors)']];
-const GRAD_DIRS: Opt<string>[] = [['90', 'Top to bottom'], ['270', 'Bottom to top'], ['0', 'Left to right'], ['180', 'Right to left'], ['45', 'Diagonal, top left to bottom right'], ['-45', 'Diagonal, bottom left to top right'], ['radial', 'Out from the middle']];
+const GRAD_DIRS: Opt<string>[] = [['90', 'Top to bottom'], ['270', 'Bottom to top'], ['0', 'Left to right'], ['180', 'Right to left'], ['45', 'Diagonal, top left to bottom right'], ['-45', 'Diagonal, bottom left to top right'], ['radial', 'Out from the center']];
 const PATTERN_OPTS: Opt<string>[] = [['none', 'None'], ...PATTERNS];
 /** The patterns shown as swatches (one Dots: its density is a setting of its own). */
 const PATTERN_PICKS: Opt<string>[] = [['none', 'None'], ...PATTERN_CHOICES];
@@ -268,7 +268,7 @@ export class StylePanel {
     if (empty) {
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = 'Select something to change how it looks.';
+      p.textContent = 'Select an object to change its style.';
       this.body.append(p);
     }
     if (atom) this.atomControls(atom);
@@ -364,7 +364,7 @@ export class StylePanel {
     }
     if (r.from || r.to) {
       const loose = (_a: Arrow) => ({ from: undefined, to: undefined } as Partial<Arrow>);
-      this.note('Stuck to shapes: it follows them when they move.');
+      this.note('Attached to shapes: it follows them when they move.');
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = 'Detach from Shapes';
@@ -373,7 +373,7 @@ export class StylePanel {
       this.body.append(b);
     }
     if (r.pin) {
-      this.note('Stuck to the structure: it follows it when it moves.');
+      this.note('Attached to the structure: it follows it when it moves.');
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = 'Detach from Structure';
@@ -469,7 +469,7 @@ export class StylePanel {
         const tip = side === 'results'
           ? 'The line under the text below the arrow, for yield, ee or dr. It has its own font, size, alignment and gap in Drawing Style.'
           : `Text ${side} the arrow.`;
-        this.row(label, box, `${tip} Enter applies; Shift+Enter adds a line. Formulas are subscripted automatically (H2O, Pd(PPh3)4); select the text in the drawing for other formatting. A numbered list of steps lines up on the left unless you choose an alignment.`);
+        this.row(label, box, `${tip} Enter applies; Shift+Enter adds a line. Formulas are subscripted automatically (H2O → H₂O, Pd(PPh3)4 → Pd(PPh₃)₄); select the text in the drawing for other formatting. A numbered list of steps aligns left unless you choose an alignment.`);
       }
     }
     const names: [Role, string, string][] = [
@@ -490,11 +490,11 @@ export class StylePanel {
       list.append(b);
     }
     this.body.appendChild(list);
-    this.note(r.step?.manual ? 'Chosen by hand.' : r.step ? 'Kept with the arrow (from the file, or when it was last tidied).' : 'Determined from object positions.');
+    this.note(r.step?.manual ? 'Assigned manually.' : r.step ? 'Saved with the arrow (from the file, or when last cleaned up).' : 'Determined from object positions.');
     if (hooks.others()) {
       const opts: Opt<string>[] = [['', 'Choose…'], ['reactants', 'Starting materials'], ['products', 'Products'], ['above', 'Above the arrow'], ['below', 'Below the arrow'], ['results', 'Results'], ['none', 'Not part of this step']];
       this.select('Set Selection As', opts, '', (v) => { if (v) hooks.setRole(r.id, v as Role | 'results' | 'none'); },);
-    } else this.help('To change a role by hand, select the arrow and the things with Shift, then choose what they are here.');
+    } else this.help('To change a role manually, select the arrow and objects with Shift, then assign their role here.');
     const buttons = document.createElement('div');
     buttons.className = 'style-buttons';
     const button = (text: string, title: string, on: () => void) => {
@@ -507,7 +507,7 @@ export class StylePanel {
     };
     button('Clean Up Reaction', 'Space this step evenly: starting materials and products in line with the arrow, conditions centered on it (Ctrl+Shift+R)', () => hooks.cleanUp());
     button('Arrange…', 'Lay the scheme out as a line, rows, a snake, down the page, a catalytic cycle or a branching tree', () => hooks.arrange());
-    if (r.step) button('Reset to Automatic', 'Forget the kept roles and calculate them from where things sit', () => hooks.reset(r.id));
+    if (r.step) button('Reset to Automatic', 'Clear the saved roles and calculate them from object positions', () => hooks.reset(r.id));
     this.body.appendChild(buttons);
   }
 
@@ -628,7 +628,7 @@ export class StylePanel {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = mate === 'select' ? 'Select Partner' : 'Deselect Partner';
-      btn.title = mate === 'select' ? 'Select the other bracket of the pair too' : 'Leave only this bracket selected, to change or move it on its own';
+      btn.title = mate === 'select' ? 'Select the other bracket of the pair too' : 'Leave only this bracket selected to edit or move it independently';
       btn.addEventListener('click', () => this.bracketPartner?.toggle());
       row.append(btn);
       this.body.append(row);
@@ -764,7 +764,7 @@ export class StylePanel {
       this.select('Left', opts, sides.left, (v) => set(setSides(mo, { left: v })), group);
       this.select('Right', opts, sides.right, (v) => set(setSides(mo, { right: v })), group);
     }
-    this.help(`${molecule ? 'The central atom\'s valence orbitals are on the left and the outer atoms\' group orbitals, named by their symmetry, on the right. ' : ''}Drag a level up or down. Click a level to add an electron (a full level empties). Double-click a name to change it; right-click to add or delete a level. Custom lets ${molecule ? 'the' : 'a side\'s'} levels be set by hand.`);
+    this.help(`${molecule ? 'The central atom\'s valence orbitals are on the left and the outer atoms\' group orbitals, named by their symmetry, on the right. ' : ''}Drag a level up or down. Click a level to add an electron (a full level empties). Double-click a name to change it; right-click to add or delete a level. Custom lets you set ${molecule ? 'the' : 'a side\'s'} levels manually.`);
     const A = MO_ATOMS.find((a) => a.id === sides.left), B = MO_ATOMS.find((a) => a.id === sides.right);
     if (!molecule && A && B && !A.orbital && !B.orbital && A.orbitals.length > 1 && B.orbitals.length > 1) {
       this.check('π Below σ', sides.mixing, (v) => set(setSides(mo, { mixing: v })), 'With s–p mixing the π orbitals lie below σ in the p set, as in B₂, C₂ and N₂. Without it σ is lower, as in O₂ and F₂.');
@@ -896,7 +896,7 @@ export class StylePanel {
       }
       this.body.appendChild(row);
       const look = document.createElement('h3');
-      look.textContent = 'Look';
+      look.textContent = 'Style';
       this.body.appendChild(look);
     }
   }
@@ -934,12 +934,12 @@ export class StylePanel {
       if (inp) {
         inp.classList.add('unread');
         inp.setAttribute('aria-invalid', 'true');
-        inp.title = 'Not read as a d-block ion with 0 to 10 d electrons, so d Electrons was left as it was';
+        inp.title = 'Not recognized as a d-block ion with 0 to 10 d electrons, so d Electrons was left unchanged';
       }
     }
     const counts: Opt<string>[] = Array.from({ length: 11 }, (_, k): Opt<string> => [String(k), `d${supText(`^{${k}}`)}`]);
     this.select('d Electrons', counts, String(ds.d), (v) => change({ d: Number(v) }));
-    this.tipOnLast('Set automatically from the metal ion; choose another count to change it by hand.');
+    this.tipOnLast('Set automatically from the metal ion; choose another count to override it manually.');
     // high or low spin: two buttons, disabled with the reason where both fill the levels alike
     const split = splitLevels(mo);
     const matters = spinMatters(split, ds.d);
@@ -977,7 +977,7 @@ export class StylePanel {
     value('Configuration', r.config || '–');
     value('Unpaired Electrons', String(r.unpaired));
     if (r.lfse !== null) value('LFSE', lfseMarkup(r.lfse, ds.label || 'Δ'), 'Ligand field stabilization energy: the d electrons\' energy compared with the same electrons in five orbitals at their average energy, from the electrons drawn. Pairing energy is not included.');
-    value('Spin-Only Moment', `${r.moment.toFixed(2)} μ_{B}`, 'μ = √(n(n + 2)) μB for n unpaired electrons, leaving out any orbital contribution.');
+    value('Spin-Only Moment', `${r.moment.toFixed(2)} μ_{B}`, 'μ = √(n(n + 2)) μB for n unpaired electrons, omitting any orbital contribution.');
     this.moLevelRows(sh, mo, (l, into, first) => { if (!l.label.trim()) into.append(first ? 'A level with no name' : 'a level with no name'); else richInto(mo, l.label, into); });
     this.check('Energy Axis', mo.axis, (v) => set({ ...mo, axis: v }));
     this.check('Splitting Arrow', ds.arrow, (v) => change({ arrow: v }));
@@ -990,7 +990,7 @@ export class StylePanel {
     const reset = document.createElement('button');
     reset.type = 'button';
     reset.textContent = 'Reset Levels';
-    reset.title = 'Put the split levels back at the geometry\'s heights, names and number, filled again; the ion, d Electrons and spin stay';
+    reset.title = 'Reset the split levels to the geometry\'s default heights, names, count and electron filling; the ion, d Electrons and spin remain unchanged';
     reset.addEventListener('click', () => set(resetDSplitLevels(mo)));
     const edit = document.createElement('button');
     edit.type = 'button';
@@ -1047,13 +1047,13 @@ export class StylePanel {
     const set = (patch: Partial<PlateData>) => this.plate?.restyle(sh.id, patch);
     if (tlc) this.select('Stain', TLC_LOOKS.map((l) => [l.id, l.name]), d.look, (v) => set({ look: v }));
     else this.select('Dye', GEL_LOOKS.map((l) => [l.id, l.name]), d.look, (v) => set({ look: v }));
-    if (tlc) this.check('Write the Rf values', d.rf, (v) => set({ rf: v }));
+    if (tlc) this.check('Show <i>R</i><sub>f</sub> values', d.rf, (v) => set({ rf: v }), undefined, true);
     if (tlc) this.check('Start and solvent-front lines', d.lines, (v) => set({ lines: v }));
     if (tlc) {
       this.check('Lock spots', !!d.locked, (v) => set({ locked: v }));
       addInfo(this.body.lastElementChild?.querySelector('span'), LOCK_SPOTS_INFO);
     }
-    if (!tlc) this.check('Write the marker sizes', d.sizes, (v) => set({ sizes: v }));
+    if (!tlc) this.check('Show marker sizes', d.sizes, (v) => set({ sizes: v }));
     this.check('Lane names', d.labels, (v) => set({ labels: v }));
     this.note(`${d.lanes.length} lane${d.lanes.length === 1 ? '' : 's'}.`);
     this.help(`Change the ${tlc ? 'spots' : 'bands'} in the window; drag a corner to resize it.`);
@@ -1082,13 +1082,13 @@ export class StylePanel {
     this.check('Shadow', d.shadow, (v) => set({ shadow: v }));
     this.check('AutoFit Text', d.size === undefined, (v) => set({ size: v ? undefined : 14 }), 'The text as big as fits, the same size in every shape; off, a custom size');
     if (d.size !== undefined) this.number('Text size', d.size, 1, 4, 96, (v) => set({ size: v }));
-    this.help('Double-click a shape to type in it, or change all the text in the window. Drag a corner to resize it: it is drawn again to fill the box.');
+    this.help('Double-click a shape to type in it, or edit all text in the dialog. Drag a corner to resize: the diagram redraws to fit.');
     const row = document.createElement('div');
     row.className = 'style-buttons';
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = 'Edit Diagram…';
-    b.title = 'Change the text, one item per line (or double-click away from the words)';
+    b.title = 'Edit the text, one item per line (or double-click outside the text)';
     b.addEventListener('click', () => this.diagram?.edit(sh.id));
     const u = document.createElement('button');
     u.type = 'button';
@@ -1105,7 +1105,7 @@ export class StylePanel {
   private frameControls(sh: Shape): void {
     const f = sh.frame;
     // what a frame does, as the heading's tooltip rather than a paragraph in the panel
-    const about = 'The frame fits around its contents with a margin and keeps fitting as they change. Moving or resizing it by hand stops this; check Fit to Contents to restore it.';
+    const about = 'The frame fits around its contents with a margin and keeps fitting as they change. Moving or resizing it manually stops this; check Fit to Contents to restore it.';
     this.heading('Frame');
     (this.body.lastElementChild as HTMLElement).title = about;
     if (f) {
@@ -1118,7 +1118,7 @@ export class StylePanel {
       let n = f.captions.length + f.arrows.length + f.shapes.length;
       for (const id of f.atoms) if (this.doc.atoms.has(id) && !seen.has(id)) { n++; for (const a of this.doc.fragmentOf(id)) seen.add(a); }
       this.check('Fit to Contents', f.fit, (v) => (v ? this.frames?.fit(sh.id) : set('Stop fitting frame', { fit: false })),
-        `${f.fit ? 'Follows' : 'Surrounds'} ${n} ${n === 1 ? 'thing' : 'things'} (structures, text, arrows, shapes). ${about}`);
+        `${f.fit ? 'Follows' : 'Surrounds'} ${n} ${n === 1 ? 'object' : 'objects'} (structures, text, arrows, shapes). ${about}`);
       this.number('Horizontal Padding (pt)', round(f.padX, 10), 0.5, 0, 500, (v) => set('Frame gap', { padX: v }),
         'Space between the frame and what it surrounds, left and right.');
       this.number('Vertical Padding (pt)', round(f.padY, 10), 0.5, 0, 500, (v) => set('Frame gap', { padY: v }),
@@ -1147,7 +1147,7 @@ export class StylePanel {
     this.number('Rotation (°)', round(now, 10), 1, -360, 360, (v) => this.edit('Rotate', () => {
       const rot = normDegrees(v);
       for (const x of turning) this.doc.updateShape(x.id, { rot: Math.abs(rot) < 1e-9 ? undefined : rot });
-    }), 'Rotates it about its middle, clockwise, as PowerPoint’s Rotation box. Drag the round handle above a selection to rotate it by hand.');
+    }), 'Rotates around the center, clockwise, like PowerPoint’s Rotation box. Drag the round handle above a selection to rotate it manually.');
   }
 
   private pictureControls(pics: Shape[]): void {
@@ -1308,12 +1308,12 @@ export class StylePanel {
     buttons([
       ['Insert Row Above', 'Put a new row above this one', cell ? () => set('Add table row', insertRow(t, r), { r: r + 1, c }) : null],
       ['Insert Row Below', 'Put a new row below this one', () => set('Add table row', insertRow(t, r + 1), { r: r + 1, c })],
-      ['Delete Row', 'Take this row out', cell && t.rows.length > 1 ? () => set('Delete table row', deleteRow(t, r), { r: Math.min(r, t.rows.length - 2), c }) : null],
+      ['Delete Row', 'Delete this row', cell && t.rows.length > 1 ? () => set('Delete table row', deleteRow(t, r), { r: Math.min(r, t.rows.length - 2), c }) : null],
     ]);
     buttons([
       ['Insert Column Left', 'Put a new column to the left of this one', cell ? () => set('Add table column', insertColumn(t, c), { r, c: c + 1 }) : null],
       ['Insert Column Right', 'Put a new column to the right of this one', () => set('Add table column', insertColumn(t, c + 1), { r, c: c + 1 })],
-      ['Delete Column', 'Take this column out', cell && t.cols.length > 1 ? () => set('Delete table column', deleteColumn(t, c), { r, c: Math.min(c, t.cols.length - 2) }) : null],
+      ['Delete Column', 'Delete this column', cell && t.cols.length > 1 ? () => set('Delete table column', deleteColumn(t, c), { r, c: Math.min(c, t.cols.length - 2) }) : null],
     ]);
     this.number('Heading rows', t.head, 1, 0, t.rows.length, (v) => set('Table headings', { ...t, head: Math.round(v) }),
       'How many rows at the top are headings; in the ACS style a rule goes under them.');
@@ -1447,7 +1447,7 @@ export class StylePanel {
     this.number('Gap (pt)', round(a.gap, 10), 0.5, -200, 500, (v) => setA('Caption gap', () => ({ gap: v })),
       'Space between the structure (with its atom labels) and the caption. You can also drag the caption.');
     this.number('Shift (pt)', round(a.shift, 10), 0.5, -1000, 1000, (v) => setA('Caption shift', () => ({ shift: v })),
-      'How far off the middle of its side: across for below and above, down for left and right. 0 centers it.');
+      'Offset from the center of its side: horizontal for below and above, vertical for left and right. 0 centers it.');
     const desc = tied.filter((x) => x.attach!.role === 'descriptors');
     if (desc.length) {
       const show = new Set<DescriptorKey>(desc[0].attach!.show ?? []);
@@ -1466,13 +1466,13 @@ export class StylePanel {
       if (!COMMON_ADDUCTS.includes(ion)) ions.push([ion, ion]);
       this.select('Ion (m/z, HRMS)', ions, ion, (v) => setA('Ion', (x) => (x.role === 'descriptors' ? { adduct: v, sig: undefined, keepText: undefined } : {})));
       this.check('Update when the structure changes', !desc[0].attach!.keepText, (v) => setA(v ? 'Update descriptors' : 'Keep descriptor text', (x) => (x.role === 'descriptors' ? { keepText: v ? undefined : true, sig: v ? undefined : x.sig } : {})),
-        'Turn off to keep the text as it is, for instance after typing over it by hand.');
+        'Uncheck to keep the text unchanged, for example after editing it manually.');
     }
     button('Reset to Default Style', 'Give it the ID label or caption style and position set in File ▸ Drawing Style', () =>
       this.edit('Reset to Default Style', () => { for (const x of tied) this.doc.updateCaption(x.id, lookPatch(this.doc, x, attachedAtoms(this.doc, x.attach!))); }));
     button('Unpin from Structure', 'Leave the caption where it is as ordinary text: it no longer follows the structure', () =>
       this.edit('Unpin Caption', () => { for (const x of tied) this.doc.updateCaption(x.id, { attach: undefined }); }));
-    if (loose.length && this.tie) button('Tie the Others Too', 'Tie the selected captions that are loose to the structure nearest each', () => this.tie?.(loose.map((x) => x.id)));
+    if (loose.length && this.tie) button('Pin Others to Structure', 'Pin the remaining unpinned captions to their nearest structure', () => this.tie?.(loose.map((x) => x.id)));
   }
 
   // ------------------------------------------------------------------ building blocks
@@ -1482,10 +1482,10 @@ export class StylePanel {
   private atomControls(a: Atom): void {
     const set = (label: string, patch: Partial<Atom>) => this.edit(label, () => this.doc.updateAtom(a.id, patch));
     if (a.multi) {
-      this.heading(`Middle of ${a.multi.length === 2 ? 'a π-bond' : 'a ring'} (${haptoText(a.multi.length)})`);
+      this.heading(`Center of ${a.multi.length === 2 ? 'a π-bond' : 'a ring'} (${haptoText(a.multi.length)})`);
       const note = document.createElement('p');
       note.className = 'muted';
-      note.textContent = 'Where a metal\'s hapto bond ends. It stays in the middle of its atoms; delete it to remove the bond.';
+      note.textContent = 'Where a metal\'s hapto bond ends. It stays centered on its atoms; delete it to remove the bond.';
       this.help(note.textContent);
       return;
     }
@@ -1543,8 +1543,8 @@ export class StylePanel {
       // a metal bonded to the middle of a ring or π-bond
       this.heading(`Hapto bond (${haptoText(centre.multi!.length)})`);
       this.select('Style', BOND_STYLES.filter(([v]) => v !== 'wedge' && v !== 'hashWedge'), b.display, (v) => set('Bond style', { display: v }));
-      this.check('A line to each atom', !!b.spokes, (v) => set(v ? 'Hapto Bond to Each Atom' : 'Hapto Bond to the Middle', { spokes: v || undefined }),
-        'Draw a line from the metal to each atom of the ring or π-bond, instead of one line to its middle. ChemDraw shows it to the middle either way.');
+      this.check('A line to each atom', !!b.spokes, (v) => set(v ? 'Hapto Bond to Each Atom' : 'Hapto Bond to the Center', { spokes: v || undefined }),
+        'Draw a line from the metal to each atom of the ring or π-bond, instead of one line to its center. ChemDraw shows it to the center either way.');
       this.color('Color', b.color, (v) => set('Bond color', { color: v }));
       const row = document.createElement('div');
       row.className = 'style-buttons';
@@ -1603,7 +1603,7 @@ export class StylePanel {
     this.number('Highlight size (%)', pct(st.size), 10, 20, 400, (v) => set('Highlight size', { size: v / 100 }),
       '100% is the usual size; larger for a bolder highlight.');
 
-    this.group('Placement', [st.centre && 'centred', !st.fit && 'labels not held'].filter(Boolean).join(', ') || 'on the bonds', () => {
+    this.group('Placement', [st.centre && 'centered', !st.fit && 'labels not held'].filter(Boolean).join(', ') || 'on the bonds', () => {
       this.check('Center on double bonds', st.centre, (v) => set(v ? 'Center highlight on double bonds' : 'Highlight on the bonds', { centre: v }),
         'Center the highlight between a double bond\'s two lines, and in rings between the ring and its inner double-bond lines (Chemistry ▸ Highlight and Fill ▸ Center Highlight on Double Bonds).');
       this.check('Grow around atom labels', st.fit, (v) => set(v ? 'Highlight around labels' : 'Highlight not around labels', { fit: v }),
@@ -1637,14 +1637,14 @@ export class StylePanel {
         this.color('Line color', st.lineColour || undefined, (v) => set('Highlight outline color', { lineColour: v ?? '' }), 'A darker shade', '#808080');
         this.number('Line width (pt)', st.lineWidth, 0.25, 0.25, 10, (v) => set('Highlight outline width', { lineWidth: v }));
       }
-      if (st.fill !== 'none') this.help('For an outline on its own, set Fill to None (Chemistry ▸ Highlight and Fill ▸ Outline-Only Highlight).');
+      if (st.fill !== 'none') this.help('For an outline only, set Fill to None (Chemistry ▸ Highlight and Fill ▸ Outline-Only Highlight).');
     });
 
     this.group('Soft edges', st.soft ? `${pct(st.softAmount)}%, ${HL_SOFT_SIDES.find(([v]) => v === st.softSide)![1].split(' (')[0].toLowerCase()}` : 'off', () => {
       this.check('Soft edges', st.soft, (v) => set(v ? 'Soft highlight' : 'Sharp highlight', { soft: v }), 'Fade the highlight out instead of a sharp edge (Chemistry ▸ Highlight and Fill ▸ Soft Highlight Edges).');
       if (st.soft) {
         this.number('Soft Edge Amount (%)', pct(st.softAmount), 5, 5, 100, (v) => set('Soft edge amount', { softAmount: v / 100 }),
-          'How much of the band fades, measured from its edge in to its middle: 25% fades only the outer quarter');
+          'How much of the band fades, measured from its edge toward the center: 25% fades only the outer quarter');
         this.select<HighlightSoftSide>('Fades', HL_SOFT_SIDES, st.softSide, (v) => set('Soft edge side', { softSide: v }));
       }
     });
@@ -1769,7 +1769,7 @@ export class StylePanel {
     row.className = 'style-row';
     const name = document.createElement('span');
     name.textContent = 'Focal point';
-    addInfo(name, 'The spot that counts as this structure\'s middle when lining things up (Align Center and Middle, Distribute, Arrange). Set it on an atom, a bond or a ring so compounds that share a core line up on the core. Center of box goes back to the middle of the structure.');
+    addInfo(name, 'The point that counts as this structure\'s center when aligning objects (Align Center and Middle, Distribute, Arrange). Set it on an atom, a bond or a ring so compounds that share a core align on the core. Center of box resets to the center of the structure.');
     row.append(name, sel);
     this.body.appendChild(row);
   }
@@ -1896,7 +1896,7 @@ export class StylePanel {
         }
         sel.value = r.type;
         if (own[key]) sel.classList.add('own');
-        sel.title = own[key] ? `Set by hand (automatic: ${typeText(r.auto)})` : 'Calculated from the drawing; choose another type to change it';
+        sel.title = own[key] ? `Set manually (automatic: ${typeText(r.auto)})` : 'Calculated from the drawing; choose another type to change it';
         sel.addEventListener('change', () => set('Ligand Type', (now) => {
           const types = { ...now.types };
           // choosing the automatic type again forgets the one set by hand
@@ -1941,7 +1941,7 @@ export class StylePanel {
     q.value = String(c.charge);
     q.placeholder = String(c.autoCharge);
     if (c.settings.charge !== undefined) q.classList.add('own');
-    q.title = c.settings.charge !== undefined ? `Set by hand (the drawing has ${signed(c.autoCharge)}); clear the box to use the drawing's charge` : 'The charges drawn on the complex, added up; type another to use it here. A charge out on a ligand\'s arm, away from the metal, is left out of the count';
+    q.title = c.settings.charge !== undefined ? `Set manually (the drawing has ${signed(c.autoCharge)}); clear the box to use the drawing's charge` : 'The sum of charges drawn on the complex; type another value to override it. A charge out on a ligand\'s arm, away from the metal, is omitted from the count';
     const setQ = () => {
       const v = q.value.trim() === '' ? undefined : Math.round(Number(q.value));
       if (v !== undefined && (!Number.isFinite(v) || Math.abs(v) > 8)) return;
@@ -2230,7 +2230,7 @@ export class StylePanel {
     this.row(label, sel);
   }
 
-  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string): void {
+  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string, html = false): void {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = value;
@@ -2238,7 +2238,8 @@ export class StylePanel {
     const l = document.createElement('label');
     l.className = 'style-row check';
     const span = document.createElement('span');
-    span.textContent = label;
+    if (html) span.innerHTML = label;
+    else span.textContent = label;
     l.append(box, span);
     if (help) l.title = help;
     this.body.appendChild(l);

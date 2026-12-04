@@ -129,7 +129,7 @@ describe('F249: the totals row', () => {
     expect(s.cell(5, 0)?.input).toBeUndefined();
     expect(s.cell(6, 0)?.input).toBe('below');
     expect(s.cell(7, 4)?.input).toBe('beside');
-    expect(flashes.join(' ')).toContain('stayed where they are');
+    expect(flashes.join(' ')).toContain('were not shifted up');
   });
 });
 

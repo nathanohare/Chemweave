@@ -114,7 +114,7 @@ describe('flag threads in a project', () => {
     f.files.set(FLAGS_FILE, new TextEncoder().encode('{half synced'));
     const p = await SiProject.open(f);
     expect(p.flagFileUnread).toBe(true);
-    await expect(p.replyToFlag(compoundAnchor(p.compounds[0].id, 'yield'), 'x')).rejects.toThrow(/can’t be read/);
+    await expect(p.replyToFlag(compoundAnchor(p.compounds[0].id, 'yield'), 'x')).rejects.toThrow(/cannot be read/);
     expect(new TextDecoder().decode(f.files.get(FLAGS_FILE))).toBe('{half synced');
   });
 

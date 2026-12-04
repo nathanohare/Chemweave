@@ -88,7 +88,7 @@ export class RefsBox {
     h.className = 'rfb-title';
     h.textContent = this.mode === 'cite' ? 'Insert Citation' : 'References on This Slide';
     h.append(infoIcon(this.mode === 'cite'
-      ? 'Select the reference to cite: its number goes in the text at the cursor, in the citation style, and the reference is checked on the slide.'
+      ? 'Select the reference to cite: its number is inserted at the cursor in the citation style, and the reference is checked on the slide.'
       : 'Checked references are listed in this box, in the citation style. Citations in the slide\'s text (Insert ▸ Citation) check their references automatically.'));
     const style = document.createElement('select');
     style.className = 'rfb-style';
@@ -119,7 +119,7 @@ export class RefsBox {
     if (this.mode === 'tick') {
       // the same command, with the same name, as Insert ▸ References on Slide…
       const look = button('References on Slide…', () => this.hooks.look());
-      look.title = 'Choose which of the presentation\'s references the selected slides show at the bottom, and how they look';
+      look.title = 'Choose which presentation references appear at the bottom of the selected slides and configure their formatting';
       look.classList.add('rfb-look');
       foot.append(look);
     }

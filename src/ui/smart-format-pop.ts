@@ -131,7 +131,7 @@ export function toggleSmartFormat(anchor: HTMLElement, o: FormatPopOptions): voi
   hl.textContent = 'Head';
   headLab.append(hl, headSel);
   row(num('arrowWidth', 'Line', 'Arrow line width'), headLab);
-  row(num('headLength', 'Head length', 'Arrowhead length (its width keeps in step)'),
+  row(num('headLength', 'Head length', 'Arrowhead length (width scales proportionally)'),
     num('arrowLength', 'Shortest', o.cycle ? 'A cycle\'s arrows go around its loop, so their length comes from the loop' : 'The shortest an arrow gets; arrows still grow to fit their text', o.cycle));
 
   section('Spacing');

@@ -57,13 +57,13 @@ export function askActionButton(slides: SlideChoice[], regions: SlideChoice[] = 
     const form = document.createElement('form');
     form.method = 'dialog';
     form.innerHTML = `<h2>Action Button</h2>
-      <div class="ab-looks" role="radiogroup" aria-label="Look"></div>
+      <div class="ab-looks" role="radiogroup" aria-label="Style"></div>
       <div class="ab-gallery" role="radiogroup" aria-label="Button"></div>
       <label class="ask-row"><span>On a click</span><select name="action"></select></label>
       <label class="ask-row" data-for="slide" hidden><span>Slide</span><select name="slide"></select></label>
       <label class="ask-row" data-for="key" hidden><span>Region</span><select name="key"></select></label>
       <label class="ask-row" data-for="url" hidden><span>Web page or file</span><input name="url" placeholder="https://… or a file path" /></label>
-      <p class="muted small ab-help">The button goes in the slide's bottom-right corner; move or resize it like any shape. Right-click ▸ Action… to change what it does. Saved as a PowerPoint action button.</p>
+      <p class="muted small ab-help">The button is inserted in the slide's bottom-right corner; move or resize it like any shape. Right-click ▸ Action… to change its action. Saved as a PowerPoint action button.</p>
       <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">Insert</button></p>`;
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
     foldIntoInfo($('.ab-help'), $('h2'));

@@ -53,13 +53,13 @@ async function getJson(url: string, fetchFn: Fetch): Promise<unknown> {
       throw new Failed('PubChem could not be reached. Check the internet connection and try again.');
     }
     if (res.status === 404) throw new NotFound();
-    if (res.status === 503 || res.status === 504) throw new Failed('PubChem is busy at the moment. Please try again in a minute.');
-    if (!res.ok) throw new Failed(`PubChem answered with an error (HTTP ${res.status}). Please try again later.`);
+    if (res.status === 503 || res.status === 504) throw new Failed('PubChem is temporarily busy. Try again in a moment.');
+    if (!res.ok) throw new Failed(`PubChem returned an error (HTTP ${res.status}). Try again later.`);
     try {
       return await Promise.race([res.json() as Promise<unknown>, timeout]);
     } catch (e) {
       if (e instanceof Failed) throw e;
-      throw new Failed('PubChem’s answer could not be read. Please try again later.');
+      throw new Failed('PubChem’s response could not be read. Try again later.');
     }
   } finally {
     if (timer) clearTimeout(timer);

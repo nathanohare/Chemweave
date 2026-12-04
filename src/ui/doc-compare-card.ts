@@ -68,7 +68,7 @@ export class CompareCard {
     // read doubtfully: drawing it by hand over the picture is offered first
     const doubt = problems.length > 0 && !!this.host.convert;
     buttons.append(
-      button('Revert to Picture', 'Put the picture back as it was', () => { this.close(); this.host.revert(); }),
+      button('Revert to Picture', 'Restore the original picture', () => { this.close(); this.host.revert(); }),
       ...(doubt ? [button('Convert to Figure…', 'Draw it yourself instead: an empty figure the picture\'s size in its place, with the picture beside it to copy or trace', () => { this.close(); this.host.convert?.(); }, true)] : []),
       button('Edit Structure', 'Open the structure in the drawing tools to fix it', () => { this.close(); this.host.edit(); }),
       button('Keep', 'Keep the structure and close this', () => this.close(), !doubt),

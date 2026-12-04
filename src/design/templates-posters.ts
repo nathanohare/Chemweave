@@ -226,16 +226,16 @@ const SPECS: Spec[] = [
     cols: [[intro, { t: 'Approach' }], [{ t: 'Results', w: 2 }], [{ t: 'Mechanism' }, concl, refs]],
   },
   {
-    id: 'poster-center', name: 'Central results', blurb: 'A wide middle column for the main scheme, with background and conclusions either side.', sizeId: 'poster-48x36', theme: T.blue, banner: 'band', head: 'bar', body: 'card', colW: [1, 1.7, 1],
+    id: 'poster-center', name: 'Central results', blurb: 'A wide center column for the main scheme, with background and conclusions on either side.', sizeId: 'poster-48x36', theme: T.blue, banner: 'band', head: 'bar', body: 'card', colW: [1, 1.7, 1],
     cols: [[intro, { t: 'Approach' }], [{ t: 'Results', spot: 'Main scheme or figure', w: 2 }, { t: 'Results, continued' }], [concl, { t: 'Outlook' }, refs, ack]],
   },
   {
-    id: 'poster-takeaway', name: 'Big takeaway', blurb: 'The main finding in large plain words in the middle, details in the side columns, a QR code for the paper.', sizeId: 'poster-48x36', theme: T.slate, banner: 'plain', head: 'rule', body: 'plain', colW: [1, 1.8, 1],
-    cols: [[intro, { t: 'Methods' }, refs], [{ t: 'Key finding', hero: 'The main finding, in plain words, with the {b:key words} in bold.', w: 2.2 }, { t: 'Scan for the paper', spot: 'QR code', w: 0.6 }], [{ t: 'Results' }, concl, ack]],
+    id: 'poster-takeaway', name: 'Big takeaway', blurb: 'The main finding in large plain text in the center, details in the side columns, a QR code for the paper.', sizeId: 'poster-48x36', theme: T.slate, banner: 'plain', head: 'rule', body: 'plain', colW: [1, 1.8, 1],
+    cols: [[intro, { t: 'Methods' }, refs], [{ t: 'Key finding', hero: 'The main finding, in plain language, with the {b:key terms} in bold.', w: 2.2 }, { t: 'Scan for the paper', spot: 'QR code', w: 0.6 }], [{ t: 'Results' }, concl, ack]],
   },
   {
-    id: 'poster-takeaway-portrait', name: 'Big takeaway, portrait', blurb: 'The main finding across the top in large words, two columns of details under it.', sizeId: 'poster-36x48', theme: T.plum, banner: 'band', head: 'rule', body: 'plain',
-    topRow: { h: 560, hero: 'The main finding, in plain words, with the key words in bold.' },
+    id: 'poster-takeaway-portrait', name: 'Big takeaway, portrait', blurb: 'The main finding across the top in large text, two columns of details under it.', sizeId: 'poster-36x48', theme: T.plum, banner: 'band', head: 'rule', body: 'plain',
+    topRow: { h: 560, hero: 'The main finding, in plain language, with the key terms in bold.' },
     cols: [[intro, { t: 'Approach' }, { t: 'Methods' }], [{ t: 'Results', w: 1.5 }, concl, refs]],
   },
   {
@@ -248,7 +248,7 @@ const SPECS: Spec[] = [
     cols: [[intro, { t: 'Optimization' }], [{ t: 'Substrate scope', grid: [4, 5, '#a, yield'], w: 2 }], [{ t: 'Mechanism', cycle: true, w: 1.2 }, concl, refs]],
   },
   {
-    id: 'poster-scope', name: 'Substrate scope', blurb: 'A large grid of products with yields in the middle, conditions above it.', sizeId: 'poster-48x36', theme: T.navy, banner: 'stripe', head: 'bar', body: 'card', colW: [1, 2.2, 1],
+    id: 'poster-scope', name: 'Substrate scope', blurb: 'A large grid of products with yields in the center, conditions above it.', sizeId: 'poster-48x36', theme: T.navy, banner: 'stripe', head: 'bar', body: 'card', colW: [1, 2.2, 1],
     cols: [[intro, { t: 'Optimization' }], [{ t: 'General conditions', spot: 'Reaction with conditions', w: 0.4 }, { t: 'Substrate scope', grid: [4, 6, '#'], w: 2 }], [{ t: 'Limitations' }, concl, refs]],
   },
   {
@@ -257,11 +257,11 @@ const SPECS: Spec[] = [
   },
   {
     id: 'poster-story', name: 'Storyboard', blurb: 'Six numbered panels read left to right, top to bottom, like a comic strip.', sizeId: 'poster-48x36', theme: T.plum, banner: 'band', head: 'number', body: 'outline',
-    cols: [[{ t: 'The problem' }, { t: 'First result' }], [{ t: 'The idea' }, { t: 'What we learned' }], [{ t: 'How we tested it' }, { t: 'Where it goes next' }]],
+    cols: [[{ t: 'The problem' }, { t: 'First result' }], [{ t: 'The idea' }, { t: 'What we learned' }], [{ t: 'How we tested it' }, { t: 'Next steps' }]],
   },
   {
     id: 'poster-qa', name: 'Question and answer', blurb: 'Three columns that ask the question, show the approach and give the answer.', sizeId: 'poster-48x36', theme: T.orange, banner: 'plain', head: 'pill', body: 'card',
-    cols: [[{ t: 'The question', body: 'One question, in plain words.' }, { t: 'Why it matters' }], [{ t: 'Our approach', w: 2 }], [{ t: 'The answer', body: 'The answer, in one or two sentences.' }, { t: 'What next' }, refs]],
+    cols: [[{ t: 'The question', body: 'One question, in plain language.' }, { t: 'Why it matters' }], [{ t: 'Our approach', w: 2 }], [{ t: 'The answer', body: 'The answer, in one or two sentences.' }, { t: 'What next' }, refs]],
   },
   {
     id: 'poster-bottom-route', name: 'Route along the bottom', blurb: 'Three columns of sections with a full-width strip along the bottom for a route or timeline.', sizeId: 'poster-48x36', theme: T.blue, banner: 'band', head: 'tab', body: 'card',
@@ -289,7 +289,7 @@ const SPECS: Spec[] = [
     cols: [[intro, { t: 'Previous work', spot: 'Earlier methods' }], [{ t: 'This work', spot: 'The new reaction', w: 1.2 }, { t: 'Results' }], [{ t: 'Scope' }, concl, refs]],
   },
   {
-    id: 'poster-computational', name: 'Computational study', blurb: 'Methods and models on the left, a large energy profile in the middle, conclusions on the right.', sizeId: 'poster-48x36', theme: T.blue, banner: 'stripe', head: 'bar', body: 'card', colW: [1, 1.6, 1],
+    id: 'poster-computational', name: 'Computational study', blurb: 'Methods and models on the left, a large energy profile in the center, conclusions on the right.', sizeId: 'poster-48x36', theme: T.blue, banner: 'stripe', head: 'bar', body: 'card', colW: [1, 1.6, 1],
     cols: [[intro, { t: 'Methods', body: 'Level of theory, basis set, solvent model, software.' }], [{ t: 'Energy profile', spot: 'Reaction energy diagram', w: 1.4 }, { t: 'Key structures', grid: [1, 3, 'TS #'] }], [{ t: 'Comparison with experiment' }, concl, refs]],
   },
   {
@@ -298,12 +298,12 @@ const SPECS: Spec[] = [
     cols: [[intro, { t: 'Synthesis' }], [{ t: 'Properties' }, concl, refs]],
   },
   {
-    id: 'poster-spectra', name: 'Spectroscopy', blurb: 'A grid of spectra in the middle, with the samples and assignments either side.', sizeId: 'poster-48x36', theme: T.slate, banner: 'band', head: 'tab', body: 'card', colW: [1, 1.8, 1],
+    id: 'poster-spectra', name: 'Spectroscopy', blurb: 'A grid of spectra in the center, with the samples and assignments on either side.', sizeId: 'poster-48x36', theme: T.slate, banner: 'band', head: 'tab', body: 'card', colW: [1, 1.8, 1],
     cols: [[intro, { t: 'Samples' }], [{ t: 'Spectra', grid: [2, 3, 'Spectrum #'], w: 2 }], [{ t: 'Assignments' }, concl, refs]],
   },
   {
     id: 'poster-sar', name: 'Medicinal chemistry', blurb: 'The lead compound, a grid of analogs with their activity, and the SAR summary.', sizeId: 'poster-48x36', theme: T.crimson, banner: 'stripe', head: 'bar', body: 'card', colW: [1, 1.8, 1],
-    cols: [[{ t: 'Target' }, { t: 'Lead compound', spot: 'Lead structure' }], [{ t: 'Analogs', grid: [3, 4, 'Analog #, IC50'], w: 2 }], [{ t: 'SAR summary' }, { t: 'Next steps' }, refs]],
+    cols: [[{ t: 'Target' }, { t: 'Lead compound', spot: 'Lead structure' }], [{ t: 'Analogs', grid: [3, 4, 'Analog #, IC₅₀'], w: 2 }], [{ t: 'SAR summary' }, { t: 'Next steps' }, refs]],
   },
   {
     id: 'poster-undergrad', name: 'Undergraduate research', blurb: 'A simple two-column poster for a first project.', sizeId: 'poster-36x48', theme: T.orange, banner: 'band', head: 'pill', body: 'card',

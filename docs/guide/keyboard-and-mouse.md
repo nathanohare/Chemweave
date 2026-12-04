@@ -152,7 +152,7 @@ Start a sequence from a highlight a key set (as above), not from the mouse resti
 | Ctrl+Shift+R | Clean Up Reaction |
 | Ctrl+Shift+8 | Show Reaction Roles on or off (every step's roles at once) |
 | Alt+K | Aromatic rings: circle or Kekulé |
-| Ctrl+Shift+N | Name to Structure |
+| Ctrl+Shift+N | Structure from Name or SMILES |
 | Ctrl+= or Ctrl+Shift+=, Ctrl+- | Zoom in, zoom out |
 | Ctrl+0 | Fit the drawing in the window |
 | F5, F6, F7, F8 | Actual size, fit, zoom in, zoom out |

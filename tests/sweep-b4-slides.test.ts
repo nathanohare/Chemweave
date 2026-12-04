@@ -145,7 +145,7 @@ describe('Presentation Compare, structures and arrows', () => {
       const curved = { sweep: 1.2, bez: [{ x: 0.3, y: 0.2 }, { x: 0.7, y: -0.2 }], bent: true, ellipse: { center: { x: 0.5, y: 0 }, major: { x: 1, y: 0 }, minor: { x: 0, y: 0.4 }, angular: 180 } };
       const there = arrowDoc(curved);
       const moved = arrowDoc(curved, { x: 300, y: 260 }, { x: 400, y: 260 });
-      expect(slideDifferences(view(there), view(moved))).toEqual(['Moved: 1 thing']);
+      expect(slideDifferences(view(there), view(moved))).toEqual(['Moved: 1 object']);
     });
     it('does not depend on the order the fields were stored in', async () => {
       const { slideDifferences } = await import('../src/deck/compare');

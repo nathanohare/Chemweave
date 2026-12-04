@@ -79,7 +79,7 @@ export class LigandLibraryWindow {
       else if (e.key.startsWith('Arrow')) { e.preventDefault(); this.step(typing ? 'ArrowNone' : e.key); }
     });
     this.search = el('input', { type: 'search', placeholder: 'Abbreviation, name, PubChem CID or LX', value: query });
-    this.search.title = 'Find a ligand by its abbreviation (dppf, XPhos), part of its name (bipyridine, oxazoline), its PubChem number, or how it bonds (L2, LX, L2X)';
+    this.search.title = 'Find a ligand by its abbreviation (dppf, XPhos), part of its name (bipyridine, oxazoline), its PubChem number, or how it bonds (L₂, LX, L₂X)';
     this.search.setAttribute('aria-label', 'Find a ligand');
     this.search.addEventListener('input', () => this.fill());
     this.families = el('div', { className: 'kb-list', role: 'listbox' });
@@ -203,7 +203,7 @@ export class LigandLibraryWindow {
     const row = (k: string, v: Node | string, info = '') => [withInfo(el('dt', { textContent: k }), info), el('dd', {}, v)];
     // cone angle and %Vbur, for the phosphines and phosphites that have them (src/chem/ligand-sterics.ts)
     const st = stericsOf(l.id);
-    const smiles = el('code', { className: 'lig-smiles', textContent: l.smiles, title: 'What the abbreviation stands for when typed as a label, starting at the atom that bonds. Click to copy' });
+    const smiles = el('code', { className: 'lig-smiles', textContent: l.smiles, title: 'Structure represented when typed as a label, starting at the coordinating atom. Click to copy.' });
     smiles.addEventListener('click', () => this.host.copyText(l.smiles, `Copied the SMILES for ${l.abbr[0]}.`));
     const cid = l.cid
       ? (() => { const a = el('a', { href: `https://pubchem.ncbi.nlm.nih.gov/compound/${l.cid}`, textContent: `CID ${l.cid}`, title: 'Open the ligand\'s record on PubChem, in the browser' }); a.addEventListener('click', (e) => { e.preventDefault(); this.host.openUrl(a.href); }); return a; })()

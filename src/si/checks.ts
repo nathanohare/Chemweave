@@ -742,7 +742,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       if (!seen.has(x.key)) { seen.add(x.key); out.push(x); }
     }
     for (const id of missing) {
-      const x = w('citation', field, 'This cites a reference that is no longer in the References list; it will be left out of the SI.', `citation:${field}:${id}`, later(id));
+      const x = w('citation', field, 'This cites a reference that is no longer in the References list; it will be omitted from the SI.', `citation:${field}:${id}`, later(id));
       if (!seen.has(x.key)) { seen.add(x.key); out.push(x); }
     }
   }

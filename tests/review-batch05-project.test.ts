@@ -76,7 +76,7 @@ describe('F223: restoring a spectrum whose name is taken again', () => {
     const move = f.move.bind(f);
     f.move = async (from, to) => { if (from.endsWith('.emf') && !to.toLowerCase().includes('trash')) throw new Error('locked'); await move(from, to); };
     const message = await restoreFromTrash(p, entry.id);
-    expect(message).toMatch(/pasted 1H\.emf could not be put back beside it; it is still in the Trash .*to move back by hand/);
+    expect(message).toMatch(/pasted 1H\.emf could not be restored alongside it; it remains in Trash .*can be moved back manually/);
     const left = await listTrash(p);
     expect(left.some((e) => e.kind === 'compound_file')).toBe(false);
     expect(left.some((e) => e.kind === 'incomplete' && e.name.includes('pasted 1H.emf'))).toBe(true);

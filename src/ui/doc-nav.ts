@@ -286,7 +286,7 @@ export class DocNav {
     if (!this.search.value.trim()) {
       const p = document.createElement('p');
       p.className = 'nav-empty';
-      p.textContent = 'Type in the box above to find words in the text and in the tables. Enter goes to each in turn.';
+      p.textContent = 'Type in the box above to search text and tables. Press Enter to jump through matches.';
       this.list.append(p);
       return;
     }
@@ -312,7 +312,7 @@ export class DocNav {
     if (this.hits.length > MOST_LISTED) {
       const more = document.createElement('p');
       more.className = 'nav-empty';
-      more.textContent = `The first ${MOST_LISTED} of ${this.hits.length} results are listed. Enter in the box above goes to each of them in turn.`;
+      more.textContent = `Showing the first ${MOST_LISTED} of ${this.hits.length} results. Press Enter in the box above to jump through all matches.`;
       this.list.append(more);
     }
   }

@@ -150,7 +150,7 @@ export async function readPreviewFormatFileToChange(folder: SiFolder): Promise<{
   const raw = await folder.readText(PREVIEW_FORMAT_FILE);
   if (!raw || !raw.trim()) return { items: [], version: 1 };
   const got = parsePreviewFormats(raw);
-  if (!got) throw new Error(`${PREVIEW_FORMAT_FILE} in the project folder can’t be read (half synced, or changed by hand), so it wasn’t saved over. Fix or remove it, then format again`);
+  if (!got) throw new Error(`${PREVIEW_FORMAT_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
   return { items: got, version: previewFormatVersion(raw) };
 }
 

@@ -44,8 +44,8 @@ export function newmanSettings(now: NewmanPrefs, preview: (look: NewmanLook, kin
       <h3>Style</h3>
       <label class="ask-row"><span>Draw as</span><select name="kind"><option value="newman">Newman</option><option value="sawhorse">Sawhorse</option></select></label>
       <label class="ask-row"><span>Circle size</span><input name="radius" type="number" step="0.02" min="0.2" max="2" /><span class="muted">× bond length</span></label>
-      <label class="ask-row"><span>Bonds reach</span><input name="reach" type="number" step="0.02" min="0.1" max="3" /><span class="muted">× the circle's radius past it</span></label>
-      <label class="ask-row"><span>Eclipsed groups</span><input name="offset" type="number" step="1" min="-45" max="45" /><span class="muted">° turned so both show (0: on top)</span></label>
+      <label class="ask-row"><span>Bonds reach</span><input name="reach" type="number" step="0.02" min="0.1" max="3" /><span class="muted">× circle radius beyond the circle</span></label>
+      <label class="ask-row"><span>Eclipsed groups</span><input name="offset" type="number" step="1" min="-45" max="45" /><span class="muted">° rotation offset so both show (0: overlapping)</span></label>
       <label class="ask-row ask-check"><input name="dot" type="checkbox" /><span>Dot on the front atom</span></label>
       <label class="ask-row ask-check" title="Bonds 120° apart on each atom and staggered at exactly 60°, as textbooks draw them. Clear it to draw the conformer's true angles."><input name="ideal" type="checkbox" /><span>Idealized Angles</span></label>
       <label class="ask-row"><span>Text</span><select name="font" aria-label="Font"><option value="">Drawing font</option>${FONT_GROUPS.map((g) => `<optgroup label="${g.name.replace(/[&<>"]/g, '')}">${g.fonts.map((f) => `<option>${f.replace(/[&<>"]/g, '')}</option>`).join('')}</optgroup>`).join('')}</select><input name="size" type="number" min="4" max="72" step="0.5" placeholder="Auto" title="Font size in points. Empty: 2 points smaller than the drawing's caption text." aria-label="Font size, points" /></label>

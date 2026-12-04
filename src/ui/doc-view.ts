@@ -743,7 +743,7 @@ export class DocView {
           for (const [x, y] of [[r.x1, r.y1], [r.x2, r.y1], [r.x1, r.y2], [r.x2, r.y2]]) { ctx.fillRect(x - hs / 2, y - hs / 2, hs, hs); ctx.strokeRect(x - hs / 2, y - hs / 2, hs, hs); }
         }
         // the label above it: click it to leave the figure out (or put it back)
-        const text = pr.on ? pr.label : `${pr.label} (left out)`;
+        const text = pr.on ? pr.label : `${pr.label} (excluded)`;
         const w = ctx.measureText(text).width + 12 / k, h = 17 / k;
         const lb = { x1: r.x1, y1: r.y1 - h - 3 / k, x2: r.x1 + w, y2: r.y1 - 3 / k };
         ctx.fillStyle = colour;

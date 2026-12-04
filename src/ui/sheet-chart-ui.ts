@@ -477,7 +477,7 @@ export class SheetCharts {
     const opened = c.path?.length ? c.path.join(' › ') : '';
     if (c.kind === 'treemap') {
       const drilled = row('Drilled into', note(opened || 'The whole', 'cp-value'), opened ? button('Drill Up', () => this.patch((x) => clean({ ...x, path: undefined }), 'Drill Up')) : null);
-      addInfo(drilled.firstElementChild, 'Click a box of the chart to drill into it, and a step of the trail above it to go back up.');
+      addInfo(drilled.firstElementChild, 'Click a chart box to drill down, and click a breadcrumb step above to drill back up.');
       out.push(drilled);
     } else if (c.kind === 'decomp') {
       const expanded = row('Expanded', note(opened || 'The first level only', 'cp-value'), opened ? button('Collapse', () => this.patch((x) => clean({ ...x, path: undefined }), 'Collapse Tree')) : null);
@@ -556,7 +556,16 @@ export class SheetCharts {
       // fitted line
       const f = s.fit;
       const setFit = (q: Partial<SeriesFit> | null) => this.patchSeries(i, { fit: q === null ? undefined : clean({ kind: 'linear', showEq: true, showR2: true, ...f, ...q } as SeriesFit) }, 'Fitted line');
-      out.push(row('Fitted line', select([['', 'None'], ...[...FITS, ...CHEM_FITS].map((k) => [k, FIT_NAMES[k]] as [string, string])], f?.kind ?? '', (v) => setFit(v ? { kind: v as FitKind } : null))));
+      const how: Partial<Record<FitKind, string>> = {
+        order1: 'Fitted as ln y against x. k is in the reciprocal of the x units (s⁻¹ for seconds).',
+        order2: 'Fitted as 1/y against x. k is in 1/(concentration × time) of your units.',
+        arrhenius: 'Fitted as ln k against 1/T. A has the units of k.',
+        eyring: 'Fitted as ln(k/T) against 1/T. For ΔS‡ to be right, k must be in s⁻¹ (first order) or M⁻¹ s⁻¹.',
+        hammett: 'Plot log(kX/kH), or log(KX/KH), against σ; the slope is ρ. =SIGMA("NO2", "para") gives σ values.',
+      };
+      const fitRow = row('Fitted line', select([['', 'None'], ...[...FITS, ...CHEM_FITS].map((k) => [k, FIT_NAMES[k]] as [string, string])], f?.kind ?? '', (v) => setFit(v ? { kind: v as FitKind } : null)));
+      if (f && how[f.kind]) addInfo(fitRow.firstElementChild, how[f.kind]);
+      out.push(fitRow);
       if (f) {
         out.push(row('Show', check(!!f.showEq, (v) => setFit({ showEq: v }), 'Equation'), check(!!f.showR2, (v) => setFit({ showR2: v }), 'R²')));
         if (f.kind === 'linear' || f.kind.startsWith('poly') || f.kind === 'exp' || f.kind === 'order1' || f.kind === 'hammett') out.push(row(f.kind === 'exp' || f.kind === 'order1' ? 'Value at x = 0' : 'Crosses y at', numberBox(f.intercept, (v) => setFit({ intercept: v }), 'fitted')));
@@ -571,14 +580,6 @@ export class SheetCharts {
           box.className = 'cp-fit';
           box.append(note(`${fitEquation(fit, 6)}`, 'cp-value'), ...fitResults(fit, 5).map((l) => note(l, 'cp-value')), note(`${r2Text(fit, 5)}   (n = ${fit.n})`, 'cp-value'));
           if (fit.kind === 'linear') box.append(note(`Slope ${fitNumber(fit.coef[1], 6)}, intercept ${fitNumber(fit.coef[0], 6)}`, 'muted small'));
-          const how: Partial<Record<FitKind, string>> = {
-            order1: 'Fitted as ln y against x. k is in the reciprocal of the x units (s⁻¹ for seconds).',
-            order2: 'Fitted as 1/y against x. k is in 1/(concentration × time) of your units.',
-            arrhenius: 'Fitted as ln k against 1/T. A has the units of k.',
-            eyring: 'Fitted as ln(k/T) against 1/T. For ΔS‡ to be right, k must be in s⁻¹ (first order) or M⁻¹ s⁻¹.',
-            hammett: 'Plot log(kX/kH), or log(KX/KH), against σ; the slope is ρ. =SIGMA("NO2", "para") gives σ values.',
-          };
-          if (how[fit.kind]) box.append(note(how[fit.kind]!, 'muted small'));
           const btns = document.createElement('div');
           btns.className = 'cp-buttons';
           btns.append(button('Copy Equation', () => void navigator.clipboard?.writeText([fitEquation(fit, 6), ...fitResults(fit, 6), r2Text(fit, 5)].join('\n')).then(() => this.host.flash('Copied the equation.'), () => this.host.flash('This browser would not copy.'))));

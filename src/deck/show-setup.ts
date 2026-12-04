@@ -32,7 +32,7 @@ export const defaultShow = (): ShowSetup => ({ type: 'speaker' });
 
 export const SHOW_TYPES: { id: ShowType; name: string; tip: string }[] = [
   { id: 'speaker', name: 'Presented by a speaker (full screen)', tip: 'Standard full-screen show; a click or key advances' },
-  { id: 'window', name: 'Browsed by an individual (window)', tip: 'In a window with Back and Next buttons, for one person reading on their own' },
+  { id: 'window', name: 'Browsed by an individual (window)', tip: 'In a window with Back and Next buttons, for self-paced viewing' },
   { id: 'kiosk', name: 'Browsed at a kiosk (full screen)', tip: 'Full screen, advancing automatically by slide timings and looping until Esc. Clicks only follow links and action buttons' },
 ];
 

@@ -238,7 +238,7 @@ describe('Analysis panel estimates', () => {
     expect(p.vp).toBeGreaterThan(0);
     expect(p.joback.tc).toBeGreaterThan(p.joback.tb!);
     const html = analysisHtml({ formula: 'C7H6O2', exact: 122.0368, mw: 122.12, charge: 0, smiles: 'O=C(O)c1ccccc1', props: p }, 0, '[M+H]+', {});
-    expect(html).toContain('pKa (est.)');
+    expect(html).toContain('p<i>K</i><sub>a</sub> (est.)');
     expect(html).toContain('4.2');
     expect(html).toContain('Critical temperature');
     expect(html).toContain('logS (est.)');

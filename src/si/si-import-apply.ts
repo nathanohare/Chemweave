@@ -426,8 +426,8 @@ async function attachSpectra(project: SiProject, plan: ImportPlan, byCid: Map<st
     await project.saveCompound(comp);
     count++;
   }
-  if (removed) result.notes.push(`${removed} spectrum file(s) were left out: their compound's Spectra field was removed from its page.`);
-  if (skipped) result.notes.push(`${skipped} spectrum picture(s) could not be converted here and were left out.`);
+  if (removed) result.notes.push(`${removed} spectrum file(s) were skipped: their compound's Spectra field was removed from its page.`);
+  if (skipped) result.notes.push(`${skipped} spectrum picture(s) could not be converted here and were skipped.`);
   return count;
 }
 

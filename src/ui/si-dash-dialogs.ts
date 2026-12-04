@@ -90,7 +90,7 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
     draw(cur.g, cur.i);
     changed();
   });
-  const deleteBtn = cmd('Delete Row', 'Take out the selected row: the IDs under it move up one row', () => {
+  const deleteBtn = cmd('Delete Row', 'Delete the selected row; the IDs below it shift up one row', () => {
     if (!cur) return;
     if (cur.i < ids[cur.g].length) ids[cur.g].splice(cur.i, 1);
     draw(cur.g, cur.i);

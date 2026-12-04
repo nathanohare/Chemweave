@@ -100,7 +100,7 @@ describe('Customize Toolboxes', () => {
     expect(boxItems(s, 'structure', given)).toEqual(given);
     s = withItems(s, 'structure', ['cmd:fill-rings', 'cmd:clean-up']);
     expect(boxItems(s, 'structure', given)).toEqual(['cmd:fill-rings', 'cmd:clean-up']);
-    // My Toolbox keeps its own list, as before
+    // Custom Toolbox keeps its own list, as before
     s = withItems(s, 'custom', ['tool:chain']);
     expect(s.custom).toEqual(['tool:chain']);
     expect(boxItems(withItemsReset(s, 'structure', given), 'structure', given)).toEqual(given);

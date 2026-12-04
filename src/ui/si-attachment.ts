@@ -240,7 +240,7 @@ export class SiAttachmentPage {
     const p = this.host.project;
     const file = str(this.s.data.file);
     const h = el('h3', 'si-sub', 'Attachment');
-    addInfo(h, 'A whole PDF or picture printed as a section of its own. A PDF’s pages fill the text width; a picture prints at its own size, shrunk to fit the page. The heading prints over it (leave it empty for none) and the caption under it. Attachment ▸ Choose File sets the file (a copy is kept in the project folder; the one it replaces goes to the Trash); a file can also be dropped on the preview.');
+    addInfo(h, 'A whole PDF or image printed as its own section. PDF pages fill the text width; an image prints at its natural size, scaled down to fit the page. The heading prints above it (leave empty for none) and the caption below it. Attachment ▸ Choose File selects the file (a copy is stored in the project folder; any replaced file moves to Trash); you can also drop a file onto the preview.');
     const rows = el('div', 'si-attach-fields');
     const field = (key: 'heading' | 'caption', label: string, placeholder: string): void => {
       const lab = el('label', 'si-attach-row');
