@@ -6,7 +6,7 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, array, at, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, rowsOf, scalar } from './args';
+import { Arg, Block, FnDef, Fn, LambdaValue, array, at, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, pairedValues, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS } from './fn-criteria';
@@ -18,7 +18,7 @@ import { CHEM_FUNCTIONS } from './fn-chem';
 import { MolProps, PROPERTIES, propertyValue } from './properties';
 import { hammettValue, hammettWhat, orthoAsPara } from './hammett-fn';
 import type { HammettResult } from '../chem/hammett-match';
-import { ISOTOPE_FUNCTIONS, isotopeValue, readsAsFormula, type IsotopeSource } from './isotopes';
+import { ISOTOPE_FUNCTIONS, isotopeValue, noAtoms, readsAsFormula, type IsotopeSource } from './isotopes';
 
 /** Where a formula reads its cells and structures from. */
 export interface EvalHost {
@@ -277,16 +277,16 @@ const is = (test: (v: Value) => boolean): Fn => (args) => test(scalar(args[0]));
 
 /** Pairs of numbers from two blocks the same size (known y's, known x's), skipping pairs where either isn't a number, as Excel does. */
 function pairs(ya: Arg, xa: Arg): { xs: number[]; ys: number[] } | CellError {
-  const flat = (a: Arg): Value[] => (isBlock(a) ? a.block.flat() : [a]);
-  const ys = flat(ya), xs = flat(xa);
-  if (ys.length !== xs.length) return ERR.na('The two ranges are different sizes');
+  // (by each range's full size, not the part of it in use, #382)
   const out = { xs: [] as number[], ys: [] as number[] };
-  for (let i = 0; i < ys.length; i++) {
-    if (isError(ys[i])) return ys[i] as CellError;
-    if (isError(xs[i])) return xs[i] as CellError;
-    if (typeof ys[i] === 'number' && typeof xs[i] === 'number') { out.ys.push(ys[i] as number); out.xs.push(xs[i] as number); }
-  }
-  return out;
+  let bad: CellError | null = null;
+  const same = pairedValues(ya, xa, (y, x) => {
+    if (isError(y) || isError(x)) { bad = (isError(y) ? y : x) as CellError; return false; }
+    if (typeof y === 'number' && typeof x === 'number') { out.ys.push(y); out.xs.push(x); }
+    return true;
+  });
+  if (!same) return ERR.na('The two ranges are different sizes');
+  return bad ?? out;
 }
 
 /** Straight-line statistics of known y's against known x's (SLOPE, INTERCEPT, RSQ, CORREL, STEYX, FORECAST). */
@@ -372,9 +372,13 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       const a = args[0];
       if (!isBlock(a)) return a === null || a === '' ? 1 : 0;
-      let n = 0;
-      for (const row of a.block) for (const v of row) if (v === null || v === '') n++;
-      return n;
+      // every cell of the range, those past the part in use too, less the ones with something in (#382)
+      let filled = 0;
+      for (let i = 0; i < Math.min(a.h, a.block.length); i++) {
+        const row = a.block[i];
+        for (let j = 0; j < Math.min(a.w, row.length); j++) if (row[j] !== null && row[j] !== '') filled++;
+      }
+      return a.h * a.w - filled;
     },
   },
   // Excel's SUBTOTAL (as a table's totals row writes it): 1 average, 2 count, 3 count filled, 4 max, 5 min, 6 product, 7 and 8 standard deviation, 9 sum, 10 and 11 variance (101… the same)
@@ -984,6 +988,7 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
   // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: the structure is what counts, #373)
   const cellRef = first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken ? first.v : null;
   const drawn = !!cellRef && !!host.hasStructure?.(cellRef.sheet, cellRef.a.row, cellRef.a.col);
+  if (!drawn && typeof v === 'string' && noAtoms(v)) return ERR.value(`"${v.trim()}" has no atoms`);
   if (!drawn && typeof v === 'string' && readsAsFormula(v)) src = { formula: v };
   else {
     let mol: MolProps | CellError | null;

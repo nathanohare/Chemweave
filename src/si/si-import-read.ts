@@ -62,7 +62,26 @@ export const newPara = (runs: Run[], extra: Partial<Para> = {}): Para => ({
 });
 
 /** The plain text, spaces evened out. */
-export const paraText = (p: Para): string => cleanSpace(p.runs.map((r) => r.text).join(''));
+export const paraText = (p: Para): string => cleanSpace(matchingText(p.runs));
+const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/**
+ * The runs' text for matching. A superscript run of up to three digits set right after a letter,
+ * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its
+ * look as superscript digits, one character for each digit, so the formula readers can tell a
+ * mass number from a count ("C¹³CH5O2" from "C13CH5O2"). Only the neighboring runs' last and
+ * first characters are looked at. A nucleus after a space ("¹H NMR") and what people see
+ * (paraMarkup) are as they were.
+ */
+function matchingText(runs: Run[]): string {
+  let out = '';
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i], t = r.text;
+    const mass = r.valign === 'super' && t.length <= 3 && /^\d+$/.test(t) && i > 0 && i + 1 < runs.length
+      && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text) && /^[A-Z]/.test(runs[i + 1].text);
+    out += mass ? t.replace(/\d/g, (d) => SUPER_DIGITS[Number(d)]) : t;
+  }
+  return out;
+}
 /** The text in the program's stored form (bold, subscripts… kept). */
 export const paraMarkup = (p: Para): string => runsMarkup(p.runs);
 export const runsMarkup = (runs: Run[]): string => writeMarkup([{ runs: mergeRuns(runs) }]).trim();
@@ -530,6 +549,27 @@ function mostCommon<K>(counts: Map<K, number>): K | undefined {
   return best;
 }
 
+
+type PdfPiece = Parameters<typeof pdfSpans>[0][number];
+const timesMatrix = (m: number[], n: number[]): number[] =>
+  [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+
+/**
+ * A PDF page's text pieces placed as the page is shown, for pdfSpans: with the height they are
+ * measured from (`top`) and the page's height. A page with a /Rotate (often a landscape page) is
+ * shown turned, and its text, upright as shown, is turned in the page's own coordinates; placed
+ * as shown, it is read as upright text, and its places are those of the page as cut() draws it.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function shownPage(page: any, items: PdfPiece[]): { items: PdfPiece[]; top: number; height: number } {
+  const rotate = (((Number(page.rotate) || 0) % 360) + 360) % 360;
+  if (!rotate) return { items, top: page.view[3], height: page.view[3] - page.view[1] };
+  const view = page.getViewport({ scale: 1 });
+  const [a, b, c, d, e, f] = view.transform as number[];
+  // (the view's places run down from its top; pdfSpans's run up from `top`)
+  const turn = [a, -b, c, -d, e, view.height - f];
+  return { items: items.map((it) => ({ ...it, transform: timesMatrix(turn, it.transform) })), top: view.height, height: view.height };
+}
 /** Text pieces into lines: pieces whose baselines are within about half a line of each other make one line. */
 export function toLines(spans: Span[]): Line[] {
   const lines: Line[] = [];
@@ -606,9 +646,9 @@ export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progr
         const content = await page.getTextContent();
         try { await page.getOperatorList(); } catch { /* font names unknown: no bold */ }
         const fontOf = (id: string): string => { try { return String(page.commonObjs.get(id)?.name ?? ''); } catch { return ''; } };
-        const items = (content.items as { str?: string }[]).filter((i) => 'str' in i) as Parameters<typeof pdfSpans>[0];
-        const { frames } = pdfSpans(items, page.view[3], fontOf);
-        const height = page.view[3] - page.view[1];
+        const shown = shownPage(page, (content.items as { str?: string }[]).filter((i) => 'str' in i) as Parameters<typeof pdfSpans>[0]);
+        const { frames } = pdfSpans(shown.items, shown.top, fontOf);
+        const height = shown.height;
         page.cleanup();
         pageLines.push([n, height, toLines(frames[0] ?? [])]);
       } catch {

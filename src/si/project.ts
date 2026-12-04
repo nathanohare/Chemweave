@@ -141,11 +141,29 @@ export const flagsOf = (c: SiCompound): Record<string, Json> => {
   return c.data.flags as Record<string, Json>;
 };
 export const fieldKeys = (c: SiCompound): string[] => fieldsOf(c).map((e) => e.key);
+/**
+ * The fields taken off this compound's page on purpose (Chemweave's key `removed_fields` in
+ * compound.json, each kept whole so a custom field comes back as it was): Apply Default Fields
+ * leaves them off, and adding one back takes it off this list.
+ */
+export const removedFieldsOf = (c: SiCompound): FieldEntry[] => {
+  const own = c.data.removed_fields;
+  if (!Array.isArray(own)) return [];
+  // (each field once, and never Notes or the Structure, which stay on every page)
+  const seen = new Set<string>(['notes', 'structure']);
+  return own.filter((e): e is FieldEntry => isObj(e) && typeof e.key === 'string' && !!e.key && !seen.has(e.key) && !!seen.add(e.key));
+};
 /** The compound's name ("" when it has none). */
 export const compoundName = (c: SiCompound): string => {
   const n = valuesOf(c).name;
   return isObj(n) ? partText(n.text).trim() : '';
 };
+/** The fields taken off the page on purpose that aren't on it now (their values and flags are set aside). */
+export const offPage = (c: SiCompound): Set<string> => new Set(removedFieldsOf(c).map((e) => e.key).filter((k) => !fieldKeys(c).includes(k)));
+/** The keys of a compound's own flags on fields its page shows (not those set aside with a removed field). */
+export const pageFlagKeys = (c: SiCompound): string[] => { const off = offPage(c); return Object.keys(flagsOf(c)).filter((k) => !off.has(k)); };
+/** The name the SI prints: none while the Name field is taken off the page on purpose (the name itself is kept). */
+export const printedName = (c: SiCompound): string => (!fieldKeys(c).includes('name') && removedFieldsOf(c).some((e) => e.key === 'name') ? '' : compoundName(c));
 export const idOverride = (c: SiCompound): string => str(c.data.id_override).trim() || (typeof c.data.id_override === 'number' ? String(c.data.id_override) : '');
 /** A section's ID table, as text. */
 export const idTableOf = (s: SiSection): string[] => {
@@ -1092,7 +1110,7 @@ export class SiProject {
   async setFigureEntry(owner: SiSection | 'general', id: string, entry: Json): Promise<void> {
     this.checkWritable();
     if (owner === 'general') {
-      const data = await this.frontData();
+      const data = await this.frontDataToChange();
       const figs = isObj(data.figures) ? data.figures : (data.figures = {});
       figs[id] = entry;
       await this.writeJson('front/front.json', data);
@@ -1112,6 +1130,8 @@ export class SiProject {
   async removeEditedCopy(owner: SiSection | 'general', id: string, copy: string, original: string): Promise<void> {
     this.checkWritable();
     if (!copy || copy === original || !copy.startsWith('images/') || copy.includes('..')) return;
+    // (General Information's figures unread: another figure may show the copy, so it stays)
+    if (owner === 'general' && !(await this.frontFiguresReadable())) return;
     const figs = await this.ownerFigures(owner);
     const names = (v: unknown): string[] => {
       if (!isObj(v)) return [];
@@ -1130,12 +1150,41 @@ export class SiProject {
   }
 
   /**
+   * front/front.json to change and write back: an error when it is there but could not be read (or
+   * its figures are no list of figures), so its figures are never written over.
+   */
+  private async frontDataToChange(): Promise<Json> {
+    const why = await this.frontDamage();
+    if (why) throw new SiProjectError(`front/front.json (the figures of General Information) ${why}, so no figure of General Information was added or changed. Mend the file, or restore it from a backup, and try again.`);
+    const got = await this.readJson('front/front.json');
+    return got.ok && isObj(got.data) ? got.data : {};
+  }
+
+  /** Why front/front.json can't be trusted ('' when it can, or is not there yet). */
+  private async frontDamage(): Promise<string> {
+    const got = await this.readJson('front/front.json');
+    if (!got.ok) return got.why;
+    if (got.data === undefined) return '';
+    if (!isObj(got.data)) return 'could not be read: it does not hold the figures';
+    if (got.data.figures !== undefined && !isObj(got.data.figures)) return 'could not be read: its list of figures is damaged';
+    return '';
+  }
+
+  /** Stop with the same error as adding a General Information figure would when front/front.json can't be trusted (before a change that adds some). */
+  async checkFrontFigures(): Promise<void> { await this.frontDataToChange(); }
+
+  /** Whether General Information's figures (front/front.json) could be read: when not, nothing is forgotten or trashed for lack of them. */
+  async frontFiguresReadable(): Promise<boolean> { return !(await this.frontDamage()); }
+
+  /**
    * Store a picture as a new figure of a text (images/figure.png, under a name no picture there
    * has, with its vector original beside it when given); gives its id ("!figure{id}" in the text).
    */
   async addTextFigure(owner: SiSection | 'general', bytes: Uint8Array, ext: string, opts: { vector?: Uint8Array | null; vectorExt?: string; label?: string; width?: number | null; stem?: string } = {}): Promise<string> {
     this.checkWritable();
     const folder = owner === 'general' ? 'front' : owner.folder;
+    // (read first: a damaged front.json stops it before the picture is stored)
+    const front = owner === 'general' ? await this.frontDataToChange() : null;
     const others: Record<string, Uint8Array> = {};
     const vext = (opts.vectorExt ?? '').toLowerCase().replace(/^\./, '');
     if (opts.vector && ['emf', 'pdf', 'cdxml', 'cdx'].includes(vext)) others[vext] = opts.vector;
@@ -1143,12 +1192,11 @@ export class SiProject {
     const id = newId('f');
     const entry: Json = { file: rel, label: (opts.label ?? '').trim() };
     if (opts.width) { entry.width = Math.round(opts.width * 100) / 100; markFloat(entry, 'width'); }
-    if (owner === 'general') {
-      const data = await this.frontData();
-      const figs = isObj(data.figures) ? data.figures : (data.figures = {});
+    if (front) {
+      const figs = isObj(front.figures) ? front.figures : (front.figures = {});
       figs[id] = entry;
-      await this.writeJson('front/front.json', data);
-    } else {
+      await this.writeJson('front/front.json', front);
+    } else if (owner !== 'general') {
       const figs = isObj(owner.data.figures) ? owner.data.figures : (owner.data.figures = {});
       figs[id] = entry;
       await this.saveSection(owner);
@@ -1261,9 +1309,13 @@ export class SiProject {
     await this.folder.writeText(join(found.section.folder, GP_DIR, `${safeFilename(gpId)}.txt`), text);
   }
 
-  /** The compounds made by a general procedure (they keep the choice when it is deleted, with a warning). */
+  /**
+   * The compounds made by a general procedure (they keep the choice when it is deleted, with a
+   * warning). Not a compound whose Experimental procedure field is off its page: it prints no
+   * "Prepared according to…" sentence, so it doesn't use the procedure.
+   */
   gpUsers(gpId: string): SiCompound[] {
-    return this.compounds.filter((c) => { const v = valuesOf(c).procedure; return isObj(v) && v.gp === gpId; });
+    return this.compounds.filter((c) => { const v = valuesOf(c).procedure; return isObj(v) && v.gp === gpId && fieldKeys(c).includes('procedure'); });
   }
 
   /** Move a general procedure (its text) to the Trash, where SI Assistant can restore it. */
@@ -1414,8 +1466,14 @@ export class SiProject {
 
   /** Add a field to a compound (no save). Adding back a field taken off brings back its value. */
   private addFieldEntry(c: SiCompound, entry: FieldEntry): void {
-    const def = fieldDef(entry);
+    // (a custom field taken off this page comes back as it was, named and of the kind it had)
+    const gone = removedFieldsOf(c).find((x) => x.key === entry.key);
+    const def = fieldDef(!entry.custom && gone?.custom ? { ...entry, custom: gone.custom } : entry);
     if (!def || fieldKeys(c).includes(def.key)) return;
+    if (gone) {
+      const left = removedFieldsOf(c).filter((x) => x.key !== def.key);
+      if (left.length) c.data.removed_fields = left; else delete c.data.removed_fields;
+    }
     const e: FieldEntry = { key: def.key };
     if (def.custom) e.custom = { ...def.custom };
     const fields = fieldsOf(c);
@@ -1463,12 +1521,24 @@ export class SiProject {
     await this.saveCompound(c);
   }
 
-  /** Take a field off a compound page (its value is kept, so adding it back brings it back). */
+  /**
+   * Take a field off a compound page, for this compound only (its value is kept, so adding it back
+   * brings it back). It is noted as taken off on purpose: Apply Default Fields leaves it off, and
+   * the page isn't counted or warned about as missing it.
+   */
   async removeField(c: SiCompound, key: string): Promise<void> {
     this.checkWritable();
-    const def = fieldDef({ key });
+    const entry = fieldsOf(c).find((e) => e.key === key);
+    if (!entry) return;
+    const def = fieldDef(entry);
     if (def && def.removable === false) throw new SiProjectError(`The ${def.label} field can't be removed.`);
+    if (def?.kind === 'structure') throw new SiProjectError('The Structure can’t be removed from a compound page.');
     c.data.fields = fieldsOf(c).filter((e) => e.key !== key);
+    if (!removedFieldsOf(c).some((e) => e.key === key)) {
+      const kept: FieldEntry = { key };
+      if (entry.custom) kept.custom = cloneJson(entry.custom) as FieldEntry['custom'];
+      c.data.removed_fields = [...removedFieldsOf(c), kept];
+    }
     await this.saveCompound(c);
   }
 
@@ -1480,7 +1550,9 @@ export class SiProject {
     let changed = 0;
     for (const c of compoundsOf(s)) {
       const before = JSON.stringify(fieldsOf(c));
-      for (const e of defaultFieldsOf(s)) if (!fieldKeys(c).includes(e.key)) this.addFieldEntry(c, e);
+      // (a field taken off this page on purpose stays off)
+      const removed = new Set(removedFieldsOf(c).map((e) => e.key));
+      for (const e of defaultFieldsOf(s)) if (!fieldKeys(c).includes(e.key) && !removed.has(e.key)) this.addFieldEntry(c, e);
       const by = new Map(fieldsOf(c).map((e) => [e.key, e]));
       const extra = fieldsOf(c).filter((e) => !keys.includes(e.key) && e.key !== 'notes');
       const next = keys.filter((k) => by.has(k)).map((k) => by.get(k)!);
@@ -1614,8 +1686,10 @@ export class SiProject {
       for (const s of list) {
         for (const a of kept.get(`s:${s.id}`) ?? []) add(a, this.flagFile.notes[a] ?? null);
         for (const c of s.type === 'data' ? compoundsOf(s) : []) {
-          for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r) add(compoundAnchor(c.id, key), r); }
-          for (const a of kept.get(`c:${c.id}`) ?? []) add(a, this.flagFile.notes[a] ?? null);
+          // (the flags of a field taken off the page on purpose are set aside with it: not counted, nor printed as comments, until it is added back)
+          const off = offPage(c);
+          for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r && !off.has(key)) add(compoundAnchor(c.id, key), r); }
+          for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && at.kind === 'compound' && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
         }
         walk(s.children);
       }
@@ -2209,24 +2283,39 @@ export class SiProject {
     try { await this.saveReferences(); } catch (e) { this.references.splice(0, this.references.length, ...before); throw e; }
   }
 
-  /** Where each reference is cited: compounds (by id), and texts ("General Information", sections' and procedures' names). */
+  /**
+   * Where each reference is cited: compounds (by id: their values and printed texts, procedure, SI
+   * text…; never their private notes), and texts (General Information, the cover page, sections, their
+   * tables, general procedures and their compound sentences, schemes' conditions and labels), the
+   * places the SI prints and the Warnings read.
+   */
   async referenceUses(): Promise<Map<string, { compounds: string[]; texts: string[] }>> {
     const out = new Map<string, { compounds: string[]; texts: string[] }>();
     const at = (id: string) => { let u = out.get(id); if (!u) out.set(id, (u = { compounds: [], texts: [] })); return u; };
     const ids = (text: string): string[] => [...text.matchAll(/@cite\{([^}]*)\}/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean));
     for (const c of this.compounds) {
       const v = valuesOf(c);
-      const found = new Set(ids(JSON.stringify(v)));
-      const refs = isObj(v.references) && Array.isArray(v.references.refs) ? v.references.refs.map(String) : [];
+      // (only the fields on the page: a field taken off isn't printed, so what it cites isn't cited)
+      const on = new Set(fieldKeys(c));
+      const found = new Set(ids(JSON.stringify(Object.fromEntries(Object.entries(v).filter(([k]) => on.has(k))))));
+      for (const e of fieldsOf(c)) {
+        const def = fieldDef(e);
+        if (def?.kind === 'richtext') for (const r of ids(this.compoundText(c, def.key))) found.add(r);
+      }
+      const refs = on.has('references') && isObj(v.references) && Array.isArray(v.references.refs) ? v.references.refs.map(String) : [];
       for (const r of refs) found.add(r);
       for (const r of found) at(r).compounds.push(c.id);
     }
-    const texts: [string, string][] = [[textBlockName(this.settings), (await this.folder.readText('front/general_information.txt')) ?? '']];
-    for (const s of this.sections) {
-      if (s.type === 'text') texts.push([s.name, await this.readSectionText(s)]);
-      for (const gp of s.type === 'data' ? this.generalProcedures(s) : []) texts.push([str(gp.name) || 'a general procedure', await this.readGpText(s, str(gp.id))]);
+    // (read when needed: the Warnings' list of texts, which imports this module's types)
+    const { otherTexts } = await import('./project-warnings');
+    for (const t of await otherTexts(this)) {
+      const name = t.kind === 'front' && t.owner === 'cover' ? 'the cover page'
+        : (t.kind === 'front' || t.kind === 'table') && t.owner === 'general' ? textBlockName(this.settings)
+          : t.kind === 'section' || t.kind === 'table' ? this.sections.find((s) => s.id === t.owner)?.name ?? t.where
+            : t.kind === 'gp' || t.kind === 'gp_sentence' ? str(this.generalProcedure(t.owner)?.gp.name) || 'a general procedure'
+              : t.where;
+      for (const r of new Set(ids(t.text))) { const u = at(r); if (!u.texts.includes(name)) u.texts.push(name); }
     }
-    for (const [name, text] of texts) for (const r of new Set(ids(text))) at(r).texts.push(name);
     return out;
   }
 

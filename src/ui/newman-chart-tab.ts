@@ -87,11 +87,14 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
         if (!pairs.length) throw new Error('This bond has no groups to measure a torsion between.');
         c.a = pairs[0].a; c.d = pairs[0].d;
       }
-      const got = await host.scan(reversed(), c, (t) => { if (ask === asked) status.textContent = t; });
+      // (the choice as it is now: one changed while this scan runs starts a scan of its own, and
+      // must not change what this one measures or which method it is kept under)
+      const choice = { ...c };
+      const got = await host.scan(reversed(), choice, (t) => { if (ask === asked) status.textContent = t; });
       if (ask !== asked) return;
       scan = got;
       status.textContent = '';
-      setInfo(scanInfo, `A relaxed scan in ${c.step}° steps: the torsion held at each angle and everything else relaxed (${c.method === 'xtb' ? 'MMFF94s+ shapes, GFN2-xTB energies' : 'MMFF94s+'}), fitted with a cosine series.`);
+      setInfo(scanInfo, `A relaxed scan in ${choice.step}° steps: the torsion held at each angle and everything else relaxed (${choice.method === 'xtb' ? 'MMFF94s+ shapes, GFN2-xTB energies' : 'MMFF94s+'}), fitted with a cosine series.`);
       paint();
     } catch (e) {
       if (ask !== asked) return;

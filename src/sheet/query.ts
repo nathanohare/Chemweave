@@ -9,10 +9,10 @@ import { readDateTime } from './dates';
 import { parseDelimited } from './csv';
 
 /** What a column holds, as Power Query's data types (any: left as it came). */
-export type ColType = 'any' | 'text' | 'number' | 'whole' | 'percent' | 'date' | 'logical';
+export type ColType = 'any' | 'text' | 'number' | 'whole' | 'percent' | 'date' | 'datetime' | 'logical';
 
 export const TYPE_NAMES: Record<ColType, string> = {
-  any: 'Any', text: 'Text', number: 'Decimal Number', whole: 'Whole Number', percent: 'Percentage', date: 'Date', logical: 'True/False',
+  any: 'Any', text: 'Text', number: 'Decimal Number', whole: 'Whole Number', percent: 'Percentage', date: 'Date', datetime: 'Date/Time', logical: 'True/False',
 };
 
 /** A table of data as the steps see it: named columns, each with a type, and rows of values. */
@@ -66,7 +66,7 @@ export interface Query {
   /** The columns it last loaded into its table: the table's other columns were added by hand, and a refresh keeps them. */
   loaded?: string[];
   /** The date and percentage columns whose number format the last load set: a refresh takes that format off a column that is no longer one, and leaves a format chosen by hand. */
-  formats?: { col: string; kind: 'date' | 'percent' }[];
+  formats?: { col: string; kind: 'date' | 'datetime' | 'percent' }[];
 }
 
 let nextQueryId = 1;
@@ -277,12 +277,16 @@ export function detectType(values: Value[], typedOnly = false): ColType {
       if (up === 'TRUE' || up === 'FALSE') k = 'logical';
       else if (/^[+-]?(\d+(\.\d*)?|\.\d+)\s*%$/.test(s)) k = 'percent';
       else if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(s) && !/^[+-]?0\d/.test(s)) k = /[.eE]/.test(s) ? 'number' : 'whole';
-      else if (readDateTime(s, true) && /\d{4}|[A-Za-z]{3}/.test(s)) k = 'date';
-      else k = 'text';
+      else {
+        // a date with a time of day is a Date/Time, so the time is kept (#380)
+        const d = /\d{4}|[A-Za-z]{3}/.test(s) ? readDateTime(s, true) : null;
+        k = !d ? 'text' : d.value % 1 !== 0 || /\d:\d/.test(s) ? 'datetime' : 'date';
+      }
     }
     if (kind === null) kind = k;
     else if (kind !== k) {
       if ((kind === 'whole' && k === 'number') || (kind === 'number' && k === 'whole')) kind = 'number';
+      else if ((kind === 'date' && k === 'datetime') || (kind === 'datetime' && k === 'date')) kind = 'datetime';
       else return 'text';
     }
   }
@@ -324,6 +328,12 @@ export function convert(v: Value, type: ColType): Value {
       if (typeof v === 'boolean') return bad();
       const d = readDateTime(v.trim());
       return d ? Math.floor(d.value) : bad();
+    }
+    case 'datetime': {
+      if (typeof v === 'number') return v;
+      if (typeof v === 'boolean') return bad();
+      const d = readDateTime(v.trim());
+      return d ? d.value : bad();
     }
   }
 }

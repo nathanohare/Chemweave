@@ -4,7 +4,7 @@
 // Structure Determination of Organic Compounds; Reich's tables), refined on the SI test set.
 // Phase 4 replaces the free-rotation average with Karplus values from 3D conformers.
 
-import { ringInfo } from './env';
+import { groupKeys, ringInfo, type EnvGraph } from './env';
 
 export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
 export interface JBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
@@ -237,9 +237,11 @@ export function partnerCount(g: JGraph, c: Coupling, other: number): number {
 export function protonGroups(g: JGraph, shifts: number[], codes: string[]): ProtonGroup[] {
   const cs = predictCouplings(g);
   const cls = new Map<string, number[]>();
+  // (atoms alike but for the isotopes near them are not one group: FCC[18F])
+  const keys = groupKeys(g as EnvGraph, codes);
   g.atoms.forEach((a, i) => {
     if (!a.h || Number.isNaN(shifts[i])) return;
-    const k = codes[i];
+    const k = keys[i];
     if (!cls.has(k)) cls.set(k, []);
     cls.get(k)!.push(i);
   });

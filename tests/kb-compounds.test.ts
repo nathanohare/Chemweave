@@ -45,6 +45,17 @@ describe('vapour pressures', () => {
     expect(vpMmHg('1 atm')).toBe(760);
     expect(vpMmHg('5.83X10+3 mm Hg at 25 °C')).toBeCloseTo(5830);
   });
+
+  it('reads millipascals apart from megapascals', () => {
+    // 1 kPa = 7.50062 mmHg, as above
+    expect(vpMmHg('VP: 4.5 mPa at 25 °C')).toBeCloseTo(4.5e-6 * 7.50062, 10);
+    expect(vpMmHg('1.2 MPa')).toBeCloseTo(1200 * 7.50062, 1);
+  });
+
+  it('reads the value, not its tolerance', () => {
+    expect(vpMmHg('20.8 +/- 1 mm Hg at 25 °C')).toBeCloseTo(20.8);
+    expect(vpMmHg('20.8 ± 1 mm Hg')).toBeCloseTo(20.8);
+  });
 });
 
 describe('reading a PubChem record', () => {

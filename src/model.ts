@@ -719,6 +719,12 @@ export interface ParaStyle {
    */
   startAt?: number;
   /**
+   * Documents: the numbering starts again at this item, at its startAt (1 when not given), even where
+   * the item before it at its level has the same startAt (a list that follows another one directly,
+   * or two items that both start at 5).
+   */
+  restart?: boolean;
+  /**
    * Documents: lines round the paragraph (Home > Borders), as Word's paragraph borders. Paragraphs
    * one after another with the same borders share one box, with `between` drawn between them.
    */

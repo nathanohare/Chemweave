@@ -35,7 +35,7 @@ import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, TABLE_PART_TAG, applyTableTag, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, tableGroupOf, isTableGroup, type TableParts, applyTableTag, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -61,9 +61,6 @@ export interface ReadStats {
   parseMs: number;
   buildMs: number;
 }
-
-/** The captions grouped with a table: its title, footnotes, and the text of joined cells by "row column". */
-interface TableParts { title?: Element; notes?: Element; cells?: [string, Element][] }
 
 const num = (el: Element, name: string, def = 0): number => {
   const v = el.getAttribute(name);
@@ -923,21 +920,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const f of figs) readFragment(f);
   };
 
-  /** A group made of a table and its tagged title, footnotes and joined cells' text. */
-  const tableGroup = (g: Element): ({ table: Element } & TableParts) | null => {
-    let table: Element | null = null;
-    const parts: TableParts = {};
-    for (const ch of kids(g)) {
-      if (ch.nodeName === 'table' && !table) { table = ch; continue; }
-      const part = ch.nodeName === 't' ? kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_PART_TAG)?.getAttribute('Value') : null;
-      if (part === 'title' || part === 'notes') { parts[part] = ch; continue; }
-      const cell = part ? /^cell (\d+) (\d+)$/.exec(part) : null;
-      if (cell) { (parts.cells ??= []).push([`${cell[1]} ${cell[2]}`, ch]); continue; }
-      if (ch.nodeName !== 'objecttag') return null;
-    }
-    return table ? { table, ...parts } : null;
-  };
-
   /** The text of a label ChemDraw made from a cell's text: a fragment of one labelled node. */
   const labelText = (frag: Element): Element | null => {
     const nodes = kids(frag).filter((k) => k.nodeName === 'n');
@@ -1047,7 +1029,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // (a filled or shaded curve with no heads is closed whether or not it says so: CDX SDK,
     // Curve_Type, filled 0x0080 and shaded 0x0100; ChemDraw fills the area its curve closes)
     const fills = !!(type & (128 | 256)) || c.getAttribute('FillType') === 'Solid' || c.getAttribute('FillType') === 'Shaded';
-    if (type & 1 || (fills && !(type & (8 | 16 | 32 | 64)))) {
+    // (a curve marked Closed="yes" is closed too, even with the CurveType bit left off)
+    const closedSays = ['yes', 'true', '1'].includes((c.getAttribute('Closed') ?? '').toLowerCase());
+    if (type & 1 || (closedSays && !(type & (8 | 16 | 32 | 64))) || (fills && !(type & (8 | 16 | 32 | 64)))) {
       // a closed curve (a perspective ring's ellipse): a shape of its own, outlined as ChemDraw draws it
       const m = knots.length / 3, P = (i: number) => knots[3 * (i % m) + 1];
       const path = [P(0)];
@@ -1268,7 +1252,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         const filled = ot.includes('Filled') || ot.includes('Shaded');
         const orb = type === 'Orbital' ? g.getAttribute('OrbitalType') : null;
         // shadow size, as a box's, in hundredths of the oval's line width
-        const shadowSize = () => { const ss = g.getAttribute('ShadowSize'); return ot.includes('Shadow') && ss !== null && Number.isFinite(Number(ss)) ? { shadowSize: (Number(ss) / 100) * num(g, 'LineWidth', st.lineWidth) } : {}; };
+        const shadowSize = () => { const ss = g.getAttribute('ShadowSize'); return ot.includes('Shadow') && ss !== null && Number.isFinite(Number(ss)) ? { shadowSize: Math.max(0, (Number(ss) / 100) * num(g, 'LineWidth', st.lineWidth)) } : {}; };
         const oval = () => add({ ...base, ...(orb ? { orbital: orb } : {}), kind: 'oval', x1: cen[0] - rx, y1: cen[1] - ry, x2: cen[0] + rx, y2: cen[1] + ry, ...(rot ? { rot } : {}), filled, ...(ot.includes('Shaded') ? { fill: 'shaded' as const } : {}), dashed: ot.includes('Dashed'), bold: ot.includes('Bold'), shadow: ot.includes('Shadow'), ...shadowSize() });
         // a plain circle kept with a structure may be an aromatic ring's circle (checked once the bonds are in)
         if (g.parentElement?.nodeName === 'fragment' && ot.includes('Circle') && !filled) pendingCircles.push({ x: cen[0], y: cen[1], oval });
@@ -1409,8 +1393,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
    * inside the outermost one gets its number.
    */
   const readGroups = () => {
+    // (a group holding a table among other things is a group of the drawing's own; only a table with its parts is the table's)
     const plain = (g: Element) => g.nodeName === 'group'
-      && !kids(g).some((k) => k.nodeName === 'table' || (k.nodeName === 'objecttag' && (k.getAttribute('Name') === GEO_TAG)));
+      && !isTableGroup(g) && !kids(g).some((k) => k.nodeName === 'objecttag' && (k.getAttribute('Name') === GEO_TAG));
     const numbers = new Map<Element, number>();
     const numberOf = (g: Element) => { let n = numbers.get(g); if (n === undefined) numbers.set(g, (n = numbers.size + 1)); return n; };
     const maps: Partial<Record<Kind, Map<number, { grp?: number; grpPath?: number[] }>>> = { a: doc.atoms, c: doc.captions, r: doc.arrows, s: doc.shapes };
@@ -1485,7 +1470,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
               break;
             }
           }
-          const tg = tableGroup(ch);
+          const tg = tableGroupOf(ch);
           if (tg) readTable(tg.table, ch, tg);
           else walk(ch);
           break;

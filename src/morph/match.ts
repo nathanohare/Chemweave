@@ -8,6 +8,7 @@
 import type { Vec } from '../geom';
 import { linearSumAssignment, procrustes, apply } from './assign';
 import type { MNode, MScene } from './scene';
+import { isotopeClash } from './kind';
 
 export type NodeMap = Map<string, string>;
 
@@ -15,6 +16,18 @@ export type NodeMap = Map<string, string>;
 const lab = (n: MNode): string => n.label?.canon ?? '';
 /** The element a label's bonds meet ("" for a plain carbon). */
 const attachOf = (n: MNode): string => (n.label ? n.label.attach : '');
+/** The element and mass an atom is, or a group label's bonds meet ("8^18"), for holding isotopes apart. */
+const massOf = (n: MNode): string => n.at ?? n.el;
+/** Two atoms of one element with different masses (¹⁸O and O, D and H, an ¹⁸OMe label and a plain O). */
+const otherIsotope = (x: MNode, y: MNode): boolean => { const p = massOf(x).split('^')[0], q = massOf(y).split('^')[0]; return p === q && isotopeClash(massOf(x), massOf(y)); };
+/** A labeled isotope and an atom of another element: never paired (or a chain would turn end for end, C for O, to dodge an ¹⁸O). */
+const isotopeAway = (x: MNode, y: MNode): boolean => { const p = massOf(x).split('^')[0], q = massOf(y).split('^')[0]; return p !== q && isotopeClash(massOf(x), massOf(y)); };
+/**
+ * What pairing an atom with one of another isotope costs in the assignment: more than with an
+ * atom of another element (16), so an ¹⁸O is not traded for a carbon, but less than two such
+ * swaps, so a molecule isn't turned end for end to dodge it. The pair itself is dropped after.
+ */
+const ISOTOPE_COST = 20;
 
 /**
  * Hungarian assignment on aligned position + label + degree, refined by neighbour consistency
@@ -30,7 +43,9 @@ export function matchNodes(A: MScene, B: MScene, forced: NodeMap = new Map(), ma
     const A_ = A.nodes.get(a)!, B_ = B.nodes.get(b)!;
     const la = lab(A_), lb = lab(B_);
     let c = 0;
-    if (la !== lb) {
+    if (isotopeAway(A_, B_)) c += 1e3;
+    else if (otherIsotope(A_, B_)) c += ISOTOPE_COST;
+    else if (la !== lb) {
       const ea = attachOf(A_), eb = attachOf(B_);
       if (ea && ea === eb) c += 6 + 1.5 * Math.abs(la.length - lb.length);
       else c += la && lb ? 1e3 : 16;
@@ -59,7 +74,11 @@ export function matchNodes(A: MScene, B: MScene, forced: NodeMap = new Map(), ma
       }
       const [ri, ci] = linearSumAssignment(C);
       m = new Map();
-      ri.forEach((i, k) => { const j = ci[k]; if (C[i][j] <= maxCost || forced.has(ka[i])) m.set(ka[i], kb[j]); });
+      ri.forEach((i, k) => {
+        const j = ci[k];
+        // (an atom never becomes one of another isotope unless the person paired them)
+        if (forced.has(ka[i]) || (C[i][j] <= maxCost && !otherIsotope(A.nodes.get(ka[i])!, B.nodes.get(kb[j])!))) m.set(ka[i], kb[j]);
+      });
       if (m.size < 3) break;
       const X = [...m.keys()].map((a) => P[ia.get(a)!]);
       const Y = [...m.values()].map((b) => PB[ib.get(b)!]);
@@ -156,7 +175,7 @@ export function matchConnectivity(A: MScene, B: MScene, forced: NodeMap = new Ma
   const compat = (x: string, y: string) => {
     const X = A.nodes.get(x)!, Y = B.nodes.get(y)!;
     const ea = attachOf(X), eb = attachOf(Y);
-    const same = lab(X) === lab(Y) || (!!ea && ea === eb);
+    const same = (lab(X) === lab(Y) || (!!ea && ea === eb)) && !otherIsotope(X, Y) && !isotopeAway(X, Y);
     return same && Math.abs(nA.get(x)!.length - nB.get(y)!.length) <= 1;
   };
   const byA = new Map<string, string[]>();
@@ -279,7 +298,7 @@ export function matchEquivalent(A: MScene, B: MScene, limit = 400, forced: NodeM
   const pinned = new Set(forced.values());
   const compat = new Map<string, string[]>();
   for (const u of A.nodes.keys()) {
-    let c = [...B.nodes.keys()].filter((v) => nB.get(v)!.length === nA.get(u)!.length && lab(B.nodes.get(v)!) === lab(A.nodes.get(u)!));
+    let c = [...B.nodes.keys()].filter((v) => nB.get(v)!.length === nA.get(u)!.length && lab(B.nodes.get(v)!) === lab(A.nodes.get(u)!) && !otherIsotope(B.nodes.get(v)!, A.nodes.get(u)!));
     const want = forced.get(u);
     c = want !== undefined ? c.filter((v) => v === want) : c.filter((v) => !pinned.has(v));
     if (!c.length) return new Map();

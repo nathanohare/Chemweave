@@ -5,8 +5,8 @@
 // about 50 atoms a side), and pairs chosen by hand in its pairing editor are kept, so fixing a pair
 // there fixes the map too.
 
-import { ELEMENT_WITH_H, type Doc } from '../model';
-import { SYMBOLS } from '../chem/elements';
+import type { Doc } from '../model';
+import { kindOf, rootedKey, samePairing, type AtomKind } from './kind';
 import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
@@ -120,18 +120,20 @@ function handPairs(A: MScene, B: MScene, pairs: [string, string][] | undefined):
 const HINT_LIMIT = 50 * 50;
 
 /**
- * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor 13C a
- * carbon 12), or for a label that stands for any group (R, Ar, X) the label itself, so it is not
- * taken for the carbon it is stored as.
+ * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor ¹⁸O an
+ * oxygen), or for a label that stands for a group (R, Ph, Boc) the group, so it is not taken for the
+ * carbon it is stored as, nor for another group, however it is written (see kindOf).
  */
-type Kind = number | string | undefined;
-/** Labels that stand for any group (R, R1, R', Ar, X, Het, Alk, Nu…), not for an atom. */
-const GENERIC = /^(?:R|Ar|X|Het|Alk|Hal|Nu|E|G|Q|L|M|Y|Z)\d*'*$/;
-const zOf = (doc: Doc) => (k: string): Kind => {
-  const a = doc.atoms.get(Number(k));
-  if (!a) return undefined;
-  if (a.label && GENERIC.test(a.label) && ELEMENT_WITH_H.exec(a.label)?.[1] !== SYMBOLS[a.z]) return `label:${a.label}`;
-  return a.isotope ? a.z + a.isotope / 1000 : a.z;
+type Kind = string | undefined;
+const kindsOf = (doc: Doc) => {
+  const seen = new Map<string, AtomKind | undefined>();
+  return (k: string): AtomKind | undefined => {
+    if (seen.has(k)) return seen.get(k);
+    const a = doc.atoms.get(Number(k));
+    const kind = a ? kindOf(a) : undefined;
+    seen.set(k, kind);
+    return kind;
+  };
 };
 
 /** Only pairs of atoms of the same element: those chosen by hand (a hydrogen with a deuterium, R with Ar) are the person's to make, so only the element is held to. */
@@ -145,12 +147,53 @@ function sameElement(doc: Doc, m: NodeMap): NodeMap {
  * possible. Pairs in `forced` (chosen by hand) come first; `hint` (the animation's pairing) breaks ties.
  */
 export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap = new Map()): NodeMap {
-  const z = zOf(doc);
+  const info = kindsOf(doc);
+  /** The key atoms are grouped by (a plain atom with the labels written with it). */
+  const z = (k: string): Kind => { const i = info(k); return i?.main ?? i?.key; };
+  const same = (x: string, y: string) => samePairing(info(x), info(y));
+  /**
+   * For a group label and a plain atom: how many of the atoms the label's own atom is bonded to in
+   * the group are bonded to the plain atom too (2 for MeO2C's carbon and an acid's, none for a
+   * methyl's), twice over.
+   */
+  const near = (x: string, y: string) => {
+    const [g, p, sc] = info(x)?.around ? [x, y, B] : info(y)?.around ? [y, x, A] : [null, null, null];
+    if (!g || !p || !sc || info(p)?.attach) return 0;
+    const left = [...info(g)!.around!];
+    let n = 0;
+    for (const v of sc.nbr.get(p) ?? []) { const i = left.indexOf(info(v)?.key ?? ''); if (i >= 0) { left.splice(i, 1); n++; } }
+    return 2 * n;
+  };
+  /** 1 for two atoms that are exactly alike, a CD3 label with a CD3 label rather than with a CH3 (they may pair, as a CD3 with a drawn carbon) */
+  const exact = (x: string, y: string) => (info(x)?.key === info(y)?.key ? 1 : 0);
+  /** The same, or two group labels for one skeleton (Ph and Cy, Ph3P and PPh3): for the one left over on each side. */
+  const loose = (x: string, y: string) => same(x, y) || (!!info(x)?.skeleton && info(x)?.skeleton === info(y)?.skeleton);
   const order = (sc: MScene, u: string, v: string) => { const k = sc.bondBetween(u, v); return k === undefined ? 0 : sc.bonds.get(k)!.order; };
   const deg = (sc: MScene, u: string) => (sc.nbr.get(u) ?? []).length;
   const ringA = ringAtoms(A), ringB = ringAtoms(B);
+  // (a group label as the atom its bonds meet would be drawn out: Ph as a ring carbon with three neighbours)
+  const inRing = (ring: Set<string>, u: string) => ring.has(u) || !!info(u)?.ring;
+  const degOf = (sc: MScene, u: string) => deg(sc, u) + (info(u)?.inner ?? 0);
   /** How alike two atoms are: in a ring or not, and the same number of neighbours. */
   const alike = (x: string, y: string) => (ringA.has(x) === ringB.has(y) ? 3 : 0) + (deg(A, x) === deg(B, y) ? 2 : 0);
+  /** The same, with a group label taken as drawn out: 5 when both match. */
+  const shape = (x: string, y: string) => (inRing(ringA, x) === inRing(ringB, y) ? 3 : 0) + (degOf(A, x) === degOf(B, y) ? 2 : 0);
+  /**
+   * A group label and an atom of the element its bonds meet, drawn out on the other side (Ph with
+   * the ring carbon it is bonded through, Boc with the carbamate carbon), or two groups written
+   * with that atom (CO2Me with CO2H): paired only beside a pair already made, keeping the bond
+   * between them, and never one abbreviation with another (Ph with Boc).
+   */
+  const through = (x: AtomKind | undefined, y: AtomKind | undefined) => {
+    if (!x || !y || x.key === y.key) return false;
+    // (two labels for one skeleton, Ph and Cy as a ring is hydrogenated, Ph3P and PPh3; or two written with that atom when one has
+    // more than carbon and hydrogen, CO2Me and CO2H, C6H5 and C6H4NO2, CH2CH3 and CH2CH2Br; never two hydrocarbons, C6H5 and C2H5)
+    if (x.attach && y.attach) {
+      if (x.skeleton && x.skeleton === y.skeleton) return true;
+      return x.attach === y.attach && !!x.written && !!y.written && (!!x.main || !!y.main);
+    }
+    return x.attach ? x.attach === y.key : !!y.attach && y.attach === x.key;
+  };
 
   /** Pair along the bonds out from the pairs already made, as far as it goes. */
   const grow = (m: NodeMap, used: Set<string>) => {
@@ -161,8 +204,8 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         if (used.has(y)) continue;
         let best: string | null = null, bestScore = -1;
         for (const x of A.nbr.get(a) ?? []) {
-          if (m.has(x) || z(x) !== z(y)) continue;
-          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0);
+          if (m.has(x) || !same(x, y)) continue;
+          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y);
           if (score > bestScore) { best = x; bestScore = score; }
         }
         if (best === null) continue;
@@ -200,16 +243,21 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   // paired with all of them. A later round only takes a pairing that keeps another bond.
   for (let round = 0, more = true; more && round < 8; round++) {
     more = false;
-    for (const frag of components(A).sort((p, q) => q.length - p.length)) {
+    // (in the first round, a structure that would keep none of its bonds waits until the others
+    // are laid on, so a benzene that is acylated doesn't take the acyl chloride's carbonyl carbon)
+    const queue = components(A).sort((p, q) => q.length - p.length).map((frag) => ({ frag, late: false }));
+    for (let qi = 0; qi < queue.length; qi++) {
+      const { frag, late } = queue[qi];
       if (frag.every((x) => m.has(x))) continue;
       const free = frag.filter((x) => !m.has(x));
       // every atom as a seed for a small structure; for a big one, the rarest element's atoms (a lone
       // N or O rather than every carbon) and those the animation paired, to keep this quick. Rarest
-      // among the elements the products still have, so a lone Cl that leaves doesn't leave no seed
-      const inB = new Set<Kind>();
-      for (const y of B.nodes.keys()) if (!used.has(y)) inB.add(z(y));
+      // among the kinds the products still have, so a lone Cl that leaves doesn't leave no seed
       const count = new Map<Kind, number>();
-      for (const x of free) if (inB.has(z(x))) count.set(z(x), (count.get(z(x)) ?? 0) + 1);
+      // (a kind with a partner on the other side: a Ph label with none there seeds nothing)
+      const partner = new Map<Kind, boolean>();
+      const has = (x: string) => { const k = z(x); if (!partner.has(k)) partner.set(k, [...B.nodes.keys()].some((y) => !used.has(y) && same(x, y))); return partner.get(k)!; };
+      for (const x of free) if (has(x)) count.set(z(x), (count.get(z(x)) ?? 0) + 1);
       if (!count.size) continue;
       const rare = Math.min(...count.values());
       const big = free.length * B.nodes.size > 20000;
@@ -217,7 +265,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       // seed pairs to try: all of them, in drawing order, when there are few; for a big structure the
       // likeliest first (the animation's pair, then atoms most alike), as many as time allows
       let tries: [string, string][] = [];
-      for (const x of seeds) for (const y of B.nodes.keys()) if (!used.has(y) && z(x) === z(y)) tries.push([x, y]);
+      for (const x of seeds) for (const y of B.nodes.keys()) if (!used.has(y) && same(x, y)) tries.push([x, y]);
       const budget = Math.max(400, Math.floor(TRIAL_BUDGET / (A.nodes.size + B.nodes.size)));
       const pruned = tries.length > budget;
       if (pruned) {
@@ -235,7 +283,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         for (const k of frag) {
           if (!tm.has(k)) continue;
           if (hint.get(k) === tm.get(k)) agree++;
-          like += alike(k, tm.get(k)!);
+          like += alike(k, tm.get(k)!) + exact(k, tm.get(k)!) + near(k, tm.get(k)!);
         }
         // most bonds kept, then atoms most like their partners (a methyl to a methyl, not to a ring carbon)
         const kept = keeps(tm, frag);
@@ -244,17 +292,121 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         // (cut short, a structure laid on with every bond kept: nothing better to find)
         if (pruned && kept === most) break;
       }
+      if (best && round === 0 && !late && best.kept === 0 && frag.length > 1) { queue.push({ frag, late: true }); continue; }
       if (best && (round === 0 || best.kept > before)) { m = best.m; used = best.used; more = true; }
     }
   }
-  // an element with one atom left over on each side: those two
-  const left = (sc: MScene, taken: (k: string) => boolean) => {
-    const by = new Map<Kind, string[]>();
-    for (const k of sc.nodes.keys()) if (!taken(k)) by.set(z(k), [...(by.get(z(k)) ?? []), k]);
-    return by;
+  // Then a group label beside a pair already made, with the atom it is bonded through drawn out
+  // on the other side (on either side: the label can be the starting material's or the product's).
+  // It may take that atom from a plain atom on the same anchor when it is clearly more like it
+  // (anisole's Ph label, not its methyl, is the ring carbon of the drawn phenol); the plain atom is
+  // then left unpaired. A pair chosen by hand is never taken.
+  const owner = new Map([...m].map(([a, b]) => [b, a]));
+  /** The atoms drawn out from `x` away from `anchor`, as a group's skeleton (see rootedKey), or null when they run back to it or past `most` atoms. */
+  const drawnKey = (sc: MScene, x: string, anchor: string, most: number): string | null => {
+    const ids = [x], at = new Map([[x, 0]]);
+    for (let i = 0; i < ids.length; i++) {
+      for (const v of sc.nbr.get(ids[i]) ?? []) {
+        if (v === anchor) { if (i > 0) return null; continue; }
+        if (at.has(v)) continue;
+        if (info(v)?.attach || ids.length > most) return null;
+        at.set(v, ids.length);
+        ids.push(v);
+      }
+    }
+    const nodes = ids.map((k) => info(k)?.key ?? '');
+    const keep = nodes.map((k, i) => i === 0 || !/^1(?:$|\+)/.test(k));
+    const edges: [number, number, number][] = [];
+    for (const u of ids) for (const v of sc.nbr.get(u) ?? []) if (at.has(v) && at.get(u)! < at.get(v)!) edges.push([at.get(u)!, at.get(v)!, order(sc, u, v)]);
+    return rootedKey(nodes.map((k) => k.replace(/\+.*$/, '')), edges, keep, false);
   };
-  const la = left(A, (k) => m.has(k)), lb = left(B, (k) => used.has(k));
-  for (const [el, as] of la) { const bs = lb.get(el); if (as.length === 1 && bs?.length === 1) { m.set(as[0], bs[0]); used.add(bs[0]); } }
+  /** Whether the atoms drawn out from plain atom `p` (beside `anchor`) are those of group label `g`: Ph a ring of six carbons, never Boc an isopropyl. */
+  const drawnAs = (sc: MScene, p: string, anchor: string, g: string) => {
+    const sk = info(g)?.skeleton;
+    return !sk || drawnKey(sc, p, anchor, sk.split('|')[0].split('.').length + 1) === sk;
+  };
+  const besides = () => {
+    for (let added = true; added;) {
+      added = false;
+      // (from each side: P the side of the unpaired atom, Q the other; `to`/`from` the pairs read P to Q and back)
+      for (const fromA of [true, false]) {
+        const P = fromA ? A : B, Q = fromA ? B : A;
+        const to = fromA ? m : owner, from = fromA ? owner : m;
+        const sh = (p: string, q: string) => (fromA ? shape(p, q) : shape(q, p));
+        const ok = (p: string, q: string) => (fromA ? through(info(p), info(q)) : through(info(q), info(p)));
+        for (const x of P.nodes.keys()) {
+          if (to.has(x)) continue;
+          // (from the product's side, only its group labels: the rest was laid on from the starting materials)
+          if (!fromA && !info(x)?.attach) continue;
+          let best: string | null = null, bestScore = -1;
+          for (const a of P.nbr.get(x) ?? []) {
+            const b = to.get(a);
+            if (b === undefined) continue;
+            for (const y of Q.nbr.get(b) ?? []) {
+              if (!ok(x, y)) continue;
+              // (a group label and a drawn atom only when the atom is shaped as the group's would be,
+              // Ph with a ring carbon of three neighbours, never with a CH2 or a methyl, and the atoms
+              // drawn out from it are the group's)
+              const plainPair = !info(x)?.attach || !info(y)?.attach;
+              if (plainPair && sh(x, y) < 5) continue;
+              if (plainPair && (info(x)?.attach ? !drawnAs(Q, y, b, x) : !drawnAs(P, x, a, y))) continue;
+              const score = (order(P, a, x) === order(Q, b, y) ? 4 : 0) + sh(x, y) + (hint.get(fromA ? x : y) === (fromA ? y : x) ? 1 : 0);
+              if (from.has(y)) {
+                // (held by a plain atom on the same anchor, not chosen by hand, that fits it worse by a ring)
+                const h = from.get(y)!;
+                if (!info(x)?.attach || info(h)?.attach || !(P.nbr.get(a) ?? []).includes(h) || (fromA ? forced.has(h) : forced.has(y))) continue;
+                const held = (order(P, a, h) === order(Q, b, y) ? 4 : 0) + sh(h, y);
+                if (score < held + 3) continue;
+              }
+              if (score > bestScore) { best = y; bestScore = score; }
+            }
+          }
+          if (best === null) continue;
+          const h = from.get(best);
+          if (h !== undefined) { to.delete(h); if (!fromA) used.delete(h); }
+          to.set(x, best);
+          from.set(best, x);
+          if (fromA) used.add(best);
+          else used.add(x);
+          added = true;
+        }
+      }
+    }
+  };
+  besides();
+  // an atom left over on each side with no other partner there: those two
+  const fa = [...A.nodes.keys()].filter((k) => !m.has(k)), fb = [...B.nodes.keys()].filter((k) => !used.has(k));
+  for (const x of fa) {
+    const ys = fb.filter((y) => !used.has(y) && loose(x, y));
+    if (ys.length !== 1 || fa.filter((k) => !m.has(k) && loose(k, ys[0])).length !== 1) continue;
+    m.set(x, ys[0]);
+    used.add(ys[0]);
+    owner.set(ys[0], x);
+  }
+  // a structure left whole on one side that is a group label left over on the other (benzene,
+  // acylated, as the second Ph of benzophenone): its atom that the label's bonds would meet
+  for (const fromA of [true, false]) {
+    const P = fromA ? A : B, Q = fromA ? B : A;
+    const to = fromA ? m : owner, from = fromA ? owner : m;
+    const whole = components(Q).filter((c) => c.every((k) => !from.has(k)));
+    for (const x of P.nodes.keys()) {
+      const sk = info(x)?.skeleton;
+      if (to.has(x) || !sk) continue;
+      const size = sk.split('|')[0].split('.').length;
+      let hit: string | null = null;
+      for (const c of whole) {
+        if (c.length !== size || c.some((k) => from.has(k))) continue;
+        hit = c.find((k) => info(k)?.key === info(x)?.attach && drawnKey(Q, k, '', size) === sk) ?? null;
+        if (hit) break;
+      }
+      if (!hit) continue;
+      to.set(x, hit);
+      from.set(hit, x);
+      used.add(fromA ? hit : x);
+    }
+  }
+  // and again beside the pairs that made
+  besides();
   return m;
 }
 
@@ -390,7 +542,8 @@ export function clearAtomMap(doc: Doc, atoms?: Iterable<number>): number {
  */
 export function applyAtomMap(doc: Doc, map: AtomMap, look: MapLook): { keptNumbers: number; keptColours: number } {
   const scope = new Set<number>();
-  for (const id of map.numbers.keys()) for (const x of doc.fragmentOf(id)) scope.add(x);
+  // (each structure walked once, however many of its atoms are mapped)
+  for (const id of map.numbers.keys()) if (!scope.has(id)) for (const x of doc.fragmentOf(id)) scope.add(x);
   for (const id of [...map.made, ...map.broken]) { const b = doc.bonds.get(id); if (b) { scope.add(b.a1); scope.add(b.a2); } }
   clearAtomMap(doc, scope);
   let keptNumbers = 0, keptColours = 0;

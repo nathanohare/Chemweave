@@ -2,36 +2,141 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 175 versions and 715 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 179 versions and 754 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
 
-## Milestones
+## 0.1.316 (2026-11-30)
 
-- **2026-11-24**: Molecular orbital diagrams, d-orbital splitting and inorganic tables on the page ([#721](https://github.com/nathanohare/Chemweave/pull/721)).
-- **2026-11-22**: Make Editable turns a pasted picture of a structure or scheme into an editable drawing ([#664](https://github.com/nathanohare/Chemweave/pull/664)).
-- **2026-11-20**: SI Projects: supporting information written and compiled inside Chemweave ([#632](https://github.com/nathanohare/Chemweave/pull/632)).
-- **2026-11-18**: Smart Schemes with branching routes and catalytic cycles ([#644](https://github.com/nathanohare/Chemweave/pull/644)).
-- **2026-11-08**: Chem Illustrator becomes **Chemweave** ([#604](https://github.com/nathanohare/Chemweave/pull/604)).
-- **2026-11-05**: NMR prediction: shifts, couplings, spectra and Check Data ([#532](https://github.com/nathanohare/Chemweave/pull/532)).
-- **2026-11-03**: Lossless copy and paste with ChemDraw, and a full CDXML audit ([#499](https://github.com/nathanohare/Chemweave/pull/499)).
-- **2026-11-01**: Knowledge Base window, then the Ligand Library a day later ([#306](https://github.com/nathanohare/Chemweave/pull/306), [#328](https://github.com/nathanohare/Chemweave/pull/328)).
-- **2026-10-30**: Structure to Name (offline IUPAC names), chemical properties and the 3-D model window ([#284](https://github.com/nathanohare/Chemweave/pull/284), [#280](https://github.com/nathanohare/Chemweave/pull/280)).
-- **2026-10-24**: Signed Windows and Mac apps, pen and touch drawing, and the first iPad build ([#173](https://github.com/nathanohare/Chemweave/pull/173), [#174](https://github.com/nathanohare/Chemweave/pull/174), [#170](https://github.com/nathanohare/Chemweave/pull/170)).
-- **2026-10-23**: A web version that runs in the browser ([#150](https://github.com/nathanohare/Chemweave/pull/150)).
-- **2026-10-22**: Office-style Document, Presentation and Spreadsheet modes finished in five waves ([#83](https://github.com/nathanohare/Chemweave/pull/83) to [#126](https://github.com/nathanohare/Chemweave/pull/126)).
-- **2026-10-14**: The first published release, 0.1.72, with installers for Windows, macOS and Linux.
-- **2026-10-12**: The first line of code: a speed prototype, the desktop app, and saving CDXML files ([#1](https://github.com/nathanohare/Chemweave/pull/1), [#2](https://github.com/nathanohare/Chemweave/pull/2)).
+### Added
+
+- SI Project, Analysis and Spreadsheet: the HRMS ion [M−H]⁺ (a cation made by losing a hydride) is in the lists of ions, is read from typed and imported reports (also written [M-H]+), gets its calculated m/z as M − H − e⁻, and is kept apart from [M−H]⁻. Requested in [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#893](https://github.com/nathanohare/Chemweave/pull/893))
+- Live Link: an AI assistant can read an open SI Project (sections, general procedures, compounds with their fields and flags, warnings) and fill in the one in front: set a field, add NMR reports to one compound or many, and flag a field or resolve its flag, each one Undo step that never replaces text you typed unless it says so. Requested in [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#896](https://github.com/nathanohare/Chemweave/pull/896))
+
+### Changed
+
+- Live Link: the first time an AI assistant uses the open window, it is told at once that Chemweave is waiting for your approval, so it can tell you in its chat instead of waiting minutes and timing out; nothing it asked for is done until you allow it and it tries again. If Chemweave isn't in front when it asks, its taskbar button flashes (on a Mac, its Dock icon bounces). Requested in [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#894](https://github.com/nathanohare/Chemweave/pull/894))
+- SI Project: with many flags and comments, the Live Preview took about two seconds to update after each change; the comments are now put on the text in one pass, so an update takes about a quarter of a second. Compile to Document and PDF with comments build faster too. ([#897](https://github.com/nathanohare/Chemweave/pull/897))
+- SI Project: the type offered for a pasted spectrum goes ¹H, then ¹³C, then ¹⁹F for a compound with fluorine, whether or not its NMR reports are typed yet. ([#895](https://github.com/nathanohare/Chemweave/pull/895))
+
+### Fixed
+
+- Files: a polymer bracket's repeat pattern and flip type are saved in .cdx files in the two bytes ChemDraw's own file code writes for them, and .cdx files Chemweave saved before still open with them. ([#899](https://github.com/nathanohare/Chemweave/pull/899))
+- In a narrow window (760 pixels wide or less), the slide list now runs across the top as a row of slides, the Slide Master panel goes under the slide, and with Split Screen the second tab goes under the page instead of being squeezed into a narrow column beside it. ([#898](https://github.com/nathanohare/Chemweave/pull/898))
+- SI Project: an HRMS adduct imported as "M−H", "M−H⁻", "[M−H]⁻" or "(M−H)−" is read as [M−H]⁻ (an anion), not as [M−H]⁺; when a report gives no charge, it comes from the ions (a lost H or an added Cl or HCOO is an anion, an added H, Na, K, NH4 or Li a cation). ([#893](https://github.com/nathanohare/Chemweave/pull/893))
+- Spreadsheet and Analysis: an ion typed with a raised charge, such as [M−H]⁺ or [M+H]⁺, is read. ([#893](https://github.com/nathanohare/Chemweave/pull/893))
+- In a narrow window with Split Screen open, the Chart Data pane keeps the larger share of the space under the page and scrolls, so its settings stay reachable; the Slide Master panel also shares the space with Split Screen. ([#903](https://github.com/nathanohare/Chemweave/pull/903))
+- In a narrow window (760 pixels wide or less) with Split Screen and the Chart Data pane both open, the two panes now share the space under the page, so the page itself stays visible instead of shrinking to nothing. ([#902](https://github.com/nathanohare/Chemweave/pull/902))
+- SI Project: the guide for AI assistants now has them ask which fields and NMR nuclei are required before they build anything, and put a "[MISSING: 1H NMR peak list]" entry for each missing nucleus on every compound, so the editor shows the NMR boxes to fill in instead of none. Its check script now notes a compound whose NMR list is empty. Fixes [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#892](https://github.com/nathanohare/Chemweave/pull/892))
+- SI Project: spectra can be pasted one after another into a compound's Spectra list: after each paste the list is ready for the next Ctrl+V, with no need to click it again or use Insert ▸ Spectra. A compound whose section requires spectra always shows a place to paste them, even when its page was written without a Spectra field. Fixes [#891](https://github.com/nathanohare/Chemweave/issues/891). ([#895](https://github.com/nathanohare/Chemweave/pull/895))
+
+### Under the hood
+
+- Checks: a fix's own tests must fail on the code before the fix, every file of the ChemDraw library the CDX check builds must carry the licence the third-party notices give it, the CDX length test must list every property Chemweave writes, and the pull request from staging into main tries the key the release uses to update the changelog. ([#899](https://github.com/nathanohare/Chemweave/pull/899))
+- A check fails when a narrow-window, dark-mode or print style is written before the ordinary style it is meant to change, which would make it never take effect. ([#898](https://github.com/nathanohare/Chemweave/pull/898))
+- Linux: each release now starts the desktop app in a headless KDE Plasma window manager and checks that it shows one title bar and fills the screen when maximized, at 100%, 150% and 200%. ([#900](https://github.com/nathanohare/Chemweave/pull/900))
+- a check list of what to try by hand on real Linux, Mac and Windows desktops and graphics drivers before a release. ([#900](https://github.com/nathanohare/Chemweave/pull/900))
+
+## 0.1.312 (2026-11-29)
+
+### Fixed
+
+- The command line package goes to npm again with each release ("npm install -g chemweave"); version 0.1.308 was built but not published there. ([#889](https://github.com/nathanohare/Chemweave/pull/889))
+
+## 0.1.308 (2026-11-29)
+
+### Added
+
+- Command line: convert ChemDraw, molfile, SD, SMILES, RXN, Marvin, Ketcher and CML files to each other or to SVG, EMF and PDF pictures, draw structures from SMILES or names, and list each structure's formula, masses, SMILES, InChI and InChIKey, without opening the window (run from the source code for now). ([#874](https://github.com/nathanohare/Chemweave/pull/874))
+- MCP server (`chemweave mcp`), so Claude and other AI assistants can read, convert and draw chemistry files with Chemweave. ([#874](https://github.com/nathanohare/Chemweave/pull/874))
+- Command line: each release now has a Claude Desktop extension (open it to add Chemweave's tools to Claude) and a package for installing the command line with Node's `npm install -g`, so it no longer needs a copy of the source code. ([#882](https://github.com/nathanohare/Chemweave/pull/882))
+- Command line: PNG pictures (`--to png`, with `--dpi` and `--background`), drawn with the same fonts the app puts in PDFs (Times New Roman and Courier New text keeps its look, and arrows, signs and Greek letters come out right), and the MCP server shows Claude and other AI assistants a picture of what they drew or of any drawing, so they can check it. ([#879](https://github.com/nathanohare/Chemweave/pull/879))
+- Canvas: Expand Generic Structure (Chemistry ▸ Polymers and R-Groups, and Insert ▸ Lab) draws every real structure a generic one stands for, numbered. It takes R groups from typed choices or the R-Group Table, element lists such as [Cl, Br, I], and groups on a variable attachment, drawing duplicates once in one undo step.
+- Command line: a live link (Edit ▸ Settings ▸ Live Link, desktop app) lets an AI assistant such as Claude Desktop or Claude Code see your open tabs, read their drawings with a picture, and add structures, drawings and text to the tab in front, each as one Undo step. It is off until you turn it on, and Chemweave asks before each new assistant connects. ([#884](https://github.com/nathanohare/Chemweave/pull/884))
+- Charts ▸ Templates ▸ Sensitivity Screen: a condition-based sensitivity screen as a radar chart (each condition changed on its own, and how far the yield moved from the standard conditions), after the method published in Angew. Chem. Int. Ed. 2019, 58, 8572. In the chart pane's Templates menu and in Spreadsheet mode's Charts gallery, with example numbers to type over. ([#877](https://github.com/nathanohare/Chemweave/pull/877))
+- Canvas: PNG, SVG and EMF pictures and PDFs exported from the Canvas (and SVG and PNG pictures from Batch Convert) keep the drawing inside them, so File ▸ Open opens them again as an editable drawing, and pasting, dropping or inserting one places the drawing (Insert as Picture places the picture instead). Turn it off in Export Picture or in Settings ▸ General. ([#876](https://github.com/nathanohare/Chemweave/pull/876))
+- Web version: flags, comments and deleted items in an SI project carry the name set in Edit ▸ Settings (User name for tracked changes), as the desktop app uses the computer's user name. ([#886](https://github.com/nathanohare/Chemweave/pull/886))
+- Web version: SI projects can be made and edited in the browser, not only opened read-only. File ▸ New ▸ SI Project (Supporting Information)… makes one, and Save writes the .chemsi file. ([#885](https://github.com/nathanohare/Chemweave/pull/885))
+- Web version: in Chrome and Edge, saving an SI project writes back to the file you opened (the browser asks once for permission), and AutoSave then keeps it saved. In Safari and Firefox, each Save downloads the project as a new file. ([#885](https://github.com/nathanohare/Chemweave/pull/885))
+- Web version: SI projects (.chemsi files, or a zip of a project folder) open read-only with File ▸ Open SI Project…, File ▸ Open… or by dropping the file on the window. Every page, the Live Preview, the checks and Compile to Document or PDF work as in the desktop app; making, editing and saving SI projects still need the desktop app. ([#883](https://github.com/nathanohare/Chemweave/pull/883))
+- Web version: an SI project with unsaved changes is also kept as a recovery copy in the browser a few seconds after you stop typing. If the tab closes or the browser crashes, the next start offers to open it again. ([#886](https://github.com/nathanohare/Chemweave/pull/886))
+
+### Changed
+
+- Chemistry ▸ Expand Generic Structure: looking for structures that come out the same is faster, because it only works out each structure's SMILES instead of a full analysis. ([#887](https://github.com/nathanohare/Chemweave/pull/887))
+- Command line: the guide now shows installing it with `npm install -g chemweave` or running it with `npx chemweave`. ([#884](https://github.com/nathanohare/Chemweave/pull/884))
+- Canvas, Presentation, Design and Document: Insert ▸ Chart and double-clicking a chart now open the chart's data and every Spreadsheet chart setting in a pane beside the page, in place of the Chart window. The chart on the page changes as you type (each change is one step of Undo, and Ctrl+Z in the pane is Undo for the page); the ▸ folds the pane to a strip along the right. ([#877](https://github.com/nathanohare/Chemweave/pull/877))
+- Web version: Snapshots, the warning that someone else has the file open, and links from documents to an SI project still need the desktop app. ([#885](https://github.com/nathanohare/Chemweave/pull/885))
+
+### Fixed
+
+- Canvas: drawings copied to ChemDraw (CDX) keep closed curves closed, shaded fills, atom geometry, annotations, the document's sequence settings, template grid heights and chemical property names, and atom label styles no longer turn on every font style; colors pasted from ChemDraw go back to it in the same shade, and ovals with no style no longer turn into circles. ([#880](https://github.com/nathanohare/Chemweave/pull/880))
+- Document: deleting a chart (Delete, Cut, or Undo of its insertion) now closes the chart pane, which used to stay open and keep editing a chart that was gone. ([#887](https://github.com/nathanohare/Chemweave/pull/887))
+- Spreadsheet: Charts ▸ Templates no longer types a template over cells that hold a structure, a link, a compound card or an array formula, or that a formula's array fills (a spill, or an old-style array block); it goes below the data instead. At the very end of the sheet it says there is no room, instead of wrapping past the last column. ([#887](https://github.com/nathanohare/Chemweave/pull/887))
+- Charts: in a narrow window (760 pixels wide or less) the chart pane now sits under the page, and folds to a strip along its width, as intended (also with the Split pane on the right), and its fold button now says the strip goes along the bottom; the pane's ordinary layout was overriding it. ([#887](https://github.com/nathanohare/Chemweave/pull/887))
+- Charts: dragging the chart pane's width (or double-clicking its edge to reset it) now moves a toolbox kept at the window's corner clear of the pane as you go, instead of leaving it under the pane. ([#887](https://github.com/nathanohare/Chemweave/pull/887))
+- Chemistry ▸ Expand Generic Structure: two variable attachments over the same ring can no longer put their groups on the same ring atom, which drew a carbon with too many bonds. A ring atom takes only as many groups as it has hydrogens to give up. ([#887](https://github.com/nathanohare/Chemweave/pull/887))
+- Chemistry ▸ Expand Generic Structure: a group on a variable attachment that is also bonded to a ring atom no longer drags the whole ring along when it moves to a ring position; only the group moves, and its extra bond stretches. ([#887](https://github.com/nathanohare/Chemweave/pull/887))
+- Desktop app: on Linux, dragging a file from the file manager onto the window opens it (or places a picture) instead of replacing the app with the file's text. ([#881](https://github.com/nathanohare/Chemweave/pull/881))
+- Linux: file managers now recognize ChemDraw (.cdxml, .cdx), Molfile, SD, RXN, Marvin, CML and Ketcher (.ket) files and offer Chemweave to open them, and Chemweave is listed under Education in the applications menu. ([#872](https://github.com/nathanohare/Chemweave/pull/872))
+- Linux: on KDE Plasma under Wayland the window no longer shows two title bars (the system's and Chemweave's own in the menu bar). ([#871](https://github.com/nathanohare/Chemweave/pull/871))
+- Desktop app: on Linux PCs whose NVIDIA graphics card uses the open-source nouveau driver, maximizing the window no longer freezes or crashes the whole desktop. Chemweave draws without the graphics card there, which is slower; the NVIDIA driver avoids this. ([#875](https://github.com/nathanohare/Chemweave/pull/875))
+- SI Project: a project open read-only (open elsewhere, or saved by a newer version) no longer lets you type on its cover page, in its table cells or in its scheme boxes, and its text shows as text rather than as boxes to fill in. Its Live Preview, Find, Go To, Copy, Select All and view commands now work instead of saying the project is read-only. ([#883](https://github.com/nathanohare/Chemweave/pull/883))
+
+## 0.1.299 (2026-11-29)
+
+### Added
+
+- SI Project: in the ID table, drag a row's handle (or press Alt+↑ or Alt+↓) to move its ID to another row, Insert Row and Delete Row, Fill from Pattern, and the compound's structure when the mouse rests on its name. ([#860](https://github.com/nathanohare/Chemweave/pull/860))
+- SI Project: the project's Default Fields: the fields new Data sections start with, and Apply to Every Data Section. ([#860](https://github.com/nathanohare/Chemweave/pull/860))
+- SI Project: when the Live Preview of the Spectra section shows only its first spectra, a bar over it says so, with a Preview All Spectra button to show them all. It warns, and asks first, that this may be slow with many spectra; Show First Spectra goes back. ([#864](https://github.com/nathanohare/Chemweave/pull/864))
+- SI Project: Go To Spectra on a compound's data page opens its spectra page, and Go To Data Page on the spectra page goes back. ([#864](https://github.com/nathanohare/Chemweave/pull/864))
+- SI Project: drag a table's column border in the Live Preview to change the column's width, as in Word; double-click a border to fit that column to its text again. The widths are kept in the project and printed in the compiled PDF and Word file. ([#863](https://github.com/nathanohare/Chemweave/pull/863))
+
+### Changed
+
+- Files: saving a large ChemDraw drawing is faster. ([#855](https://github.com/nathanohare/Chemweave/pull/855))
+- SI Project: a Data section's page is now in tabs: Dashboard, ID Table, Default Fields and General Procedures. The project's Dashboard has Dashboard, ID Tables (every Data section's) and Default Fields tabs. ([#860](https://github.com/nathanohare/Chemweave/pull/860))
+- SI Project: the Dashboard on a Data section's page and on the project's Dashboard shows every row at full height, so the page scrolls once instead of the grid scrolling inside it; the column headers stay in sight as the page scrolls, and a second sideways scroll bar sits over a wide grid. ([#860](https://github.com/nathanohare/Chemweave/pull/860))
+- SI Project: Default Fields lists every field with separate "Use by Default" and "Required" boxes, one ▲ and ▼ (or Alt+↑ and Alt+↓) to move the selected field, and Add Custom Field; a custom field that is not used stays in the list. ([#860](https://github.com/nathanohare/Chemweave/pull/860))
+- SI Project: the Status Colors window's explanation is now behind the "i" beside its title, as in other windows. ([#860](https://github.com/nathanohare/Chemweave/pull/860))
+- SI Project: on the General Procedures tab the title box takes the full width; which compounds use a procedure is one line at its foot, with View Compounds to list them and go to one. ([#860](https://github.com/nathanohare/Chemweave/pull/860))
+- SI Project: tables fit their columns to their text, as Word's AutoFit to Contents does, in the Live Preview, the compiled PDF and the Word file: short columns (entry numbers, ratios) stay narrow and long names get the room, wrapping only when the page is too narrow. Table Layout ▸ AutoFit Window, with no widths typed, shares the width out by how much text each column holds. ([#863](https://github.com/nathanohare/Chemweave/pull/863))
+
+### Fixed
+
+- Files: ChemDraw opens .cdx files with TLC plates, spectra, 3D query geometry, tables or brackets saved by Chemweave, and a copied TLC plate pastes into ChemDraw. ([#851](https://github.com/nathanohare/Chemweave/pull/851))
+- Files: a table in a ChemDraw drawing keeps its rows as tall as ChemDraw made them, so a structure in a cell stays in its table when the file is saved. ([#857](https://github.com/nathanohare/Chemweave/pull/857))
+- Files: saving a ChemDraw file keeps what ChemDraw writes on a table's cells and their text, its empty reaction steps, and its stereo marks on structures in table cells. ([#857](https://github.com/nathanohare/Chemweave/pull/857))
+- Files: a ChemDraw file with crossing bonds saves the same way every time. ([#857](https://github.com/nathanohare/Chemweave/pull/857))
+- Slides: a deck opened and saved again without changes saves the same file as before. Its text, shapes, structures, ChemDraw objects and groups keep the numbers the file knows them by, where a second save used to give them new ones. ([#862](https://github.com/nathanohare/Chemweave/pull/862))
+- Slides: a PowerPoint deck saved here keeps its template's layouts: the ones no slide uses, and Section Header, Comparison and the other kinds slides use, which no longer turn into Title Slide or Two Content. They stay in PowerPoint's New Slide list, and they now show in New Slide here too. ([#856](https://github.com/nathanohare/Chemweave/pull/856))
+- Slides: an empty notes page on a slide from PowerPoint is kept when the deck is saved. ([#856](https://github.com/nathanohare/Chemweave/pull/856))
+- Slides: ChemDraw objects in a PowerPoint deck keep their place in the file when it is saved, and an object two slides share (as on a duplicated slide) is saved once, not twice. ([#856](https://github.com/nathanohare/Chemweave/pull/856))
+- SI Project: text or an equation typed in the Live Preview after a section's words now stays where it was typed when figures or tables are added below it, instead of moving to the end of the last caption.
+- SI Project: picking a table or figure on the SI page scrolls the Live Preview to it, and Synchronous Scrolling follows the tables and figures under a section's text instead of staying at the section's top. ([#859](https://github.com/nathanohare/Chemweave/pull/859))
+- SI Project: the Live Preview of the Spectra section, or of one compound's spectra pages, now numbers its first page as the compiled SI does. Upright spectra pages showed no number on the first page shown, so a compound with one spectra page showed none at all. ([#861](https://github.com/nathanohare/Chemweave/pull/861))
+- SI Project: on a compound's spectra page, the structure box can be dragged whatever its Place, including On blank space when it fits none and sits above the spectrum (as on an HPLC trace), and Above or Beside. A dragged box goes onto the spectrum where it is dropped, and Place shows Manual until another place is chosen. ([#861](https://github.com/nathanohare/Chemweave/pull/861))
+- SI Project: spectra pages in the Live Preview are numbered on from the last page before the Spectra section, so they match the compiled SI when references or other sections print after the spectra. ([#861](https://github.com/nathanohare/Chemweave/pull/861))
+
+### Under the hood
+
+- The release job now pushes its changelog update to main with a deploy key, since main only takes changes from staging. ([#867](https://github.com/nathanohare/Chemweave/pull/867))
+- Only the staging branch can merge into main: a pull request into main from any other branch fails a required check (and is moved to staging when it is opened), while repository admins can still bypass it on purpose. ([#865](https://github.com/nathanohare/Chemweave/pull/865))
+- the speed check opens its 100-slide deck with a jsdom window of its own for each run, so the "open .pptx" timing no longer climbs from one run to the next (0.6 s rising to 2.7 s over eight) and flags slowdowns nobody made; its budget is lowered to match. ([#866](https://github.com/nathanohare/Chemweave/pull/866))
+- the PowerPoint test files' second save is checked in full, numbers included, and the last known problems on that check are off its list. ([#862](https://github.com/nathanohare/Chemweave/pull/862))
+- the real-file check lists the few parts of an Office file a save leaves out on purpose, each with its reason: PowerPoint's co-authoring history, which is out of date once the deck is changed here and which PowerPoint starts again. ([#856](https://github.com/nathanohare/Chemweave/pull/856))
+- Checks: the browser smoke test and the quick undo sweep now run only on the pull request from staging into main, so pull requests into staging finish sooner; the privacy check, type checks and web build still run on every pull request.
 
 ## 0.1.295 (2026-11-29)
 
 ### Fixed
 
-- Slides and Design: text in a shape flipped vertically is now drawn upside down, as PowerPoint draws it, so a flipped callout looks the same in both programs. ([#852](https://github.com/nathanohare/Chemweave/pull/852))
+- Slides and Design: text in a shape flipped vertically is now drawn upside down, as PowerPoint draws it, so a flipped callout looks the same in both programs. ([#854](https://github.com/nathanohare/Chemweave/pull/854))
 
 ## 0.1.294 (2026-11-29)
 
 ### Fixed
 
-- Spreadsheet: with Ignore blank on, a data validation limit that is an empty cell no longer lets every value through. The limits are skipped but the type still counts, as in Excel (a whole number rule still turns away 5.5 and text). ([#850](https://github.com/nathanohare/Chemweave/pull/850))
+- Spreadsheet: with Ignore blank on, a data validation limit that is an empty cell no longer lets every value through. The limits are skipped but the type still counts, as in Excel (a whole number rule still turns away 5.5 and text). ([#854](https://github.com/nathanohare/Chemweave/pull/854))
 
 ## 0.1.292 (2026-11-29)
 

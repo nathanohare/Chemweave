@@ -8,7 +8,7 @@
 import { xmlAttr, kids, kid } from './ooxml';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { cellName, parseRange, rangeName, type Range } from '../sheet/refs';
-import { refersTo } from '../sheet/names';
+import { refersTo, nameTarget } from '../sheet/names';
 import type { Value } from '../sheet/values';
 import { isError, maxOf, minOf } from '../sheet/values';
 import type { DataTable } from '../sheet/what-if';
@@ -235,10 +235,21 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     if (!on(f.getAttribute('compact'), true)) compact = false;
     if (!on(f.getAttribute('outline'), true)) tabular = true;
   });
-  // a filter on one item: every other item is left out
+  // a filter on one item: every other item is left out. The page field's item counts the
+  // pivot field's own <items> (whose x points into the shared items, in Excel's sort order),
+  // not the shared items themselves (ECMA-376 Part 1, 18.10.1.65; LibreOffice reads it the same way).
   for (const p of pages) {
     const fi = Number(p.getAttribute('fld')), item = p.getAttribute('item');
-    if (item !== null && shared[fi]) hidden[names[fi]] = shared[fi].filter((_, k) => k !== Number(item));
+    if (item === null || !shared[fi] || !/^\d+$/.test(item)) continue;
+    const own = kids(kid(fields[fi], 'items'), 'item');
+    let x = Number(item);
+    if (own.length) {
+      const it = own[x];
+      const kind = it?.getAttribute('t');
+      if (!it || (kind !== null && kind !== 'data') || !/^\d+$/.test(it.getAttribute('x') ?? '')) continue;
+      x = Number(it.getAttribute('x'));
+    }
+    if (Number.isInteger(x) && x >= 0 && x < shared[fi].length) hidden[names[fi]] = shared[fi].filter((_, k) => k !== x);
   }
   const values: PivotValueField[] = kids(kid(t, 'dataFields'), 'dataField').map((d) => {
     const field = names[Number(d.getAttribute('fld'))] ?? '';
@@ -266,8 +277,48 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   return pt;
 }
 
-/** Do two PivotTables (ours as saved, and one read from Excel's parts) say the same thing? */
-export function samePivot(a: PivotTable, b: PivotTable): boolean {
-  const key = (p: PivotTable) => JSON.stringify([p.name, p.at, p.rows, p.cols, p.filters, p.values.map((v) => [v.field, v.fn, v.showAs ?? 'normal'])]);
-  return key(a) === key(b);
+/**
+ * Do two PivotTables, ours as saved and one read from Excel's parts, say the same thing? Ours is
+ * taken as the writer puts it in the file and Excel reads it back: a block source (on `home`, the
+ * PivotTable's sheet, when it names none) is written cut down to the rows its records reach, so
+ * Excel's block may end above ours; a name stays a name. Hidden items count only on fields placed
+ * on an axis, and only items the file's cache still lists (`items`: each field's shared items, as
+ * read): the writer leaves the others out. Anything else Excel changed makes them differ.
+ */
+export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, string[]>): boolean {
+  // (with what Excel can change and its file says: the layout, subtotals, grand totals, where the
+  // values go, the sort, the text for empty cells and the value fields' names)
+  const axisOf = (p: PivotTable) => new Set([...p.rows, ...p.cols, ...p.filters]);
+  const key = (p: PivotTable) => JSON.stringify([
+    p.name, p.at, p.rows, p.cols, p.filters, p.values.map((v) => [v.field, v.fn, v.showAs ?? 'normal', v.name && v.name !== valueCaption({ ...v, name: undefined }) ? v.name : '']),
+    // (a PivotTable with no field on an axis: its file says no layout or subtotals)
+    axisOf(p).size ? [p.layout, p.subtotals] : null, p.grandRows, p.grandCols, !!p.valuesOnRows && p.values.length > 1, [...new Set(p.descending ?? [])].filter((f) => axisOf(p).has(f)).sort(), p.emptyText ?? null,
+  ]);
+  if (key(a) !== key(b)) return false;
+  // the source
+  const block = (p: PivotTable) => {
+    const t = nameTarget(p.source.trim().replace(/^=/, ''));
+    return t ? { sheet: (t.sheet ?? home).toLowerCase(), range: t.range } : null;
+  };
+  const x = block(a), y = block(b);
+  if (x && y) {
+    if (x.sheet !== y.sheet || x.range.r1 !== y.range.r1 || x.range.c1 !== y.range.c1 || x.range.c2 !== y.range.c2 || y.range.r2 > x.range.r2) return false;
+  } else if (x || y || a.source.trim().replace(/^=/, '').toLowerCase() !== b.source.trim().replace(/^=/, '').toLowerCase()) return false;
+  // the hidden items, in any order
+  const axis = new Set([...a.rows, ...a.cols, ...a.filters]);
+  const hidden = (p: PivotTable, cut: boolean) => Object.keys(p.hidden).filter((f) => axis.has(f)).sort()
+    .map((f) => [f, [...(p.hidden[f] ?? [])].filter((v) => !cut || !items?.[f] || items[f].includes(v)).sort()] as const)
+    .filter(([, v]) => v.length);
+  return JSON.stringify(hidden(a, true)) === JSON.stringify(hidden(b, false));
+}
+
+/** Each cache field's shared items as text, by field name (what samePivot checks hidden items against). */
+export function pivotCacheItems(cache: Document | null): Record<string, string[]> {
+  const out: Record<string, string[]> = Object.create(null);
+  if (!cache) return out;
+  for (const f of kids(kid(cache.documentElement, 'cacheFields'), 'cacheField')) {
+    const name = f.getAttribute('name');
+    if (name) out[name] = [...(kid(f, 'sharedItems')?.children ?? [])].map(readItem).filter((v): v is string => typeof v === 'string');
+  }
+  return out;
 }

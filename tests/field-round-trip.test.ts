@@ -459,6 +459,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     numType: { v: 'alphaUcParenR', with: { list: 'number' } },
     scheme: { v: 'roman', with: { list: 'number' } },
     startAt: { v: 3, with: { list: 'number' } },
+    restart: { v: true, with: { list: 'number', startAt: 3 } },
     lineRule: { v: 'atLeast', with: { linePt: 14 } },
     shade: { v: '#ffff00' },
     style: { v: 'Heading1' },

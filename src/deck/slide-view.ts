@@ -7,7 +7,7 @@ import { Doc, type Contents } from '../model';
 import { Renderer, withMeasure, pictureMeasure, pictureCharWidth } from '../render/renderer';
 import { imageFor } from '../render/images';
 import { VectorContext, VecPath, Item } from '../render/vector';
-import { Master, SlideSize, LayoutId, type ArtLayer, decorFrames, showsNumber, showsFooter, showsDate, dateText, type SlideHF, slideColours, slideBackground, decorShapes, layoutFrames, placeRefs, type DecorShape, layoutDef, textStyles, refsBoxRect } from './deck';
+import { Master, SlideSize, LayoutId, type ArtLayer, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, type SlideHF, slideColours, slideBackground, decorShapes, layoutFrames, placeRefs, type DecorShape, layoutDef, textStyles, refsBoxRect } from './deck';
 import { lineGap, type RefBlock } from './slide-refs';
 import { backgroundColour, paintBackground, type Background } from './background';
 import type { Rect } from '../geom';
@@ -97,7 +97,7 @@ export function drawScreen(ctx: CanvasRenderingContext2D, p: SlidePage): void {
     ctx.fillText(s, x, (r.y1 + r.y2) / 2 + 0.35 * m.footerSize);
   };
   if (showsNumber(m, p.layout, p.hf)) text(String(p.index + 1), d.number, 'right');
-  if (showsFooter(m, p.layout, p.hf)) text(m.footer, d.footer, 'center');
+  if (showsFooter(m, p.layout, p.hf)) text(footerText(m, p.hf), d.footer, 'center');
   if (showsDate(m, p.layout, p.hf)) text(dateText(m), d.date, 'left');
   if (p.refs) drawRefs(ctx, p, p.refs.list ? colours.textColor : colours.footerColor);
 }

@@ -801,7 +801,7 @@ export function paraFromStyle(s: NamedStyle, keep: ParaStyle, was?: NamedStyle):
     // what the paragraph is or holds, not its look: index and authority marks, its content
     // control, a Shift+Enter line, its list numbering, a frame, Word's kept settings
     xe: keep.xe, ta: keep.ta, cc: keep.cc, soft: keep.soft, clear: keep.clear, frame: keep.frame, wpx: keep.list ? listWpx(keep.wpx) : undefined,
-    startAt: keep.startAt, numLook: keep.numLook, numType: keep.numType, noHyphen: keep.noHyphen, border: was ? ownBorder ?? s.border : s.border ?? keep.border, shade: was ? ownShade ?? s.shade : s.shade ?? keep.shade,
+    startAt: keep.startAt, restart: keep.restart, numLook: keep.numLook, numType: keep.numType, noHyphen: keep.noHyphen, border: was ? ownBorder ?? s.border : s.border ?? keep.border, shade: was ? ownShade ?? s.shade : s.shade ?? keep.shade,
     style: s.id === 'Normal' ? undefined : s.id,
     align: s.align === 'left' ? undefined : s.align,
     spaceBefore: s.spaceBefore, spaceAfter: s.spaceAfter,
@@ -1075,7 +1075,7 @@ export function clearFormatting(t: DocText, start: number, end: number, first: n
   }
   let next: DocText = { ...t, runs: rt.normalizeRuns(out) };
   if (!keepStyle) {
-    const ps = fitParas(next.paras, paras.length).map((q, i) => (i < first || i > last ? q : paraFromStyle(styleOf(t, undefined), { ...q, list: undefined, level: undefined, cont: undefined, tabs: undefined, border: undefined, shade: undefined, startAt: undefined, numLook: undefined, numType: undefined } as ParaStyle)));
+    const ps = fitParas(next.paras, paras.length).map((q, i) => (i < first || i > last ? q : paraFromStyle(styleOf(t, undefined), { ...q, list: undefined, level: undefined, cont: undefined, tabs: undefined, border: undefined, shade: undefined, startAt: undefined, restart: undefined, numLook: undefined, numType: undefined } as ParaStyle)));
     next = { ...next, paras: ps.map((q, i) => (i < first || i > last ? q : cleanPara({ ...q, pageBreak: paras[i].pageBreak, colBreak: paras[i].colBreak, section: paras[i].section, marks: paras[i].marks }))) };
   }
   return next;

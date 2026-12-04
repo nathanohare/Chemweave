@@ -9,6 +9,7 @@
 // Restore, containers, rectangle clipping and Clear. Lines, shapes and text drawn in EMF+ are not
 // played yet (no file met so far has them without ordinary records).
 
+import { rasterSize } from './image-header';
 /** An affine map: x' = a·x + c·y + e, y' = b·x + d·y + f (SVG's order). */
 type M = [number, number, number, number, number, number];
 const IDENTITY: M = [1, 0, 0, 1, 0, 0];
@@ -59,6 +60,7 @@ function fileMime(b: Uint8Array): string | null {
   if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg';
   if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image/gif';
   if (b[0] === 0x42 && b[1] === 0x4d) return 'image/bmp';
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
   return null;
 }
 
@@ -136,8 +138,13 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
       const fmt = dv.getUint32(20, true), kind = dv.getUint32(24, true);
       const rest = d.subarray(28);
       if (kind === 1) {
+        // (the width and height are undefined for a compressed bitmap (MS-EMFPLUS 2.2.2.2): the file's own header says)
+        // (the file's own size first, the record's only when the file's header can't be read; a
+        // picture claiming more pixels than the budget isn't decoded)
         const mime = fileMime(rest);
-        return mime && w > 0 && h > 0 ? { href: `data:${mime};base64,${help.base64(rest)}`, w, h } : null;
+        const size = mime ? rasterSize(rest, mime) ?? (w > 0 && h > 0 ? { w, h } : null) : null;
+        if (!mime || !size || (pixels += size.w * size.h) > 50e6) return null;
+        return { href: `data:${mime};base64,${help.base64(rest)}`, w: size.w, h: size.h };
       }
       if ((pixels += Math.max(0, w) * Math.max(0, h)) > 50e6) return null;
       let at = 0;

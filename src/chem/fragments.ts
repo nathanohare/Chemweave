@@ -38,9 +38,9 @@ export function lineAcross(doc: Doc, bondId: number): { p: Vec; q: Vec } | null 
   return p.y < q.y || (p.y === q.y && p.x < q.x) ? { p, q } : { p: q, q: p };
 }
 
-/** A piece's caption text: its formula, then its exact mass. */
-export function fragmentRuns(formula: string, exact: number): TextRun[] {
-  return [{ text: formula, formula: true }, { text: `\n${exact.toFixed(4)}` }];
+/** A piece's caption text: its formula, then its exact mass if known. */
+export function fragmentRuns(formula: string, exact: number | null): TextRun[] {
+  return [{ text: formula, formula: true }, { text: `\n${exact === null ? 'Mass unavailable' : exact.toFixed(4)}` }];
 }
 
 /**

@@ -97,7 +97,10 @@ const NUMBERED_GENERIC = /^(?:R\d+'*|(?:Ar|Het)\d*'*)/;
 
 /** Does this whole label stand for "any group"? (Ar and Het too: abbreviations for any aryl or heteroaryl group, #366) */
 export function isGenericLabel(label: string): boolean {
-  if (GENERIC.has(label) || NICKNAMES[label] === '*') return true;
+  // (a nickname someone gave a group under such a name, Ar', Het1, R1 or PG, stands for that group; Ar and Het are nicknames for any group)
+  const nick = NICKNAMES[label];
+  if (nick) return nick === '*';
+  if (GENERIC.has(label)) return true;
   const m = NUMBERED_GENERIC.exec(label);
   return !!m && m[0] === label;
 }
@@ -153,6 +156,9 @@ export const builtInNicknames = (): [string, string][] => [...BUILT_IN].map((n) 
 /** Whether two spellings read as the same group (sameReading), kept as worked out. */
 const SAME_READING = new Map<string, boolean>();
 
+/** Counts each change to the nicknames, so what is worked out from them and kept can be told stale. */
+export let nicknameVersion = 0;
+
 /**
  * Add nicknames of the person's own (or ones a drawing brings with it): name → SMILES, the
  * first atom being where it joins. Built-in names are left as they are. Returns the names added.
@@ -165,7 +171,7 @@ export function addNicknames(more: Record<string, string>): string[] {
     nickCache.delete(name);
     added.push(name);
   }
-  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); SAME_READING.clear(); }
+  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); SAME_READING.clear(); nicknameVersion++; }
   return added;
 }
 
@@ -177,6 +183,7 @@ export function removeNickname(name: string): void {
   NICK_NAMES = nickNames();
   graphCache.clear();
   SAME_READING.clear();
+  nicknameVersion++;
 }
 
 export interface Token {

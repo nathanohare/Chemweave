@@ -222,6 +222,8 @@ export class SlideComments {
     return {
       edit: (text, reply, runs) => {
         this.editing = null;
+        // (built again even when nothing changed: an edit left as it was, or Escaped, leaves its box in the card)
+        this.key = '';
         const d = this.draft;
         if (d && d.c.id === id) {
           this.draft = null;

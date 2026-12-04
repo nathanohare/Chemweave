@@ -26,11 +26,12 @@ export interface IndexedFile {
 }
 
 export interface FileIndex {
-  version: 1;
+  /** 2 since a charged structure's grouped counterions are one structure with it (an index of 1 is read again). */
+  version: 2;
   files: Record<string, IndexedFile>;
 }
 
-export const emptyIndex = (): FileIndex => ({ version: 1, files: {} });
+export const emptyIndex = (): FileIndex => ({ version: 2, files: {} });
 
 /** Files the index remembers at most (the least recently used are let go): as many as one search reads (src/ui/find-in-files.ts). */
 export const INDEX_MAX_FILES = 20000;
@@ -43,12 +44,12 @@ export function parseIndex(text: string | null): FileIndex {
   if (!text) return emptyIndex();
   try {
     const raw = JSON.parse(text) as FileIndex;
-    if (!raw || typeof raw !== 'object' || !raw.files || typeof raw.files !== 'object') return emptyIndex();
+    if (!raw || typeof raw !== 'object' || !raw.files || typeof raw.files !== 'object' || raw.version !== 2) return emptyIndex();
     const files: Record<string, IndexedFile> = {};
     for (const [p, f] of Object.entries(raw.files)) {
       if (f && typeof f.size === 'number' && typeof f.modified === 'number' && Array.isArray(f.structures)) files[p] = f;
     }
-    return { version: 1, files };
+    return { version: 2, files };
   } catch {
     return emptyIndex();
   }
@@ -58,7 +59,7 @@ export function parseIndex(text: string | null): FileIndex {
 export function indexText(ix: FileIndex): string {
   const entries = Object.entries(ix.files);
   const keep = entries.length > INDEX_MAX_FILES ? entries.sort((a, b) => b[1].read - a[1].read).slice(0, INDEX_MAX_FILES) : entries;
-  return JSON.stringify({ version: 1, files: Object.fromEntries(keep) });
+  return JSON.stringify({ version: 2, files: Object.fromEntries(keep) });
 }
 
 /**

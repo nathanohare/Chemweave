@@ -37,9 +37,8 @@ describe('a command the menus give to other kinds of tab, run while an SI Projec
   });
 
   it('on the real menus, the canvas-only commands are for other tabs and File commands are not', () => {
-    const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
-    document.documentElement.innerHTML = html.replace(/<script[\s\S]*?<\/script>/g, '');
-    const m = commandModes(document);
+    const page = new DOMParser().parseFromString(readFileSync(join(__dirname, '..', 'index.html'), 'utf8'), 'text/html');
+    const m = commandModes(page);
     expect(onlyForOtherModes(m, 'import-pdf', 'si')).toBe(true);
     expect(onlyForOtherModes(m, 'import-pdf', 'drawing')).toBe(false);
     expect(onlyForOtherModes(m, 'export-picture', 'si')).toBe(true);

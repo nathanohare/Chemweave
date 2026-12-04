@@ -98,6 +98,29 @@ describe('CDX colours saved by earlier versions', () => {
     const cdx = cdxmlToCdx(doc('<color r="0.500008" g="0" b="1"/>', ''));
     expect(colorTable(cdx).slice(6)).toEqual([0x8000, 0, 0xffff]);
   });
+
+  it('keeps 16-bit colours one to three steps off the 8-bit grid (0x7F80, 0x7F7E, 0x0001, 0xFFFE) through a CDX round trip', () => {
+    // each value / 65535 to six decimals, as cdx.ts writes a CDX colour into CDXML
+    const cdx = cdxmlToCdx(doc('<color r="0.498055" g="0.498024" b="0.000016"/><color r="0.999985" g="0.502007" b="0.000046"/>', ''));
+    const want = [0x7f80, 0x7f7e, 0x0001, 0xfffe, 0x8080 + 3, 0x0003];
+    expect(colorTable(cdx).slice(6)).toEqual(want);
+    expect(colorTable(cdxmlToCdx(cdxToCdxml(cdx))).slice(6)).toEqual(want);
+  });
+});
+
+describe('CDX colours through CDXML and back (outside reviews of #923)', () => {
+  it('brings back every 16-bit channel value, 0 to 65535, the same through CDX to CDXML to CDX', () => {
+    // in three tables (one CDX property holds up to 65534 bytes: 10921 colours, white and black among them); each value / 65535
+    // to nine decimals, which the CDXML-to-CDX conversion takes back exactly
+    for (let from = 0; from < 65536; from += 32757) {
+      const want = Array.from({ length: Math.min(32757, 65536 - from) }, (_, k) => from + k);
+      while (want.length % 3) want.push(0);
+      const colors = Array.from({ length: want.length / 3 }, (_, k) => `<color r="${(want[3 * k] / 65535).toFixed(9)}" g="${(want[3 * k + 1] / 65535).toFixed(9)}" b="${(want[3 * k + 2] / 65535).toFixed(9)}"/>`).join('');
+      const cdx = cdxmlToCdx(doc(colors, ''));
+      expect(colorTable(cdx).slice(6)).toEqual(want);
+      expect(colorTable(cdxmlToCdx(cdxToCdxml(cdx))).slice(6)).toEqual(want);
+    }
+  });
 });
 
 describe('CDX oval types with Plain', () => {
@@ -112,5 +135,32 @@ describe('CDX oval types with Plain', () => {
       expect(cdx[at + 4] | (cdx[at + 5] << 8)).toBe(want === 'Dashed' ? 8 : 24);
       expect(first(round(doc('', oval(type))), 'graphic').getAttribute('OvalType')).toBe(want);
     }
+  });
+
+  it('keeps the other words when the OvalType has spaces around it', () => {
+    for (const type of [' Plain Dashed ', 'Plain Dashed ', '  Dashed']) {
+      expect(first(round(doc('', oval(type))), 'graphic').getAttribute('OvalType')).toBe('Dashed');
+    }
+  });
+
+  it('leaves out an empty or blank bit-field value instead of writing 0', () => {
+    for (const v of ['', ' ']) {
+      const bond = `<fragment id="2"><n id="3" p="100 100"/><n id="4" p="114 100"/><b id="5" B="3" E="4" Order="${v}"/></fragment>`;
+      expect(first(round(doc('', bond)), 'b').getAttribute('Order')).toBeNull();
+      const line = `<graphic id="2" GraphicType="Line" BoundingBox="10 10 50 10" LineType="${v}"/>`;
+      expect(first(round(doc('', line)), 'graphic').getAttribute('LineType')).toBeNull();
+    }
+  });
+
+  it('keeps the other words beside Plain in a LineType or ArrowType too (Plain Bold is Bold, Plain FullHead is FullHead)', () => {
+    const line = `<graphic id="2" GraphicType="Line" BoundingBox="10 10 50 10" LineType="Plain Bold"/>`;
+    expect(first(round(doc('', line)), 'graphic').getAttribute('LineType')).toBe('Bold');
+    const arrow = `<graphic id="2" GraphicType="Line" BoundingBox="10 10 50 10" ArrowType="Plain FullHead"/>`;
+    expect(first(round(doc('', arrow)), 'graphic').getAttribute('ArrowType')).toBe('FullHead');
+  });
+
+  it('reads a bond Order of "Plain 2" as no order, left out, not a double bond (Plain adds no bit everywhere else)', () => {
+    const bond = '<fragment id="2"><n id="3" p="100 100"/><n id="4" p="114 100"/><b id="5" B="3" E="4" Order="Plain 2"/></fragment>';
+    expect(first(round(doc('', bond)), 'b').getAttribute('Order')).toBeNull();
   });
 });
