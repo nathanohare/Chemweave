@@ -1,1 +1,1 @@
-Under the hood: Slides: Map Atoms and Animate Reaction look for each atom's partners only among the other side's atoms of the same kind, so a step with many different labels or isotopes left unpaired no longer compares every atom with every other.
+Under the hood: Canvas: Map Atoms and Animate Reaction look for each atom's partners only among the other side's atoms of the same kind, so a step with many different labels or isotopes left unpaired no longer compares every atom with every other.
