@@ -26,6 +26,8 @@ import { figuresIn } from './figure-kind';
 export interface Drawing {
   name: string;
   doc: Doc;
+  /** Scale and orientation applied to the whole figure by Word. */
+  figureTransform?: { scale?: number; rot?: number; flipH?: boolean; flipV?: boolean };
   /**
    * One record of a structure file (an SD record, a SMILES line, one SMILES or name typed in): its
    * parts (a salt's ions, a solvate's water) are one compound, described and written as one.

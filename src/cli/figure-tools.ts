@@ -16,7 +16,7 @@ import { writeNew, FileExists, extensionNote } from './files';
 import { type PngOptions } from './png';
 import { addFigure, setStereo, isFigureType, FIGURE_TYPES, type FigureType } from './figures';
 import { installDom } from './engine';
-import { drawnObjects, compareDrawings, type CompareResult } from './compare';
+import { drawnObjects, drawingObjects, compareDrawings, type CompareResult } from './compare';
 import { view, pngArgs, readInput, recordAt, recordNote, indexGiven, str, outFormat, formatNamed, wholeArg, type Content } from './tool-args';
 import { samplerCdxml, sections as samplerSections } from '../../scripts/samplers/cdxml-sampler';
 
@@ -238,11 +238,11 @@ const INPUT_PROPS = {
 
 const SETTINGS_HELP = 'Settings by type (all optional unless said): '
   + 'tlc {"lanes": [{"label", "spots": [Rf, or {"rf", "strength": "faint"|"strong", "spot_size": "small"|"large", "streak": true, "color"}]}], "solvent", "stain": "pencil"|"uv"|"kmno4"|"anisaldehyde"|"cam"|"pma"|"vanillin"|"ninhydrin"|"iodine", "show_rf", "lines", "width", "height"}; '
-  + 'gel {"lanes": [{"label", "bands": [size, or {"size", "strength"}], "ladder": true|"1kb"|"100bp"|"protein"}], "unit": "bp"|"kb"|"kDa", "dye": "etbr"|"sybr"|"inverted"|"coomassie"|"silver", "note"}; '
+  + 'gel {"lanes": [{"label", "bands": [size, or {"size", "strength"}], "ladder": true|"1kb"|"100bp"|"protein"}], "unit": "bp"|"kb"|"kDa", "dye": "etbr"|"sybr"|"inverted"|"coomassie"|"silver", "note"}. DNA markers are converted to the gel unit. Use a separate gel for protein markers. '
   + 'mo {"atoms": ["N", "N"]} or {"molecule": "H2O"|"NH3"|"CO2"|"BF3"…} or {"levels": [{"column": "left"|"middle"|"right", "label", "energy" (0 bottom to 1 top, or any units), "orbitals", "electrons", "from"}], "titles": [left, middle, right]}, "electrons"; '
   + 'energy {"levels": [{"label", "energy"}]} or {"paths": [{"name", "color", "levels": [...]}]}, "quantity" ("ΔG"), "unit" ("kcal/mol"), "style": "levels"|"curve", "barrier", "overall", "theory"; '
-  + 'torsion {"smiles" (required; at most 40 atoms other than hydrogen), "bond": [front, back] atom numbers from 1 in the SMILES (default: the first inner single bond), "step" (degrees, 10), "points": [{"phi", "energy"}] to fit energies from another program (each angle once), "unit", "insets", "names"}; '
-  + 'newman {"smiles" (required; at most 40 atoms other than hydrogen), "bond", "dihedral" (degrees between the largest groups; default: the most stable conformer), "kind": "newman"|"sawhorse", "conformer"}; '
+  + 'torsion {"smiles" (required; at most 40 atoms other than hydrogen), "bond": [front, back] different whole atom numbers from 1 in the SMILES (default: the first inner single bond), "step" (degrees that divide 360, 10 by default), "points": [{"phi", "energy"}] to fit energies from another program (each angle once), "unit", "insets", "names"}; '
+  + 'newman {"smiles" (required; at most 40 atoms other than hydrogen), "bond": [front, back] as for torsion, "dihedral" (degrees between the largest groups; default: the most stable conformer), "kind": "newman"|"sawhorse", "conformer"}; '
   + 'crystal {"cif" (its text) or "cif_path", "block", "style": "ortep"|"ball"|"stick"|"fill"|"wire", "hydrogens", "labels", "width", "height"}; '
   + 'equation {"tex" (required), "size", "font", "color"} (in the app, equations go on slides, designs and documents; in a drawing it is a picture that keeps its LaTeX); '
   + 'chart {"kind": "column"|"bar"|"line"|"area"|"scatter"|"pie"|"combo"|"histogram"|"box"|"bubble"|"radar", "data": [[header…], [row…]…], "title", "x_title", "y_title", "y2_title" (combo), "width", "height"; each kind starts with the axis titles Insert ▸ Chart gives it}. '
@@ -342,7 +342,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
     async run(args) {
       const path = resolve(str(args, 'path'));
       const { d, notes } = await readOne(path, args);
-      return JSON.stringify({ name: d.name, ...(notes.length ? { note: notes.join(' ') } : {}), objects: await drawnObjects(d.doc) }, null, 1);
+      return JSON.stringify({ name: d.name, ...(notes.length ? { note: notes.join(' ') } : {}), objects: await drawingObjects(d) }, null, 1);
     },
   },
   {
@@ -552,7 +552,7 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
         const path = resolve(file);
         const { d, notes } = await readOne(path, ix(v.index, 'index'));
         for (const n of notes) log(`Note: ${n}`);
-        const objects = await drawnObjects(d.doc);
+        const objects = await drawingObjects(d);
         if (v.json) { process.stdout.write(JSON.stringify({ name: d.name, objects }, null, 2) + '\n'); return 0; }
         for (const o of objects) {
           const b = o.box;

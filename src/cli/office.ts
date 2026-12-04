@@ -13,6 +13,7 @@ import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml } from '../io/cdx';
 import { pptxOptionsWith, docxDepsWith, drawingSmilesWith, type OfficePictureDeps } from '../io/office-options';
 import { structureDoc } from '../sheet/structure-doc';
+import { FIGURE_MARGIN } from '../document/figures';
 import { defaultMaster, WIDE } from '../deck/deck';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../document/document';
 import * as rt from '../richtext';
@@ -72,7 +73,8 @@ async function docxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const base = newDocument();
   const n = runStyleOf(base.styles.Normal);
   const para = paraFromStyle(base.styles.Normal, {});
-  const t: DocText = { ...base, drawingStyle: { ...d.doc.style }, runs: rt.normalizeRuns([objectRun(1, n)]), paras: [para], objects: { 1: { kind: 'drawing', contents: d.doc.contents() } } };
+  const { scale, rot, flipH, flipV } = d.figureTransform ?? {};
+  const t: DocText = { ...base, drawingStyle: { ...d.doc.style }, runs: rt.normalizeRuns([objectRun(1, n)]), paras: [para], objects: { 1: { kind: 'drawing', contents: d.doc.contents(), scale, rot, flipH, flipV } } };
   const data = await writeDocx(t, docxDepsWith(pictures(o)), d.name);
   return { data, notes: [] };
 }
@@ -116,15 +118,26 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string):
     convertChemDraw: true,
     chemdraw: (cdx, s) => fromCdxml(cdxToCdxml(cdx), s),
     cdxml: (text, s) => fromCdxml(text, s),
+    drawingSize: (contents, s) => {
+      const b = recordPicture(structureDoc(contents, s), FIGURE_MARGIN, undefined, cliMeasure)?.box;
+      return b ? { w: b.x2 - b.x1, h: b.y2 - b.y1 } : null;
+    },
   });
   let k = 0;
   for (const o of Object.values(t.objects)) {
-    if (o.kind === 'drawing') out.push({ name: `${stem} figure ${++k}`, doc: structureDoc(o.contents, t.drawingStyle ?? style()) });
-    else if (o.kind === 'picture') {
+    if (o.kind === 'drawing') {
+      const { scale, rot, flipH, flipV } = o;
+      out.push({
+        name: `${stem} figure ${++k}`, doc: structureDoc(o.contents, t.drawingStyle ?? style()),
+        figureTransform: { scale, rot, flipH, flipV },
+      });
+    } else if (o.kind === 'picture') {
       // a picture alone (not a drawing): kept as one picture, so a comparison can say a figure became a picture
       const d = new Doc();
       d.style = { ...(t.drawingStyle ?? style()) };
-      d.bulk(() => { d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: o.w, y2: o.h, src: o.src, ...(o.px ? { px: o.px } : {}), ...(o.chart ? { chart: o.chart } : {}) }); });
+      d.bulk(() => {
+        d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: o.w, y2: o.h, rot: o.rot, flipH: o.flipH, flipV: o.flipV, src: o.src, ...(o.px ? { px: o.px } : {}), ...(o.chart ? { chart: o.chart } : {}) });
+      });
       out.push({ name: `${stem} figure ${++k}`, doc: d });
     }
   }

@@ -122,6 +122,12 @@ export function markupRuns(markup: string): TitleRun[] {
   return textRuns(markup).map((r) => ({ text: r.t, ...(r.pos === 'sub' ? { sub: true } : r.pos === 'sup' ? { sup: true } : {}) }));
 }
 
+/** A chart's titles in the same markup form used on Office import. */
+export function chartTitles(c: Chart) {
+  const title = (t?: string) => titleMarkup(markupRuns(t ?? ''));
+  return { title: title(c.title), xTitle: title(c.x.title), yTitle: title(c.y.title), y2Title: title(c.y2?.title) };
+}
+
 /** A title's runs as its paragraphs (null for a title with no runs of its own). */
 export function titleLines(runs: readonly TitleRun[] | null): TitleRun[][] | null {
   if (!runs) return null;

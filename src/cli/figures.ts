@@ -21,7 +21,7 @@ import { shapeBox } from '../objects';
 import { VectorContext, itemBounds } from '../render/vector';
 import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
+import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
 import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
@@ -181,6 +181,8 @@ function marksText(lane: Args, key: 'spots' | 'bands'): string {
 function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; notes: string[] } {
   const d = newPlate(kind, L);
   const notes: string[] = [];
+  let gelUnit = kind !== 'gel' || p.unit === undefined || p.unit === null || p.unit === ''
+    ? undefined : choice(p.unit, 'unit', ['bp', 'kb', 'kDa'], d.unit);
   if (p.lanes !== undefined) {
     const lanes = list(p.lanes, 'lanes');
     if (!lanes.length || lanes.length > 40) throw new Error('"lanes" needs 1 to 40 lanes.');
@@ -192,7 +194,12 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
         // a marker named by its id starts from its sizes
         const named = typeof l.ladder === 'string' ? LADDERS.find((x) => x.id === l.ladder) : undefined;
         if (typeof l.ladder === 'string' && !named) throw new Error(`"${l.ladder}" is not a marker here: ${LADDERS.map((x) => x.id).join(', ')}.`);
-        if (named && !lane.marks) { lane.marks = named.sizes.join(', '); d.unit = named.unit; }
+        if (named && !lane.marks) {
+          gelUnit ??= named.unit;
+          const scale = gelSizeScale(named.unit, gelUnit);
+          if (scale === null) throw new Error(`"${named.id}" is a marker in ${named.unit}. Use markers compatible with ${gelUnit}.`);
+          lane.marks = named.sizes.map((n) => Number((n * scale).toPrecision(15))).join(', ');
+        }
       }
       return lane;
     });
@@ -205,7 +212,14 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
     d.lines = flag(p.lines, d.lines);
   } else {
     d.note = text(p.note, d.note);
-    d.unit = choice(p.unit, 'unit', ['bp', 'kb', 'kDa'], d.unit);
+    if (gelUnit !== undefined) {
+      if (p.lanes === undefined && gelUnit !== d.unit) {
+        const scale = gelSizeScale(d.unit, gelUnit);
+        if (scale === null) throw new Error('Give "lanes" with protein band sizes to make a gel in kDa.');
+        for (const lane of d.lanes) lane.marks = spotText(scaleBandSizes(spotRows(lane.marks), scale));
+      }
+      d.unit = gelUnit;
+    }
     d.sizes = flag(p.show_sizes, d.sizes);
   }
   d.labels = flag(p.show_labels, d.labels);
@@ -325,9 +339,14 @@ function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
   if (v !== undefined) {
     const b = list(v, 'bond');
     if (b.length !== 2) throw new Error('"bond" is two atom numbers, counted from 1 in the SMILES: [2, 3].');
-    const [f, k] = b.map((x, i) => Math.round(num(x, `bond[${i}]`, 1, ids.length)));
+    const [f, k] = b.map((x, i) => {
+      const n = num(x, `bond[${i}]`, 1, ids.length);
+      if (!Number.isInteger(n)) throw new Error(`"bond[${i}]" must be a whole atom number.`);
+      return n;
+    });
+    if (f === k) throw new Error('"bond" needs two different atom numbers.');
     const fa = ids[f - 1], ba = ids[k - 1];
-    const bond = [...(doc.adj.get(fa) ?? [])].map((id) => doc.bonds.get(id)!).find((x) => x.a1 === ba || x.a2 === ba);
+    const bond = [...(doc.adj.get(fa) ?? [])].map((id) => doc.bonds.get(id)!).find((x) => (x.a1 === fa ? x.a2 : x.a1) === ba);
     if (!bond) throw new Error(`Atoms ${f} and ${k} are not bonded.`);
     if (bond.order !== 1) throw new Error(`The bond between atoms ${f} and ${k} is not a single bond, so it can't turn.`);
     return [fa, ba];
@@ -419,7 +438,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
     ...(m.conformers[conf].energy !== null && m.conformers[conf].energy !== undefined ? { energy: m.conformers[conf].energy! - (m.conformers[0].energy ?? 0) } : {}),
     method: 'MMFF94s+',
     source: p.dihedral === undefined ? 'stable' : 'angle',
-    look: structuredClone(NEWMAN_LOOK),
+    look: { ...structuredClone(NEWMAN_LOOK), ...(p.dihedral === undefined ? {} : { ideal: false, offset: 0 }) },
     link: { atoms: ids, front, back, key: structureKey(doc, ids) },
   };
   return { data, centre, notes: [] };
@@ -429,6 +448,8 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
   if (choice(p.method, 'method', ['mmff', 'xtb'], 'mmff') === 'xtb') throw new Error(XTB);
   const smiles = text(p.smiles ?? p.structure).trim();
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond is turned.');
+  const step = Math.round(optNum(p.step, 'step', 10, 5, 60));
+  if (360 % step) throw new Error('"step" must divide 360 evenly, such as 10, 15 or 30.');
   const ids = await drawStructure(doc, smiles, at);
   const [front, back] = bondOf(doc, ids, p.bond);
   const { m, ex, drawn, fi, bi, left } = await modelOf(doc, ids, front, back);
@@ -438,7 +459,6 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
   // the torsion between the biggest groups on each end (as the window's first choice)
   const heavy = (gs: NewmanGroup[]) => { const h = gs.filter((g) => m.atoms[g.atom].z !== 1); return h.length ? h : gs.slice(0, 1); };
   const a = [...heavy(v0.front)].sort((x, y) => y.size - x.size)[0].atom, d = [...heavy(v0.back)].sort((x, y) => y.size - x.size)[0].atom;
-  const step = Math.round(optNum(p.step, 'step', 10, 5, 60));
   const notes: string[] = [];
   let points: { phi: number; energy: number }[];
   let method: string;
