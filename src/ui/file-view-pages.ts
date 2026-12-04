@@ -6,6 +6,7 @@
 // and tooltip, so nothing in the menus is left out of the File view or named differently there.
 
 import type { BackstageEntry } from './backstage';
+import { menuAsksLazily } from './can-run';
 import { addInfo } from './info-tip';
 
 export interface FileItemSpec {
@@ -212,8 +213,8 @@ export interface FileSourceContext {
 }
 
 export interface FilePaneContext extends FileSourceContext {
-  /** Why `cmd` is currently unavailable, or null/undefined when it can run. */
-  whyCannotRun(cmd: string): string | null | undefined;
+  /** Why `cmd` is unavailable. With `lazy`, costly checks can use a cached answer. */
+  whyCannotRun(cmd: string, lazy: boolean): string | null | undefined;
   /** Recent files container (`#recent-files`), lent to the Open section when non-empty. */
   recentEl?: HTMLElement | null;
 }
@@ -342,8 +343,10 @@ function rowButton(r: FileRow, layout: 'grid' | 'list', ctx: FilePaneContext): H
   if (checkable) b.setAttribute('aria-checked', src?.getAttribute('aria-checked') ?? 'false');
   b.dataset.cmd = r.cmd;
   b.className = layout === 'grid' ? 'bs-card' : 'bs-row-btn';
-  // a command that cannot run now is greyed as in the menus (can-run.ts): it keeps focus and its reason
-  const why = ctx.whyCannotRun(r.cmd) || null;
+  // a command that cannot run now is greyed as in the menus (can-run.ts): it keeps focus and its reason;
+  // a submenu's commands are on show here, so they get the full check the menu bar makes when a submenu opens
+  const lazy = menuAsksLazily(ctx.mode) && !src?.closest('.menu.sub');
+  const why = ctx.whyCannotRun(r.cmd, lazy);
   if (why || src?.disabled) {
     b.setAttribute('aria-disabled', 'true');
     if (why) b.dataset.why = why;

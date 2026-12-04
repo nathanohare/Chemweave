@@ -6433,9 +6433,6 @@ body.backstage-open .ribbon { visibility: hidden; }
   .bs-nav { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 1px 0; width: auto; padding: 2px 4px; overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
   .bs-nav-main, .bs-nav-menus, .bs-nav-foot { display: contents; }
   .bs-nav-head, .bs-nav .bs-ic { display: none; }
-  /* Help straight after File's sections, then the other menus */
-  .bs-nav-foot > button { order: 1; }
-  .bs-nav-menus > button { order: 2; }
   .bs-nav button, .bs-nav button.bs-foot-btn, .bs-nav .bs-nav-menus button { width: auto; flex: none; padding: 5px 8px; font-size: var(--fs-sm); white-space: nowrap; }
   .bs-nav button[aria-current='page'] { box-shadow: inset 0 -3px 0 var(--accent); }
   .bs-nav .bs-back { margin: 0 4px 0 0; flex: none; }

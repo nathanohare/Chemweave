@@ -13955,12 +13955,11 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
         const rec = document.getElementById('recent-files');
         if (rec && !recentHome) recentHome = rec.parentElement;
         const mode = menuMode();
-        const lazy = menuAsksLazily(mode);
         const sec = viewSections[i] ?? viewSections[0];
         const menuEl = renderFileSection(bs.pane, sec, {
           mode,
           root: document,
-          whyCannotRun: (cmd) => whyCannotRun(cmd, lazy),
+          whyCannotRun,
           recentEl: rec,
         });
         bs.pane.scrollTop = 0;
