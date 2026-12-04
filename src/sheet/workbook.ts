@@ -3518,6 +3518,8 @@ export class Workbook {
       for (const k of s.formulas.keys()) m.add(colOf(k));
       for (const R of s.spills.values()) for (let c = R.c1; c <= R.c2; c++) m.add(c);
       for (const R of s.spillWanted.values()) for (let c = R.c1; c <= R.c2; c++) m.add(c);
+      // (a data table's results are worked out too, and may stand in for a failed chemistry result)
+      for (const t of s.dataTables) for (let c = t.ref.c1; c <= t.ref.c2; c++) m.add(c);
       this.formulaCols.set(s, m);
     }
     return m.has(col);

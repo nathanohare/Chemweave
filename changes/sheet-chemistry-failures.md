@@ -1,1 +1,2 @@
 Fixed: Spreadsheet saves and copies stop when the chemistry engine has stopped and a calculation failed, even when its formula shows a fallback value; the cells sent to the Assistant show the error, not the fallback. Ordinary formula errors can still be saved, and Convert Column to Values protects failed chemistry formulas while preserving manually entered overrides.
+Fixed: Spreadsheet: a SUM of a data table's results is stopped from saving too when those results stand in for chemistry calculations that failed.
