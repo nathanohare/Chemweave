@@ -47,11 +47,11 @@ chemweave info scheme.cdxml
 | Type | What it makes | Settings |
 |---|---|---|
 | `tlc` | TLC plate | `lanes` (`[{"label": "SM", "spots": [0.55, {"rf": 0.3, "strength": "faint", "streak": true}]}]`), `solvent`, `stain` (`pencil`, `uv`, `kmno4`, `anisaldehyde`, `cam`, `pma`, `vanillin`, `ninhydrin`, `iodine`), `show_rf`, `lines` |
-| `gel` | Electrophoresis gel | `lanes` (`[{"label": "M", "ladder": "1kb"}, {"label": "1", "bands": [3, 1.2]}]`), `unit` (`bp`, `kb`, `kDa`), `dye`, `note` |
+| `gel` | Electrophoresis gel | `lanes` (`[{"label": "M", "ladder": "1kb"}, {"label": "1", "bands": [3, 1.2]}]`), `unit` (`bp`, `kb`, `kDa`; DNA markers are converted to it, and protein markers need a gel of their own), `dye`, `note` |
 | `mo` | MO diagram | `atoms` (`["N", "N"]`), or `molecule` (`H2O`, `NH3`, `CO2`, `BF3`…), or `levels` (`[{"column": "left", "label": "2p", "energy": 0.6, "orbitals": 3, "electrons": 4}]`) with `titles` |
 | `energy` | Reaction energy diagram | `levels` (`[{"label": "SM", "energy": 0}, {"label": "TS‡", "energy": 22}]`) or `paths` (`[{"name": "catalyzed", "levels": [...]}]`), `quantity`, `unit`, `style` (`levels` or `curve`), `barrier`, `theory` |
-| `torsion` | Torsional energy chart | `smiles` (needed), `bond` (two atom numbers counted from 1 in the SMILES; left out, the first single bond between two inner atoms), `step` (degrees), `points` (`[{"phi": 0, "energy": 5.1}]`, energies from another program instead of the scan) |
-| `newman` | Newman or sawhorse projection, with the structure it shows | `smiles` (needed), `bond`, `dihedral` (degrees between the largest groups; left out, the most stable conformer), `kind` (`newman` or `sawhorse`) |
+| `torsion` | Torsional energy chart | `smiles` (needed), `bond` (two different whole atom numbers counted from 1 in the SMILES; left out, the first single bond between two inner atoms), `step` (degrees, a number that divides 360; 10 when left out), `points` (`[{"phi": 0, "energy": 5.1}]`, energies from another program instead of the scan) |
+| `newman` | Newman or sawhorse projection, with the structure it shows | `smiles` (needed), `bond`, `dihedral` (degrees between the largest groups, drawn at that angle; left out, the most stable conformer), `kind` (`newman` or `sawhorse`) |
 | `crystal` | Crystal structure | `cif` (the CIF file's text) or `cif_path` (a file that is never written to, even with `--force`), `block`, `style` (`ortep`, `ball`, `stick`, `fill`, `wire`), `hydrogens`, `labels` |
 | `equation` | Equation | `tex` (needed: LaTeX), `size`, `font`, `color` |
 | `chart` | Chart | `kind` (`column`, `bar`, `line`, `area`, `scatter`, `pie`, `combo`, `histogram`, `box`, `bubble`, `radar`), `data` (a table with a header row: `[["Catalyst", "Yield (%)"], ["A", 78]]`), `title`, `x_title`, `y_title`, `y2_title` (combo) |
@@ -60,7 +60,7 @@ Every type also takes `width` and `height` (points) and `at` (`{"x": 36, "y": 30
 
 ### Comparing a round trip
 
-`chemweave compare` and the MCP tool `compare_drawings` check what another program kept: give the file as written here and the copy ChemDraw, PowerPoint or Word saved from it. Each object of the original is **the same**, **changed** (moved or resized by more than the tolerance, its text or its settings changed: the reasons are listed), **changed kind** (in its place the copy has objects of other kinds, such as a TLC plate that came back as loose ovals, lines and text, or a crystal structure that came back as a plain picture), or **lost**; objects only the copy has are **added**. How far the copy as a whole moved on the page is taken off first.
+`chemweave compare` and the MCP tool `compare_drawings` check what another program kept: give the file as written here and the copy ChemDraw, PowerPoint or Word saved from it. Each object of the original is **the same**, **changed** (moved or resized by more than the tolerance, its text or its settings changed: the reasons are listed), **changed kind** (in its place the copy has objects of other kinds, such as a TLC plate that came back as loose ovals, lines and text, or a crystal structure that came back as a plain picture), or **lost**; objects only the copy has are **added**. How far the copy as a whole moved on the page is taken off first. An arrow that points the other way, a chart whose title, axis titles or axis settings changed, and a figure resized, rotated or flipped in Word are **changed**.
 
 ### Samplers
 
