@@ -1,0 +1,2 @@
+Fixed: Files: saving a CDX file again as CDX keeps each color exactly as it was, instead of moving a color that sits just beside a standard 8-bit shade onto that shade.
+Fixed: Files: an oval type in a CDXML file with spaces before or after it (such as " Plain Dashed ") keeps its styles when saved as CDX, and "Plain" in a bond's order no longer turns an unreadable bond order into a double bond in CDX.

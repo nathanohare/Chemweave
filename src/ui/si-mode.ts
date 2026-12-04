@@ -48,7 +48,7 @@ import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
-import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
+import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
@@ -2467,7 +2467,9 @@ export class SiMode {
     let warnings: SiWarning[] = [];
     try { warnings = allWarnings(p, c, report, facts, this.kept(p).reportMatches.get(c.id) ?? null, this.kept(p).labels).filter((w) => !isDismissed(c, w)); } catch { /* (shown as none) */ }
     const v = valuesOf(c);
-    const part = (key: string, sub: string): string => { const x = v[key]; return x && typeof x === 'object' && !Array.isArray(x) ? partText((x as Json)[sub]).trim() : ''; };
+    // (only fields on the compound's page: a removed one isn't in the SI)
+    const on = new Set(fieldKeys(c));
+    const part = (key: string, sub: string): string => { const x = on.has(key) ? v[key] : undefined; return x && typeof x === 'object' && !Array.isArray(x) ? partText((x as Json)[sub]).trim() : ''; };
     const pct = part('yield', 'percent'), mass = part('yield', 'mass'), unit = part('yield', 'mass_unit');
     const yieldText = [pct ? `${pct}%` : '', mass ? `(${mass} ${unit || 'mg'})` : ''].filter(Boolean).join(' ');
     const state = part('physical_state', 'text');
@@ -2479,7 +2481,7 @@ export class SiMode {
     }
     return {
       tab, compoundId: c.id, project: p.title, section: (() => { try { return p.section(c.sectionId).name; } catch { return ''; } })(),
-      id: displayId(report, c.id), name: compoundName(c), filled: k.filled, total: k.total, missing: k.missing,
+      id: displayId(report, c.id), name: printedName(c), filled: k.filled, total: k.total, missing: k.missing,
       warnings: warnings.map((w) => w.message), yieldText: [yieldText, state].filter(Boolean).join(' · '), hrms,
     };
   }
@@ -2756,7 +2758,7 @@ export class SiMode {
     const compoundRow = (c: SiCompound, depth: number): void => {
       const k = p.completion(c);
       // (SI Assistant's flags and the ones left in the Live Preview)
-      const flagged = Object.keys(flagsOf(c)).length > 0 || flagInside.has(c.id);
+      const flagged = pageFlagKeys(c).length > 0 || flagInside.has(c.id);
       const active = this.activeWarnings(c);
       const tip = active.map((w) => w.message).join('\n').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
       const icon = flagged ? `<span class="si-st flag" title="Flagged for checking">${svg('flag')}</span>` : active.length ? `<span class="si-st warn" title="${tip}">${svg('warn')}</span>`
@@ -3535,7 +3537,8 @@ export class SiMode {
     if (!this.sameStructure(p, c, mol!)) { this.host.flash('The structure changed (or another project is showing) meanwhile, so PubChem’s name was not used. Look it up again.', 8000); return; }
     // (said only when the name was written: a save that failed has said so)
     let done = false;
-    await this.act(async () => { await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: got.name, from_pubchem: { cid: got.cid, name: got.name, stereo: got.status === 'found' } }); done = true; });
+    // (a Name field taken off the page comes back with the name asked for, in the same step)
+    await this.act(async () => { if (!fieldKeys(c).includes('name')) await p.addField(c, { key: 'name' }); await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: got.name, from_pubchem: { cid: got.cid, name: got.name, stereo: got.status === 'found' } }); done = true; });
     if (done) this.host.flash(got.message, 6000);
   }
 
@@ -3578,7 +3581,7 @@ export class SiMode {
       if (!p.compounds.includes(c) || (await p.readStructure(c).catch(() => '')) !== mol) { why = 'The structure changed while it was being named, so the name was not used.'; continue; }
       if (!got.ok) { why = got.message; continue; }
       const v = valuesOf(c).name;
-      await this.act(async () => { await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }); named++; });
+      await this.act(async () => { if (!fieldKeys(c).includes('name')) await p.addField(c, { key: 'name' }); await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }); named++; });
     }
     if (todo.length === 1) this.host.flash(named ? 'Named from its structure; you can change the name.' : why || 'No name found.', named ? 3000 : 6000);
     else this.host.flash(`Named ${named} of ${todo.length} compounds${named < todo.length ? '; the others have no name the namer could confirm' : ''}.`, 6000);
@@ -6005,17 +6008,20 @@ export class SiMode {
   }
 
   private autoScale(c: SiCompound): string {
-    const v = valuesOf(c).scale as Json | undefined;
+    // (none from a field off the page: the printed sentence doesn't use it either)
+    const v = (fieldKeys(c).includes('scale') ? valuesOf(c).scale : undefined) as Json | undefined;
     const n = v ? partText(v.value).trim() : '';
     return n ? `${n} ${partText(v!.unit).trim() || 'mmol'}` : '';
   }
   private autoYield(c: SiCompound): string {
-    const v = valuesOf(c).yield as Json | undefined;
+    // (none from a field off the page: the printed sentence doesn't use it either)
+    const v = (fieldKeys(c).includes('yield') ? valuesOf(c).yield : undefined) as Json | undefined;
     const n = v ? partText(v.percent).trim() : '';
     return n ? `${n}%` : '';
   }
   private autoPurification(c: SiCompound): string {
-    const v = valuesOf(c).purification as Json | undefined;
+    // (none from a field off the page: the printed sentence doesn't use it either)
+    const v = (fieldKeys(c).includes('purification') ? valuesOf(c).purification : undefined) as Json | undefined;
     if (!v || !partText(v.method).trim()) return '';
     const inside = [partText(v.phase).trim(), partText(v.eluent).trim()].filter(Boolean).join(', ');
     return partText(v.method).trim() + (inside ? ` (${inside})` : '');
@@ -7158,7 +7164,7 @@ export class SiMode {
       case 'cite-library': await this.citeFromLibrary(this.pick.kind === 'references' ? null : c); return;
       case 'ref-doi': case 'ref-new': case 'ref-import': case 'ref-edit': case 'ref-delete': await this.references(cmd); return;
       case 'name-pubchem': await this.nameFromPubChem(c); return;
-      case 'structure-to-name': await this.structureToName(c ? [c] : data ? compoundsOf(data).filter((x) => !compoundName(x)) : []); return;
+      case 'structure-to-name': await this.structureToName(c ? [c] : data ? compoundsOf(data).filter((x) => !compoundName(x) && !offPage(x).has('name')) : []); return;
       case 'add-field': {
         // the selected compound gets the field; a Data section picked gets it on its list of fields
         if (!c && data && this.pick.kind === 'section') {
@@ -7801,11 +7807,16 @@ function twoD(name: string): boolean {
   if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
   // (also run on from a nucleus: "15NHMBC")
   const kinds = /(^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))((?:g|ed|me|dqf)?(cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor))(?=[^a-z0-9]|$)/gi;
+  // (a name that says 2D is 2-D whatever else it says: "2D NOESY of 1d")
+  if (/(?:^|[^A-Za-z0-9])2D(?:[^A-Za-z]|$)/.test(name)) return true;
   for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
+    // (COSY, HSQC, HMBC, HMQC and HETCOR have no 1-D form)
     if (/^(?:cosy|hsqc(?:ad)?|hmbc|hmqc|hetcor)$/i.test(m[3])) return true;
+    // (a capital 1D right before or after it, "1D NOESY", "3a_1D_1H_NOESY", "NOESY_1D": a 1-D experiment;
+    // never the end of a number, "11d_NOESY")
     const start = m.index + m[1].length, end = start + m[2].length;
     // (only a capital "1D" marks a 1-D experiment: a lowercase 1d is a compound's number, as with 2d)
-    const oneD = /(?:^|[^A-Za-z0-9])1D[\s_-]*$/.test(name.slice(0, start)) || /^[\s_-]*1D(?:[^A-Za-z0-9]|$)/.test(name.slice(end));
+    const oneD = /(?:^|[^A-Za-z0-9])1D[\s_-]*(?:1[Hh][\s_-]*)?$/.test(name.slice(0, start)) || /^[\s_-]*1D(?:[^A-Za-z0-9]|$)/.test(name.slice(end));
     if (!oneD) return true;
   }
   return false;
