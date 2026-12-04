@@ -65,11 +65,15 @@ export function ringInfo(g: EnvGraph): { bond: number[]; atom: number[]; degree:
   return { bond: ring, atom, degree: adj.map((a) => a.length) };
 }
 
+function bondLabels(g: EnvGraph, ring: number[]): string[] {
+  return g.bonds.map((b, i) => (g.atoms[b.u].arom && g.atoms[b.v].arom && ring[i] ? 'a' : String(b.o)));
+}
+
 export function envCodes(g: EnvGraph, maxRadius = MAX_RADIUS): string[][] {
   const adj = adjacency(g);
   const ring = bondRings(g, adj);
   const atomRing = g.atoms.map((_, i) => adj[i].reduce((m, { bond }) => (ring[bond] && (!m || ring[bond] < m) ? ring[bond] : m), 0));
-  const bondLabel = g.bonds.map((b, i) => (g.atoms[b.u].arom && g.atoms[b.v].arom && ring[i] ? 'a' : String(b.o)));
+  const bondLabel = bondLabels(g, ring);
   let cur = g.atoms.map((a, i) => `${a.el}${a.arom ? 'a' : ''}${a.q ? (a.q > 0 ? '+' : '') + a.q : ''}h${a.h}d${adj[i].length}r${atomRing[i]}`);
   const codes = g.atoms.map(() => [] as string[]);
   cur.forEach((s, i) => codes[i].push(hash52(s)));
@@ -102,10 +106,11 @@ export function groupKeys(g: EnvGraph, last: string[]): string[] {
   const mass = g.atoms.map((a) => (a.iso && a.iso !== naturalMass(a.el) ? a.iso : 0));
   if (!mass.some((m) => m)) return last;
   const adj = adjacency(g);
+  const bondLabel = bondLabels(g, bondRings(g, adj));
   // (the isotopes alone, spread one bond a round, so atoms far from any label stay as they were)
   let cur = mass.map(String);
   for (let r = 1; r <= MAX_RADIUS; r++) {
-    cur = cur.map((s, i) => hash52(`${s}(${adj[i].map(({ n, bond }) => `${g.bonds[bond].o}${cur[n]}`).sort().join(',')})`));
+    cur = cur.map((s, i) => hash52(`${s}(${adj[i].map(({ n, bond }) => bondLabel[bond] + cur[n]).sort().join(',')})`));
   }
   return g.atoms.map((_, i) => `${last[i]}~${cur[i]}`);
 }

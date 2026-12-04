@@ -14,7 +14,9 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
   let wedged = false;
   if (/V3000/.test(lines[3] ?? '')) {
     let part = '';
-    for (const l of lines) {
+    for (let i = 4; i < lines.length; i++) {
+      const l = lines[i];
+      if (l.startsWith('M  END')) break;
       const f = l.trim().split(/\s+/);
       if (f[0] !== 'M' || f[1] !== 'V30') continue;
       if (f[2] === 'BEGIN' || f[2] === 'END') { part = f[2] === 'BEGIN' ? f[3] : ''; continue; }
@@ -73,15 +75,19 @@ export interface Flattened { molblock: string; flattened: boolean; failed: boole
  * A 3-D molfile laid out flat with its stereochemistry kept. A flat molfile is returned as it is;
  * so is one with parts the engine would not keep (S-groups, R groups, attachment points, atom
  * lists), and one the engine can't read (`failed`). With `keepHs` the hydrogen atoms stay, so the
- * atoms keep their numbers (for an SD record's data fields that are numbered by atom).
+ * atoms keep their numbers (for an SD record's data fields that are numbered by atom). Any SD data
+ * fields after M  END are kept.
  */
 export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs = false): Promise<Flattened> {
   if (!is3D(molblock)) return { molblock, flattened: false, failed: false };
+  const end = recordEnd(molblock);
+  const head = end < 0 ? molblock : molblock.slice(0, end);
+  const tail = end < 0 ? '' : molblock.slice(end);
   // (superatoms, data and polymer brackets; R groups, attachment points, atom lists)
-  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(molblock)) return { molblock, flattened: false, failed: true };
+  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(head)) return { molblock, flattened: false, failed: true };
   try {
-    const flat = await engine.flatten3D(molblock, keepHs);
-    return flat ? { molblock: flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
+    const flat = await engine.flatten3D(head, keepHs);
+    return flat ? { molblock: tail ? flat.replace(/\s*$/, '\n') + tail : flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
   } catch {
     return { molblock, flattened: false, failed: true };
   }

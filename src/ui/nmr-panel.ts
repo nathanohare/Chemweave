@@ -172,12 +172,16 @@ export function nmrRows(g: NamerGraph, shifts: AtomShifts[]): NmrRow[] {
   for (const atoms of sets.values()) {
     const s = shifts[atoms[0]];
     const a = g.atoms[atoms[0]];
+    const xNuc = a.el === 'F' && (!a.iso || a.iso === 19) ? '19F'
+      : a.el === 'P' && (!a.iso || a.iso === 31) ? '31P' : undefined;
+    // (an 18F or 32P with no hydrogens has nothing to predict: no row, so a structure of only those says so)
+    if ((a.el === 'F' || a.el === 'P') && !xNuc && !(a.h > 0)) continue;
     const numbers = atoms.map((i) => cnum.get(i) ?? null);
     rows.push({
       atoms, numbers,
       label: a.el === 'C' ? numbers.join(', ') : a.el === 'F' || a.el === 'P' ? atoms.map((i) => `${a.el}${xnum.get(i)}`).join(', ') : `${a.el}H${a.h > 1 ? a.h : ''}`,
       c13: s.c13, h1: s.h1, hCount: a.h * atoms.length,
-      ...(a.el === 'F' || a.el === 'P' ? { xNuc: a.el === 'F' ? '19F' as const : '31P' as const, x: null } : {}),
+      ...(xNuc ? { xNuc, x: null } : {}),
     });
   }
   // carbons in number order, heteroatom hydrogens last

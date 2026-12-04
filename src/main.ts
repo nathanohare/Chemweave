@@ -1662,7 +1662,6 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
       if (f.failed) failed++;
     }
     records = flat;
-    mb = flat[0];
     if (failed) flash(flattenNote(failed), 8000);
   }
   // (a CXSMILES keeps its enhanced stereo, coordinates and labels; what a drawing can't hold is said)
@@ -1680,13 +1679,14 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (here.left()) return true;
   if (!mb && told) return true;
   if (!mb) { if (!quiet) flash('Paste a SMILES string or a molfile.'); return false; }
+  const molblocks = records ?? [mb];
   const leftOut = cx ? cxSmilesLeftOut(cx.extras) : [];
   // (a V3000 or CXSMILES stereo group number the drawing already uses: renumber it or keep it, as the person picks)
   let keep = false;
   try {
     const probe = new Doc();
     // (several records always get group numbers of their own, so there is nothing to ask)
-    if (!records || records.length === 1) probe.bulk(() => { addMolfile(probe, mb!, 0, 0); });
+    if (molblocks.length === 1) probe.bulk(() => { addMolfile(probe, molblocks[0], 0, 0); });
     const pick = await askStereoGroups(doc, probe);
     // (Esc: nothing pasted, and the paste counts as done, so the text isn't pasted instead)
     if (pick === 'cancel') return true;
@@ -1698,7 +1698,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   try {
     let ids: number[] = [];
     doc.edit('Paste', () => {
-      ids = addMolfileRow(doc, records ?? [mb!], c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
+      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });

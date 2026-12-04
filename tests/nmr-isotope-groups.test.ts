@@ -52,4 +52,19 @@ describe('isotope labels in NMR groups (coordinators #459)', () => {
     const ch2 = rows.filter((r) => r.atoms.includes(1) || r.atoms.includes(2));
     expect(ch2).toHaveLength(2);
   });
+  it.each([0, 1])('keeps the symmetry of singly labeled benzene in Kekulé form %i', (phase) => {
+    // Benzene symmetry: OpenStax Organic Chemistry, §15.2, Structure and Stability of Benzene.
+    // 13C: NIST Atomic Weights and Isotopic Compositions for Carbon.
+    const ng: NamerGraph = {
+      atoms: Array.from({ length: 6 }, (_, i) => ({
+        el: 'C', q: 0, iso: i === 0 ? 13 : 0, legacy: null, cip: null, tag: null, arom: true, xh: 0, h: 1, rad: 0, deg: 3,
+      })),
+      bonds: Array.from({ length: 6 }, (_, i) => ({ u: i, v: (i + 1) % 6, o: (i + phase) % 2 ? 1 : 2, ez: null, ring: true })),
+    };
+    const codes = envCodes(ng).map((c) => c[c.length - 1]);
+    const shifts = ng.atoms.map((a, atom) => ({ atom, c13: null, h1: null, hCount: a.h }));
+    const expected = [[0], [1, 5], [2, 4], [3]];
+    expect(nmrRows(ng, shifts).map((r) => r.atoms)).toEqual(expected);
+    expect(protonGroups(ng, ng.atoms.map(() => 0), codes).map((r) => r.atoms)).toEqual(expected);
+  });
 });

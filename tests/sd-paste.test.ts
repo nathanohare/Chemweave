@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Doc } from '../src/model';
+import { readMolfile, readSdfMols } from '../src/io/chem-formats';
 import { addMolfileRow, MAX_PASTED_RECORDS, pastedRecords, pastedRecordsNote } from '../src/io/sd-paste';
 
 // V2000 molfiles written by hand for the test (BIOVIA CTfile Formats: counts line, atom block, bond
@@ -47,6 +48,42 @@ describe('pasting an SD file (coordinators #450)', () => {
     expect(got.records.map((r) => r.split('\n')[0].trim())).toEqual(['Methanol', 'Ethanol']);
     expect(got.skipped).toBe(2);
     expect(pastedRecordsNote(got)).toBe('2 records could not be read as a structure.');
+  });
+  it.each(['atom', 'bond'])('rejects a V2000 record with M  END inside the %s block', (block) => {
+    // Methanol connectivity: PubChem CID 887. Keep the original CTfile counts after truncation.
+    const lines = methanol.split('\n');
+    lines[0] = 'Truncated';
+    const truncated = [...lines.slice(0, block === 'atom' ? 5 : 6), 'M  END', ''].join('\n');
+    const valid = `${methanol}\n$$$$\n`;
+    const text = `${truncated}$$$$\n${valid}`;
+    expect(readMolfile(truncated)).toBeNull();
+    expect(pastedRecords(text)).toEqual({ records: [valid], skipped: 1, more: 0 });
+    expect(readSdfMols(text).map((m) => m.name)).toEqual(['Methanol']);
+  });
+  it('rejects a V2000 record cut short in its bond block by the next record or a blank line (cross-check of the outside-review fixes)', () => {
+    // Methanol with its one bond line missing and no M  END: the counts line still says 1 bond
+    const cut = methanol.split('\n').slice(0, 6);
+    cut[0] = 'Truncated';
+    const valid = `${ethanol}\n$$$$\n`;
+    expect(readMolfile([...cut, ''].join('\n'))).toBeNull();
+    const text = `${cut.join('\n')}\n$$$$\n${valid}`;
+    expect(readSdfMols(text).map((m) => m.name)).toEqual(['Ethanol']);
+    expect(pastedRecords(text)).toEqual({ records: [valid], skipped: 1, more: 0 });
+  });
+  it('rejects a V3000 record cut short before END ATOM or END BOND, and keeps the next record (cross-check of the outside-review fixes)', () => {
+    // V3000 connection table written by hand (BIOVIA CTfile Formats): methanol, C and O, one single bond
+    const v3 = (name: string, end: number) => [
+      name, '  test', '', '  0  0  0     0  0            999 V3000',
+      'M  V30 BEGIN CTAB', 'M  V30 COUNTS 2 1 0 0 0', 'M  V30 BEGIN ATOM', 'M  V30 1 C 0 0 0 0', 'M  V30 2 O 1.3 0.75 0 0',
+      'M  V30 END ATOM', 'M  V30 BEGIN BOND', 'M  V30 1 1 1 2', 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END',
+    ].slice(0, end).join('\n');
+    const whole = `${v3('Methanol', 15)}\n$$$$\n`;
+    for (const end of [8, 12]) {
+      const text = `${v3('Truncated', end)}\n$$$$\n${whole}`;
+      expect(readSdfMols(text).map((m) => m.name)).toEqual(['Methanol']);
+    }
+    // a whole V3000 record that leaves out only its M  END line does not swallow the record after it
+    expect(readSdfMols(`${v3('First', 14)}\n$$$$\n${whole}`).map((m) => m.name)).toEqual(['First', 'Methanol']);
   });
   it('pastes at most a hundred structures, and says how to get the rest', () => {
     const many = Array.from({ length: MAX_PASTED_RECORDS + 5 }, () => `${methanol}\n$$$$\n`).join('');
