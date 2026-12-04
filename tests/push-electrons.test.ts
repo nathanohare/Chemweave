@@ -6,9 +6,11 @@
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
-import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
+import { pushArrow, pushPins, symbolPin, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
-import { dist } from '../src/geom';
+import { implicitHydrogens } from '../src/chem/elements';
+import { shapeAxis } from '../src/chem/pins';
+import { dist, sub } from '../src/geom';
 
 const L = new Doc().style.bondLength;
 
@@ -177,22 +179,58 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(out.atoms.get(ids.n)!.label).toBeNull();
   });
 
-  it('reads the C⁻ of cyclopentadienide as having a lone pair to give (coordinators #589)', () => {
-    // cyclopentadienide, C₅H₅⁻: the charged carbon has a lone pair and one H (PubChem CID 3490527)
+  it.each([false, true])('requires explicit ring bonds to draw protonated cyclopentadienide (circle: %s)', (circle) => {
+    // OpenStax Organic Chemistry, “Aromatic Ions”: cyclopentadienide and its conjugate acid.
+    // NIST Chemistry WebBook, “1,3-Cyclopentadiene”: two double bonds and a CH₂ outside the diene.
+    // PubChem, “Hydrogen Chloride”: H–Cl.
+    const doc = new Doc();
+    const ids = doc.edit('build', () => {
+      const ring = Array.from({ length: 5 }, (_, k) => doc.addAtom(100 + 0.85 * L * Math.cos((2 * Math.PI * k) / 5), 100 + 0.85 * L * Math.sin((2 * Math.PI * k) / 5), 6, k ? {} : { charge: -1 }).id);
+      const ringBonds = ring.map((id, k) => doc.addBond(id, ring[(k + 1) % 5], 1.5, 'solid', { circle: circle || undefined }).id);
+      const h = doc.addAtom(100 + 2.5 * L, 100, 1).id;
+      const cl = doc.addAtom(100 + 3.5 * L, 100, 17).id;
+      doc.addBond(h, cl, 1);
+      return { c: ring[0], h, cl, ringBonds };
+    });
+    push(doc, atom(ids.c), atom(ids.h));
+    push(doc, bond(doc, ids.h, ids.cl), atom(ids.cl));
+    const reading = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+    expect(reading.issues).toEqual([]);
+    expect(productDrawing(doc, reading)).toBeNull();
+    expect(reading.issues).toEqual([expect.objectContaining({
+      level: 'error',
+      text: expect.stringContaining('single and double bonds'),
+      atoms: [ids.c],
+      bonds: expect.arrayContaining([ids.ringBonds[0], ids.ringBonds[4]]),
+    })]);
+    expect(ids.ringBonds.every((id) => doc.bonds.get(id)?.order === 1.5)).toBe(true);
+
+    const orders = [1, 2, 1, 2, 1];
+    doc.edit('Draw Single and Double Bonds', () => {
+      ids.ringBonds.forEach((id, k) => doc.updateBond(id, { order: orders[k], circle: undefined }));
+    });
+    const product = run(doc);
+    expect(product.errors).toEqual([]);
+    expect(ids.ringBonds.map((id) => product.out.bonds.get(id)?.order)).toEqual(orders);
+    expect(product.out.bondBetween(ids.c, ids.h)?.order).toBe(1);
+    expect(implicitHydrogens(6, product.out.valenceSum(ids.c), product.out.atoms.get(ids.c)!.charge)).toBe(1);
+  });
+
+  it('counts a bond to a metal among the neighbors of an aromatic ring atom', () => {
+    // OpenStax Organic Chemistry, “Aromatic Ions”: cyclopentadienide, C₅H₅⁻, one H on each carbon.
+    // A σ bond from that carbon to Li (PubChem, “Lithium cyclopentadienide”) gives it four neighbors
+    // (two ring carbons, H and Li), so the ring can't stay aromatic as drawn.
     const doc = new Doc();
     const ids = doc.edit('build', () => {
       const ring = Array.from({ length: 5 }, (_, k) => doc.addAtom(100 + 0.85 * L * Math.cos((2 * Math.PI * k) / 5), 100 + 0.85 * L * Math.sin((2 * Math.PI * k) / 5), 6, k ? {} : { charge: -1 }).id);
       ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 5], 1.5));
-      const h = doc.addAtom(100 + 2.5 * L, 100, 1).id;
-      const cl = doc.addAtom(100 + 3.5 * L, 100, 17).id;
-      doc.addBond(h, cl, 1);
-      return { c: ring[0], h, cl };
+      const li = doc.addAtom(100 + 2.5 * L, 100, 3, { charge: 1 }).id;
+      return { c: ring[0], li };
     });
-    push(doc, atom(ids.c), atom(ids.h));
-    push(doc, bond(doc, ids.h, ids.cl), atom(ids.cl));
-    const { reading, errors } = run(doc);
-    expect(errors).toEqual([]);
-    expect(reading.issues.filter((i) => /unpaired|lone pair/.test(i.text))).toEqual([]);
+    push(doc, atom(ids.c), atom(ids.li));
+    const reading = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+    expect(productDrawing(doc, reading)).toBeNull();
+    expect(reading.issues).toEqual([expect.objectContaining({ level: 'error', text: expect.stringContaining('single and double bonds'), atoms: [ids.c] })]);
   });
 
   it('says a methyl carbon has no lone pair to give', () => {
@@ -245,12 +283,12 @@ describe('drawing the next intermediate from curved arrows', () => {
   });
 
   /** Lone pairs drawn round an atom, `spots` in bond lengths from it. */
-  function drawPairs(doc: Doc, id: number, spots: number[][]) {
+  function drawPairs(doc: Doc, id: number, spots: number[][], symbol: 'LonePair' | 'LonePairBar' = 'LonePair') {
     const a = doc.atoms.get(id)!;
     doc.edit('pairs', () => {
       for (const [dx, dy] of spots) {
         const x = a.x + dx * L, y = a.y + dy * L;
-        doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: x - 1.12, y1: y, x2: x + 1.12, y2: y });
+        doc.addShape({ kind: 'symbol', symbol, x1: x - 1.12, y1: y, x2: x + 1.12, y2: y });
       }
     });
   }
@@ -260,6 +298,58 @@ describe('drawing the next intermediate from curved arrows', () => {
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, d = dist(c, out.atoms.get(id)!);
     return d < L && [...out.atoms.values()].every((a) => dist(c, a) >= d);
   }).length;
+
+  it('turns a lone-pair bar and its pin with an unchanged atom in the moving fragment', () => {
+    // PubChem, “Ethoxide” and “2-Bromoethanol,” and OpenStax Organic Chemistry, “The SN2 Reaction.”
+    // Draw one of the alcohol oxygen's pairs as a bar.
+    const doc = new Doc();
+    const { o, c, br, next, oh, mark } = doc.edit('build', () => {
+      const o = doc.addAtom(100, 100, 8, { charge: -1 }).id;
+      const ethyl = doc.addAtom(100 - L, 100, 6).id;
+      doc.addBond(o, ethyl);
+      doc.addBond(ethyl, doc.addAtom(100 - 2 * L, 100, 6).id);
+      const c = doc.addAtom(100 + 3 * L, 100, 6).id;
+      const br = doc.addAtom(100 + 4 * L, 100, 35).id;
+      const next = doc.addAtom(100 + 3 * L, 100 + L, 6).id;
+      const oh = doc.addAtom(100 + 3.87 * L, 100 + 1.5 * L, 8);
+      doc.addBond(c, br);
+      doc.addBond(c, next);
+      doc.addBond(next, oh.id);
+      const mark = doc.addShape({ kind: 'symbol', symbol: 'LonePairBar', x1: oh.x + 0.3 * L - 1.12, y1: oh.y, x2: oh.x + 0.3 * L + 1.12, y2: oh.y });
+      doc.updateShape(mark.id, { pin: symbolPin(doc, mark) });
+      return { o, c, br, next, oh: oh.id, mark: mark.id };
+    });
+    push(doc, atom(o), atom(c));
+    push(doc, bond(doc, c, br), atom(br));
+    const { out, errors } = run(doc);
+    expect(errors).toEqual([]);
+    // (bromide's new pairs are drawn as bars too, the step's only drawn pair being one)
+    const bar = [...out.shapes.values()].find((s) => s.symbol === 'LonePairBar' && s.pin?.ref[0] === oh)!;
+    // the bar started horizontal; it turns by as much as the O–C bond next to it
+    const before = sub(doc.atoms.get(oh)!, doc.atoms.get(next)!), after = sub(out.atoms.get(oh)!, out.atoms.get(next)!);
+    const ang = Math.atan2(after.y, after.x) - Math.atan2(before.y, before.x);
+    expect(Math.abs(Math.sin(ang))).toBeGreaterThan(0.25);
+    const axis = shapeAxis(bar)!;
+    expect(axis.x).toBeCloseTo(Math.cos(ang), 6);
+    expect(axis.y).toBeCloseTo(Math.sin(ang), 6);
+    expect(bar.pin!.dir!.x).toBeCloseTo(doc.shapes.get(mark)!.pin!.dir!.x, 6);
+    expect(bar.pin!.dir!.y).toBeCloseTo(doc.shapes.get(mark)!.pin!.dir!.y, 6);
+  });
+
+  it.each(['LonePair', 'LonePairBar'] as const)('keeps different pair styles on different atoms (oxygen: %s)', (oxygenStyle) => {
+    // OpenStax Organic Chemistry, “Formal Charges”: Lewis electron counts for the PubChem
+    // structures of hydroxide, bromomethane, methanol, and bromide.
+    const { doc, o, c, br } = sn2();
+    const bromineStyle = oxygenStyle === 'LonePairBar' ? 'LonePair' : 'LonePairBar';
+    drawPairs(doc, o, [[-0.3, 0], [0, -0.3], [0, 0.3]], oxygenStyle);
+    drawPairs(doc, br, [[0.3, 0], [0, -0.3], [0, 0.3]], bromineStyle);
+    push(doc, atom(o), atom(c));
+    push(doc, bond(doc, c, br), atom(br));
+    const { out, errors } = run(doc);
+    expect(errors).toEqual([]);
+    expect(near(out, oxygenStyle, o)).toBe(2);
+    expect(near(out, bromineStyle, br)).toBe(4);
+  });
 
   it('counts electrons when one moves: a nitroxide to its N•+–O− form', () => {
     // Me2N–O•, a pair drawn on N and two pairs and the dot on O; one electron of the N pair goes to O
