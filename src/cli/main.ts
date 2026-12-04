@@ -4,10 +4,12 @@
 
 import { readFile, access } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, isOutFormat, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, unreadNote, type OutFormat, type Written } from './ops';
+import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, unreadNote, type OutFormat, type Written } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile, inputsOf } from './files';
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
+import { formatNamed } from './tool-args';
+import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, runFigureCommand } from './figure-tools';
 
 /** --dpi and --background for PNG pictures. */
 function pngOptions(dpi: string | undefined, background: string | undefined): PngOptions {
@@ -50,7 +52,7 @@ Usage:
       A SMILES or name is read as such, never as a file, with --smiles or --name.
   chemweave formats
       The formats read and written.
-  chemweave mcp
+${FIGURE_HELP}  chemweave mcp
       Start the MCP server on standard input and output (for Claude and other AI assistants).
 
 Options:
@@ -92,9 +94,8 @@ async function put(path: string, w: Written, force: boolean): Promise<void> {
 
 function formatFrom(to: string | undefined, output: string | undefined): OutFormat {
   if (to) {
-    const f = to.toLowerCase().replace(/^\./, '');
-    const g = f === 'sd' ? 'sdf' : f === 'smiles' ? 'smi' : f === 'mdl' ? 'mol' : f;
-    if (!isOutFormat(g)) throw new UsageError(`"${to}" is not a format written here (${OUT_FORMATS.map((o) => o.format).join(', ')}).`);
+    const g = formatNamed(to);
+    if (!g) throw new UsageError(`"${to}" is not a format written here (${OUT_FORMATS.map((o) => o.format).join(', ')}).`);
     return g;
   }
   const f = output && output !== '-' ? formatOfName(output) : null;
@@ -153,9 +154,11 @@ async function info(inputs: string[], o: Opts): Promise<number> {
       // (--smiles and --name say it is not a file, even when a file has that name)
       const typed = o.smiles || o.name;
       if (!typed && await exists(x)) {
-        const { drawings, unread } = await readDrawings(x, new Uint8Array(await readFile(x)));
+        const { drawings, unread, notes } = await readDrawings(x, new Uint8Array(await readFile(x)));
         const left = unreadNote(x, unread);
         if (left) { log(left); problems++; }
+        // (what a Word or PowerPoint reader noted about the file's own text is shown, not a failure)
+        for (const n of notes ?? []) log(`Note: ${n}`);
         for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
       } else if (!typed && IN_EXTENSIONS.includes(ext)) {
         // (text ending in a file extension Chemweave reads was meant as a file)
@@ -204,6 +207,7 @@ export async function run(argv: string[]): Promise<number> {
         output: { type: 'string', short: 'o' }, to: { type: 'string', short: 't' }, 'out-dir': { type: 'string', short: 'd' },
         force: { type: 'boolean', short: 'f' }, dpi: { type: 'string' }, background: { type: 'string' }, json: { type: 'boolean' }, smiles: { type: 'boolean' }, name: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
+        ...FIGURE_OPTIONS,
       },
     });
   } catch (e) {
@@ -219,6 +223,11 @@ export async function run(argv: string[]): Promise<number> {
     png = pngOptions(v.dpi, v.background);
     if (png.background) await checkColor(png.background);
   } catch (e) { log((e as Error).message); return 2; }
+  // (the figure commands' own options are a mistake for draw, convert and info, not ignored)
+  if (command === 'convert' || command === 'draw' || command === 'info') {
+    const stray = Object.keys(FIGURE_OPTIONS).find((k) => v[k as keyof typeof v] !== undefined);
+    if (stray) { log(`--${stray} is not an option of chemweave ${command}.`); return 2; }
+  }
   const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, png };
   try {
     switch (command) {
@@ -229,7 +238,9 @@ export async function run(argv: string[]): Promise<number> {
         process.stdout.write(`Reads: ${IN_EXTENSIONS.join(', ')}\nWrites:\n${OUT_FORMATS.map((f) => `  ${f.format.padEnd(6)} ${f.about}`).join('\n')}\n`);
         return 0;
       case 'mcp': await serve(VERSION); return 0;
-      default: throw new UsageError(`"${command}" is not a command. Run chemweave --help for the list.`);
+      default:
+        if (FIGURE_COMMANDS.includes(command)) return await runFigureCommand(command, rest, v, png);
+        throw new UsageError(`"${command}" is not a command. Run chemweave --help for the list.`);
     }
   } catch (e) {
     log(e instanceof Error ? e.message : String(e));
