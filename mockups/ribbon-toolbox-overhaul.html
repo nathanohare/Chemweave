@@ -1,0 +1,2993 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Chemweave — Canvas Ribbon &amp; Toolbox Overhaul Mockups</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    background: #14171d;
+    color: #e6e9ef;
+  }
+
+  /* ---- Outer Review Deck Shell ---- */
+  .deck-shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    padding: 12px 14px 20px;
+    gap: 10px;
+  }
+  .deck-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 8px 12px;
+    background: #1c2028;
+    border: 1px solid #2e3440;
+    border-radius: 4px;
+  }
+  .deck-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 13px;
+    color: #f3f5f8;
+  }
+  .deck-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: rgba(78, 169, 188, 0.18);
+    color: #79cadb;
+    border: 1px solid rgba(78, 169, 188, 0.35);
+  }
+  .deck-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .seg {
+    display: inline-flex;
+    background: #13161c;
+    border: 1px solid #2f3642;
+    border-radius: 3px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: #a6b0c0;
+    font: 500 12px/1.2 inherit;
+    padding: 4px 8px;
+    border-radius: 2px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg button:hover { color: #eef1f6; background: rgba(255,255,255,0.05); }
+  .seg button.active {
+    background: #0e7c93;
+    color: #ffffff;
+  }
+
+  .scene-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    background: #1c2028;
+    border: 1px solid #2e3440;
+    border-radius: 4px;
+  }
+  .scene-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .scene-tab {
+    border: 1px solid #2f3642;
+    background: #232832;
+    color: #c7d0de;
+    font: 500 12px/1.2 inherit;
+    padding: 5px 10px;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .scene-tab:hover { border-color: #4ea9bc; color: #fff; }
+  .scene-tab.active {
+    background: #0e7c93;
+    border-color: #0e7c93;
+    color: #fff;
+  }
+  .scene-subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: #b7c0cf;
+  }
+  .scene-subbar label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: #c9d1df;
+  }
+  .scene-subbar select {
+    background: #13161c;
+    color: #e6e9ef;
+    border: 1px solid #384150;
+    border-radius: 2px;
+    padding: 3px 6px;
+    font: inherit;
+    font-size: 12px;
+  }
+
+  /* ---- Mockup Stage & Authentic Chemweave Tokens ---- */
+  .stage-wrap {
+    display: flex;
+    justify-content: center;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .cw-app {
+    /* Light theme tokens matching Chemweave src/app.css & mode-colours.ts */
+    --accent: #0e7c93;
+    --accent-hover: #0b6679;
+    --accent-soft: rgba(14, 124, 147, 0.12);
+    --accent-line: rgba(14, 124, 147, 0.42);
+    --on-accent: #ffffff;
+    --chrome: #e9ebef;
+    --bg: #f1f3f6;
+    --panel: #ffffff;
+    --panel-alt: #f7f8fa;
+    --canvas-well: #dcdfe6;
+    --paper: #ffffff;
+    --paper-grid: rgba(14, 124, 147, 0.06);
+    --text: #1d2330;
+    --muted: #5a6475;
+    --line: #d4d8e0;
+    --line-strong: #bcc2ce;
+    --hover: rgba(29, 35, 48, 0.06);
+    --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.10);
+    --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.16);
+    --warn: #d97706;
+    --warn-bg: rgba(217, 119, 6, 0.12);
+    --danger: #c62828;
+    --r-ctrl: 2px;
+    --r-tab: 3px;
+    --r-panel: 4px;
+    --ctx-bg: rgba(14, 124, 147, 0.14);
+    --ctx-text: #095b6c;
+
+    width: 1240px;
+    min-width: 960px;
+    height: 700px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid #3a4250;
+    border-radius: 5px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+    user-select: none;
+  }
+  .cw-app.compact-vp {
+    width: 1024px;
+    min-width: 1024px;
+    height: 700px;
+  }
+  .cw-app[data-cw-theme="dark"] {
+    /* Dark Gray theme tokens matching Chemweave src/app.css + S30 (#4ea9bc) + S39 (light paper) */
+    --accent: #4ea9bc;
+    --accent-hover: #63bacb;
+    --accent-soft: rgba(78, 169, 188, 0.18);
+    --accent-line: rgba(78, 169, 188, 0.48);
+    --on-accent: #10171d;
+    --chrome: #1b1e24;
+    --bg: #20242c;
+    --panel: #252a32;
+    --panel-alt: #2b313b;
+    --canvas-well: #2e343e;
+    --paper: #f7f8fa; /* S39: light gray page area stays light in Dark theme */
+    --paper-grid: rgba(14, 124, 147, 0.07);
+    --text: #e6e9ef;
+    --muted: #9aa3b2;
+    --line: #363d49;
+    --line-strong: #4a5363;
+    --hover: rgba(255, 255, 255, 0.07);
+    --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.48);
+    --warn: #f0b429;
+    --warn-bg: rgba(240, 180, 41, 0.16);
+    --danger: #ef5350;
+    --ctx-bg: rgba(78, 169, 188, 0.20);
+    --ctx-text: #8cd4e3;
+  }
+
+  /* ---- Info Tip ("i" badge, S61: 10px ring) ---- */
+  .info-i {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 1px solid var(--muted);
+    color: var(--muted);
+    font-size: 9px;
+    font-weight: 700;
+    font-style: normal;
+    cursor: help;
+    position: relative;
+    flex-shrink: 0;
+    line-height: 1;
+    background: transparent;
+    padding: 0;
+  }
+  .info-i:hover, .info-i:focus-visible {
+    border-color: var(--accent);
+    color: var(--accent);
+    outline: none;
+  }
+  .info-i .tip-pop {
+    display: none;
+    position: absolute;
+    z-index: 90;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 220px;
+    padding: 6px 8px;
+    border-radius: var(--r-panel);
+    background: #181c22;
+    color: #eef1f6;
+    border: 1px solid #3b4454;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.35;
+    text-align: left;
+    box-shadow: var(--shadow-md);
+    pointer-events: none;
+    white-space: normal;
+  }
+  .info-i.tip-left .tip-pop { right: auto; left: 0; }
+  .info-i:hover .tip-pop, .info-i:focus-visible .tip-pop, .info-i.pinned .tip-pop { display: block; }
+
+  /* ---- Title Bar / Tab Row (S43, S65, S100) ---- */
+  .cw-titlebar {
+    height: 30px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    padding: 0 6px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .qat {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+  }
+  .qat-btn {
+    width: 22px;
+    height: 22px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    border-radius: var(--r-ctrl);
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+  }
+  .qat-btn:hover { background: var(--hover); }
+  .qat-sep { width: 1px; height: 14px; background: var(--line-strong); margin: 0 3px; }
+  .file-tabs {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+  }
+  .doc-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--r-tab);
+    font-size: 11.5px;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .doc-tab.active {
+    background: var(--panel);
+    color: var(--text);
+    border-color: var(--line);
+    font-weight: 500;
+  }
+  .doc-dot { width: 7px; height: 7px; border-radius: 2px; background: var(--accent); flex-shrink: 0; }
+  .doc-dot.doc { background: #2647a8; }
+  .title-spacer { flex: 1; }
+  .search-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    width: 170px;
+    padding: 0 8px;
+    border-radius: var(--r-ctrl);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .win-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 4px;
+  }
+  .win-btn {
+    width: 26px;
+    height: 22px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    display: inline-grid;
+    place-items: center;
+    border-radius: var(--r-ctrl);
+    font-size: 11px;
+  }
+  .web-pill {
+    font-size: 10.5px;
+    padding: 2px 6px;
+    border-radius: var(--r-ctrl);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  /* ---- Ribbon Chrome (S1: uniform 3-row height, S52: centered group names) ---- */
+  .cw-ribbon {
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+    position: relative;
+    z-index: 15;
+  }
+  .rb-tabrow {
+    height: 28px;
+    background: var(--chrome);
+    display: flex;
+    align-items: flex-end;
+    padding: 0 6px;
+    gap: 2px;
+    border-bottom: 1px solid var(--line);
+  }
+  .rb-file-btn {
+    height: 24px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--r-tab) var(--r-tab) 0 0;
+    background: var(--accent);
+    color: var(--on-accent);
+    font: 600 12px/24px inherit;
+    cursor: pointer;
+    margin-right: 4px;
+  }
+  .rb-file-btn:hover { background: var(--accent-hover); }
+  .rb-tabs {
+    display: flex;
+    align-items: flex-end;
+    gap: 1px;
+    min-width: 0;
+  }
+  .rb-tab {
+    height: 25px;
+    padding: 0 11px;
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: var(--r-tab) var(--r-tab) 0 0;
+    background: transparent;
+    color: var(--text);
+    font: 500 12px/24px inherit;
+    cursor: pointer;
+    position: relative;
+  }
+  .rb-tab:hover { background: var(--hover); }
+  .rb-tab.active {
+    background: var(--panel);
+    border-color: var(--line);
+    color: var(--accent);
+    font-weight: 600;
+    margin-bottom: -1px;
+    padding-bottom: 1px;
+  }
+  .rb-tab.active::after {
+    content: '';
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 1px;
+    height: 2px;
+    background: var(--accent);
+    border-radius: 1px;
+  }
+  .rb-ctx-wrap {
+    display: inline-flex;
+    align-items: flex-end;
+    margin-left: 6px;
+    padding-left: 6px;
+    border-left: 1px solid var(--line-strong);
+    gap: 2px;
+  }
+  .rb-tab.ctx {
+    background: var(--ctx-bg);
+    color: var(--ctx-text);
+    border-color: var(--accent-line);
+    border-bottom: 0;
+    font-weight: 600;
+  }
+  .rb-tab.ctx.active {
+    background: var(--panel);
+    color: var(--accent);
+    border-top: 2px solid var(--accent);
+  }
+  .rb-tab-end {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding-bottom: 3px;
+  }
+  .tab-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 21px;
+    padding: 0 7px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctrl);
+    background: var(--panel);
+    color: var(--text);
+    font: 500 11px/1 inherit;
+    cursor: pointer;
+  }
+  .tab-chip:hover { border-color: var(--accent); color: var(--accent); }
+  .tab-chip.warn {
+    background: var(--warn-bg);
+    border-color: rgba(217, 119, 6, 0.35);
+    color: var(--warn);
+    font-weight: 600;
+  }
+  .warn-sq {
+    width: 8px;
+    height: 8px;
+    border-radius: 1px;
+    background: var(--danger);
+    display: inline-block;
+  }
+
+  /* Uniform 3-row Ribbon Body (S1: 86px fixed) */
+  .rb-body {
+    height: 88px;
+    display: flex;
+    align-items: stretch;
+    padding: 4px 6px 2px;
+    gap: 0;
+    overflow: hidden;
+  }
+  .rb-group {
+    display: flex;
+    flex-direction: column;
+    padding: 0 7px;
+    border-right: 1px solid var(--line);
+    position: relative;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+  .rb-group:last-child { border-right: 0; }
+  .rb-group.floated-out {
+    padding: 2px 4px;
+    justify-content: center;
+  }
+  .rb-recall-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    width: 48px;
+    height: 76px;
+    border: 1px dashed var(--accent-line);
+    background: var(--accent-soft);
+    border-radius: var(--r-tab);
+    color: var(--accent);
+    cursor: pointer;
+    font: 600 10px/1.15 inherit;
+    text-align: center;
+    padding: 4px 3px;
+  }
+  .rb-recall-chip:hover {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-style: solid;
+  }
+  .rb-g-content {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 0;
+  }
+  .rb-g-foot {
+    height: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    margin-top: 1px;
+  }
+  .rb-g-name {
+    font-size: 10.5px;
+    color: var(--muted);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .rb-g-actions {
+    position: absolute;
+    right: -3px;
+    bottom: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+  }
+  .rb-mini-act {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    border-radius: var(--r-ctrl);
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+    font-size: 10px;
+  }
+  .rb-mini-act:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .rb-group:hover .rb-popout { opacity: 1; }
+  .rb-popout { opacity: 0.55; transition: opacity 80ms; }
+
+  /* Ribbon Buttons */
+  .rb-lg {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 44px;
+    height: 62px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: var(--r-ctrl);
+    background: transparent;
+    color: var(--text);
+    font: 400 11px/1.1 inherit;
+    cursor: pointer;
+    text-align: center;
+  }
+  .rb-lg:hover { background: var(--hover); border-color: var(--line); }
+  .rb-lg.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+  .rb-lg .caret { font-size: 8px; opacity: 0.7; margin-left: 1px; }
+
+  .rb-col {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+  }
+  .rb-sm {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 20px;
+    padding: 0 5px;
+    border: 1px solid transparent;
+    border-radius: var(--r-ctrl);
+    background: transparent;
+    color: var(--text);
+    font: 400 11.5px/1 inherit;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .rb-sm:hover { background: var(--hover); border-color: var(--line); }
+  .rb-sm.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); }
+
+  .rb-rows {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+  }
+  .rb-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .rb-sq {
+    min-width: 24px;
+    height: 24px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: var(--r-ctrl);
+    background: transparent;
+    color: var(--text);
+    font: 500 12px/1 inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .rb-sq:hover { background: var(--hover); border-color: var(--line); }
+  .rb-sq.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+  .rb-select {
+    height: 23px;
+    padding: 0 5px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctrl);
+    background: var(--panel);
+    color: var(--text);
+    font: 400 11.5px/21px inherit;
+  }
+  .rb-select.narrow-font { width: 92px; }
+  .rb-select.narrow-size { width: 46px; }
+  .color-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 1;
+  }
+  .color-bar span.swatch {
+    width: 13px;
+    height: 3px;
+    background: var(--accent);
+    margin-top: 1px;
+    border-radius: 1px;
+  }
+  .fav-pop-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    width: 58px;
+    height: 60px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-tab);
+    background: var(--panel-alt);
+    color: var(--text);
+    cursor: pointer;
+    font: 500 10.5px/1.1 inherit;
+  }
+  .fav-pop-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .fav-swatches { display: flex; gap: 2px; }
+  .fav-sw {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    border: 1px solid var(--line-strong);
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+    font-weight: 700;
+  }
+
+  /* ---- Main Workspace Area (Zero-padding edge overlays!) ---- */
+  .cw-workspace {
+    flex: 1;
+    position: relative;
+    background: var(--canvas-well);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Simulated Chemweave Canvas Paper (S39: light paper even in Dark theme) */
+  .cw-paper {
+    width: 720px;
+    height: 490px;
+    background: var(--paper);
+    background-image:
+      linear-gradient(to right, var(--paper-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--paper-grid) 1px, transparent 1px);
+    background-size: 20px 20px;
+    border: 1px solid rgba(15, 23, 42, 0.16);
+    box-shadow: 0 3px 16px rgba(0, 0, 0, 0.14);
+    position: relative;
+    border-radius: 1px;
+  }
+  .paper-edge-hatch {
+    position: absolute;
+    inset: -5px;
+    border: 4px solid transparent;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(120, 130, 145, 0.14),
+      rgba(120, 130, 145, 0.14) 3px,
+      transparent 3px,
+      transparent 7px
+    );
+    z-index: -1;
+  }
+
+  /* Selection highlight & inline mini-toolbar */
+  .sel-box {
+    position: absolute;
+    border: 1.5px solid #0e7c93;
+    background: rgba(14, 124, 147, 0.06);
+    border-radius: 2px;
+    pointer-events: none;
+  }
+  .inline-minibar {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 5px;
+    background: var(--panel);
+    border: 1px solid var(--accent-line);
+    border-radius: var(--r-panel);
+    box-shadow: var(--shadow-md);
+    z-index: 32;
+  }
+  .inline-minibar .mb-tag {
+    font-size: 9.5px;
+    color: var(--accent);
+    font-weight: 600;
+    padding-right: 4px;
+    border-right: 1px solid var(--line);
+    margin-right: 2px;
+  }
+
+  /* ---- Floating Toolboxes (Decided #2, #3, #4) ---- */
+  .tb-float {
+    position: absolute;
+    z-index: 26;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-panel);
+    box-shadow: var(--shadow-md);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .tb-head {
+    height: 22px;
+    padding: 0 5px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    cursor: grab;
+  }
+  .tb-grip {
+    color: var(--muted);
+    font-size: 10px;
+    letter-spacing: -1px;
+    line-height: 1;
+  }
+  .tb-title {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+  }
+  .tb-hbtn {
+    width: 17px;
+    height: 17px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    border-radius: var(--r-ctrl);
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+    font-size: 10px;
+  }
+  .tb-hbtn:hover { background: var(--accent-soft); color: var(--accent); }
+  .tb-hbtn.on { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+
+  /* Grid-cell layout (1 cell = 1 icon button, Cozy 1px gap per S49) */
+  .tb-grid {
+    display: grid;
+    gap: 1px;
+    padding: 2px;
+    background: var(--panel);
+  }
+  .tb-grid.cols-1 { grid-template-columns: repeat(1, 28px); }
+  .tb-grid.cols-2 { grid-template-columns: repeat(2, 28px); }
+  .tb-grid.cols-4 { grid-template-columns: repeat(4, 28px); }
+
+  .tb-grid.labeled.cols-1 { grid-template-columns: 128px; }
+  .tb-grid.labeled.cols-2 { grid-template-columns: repeat(2, 82px); }
+  .tb-grid.labeled.cols-4 { grid-template-columns: repeat(4, 72px); }
+
+  .tb-cell {
+    height: 28px;
+    border: 1px solid transparent;
+    border-radius: var(--r-ctrl);
+    background: transparent;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    position: relative;
+    padding: 0;
+    font: 500 11px/1 inherit;
+  }
+  .tb-cell:hover { background: var(--hover); border-color: var(--line); }
+  .tb-cell.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .tb-cell .fly-tri {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 0;
+    height: 0;
+    border-left: 4px solid transparent;
+    border-bottom: 4px solid var(--muted);
+  }
+  .tb-grid.labeled .tb-cell {
+    height: auto;
+    min-height: 28px;
+    padding: 4px 5px;
+    gap: 4px;
+  }
+  .tb-grid.labeled.cols-2 .tb-cell,
+  .tb-grid.labeled.cols-4 .tb-cell {
+    flex-direction: column;
+    padding: 5px 3px 4px;
+    text-align: center;
+  }
+  .tb-grid.labeled.cols-1 .tb-cell {
+    justify-content: flex-start;
+    padding: 4px 7px;
+  }
+  .tb-cell .lbl {
+    display: none;
+    font-size: 9.5px;
+    line-height: 1.1;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+  .tb-grid.labeled .tb-cell .lbl { display: block; }
+
+  .tb-section-label {
+    grid-column: 1 / -1;
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 3px 4px 1px;
+    border-top: 1px solid var(--line);
+    margin-top: 2px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .tb-section-label:first-child { border-top: 0; margin-top: 0; }
+  .tb-full-row {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px;
+  }
+  .tb-meta-bar {
+    padding: 3px 6px;
+    border-top: 1px solid var(--line);
+    background: var(--panel-alt);
+    font-size: 10px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  /* ---- Docked Flush Edge Overlays & Collapsed Vertical Strips (Decided #5) ---- */
+  .edge-dock {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 24;
+    display: flex;
+    align-items: flex-start;
+    pointer-events: none;
+    gap: 0;
+  }
+  .edge-dock.left { left: 0; }
+  .edge-dock.right { right: 0; flex-direction: row-reverse; }
+
+  .docked-box {
+    pointer-events: auto;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+  }
+  .edge-dock.left .docked-box {
+    border-left: 0;
+    border-top: 0;
+    border-radius: 0 0 var(--r-panel) 0;
+  }
+  .edge-dock.right .docked-box {
+    border-right: 0;
+    border-top: 0;
+    border-radius: 0 0 0 var(--r-panel);
+  }
+  .strip-stack {
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 0;
+  }
+  .collapsed-strip {
+    width: 24px;
+    padding: 9px 0;
+    background: var(--chrome);
+    border: 1px solid var(--line-strong);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .edge-dock.left .collapsed-strip {
+    border-left: 0;
+    border-radius: 0 var(--r-tab) var(--r-tab) 0;
+  }
+  .edge-dock.right .collapsed-strip {
+    border-right: 0;
+    border-radius: var(--r-tab) 0 0 var(--r-tab);
+  }
+  .collapsed-strip:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .collapsed-strip.active-rail {
+    background: var(--panel);
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: inset -2px 0 0 var(--accent);
+  }
+  .v-title {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  .edge-dock.right .v-title {
+    transform: none;
+  }
+
+  /* ---- Side Panel (Decided #7: right-edge flush overlay, top tabs, values only) ---- */
+  .side-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 266px;
+    z-index: 25;
+    background: var(--panel);
+    border-left: 1px solid var(--line-strong);
+    box-shadow: -4px 0 16px rgba(0, 0, 0, 0.12);
+    display: flex;
+    flex-direction: column;
+  }
+  .sp-header {
+    height: 28px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: stretch;
+    padding: 0 4px 0 2px;
+  }
+  .sp-tabs {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    gap: 1px;
+  }
+  .sp-tab {
+    flex: 1;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font: 600 11px/1 inherit;
+    cursor: pointer;
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+  .sp-tab:hover { color: var(--text); }
+  .sp-tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    background: var(--panel);
+  }
+  .sp-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sp-sec {
+    border: 1px solid var(--line);
+    border-radius: var(--r-tab);
+    background: var(--panel-alt);
+    padding: 7px 8px;
+  }
+  .sp-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .sp-sec-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sp-sub { font-size: 11px; color: var(--accent); font-weight: 600; }
+  .prop-grid {
+    display: grid;
+    grid-template-columns: 88px 1fr;
+    align-items: center;
+    gap: 5px 8px;
+    font-size: 11.5px;
+  }
+  .prop-k { color: var(--muted); }
+  .prop-v {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .prop-input, .prop-sel {
+    width: 100%;
+    height: 22px;
+    padding: 0 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctrl);
+    background: var(--panel);
+    color: var(--text);
+    font: 500 11.5px/20px inherit;
+  }
+  .prop-swatch {
+    width: 18px;
+    height: 18px;
+    border-radius: var(--r-ctrl);
+    border: 1px solid var(--line-strong);
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+  .val-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 11.5px;
+  }
+  .val-row:last-child { border-bottom: 0; }
+  .val-num { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-weight: 600; color: var(--text); }
+  .warn-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 6px;
+    background: var(--warn-bg);
+    border: 1px solid rgba(217, 119, 6, 0.3);
+    border-radius: var(--r-ctrl);
+    font-size: 11.5px;
+    color: var(--text);
+  }
+
+  /* ---- Full-Window File View / Backstage (Decided #8) ---- */
+  .file-view {
+    position: absolute;
+    inset: 30px 0 0 0;
+    z-index: 40;
+    background: var(--panel);
+    display: flex;
+    overflow: hidden;
+  }
+  .fv-rail {
+    width: 162px;
+    flex-shrink: 0;
+    background: var(--chrome);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    padding: 8px 0;
+  }
+  .fv-back {
+    width: 30px;
+    height: 28px;
+    margin: 0 0 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: var(--panel);
+    color: var(--text);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .fv-back:hover { border-color: var(--accent); color: var(--accent); }
+  .fv-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    height: 34px;
+    padding: 0 14px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: 500 12.5px/1 inherit;
+    text-align: left;
+    cursor: pointer;
+    position: relative;
+  }
+  .fv-item:hover { background: var(--hover); }
+  .fv-item.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .fv-rail-foot {
+    margin-top: auto;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+  .fv-pane {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .fv-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 8px;
+  }
+  .fv-title { font-size: 16px; font-weight: 600; margin: 0; }
+  .fv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 10px;
+  }
+  .fv-card {
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-panel);
+    background: var(--panel-alt);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    cursor: pointer;
+    text-align: left;
+    color: var(--text);
+  }
+  .fv-card:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .fv-card-title { font-size: 12.5px; font-weight: 600; }
+  .fv-card-sub { font-size: 11px; color: var(--muted); }
+  .fv-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: var(--r-panel);
+    overflow: hidden;
+  }
+  .fv-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    font-size: 12px;
+  }
+  .fv-row:last-child { border-bottom: 0; }
+  .fv-row:hover { background: var(--hover); }
+  .btn-primary {
+    background: var(--accent);
+    color: var(--on-accent);
+    border: 0;
+    border-radius: var(--r-ctrl);
+    padding: 6px 12px;
+    font: 600 12px/1.2 inherit;
+    cursor: pointer;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-secondary {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-ctrl);
+    padding: 5px 10px;
+    font: 500 12px/1.2 inherit;
+    cursor: pointer;
+  }
+  .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ---- Status Bar (S46: PowerPoint layout, no emoji) ---- */
+  .cw-status {
+    height: 23px;
+    background: var(--chrome);
+    border-top: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 11px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .st-right { display: flex; align-items: center; gap: 6px; }
+  .zoom-track {
+    width: 72px;
+    height: 3px;
+    background: var(--line-strong);
+    border-radius: 2px;
+    position: relative;
+  }
+  .zoom-thumb {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    position: absolute;
+    left: 50%;
+    top: -2.5px;
+  }
+
+  /* ---- Popups (Font Dialog Launcher, Format Favorites Popout, Context Menu) ---- */
+  .cw-pop {
+    position: absolute;
+    z-index: 60;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-panel);
+    box-shadow: var(--shadow-md);
+    color: var(--text);
+  }
+  .ctx-menu {
+    width: 174px;
+    padding: 4px;
+  }
+  .ctx-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: var(--r-ctrl);
+    background: transparent;
+    color: var(--text);
+    font: 400 12px/1.2 inherit;
+    cursor: pointer;
+    text-align: left;
+  }
+  .ctx-item:hover { background: var(--accent-soft); color: var(--accent); }
+  .ctx-sep { height: 1px; background: var(--line); margin: 3px 4px; }
+
+  .modal-scrim {
+    position: absolute;
+    inset: 30px 0 0 0;
+    background: rgba(10, 14, 20, 0.42);
+    z-index: 70;
+    display: grid;
+    place-items: center;
+  }
+  .modal-card {
+    width: 360px;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-panel);
+    box-shadow: var(--shadow-md);
+    overflow: hidden;
+  }
+  .modal-head {
+    padding: 8px 12px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+    font-size: 12.5px;
+  }
+  .modal-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .modal-foot {
+    padding: 8px 12px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    background: var(--panel-alt);
+  }
+
+  /* ---- Bottom Callout Strip (Design Notes outside the app frame) ---- */
+  .deck-notes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 8px;
+  }
+  .note-card {
+    background: #1c2028;
+    border: 1px solid #2e3440;
+    border-radius: 4px;
+    padding: 8px 10px;
+    font-size: 12px;
+    color: #c7d0de;
+  }
+  .note-card strong { color: #f3f5f8; }
+  .note-tag {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 2px;
+    margin-right: 5px;
+    background: rgba(78, 169, 188, 0.18);
+    color: #79cadb;
+  }
+  .note-tag.open { background: rgba(240, 180, 41, 0.18); color: #f5c962; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="deck-shell">
+  <!-- Top Review Deck Header -->
+  <div class="deck-header">
+    <div class="deck-brand">
+      <span>Chemweave — Canvas Ribbon &amp; Toolbox Overhaul</span>
+      <span class="deck-badge">Interactive Mockups Only</span>
+    </div>
+    <div class="deck-controls">
+      <div class="seg" role="group" aria-label="Theme">
+        <button id="theme-light" class="active" type="button">Light</button>
+        <button id="theme-dark" type="button">Dark Gray</button>
+      </div>
+      <div class="seg" role="group" aria-label="Viewport">
+        <button id="vp-desktop" class="active" type="button">Desktop 1240×700</button>
+        <button id="vp-compact" type="button">Compact 1024×700</button>
+        <button id="vp-web" type="button">Web 1024×700</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Deliverable Scene Picker + Open-Option Controls -->
+  <div class="scene-bar">
+    <div class="scene-tabs" role="tablist" aria-label="Mockup scenes">
+      <button class="scene-tab active" data-scene="home" type="button">1. Home Tab</button>
+      <button class="scene-tab" data-scene="other-tabs" type="button">2. Other Tabs &amp; Options</button>
+      <button class="scene-tab" data-scene="floating" type="button">3. Floating Toolboxes</button>
+      <button class="scene-tab" data-scene="docked" type="button">4. Docked &amp; Collapsed</button>
+      <button class="scene-tab" data-scene="side-panel" type="button">5. Side Panel</button>
+      <button class="scene-tab" data-scene="file-view" type="button">6. File View</button>
+    </div>
+    <div class="scene-subbar" id="scene-options"></div>
+  </div>
+
+  <!-- Simulated Chemweave Application Window -->
+  <div class="stage-wrap">
+    <div class="cw-app" id="cw-app" data-cw-theme="light">
+      <!-- Title Bar + QAT + File Tabs (S43, S65) -->
+      <div class="cw-titlebar">
+        <div class="qat">
+          <button class="qat-btn" title="Save (Ctrl+S)" type="button">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.5h8l2.5 2.5v8.5H3V2.5z"/><path d="M5.5 2.5v4h5v-4M5.5 13.5v-4h5v4"/></svg>
+          </button>
+          <button class="qat-btn" title="Undo (Ctrl+Z)" type="button">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 4L2.5 7.5 6 11"/><path d="M3 7.5h6.5a3.5 3.5 0 0 1 0 7H7"/></svg>
+          </button>
+          <button class="qat-btn" title="Redo (Ctrl+Y)" type="button">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 4l3.5 3.5L10 11"/><path d="M13 7.5H6.5a3.5 3.5 0 0 0 0 7H9"/></svg>
+          </button>
+          <button class="qat-btn" title="Customize Quick Access Toolbar" type="button" style="width:14px;font-size:9px">▾</button>
+          <span class="qat-sep"></span>
+        </div>
+        <div class="file-tabs">
+          <div class="doc-tab active"><span class="doc-dot"></span><span>aspirin-synthesis.cdxml</span></div>
+          <div class="doc-tab"><span class="doc-dot doc"></span><span>Supporting Info.docx</span></div>
+          <button class="qat-btn" title="New Tab" type="button" style="font-size:14px;line-height:1">+</button>
+        </div>
+        <div class="title-spacer"></div>
+        <div class="search-pill">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+          <span>Search commands…</span>
+        </div>
+        <div id="platform-chrome" class="win-btns">
+          <button class="win-btn" type="button" title="Minimize">─</button>
+          <button class="win-btn" type="button" title="Maximize">□</button>
+          <button class="win-btn" type="button" title="Close">×</button>
+        </div>
+      </div>
+
+      <!-- Canvas Ribbon -->
+      <div class="cw-ribbon" id="cw-ribbon">
+        <div class="rb-tabrow">
+          <button class="rb-file-btn" id="open-file-btn" type="button">File</button>
+          <div class="rb-tabs" id="rb-tabs" role="tablist"></div>
+          <div class="rb-tab-end">
+            <button class="tab-chip" title="Lab Calculator (S89: right end of tab row on every tab)" type="button">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="2" width="10" height="12" rx="1.5"/><path d="M5.5 5h5M5.5 8h1.5M9 8h1.5M5.5 11h1.5M9 11h1.5"/></svg>
+              <span class="hide-narrow">Lab Calculator</span>
+            </button>
+            <button class="tab-chip warn" id="warn-chip" title="1 chemistry warning — opens Warnings in Side Panel (S56)" type="button">
+              <span class="warn-sq"></span>
+              <span>1</span>
+            </button>
+          </div>
+        </div>
+        <div class="rb-body" id="rb-body"></div>
+      </div>
+
+      <!-- Main Canvas Workspace -->
+      <div class="cw-workspace" id="cw-workspace">
+        <!-- Textbook Aspirin Esterification Scheme on Light Page (S39) -->
+        <div class="cw-paper" id="cw-paper">
+          <div class="paper-edge-hatch"></div>
+          <svg viewBox="0 0 720 490" width="720" height="490" style="display:block">
+            <!-- Title Caption -->
+            <text x="48" y="54" font-family="IBM Plex Sans, sans-serif" font-size="16" font-weight="600" fill="#1d2330">Scheme 1. Acetylation of Salicylic Acid (Textbook Reference)</text>
+
+            <!-- Salicylic Acid (left) -->
+            <g transform="translate(88, 175)" stroke="#1d2330" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="36,0 72,21 72,63 36,84 0,63 0,21"/>
+              <line x1="36" y1="8" x2="65" y2="25"/>
+              <line x1="65" y1="59" x2="36" y2="76"/>
+              <line x1="7" y1="59" x2="7" y2="25"/>
+              <!-- COOH at C1 -->
+              <line x1="36" y1="0" x2="36" y2="-32"/>
+              <line x1="36" y1="-32" x2="64" y2="-48"/>
+              <line x1="33" y1="-30" x2="8" y2="-45"/>
+              <line x1="37" y1="-36" x2="12" y2="-51"/>
+              <!-- OH at C2 -->
+              <line x1="72" y1="21" x2="102" y2="5"/>
+            </g>
+            <text x="155" y="131" font-family="Arial, sans-serif" font-size="13" fill="#1d2330">OH</text>
+            <text x="84" y="128" font-family="Arial, sans-serif" font-size="13" fill="#1d2330">O</text>
+            <text x="193" y="183" font-family="Arial, sans-serif" font-size="13" fill="#1d2330">OH</text>
+            <text x="90" y="286" font-family="IBM Plex Sans, sans-serif" font-size="12" fill="#5a6475">Salicylic acid (1)</text>
+
+            <!-- Plus + Acetic Anhydride -->
+            <text x="234" y="220" font-family="Arial, sans-serif" font-size="18" fill="#1d2330">+</text>
+            <text x="256" y="220" font-family="Arial, sans-serif" font-size="14" fill="#1d2330">Ac<tspan dy="3" font-size="10">2</tspan><tspan dy="-3">O</tspan></text>
+
+            <!-- Reaction Arrow -->
+            <g stroke="#1d2330" stroke-width="1.6" fill="none">
+              <line x1="308" y1="215" x2="438" y2="215"/>
+              <path d="M430 210 L441 215 L430 220" fill="#1d2330"/>
+            </g>
+            <text x="374" y="201" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#1d2330">H<tspan dy="3" font-size="9">3</tspan><tspan dy="-3">PO</tspan><tspan dy="3" font-size="9">4</tspan><tspan dy="-3"> (cat.)</tspan></text>
+            <text x="374" y="234" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#1d2330">85 °C, 15 min (88%)</text>
+
+            <!-- Aspirin (right, selected!) -->
+            <g transform="translate(476, 175)" stroke="#1d2330" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="36,0 72,21 72,63 36,84 0,63 0,21"/>
+              <line x1="36" y1="8" x2="65" y2="25"/>
+              <line x1="65" y1="59" x2="36" y2="76"/>
+              <line x1="7" y1="59" x2="7" y2="25"/>
+              <!-- COOH -->
+              <line x1="36" y1="0" x2="36" y2="-32"/>
+              <line x1="36" y1="-32" x2="64" y2="-48"/>
+              <line x1="33" y1="-30" x2="8" y2="-45"/>
+              <line x1="37" y1="-36" x2="12" y2="-51"/>
+              <!-- OAc -->
+              <line x1="72" y1="21" x2="100" y2="5"/>
+              <line x1="118" y1="5" x2="144" y2="20"/>
+              <line x1="142" y1="20" x2="142" y2="52"/>
+              <line x1="147" y1="20" x2="147" y2="52"/>
+              <line x1="144" y1="20" x2="174" y2="3"/>
+            </g>
+            <text x="543" y="131" font-family="Arial, sans-serif" font-size="13" fill="#1d2330">OH</text>
+            <text x="472" y="128" font-family="Arial, sans-serif" font-size="13" fill="#1d2330">O</text>
+            <text x="579" y="182" font-family="Arial, sans-serif" font-size="13" fill="#1d2330">O</text>
+            <text x="615" y="242" font-family="Arial, sans-serif" font-size="13" fill="#1d2330">O</text>
+            <text x="498" y="286" font-family="IBM Plex Sans, sans-serif" font-size="12" font-weight="600" fill="#0e7c93">Aspirin (2) — C<tspan dy="3" font-size="9">9</tspan><tspan dy="-3">H</tspan><tspan dy="3" font-size="9">8</tspan><tspan dy="-3">O</tspan><tspan dy="3" font-size="9">4</tspan></text>
+
+            <!-- Reaction Table below (clickable for Table contextual tab demo) -->
+            <g transform="translate(88, 336)">
+              <rect x="0" y="0" width="520" height="106" rx="2" fill="#fafbfd" stroke="#cbd2df" stroke-width="1"/>
+              <rect x="0" y="0" width="520" height="26" fill="#edf2f7"/>
+              <line x1="0" y1="26" x2="520" y2="26" stroke="#cbd2df"/>
+              <line x1="0" y1="53" x2="520" y2="53" stroke="#e2e7f0"/>
+              <line x1="0" y1="80" x2="520" y2="80" stroke="#e2e7f0"/>
+              <line x1="150" y1="0" x2="150" y2="106" stroke="#e2e7f0"/>
+              <line x1="275" y1="0" x2="275" y2="106" stroke="#e2e7f0"/>
+              <line x1="395" y1="0" x2="395" y2="106" stroke="#e2e7f0"/>
+              <text x="12" y="17" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1d2330">Component</text>
+              <text x="162" y="17" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1d2330">Formula</text>
+              <text x="287" y="17" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1d2330">MW (g/mol)</text>
+              <text x="407" y="17" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#1d2330">Equivalents</text>
+
+              <text x="12" y="43" font-family="IBM Plex Sans, sans-serif" font-size="11.5" fill="#1d2330">Salicylic acid (1)</text>
+              <text x="162" y="43" font-family="IBM Plex Sans, sans-serif" font-size="11.5" fill="#1d2330">C₇H₆O₃</text>
+              <text x="287" y="43" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#1d2330">138.12</text>
+              <text x="407" y="43" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#1d2330">1.00</text>
+
+              <text x="12" y="70" font-family="IBM Plex Sans, sans-serif" font-size="11.5" fill="#1d2330">Acetic anhydride</text>
+              <text x="162" y="70" font-family="IBM Plex Sans, sans-serif" font-size="11.5" fill="#1d2330">C₄H₆O₃</text>
+              <text x="287" y="70" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#1d2330">102.09</text>
+              <text x="407" y="70" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#1d2330">2.00</text>
+
+              <text x="12" y="96" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0e7c93">Aspirin (2)</text>
+              <text x="162" y="96" font-family="IBM Plex Sans, sans-serif" font-size="11.5" fill="#1d2330">C₉H₈O₄</text>
+              <text x="287" y="96" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#1d2330">180.16</text>
+              <text x="407" y="96" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#1d2330">0.88 (yield)</text>
+            </g>
+          </svg>
+
+          <!-- Selection Rectangle (updates with simulated selection) -->
+          <div class="sel-box" id="sel-box" style="left:462px; top:112px; width:196px; height:180px;"></div>
+
+          <!-- Compact Inline Mini-Toolbar (only when typing text on non-Home tab without Font floated) -->
+          <div class="inline-minibar hidden" id="inline-minibar" style="left:44px; top:6px;">
+            <span class="mb-tag">Text Mini-Bar</span>
+            <button class="rb-sq active" type="button" title="Bold"><b>B</b></button>
+            <button class="rb-sq" type="button" title="Italic"><i>I</i></button>
+            <button class="rb-sq" type="button" title="Subscript">x<sub>2</sub></button>
+            <button class="rb-sq" type="button" title="Superscript">x<sup>2</sup></button>
+            <button class="rb-sq" type="button" title="Formula Style">C₉H₈</button>
+            <button class="rb-sq" type="button" title="Text Color"><span class="color-bar"><span>A</span><span class="swatch"></span></span></button>
+          </div>
+        </div>
+
+        <!-- Edge Dock Left (Flush overlay, zero padding, zero white strip!) -->
+        <div class="edge-dock left" id="dock-left"></div>
+
+        <!-- Always-Floating Drawing Toolbox + Floated Ribbon Group Toolboxes -->
+        <div id="floating-layer"></div>
+
+        <!-- Side Panel (Expanded OR Collapsed Right-Edge Rail) -->
+        <div id="side-panel-mount"></div>
+      </div>
+
+      <!-- Full-Window File View (Backstage, Scene 6 or File button) -->
+      <div class="file-view hidden" id="file-view"></div>
+
+      <!-- Status Bar (S46) -->
+      <div class="cw-status">
+        <span id="status-msg">Aspirin (2) selected · Drag any ribbon group onto the canvas to float, or right-click a group ▸ Float</span>
+        <div class="st-right">
+          <span>Page 1 of 1</span>
+          <span>−</span>
+          <div class="zoom-track"><div class="zoom-thumb"></div></div>
+          <span>+</span>
+          <span style="font-weight:600;color:var(--text)">100%</span>
+          <span>Fit</span>
+        </div>
+      </div>
+
+      <!-- Dynamic Popups (Font Dialog Launcher, Format Favorites Popout, Right-Click Group Menu) -->
+      <div id="popup-layer"></div>
+    </div>
+  </div>
+
+  <!-- Contextual Design Notes for the Active Scene -->
+  <div class="deck-notes" id="deck-notes"></div>
+</div>
+
+<script>
+(() => {
+  // ---- SVG Icon Library (crisp 16x16 / 20x20 vector icons, zero emoji) ----
+  const I = {
+    paste: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="5" width="12" height="16" rx="1.5"/><path d="M9 5V3.5A1.5 1.5 0 0 1 10.5 2h3A1.5 1.5 0 0 1 15 3.5V5"/><path d="M9 11h6M9 15h4"/></svg>',
+    cut: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.7 9.8L11.5 2.5M10.3 9.8L4.5 2.5"/></svg>',
+    copy: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11V3h8"/></svg>',
+    painter: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 3h8v4H3z"/><path d="M7 7v2.5c0 1-1.5 1-1.5 2.5V14"/></svg>',
+    clean: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg>',
+    num: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><text x="2" y="12" font-size="10" font-weight="700" fill="currentColor" stroke="none">1,2</text></svg>',
+    alignL: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="3" width="12" height="1.5"/><rect x="2" y="6.5" width="8" height="1.5"/><rect x="2" y="10" width="11" height="1.5"/><rect x="2" y="13.5" width="7" height="1.5"/></svg>',
+    alignC: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="3" width="12" height="1.5"/><rect x="4" y="6.5" width="8" height="1.5"/><rect x="2.5" y="10" width="11" height="1.5"/><rect x="4.5" y="13.5" width="7" height="1.5"/></svg>',
+    alignR: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="3" width="12" height="1.5"/><rect x="6" y="6.5" width="8" height="1.5"/><rect x="3" y="10" width="11" height="1.5"/><rect x="7" y="13.5" width="7" height="1.5"/></svg>',
+    alignObj: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><line x1="4" y1="3" x2="4" y2="21"/><rect x="8" y="5" width="11" height="5" rx="1"/><rect x="8" y="14" width="7" height="5" rx="1"/></svg>',
+    rotate: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M19 12a7 7 0 1 1-2-5"/><path d="M19 4v4h-4"/></svg>',
+    order: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="10" height="10" rx="1"/><rect x="10" y="10" width="10" height="10" rx="1" fill="var(--panel)"/></svg>',
+    focal: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
+    popout: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6v7h7M8 3h5v5M13 3L7 9"/></svg>',
+    dockback: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 10V3H6M8 13H3V8M3 13l6-6"/></svg>',
+    launcher: '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 2h7v2M2 2v7h2M5 5l5 5M10 6.5V10H6.5"/></svg>',
+    lock: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7.5" width="9" height="6.5" rx="1"/><path d="M5.5 7.5V5.5a2.5 2.5 0 0 1 5 0v2"/></svg>',
+    collapse: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 4L6 8l4 4"/></svg>',
+    collapseR: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 4l4 4-4 4"/></svg>',
+    hex: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><polygon points="8,1.5 13.5,4.7 13.5,11.3 8,14.5 2.5,11.3 2.5,4.7"/></svg>',
+    benzene: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><polygon points="8,1.5 13.5,4.7 13.5,11.3 8,14.5 2.5,11.3 2.5,4.7"/><circle cx="8" cy="8" r="3.1"/></svg>',
+    pent: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><polygon points="8,2 14,6.5 11.7,13.5 4.3,13.5 2,6.5"/></svg>',
+    bond: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><line x1="3" y1="13" x2="13" y2="3"/></svg>',
+    dbond: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><line x1="2.5" y1="11.5" x2="11.5" y2="2.5"/><line x1="4.5" y1="13.5" x2="13.5" y2="4.5"/></svg>',
+    wedge: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><polygon points="3,13 11.5,2.5 13.5,4.5"/></svg>',
+    dash: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 13l1-1M5.5 11l1.5-1.5M8 9l2-2M10.5 6.5l2.5-2.5"/></svg>',
+    chain: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><polyline points="1.5,11 4.5,6 8,10 11.5,5 14.5,9"/></svg>',
+    select: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2l10 6-4.5 1.2L6.8 14z"/></svg>',
+    lasso: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="7" rx="5.5" ry="4"/><path d="M5.5 10.5c0 2 1.5 3 3 3"/></svg>',
+    erase: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 11l5.5-6.5 4.5 4L8 14H4.5z"/></svg>',
+    text: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><text x="3.5" y="13" font-size="13" font-weight="700">A</text></svg>',
+    arrow: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="2" y1="8" x2="13" y2="8"/><path d="M9.5 4.5L13.5 8l-4 3.5"/></svg>',
+    curved: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 12C3 6 7 4 12.5 5"/><path d="M10 3l3 2-2.5 2.5"/></svg>',
+    bracket: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M5.5 3H3v10h2.5M10.5 3H13v10h-2.5"/></svg>',
+    charge: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>',
+    orbital: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><ellipse cx="8" cy="4.5" rx="2.5" ry="3.2"/><ellipse cx="8" cy="11.5" rx="2.5" ry="3.2"/></svg>',
+    chair: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><polyline points="2,10 6.5,7 11.5,8.5 14,5 9.5,8 4.5,6.5 2,10"/></svg>',
+    nmr: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 18h4l1.5-10L9 18h3l1-13 1.5 13h2.5l1-6 1 6h3"/></svg>',
+    link: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6.5 9.5l3-3M5 7L3.5 8.5a2.5 2.5 0 0 0 3.5 3.5L8.5 10.5M11 9l1.5-1.5A2.5 2.5 0 0 0 9 4L7.5 5.5"/></svg>',
+    scheme: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="12" r="3"/><circle cx="19" cy="12" r="3"/><path d="M8.5 12h7M13 9.5L15.5 12 13 14.5"/></svg>',
+    diagram: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 18h4c2 0 3-10 5-10s3 6 5 6h4"/></svg>',
+    table: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9.5h18M3 14.5h18M9.5 4v16M15.5 4v16"/></svg>',
+    cube: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5"/><path d="M12 12v9M12 12L4 7.5M12 12l8-4.5"/></svg>',
+    zoom: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5M10.5 8v5"/></svg>',
+    pen: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/></svg>',
+    hl: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 4l6 6-9 9H5v-6l9-9z"/><line x1="4" y1="21" x2="20" y2="21"/></svg>',
+    check: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8.5l3 3 7-7"/></svg>',
+    search: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>',
+    file: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3.5 2h6l3 3v9h-9V2z"/><path d="M9.5 2v3h3"/></svg>',
+    folder: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4.5h4.5l1.5 1.5h6v7H2z"/></svg>',
+    print: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 6V2.5h8V6M4 11H2.5V6h11v5H12M4.5 9h7v4.5h-7z"/></svg>',
+    share: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="12" cy="3.5" r="1.8"/><circle cx="4" cy="8" r="1.8"/><circle cx="12" cy="12.5" r="1.8"/><path d="M5.6 7.1l4.8-2.7M5.6 8.9l4.8 2.7"/></svg>',
+    gear: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M12.2 3.8l-1.4 1.4M5.2 10.8l-1.4 1.4"/></svg>',
+    back: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12.5 8H3.5M7 4.5L3.5 8 7 11.5"/></svg>',
+    export: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 10.5v3h10v-3M8 2.5v7.5M5 5.5L8 2.5l3 3"/></svg>',
+  };
+
+  // ---- Application State ----
+  const state = {
+    theme: 'light',
+    viewport: 'desktop', // desktop | compact | web
+    scene: 'home',       // home | other-tabs | floating | docked | side-panel | file-view
+    tabOption: 'B',      // A (4 tabs S83/S53) | B (5 tabs + ctx) | C (6 tabs + ctx)
+    activeTab: 'home',
+    selection: 'molecule', // molecule | text | table
+    floatLook: 'hybrid',   // icon | labeled | hybrid
+    floatCols: 2,          // 1 | 2 | 4
+    floatedGroups: new Set(), // ribbon group ids currently floated out
+    toolboxLabelOverride: {}, // per-toolbox hybrid toggle
+    sideExpanded: true,
+    sideTab: 'style',
+    dockedState: {
+      cleanup: 'expanded',  // expanded | collapsed
+      arrange: 'collapsed',
+      drawing: 'collapsed',
+    },
+    fileSection: 'new',
+    fontDialogOpen: false,
+    favPopOpen: false,
+    ctxMenu: null, // { x, y, groupId, groupName }
+  };
+
+  // ---- 24-cell (2x12) Always-Floating Drawing Toolbox (S48) ----
+  const DRAWING_TOOLS = [
+    { id: 'select', label: 'Select', icon: I.select, active: true },
+    { id: 'lasso', label: 'Lasso', icon: I.lasso },
+    { id: 'bond', label: 'Single Bond', icon: I.bond, fly: true },
+    { id: 'dbond', label: 'Double Bond', icon: I.dbond, fly: true },
+    { id: 'wedge', label: 'Wedged Bond', icon: I.wedge },
+    { id: 'dash', label: 'Hashed Bond', icon: I.dash },
+    { id: 'chain', label: 'Acyclic Chain', icon: I.chain },
+    { id: 'erase', label: 'Eraser', icon: I.erase },
+    { id: 'text', label: 'Text', icon: I.text },
+    { id: 'charge', label: 'Charges', icon: I.charge, fly: true },
+    { id: 'arrow', label: 'Arrows', icon: I.arrow, fly: true },
+    { id: 'curved', label: 'Mechanism', icon: I.curved, fly: true },
+    { id: 'bracket', label: 'Brackets', icon: I.bracket, fly: true },
+    { id: 'orbital', label: 'Orbitals', icon: I.orbital, fly: true },
+    { id: 'benzene', label: 'Benzene', icon: I.benzene },
+    { id: 'hex', label: 'Cyclohexane', icon: I.hex },
+    { id: 'pent', label: 'Cyclopentane', icon: I.pent },
+    { id: 'chair', label: 'Chair Ring', icon: I.chair, fly: true },
+    { id: 'table', label: 'Table', icon: I.table },
+    { id: 'hl', label: 'Highlight', icon: I.hl, fly: true },
+    { id: 'pen', label: 'Freehand', icon: I.pen },
+    { id: 'diagram', label: 'Diagram', icon: I.diagram, fly: true },
+    { id: 'scheme', label: 'Smart Scheme', icon: I.scheme },
+    { id: 'cube', label: 'Templates', icon: I.cube, fly: true },
+  ];
+
+  // ---- Floated Group Full Command Definitions (Decided #3: Floating = full set) ----
+  const GROUP_FULL_SETS = {
+    font: {
+      title: 'Font (Full Set)',
+      originTab: 'home',
+      note: 'Replaces separate Text Formatting toolbox — includes Font Dialog commands',
+      items: [
+        { label: 'Bold', html: '<b>B</b>', active: true },
+        { label: 'Italic', html: '<i>I</i>' },
+        { label: 'Underline', html: '<u>U</u>' },
+        { label: 'Strikethrough', html: '<s>abc</s>' },
+        { label: 'Subscript', html: 'x<sub>2</sub>' },
+        { label: 'Superscript', html: 'x<sup>2</sup>' },
+        { label: 'Formula Style', html: 'C₉H₈' },
+        { label: 'Raise Charge Digits', html: 'X<sup>2+</sup>' },
+        { label: 'Stereo Italics', html: '(<i>R</i>)' },
+        { label: 'Text Color', html: '<span class="color-bar"><span>A</span><span class="swatch"></span></span>' },
+        { label: 'Clear Formatting', html: 'A⌫' },
+        { label: 'Symbols Ω', html: 'Ω' },
+        { label: 'Indent', html: '⇥' },
+        { label: 'Outdent', html: '⇤' },
+      ],
+    },
+    cleanup: {
+      title: 'Clean Up',
+      originTab: 'home',
+      note: 'Full command set from Home ▸ Clean Up',
+      items: [
+        { label: 'Smart Clean', icon: I.clean, active: true },
+        { label: 'Clean Up Structure', icon: I.hex },
+        { label: 'Number Compounds', icon: I.num },
+        { label: 'Check Structure', icon: I.check },
+        { label: 'Expand Label', html: 'Et→' },
+        { label: 'Contract Label', html: '→Et' },
+        { label: 'Stereo Labels', html: '<i>R/S</i>' },
+        { label: 'Clean Up Reaction', icon: I.arrow },
+      ],
+    },
+    clipboard: {
+      title: 'Clipboard',
+      originTab: 'home',
+      note: 'Floated Clipboard commands',
+      items: [
+        { label: 'Paste', icon: I.paste },
+        { label: 'Cut', icon: I.cut },
+        { label: 'Copy', icon: I.copy },
+        { label: 'Format Painter', icon: I.painter },
+        { label: 'Copy SMILES', html: 'SM' },
+        { label: 'Paste Special', html: 'Ps' },
+      ],
+    },
+    structure: {
+      title: 'Structure (Split 1/2)',
+      originTab: 'chemistry',
+      note: 'Oversized group (>24 cells) auto-splits into Structure + Look Up',
+      items: [
+        { label: 'Smart Clean', icon: I.clean },
+        { label: 'Clean Up', icon: I.hex },
+        { label: 'Check Structure', icon: I.check },
+        { label: 'Expand Label', html: 'Et→' },
+        { label: 'Contract Label', html: '→Et' },
+        { label: 'Stereo Labels', html: '<i>R/S</i>' },
+        { label: 'Add Frame', icon: I.bracket },
+        { label: 'Descriptors', html: 'MW' },
+      ],
+    },
+    arrange: {
+      title: 'Arrange',
+      originTab: 'arrange',
+      note: 'Align, Rotate, Order & Focal Point',
+      items: [
+        { label: 'Align Left', icon: I.alignObj },
+        { label: 'Center Horizontally', icon: I.alignC },
+        { label: 'Distribute', icon: I.alignL },
+        { label: 'Rotate 90°', icon: I.rotate },
+        { label: 'Flip Horizontal', html: '⇄' },
+        { label: 'Bring to Front', icon: I.order },
+        { label: 'Set Focal Point', icon: I.focal },
+        { label: 'Group', html: '[]' },
+      ],
+    },
+  };
+
+  // ---- Tab Definitions across Options A / B / C ----
+  function getTabsForOption() {
+    const base = [
+      { id: 'home', label: 'Home' },
+      { id: 'insert', label: 'Insert' },
+    ];
+    if (state.tabOption === 'C') base.push({ id: 'draw', label: 'Draw' });
+    if (state.tabOption === 'B' || state.tabOption === 'C') base.push({ id: 'arrange', label: 'Arrange' });
+    base.push({ id: 'chemistry', label: 'Chemistry' });
+    base.push({ id: 'view', label: 'View' });
+
+    const ctx = [];
+    if (state.tabOption !== 'A') {
+      if (state.selection === 'table') ctx.push({ id: 'ctx-table', label: 'Table', ctx: true });
+      if (state.selection === 'text') ctx.push({ id: 'ctx-text', label: 'Text', ctx: true });
+    }
+    return { base, ctx };
+  }
+
+  // ---- Render Helpers ----
+  function groupShell(id, name, innerHtml, opts = {}) {
+    if (state.floatedGroups.has(id)) {
+      return `
+        <div class="rb-group floated-out" data-group="${id}">
+          <button class="rb-recall-chip" data-recall="${id}" type="button" title="${name} is floating — click to return it to the ribbon">
+            ${I.dockback}
+            <span>${name}</span>
+          </button>
+        </div>
+      `;
+    }
+    const launcherBtn = opts.launcher
+      ? `<button class="rb-mini-act" data-launcher="${opts.launcher}" type="button" title="Font settings: Strikethrough, Raise Charge Digits, Stereo Italics, Indents">${I.launcher}</button>`
+      : '';
+    return `
+      <div class="rb-group" data-group="${id}" data-group-name="${name}">
+        <div class="rb-g-content">${innerHtml}</div>
+        <div class="rb-g-foot">
+          <span class="rb-g-name">${name}</span>
+          <div class="rb-g-actions">
+            ${launcherBtn}
+            <button class="rb-mini-act rb-popout" data-float="${id}" type="button" title="Float ${name} group onto canvas (or drag group / right-click ▸ Float)">${I.popout}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderRibbonBody() {
+    const t = state.activeTab;
+    if (t === 'home') {
+      const clipboard = groupShell('clipboard', 'Clipboard', `
+        <button class="rb-lg" type="button" title="Paste (Ctrl+V)">${I.paste}<span>Paste<span class="caret">▾</span></span></button>
+        <div class="rb-col">
+          <button class="rb-sm" type="button" title="Cut (Ctrl+X)">${I.cut}<span>Cut</span></button>
+          <button class="rb-sm" type="button" title="Copy (Ctrl+C)">${I.copy}<span>Copy</span></button>
+          <button class="rb-sm" type="button" title="Format Painter">${I.painter}<span>Format Painter</span></button>
+        </div>
+      `);
+
+      const font = groupShell('font', 'Font', `
+        <div class="rb-rows">
+          <div class="rb-row">
+            <select class="rb-select narrow-font" aria-label="Font"><option>Arial</option><option>Helvetica</option><option>IBM Plex Sans</option></select>
+            <select class="rb-select narrow-size" aria-label="Font Size"><option>10</option><option>11</option><option>12</option><option>14</option></select>
+            <button class="rb-sq" type="button" title="Clear Formatting">A<span style="font-size:10px">⌫</span></button>
+          </div>
+          <div class="rb-row">
+            <button class="rb-sq active" type="button" title="Bold (Ctrl+B)"><b>B</b></button>
+            <button class="rb-sq" type="button" title="Italic (Ctrl+I)"><i>I</i></button>
+            <button class="rb-sq" type="button" title="Underline (Ctrl+U)"><u>U</u></button>
+            <button class="rb-sq" type="button" title="Subscript (Ctrl+=)">x<sub>2</sub></button>
+            <button class="rb-sq" type="button" title="Superscript (Ctrl+Shift+=)">x<sup>2</sup></button>
+            <button class="rb-sq" type="button" title="Formula Style: CH₂Cl₂, [M+H]⁺">C₉H₈</button>
+            <button class="rb-sq" type="button" title="Text Color"><span class="color-bar"><span>A</span><span class="swatch"></span></span></button>
+          </div>
+        </div>
+      `, { launcher: 'font' });
+
+      const paragraph = groupShell('paragraph', 'Paragraph', `
+        <div class="rb-rows">
+          <div class="rb-row">
+            <button class="rb-sq active" type="button" title="Align Left">${I.alignL}</button>
+            <button class="rb-sq" type="button" title="Align Center">${I.alignC}</button>
+            <button class="rb-sq" type="button" title="Align Right">${I.alignR}</button>
+          </div>
+          <div class="rb-row">
+            <button class="rb-sm" type="button" title="Insert Greek letters and chemistry symbols (α, β, Δ, ‡, °)"><b>Ω</b><span>Symbols ▾</span></button>
+          </div>
+        </div>
+      `);
+
+      const favorites = groupShell('favorites', 'Favorites', `
+        <button class="fav-pop-btn" id="fav-pop-trigger" type="button" title="Smaller Format Favorites popout — click to open saved style presets">
+          <div class="fav-swatches">
+            <span class="fav-sw" style="color:#0e7c93;background:rgba(14,124,147,0.12)">Aa</span>
+            <span class="fav-sw" style="color:#b45309;background:rgba(217,119,6,0.12)">Aa</span>
+          </div>
+          <span>Format<br/>Favorites ▾</span>
+        </button>
+      `);
+
+      const cleanup = groupShell('cleanup', 'Clean Up', `
+        <button class="rb-lg" type="button" title="Smart Clean Structure">${I.clean}<span>Smart<br/>Clean</span></button>
+        <div class="rb-col">
+          <button class="rb-sm" type="button" title="Number Compounds">${I.num}<span>Number Compounds</span></button>
+          <button class="rb-sm" type="button" title="Check Structure">${I.check}<span>Check Structure</span></button>
+          <button class="rb-sm" type="button" title="Stereo Labels"><span style="font-style:italic;font-weight:600">R/S</span><span>Stereo Labels</span></button>
+        </div>
+      `);
+
+      // In Option A (S83), Arrange flyouts live on Home. In Options B & C, they live on the Arrange tab.
+      const arrangeOnHome = state.tabOption === 'A'
+        ? groupShell('arrange', 'Arrange', `
+            <button class="rb-lg" type="button">${I.alignObj}<span>Align<span class="caret">▾</span></span></button>
+            <button class="rb-lg" type="button">${I.rotate}<span>Rotate<span class="caret">▾</span></span></button>
+            <button class="rb-lg" type="button">${I.order}<span>Order<span class="caret">▾</span></span></button>
+            <button class="rb-lg" type="button">${I.focal}<span>Focal<br/>Point<span class="caret">▾</span></span></button>
+          `)
+        : '';
+
+      return clipboard + font + paragraph + favorites + cleanup + arrangeOnHome;
+    }
+
+    if (t === 'chemistry') {
+      return (
+        groupShell('structure', 'Structure', `
+          <button class="rb-lg" type="button">${I.clean}<span>Smart<br/>Clean</span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button">${I.hex}<span>Clean Up Structure</span></button>
+            <button class="rb-sm" type="button">${I.check}<span>Check Structure</span></button>
+            <button class="rb-sm" type="button"><b>R/S</b><span>Stereo Labels</span></button>
+          </div>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Expand Label</span></button>
+            <button class="rb-sm" type="button"><span>Contract Label</span></button>
+            <button class="rb-sm" type="button"><span>Map Atoms…</span></button>
+          </div>
+        `) +
+        groupShell('reaction', 'Reaction', `
+          <button class="rb-lg" type="button">${I.num}<span>Number<br/>Compounds</span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button">${I.arrow}<span>Clean Up Reaction</span></button>
+            <button class="rb-sm" type="button">${I.scheme}<span>Reaction Roles</span></button>
+            <button class="rb-sm" type="button">${I.bracket}<span>Add Frame</span></button>
+          </div>
+        `) +
+        groupShell('nmr', 'NMR', `
+          <button class="rb-lg" type="button">${I.nmr}<span>Predict<br/>NMR<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Predict ¹H NMR</span></button>
+            <button class="rb-sm" type="button"><span>Predict ¹³C NMR</span></button>
+            <button class="rb-sm" type="button"><span>Spectrum Window</span></button>
+          </div>
+        `) +
+        groupShell('lookup', 'Look Up', `
+          <div class="rb-col">
+            <button class="rb-sm" type="button">${I.search}<span>Structure to Name</span></button>
+            <button class="rb-sm" type="button">${I.search}<span>Look Up on PubChem</span></button>
+            <button class="rb-sm" type="button">${I.table}<span>Knowledge Base…</span></button>
+          </div>
+          <div class="rb-col">
+            <button class="rb-sm" type="button">${I.cube}<span>Compound Library…</span></button>
+            <button class="rb-sm" type="button">${I.table}<span>Periodic Table…</span></button>
+          </div>
+        `)
+      );
+    }
+
+    if (t === 'insert') {
+      return (
+        groupShell('structures-in', 'Structures', `
+          <button class="rb-lg" type="button">${I.hex}<span>Structure<br/>From…<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Crystal Structure (CIF)…</span></button>
+            <button class="rb-sm" type="button"><span>Ligand Library…</span></button>
+            <button class="rb-sm" type="button"><span>Compound Library…</span></button>
+          </div>
+        `) +
+        groupShell('schemes', 'Schemes', `
+          <button class="rb-lg" type="button">${I.scheme}<span>Schemes<span class="caret">▾</span></span></button>
+          <button class="rb-lg" type="button">${I.diagram}<span>Diagrams<span class="caret">▾</span></span></button>
+        `) +
+        groupShell('mechanism', 'Mechanism', `
+          <div class="rb-col">
+            <button class="rb-sm" type="button">${I.curved}<span>Animate Reaction</span></button>
+            <button class="rb-sm" type="button">${I.check}<span>Check Arrows</span></button>
+            <button class="rb-sm" type="button">${I.cube}<span>3-D Model…</span></button>
+          </div>
+        `) +
+        groupShell('lab-in', 'Lab &amp; Links', `
+          <button class="rb-lg" type="button">${I.table}<span>Table<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>TLC Plate</span></button>
+            <button class="rb-sm" type="button"><span>R-Group Table…</span></button>
+            <button class="rb-sm active" type="button" title="Moved from Home per Decided #6">${I.link}<span>Link…</span></button>
+          </div>
+        `)
+      );
+    }
+
+    if (t === 'draw') {
+      return (
+        groupShell('ink', 'Annotations &amp; Ink', `
+          <button class="rb-lg" type="button">${I.pen}<span>Freehand<br/>Ink</span></button>
+          <button class="rb-lg" type="button">${I.hl}<span>Highlight<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button">${I.bracket}<span>Brackets &amp; Frames</span></button>
+            <button class="rb-sm" type="button">${I.orbital}<span>Orbitals…</span></button>
+            <button class="rb-sm" type="button">${I.erase}<span>Erase Ink</span></button>
+          </div>
+        `) +
+        groupShell('ring-fills', 'Fills &amp; Callouts', `
+          <button class="rb-lg" type="button">${I.benzene}<span>Fill Rings<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Polymer Brackets</span></button>
+            <button class="rb-sm" type="button"><span>Transition State ‡</span></button>
+            <button class="rb-sm" type="button"><span>Callout Box</span></button>
+          </div>
+        `) +
+        `<div style="display:flex;align-items:center;padding:0 12px;color:var(--muted);font-size:11px;gap:6px">
+          <span>Drawing Tools (bonds, rings, arrows) stay in the always-floating toolbox</span>
+          <button class="info-i" type="button">i<span class="tip-pop">Per Decided #2, the 2×12 Drawing Tools toolbox is never placed on the ribbon. A Draw tab (Option C only) would hold secondary annotation, ink, and ring-fill commands.</span></button>
+        </div>`
+      );
+    }
+
+    if (t === 'arrange') {
+      return (
+        groupShell('arrange', 'Align &amp; Distribute', `
+          <button class="rb-lg" type="button">${I.alignObj}<span>Align<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Distribute Horizontally</span></button>
+            <button class="rb-sm" type="button"><span>Distribute Vertically</span></button>
+            <button class="rb-sm" type="button"><span>Arrange in a Grid…</span></button>
+          </div>
+        `) +
+        groupShell('transform', 'Rotate &amp; Flip', `
+          <button class="rb-lg" type="button">${I.rotate}<span>Rotate<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Flip Horizontal</span></button>
+            <button class="rb-sm" type="button"><span>Flip Vertical</span></button>
+            <button class="rb-sm" type="button"><span>Rotate…</span></button>
+          </div>
+        `) +
+        groupShell('order-grp', 'Order &amp; Group', `
+          <button class="rb-lg" type="button">${I.order}<span>Order<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Group</span></button>
+            <button class="rb-sm" type="button"><span>Ungroup</span></button>
+            <button class="rb-sm" type="button"><span>Snap to Objects</span></button>
+          </div>
+        `) +
+        groupShell('focal-grp', 'Focal Point', `
+          <button class="rb-lg" type="button">${I.focal}<span>Focal<br/>Point<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Set as Focal Point</span></button>
+            <button class="rb-sm" type="button"><span>Match Focal Points</span></button>
+            <button class="rb-sm" type="button"><span>Show Focal Points</span></button>
+          </div>
+        `)
+      );
+    }
+
+    if (t === 'view') {
+      return (
+        groupShell('zoom-grp', 'Zoom', `
+          <button class="rb-lg" type="button">${I.zoom}<span>Fit Page</span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>100%</span></button>
+            <button class="rb-sm" type="button"><span>Focus View</span></button>
+          </div>
+        `) +
+        groupShell('show-grp', 'Show', `
+          <div class="rb-col">
+            <label class="rb-sm"><input type="checkbox" checked /> Stereo Labels</label>
+            <label class="rb-sm"><input type="checkbox" checked /> Page Grid</label>
+            <label class="rb-sm"><input type="checkbox" /> Reaction Roles</label>
+          </div>
+          <div class="rb-col">
+            <label class="rb-sm"><input type="checkbox" /> Document Map</label>
+            <label class="rb-sm"><input type="checkbox" /> Reading Mode</label>
+            <label class="rb-sm"><input type="checkbox" /> Focal Points</label>
+          </div>
+        `) +
+        groupShell('view-3d', '3-D', `
+          <button class="rb-lg" type="button">${I.cube}<span>Perspective</span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>3-D Perspective</span></button>
+            <button class="rb-sm" type="button"><span>3-D Rotation…</span></button>
+            <button class="rb-sm" type="button"><span>Flatten</span></button>
+          </div>
+        `)
+      );
+    }
+
+    if (t === 'ctx-table') {
+      return (
+        groupShell('tbl-rows', 'Rows &amp; Columns', `
+          <button class="rb-lg" type="button">${I.table}<span>Insert<br/>Row<span class="caret">▾</span></span></button>
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Insert Column Right</span></button>
+            <button class="rb-sm" type="button"><span>Delete Row</span></button>
+            <button class="rb-sm" type="button"><span>AutoFit Columns</span></button>
+          </div>
+        `) +
+        groupShell('tbl-merge', 'Merge', `
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Merge Cells</span></button>
+            <button class="rb-sm" type="button"><span>Split Cell…</span></button>
+            <button class="rb-sm" type="button"><span>Header Row</span></button>
+          </div>
+        `) +
+        groupShell('tbl-chem', 'Chemistry Data', `
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Sync Stoichiometry</span></button>
+            <button class="rb-sm" type="button"><span>Add Footnote</span></button>
+          </div>
+        `)
+      );
+    }
+
+    if (t === 'ctx-text') {
+      return (
+        groupShell('txt-adv', 'Typography', `
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><s>abc</s><span>Strikethrough</span></button>
+            <button class="rb-sm" type="button"><span>X<sup>2+</sup> Raise Charge Digits</span></button>
+            <button class="rb-sm" type="button"><i>(R)</i><span>Stereo Italics</span></button>
+          </div>
+        `) +
+        groupShell('txt-para', 'Lists &amp; Spacing', `
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Bullets</span></button>
+            <button class="rb-sm" type="button"><span>Numbering</span></button>
+            <button class="rb-sm" type="button"><span>Line Spacing ▾</span></button>
+          </div>
+        `) +
+        groupShell('txt-box', 'Text Box', `
+          <div class="rb-col">
+            <button class="rb-sm" type="button"><span>Wrap Width…</span></button>
+            <button class="rb-sm" type="button">${I.link}<span>Edit Link…</span></button>
+          </div>
+        `)
+      );
+    }
+    return '';
+  }
+
+  // ---- Floating Toolbox Builder ----
+  function isToolboxLabeled(boxId) {
+    if (state.floatLook === 'labeled') return true;
+    if (state.floatLook === 'icon') return false;
+    return !!state.toolboxLabelOverride[boxId];
+  }
+
+  function renderDrawingToolbox(x, y) {
+    // Always floating, 2x12 grid (24 cells, S48), zero white left strip, lock always visible (S6)
+    const cells = DRAWING_TOOLS.map(t => `
+      <button class="tb-cell ${t.active ? 'active' : ''}" type="button" title="${t.label}${t.fly ? ' (click & hold for flyout)' : ''}">
+        ${t.icon}
+        ${t.fly ? '<span class="fly-tri"></span>' : ''}
+      </button>
+    `).join('');
+    return `
+      <div class="tb-float" style="left:${x}px; top:${y}px;">
+        <div class="tb-head">
+          <span class="tb-grip">⋮⋮</span>
+          <span class="tb-title">Tools</span>
+          <button class="tb-hbtn" type="button" title="Lock toolbox position (S6: always visible)">${I.lock}</button>
+        </div>
+        <div class="tb-grid cols-2">${cells}</div>
+      </div>
+    `;
+  }
+
+  function renderFloatedGroupBox(groupId, x, y, colsOverride) {
+    const def = GROUP_FULL_SETS[groupId];
+    if (!def) return '';
+    const labeled = isToolboxLabeled(groupId);
+    const cols = colsOverride || state.floatCols;
+    const cells = def.items.map(it => `
+      <button class="tb-cell ${it.active ? 'active' : ''}" type="button" title="${it.label}">
+        <span>${it.icon || it.html}</span>
+        <span class="lbl">${it.label}</span>
+      </button>
+    `).join('');
+
+    const hybridBtn = state.floatLook === 'hybrid'
+      ? `<button class="tb-hbtn ${labeled ? 'on' : ''}" data-toggle-lbl="${groupId}" type="button" title="Toggle labels for this floating toolbox">Aa</button>`
+      : '';
+
+    return `
+      <div class="tb-float" style="left:${x}px; top:${y}px;">
+        <div class="tb-head">
+          <span class="tb-grip">⋮⋮</span>
+          <span class="tb-title">${def.title}</span>
+          ${hybridBtn}
+          <button class="tb-hbtn" type="button" title="Lock position">${I.lock}</button>
+          <button class="tb-hbtn" data-recall="${groupId}" type="button" title="Return to Ribbon">${I.dockback}</button>
+        </div>
+        <div class="tb-grid cols-${cols} ${labeled ? 'labeled' : ''}">${cells}</div>
+        <div class="tb-meta-bar">
+          <span>${cols}×${Math.ceil(def.items.length / cols)} grid (${def.items.length}/24 max)</span>
+          <button class="info-i" type="button">i<span class="tip-pop">${def.note}</span></button>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---- Docked & Collapsed Toolboxes (Scene 4) ----
+  function renderDockedLeft() {
+    if (state.scene !== 'docked') return '';
+    const strips = [];
+    const expanded = [];
+
+    if (state.dockedState.drawing === 'collapsed') {
+      strips.push(`
+        <button class="collapsed-strip" data-toggle-dock="drawing" type="button" title="Expand Drawing Tools">
+          <span style="font-size:10px">▸</span>
+          <span class="v-title">Drawing Tools</span>
+        </button>
+      `);
+    } else {
+      const cells = DRAWING_TOOLS.slice(0, 16).map(t => `<button class="tb-cell ${t.active ? 'active' : ''}" type="button" title="${t.label}">${t.icon}${t.fly ? '<span class="fly-tri"></span>' : ''}</button>`).join('');
+      expanded.push(`
+        <div class="docked-box">
+          <div class="tb-head">
+            <span class="tb-title">Drawing</span>
+            <button class="tb-hbtn" data-toggle-dock="drawing" type="button" title="Collapse to vertical strip">${I.collapse}</button>
+          </div>
+          <div class="tb-grid cols-2">${cells}</div>
+        </div>
+      `);
+    }
+
+    if (state.dockedState.cleanup === 'collapsed') {
+      strips.push(`
+        <button class="collapsed-strip" data-toggle-dock="cleanup" type="button" title="Expand Clean Up">
+          <span style="font-size:10px">▸</span>
+          <span class="v-title">Clean Up</span>
+        </button>
+      `);
+    } else {
+      const cells = GROUP_FULL_SETS.cleanup.items.map(it => `<button class="tb-cell ${it.active ? 'active' : ''}" type="button" title="${it.label}">${it.icon || it.html}</button>`).join('');
+      expanded.push(`
+        <div class="docked-box">
+          <div class="tb-head">
+            <span class="tb-title">Clean Up</span>
+            <button class="tb-hbtn" type="button" title="Lock">${I.lock}</button>
+            <button class="tb-hbtn" data-toggle-dock="cleanup" type="button" title="Collapse to vertical strip">${I.collapse}</button>
+          </div>
+          <div class="tb-grid cols-2">${cells}</div>
+        </div>
+      `);
+    }
+
+    if (state.dockedState.arrange === 'collapsed') {
+      strips.push(`
+        <button class="collapsed-strip" data-toggle-dock="arrange" type="button" title="Expand Arrange">
+          <span style="font-size:10px">▸</span>
+          <span class="v-title">Arrange</span>
+        </button>
+      `);
+    } else {
+      const cells = GROUP_FULL_SETS.arrange.items.map(it => `<button class="tb-cell" type="button" title="${it.label}">${it.icon || it.html}</button>`).join('');
+      expanded.push(`
+        <div class="docked-box">
+          <div class="tb-head">
+            <span class="tb-title">Arrange</span>
+            <button class="tb-hbtn" data-toggle-dock="arrange" type="button" title="Collapse to vertical strip">${I.collapse}</button>
+          </div>
+          <div class="tb-grid cols-2">${cells}</div>
+        </div>
+      `);
+    }
+
+    return `
+      ${strips.length ? `<div class="strip-stack">${strips.join('')}</div>` : ''}
+      ${expanded.join('')}
+    `;
+  }
+
+  // ---- Side Panel (Expanded or Collapsed Right-Edge Rail) ----
+  function renderSidePanel() {
+    const shouldShow = state.scene === 'home' || state.scene === 'side-panel' || state.scene === 'other-tabs' || state.scene === 'docked';
+    if (!shouldShow) return '';
+
+    if (!state.sideExpanded) {
+      const railTabs = [
+        { id: 'style', label: 'Style' },
+        { id: 'analysis', label: 'Analysis' },
+        { id: 'layers', label: 'Layers' },
+        { id: 'warnings', label: 'Warnings (1)' },
+      ];
+      return `
+        <div class="edge-dock right">
+          <div class="strip-stack">
+            ${railTabs.map(t => `
+              <button class="collapsed-strip ${state.sideTab === t.id ? 'active-rail' : ''}" data-open-side="${t.id}" type="button" title="Expand Side Panel to ${t.label}">
+                <span style="font-size:10px">◂</span>
+                <span class="v-title">${t.label}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    let bodyHtml = '';
+    if (state.sideTab === 'style') {
+      bodyHtml = `
+        <div class="sp-sec">
+          <div class="sp-sec-head">
+            <span class="sp-sec-title">Structure Style <button class="info-i" type="button">i<span class="tip-pop">Properties of the selected structure (values only). Commands live on the ribbon.</span></button></span>
+            <span class="sp-sub">Aspirin (2)</span>
+          </div>
+          <div class="prop-grid">
+            <span class="prop-k">Style Sheet</span>
+            <select class="prop-sel"><option>ACS Document 1996</option><option>RSC Journal</option><option>Wiley</option></select>
+            <span class="prop-k">Bond Length</span>
+            <input class="prop-input" value="14.4 pt" readonly />
+            <span class="prop-k">Line Width</span>
+            <input class="prop-input" value="0.60 pt" readonly />
+            <span class="prop-k">Atom Font</span>
+            <input class="prop-input" value="Arial · 10 pt" readonly />
+            <span class="prop-k">Color</span>
+            <div class="prop-v"><span class="prop-swatch" style="background:#1d2330"></span><input class="prop-input" value="#1D2330" readonly /></div>
+            <span class="prop-k">Terminal Me</span>
+            <select class="prop-sel"><option>Implicit (stick)</option><option>Me</option><option>CH₃</option></select>
+          </div>
+        </div>
+        <div class="sp-sec">
+          <div class="sp-sec-head">
+            <span class="sp-sec-title">Highlight &amp; Role <button class="info-i" type="button">i<span class="tip-pop">Override highlight color, opacity, or reaction role for this selection.</span></button></span>
+          </div>
+          <div class="prop-grid">
+            <span class="prop-k">Highlight</span>
+            <div class="prop-v"><span class="prop-swatch"></span><input class="prop-input" value="Soft · 18%" readonly /></div>
+            <span class="prop-k">Reaction Role</span>
+            <select class="prop-sel"><option>Product</option><option>Reactant</option><option>Reagent</option><option>Catalyst</option></select>
+            <span class="prop-k">Compound #</span>
+            <input class="prop-input" value="2" readonly />
+          </div>
+        </div>
+      `;
+    } else if (state.sideTab === 'analysis') {
+      bodyHtml = `
+        <div class="sp-sec">
+          <div class="sp-sec-head">
+            <span class="sp-sec-title">Live Analysis <button class="info-i" type="button">i<span class="tip-pop">Moved from the ribbon body to the Side Panel so the ribbon stays verb-only and the Side Panel owns live values.</span></button></span>
+            <span class="sp-sub">Aspirin (2)</span>
+          </div>
+          <div class="val-row"><span class="prop-k">Formula</span><span class="val-num">C₉H₈O₄</span></div>
+          <div class="val-row"><span class="prop-k">Exact Mass</span><span class="val-num">180.0423</span></div>
+          <div class="val-row"><span class="prop-k">Mol. Weight</span><span class="val-num">180.16</span></div>
+          <div class="val-row"><span class="prop-k">m/z [M+H]⁺</span><span class="val-num">181.0495</span></div>
+          <div class="val-row"><span class="prop-k">m/z [M+Na]⁺</span><span class="val-num">203.0315</span></div>
+          <div class="val-row"><span class="prop-k">Elemental</span><span class="val-num" style="font-size:10.5px">C 60.00, H 4.48, O 35.52%</span></div>
+        </div>
+      `;
+    } else if (state.sideTab === 'layers') {
+      bodyHtml = `
+        <div class="sp-sec">
+          <div class="sp-sec-head"><span class="sp-sec-title">Objects on Page 1</span></div>
+          <div class="val-row"><span>Aspirin (2)</span><span class="sp-sub">Selected</span></div>
+          <div class="val-row"><span>Salicylic acid (1)</span><span class="prop-k">Structure</span></div>
+          <div class="val-row"><span>Reaction Arrow 1</span><span class="prop-k">Arrow</span></div>
+          <div class="val-row"><span>Stoichiometry Table</span><span class="prop-k">Table</span></div>
+          <div class="val-row"><span>Scheme 1 Caption</span><span class="prop-k">Text</span></div>
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div class="sp-sec">
+          <div class="sp-sec-head"><span class="sp-sec-title">Chemistry Warnings</span><span class="sp-sub">1 issue</span></div>
+          <div class="warn-item"><span class="warn-sq"></span><span>Sample check: C has 5 bonds (max 4)</span></div>
+        </div>
+      `;
+    }
+
+    return `
+      <aside class="side-panel" aria-label="Side Panel">
+        <div class="sp-header">
+          <div class="sp-tabs">
+            <button class="sp-tab ${state.sideTab === 'style' ? 'active' : ''}" data-sp-tab="style" type="button">Style</button>
+            <button class="sp-tab ${state.sideTab === 'analysis' ? 'active' : ''}" data-sp-tab="analysis" type="button">Analysis</button>
+            <button class="sp-tab ${state.sideTab === 'layers' ? 'active' : ''}" data-sp-tab="layers" type="button">Layers</button>
+            <button class="sp-tab ${state.sideTab === 'warnings' ? 'active' : ''}" data-sp-tab="warnings" type="button">Warn (1)</button>
+          </div>
+          <button class="tb-hbtn" id="collapse-side-btn" type="button" title="Collapse Side Panel to edge strip">${I.collapseR}</button>
+        </div>
+        <div class="sp-body">${bodyHtml}</div>
+      </aside>
+    `;
+  }
+
+  // ---- Full-Window File View (Backstage, Decided #8) ----
+  function renderFileView() {
+    const items = [
+      { id: 'new', label: 'New', icon: I.file },
+      { id: 'open', label: 'Open', icon: I.folder },
+      { id: 'save', label: 'Save', icon: I.file },
+      { id: 'save-as', label: 'Save As', icon: I.copy },
+      { id: 'export', label: 'Export', icon: I.export },
+      { id: 'print', label: 'Print', icon: I.print },
+      { id: 'share', label: 'Share', icon: I.share },
+      { id: 'settings', label: 'Settings', icon: I.gear },
+    ];
+    const isWeb = state.viewport === 'web';
+    let pane = '';
+    const sec = state.fileSection;
+
+    if (sec === 'new') {
+      pane = `
+        <div class="fv-head"><h2 class="fv-title">New</h2><span style="font-size:11.5px;color:var(--muted)">${isWeb ? 'Web app · saves to browser or local file' : 'Desktop app · all file types ready'}</span></div>
+        <div class="fv-grid">
+          <button class="fv-card" type="button"><span class="fv-card-title">Blank canvas</span><span class="fv-card-sub">Chemical structures &amp; schemes (.cdxml)</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Blank document</span><span class="fv-card-sub">Manuscript &amp; SI text (.docx)</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Blank presentation</span><span class="fv-card-sub">Group meeting slides (.pptx)</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Blank spreadsheet</span><span class="fv-card-sub">Stoichiometry &amp; data (.xlsx)</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Blank design</span><span class="fv-card-sub">Graphical abstracts &amp; figures</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">SI Project</span><span class="fv-card-sub">Supporting Information bundle (.chemsi)</span></button>
+        </div>
+        <div style="font-size:11.5px;font-weight:600;color:var(--muted);margin-top:4px">Starter Templates</div>
+        <div class="fv-grid">
+          <button class="fv-card" type="button"><span class="fv-card-title">Catalytic Cycle</span><span class="fv-card-sub">4-step textbook cycle with labels</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Reaction Scheme + Table</span><span class="fv-card-sub">Scheme with stoichiometry block</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Energy Diagram</span><span class="fv-card-sub">ΔG‡ profile with TS brackets</span></button>
+        </div>
+      `;
+    } else if (sec === 'open') {
+      pane = `
+        <div class="fv-head"><h2 class="fv-title">Open</h2><button class="btn-primary" type="button">${isWeb ? 'Choose File…' : 'Browse Computer…'}</button></div>
+        <div style="font-size:11.5px;font-weight:600;color:var(--muted)">Recent Files</div>
+        <div class="fv-list">
+          <div class="fv-row"><span><b>aspirin-synthesis.cdxml</b> · Canvas</span><span style="color:var(--muted)">Example Lab · Just now</span></div>
+          <div class="fv-row"><span><b>suzuki-coupling.cdxml</b> · Canvas</span><span style="color:var(--muted)">Example Lab · Yesterday</span></div>
+          <div class="fv-row"><span><b>fischer-esterification.pptx</b> · Presentation</span><span style="color:var(--muted)">Example Lab · 2 days ago</span></div>
+          <div class="fv-row"><span><b>reaction-screening.xlsx</b> · Spreadsheet</span><span style="color:var(--muted)">Example Lab · Last week</span></div>
+        </div>
+      `;
+    } else if (sec === 'save') {
+      pane = `
+        <div class="fv-head"><h2 class="fv-title">Save</h2><button class="btn-primary" type="button">${isWeb ? 'Download Saved Copy' : 'Save Now (Ctrl+S)'}</button></div>
+        <div class="fv-list">
+          <div class="fv-row"><span><b>AutoSave</b> · Saves recovery snapshots every 60 s</span><label><input type="checkbox" checked /> On</label></div>
+          <div class="fv-row"><span><b>Version History</b> · 4 local snapshots for aspirin-synthesis.cdxml</span><button class="btn-secondary" type="button">Restore Snapshot…</button></div>
+        </div>
+      `;
+    } else if (sec === 'save-as') {
+      pane = `
+        <div class="fv-head"><h2 class="fv-title">Save As</h2><span style="font-size:11.5px;color:var(--muted)">Choose format</span></div>
+        <div class="fv-grid">
+          <button class="fv-card" type="button"><span class="fv-card-title">CDXML Drawing (.cdxml)</span><span class="fv-card-sub">Full lossless round-trip format</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Binary CDX (.cdx)</span><span class="fv-card-sub">Compact binary drawing format</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Molfile / SDF (.mol, .sdf)</span><span class="fv-card-sub">Standard connection table</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Workspace (.cw)</span><span class="fv-card-sub">All open tabs in one bundle</span></button>
+        </div>
+      `;
+    } else if (sec === 'export') {
+      pane = `
+        <div class="fv-head"><h2 class="fv-title">Export</h2><span style="font-size:11.5px;color:var(--muted)">Publication-ready output</span></div>
+        <div class="fv-grid">
+          <button class="fv-card" type="button"><span class="fv-card-title">SVG Vector (.svg)</span><span class="fv-card-sub">Crisp scalable paths for manuscripts</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">PNG Image (.png)</span><span class="fv-card-sub">300 or 600 DPI, transparent or white</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">PDF Document (.pdf)</span><span class="fv-card-sub">Embedded vector drawing</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">SMILES / InChI</span><span class="fv-card-sub">Copy or save text identifiers</span></button>
+        </div>
+      `;
+    } else if (sec === 'print') {
+      pane = `
+        <div class="fv-head"><h2 class="fv-title">Print</h2><button class="btn-primary" type="button">Print Page…</button></div>
+        <div class="fv-list">
+          <div class="fv-row"><span>Scale</span><span>100% (Actual size)</span></div>
+          <div class="fv-row"><span>Orientation</span><span>Landscape · Letter (8.5 × 11 in)</span></div>
+          <div class="fv-row"><span>Page Grid</span><span>Hidden in print</span></div>
+        </div>
+      `;
+    } else if (sec === 'share') {
+      pane = `
+        <div class="fv-head"><h2 class="fv-title">Share</h2><span style="font-size:11.5px;color:var(--muted)">Zero telemetry · local-first</span></div>
+        <div class="fv-grid">
+          <button class="fv-card" type="button"><span class="fv-card-title">Copy Editable Drawing</span><span class="fv-card-sub">Places CDX + PNG on clipboard</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Export Settings Bundle</span><span class="fv-card-sub">Share styles, toolboxes &amp; shortcuts</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Send Feedback…</span><span class="fv-card-sub">Report a bug or suggest a feature</span></button>
+        </div>
+      `;
+    } else {
+      pane = `
+        <div class="fv-head"><h2 class="fv-title">Settings</h2><button class="btn-primary" type="button">Open Full Settings Window…</button></div>
+        <div class="fv-grid">
+          <button class="fv-card" type="button"><span class="fv-card-title">Drawing Style</span><span class="fv-card-sub">Bond lengths, fonts, ACS/RSC defaults</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Theme &amp; Interface Size</span><span class="fv-card-sub">Light / Dark Gray, density, animations</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Keyboard Shortcuts</span><span class="fv-card-sub">ChemDraw-style hotkeys &amp; bindings</span></button>
+          <button class="fv-card" type="button"><span class="fv-card-title">Apps and System</span><span class="fv-card-sub">${isWeb ? 'Browser storage &amp; updates' : 'File types, Live Link, updates'}</span></button>
+        </div>
+      `;
+    }
+
+    return `
+      <nav class="fv-rail" aria-label="File">
+        <button class="fv-back" id="close-file-btn" type="button" title="Back to Canvas (Esc)">${I.back}</button>
+        ${items.map(it => `
+          <button class="fv-item ${state.fileSection === it.id ? 'active' : ''}" data-fv="${it.id}" type="button">
+            ${it.icon}<span>${it.label}</span>
+          </button>
+        `).join('')}
+        <div class="fv-rail-foot">
+          <button class="fv-item" type="button" style="height:28px;font-size:11.5px;color:var(--muted)">Help &amp; About</button>
+        </div>
+      </nav>
+      <div class="fv-pane">${pane}</div>
+    `;
+  }
+
+  // ---- Render Popups (Font Dialog Launcher, Format Favorites Popout, Right-Click Group Menu) ----
+  function renderPopups() {
+    let html = '';
+    if (state.favPopOpen) {
+      html += `
+        <div class="cw-pop" style="left:470px; top:142px; width:212px; padding:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11.5px;font-weight:600">
+            <span>Format Favorites</span>
+            <button class="tb-hbtn" id="close-fav-pop" type="button">×</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+            <button class="fv-card" style="padding:6px" type="button"><span style="font-weight:700;color:#0e7c93">Catalyst Teal</span><span class="fv-card-sub">Arial 10 · Bold</span></button>
+            <button class="fv-card" style="padding:6px" type="button"><span style="font-weight:700;color:#b45309">Key Step</span><span class="fv-card-sub">Amber highlight</span></button>
+            <button class="fv-card" style="padding:6px" type="button"><span style="font-style:italic">Conditions</span><span class="fv-card-sub">Arial 9 · Gray</span></button>
+            <button class="fv-card" style="padding:6px" type="button"><span style="font-weight:700">Compound #</span><span class="fv-card-sub">10 pt Bold</span></button>
+          </div>
+        </div>
+      `;
+    }
+    if (state.ctxMenu) {
+      html += `
+        <div class="cw-pop ctx-menu" style="left:${state.ctxMenu.x}px; top:${state.ctxMenu.y}px;">
+          <button class="ctx-item" data-float="${state.ctxMenu.groupId}" type="button"><span>Float "${state.ctxMenu.groupName}"</span><span>↗</span></button>
+          <button class="ctx-item" id="ctx-close" type="button"><span>Customize Group…</span></button>
+          <div class="ctx-sep"></div>
+          <button class="ctx-item" id="ctx-close2" type="button"><span>Collapse Ribbon</span></button>
+        </div>
+      `;
+    }
+    if (state.fontDialogOpen) {
+      html += `
+        <div class="modal-scrim" id="font-modal-scrim">
+          <div class="modal-card" role="dialog" aria-label="Font">
+            <div class="modal-head">
+              <span style="display:inline-flex;align-items:center;gap:6px">Font <button class="info-i tip-left" type="button">i<span class="tip-pop">Secondary text options moved off the Home ribbon to keep everyday essentials compact (Decided #6).</span></button></span>
+              <button class="tb-hbtn" id="close-font-dlg" type="button">×</button>
+            </div>
+            <div class="modal-body">
+              <div class="prop-grid">
+                <span class="prop-k">Font</span><select class="prop-sel"><option>Arial</option><option>Helvetica</option><option>IBM Plex Sans</option></select>
+                <span class="prop-k">Size</span><input class="prop-input" value="10 pt" readonly />
+                <span class="prop-k">Left Indent</span><input class="prop-input" value="0 pt" readonly />
+                <span class="prop-k">Hanging Indent</span><input class="prop-input" value="0 pt" readonly />
+              </div>
+              <div style="border-top:1px solid var(--line);padding-top:8px;display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px">
+                <label><input type="checkbox" /> Strikethrough</label>
+                <label><input type="checkbox" checked /> Raise Charge Digits (Fe³⁺)</label>
+                <label><input type="checkbox" checked /> Stereo Italics (<i>R</i>, <i>S</i>, <i>E</i>, <i>Z</i>)</label>
+                <label><input type="checkbox" /> Formula Style</label>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn-secondary" id="cancel-font-dlg" type="button">Cancel</button>
+              <button class="btn-primary" id="ok-font-dlg" type="button">Apply</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    return html;
+  }
+
+  // ---- Scene Sub-bar Options & Notes ----
+  function renderSceneOptions() {
+    const bar = document.getElementById('scene-options');
+    if (state.scene === 'home') {
+      bar.innerHTML = `
+        <span>Try clicking <b>↗</b> on any group, right-clicking a group ▸ <b>Float</b>, clicking <b>⬊</b> on Font, or opening <b>Format Favorites ▾</b>.</span>
+      `;
+    } else if (state.scene === 'other-tabs') {
+      bar.innerHTML = `
+        <label>Tab Layout Option:
+          <select id="opt-tab-layout">
+            <option value="A" ${state.tabOption === 'A' ? 'selected' : ''}>Option A: 4 tabs (S83/S53, no contextual)</option>
+            <option value="B" ${state.tabOption === 'B' ? 'selected' : ''}>Option B: 5 tabs + contextual Table/Text (no Draw)</option>
+            <option value="C" ${state.tabOption === 'C' ? 'selected' : ''}>Option C: 6 tabs (adds Draw) + contextual Table/Text</option>
+          </select>
+        </label>
+        <label>Selection:
+          <select id="opt-selection">
+            <option value="molecule" ${state.selection === 'molecule' ? 'selected' : ''}>Molecule (Aspirin)</option>
+            <option value="text" ${state.selection === 'text' ? 'selected' : ''}>Caption / Typing Text</option>
+            <option value="table" ${state.selection === 'table' ? 'selected' : ''}>Stoichiometry Table</option>
+          </select>
+        </label>
+      `;
+    } else if (state.scene === 'floating') {
+      bar.innerHTML = `
+        <label>Floating Look (Open):
+          <select id="opt-float-look">
+            <option value="icon" ${state.floatLook === 'icon' ? 'selected' : ''}>Icon-only grid</option>
+            <option value="labeled" ${state.floatLook === 'labeled' ? 'selected' : ''}>Icon + compact labels</option>
+            <option value="hybrid" ${state.floatLook === 'hybrid' ? 'selected' : ''}>Hybrid (icon-only + per-box Aa toggle)</option>
+          </select>
+        </label>
+        <label>Grid Width:
+          <select id="opt-float-cols">
+            <option value="1" ${state.floatCols === 1 ? 'selected' : ''}>1 cell wide</option>
+            <option value="2" ${state.floatCols === 2 ? 'selected' : ''}>2 cells wide</option>
+            <option value="4" ${state.floatCols === 4 ? 'selected' : ''}>4 cells wide</option>
+          </select>
+        </label>
+      `;
+    } else if (state.scene === 'docked') {
+      bar.innerHTML = `<span>Click any docked toolbox's <b>◂</b> or vertical strip on the left edge to expand/collapse live. Zero white left strip!</span>`;
+    } else if (state.scene === 'side-panel') {
+      bar.innerHTML = `
+        <button class="scene-tab ${state.sideExpanded ? 'active' : ''}" id="sp-mode-exp" type="button">Expanded Panel</button>
+        <button class="scene-tab ${!state.sideExpanded ? 'active' : ''}" id="sp-mode-col" type="button">Collapsed Vertical Rail</button>
+      `;
+    } else if (state.scene === 'file-view') {
+      bar.innerHTML = `<span>Switch between <b>Desktop 1240×700</b>, <b>Compact 1024×700</b>, and <b>Web 1024×700</b> above to verify zero overflow.</span>`;
+    }
+  }
+
+  function renderNotes() {
+    const notesByScene = {
+      home: [
+        '<span class="note-tag">DECIDED #6</span><strong>Slimmed Home Tab:</strong> Large Paste + stacked Cut/Copy/Format Painter; narrow Font &amp; Size + Clear Formatting; B/I/U/x₂/x²/Formula/Color; no A⁺/A⁻ buttons (shortcuts kept).',
+        '<span class="note-tag">DECIDED #6</span><strong>Moved Off Home:</strong> Strikethrough, Raise Charge Digits, Stereo Italics, and Indents live in the <b>⬊ Font dialog launcher</b>; Link moved to Insert; smaller Format Favorites popout.',
+        '<span class="note-tag">DECIDED #1 &amp; #2</span><strong>Float Any Group:</strong> Every ribbon group has a <b>↗</b> pop-out icon and right-click ▸ Float, collapsing to a slim recall chip. Drawing Tools always floats with zero stray left white strip.',
+      ],
+      'other-tabs': [
+        '<span class="note-tag open">OPEN OPTION</span><strong>Tab Layout Options A / B / C:</strong> Compare current 4-tab S83/S53 (Option A) against 5-tab + contextual Table/Text (Option B) and 6-tab with Draw (Option C).',
+        '<span class="note-tag">DEDUPE</span><strong>Text Formatting Dedupe:</strong> Switch Selection to <b>Caption / Typing Text</b> while on Chemistry/Insert to see the compact inline mini-bar appear only when Home/Font is not visible.',
+        '<span class="note-tag">DECIDED #7</span><strong>Verbs vs Values:</strong> The 3-line Analysis readout moved off the ribbon into the Side Panel; Lab Calculator &amp; Warnings stay compact at the right of the tab row (S89/S56).',
+      ],
+      floating: [
+        '<span class="note-tag">DECIDED #3</span><strong>Floating = Full Set:</strong> Floating Home ▸ Font expands to all 14 commands (including Strikethrough, Raise Charge Digits, Stereo Italics, Symbols, Indents), retiring the separate Text Formatting toolbox.',
+        '<span class="note-tag">DECIDED #4</span><strong>Grid-Cell Sizing:</strong> Standard widths of <b>1, 2, or 4 cells</b> (Drawing Tools stays 2×12 per S48); max 24 cells per toolbox before oversized groups split cleanly (shown on Structure).',
+        '<span class="note-tag open">OPEN OPTION</span><strong>Labels vs Icon-Only:</strong> Switch between Icon-only grid, Icon + compact labels, and Hybrid (icon-only default with per-toolbox <b>Aa</b> toggle in the title bar).',
+      ],
+      docked: [
+        '<span class="note-tag">DECIDED #5</span><strong>Flush Edge Overlays:</strong> Docked toolboxes sit flush against the window edge with <b>0 px outer padding</b> and overlay the canvas (no canvas resize jump).',
+        '<span class="note-tag">FIXED</span><strong>No Stray White Strip:</strong> Removing <code>#dock-left</code>\'s 6 px padding, panel fill, and right border eliminates the white vertical gutter beside the Drawing toolbox.',
+        '<span class="note-tag">DECIDED #5</span><strong>Vertical Title Strips:</strong> Clicking <b>◂</b> collapses any docked toolbox to a 24 px edge strip with a rotated vertical title; clicking the strip restores it.',
+      ],
+      'side-panel': [
+        '<span class="note-tag">DECIDED #7</span><strong>Unified Side Panel:</strong> Style pane is now the primary tab alongside Analysis, Layers, and Warnings. All controls represent live selection <b>values</b>, never ribbon verbs.',
+        '<span class="note-tag">DECIDED #7</span><strong>Right-Edge Vertical Rail:</strong> Collapsing the Side Panel leaves a flush 24 px vertical rail with clickable section tabs (Style, Analysis, Layers, Warnings) to open straight to any section.',
+        '<span class="note-tag">S61</span><strong>"i" Info Tooltips:</strong> Helper text sits behind 10 px "i" badges beside section headers — zero wasted vertical height.',
+      ],
+      'file-view': [
+        '<span class="note-tag">DECIDED #8</span><strong>Single-Column File View:</strong> Strictly New, Open, Save, Save As, Export, Print, Share, Settings (with Back arrow at top and compact Help &amp; About at bottom), options on the right.',
+        '<span class="note-tag">DECIDED #8</span><strong>Zero Overflow on Compact &amp; Web:</strong> Tested at 1024×700 Desktop and Web viewports — responsive auto-fill option cards and clean internal scroll, zero clipped rows.',
+      ],
+    };
+    document.getElementById('deck-notes').innerHTML = (notesByScene[state.scene] || []).map(n => `<div class="note-card">${n}</div>`).join('');
+  }
+
+  // ---- Master Render ----
+  function render() {
+    const app = document.getElementById('cw-app');
+    app.dataset.cwTheme = state.theme;
+    app.classList.toggle('compact-vp', state.viewport !== 'desktop');
+
+    // Platform chrome (Desktop window buttons vs Web badge)
+    const chrome = document.getElementById('platform-chrome');
+    if (state.viewport === 'web') {
+      chrome.innerHTML = '<span class="web-pill">Web Version</span>';
+    } else {
+      chrome.innerHTML = '<button class="win-btn" type="button" title="Minimize">─</button><button class="win-btn" type="button" title="Maximize">□</button><button class="win-btn" type="button" title="Close">×</button>';
+    }
+
+    // Tabs
+    const { base, ctx } = getTabsForOption();
+    const allTabs = [...base, ...ctx];
+    if (!allTabs.some(t => t.id === state.activeTab)) state.activeTab = 'home';
+
+    const tabsEl = document.getElementById('rb-tabs');
+    tabsEl.innerHTML =
+      base.map(t => `<button class="rb-tab ${state.activeTab === t.id ? 'active' : ''}" data-rb-tab="${t.id}" type="button">${t.label}</button>`).join('') +
+      (ctx.length ? `<div class="rb-ctx-wrap">${ctx.map(t => `<button class="rb-tab ctx ${state.activeTab === t.id ? 'active' : ''}" data-rb-tab="${t.id}" type="button">${t.label}</button>`).join('')}</div>` : '');
+
+    // Ribbon body
+    document.getElementById('rb-body').innerHTML = renderRibbonBody();
+
+    // Selection visual + inline mini-bar (Text Formatting dedupe demo)
+    const selBox = document.getElementById('sel-box');
+    const miniBar = document.getElementById('inline-minibar');
+    if (state.selection === 'molecule') {
+      selBox.style.cssText = 'left:462px; top:112px; width:196px; height:180px;';
+      miniBar.classList.add('hidden');
+    } else if (state.selection === 'text') {
+      selBox.style.cssText = 'left:42px; top:34px; width:430px; height:30px;';
+      const showMini = state.activeTab !== 'home' && !state.floatedGroups.has('font');
+      miniBar.classList.toggle('hidden', !showMini);
+    } else {
+      selBox.style.cssText = 'left:84px; top:332px; width:528px; height:114px;';
+      miniBar.classList.add('hidden');
+    }
+
+    // Docked Left (Scene 4)
+    document.getElementById('dock-left').innerHTML = renderDockedLeft();
+
+    // Floating Layer
+    let floatHtml = '';
+    if (state.scene !== 'docked' && state.scene !== 'file-view') {
+      // Drawing tools always floating on left (zero white strip!)
+      floatHtml += renderDrawingToolbox(10, 10);
+    }
+    if (state.scene === 'floating') {
+      floatHtml += renderFloatedGroupBox('font', 96, 14);
+      floatHtml += renderFloatedGroupBox('structure', 392, 14);
+      floatHtml += renderFloatedGroupBox('arrange', 690, 14);
+    } else {
+      let fx = 96;
+      state.floatedGroups.forEach(gid => {
+        floatHtml += renderFloatedGroupBox(gid, fx, 14);
+        fx += 210;
+      });
+    }
+    document.getElementById('floating-layer').innerHTML = floatHtml;
+
+    // Side Panel
+    document.getElementById('side-panel-mount').innerHTML = renderSidePanel();
+
+    // File View
+    const fv = document.getElementById('file-view');
+    if (state.scene === 'file-view') {
+      fv.classList.remove('hidden');
+      fv.innerHTML = renderFileView();
+    } else {
+      fv.classList.add('hidden');
+      fv.innerHTML = '';
+    }
+
+    // Popups
+    document.getElementById('popup-layer').innerHTML = renderPopups();
+
+    // Controls & Notes
+    renderSceneOptions();
+    renderNotes();
+
+    // Bind dynamic listeners
+    bindDynamicEvents();
+  }
+
+  function applySceneDefaults(scene) {
+    state.scene = scene;
+    state.fontDialogOpen = false;
+    state.favPopOpen = false;
+    state.ctxMenu = null;
+
+    if (scene === 'home') {
+      state.activeTab = 'home';
+      state.selection = 'molecule';
+      state.sideExpanded = true;
+      state.sideTab = 'style';
+      state.floatedGroups = new Set();
+    } else if (scene === 'other-tabs') {
+      state.activeTab = 'chemistry';
+      state.sideExpanded = true;
+      state.sideTab = 'analysis';
+      state.floatedGroups = new Set();
+    } else if (scene === 'floating') {
+      state.activeTab = 'home';
+      state.selection = 'molecule';
+      state.sideExpanded = false;
+      state.floatedGroups = new Set(['font']);
+    } else if (scene === 'docked') {
+      state.activeTab = 'home';
+      state.selection = 'molecule';
+      state.sideExpanded = false;
+      state.floatedGroups = new Set();
+    } else if (scene === 'side-panel') {
+      state.activeTab = 'home';
+      state.selection = 'molecule';
+      state.sideExpanded = true;
+      state.sideTab = 'style';
+      state.floatedGroups = new Set();
+    } else if (scene === 'file-view') {
+      state.fileSection = 'new';
+    }
+
+    document.querySelectorAll('.scene-tab').forEach(b => b.classList.toggle('active', b.dataset.scene === scene));
+    render();
+  }
+
+  function bindDynamicEvents() {
+    document.querySelectorAll('[data-rb-tab]').forEach(btn => {
+      btn.onclick = () => { state.activeTab = btn.dataset.rbTab; state.ctxMenu = null; state.favPopOpen = false; render(); };
+    });
+    document.querySelectorAll('[data-float]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const gid = btn.dataset.float;
+        if (GROUP_FULL_SETS[gid]) {
+          state.floatedGroups.add(gid);
+        } else {
+          state.floatedGroups.add('cleanup');
+        }
+        state.ctxMenu = null;
+        render();
+      };
+    });
+    document.querySelectorAll('[data-recall]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        state.floatedGroups.delete(btn.dataset.recall);
+        if (state.scene === 'floating' && state.floatedGroups.size === 0) state.floatedGroups.add('font');
+        render();
+      };
+    });
+    document.querySelectorAll('.rb-group[data-group]').forEach(grp => {
+      grp.oncontextmenu = (e) => {
+        e.preventDefault();
+        const rect = document.getElementById('cw-app').getBoundingClientRect();
+        state.ctxMenu = {
+          x: Math.min(rect.width - 185, Math.max(8, e.clientX - rect.left)),
+          y: Math.min(rect.height - 110, Math.max(36, e.clientY - rect.top)),
+          groupId: grp.dataset.group,
+          groupName: grp.dataset.groupName || grp.dataset.group,
+        };
+        render();
+      };
+    });
+    document.querySelectorAll('[data-launcher="font"]').forEach(btn => {
+      btn.onclick = () => { state.fontDialogOpen = true; render(); };
+    });
+    const favBtn = document.getElementById('fav-pop-trigger');
+    if (favBtn) favBtn.onclick = () => { state.favPopOpen = !state.favPopOpen; render(); };
+
+    document.querySelectorAll('[data-toggle-lbl]').forEach(btn => {
+      btn.onclick = () => {
+        const id = btn.dataset.toggleLbl;
+        state.toolboxLabelOverride[id] = !state.toolboxLabelOverride[id];
+        render();
+      };
+    });
+    document.querySelectorAll('[data-toggle-dock]').forEach(btn => {
+      btn.onclick = () => {
+        const k = btn.dataset.toggleDock;
+        state.dockedState[k] = state.dockedState[k] === 'collapsed' ? 'expanded' : 'collapsed';
+        render();
+      };
+    });
+    document.querySelectorAll('[data-sp-tab]').forEach(btn => {
+      btn.onclick = () => { state.sideTab = btn.dataset.spTab; render(); };
+    });
+    document.querySelectorAll('[data-open-side]').forEach(btn => {
+      btn.onclick = () => { state.sideTab = btn.dataset.openSide; state.sideExpanded = true; render(); };
+    });
+    const colSide = document.getElementById('collapse-side-btn');
+    if (colSide) colSide.onclick = () => { state.sideExpanded = false; render(); };
+
+    document.querySelectorAll('[data-fv]').forEach(btn => {
+      btn.onclick = () => { state.fileSection = btn.dataset.fv; render(); };
+    });
+    const closeFv = document.getElementById('close-file-btn');
+    if (closeFv) closeFv.onclick = () => applySceneDefaults('home');
+
+    const closeFav = document.getElementById('close-fav-pop');
+    if (closeFav) closeFav.onclick = () => { state.favPopOpen = false; render(); };
+
+    const closeFont = () => { state.fontDialogOpen = false; render(); };
+    ['close-font-dlg', 'cancel-font-dlg', 'ok-font-dlg'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.onclick = closeFont;
+    });
+    ['ctx-close', 'ctx-close2'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.onclick = () => { state.ctxMenu = null; render(); };
+    });
+
+    const optTab = document.getElementById('opt-tab-layout');
+    if (optTab) optTab.onchange = () => { state.tabOption = optTab.value; render(); };
+    const optSel = document.getElementById('opt-selection');
+    if (optSel) optSel.onchange = () => {
+      state.selection = optSel.value;
+      if (state.tabOption !== 'A') {
+        if (state.selection === 'table') state.activeTab = 'ctx-table';
+        else if (state.selection === 'text') state.activeTab = 'chemistry';
+      }
+      render();
+    };
+    const optLook = document.getElementById('opt-float-look');
+    if (optLook) optLook.onchange = () => { state.floatLook = optLook.value; render(); };
+    const optCols = document.getElementById('opt-float-cols');
+    if (optCols) optCols.onchange = () => { state.floatCols = Number(optCols.value); render(); };
+
+    const spExp = document.getElementById('sp-mode-exp');
+    if (spExp) spExp.onclick = () => { state.sideExpanded = true; render(); };
+    const spCol = document.getElementById('sp-mode-col');
+    if (spCol) spCol.onclick = () => { state.sideExpanded = false; render(); };
+
+    document.querySelectorAll('.info-i').forEach(btn => {
+      btn.onclick = (e) => { e.stopPropagation(); btn.classList.toggle('pinned'); };
+    });
+  }
+
+  // ---- Static Controls ----
+  document.getElementById('theme-light').onclick = () => {
+    state.theme = 'light';
+    document.getElementById('theme-light').classList.add('active');
+    document.getElementById('theme-dark').classList.remove('active');
+    render();
+  };
+  document.getElementById('theme-dark').onclick = () => {
+    state.theme = 'dark';
+    document.getElementById('theme-dark').classList.add('active');
+    document.getElementById('theme-light').classList.remove('active');
+    render();
+  };
+  ['desktop', 'compact', 'web'].forEach(vp => {
+    document.getElementById('vp-' + vp).onclick = () => {
+      state.viewport = vp;
+      ['desktop', 'compact', 'web'].forEach(k => document.getElementById('vp-' + k).classList.toggle('active', k === vp));
+      render();
+    };
+  });
+  document.querySelectorAll('.scene-tab').forEach(btn => {
+    btn.onclick = () => applySceneDefaults(btn.dataset.scene);
+  });
+  document.getElementById('open-file-btn').onclick = () => applySceneDefaults('file-view');
+  document.getElementById('warn-chip').onclick = () => {
+    state.sideExpanded = true;
+    state.sideTab = 'warnings';
+    if (state.scene === 'file-view' || state.scene === 'floating') state.scene = 'side-panel';
+    render();
+  };
+  document.addEventListener('click', () => {
+    if (state.ctxMenu) { state.ctxMenu = null; render(); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (state.fontDialogOpen || state.favPopOpen || state.ctxMenu) {
+        state.fontDialogOpen = false; state.favPopOpen = false; state.ctxMenu = null; render();
+      } else if (state.scene === 'file-view') {
+        applySceneDefaults('home');
+      }
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
