@@ -7,11 +7,13 @@ import { openReview, pixelsPng, type FoundPicture } from './import-review';
 import { pickDrawings, type PagePreview } from './import-pick';
 import { canReadHere, cancelPack, downloadPack, localReader, packReady, readWithAi, PACK_MB, type ReadResult } from '../recognise/reader';
 import { checkRead, type Checked, type Engine } from '../recognise/check';
-import { cleanPhoto, shownPart, shrinkTo, type PictureCrop, type Pixels } from '../recognise/picture';
+import { cleanPhoto, shrinkTo, viewPixels, type PictureView, type Pixels } from '../recognise/picture';
 import { findDrawings, isProse, type Box } from '../recognise/find';
 import { aiName, aiReady, type AiPrefs } from '../ai/link';
 import { fromDataUrl, imageSize } from '../render/images';
 import { drawnPixels, isDrawnPicture } from './drawn-pixels';
+import { flipsFreely, type Shape } from '../model';
+import { shapeTurn } from '../objects';
 import type { DocStyle } from '../style';
 
 export interface ImportHost {
@@ -186,23 +188,32 @@ export async function importPdfDrawings(host: ImportHost, found: FoundPicture[],
   await review(host, how, picked.chosen, o);
 }
 
-/** A picture to read: a file's or the clipboard's, or a picture in the drawing with its crop. */
-export interface PictureFile { name: string; bytes: Uint8Array; mime: string; crop?: PictureCrop }
+/** A picture to read, with its crop and orientation when it comes from the drawing. */
+export interface PictureFile extends PictureView { name: string; bytes: Uint8Array; mime: string }
 
-/** The pictures selected in the drawing, each with the crop it is shown with. */
-export function selectedPictures(shapes: { src?: string; crop?: PictureCrop }[]): PictureFile[] {
-  const pics = shapes.filter((s): s is { src: string; crop?: PictureCrop } => !!s.src);
-  return pics.map((s, i) => ({ name: pics.length > 1 ? `Picture ${i + 1}` : 'Selected picture', ...fromDataUrl(s.src), ...(s.crop ? { crop: { ...s.crop } } : {}) }));
+/** The pictures selected in the drawing, each with its visible crop and orientation. */
+export function selectedPictures(shapes: Shape[]): PictureFile[] {
+  const pics = shapes.filter((s): s is Shape & { src: string } => s.kind === 'picture' && !!s.src);
+  return pics.map((s, i) => {
+    const flips = flipsFreely(s);
+    return {
+      name: pics.length > 1 ? `Picture ${i + 1}` : 'Selected picture',
+      ...fromDataUrl(s.src),
+      ...(s.crop ? { crop: { ...s.crop } } : {}),
+      rot: shapeTurn(s),
+      flipH: flips && s.flipH,
+      flipV: flips && s.flipV,
+    };
+  });
 }
 
 /**
- * A picture's pixels as it is shown: only the part its crop leaves, so nothing hidden by the crop
- * is read or sent to an AI model. Null when it can't be read as a picture, 'too large' when the
- * part shown is too large to make.
+ * Read only the pixels the crop leaves visible, with the flips and rotation applied.
+ * Null when it can't be read, 'too large' when the result is too large to make.
  */
 export async function picturePixels(p: PictureFile, decode: (bytes: Uint8Array, mime: string) => Promise<Pixels | null> = decodePicture): Promise<Pixels | 'too large' | null> {
   const px = await decode(p.bytes, p.mime);
-  return px && (shownPart(px, p.crop) ?? 'too large');
+  return px && (viewPixels(px, p) ?? 'too large');
 }
 
 /** File > Import > Import Structures from Picture (or Paste Picture as Structure): the pictures read, and the review screen. */

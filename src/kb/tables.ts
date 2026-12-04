@@ -142,7 +142,10 @@ export function cellNumbers(c: Cell): number[] {
   if (typeof c === 'number') return [c];
   // (a typographic minus, as the tables show negative values, counts as a minus; 9.8 × 10⁻¹¹ is one number)
   return [...c.matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*×\s*10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))?/g)]
-    .map((m) => Number(m[1].replace('−', '-')) * (m[2] ? 10 ** Number(plainRaised(m[2])) : 1));
+    .map((m) => {
+      const mantissa = m[1].replace('−', '-');
+      return Number(m[2] ? `${mantissa}e${plainRaised(m[2])}` : mantissa);
+    });
 }
 
 /** Raised digits and signs (⁻¹¹) as plain ones (-11). */
