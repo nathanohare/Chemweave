@@ -76,7 +76,7 @@ import type { Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
-import { allWarnings, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ID_KEY, ION_LABEL_KEY, printedIonLabel, type SiWarning } from '../si/checks';
+import { allWarnings, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
@@ -4107,7 +4107,8 @@ export class SiMode {
     this.paintReports(c);
     // M is: only for a structure in pieces (a salt)
     const sel = calc.parentElement?.querySelector<HTMLSelectElement>('.si-species select');
-    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '' }); } catch { return null; } })();
+    // (with the adduct: [M−Br]+ makes the automatic M the whole salt as drawn)
+    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '', adduct: value.adduct ?? '' }); } catch { return null; } })();
     if (sel) {
       const cell = sel.closest<HTMLElement>('.si-species')!;
       cell.hidden = !auto?.choices;
@@ -4158,6 +4159,19 @@ export class SiMode {
     }
     const label = printedIonLabel(p.settings, facts, value);
     if (label.trim() !== adduct.trim()) calc.append(`; printed as ${adductDisplay(label)}`);
+    // a salt drawn with its counter-ion, still on [M+H]+: offer the adduct that names it ([M−Br]⁺), never set by itself
+    const salt = !sp.manual && (sp.key === '' || sp.key === 'whole') && adduct.trim() === '[M+H]+' && !p.readOnly ? suggestedSaltAdduct(facts) : null;
+    if (salt) {
+      const use = el('button', 'si-link', `Use ${adductDisplay(salt)}`);
+      use.title = `A salt drawn with its counter-ion is usually reported as ${adductDisplay(salt)}: M is then the whole salt as drawn, which loses that counter-ion.`;
+      use.addEventListener('click', () => void this.act(async () => {
+        await p.setPart(c, 'hrms', 'adduct', salt);
+        const box = calc.parentElement?.querySelector<HTMLInputElement>('input[aria-label="HRMS Adduct"]');
+        if (box) box.value = salt;
+        if (await this.syncFound(c)) await p.saveCompound(c);
+      }, false, c));
+      calc.append(' ', use);
+    }
     const shownPeaks = r.peaks.filter((x) => x.abundance >= 5).slice(0, 6);
     addInfo(calc, `Isotope pattern (m/z): ${shownPeaks.map((x) => `${x.mz.toFixed(4)} (${x.abundance.toFixed(1)}%)`).join(', ')}`);
   }

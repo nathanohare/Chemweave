@@ -10,12 +10,12 @@
 // generated text exactly as typed.
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
-import { eeWithUnit, fieldDef, partText, type FieldDef } from './fields';
+import { eeWithUnit, fieldDef, hrmsFormulaStyle, partText, type FieldDef } from './fields';
 import { fieldKeys, fieldsOf, valuesOf, compoundName, type Json, type SiCompound, type SiProject } from './project';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, printedIonLabel } from './checks';
-import { ChemError, type MolFacts } from './chem';
+import { ChemError, parseAdduct, type MolFacts } from './chem';
 import { nameRuns } from './chem-names';
-import { R, but, chargeRuns, formatChemistry, formatNmr, formulaRuns, plain, type Leave } from './format';
+import { R, but, chargeRuns, formatChemistry, formatNmr, formulaRuns, ionFormulaRuns, plain, type Leave } from './format';
 import { DEFAULT_GP_SENTENCE, autoValues, fillSentence, purificationSentence, usesPurification } from './procedures';
 import { compoundSrc, tag } from './source-map';
 import { after } from '../regex-behind';
@@ -154,7 +154,8 @@ export function hrmsSentence(p: SiProject, c: SiCompound, facts: MolFacts | null
   }
   if (result) {
     const peak = result.matched && !outOfTolerance(result) ? result.matched : monoisotopic(result);
-    runs = [...runs, R(' calcd for '), ...formulaRuns(peak.formula), R(` ${peak.mz.toFixed(4)}`)];
+    // (C12H12N, C12H12N⁺ or [C12H12N]⁺, as Project Settings ▸ Output ▸ HRMS formula says)
+    runs = [...runs, R(' calcd for '), ...ionFormulaRuns(peak.formula, parseAdduct(result.adduct), hrmsFormulaStyle(p.settings)), R(` ${peak.mz.toFixed(4)}`)];
     if (found !== null) runs.push(R('; found '), R(found.toFixed(4), { src: at('found') }));
   } else if (found !== null) runs.push(R(' found '), R(found.toFixed(4), { src: at('found') }));
   else return [];
