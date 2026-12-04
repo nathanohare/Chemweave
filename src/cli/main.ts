@@ -154,9 +154,11 @@ async function info(inputs: string[], o: Opts): Promise<number> {
       // (--smiles and --name say it is not a file, even when a file has that name)
       const typed = o.smiles || o.name;
       if (!typed && await exists(x)) {
-        const { drawings, unread } = await readDrawings(x, new Uint8Array(await readFile(x)));
+        const { drawings, unread, notes } = await readDrawings(x, new Uint8Array(await readFile(x)));
         const left = unreadNote(x, unread);
         if (left) { log(left); problems++; }
+        // (what a Word or PowerPoint reader noted about the file's own text is shown, not a failure)
+        for (const n of notes ?? []) log(`Note: ${n}`);
         for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
       } else if (!typed && IN_EXTENSIONS.includes(ext)) {
         // (text ending in a file extension Chemweave reads was meant as a file)

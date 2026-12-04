@@ -134,11 +134,13 @@ export const indexGiven = (args: Args, key = 'index') => args[key] !== undefined
  * One record of a file by its index (`key`, "index" unless named otherwise), or why there is none
  * (the index is past the end, its record could not be read, or it is an empty slide).
  */
-export async function recordAt(path: string, args: Args, key = 'index'): Promise<{ d: Drawing; i: number; total: number }> {
+export async function recordAt(path: string, args: Args, key = 'index'): Promise<{ d: Drawing; i: number; total: number; notes: string[] }> {
   const i = indexArg(args, key);
-  const { drawings, unread, total, empty } = await readDrawings(path, await readInput(path), { offset: i, limit: 1 });
+  const { drawings, unread, total, empty, notes } = await readDrawings(path, await readInput(path), { offset: i, limit: 1 });
   const d = drawings[0];
-  if (d) return { d, i, total };
+  // (with what the reader noted: what was left out of the drawing, and a Word or PowerPoint reader's notes)
+  const left = unreadNote(path, { count: 0, which: [], ...(unread.partial ? { partial: unread.partial } : {}) });
+  if (d) return { d, i, total, notes: [...(left ? [left] : []), ...(notes ?? [])] };
   if (empty?.includes(i)) throw new Error(`${path}: slide ${i + 1} (record ${i}) is empty.`);
   if (i < total) throw new Error(unreadNote(path, unread) || `${path}: record ${i} could not be read.`);
   throw new Error(total === 1 ? `${path} holds one drawing: leave "${key}" out, or give 0.` : total ? `${path} holds ${total} drawings: "${key}" goes from 0 to ${total - 1}.` : `${path} has nothing to show.`);

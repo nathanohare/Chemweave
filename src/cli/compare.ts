@@ -14,10 +14,9 @@ import { flagsByAtom } from '../chem/chiral-flag';
 import { chartTitles } from '../render/chart-draw';
 import { titleRunsOf, type ChartAxis } from '../sheet/chart';
 import { withHeadlessMeasure } from './figures';
-import { figureKind } from './figure-kind';
+import { figureAtoms, figureKind, structureSets } from './figure-kind';
 import { structures, type Drawing, type StructureInfo } from './ops';
 import { installDom } from './engine';
-import { frameMembers } from '../editor/frames';
 
 type Box = { x1: number; y1: number; x2: number; y2: number };
 
@@ -110,18 +109,38 @@ function figureDetails(s: Shape): Record<string, unknown> {
       titleFormat: runLook(titleRunsOf(c.title, c.titleRuns) ?? undefined), titleSize: c.titleSize,
       xAxis: axisDetails(c.x), yAxis: axisDetails(c.y, true), y2Axis: axisDetails(c.y2),
       legend: c.legend, stacked: !!c.stacked, palette: c.palette, background: col(c.background), border: c.border !== false,
+      font: c.font, fontSize: c.fontSize, alt: c.alt,
+      series: c.series.map((x) => ({
+        name: x.name, x: x.x, y: x.y, color: col(x.color), marker: x.marker, markerSize: x.markerSize, line: x.line,
+        smooth: !!x.smooth, dash: x.dash, lineWidth: x.lineWidth, labels: !!x.labels, errors: x.errors,
+        ...(x.fit ? { fit: { kind: x.fit.kind, showEq: !!x.fit.showEq, showR2: !!x.fit.showR2, intercept: x.fit.intercept, color: col(x.fit.color) } } : {}),
+      })),
     };
   }
   if (s.math) return { tex: s.math.tex };
   return {};
 }
 
-const arrowDirection = (a: Arrow) => Math.atan2(a.head.y - a.tail.y, a.head.x - a.tail.x) * 180 / Math.PI;
+/** An arrow that looks the same drawn the other way round: a line with no head, the same head at both ends, or an equilibrium arrow. */
+const twoWay = (a: Pick<Arrow, 'headStyle' | 'tailStyle' | 'equilibrium'>) => !!a.equilibrium || a.headStyle === a.tailStyle;
+/** Only the arrow's tail end has a head: it points that way. */
+const pointsBack = (a: Arrow) => !twoWay(a) && a.headStyle === 'none';
 
-/** An arrow's look: its heads, line and kind (curved, equilibrium, no-go…). */
+/**
+ * The way an arrow points, in degrees: toward its head (toward its tail when only that end has
+ * one). An arrow that looks the same either way round has no way it points: its line's angle, 0 to 180.
+ */
+const arrowDirection = (a: Arrow) => {
+  const [from, to] = pointsBack(a) ? [a.head, a.tail] : [a.tail, a.head];
+  const deg = Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
+  return twoWay(a) ? ((deg % 180) + 180) % 180 : deg;
+};
+
+/** An arrow's look: its heads (the one it points with as its head), line and kind (curved, equilibrium, no-go…). */
 function arrowDetails(a: Arrow): Record<string, unknown> {
+  const back = pointsBack(a);
   return {
-    head: a.headStyle, tail: a.tailStyle, headType: a.headType, line: a.line,
+    head: back ? a.tailStyle : a.headStyle, tail: back ? a.headStyle : a.tailStyle, headType: a.headType, line: a.line,
     ...(a.equilibrium ? { equilibrium: true } : {}), ...(a.noGo ? { noGo: a.noGoKind ?? 'cross' } : {}), ...(a.dipole ? { dipole: true } : {}),
     ...(a.sweep ? { curved: r2((a.sweep * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
   };
@@ -148,7 +167,7 @@ function shapeDetails(s: Shape): Record<string, unknown> {
 export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] = []): Promise<DrawnObject[]> {
   installDom();
   const out: Omit<DrawnObject, 'n'>[] = [];
-  const inFigure = { atoms: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+  const inFigure = { captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
   // (each structure's formula and SMILES first: the measuring below is done all at once)
   let facts: StructureInfo[] | null = null;
   if (chemistry && doc.atoms.size) {
@@ -164,8 +183,8 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
       if (!kind && !s.frame) continue;
       const f = s.frame;
       if (f) {
-        // (a frame keeps one atom of each whole structure it holds: frameMembers gives the rest)
-        for (const a of frameMembers(doc, f).atoms) inFigure.atoms.add(a);
+        // (a figure's own atoms are part of it; a structure inside a plain frame is still listed as a
+        // structure, numbered as info and set_stereo count them: structureSets)
         for (const c of f.captions) inFigure.captions.add(c);
         for (const a of f.arrows) inFigure.arrows.add(a);
         for (const x of f.shapes) inFigure.shapes.add(x);
@@ -174,7 +193,7 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
       const texts = f ? f.captions.map((c) => capText(doc, c)).filter(Boolean) : [];
       const arrows = !kind && f ? f.arrows.map((id) => doc.arrows.get(id))
         .filter((a): a is Arrow => !!a && (a.headStyle !== 'none' || a.tailStyle !== 'none'))
-        .map((a) => turned(arrowDirection(a)).rot ?? 0) : [];
+        .map((a) => turned(arrowDirection(a)).rot ?? 0).sort((x, y) => x - y) : [];
       const details = { ...(kind ? figureDetails(s) : {}), ...flipDetails(s), ...(arrows.length ? { arrowDirections: arrows } : {}) };
       out.push({
         kind: kind ?? 'frame', box: roundBox(shapeBox(s)), ...turned(s.rot),
@@ -184,11 +203,11 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
       });
     }
     // structures (atoms joined by bonds), outside figures
-    const allFrags = doc.fragments();
+    const inFigureAtoms = figureAtoms(doc);
     const atomOrder = new Map([...doc.atoms.keys()].map((id, i) => [id, i]));
     const flags = flagsByAtom(doc, doc.atoms.keys());
-    for (const [i, frag] of allFrags.entries()) {
-      const ids = [...frag].filter((id) => !doc.atoms.get(id)!.multi && !inFigure.atoms.has(id));
+    for (const [i, frag] of structureSets(doc).entries()) {
+      const ids = [...frag].filter((id) => !doc.atoms.get(id)!.multi && !inFigureAtoms.has(id));
       ids.sort((a, b) => atomOrder.get(a)! - atomOrder.get(b)!);
       if (!ids.length) continue;
       const atoms = ids.map((id) => doc.atoms.get(id)!);
@@ -280,7 +299,22 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const sizeOf = (b: Box) => ({ w: b.x2 - b.x1, h: b.y2 - b.y1 });
 const median = (xs: number[]) => { const v = [...xs].sort((p, q) => p - q); const k = v.length >> 1; return v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2; };
 const turnOf = (o: DrawnObject) => o.rot ?? 0;
-const turnBy = (a: DrawnObject, b: DrawnObject) => { const d = ((turnOf(b) - turnOf(a)) % 360 + 540) % 360 - 180; return r2(d); };
+/** An arrow listed as looking the same either way round (its direction is a line's angle, 0 to 180). */
+const twoWayArrow = (o: DrawnObject) => o.kind === 'arrow' && twoWay({ headStyle: o.details?.head as Arrow['headStyle'], tailStyle: o.details?.tail as Arrow['tailStyle'], equilibrium: o.details?.equilibrium === true });
+const turnBy = (a: DrawnObject, b: DrawnObject) => {
+  const half = twoWayArrow(a) && twoWayArrow(b);
+  const d = half ? ((turnOf(b) - turnOf(a)) % 180 + 270) % 180 - 90 : ((turnOf(b) - turnOf(a)) % 360 + 540) % 360 - 180;
+  return r2(d);
+};
+/**
+ * How far an object may turn and still be the same: for an arrow, as far as moving one end by the
+ * tolerance turns it (a short arrow turns further for the same move), and never less than half a degree.
+ */
+const turnLimit = (o: DrawnObject, tolerance: number) => {
+  if (o.kind !== 'arrow') return 0.5;
+  const { w, h } = sizeOf(o.box), length = Math.hypot(w, h);
+  return Math.max(0.5, length > 0 ? Math.atan2(tolerance, length) * 180 / Math.PI : 0);
+};
 
 interface MatchObject extends DrawnObject {
   matchText: string;
@@ -301,7 +335,7 @@ function unlike(o: MatchObject, p: MatchObject, tolerance: number): number {
   if (o.parts !== p.parts) n++;
   const a = sizeOf(o.box), b = sizeOf(p.box);
   if (Math.abs(a.w - b.w) > tolerance || Math.abs(a.h - b.h) > tolerance) n++;
-  if (Math.abs(turnBy(o, p)) > 0.5) n++;
+  if (Math.abs(turnBy(o, p)) > turnLimit(o, tolerance)) n++;
   return n;
 }
 
@@ -346,6 +380,30 @@ const pointBox = ({ x, y }: { x: number; y: number }): Box => ({ x1: x, y1: y, x
 type Pair = { i: number; j: number; d: number; u: number };
 const PAIRS_PER_OBJECT = 32;
 const pairOrder = (a: Pair, b: Pair) => Number(a.u !== 0) - Number(b.u !== 0) || a.d - b.d || a.u - b.u || a.i - b.i || a.j - b.j;
+
+/** Pairs, the first in pairOrder out first (a binary heap). */
+class PairHeap {
+  private h: Pair[] = [];
+  push(p: Pair): void {
+    const h = this.h;
+    let k = h.push(p) - 1;
+    while (k > 0) { const up = (k - 1) >> 1; if (pairOrder(h[k], h[up]) >= 0) break; [h[k], h[up]] = [h[up], h[k]]; k = up; }
+  }
+  pop(): Pair | undefined {
+    const h = this.h, top = h[0], last = h.pop();
+    if (!h.length || !last) return top;
+    h[0] = last;
+    for (let k = 0; ;) {
+      const l = 2 * k + 1, r = l + 1;
+      let m = k;
+      if (l < h.length && pairOrder(h[l], h[m]) < 0) m = l;
+      if (r < h.length && pairOrder(h[r], h[m]) < 0) m = r;
+      if (m === k) break;
+      [h[k], h[m]] = [h[m], h[k]]; k = m;
+    }
+    return top;
+  }
+}
 
 function pairObjects(a: MatchObject[], b: MatchObject[], tolerance: number, used: Set<number>): Map<number, number> {
   const pairOf = new Map<number, number>();
@@ -398,18 +456,22 @@ function pairObjects(a: MatchObject[], b: MatchObject[], tolerance: number, used
   pairs.sort(pairOrder);
   for (const p of pairs) if (!pairOf.has(p.i) && !used.has(p.j)) take(p.i, p.j);
   // Recover matches whose retained candidates were all taken: each object's best remaining pair, the
-  // best of them first (an exact match before a changed one), again for those whose pair went to another.
-  for (let left = clipped.filter((i) => !pairOf.has(i)); left.length; left = left.filter((i) => !pairOf.has(i))) {
-    const best: Pair[] = [];
-    for (const i of left) {
-      let b: Pair | undefined;
-      for (const p of candidates(i)) if (!b || pairOrder(p, b) < 0) b = p;
-      if (b) best.push(b);
-    }
-    if (!best.length) break;
-    best.sort(pairOrder);
-    // (stop at the first whose pair is gone: its next best may come before the rest)
-    for (const p of best) { if (used.has(p.j)) break; take(p.i, p.j); }
+  // best of them first (an exact match before a changed one). An object whose pair went to another
+  // looks again and goes back in its place in the order (its pair can only get worse as more are
+  // taken, so the best in the queue whose pair is still free is the best there is): each object
+  // looks again only when its pair is taken, so many objects alike in one place stay quick.
+  const bestOf = (i: number): Pair | undefined => {
+    let b: Pair | undefined;
+    for (const p of candidates(i)) if (!b || pairOrder(p, b) < 0) b = p;
+    return b;
+  };
+  const queue = new PairHeap();
+  for (const i of clipped) if (!pairOf.has(i)) { const b = bestOf(i); if (b) queue.push(b); }
+  for (let p = queue.pop(); p; p = queue.pop()) {
+    if (pairOf.has(p.i)) continue;
+    if (!used.has(p.j)) { take(p.i, p.j); continue; }
+    const again = bestOf(p.i);
+    if (again) queue.push(again);
   }
   return pairOf;
 }
@@ -435,7 +497,7 @@ function compareAt(a: MatchObject[], b: MatchObject[], tolerance: number, dx: nu
     const dw = (p.box.x2 - p.box.x1) - (o.box.x2 - o.box.x1), dh = (p.box.y2 - p.box.y1) - (o.box.y2 - o.box.y1);
     if (Math.abs(dw) > tolerance || Math.abs(dh) > tolerance) reasons.push(`resized by ${r2(dw)} × ${r2(dh)} pt`);
     const t = turnBy(o, p);
-    if (Math.abs(t) > 0.5) reasons.push(o.kind === 'arrow' ? `direction changed by ${t}°` : `turned by ${t}°`);
+    if (Math.abs(t) > turnLimit(o, tolerance)) reasons.push(o.kind === 'arrow' ? `direction changed by ${t}°` : `turned by ${t}°`);
     if (o.matchText !== p.matchText) reasons.push(`text "${o.matchText}" became "${p.matchText}"`);
     if (o.parts !== undefined && p.parts !== undefined && o.parts !== p.parts) reasons.push(`${o.parts} parts became ${p.parts}`);
     if (o.matchDetails !== p.matchDetails) for (const k of new Set([...Object.keys(o.details ?? {}), ...Object.keys(p.details ?? {})])) {

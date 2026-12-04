@@ -39,8 +39,7 @@ import type { ChartKind } from '../sheet/chart';
 import { newChartBox, sampleCells, type ChartBox } from '../sheet/chart-box';
 import { paintChartBox } from '../render/chart-box-paint';
 import { readStructureText } from './ops';
-import { figureKind, inFileOrder } from './figure-kind';
-import { frameMembers } from '../editor/frames';
+import { figureKind, inFileOrder, structureSets } from './figure-kind';
 export { figureKind };
 import { ask, installDom } from './engine';
 import { svgPng, checkColor } from './png';
@@ -444,7 +443,9 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
     ...(m.conformers[conf].energy !== null && m.conformers[conf].energy !== undefined ? { energy: m.conformers[conf].energy! - (m.conformers[0].energy ?? 0) } : {}),
     method: 'MMFF94s+',
     source: p.dihedral === undefined ? 'stable' : 'angle',
-    look: { ...structuredClone(NEWMAN_LOOK), ...(p.dihedral === undefined ? {} : { ideal: false, offset: 0 }) },
+    // (drawn at the angle asked, its back groups not fanned apart; under 8°, where the groups would sit
+    // on each other, they are fanned as the app fans an eclipsed projection)
+    look: { ...structuredClone(NEWMAN_LOOK), ...(p.dihedral === undefined ? {} : { ideal: false, offset: 0, ...(Math.abs(norm180(Number(p.dihedral))) >= 8 ? { fixed: true } : {}) }) },
     link: { atoms: ids, front, back, key: structureKey(doc, ids) },
     ...(centres ? { centres } : {}),
   };
@@ -686,10 +687,8 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
  * or drawn in: for a structure drawn from SMILES, the SMILES's), which set_stereo's atom numbers count in.
  */
 function structureAtoms(doc: Doc, index: number): number[] {
-  // (a figure's own atoms, such as a sawhorse projection's, are part of the figure, not a structure: as describe_objects lists them)
-  const inFigure = new Set<number>();
-  for (const s of doc.shapes.values()) if (s.frame && figureKind(s)) for (const id of frameMembers(doc, s.frame).atoms) inFigure.add(id);
-  const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi && !inFigure.has(id)));
+  // (numbered as info and describe_objects list them: a figure's own atoms are part of the figure, not a structure)
+  const frags = structureSets(doc);
   if (!frags.length) throw new Error('The drawing has no structure.');
   if (index < 0 || index >= frags.length) throw new Error(`The drawing has ${frags.length} structure${frags.length === 1 ? '' : 's'}: "structure" goes from 1 to ${frags.length}.`);
   return inFileOrder(doc, frags[index]);

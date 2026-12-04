@@ -84,7 +84,7 @@ const TOOLS: Tool[] = [
       const limit = typeof args.limit === 'number' && args.limit >= 1 ? Math.floor(args.limit) : READ_LIMIT;
       const offset = typeof args.offset === 'number' && args.offset >= 0 ? Math.floor(args.offset) : 0;
       // (only this page is read and described; "index" is each record's place in the whole file, so it doesn't change when one before it can't be read)
-      const { drawings, unread, total, empty } = await readDrawings(path, await readInput(path), { offset, limit });
+      const { drawings, unread, total, empty, notes } = await readDrawings(path, await readInput(path), { offset, limit });
       const shown = [];
       for (const d of drawings) shown.push({ index: d.index, ...(await describe(d)), text: captionTexts(d.doc) });
       const note = unreadNote(path, unread);
@@ -93,6 +93,7 @@ const TOOLS: Tool[] = [
         total,
         ...(offset + limit < total ? { more: `${total - offset - limit} more; ask again with "offset": ${offset + limit}` } : {}),
         ...(note ? { unread: note } : {}),
+        ...(notes?.length ? { notes } : {}),
         ...(empty?.length ? { empty: `empty slides (no drawing): index ${empty.join(', ')}` } : {}),
       }, null, 1);
     },

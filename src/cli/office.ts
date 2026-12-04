@@ -112,7 +112,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
   if (ext === 'pptx') {
     const { readPptx } = await import('../io/pptx-read');
     const r = readPptx(bytes);
-    warnings.push(...r.warnings);
+    for (const w of r.warnings) warnings.push(w);
     // (an empty slide keeps its place, as null, so each slide's index is its place in the file)
     const slides = r.slides.map((s, i) => {
       const c = s.contents;
@@ -132,7 +132,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
       return b ? { w: b.x2 - b.x1, h: b.y2 - b.y1 } : null;
     },
   });
-  warnings.push(...read);
+  for (const w of read) warnings.push(w);
   let k = 0;
   for (const o of Object.values(t.objects)) {
     if (o.kind === 'drawing') {

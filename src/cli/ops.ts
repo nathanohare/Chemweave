@@ -22,8 +22,7 @@ import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_OUT_FORMATS, isOffice, readOffice, writeOffice, type OfficeFormat } from './office';
-import { figuresIn, figureKind } from './figure-kind';
-import { frameMembers } from '../editor/frames';
+import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
@@ -131,7 +130,7 @@ export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'n
   let right: number | null = null;
   for (const [n, it] of inputs.entries()) {
     const read = await readStructureText(it.text, it.kind);
-    warnings.push(...read.warnings);
+    for (const w of read.warnings) warnings.push(w);
     const own = new Doc();
     own.bulk(() => { addRead(own, read); });
     each.push({ name: `${name} ${n + 1}`, doc: own, record: true });
@@ -223,7 +222,9 @@ export function sdRecords(text: string): { name: string; molblock: string; field
 
 /**
  * What could not be read from a file: how many structures, and which ("line 3", "record 2"), each with
- * why when known; and `partial`, what was left out of structures that were read (atoms with no coordinates).
+ * why when known; and `partial`, what was left out of structures that were read (atoms with no
+ * coordinates). What a PowerPoint or Word reader noted about the rest of the file (macros, a
+ * hidden-text run) is not here: readDrawings gives it as `notes`, which are not a failure.
  */
 export interface Unread { count: number; which: string[]; partial?: string[] }
 
@@ -234,13 +235,14 @@ export interface Unread { count: number; which: string[]; partial?: string[] }
  * are only counted, in `total`), so a big file is read a page at a time; each drawing's `index` is
  * its record's place in the whole file.
  */
-export async function readDrawings(file: string, bytes: Uint8Array, page?: { offset: number; limit: number }): Promise<{ drawings: Drawing[]; failed: number; unread: Unread; total: number; empty?: number[] }> {
+export async function readDrawings(file: string, bytes: Uint8Array, page?: { offset: number; limit: number }): Promise<{ drawings: Drawing[]; failed: number; unread: Unread; total: number; empty?: number[]; notes?: string[] }> {
   installDom();
   const ext = extensionOf(file), stem = stemOf(file);
   const text = () => new TextDecoder().decode(bytes);
   const drawings: Drawing[] = [];
   const which: string[] = [];
   const partial: string[] = [];
+  const notes: string[] = [];
   const inPage = (k: number) => !page || (k >= page.offset && k < page.offset + page.limit);
   let total = 1;
   const empty: number[] = [];
@@ -248,8 +250,10 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
     // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure; an empty slide keeps its place)
     const warnings: string[] = [];
     const all = await readOffice(file, bytes, stem, warnings);
-    // (what the Office reader could not keep, such as macros or a linked picture, as opening the file in the app says)
-    for (const w of new Set(warnings)) partial.push(w.replace(/\.$/, ''));
+    // (what the Office reader noted, such as macros or hidden text, as opening the file in the app says: notes,
+    // not unread drawings, since most are about the file's own text; at most 10, with how many more)
+    const seen = [...new Set(warnings)].map((w) => `${file}: ${w.replace(/\.$/, '')}`);
+    notes.push(...seen.slice(0, 10), ...(seen.length > 10 ? [`${file}: and ${seen.length - 10} more notes from reading it`] : []));
     total = all.length;
     for (const [i, d] of all.entries()) if (inPage(i)) { if (d) drawings.push({ ...d, index: i }); else empty.push(i); }
   }
@@ -305,7 +309,7 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     } else which.push('its structure');
   }
-  return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total, ...(empty.length ? { empty } : {}) };
+  return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total, ...(empty.length ? { empty } : {}), ...(notes.length ? { notes } : {}) };
 }
 
 /** "N structures could not be read: ...", for a message, and what was left out of the ones that were read; "" when all was read. */
@@ -315,7 +319,9 @@ export function unreadNote(file: string, u: Unread): string {
     const shown = u.which.slice(0, 10).map((w) => w.replace(/\.$/, '')).join('; ') + (u.count > 10 ? `; and ${u.count - 10} more` : '');
     out.push(`${file}: ${u.count} structure${u.count === 1 ? '' : 's'} could not be read and ${u.count === 1 ? 'was' : 'were'} left out (${shown}).`);
   }
-  for (const p of u.partial ?? []) out.push(`${file}: ${p}.`);
+  const partial = u.partial ?? [];
+  for (const p of partial.slice(0, 10)) out.push(`${file}: ${p}.`);
+  if (partial.length > 10) out.push(`${file}: and ${partial.length - 10} more left out.`);
   return out.join(' ');
 }
 
@@ -408,8 +414,7 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
  * as structures of their own although the figure is left out. The drawing itself is not changed.
  */
 function withoutFigureAtoms(d: Drawing): Drawing {
-  const drop = new Set<number>();
-  for (const s of d.doc.shapes.values()) if (s.frame && figureKind(s)) for (const id of frameMembers(d.doc, s.frame).atoms) drop.add(id);
+  const drop = figureAtoms(d.doc);
   if (!drop.size) return d;
   const doc = structureDoc(d.doc.contents(), d.doc.style);
   doc.bulk(() => { for (const id of drop) if (doc.atoms.has(id)) doc.removeAtom(id); });
@@ -464,10 +469,19 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
 /** Drawings in a format that holds many in one file (sdf, smi), or one drawing in any format. */
 export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   if (format === 'smi' || format === 'sdf') {
-    const w = format === 'smi' ? await smilesLines(drawings.flatMap((d) => d.each ?? [d])) : sdFile(drawings.flatMap((d) => d.each ?? [d]), !!o.v3000);
+    // (a figure's own atoms are left out, as writeDrawing leaves them out of one drawing's file)
+    const figs = new Map<string, number>();
+    const records = drawings.flatMap((d) => d.each ?? [d]).map((r) => {
+      const f = figuresIn(r.doc);
+      if (!f) return r;
+      for (const s of r.doc.shapes.values()) { const k = figureKind(s); if (k) figs.set(k, (figs.get(k) ?? 0) + 1); }
+      return withoutFigureAtoms(r);
+    });
+    const w = format === 'smi' ? await smilesLines(records) : sdFile(records, !!o.v3000);
+    const note = figs.size ? [`figure objects left out (${[...figs].map(([k, c]) => `${c} ${k}`).join(', ')}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [];
     // (nothing to write is said, not written as an empty file)
-    if (w.data === '') throw new Error(w.notes.join('; ') || 'no structure to write.');
-    return w;
+    if (w.data === '') throw new Error([...w.notes, ...note].join('; ') || 'no structure to write.');
+    return { ...w, notes: [...w.notes, ...note] };
   }
   if (drawings.length !== 1) throw new Error(`a ${format} file holds one drawing, not ${drawings.length}`);
   return writeDrawing(drawings[0], format, png, o);
@@ -500,7 +514,8 @@ const round = (x: number, places: number) => Number(x.toFixed(places));
 export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : d;
   const doc = drawing.doc;
-  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : doc.fragments();
+  // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
+  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : structureSets(doc);
   const out: StructureInfo[] = [];
   for (const ids of sets) {
     // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)

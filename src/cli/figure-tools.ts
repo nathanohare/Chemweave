@@ -37,8 +37,8 @@ export interface FigureTool {
  * SMILES file, a slide, a Word figure), with a note when the file holds several and none was asked for.
  */
 export async function readOne(path: string, args: Args = {}, key = 'index'): Promise<{ d: Drawing; notes: string[] }> {
-  const { d, total } = await recordAt(path, args, key);
-  return { d, notes: recordNote(path, total, indexGiven(args, key), key) };
+  const { d, total, notes } = await recordAt(path, args, key);
+  return { d, notes: [...notes, ...recordNote(path, total, indexGiven(args, key), key)] };
 }
 
 /** The drawing to work on: read from `input`, or a new empty one (named after the output). */

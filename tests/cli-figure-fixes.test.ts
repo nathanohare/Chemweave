@@ -12,9 +12,9 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { norm180 } from '../src/chem/newman';
-import { layoutNewman } from '../src/design/newman';
+import { layoutNewman, NEWMAN_LOOK } from '../src/design/newman';
 import { addFigure, setStereo } from '../src/cli/figures';
-import { writeDrawing, readDrawings } from '../src/cli/ops';
+import { writeAll, writeDrawing, readDrawings, structures } from '../src/cli/ops';
 import { FIGURE_TOOLS } from '../src/cli/figure-tools';
 import { defaultView } from '../src/design/xray';
 import { fromDataUrl } from '../src/render/images';
@@ -108,6 +108,17 @@ it('matches overlapping objects when their closest neighbors were already matche
   expect(compareObjects(objects, copy).summary.same).toBe(objects.length);
 });
 
+it('matches many stacked objects that all changed alike quickly', () => {
+  // 800 ovals in one place, each recolored: every object ties with every copy
+  const objects: DrawnObject[] = Array.from({ length: 800 }, (_, i) => ({ n: i + 1, kind: 'oval', box: { x1: 0, y1: 0, x2: 20, y2: 10 }, details: { color: 'red' } }));
+  const copy = objects.map((o) => ({ ...o, details: { color: 'blue' } }));
+  const t0 = performance.now();
+  const result = compareObjects(objects, copy);
+  expect(performance.now() - t0).toBeLessThan(5000);
+  expect(result.summary.changed).toBe(800);
+  expect(result.rows.every((r) => r.original?.n === r.copy?.n)).toBe(true);
+}, 60000);
+
 it.each(['newman', 'torsion'] as const)('rejects invalid bond selections for %s', async (type) => {
   const doc = new Doc();
   // Butane connectivity: PubChem CID 7843. The bond numbers are test inputs.
@@ -146,6 +157,21 @@ it.each(['newman', 'sawhorse'] as const)('uses the requested angle in a %s proje
     return Math.atan2(tip.x - from.x, from.y - tip.y) * 180 / Math.PI;
   };
   expect(norm180(angle(3) - angle(0))).toBeCloseTo(90, 2);
+  expect(data.look.fixed).toBe(true);
+}, 30000);
+
+it('fans the groups of a projection asked for at an eclipsed dihedral, as the app does', async () => {
+  // Butane connectivity: PubChem CID 7843. Coordinates are synthetic.
+  const point = (angle: number, z: number) => [-Math.sin(angle * Math.PI / 180), Math.cos(angle * Math.PI / 180), z];
+  const bond = (a: number, b: number) => ({ a, b, order: 1, aromatic: false });
+  vi.mocked(modelInWorker).mockResolvedValueOnce({
+    atoms: [6, 6, 6, 6, 1, 1, 1, 1].map((z) => ({ z, charge: 0 })),
+    bonds: [bond(0, 1), bond(1, 2), bond(2, 3), bond(1, 4), bond(1, 5), bond(2, 6), bond(2, 7)],
+    conformers: [{ xyz: [...point(0, -1), 0, 0, 0, 0, 0, 1, ...point(180, 2), ...point(120, -1), ...point(240, -1), ...point(60, 2), ...point(300, 2)], energy: null }],
+  });
+  const doc = new Doc();
+  const { id } = await addFigure(doc, 'newman', { smiles: 'CCCC', bond: [2, 3], dihedral: 0 });
+  expect(doc.shapes.get(id)!.newman!.look.fixed).toBeUndefined();
 }, 30000);
 
 it('converts named DNA markers and rejects incompatible marker units', async () => {
@@ -310,16 +336,43 @@ it('leaves a figure\'s own atoms out of a molfile', async () => {
   expect(doc.atoms.size).toBe(4);
 }, 30000);
 
-it('keeps a whole structure inside a frame out of the structure list, not only the atom the frame keeps', async () => {
+it('keeps a whole structure inside a figure out of the structure list, not only the atom the figure keeps', async () => {
   const doc = new Doc();
   doc.bulk(() => {
     const a = doc.addAtom(0, 0, 6), b = doc.addAtom(14, 0, 6), c = doc.addAtom(28, 0, 8);
     doc.addBond(a.id, b.id); doc.addBond(b.id, c.id);
-    doc.addShape({ kind: 'rect', x1: -5, y1: -5, x2: 33, y2: 5, frame: { atoms: [a.id], captions: [], arrows: [], shapes: [], padX: 2, padY: 2, fit: true } });
+    const data = { kind: 'sawhorse', front: [], back: [], turn: 0, conformer: 0, source: 'stable', look: {} };
+    doc.addShape({ kind: 'rect', x1: -5, y1: -5, x2: 33, y2: 5, newman: data as never, frame: { atoms: [a.id], captions: [], arrows: [], shapes: [], padX: 2, padY: 2, fit: true } });
   });
   const objects = await drawnObjects(doc, false);
-  expect(objects.map((o) => o.kind)).toEqual(['frame']);
+  expect(objects.map((o) => o.kind)).toEqual(['sawhorse projection']);
 });
+
+it('numbers structures the same way in info, describe_objects and set_stereo', async () => {
+  // a figure's own atoms (first), a structure inside a plain frame, then a loose structure
+  const doc = new Doc();
+  let framed: number[] = [], loose: number[] = [];
+  doc.bulk(() => {
+    figureWithAtoms(doc, 0);
+    const a = doc.addAtom(100, 0, 6), b = doc.addAtom(114, 0, 8);
+    doc.addBond(a.id, b.id);
+    framed = [a.id, b.id];
+    doc.addShape({ kind: 'rect', x1: 95, y1: -5, x2: 119, y2: 5, frame: { atoms: [a.id], captions: [], arrows: [], shapes: [], padX: 2, padY: 2, fit: true } });
+    const c = doc.addAtom(200, 0, 6), n = doc.addAtom(214, 0, 7);
+    doc.addBond(c.id, n.id);
+    loose = [c.id, n.id];
+  });
+  const info = await structures(doc);
+  const listed = (await drawnObjects(doc, true)).filter((o) => o.kind === 'structure');
+  expect(info.length).toBe(2);
+  expect(listed.length).toBe(2);
+  // methanol CH4O and methylamine CH5N (PubChem CIDs 887 and 6329)
+  expect(info.map((s) => s.formula)).toEqual(['CH4O', 'CH5N']);
+  expect(listed.map((o) => o.details?.formula)).toEqual(['CH4O', 'CH5N']);
+  await setStereo(doc, { structure: 2, groups: [{ type: 'abs', atoms: [1] }] });
+  expect(doc.atoms.get(loose[0])!.enhStereo).toEqual({ type: 'abs' });
+  expect(doc.atoms.get(framed[0])!.enhStereo).toBeUndefined();
+}, 30000);
 
 it('compares a crystal structure\'s atom positions', async () => {
   const objects = (x: number) => {
@@ -352,8 +405,34 @@ it('reports what the Word reader could not keep', async () => {
   const rels = 'word/_rels/document.xml.rels';
   parts[rels] = strToU8(strFromU8(parts[rels]).replace('</Relationships>', '<Relationship Id="rIdVba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>'));
   const r = await readDrawings('example.docx', zipSync(parts));
-  expect(r.unread.partial?.join(' ')).toMatch(/macro/i);
+  expect(r.notes?.join(' ')).toMatch(/macro/i);
 }, 30000);
+
+it('shows a Word reader\'s notes without failing info or convert when every drawing was read', async () => {
+  const doc = new Doc();
+  doc.bulk(() => doc.addShape({ kind: 'rect', x1: 20, y1: 30, x2: 100, y2: 70 }));
+  const parts = unzipSync((await writeOffice({ name: 'Example', doc }, 'docx')).data as Uint8Array);
+  const rels = 'word/_rels/document.xml.rels';
+  parts[rels] = strToU8(strFromU8(parts[rels]).replace('</Relationships>', '<Relationship Id="rIdVba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>'));
+  const dir = mkdtempSync(join(tmpdir(), 'cw-notes-'));
+  try {
+    const file = join(dir, 'example.docx');
+    writeFileSync(file, zipSync(parts));
+    const r = await readDrawings(file, readFileSync(file));
+    expect(r.unread.partial).toBeUndefined();
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      expect(await run(['info', file])).toBe(0);
+      expect(await run(['convert', file, '--to', 'cdxml', '--out-dir', dir])).toBe(0);
+      expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/Note: .*macro/i);
+      // the objects command (and the MCP tools that read one drawing) show the note too
+      err.mockClear();
+      expect(await run(['objects', file])).toBe(0);
+      expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/macro/i);
+    } finally { err.mockRestore(); out.mockRestore(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60000);
 
 it('draws a Word chart\'s picture again when reading it', async () => {
   installDom();
@@ -391,7 +470,9 @@ it('gives the number of the figure just added when another of its kind is at the
 
 it('numbers a flattened 3-D molfile\'s atoms without its hydrogen atoms', async () => {
   // Bromochlorofluoromethane (CHBrClF), a textbook chiral molecule; synthetic tetrahedral coordinates,
-  // with the hydrogen atom listed first.
+  // with the hydrogen atom listed first. Bond lengths are typical C–H, C–F, C–Cl and C–Br lengths
+  // (1.09, 1.35, 1.77, 1.94 Å), rounded from the CRC Handbook of Chemistry and Physics, section 9,
+  // "Bond Lengths in Crystalline Organic Compounds" (after Allen et al., J. Chem. Soc., Perkin Trans. 2 1987, S1).
   const row = (x: number, y: number, z: number, el: string) => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}${z.toFixed(4).padStart(10)} ${el.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`;
   const k = 1 / Math.sqrt(3);
   const mol = ['Example', '  3D', '', '  5  4  0  0  0  0  0  0  0  0999 V2000',
@@ -405,3 +486,91 @@ it('numbers a flattened 3-D molfile\'s atoms without its hydrogen atoms', async 
   const carbon = [...doc.atoms.values()].find((a) => a.z === 6)!;
   expect(carbon.enhStereo).toEqual({ type: 'and', group: 1 });
 }, 30000);
+
+it('fans an eclipsed projection drawn with an offset of 0 in the app, but not one made for a chosen dihedral', () => {
+  // eclipsed ethane-like groups (every back group directly behind a front one), labels wide enough to touch
+  const g = (atom: number, angle: number) => ({ atom, angle, label: 'CH3', size: 1.7 });
+  const front = [g(0, 0), g(1, 120), g(2, 240)], back = [g(3, 0), g(4, 120), g(5, 240)];
+  const measure = () => ({ w: 14, h: 10 });
+  const look = (extra: object) => ({ ...structuredClone(NEWMAN_LOOK), ideal: false, offset: 0, ...extra });
+  const spread = (fixed: boolean) => {
+    const { places } = layoutNewman({ front, back, turn: 0, look: look(fixed ? { fixed: true } : {}) }, { x: 0, y: 0 }, 30, measure);
+    const at = (p: (typeof places)[number]) => Math.atan2(p.tip.x - p.from.x, p.from.y - p.tip.y) * 180 / Math.PI;
+    const f = places.find((p) => !p.back && p.g.atom === 0)!, b = places.find((p) => p.back && p.g.atom === 3)!;
+    return Math.abs(norm180(at(b) - at(f)));
+  };
+  expect(spread(false)).toBeGreaterThan(1);
+  expect(spread(true)).toBeCloseTo(0, 5);
+});
+
+it('leaves a figure\'s own atoms out of SD and SMILES files written from several drawings', async () => {
+  const drawing = (name: string) => {
+    const doc = new Doc();
+    doc.bulk(() => {
+      figureWithAtoms(doc, 0);
+      const a = doc.addAtom(100, 0, 6), b = doc.addAtom(114, 0, 8);
+      doc.addBond(a.id, b.id);
+    });
+    return { name, doc };
+  };
+  const smi = await writeAll([drawing('One'), drawing('Two')], 'smi');
+  // methanol, CO (PubChem CID 887); the figure's two carbon atoms would add CC
+  expect(String(smi.data).split('\n').filter(Boolean).map((l) => l.split(/\s/)[0])).toEqual(['CO', 'CO']);
+  expect(smi.notes.join(' ')).toMatch(/figure objects left out \(2 sawhorse projection\)/);
+  const sdf = await writeAll([drawing('One'), drawing('Two')], 'sdf');
+  const counts = String(sdf.data).split('$$$$').filter((r) => r.trim()).map((r) => Number(r.replace(/^\n/, '').split('\n')[3].slice(0, 3)));
+  expect(counts).toEqual([2, 2]);
+  expect(sdf.notes.join(' ')).toMatch(/figure objects left out/);
+}, 30000);
+
+it('compares an arrow\'s direction only where it shows, within the tolerance', async () => {
+  installDom();
+  const base = { headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
+  type End = 'full' | 'none';
+  const arrow = (tail: [number, number], head: [number, number], headStyle: End, tailStyle: End, extra = {}) => {
+    const doc = new Doc();
+    doc.bulk(() => doc.addArrow({ ...base, ...extra, tail: { x: tail[0], y: tail[1] }, head: { x: head[0], y: head[1] }, headStyle, tailStyle } as never));
+    return drawnObjects(doc, false);
+  };
+  const summary = async (a: Promise<DrawnObject[]>, b: Promise<DrawnObject[]>) => compareObjects(await a, await b).summary;
+  // the same line, arrow or equilibrium arrow drawn the other way round looks the same
+  expect((await summary(arrow([30, 40], [90, 60], 'none', 'none'), arrow([90, 60], [30, 40], 'none', 'none'))).same).toBe(1);
+  expect((await summary(arrow([30, 40], [90, 60], 'full', 'full'), arrow([90, 60], [30, 40], 'full', 'full'))).same).toBe(1);
+  expect((await summary(arrow([30, 40], [90, 40], 'full', 'none', { equilibrium: true }), arrow([90, 40], [30, 40], 'full', 'none', { equilibrium: true }))).same).toBe(1);
+  expect((await summary(arrow([30, 40], [90, 60], 'full', 'none'), arrow([90, 60], [30, 40], 'none', 'full'))).same).toBe(1);
+  // a one-headed arrow turned round has changed
+  expect((await summary(arrow([30, 40], [90, 60], 'full', 'none'), arrow([90, 60], [30, 40], 'full', 'none'))).changed).toBe(1);
+  // short arrows with an end moved less than the tolerance (3 pt) are the same; one turned 30° is not
+  expect((await summary(arrow([30, 40], [45, 40], 'full', 'none'), arrow([30, 40], [45, 40.2], 'full', 'none'))).same).toBe(1);
+  expect((await summary(arrow([30, 40], [50, 40], 'full', 'none'), arrow([30, 40], [50, 41], 'full', 'none'))).same).toBe(1);
+  expect((await summary(arrow([30, 40], [50, 40], 'full', 'none'), arrow([30, 40], [47.32, 50], 'full', 'none'))).changed).toBe(1);
+});
+
+it('compares a chart\'s series looks, fit, font and alt text', async () => {
+  installDom();
+  const chartDoc = async (change: (c: import('../src/sheet/chart').Chart) => void) => {
+    const doc = new Doc();
+    const { id } = await addFigure(doc, 'chart', { type: 'scatter', data: [['Time (s)', 'Signal'], [0, 1], [1, 2], [2, 4]] });
+    const s = doc.shapes.get(id)!;
+    const chart = structuredClone(s.chart!.chart);
+    change(chart);
+    doc.bulk(() => doc.updateShape(id, { chart: { ...s.chart!, chart } }));
+    return drawnObjects(doc, false);
+  };
+  const original = await chartDoc(() => {});
+  const changes: [string, (c: import('../src/sheet/chart').Chart) => void][] = [
+    ['series', (c) => { c.series[0].color = '#ff0000'; }],
+    ['series', (c) => { c.series[0].marker = 'square'; }],
+    ['series', (c) => { c.series[0].line = !c.series[0].line; }],
+    ['series', (c) => { c.series[0].fit = { kind: 'linear' }; }],
+    ['font', (c) => { c.font = 'Georgia'; }],
+    ['fontSize', (c) => { c.fontSize = 17; }],
+    ['alt', (c) => { c.alt = 'Signal over time'; }],
+  ];
+  for (const [key, change] of changes) {
+    const r = compareObjects(original, await chartDoc(change));
+    expect(r.summary.changed, key).toBe(1);
+    expect(r.rows[0].reasons?.join(' '), key).toMatch(new RegExp(`^${key}:`));
+  }
+  expect(compareObjects(original, await chartDoc(() => {})).summary.same).toBe(1);
+}, 60000);
