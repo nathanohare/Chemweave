@@ -439,12 +439,13 @@ const PATTERN_MOST_ATOMS = 20_000;
 export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 5, maxPeaks = 6): Peak[] {
   // (a typo such as C2000000 has no real pattern to list, and working one out takes minutes: the caller has the main peak by itself)
   for (const [, n] of info.counts) if (n > PATTERN_MOST_ATOMS) return [];
-  const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel.replace(/\s+/g, '').slice(0, MAX_ADDUCT_LENGTH + 1)}|${minPercent}|${maxPeaks}`;
-  // (the adduct as written without spaces, as it is read, and no longer than one can be: a longer one isn't kept)
+  const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel.trim().replace(/ /g, '')}|${minPercent}|${maxPeaks}`;
+  // (the adduct as parseAdduct reads it, ends trimmed and spaces taken out: one written with many spaces keeps a short
+  // key; one longer than an adduct can be written is worked out but not kept)
   let got = patterns.get(key);
   if (!got) {
     got = computePattern(info, adductLabel, minPercent, maxPeaks);
-    if (adductLabel.replace(/\s+/g, '').length > MAX_ADDUCT_LENGTH) return got.map((p) => ({ ...p }));
+    if (adductLabel.trim().replace(/ /g, '').length > MAX_ADDUCT_LENGTH) return got.map((p) => ({ ...p }));
     if (patterns.size > 3000) patterns.clear();
     patterns.set(key, got);
   }

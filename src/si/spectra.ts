@@ -223,8 +223,10 @@ const PREFIX_THEN_GAP = /(?:^|[^\p{L}\p{N}\p{M}])(?:SI|si|ESI|esi|Fig|fig|FIG)[\
  *   "1H,1H,2H,2H-perfluorooctanol";
  * - "2h" in small letters (a compound's number) unless "NMR" or a brace follows it directly or
  *   after a space;
- * - a compound's number at the start or right after "SI" ("13c_…", "batch_SI11b_…", "2H_…"): used
- *   only when nothing else is named.
+ * - a compound's number at the start, right after "SI", or after a prefix word (SI, ESI, Fig) and
+ *   separators with nothing named before it ("13c_…", "batch_SI11b_…", "SI_13c_…", "2H_…"): used
+ *   only when nothing else is named. `lenient` keeps this rule after a prefix word ("batch_SI2H_13C"
+ *   names no nucleus of its own), not at the very start ("2H_1H" is a 2H spectrum).
  */
 export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {}): string[] {
   // (superscript mass numbers, ²⁹Si{¹H}, as plain ones; no longer than a file name can be, so text from a project file is read quickly)
@@ -239,7 +241,12 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
     const before = i > 0 ? stem[i - 1] : '';
     // (where the name starts, for a compound's number: the stem's start, or right after an "SI" word: "SI13c_1H", "batch_SI13c_1H")
     // (or after separators alone, "_13c_1H", or a prefix word and separators, "SI_13c_1H", "batch_ESI-13c_1H")
-    let start = i === 0 || /^[\s_-]+$/.test(stem.slice(0, i)) || PREFIX_THEN_GAP.test(stem.slice(0, i));
+    // (and with nothing named before it: "13c_SI_1h" names 1H, its 13c is the compound's number)
+    const gapPrefix = !hits.length && PREFIX_THEN_GAP.test(stem.slice(0, i));
+    let start = i === 0 || (!hits.length && /^[\s_-]+$/.test(stem.slice(0, i))) || gapPrefix;
+    // (after a prefix word: read as a compound's number even as an NMR spectrum's name, "batch_SI2H_13C";
+    // at the very start, an NMR spectrum's name may still begin with its nucleus, "2H_1H")
+    let afterPrefix = gapPrefix;
     // (after a formula's last element, "CHCO2H": its count, never a hydrogen nucleus; after a word, COSY13C or POCl31P, a nucleus)
     let afterFormula = false;
     if (isLetter(before)) {
@@ -252,7 +259,7 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
       const prefix = PREFIX_WORDS.has(run) && (k === 0 || !/[\p{L}\p{N}\p{M}]$/u.test(stem.slice(0, k)));
       afterFormula = !prefix && /^(?:[A-Z][a-z]?)+$/.test(run) && [...run.matchAll(/[A-Z][a-z]?/g)].every((e) => ELEMENT_SYMBOLS.has(e[0]));
       if (!(run.length >= 3 || prefix || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
-      if (prefix) start = true;
+      if (prefix && !hits.length) { start = true; afterPrefix = true; }
     }
     for (const len of [2, 1]) {
       const el = stem.slice(j, j + len);
@@ -279,8 +286,9 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
         const second = !!other && other !== '1H' && other !== '2H';
         if (!opts.lenient && hydrogen && !second && (/^-[A-Za-z0-9]/.test(rest) || rest.startsWith(',') || (before === '(' && rest.startsWith(')')))) break;
         if (!opts.lenient && len === 1 && isLower(el) && n === '2H') break;
-        // (a compound's number where the name starts is used only when nothing else is named, read either way)
-        if (start && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
+        // (a compound's number where the name starts is used only when nothing else is named; read as an
+        // NMR spectrum's name, only one after a prefix word)
+        if (start && (!opts.lenient || afterPrefix) && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
       }
       if (!opts.lenient && n === '2H' && isLower(el) && !/^\s*(?:nmr|\{)/i.test(rest)) break;
       hits.push({ at: i, n, named, braced: before === '{', weak });
