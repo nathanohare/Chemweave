@@ -82,7 +82,7 @@ it('refuses a fallback value derived from a failed calculation on another sheet'
   await expect(writeSheetFile(wb, 'Example.csv', fileDeps(chem))).rejects.toThrow(/Restart Chemweave/);
 });
 
-it('refuses a sum of a data table whose results stand in for failed calculations (cross-check of the fixes)', async () => {
+it('marks a sum of a data table whose results stand in for failed calculations', async () => {
   // a one-input data table along a row: its formulas in B3:B4, the values tried in C2:D2, its results in C3:D4
   const wb = new Workbook();
   const chem = failedChemistry(wb);

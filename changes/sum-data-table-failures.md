@@ -1,1 +1,1 @@
-Fixed: Spreadsheet: a SUM of a data table's results is stopped from saving too when those results stand in for chemistry calculations that failed.
+Fixed: Spreadsheet: a SUM of a data table's results is marked as failed when those results stand in for chemistry calculations that failed, so it is no longer copied as 0 or saved on its own from another sheet as if it had worked.
