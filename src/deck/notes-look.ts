@@ -22,6 +22,15 @@ export function notesCharLooks(text: string, look: NotesLook | undefined): RunLo
   return out.length === text.length ? out : Array.from({ length: text.length }, () => ({}));
 }
 
+/**
+ * Notes' looks as one text, to tell whether they changed ('' for none): each character's look, so
+ * the same looks split into runs another way are the same.
+ */
+export function notesLookKey(text: string, look: NotesLook | undefined): string {
+  const each = notesCharLooks(text, look);
+  return each.some((l) => Object.keys(l).length) ? JSON.stringify(each) : '';
+}
+
 /** The looks to keep for notes typed as `text` with these looks (none when all plain). */
 export function notesLookOf(text: string, looks: RunLook[]): NotesLook | undefined {
   const runs = runsFrom(text, looks);

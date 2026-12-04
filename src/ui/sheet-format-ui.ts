@@ -9,7 +9,8 @@ import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Cell, Sheet } from '../sheet/workbook';
 import { cellHoldsContent } from '../sheet/cell-holds';
-import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS } from '../sheet/refs';
+import { tableNames } from '../sheet/query-sheet';
+import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour,
@@ -51,11 +52,19 @@ export class SheetFormatting {
   }
 
   /** The selection, or the table around the active cell when one cell is selected. */
-  private target(): Range {
+  target(): Range {
     const v = this.host.view;
     const R = v.sel.range;
     if (R.r1 === R.r2 && R.c1 === R.c2) return R;
-    return this.sheet.clip(R) ?? R;
+    // whole columns stop at the last row in use, and whole rows at the last column in use (an axis that is whole, and only that one);
+    // any other cells are the cells selected, empty ones too (data typed there later is formatted)
+    const s = this.sheet;
+    const wholeCols = R.r1 === 0 && R.r2 >= MAX_ROWS - 1, wholeRows = R.c1 === 0 && R.c2 >= MAX_COLS - 1;
+    return {
+      ...R,
+      r2: wholeCols ? Math.max(R.r1, Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow))) : R.r2,
+      c2: wholeRows ? Math.max(R.c1, Math.min(R.c2, s.lastCol)) : R.c2,
+    };
   }
 
   /** The rules as they were while a rule is tried out on the cells (pointing at a choice, typing in a rule's window). */
@@ -545,7 +554,15 @@ export class SheetFormatting {
     if (!range) { this.host.flash('The cells don\'t read as a range (like A1:D20).'); return; }
     if (s.tables.some((t) => rangesOverlap(t.range, range))) { this.host.flash('Those cells overlap a table already.'); return; }
     const header = got.header === 'true';
-    const t = newTable(header ? range : { ...range, r1: range.r1 - 1 < 0 ? range.r1 : range.r1 }, s.tables, style, header);
+    // (table names are the workbook's, not a sheet's: Table1 on one sheet makes the next one Table2)
+    const t0 = newTable(header ? range : { ...range, r1: range.r1 - 1 < 0 ? range.r1 : range.r1 }, s.wb.sheets.flatMap((x) => x.tables), style, header);
+    // (and not a name a defined name has)
+    const taken = new Set(tableNames(s.wb).map((n) => n.toLowerCase()));
+    let k = Number(t0.name.slice(5));
+    while (taken.has(`table${k}`)) k++;
+    const t = { ...t0, name: `Table${k}` };
+    // (a header row goes in above: not when that pushes cells off the sheet)
+    if (!header && s.insertLosesData('row', range.r1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit('Format as table', (sh) => {
       let tr = range;
       if (!header) {
@@ -601,6 +618,7 @@ export class SheetFormatting {
       else if (!besideTable(s, row, R0.c1, R0.c2)) mode = 'delete';
       else mode = 'gap';
     }
+    if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit(on ? 'Totals row' : 'No totals row', (sh) => {
       const R = sh.tables.find((x) => x.id === t.id)!.range;
       if (on) {

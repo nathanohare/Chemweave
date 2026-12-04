@@ -30,7 +30,7 @@ import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges,
   showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf,
 } from './io/files';
 import type { FileStamp } from './keep/recovery';
@@ -649,12 +649,34 @@ export class Workspace {
   async open(): Promise<void> {
     let f;
     try {
-      f = await openBytesDialog('Canvases, presentations, spreadsheets and documents', [CDXML, CDX, CDS, PPTX, XLSX, XLSM, DOCX, RTF, ODT, CSV, SDF, MOL, RXN, MRV, KET, CML, CDJSON, ...(this.hooks.si ? [CHEMSI] : [])], ['sd', 'mdl', ...PICTURE_OPEN_ONLY, ...SLIDES_OPEN_ONLY, ...SHEET_OPEN_ONLY, ...DOC_OPEN_ONLY, ...TABLE_TEXT_EXTENSIONS, ...(this.hooks.si?.openBytes ? ['zip'] : [])], this.hooks.si ? [CHEMSI.extension] : []);
+      f = await openBytesDialog('Canvases, presentations, spreadsheets and documents', [CDXML, CDX, CDS, PPTX, XLSX, XLSM, DOCX, RTF, ODT, CSV, SDF, MOL, RXN, MRV, KET, CML, CDJSON, ...(this.hooks.si ? [CHEMSI] : [])], ['sd', 'mdl', ...PICTURE_OPEN_ONLY, ...SLIDES_OPEN_ONLY, ...SHEET_OPEN_ONLY, ...DOC_OPEN_ONLY, ...TABLE_TEXT_EXTENSIONS, ...(this.hooks.si?.openBytes ? ['zip'] : [])], this.pathOnly());
     } catch (e) {
       await showError('Could not open the file: ' + String(e));
       return;
     }
     if (f) await this.openBytes(f.bytes, f.name, f.ref);
+  }
+
+  /** Files opened by where they are and never read whole first: SI project files, when SI projects open here. */
+  private pathOnly(): string[] {
+    return this.hooks.si ? [CHEMSI.extension] : [];
+  }
+
+  /** Whether a file of this name opens by where it is, without being read here (an SI project file). */
+  opensByPath(name: string): boolean {
+    return this.pathOnly().includes(extensionOf(name));
+  }
+
+  /**
+   * Open a file by where it is on disk (the desktop app: a file dropped on the window), as File ▸
+   * Open does: Save writes back to it, it goes in Recent Files, and opened again it goes to its tab.
+   * A file open already is not read again. Throws when it can't be read.
+   */
+  async openPath(path: string): Promise<boolean> {
+    const name = baseName(path);
+    if (this.tabs.some((t) => t.ref.kind === 'path' && samePath(t.ref.path, path))) return this.openBytes(new Uint8Array(0), name, { kind: 'path', path });
+    const f = await readOpenedPath(path, this.pathOnly());
+    return this.openBytes(f.bytes, f.name, f.ref);
   }
 
   /** Open a file's contents (picked, dropped, or given) in a tab of its own. */
@@ -881,13 +903,21 @@ export class Workspace {
   /**
    * Open a copy (a recovery copy, an earlier version, the file as changed on disk) in a tab that
    * takes the given name and file, unsaved if `dirty`. `file` is the copy's own name, which says
-   * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking.
+   * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking;
+   * when that tab was closed while the copy was read, or `still` says no, the copy is not kept.
    */
-  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab }): Promise<Tab | null> {
+  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab; still?: () => boolean }): Promise<Tab | null> {
     const before = this.active;
+    if (as.replace && !this.tabs.includes(as.replace)) return null;
     if (!(await this.openBytes(bytes, as.name, { kind: 'none' }, file))) return null;
     const t = this.active;
     if (t === before) return null;
+    // (reading took a while: the tab it was to replace is gone, or changed so that it mustn't be replaced)
+    if (as.replace && (!this.tabs.includes(as.replace) || (as.still && !as.still()))) {
+      this.drop(t);
+      if (this.tabs.includes(before)) this.activate(before);
+      return null;
+    }
     // a damaged drawing opened anyway is a new drawing, never its file: Save doesn't write over the original
     // (reloading a file that has been damaged since, say)
     const own = !this.notTheFile;
@@ -978,14 +1008,17 @@ export class Workspace {
 
   /** Before the window closes: offer to save each tab with changes. False to keep the window open. */
   async closeAll(): Promise<boolean> {
+    // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
+    const discard: Tab[] = [];
     for (const t of [...this.tabs]) {
       if (!t.dirty || t.windowOf) continue;
       this.activate(t);
       const answer = await askSaveChanges(t.name);
       if (answer === 'cancel') return false;
       if (answer === 'save' && !(await this.save(t))) return false;
-      if (answer === 'discard') this.hooks.si?.discarded(t);
+      if (answer === 'discard') discard.push(t);
     }
+    for (const t of discard) this.hooks.si?.discarded(t);
     return true;
   }
 

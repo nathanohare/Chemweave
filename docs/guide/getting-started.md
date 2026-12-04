@@ -160,7 +160,7 @@ The **×** at the top of the panel closes it all the way to give the drawing mor
 
 **View ▸ Window and Colors** sets how the window itself looks. None of it changes your drawings or files.
 
-- **Theme**: Dark Gray (as the app comes), Light, Dark, or **Use System Setting**.
+- **Theme**: Dark Gray (as the app comes: a dark title bar, a gray ribbon and a light gray round the pages), Light, Dark, or **Use System Setting**.
 - **Density**: how roomy the toolboxes and ribbons are, from **Compact** (no gap between buttons) through **Cozy** (as the app comes) and **Normal** to **Standard** and **Large**, which have bigger icons. **Interface Size** (desktop app) zooms the whole window instead.
 - **Shadows** under the menus and toolboxes: **Light**, **Strong** or **Off**.
 - **Icon Colors**: **Mode Color** draws icons gray with one part in the mode's color; **Color by Type** gives each kind of command its own color, as Office does. **Shapes in the Mode Color** colors the shapes in the Shapes menu too.
@@ -308,7 +308,7 @@ Your preferences, keyboard shortcuts, own templates, abbreviations, palettes and
 
 ### Customize the Ribbon
 
-**View ▸ Ribbon ▸ Customize the Ribbon…** (or right-click a ribbon's tabs or a group's name) rearranges the ribbons of Presentations, Spreadsheets, Documents and Designs, with the same jiggling icons as Customize Toolboxes. Pick the ribbon at the top; its tabs show as a row:
+**View ▸ Ribbon ▸ Customize the Ribbon…** (or right-click a ribbon's tabs or a group's name) rearranges the ribbons of Presentations, Spreadsheets, Documents, Designs and SI Projects (once an SI project has been opened), with the same jiggling icons as Customize Toolboxes. Pick the ribbon at the top; its tabs show as a row:
 
 - Drag a tab to put the tabs in your order, type a new **Tab** name, or clear **Shown** to hide it.
 - Click a tab to see its groups. Drag a group to move it, drop it on another tab to move it there, or drag it out (or click its **×**) to hide it. Hidden groups are listed on the left, to drag back in.

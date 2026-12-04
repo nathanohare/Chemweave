@@ -108,6 +108,29 @@ describe('HRMS m/z', () => {
     expect(() => parseAdduct('[M+H2O]')).toThrow(/charge/);
     expect(() => parseAdduct('hello')).toThrow(/adduct/);
   });
+  it('reads raised charges after the bracket but never a mass number inside it as a count', () => {
+    expect(parseAdduct('[M+Na]⁺')).toMatchObject({ z: 1, label: '[M+Na]+' });
+    expect(parseAdduct('[M+2H]²⁺')).toMatchObject({ z: 2 });
+    expect(parseAdduct('M+Na⁺')).toMatchObject({ z: 1, label: '[M+Na]+' });
+    // (⁷Li is a mass number, not seven lithium atoms: the isotope is weighed, ⁷Li 7.0160034 u and
+    // ⁶Li 6.0151229 u, NIST "Atomic Weights and Isotopic Compositions")
+    for (const t of ['[M+⁷Li]+', 'M+⁷Li⁺', '[M + ⁷Li]⁺']) {
+      const a = parseAdduct(t);
+      expect([a.n, a.z, a.label, a.parts.length, a.parts[0].count], t).toEqual([1, 1, '[M+⁷Li]+', 1, 1]);
+      expect(a.parts[0].mass, t).toBeCloseTo(7.0160034, 5);
+    }
+    expect(parseAdduct('[M+⁶Li]+').parts[0].mass).toBeCloseTo(6.0151229, 5);
+    expect(() => parseAdduct('[M+⁹⁹Li]+')).toThrow(/not an isotope/);
+    // (a raised number before M is the number of M; a radical mark before the charge is read)
+    expect(parseAdduct('²M+H')).toMatchObject({ n: 2, z: 1, label: '[2M+H]+' });
+    expect(parseAdduct('[M]•⁺')).toMatchObject({ n: 1, z: 1, parts: [] });
+    // (a radical cation written M+• with a plain sign, as before)
+    for (const t of ['M+•', 'M+.', 'M+·', '[M]+•']) expect(parseAdduct(t), t).toMatchObject({ n: 1, z: 1, parts: [] });
+    expect(parseAdduct('M-•')).toMatchObject({ z: -1, parts: [] });
+    expect(parseAdduct('M+H+•')).toMatchObject({ z: 1, label: '[M+H]+' });
+    // (a raised number after an element without brackets is the charge, never its count)
+    expect(parseAdduct('M+H²⁺')).toMatchObject({ z: 2, label: '[M+H]2+' });
+  });
   it('gives m/z with the electron mass taken into account', () => {
     expect(ionMz(M, '[M+H]+')).toBeCloseTo(181.0495352, 6);
     expect(ionMz(M, '[M+Na]+')).toBeCloseTo(203.0314794, 6);
@@ -201,6 +224,21 @@ describe('fractions and times with tenths', () => {
     expect(show(5, '# 00/00')).toBe('5 00/01');
     // (a date's digits after its / stay the date's)
     expect(show(45000, 'm/d/1900')).toBe('3/15/1900');
+  });
+  it('shows minutes for m after h with quoted text between (coordinators #384)', () => {
+    // 6:50 as [h]"h "mm"m" shows 6h 50m: the duration format given in Microsoft Q&A 5658300,
+    // https://learn.microsoft.com/en-us/answers/questions/5658300 ; m right after h (or right before s)
+    // is minutes (ECMA-376 Part 1, 18.8.31 numFmts), the quoted text being no code
+    expect(show(6 / 24 + 50 / 1440, '[h]"h "mm"m"')).toBe('6h 50m');
+    expect(show(6 / 24 + 50 / 1440, 'h"h "mm"m"')).toBe('6h 50m');
+    expect(show(2.5 / 24, 'h" hours "m" minutes"')).toBe('2 hours 30 minutes');
+    expect(show(50 / 1440 + 15 / 86400, 'mm" min "ss" s"')).toBe('50 min 15 s');
+    // (a date's month stays the month; mmm, mmmm and mmmmm are the month's name even after h, as in
+    // Microsoft's "Review guidelines for customizing a number format": only m and mm become minutes)
+    expect(show(45000, 'd" "mmm" "yyyy')).toBe('15 Mar 2023');
+    expect(show(45000 + 6 / 24 + 50 / 1440, 'hh"h "mmmm')).toBe('06h March');
+    expect(show(45000 + 6 / 24 + 50 / 1440, 'h" hrs on "mmm d')).toBe('6 hrs on Mar 15');
+    expect(show(45000 + 6 / 24 + 50 / 1440, 'h:mmm')).toBe('6:Mar');
   });
   it('leaves fractions and times as they are on More or Fewer Decimals, and names them', () => {
     expect(changeDecimals('# ?/?', 1)).toBe('# ?/?');

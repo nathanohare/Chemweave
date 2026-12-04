@@ -17,6 +17,7 @@ import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, MAX_COLS, MAX_ROWS 
 import { formulaRefs, mapRefs, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { isCard } from '../sheet/compound';
+import { structurePrint } from '../sheet/structure-doc';
 import { xml } from './ooxml';
 import type { ModelSheet, Wrote } from './xlsx';
 
@@ -55,6 +56,22 @@ export function gridOf(ms: ModelSheet, sheet: string): Grid | null {
     if (m.formula) refsOf(m.formula);
   }
   for (const c of ms.chemCols) cols.add(c);
+  // (rules left out of Excel's copy for their chemistry: their ends, so they move with their cells;
+  // whole columns and whole rows stay whole)
+  const ends = (r: { r1: number; c1: number; r2: number; c2: number }) => {
+    if (!(r.r1 === 0 && r.r2 >= MAX_ROWS - 1)) { rows.add(r.r1); rows.add(r.r2); }
+    if (!(r.c1 === 0 && r.c2 >= MAX_COLS - 1)) { cols.add(r.c1); cols.add(r.c2); }
+  };
+  const out = new Set(ms.cfLeftOut ?? []);
+  for (const cf of ms.condFormats ?? []) {
+    if (!out.has(cf.id)) continue;
+    cf.ranges.forEach(ends);
+    if (cf.rule.kind === 'formula') refsOf(cf.rule.formula.startsWith('=') ? cf.rule.formula : '=' + cf.rule.formula);
+  }
+  for (const v of ms.validationsLeftOut ?? []) {
+    v.ranges.forEach(ends);
+    for (const t of [v.value1, v.value2]) if (t && (t.trim().startsWith('=') || v.kind === 'custom')) refsOf('=' + t.trim().replace(/^=/, ''));
+  }
   if (ms.filter) {
     // (its first and last rows, so rows put in or taken out inside it in Excel move its end too)
     rows.add(ms.filter.range.r1);
@@ -185,6 +202,7 @@ export interface Restored {
 export function restoreSheet(
   s: Sheet, ms: ModelSheet, raw: Map<number, Wrote>, m: Mover, pictures: Map<string, { r: number; c: number }>,
   same: (a: Wrote, b: Wrote) => boolean, hidden: string,
+  inArray: (r: number, c: number) => boolean = () => false,
 ): Restored {
   const out: Restored = { structures: 0, changed: 0 };
   for (const col of ms.chemCols) {
@@ -206,15 +224,25 @@ export function restoreSheet(
   // where each cell is now: first where the grid says it is (or under its picture), then by its value
   const at = new Map<number, { r: number; c: number }>();
   const claimed = new Set<number>();
-  const holds = (i: number, r: number, c: number) => !claimed.has(keyOf(r, c)) && same(raw.get(keyOf(r, c)) ?? null, ms.cells[i].wrote);
+  // (a structure, property value or chemistry formula was saved as its value: a cell holding a
+  // formula now was given one in Excel, and is that formula, even with the same value)
+  const savedAsValue = (i: number) => !!(ms.cells[i].structure || ms.cells[i].computed || ms.cells[i].formula);
+  // (nor is a cell an array formula made in Excel fills, though it holds no formula of its own: `inArray`)
+  const byExcel = (r: number, c: number) => !!s.cell(r, c)?.input?.startsWith('=') || inArray(r, c);
+  const holds = (i: number, r: number, c: number) => !claimed.has(keyOf(r, c)) && same(raw.get(keyOf(r, c)) ?? null, ms.cells[i].wrote)
+    && !(savedAsValue(i) && byExcel(r, c));
   const claim = (i: number, r: number, c: number) => { at.set(i, { r, c }); claimed.add(keyOf(r, c)); };
+  // saved as a value, and its cell (where the grid says it is now) given a formula in Excel: that
+  // formula took its place, and it is not looked for in other cells holding the same value
+  const replaced = new Set<number>();
   ms.cells.forEach((x, i) => {
     const r = m.row(x.r), c = m.col(x.c);
     if (r !== null && c !== null && holds(i, r, c)) return claim(i, r, c);
+    if (r !== null && c !== null && savedAsValue(i) && byExcel(r, c)) { replaced.add(i); return; }
     const p = x.structure ? pictures.get(cellName(x.r, x.c)) : undefined;
     if (p && holds(i, p.r, p.c)) claim(i, p.r, p.c);
   });
-  const wanted = new Set(ms.cells.filter((x, i) => !at.has(i) && x.wrote !== null && x.wrote !== '').map((x) => valueKey(x.wrote)));
+  const wanted = new Set(ms.cells.filter((x, i) => !at.has(i) && !replaced.has(i) && x.wrote !== null && x.wrote !== '').map((x) => valueKey(x.wrote)));
   if (wanted.size) {
     const byValue = new Map<string, number[]>();
     // the same by value and column, rows in order (a cell other than a structure's looks in its own column only)
@@ -231,7 +259,7 @@ export function restoreSheet(
     }
     for (const rows of byCol.values()) rows.sort((a, b) => a - b);
     ms.cells.forEach((x, i) => {
-      if (at.has(i) || x.wrote === null || x.wrote === '') return;
+      if (at.has(i) || replaced.has(i) || x.wrote === null || x.wrote === '') return;
       const r0 = m.row(x.r) ?? x.r, c0 = m.col(x.c);
       if (!x.structure) {
         // the nearest row holding it in its column, outward from where it was (the upper one of two
@@ -278,7 +306,15 @@ export function restoreSheet(
     // Excel's formatting, with what it couldn't hold put back
     const style = x.fix ? tidy({ ...cur?.style, ...x.fix } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
-      s.setCell(p.r, p.c, { structure: makeStructure(x.structure), style });
+      // (with the molfile it was read from, while it is one molfile and nothing more, as an SD file is
+      // read: an SD file saves it back as read, so no line may end its record ($$$$…), and its first
+      // M  END is its last line, with no data lines after it)
+      const mb = x.source?.molblock;
+      const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
+      const end = lines.findIndex((l) => l.startsWith('M  END'));
+      const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
+      const src = one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined;
+      s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });
       out.structures++;
       // a row grown to fit it here (Excel was given a set height): it keeps fitting
       const h = s.rowHeights.get(p.r);
@@ -292,10 +328,26 @@ export function restoreSheet(
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });
       // the array it spilled was saved as values: the formula fills those cells again
+      // (only a cell holding one of the values saved there, whichever place it is in now, so a sort or a
+      // row put in among them in Excel still lets the formula fill them: a value that isn't one of them
+      // was typed in Excel, and is kept, blocking the spill as it would in Excel, the maintainer's decision)
       if (x.spill) {
-        for (let r = p.r; r <= p.r + x.spill[0] - x.r; r++) for (let c = p.c; c <= p.c + x.spill[1] - x.c; c++) {
+        const left = new Map<string, number>();
+        for (const w of x.spillWrote ?? []) if (w !== null && w !== '') left.set(valueKey(w), (left.get(valueKey(w)) ?? 0) + 1);
+        // down and across to where the block's last cell is now (rows put in among them move it)
+        const r2 = Math.max(p.r + x.spill[0] - x.r, m.row(x.spill[0]) ?? 0), c2 = Math.max(p.c + x.spill[1] - x.c, m.col(x.spill[1]) ?? 0);
+        for (let r = p.r; r <= r2; r++) for (let c = p.c; c <= c2; c++) {
           const y = s.cell(r, c);
-          if ((r !== p.r || c !== p.c) && y?.input && !y.input.startsWith('=')) s.setCell(r, c, { style: y.style });
+          if ((r === p.r && c === p.c) || !y?.input || y.input.startsWith('=')) continue;
+          // (a file saved before the values were noted has no list: those cells are cleared, as they were)
+          if (x.spillWrote) {
+            const v = raw.get(keyOf(r, c)) ?? null;
+            const key = v === null || v === '' ? '' : valueKey(v);
+            const n = left.get(key) ?? 0;
+            if (!n) continue;
+            left.set(key, n - 1);
+          }
+          s.setCell(r, c, { style: y.style });
         }
       }
     } else s.setCell(p.r, p.c, { ...cur, style });

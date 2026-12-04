@@ -195,7 +195,8 @@ const notFollowing = (chars: RegExp) => (m: RegExpExecArray, t: string): boolean
 // (\w as rx() reads it: Unicode letters and digits)
 const WORD = /[\p{L}\p{N}_]/u, WORD_POINT = /[\p{L}\p{N}_.]/u;
 
-export const NMR_HEAD = rx('(?:(?P<mass>\\d{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*\\d{1,3}\\s*[A-Z][a-z]?\\s*\\})?\\s*-?\\s*NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
+// (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR")
+export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*[A-Z][a-z]?\\s*\\})?\\s*-?\\s*NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
@@ -226,7 +227,7 @@ const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 export function nucleusOf(report: string): string {
   const m = search(NMR_HEAD, report);
   if (!m) return '';
-  return m.group('mass') ? `${m.group('mass')}${m.group('el')}` : `${m.group('mass2')}${m.group('el2')}`;
+  return m.group('mass') ? `${superToPlain(m.group('mass')!)}${m.group('el')}` : `${m.group('mass2')}${m.group('el2')}`;
 }
 
 function cleanState(textIn: string): string {
@@ -261,7 +262,7 @@ function paren(text: string, start: number): [string, number] {
   return [text.slice(start + 1), text.length];
 }
 
-export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]\\s*)+|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[⁺⁻])?|\\bM\\s*[+•·]');
+export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]\\s*)+|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b)*(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM\\s*[+•·]');
 
 const SUPER_PLAIN: Record<string, string> = { '⁺': '+', '⁻': '−', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
 const superToPlain = (s: string): string => s.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPER_PLAIN[c]!);
@@ -293,6 +294,21 @@ export function adductText(raw: string): string {
   return '[' + inner.replaceAll('-', '−') + t.slice(close);
 }
 
+const SUP_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/**
+ * Superscript mass numbers directly before an element symbol in a formula the reader is already
+ * taking ("C5H6¹⁵N", "C¹³CH5O2") as the bracketed labels the rest of the program uses
+ * ("C5H6[15N]"). A mass number that is no isotope of the element, or a symbol running on into
+ * lowercase letters (a word), is left as it is.
+ */
+export function labelsFromSuperscripts(f: string): string {
+  return f.replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})([A-Z][a-z]?)(?![a-z])/g, (all, mass: string, sym: string) => {
+    const n = [...mass].map((c) => SUP_DIGITS.indexOf(c)).join('');
+    try { chem.labeledFormula(`[${n}${sym}]`); } catch { return all; }
+    return `[${n}${sym}]`;
+  });
+}
+
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed] from an HRMS sentence. */
 export function parseHrms(text: string): [Values, string, string] {
   const value: Values = {};
@@ -311,9 +327,10 @@ export function parseHrms(text: string): [Values, string, string] {
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
   // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off)
-  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9])*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
+  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
   if (c) {
-    const f = (c.group('f') ?? '').replace(/\s/g, '').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    f = labelsFromSuperscripts(f);
     if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && /\d/.test(f.replace(/\[\d+/g, '['))) formula = f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
@@ -484,8 +501,9 @@ export function parseRotation(text: string): Values {
 
 export function parseEa(text: string): Values {
   const value: Values = {};
-  const f = search(rx('calc(?:ulate)?d\\.?\\s*(?:for\\s*)?(?P<f>[A-Z][A-Za-z0-9·•.]*)\\s*[:;,]?', 'i'), text);
-  if (f && /\d/.test(f.group('f')!)) value.formula = rstrip(f.group('f')!, ':;,.');
+  const f = search(rx('calc(?:ulate)?d\\.?\\s*(?:for\\s*)?(?P<f>[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*)\\s*[:;,]?', 'i'), text);
+  const typed = f ? labelsFromSuperscripts(f.group('f')!) : '';
+  if (f && /\d/.test(typed)) value.formula = rstrip(typed, ':;,.');
   const calcd = search(rx('calc(?:ulate)?d[^:]*?:?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
   const found = search(rx('found\\s*[:]?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
   if (calcd) value.calcd = strip(calcd.group('v')!, ' ;,.');
@@ -707,12 +725,25 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
         const g = mFormula(formula, value.adduct, calcd);
         if (g) value.formula = g + (sign === '+' ? '+' : '-');
       } else {
-        const tries = sign === '+' ? ['[M+H]+', '[M+Na]+', '[M+K]+', '[M]+'] : ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M]−'];
         const bare = rstrip(formula, '+-−');
+        // ([M+H]+ always fits the calculated m/z, since M is worked out from the ion: an ion with
+        // sodium, potassium or lithium in it is tried as that metal's adduct first, as C8H8NaO2+ is
+        // the [M+Na]+ of C8H8O2 rather than the [M+H]+ of C8H7NaO2; both fit, so a warning says so
+        // and the adduct can be changed by hand, for a compound that is itself a sodium salt)
+        let ionCounts: chem.Counts = new Map();
+        try { ionCounts = chem.labeledFormula(bare); } catch { /* (read below as before) */ }
+        const metals = ['[M+Na]+', '[M+K]+', '[M+Li]+'].filter((a) => ionCounts.has(a.slice(3, -2)));
+        const tries = sign === '+' ? [...metals, ...['[M+H]+', '[M+Na]+', '[M+K]+', '[M]+'].filter((a) => !metals.includes(a))] : ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M]−'];
         for (const adduct of tries) {
           const g = mFormula(bare, adduct, calcd);
           if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = g; break; }
         }
+        const protonated = tries.find((a) => a.includes('+H]'))!;
+        // (only a fit that takes the H off: with no calculated value the printed formula itself is
+        // accepted as M, which is no [M+H]+ of anything, as for C2F3NaO2+ with no H)
+        let other = metals.includes(value.adduct) ? mFormula(bare, protonated, calcd) : '';
+        if (other && other === chem.hillFormula(chem.labeledFormula(bare))) other = '';
+        if (other) into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
       }
       f = value.formula ?? '';
     } else f = mFormula(formula, value.adduct ?? '', calcd);

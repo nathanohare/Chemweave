@@ -6,6 +6,7 @@
 // number. Each item says where it is ("Optimization ▸ 3a"), so two items with the same label
 // can be reported (project-warnings.ts). The compiler numbers its labels the same way.
 
+import { textBlockName } from './front-layout';
 import { compoundName, fieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
 import { fieldDef, partText } from './fields';
@@ -142,7 +143,7 @@ export async function computeLabels(p: SiProject, live: Record<string, string> =
     }
   };
 
-  await textOwner('general', 'General Information', 'front', await p.readFrontText('general'), () => p.ownerFigures('general'), ['front', 'general']);
+  await textOwner('general', textBlockName(p.settings), 'front', await p.readFrontText('general'), () => p.ownerFigures('general'), ['front', 'general']);
   for (const s of p.sections) {
     if (s.type === 'text') await textOwner(s.id, s.name, s.folder, s.id in live ? '' : await p.readSectionText(s), () => p.ownerFigures(s), ['section', s.id]);
     else if (s.type === 'xray') xray(s, s.name);

@@ -11,7 +11,8 @@
 // (comments taken off, tracked changes rejected, form fields' entries left out).
 
 import type { DocText } from './document';
-import { decideEverywhere } from './revisions';
+import { decideEverywhere, parseFmt, parseRev, reviewAuthor } from './revisions';
+import { allHf } from './hf-bodies';
 import { sha } from '../sha';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
@@ -58,9 +59,40 @@ export function allowedEdit(before: DocText, after: DocText): boolean {
   switch (p.edit) {
     case 'readOnly': return canon(before, {}) === canon(after, {});
     case 'comments': return canon(before, { comments: true }) === canon(after, { comments: true });
-    case 'trackedChanges': return !!after.track && canon(before, { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true });
+    case 'trackedChanges': return !!after.track && canon(before, { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true }) && othersKept(before, after);
     case 'forms': return canon(before, { forms: true }) === canon(after, { forms: true });
   }
+}
+
+/**
+ * Are everyone else's tracked changes still there? Accepting or rejecting one isn't allowed under
+ * tracked-changes protection (Word turns the commands off), and deleting another reviewer's
+ * insertion is one way of rejecting it that reads the same once changes are set aside. Your own
+ * changes can still be taken back, as when typing.
+ */
+function othersKept(before: DocText, after: DocText): boolean {
+  const me = reviewAuthor() || 'Author';
+  const marks = (t: DocText, mine: boolean): Set<string> => {
+    const out = new Set<string>();
+    const add = (runs: TextRun[] | undefined) => {
+      for (const r of runs ?? []) {
+        if (r.rev) { const v = parseRev(r.rev); if (v && (v.author === me) === mine) out.add('r' + r.rev); }
+        if (r.fmt) { const f = parseFmt(r.fmt); if (f && (f.author === me) === mine) out.add('f' + r.fmt); }
+      }
+    };
+    add(t.runs);
+    for (const o of Object.values(t.objects)) {
+      if (o.kind === 'textbox' || o.kind === 'note') add(o.runs);
+      else if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) add(c.runs);
+    }
+    for (const hf of allHf(t)) for (const b of Object.values(hf?.bodies ?? {})) add(b?.runs);
+    return out;
+  };
+  const had = marks(before, false);
+  if (!had.size) return true;
+  const has = marks(after, false);
+  for (const m of had) if (!has.has(m)) return false;
+  return true;
 }
 
 export function sameProtection(a: Protection | undefined, b: Protection | undefined): boolean {

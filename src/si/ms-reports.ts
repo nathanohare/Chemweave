@@ -19,6 +19,7 @@
 // empty or still holds the value filled before (hrms.found_from = {file, mz}); a value typed
 // by hand is never changed, and a warning says when it differs from the reports'.
 
+import { zipEntryBytes } from '../io/ooxml';
 import { unzipSync, Inflate } from 'fflate';
 import type { Peak } from './chem';
 import { guarded, notAfter } from '../regex-behind';
@@ -565,18 +566,51 @@ export function readMzdata(text: string): ReportData {
 const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
 const numbersIn = (s: string): number[] => (s.match(NUMBER) ?? []).map(Number);
 
+// (the proton's mass, CODATA 2018: 1.007276 u)
+const PROTON = 1.007276;
+
+/** A precursor's charge as an MGF or JCAMP-DX file writes it ("2+", "1-", "2+ and 3+": the highest), signed; 0 when not given. */
+function chargeOf(text: string | undefined): number {
+  const all = [...(text ?? '').matchAll(/([+-]?)(\d+)([+-]?)/g)].map((m) => Number(m[2]) * ((m[3] || m[1]) === '-' ? -1 : 1));
+  return all.reduce((best, z) => (Math.abs(z) > Math.abs(best) ? z : best), 0);
+}
+
+/**
+ * Whether a spectrum's peaks are a full scan, so its peaks can be the molecular ion: MS level 1, or
+ * no precursor given, or a peak well above the precursor's singly charged m/z (an adduct, as a full
+ * scan has: the fragments of an MS/MS spectrum all lie below it). An MS/MS spectrum's peaks
+ * (MS level 2 or more, or none above its precursor) are fragments, never the molecular ion.
+ */
+function fullScan(level: number, precursor: number | null, charge: number, mz: number[]): boolean {
+  if (level) return level === 1;
+  if (precursor === null) return true;
+  const z = Math.max(1, Math.abs(charge));
+  // ([M+zH]z+ as [M+H]+, or [M−zH]z− as [M−H]−)
+  const single = precursor * z + (charge < 0 ? 1 : -1) * (z - 1) * PROTON;
+  return mz.some((m) => m > single + 2.5);
+}
+
+/**
+ * The m/z values of an MGF file: each block's precursor (PEPMASS), and the peaks of a block only
+ * when they are a full scan (fullScan: MSLEVEL, PEPMASS and CHARGE say).
+ */
 export function readMgf(text: string): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [];
-  let block: [number, number][] | null = null;
+  let block: [number, number][] | null = null, precursor: number | null = null, level = 0, charge = 0;
   for (const line of text.split(/\r\n?|\n/)) {
     const s = line.trim(), upper = s.toUpperCase();
-    if (upper === 'BEGIN IONS') block = [];
+    const value = (): string => s.slice(s.indexOf('=') + 1);
+    if (upper === 'BEGIN IONS') { block = []; precursor = null; level = 0; charge = 0; }
     else if (upper === 'END IONS') {
-      if (block?.length) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); }
+      if (block?.length && fullScan(level, precursor, charge, block.map((b) => b[0]))) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); }
       block = null;
     } else if (block && upper.startsWith('PEPMASS=')) {
-      const n = numbersIn(s.slice(s.indexOf('=') + 1));
-      if (n.length) extra.push(n[0]);
+      const n = numbersIn(value());
+      if (n.length) { extra.push(n[0]); precursor = n[0]; }
+    } else if (block && upper.startsWith('MSLEVEL=')) {
+      level = Math.trunc(numbersIn(value())[0] ?? 0);
+    } else if (block && upper.startsWith('CHARGE=')) {
+      charge = chargeOf(value());
     } else if (block && s && (/\d/.test(s[0]) || s[0] === '.')) {
       const n = numbersIn(s);
       if (n.length >= 2) block.push([n[0], n[1]]);
@@ -624,9 +658,18 @@ export function decodeAsdfLine(line: string): [number[], boolean] {
 const firstNumber = (text: string | undefined, fallback: number | null = null): number | null => { const m = (text ?? '').match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/); return m ? Number(m[0]) : fallback; };
 
 export function readJcamp(text: string): ReportData {
-  const scans: [number[], number[]][] = [], flags: boolean[] = [];
+  const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [];
   let labels: Record<string, string> = {};
-  let mode = '', rows: number[] = [], xy: number[] = [], xsFirst: number[] = [], checkNext = false;
+  let mode = '', rows: number[] = [], xy: number[] = [], xsFirst: number[] = [], checkNext = false, fragmentsOnly = false;
+  // the block's MS/MS labels, however they are written ("##.MS LEVEL", "##$PRECURSOR M/Z"…), kept by their letters
+  let ms: Record<string, string> = {};
+  // an MS/MS spectrum gives its precursor; its peaks only when they are a full scan (fullScan)
+  const keep = (m: number[], i: number[], prof: boolean): void => {
+    const precursor = firstNumber(ms.PRECURSORMZ ?? ms.PRECURSORMASS ?? ms.PEPMASS);
+    if (precursor !== null && !extra.includes(precursor)) extra.push(precursor);
+    if (!fullScan(Math.trunc(firstNumber(ms.MSLEVEL, 0) ?? 0), precursor, chargeOf(ms.PRECURSORCHARGE ?? ms.CHARGE), m)) { fragmentsOnly = true; return; }
+    scans.push([m, i]); flags.push(prof);
+  };
   const finish = (): void => {
     let xf = firstNumber(labels.XFACTOR, 1) || 1, yf = firstNumber(labels.YFACTOR, 1) || 1;
     const factors = numbersIn(labels.FACTOR ?? '');
@@ -634,7 +677,7 @@ export function readJcamp(text: string): ReportData {
       if (factors.length >= 2 && !('XFACTOR' in labels)) [xf, yf] = factors;
       const n = Math.floor(rows.length / 2);
       const [m, i, prof] = scanPeaks(Array.from({ length: n }, (_, k) => rows[2 * k] * xf), Array.from({ length: n }, (_, k) => rows[2 * k + 1] * yf), null);
-      scans.push([m, i]); flags.push(prof);
+      keep(m, i, prof);
     } else if (mode === 'xydata' && xy.length) {
       const first = firstNumber(labels.FIRSTX), last = firstNumber(labels.LASTX), np = firstNumber(labels.NPOINTS);
       const n = xy.length;
@@ -647,7 +690,7 @@ export function readJcamp(text: string): ReportData {
         x = Array.from({ length: n }, (_, k) => xsFirst[0] * xf + k * delta);
       } else x = Array.from({ length: n }, (_, k) => k);
       const [m, i, prof] = scanPeaks(x.slice(0, n), xy.map((v) => v * yf), true);
-      scans.push([m, i]); flags.push(prof);
+      keep(m, i, prof);
     }
     mode = ''; rows = []; xy = []; xsFirst = [];
   };
@@ -662,8 +705,10 @@ export function readJcamp(text: string): ReportData {
       const compact = value.toUpperCase().replace(/ /g, '');
       if (label === 'PEAK TABLE' || label === 'XYPOINTS' || (label === 'DATA TABLE' && compact.includes('XY..XY'))) mode = 'pairs';
       else if ((label === 'XYDATA' || label === 'DATA TABLE') && compact.includes('Y..Y')) { mode = 'xydata'; checkNext = false; }
-      else if (label === 'TITLE') labels = {};
+      else if (label === 'TITLE' || label === 'END') { labels = {}; ms = {}; }   // (a block starts afresh)
       labels[label] = value;
+      const letters = label.replace(/[^A-Z]/g, '');
+      if (['MSLEVEL', 'PRECURSORMZ', 'PRECURSORMASS', 'PEPMASS', 'PRECURSORCHARGE', 'CHARGE'].includes(letters)) ms[letters] = value;
       continue;
     }
     if (mode === 'pairs') append(rows, numbersIn(s));
@@ -679,8 +724,11 @@ export function readJcamp(text: string): ReportData {
     }
   }
   finish();
-  if (!scans.length) throw new ReportReadError('No mass spectrum (peak table or XYDATA) was found in this JCAMP-DX file.');
-  return spectraResult('JCAMP-DX', scans, flags);
+  if (!scans.length && !extra.length) throw new ReportReadError(fragmentsOnly ? 'This JCAMP-DX file holds only MS/MS spectra (fragment peaks), with no precursor m/z to read.' : 'No mass spectrum (peak table or XYDATA) was found in this JCAMP-DX file.');
+  const d = spectraResult('JCAMP-DX', scans, flags);
+  append(d.mz, extra);
+  append(d.intensity, extra.map(() => NaN));
+  return d;
 }
 
 // ---------------------------------------------------------------- netCDF (ANDI-MS)
@@ -806,17 +854,77 @@ const COLUMN_WORDS = /abund|intens|\bint\.?\b|formula|ppm|mda|\bdiff|error|\berr
 const inRange = (v: number): boolean => v >= MZ_RANGE[0] && v <= MZ_RANGE[1];
 const groupOf = (m: RegExpMatchArray): string => Object.entries(m.groups ?? {}).find(([, x]) => x !== undefined)?.[0] ?? '';
 
+// a table's intensity column (and, with scores and signals, the columns of other values a text table's header names)
+const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%/i;
+// INTENSITY_HEADER's words plus score and signal; keep the two in step.
+const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
+
+/**
+ * The mass column names in a header or a header cell, in order: [start, end, "calc" | "meas" | "plain"].
+ * "m/z (found)" or "Mass [calc.]" is one column, of the kind its word in brackets says.
+ */
+function massNames(text: string): [number, number, string][] {
+  const ms = [...text.matchAll(HEADER_MASS)];
+  const out: [number, number, string][] = [];
+  for (let i = 0; i < ms.length; i++) {
+    const m = ms[i], next = ms[i + 1], start = m.index ?? 0;
+    const kind = groupOf(m), end = start + m[0].length;
+    if (kind === 'plain' && next && groupOf(next) !== 'plain' && /^\s*[([]\s*$/.test(text.slice(end, next.index ?? 0))) {
+      out.push([start, (next.index ?? 0) + next[0].length, groupOf(next)]);
+      i++;
+    } else out.push([start, end, kind]);
+  }
+  return out;
+}
+
 /** The mass columns of a table header, in order ("calc" or "meas"); null when `line` is not a header. */
 export function headerColumns(line: string): string[] | null {
   MZ_TEXT.lastIndex = 0;
   if (MZ_TEXT.test(line)) { MZ_TEXT.lastIndex = 0; return null; }
   MZ_TEXT.lastIndex = 0;
-  const found = [...line.matchAll(HEADER_MASS)].map(groupOf);
+  const found = massNames(line).map(([, , k]) => k);
   if (!found.length) return null;
   const rest = line.replace(HEADER_MASS, ' ');
   if (!COLUMN_WORDS.test(rest) && found.length < 2) return null;
   const hasMeas = found.includes('meas');
   return found.map((k) => (k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k));
+}
+
+/**
+ * The kind of each column of a table header: "calc" or "meas" for its m/z columns (as headerColumns
+ * says, in the same order), null for the others. Its columns are set apart by tabs or two or more
+ * spaces; else (text pasted from a PDF) told by its words: each run of words of other values
+ * (intensity, area, score…) before, between or after the m/z names is one column. Null when its
+ * columns can't be told (and for an axis title, "Counts vs. m/z").
+ */
+function headerKinds(line: string, mass: string[]): (string | null)[] | null {
+  const cells = line.trim().split(/\t|\s{2,}/);
+  if (cells.length >= 2) {
+    const found = cells.map((c) => massNames(c).length);
+    if (found.some((n) => n > 1) || found.filter((n) => n === 1).length !== mass.length) return null;
+    let k = 0;
+    return found.map((n) => (n ? mass[k++] : null));
+  }
+  if (/\bvs\b|\bversus\b/i.test(line)) return null;
+  const names = massNames(line);
+  if (names.length !== mass.length) return null;
+  const marks: [number, string | null][] = names.map(([start], k) => [start, mass[k]]);
+  for (const m of line.matchAll(VALUE_WORDS)) {
+    const at = m.index ?? 0;
+    if (!names.some(([start, end]) => at >= start && at < end)) marks.push([at, null]);
+  }
+  marks.sort((x, y) => x[0] - y[0]);
+  const kinds: (string | null)[] = [];
+  for (const [, k] of marks) if (k !== null || kinds[kinds.length - 1] !== null || !kinds.length) kinds.push(k);
+  return kinds.length > mass.length ? kinds : null;
+}
+
+/** A row's cells, when it has `n` of them (set apart by tabs or two or more spaces, or by single spaces); else null. */
+function rowCells(line: string, n: number): string[] | null {
+  const wide = line.trim().split(/\t|\s{2,}/);
+  if (wide.length === n) return wide;
+  const narrow = line.trim().split(/\s+/);
+  return narrow.length === n ? narrow : null;
 }
 
 /** For each number of a line of running text: "calc" or "found" after the nearest such word before it, else "". */
@@ -835,14 +943,25 @@ function textResult(kind: string, measured: number[], calculated: number[], plai
 export function parseReportText(text: string, kind = 'text report'): ReportData {
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   let columns: string[] | null = null;
+  let kinds: (string | null)[] | null = null;
   let idle = 0;
   for (const line of text.split(/\r\n?|\n/)) {
     const head = headerColumns(line);
-    if (head) { columns = head; idle = 0; continue; }
+    if (head) { columns = head; kinds = headerKinds(line, head); idle = 0; continue; }
     const numbers = [...line.matchAll(MZ_TEXT)].map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
-    if (!numbers.length) { if (line.trim() && ++idle > 3) columns = null; continue; }
+    if (!numbers.length) { if (line.trim() && ++idle > 3) { columns = null; kinds = null; } continue; }
     idle = 0;
     const labels = labeled(line, numbers);
+    // a row with a cell for each of the header's columns: each m/z by its column, the other columns' numbers (intensities, areas…) left out
+    // (a row that fits, with its m/z cells empty, gives nothing: never its intensity)
+    const cells = kinds && !labels.some(Boolean) ? rowCells(line, kinds.length) : null;
+    if (kinds && cells) {
+      kinds.forEach((k, c) => {
+        const v = k ? [...cells[c].matchAll(MZ_TEXT)].map((m) => Number(m[1])).find(inRange) : undefined;
+        if (v !== undefined) (k === 'calc' ? calculated : measured).push(v);
+      });
+      continue;
+    }
     if (columns && numbers.length >= columns.length && !labels.some(Boolean)) {
       numbers.slice(0, columns.length).forEach(([, v], k) => (columns![k] === 'calc' ? calculated : measured).push(v));
       plain.push(...numbers.slice(columns.length).map(([, v]) => v));
@@ -856,7 +975,6 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
 
 // ---------------------------------------------------------------- tables (CSV, XLSX)
 
-const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%/i;
 
 function cellNumber(text: string, comma: boolean): number | null {
   let s = String(text).trim().replace(/^"|"$/g, '').replace(/−/g, '-');
@@ -899,7 +1017,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
     const row = rows[r];
     const kinds = row.map((cell) => {
       if (cellNumber(cell, comma) !== null) return null;
-      const found = [...String(cell).matchAll(HEADER_MASS)].map(groupOf);
+      const found = massNames(String(cell)).map(([, , k]) => k);
       return found.length === 1 ? found[0] : null;
     });
     if (kinds.some(Boolean)) {
@@ -990,15 +1108,6 @@ function excelNumber(text: string): string {
   return v !== Math.trunc(v) || text.includes('.') ? v.toFixed(8).replace(/0+$/, '').replace(/\.$/, '') : String(Math.trunc(v));
 }
 
-/**
- * The bytes an entry takes once unpacked: fflate copies a stored entry by its packed size and
- * inflates a deflated one into a buffer of its unpacked size, so the larger of the two is counted
- * (a stored entry stating 0 unpacked is still measured).
- */
-function xlsxPartBytes(f: { size: number; originalSize: number }): number {
-  return Math.max(f.size, f.originalSize);
-}
-
 function xlsxPartWanted(name: string): boolean {
   return name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name);
 }
@@ -1008,13 +1117,13 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
   // (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are added up
   // before anything is unpacked, and a file stating too much is refused)
   let total = 0;
-  unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name)) total += xlsxPartBytes(f); return false; } });
+  unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name)) total += zipEntryBytes(f); return false; } });
   const tooLarge = () => new ReportReadError('This Excel file is too large to read here. Save the peak list as CSV and add that.');
   if (total > XLSX_MAX_TOTAL_BYTES) throw tooLarge();
   const files = unzipSync(content, {
     filter: (f) => {
       const wanted = xlsxPartWanted(f.name);
-      if (wanted && xlsxPartBytes(f) > XLSX_MAX_PART_BYTES) throw tooLarge();
+      if (wanted && zipEntryBytes(f) > XLSX_MAX_PART_BYTES) throw tooLarge();
       return wanted;
     },
   });

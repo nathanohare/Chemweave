@@ -12,7 +12,7 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
-import { arrowFrame, inFrame, isReactionArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { isNumberedList, STEP_MARK } from './step-list';
 
 export { isNumberedList };
@@ -121,10 +121,11 @@ export function helperBox(doc: Doc, r: Arrow, side: ArrowSide, m?: Measure, item
 
 /**
  * A plain reaction arrow, as the Reaction arrow tool draws it: one solid shaft, a full solid head
- * at one end only, nothing struck through. Only these show text guides unless asked.
+ * at one end only, nothing struck through, and (given its drawing) not part of a chart drawn in a
+ * frame (an energy diagram's axis). Only these show text guides unless asked.
  */
-export function plainReactionArrow(r: Arrow): boolean {
-  return isReactionArrow(r) && !r.equilibrium && !r.shaftSpacing && !r.noGo && !r.dipole && r.headType === 'solid'
+export function plainReactionArrow(r: Arrow, doc?: Doc): boolean {
+  return (doc ? isStepArrow(doc, r) : isReactionArrow(r)) && !r.equilibrium && !r.shaftSpacing && !r.noGo && !r.dipole && r.headType === 'solid'
     && (r.line === 'solid' || r.line === 'bold') && ((r.headStyle === 'full') !== (r.tailStyle === 'full')) && (r.headStyle === 'none' || r.tailStyle === 'none');
 }
 
@@ -134,11 +135,11 @@ export function canShowGuides(r: Arrow): boolean {
 }
 
 /** Does this arrow show its text guides? As set for it, else only a plain reaction arrow. */
-export const guidesOn = (r: Arrow): boolean => canShowGuides(r) && (r.textLook?.guides ?? plainReactionArrow(r));
+export const guidesOn = (r: Arrow, doc?: Doc): boolean => canShowGuides(r) && (r.textLook?.guides ?? plainReactionArrow(r, doc));
 
 /** Arrows that get text guides: those showing them, lying close to level. */
-export function takesHelpers(r: Arrow): boolean {
-  if (!guidesOn(r)) return false;
+export function takesHelpers(r: Arrow, doc?: Doc): boolean {
+  if (!guidesOn(r, doc)) return false;
   const f = arrowFrame(r);
   return f.length > 1 && Math.abs(f.u.y) < 0.26;
 }

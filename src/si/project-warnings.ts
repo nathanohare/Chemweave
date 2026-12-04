@@ -8,6 +8,7 @@
 // placed as a figure, a table's picture or an Attachment section's file with pages that could not
 // be drawn when it was last compiled. Warnings never block anything.
 
+import { textBlockName } from './front-layout';
 import { safeFilename } from './ids';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
@@ -34,7 +35,7 @@ const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
 const pw = (check: string, message: string, place: [string, string], field = ''): ProjectWarning => ({ check, message, place, field });
 
 /** One stored text that is not a compound's: what kind, whose, where (for messages) and its markup. */
-interface TextPlace { kind: 'front' | 'section' | 'table' | 'gp' | 'gp_sentence' | 'scheme'; owner: string; where: string; text: string }
+export interface TextPlace { kind: 'front' | 'section' | 'table' | 'gp' | 'gp_sentence' | 'scheme'; owner: string; where: string; text: string }
 
 /** A table's cells (not empty ones) and footnotes, one a line, as SI Assistant reads them for links. */
 function tableBody(t: Json): string {
@@ -89,9 +90,9 @@ function schemeTexts(k: SiScheme, where: string): TextPlace[] {
 }
 
 /** Every stored text that is not a compound's own, in document order. */
-async function otherTexts(p: SiProject): Promise<TextPlace[]> {
+export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
   const out: TextPlace[] = [];
-  for (const [key, where] of [['cover', 'Front matter ▸ Cover page'], ['general', 'Front matter ▸ General Information']] as const) {
+  for (const [key, where] of [['cover', 'Front matter ▸ Cover page'], ['general', 'Front matter ▸ Text block']] as const) {
     const t = await p.readFrontText(key);
     if (!t) continue;
     out.push({ kind: 'front', owner: key, where, text: t });
@@ -126,7 +127,7 @@ function textPlace(p: SiProject, t: TextPlace): [string, string] {
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
   const owners: { key: string; name: string; folder: string; section: SiSection | null }[] = [
-    { key: 'general', name: 'General Information', folder: 'front', section: null },
+    { key: 'general', name: textBlockName(p.settings), folder: 'front', section: null },
     ...p.sections.filter((s) => s.type === 'text').map((s) => ({ key: s.id, name: s.name, folder: s.folder, section: s })),
   ];
   for (const o of owners) {
@@ -160,7 +161,7 @@ async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
   for (const [id, found] of p.undrawnPages) {
     const section = id === 'general' ? null : p.sections.find((x) => x.id === id);
     if (section === undefined) continue;
-    const name = section ? section.name : 'General Information';
+    const name = section ? section.name : textBlockName(p.settings);
     const place: [string, string] = section ? ['section', id] : ['front', 'general'];
     // the files placed there now: the figures and pictures in its text, its tables' pictures, its attached file
     const placed = new Map<string, Set<string>>([['figure', new Set()], ['table', new Set()], ['file', new Set()]]);
@@ -178,10 +179,12 @@ async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
         }
       }
     }
+    let figuresRead: boolean | undefined;
     for (const [at, pages] of [...found]) {
       const [field, file] = at.split('\n');
       // (no longer placed there: forgotten, so a PDF of the same name placed again starts afresh)
-      if (!file || !placed.get(field)?.has(file)) { p.forgetUndrawnPages(id, { field, file }); continue; }
+      // (General Information's figures unread: what they place is not known, so nothing is forgotten)
+      if (!file || (!placed.get(field)?.has(file) && (field !== 'figure' || section || (figuresRead ??= await p.frontFiguresReadable())))) { p.forgetUndrawnPages(id, { field, file }); continue; }
       out.push(pw('pdf_pages', `${name}: ${undrawnPagesMessage(file.slice(file.lastIndexOf('/') + 1), pages)}`, place));
     }
   }

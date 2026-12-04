@@ -1,13 +1,18 @@
 // Text functions as Excel has them: LEFT, RIGHT, MID, FIND, SEARCH, SUBSTITUTE, REPLACE, TEXT,
 // VALUE, CONCAT, TEXTJOIN and TEXTSPLIT.
 
-import { Arg, FnDef, MAX_ARRAY, array, flat, numArg, omitted, optBool, optNumber, scalar, textArg } from './args';
-import { wildcardRegex } from './fn-criteria';
+import { Arg, Block, FnDef, MAX_ARRAY, array, at, flat, isBlock, numArg, omitted, optBool, optNumber, scalar, textArg } from './args';
+import { wildcardFinder } from './fn-criteria';
 import { formatValue } from './numfmt';
 import { CellError, ERR, Value, isError, maxOf, toNumber, toText } from './values';
 
 /** Excel's longest text in a cell. */
 const MAX_TEXT = 32767;
+
+/** Every cell of a block over its full size, row by row (empty past the cells it holds). */
+function* allCells(b: Block): Generator<Value> {
+  for (let i = 0; i < b.h; i++) for (let j = 0; j < b.w; j++) yield at(b, i, j);
+}
 
 const cut = (args: Arg[], from: 'left' | 'right'): Value => {
   const s = textArg(args, 0);
@@ -33,9 +38,7 @@ const finder = (search: boolean): FnDef => ({
     if (what === '') return start;
     let i: number;
     if (search) {
-      const re = wildcardRegex(what, false);
-      const m = re.exec(within.slice(start - 1));
-      i = m ? m.index + start - 1 : -1;
+      i = wildcardFinder(what).find(within, start - 1)?.index ?? -1;
     } else i = within.indexOf(what, start - 1);
     return i < 0 ? ERR.value(`"${what}" is not in the text`) : i + 1;
   },
@@ -178,8 +181,17 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
       }
       const skip = optBool(args, 1, true);
       if (isError(skip)) return skip;
+      // with empty cells kept, a range's empty cells past the part in use count too (#382), unless
+      // the separators are all empty, when they add nothing; so many that the separators alone are
+      // too long for a cell is #VALUE! at once
+      const every = !skip && seps.some((x) => x !== '');
+      if (every) {
+        const n = args.slice(2).reduce<number>((m, a) => m + (isBlock(a) ? a.h * a.w : 1), 0);
+        const full = Math.floor((n - 1) / seps.length) * seps.filter((x) => x !== '').length;
+        if (full > MAX_TEXT) return ERR.value('The text is longer than a cell can hold');
+      }
       const parts: string[] = [];
-      for (const a of args.slice(2)) for (const v of flat(a)) {
+      for (const a of args.slice(2)) for (const v of every && isBlock(a) ? allCells(a) : flat(a)) {
         const t = toText(v);
         if (isError(t)) return t;
         if (skip && t === '') continue;

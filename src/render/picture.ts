@@ -6,7 +6,7 @@ import { Renderer, withMeasure, pictureMeasure, pictureCharWidth, type TextMeasu
 import { VectorContext, VecPath, Item, itemBounds } from './vector';
 import { itemsToEmf, itemsToEmfWithPictures, EmfBox } from './emf';
 import { imagePixels } from './images';
-import { itemsToSvg } from './svg';
+import { cropPicturesForSvg, itemsToSvg } from './svg';
 
 export interface Picture {
   items: Item[];
@@ -48,6 +48,22 @@ export function pictureSvg(p: Picture): string {
   return itemsToSvg(p.items, p.box);
 }
 
+/**
+ * Whether a drawing holds a cropped picture. The drawing kept inside an exported picture (to open
+ * again as the drawing) keeps each picture whole with its crop, so it is left out of a picture of
+ * such a drawing given to someone: the cropped-away part would be in the file.
+ */
+export function holdsCroppedPicture(doc: Doc): boolean {
+  for (const s of doc.shapes.values()) { const c = s.crop; if (c && (c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) return true; }
+  return false;
+}
+
+/** An SVG file of the picture to give someone, its cropped pictures cut down to the part shown (cropPicturesForSvg). */
+export async function pictureSvgToShare(p: Picture): Promise<{ svg: string; missed: number }> {
+  const cut = await cropPicturesForSvg(p.items, imagePixels);
+  return { svg: itemsToSvg(cut.items, p.box), missed: cut.missed };
+}
+
 // Bitmaps are kept below these sizes so a huge drawing does not run the computer out of memory.
 const MAX_SIDE = 8000;
 const MAX_PIXELS = 12e6;
@@ -67,14 +83,17 @@ export function bitmapScale(pw: number, ph: number, dpi: number, maxSide = MAX_S
  * The drawing painted on a canvas at `dpi` dots per inch, or fewer for very large drawings
  * (the resolution used is returned with it). Browser only.
  */
-export function pictureCanvas(doc: Doc, p: Picture, dpi = 300, /** Change the renderer first, as for recordPicture. */ setup?: (r: Renderer) => void): { canvas: HTMLCanvasElement; dpi: number } {
+export function pictureCanvas(doc: Doc, p: Picture, dpi = 300, /** Change the renderer first, as for recordPicture. */ setup?: (r: Renderer) => void,
+  /** The largest bitmap allowed (Export Picture's: EXPORT_MAX_SIDE and EXPORT_MAX_PIXELS), and a color to paint under the drawing. */ opts?: { maxSide?: number; maxPixels?: number; background?: string }): { canvas: HTMLCanvasElement; dpi: number } {
   const pw = p.box.x2 - p.box.x1, ph = p.box.y2 - p.box.y1;
-  const k = bitmapScale(pw, ph, dpi);
+  const k = bitmapScale(pw, ph, dpi, opts?.maxSide, opts?.maxPixels);
   const w = Math.max(1, Math.ceil(pw * k)), h = Math.max(1, Math.ceil(ph * k));
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
+  // (on the same canvas: a second one of a large export's size would double the memory it takes)
+  if (opts?.background) { ctx.fillStyle = opts.background; ctx.fillRect(0, 0, w, h); }
   ctx.setTransform(k, 0, 0, k, -p.box.x1 * k, -p.box.y1 * k);
   const r = new Renderer(noCanvas, noCanvas);
   r.showWarnings = false;

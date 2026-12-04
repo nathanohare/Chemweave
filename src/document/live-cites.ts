@@ -16,6 +16,7 @@
 // data by its Word integration's source, EndNote's record by its XML export format.
 
 import { cleanRef, newRefId, surname, type RefType, type Reference } from './references';
+import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
 
@@ -328,7 +329,25 @@ function sameItem(a: RefLink, b: RefLink): boolean {
   if (a.app !== b.app) return false;
   if (a.uris?.length && b.uris?.length) return a.uris.some((u) => b.uris!.includes(u));
   if (a.app === 'mendeley' && /^ITEM-\d+$/i.test(b.id)) return false;
+  // (EndNote numbers each library's records from 1: record 12 of one library is not record 12 of another)
+  if (a.db && b.db && a.db !== b.db) return false;
   return a.id === b.id;
+}
+
+/** A DOI however it is written (10.1021/…, doi:10.1021/…, https://doi.org/10.1021/…), to compare. */
+const doiKey = (d: string): string => (doiOf(d) ?? d.trim()).toLowerCase();
+/** A title to compare: its letters and digits only, in lower case. */
+const titleKey = (t: string): string => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Two references that are plainly different works, whatever ids their managers gave them: their
+ * DOIs differ, or, with no DOI on either, their titles or years do.
+ */
+function otherWork(a: Reference, b: Reference): boolean {
+  if (a.doi.trim() && b.doi.trim()) return doiKey(a.doi) !== doiKey(b.doi);
+  if (a.doi.trim() || b.doi.trim()) return false;
+  const ta = titleKey(a.title), tb = titleKey(b.title);
+  return (!!ta && !!tb && ta !== tb) || (!!a.year.trim() && !!b.year.trim() && a.year.trim() !== b.year.trim());
 }
 
 /**
@@ -337,10 +356,14 @@ function sameItem(a: RefLink, b: RefLink): boolean {
  */
 export function placeRef(refs: Reference[], got: Reference): string {
   const link = got.live!;
-  const linked = refs.find((r) => !!r.live && sameItem(r.live, link));
+  // (matched by the manager's id alone, with nothing that says which library it is from (Zotero's and
+  // Mendeley's addresses, EndNote's library id on both), a reference to another work is another
+  // reference: record 12 of two EndNote libraries, say)
+  const decided = (l: RefLink): boolean => (!!l.uris?.length && !!link.uris?.length) || (!!l.db && !!link.db);
+  const linked = refs.find((r) => !!r.live && sameItem(r.live, link) && (decided(r.live) || !otherWork(r, got)));
   if (linked) return linked.id;
   // one of ours, written for the manager under its own id
-  const ours = refs.find((r) => !r.live && r.id === link.id);
+  const ours = refs.find((r) => !r.live && r.id === link.id && !otherWork(r, got));
   if (ours) return ours.id;
   const doi = got.doi.toLowerCase();
   const same = refs.find((r) => (doi ? r.doi.toLowerCase() === doi : !!got.title && r.title.trim().toLowerCase() === got.title.trim().toLowerCase() && r.year === got.year));

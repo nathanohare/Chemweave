@@ -9,8 +9,8 @@
 
 import * as rt from './richtext';
 import { isDataFrame, type Arrow, type Atom, type Bond, type Caption, type Doc, type ParaStyle, type Shape, type TextRun } from './model';
-import type { Sheet, CellBlock } from './sheet/workbook';
-import { MAX_COLS, MAX_ROWS, type Range } from './sheet/refs';
+import type { Sheet, CellBlock, CellStyle } from './sheet/workbook';
+import { MAX_COLS, MAX_ROWS, rowOf, colOf, type Range } from './sheet/refs';
 import { wordAt } from './text/layout';
 import { paraAt, paraRange } from './text/paragraphs';
 
@@ -232,7 +232,8 @@ export function cellPaintTarget(block: { rows: number; cols: number; colStyles?:
   if (block.rowStyles) {
     return { r1: target.r1, c1: 0, r2: Math.min(MAX_ROWS - 1, single ? target.r1 + block.rows - 1 : Math.max(target.r2, target.r1 + block.rows - 1)), c2: block.cols - 1 };
   }
-  if (target.r1 === target.r2 && target.c1 === target.c2) return { r1: target.r1, c1: target.c1, r2: target.r1 + block.rows - 1, c2: target.c1 + block.cols - 1 };
+  // (a click near the sheet's last row or column: the block as far as the sheet goes)
+  if (target.r1 === target.r2 && target.c1 === target.c2) return { r1: target.r1, c1: target.c1, r2: Math.min(MAX_ROWS - 1, target.r1 + block.rows - 1), c2: Math.min(MAX_COLS - 1, target.c1 + block.cols - 1) };
   return target;
 }
 
@@ -242,9 +243,46 @@ function columnsOf(block: CellBlock, n: number): CellBlock {
   return { rows: block.rows, cols: n, cells: block.cells.map((line) => line.slice(0, n)), origin: null, colStyles: block.colStyles?.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
 }
 
+/** Cells painted one by one at most (the sheet's SMALL_BLOCK, not imported: the sheet's code loads only with Spreadsheet mode). */
+const SMALL_BLOCK = 50_000;
+/** Cells a block of several looks is painted over in full at most; past it, only as far as the cells in use. */
+const PAINT_CAP = 2_000_000;
+
+/** The look every row of a block of whole rows has (its own formatting, and each cell's), or null when they differ. */
+function oneRowLook(block: CellBlock): { style: CellStyle | undefined } | null {
+  if (block.blocks?.length || !block.rowStyles) return null;
+  const key = JSON.stringify(block.rowStyles[0] ?? null);
+  for (let i = 0; i < block.rows; i++) {
+    if (JSON.stringify(block.rowStyles[i] ?? null) !== key) return null;
+    // (an empty cell of a formatted row shows the row's formatting)
+    for (const c of block.cells[i] ?? []) if (c?.style && JSON.stringify(c.style) !== key) return null;
+  }
+  return { style: block.rowStyles[0] };
+}
+
+/** The one look every cell of a block has (`style` undefined: no formatting), or null when its cells differ. */
+function oneLook(block: CellBlock): { style: CellStyle | undefined } | null {
+  if (block.blocks?.length) return null;
+  let first: string | undefined, style: CellStyle | undefined;
+  for (let i = 0; i < block.rows; i++) {
+    for (let j = 0; j < block.cols; j++) {
+      const st = block.cells[i]?.[j]?.style;
+      const key = JSON.stringify(st ?? null);
+      if (first === undefined) { first = key; style = st; } else if (key !== first) return null;
+    }
+  }
+  return { style };
+}
+
 /** Give a range the formats of a copied block, repeating the block across it (call inside an undo step). */
 export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range {
   const to = cellPaintTarget(block, target);
+  paintOver(sheet, block, to);
+  return to;
+}
+
+/** Paint the block over exactly `to`, repeating it (paintCells, once the range is worked out: a part of it painted again is not grown to the block's size). */
+function paintOver(sheet: Sheet, block: CellBlock, to: Range): Range {
   const rows = to.r2 - to.r1 + 1, cols = to.c2 - to.c1 + 1;
   // the block as it is (whole columns: only their rows in use, with the columns' own formatting)
   if (rows === block.rows && cols === block.cols) {
@@ -266,11 +304,60 @@ export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range
   }
   // whole rows over more rows: the block once for each group of its rows, each row taking the picked row's own formatting
   if (block.rowStyles && to.c1 === 0 && cols === block.cols) {
-    for (let r = to.r1; r <= to.r2; r += block.rows) {
-      const n = Math.min(block.rows, to.r2 - r + 1);
+    // (to the end of the sheet, or a great many rows: the rows in use take the block row by row;
+    // the empty rows past them take its formatting as one block when its rows all look the same,
+    // rather than a paste for each of a million rows; rows that differ repeat as far as the rows in use)
+    // (the cells painted in each row: as far as the sheet's cells in use or the block's own cells
+    // reach; the paste visits no more than that of each row's 16,384 columns)
+    let width = Math.max(sheet.lastCol + 1, 1);
+    for (const line of block.cells) width = Math.max(width, line?.length ?? 0);
+    width = Math.min(block.cols, width);
+    let end = to.r2;
+    // (to the end of the sheet: a long run of rows; a few rows at the foot of the sheet are painted in full)
+    if ((to.r2 >= MAX_ROWS - 1 && rows * width > SMALL_BLOCK) || rows * width > PAINT_CAP) {
+      end = Math.min(to.r2, Math.max(sheet.lastRow, sheet.lastDataRow, to.r1 + block.rows - 1));
+      const one = oneRowLook(block);
+      if (one && end < to.r2) sheet.setRangeStyle({ r1: end + 1, c1: 0, r2: to.r2, c2: MAX_COLS - 1 }, one.style);
+    }
+    for (let r = to.r1; r <= end; r += block.rows) {
+      const n = Math.min(block.rows, end - r + 1);
       const blocks = block.blocks?.filter((b) => b.range.r1 < n).map((b) => ({ ...b, range: { ...b.range, r2: Math.min(b.range.r2, n - 1) } }));
       const part: CellBlock = { rows: n, cols: block.cols, cells: block.cells.slice(0, n), origin: null, rowStyles: block.rowStyles.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
       sheet.paste({ row: r, col: 0 }, part, 'formats');
+    }
+    return to;
+  }
+  // a large target (whole columns, whole rows, the whole sheet, or a great many cells): only the
+  // cells in use (and the block's own size) take the block cell by cell. The empty cells past them
+  // keep its formatting as one block (a RangeStyle) when the block has one look, rather than a cell
+  // each for a million rows; a block of several looks repeats as far as the cells in use when the
+  // target runs to the end of the sheet or past PAINT_CAP cells, and in full otherwise
+  // (a run to the sheet's last row or column, such as C2 down to the foot of the sheet, is
+  // treated as whole; a small range at the sheet's last row or column is not)
+  const whole = (to.r1 === 0 && to.r2 >= MAX_ROWS - 1) || (to.c1 === 0 && to.c2 >= MAX_COLS - 1) || ((to.r2 >= MAX_ROWS - 1 || to.c2 >= MAX_COLS - 1) && rows * cols > SMALL_BLOCK);
+  if ((rows * cols > SMALL_BLOCK || whole) && !block.colStyles && !block.rowStyles) {
+    const one = oneLook(block);
+    if (one || whole || rows * cols > PAINT_CAP) {
+      const r2 = Math.min(to.r2, Math.max(sheet.lastRow, sheet.lastDataRow, to.r1 + block.rows - 1));
+      const c2 = Math.min(to.c2, Math.max(sheet.lastCol, to.c1 + block.cols - 1));
+      if (one) {
+        sheet.setRangeStyle({ r1: r2 + 1, c1: to.c1, r2: to.r2, c2: to.c2 }, one.style);
+        sheet.setRangeStyle({ r1: to.r1, c1: c2 + 1, r2, c2: to.c2 }, one.style);
+      }
+      const inUse: Range = { r1: to.r1, c1: to.c1, r2, c2 };
+      if ((r2 - to.r1 + 1) * (c2 - to.c1 + 1) < rows * cols) { paintOver(sheet, block, inUse); return to; }
+    }
+  }
+  // still more cells than can be painted one by one (one far cell makes the cells in use a huge
+  // rectangle): the cells that exist take the block's formatting, each from its place in the
+  // repeated block; the empty ones between them take it as one block when it has one look
+  if (rows * cols > PAINT_CAP && !block.colStyles && !block.rowStyles) {
+    const one = oneLook(block);
+    if (one) sheet.setRangeStyle(to, one.style);
+    for (const k of sheet.keysIn(to)) {
+      const r = rowOf(k), c = colOf(k);
+      const src = block.cells[(r - to.r1) % block.rows]?.[(c - to.c1) % block.cols];
+      sheet.setCell(r, c, { ...sheet.cell(r, c), style: src?.style });
     }
     return to;
   }

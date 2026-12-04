@@ -9,6 +9,8 @@ import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../
 import { newCondFormat } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
 import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
+import { tokenize } from '../sheet/formula';
+import { fileFormula, readFileFormula } from '../sheet/array-formulas';
 
 // ---------------------------------------------------------------- writing
 
@@ -28,8 +30,11 @@ const cfvo = (v: CfValue | undefined, fallback: 'min' | 'max'): string => {
 const formulaValue = (v: number | string): string => (typeof v === 'number' ? String(v) : `"${String(v).replace(/"/g, '""')}"`);
 const quoteText = (t: string) => `"${t.replace(/"/g, '""')}"`;
 
-/** The conditionalFormatting elements of a sheet. `dxf` gives a look's number in the styles part. */
-export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number): string {
+/**
+ * The conditionalFormatting elements of a sheet. `dxf` gives a look's number in the styles part;
+ * `fn` spells a formula rule's formula (without its =) as Excel saves it (_xlfn., _xlpm.).
+ */
+export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, fn: (f: string) => string = (f) => f): string {
   let priority = 0;
   return rules.map((cf) => {
     if (!cf.ranges.length) return '';
@@ -83,7 +88,7 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number):
         rule = withLook(`type="${r.not ? 'notContainsBlanks' : 'containsBlanks'}"`, `<formula>${xml(`LEN(TRIM(${first}))${r.not ? '>' : '='}0`)}</formula>`);
         break;
       case 'formula':
-        rule = withLook('type="expression"', `<formula>${xml(r.formula.replace(/^=/, ''))}</formula>`);
+        rule = withLook('type="expression"', `<formula>${xml(fn(r.formula.replace(/^=/, '')))}</formula>`);
         break;
     }
     return `<conditionalFormatting sqref="${sqref}">${rule}</conditionalFormatting>`;
@@ -202,7 +207,8 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
     for (const c of kids(el, 'cfRule')) {
       const look = dxfs[Number(c.getAttribute('dxfId') ?? -1)] ?? {};
       const type = c.getAttribute('type');
-      const formulas = kids(c, 'formula').map((f) => f.textContent ?? '');
+      // (in this program's spelling: Excel's _xlfn. and _xlpm. prefixes off)
+      const formulas = kids(c, 'formula').map((f) => readFileFormula(f.textContent ?? '').slice(1));
       let rule: CfRule | null = null;
       switch (type) {
         case 'colorScale': {
@@ -318,7 +324,51 @@ export function readTable(doc: Document, id: number, query?: string | null, dxfs
   return { table, autoFilter: kid(t, 'autoFilter') };
 }
 
-/** Do two lists of rules cover the same cells in the same order (so the saved copy of our own can be used)? */
-export function sameRules(a: CondFormat[], b: CondFormat[]): boolean {
-  return a.length === b.length && a.every((x, i) => x.rule.kind === b[i].rule.kind && x.ranges.map(rangeName).join(' ') === b[i].ranges.map(rangeName).join(' '));
+/**
+ * A formula as Excel may save it again unchanged: spaces gone, names, functions and references in
+ * capitals, and the prefixes Excel adds to newer functions (_xlfn.) left off; text in quotes as is.
+ */
+function sameFormula(f: string): string {
+  try {
+    return tokenize(f.trim().replace(/^=/, '')).map((t) => (t.t === 'ws' ? '' : t.t === 'str' ? t.s : t.s.toUpperCase().replace(/^_XLFN\.(_XLWS\.)?/, ''))).join('');
+  } catch {
+    return f.toUpperCase();
+  }
+}
+
+/** A rule as Excel's file says it: its cells, its test and its limits, and its look as a dxf. */
+function ruleKey(cf: CondFormat): string {
+  const { look, ...rest } = cf.rule as CfRule & { look?: CfLook };
+  return JSON.stringify([cf.ranges.map(rangeName).join(' '), !!cf.stop, rest, look ? dxfXml(look) : ''], (k, v) => (typeof v === 'string' && (k === 'formula' || v.startsWith('=')) ? sameFormula(v) : v));
+}
+
+/** Rules as reading them back from what they are written as gives them (what Excel's file says of them). */
+function asWritten(rules: CondFormat[]): CondFormat[] {
+  const looks: CfLook[] = [];
+  // (formulas spelled as the writer spells them: @ left out, as Excel works these out anyway)
+  const body = condFormatsXml(rules, (l) => looks.push(l) - 1, (f) => fileFormula(f, false));
+  const doc = new DOMParser().parseFromString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${body}</worksheet>`, 'application/xml');
+  const colour = (el: Element | null) => { const rgb = el?.getAttribute('rgb'); return rgb && /^[0-9a-f]{6,8}$/i.test(rgb) ? '#' + rgb.slice(-6).toLowerCase() : undefined; };
+  return readCondFormats(doc.documentElement, looks, colour).rules;
+}
+
+/**
+ * Do Excel's rules (`excel`, as read) say what ours (`ours`) say once written, so the saved copy of
+ * our own can be used? Their cells, tests, limits, colors and looks are compared, so a rule
+ * changed in Excel (a threshold, a color) is Excel's.
+ */
+export function sameRules(excel: CondFormat[], ours: CondFormat[]): boolean {
+  return ruleMatches(excel, ours)?.every(Boolean) ?? false;
+}
+
+/**
+ * Which of Excel's rules (`excel`, as read) say what ours (`ours`, in the same order) say once
+ * written, rule by rule; null when they are not the same rules (a rule added, taken out or moved
+ * in Excel), when none of ours can be paired with Excel's.
+ */
+export function ruleMatches(excel: CondFormat[], ours: CondFormat[]): boolean[] | null {
+  if (excel.length !== ours.length || !ours.length) return null;
+  const written = asWritten(ours);
+  if (written.length !== excel.length) return null;
+  return written.map((x, i) => ruleKey(x) === ruleKey(excel[i]));
 }

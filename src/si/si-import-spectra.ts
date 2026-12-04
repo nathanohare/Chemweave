@@ -25,7 +25,8 @@ import type { PdfPages } from './si-import-pdf';
 import { guarded, notAfter } from '../regex-behind';
 
 // a nucleus or another spectrum type named in a header or title
-const NUCLEUS_SRC = String.raw`(?<mass>\d{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*\d{1,3}\s*[A-Z][a-z]?\s*\})?\s*-?\s*NMR\b`;
+// (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR")
+const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?\s*\})?\s*-?\s*NMR\b`;
 const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
@@ -38,6 +39,8 @@ const IR = new RegExp(IR_SRC);
 export const HEADER = guarded(new RegExp(`${TWO_D_SRC}|${NUCLEUS_SRC}|${HPLC_SRC}|${IR_SRC}`, 'i'),
   (m, s) => m.groups!.mass === undefined || m.index === 0 || !/[\w{]/.test(s[m.index - 1]));
 const OWN_TYPES = ['1H', '13C', '19F', '31P', '11B'];
+const SUPERSCRIPT_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const plainDigits = (s: string): string => s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUPERSCRIPT_DIGITS.indexOf(c)));
 
 export const newSpectrum = (kind: ImportedSpectrum['kind'], data: Uint8Array, type: string, extra: Partial<ImportedSpectrum> = {}): ImportedSpectrum =>
   ({ kind, data, type, cid: '', where: '', title: '', how: '', keep: true, shows_structure: false, ...extra });
@@ -46,7 +49,7 @@ export const newSpectrum = (kind: ImportedSpectrum['kind'], data: Uint8Array, ty
 export function typeFromText(text: string): string {
   const m = NUCLEUS.exec(text);
   if (m) {
-    const nucleus = `${m.groups!.mass}${m.groups!.el}`;
+    const nucleus = `${plainDigits(m.groups!.mass)}${m.groups!.el}`;
     return OWN_TYPES.includes(nucleus) ? nucleus : 'Other NMR';
   }
   if (TWO_D.test(text)) return '2D NMR';
@@ -215,10 +218,23 @@ export function typeOfEmf(data: Uint8Array): [string, string] {
 
 // ---------------------------------------------------------------------- Word
 
-/** What tells two structures apart: the InChIKey (also its first block, for a stereo-less drawing), else its pieces' SMILES. */
-function structureKeys(f: MolFacts | null): string[] {
+/**
+ * What tells two structures apart, as keys that match when the structures are the same: the
+ * InChIKey, else its pieces' SMILES. Its first block (the connectivity) matches too when either side
+ * has no stereo or isotope layer, so a drawing without wedges matches its compound drawn with them
+ * and the other way round, while two drawings with stereo must have the same full key, so an
+ * enantiomer never matches the other. (The InChIKey's second block holds the stereo and isotope
+ * layers, UHFFFAOY when there are none: IUPAC InChI Technical Manual, InChIKey.) `drawn`: the keys
+ * of a drawing, looked up among those of the compounds (drawn false).
+ */
+function structureKeys(f: MolFacts | null, drawn: boolean): string[] {
   if (!f) return [];
-  if (f.inchikey) return [f.inchikey, f.inchikey.slice(0, 14)];
+  if (f.inchikey) {
+    const first = f.inchikey.slice(0, 14), flat = f.inchikey.slice(15, 23) === 'UHFFFAOY';
+    // a compound gives "any:" (found by a flat drawing) and, when flat, "flat:" (found by any drawing)
+    if (!drawn) return [f.inchikey, `any:${first}`, ...(flat ? [`flat:${first}`] : [])];
+    return [f.inchikey, flat ? `any:${first}` : `flat:${first}`];
+  }
   const smiles = f.pieces.map((p) => p.smiles).sort().join('.');
   return smiles ? [smiles] : [];
 }
@@ -232,7 +248,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
   const withStructure = plan.compounds.filter((c) => c.structure);
   const compoundFacts = withStructure.length ? await tools.facts(withStructure.map((c) => c.structure)) : [];
   const byStructure = new Map<string, Set<string>>();
-  withStructure.forEach((c, i) => { for (const k of structureKeys(compoundFacts[i] ?? null)) { if (!byStructure.has(k)) byStructure.set(k, new Set()); byStructure.get(k)!.add(c.cid); } });
+  withStructure.forEach((c, i) => { for (const k of structureKeys(compoundFacts[i] ?? null, false)) { if (!byStructure.has(k)) byStructure.set(k, new Set()); byStructure.get(k)!.add(c.cid); } });
   const headers = pairedHeaders(objects, known);
   const groups = new Map<number | DocObject, DocObject[]>();
   for (const o of objects) {
@@ -258,15 +274,17 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
       for (const s of drawingStructures(cdxml, tools)) if (s.atoms > 1) mols.push(s.molblock);
     }
     const drawnKeys = new Set<string>();
-    if (mols.length) (await tools.facts(mols)).forEach((f) => { for (const k of structureKeys(f ?? null)) drawnKeys.add(k); });
+    if (mols.length) (await tools.facts(mols)).forEach((f) => { for (const k of structureKeys(f ?? null, true)) drawnKeys.add(k); });
     const types = spectra.map((o) => typeOfEmf(o.picture!)[0]);
     const unambiguous = types.length === new Set(types).size;       // (at most one spectrum per nucleus)
     const labeled = labels.size === 1 && unambiguous;
     if (labeled) {
       [cid, how] = [[...labels][0], 'by the ID under the structure next to it'];
     } else {
-      const matches = new Set<string>();
-      for (const k of drawnKeys) for (const c of byStructure.get(k) ?? []) matches.add(c);
+      // (the same structure first; only when none has it, the same connectivity with one side drawn without stereo)
+      const found = (partial: boolean): Set<string> => new Set([...drawnKeys].filter((k) => /^(?:any|flat):/.test(k) === partial).flatMap((k) => [...(byStructure.get(k) ?? [])]));
+      let matches = found(false);
+      if (!matches.size) matches = found(true);
       if (matches.size === 1) [cid, how] = [[...matches][0], 'by the structure drawn next to it'];
       else {
         const owners = new Set(members.filter((o) => owner.has(o)).map((o) => owner.get(o)!));
@@ -348,7 +366,7 @@ function pairedHeaders(objects: DocObject[], known: Set<string>): Map<DocObject,
 
 /** "1H NMR (CDCl3, 500 MHz)" from a header's pieces of text (as drawn: their own spaces kept). */
 function titleOf(texts: string[]): string {
-  const m = /\d{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?\s*NMR\s*\([^)]*\)/.exec(texts.join(''));
+  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?\s*NMR\s*\([^)]*\)/.exec(texts.join(''));
   return m ? m[0].replace(/\s+/g, ' ').trim() : '';
 }
 
@@ -374,6 +392,10 @@ function settle(spectra: ImportedSpectrum[]): void {
 const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|ent|±|[+−-])\)-|rac-|ent-|\(±\)-)$/;
 const WORDLIKE = /[\w-]/;
 const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
+// a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
+const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
+// a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
+const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?\s*-?\s*NMR\b/;
 
 /**
  * Where compound ID `cid` is written in `text` on its own (found by a plain text search, not a
@@ -387,7 +409,7 @@ function idPlaces(text: string, cid: string): number[] {
     const end = at + cid.length;
     const after = end >= text.length || !WORDLIKE.test(text[end]) || ID_THEN_NUCLEUS.test(text.slice(end));
     const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at));
-    if (after && before) out.push(at);
+    if (after && before && !NUMBERED_BEFORE.test(text.slice(Math.max(0, at - 12), at))) out.push(at);
   }
   return out;
 }
@@ -400,7 +422,7 @@ export function findId(text: string, ids: string[]): string {
     for (const index of idPlaces(text, cid)) {
       const end = index + cid.length;
       // not the nucleus itself ("1H", "13C": an ID "1" or "13" must not match there)
-      if (/^[A-Z][a-z]?\b/.test(text.slice(end)) && /^\d+$/.test(cid)) continue;
+      if ((/^[A-Z][a-z]?\b/.test(text.slice(end)) || NUCLEUS_AFTER.test(text.slice(end))) && /^\d+$/.test(cid)) continue;
       if (!best || index < best[0] || (index === best[0] && cid.length > best[1].length)) best = [index, cid];
     }
   }

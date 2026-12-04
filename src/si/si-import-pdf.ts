@@ -16,7 +16,7 @@
 import { pdfjsLib, pdfSpans } from './ms-read';
 import type { Span } from './ms-parse';
 import { isIdLabel, STEREO, type ImportPlan } from './si-import';
-import { linePlain, toLines } from './si-import-read';
+import { linePlain, shownPage, toLines } from './si-import-read';
 import type { ImportedFigure, ImportedSection } from './si-import-text';
 
 const MIN_GAP = 24;          // pt between a heading and its text that can hold a drawing
@@ -76,8 +76,8 @@ export class PdfPages {
     if (!this.spansCache.has(n)) {
       const page = await this.doc.getPage(n);
       const content = await page.getTextContent();
-      const items = (content.items as { str?: string }[]).filter((i) => 'str' in i) as Parameters<typeof pdfSpans>[0];
-      this.spansCache.set(n, pdfSpans(items, page.view[3], () => '').frames[0] ?? []);
+      const shown = shownPage(page, (content.items as { str?: string }[]).filter((i) => 'str' in i) as Parameters<typeof pdfSpans>[0]);
+      this.spansCache.set(n, pdfSpans(shown.items, shown.top, () => '').frames[0] ?? []);
       try { page.cleanup(); } catch { /* (being drawn: freed after) */ }
     }
     return this.spansCache.get(n)!;
@@ -86,7 +86,9 @@ export class PdfPages {
   /** [width, height] of page `n` (pt). */
   async size(n: number): Promise<[number, number]> {
     const page = await this.doc.getPage(n);
-    return [page.view[2] - page.view[0], page.view[3] - page.view[1]];
+    if (!(Number(page.rotate) % 360)) return [page.view[2] - page.view[0], page.view[3] - page.view[1]];
+    const view = page.getViewport({ scale: 1 });       // (a turned page: its size as shown)
+    return [view.width, view.height];
   }
 
   /** What is drawn in `box` of page `n`, trimmed to its ink, as a PNG; null if it is blank (or can't be drawn here). */
@@ -96,7 +98,10 @@ export class PdfPages {
     const [bw, bh] = [box[2] - box[0], box[3] - box[1]];
     if (bw <= 0 || bh <= 0) return null;
     const scale = Math.min(DPI / 72, MAX_PIXELS / Math.max(bw, bh));
-    const view = page.getViewport({ scale, offsetX: (page.view[0] - box[0]) * scale, offsetY: -box[1] * scale });
+    // (a turned page is drawn as shown, which its text's places are measured on, from its top left corner)
+    const view = Number(page.rotate) % 360
+      ? page.getViewport({ scale, offsetX: -box[0] * scale, offsetY: -box[1] * scale })
+      : page.getViewport({ scale, offsetX: (page.view[0] - box[0]) * scale, offsetY: -box[1] * scale });
     // (a page drawn at 300 dpi is tens of megabytes: the canvases and the page's own data are given back at once, not when the PDF is closed)
     const canvas = document.createElement('canvas');
     let out: HTMLCanvasElement | null = null;

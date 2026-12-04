@@ -111,8 +111,10 @@ describe('PowerPoint lists (F127)', () => {
     const c = { id: 1, x: 0, y: 0, runs: [{ text: 'one\ndeep\ndeeper' }], paras: [{ list: 'number' as const }, { list: 'number' as const, level: 2 }, { list: 'number' as const, level: 2 }] } as never;
     const out = paragraphsXml(c, null, 18, (s: string) => s.length * 6);
     const nums = [...out.matchAll(/<a:buAutoNum type="(\w+)"(?: startAt="(\d+)")?\/>/g)].map((m) => [m[1], m[2] ?? '1']);
+    // (the second deep item is PowerPoint's second in the run, numbered ii. from the run's start, 1:
+    // ECMA-376 Part 1 §21.1.2.4.1 startAt is where the run starts, not the item's own number)
     expect(nums[1]).toEqual(['romanLcPeriod', '1']);
-    expect(nums[2]).toEqual(['romanLcPeriod', '2']);
+    expect(nums[2]).toEqual(['romanLcPeriod', '1']);
   });
 });
 

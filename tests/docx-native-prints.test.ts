@@ -15,6 +15,7 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText, type DocObject } from '../src/document/document';
 import * as rt from '../src/richtext';
+import { dataUrl } from '../src/render/images';
 import { newChartBox } from '../src/sheet/chart-box';
 import type { Contents, TableData, TextRun } from '../src/model';
 
@@ -77,6 +78,32 @@ describe('structures in Word', () => {
     const got = await kinds(rezip({ ...p, [png]: PNG_WORD, [svg]: new Uint8Array(strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>')) }));
     expect(got.kinds).toEqual(['picture']);
     expect(got.warnings.join(' ')).toMatch(/structures were changed in Word/);
+  });
+
+  it('keeps narrow Word crops on pictures and on the previews of editable drawings', async () => {
+    const crop = { l: 0.995, t: 0, r: 0, b: 0 };
+    const picture = docOf({ kind: 'picture', src: dataUrl(PNG, 'image/png'), w: 80, h: 40, crop });
+    const imported = await readDocx(await writeDocx(picture, deps));
+    expect(Object.values(imported.doc.objects)[0]).toMatchObject({ kind: 'picture', crop });
+
+    const narrow = edited(await write(), (x) => x.replace('<a:stretch>', '<a:srcRect l="99500"/><a:stretch>')
+      .replace(/<wp:extent cx="(\d+)"/, (_m, cx) => `<wp:extent cx="${Math.round(Number(cx) / 200)}"`)
+      .replace(/(<pic:spPr><a:xfrm><a:off x="0" y="0"\/><a:ext cx=")(\d+)/, (_m, start, cx) => `${start}${Math.round(Number(cx) / 200)}`));
+    const { doc } = await readDocx(narrow);
+    const o = Object.values(doc.objects)[0];
+    expect(o).toMatchObject({ kind: 'drawing', wordLook: { crop } });
+    expect(o.kind === 'drawing' && o.scale).toBeUndefined();
+    const saved = text(unzipSync(await writeDocx(doc, deps)), 'word/document.xml');
+    expect(saved).toContain('<a:srcRect l="99500" t="0" r="0" b="0"/>');
+  });
+
+  it('drops a Word crop that keeps less than a tenth of a percent, so a preview is never blown up', async () => {
+    const hostile = edited(await write(), (x) => x.replace('<a:stretch>', '<a:srcRect l="99999"/><a:stretch>'));
+    const { doc } = await readDocx(hostile);
+    const o = Object.values(doc.objects)[0];
+    expect(o.kind).toBe('drawing');
+    expect(o.kind === 'drawing' && o.wordLook?.crop).toBeFalsy();
+    expect(o.kind === 'drawing' && o.scale).toBeUndefined();
   });
 
   it('stay structures when cropped or recolored in Word, with a warning that it isn\'t shown here', async () => {
@@ -152,6 +179,16 @@ describe('tables in Word', () => {
     expect(t?.lines).toBe('acs');
     const shaded = await table(edited(p, (x) => x.replace(/(<w:tc><w:tcPr><w:tcW w:w="\d+" w:type="dxa"\/>)(<\/w:tcPr><w:p><w:pPr>(?:(?!<w:tc>)[\s\S])*?95%)/, '$1<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>$2')));
     expect(shaded?.rows[1][1].fill).toBe('#ffff00');
+  });
+
+  it('take off shading taken off in Word with the words unchanged', async () => {
+    // ECMA-376 Part 1 §17.4.33 w:shd: a cell with no shd has no shading
+    const filled: TableData = { ...TABLE, rows: TABLE.rows.map((r, i) => (i === 1 ? [r[0], { ...r[1], fill: '#ffff00' }] : r)) };
+    const p = unzipSync(await writeDocx(docOf({ kind: 'drawing', contents: { ...TABLE_DRAWING, shapes: [{ ...TABLE_DRAWING.shapes[0], table: filled }] } }), deps));
+    expect((await table(rezip(p)))?.rows[1][1].fill).toBe('#ffff00');
+    const cleared = await table(edited(p, (x) => x.replace(/<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"\/>/i, '')));
+    expect(cleared?.rows[1][1].runs.map((r) => r.text).join('')).toBe('95%');
+    expect(cleared?.rows[1][1].fill).toBeUndefined();
   });
 });
 

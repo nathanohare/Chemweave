@@ -3,11 +3,12 @@
 // it has one. File > Find Structure in Files searches these, and the compound library notes the
 // files its compounds appear in from them.
 
-import { Doc, type Contents } from '../model';
+import { Doc, type Caption, type Contents } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
+import { groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml, isCdx } from '../io/cdx';
 import { extensionOf } from '../io/files';
@@ -76,8 +77,35 @@ export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
   return out.sort((a, b) => b.atoms.length - a.atoms.length);
 }
 
+/**
+ * Structures as salts: a charged structure takes in the charged structures (Br⁻) and the ions typed
+ * as text (BF4−) grouped with it (Format > Group), as the Analysis panel counts them; a neutral one
+ * is never merged. A structure taken into another's salt is not listed again on its own.
+ */
+export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): (P & { ions: Caption[] })[] {
+  const taken = new Set<number>();
+  const out: (P & { ions: Caption[] })[] = [];
+  for (const p of parts) {
+    if (p.atoms.some((a) => taken.has(a))) continue;
+    const atoms = new Set(p.atoms);
+    let ions: Caption[] = [];
+    if (p.atoms.reduce((q, id) => q + (doc.atoms.get(id)?.charge ?? 0), 0)) {
+      for (const g of groupedIonFragments(doc, atoms)) for (const x of g) atoms.add(x);
+      ions = groupedIons(doc, atoms);
+    }
+    for (const a of atoms) taken.add(a);
+    out.push({ ...p, atoms: [...atoms], ions });
+  }
+  return out;
+}
+
+/** A structure's molfile, with the ions typed as text in its salt. */
+export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }): string {
+  return toMolfile(doc, s.atoms, '', { species: placeSpecies(doc, s.ions) }).molblock;
+}
+
 function foundIn(doc: Doc, spot: Spot): Found[] {
-  return structuresIn(doc).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: toMolfile(doc, s.atoms).molblock }));
+  return withSalts(doc, structuresIn(doc)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s) }));
 }
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */

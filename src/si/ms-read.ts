@@ -15,6 +15,8 @@
 //   text drawn under them.
 
 import { unzipSync } from 'fflate';
+import { zipEntryBytes } from '../io/ooxml';
+import { withoutFirstDoctype } from '../io/cdxml-sniff';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 
@@ -453,11 +455,11 @@ export function parseXml(text: string): Document {
 /** The most a Word file may unpack to (a zip bomb stops here rather than filling the memory): 512 MB. */
 export const DOCX_MAX_UNPACKED = 512 * 1024 * 1024;
 
-/** A Word file's parts, none unpacked if together they are said to be more than `max` bytes (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are the most that is made). */
+/** A Word file's parts, none unpacked if together they would unpack to more than `max` bytes (zipEntryBytes: the most fflate makes of each entry). */
 export function unzipDocx(bytes: Uint8Array, max = DOCX_MAX_UNPACKED): Record<string, Uint8Array> {
   let total = 0;
   let tooBig = false;
-  try { unzipSync(bytes, { filter: (f) => { total += f.originalSize; if (total > max) tooBig = true; return false; } }); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }
+  try { unzipSync(bytes, { filter: (f) => { total += zipEntryBytes(f); if (total > max) tooBig = true; return false; } }); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }
   if (tooBig) { const e = new Error('too large'); e.name = 'TooLarge'; throw e; }
   try { return unzipSync(bytes); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }
 }
@@ -663,7 +665,7 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
   let root: Element;
   const text = new TextDecoder().decode(bytes);
   try {
-    root = parseXml(text.replace(/<!DOCTYPE[^>]*>/i, '')).documentElement;
+    root = parseXml(withoutFirstDoctype(text)).documentElement;
   } catch (e) {
     src.error = `“${name}” could not be read as a ChemDraw .cdxml file (${errName(e)}). Save it again from ChemDraw (File ▸ Save As ▸ CDXML).`;
     return src;

@@ -13,10 +13,11 @@ import { descriptorChoices } from './analysis-panel';
 import { captionReading, speciesSummary } from '../chem/species';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { DOT_DENSITY, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
-import { arrowKind, drawnKind, type Role } from '../chem/reaction';
+import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
+import { symbolSpot } from '../chem/mechanism';
 import { setStereoShown, setStereoText } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
-import { Selection } from '../editor/editor';
+import { applyCharge, type Selection } from '../editor/editor';
 import { freeformPoints } from '../design/geo';
 import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, setElectrons, setMolecule, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
@@ -135,6 +136,14 @@ export class StylePanel {
 
   /** Turns typed label text into a label (the editor's rules: "OH" is an O with its H, and so on). */
   applyLabel: (atomId: number, text: string) => void = () => {};
+  /**
+   * Gives an atom a charge, inside an edit, as the editor does: a charge of one already shown in a
+   * circle (⊕ or ⊖) keeps its circle with the new sign, and any other charge takes the circle away
+   * and shows in the label. The app sets it to the editor's own (which places the circle clear of
+   * other symbols); this one places it by the atom's labels and bonds only.
+   */
+  setCharge: (atomId: number, charge: number) => void = (id, charge) =>
+    applyCharge(this.doc, id, charge, false, (a, size) => symbolSpot(this.doc, plainMeasure(this.doc), a.id, [], size).at);
   /** Crop a picture with the mouse (its handles cut the edges off), or stop. */
   cropWithMouse: (shapeId: number) => void = () => {};
   /** Frames (set up by the app): add one round the selection, or fit a box round what is inside it. */
@@ -406,7 +415,7 @@ export class StylePanel {
     this.color('Color', r.color, (v) => set('Arrow color', () => ({ color: v })));
     // the dashed boxes for typing text above and below: shown on plain reaction arrows, and on any other straight arrow when asked
     if (this.reaction && arrows.every(canShowGuides)) {
-      this.check('Show text guides', arrows.every(guidesOn), (v) => this.reaction!.setGuides(arrows.map((a) => a.id), v), // (each arrow against its own default: review F332)
+      this.check('Show text guides', arrows.every((a) => guidesOn(a, this.doc)), (v) => this.reaction!.setGuides(arrows.map((a) => a.id), v), // (each arrow against its own default: review F332)
         'The dashed boxes above and below the arrow for typing reagents, conditions and the Results line. Plain reaction arrows show them; turn them on here for any other straight arrow.');
     }
     if (arrows.length === 1) this.reactionControls(r);
@@ -1481,7 +1490,7 @@ export class StylePanel {
     this.heading('Atom');
     this.text('Label', a.label ?? '', a.z === 6 ? 'carbon (no label)' : 'automatic', (v) => this.edit('Label', () => this.applyLabel(a.id, v)),
       'Type a label (O, NH₂, OTBS, CO₂Et…); leave empty for a plain carbon.');
-    this.whole('Charge', a.charge, -8, 8, (v) => set('Charge', { charge: v }));
+    this.whole('Charge', a.charge, -8, 8, (v) => this.edit('Charge', () => this.setCharge(a.id, v)));
     this.color('Color', a.color, (v) => set('Atom color', { color: v }));
     this.color('Highlight', a.highlight, (v) => { set(v ? 'Highlight' : 'Remove highlight', { highlight: v }); if (v) this.highlightUsed(v); }, 'None');
     this.highlightControls([a], []);
@@ -1885,7 +1894,7 @@ export class StylePanel {
       }
       tr([ligandText(r), type, ...(neutralOn ? [String(r.neutral * r.count)] : []), ...(ionicOn ? [String(r.ionic * r.count)] : [])]);
     }
-    if (c.charge) tr([`Charge ${signed(c.charge)}`, '', ...(neutralOn ? [signed(-c.charge)] : []), ...(ionicOn ? [`in d${sup(c.dn)}`] : [])]);
+    if (c.metalCharge) tr([`Charge ${signed(c.metalCharge)}`, '', ...(neutralOn ? [signed(-c.metalCharge)] : []), ...(ionicOn ? [`in d${sup(c.dn)}`] : [])]);
     tr(['Total', '', ...(neutralOn ? [String(c.electrons)] : []), ...(ionicOn ? [String(c.ionicTotal)] : [])], 'ec-total');
     box.append(table);
     // an oxidation state set by hand that the ligand types don't give: the two totals differ, and say why
@@ -1918,7 +1927,7 @@ export class StylePanel {
     q.value = String(c.charge);
     q.placeholder = String(c.autoCharge);
     if (c.settings.charge !== undefined) q.classList.add('own');
-    q.title = c.settings.charge !== undefined ? `Set by hand (the drawing has ${signed(c.autoCharge)}); clear the box to use the drawing's charge` : 'The charges drawn on the complex, added up; type another to use it here';
+    q.title = c.settings.charge !== undefined ? `Set by hand (the drawing has ${signed(c.autoCharge)}); clear the box to use the drawing's charge` : 'The charges drawn on the complex, added up; type another to use it here. A charge out on a ligand\'s arm, away from the metal, is left out of the count';
     const setQ = () => {
       const v = q.value.trim() === '' ? undefined : Math.round(Number(q.value));
       if (v !== undefined && (!Number.isFinite(v) || Math.abs(v) > 8)) return;
