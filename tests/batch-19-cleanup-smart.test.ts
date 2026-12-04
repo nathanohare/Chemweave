@@ -9,8 +9,8 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Atom, type Bond } from '../src/model';
 import { cleanUpOptions } from '../src/chem/cleanup';
-import { plainMeasure } from '../src/chem/reaction';
-import { makeSmart } from '../src/chem/smart-scheme';
+import { interpretArrow, plainMeasure, schemeItems } from '../src/chem/reaction';
+import { arrangeSmart, makeSmart, readSmart } from '../src/chem/smart-scheme';
 import { cleanFormat } from '../src/chem/smart-format';
 import { plainText } from '../src/richtext';
 
@@ -81,19 +81,66 @@ describe('Clean Up Options: flips that differ only in style', () => {
       expect(flips(doc, ids)).toEqual([]);
     });
   }
+
+  it('keeps a flip that swaps inherited bold with explicitly plain', () => {
+    const { doc, ids } = zigzag({}, { face: 0 });
+    doc.style = { ...doc.style, labelFace: 1 };
+    expect(flips(doc, ids)).toEqual(['Flipped left to right']);
+  });
+
+  it('drops a flip when inherited and explicit fonts match', () => {
+    const { doc, ids } = zigzag({}, { font: 'Lato' });
+    doc.style = { ...doc.style, labelFont: 'Lato' };
+    expect(flips(doc, ids)).toEqual([]);
+  });
+
+  const highlight = '#FFFF00';
+  const stereoLabel = { text: '(X)', dx: 0, dy: 0, size: 8, manual: true };
+  const details: [string, Partial<Atom>, Partial<Atom>, Partial<Bond>?, Partial<Bond>?][] = [
+    ['atom highlight size', { highlight }, { highlight, hl: { size: 2 } }],
+    ['atom highlight shadow', { highlight }, { highlight, hl: { shadow: true } }],
+    ['bond highlight size', {}, {}, { highlight }, { highlight, hl: { size: 2 } }],
+    ['atom stereo label size', { stereoLabel }, { stereoLabel: { ...stereoLabel, size: 10 } }],
+    ['atom stereo label offset', { stereoLabel }, { stereoLabel: { ...stereoLabel, dx: 3, dy: 4 } }],
+    ['bond stereo label size', {}, {}, { stereoLabel }, { stereoLabel: { ...stereoLabel, size: 10 } }],
+    ['bond stereo label offset', {}, {}, { stereoLabel }, { stereoLabel: { ...stereoLabel, dx: 3, dy: 4 } }],
+  ];
+  for (const [what, left, right, lb, rb] of details) {
+    it(`keeps a flip that changes ${what}`, () => {
+      const { doc, ids } = zigzag(left, right, lb, rb);
+      expect(flips(doc, ids)).toEqual(['Flipped left to right']);
+    });
+  }
+
+  it('keeps a flip that changes the width of a bold ring bond', () => {
+    // Cyclohexane (PubChem CID 8078, https://pubchem.ncbi.nlm.nih.gov/compound/8078).
+    const doc = new Doc();
+    const ids = doc.edit('Draw', () => {
+      const L = doc.style.bondLength;
+      const atoms = Array.from({ length: 6 }, (_, i) => {
+        const angle = i * Math.PI / 3;
+        return doc.addAtom(100 + L * Math.cos(angle), 100 + L * Math.sin(angle)).id;
+      });
+      for (let i = 0; i < atoms.length; i++) {
+        doc.addBond(atoms[i], atoms[(i + 1) % atoms.length], 1, 'bold', i === 0 ? { boldWidth: 4 } : {});
+      }
+      return atoms;
+    });
+    expect(flips(doc, ids)).toEqual(['Flipped left to right']);
+  });
 });
 
 describe('Convert to Smart Scheme with only the structures selected', () => {
-  it('takes each structure\'s compound number into the scheme', () => {
+  it.each([['1', '2'], ['S1', 'S2'], ['B', 'C'], ['iv', 'v']])('takes compound IDs %s and %s into the scheme', (left, right) => {
     const doc = new Doc();
     const m = plainMeasure(doc);
     const L = doc.style.bondLength;
     const made = doc.edit('Draw', () => {
-      const species = [0, 1].map((i) => {
+      const species = [left, right].map((text, i) => {
         const x = i * 10 * L;
         const a = doc.addAtom(x, 0), b = doc.addAtom(x + L, 0);
         doc.addBond(a.id, b.id);
-        const c = doc.addCaption({ x: x + L / 2, y: 0.9 * L, runs: [{ text: String(i + 1) }], justify: 'center' });
+        const c = doc.addCaption({ x: x + L / 2, y: 0.9 * L, runs: [{ text }], justify: 'center' });
         return { atoms: [a.id, b.id], caption: c.id };
       });
       const r = doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, tail: { x: 2.5 * L, y: 0 }, head: { x: 8.5 * L, y: 0 } });
@@ -105,7 +152,34 @@ describe('Convert to Smart Scheme with only the structures selected', () => {
     doc.edit('Convert to Smart Scheme', () => { id = makeSmart(doc, m, sel); });
     expect(id).not.toBeNull();
     const frame = doc.shapes.get(id!)!.frame!;
-    expect(frame.captions.map((c) => plainText(doc.captions.get(c)!.runs)).sort()).toEqual(['1', '2']);
+    expect(frame.captions.map((c) => plainText(doc.captions.get(c)!.runs)).sort()).toEqual([left, right]);
+  });
+
+  it('leaves a short condition with its unselected arrow during conversion and arrangement', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    const { atoms, condition, nearby, arrow } = doc.edit('Draw', () => {
+      const atoms = [0, 10 * L].flatMap((x) => {
+        const a = doc.addAtom(x, 0), b = doc.addAtom(x + L, 0);
+        doc.addBond(a.id, b.id);
+        return [a.id, b.id];
+      });
+      const look = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
+      const condition = doc.addCaption({ x: L / 2, y: 1.25 * L, runs: [{ text: '2h' }], justify: 'center' });
+      const nearby = doc.addArrow({ ...look, tail: { x: -2 * L, y: 2.5 * L }, head: { x: 2 * L, y: 2.5 * L } });
+      const arrow = doc.addArrow({ ...look, tail: { x: 2.5 * L, y: 0 }, head: { x: 8.5 * L, y: 0 } });
+      return { atoms, condition, nearby, arrow };
+    });
+
+    expect(interpretArrow(nearby, schemeItems(doc, m), L).above).toContain(`c${condition.id}`);
+    const sel = { atoms: new Set(atoms), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set([arrow.id]), shapes: new Set<number>() };
+    const id = doc.edit('Convert to Smart Scheme', () => makeSmart(doc, m, sel));
+    expect(id).not.toBeNull();
+    expect(doc.shapes.get(id!)!.frame!.captions).not.toContain(condition.id);
+    expect(readSmart(doc, m, id!)!.slots.flatMap((s) => s.labels.map((l) => l.caption))).not.toContain(condition.id);
+    doc.edit('Arrange Smart Scheme', () => { expect(arrangeSmart(doc, m, id!, { layout: 'down' })).toBe(true); });
+    expect(doc.captions.get(condition.id)).toMatchObject({ x: condition.x, y: condition.y });
   });
 
   it('leaves out a short condition beside an arrow that has no roles stored', () => {

@@ -260,6 +260,25 @@ export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number)
     }
     if (best) out.set(best, [...(out.get(best) ?? []), it]);
   }
+  if (!out.size || !doc.arrows.size) return out;
+
+  // A short caption can sit below a structure and still belong to an arrow elsewhere in the drawing.
+  const stored = new Set<string>(), interpreted = new Set<string>();
+  for (const r of doc.arrows.values()) {
+    if (r.step) {
+      for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
+        for (const ref of refs) stored.add(ref);
+      }
+    }
+    if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
+    const { above, below } = rolesOf(r, items, bond);
+    for (const ref of [...above, ...below]) interpreted.add(ref);
+  }
+  for (const [s, labels] of out) {
+    const remaining = labels.filter((it) => !stored.has(it.ref) &&
+      (!interpreted.has(it.ref) || doc.captions.get(it.caption!)?.attach?.role === 'label'));
+    if (remaining.length) out.set(s, remaining); else out.delete(s);
+  }
   return out;
 }
 

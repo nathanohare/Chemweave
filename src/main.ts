@@ -4250,11 +4250,10 @@ async function cleanUpChoices(): Promise<void> {
   if (here.left()) return;
   const { frags, options } = editor.cleanUpChoices(seeds);
   if (!options.length) { flash('Draw or select a structure first.'); return; }
-  const count = Math.max(...options.map((o) => o.length));
-  const labels = Array.from({ length: count }, (_, k) => options[0][Math.min(k, options[0].length - 1)].label);
+  const labels = options.map((o) => o[0].label);
   const atoms = new Set(frags.flatMap((f) => [...f]));
   const sel: Selection = { atoms, bonds: new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1)).map((b) => b.id)), captions: new Set(), arrows: new Set(), shapes: new Set() };
-  const pickOf = (k: number, turn: number, mirror: boolean) => options.map((o) => turnOption(o[Math.min(k, o.length - 1)], turn, mirror));
+  const pickOf = (k: number, turn: number, mirror: boolean) => options[k].map((o) => turnOption(o, turn, mirror));
   const preview = (k: number, turn: number, mirror: boolean) => {
     const d = extractDrawing(doc, sel);
     d.bulk(() => {

@@ -9,8 +9,10 @@
 // rings such as norbornane) keep their drawn shape, resized.
 
 import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
-import { Doc, turnedOverWedge, type Bond, type BondDisplay } from '../model';
+import { Doc, isWedge, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
 import { hasAttachDiamond } from '../render/atom-marks';
+import { fullStyle } from '../render/highlight';
+import { bondWidths, labelBold } from '../style';
 import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
@@ -281,6 +283,13 @@ export interface CleanUpOption {
   hDot?: Map<number, 'dot' | 'dash'>;
 }
 
+const CLEAN_UP_TURNS = [
+  { deg: 30, mirror: false, label: 'Turned 30° left' },
+  { deg: -30, mirror: false, label: 'Turned 30° right' },
+  { deg: 0, mirror: true, label: 'Flipped left to right' },
+  { deg: 180, mirror: true, label: 'Flipped top to bottom' },
+];
+
 /**
  * The ways Clean Up can offer for one structure, best first: each different layout, then the
  * best one turned a little either way and flipped. Clean Up uses the first; pressed again on
@@ -333,7 +342,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth } : {}), ...(hDot.size ? { hDot } : {}) };
   });
   const best = opts[0];
-  opts.push(turnOption(best, 30, false, 'Turned 30° left'), turnOption(best, -30, false, 'Turned 30° right'), turnOption(best, 0, true, 'Flipped left to right'), turnOption(best, 180, true, 'Flipped top to bottom'));
+  for (const { deg, mirror, label } of CLEAN_UP_TURNS) opts.push(turnOption(best, deg, mirror, label));
   // keep only the ones that look different (a cyclohexane ring turned 60° is the same picture)
   const L = bondLength(doc, doc.atoms.get([...f][0]));
   const looks = opts.map((o) => optionLook(doc, o));
@@ -345,6 +354,27 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     out.push(o);
   });
   return out;
+}
+
+/** Group options for several structures, with one row per choice. */
+export function groupCleanUpOptions(lists: CleanUpOption[][]): CleanUpOption[][] {
+  const byStructure = lists.filter((list) => list.length);
+  if (!byStructure.length) return [];
+  const byLabel = byStructure.map((list) => new Map(list.map((o) => [o.label, o] as const)));
+  const rows: CleanUpOption[][] = [];
+
+  // Offer alternate layouts shared by all structures.
+  for (const { label } of byStructure[0]) {
+    if (CLEAN_UP_TURNS.some((turn) => turn.label === label)) continue;
+    const row = byLabel.map((list) => list.get(label));
+    if (row.every((o): o is CleanUpOption => o !== undefined)) rows.push(row);
+  }
+  // A transform skipped for symmetry can still be applied to the best layout.
+  for (const { label, deg, mirror } of CLEAN_UP_TURNS) {
+    if (!byLabel.some((list) => list.has(label))) continue;
+    rows.push(byLabel.map((list, i) => list.get(label) ?? turnOption(byStructure[i][0], deg, mirror, label)));
+  }
+  return rows;
 }
 
 /**
@@ -369,8 +399,14 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
   return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}), ...(hDot ? { hDot } : {}) };
 }
 
+function stereoLook(text: string | null, label: StereoLabel | undefined): string | [string, number, number, number, boolean] {
+  if (!text) return '';
+  return label ? [text, label.dx, label.dy, label.size, !!label.italic] : text;
+}
+
 /** What an option looks like: its atoms and bond middles about its centre, each with what it is. */
 function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
+  const st = doc.style;
   const c = centroid([...o.pos.values()]);
   // (everything drawn on an atom, not only its element: a flip that swaps two labels, charges,
   // mass numbers, radicals, shown carbons, H-Dots, colors or numbers is another picture, and so is
@@ -378,21 +414,26 @@ function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
   // label as drawn or a charge left to a circled symbol)
   const out = [...o.pos].map(([id, p]) => {
     const a = doc.atoms.get(id);
-    // (a label's styling only where a label is drawn: a text label, an element other than carbon,
-    // or a carbon shown with its letter)
-    const drawn = a && (!!a.label || a.z !== 6 || !!a.showCarbon);
+    // Match the atom labels drawn by the renderer, including isotopic carbons.
+    const drawn = a && !a.attach && !a.multi && (!!a.label || a.z !== 6 || !!a.showCarbon || !!a.isotope);
     const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
-      a.color ?? '', a.highlight ?? '', a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
+      a.color ?? '', a.highlight ? [a.highlight, fullStyle(a.hl), a.s ?? 1] : null, a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
       a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null,
-      drawn ? [a.just, a.stacked ?? '', !!a.centred, a.face ?? 0, a.font ?? '', a.label ? a.labelMarks ?? '' : '', a.s ?? 1, a.supDigits ?? null, !!a.stackedLoose] : 0,
-      !!a.charge && !!a.hideCharge, atomStereoText(a, doc.stereo) ?? '']) : 'a0';
+      drawn ? [a.just, a.stacked ?? '', !!a.centred, labelBold(st, a), (a.font?.trim() || st.labelFont.trim() || 'Arial').toLowerCase(),
+        a.label ? a.labelMarks ?? '' : '', a.s ?? 1, a.supDigits ?? null, !!a.stackedLoose] : 0,
+      !!a.charge && !!a.hideCharge, stereoLook(atomStereoText(a, doc.stereo), a.stereoLabel)]) : 'a0';
     return { kind, p: sub(p, c) };
   });
   // (and a bond's color, width, second line, highlight and shown E/Z label, besides its order and look)
   for (const [id, d] of o.displays) {
     const b = doc.bonds.get(id)!;
     const p = o.pos.get(b.a1)!, r = o.pos.get(b.a2)!;
-    const style = JSON.stringify([b.color ?? '', b.s ?? 1, b.order === 2 ? b.line2 ?? '' : '', b.order === 1.5 ? [!!b.circle, !!b.plain] : 0, b.highlight ?? '', bondStereoText(b, doc.stereo) ?? '']);
+    const line2 = b.order === 2 ? b.line2 ?? '' : '';
+    const wide = d === 'bold' || d === 'hash' || isWedge(d) || line2 === 'bold' || line2 === 'hash' ||
+      doc.atoms.get(b.a1)?.attach === 'Wavy' || doc.atoms.get(b.a2)?.attach === 'Wavy';
+    const style = JSON.stringify([b.color ?? '', b.s ?? 1, line2, b.order === 1.5 ? [!!b.circle, !!b.plain] : 0,
+      wide ? bondWidths(st, b).boldWidth : null, b.highlight ? [b.highlight, fullStyle(b.hl)] : null,
+      stereoLook(bondStereoText(b, doc.stereo), b.stereoLabel)]);
     out.push({ kind: `b${b.order}${d}${style}`, p: sub(mul(add(p, r), 0.5), c) });
   }
   return out;
