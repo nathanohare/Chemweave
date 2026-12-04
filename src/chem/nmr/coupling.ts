@@ -216,8 +216,8 @@ export function multiplet(partners: [number, number][], merge = 1.0, min = 1.7):
 
 export interface ProtonGroup {
   atoms: number[]; shift: number; n: number; mult: string; j: number[];
-  /** how far the first-order lines reach either side of the shift, Hz (each J times its number of
-   *  partners, over 2), which an 'm' no longer tells */
+  /** How far the lines reach either side of the shift, in Hz. Starts with the first-order
+   *  coupling width and includes the shift offset when the simulator resolves a proton pair. */
   reach?: number;
 }
 

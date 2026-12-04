@@ -118,7 +118,7 @@ const POST_SCF: { route: RegExp; name: string; key: string; re: RegExp }[] = [
 const OTHER_CORR = /\b(cisd|cid|bd|eom-?\w*|sac-ci|mp5|ccd|lccd|cepa\w*|dlpno\w*|lpno\w*|cbs-\w+|g[1-4]\w*|w1\w*|casmp2|caspt2|mrci)\b/i;
 const CORR_LINE = /E\(CORR\)=|E2\([^)]*\)\s*=|EUMP2 =|EUMP3=|UMP4\(|CCSD\(T\)=|QCISD\(T\)=|ONIOM: extrapolated/i;
 /** Composite methods: "CBS-QB3 (0 K)=", "G4(0 K)=", and their own "Enthalpy=" and "Free Energy=". */
-const COMPOSITE = /\b((?:ro)?cbs-qb3|cbs-4m|cbs-apno|g4mp2|g4|g3mp2|g3b3|g3|g2mp2|g2|g1|w1u|w1bd|w1ro)\b/i;
+const COMPOSITE = /^((?:ro)?cbs-qb3|cbs-4m|cbs-4o|cbs-lq|cbs-apno|g4mp2|g4|g3mp2b3|g3mp2|g3b3|g3|g2mp2|g2|g1|w1u|w1bd|w1ro)(?=$|[=(/])/i;
 /**
  * Whether a log has the "E2(METHOD) =" line of a double hybrid named `method` (any R, U or RO in
  * front left off). Looks at each "E2(" in turn rather than copying the whole log to compare
@@ -180,18 +180,29 @@ const EXCITED_KEY = 'Total Energy, E(';
 const EXCITED_RE = /Total Energy, E\([^)]*\)\s*=\s*(-?\d+\.\d+(?:[DE][+-]?\d+)?)/;
 
 /**
- * A route's words, split at spaces outside brackets (cisd(maxcyc=50, conver=8)/6-31g(d) is one word).
+ * A route's words, split at spaces and optionally commas outside brackets.
  */
-function routeWords(route: string): string[] {
+function routeWords(route: string, separateCommas = false): string[] {
   const out: string[] = [];
   let depth = 0, cur = '';
   for (const ch of route) {
     if (ch === '(') depth++;
     else if (ch === ')') depth = Math.max(0, depth - 1);
-    if (/\s/.test(ch) && depth === 0) { if (cur) out.push(cur); cur = ''; } else cur += ch;
+    if ((/\s/.test(ch) || (separateCommas && ch === ',')) && depth === 0) { if (cur) out.push(cur); cur = ''; } else cur += ch;
   }
   if (cur) out.push(cur);
   return out;
+}
+
+/** Find the composite method among the top-level route keywords. */
+function compositeMethod(route: string): string | undefined {
+  const words = routeWords(route, true);
+  const withBasis = words.find((w) => w.includes('/') && !/^iop\b/i.test(w) && !/^[^(/]*=/.test(w));
+  for (const word of withBasis ? [withBasis] : words) {
+    const name = COMPOSITE.exec(word)?.[1].toUpperCase();
+    if (name) return name === 'CBS-4M' ? 'CBS-4' : name;
+  }
+  return undefined;
 }
 
 /**
@@ -237,7 +248,7 @@ function gaussianJobs(text: string): string[] {
     if (/\bGenChk\b/i.test(route)) continue;
     starts.push(at);
   }
-  if (starts.length < 2 || COMPOSITE.exec(routeMethod(gaussianRoute(text).replace(ROUTE_HASH, '')))) return [text];
+  if (starts.length < 2 || compositeMethod(gaussianRoute(text).replace(ROUTE_HASH, ''))) return [text];
   return starts.map((at, i) => text.slice(i ? at : 0, starts[i + 1] ?? text.length));
 }
 
@@ -336,19 +347,21 @@ function readGaussianJob(text: string, name: string): QmResult {
   // only the route's method is looked at, so a word elsewhere in the route (a G1, a W1, a BD) sets nothing off
   const route = routeLine.replace(ROUTE_HASH, '');
   const method = routeMethod(route);
-  const comp = COMPOSITE.exec(method);
+  const comp = compositeMethod(route);
   if (comp) {
     // the composite's own energies; its frequency job's free energy is at the lower level
-    const label = comp[1].toLowerCase() === 'cbs-4m' ? 'CBS-4' : comp[1].toUpperCase();
-    // (the open-shell ROCBS-QB3 prints its energies under either name)
-    const esc = /CBS-QB3$/.test(label) ? '(?:RO)?CBS-QB3' : escapeRe(label);
+    // Accept the short CBS-4 and CBS-QB3 summary labels for their variants.
+    const esc = /CBS-QB3$/.test(comp) ? '(?:RO)?CBS-QB3' : comp === 'CBS-4O' ? 'CBS-4O?' : escapeRe(comp);
     const at = (key: string, re: RegExp) => { const i = text.lastIndexOf(key); return i < 0 ? null : fortran(re.exec(text.slice(Math.max(0, i - 40), i + 200))); };
-    const e0 = at('(0 K)=', new RegExp(`${esc}\\s*\\(0 K\\)=\\s*(-?\\d+\\.\\d+)`));
+    const e0 = at('(0 K)=', new RegExp(`${esc}\\s*\\(0 K\\)=\\s*(-?\\d+\\.\\d+)`, 'i'));
     if (e0 !== null) {
-      scf = e0; energyFrom = `${label} (0 K)`;
-      enthalpy = at(' Enthalpy=', new RegExp(`${esc}\\s+Enthalpy=\\s*(-?\\d+\\.\\d+)`));
-      free = at(' Free Energy=', new RegExp(`${esc}\\s+Free Energy=\\s*(-?\\d+\\.\\d+)`));
-    } else missing = label;
+      scf = e0; energyFrom = `${comp} (0 K)`;
+      enthalpy = at(' Enthalpy=', new RegExp(`${esc}\\s+Enthalpy=\\s*(-?\\d+\\.\\d+)`, 'i'));
+      free = at(' Free Energy=', new RegExp(`${esc}\\s+Free Energy=\\s*(-?\\d+\\.\\d+)`, 'i'));
+    } else {
+      missing = comp;
+      enthalpy = free = null;
+    }
   } else {
     const p = POST_SCF.find((x) => x.route.test(routeLine));
     excited = p ? null : excitedState(route) ?? excitedState(spaced);
@@ -386,7 +399,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   const freqAt = text.lastIndexOf('Harmonic frequencies');
   if (freqAt >= 0) imaginary = [...text.slice(freqAt).matchAll(/Frequencies --\s+([^\n]+)/g)].flatMap((m) => m[1].trim().split(/\s+/).map(Number)).filter((f) => f < 0).length;
   const atoms = gaussianGeometry(text);
-  let theory = routeLine ? gaussianTheory(routeLine) : '';
+  let theory = routeLine && !(comp && missing) ? gaussianTheory(routeLine) : '';
   // the level names the excited state only when its energy is the one taken (a TD double hybrid's
   // or ONIOM's energy, or a log without the excited state's, is a ground state's)
   if (excited && energyFrom?.endsWith('excited-state')) theory = excitedTheory(theory, excited);
@@ -477,21 +490,15 @@ function methodOptions(m: string): string {
 /** "#p opt freq b3lyp/6-31g(d) empiricaldispersion=gd3bj scrf=(smd,solvent=thf)" → "B3LYP-D3(BJ)/6-31G(d), SMD(THF)". */
 export function gaussianTheory(route: string): string {
   const r = route.replace(ROUTE_HASH, '');
+  const comp = compositeMethod(r);
   // method/basis: the first word with a '/' (words split at spaces outside brackets, so an
   // IOp(3/76=0500 3/77=0400) is one word, and skipped: an internal option, not a method and
   // basis). A method may carry options in brackets, ccsd(t,maxcyc=100)/cc-pvtz, whose settings
   // (with '=') are left out of the name; a keyword with '=' before any bracket is no method.
-  const w = routeWords(r).find((x) => x.includes('/') && !/^iop\(/i.test(x) && !/^[^(/]*=/.test(x));
+  const w = comp ? undefined : routeWords(r).find((x) => x.includes('/') && !/^iop\(/i.test(x) && !/^[^(/]*=/.test(x));
   const slash = w ? w.indexOf('/') : -1;
-  let method = w ? methodName(methodOptions(w.slice(0, slash))) : '';
+  let method = comp ?? (w ? methodName(methodOptions(w.slice(0, slash))) : '');
   const basis = w ? basisName(routeBasis(w.slice(slash + 1).split('=')[0])) : '';
-  // a composite method has no basis set of its own: cbs-qb3 (or rocbs-qb3), g4, g3mp2, w1u,
-  // named as readQmOutput names them; only as a word of its own (not g4 in external=g4.sh or
-  // g2 in geom=(g2,…)), with options in brackets after it or none
-  if (!w) {
-    const c = /(?:^|\s)((?:ro)?cbs-qb3|cbs-4m|cbs-4o|cbs-lq|cbs-apno|g4mp2|g4|g3mp2b3|g3mp2|g3b3|g3|g2mp2|g2|g1|w1u|w1bd|w1ro)(?=[\s(]|$)/i.exec(r)?.[1];
-    if (c) method = c.toLowerCase() === 'cbs-4m' ? 'CBS-4' : c.toUpperCase();
-  }
   // (Gaussian takes the keyword shortened, em=gd3bj, and its option with or without '='. A route
   // wrapped over lines is joined with nothing between, so a keyword may follow the one before it
   // with no space: no word boundary is asked for, only that em isn't the end of a longer word)

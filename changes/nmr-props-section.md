@@ -5,3 +5,4 @@ Fixed: Energy Diagram: the level of theory read from a Gaussian output no longer
 Fixed: Analysis: the boiling and melting point estimates no longer count N(OH)2 or nitric acid as a nitro group, an OH on nitrogen as an alcohol, or give a halogen group to a hypervalent iodine or a halogen not bonded to carbon.
 Fixed: Analysis: the pKa estimate for an acid on a cyclopropane ring no longer counts the acid group itself a second time by walking round the ring.
 Fixed: NMR and SI Project: Check Data and the SI checks read the number of hydrogens of a peak written with an assignment label, such as (m, C3H, 1H), as 1H, not 3.
+Fixed: Energy Diagram: a Gaussian G3MP2B3, CBS-4O or CBS-LQ log gives its composite energies, not the lower-level SCF and thermal ones, and a composite method is named when the route separates its keywords with commas, as in G4,NoSymm.

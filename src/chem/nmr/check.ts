@@ -3,6 +3,8 @@
 // which are far from their prediction, which predicted signals are missing, and which measured
 // peaks belong to nothing (with the solvent or impurity they may be).
 
+import { MULT_WORD, peakCount } from './peak-details';
+
 export type CheckNucleus = '1H' | '13C';
 
 /** One measured peak: a shift or a range (lo..hi), with what the list says about it. */
@@ -162,8 +164,6 @@ function normalizeSolvent(s: string): string {
   return known.find((x) => x.toLowerCase() === k) ?? s;
 }
 
-const MULT_WORD = /^(?:(br\.?|broad|app\.?|apparent|ap)\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|m|[dtq]{2,5})(?![a-z])/i;
-
 /** Reads "(dd, J = 15.9, 7.1 Hz, 2H)" or "(2C)". */
 function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   const out: Partial<MeasuredPeak> = {};
@@ -182,10 +182,8 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // "J = 15.9 Hz, 7.1 Hz" puts later values outside the first match
   for (const m of s.matchAll(/(?:^|,)\s*(\d+(?:\.\d+)?)\s*Hz/g)) { const v = Number(m[1]); if (!js.includes(v)) js.push(v); }
   if (js.length) out.j = js.filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => b - a);
-  // (a count stands on its own, not inside an assignment label such as C3H or H2C; after an x,
-  // as in 2x1H, it is still read)
-  const n = nuc === '1H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(s) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(s);
-  if (n) out.n = Number(n[1]);
+  const n = peakCount(s, nuc === '1H' ? 'H' : 'C');
+  if (n !== null) out.n = n;
   return out;
 }
 

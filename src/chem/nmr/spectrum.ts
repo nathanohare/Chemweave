@@ -164,6 +164,16 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     for (const gr of groups) if (!gr.atoms.some(isF)) firstOrderGroup(gr);
     return { sf, lines: sorted(HZ, INT, W, sf), groups };
   }
+  // The resolved CH2 shifts extend the displayed multiplet beyond the coupling width alone.
+  for (const gr of groups) {
+    let offset = 0;
+    for (const atom of gr.atoms) {
+      if (!split.has(atom) || !gap[atom]) continue;
+      const hi = shiftOf({ atom, k: 0 }), lo = shiftOf({ atom, k: 1 });
+      offset = Math.max(offset, Math.abs(hi - gr.shift), Math.abs(lo - gr.shift));
+    }
+    if (offset) gr.reach = (gr.reach ?? 0) + offset * sf;
+  }
   // Clusters of atoms simulated together. The H on one atom share a shift and couplings, so the
   // simulation treats them as one composite particle; a cluster's size is the dimension of its
   // largest composite state space, prod (nH + 1), held to 2^cap (the same as cap separate spins).
