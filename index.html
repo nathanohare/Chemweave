@@ -587,6 +587,41 @@
     <button data-modes="drawing slides design" role="menuitem" data-cmd="ungroup" title="Take the selected groups apart">Ungroup</button>
     <button data-modes="drawing slides design" role="menuitem" data-cmd="link-text" title="Link the selected text to the selected structure (or the nearest), so it moves with it">Link Text to Structure</button>
     <button data-modes="drawing slides design" role="menuitem" data-cmd="unlink-text" title="Leave the selected text where it is, no longer following its structure">Unlink Text</button>
+    <div class="submenu" data-modes="drawing">
+    <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Text</button>
+    <div class="menu sub" role="menu" hidden>
+    <button role="menuitem" data-cmd="font-dialog" title="Font settings: Strikethrough, Raise Charge Digits, Stereo Italics, Indents and Spacing">Font Settings…</button>
+    <hr />
+    <button role="menuitem" data-cmd="text-strikethrough">Strikethrough</button>
+    <button role="menuitem" data-cmd="raise-charge-digits">Raise Charge Digits</button>
+    <button role="menuitem" data-cmd="text-stereo-italic" title="Stereodescriptors in italics: (2R,3S)-, (E)-, cis-, tert-, n-Bu, p-">Stereo Italics</button>
+    <hr />
+    <button role="menuitem" data-cmd="text-bullets">Bullets</button>
+    <button role="menuitem" data-cmd="text-numbering">Numbering</button>
+    <button role="menuitem" data-cmd="text-outdent">Decrease Indent</button>
+    <button role="menuitem" data-cmd="text-indent">Increase Indent</button>
+    </div>
+    </div>
+    <div class="submenu" data-modes="drawing">
+    <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Table</button>
+    <div class="menu sub" role="menu" hidden>
+    <button role="menuitem" data-cmd="canvas-table-row-above">Insert Row Above</button>
+    <button role="menuitem" data-cmd="canvas-table-row-below">Insert Row Below</button>
+    <button role="menuitem" data-cmd="canvas-table-del-row">Delete Row</button>
+    <hr />
+    <button role="menuitem" data-cmd="canvas-table-col-left">Insert Column Left</button>
+    <button role="menuitem" data-cmd="canvas-table-col-right">Insert Column Right</button>
+    <button role="menuitem" data-cmd="canvas-table-del-col">Delete Column</button>
+    <hr />
+    <button role="menuitem" data-cmd="canvas-table-merge-right">Merge Right</button>
+    <button role="menuitem" data-cmd="canvas-table-merge-down">Merge Down</button>
+    <button role="menuitem" data-cmd="canvas-table-split">Split Cells</button>
+    <button role="menuitem" data-cmd="canvas-table-fit">Fit Columns to Text</button>
+    <hr />
+    <button role="menuitem" data-cmd="canvas-table-title">Table Title…</button>
+    <button role="menuitem" data-cmd="canvas-table-notes">Footnotes…</button>
+    </div>
+    </div>
     <hr />
     <div class="submenu">
     <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Favorites</button>

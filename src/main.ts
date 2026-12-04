@@ -182,6 +182,7 @@ import { MasterPanel } from './ui/master-panel';
 import { PAGE_PROMPTS, refsCaption } from './deck/master-view';
 import { QuickBar } from './ui/quick-bar';
 import { Backstage, addFileTabs } from './ui/backstage';
+import { FILE_VIEW_SECTIONS, renderFileSection } from './ui/file-view-pages';
 import { SmartPane } from './ui/smart-pane';
 import { commandDef } from './commands/registry';
 import { defaultHandout, handoutLayout, handoutPageSvg, notesPageSize, notesPageSvg, type HandoutSetup } from './deck/notes-pages';
@@ -248,7 +249,7 @@ import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePre
 import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
-import { buildTextBar } from './ui/text-bar';
+import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
@@ -346,7 +347,7 @@ import { fromEmbedSource, setInstalledChemdrawProg, type Embedded } from './io/o
 import { objectPicture, type ObjectPicture } from './render/object-picture';
 import { ACS_1996, BOND_END_CHOICES, bondEndPrefs, DocStyle, docMapLook, MAP_LOOKS, mapLookPrefs, type MapBoxStyle, type MapLook } from './style';
 import { DEFAULT_DEPTH_SHADE, depthShadePrefs, type DepthShade } from './render/depth-shade';
-import { emptyTable, tableFromCells } from './table';
+import { canMerge, deleteColumn, deleteRow, emptyTable, fitColumns, insertColumn, insertRow, mergeDown, mergeRight, rowSpanOf, spanOf, splitCell, tableFromCells } from './table';
 import type { ArrowKind, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
 import { AccessibilityPane, askAltText } from './ui/accessibility-pane';
@@ -890,7 +891,7 @@ const toolbar = new Toolbar($<HTMLDivElement>('#tools'), TOOL_GROUPS, (name) => 
 // diagrams, mechanism checks, look-ups), with Analysis and the warnings in two small boxes
 /** The Canvas ribbon's Font and Paragraph groups: their rows, filled once the text hooks are made (further down). */
 let canvasTextRows: { font: HTMLElement; paragraph: HTMLElement } | null = null;
-let canvasFont: { refresh(): void } | null = null;
+let canvasFont: TextBar | null = null;
 // (NMR prediction is desktop only: its ribbon groups are left out elsewhere)
 if (!nmrHere) { for (const t of CANVAS_TABS) t.groups = t.groups.filter((g) => g.name !== 'NMR'); document.getElementById('nmr-submenu')?.remove(); }
 /** Focal point settings (Preferences, the Distribute menu's choice). */
@@ -939,20 +940,33 @@ const canvasRibbon = new CanvasRibbon({
   hasTool: (name) => name in TOOLS,
   icon: (it) => ('cmd' in it ? commandIcon(it.cmd) ?? RIBBON_ONLY_ICONS[it.cmd] ?? ICONS[it.cmd] : ICONS[it.tool]),
   textGroups: (font, paragraph) => { canvasTextRows = { font, paragraph }; },
+  fontDialog: (anchor) => canvasFont?.openFontDialog?.(anchor),
   pasteMenu: (r) => pasteOptions(r),
   itemMenu: (cmd, r) => { if (cmd === 'distribute-h' || cmd === 'distribute-v') distributeMenu(r); },
 }, $('#sheet-ribbon'));
 refreshDistributeTips();
-const analysisBox = new AnalysisBox($('#analysis-section'));
+const analysisBox = new AnalysisBox(() => openAnalysisInSidePanel());
 const warningsBox = new WarningsBox($('#warnings-section'));
 canvasRibbon.bodyEnd.append(analysisBox.el);
 canvasRibbon.tabEnd.append(warningsBox.button);
-canvasRibbon.el.addEventListener('cr-tab', () => { fitRibbons(); refreshCanRun(); });
+canvasRibbon.el.addEventListener('cr-tab', () => { CaptionEditor.syncActiveBar(); fitRibbons(); refreshCanRun(); });
 // a flyout's commands are greyed as the ribbon's are, once it opens (its list was hidden till now)
 canvasRibbon.el.addEventListener('rb-fly-open', () => requestAnimationFrame(refreshCanRun), true);
 
-// (the Canvas ribbon's tabs stay put; what is selected brings out its context toolbox)
-const showRibbonContext = () => { contextBoxes.follow(); };
+const showRibbonContext = () => {
+  contextBoxes.follow();
+  const s = editor.sel;
+  let hasTable = false;
+  let hasTextShape = false;
+  for (const id of s.shapes) {
+    const sh = doc.shapes.get(id);
+    if (sh?.table) hasTable = true;
+    if (sh?.text) hasTextShape = true;
+  }
+  if (editor.tablePart && doc.shapes.get(editor.tablePart.id)?.table) hasTable = true;
+  const hasText = s.captions.size > 0 || hasTextShape || ((!!editor.typingCaption || CaptionEditor.isTyping()) && !hasTable);
+  if (canvasRibbon.setContext({ table: hasTable, text: hasText })) fitRibbons();
+};
 
 /**
  * The context toolboxes (Smart Schemes, Diagrams, Tables and Charts, Perspective and 3-D) come out
@@ -1104,7 +1118,7 @@ function showToolStatus(): void {
 }
 /** The keys that work in the text being typed ("Enter: new paragraph · …"), shown in the status bar; null when nothing is typed. */
 let typingKeys: string | null = null;
-CaptionEditor.onHint = (h) => { typingKeys = h; showToolStatus(); };
+CaptionEditor.onHint = (h) => { typingKeys = h; showToolStatus(); showRibbonContext(); };
 /** The hint the status bar shows now (to fit it again when the window changes width). */
 let lastStatus: { name: string; steps: string[]; numbered: boolean; at: number; keys: [string, string][]; full: string } | null = null;
 /** The status bar's step-by-step hint: the tool, its steps (the one in hand marked), then its keys. */
@@ -5308,7 +5322,7 @@ function showDevTools(on: boolean): void {
   $('[data-cmd="dev-tools"]')?.setAttribute('aria-checked', String(on));
   if (on) { updatePanels(); renderErrorLog(); }
   // the File tab's list gains or loses Developer
-  if (backstage?.isOpen) backstage.openAt(Math.min(backstage.current, shownMenus().length - 1), false, true);
+  if (backstage?.isOpen) backstage.openAt(Math.min(backstage.current, FILE_VIEW_SECTIONS.length - 1), false, true);
 }
 
 function align(how: Align): void {
@@ -13347,6 +13361,45 @@ const COMMANDS: Record<string, () => unknown> = {
   'link-text': () => linkText() || flash(WHY.link),
   // (the text being typed in, or the selected text boxes whole; one undo step)
   'raise-charge-digits': () => { chargeNote.text = ''; const ok = editor.formatText({ kind: 'charges' }); if (chargeNote.text) flash(chargeNote.text, 6000); else if (!ok) flash(WHY.charges); },
+  'font-dialog': () => {
+    const launch = canvasRibbon.el.querySelector<HTMLElement>('.rb-launch[data-cmd="font-dialog"]');
+    canvasFont?.openFontDialog?.(launch?.offsetParent ? launch : canvasRibbon.el);
+  },
+  'text-strikethrough': () => { if (!editor.formatText({ kind: 'toggle', key: 'strike' })) flash('Click into some text, or select a caption or text box, first.'); },
+  'text-stereo-italic': () => { if (!editor.formatText({ kind: 'stereo' })) flash('Click into some text, or select a caption or text box, first.'); },
+  'text-bullets': () => { if (!editor.formatText({ kind: 'list', list: 'bullet' })) flash('Click into some text, or select a caption or text box, first.'); },
+  'text-numbering': () => { if (!editor.formatText({ kind: 'list', list: 'number' })) flash('Click into some text, or select a caption or text box, first.'); },
+  'text-outdent': () => { if (!editor.formatText({ kind: 'indent', by: -1 })) flash('Click into some text, or select a caption or text box, first.'); },
+  'text-indent': () => { if (!editor.formatText({ kind: 'indent', by: 1 })) flash('Click into some text, or select a caption or text box, first.'); },
+  'canvas-table-row-above': () => editPickedTable('Add table row', (t, cell) => { const r = cell?.r ?? 0, c = cell?.c ?? 0; return [insertRow(t, r), { r: r + 1, c }]; }),
+  'canvas-table-row-below': () => editPickedTable('Add table row', (t, cell) => { const r = cell?.r ?? t.rows.length - 1, c = cell?.c ?? 0; return [insertRow(t, r + 1), { r: r + 1, c }]; }),
+  'canvas-table-del-row': () => editPickedTable('Delete table row', (t, cell) => {
+    if (t.rows.length <= 1) { flash('A table needs at least one row.'); return null; }
+    const r = cell?.r ?? t.rows.length - 1, c = cell?.c ?? 0;
+    return [deleteRow(t, r), { r: Math.min(r, t.rows.length - 2), c }];
+  }),
+  'canvas-table-col-left': () => editPickedTable('Add table column', (t, cell) => { const r = cell?.r ?? 0, c = cell?.c ?? 0; return [insertColumn(t, c), { r, c: c + 1 }]; }),
+  'canvas-table-col-right': () => editPickedTable('Add table column', (t, cell) => { const r = cell?.r ?? 0, c = cell?.c ?? t.cols.length - 1; return [insertColumn(t, c + 1), { r, c: c + 1 }]; }),
+  'canvas-table-del-col': () => editPickedTable('Delete table column', (t, cell) => {
+    if (t.cols.length <= 1) { flash('A table needs at least one column.'); return null; }
+    const r = cell?.r ?? 0, c = cell?.c ?? t.cols.length - 1;
+    return [deleteColumn(t, c), { r, c: Math.min(c, t.cols.length - 2) }];
+  }),
+  'canvas-table-merge-right': () => editPickedTable('Merge cells', (t, cell) => {
+    if (!cell || !canMerge(t, cell.r, cell.c, 'right')) { flash('Click a table cell that has another cell to its right first.'); return null; }
+    return [mergeRight(t, cell.r, cell.c), cell];
+  }),
+  'canvas-table-merge-down': () => editPickedTable('Merge cells', (t, cell) => {
+    if (!cell || !canMerge(t, cell.r, cell.c, 'down')) { flash('Click a table cell that has another cell below it first.'); return null; }
+    return [mergeDown(t, cell.r, cell.c), cell];
+  }),
+  'canvas-table-split': () => editPickedTable('Split cell', (t, cell) => {
+    if (!cell || (spanOf(t, cell.r, cell.c) <= 1 && rowSpanOf(t, cell.r, cell.c) <= 1)) { flash('Click a merged table cell to split first.'); return null; }
+    return [splitCell(t, cell.r, cell.c), cell];
+  }),
+  'canvas-table-fit': () => editPickedTable('Fit table columns', (t, cell) => [fitColumns(t, textMeasure, doc.style.captionSize), cell]),
+  'canvas-table-title': () => { const id = pickedTableId(); if (id === null) flash('Select a table first.'); else editor.editTable(id, 'title'); },
+  'canvas-table-notes': () => { const id = pickedTableId(); if (id === null) flash('Select a table first.'); else editor.editTable(id, 'notes'); },
   'unlink-text': () => unlinkText() || flash(WHY.unlink),
   group: () => editor.group() || flash(WHY.group),
   ungroup: () => editor.ungroupSmart() || editor.ungroup() || flash(WHY.ungroup),
@@ -13561,7 +13614,6 @@ for (const m of menus) {
     if (fromPage && (!document.activeElement || document.activeElement === document.body)) focusWork();
   });
   m.list.addEventListener('keydown', (e) => {
-    if (backstage?.isOpen) { backstageKeys(e, m); return; }
     const here = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.menu') ?? m.list;
     const items = menuItems(here);
     const now = document.activeElement as HTMLButtonElement;
@@ -13592,65 +13644,102 @@ addEventListener('resize', () => { if (openMenu && !backstage?.isOpen) showMenu(
 
 // ---------------------------------------------------------------- the File tab (menu bar off)
 
+function pickedTableId(): number | null {
+  if (editor.tablePart && doc.shapes.get(editor.tablePart.id)?.table) return editor.tablePart.id;
+  for (const id of editor.sel.shapes) if (doc.shapes.get(id)?.table) return id;
+  return null;
+}
+function editPickedTable(label: string, fn: (t: TableData, cell: { r: number; c: number } | null) => [TableData, { r: number; c: number } | null] | null): void {
+  const id = pickedTableId();
+  const sh = id !== null ? doc.shapes.get(id) : undefined;
+  if (id === null || !sh?.table) { flash('Select a table first.'); return; }
+  finishTyping();
+  const cur = editor.tablePart;
+  const raw = cur?.id === id && typeof cur.part !== 'string' ? cur.part : null;
+  const cell = raw && sh.table.rows[raw.r] && raw.c < sh.table.cols.length ? raw : null;
+  const out = fn(sh.table, cell);
+  if (!out) return;
+  doc.edit(label, () => {
+    editor.updateTable(id, out[0]);
+    if (out[1]) editor.tablePart = { id, part: out[1] };
+  });
+  editor.changed();
+}
+
 // With the menu bar off (the web app's start), a File tab leads each ribbon's tabs and opens the
-// menus as a page over the window, as Office's File tab does (src/ui/backstage.ts). The page is the
-// menu itself (.bs-page), so it greys, ticks and runs its commands just as the menu bar's does.
-/** Every command in the page, top to bottom, for the arrow keys (the submenus' headings are not commands). */
+// full-window File view: one left column (New, Open, Save, Save As, Export, Print, Share, Settings,
+// plus Help at the foot) with the chosen section's options on the right (src/ui/file-view-pages.ts).
+/** Every command in the page, top to bottom, for the arrow keys. */
 const pageItems = (list: HTMLElement) =>
   [...list.querySelectorAll<HTMLButtonElement>('button')].filter((b) => !b.classList.contains('has-sub') && !b.hidden && !b.disabled && b.getClientRects().length > 0);
-function backstageKeys(e: KeyboardEvent, m: Menu): void {
-  // a shortcut (Ctrl+N, Alt+Q…) runs as it would anywhere else; command() closes the page
-  if (e.ctrlKey || e.metaKey || e.altKey) {
-    const chord = chordOf(e);
-    const action = chord ? keymap.lookup('command', chord) : null;
-    const a = action ? parseAction(action) : null;
-    if (a?.verb === 'command') { e.preventDefault(); e.stopPropagation(); command(a.arg); }
-    return;
-  }
-  const items = pageItems(m.list);
-  const i = items.indexOf(document.activeElement as HTMLButtonElement);
-  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); backstage!.close(); }
-  else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
-  else if (e.key === 'ArrowLeft') { e.preventDefault(); backstage!.focusNav(); }
+let recentHome: HTMLElement | null = null;
+function returnRecentFiles(): void {
+  const rec = document.getElementById('recent-files');
+  if (rec && recentHome && rec.parentElement !== recentHome) recentHome.append(rec);
 }
-/** A menu shown as the File tab's page goes back to its place on the menu bar. */
-function putBack(m: Menu): void {
-  m.list.classList.remove('bs-page');
-  for (const head of m.list.querySelectorAll<HTMLButtonElement>('button.has-sub')) head.removeAttribute('tabindex');
-  if (m.list.parentElement !== m.btn.parentElement) m.btn.after(m.list);
-}
-function openBackstage(m: Menu = menus[0], focusPage = false): void {
-  backstage ??= new Backstage({
-    titleStrip: pageTitleStrip,
-    menus: () => shownMenus().map((x) => ({ name: x.btn.textContent!.trim() })),
-    show: (i, focus) => {
-      const x = shownMenus()[i];
-      for (const y of menus) if (y !== x) putBack(y);
-      x.list.classList.add('bs-page');
-      backstage!.pane.append(x.list);
-      showMenu(x, false);
-      // the submenus open in the page, each under its name
-      for (const sub of x.list.querySelectorAll<HTMLElement>('.menu.sub')) {
-        sub.hidden = false;
-        sub.style.removeProperty('left');
-        sub.style.removeProperty('top');
-        const head = sub.parentElement!.querySelector<HTMLButtonElement>(':scope > button')!;
-        head.setAttribute('aria-expanded', 'true');
-        // (a submenu's name is its heading here, not a command: out of the Tab order)
-        head.tabIndex = -1;
-        paintCanRun(sub.querySelectorAll<HTMLButtonElement>(':scope > button[data-cmd]'), 'cmd', (c) => whyCannotRun(c));
+function openBackstage(target?: Menu | number, focusPage = false): void {
+  if (!backstage) {
+    const bs = new Backstage({
+      titleStrip: pageTitleStrip,
+      menus: () => [...FILE_VIEW_SECTIONS],
+      show: (i, focus) => {
+        refreshHistory();
+        returnRecentFiles();
+        const rec = document.getElementById('recent-files');
+        if (rec && !recentHome) recentHome = rec.parentElement;
+        const mode = menuMode();
+        const lazy = menuAsksLazily(mode);
+        const sec = FILE_VIEW_SECTIONS[i] ?? FILE_VIEW_SECTIONS[0];
+        const menuEl = renderFileSection(bs.pane, sec, {
+          mode,
+          sourceButton: (cmd) => document.querySelector<HTMLButtonElement>(`header .menu-wrap .menu [data-cmd="${cmd}"]`),
+          whyCannotRun: (cmd) => whyCannotRun(cmd, lazy),
+          recentEl: rec,
+        });
+        bs.pane.scrollTop = 0;
+        if (focus) pageItems(menuEl)[0]?.focus();
+      },
+      closed: () => {
+        returnRecentFiles();
+        bs.pane.replaceChildren();
+      },
+    });
+    bs.pane.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+      if (!b || b.disabled) return;
+      const recent = b.dataset.recent;
+      if (recent !== undefined) { bs.close(false); void openRecent(recent); return; }
+      const cmd = b.dataset.cmd;
+      if (!cmd) return;
+      const why = cantRun(b) ? whyCannotRun(cmd) : null;
+      if (why) { flash(why); b.focus(); return; }
+      bs.close(false);
+      command(cmd);
+      if (!document.activeElement || document.activeElement === document.body) focusWork();
+    });
+    bs.pane.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        const chord = chordOf(e);
+        const action = chord ? keymap.lookup('command', chord) : null;
+        const a = action ? parseAction(action) : null;
+        if (a?.verb === 'command') { e.preventDefault(); e.stopPropagation(); command(a.arg); }
+        return;
       }
-      backstage!.pane.scrollTop = 0;
-      if (focus) pageItems(x.list)[0]?.focus();
-    },
-    closed: () => {
-      for (const y of menus) putBack(y);
-      showMenu(null);
-    },
-  });
-  if (backstage.isOpen && backstage.current === shownMenus().indexOf(m) && !focusPage) { backstage.close(); return; }
-  backstage.openAt(Math.max(0, shownMenus().indexOf(m)), focusPage);
+      const list = bs.pane.querySelector<HTMLElement>('.menu.bs-page') ?? bs.pane;
+      const items = pageItems(list);
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); bs.close(); }
+      else if (e.key === 'ArrowDown' && items.length) { e.preventDefault(); items[(idx + 1) % items.length]?.focus(); }
+      else if (e.key === 'ArrowUp' && items.length) { e.preventDefault(); items[(idx - 1 + items.length) % items.length]?.focus(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); bs.focusNav(); }
+    });
+    backstage = bs;
+  }
+  if (openMenu) showMenu(null, false);
+  const idx = typeof target === 'number' ? target : target?.btn.id === 'btn-help' ? FILE_VIEW_SECTIONS.findIndex((s) => s.id === 'help') : 0;
+  const want = Math.max(0, idx);
+  if (backstage.isOpen && backstage.current === want && !focusPage) { backstage.close(); return; }
+  backstage.openAt(want, focusPage);
 }
 /** The menu bar on (the menus as in other desktop programs) or off (the menus in the File tab). View ▸ Window and Colors. */
 function setMenusInFile(on: boolean): void {
@@ -13781,12 +13870,15 @@ window.addEventListener('keydown', (e) => {
   const step = chord && !(e.target as HTMLElement | null)?.closest?.('dialog')
     ? keymap.keysFor('command', 'command next-region').includes(chord) ? 1 : keymap.keysFor('command', 'command prev-region').includes(chord) ? -1 : 0 : 0;
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
-  // Escape shuts an open menu wherever the keys are (one with every item greyed out never takes them)
+  // Escape shuts the File view or an open menu wherever the keys are
+  if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    backstage.close();
+    return;
+  }
   if (e.key === 'Escape' && openMenu && !openMenu.list.contains(e.target as Node | null)) {
     e.preventDefault(); e.stopImmediatePropagation();
-    // the File tab's page closes with the keys going back where they were
-    if (backstage?.isOpen) backstage.close();
-    else showMenu(null);
+    showMenu(null);
     return;
   }
   if (isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog')) return;
@@ -16293,16 +16385,25 @@ async function findCas(smiles: string, fresh = false): Promise<CasFound | null> 
   return got;
 }
 
-/**
- * Bring the Analysis list into view for an answer that shows there: in the Canvas, the ribbon's
- * Analysis box drops it down (or pops it out while the ribbon is folded to its tabs); elsewhere
- * the side panel opens.
- */
+/** Open the Side Panel (if hidden or folded) and switch directly to its full Analysis tab. */
+function openAnalysisInSidePanel(): void {
+  if (!toolboxes.isShown('details')) toolboxes.toggle('details', true);
+  if (sideIsFolded()) foldSide(false);
+  if ((ws.active.mode === 'slides' || ws.active.mode === 'design') && !chemPanes.analysis) {
+    chemPanes.analysis = true;
+    showChemPanes();
+  }
+  setTimeout(() => {
+    const sec = $('#analysis-section');
+    if (sec.hidden) return;
+    sideSections.show('analysis-section');
+    motionScrollTo(sec);
+  }, 30);
+}
+
+/** Bring the Analysis tab in the Side Panel into view for an answer that shows there. */
 function showAnalysisList(): void {
-  if (!canvasRibbon.el.hidden) {
-    if (analysisBox.button.offsetParent) analysisBox.open();
-    else analysisBox.detach();
-  } else if (sideIsFolded()) command('fold-side');
+  openAnalysisInSidePanel();
 }
 
 /** The NMR commands on the Canvas ribbon: bring the Analysis list into view, then act on the first structure's NMR section (once the panel has it). */
@@ -18772,7 +18873,7 @@ if (textRows) {
     back: () => textToolboxHooks.back(),
     nothing: () => flash('Click into some text, or select a caption or text box, first.'),
     say: (msg) => flash(msg, 6000),
-  }, { ribbon: { paragraph: textRows.paragraph } });
+  }, { ribbon: { paragraph: textRows.paragraph, slim: true } });
 }
 
 /** Ring Shape on the right-click menu, when the selection is one cyclohexane that can be redrawn. */
@@ -19320,7 +19421,7 @@ const guide = {
     await (guideWindow ??= new GuideWindow(openWebPage)).open(page, anchor);
   },
 };
-watchRibbons((on) => { ribbonChosen = on; storeSettings(); });
+watchRibbons((on) => { ribbonChosen = on; storeSettings(); CaptionEditor.syncActiveBar(); });
 // the Canvas ribbon's arrow switches it between Classic and Simplified (Settings ▸ Toolboxes and Ribbon has both too)
 // (in the order of the list: the pages of a group together, under its heading)
 const SETTINGS_PAGES: SettingsPage[] = [
@@ -20037,6 +20138,7 @@ const textRibbonNow = () => (ws.active.mode === 'slides' ? slideText : ws.active
 // Paragraph groups: with either showing, the bar above the text hides (with the ribbon collapsed or on
 // another tab, it shows as before)
 CaptionEditor.barElsewhere = () => toolboxes.isShown('text') || (!canvasRibbon.el.hidden && !ribbonCollapsed() && canvasRibbon.tab === 'home');
+CaptionEditor.miniBar = () => !canvasRibbon.el.hidden && !toolboxes.isShown('text') && (ribbonCollapsed() || canvasRibbon.tab !== 'home');
 CaptionEditor.onState = () => { textRibbonNow()?.refresh(); textToolbox?.refresh(); canvasFont?.refresh(); };
 // the Smart Scheme pane: the selected scheme's species, beside it
 const smartPane = new SmartPane({

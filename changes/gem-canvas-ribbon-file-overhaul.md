@@ -1,0 +1,4 @@
+Changed: Canvas: the Home tab now focuses on everyday essentials with narrower Font and Font Size boxes, a compact Format Favorites popout, and a Font settings launcher in the Font group's corner for strikethrough, raised charge digits, stereo italics, lists, indents and spacing.
+Changed: Canvas: Align, Rotate, Order and Focal Point now have their own Arrange tab, Link… moves to Insert ▸ Lab, contextual Table and Text tabs appear when a table or caption is selected, and typing on other Canvas tabs shows a compact six-button text formatting bar.
+Changed: Canvas: clicking the Analysis summary box on the ribbon now opens the full Analysis tab in the Side Panel.
+Changed: Files: the File view now uses a single left column (New, Open, Save, Save As, Export, Print, Share, Settings and Help) with options on the right that scroll vertically without overflowing narrow windows.

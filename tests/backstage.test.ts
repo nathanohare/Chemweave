@@ -115,3 +115,46 @@ describe('the File tab\'s list of menus from the keyboard', () => {
     expect(work.hasAttribute('inert')).toBe(false);
   });
 });
+
+describe('the single-column File view sections (src/ui/file-view-pages.ts)', () => {
+  it('lists the eight primary sections plus Help at the foot, and maps every command from header menus', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { FILE_VIEW_SECTIONS, renderFileSection } = await import('../src/ui/file-view-pages');
+    expect(FILE_VIEW_SECTIONS.filter((s) => !s.foot).map((s) => s.name)).toEqual([
+      'New', 'Open', 'Save', 'Save As', 'Export', 'Print', 'Share', 'Settings',
+    ]);
+    expect(FILE_VIEW_SECTIONS.filter((s) => s.foot).map((s) => s.name)).toEqual(['Help']);
+
+    ribbons();
+    const bs = new Backstage({ menus: () => [...FILE_VIEW_SECTIONS], show: () => {}, closed: () => {} });
+    bs.openAt(0, false);
+    expect(bs.el.querySelectorAll('.bs-nav-main button[data-i]')).toHaveLength(8);
+    expect(bs.el.querySelectorAll('.bs-nav-foot button[data-i]')).toHaveLength(1);
+    bs.close();
+
+    const page = new DOMParser().parseFromString(readFileSync('index.html', 'utf8'), 'text/html');
+    for (const sec of FILE_VIEW_SECTIONS) {
+      for (const grp of sec.groups) {
+        for (const item of grp.items) {
+          const src = page.querySelector<HTMLButtonElement>(`header .menu-wrap .menu [data-cmd="${item.cmd}"]`);
+          expect(src, `${sec.id}: ${item.cmd}`).not.toBeNull();
+        }
+      }
+    }
+
+    const pane = document.createElement('div');
+    const menuEl = renderFileSection(pane, FILE_VIEW_SECTIONS.find((s) => s.id === 'print')!, {
+      mode: 'drawing',
+      sourceButton: (cmd) => page.querySelector<HTMLButtonElement>(`header .menu-wrap .menu [data-cmd="${cmd}"]`),
+      whyCannotRun: () => null,
+    });
+    // Print Preview / Print Gridlines belong to Spreadsheet mode and are omitted in Canvas mode
+    const cmds = [...menuEl.querySelectorAll<HTMLButtonElement>('button[data-cmd]')].map((b) => b.dataset.cmd);
+    expect(cmds).toContain('print');
+    expect(cmds).toContain('page-setup');
+    expect(cmds).not.toContain('print-preview');
+    expect(cmds).not.toContain('print-gridlines');
+    // Section helper text sits behind an "i" tooltip beside the section title
+    expect(pane.querySelector('.bs-sec-title .info-icon')).not.toBeNull();
+  });
+});

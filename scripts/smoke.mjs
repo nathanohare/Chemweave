@@ -224,20 +224,25 @@ try {
   if (widths.cells > 100) fail(`the floating Drawing Tools toolbox has ${Math.round(widths.cells)} px of buttons across: more than two columns`);
   if (widths.bottom > 720) fail('the floating Drawing Tools toolbox runs past the window\'s foot');
 
-  step('typing on the Canvas, the Home tab\'s Font and Paragraph groups stand in for the bar above the text');
+  step('typing on the Canvas, the Home tab\'s slimmed Font and Paragraph groups hide the bar above the text, and other tabs show the compact mini-bar');
   await page.evaluate(() => window.__app.editor.setTool('text'));
   const ov = await page.locator('#overlay').boundingBox();
   await page.mouse.click(ov.x + ov.width / 2, ov.y + 120);
   await page.keyboard.type('CH2Cl2');
-  const typing = await page.evaluate(() => ({
-    open: !!window.__app.editor.typingCaption,
-    bar: document.querySelector('.caption-bar')?.hidden,
-    buttons: document.querySelectorAll('#canvas-ribbon [data-cr-panel="home"] .cr-font .cb-btn').length,
-  }));
+  const typing = await page.evaluate(() => {
+    const onHomeHidden = document.querySelector('.caption-bar')?.hidden;
+    const buttons = document.querySelectorAll('#canvas-ribbon [data-cr-panel="home"] .cr-font .cb-btn').length;
+    document.querySelector('#canvas-ribbon [data-cr-tab="chemistry"]')?.click();
+    const cb = document.querySelector('.caption-bar');
+    const onChemMini = !!cb && !cb.hidden && cb.classList.contains('cb-mini');
+    document.querySelector('#canvas-ribbon [data-cr-tab="home"]')?.click();
+    return { open: !!window.__app.editor.typingCaption, bar: onHomeHidden, buttons, onChemMini };
+  });
   await page.keyboard.press('Escape');
   if (!typing.open) fail('clicking with the Text tool opened no text to type in');
   else if (typing.bar !== true) fail('the bar above the text shows while the Canvas Home tab has the same buttons');
-  if (typing.buttons < 18) fail(`the Canvas Home tab's Font and Paragraph groups have ${typing.buttons} buttons, not all of the typing bar's`);
+  if (typing.buttons < 11) fail(`the Canvas Home tab's slimmed Font and Paragraph groups have ${typing.buttons} buttons, fewer than expected`);
+  if (!typing.onChemMini) fail('switching to another Canvas tab while typing did not show the compact inline mini-bar');
 
   step("the web app's one row: File, the ribbon's tabs, Quick Access, the open files and Search, in every kind of tab, in Focus View and at 800 px wide");
   const ROW = ['.rb-file', '.rb-tablist', '#quick-bar', '#tabs', '#btn-search'];
@@ -342,7 +347,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.waitForTimeout(300);
 
-  step('the File tab opens every menu as a page, and Esc closes it');
+  step('the File tab opens the single-column File view with zero overflow, and Esc closes it');
   if (!(await page.evaluate(() => document.body.classList.contains('menus-in-file')))) fail('the web app starts with the menu bar showing, not the menus in the File tab');
   if (await page.locator('header > .menu-wrap > button').first().isVisible()) fail('the menu bar shows while the menus are in the File tab');
   await page.locator('.canvas-ribbon .rb-file').click();
@@ -354,17 +359,17 @@ try {
       b.click();
       const m = document.querySelector('.menu.bs-page');
       const items = m ? [...m.querySelectorAll('button[data-cmd]')].filter((x) => x.getClientRects().length) : [];
-      // the page scrolls down when it is long; columns that run past the window's right edge would hide commands
+      // the page scrolls down when it is long; nothing may run past the window's right edge
       const pane = document.querySelector('#backstage .bs-pane');
       const off = items.filter((x) => x.getBoundingClientRect().right > innerWidth + 0.5).length;
       out.push({ name: b.textContent.trim(), shown: !!m && !m.hidden && pane.contains(m), items: items.length, off, wide: pane.scrollWidth > pane.clientWidth + 1 });
     }
     return out;
   });
-  if (pages.length < 7) fail(`the File tab lists ${pages.length} menus, not File, Edit, View, Insert, Format, Chemistry and Help`);
+  if (pages.length !== 9) fail(`the File view lists ${pages.length} sections, not New, Open, Save, Save As, Export, Print, Share, Settings and Help`);
   for (const p of pages) {
-    if (!p.shown || !p.items) fail(`the File tab's ${p.name} page shows no commands`);
-    else if (p.off || p.wide) fail(`the File tab's ${p.name} page runs off a 1280 × 720 window (${p.off} commands off it)`);
+    if (!p.shown || !p.items) fail(`the File view's ${p.name} section shows no commands`);
+    else if (p.off || p.wide) fail(`the File view's ${p.name} section runs off a 1280 × 720 window (${p.off} commands off it)`);
   }
   await page.keyboard.press('Escape');
   await page.waitForTimeout(100);

@@ -39,7 +39,7 @@ beforeEach(() => {
 
 describe('Canvas ribbon flyouts', () => {
   it('drop their list under the button, run nothing until a command is picked, then close', () => {
-    rb.pick('home');
+    rb.pick('arrange');
     const menu = menuOf('align');
     expect(menu.hidden).toBe(true);
     open('align');
@@ -56,6 +56,7 @@ describe('Canvas ribbon flyouts', () => {
   });
 
   it('keeps Distribute\'s ▾ (its spacing choice) inside the list', () => {
+    rb.pick('arrange');
     open('align');
     menuOf('align').querySelector<HTMLElement>('[data-cmd="distribute-h"] .cr-drop')!.click();
     expect(menus).toEqual(['distribute-h']);
@@ -63,6 +64,7 @@ describe('Canvas ribbon flyouts', () => {
   });
 
   it('close on a click outside, and on a second click of the button', () => {
+    rb.pick('arrange');
     open('order');
     expect(menuOf('order').hidden).toBe(false);
     document.body.click();
@@ -73,6 +75,7 @@ describe('Canvas ribbon flyouts', () => {
   });
 
   it('take the keys: arrows move, Esc closes and gives the button back the focus, so does Tab', () => {
+    rb.pick('arrange');
     open('rotate');
     const items = [...menuOf('rotate').querySelectorAll<HTMLButtonElement>('button')];
     expect(document.activeElement).toBe(items[0]);
@@ -138,6 +141,7 @@ describe('Canvas ribbon flyouts', () => {
 
   it('works the same in the Simplified look', () => {
     rb.setLook('simple');
+    rb.pick('arrange');
     open('focal');
     expect(menuOf('focal').hidden).toBe(false);
     menuOf('focal').querySelector<HTMLButtonElement>('[data-cmd="match-focal-points"]')!.click();
@@ -160,17 +164,18 @@ describe('the Canvas ribbon around the flyouts', () => {
     expect(calc.closest('.rb-panel')).toBeNull();
   });
 
-  it('opens Home for a tab there is no more (Arrange)', () => {
-    rb.pick('view');
-    expect(rb.tab).toBe('view');
+  it('opens Arrange when asked, and opens Home for a tab that is not on the ribbon (Draw)', () => {
     rb.pick('arrange');
+    expect(rb.tab).toBe('arrange');
+    expect(rb.el.querySelector('[data-cr-tab="arrange"]')).not.toBeNull();
+    rb.pick('draw');
     expect(rb.tab).toBe('home');
-    expect(rb.el.querySelector('[data-cr-tab="arrange"]')).toBeNull();
+    expect(rb.el.querySelector('[data-cr-tab="draw"]')).toBeNull();
   });
 
-  it('a customization naming the Arrange tab or its groups falls back: nothing is lost or placed twice', () => {
+  it('a customization naming a removed tab or group falls back: nothing is lost or placed twice', () => {
     // (the Canvas ribbon keeps no customizations of its own: parseRibbons drops them)
-    expect(parseRibbons({ canvas: { hiddenTabs: ['arrange'], groups: { arrange: ['g:align'] } } })).toEqual({});
+    expect(parseRibbons({ canvas: { hiddenTabs: ['draw'], groups: { draw: ['g:tools'] } } })).toEqual({});
     // and a ribbon's saved layout that names a tab or group that has gone lays the rest out as it comes
     const plan: RibbonPlan = { tabs: [{ key: 'home', groups: ['g:clipboard', 'g:arrange'] }, { key: 'view', groups: ['g:zoom', 'g:3-d'] }] };
     const out = groupLayout(plan, { groups: { arrange: ['g:align', 'g:3-d'], view: ['g:distribute', 'g:zoom'] } });
@@ -185,6 +190,7 @@ describe('review fixes', () => {
     rb = new CanvasRibbon({ ...host(), checked: (c) => lit.has(c) }, document.getElementById('place')!);
     const roles = () => menuOf('schemes').querySelector<HTMLElement>('[data-cmd="show-roles"]')!;
     expect(roles().getAttribute('role')).toBe('menuitemcheckbox');
+    rb.pick('insert');
     open('schemes');
     expect(roles().getAttribute('aria-checked')).toBe('true');
     expect(roles().querySelector('.cr-check')).not.toBeNull();
@@ -194,6 +200,7 @@ describe('review fixes', () => {
     expect(roles().getAttribute('aria-checked')).toBe('false');
     key('Escape');
     // Show Focal Points and Show on Drawing are on-or-off too; plain commands are not
+    rb.pick('arrange');
     open('focal');
     expect(menuOf('focal').querySelector('[data-cmd="show-focal-points"]')!.getAttribute('aria-checked')).toBe('false');
     expect(menuOf('focal').querySelector('[data-cmd="set-focal-point"]')!.getAttribute('role')).toBe('menuitem');
@@ -202,6 +209,7 @@ describe('review fixes', () => {
   });
 
   it('gives the focus back to the list\'s button after a command chosen with the keyboard (not after a mouse click)', () => {
+    rb.pick('arrange');
     open('order');
     const front = menuOf('order').querySelector<HTMLButtonElement>('[data-cmd="shape-front"]')!;
     front.focus();
@@ -216,6 +224,7 @@ describe('review fixes', () => {
   });
 
   it('closes a list open in the ribbon when the ribbon is hidden (another kind of tab) or the tab changes', () => {
+    rb.pick('arrange');
     open('align');
     rb.show(false);
     expect(menuOf('align').hidden).toBe(true);
@@ -242,43 +251,43 @@ describe('review fixes', () => {
   });
 });
 
-// The fold-and-flyout path (review: at laptop widths Home ▸ Arrange folded into one button, and its
-// flyouts then opened with nowhere to show). jsdom has no layout, so the row's widths are made up
-// from the groups' states; the same path is checked in a real browser at 900 to 1440 px, both looks.
+// The fold-and-flyout path (review: at narrow widths a flyout group folds into one button, and its
+// flyout must keep the group dropped down while open).
 describe('a flyout inside a folded group', () => {
-  it('folds the Arrange flyouts last, keeps the group dropped down while its flyout is open, and refits only after', async () => {
+  it('folds pure-flyout groups last, keeps the group dropped down while its flyout is open, and refits only after', async () => {
     const { fitRow, reshaped } = await import('../src/ui/ribbon-fit');
-    const panel = rb.el.querySelector<HTMLElement>('[data-cr-panel="home"]')!;
+    rb.pick('insert');
+    const panel = rb.el.querySelector<HTMLElement>('[data-cr-panel="insert"]')!;
     const groups = () => [...panel.querySelectorAll<HTMLElement>(':scope > .rb-group')];
     const width = (g: HTMLElement) => (g.classList.contains('rb-folded') ? 40 : g.classList.contains('rb-compact') ? 120 : g.classList.contains('rb-small') ? 160 : 200);
     let room = 0;
     Object.defineProperty(panel, 'clientWidth', { configurable: true, get: () => room });
     Object.defineProperty(panel, 'scrollWidth', { configurable: true, get: () => groups().reduce((t, g) => t + width(g), 0) });
-    const arrange = groups().find((g) => g.querySelector('.rb-label')?.textContent === 'Arrange')!;
-    expect(arrange.classList.contains('rb-fold-late')).toBe(true);
-    // room for all but a little: others give way first, Arrange keeps its buttons
-    room = 700;
+    const schemes = groups().find((g) => g.querySelector('.rb-label')?.textContent === 'Schemes')!;
+    expect(schemes.classList.contains('rb-fold-late')).toBe(true);
+    // room for all but a little: Mechanism and Lab fold first, Schemes keeps its button
+    room = 600;
     fitRow(panel);
-    expect(arrange.classList.contains('rb-folded')).toBe(false);
+    expect(schemes.classList.contains('rb-folded')).toBe(false);
     expect(groups().some((g) => g.classList.contains('rb-folded'))).toBe(true);
-    // very little room: Arrange folds too, into its own button
-    room = 400;
+    // very little room: Schemes folds too, into its own button
+    room = 280;
     fitRow(panel);
-    expect(arrange.classList.contains('rb-folded')).toBe(true);
-    arrange.querySelector<HTMLButtonElement>(':scope > .rb-fold-btn')!.click();
-    expect(arrange.classList.contains('rb-popped')).toBe(true);
-    open('rotate');
-    const menu = menuOf('rotate');
+    expect(schemes.classList.contains('rb-folded')).toBe(true);
+    schemes.querySelector<HTMLButtonElement>(':scope > .rb-fold-btn')!.click();
+    expect(schemes.classList.contains('rb-popped')).toBe(true);
+    open('schemes');
+    const menu = menuOf('schemes');
     expect(menu.hidden).toBe(false);
     // the list opening is no reason to fit the row again
     expect(reshaped([{ target: menu, oldValue: '' } as unknown as MutationRecord])).toBe(false);
     // and a fit while it is open (the window resized a pixel) leaves the group dropped down under it
     fitRow(panel);
-    expect(arrange.classList.contains('rb-popped')).toBe(true);
+    expect(schemes.classList.contains('rb-popped')).toBe(true);
     expect(menu.hidden).toBe(false);
-    menu.querySelector<HTMLButtonElement>('[data-cmd="flip-v"]')!.click();
-    expect(ran).toEqual(['flip-v']);
+    menu.querySelector<HTMLButtonElement>('[data-cmd="check-balance"]')!.click();
+    expect(ran).toEqual(['check-balance']);
     expect(menu.hidden).toBe(true);
-    expect(fly('rotate').querySelector('.rb-fly-btn')!.getAttribute('aria-expanded')).toBe('false');
+    expect(fly('schemes').querySelector('.rb-fly-btn')!.getAttribute('aria-expanded')).toBe('false');
   });
 });

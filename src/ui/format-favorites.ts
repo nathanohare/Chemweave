@@ -118,15 +118,17 @@ export function ribbonFavorites(host: HTMLElement, o: RibbonFavoritesOptions): {
   const add = mk('+', 'Save Format as Favorite: keep the formatting of what is selected under a name', () => o.save());
   add.className = 'rbs-all';
   host.replaceChildren(strip, side);
-  // the gallery's group is the first to fold in a narrow window, and until a favorite is saved it is
-  // only its Format Favorites ▾ button (which drops down the + to save one): an empty gallery is wasted room
+  // the gallery's group is the first to fold in a narrow window; on the Canvas Home tab (and in any
+  // mode before the first favorite is saved) it stays a compact Format Favorites ▾ popout button
   const group = host.closest<HTMLElement>('.rb-group');
+  const compactPopout = !!host.closest('#canvas-ribbon');
   group?.classList.add('rb-fold-first');
   const refresh = () => {
     strip.replaceChildren();
     const list = o.list();
-    if (group && group.classList.contains('rb-fold-always') !== !list.length) {
-      group.classList.toggle('rb-fold-always', !list.length);
+    const foldAlways = compactPopout || !list.length;
+    if (group && group.classList.contains('rb-fold-always') !== foldAlways) {
+      group.classList.toggle('rb-fold-always', foldAlways);
       fitRibbons();
     }
     for (const f of list) {

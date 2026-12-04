@@ -1,20 +1,8 @@
-// The Canvas ribbon: a compact ribbon over the drawing with the chemistry commands that have no
-// toolbox of their own, or that are hard to find in the menus. It is a tabbed ribbon like the
-// other modes' (so collapsing, fitting a narrow window, command search and Customize work the
-// same), with two rows of buttons under the tabs. Only the major commands carry words (the groups
-// have no names shown); the rest are pictures, named in their tooltips. Settings ▸ Ribbon offers
-// the one-row Simplified look.
-//
-// Families of commands sit behind one large button each, a flyout: a click drops a list of the
-// commands (Align, Rotate, Order, Focal Point, Schemes, Structure From…, Predict NMR) or a pane of
-// pictures to look over and pick from (Diagrams) under it. The list is the ribbon's own buttons,
-// kept inside the ribbon (src/ui/ribbon-flyout.ts opens it, as the other modes' dropdowns), so a
-// click on one runs its command as any ribbon button does, and Search still finds it.
-//
-// The tabs stay put whatever is drawn or selected: the Canvas has no tabs that come and go with an
-// object (the arrow and ring commands are on the right-click menu and in the menus). The right end
-// of the tab row holds the Lab Calculator and the warnings, and the right end of the buttons a
-// one-line Analysis drop-down (see canvas-ribbon-boxes.ts).
+// The Canvas ribbon: a compact ribbon over the drawing with five fixed tabs (Home, Insert, Arrange,
+// Chemistry and View) plus contextual Table and Text tabs when a table or caption is selected. Home
+// holds only everyday essentials; secondary text controls sit in the Font dialog launcher (⬊), and
+// the Analysis summary box sits at the right end of every tab and switches to the Side Panel's
+// full Analysis tab when clicked.
 
 import { DIAGRAM_THUMBS } from './diagram-thumbs';
 import { closeRibbonFlyout } from './ribbon-flyout';
@@ -57,12 +45,18 @@ export interface RibbonFlyout {
 }
 export type RibbonItem = RibbonButton | RibbonFlyout;
 /**
- * A group: its buttons, or one built specially: the Format Favorites gallery, the Clipboard (Paste,
- * Cut, Copy and Format Painter, as the Spreadsheet's Home tab has them), or the Font and Paragraph
- * groups (every button and box of the text formatting bar, which hides while they show).
+ * A group: its buttons, or one built specially: the Format Favorites popout, the Clipboard (Paste,
+ * Cut, Copy and Format Painter), or the slimmed Font and Paragraph groups.
  */
-export interface RibbonGroup { name: string; items: RibbonItem[]; gallery?: 'favorites'; special?: 'clipboard' | 'font' | 'paragraph' }
-export interface RibbonTab { id: string; title: string; groups: RibbonGroup[] }
+export interface RibbonGroup {
+  name: string;
+  items: RibbonItem[];
+  gallery?: 'favorites';
+  special?: 'clipboard' | 'font' | 'paragraph';
+  /** Clicking inside this group keeps in-place caption typing open. */
+  keepsTyping?: boolean;
+}
+export interface RibbonTab { id: string; title: string; groups: RibbonGroup[]; contextual?: boolean }
 
 const c = (cmd: string, label: string, major = false): RibbonCmd => ({ cmd, label, major });
 /** A picture in a template pane. */
@@ -73,37 +67,15 @@ const onOff = (cmd: string, label: string): RibbonCmd => ({ cmd, label, check: t
 /** Every button of a group, those in its flyouts too. */
 export const buttonsOf = (g: RibbonGroup): RibbonButton[] => g.items.flatMap((it) => (isFlyout(it) ? it.items.filter((x): x is RibbonButton => !!x && !('head' in x)) : [it]));
 
-/** What the Canvas ribbon holds. Home is the essentials; the other tabs take the rest. */
+/** Fixed tabs of the Canvas ribbon (Option B): Home, Insert, Arrange, Chemistry, View. */
 export const CANVAS_TABS: RibbonTab[] = [
   {
     id: 'home', title: 'Home', groups: [
-      // first, as the Spreadsheet's Home tab starts
       { name: 'Clipboard', items: [], special: 'clipboard' },
       { name: 'Font', items: [], special: 'font' },
       { name: 'Paragraph', items: [], special: 'paragraph' },
-      // (filled by the shared Format Favorites gallery, as on every mode's Home tab)
       { name: 'Format Favorites', items: [], gallery: 'favorites' },
-      // (Smart Clean: a scheme, cycle, mechanism arrow or structure, whichever is selected; both are on Chemistry too)
       { name: 'Clean Up', items: [c('smart-clean', 'Smart Clean', true), c('number-compounds', 'Number Compounds', true)] },
-      // lining up, turning and stacking, four flyouts (the Arrange toolbox has them all as buttons)
-      { name: 'Arrange', items: [
-        { fly: 'align', label: 'Align', icon: 'align-left', tip: 'Align and distribute the selected objects, or arrange them in a row, column or grid', items: [
-          c('align-left', 'Align Left'), c('align-hcenter', 'Align Center'), c('align-right', 'Align Right'), null,
-          c('align-top', 'Align Top'), c('align-vcenter', 'Align Middle'), c('align-bottom', 'Align Bottom'), null,
-          { ...c('distribute-h', 'Distribute Horizontally'), menu: true }, { ...c('distribute-v', 'Distribute Vertically'), menu: true }, null,
-          c('arrange-row', 'Arrange in a Row'), c('arrange-column', 'Arrange in a Column'), c('arrange-grid', 'Arrange in a Grid…'),
-        ] },
-        { fly: 'rotate', label: 'Rotate', icon: 'rotate-cw', tip: 'Rotate or flip the selected objects', items: [
-          c('rotate-cw', 'Rotate Right 90°'), c('rotate-ccw', 'Rotate Left 90°'), c('rotate-dialog', 'Rotate…'), null,
-          c('flip-h', 'Flip Horizontal'), c('flip-v', 'Flip Vertical'),
-        ] },
-        { fly: 'order', label: 'Order', icon: 'shape-front', tip: 'Bring the selected objects forward or send them back', items: [
-          c('shape-front', 'Bring to Front'), c('shape-forward', 'Bring Forward'), c('shape-back', 'Send to Back'), c('shape-backward', 'Send Backward'),
-        ] },
-        { fly: 'focal', label: 'Focal Point', icon: 'set-focal-point', tip: 'Focal points: the spot each structure lines up by when aligned, distributed or arranged', items: [
-          c('set-focal-point', 'Set as Focal Point'), c('match-focal-points', 'Match Focal Points'), c('reset-focal-point', 'Reset Focal Point'), null, onOff('show-focal-points', 'Show Focal Points'),
-        ] },
-      ] },
     ],
   },
   {
@@ -122,7 +94,6 @@ export const CANVAS_TABS: RibbonTab[] = [
       ] },
       { name: 'Diagrams', items: [
         { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, orbitals, Newman projections and more. Look them over, then choose one', items: [
-          // (two rows of five: reactions, conformations and text diagrams; then the orbitals)
           t('energy-diagram', 'Energy Diagram', 'energy', 'Energy Diagram: a reaction energy diagram from a table of energies (opens its window)'),
           t('ts-brackets', 'Transition State Brackets', 'ts', 'Transition State Brackets: square brackets with ‡ around the selected transition state'),
           t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond (opens its window)'),
@@ -136,14 +107,44 @@ export const CANVAS_TABS: RibbonTab[] = [
         ] },
       ] },
       { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('model-3d', '3-D Model…')] },
-      { name: 'Lab', items: [c('tlc-plate', 'TLC Plate', true), c('insert-table', 'Table'), c('rgroup-table', 'R-Group Table…'), c('expand-generic', 'Expand Generic Structure')] },
+      { name: 'Lab', items: [c('tlc-plate', 'TLC Plate', true), c('insert-table', 'Table'), c('rgroup-table', 'R-Group Table…'), c('expand-generic', 'Expand Generic Structure'), c('insert-link', 'Link…')] },
+    ],
+  },
+  {
+    id: 'arrange', title: 'Arrange', groups: [
+      { name: 'Align', items: [
+        { fly: 'align', label: 'Align', icon: 'align-left', tip: 'Align and distribute the selected objects, or arrange them in a row, column or grid', items: [
+          c('align-left', 'Align Left'), c('align-hcenter', 'Align Center'), c('align-right', 'Align Right'), null,
+          c('align-top', 'Align Top'), c('align-vcenter', 'Align Middle'), c('align-bottom', 'Align Bottom'), null,
+          { ...c('distribute-h', 'Distribute Horizontally'), menu: true }, { ...c('distribute-v', 'Distribute Vertically'), menu: true }, null,
+          c('arrange-row', 'Arrange in a Row'), c('arrange-column', 'Arrange in a Column'), c('arrange-grid', 'Arrange in a Grid…'),
+        ] },
+      ] },
+      { name: 'Rotate', items: [
+        { fly: 'rotate', label: 'Rotate', icon: 'rotate-cw', tip: 'Rotate or flip the selected objects', items: [
+          c('rotate-cw', 'Rotate Right 90°'), c('rotate-ccw', 'Rotate Left 90°'), c('rotate-dialog', 'Rotate…'), null,
+          c('flip-h', 'Flip Horizontal'), c('flip-v', 'Flip Vertical'),
+        ] },
+        c('scale', 'Scale…'),
+      ] },
+      { name: 'Order', items: [
+        { fly: 'order', label: 'Order', icon: 'shape-front', tip: 'Bring the selected objects forward or send them back', items: [
+          c('shape-front', 'Bring to Front'), c('shape-forward', 'Bring Forward'), c('shape-back', 'Send to Back'), c('shape-backward', 'Send Backward'),
+        ] },
+        c('group', 'Group'), c('ungroup', 'Ungroup'),
+      ] },
+      { name: 'Focal Point', items: [
+        { fly: 'focal', label: 'Focal Point', icon: 'set-focal-point', tip: 'Focal points: the spot each structure lines up by when aligned, distributed or arranged', items: [
+          c('set-focal-point', 'Set as Focal Point'), c('match-focal-points', 'Match Focal Points'), c('reset-focal-point', 'Reset Focal Point'), null, onOff('show-focal-points', 'Show Focal Points'),
+        ] },
+        c('link-text', 'Link Text to Structure'), c('unlink-text', 'Unlink Text'),
+      ] },
     ],
   },
   {
     id: 'chemistry', title: 'Chemistry', groups: [
       { name: 'Structure', items: [c('smart-clean', 'Smart Clean', true), c('clean-up', 'Clean Up Structure'), c('check-structure', 'Check Structure'), c('expand-label', 'Expand Label'), c('contract-label', 'Contract Label'), c('stereo-labels', 'Stereo Labels')] },
       { name: 'Reaction', items: [c('number-compounds', 'Number Compounds', true), c('clean-up-reaction', 'Clean Up Reaction'), c('show-roles', 'Show Reaction Roles'), c('link-steps', 'Link Steps in Order'), c('add-frame', 'Add Frame'), c('attach-descriptors', 'Attach Descriptors')] },
-      // (left out where NMR isn't offered; Solvent, Check Data and NMR Settings are in Chemistry ▸ NMR and the spectrum window)
       { name: 'NMR', items: [
         { fly: 'nmr', label: 'Predict NMR', icon: 'predict-nmr', tip: 'Predict NMR: ¹H or ¹³C shifts for the selected structure, on the drawing or in the spectrum window', items: [
           { cmd: 'nmr-1h', label: 'Predict ¹H NMR', tip: 'Predict the ¹H NMR spectrum of the selected structure' },
@@ -158,7 +159,6 @@ export const CANVAS_TABS: RibbonTab[] = [
     id: 'view', title: 'View', groups: [
       { name: 'Zoom', items: [c('zoom-fit', 'Fit', true), c('focus-view', 'Focus View')] },
       { name: 'Show', items: [c('navigator', 'Document Map'), c('dark-page', 'Reading Mode'), c('show-stereo', 'Stereo Labels'), c('show-focal-points', 'Focal Points'), c('show-roles', 'Reaction Roles')] },
-      // (turning in 3-D: the two Perspective tools drag a structure round; 3-D Rotation… turns it by angles typed in)
       { name: '3-D', items: [
         { tool: 'perspective', label: 'Perspective', major: true, tip: 'Perspective: drag a structure to tilt it in 3-D as a flat sheet (Shift: 15° steps)' },
         { tool: 'perspective-3d', label: '3-D Perspective', tip: '3-D Perspective: drag a structure to rotate its real 3-D shape (Shift: 15° steps)' },
@@ -168,7 +168,56 @@ export const CANVAS_TABS: RibbonTab[] = [
   },
 ];
 
-/** The tab a saved or asked-for tab id comes to: itself, or Home for a tab there is no more (Arrange). */
+/** Contextual tabs on the Canvas ribbon: shown while a table or caption/text is selected. */
+export const CANVAS_CONTEXT_TABS: RibbonTab[] = [
+  {
+    id: 'table', title: 'Table', contextual: true, groups: [
+      { name: 'Rows & Columns', items: [
+        c('canvas-table-row-below', 'Insert Row', true),
+        c('canvas-table-row-above', 'Insert Row Above'),
+        c('canvas-table-del-row', 'Delete Row'),
+        c('canvas-table-col-right', 'Insert Column Right'),
+        c('canvas-table-col-left', 'Insert Column Left'),
+        c('canvas-table-del-col', 'Delete Column'),
+      ] },
+      { name: 'Merge & Fit', items: [
+        c('canvas-table-merge-right', 'Merge Right'),
+        c('canvas-table-merge-down', 'Merge Down'),
+        c('canvas-table-split', 'Split Cells'),
+        c('canvas-table-fit', 'Fit Columns to Text'),
+      ] },
+      { name: 'Labels & Data', items: [
+        c('canvas-table-title', 'Table Title…'),
+        c('canvas-table-notes', 'Footnotes…'),
+        c('stoichiometry-table', 'Stoichiometry Table…'),
+      ] },
+    ],
+  },
+  {
+    id: 'text', title: 'Text', contextual: true, groups: [
+      { name: 'Typography', keepsTyping: true, items: [
+        c('font-dialog', 'Font Settings…', true),
+        c('text-strikethrough', 'Strikethrough'),
+        c('raise-charge-digits', 'Raise Charge Digits'),
+        c('text-stereo-italic', 'Stereo Italics'),
+      ] },
+      { name: 'Lists & Indents', keepsTyping: true, items: [
+        c('text-bullets', 'Bullets'),
+        c('text-numbering', 'Numbering'),
+        c('text-outdent', 'Decrease Indent'),
+        c('text-indent', 'Increase Indent'),
+      ] },
+      { name: 'Links & Symbols', keepsTyping: true, items: [
+        c('insert-link', 'Link…'),
+        c('insert-symbol', 'Symbol…'),
+        c('link-text', 'Link Text to Structure'),
+        c('unlink-text', 'Unlink Text'),
+      ] },
+    ],
+  },
+];
+
+/** The fixed tab a saved or asked-for tab id comes to: itself, or Home for an unknown tab. */
 export const canvasTabFor = (id: string | null | undefined): string => (id && CANVAS_TABS.some((x) => x.id === id) ? id : 'home');
 
 export type RibbonLook = 'classic' | 'simple';
@@ -189,6 +238,8 @@ export interface CanvasRibbonHost {
   thumb?(item: RibbonCmd): string | undefined;
   /** Fill the Font and Paragraph groups' rows with the text formatting bar's buttons and boxes. */
   textGroups(font: HTMLElement, paragraph: HTMLElement): void;
+  /** Open the Canvas Font settings dialog under `anchor` (the Font group's ⬊ launcher). */
+  fontDialog?(anchor: HTMLElement): void;
   /** Paste's ▾: its menu, under the button. */
   pasteMenu(at: DOMRect): void;
   /** A button's ▾ (RibbonItem.menu): its options, under the button. */
@@ -202,7 +253,7 @@ export class CanvasRibbon {
   readonly tabRow: HTMLDivElement;
   /** The right end of the tab row (the warnings go here). */
   readonly tabEnd: HTMLDivElement;
-  /** The right end of the buttons (the Analysis drop-down goes here). */
+  /** The right end of the buttons (the Analysis summary box goes here). */
   readonly bodyEnd: HTMLDivElement;
   private tabs = new Map<string, HTMLButtonElement>();
   private panels = new Map<string, HTMLDivElement>();
@@ -236,12 +287,21 @@ export class CanvasRibbon {
     this.tabEnd.append(calc);
     this.bodyEnd = document.createElement('div');
     this.bodyEnd.className = 'cr-body-end';
-    for (const tab of CANVAS_TABS) {
+    for (const tab of [...CANVAS_TABS, ...CANVAS_CONTEXT_TABS]) {
       const b = document.createElement('button');
       b.type = 'button';
       b.setAttribute('role', 'tab');
       b.dataset.crTab = tab.id;
+      b.dataset.keepsTyping = '';
       b.textContent = tab.title;
+      b.addEventListener('mousedown', (e) => {
+        if (document.querySelector('textarea.text-input')) e.preventDefault();
+      });
+      if (tab.contextual) {
+        b.className = 'rb-ctx-tab';
+        b.hidden = true;
+        b.title = `Shows while a ${tab.title.toLowerCase()} is selected`;
+      }
       b.setAttribute('aria-selected', String(tab.id === 'home'));
       b.addEventListener('click', () => this.pick(tab.id));
       tabList.append(b);
@@ -256,6 +316,10 @@ export class CanvasRibbon {
     this.el.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-cmd], button[data-cr-tool]');
       if (!b || !this.el.contains(b)) return;
+      if (b.classList.contains('rb-launch') && b.dataset.cmd === 'font-dialog' && host.fontDialog) {
+        host.fontDialog(b);
+        return;
+      }
       if ((e.target as HTMLElement).closest('.cr-drop') && b.dataset.cmd) {
         const r = b.getBoundingClientRect();
         // (in a flyout's list the options open beside the row, not over the rows under it)
@@ -279,22 +343,23 @@ export class CanvasRibbon {
       if (!items.length && !g.gallery && !g.special) continue;
       const group = document.createElement('div');
       group.className = 'rb-group';
-      // (the least used group on Home: the last to open back up in a narrow window)
       if (g.name === 'Look Up') group.classList.add('rb-open-last');
-      // (the Arrange flyouts are wanted on Home: in a narrow window the other groups fold first)
       if (g.items.length && g.items.every(isFlyout)) group.classList.add('rb-fold-late');
+      if (g.keepsTyping) {
+        group.dataset.keepsTyping = '';
+        group.addEventListener('mousedown', (e) => {
+          if ((e.target as HTMLElement).closest('button')) e.preventDefault();
+        });
+      }
       const row = document.createElement('div');
       row.className = 'rb-row cr-rows';
       if (g.special === 'clipboard') this.clipboard(row);
       if (g.special === 'font' || g.special === 'paragraph') {
         row.className = 'rb-row cr-font';
-        // (a click in them keeps text being typed open, as the Text Formatting toolbox does, and so
-        // does a click on the button they fold into in a narrow window)
         group.dataset.keepsTyping = '';
         text[g.special] = row;
       }
       if (g.gallery) {
-        // the gallery fills its host itself (main.ts mounts every [data-favorites-gallery])
         row.className = 'rb-row cr-gallery';
         const host = document.createElement('div');
         host.className = 'rb-styles-host';
@@ -306,15 +371,18 @@ export class CanvasRibbon {
       label.className = 'rb-label';
       label.textContent = g.name;
       group.append(row, label);
-      // the Font group's ⬊, as every mode's Font group has one (G5-26)
+      // the Font group's ⬊ launcher opens the Canvas Font dialog (Strikethrough, Raise Charge Digits, Stereo Italics, Indents, Spacing)
       if (g.special === 'font') {
         const launch = document.createElement('button');
         launch.type = 'button';
         launch.className = 'rb-launch';
-        launch.dataset.cmd = 'toolbox-text';
-        launch.title = 'Font settings: the Text Formatting toolbox, with character and line spacing, symbols and every text setting';
+        launch.dataset.cmd = 'font-dialog';
+        launch.dataset.keepsTyping = '';
+        launch.title = 'Font settings: Strikethrough, Raise Charge Digits, Stereo Italics, Indents and Spacing';
         launch.setAttribute('aria-label', 'Font settings');
+        launch.setAttribute('aria-haspopup', 'dialog');
         launch.textContent = '⬊';
+        launch.addEventListener('mousedown', (e) => e.preventDefault());
         group.append(launch);
       }
       p.append(group);
@@ -502,14 +570,32 @@ export class CanvasRibbon {
     return [...this.tabs].find(([, b]) => b.getAttribute('aria-selected') === 'true')?.[0] ?? 'home';
   }
 
-  /** Open a tab (one there is no more, such as Arrange, opens Home). */
+  /** Show or hide the contextual Table and Text tabs as the selection changes; true when either changed. */
+  setContext(ctx: { table?: boolean; text?: boolean }): boolean {
+    let changed = false;
+    for (const id of ['table', 'text'] as const) {
+      const b = this.tabs.get(id);
+      if (!b) continue;
+      const hide = !ctx[id];
+      if (b.hidden !== hide) {
+        b.hidden = hide;
+        changed = true;
+      }
+    }
+    const cur = this.tabs.get(this.tab);
+    if (cur?.hidden) this.pick('home');
+    return changed;
+  }
+
+  /** Open a tab (a visible contextual tab, a fixed tab, or Home for an unknown or hidden tab). */
   pick(id: string): void {
-    id = canvasTabFor(id);
+    const asked = this.tabs.get(id);
+    if (!asked || asked.hidden) id = canvasTabFor(id);
     if (!this.tabs.has(id)) return;
     if (this.el.querySelector('.rb-fly-menu:not([hidden])')) closeRibbonFlyout();
     for (const [k, b] of this.tabs) b.setAttribute('aria-selected', String(k === id));
     for (const [k, p] of this.panels) p.hidden = k !== id;
-    // (the Analysis box stays at the right end of whichever tab is open)
+    // (the Analysis summary box stays at the right end of whichever tab is open)
     this.panels.get(id)!.append(this.bodyEnd);
     this.el.dispatchEvent(new CustomEvent('cr-tab', { detail: id }));
   }

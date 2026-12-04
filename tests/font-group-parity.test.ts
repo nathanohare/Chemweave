@@ -56,7 +56,7 @@ describe('the shared Font group (G5-26)', () => {
     expect(page.getElementById('doc-font')).toBeNull();
     expect(src('src/main.ts').indexOf("import './ui/font-groups-install';")).toBeLessThan(src('src/main.ts').indexOf("import { fieldEnv }"));
   });
-  it('the Canvas group has the same controls and order, then its own (R)', () => {
+  it('the Design/full text-bar group has the same controls and order, while Canvas Home keeps essentials on the ribbon and secondary controls in ⬊', () => {
     document.body.innerHTML = '';
     const bar = document.createElement('div');
     const par = document.createElement('div');
@@ -65,14 +65,34 @@ describe('the shared Font group (G5-26)', () => {
     const btns = [...bar.querySelectorAll('button')];
     expect(btns.at(-1)!.innerHTML).toBe('(<i>R</i>)');
     expect(bar.querySelector('label.rb-colour')!.firstElementChild!.outerHTML).toBe(FONT_LOOK.color.html);
-    // the Canvas ribbon's Font group has the ⬊, and it opens the Text Formatting toolbox
+    // Canvas Home's slim Font group keeps everyday essentials and moves Strikethrough, Raise Charge Digits, (R), Indents and Spacing into ⬊
+    const slimBar = document.createElement('div');
+    const slimPar = document.createElement('div');
+    const slimTb = buildTextBar(slimBar, { format: () => true, type: () => true, link: () => {}, state: () => null, back: () => {} }, { ribbon: { paragraph: slimPar, slim: true } });
+    expect(shared(slimBar)).toEqual(['Font', 'Font size', 'Clear All Formatting', 'Bold', 'Italic', 'Underline', 'Subscript', 'Superscript', 'Formula style', 'Text Color']);
     const ran: string[] = [];
+    const opened: HTMLElement[] = [];
     const place = document.createElement('div');
     document.body.append(place);
-    const rb = new CanvasRibbon({ command: (c) => ran.push(c), pickTool: () => {}, hasTool: () => true, icon: () => undefined, textGroups: () => {}, pasteMenu: () => {} }, place);
+    const rb = new CanvasRibbon({
+      command: (c) => ran.push(c),
+      pickTool: () => {},
+      hasTool: () => true,
+      icon: () => undefined,
+      textGroups: () => {},
+      fontDialog: (anchor) => { opened.push(anchor); slimTb.openFontDialog?.(anchor); },
+      pasteMenu: () => {},
+    }, place);
     const font = [...rb.el.querySelectorAll('.rb-group')].find((g) => g.querySelector('.rb-label')?.textContent === 'Font')!;
-    font.querySelector<HTMLButtonElement>('.rb-launch')!.click();
-    expect(ran).toEqual(['toolbox-text']);
+    const launch = font.querySelector<HTMLButtonElement>('.rb-launch')!;
+    expect(launch.dataset.cmd).toBe('font-dialog');
+    launch.click();
+    expect(opened).toEqual([launch]);
+    const dlg = document.querySelector<HTMLElement>('.cr-font-dialog')!;
+    expect(dlg).not.toBeNull();
+    expect(dlg.hidden).toBe(false);
+    expect(dlg.querySelectorAll('button').length).toBeGreaterThanOrEqual(8);
+    expect(dlg.querySelectorAll('input[type="number"]')).toHaveLength(4);
   });
   it('the SI tab has the same group, with Symbol after it, and greys what SI text cannot hold (R13)', () => {
     const g = group('si');

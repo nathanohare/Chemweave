@@ -2,16 +2,17 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { INSERT_MENU, type MenuEntry } from '../src/commands/registry';
-import { CANVAS_TABS, buttonsOf, canvasTabFor, isFlyout } from '../src/ui/canvas-ribbon';
+import { CANVAS_CONTEXT_TABS, CANVAS_TABS, CanvasRibbon, buttonsOf, canvasTabFor, isFlyout } from '../src/ui/canvas-ribbon';
 import { RIBBON_ONLY_ICONS, commandIcon } from '../src/ui/command-icons';
 import { CONTEXT_BOXES, TOOLBOX_IDS, defaultToolboxes } from '../src/ui/toolboxes';
 
 describe('Canvas ribbon', () => {
   it('gives every command button a picture (only group names and major commands carry words)', () => {
+    const allTabs = [...CANVAS_TABS, ...CANVAS_CONTEXT_TABS];
     // (the commands in the flyouts too, and the command each flyout's large button borrows its picture from)
-    const bare = CANVAS_TABS.flatMap((t) => t.groups.flatMap(buttonsOf)).filter((it) => 'cmd' in it && !(commandIcon(it.cmd) ?? RIBBON_ONLY_ICONS[it.cmd])).map((it) => ('cmd' in it ? it.cmd : ''));
+    const bare = allTabs.flatMap((t) => t.groups.flatMap(buttonsOf)).filter((it) => 'cmd' in it && !(commandIcon(it.cmd) ?? RIBBON_ONLY_ICONS[it.cmd])).map((it) => ('cmd' in it ? it.cmd : ''));
     expect(bare).toEqual([]);
-    const flyIcons = CANVAS_TABS.flatMap((t) => t.groups.flatMap((g) => g.items.filter(isFlyout))).filter((f) => !(commandIcon(f.icon) ?? RIBBON_ONLY_ICONS[f.icon])).map((f) => f.fly);
+    const flyIcons = allTabs.flatMap((t) => t.groups.flatMap((g) => g.items.filter(isFlyout))).filter((f) => !(commandIcon(f.icon) ?? RIBBON_ONLY_ICONS[f.icon])).map((f) => f.fly);
     expect(flyIcons).toEqual([]);
   });
 
@@ -24,50 +25,82 @@ describe('Canvas ribbon', () => {
     expect(favs.gallery).toBe('favorites');
   });
 
-  it('has no tabs that come and go with the selection, and no Arrange tab (its groups moved to Home and View)', () => {
-    expect(CANVAS_TABS.map((t) => t.id)).toEqual(['home', 'insert', 'chemistry', 'view']);
-    // a tab there is no more (saved, or asked for by name) opens Home
-    expect(canvasTabFor('arrange')).toBe('home');
+  it('has five fixed tabs (Home, Insert, Arrange, Chemistry, View) plus contextual Table and Text tabs', () => {
+    expect(CANVAS_TABS.map((t) => t.id)).toEqual(['home', 'insert', 'arrange', 'chemistry', 'view']);
+    expect(CANVAS_CONTEXT_TABS.map((t) => t.id)).toEqual(['table', 'text']);
+    expect(canvasTabFor('arrange')).toBe('arrange');
+    // a tab that is not on the ribbon (such as Draw, since Drawing Tools always floats) opens Home
+    expect(canvasTabFor('draw')).toBe('home');
     expect(canvasTabFor(undefined)).toBe('home');
     expect(canvasTabFor('view')).toBe('view');
   });
 
-  it('lays the tabs out as the owner asked (Canvas ribbon cleanup)', () => {
-    const tab = (id: string) => CANVAS_TABS.find((t) => t.id === id)!.groups.map((g) => g.name);
-    expect(tab('home')).toEqual(['Clipboard', 'Font', 'Paragraph', 'Format Favorites', 'Clean Up', 'Arrange']);
+  it('shows and hides contextual Table and Text tabs with the selection and returns to Home when hidden', () => {
+    document.body.innerHTML = '<div id="place"></div>';
+    const rb = new CanvasRibbon({
+      command: () => {},
+      pickTool: () => {},
+      hasTool: () => true,
+      icon: () => '<svg viewBox="0 0 24 24"></svg>',
+      textGroups: () => {},
+      pasteMenu: () => {},
+    }, document.getElementById('place')!);
+    const tableTab = rb.el.querySelector<HTMLButtonElement>('[data-cr-tab="table"]')!;
+    const textTab = rb.el.querySelector<HTMLButtonElement>('[data-cr-tab="text"]')!;
+    expect(tableTab.hidden).toBe(true);
+    expect(textTab.hidden).toBe(true);
+    rb.pick('table');
+    expect(rb.tab).toBe('home');
+    expect(rb.setContext({ table: true, text: false })).toBe(true);
+    expect(tableTab.hidden).toBe(false);
+    rb.pick('table');
+    expect(rb.tab).toBe('table');
+    expect(rb.setContext({ table: false, text: false })).toBe(true);
+    expect(tableTab.hidden).toBe(true);
+    expect(rb.tab).toBe('home');
+  });
+
+  it('lays the tabs out as the maintainer decided (Canvas ribbon overhaul)', () => {
+    const findTab = (id: string) => CANVAS_TABS.find((t) => t.id === id)!;
+    const tab = (id: string) => findTab(id).groups.map((g) => g.name);
+    expect(tab('home')).toEqual(['Clipboard', 'Font', 'Paragraph', 'Format Favorites', 'Clean Up']);
     expect(tab('insert')).toEqual(['Structures', 'Schemes', 'Diagrams', 'Mechanism', 'Lab']);
+    expect(tab('arrange')).toEqual(['Align', 'Rotate', 'Order', 'Focal Point']);
     expect(tab('chemistry')).toEqual(['Structure', 'Reaction', 'NMR', 'Look Up']);
     expect(tab('view')).toEqual(['Zoom', 'Show', '3-D']);
-    const flies = (id: string) => CANVAS_TABS.find((t) => t.id === id)!.groups.flatMap((g) => g.items.filter(isFlyout)).map((f) => f.label);
-    expect(flies('home')).toEqual(['Align', 'Rotate', 'Order', 'Focal Point']);
+    const flies = (id: string) => findTab(id).groups.flatMap((g) => g.items.filter(isFlyout)).map((f) => f.label);
+    expect(flies('home')).toEqual([]);
     expect(flies('insert')).toEqual(['Structure From…', 'Schemes', 'Diagrams']);
+    expect(flies('arrange')).toEqual(['Align', 'Rotate', 'Order', 'Focal Point']);
     expect(flies('chemistry')).toEqual(['Predict NMR']);
-    // Smart Clean and Number Compounds on Home
-    const home = CANVAS_TABS[0].groups.flatMap(buttonsOf).flatMap((it) => ('cmd' in it ? [it.cmd] : []));
-    for (const c of ['smart-clean', 'number-compounds', 'align-left', 'distribute-h', 'arrange-grid', 'flip-h', 'rotate-dialog', 'shape-front', 'set-focal-point']) expect(home).toContain(c);
+    // Home keeps only Clean Up essentials; Link lives on Insert ▸ Lab; Arrange holds Align, Rotate, Order and Focal Point
+    const cmdsOn = (id: string) => findTab(id).groups.flatMap(buttonsOf).flatMap((it) => ('cmd' in it ? [it.cmd] : []));
+    expect(cmdsOn('home')).toEqual(['smart-clean', 'number-compounds']);
+    expect(cmdsOn('insert')).toContain('insert-link');
+    for (const c of ['align-left', 'distribute-h', 'arrange-grid', 'flip-h', 'rotate-dialog', 'scale', 'shape-front', 'group', 'ungroup', 'set-focal-point', 'link-text', 'unlink-text']) expect(cmdsOn('arrange')).toContain(c);
     // Structure From… holds the three ways of making a structure from something else
-    const from = CANVAS_TABS[1].groups[0].items.find(isFlyout)!;
+    const from = findTab('insert').groups[0].items.find(isFlyout)!;
     expect(from.items.map((x) => (x && 'cmd' in x ? x.cmd : x))).toEqual(['name-to-structure', 'import-picture', 'sequence-to-structure']);
     // the Diagrams pane: a picture for each kind of diagram, Diagram… among them, and nothing else
-    const pane = CANVAS_TABS[1].groups.find((g) => g.name === 'Diagrams')!.items.find(isFlyout)!;
+    const pane = findTab('insert').groups.find((g) => g.name === 'Diagrams')!.items.find(isFlyout)!;
     expect(pane.pane).toBe('templates');
     const kinds = pane.items.flatMap((x) => (x && 'cmd' in x ? [x.cmd] : []));
     for (const c of ['energy-diagram', 'mo-diagram', 'd-orbital-splitting', 'orbital', 'ts-brackets', 'torsion-chart', 'newman-projection', 'insert-diagram']) expect(kinds).toContain(c);
     for (const x of pane.items) if (x && 'cmd' in x) expect(x.thumb, x.label).toBeTruthy();
     // Predict NMR's list: the two nuclei, Show on Drawing and the spectrum window; nothing else of NMR on the ribbon
-    const nmr = CANVAS_TABS[2].groups.find((g) => g.name === 'NMR')!;
+    const nmr = findTab('chemistry').groups.find((g) => g.name === 'NMR')!;
     expect(buttonsOf(nmr).map((x) => ('cmd' in x ? x.cmd : ''))).toEqual(['nmr-1h', 'nmr-13c', 'nmr-marks', 'nmr-window']);
   });
 
-  it('has no command twice on one tab, but the Lab Calculator stays in Look Up', () => {
-    for (const t of CANVAS_TABS) {
+  it('has no command twice on one tab, and the Lab Calculator stays in Look Up', () => {
+    for (const t of [...CANVAS_TABS, ...CANVAS_CONTEXT_TABS]) {
       const cmds = t.groups.flatMap(buttonsOf).flatMap((it) => ('cmd' in it ? [`${it.cmd} ${it.arg ?? ''}`] : []));
       expect(cmds.filter((x, i) => cmds.indexOf(x) !== i), t.id).toEqual([]);
     }
-    expect(CANVAS_TABS[2].groups.find((g) => g.name === 'Look Up')!.items.some((it) => 'cmd' in it && it.cmd === 'lab-calculator')).toBe(true);
+    expect(CANVAS_TABS.find((t) => t.id === 'chemistry')!.groups.find((g) => g.name === 'Look Up')!.items.some((it) => 'cmd' in it && it.cmd === 'lab-calculator')).toBe(true);
   });
 
-  it('keeps every command it no longer shows in a top menu (and so in Search and the keymap)', () => {
+  it('keeps every command it no longer shows (and every flyout or contextual command) in a top menu', () => {
     // (as strict as the check it replaced: each one an item of a real menu in the menu bar, parsed, not text anywhere in the page)
     const page = new DOMParser().parseFromString(readFileSync('index.html', 'utf8'), 'text/html');
     // (the Insert menu is built from the command list; Format ▸ Align has Distribute as its two spacings)
@@ -82,9 +115,11 @@ describe('Canvas ribbon', () => {
       expect(shown.has(c), c).toBe(false);
       expect(inMenus(c), c).toBe(true);
     }
-    // and every command the ribbon now hides in a flyout is in a top menu too
+    // every command in a flyout or contextual tab (aside from the ribbon's own font-dialog launcher) is in a top menu too
     const inFlyouts = CANVAS_TABS.flatMap((t) => t.groups.flatMap((g) => g.items.filter(isFlyout))).flatMap((f) => f.items.flatMap((x) => (x && 'cmd' in x ? [x.cmd] : [])));
     expect([...new Set(inFlyouts)].filter((c) => !inMenus(c))).toEqual([]);
+    const inCtx = CANVAS_CONTEXT_TABS.flatMap((t) => t.groups.flatMap(buttonsOf)).flatMap((it) => ('cmd' in it && it.cmd !== 'font-dialog' ? [it.cmd] : []));
+    expect([...new Set(inCtx)].filter((c) => !inMenus(c))).toEqual([]);
   });
 });
 

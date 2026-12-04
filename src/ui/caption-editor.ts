@@ -144,11 +144,7 @@ export class CaptionEditor {
     this.hint = keyHint(this.h.hint ?? 'Enter: new paragraph · Tab: indent · Esc: done', !!this.h.enterFinishes?.());
     CaptionEditor.typingHere = this;
     CaptionEditor.onHint?.(this.hint);
-    // View > Window and Colours > Text Formatting Bar: along the top of the drawing (so it never covers what is
-    // drawn), floating by the text, or hidden (the keys still work)
-    this.bar.classList.toggle('docked', CaptionEditor.barPlace === 'docked');
-    // (and with the Text Formatting toolbox showing, that is the bar: the same one isn't shown twice)
-    this.bar.hidden = CaptionEditor.barPlace === 'hidden' || !!CaptionEditor.barElsewhere?.();
+    this.syncBarLook();
     h.host.append(this.ta, this.bar);
 
     const ta = this.ta;
@@ -509,14 +505,30 @@ export class CaptionEditor {
     if (CaptionEditor.barPlace !== 'floating') return;
     // the bar sits above the text, or below it near the top of the window
     const hb = this.bar.offsetHeight || 32;
+    const fallbackW = this.bar.classList.contains('cb-mini') ? 176 : 420;
     const below = tl.y - hb - 8 < 0;
-    const left = Math.max(4, Math.min(tl.x, this.h.host.clientWidth - (this.bar.offsetWidth || 420) - 4));
+    const left = Math.max(4, Math.min(tl.x, this.h.host.clientWidth - (this.bar.offsetWidth || fallbackW) - 4));
     this.bar.style.left = `${left}px`;
     this.bar.style.top = `${below ? br.y + 8 : tl.y - hb - 8}px`;
   }
 
-  /** True when the same bar shows elsewhere (the Text Formatting toolbox), so this one stays hidden. */
+  /** Sync the bar's visibility, docking and compact mini-bar look when the ribbon tab or collapse state changes. */
+  syncBarLook(): void {
+    this.bar.classList.toggle('docked', CaptionEditor.barPlace === 'docked');
+    this.bar.classList.toggle('cb-mini', !!CaptionEditor.miniBar?.());
+    this.bar.hidden = CaptionEditor.barPlace === 'hidden' || !!CaptionEditor.barElsewhere?.();
+  }
+
+  /** True when the same bar shows elsewhere (Canvas Home or the Text Formatting toolbox), so this one stays hidden. */
   static barElsewhere: (() => boolean) | null = null;
+
+  /** True when typing on a non-Home Canvas tab so the bar slims to a compact inline mini-bar (no Font group duplication). */
+  static miniBar: (() => boolean) | null = null;
+
+  /** Update the active caption bar when the ribbon tab or collapse state changes while typing. */
+  static syncActiveBar(): void {
+    CaptionEditor.typingHere?.syncBarLook();
+  }
 
   /** Where the bar goes (View > Window and Colours > Text Formatting Bar). */
   static barPlace: 'docked' | 'floating' | 'hidden' = 'docked';
@@ -528,6 +540,7 @@ export class CaptionEditor {
   static onHint: ((hint: string | null) => void) | null = null;
   /** The text being typed in now, if any (so a box that closes after the next one opened says nothing). */
   private static typingHere: CaptionEditor | null = null;
+  static isTyping(): boolean { return CaptionEditor.typingHere !== null; }
 
   /** Put the keyboard back in the text (after a ribbon button or box). */
   focusText(): void {

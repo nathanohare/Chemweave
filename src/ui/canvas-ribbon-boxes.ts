@@ -1,11 +1,8 @@
 // The two small boxes on the Canvas ribbon: Analysis (the last group of the full-size ribbon:
-// the formula over three lines of numbers, its name under it with ⌄ and Pop Out; a one-line chip in
-// the Simplified ribbon) and Warnings (a count at the right end of the tabs). A click drops the
-// side panel's own Analysis or Warnings section down under the box; Analysis can also be popped
-// out as a floating window, moved anywhere and pinned at the right. Whatever is borrowed goes
-// back to the side panel when it is put away.
+// the formula over three lines of numbers, its name under it; a one-line chip in the Simplified
+// ribbon) and Warnings (a count at the right end of the tabs). Clicking Analysis opens the Side
+// Panel directly on its Analysis tab; clicking Warnings drops the Warnings section down under the box.
 
-import { FloatBox } from './float-box';
 import { problemCount, type FileProblems } from './mode-problems';
 
 /** A label's words without its markup (sub/sup tags): every character between < and > goes, and so does any stray bracket. */
@@ -20,11 +17,10 @@ export function plainText(html: string): string {
   return out;
 }
 
-const CHEVRON = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const POP_OUT = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 5.5v7.5h7.5M7 2.5h6.5V9M13.5 2.5L7 9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SIDE_ARROW = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 export const WARN_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 2.5L22.5 21h-21z" fill="#f2b01e" stroke="#c98a00" stroke-width="1" stroke-linejoin="round"/><path d="M12 9v6" stroke="#3a2a00" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="18" r="1.25" fill="#3a2a00"/></svg>';
 
-/** A side panel section lent to a drop-down or a floating window, and given back. */
+/** A side panel section lent to a drop-down, and given back. */
 class Borrowed {
   private home: Comment;
   constructor(readonly section: HTMLElement) {
@@ -125,26 +121,24 @@ export interface AnalysisLine {
 }
 
 /**
- * The Analysis box. In the full-size (Classic) ribbon it is a group of its own: the formula over
- * Mol. wt., Exact mass and m/z, with "Analysis", ⌄ and Pop Out under it where the other groups
- * have their names. In the Simplified ribbon it is a one-line chip (formula and weight). Either
- * way a click drops the side panel's full list down under it, or pops it out.
+ * The Analysis summary box on the Canvas ribbon. In the full-size (Classic) ribbon it is a group of
+ * its own at the right end: the formula over Mol. wt., Exact mass and m/z, with "Analysis" under it.
+ * In the Simplified ribbon it is a one-line chip (formula and weight). Clicking it expands the Side
+ * Panel and switches directly to its full Analysis tab.
  */
-export class AnalysisBox extends DropBox {
-  /** The group put on the ribbon: the box, and under it the name with its two buttons. */
+export class AnalysisBox {
+  /** The group put on the ribbon: the summary button, and under it the group name. */
   readonly el: HTMLDivElement;
-  private float: FloatBox | null = null;
-  private popOut: HTMLButtonElement;
+  readonly button: HTMLButtonElement;
 
-  constructor(section: HTMLElement) {
-    super(section, 'cr-analysis', 'Analysis: formula, masses, m/z, elemental analysis, name. Click for the full analysis');
-    this.button.innerHTML = `<span class="cr-an-f muted">No structure</span><span class="cr-an-row cr-an-r0"></span><span class="cr-an-row cr-an-r1"></span><span class="cr-an-row cr-an-r2"></span><span class="cr-an-row cr-an-s"></span><span class="cr-chev">${CHEVRON}</span>`;
-    this.popOut = document.createElement('button');
-    this.popOut.type = 'button';
-    this.popOut.className = 'cr-popout';
-    this.popOut.innerHTML = `${POP_OUT} Pop Out`;
-    this.popOut.title = 'Pop out: a window of its own you can move anywhere, or pin at the right';
-    this.popOut.addEventListener('click', () => this.detach());
+  constructor(private onOpen: () => void) {
+    const title = 'Analysis: formula, masses, m/z, elemental analysis, name. Click to open the full Analysis tab in the Side Panel';
+    this.button = document.createElement('button');
+    this.button.type = 'button';
+    this.button.className = 'cr-box cr-analysis';
+    this.button.title = title;
+    this.button.innerHTML = `<span class="cr-an-f muted">No structure</span><span class="cr-an-row cr-an-r0"></span><span class="cr-an-row cr-an-r1"></span><span class="cr-an-row cr-an-r2"></span><span class="cr-an-row cr-an-s"></span><span class="cr-chev">${SIDE_ARROW}</span>`;
+    this.button.addEventListener('click', (e) => { e.stopPropagation(); this.open(); });
 
     this.el = document.createElement('div');
     this.el.className = 'cr-an-group';
@@ -153,52 +147,17 @@ export class AnalysisBox extends DropBox {
     const more = document.createElement('button');
     more.type = 'button';
     more.className = 'cr-an-more';
-    more.innerHTML = CHEVRON;
-    more.title = 'Show the full analysis: elemental analysis, properties, isotope pattern, name and lookups';
-    more.setAttribute('aria-label', 'Show all of the analysis');
-    more.addEventListener('click', (e) => { e.stopPropagation(); if (this.pop.hidden) this.open(); else this.close(); });
-    const pop = document.createElement('button');
-    pop.type = 'button';
-    pop.className = 'cr-an-pop';
-    pop.innerHTML = POP_OUT;
-    pop.title = this.popOut.title;
-    pop.setAttribute('aria-label', 'Pop out the analysis');
-    pop.addEventListener('click', (e) => { e.stopPropagation(); this.detach(); });
+    more.innerHTML = SIDE_ARROW;
+    more.title = 'Open the full Analysis tab in the Side Panel';
+    more.setAttribute('aria-label', 'Open the Analysis tab in the Side Panel');
+    more.addEventListener('click', (e) => { e.stopPropagation(); this.open(); });
     name.append('Analysis', more);
-    // the pop-out sits in the box's top-right corner, away from the ⌄ beside the name
-    this.el.append(this.button, name, pop);
-    // the ⌄ under the box counts as the box: clicking it again closes the list rather than reopening it
-    this.inside = (at) => this.el.contains(at);
+    this.el.append(this.button, name);
   }
 
-  protected override beforeOpen(): void {
-    this.pop.prepend(this.popOut);
-  }
-
-  /** Under the whole group (its name too) when the name shows, so the list doesn't cover the ⌄. */
-  protected override anchor(): HTMLElement {
-    return this.el.querySelector<HTMLElement>('.cr-an-label')?.offsetParent ? this.el : this.button;
-  }
-
-  override open(): void {
-    // (popped out already: the box brings the window forward instead)
-    if (this.float?.open) { this.float.show(); return; }
-    super.open();
-  }
-
-  /** Take the list off the ribbon into a floating window. */
-  detach(): void {
-    this.close();
-    if (!this.float) {
-      const f = new FloatBox('Analysis', () => f.dock(!f.docked));
-      f.el.classList.add('cr-analysis-float');
-      f.body.classList.add('cr-lent');
-      this.float = f;
-      // closing the window gives the section back to the side panel
-      new MutationObserver(() => { if (f.el.hidden) this.lent.giveBack(); }).observe(f.el, { attributes: true, attributeFilter: ['hidden'] });
-    }
-    this.lent.lend(this.float.body);
-    this.float.show(this.button);
+  /** Reveal the Side Panel's Analysis tab. */
+  open(): void {
+    this.onOpen();
   }
 
   /** Show what was analysed (the first structure), or nothing. */
