@@ -153,7 +153,7 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
     const ok = document.createElement('button');
     ok.type = 'submit';
     ok.className = 'primary';
-    ok.textContent = 'OK';
+    ok.textContent = 'Apply';
     buttons.append(cancel, ok);
     form.append(h, body, actions, buttons);
     d.append(form);

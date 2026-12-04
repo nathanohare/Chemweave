@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { arcClash, bendSide, cleanUpArrow, pushArrow, pushEndAt } from '../src/chem/mechanism';
+import { pinSymbol } from '../src/chem/pins';
 import { dist } from '../src/geom';
 
-/** Acetone with hydroxide up and to the left, and a lone pair drawn on the hydroxide. */
-function scene() {
+/** Acetone with hydroxide up and to the left, and a lone pair drawn on the hydroxide (as two dots, or as a bar). */
+function scene(look: 'LonePair' | 'LonePairBar' = 'LonePair') {
   const doc = new Doc();
   const ids = doc.edit('build', () => {
     const c = doc.addAtom(150, 100), o = doc.addAtom(150, 85.6, 8);
@@ -18,7 +19,7 @@ function scene() {
     doc.addBond(c.id, m2.id);
     const oh = doc.addAtom(110, 80, 8, { charge: -1 });
     // a lone pair to the lower right of the O⁻, facing the carbonyl
-    const pair = doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 115.5, y1: 84, x2: 117.5, y2: 86 });
+    const pair = doc.addShape({ kind: 'symbol', symbol: look, x1: 115.5, y1: 84, x2: 117.5, y2: 86 });
     return { c: c.id, o: o.id, co: co.id, oh: oh.id, pair: pair.id, m1: m1.id };
   });
   return { doc, ...ids };
@@ -35,6 +36,15 @@ describe('mechanism arrows from drawn lone pairs', () => {
     const { doc, pair, c } = scene();
     const r = pushArrow(doc, plainMeasure(doc), { kind: 'pair', id: pair }, { kind: 'atom', id: c })!;
     expect(dist(r.tail, { x: 116.5, y: 85 })).toBeLessThan(0.15 * doc.style.bondLength);
+  });
+
+  it('starts at a lone pair drawn as a bar, and finds it under an arrow end (coordinators #589)', () => {
+    const { doc, pair, oh, c } = scene('LonePairBar');
+    const m = plainMeasure(doc);
+    expect(dist(pushArrow(doc, m, { kind: 'atom', id: oh }, { kind: 'atom', id: c })!.tail, { x: 116.5, y: 85 })).toBeLessThan(0.15 * doc.style.bondLength);
+    expect(pushEndAt(doc, m, { x: 117, y: 86 })).toEqual({ kind: 'pair', id: pair });
+    // and it moves with its atom, as two dots do
+    expect(pinSymbol(doc, doc.shapes.get(pair)!)?.ref[0]).toBe(oh);
   });
 
   it('works out what an arrow end sits on', () => {

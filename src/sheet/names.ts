@@ -25,11 +25,11 @@ export interface DefinedName {
  * (A1, XFD99, R1C1, R or C).
  */
 export function nameProblem(name: string): string | null {
-  if (!name) return 'Give the name.';
+  if (!name) return 'Enter a name.';
   if (name.length > 255) return 'A name can be at most 255 characters long.';
   if (/\s/.test(name)) return 'A name can\'t have spaces in it: use _ instead (Yield_A).';
   if (!/^[A-Za-z_]/.test(name)) return 'A name starts with a letter or _.';
-  if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return 'A name holds only letters, digits, _ and points.';
+  if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return 'A name can contain only letters, digits, underscores (_), and periods (.).';
   if (/^(R|C|RC|R\d*C\d*|R\d+|C\d+)$/i.test(name)) return `"${name}" reads as a cell (R1C1 style), so it can't be a name.`;
   if (/^(TRUE|FALSE)$/i.test(name)) return `"${name}" can't be a name.`;
   let toks;

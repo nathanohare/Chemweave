@@ -170,9 +170,9 @@ export class AnimationUI {
       pulse: 'the selected objects swell a little and back, to draw the eye',
       grow: 'the selected objects grow (or shrink) and stay that size; set the size in Effect Options',
       spin: 'the selected objects rotate; set how far in Effect Options',
-      transparency: 'the selected objects become see-through and stay so; set how much in Effect Options',
+      transparency: 'the selected objects become semi-transparent and stay that way; set the amount in Effect Options',
       colour: 'a shape\'s fill or text color changes (structures and pictures are recolored entirely); choose the color in Effect Options. PowerPoint can\'t recolor structures or pictures',
-      turn3d: 'a structure turns smoothly in 3-D to each key view you set, one view per click (Key Views… in Effect Options). PowerPoint shows it still',
+      turn3d: 'a structure rotates smoothly in 3-D to each key view you set, one view per click (Key Views… in Effect Options). PowerPoint shows it static',
     };
     for (const exit of [false, true, null]) {
       for (const e of EFFECTS) {
@@ -449,7 +449,7 @@ export class AnimationUI {
       dot.className = 'tb-look-dot';
       dot.style.background = x?.highlight ?? '#ccc';
       b.append(dot, partName(doc, p));
-      b.title = 'Select this highlight on its own, to animate it as a shape';
+      b.title = 'Select this highlight individually to animate it as a shape';
       b.addEventListener('click', () => this.selectHighlight(p.sel));
       return b;
     }));
@@ -741,7 +741,7 @@ export class AnimationUI {
     const all = this.current();
     // a keyframe move goes with its keyframe
     const cur = all.filter((i) => !isCamera(this.anims()[i]));
-    if (cur.length < all.length) this.hooks.flash('A keyframe move comes and goes with its keyframe: delete the keyframe to take its move out, or set the move to Cut.', 6000);
+    if (cur.length < all.length) this.hooks.flash('A keyframe transition is tied to its keyframe: delete the keyframe to remove it, or set the transition to Cut.', 6000);
     if (!cur.length) return;
     const anims = this.anims().filter((_, i) => !cur.includes(i));
     this.picked = anims.length ? Math.min(cur[0], anims.length - 1) : null;
@@ -842,7 +842,7 @@ export class AnimationUI {
       const name = document.createElement('span');
       name.className = 'an-name';
       name.textContent = cam ? this.moveName(a) : partName(doc, part) + (a.byPara ? ' (by paragraph)' : '');
-      name.title = cam ? `${animName(a)} ${this.moveName(a).replace(/^(Back to keyframe|Keyframe) /, '').replace(/ \(.*/, '')}, ${this.timed(i).dur} s${a.byDistance ? ' (by distance)' : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}. It comes and goes with its keyframe` : `${animName(a)}${a.trigger ? `, when ${partName(doc, partOf(parts, a.trigger))} is clicked` : ''}${a.effect !== 'appear' ? `, ${a.dur} s` : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}${part ? '' : '. Its object has been deleted: this animation is left out when saving'}`;
+      name.title = cam ? `${animName(a)} ${this.moveName(a).replace(/^(Back to keyframe|Keyframe) /, '').replace(/ \(.*/, '')}, ${this.timed(i).dur} s${a.byDistance ? ' (by distance)' : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}. It is tied to its keyframe` : `${animName(a)}${a.trigger ? `, when ${partName(doc, partOf(parts, a.trigger))} is clicked` : ''}${a.effect !== 'appear' ? `, ${a.dur} s` : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}${part ? '' : '. Its object has been deleted: this animation is omitted when saving'}`;
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'an-del';

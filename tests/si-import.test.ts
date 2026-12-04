@@ -22,6 +22,7 @@ type Case = { fn: string; args: any[]; out: any };
 const REWORD: [RegExp, string][] = [
   [/The program makes its own/g, 'Chemweave makes its own'], [/The program prints the spectra/g, 'Chemweave prints the spectra'],
   [/recognised/g, 'recognized'], [/labelled/g, 'labeled'], [/\(tick it to import/g, '(check it to import'], [/untick the ones/g, 'uncheck the ones'],
+  [/Goes to the front matter's General Information page\./g, 'Added to the General Information text block on the project page.'],
 ];
 const reword = (v: any): any => (typeof v === 'string' ? REWORD.reduce((t, [re, to]) => t.replace(re, to), v)
   : Array.isArray(v) ? v.map(reword) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, reword(x)])) : v);

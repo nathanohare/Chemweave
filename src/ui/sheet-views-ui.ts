@@ -39,7 +39,7 @@ export class SheetViews {
     const cur = s.viewOpts?.layout ?? 'normal';
     if (cur === which) return;
     this.set(which === 'normal' ? 'Normal view' : which === 'pageLayout' ? 'Page Layout view' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
-    if (which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes don\'t show in Page Layout view; they come back in Normal view.');
+    if (which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes are not shown in Page Layout view; they return in Normal view.');
   }
 
   toggle(what: 'gridlines' | 'headings'): void {
@@ -106,7 +106,7 @@ export class SheetViews {
     const g = w.group('Include in view');
     const print = w.check('Print settings', true, g);
     const hidden = w.check('Hidden rows, columns and filter settings', true, g);
-    w.actions('OK', () => {
+    w.actions('Save View', () => {
       const n = name.value.trim();
       if (!n) return 'Give the view a name.';
       const was = wb.customViews.find((v) => v.name.toLowerCase() === n.toLowerCase());

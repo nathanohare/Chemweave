@@ -6,41 +6,13 @@
 // Only the Latin, Latin-extended and Greek letters of each are bundled (in regular and bold,
 // upright and italic where the font has them); the screen loads a file only when it is used.
 
-import { woffToSfnt, type EmbedFace, type FontSource } from './io/font-embed';
+import { woffToSfnt, type FontSource } from './io/font-embed';
 import type { PdfFontSource } from './io/pdf-fonts';
 import { FALLBACK_PACKAGES, fallbackFamily, fallbackPicks, type FallbackFamily, type PdfFallbackSource } from './io/pdf-fallback';
 import { STAND_IN_FONTS, standInFont, useEmbeddedFont } from './text/font-standins';
 
-export interface FontGroup {
-  name: string;
-  fonts: string[];
-  /** Folded away in the list until opened. */
-  folded?: boolean;
-}
-
-/** Fonts bundled with the app, by group (the names are the families as Google Fonts gives them). */
-export const BUNDLED_GROUPS: FontGroup[] = [
-  { name: 'Sans', fonts: ['Inter', 'Source Sans 3', 'IBM Plex Sans', 'Lato'] },
-  { name: 'Serif', fonts: ['Source Serif 4', 'Merriweather', 'Libre Baskerville'] },
-  { name: 'Poster', fonts: ['Montserrat', 'Oswald', 'Bebas Neue', 'Archivo Black', 'Barlow Condensed'] },
-  { name: 'Monospace', fonts: ['JetBrains Mono', 'IBM Plex Mono'] },
-];
-
-/** Fonts usually on Windows and macOS: used when installed, never shipped. */
-export const SYSTEM_FONTS = ['Arial', 'Helvetica', 'Calibri', 'Aptos', 'Cambria', 'Times New Roman', 'Georgia', 'Garamond', 'Palatino Linotype', 'Segoe UI', 'Verdana', 'Courier New', 'Symbol'];
-
-export const FONT_GROUPS: FontGroup[] = [...BUNDLED_GROUPS, { name: 'On this computer', fonts: SYSTEM_FONTS, folded: true }];
-
-/** Is this one of the fonts that come with the app (so it can go inside saved Office files)? */
-export function isBundled(family: string): boolean {
-  const f = family.trim().toLowerCase();
-  return BUNDLED_GROUPS.some((g) => g.fonts.some((x) => x.toLowerCase() === f));
-}
-
-/** Fontsource's package name for a family ("Source Sans 3" → "source-sans-3"). */
-export function packageName(family: string): string {
-  return family.trim().toLowerCase().replace(/\s+/g, '-');
-}
+export { BUNDLED_GROUPS, SYSTEM_FONTS, FONT_GROUPS, isBundled, packageName, type FontGroup } from './font-list';
+import { isBundled, packageName, BUNDLED_GROUPS, FONT_GROUPS, bundledFacesFrom } from './font-list';
 
 // Unicode ranges of the subsets, as Fontsource gives them.
 const RANGES: Record<string, string> = {
@@ -104,8 +76,12 @@ export function registerEmbeddedFont(family: string, bold: boolean, italic: bool
 /** The bundled Latin file of a font (WOFF, which can be turned into the TrueType that Word and PowerPoint embed). */
 export function bundledFontUrl(family: string, bold: boolean, italic: boolean): string | null {
   const pkg = packageName(family);
-  const want = `${pkg}-latin-${bold ? 700 : 400}-${italic ? 'italic' : 'normal'}.woff`;
-  for (const [path, url] of Object.entries(WOFF)) if (path.endsWith('/' + want) && path.includes(`/@fontsource/${pkg}/`)) return url;
+  return woffUrl(pkg, `${pkg}-latin-${bold ? 700 : 400}-${italic ? 'italic' : 'normal'}.woff`);
+}
+
+/** The bundled WOFF file `file` of the package `pkg`, or null. */
+function woffUrl(pkg: string, file: string): string | null {
+  for (const [path, url] of Object.entries(WOFF)) if (path.endsWith('/' + file) && path.includes(`/@fontsource/${pkg}/`)) return url;
   return null;
 }
 
@@ -126,17 +102,10 @@ export function installFontList(): void {
 }
 
 /** The faces of a bundled font as TrueType, for putting inside saved Word and PowerPoint files (none for other fonts). */
-export const bundledFaces: FontSource = async (family) => {
-  if (!isBundled(family)) return [];
-  const out: EmbedFace[] = [];
-  for (const [bold, italic] of [[false, false], [true, false], [false, true], [true, true]] as const) {
-    const url = bundledFontUrl(family, bold, italic);
-    if (!url) continue;
-    const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
-    out.push({ bold, italic, data: woffToSfnt(bytes) });
-  }
-  return out;
-};
+export const bundledFaces: FontSource = (family) => bundledFacesFrom(family, async (pkg, file) => {
+  const url = woffUrl(pkg, file);
+  return url ? new Uint8Array(await (await fetch(url)).arrayBuffer()) : null;
+});
 
 /** The free font a PDF uses for a family the app doesn't ship: same letter widths as Calibri, Cambria, Arial, Times New Roman or Courier New. */
 export function pdfStandIn(family: string): string {

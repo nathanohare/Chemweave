@@ -85,7 +85,7 @@ export async function deleteFromTrash(p: SiProject, id: string): Promise<void> {
   await p.folder.removeTrash(join(TRASH_DIR, id));
 }
 
-const damaged = (folder: string): SiProjectError => new SiProjectError(`This item's description in the Trash is damaged, so it can't be put back automatically. Its files are still in the Trash folder (${folder}).`);
+const damaged = (folder: string): SiProjectError => new SiProjectError(`This item's metadata in Trash is corrupted, so it cannot be restored automatically. Its files remain in the Trash folder (${folder}).`);
 
 /** Put an item back where it came from (the project is read again). Gives a short message for the person. */
 export async function restoreFromTrash(p: SiProject, id: string): Promise<string> {
@@ -95,8 +95,8 @@ export async function restoreFromTrash(p: SiProject, id: string): Promise<string
   const folder = join(TRASH_DIR, entry.id);
   if (!RESTORABLE.has(entry.kind)) {
     throw new SiProjectError(entry.kind === 'incomplete'
-      ? `Chemweave can't tell where these files belong. Move them back by hand from the Trash folder (${folder}).`
-      : `${KIND_NAMES[entry.kind] ? `This ${KIND_NAMES[entry.kind].toLowerCase()}` : 'This kind of item'} can't be put back here. It is still in the Trash folder (${folder}), to move back by hand.`);
+      ? `Chemweave cannot determine where these files belong. Move them back manually from the Trash folder (${folder}).`
+      : `${KIND_NAMES[entry.kind] ? `This ${KIND_NAMES[entry.kind].toLowerCase()}` : 'This item type'} cannot be restored here. It remains in the Trash folder (${folder}) and can be moved back manually.`);
   }
   const item = entry.info.item;
   if (!safeName(item)) throw damaged(folder);
@@ -107,7 +107,7 @@ export async function restoreFromTrash(p: SiProject, id: string): Promise<string
   else if (entry.kind === 'section' || entry.kind === 'scheme') {
     // (its description is set aside, so the Trash shows the rest as an unfinished deletion)
     await p.folder.move(join(folder, 'entry.json'), join(folder, `.restored-${newId('t').slice(2)}`)).catch(() => {});
-    return `${message} Some files deleted with it were not put back, because the Trash's description of them is damaged; they are still in the Trash (${left.map((e) => e.name).join(', ')}).`;
+    return `${message} Some associated files could not be restored because their Trash metadata is corrupted; they remain in Trash (${left.map((e) => e.name).join(', ')}).`;
   } else if (!(await p.folder.exists(join(folder, item)))) {
     // (the item is back but a file deleted with it is not: its description is set aside, so the
     // Trash shows that file as an unfinished deletion to move back by hand, not an item that can't be restored)
@@ -262,7 +262,7 @@ const RESTORE: Record<string, Restore> = {
       // (an HRMS field off the page comes back with its report, which would be hidden otherwise)
       const back = !fieldKeys(c).includes('hrms');
       if (back) await p.addField(c, { key: 'hrms' }); else await p.saveCompound(c);
-      return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? ', with its HRMS field put back on the page' : ''}.`;
+      return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? ', and restored its HRMS field to the page' : ''}.`;
     }
     if (key === 'private_files') {
       // a stored file or folder: back into private/ and onto the field's list, with its note
@@ -278,12 +278,12 @@ const RESTORE: Record<string, Restore> = {
       const kept = isObj(e.info.item_values) ? { ...e.info.item_values } : {};
       list.push({ kind: 'file', note: '', ...kept, file: pick });
       await p.saveCompound(c);
-      return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? ', with its stored files field put back on the page' : ''}.`;
+      return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? ', and restored its Stored Files field to the page' : ''}.`;
     }
     // (a field taken off the page on purpose comes back with its file, a custom one with its name and kind)
     const entry = fieldsOf(c).find((x) => x.key === key) ?? removedFieldsOf(c).find((x) => x.key === key);
     const def = fieldDef(entry ?? { key });
-    if (!def || !def.subdir) throw new SiProjectError(`Files of this field can't be put back here. The file is still in the Trash folder (${folder}), to move back by hand.`);
+    if (!def || !def.subdir) throw new SiProjectError(`Files for this field cannot be restored here. The file remains in the Trash folder (${folder}) and can be moved back manually.`);
     const values = valuesOf(c);
     const list = Array.isArray(values[key]) ? (values[key] as Json[]) : (values[key] = []) as Json[];
     let pick = item;
@@ -317,8 +317,8 @@ const RESTORE: Record<string, Restore> = {
     list.push({ ...kept, file: pick });
     const back = !fieldKeys(c).includes(def.key);
     if (back) await p.addField(c, entry ?? { key }); else await p.saveCompound(c);
-    const left = stuck.length ? ` ${stuck.join(', ')} could not be put back beside it; ${stuck.length === 1 ? 'it is' : 'they are'} still in the Trash (${folder}), to move back by hand.` : '';
-    return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? `, with its ${def.label} field put back on the page` : ''}.${left}`;
+    const left = stuck.length ? ` ${stuck.join(', ')} could not be restored alongside it; ${stuck.length === 1 ? 'it remains' : 'they remain'} in Trash (${folder}) and can be moved back manually.` : '';
+    return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? `, and restored its ${def.label} field to the page` : ''}.${left}`;
   },
 
   async manuscript_file(p, _e, folder, item) {
@@ -370,7 +370,7 @@ const RESTORE: Record<string, Restore> = {
 /** A figure or table goes back at the end of its section's text (under its own ID when that is free). */
 async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: string, kind: 'figure' | 'table'): Promise<string> {
   const s = p.sections.find((x) => x.id === str(e.info.owner));
-  if (!s) throw new SiProjectError(`“${str(e.info.owner_name) || '?'}”, where this ${kind} was, isn't a section Chemweave can put it back in (it may have been deleted, or be the General Information page). The file is still in the Trash folder (${folder}), to move back by hand.`);
+  if (!s) throw new SiProjectError(`Cannot restore this ${kind} to “${str(e.info.owner_name) || '?'}” (it may have been deleted or belong to the General Information text block). The file remains in the Trash folder (${folder}) and can be moved back manually.`);
   if (!(await p.folder.exists(join(folder, item)))) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
   const used = new Set<string>();
   for (const x of p.sections) {

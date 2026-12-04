@@ -95,7 +95,7 @@ export class DocParagraphUI {
       { name: 'color', label: 'Color', value: any.color || '#000000', type: 'color' },
       { name: 'shaded', label: 'Shade the paragraphs', value: String(!!shade), type: 'checkbox' },
       { name: 'fill', label: 'Shading color', value: shade ?? '#d9e2f3', type: 'color' },
-    ], { ok: 'OK', note: 'For the selected paragraphs. Paragraphs one after another with the same borders share one box. Saved as Word\'s paragraph borders and shading.' });
+    ], { ok: 'Apply', note: 'For the selected paragraphs. Paragraphs one after another with the same borders share one box. Saved as Word\'s paragraph borders and shading.' });
     this.host.focus();
     if (!got || this.host.file() !== f) return;
     const line: BorderLine = { style: got.style as BorderLine['style'], w: Number(got.w) || 0.5, color: got.color || '#000000' };

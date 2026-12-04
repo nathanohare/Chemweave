@@ -247,7 +247,7 @@ export const DATE_FUNCTIONS: Record<string, FnDef> = {
       const [H, M, S] = [h, m, s].map((x) => Math.trunc(x as number));
       if (H > 32767 || M > 32767 || S > 32767) return ERR.num('Hours, minutes and seconds go up to 32767');
       const secs = H * 3600 + M * 60 + S;
-      if (secs < 0) return ERR.num('The time comes out below zero');
+      if (secs < 0) return ERR.num('Time cannot be negative');
       return (secs % 86400) / 86400;
     },
   },

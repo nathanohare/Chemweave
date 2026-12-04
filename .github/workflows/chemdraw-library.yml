@@ -15,7 +15,7 @@ on:
       - 'src/text/**'
       - 'src/chem/**'
       - 'src/model.ts'
-      - 'tests/cdxml-sampler.ts'
+      - 'scripts/samplers/cdxml-sampler.ts'
       - 'tests/revvity-oracle*.ts'
       - 'scripts/revvity-oracle/**'
       - 'scripts/license-headers.mjs'

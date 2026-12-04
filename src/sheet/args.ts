@@ -116,7 +116,7 @@ export const at = (b: Block, i: number, j: number): Value => b.block[i]?.[j] ?? 
 export function scalar(a: Arg): Value {
   if (!isBlock(a)) return a;
   if ((a.h === 1 && a.w === 1) || a.array) return at(a, 0, 0);
-  return ERR.value('A block of cells where one value was wanted');
+  return ERR.value('Expected a single value, not a cell range');
 }
 
 /** One row or column of values: its length, how many of them are held, and each value. Null for a block of more than one row and column. */

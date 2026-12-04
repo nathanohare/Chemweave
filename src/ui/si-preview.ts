@@ -835,7 +835,7 @@ export class SiPreview {
       // (each change on its own: two edits far apart in the field leave what is between them as stored)
       const next = applyPrintedChange(before.raw, before.printed, now, markupSrc(src));
       if (next === null) {
-        this.api.flash(`That change touches words Chemweave writes, so it wasn’t saved to ${this.api.labelOf(src)}. Change it on the SI page.`, 8000);
+        this.api.flash(`That edit affects auto-generated text, so it was not saved to ${this.api.labelOf(src)}. Edit it on the SI page instead.`, 8000);
         failed = true;
         continue;
       }
@@ -1295,7 +1295,7 @@ export class SiPreview {
     if (this.pickedStructure && !e.altKey) {
       const k = e.key.toLowerCase();
       if (e.key === 'Escape' && !ctrl) return run(() => this.unpickStructure());
-      if (e.key === 'Delete' || e.key === 'Backspace') return run(() => this.api.flash(this.pickedStructure?.startsWith('f:') ? 'A figure is changed or deleted on its page (click it there for Picture Format); here you can change where it goes (Picture Format).' : 'Double-click a compound’s structure to change it; here you can also change where it goes (Picture Format).'));
+      if (e.key === 'Delete' || e.key === 'Backspace') return run(() => this.api.flash(this.pickedStructure?.startsWith('f:') ? 'Edit or delete this figure on its section page (click it there for Picture Format); here you can adjust its placement (Picture Format).' : 'Double-click a compound’s structure to edit it; here you can adjust its placement (Picture Format).'));
       if (e.key === 'Enter' || (ctrl && (k === 'v' || k === 'x'))) return run(() => this.api.flash(PICKED_TYPING));
       if (moves[e.key]) return run(() => { const at = this.pickedAt(); this.unpickStructure(); if (at !== null) ed.setCaret(at); ed.move(moves[e.key], shift); });
       if (ctrl && k === 'a') this.unpickStructure();
@@ -1591,7 +1591,7 @@ export class SiPreview {
     const ed = f.ed;
     let a = ed.start, b = ed.end;
     if (a === b) [a, b] = wordAt(ed.text, a);
-    if (a === b) { this.api.flash('Select the words to change first.'); return; }
+    if (a === b) { this.api.flash('Select the text to change first.'); return; }
     const was = f.ed.text, now = rt.plainText(rt.changeCase(f.t.runs, a, b, mode));
     // each stretch of changed letters, cut where the stretch it prints from ends (the stretches walked once, in order)
     const spans = this.spans.filter((x) => x.end > a && x.start < b).sort((x, y) => x.start - y.start);
@@ -1607,7 +1607,7 @@ export class SiPreview {
       places.push({ a: i, b: j, with: now.slice(i, j) });
       i = j;
     }
-    if (!places.length) { this.api.flash('Nothing to change: the words are in that case already.'); return; }
+    if (!places.length) { this.api.flash('Nothing to change: the selected text is already in that case.'); return; }
     await this.replaceEach(places, 'Change Case');
   }
 
@@ -1669,9 +1669,9 @@ export class SiPreview {
       this.bumpWritten(gen0);
     }
     if (what === 'Change Case') {
-      const why = 'words Chemweave writes (an ID, a heading, a label), a general procedure’s words and text typed in the Live Preview keep their case here';
+      const why = 'auto-generated text (IDs, headings, labels), general procedures, and text typed in the Live Preview cannot be changed here';
       if (!done && left) this.api.flash(`Nothing changed: ${why}. Change them where they come from.`, 9000);
-      else if (left) this.api.flash(`Changed the case where the words come from a field; ${why}.`, 9000);
+      else if (left) this.api.flash(`Changed case in source fields; ${why}.`, 9000);
       return done;
     }
     const placesSaid = (n: number) => (n === 1 ? 'one place' : `${n} places`);
@@ -1764,7 +1764,7 @@ export class SiPreview {
       if (Object.keys(l).length) list.push({ s: a, e: Math.min(b, a + PARA_ANCHOR), look: l });
     }
     if (!list.length) {
-      if (this.editable) this.api.flash(first === last ? 'This paragraph can’t take formatting of its own: it has no words of a field or of the SI’s own text (a picture alone, or an empty line).' : 'Click in a paragraph with words in it first.');
+      if (this.editable) this.api.flash(first === last ? 'This paragraph cannot be formatted: it contains no editable text (only an image or an empty line).' : 'Click in a paragraph containing text first.');
       else this.api.flash(this.why);
       return false;
     }
@@ -1850,7 +1850,7 @@ export class SiPreview {
   async format(look: FormatLook | 'clear' | 'unlink', what = 'Format'): Promise<boolean> {
     if (!this.file) return false;
     if (!this.editable) { this.api.flash(this.why); return false; }
-    if (this.file.ed.collapsed) { this.api.flash('Select the words to format first.'); return false; }
+    if (this.file.ed.collapsed) { this.api.flash('Select the text to format first.'); return false; }
     return this.formatRanges([{ s: this.file.ed.start, e: this.file.ed.end, look }], what);
   }
 
@@ -2015,8 +2015,8 @@ export class SiPreview {
     const inside = this.spans.find((s) => s.start < at && at < s.end && !isCustomSrc(s.src));
     if (!inside) return null;
     return editableSrc(inside.src)
-      ? `An equation goes in text of the SI’s own, not inside ${this.api.labelOf(inside.src)} (fields hold no equations): click at the end of the field’s text, or in text you typed here, and insert it there.`
-      : 'An equation goes in text of the SI’s own: click at the end of a field’s text, or in text you typed here, and insert it there.';
+      ? `Equations can only be inserted in custom SI text, not inside ${this.api.labelOf(inside.src)} (fields do not support equations). Click at the end of the field or in custom text and insert it there.`
+      : 'Equations can only be inserted in custom SI text. Click at the end of a field or in custom text and insert it there.';
   }
 
   /**
@@ -2117,14 +2117,14 @@ export class SiPreview {
     if (!this.editable) { this.api.flash(this.why); return false; }
     // (what is linked is the stored text: the last change shown first)
     if (!(await this.ready()) || !this.file) return false;
-    if (!this.selectLink()) { this.api.flash('Select the words to link first.'); return false; }
+    if (!this.selectLink()) { this.api.flash('Select the text to link first.'); return false; }
     const here = this.file.ed.linkHere();
     const got = await askLink({ text: null, link: here?.link, places: this.api.linkPlaces?.() ?? [], placeTitle: 'Place in this SI' });
     this.ta.focus({ preventScroll: true });
     // (a compile shown meanwhile keeps the selection on the same words: it is linked in what shows now)
     if (!got || !this.file) return false;
     if ('remove' in got) return this.removeLinkNow();
-    if (this.file.ed.collapsed) { this.api.flash('The words to link are gone. Select them and try again.'); return false; }
+    if (this.file.ed.collapsed) { this.api.flash('The selected text is no longer available. Select it and try again.'); return false; }
     return this.format({ link: got.link, color: LINK_COLOUR, underline: true }, 'Link');
   }
 

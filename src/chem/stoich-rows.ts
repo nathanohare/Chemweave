@@ -11,6 +11,7 @@ import type { Doc } from '../model';
 import { toMolfile } from './molfile';
 import { chemText, readSpecies, type StepMember } from './species';
 import { isCondition, reagentPieces, type StoichRow } from './stoichiometry';
+import { genericNamesOf } from './markush';
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
 export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; error?: string } | undefined)[] } | null>;
@@ -20,7 +21,13 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
   const conditions: string[] = [];
-  const read = (row: StoichRow, ex: { molblock: string; map: number[] }) => { at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row); };
+  // rows drawn with an R group or an element list stand for several compounds: the engine weighs
+  // only their core, so they get no formula or weight (left for the person to type)
+  // (the molfile's own wildcard atoms, an unlabeled * too, or a label the drawing reads as generic)
+  const read = (row: StoichRow, ex: { molblock: string; map: number[]; generic?: unknown[] }, atoms: Iterable<number> = []) => {
+    if (ex.generic?.length || genericNamesOf(doc, atoms).length) row.generic = true;
+    at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row);
+  };
   for (const w of members) {
     // (as chemistry reads text boxes: a 4 set as subscript and 2− raised make SO₄²⁻, not SO42−)
     const name = w.cap ? chemText(w.cap.runs).trim() : '';
@@ -47,18 +54,24 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     }
     const charged = frags.some((f) => f.some((a) => doc.atoms.get(a)?.charge));
     if (frags.length > 1 && !charged) {
-      for (const f of frags) read({ role: w.role, name: '' }, toMolfile(doc, new Set(f), ''));
+      for (const f of frags) read({ role: w.role, name: '' }, toMolfile(doc, new Set(f), ''), f);
       continue;
     }
-    read({ role: w.role, name }, toMolfile(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species }));
+    read({ role: w.role, name }, toMolfile(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species }), w.atoms);
   }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
   const res = mols.length ? await analyze(mols).catch(() => null) : null;
   at.forEach((r, i) => {
+    const row = rows[r];
     const one = res?.results[i];
+    if (row.generic) {
+      const core = one && !one.error ? one.formula : '';
+      if (!row.name) row.name = core ? `${core} (core only)` : 'Generic structure';
+      return;
+    }
     if (!one || one.error) return;
-    Object.assign(rows[r], { formula: one.formula, mw: one.mw });
-    if (!rows[r].name) rows[r].name = one.formula;
+    Object.assign(row, { formula: one.formula, mw: one.mw });
+    if (!row.name) row.name = one.formula;
   });
   return rows;
 }

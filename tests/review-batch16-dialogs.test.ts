@@ -42,7 +42,7 @@ describe('F454, F455: Find and Replace', () => {
     const p = make();
     expect(p.querySelector('.df-hint')).toBeNull();
     expect(p.textContent).not.toContain('Leave “Replace with” empty');
-    expect(tips(p.querySelector('.df-look')!)).toEqual(['Leave “Replace with” empty to change only how the found words look.']);
+    expect(tips(p.querySelector('.df-look')!)).toEqual(['Leave “Replace with” empty to change only the formatting of matched text.']);
   });
 });
 

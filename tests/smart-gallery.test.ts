@@ -20,10 +20,13 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 afterEach(() => { closeSmartGallery(); document.body.innerHTML = ''; });
 
 describe('the Smart Scheme gallery', () => {
-  it('offers the five layouts and every ready-made cycle', async () => {
+  it('offers the six blank topologies and every ready-made cycle', async () => {
     void showSmartGallery(opts());
     const el = document.querySelector('.smart-gallery')!;
-    expect([...el.querySelectorAll('.sg-tile')].map((b) => b.textContent)).toEqual(SMART_LAYOUTS.map((l) => l.name));
+    expect([...el.querySelectorAll('.sg-tile .sg-tile-name')].map((b) => b.textContent)).toEqual(
+      SMART_LAYOUTS.map((l) => (l.id === 'cycle' ? 'Catalytic Cycle' : l.name)),
+    );
+    expect(el.querySelectorAll('.sg-tile .sg-tile-desc')).toHaveLength(SMART_LAYOUTS.length);
     const ready = CYCLE_PRESETS.filter((p) => p.group !== 'blank');
     expect(ready).toHaveLength(11);
     expect([...el.querySelectorAll('.sg-card .sg-name')].map((b) => b.textContent)).toEqual(ready.map((p) => p.name));
@@ -33,7 +36,7 @@ describe('the Smart Scheme gallery', () => {
     expect(document.activeElement).toBe(el.querySelector('.sg-tile'));
   });
 
-  it('resolves with the layout or the cycle picked, and null when closed', async () => {
+  it('resolves with the layout or the cycle selected, and null when closed', async () => {
     let got = showSmartGallery(opts());
     (document.querySelectorAll('.sg-tile')[5] as HTMLButtonElement).click();
     expect(await got).toEqual({ layout: 'cycle' });
@@ -41,9 +44,12 @@ describe('the Smart Scheme gallery', () => {
     (document.querySelectorAll('.sg-tile')[4] as HTMLButtonElement).click();
     expect(await got).toEqual({ layout: 'tree' });
     expect(document.querySelector('.smart-gallery')).toBeNull();
-    got = showSmartGallery(opts());
+    got = showSmartGallery(opts({ initialTab: 'cycles' }));
+    expect(document.querySelector('.sg-cust-names')).toBeNull();
     (document.querySelectorAll('.sg-card')[6] as HTMLButtonElement).click();
-    expect(await got).toMatchObject({ cycle: { id: 'sonogashira' } });
+    expect(document.querySelector('.sg-cust-title')?.textContent).toBe('Sonogashira coupling (Pd and Cu)');
+    (document.querySelector('[data-sg-act="insert-cycle"]') as HTMLButtonElement).click();
+    expect(await got).toMatchObject({ cycle: { id: 'sonogashira' }, look: { names: 'full', reagentArrows: true } });
     got = showSmartGallery(opts());
     document.querySelector('.smart-gallery')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(await got).toBeNull();
@@ -59,16 +65,26 @@ describe('the Smart Scheme gallery', () => {
     expect(await got).toEqual({ convert: true });
   });
 
-  it('moves between tiles with the arrow keys', () => {
+  it('moves between tiles and cycle cards with the arrow keys', () => {
     void showSmartGallery(opts());
     const el = document.querySelector('.smart-gallery')!;
     const key = (k: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
     key('ArrowRight');
     expect(document.activeElement).toBe(el.querySelectorAll('.sg-tile')[1]);
     key('End');
-    expect(document.activeElement).toBe([...el.querySelectorAll('.sg-card')].pop());
+    expect(document.activeElement).toBe([...el.querySelectorAll('.sg-tile')].pop());
     key('Home');
     expect(document.activeElement).toBe(el.querySelector('.sg-tile'));
+
+    closeSmartGallery();
+    void showSmartGallery(opts({ initialTab: 'cycles' }));
+    const el2 = document.querySelector('.smart-gallery')!;
+    key('ArrowRight');
+    expect(document.activeElement).toBe(el2.querySelectorAll('.sg-card')[1]);
+    key('End');
+    expect(document.activeElement).toBe([...el2.querySelectorAll('.sg-card')].pop());
+    key('Home');
+    expect(document.activeElement).toBe(el2.querySelector('.sg-card'));
   });
 
   it('a cycle that cannot be drawn leaves its card without a picture', async () => {

@@ -26,7 +26,11 @@ function build(id: string, look = LOOK) {
 
 const textOf = (doc: Doc, id: number) => plainText(doc.captions.get(id)!.runs);
 const captionAt = (doc: Doc, text: string) => [...doc.captions.values()].find((c) => plainText(c.runs) === text)!;
-const mid = (doc: Doc, text: string) => { const c = captionAt(doc, text); return { x: c.x, y: c.y }; };
+const mid = (doc: Doc, text: string) => {
+  const c = captionAt(doc, text);
+  const b = plainMeasure(doc).captionBox(c);
+  return { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+};
 
 describe('catalytic cycles', () => {
   it('every preset draws without trouble, centred where asked', () => {
@@ -47,7 +51,7 @@ describe('catalytic cycles', () => {
     // Ar–X in, ⁻OR in, X⁻ out, Ar′B(OH)2 in, ROB(OH)2 out, Ar–Ar′ out: six small arrows
     expect([...doc.arrows.values()].filter((r) => r.reagentFor !== undefined).length).toBe(6);
     // the names sit nearer the middle than the species, and the reagents further out
-    const c = mid(doc, 'Pd catalyst');
+    const c = mid(doc, 'Suzuki–Miyaura coupling');
     const r = (t: string) => Math.hypot(mid(doc, t).x - c.x, mid(doc, t).y - c.y);
     expect(r('OA')).toBeLessThan(r('LnPd0'));
     expect(r('Ar–X')).toBeGreaterThan(r('LnPd0') * 0.9);
@@ -108,7 +112,7 @@ describe('catalytic cycles', () => {
     const plan = planArrange(doc, m, scope, { kind: 'cycle', reagentArrows: true })!;
     expect(plan).not.toBeNull();
     applyArrange(doc, m, plan);
-    const c = mid(doc, 'Pd catalyst');
+    const c = mid(doc, 'Suzuki–Miyaura coupling');
     const r = (t: string) => Math.hypot(mid(doc, t).x - c.x, mid(doc, t).y - c.y);
     expect(r('OA')).toBeLessThan(r('LnPd0'));
   });
@@ -135,5 +139,40 @@ describe('catalytic cycles', () => {
     const steps = [...doc.arrows.values()].filter((r) => r.step);
     expect(steps.length).toBe(3);
     expect(steps.every((r) => r.step!.reactants[0].startsWith('a'))).toBe(true);
+  });
+
+  it('draws incoming cycle reagent arrows headless and outgoing arrows with a full arrowhead', () => {
+    // Suzuki–Miyaura catalytic cycle (Pd(0)/Pd(II): oxidative addition of Ar–X, ligand exchange with −OR/X−,
+    // transmetalation with Ar'B(OH)2/ROB(OH)2, reductive elimination of Ar–Ar'): 3 incoming and 3 outgoing
+    // reagent arrows (Hartwig, Organotransition Metal Chemistry, University Science Books, 2010, Ch. 19).
+    const { doc } = build('suzuki');
+    const c = mid(doc, 'Suzuki–Miyaura coupling');
+    const smalls = [...doc.arrows.values()].filter((r) => r.reagentFor !== undefined);
+    expect(smalls.length).toBe(6);
+    const distC = (p: { x: number; y: number }) => Math.hypot(p.x - c.x, p.y - c.y);
+    const incoming = smalls.filter((r) => distC(r.head) < distC(r.tail));
+    const outgoing = smalls.filter((r) => distC(r.head) > distC(r.tail));
+    expect(incoming.length).toBe(3);
+    expect(outgoing.length).toBe(3);
+    for (const r of incoming) expect(r.headStyle).toBe('none');
+    for (const r of outgoing) expect(r.headStyle).toBe('full');
+  });
+
+  it('builds every preset cleanly with full step names', () => {
+    for (const p of CYCLE_PRESETS) {
+      const { doc, made } = build(p.id, { names: 'full', reagentArrows: true });
+      expect(made.box, p.id).not.toBeNull();
+      const b = made.box!;
+      expect(Math.abs((b.x1 + b.x2) / 2 - 300), p.id).toBeLessThan(1);
+      expect(Math.abs((b.y1 + b.y2) / 2 - 300), p.id).toBeLessThan(1);
+      const insideTexts = [...doc.arrows.values()]
+        .flatMap((r) => r.step?.inside ?? [])
+        .map((ref) => plainText(doc.captions.get(Number(ref.slice(1)))!.runs));
+      for (const loop of p.spec.loops) {
+        for (const step of loop.steps) {
+          if (step.name && step.name !== '—') expect(insideTexts, `${p.id}: ${step.name}`).toContain(step.name);
+        }
+      }
+    }
   });
 });

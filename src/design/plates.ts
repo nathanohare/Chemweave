@@ -107,6 +107,13 @@ export const LADDERS: { id: string; name: string; unit: PlateData['unit']; sizes
   { id: 'protein', name: 'Protein marker (250 to 10 kDa)', unit: 'kDa', sizes: [250, 150, 100, 75, 50, 37, 25, 20, 15, 10] },
 ];
 
+/** The factor for converting band sizes, or null for incompatible units. */
+export function gelSizeScale(from: PlateData['unit'], to: PlateData['unit']): number | null {
+  if (from === to) return 1;
+  if (from === 'kDa' || to === 'kDa') return null;
+  return from === 'kb' ? 1000 : 0.001;
+}
+
 const COLOURS: Record<string, string> = {
   red: '#c0392b', pink: '#d4588f', orange: '#e08a2e', yellow: '#e2c23b', green: '#3f8f4f', blue: '#2b5bb5',
   purple: '#7b3c8f', violet: '#6b4bb0', brown: '#8a5a2b', black: '#222222', grey: '#777777', gray: '#777777', white: '#ffffff',
@@ -148,6 +155,14 @@ export function spotRows(text: string): SpotRow[] {
     out.push(r);
   }
   return out;
+}
+
+/** Convert gel sizes, keeping the descriptions and any incomplete entries. */
+export function scaleBandSizes(rows: SpotRow[], scale: number): SpotRow[] {
+  return rows.map((row) => {
+    const n = Number(row.rf);
+    return row.rf.trim() && Number.isFinite(n) ? { ...row, rf: String(Number((n * scale).toPrecision(15))) } : row;
+  });
 }
 
 /** Rows of spots as a lane's text ("0.55 faint streak, 0.30"); rows with no Rf are left out. */
@@ -227,8 +242,8 @@ export interface PlateParts { captions: number[]; arrows: number[]; shapes: numb
 export function newPlate(kind: PlateKind, L: number): PlateData {
   if (kind === 'crystal') return { kind, look: '', w: Math.round(20 * L), h: Math.round(14 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [] };
   if (kind === 'mo') {
-    // H₂ to start with, big enough to press its levels; the Side Panel picks the atoms
-    return { kind, look: '', w: Math.round(20 * L), h: Math.round(16 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: { ...fromAtoms('H', 'H')!, labelBack: 'white' } };
+    // H₂ to start with, medium size; the setup window or Side Panel sets the atoms
+    return { kind, look: '', w: Math.round(15 * L), h: Math.round(12 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: { ...fromAtoms('H', 'H')!, labelBack: 'white' } };
   }
   if (kind === 'tlc') {
     return {
@@ -243,9 +258,9 @@ export function newPlate(kind: PlateKind, L: number): PlateData {
   };
 }
 
-/** A new d-orbital splitting diagram (an MO diagram with MoSpec.dsplit): Co³⁺, octahedral and low spin to start with; the Side Panel changes it. */
+/** A new d-orbital splitting diagram (an MO diagram with MoSpec.dsplit): Co³⁺, octahedral and low spin to start with; the setup window or Side Panel changes it. */
 export function newDSplitPlate(L: number): PlateData {
-  return { kind: 'mo', look: '', w: Math.round(20 * L), h: Math.round(14 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: newDSplit() };
+  return { kind: 'mo', look: '', w: Math.round(15 * L), h: Math.round(11 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [], mo: newDSplit() };
 }
 
 /**

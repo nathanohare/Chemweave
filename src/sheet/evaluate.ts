@@ -929,7 +929,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     const rest = args.slice(k);
     return lift(args.slice(0, k), (vals) => {
       const r = def.fn(markEmptySlots([...vals, ...rest], slots), host);
-      return isMulti(r) ? ERR.calc('An array where one value was wanted') : tidyValue(scalar(r));
+      return isMulti(r) ? ERR.calc('Expected a single value, not an array') : tidyValue(scalar(r));
     });
   }
   const res = def.fn(args, host);

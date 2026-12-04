@@ -1,0 +1,1 @@
+Under the hood: the automatic checks on each proposed change run the app's tests in four parts of about equal length instead of two uneven halves, and time start-up beside the other speed checks, so they finish several minutes sooner.

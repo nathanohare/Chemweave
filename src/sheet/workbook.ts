@@ -3480,7 +3480,7 @@ export class Workbook {
     }
     if (blocked) {
       s.spillWanted.set(key, R);
-      return ERR.spill(`The array needs ${rangeName(R)} (${h} × ${w}), and something is in the way`);
+      return ERR.spill(`The array needs ${rangeName(R)} (${h} × ${w}), but non-empty cells are in the way`);
     }
     // empty cells come out as 0, as Excel spills them
     const cell = (v: Value): Value => { const t = tidyValue(v); return t === null ? 0 : t; };
@@ -3640,7 +3640,7 @@ export class Workbook {
         const c = s?.cell(src.row, src.col);
         if (c?.structure) return this.observeChemistry(this.chem.hammett(c.structure, ref));
         const v = this.formulaValue(s, keyOf(src.row, src.col));
-        return typeof v === 'string' ? this.observeChemistry(this.chem.hammett(v.trim(), ref)) : ERR.value('A structure or SMILES was wanted');
+        return typeof v === 'string' ? this.observeChemistry(this.chem.hammett(v.trim(), ref)) : ERR.value('Expected a structure or SMILES');
       },
       hasStructure: (sheet, row, col) => !!sheetOf(sheet)?.cell(row, col)?.structure,
       molecule: (src) => {
@@ -3653,7 +3653,7 @@ export class Workbook {
         const v = this.formulaValue(s, keyOf(src.row, src.col));
         if (v === null || v === '') return null;
         if (isError(v)) return v;
-        if (typeof v !== 'string') return ERR.value('A number where a structure or SMILES was wanted');
+        if (typeof v !== 'string') return ERR.value('Expected a structure or SMILES, not a number');
         return this.observeChemistry(this.chem.smiles(v.trim()));
       },
       identities: (sheet, r) => {

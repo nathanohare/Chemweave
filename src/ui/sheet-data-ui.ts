@@ -80,7 +80,7 @@ function radios<T extends string>(name: string, legend: string, options: [T, str
 }
 
 /** A window with a title, a form, a line for problems and OK and Cancel; `ok` returns a problem to show, or nothing to close. */
-function windowOf(title: string, cls: string, okLabel = 'OK'): {
+function windowOf(title: string, cls: string, okLabel = 'Apply'): {
   d: HTMLDialogElement; form: HTMLFormElement; problem: HTMLElement; buttons: HTMLElement; fail: (msg: string) => void; onOk: (fn: () => string | void) => void; close: () => void;
 } {
   const d = el('dialog', `ask ${cls}`);
@@ -196,7 +196,7 @@ export class SheetData {
     const matchCase = check('Match case', !!o.matchCase);
     const whole = check('Match entire cell contents', !!o.whole);
     const opts = el('details', 'sd-find-opts');
-    opts.append(withInfo(el('summary', undefined, 'Options'), 'Wildcards: ? any one character, * any run of them; ~ before either finds it as itself.'), row('Within', within), row('Search', order), row('Look in', lookIn), matchCase.row, whole.row);
+    opts.append(withInfo(el('summary', undefined, 'Options'), 'Wildcards: ? matches any single character, * matches any sequence of characters; put ~ before either to match it literally.'), row('Within', within), row('Search', order), row('Look in', lookIn), matchCase.row, whole.row);
     const status = el('p', 'muted small sd-find-status');
     const list = el('div', 'sd-find-list');
     const buttons = el('p', 'ask-buttons');
@@ -291,7 +291,7 @@ export class SheetData {
     const firstOther = hits.findIndex((h) => h.s !== s);
     const h = hits[here >= 0 ? here : firstOther >= 0 ? firstOther : 0];
     this.show(h.s, h.r, h.c);
-    say(`${hits.length} found. ${h.s !== s || here < 0 ? 'Went on from the start. ' : ''}${h.s.name === s.name ? '' : `On ${h.s.name}: `}${cellName(h.r, h.c)}`);
+    say(`${hits.length} found. ${h.s !== s || here < 0 ? 'Wrapped to the beginning. ' : ''}${h.s.name === s.name ? '' : `On ${h.s.name}: `}${cellName(h.r, h.c)}`);
   }
 
   /** Find All: a list of every match; click one to go to it, or select them all. */
@@ -319,7 +319,7 @@ export class SheetData {
     pickAll.addEventListener('click', () => {
       const v = this.view;
       const mine = hits.filter((h) => h.s === v.sheet);
-      if (!mine.length) { status.textContent = 'None of them is on this sheet.'; return; }
+      if (!mine.length) { status.textContent = 'None of the matches are on this sheet.'; return; }
       v.selectAreas(mine.map((h) => ({ r1: h.r, c1: h.c, r2: h.r, c2: h.c })));
       status.textContent = `Selected ${mine.length} cell${mine.length === 1 ? '' : 's'}.`;
     });
@@ -352,7 +352,7 @@ export class SheetData {
       for (const h of hits) if (replaceCell(h.s, h.r, h.c, o, o.replace, m)) n++;
     }, this.view.place());
     this.view.refresh();
-    status.textContent = n ? `All done. ${n} replacement${n === 1 ? '' : 's'} made.` : hits.length ? 'The matching cells contain formulas or structures, so nothing was replaced.' : `Nothing found for "${o.text}".`;
+    status.textContent = n ? `Done. ${n} replacement${n === 1 ? '' : 's'} made.` : hits.length ? 'The matching cells contain formulas or structures, so nothing was replaced.' : `Nothing found for "${o.text}".`;
     this.host.flash(status.textContent);
   }
 
@@ -363,7 +363,7 @@ export class SheetData {
     const v = this.view;
     if (!v.sheet || v.sheet.dashboard) return;
     v.commitEdit();
-    const w = windowOf('Go To', 'sd-goto');
+    const w = windowOf('Go To', 'sd-goto', 'Go To');
     const ref = el('input');
     ref.placeholder = 'B5, A1:C9, Sheet2!A1 or Sheet2';
     ref.spellcheck = false;
@@ -385,7 +385,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
-    const w = windowOf('Go To Special', 'sd-special');
+    const w = windowOf('Go To Special', 'sd-special', 'Select');
     const kinds: [SpecialKind | 'objects', string][] = [
       ['notes', 'Notes and comments'], ['constants', 'Constants'], ['formulas', 'Formulas'], ['blanks', 'Blanks'],
       ['region', 'Current region'], ['objects', 'Objects (charts)'], ['structures', 'Structures'],
@@ -448,7 +448,7 @@ export class SheetData {
     if (!s || s.dashboard) return;
     v.commitEdit();
     const R = v.sel.range;
-    const w = windowOf('Series', 'sd-series');
+    const w = windowOf('Series', 'sd-series', 'Fill');
     const tall = R.r2 - R.r1 >= R.c2 - R.c1;
     const by = radios('sd-by', 'Series in', [['rows', 'Rows'], ['cols', 'Columns']], tall ? 'cols' : 'rows');
     const type = radios<SeriesOptions['type']>('sd-type', 'Type', [['linear', 'Linear'], ['growth', 'Growth'], ['date', 'Date'], ['auto', 'AutoFill']], 'linear');
@@ -474,8 +474,8 @@ export class SheetData {
     w.onOk(() => {
       const st = Number(step.value);
       const sp = stop.value.trim() === '' ? undefined : Number(stop.value);
-      if (!step.disabled && !Number.isFinite(st)) return 'The step value has to be a number.';
-      if (sp !== undefined && !Number.isFinite(sp)) return 'The stop value has to be a number (or left empty).';
+      if (!step.disabled && !Number.isFinite(st)) return 'The step value must be a number.';
+      if (sp !== undefined && !Number.isFinite(sp)) return 'The stop value must be a number (or left empty).';
       const o: SeriesOptions = { by: by.value(), type: type.value(), unit: unit.value(), step: Number.isFinite(st) ? st : 1, stop: sp, trend: !trend.box.disabled && trend.box.checked };
       if (R.r1 === R.r2 && R.c1 === R.c2 && sp === undefined && o.type !== 'auto') return 'With one cell selected, give a stop value (or select the cells to fill first).';
       if (typeof s.value(R.r1, R.c1) !== 'number' && o.type !== 'auto') return `The series starts from ${cellName(R.r1, R.c1)}: type a number (or a date) there first.`;
@@ -494,7 +494,7 @@ export class SheetData {
     const v = this.view;
     if (!v.sheet || v.sheet.dashboard) return;
     v.commitEdit();
-    const w = windowOf('Paste Special', 'sd-paste');
+    const w = windowOf('Paste Special', 'sd-paste', 'Paste');
     const what = radios<PasteWhat>('sd-what', 'Paste', [
       ['all', 'All'], ['formulas', 'Formulas'], ['values', 'Values'], ['formats', 'Formats'], ['notes', 'Notes and comments'], ['validation', 'Validation'],
       ['no-borders', 'All except borders'], ['widths', 'Column widths'], ['formulas-numfmt', 'Formulas and number formats'], ['values-numfmt', 'Values and number formats'],
@@ -505,7 +505,7 @@ export class SheetData {
     const skip = check('Skip blanks');
     const transpose = check('Transpose (rows become columns)');
     w.form.append(what.box, op.box, skip.row, transpose.row);
-    addInfo(w.form.querySelector('h2'), 'Operation combines the copied numbers with the numbers already in the cells (multiply a column of mmol by 1000 to get µmol, say).');
+    addInfo(w.form.querySelector('h2'), 'Operation combines the copied numbers with the numbers already in the cells (for example, multiply a column of mmol by 1000 to get µmol).');
     w.onOk(() => { this.host.pasteSpecial({ what: what.value(), op: op.value(), skipBlanks: skip.box.checked, transpose: transpose.box.checked }); });
     open(w, what.inputs.get('all'));
   }
@@ -558,7 +558,9 @@ export class SheetData {
     const dest = el('input');
     dest.value = absName({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 });
     const preview = el('div', 'sd-preview');
-    w.form.append(mode.box, delim, breakRow, row('Destination', dest), el('p', 'muted small', 'Data preview (choose each column\'s format above it):'), preview);
+    const previewHead = el('p', 'muted small', 'Data Preview');
+    addInfo(previewHead, 'Choose each column’s format from the drop-down above it.');
+    w.form.append(mode.box, delim, breakRow, row('Destination', dest), previewHead, preview);
     let formats: SplitOptions['formats'] = [];
     const options = (): SplitOptions => ({
       mode: mode.value(),
@@ -609,7 +611,7 @@ export class SheetData {
     w.onOk(() => {
       const o = options();
       if (o.mode === 'delimited' && !o.delimiters) return 'Select at least one delimiter.';
-      if (o.mode === 'fixed' && !o.breaks!.length) return 'Give where to break each line (characters from the start, such as 10, 18).';
+      if (o.mode === 'fixed' && !o.breaks!.length) return 'Enter where to break each line (character positions from the start, such as 10, 18).';
       const at = readCell(dest.value);
       if (!at) return `"${dest.value}" isn't a cell (for example $B$2).`;
       const go = () => {
@@ -619,7 +621,7 @@ export class SheetData {
       };
       // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
       if (!textToColumnsOverwrites(s, R, o, at)) { go(); return undefined; }
-      void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'OK', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
+      void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
         .then((c) => { if (c === 'ok') go(); });
       return undefined;
     });
@@ -637,7 +639,7 @@ export class SheetData {
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['remove-duplicates']); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
-    const w = windowOf('Remove Duplicates', 'sd-dups');
+    const w = windowOf('Remove Duplicates', 'sd-dups', 'Remove Duplicates');
     const header = check('My data has headers', t.header !== null);
     const list = el('div', 'sd-cols');
     const boxes: HTMLInputElement[] = [];
@@ -659,7 +661,7 @@ export class SheetData {
     none.addEventListener('click', () => boxes.forEach((b) => { b.checked = false; }));
     const btns = el('div', 'cp-buttons');
     btns.append(selAll, none);
-    addInfo(w.form.querySelector('h2'), `In ${rangeName(all)}: rows whose checked columns match an earlier row (ignoring capitals; structures by their SMILES) are removed.`);
+    addInfo(w.form.querySelector('h2'), `In ${rangeName(all)}: rows whose checked columns match an earlier row (case-insensitive; structures compared by SMILES) are removed.`);
     w.form.append(btns, header.row, list);
     w.onOk(() => {
       const cols = boxes.filter((b) => b.checked).map((b) => Number(b.value));
@@ -737,7 +739,7 @@ export class SheetData {
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['custom-sort']); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
-    const w = windowOf('Sort', 'sd-sort');
+    const w = windowOf('Sort', 'sd-sort', 'Sort');
     const header = check('My data has headers', t.header !== null);
     const caseBox = check('Case sensitive');
     const across = check('Sort left to right (sort the columns, by rows)');
@@ -842,7 +844,7 @@ export class SheetData {
     v.commitEdit();
     const t = this.host.table();
     const listRange = t ? { ...t.data, r1: t.header ?? t.data.r1 } : null;
-    const w = windowOf('Advanced Filter', 'sd-adv');
+    const w = windowOf('Advanced Filter', 'sd-adv', 'Apply Filter');
     const action = radios('sd-adv-action', 'Action', [['place', 'Filter the list, in place'], ['copy', 'Copy to another location']], 'place');
     const list = el('input');
     list.value = listRange ? absName(listRange) : '';
@@ -859,12 +861,12 @@ export class SheetData {
     sync();
     w.onOk(() => {
       const L = readRange(list.value);
-      if (!L || L.r2 <= L.r1) return 'Give the list: its header row and the rows under it (such as $A$1:$D$40).';
+      if (!L || L.r2 <= L.r1) return 'Enter the list range: its header row and the rows under it (such as $A$1:$D$40).';
       const C = crit.value.trim() ? readRange(crit.value) : null;
       if (crit.value.trim() && (!C || C.r2 <= C.r1)) return 'The criteria range needs a header row and at least one row of tests under it.';
       const copy = action.value() === 'copy';
       const dest = copy ? readCell(to.value.replace(/:.*$/, '')) : null;
-      if (copy && !dest) return 'Give a cell to copy the rows to (such as $K$1).';
+      if (copy && !dest) return 'Enter a cell to copy the rows to (such as $K$1).';
       if (dest && copyMeetsList(dest, L)) return 'Copy the rows somewhere clear of the list.';
       let got = { shown: 0, total: 0 };
       try {
