@@ -158,6 +158,10 @@ export const compoundName = (c: SiCompound): string => {
   const n = valuesOf(c).name;
   return isObj(n) ? partText(n.text).trim() : '';
 };
+/** The fields taken off the page on purpose that aren't on it now (their values and flags are set aside). */
+export const offPage = (c: SiCompound): Set<string> => new Set(removedFieldsOf(c).map((e) => e.key).filter((k) => !fieldKeys(c).includes(k)));
+/** The keys of a compound's own flags on fields its page shows (not those set aside with a removed field). */
+export const pageFlagKeys = (c: SiCompound): string[] => { const off = offPage(c); return Object.keys(flagsOf(c)).filter((k) => !off.has(k)); };
 /** The name the SI prints: none while the Name field is taken off the page on purpose (the name itself is kept). */
 export const printedName = (c: SiCompound): string => (!fieldKeys(c).includes('name') && removedFieldsOf(c).some((e) => e.key === 'name') ? '' : compoundName(c));
 export const idOverride = (c: SiCompound): string => str(c.data.id_override).trim() || (typeof c.data.id_override === 'number' ? String(c.data.id_override) : '');
@@ -1683,7 +1687,7 @@ export class SiProject {
         for (const a of kept.get(`s:${s.id}`) ?? []) add(a, this.flagFile.notes[a] ?? null);
         for (const c of s.type === 'data' ? compoundsOf(s) : []) {
           // (the flags of a field taken off the page on purpose are set aside with it: not counted, nor printed as comments, until it is added back)
-          const off = new Set(removedFieldsOf(c).map((e) => e.key).filter((k) => !fieldKeys(c).includes(k)));
+          const off = offPage(c);
           for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r && !off.has(key)) add(compoundAnchor(c.id, key), r); }
           for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && at.kind === 'compound' && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
         }

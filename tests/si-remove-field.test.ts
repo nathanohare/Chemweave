@@ -11,7 +11,8 @@ import { compoundBlock, compoundTitle } from '../src/si/blocks';
 import { allWarnings } from '../src/si/checks';
 import { packMemory, unpackToMemory } from '../src/si/unpack-memory';
 import { duplicateCompound } from '../src/si/duplicate';
-import { nmrNuclei, projectScope } from '../src/si/dashboard';
+import { buildRows, nmrNuclei, projectScope, sectionScope, spectrumTypes } from '../src/si/dashboard';
+import { guessPastedType } from '../src/si/spectrum-paste';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { ALL_FIELDS } from '../src/si/fields';
 import { siDataOf } from '../src/si/manuscript';
@@ -283,6 +284,60 @@ describe('more readers leave a removed field out', () => {
     expect(removedFieldsOf(back)).toEqual([]);
     expect((valuesOf(back).spectra as Json[]).some((i) => i.file === file)).toBe(true);
     expect(String(said)).toContain('field put back');
+  });
+
+  it('an HRMS report restored from the Trash brings its removed HRMS field back', async () => {
+    const { p, f } = await openProject();
+    const c = p.compound(C0);
+    f.files.set(`${c.folder}/hrms/report.txt`, new TextEncoder().encode('a report'));
+    const v = p.hrmsValue(c);
+    v.reports = [...(Array.isArray(v.reports) ? (v.reports as Json[]) : []), { kind: 'file', file: 'report.txt' }];
+    await p.saveCompound(c);
+    await p.removeHrmsReport(c, 'report.txt');
+    await p.removeField(c, 'hrms');
+    const entry = (await listTrash(p)).find((e) => e.kind === 'compound_file')!;
+    const said = await restoreFromTrash(p, entry.id);
+    await p.reload();
+    expect(fieldKeys(p.compound(C0))).toContain('hrms');
+    expect(String(said)).toContain('HRMS field put back');
+  });
+
+  it('the Dashboard and the tree don’t count a flag set aside with a removed field', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    await p.setFlag(c, 'hrms', true, 'check');
+    const flagsOfRow = (): number => buildRows(p, sectionScope(p.section(DATA)), new Proxy({ idOf: () => '', warnings: () => [], label: (r: string) => r, formula: () => null }, { get: (t: Record<string, unknown>, k: string) => (k in t ? t[k] : () => null) }) as never).find((r) => r.compound.id === C0)!.flags;
+    expect(flagsOfRow()).toBe(1);
+    await p.removeField(c, 'hrms');
+    expect(flagsOfRow()).toBe(0);
+  });
+
+  it('the Dashboard’s spectrum columns and the pasted-spectrum guess ignore removed fields', async () => {
+    const { p } = await openProject();
+    const extra = (): string[] => spectrumTypes(projectScope(p)).filter((t) => !['1H', '13C'].includes(t));
+    const withExtra = p.compounds.filter((c) => fieldKeys(c).includes('spectra') && (valuesOf(c).spectra as Json[]).some((i) => !['1H', '13C'].includes(String(i.type))));
+    for (const c of p.compounds) { valuesOf(c).nmr = (valuesOf(c).nmr as Json[] | undefined)?.filter((r) => ['1H', '13C'].includes(String(r.nucleus))); }
+    if (withExtra.length) {
+      expect(extra().length).toBeGreaterThan(0);
+      for (const c of withExtra) await p.removeField(c, 'spectra');
+    }
+    expect(extra()).toEqual([]);
+    const c = p.compound(C0);
+    valuesOf(c).spectra = [{ file: 'a.pdf', type: '1H' }, { file: 'b.pdf', type: '13C' }];
+    valuesOf(c).nmr = [{ nucleus: '31P', text: '31P NMR' }];
+    expect(guessPastedType(c)).toBe('31P');
+    await p.removeField(c, 'nmr');
+    expect(guessPastedType(c)).toBe('Other');
+  });
+
+  it('the live link can add back a removed custom field', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    await p.addField(c, { key: 'custom_purity', custom: { label: 'Purity', type: 'short_text' } });
+    await p.removeField(c, 'custom_purity');
+    const plan = planField({ p, ids: p.idReport() }, { compound: C0, field: 'custom_purity', value: { text: '99%' } } as Json);
+    await plan.write!();
+    expect(c.data.fields).toContainEqual({ key: 'custom_purity', custom: { label: 'Purity', type: 'short_text' } });
   });
 });
 

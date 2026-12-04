@@ -17,7 +17,7 @@
 import { ALL_FIELDS, partText, type FieldDef, type FieldEntry } from './fields';
 import { journalOf } from './journal';
 import { clean as cleanLayout } from './spectra';
-import { compoundName, compoundsOf, fieldKeys, idTableOf, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
+import { compoundName, compoundsOf, fieldKeys, idTableOf, offPage, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import { citationMap, linkCitations, type ImportedReference } from './si-import-refs';
 import type { ImportedCompound, ImportedGP, ImportPlan } from './si-import';
 import type { ImportedCover, ImportedFigure, ImportedSection } from './si-import-text';
@@ -393,11 +393,13 @@ async function attachSpectra(project: SiProject, plan: ImportPlan, byCid: Map<st
   // (its compound as the review window told it; else by its ID, and a spectrum without one belongs to no compound)
   const compOf = (s: ImportedSpectrum): SiCompound | undefined => (s.owner !== undefined ? (s.owner ? byObj.get(s.owner) : undefined) : s.cid ? byCid.get(s.cid) : undefined);
   const todo = ((plan.spectra ?? []) as ImportedSpectrum[]).filter((s) => s.keep && compOf(s));
-  let count = 0, skipped = 0;
+  let count = 0, skipped = 0, removed = 0;
   for (let k = 0; k < todo.length; k++) {
     const s = todo[k];
     opts.progress?.(k, todo.length, `Spectrum ${k + 1} of ${todo.length} (${s.cid}, ${s.type})`);
     const comp = compOf(s)!;
+    // (not onto a page whose Spectra field was taken off on purpose)
+    if (offPage(comp).has('spectra')) { removed++; continue; }
     if (!fieldKeys(comp).includes('spectra')) await project.addFields(comp, [{ key: 'spectra' }]);
     const subdir = ALL_FIELDS.get('spectra')?.subdir || 'spectra';
     const item: Json = {};
@@ -424,6 +426,7 @@ async function attachSpectra(project: SiProject, plan: ImportPlan, byCid: Map<st
     await project.saveCompound(comp);
     count++;
   }
+  if (removed) result.notes.push(`${removed} spectrum file(s) were left out: their compound's Spectra field was removed from its page.`);
   if (skipped) result.notes.push(`${skipped} spectrum picture(s) could not be converted here and were left out.`);
   return count;
 }

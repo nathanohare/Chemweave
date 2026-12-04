@@ -259,8 +259,10 @@ const RESTORE: Record<string, Restore> = {
       const list = Array.isArray(value.reports) ? (value.reports as Json[]) : (value.reports = []) as Json[];
       const kept = isObj(e.info.item_values) ? { ...e.info.item_values } : {};
       list.push({ kind: 'file', ...kept, file: pick });
-      await p.saveCompound(c);
-      return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”.`;
+      // (an HRMS field off the page comes back with its report, which would be hidden otherwise)
+      const back = !fieldKeys(c).includes('hrms');
+      if (back) await p.addField(c, { key: 'hrms' }); else await p.saveCompound(c);
+      return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? ', with its HRMS field put back on the page' : ''}.`;
     }
     if (key === 'private_files') {
       // a stored file or folder: back into private/ and onto the field's list, with its note
@@ -270,12 +272,13 @@ const RESTORE: Record<string, Restore> = {
       for (let n = 2; await p.folder.exists(join(c.folder, PRIVATE_DIR, pick)); n++) pick = `${stem} (${n})${ext}`;
       await p.folder.move(join(folder, item), join(c.folder, PRIVATE_DIR, pick));
       const values = valuesOf(c);
-      if (!fieldKeys(c).includes('private_files')) await p.addField(c, { key: 'private_files' });
+      const back = !fieldKeys(c).includes('private_files');
+      if (back) await p.addField(c, { key: 'private_files' });
       const list = Array.isArray(values.private_files) ? (values.private_files as Json[]) : (values.private_files = []) as Json[];
       const kept = isObj(e.info.item_values) ? { ...e.info.item_values } : {};
       list.push({ kind: 'file', note: '', ...kept, file: pick });
       await p.saveCompound(c);
-      return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”.`;
+      return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? ', with its stored files field put back on the page' : ''}.`;
     }
     // (a field taken off the page on purpose comes back with its file, a custom one with its name and kind)
     const entry = fieldsOf(c).find((x) => x.key === key) ?? removedFieldsOf(c).find((x) => x.key === key);

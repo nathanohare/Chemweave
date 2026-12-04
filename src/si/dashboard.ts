@@ -11,7 +11,7 @@
 // "project_dashboard" (the same, for the project's grid) and "status_colors" (the colors that
 // differ from the standard ones).
 
-import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
+import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, pageFlagKeys, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, requiredParts, type FieldDef, type FieldEntry } from './fields';
 import { parseMarkup } from './markup';
 
@@ -343,7 +343,7 @@ export function buildRows(p: SiProject, scope: Scope, f: DashboardFacts): Row[] 
     return {
       compound: c, id: f.idOf(c), name: compoundName(c), idWarnings: [...(byField.get('id') ?? []), ...structureWarnings],
       filled: k.filled, total: k.total, missing: k.missing, cells, checks,
-      flags: Object.keys(flags).length + [...byPlace].filter(([k]) => k.startsWith(`${c.id}/`)).reduce((n, [, v]) => n + v.filter((x) => x.isFlag && !x.anchor.startsWith('c:')).length, 0), warnings: active.length,
+      flags: pageFlagKeys(c).length + [...byPlace].filter(([k]) => k.startsWith(`${c.id}/`)).reduce((n, [, v]) => n + v.filter((x) => x.isFlag && !x.anchor.startsWith('c:')).length, 0), warnings: active.length,
     };
   });
 }
