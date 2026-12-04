@@ -2,7 +2,7 @@
 // their formatting, arrows, and the common graphics (lines, boxes, circles, brackets,
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
-import { inflateCapped } from './inflate-capped';
+import { MOST_UNPACKED_IN_ALL, inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
 import { labelHydrogens, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
@@ -22,9 +22,10 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addNicknames, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
+import { addFileNicknames, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
+import { cleanSmart } from '../chem/smart-scheme';
 import { DEG } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
@@ -213,6 +214,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   };
   const stats: ReadStats = { atoms: 0, bonds: 0, captions: 0, arrows: 0, shapes: 0, skipped: {}, parseMs: t1 - t0, buildMs: 0, ...(damaged ? { damaged: true } : {}) };
   const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
+  /** What the file's compressed pictures may unpack to in all. */
+  const pictureBudget = unpackBudget();
   /** Frames' drawings with the texts they drew as written (see takeFrameTexts). */
   const frameTexts = new Map<number, string[]>();
   /** Chiral flags kept inside a structure's fragment, as ChemDraw keeps them: the flag and the fragment. */
@@ -1486,7 +1489,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           // pictures: ChemDraw keeps a PNG copy of each (with Windows metafiles beside it)
           const bb = pts(ch.getAttribute('BoundingBox'));
           if (bb.length === 4) {
-            const pic = pictureOf(ch);
+            const pic = pictureOf(ch, pictureBudget);
             // the picture's other settings, and whether ChemDraw still holds the picture written
             // for its chart, equation or crystal structure (else the picture ChemDraw has wins)
             let extra: Partial<Shape> = {};
@@ -1618,6 +1621,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const c of pendingCircles) if (!ringOfCircle(doc, c)) c.oval();
     // Element labels like "OH", "H2N" or "N" become automatic labels (so they re-justify
     // when the structure changes); anything else is kept exactly as written.
+    /** Abbreviations of the person's own that the file's groups of the same name differ from. */
+    const keptNicknames = new Set<string>();
     for (const { atom, text, hShown, groupName } of pendingLabels) {
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
@@ -1645,7 +1650,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // a contracted label brings its group with it, as a nickname for this session, under the name
         // it was typed as (OMe, not MeO as written running left, which could be another group): the
         // tag's own name, or for an older tag with none, the label as turned back above
-        if (atom.group) addNicknames({ [groupName ?? atom.label ?? text]: atom.group });
+        // (never in place of an abbreviation the person defined: then the file's group stays on its
+        // own atoms only, with a note when the two differ)
+        if (atom.group) for (const k of addFileNicknames({ [groupName ?? atom.label ?? text]: atom.group }).kept) keptNicknames.add(k);
         if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
           atom.label = null;
@@ -1664,6 +1671,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         }
       }
     }
+    if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
+    for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
       const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id) - radicalElectrons(atom.radical), atom.charge, atom.radical);
@@ -1914,9 +1923,17 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
       roles.inside = inside;
       roles.below = roles.below.filter((x) => !inside.includes(x));
     }
-    // roles chosen by hand (G1-15)
+    // roles chosen by hand (G1-15) and per-step cycle reagent-arrow override
     const own = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STEP_TAG)?.getAttribute('Value');
-    try { if (own && JSON.parse(own).manual === true) roles.manual = true; } catch { /* not ours to read */ }
+    try {
+      if (own) {
+        const parsed = JSON.parse(own);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.manual === true) roles.manual = true;
+          if (typeof parsed.reagentArrows === 'boolean') roles.reagentArrows = parsed.reagentArrows;
+        }
+      }
+    } catch { /* not ours to read */ }
     r.step = roles;
   }
   // ChemDraw's atom-atom map (pairs of a reactant atom and its product atom): the atoms of each
@@ -2267,6 +2284,11 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(saved)) {
     if (k === 'id') continue;
+    if (k === 'smart') {
+      const smart = cleanSmart(v);
+      if (smart) out.smart = smart;
+      continue;
+    }
     const want = GEO_KINDS[k];
     if (want && (typeof v !== want || (want === 'number' && !Number.isFinite(v as number)))) continue;
     if (k === 'poly' && !(Array.isArray(v) && v.every((p) => p && typeof p.x === 'number' && typeof p.y === 'number'))) continue;
@@ -2586,7 +2608,7 @@ const HEX = (() => {
 })();
 
 /** The picture in a ChemDraw embedded object, when there is one this program can show. */
-function pictureOf(el: Element): { src: string; px: { w: number; h: number }; crop: Shape['crop'] | null } | null {
+function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: number; h: number }; crop: Shape['crop'] | null } | null {
   const own = el.getAttribute(OWN_PICTURE);
   const c = pts(el.getAttribute(OWN_CROP));
   const crop = c.length === 4 && c.every(Number.isFinite) ? { l: c[0], t: c[1], r: c[2], b: c[3] } : null;
@@ -2598,9 +2620,13 @@ function pictureOf(el: Element): { src: string; px: { w: number; h: number }; cr
       // fall back to the PNG
     }
   }
-  const hexBytes = (name: string): Uint8Array | null => {
+  const hexBytes = (name: string, compressed = false): Uint8Array | null => {
     const hex = el.getAttribute(name);
     if (!hex || hex.length < 48 || !/^[0-9a-f]+$/i.test(hex.slice(0, 64))) return null;
+    if (compressed && budget.left <= 0) {
+      budget.over++;
+      return null;
+    }
     // (by character codes: a big picture is megabytes of hex)
     const bytes = new Uint8Array(hex.length >> 1);
     for (let i = 0, j = 0; i < bytes.length; i++, j += 2) bytes[i] = (HEX[hex.charCodeAt(j)] << 4) | HEX[hex.charCodeAt(j + 1)];
@@ -2609,13 +2635,20 @@ function pictureOf(el: Element): { src: string; px: { w: number; h: number }; cr
   const picture = (bytes: Uint8Array, mime: string) => ({ src: dataUrl(bytes, mime), px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop });
   // a Windows metafile with lines and text (a chart or spectrum) is sharper than ChemDraw's PNG copy of it
   const unpack = (name: string): Uint8Array | null => {
-    const packed = hexBytes(name);
+    const packed = hexBytes(name, true);
     if (!packed) return null;
-    // capped: a small compressed attribute can unpack to gigabytes on the UI thread
-    return inflateCapped(packed);
+    // capped: a small compressed attribute can unpack to gigabytes on the UI thread, and many of
+    // them together are kept to the file's budget
+    return inflateCapped(packed, { budget });
   };
-  const wmf = hexBytes('WindowsMetafile') ?? unpack('CompressedWindowsMetafile');
-  const emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile') ?? (wmf ? emfInWmf(wmf) : null);
+  // Try the enhanced metafile first. After a picture exceeds the shared budget, only look for
+  // uncompressed copies of that picture.
+  const over = budget.over;
+  let emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile');
+  if (!emf) {
+    const wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
+    emf = wmf ? emfInWmf(wmf) : null;
+  }
   const drawn = emf ? emfToSvg(emf) : null;
   if (emf && drawn && drawn.vectors > 0) return picture(emf, 'image/x-emf');
   for (const [name, mime] of [['PNG', 'image/png'], ['JPEG', 'image/jpeg'], ['GIF', 'image/gif'], ['BMP', 'image/bmp']]) {

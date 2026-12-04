@@ -13,7 +13,7 @@ import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
-import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from './elements';
+import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
 import { groupNumber } from './electrons';
 import { headEnd, isAtomSymbol, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
@@ -116,8 +116,14 @@ function electronsOf(doc: Doc, id: number): Electrons | null {
     if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) return null;
     orders.push(b.order);
   }
-  const bonds = valenceOfBonds(orders, a.z);
+  let bonds = valenceOfBonds(orders, a.z);
   const h = hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
+  // Pair the remaining electrons, apart from a radical's one. The default already includes
+  // a double bond for non-donors, so the alternative for those atoms is one fewer bond.
+  const unpaired = a.radical === 'doublet' ? 1 : 0;
+  if (orders.includes(1.5) && Math.abs(v - a.charge - bonds - h - unpaired) % 2 === 1) {
+    bonds += LONE_PAIR_DONORS.has(a.z) ? 1 : -1;
+  }
   return { v, h, bonds, nb: v - a.charge - bonds - h };
 }
 
@@ -227,7 +233,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       say('error', text, about);
       continue;
     }
-    if (a.z === 1 && nb + 2 * bonds > 2) { say('error', 'This hydrogen would have two bonds. An arrow should take the electrons of its old bond away (from its bond to an atom).', about); continue; }
+    if (a.z === 1 && nb + 2 * (bonds + e.h) > 2) { say('error', 'This hydrogen would have two bonds. An arrow should take the electrons of its old bond away (from its bond to an atom).', about); continue; }
     const shell = nb + 2 * (bonds + e.h);
     if (OCTET.has(a.z) && shell > 8) {
       const n = bonds + e.h;
@@ -383,7 +389,10 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         const ang = turned.get(id) ?? 0;
         for (const s of list) {
           const c = centre(s), off = turn(sub(c, was), ang);
-          const h1 = turn(sub({ x: s.x1, y: s.y1 }, c), ang), h2 = turn(sub({ x: s.x2, y: s.y2 }, c), ang);
+          // (a lone pair's two dots turn with it; a circled charge or a dot keeps its size and stays upright:
+          // its box's corners turned would make it narrower, down to nothing at 45 degrees)
+          const spin = s.symbol === 'LonePair' ? ang : 0;
+          const h1 = turn(sub({ x: s.x1, y: s.y1 }, c), spin), h2 = turn(sub({ x: s.x2, y: s.y2 }, c), spin);
           const at = add(now, off);
           const { id: _id, pin: was0, ...rest } = structuredClone(s);
           const sh = out.addShape({ ...rest, x1: at.x + h1.x, y1: at.y + h1.y, x2: at.x + h2.x, y2: at.y + h2.y });

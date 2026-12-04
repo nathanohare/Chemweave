@@ -848,6 +848,15 @@ export class StylePanel {
       row.append(b);
       this.body.appendChild(row);
     }
+    const editRow = document.createElement('div');
+    editRow.className = 'style-buttons';
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.textContent = 'Edit MO Diagram…';
+    editBtn.title = 'Open the MO Diagram setup window with presets, orbital lobe styles and dimensions';
+    editBtn.addEventListener('click', () => this.plate?.edit(sh.id));
+    editRow.append(editBtn);
+    this.body.append(editRow);
   }
 
   /** The level of an MO diagram (or d-orbital splitting diagram) last pressed, dragged or right-clicked: its energy, degeneracy, what it is made from, Rename and Delete; then the Look heading. */
@@ -983,7 +992,12 @@ export class StylePanel {
     reset.textContent = 'Reset Levels';
     reset.title = 'Put the split levels back at the geometry\'s heights, names and number, filled again; the ion, d Electrons and spin stay';
     reset.addEventListener('click', () => set(resetDSplitLevels(mo)));
-    buttons.append(reset);
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.textContent = 'Edit Splitting…';
+    edit.title = 'Open the d-Orbital Splitting setup window with complex presets and geometry cards';
+    edit.addEventListener('click', () => this.plate?.edit(sh.id));
+    buttons.append(reset, edit);
     this.body.append(buttons);
   }
 

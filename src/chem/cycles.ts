@@ -6,11 +6,14 @@
 // step keeps its roles, so a single loop can be arranged again after its text is swapped for
 // structures.
 
-import type { Arrow, Caption, Doc, StepRoles } from '../model';
+import type { Arrow, Caption, Doc, StepRoles, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
 import { chemRuns } from '../text/chemtext';
 import { selectionBox, type Measure } from '../editor/arrange';
 import { applyArrange, planArrange, type Scope } from './scheme-arrange';
+import { schemeItems } from './reaction';
+import { labelsOf } from './scheme-layout';
+import { partsRuns, type TextPart } from './smart-scheme';
 
 /** One step, from a species to the next: its name, short and in full, and what comes in and goes out. */
 export interface CycleStep { short: string; name: string; inn: string; out: string }
@@ -18,10 +21,14 @@ export interface CycleStep { short: string; name: string; inn: string; out: stri
 export interface CycleLoop {
   /** The species, in order round the loop (text with _ and ^ markup). */
   stations: string[];
+  /** Optional rich-text runs for each station (preserves bold, italic, underline, sub, sup from Cycle Studio). */
+  stationParts?: TextPart[][];
   /** Step k goes from station k to station k + 1 (the last back to the first). */
   steps: CycleStep[];
-  /** Written in the middle (the catalyst). */
+  /** Written in the middle (the cycle or catalyst title). */
   middle?: string;
+  /** Optional rich-text runs for `middle`. */
+  middleParts?: TextPart[];
 }
 
 /**
@@ -74,7 +81,7 @@ export const CYCLE_PRESETS: CyclePreset[] = [
     spec: { loops: [{
       stations: ['L_nPd^0', 'L_nPd^{II}(Ar)X', 'L_nPd^{II}(Ar)OR', 'L_nPd^{II}(Ar)Ar′'],
       steps: [OA(), st('LE', 'ligand exchange', '^−OR', 'X^−'), st('TM', 'transmetalation', 'Ar′B(OH)2', 'ROB(OH)2'), RE('Ar–Ar′')],
-      middle: 'Pd catalyst',
+      middle: 'Suzuki–Miyaura coupling',
     }] },
   },
   {
@@ -211,6 +218,7 @@ export { STEP_NAMES, shortName } from './step-names';
 import { shortName } from './step-names';
 
 export interface BuiltCycle {
+  /** The cycle's text, including existing species captions and compound numbers moved with it. */
   captions: number[];
   arrows: number[];
   /** The box round all of it. */
@@ -231,10 +239,9 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
   const L = doc.style.bondLength;
   const made: BuiltCycle = { captions: [], arrows: [], box: null };
   doc.edit('Catalytic Cycle', () => {
-    const caption = (text: string, x: number, y: number): Caption => {
-      const c = doc.addCaption({ x, y, runs: chemRuns(text), justify: 'center' });
-      made.captions.push(c.id);
-      return c;
+    const caption = (text: string, x: number, y: number, parts?: TextPart[]): Caption => {
+      const runs: TextRun[] = parts && parts.some((p) => p.text.trim()) ? partsRuns(parts, undefined, true) : chemRuns(text);
+      return doc.addCaption({ x, y, runs, justify: 'center' });
     };
     const arrowLook = (): Omit<Arrow, 'id' | 'tail' | 'head'> => ({
       headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0,
@@ -274,7 +281,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
         const given = li === 0 ? stations[k] : undefined;
         if (given?.atoms.length) { for (const a of given.atoms) scope.atoms.add(a); return 'a' + Math.min(...given.atoms); }
         if (given?.caption !== undefined) { scope.captions.add(given.caption); return 'c' + given.caption; }
-        const c = caption(text.trim() || '…', k * 6 * L, y);
+        const c = caption(text.trim() || '…', k * 6 * L, y, loop.stationParts?.[k]);
         scope.captions.add(c.id);
         return 'c' + c.id;
       });
@@ -301,7 +308,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
         scope.arrows.add(r.id);
         arrows.push(r.id);
       });
-      if (loop.middle) scope.captions.add(caption(loop.middle, (n - 1) * 3 * L, y - 3 * L).id);
+      if (loop.middle) scope.captions.add(caption(loop.middle, (n - 1) * 3 * L, y - 3 * L, loop.middleParts).id);
       refs.push(ref);
       stepArrows.push(arrows);
     });
@@ -327,12 +334,23 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
     const j1 = joins.find((j) => j.to === 0 && j.kind !== 'beside');
     const startAngle = !j1 ? -Math.PI / 2 : j1.kind === 'mesh' ? -turn(j1.a + 0.5) : j1.kind === 'share' ? -turn(j1.a) : -turn(j1.a + ((j1.span ?? 2) - 1) / 2);
     const meshes = joins.flatMap((j): [number, number][] => (j.kind === 'mesh' && stepArrows[j.to]?.[j.a] !== undefined && stepArrows[j.loop]?.[j.b] !== undefined ? [[stepArrows[j.to][j.a], stepArrows[j.loop][j.b]]] : []));
+    // a selected structure's compound number (a short caption just under it, or an ID label tied
+    // to it), as it is before the layout: Arrange Scheme moves it along with its structure, and
+    // it is moved to the cycle's place with the rest
+    const numbers = new Set<number>();
+    if (scope.atoms.size) {
+      for (const [s, ls] of labelsOf(schemeItems(doc, m), new Set(), doc, L)) {
+        if (!s.atoms.some((a) => scope.atoms.has(a))) continue;
+        for (const l of ls) if (l.caption !== undefined && !scope.captions.has(l.caption)) numbers.add(l.caption);
+      }
+    }
     const plan = planArrange(doc, m, scope, { kind: 'cycle', anticlockwise: !!look.anticlockwise, reagentArrows: look.reagentArrows, start: refs[0][0], startAngle, meshes });
     if (plan) {
       const added = applyArrange(doc, m, plan, 'Catalytic Cycle');
       made.arrows.push(...added);
       for (const id of added) scope.arrows.add(id);
     }
+    for (const id of numbers) scope.captions.add(id);
     // the whole thing, with its middle where it was asked for
     const b = selectionBox(doc, scopeSel(scope), m);
     if (b) {
@@ -340,6 +358,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
       moveScope(doc, scope, d);
       made.box = { x1: b.x1 + d.x, y1: b.y1 + d.y, x2: b.x2 + d.x, y2: b.y2 + d.y };
     }
+    made.captions = [...scope.captions];
   });
   made.captions = made.captions.filter((id) => doc.captions.has(id));
   made.arrows = made.arrows.filter((id) => doc.arrows.has(id));

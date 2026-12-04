@@ -43,10 +43,18 @@ export function vpMmHg(text: string): number | null {
   return Number.isFinite(v) ? v * f : null;
 }
 
-/** A number with sensible significant figures: 0.0012, 0.68, 7.3, 162, 90,000. */
+/** A number with sensible significant figures: 0.0012, 0.68, 7.3, 162, 90,000; below 0.001 as 9.8 × 10⁻¹¹ (it was rounded to 0). */
 export function sig(n: number): string {
-  if (n === 0) return '0';
+  if (n === 0 || !Number.isFinite(n)) return String(n);
   const a = Math.abs(n);
+  if (a < 1e-3) {
+    // (from toExponential, which carries 9.96 × 10⁻⁵ to 1.0e-4 and never makes a power of ten too small to hold, as 10 ** −324 is)
+    const [mant, pow] = a.toExponential(1).split('e');
+    // (0.000996 rounds to 1.0e-3: written as 0.001 is, not 1 × 10⁻³)
+    if (pow === '-3') return `${n < 0 ? '−' : ''}0.001`;
+    const raised = pow.replace(/^\+/, '').replace(/[-\d]/g, (c) => (c === '-' ? '⁻' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)]));
+    return `${n < 0 ? '−' : ''}${Number(mant)} × 10${raised}`;
+  }
   const d = a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : Math.min(6, 1 - Math.floor(Math.log10(a)));
   const r = a >= 1000 ? Math.round(n / 10 ** (Math.floor(Math.log10(a)) - 1)) * 10 ** (Math.floor(Math.log10(a)) - 1) : Number(n.toFixed(d));
   return r.toLocaleString('en-US', { maximumFractionDigits: d });

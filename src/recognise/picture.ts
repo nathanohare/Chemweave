@@ -2,10 +2,17 @@
 // off, 5 pixels of white put back, then stretched to a square (OpenCV's bilinear resize, which is
 // what the reader saw while it learnt).
 
+import { DEG } from '../geom';
+
 export interface Pixels { width: number; height: number; data: Uint8ClampedArray }
 
 /** Parts of a picture cut off by its crop, as fractions of its width and height from each side (a negative one reaches outward). */
 export interface PictureCrop { l: number; t: number; r: number; b: number }
+
+/** A picture's crop, flips and clockwise rotation as it is shown. */
+export interface PictureView { crop?: PictureCrop; flipH?: boolean; flipV?: boolean; rot?: number }
+
+const MOST_VISIBLE_PIXELS = 25e6;
 
 /**
  * The part of a picture its crop leaves showing, as pixels: only that part is read or sent to a
@@ -22,7 +29,7 @@ export function shownPart(p: Pixels, c: PictureCrop | undefined): Pixels | null 
   const W = p.width, H = p.height;
   const x0 = Math.round(l * W), x1 = Math.round((1 - r) * W), y0 = Math.round(t * H), y1 = Math.round((1 - b) * H);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
-  if (w * h > 25e6) return null;
+  if (w * h > MOST_VISIBLE_PIXELS) return null;
   const data = new Uint8ClampedArray(w * h * 4).fill(255);
   const from = Math.max(x0, 0), to = Math.min(x0 + w, W);
   if (to > from) {
@@ -32,6 +39,37 @@ export function shownPart(p: Pixels, c: PictureCrop | undefined): Pixels | null 
     }
   }
   return { width: w, height: h, data };
+}
+
+/** Crop first, then flip in the picture's own axes and rotate about its center. */
+export function viewPixels(p: Pixels, view: PictureView): Pixels | null {
+  const cropped = shownPart(p, view.crop);
+  if (!cropped) return null;
+  const rot = (view.rot ?? 0) % 360 || 0;
+  if (!rot && !view.flipH && !view.flipV) return cropped;
+  const { width: w, height: h } = cropped;
+  const angle = rot * DEG;
+  const rightAngle = rot % 90 === 0;
+  const cos = rightAngle ? Math.round(Math.cos(angle)) : Math.cos(angle);
+  const sin = rightAngle ? Math.round(Math.sin(angle)) : Math.sin(angle);
+  const width = Math.ceil(Math.abs(w * cos) + Math.abs(h * sin));
+  const height = Math.ceil(Math.abs(w * sin) + Math.abs(h * cos));
+  if (width * height > MOST_VISIBLE_PIXELS) return null;
+  const data = new Uint8ClampedArray(width * height * 4).fill(255);
+  const flipX = view.flipH ? -1 : 1, flipY = view.flipV ? -1 : 1;
+  // Map each output pixel center back through the rotation and then the flips.
+  for (let y = 0; y < height; y++) {
+    const dy = y + 0.5 - height / 2;
+    for (let x = 0; x < width; x++) {
+      const dx = x + 0.5 - width / 2;
+      const sx = Math.floor(w / 2 + (dx * cos + dy * sin) * flipX);
+      const sy = Math.floor(h / 2 + (-dx * sin + dy * cos) * flipY);
+      if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+      const from = (sy * w + sx) * 4, to = (y * width + x) * 4;
+      for (let channel = 0; channel < 4; channel++) data[to + channel] = cropped.data[from + channel];
+    }
+  }
+  return { width, height, data };
 }
 
 /** The part of the picture that isn't white (all of it when it's blank). */
