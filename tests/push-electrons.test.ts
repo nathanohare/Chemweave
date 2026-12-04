@@ -233,6 +233,28 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(reading.issues).toEqual([expect.objectContaining({ level: 'error', text: expect.stringContaining('single and double bonds'), atoms: [ids.c] })]);
   });
 
+  it('counts the hydrogen on an aromatic ring atom that also has an ionic bond', () => {
+    // OpenStax Organic Chemistry, “Aromatic Ions”: cyclopentadienide, C₅H₅⁻, one H on each carbon.
+    // PubChem, “Sodium cyclopentadienide”: Na⁺ paired with C₅H₅⁻. An ionic bond is not a
+    // σ bond, so that carbon still has two ring carbons and its H, and H⁺ makes a fourth neighbor.
+    const doc = new Doc();
+    const ids = doc.edit('build', () => {
+      const ring = Array.from({ length: 5 }, (_, k) => doc.addAtom(100 + 0.85 * L * Math.cos((2 * Math.PI * k) / 5), 100 + 0.85 * L * Math.sin((2 * Math.PI * k) / 5), 6, k ? {} : { charge: -1 }).id);
+      ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 5], 1.5));
+      const na = doc.addAtom(100, 100 - 2 * L, 11, { charge: 1 }).id;
+      doc.addBond(ring[1], na, 1, 'ionic');
+      const h = doc.addAtom(100 + 2.5 * L, 100, 1).id;
+      const cl = doc.addAtom(100 + 3.5 * L, 100, 17).id;
+      doc.addBond(h, cl, 1);
+      return { c: ring[1], h, cl };
+    });
+    push(doc, atom(ids.c), atom(ids.h));
+    push(doc, bond(doc, ids.h, ids.cl), atom(ids.cl));
+    const reading = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+    expect(productDrawing(doc, reading)).toBeNull();
+    expect(reading.issues).toEqual(expect.arrayContaining([expect.objectContaining({ level: 'error', text: expect.stringContaining('single and double bonds'), atoms: [ids.c] })]));
+  });
+
   it('says a methyl carbon has no lone pair to give', () => {
     const doc = new Doc();
     const [c, o] = doc.edit('build', () => [doc.addAtom(100, 100, 6).id, doc.addAtom(100 + 2 * L, 100, 8, { charge: 1 }).id]);

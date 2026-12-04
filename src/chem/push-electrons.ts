@@ -254,6 +254,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
 function endAtoms(doc: Doc, e: PushEnd): number[] {
   if (e.kind === 'atom') return [e.id];
   if (e.kind === 'bond' || e.kind === 'gap') return pairOf(doc, e);
+  if (e.kind === 'pair') { const s = doc.shapes.get(e.id); const o = s ? pairOwner(doc, s) : null; return o === null ? [] : [o]; }
   return [];
 }
 
@@ -452,7 +453,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     const graph = a.label ? atomLabelGraph(a, doc.bondOrderSum(id)) : null;
     const fromLabel = (graph?.atoms[0]?.hCount ?? 0)
       + (graph?.bonds.filter((b) => b.a === 0 || b.b === 0).length ?? 0);
-    const fixed = reading.after.get(id)?.h ?? fromLabel;
+    // (the hydrogens drawn on the starting atom; a dative or ionic bond or a metal neighbor doesn't hide them)
+    const fixed = a.label ? fromLabel : hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
     if (attached(doc) + fixed >= 4 || attached(out) + fixed < 4) continue;
     blockedRing = true;
     if (reading.issues.some((i) => i.text === aromaticError && i.atoms.includes(id))) continue;
