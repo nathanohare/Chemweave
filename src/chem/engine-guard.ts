@@ -178,27 +178,36 @@ export function v2000BondEnds(line: string): [number, number] | null {
  * unreadable atom count. A blank count reads as zero. The atom scan stops at "M  END" or
  * the end of the file, even if the counts line claims 1e8 atoms. Every line in that range
  * counts as an atom because the engine accepts some unusually written coordinates.
- * The bonds start after those atoms and stop at the first line that isn't a bond between two of
- * them: after as many as the bond count says when it is a whole number, and otherwise (a damaged
- * count, such as "1x" or "???") wherever the bond lines end.
+ * The bonds start after those atoms. With a whole bond count they are that many lines (fewer when
+ * the file ends or a line isn't shaped like a bond); a bond line naming an atom the file hasn't got
+ * is left out and counted in `skipped`, and `short` says the file gave fewer bond lines than stated.
+ * A damaged count (such as "1x" or "???") reads bond lines until the first line that isn't a bond
+ * between two of the atoms, and no more than 999, the most three columns can state.
  */
-export function v2000Lines(lines: readonly string[]): { atoms: string[]; bonds: string[] } | null {
+export function v2000Lines(lines: readonly string[]): { atoms: string[]; bonds: string[]; skipped: number; short: boolean } | null {
   const counts = lines[3] ?? '';
   if (/V3000/.test(counts)) return null;
   const stated = Number(counts.slice(0, 3));
   if (!Number.isFinite(stated)) return null;
   const bondField = counts.slice(3, 6);
-  const m = FIELD_INT.test(bondField) ? parseInt(bondField, 10) : /^ *$/.test(bondField) ? 0 : Infinity;
+  const whole = FIELD_INT.test(bondField) || /^ *$/.test(bondField);
+  const m = whole ? parseInt(bondField, 10) || 0 : 999;
   let n = 0;
   while (n < stated && 4 + n < lines.length && !lines[4 + n].startsWith('M  END')) n++;
   const bonds: string[] = [];
-  for (let k = 0; k < m && 4 + n + k < lines.length; k++) {
+  let skipped = 0, k = 0;
+  for (; k < m && 4 + n + k < lines.length; k++) {
     const l = lines[4 + n + k];
     const ends = v2000BondEnds(l);
-    if (!ends || ends[0] > n || ends[1] > n) break;
+    if (!ends) break;
+    if (ends[0] > n || ends[1] > n) {
+      if (!whole) break;
+      skipped++;
+      continue;
+    }
     bonds.push(l);
   }
-  return { atoms: lines.slice(4, 4 + n), bonds };
+  return { atoms: lines.slice(4, 4 + n), bonds, skipped, short: whole && k < m };
 }
 
 /** A structure's atoms (0…n−1) and bonds, enough to bound the engine's walk. */

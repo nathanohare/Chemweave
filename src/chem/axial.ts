@@ -20,7 +20,7 @@
 // (double-bond geometry and stereo descriptors inside the groups) are not applied.
 
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
-import { v2000BondEnds, v2000Lines } from './engine-guard';
+import { v2000Lines } from './engine-guard';
 
 export type AxialLabel = 'Ra' | 'Sa';
 
@@ -36,9 +36,9 @@ export function readMol(molblock: string): Mol | null {
   // (only the atom and bond lines the file has, however many its counts line claims)
   const table = v2000Lines(lines);
   if (!table) return null;
-  // (a bond line to an atom the file hasn't got ends the bonds there; such a file is unreadable)
-  const after = v2000BondEnds(lines[4 + table.atoms.length + table.bonds.length] ?? '');
-  if (after && Math.max(...after) > table.atoms.length) return null;
+  // (a bond to an atom the file hasn't got, or fewer bond lines than the count says: unreadable,
+  // rather than labels worked out from part of the structure)
+  if (table.skipped || table.short) return null;
   const atoms: MAtom[] = [];
   for (const l of table.atoms) {
     const sym = l.slice(31, 34).trim();

@@ -151,6 +151,27 @@ describe('the other readers of a V2000 file', () => {
     expect(readMol(v2000('  2  1', [atom(0, 'C'), atom(1.5, 'C'), '  1  3  1  0']))).toBeNull();
   });
 
+  it('skips a bond to a missing atom without losing the bonds after it, and reads at most 999 bonds from a damaged count', () => {
+    // L-alanine connectivity: PubChem CID 5950; wedge code 1 and the three-column bond count:
+    // BIOVIA CTfile Formats (2020). Coordinates and z noise are made up for the test.
+    const lines = [
+      atom(0, 'C'), atom(0, 'N', 1, 0.4), atom(-1, 'C', -1), atom(1, 'C', -1),
+      atom(-2, 'O', -1), atom(-1, 'O', -2),
+      '  1  9  1  0', '  1  2  1  1', bond(1, 3), bond(1, 4), '  3  5  2  0', bond(3, 6),
+    ];
+    const mol = v2000('  6  6', lines);
+    const t = v2000Lines(mol.split('\n'))!;
+    expect(t.bonds).toHaveLength(5);
+    expect(t.skipped).toBe(1);
+    expect(is3D(mol)).toBe(false);
+    // the axial chirality reader won't label part of a structure
+    expect(readMol(mol)).toBeNull();
+    expect(readMol(v2000('  2  2', [atom(0, 'C'), atom(1.5, 'C'), bond(1, 2)]))).toBeNull();
+    // ethane with its one bond line repeated 2,000 times under a damaged count
+    const many = v2000('  2???', [atom(0, 'C'), atom(1.5, 'C'), ...Array.from({ length: 2000 }, () => bond(1, 2))]);
+    expect(v2000Lines(many.split('\n'))!.bonds).toHaveLength(999);
+  });
+
   it('stereo labels can\'t read a file with fewer lines than its counts line says, or a bond to an atom it hasn\'t got', () => {
     const lines = [atom(0, 'C'), atom(1.5, 'C'), bond(1, 2)];
     expect(readCtab(v2000('  2  1', lines))!.bonds).toEqual([{ a: 0, b: 1, order: 1 }]);
