@@ -1,0 +1,5 @@
+Fixed: SI: the HRMS of a salt drawn with its counter-ion, with an adduct such as [M−Br]⁺, now takes away the drawn counter-ion instead of an atom of the compound (1-(4-bromobenzyl)pyridinium bromide gives C₁₂H₁₁BrN⁺ 248.0069, not 169.0886), and the HRMS box shows its calculated m/z.
+Added: SI: the Adduct list has [M−Cl]⁺, [M−Br]⁺, [M−I]⁺, [M−BF₄]⁺, [M−PF₆]⁺, [M−OTf]⁺, [M−OTs]⁺ and [M−NTf₂]⁺, and typed adducts read OTf, OTs, OMs, NTf2, OAc, TFA, BArF and BPh4. A counter-ion drawn in parts (BF₄⁻ as BF₃ and F⁻) counts as one.
+Added: SI: a salt still on [M+H]⁺ is offered the adduct that names its counter-ion (Use [M−Br]⁺, [M−2Br]²⁺, [M−Na]⁻…); it is never changed by itself.
+Added: SI: Project Settings ▸ Output ▸ HRMS formula prints the formula after "calcd for" plain (the default), with its charge or in brackets ([C₁₂H₁₂N]⁺).
+Added: SI: warnings when a structure's charges don't add up to zero, when an adduct names a counter-ion that isn't drawn, and when a typed cation formula is combined with a counter-ion loss such as [M−Br]⁺ (with what to do).

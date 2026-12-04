@@ -42,6 +42,8 @@ export interface MolExport {
 }
 
 export interface MolfileOptions {
+  /** Write the atoms in the order given, hydrogen atoms where they are (not moved last), so an SD record's atom numbers stay valid. */
+  keepOrder?: boolean;
   /** Each structure's chiral flag, worked out once for a file of many records (chiral-flag.ts flagOwners; review F1c-R12). */
   flagOwners?: Map<number, Shape>;
   /**
@@ -733,7 +735,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
   }
 
-  hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
+  if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
     for (const [i, label] of genericAt) {

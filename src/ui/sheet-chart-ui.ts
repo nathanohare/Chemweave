@@ -8,11 +8,11 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
-import { colName, parseCellRef } from '../sheet/refs';
+import { colName, parseCellRef, type Range } from '../sheet/refs';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell,
+  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -80,7 +80,13 @@ export class SheetCharts {
     if (R.r1 === R.r2 && R.c1 === R.c2) {
       const t = s.tableAt(R.r1, R.c1);
       R = t ? t.range : s.currentRegion(R.r1, R.c1);
-    } else R = s.clip(R) ?? R;
+    } else {
+      // (an empty selection, a blank sheet with everything selected say, has nothing to chart:
+      // never a chart of every row and column)
+      const used = s.chartableIn(R);
+      if (!used) { this.host.flash('Select the numbers to chart first (with their header row, and for a scatter chart the x column first).', 6000); return; }
+      R = used;
+    }
     if (s.value(R.r1, R.c1) === null && R.r1 === R.r2 && R.c1 === R.c2) {
       this.host.flash('Select the numbers to chart first (with their header row, and for a scatter chart the x column first).', 6000);
       return;
@@ -284,7 +290,7 @@ export class SheetCharts {
     ], { ok: 'Add', note: 'Type ranges such as C2:C10, or Sheet2!C2:C10 for another sheet.' });
     if (!got || !got.y.trim()) return;
     const y = this.asRef(got.y)!;
-    const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), name: seriesNameIsCell(got.name, (r, col) => !!this.sheet.cell(r, col)?.structure || (this.sheet.value(r, col) ?? '') !== '') ? this.asRef(got.name) : got.name.trim() || undefined });
+    const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), name: seriesNameIsCell(got.name, (r, col) => seriesCellFilled(this.sheet, r, col), (n) => this.view.wb!.sheets.some((sh) => sh.name.toLowerCase() === n.toLowerCase())) ? this.asRef(got.name) : got.name.trim() || undefined });
     this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add series');
   }
 
@@ -347,9 +353,12 @@ export class SheetCharts {
     const xr = s.x ? readRef(this.view.wb!, s.x, this.sheet) : null;
     if (!yr) return;
     const at = { r: yr.range.r2 + 2, c: xr && xr.sheet === yr.sheet ? xr.range.c1 : yr.range.c1 };
+    // as in Excel, the chart leaves out hidden rows and columns (unless it shows them) but SLOPE and the others don't
+    const hidden = (b: { sheet: Sheet; range: Range } | null): boolean => !!b && ([...b.sheet.hiddenRows.keys()].some((r) => r >= b.range.r1 && r <= b.range.r2) || [...b.sheet.hiddenCols.keys()].some((k) => k >= b.range.c1 && k <= b.range.c2));
+    const hiddenNote = !c.showHidden && (hidden(yr) || hidden(xr)) ? ' Rows and columns that are hidden are counted too, as in Excel, though the chart leaves them out.' : '';
     const got = await ask('Fitted Line in Cells', [{ name: 'at', label: 'Top-left cell', value: `${colName(at.c)}${at.r + 1}` }], {
       ok: 'Insert into Cells',
-      note: 'Writes Slope, Intercept and R² with formulas (SLOPE, INTERCEPT, RSQ) that follow the data, and the standard error of y (STEYX).',
+      note: 'Writes Slope, Intercept and R² with formulas (SLOPE, INTERCEPT, RSQ) that follow the data, and the standard error of y (STEYX).' + hiddenNote,
     });
     const ref = got ? parseCellRef(got.at.trim()) : null;
     if (!ref) return;

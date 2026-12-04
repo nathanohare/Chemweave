@@ -100,9 +100,11 @@ export function placeFreeLigand(doc: Doc, t: Template, at: Vec, scale = 1, color
 export function labelSmiles(a: Atom, ext: number): string | null {
   if (!a.label) return null;
   if (a.group) return a.group;
-  // (Ar and Het are nicknames for a wildcard: any aryl or heteroaryl group, with nothing to draw out)
+  // (a nickname first, a group someone defined under a name that looks generic, Ar1 or PG, included;
+  // Ar and Het are nicknames for a wildcard, any aryl or heteroaryl group, with nothing to draw out)
+  const nick = NICKNAMES[a.label];
+  if (nick && nick !== '*') return nick;
   if (isGenericLabel(a.label)) return null;
-  if (NICKNAMES[a.label]) return NICKNAMES[a.label];
   const g = labelGraph(a.label, ext);
   return g && g.atoms.length && !g.atoms.some((x) => x.dummy) ? miniSmiles(g) : null;
 }

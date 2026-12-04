@@ -177,10 +177,7 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
   if (desktop) {
     const path = await pickPath([{ name: label, extensions: exts }, ...types.map((t) => ({ name: t.description, extensions: [t.extension] }))]);
     if (!path) return null;
-    // (files opened by where they are, not read here: an SI project file, which can be large)
-    if (pathOnly.includes(extensionOf(path))) return { name: baseName(path), bytes: new Uint8Array(0), ref: { kind: 'path', path } };
-    const buf = await invoke<ArrayBuffer>('read_binary_file', { path });
-    return { name: baseName(path), bytes: new Uint8Array(buf), ref: { kind: 'path', path } };
+    return readOpenedPath(path, pathOnly);
   }
   if (pw.showOpenFilePicker) {
     try {
@@ -195,6 +192,17 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
   }
   const file = await uploadBox(exts.map((e) => ({ description: e, extension: e, mime: '' })));
   return file ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'none' } } : null;
+}
+
+/**
+ * A file to open from where it is on disk (the desktop app: picked in File ▸ Open, or dropped on the
+ * window), with that place as its ref so Save writes back to it. Files with an extension in
+ * `pathOnly` are opened by where they are and not read here (an SI project file, which can be large).
+ */
+export async function readOpenedPath(path: string, pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef }> {
+  if (pathOnly.includes(extensionOf(path))) return { name: baseName(path), bytes: new Uint8Array(0), ref: { kind: 'path', path } };
+  const buf = await invoke<ArrayBuffer>('read_binary_file', { path });
+  return { name: baseName(path), bytes: new Uint8Array(buf), ref: { kind: 'path', path } };
 }
 
 /**
@@ -307,6 +315,15 @@ export async function writeFile(ref: FileRef, name: string, data: string | Uint8
 /** Read a file by its path (desktop app only). */
 export async function readPath(path: string): Promise<Uint8Array> {
   return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path }));
+}
+
+/**
+ * Whether the file at `path` is really not there any more (desktop app): false when it is there,
+ * even as something that can't be opened (a folder, a pipe), and when where it was can't be looked
+ * at just now (a network share gone, no permission), so nothing is forgotten for that.
+ */
+export async function fileMissing(path: string): Promise<boolean> {
+  try { return !(await invoke<boolean>('path_found', { path })); } catch { return false; }
 }
 
 /** When a file was last changed, and its size (null when it isn't there or can't be checked). */

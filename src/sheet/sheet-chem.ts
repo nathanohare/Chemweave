@@ -5,7 +5,8 @@
 // so its id stands for its drawing), by SMILES text, and by query for substructure searches.
 
 import type { Contents } from '../model';
-import { CellError, ERR } from './values';
+import type { ChemistryInputError } from '../chem/client';
+import { CellError, ChemistryEngineError, ERR } from './values';
 import type { MolProps } from './properties';
 import type { HammettResult } from '../chem/hammett-match';
 import type { ChemHost, Structure } from './workbook';
@@ -13,10 +14,12 @@ import type { ChemHost, Structure } from './workbook';
 /** The chemistry engine (the worker), or a stand-in for tests. */
 export interface ChemEngine {
   readonly ready: boolean;
-  props(mols: string[]): Promise<(MolProps | { error: string })[]>;
+  /** Why the engine failed to load or stopped for good (empty while it works or is loading, or restarts). */
+  readonly error?: string;
+  props(mols: string[]): Promise<(MolProps | ChemistryInputError)[]>;
   substructure(query: string, mols: string[]): Promise<{ results: (boolean | null)[]; error?: string }>;
   /** The Hammett groups at a core's marked positions in each molecule (SMILES). */
-  hammett?(core: string, mols: string[]): Promise<HammettResult[]>;
+  hammett?(core: string, mols: string[]): Promise<(HammettResult | ChemistryInputError)[]>;
 }
 
 type Answer = MolProps | CellError;
@@ -42,7 +45,7 @@ export class SheetChem implements ChemHost {
   private matches = new Map<string, Kept<boolean | null>>();
   /** Why the engine could not answer a substructure query, by query id. */
   private matchErrors = new Map<number, string>();
-  private hammetts = new Map<string, Kept<HammettResult>>();
+  private hammetts = new Map<string, Kept<HammettResult | CellError>>();
   /** Counts the rounds of answers: the sheets are worked out again after each. */
   private epoch = 0;
   /** Hammett questions not sent yet, by reference: the molecules asked about, by key. */
@@ -53,6 +56,8 @@ export class SheetChem implements ChemHost {
   private wantProps = new Map<string, { input: () => string | null; store: (a: Answer) => void }>();
   private wantMatch = new Map<number, { qid: number; query: Contents; items: Map<string, { input: () => string | null; key: string }> }>();
   private scheduled = false;
+  /** Questions were answered with the engine's failure (so they are asked again if it comes up after all). */
+  private answeredFailure = false;
   private inFlight = 0;
   private waiters: (() => void)[] = [];
 
@@ -136,10 +141,15 @@ export class SheetChem implements ChemHost {
     return qid ? this.matchErrors.get(qid) : undefined;
   }
 
-  /** Waits until every question asked so far has its answer. */
+  /** Waits until every question asked so far has its answer (an error, once the engine has failed for good). */
   settled(): Promise<void> {
     if (!this.busy) return Promise.resolve();
     return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  /** Why the chemistry engine cannot answer (it failed to load, or stopped for good), or undefined while it works or is still loading. */
+  failure(): string | undefined {
+    return !this.engine.ready && this.engine.error ? this.engine.error : undefined;
   }
 
   get busy(): boolean {
@@ -149,7 +159,15 @@ export class SheetChem implements ChemHost {
   /** Send what's waiting (call when the engine has just become ready). */
   flush(): void {
     this.scheduled = false;
-    if (!this.engine.ready) return;
+    // (an engine that has failed for good answers every question with its error, so nothing waits for ever)
+    if (!this.engine.ready && !this.engine.error) return;
+    if (!this.engine.ready) this.answeredFailure = true;
+    else if (this.answeredFailure) {
+      // the engine came up after answering with its failure (a load error, then ready): those answers are asked again
+      this.answeredFailure = false;
+      this.clear();
+      this.onAnswers();
+    }
     void this.send();
   }
 
@@ -209,6 +227,10 @@ export class SheetChem implements ChemHost {
     return out;
   }
 
+  private engineFailure(code: string, reason: unknown): ChemistryEngineError {
+    return new ChemistryEngineError(code, this.failure() ?? `The chemistry engine failed: ${String(reason)}`);
+  }
+
   private async send(): Promise<void> {
     const props = [...this.wantProps.values()];
     const matches = [...this.wantMatch.values()];
@@ -227,8 +249,11 @@ export class SheetChem implements ChemHost {
         props.forEach((p, i) => { const input = got[i]; if (input !== null) { asked.push(p); inputs.push(input); } });
         if (inputs.length) {
           jobs.push(this.engine.props(inputs).then(
-            (res) => res.forEach((r, i) => asked[i].store('error' in r ? ERR.value(r.error) : r)),
-            (e) => asked.forEach((p) => p.store(ERR.value(`The chemistry engine failed: ${String(e)}`))),
+            (res) => res.forEach((r, i) => {
+              if ('error' in r) asked[i].store(r.engineFailed ? new ChemistryEngineError('#VALUE!', r.error) : ERR.value(r.error));
+              else asked[i].store(r);
+            }),
+            (e) => asked.forEach((p) => p.store(this.engineFailure('#VALUE!', e))),
           ));
         }
       }
@@ -271,10 +296,12 @@ export class SheetChem implements ChemHost {
         const got = await this.inputs(all, ([, input]) => input());
         all.forEach(([id], i) => { const text = got[i]; if (text !== null) { ids.push(id); inputs.push(text); } });
         if (!inputs.length) continue;
-        const keep = (i: number, r: HammettResult) => this.keep(this.hammetts, `${ref}\n${ids[i]}`, r);
+        const keep = (i: number, r: HammettResult | CellError) => this.keep(this.hammetts, `${ref}\n${ids[i]}`, r);
         jobs.push(this.engine.hammett!(ref, inputs).then(
-          (res) => res.forEach((r, i) => keep(i, r)),
-          (e) => ids.forEach((_, i) => keep(i, { error: `The chemistry engine failed: ${String(e)}` })),
+          (res) => res.forEach((r, i) => {
+            keep(i, 'engineFailed' in r && r.engineFailed ? new ChemistryEngineError('#N/A', r.error) : r);
+          }),
+          (e) => ids.forEach((_, i) => keep(i, this.engineFailure('#N/A', e))),
         ));
       }
       await Promise.all(jobs);

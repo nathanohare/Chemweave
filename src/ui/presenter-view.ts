@@ -16,6 +16,7 @@ import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
 import { askKeepInk, systemShortcut, type ShowOptions } from './present';
+import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 
 /** Where the audience's slides went. */
 type Audience = 'other-screen' | 'window' | 'none';
@@ -66,10 +67,10 @@ export class PresenterView {
   private actions: ShowActions | null = null;
   private ink: ShowInk | null = null;
 
-  /** Called when the show ends (with the slide it ended on, to edit next). */
-  onEnd: (index: number) => void = () => {};
-  /** Called with the ink drawn in the show, by slide, when the presenter keeps it. */
-  onKeepInk: (ink: Map<number, Stroke[]>) => void = () => {};
+  /** Called when the show ends (with the slide it ended on, to edit next, and the presentation it showed). */
+  onEnd: (index: number, shown: ShownDeck | null) => void = () => {};
+  /** Called with the ink drawn in the show, by slide, when the presenter keeps it (on the presentation it showed, whichever is active by then). */
+  onKeepInk: (ink: Map<number, Stroke[]>, shown: ShownDeck | null) => void = () => {};
 
   constructor() {
     onImageReady(() => { if (this.root) { this.player?.refresh(); this.paintNext(); } });
@@ -153,14 +154,15 @@ export class PresenterView {
     player.useTimings = !opts.manual;
     player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true });
     player.onPastEnd = () => { if (opts.loop) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first }); } else this.setBlank('end'); };
-    const frac = (r: { x1: number; y1: number; x2: number; y2: number }) => {
-      const w = this.els.canvas.clientWidth || 1, h = this.els.canvas.clientHeight || 1;
-      return { x1: r.x1 / w, y1: r.y1 / h, x2: r.x2 / w, y2: r.y2 / h };
+    // (a zoom's box goes to the audience in slide points, as taps do: its window may be another shape)
+    const inSlide = (r: { x1: number; y1: number; x2: number; y2: number }) => {
+      const at = player.slidePlace, k = at.k || 1;
+      return { x1: (r.x1 - at.x) / k, y1: (r.y1 - at.y) / k, x2: (r.x2 - at.x) / k, y2: (r.y2 - at.y) / k };
     };
     const actions = (this.actions = new ShowActions(deck, player, this.els.canvas, {
       go: (i) => this.go(i, false), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
-      zoomed: (i, rect, out) => this.link?.send({ kind: 'zoom', i, rect: frac(rect), out }),
-      tapped: (fx, fy) => this.link?.send({ kind: 'tap', fx, fy }),
+      zoomed: (i, rect, out) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect), out }),
+      tapped: (x, y) => this.link?.send({ kind: 'tap', x, y }),
       flew: (key, go) => this.link?.send({ kind: 'fly', key, go }),
     }));
     const ink = (this.ink = new ShowInk(this.els.cur, this.els.canvas, {
@@ -196,6 +198,8 @@ export class PresenterView {
 
   stop(): void {
     if (!this.root) return;
+    // (what the show ends with goes to the presentation it showed, though another show may start meanwhile)
+    const shown = shownDeck(this.deck);
     const ink = this.ink?.any ? this.ink.all() : null;
     this.ink?.remove();
     this.ink = null;
@@ -213,8 +217,10 @@ export class PresenterView {
     this.root.remove();
     this.root = null;
     void this.fullscreen(false);
-    this.onEnd(i);
-    this.asked = ink ? askKeepInk().then((keep) => { if (keep) this.onKeepInk(ink); }).catch((e: unknown) => console.error('Ending the show:', e)) : Promise.resolve();
+    this.onEnd(i, shown);
+    // (a show ended while the last one still asks: a quit waits for both)
+    const before = this.asked;
+    this.asked = ink ? Promise.all([before, askKeepInk().then((keep) => { if (keep) this.onKeepInk(ink, shown); })]).then(() => undefined).catch((e: unknown) => console.error('Ending the show:', e)) : before;
   }
 
   /** End the show and wait for what it asks as it ends (keep the ink): before quitting. */
@@ -249,7 +255,7 @@ export class PresenterView {
     if (m.kind === 'hello') {
       // (an audience window loaded again after a reload: its sound is heard there again)
       this.player.quiet = true;
-      this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.done });
+      this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.reached, ...(this.player.showPos >= 0 ? { pos: this.player.showPos } : {}) });
       if (this.blank) this.link?.send({ kind: 'blank', how: this.blank });
       for (const [i, strokes] of this.ink?.all() ?? []) this.link?.send({ kind: 'ink', i, strokes });
     } else if (m.kind === 'key') {
@@ -288,6 +294,8 @@ export class PresenterView {
     this.blank = how;
     // under a black or white screen the show does not go on by itself
     this.player?.hold(how === 'black' || how === 'white');
+    // (and the presenter's own videos hide under its black or white screen, as the audience's do)
+    this.player?.hideMedia(!!how);
     this.link?.send({ kind: 'blank', how });
     this.update();
   }

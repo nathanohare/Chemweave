@@ -9,7 +9,7 @@
 //   C with two shown is the ethyl radical, [CH2]C.
 // - Insert as Picture, offered after a picture's own drawing is placed, takes the drawing back
 //   only while it is still the last thing done in the tab in front (main.ts runs the app when
-//   imported, so placeDrawingInside is run from its source with the rest of the app stubbed).
+//   imported, so offerInsertAsPicture is run from its source with the rest of the app stubbed).
 // - A saved reaction step whose arrow has the same id as a font (fonts are numbered on their own
 //   in CDXML's fonttable) is kept, not written again beside the old one each time it is saved.
 
@@ -66,21 +66,20 @@ describe('a label typed hydrogen first on a bonded atom (HN, H2C)', () => {
 
 describe('Insert as Picture after the drawing inside a picture is placed', () => {
   const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
-  const at = main.indexOf('async function placeDrawingInside(');
-  const src = main.slice(at, main.indexOf('\n}\n', at) + 2);
+  const fn = (head: string) => { const at = main.indexOf(head); return main.slice(at, main.indexOf('\n}\n', at) + 2); };
+  const src = ['function historyMark(', 'function stepsSinceMark(', 'function offerInsertAsPicture('].map(fn).join('\n');
 
-  /** placeDrawingInside run against a made-up history (each step an object; undo() takes the last off), the paste adding two steps. */
-  async function setUp(deckLength?: number) {
+  /** The offer run against a made-up history (each step an object; undo() takes the last off), the paste adding two steps. */
+  function setUp(deckLength?: number) {
     const steps: object[] = [{}];
     let contents = {};
-    const doc = { get topStep() { return steps[steps.length - 1]; }, get contentsKey() { return contents; }, canUndo: () => steps.length > 0 };
+    const doc = {
+      get topStep() { return steps[steps.length - 1]; }, get contentsKey() { return contents; },
+      stepsSince: (t: object | undefined) => { const i = steps.lastIndexOf(t as object); return i < 0 ? -1 : steps.length - 1 - i; },
+    };
     const state = { mode: 'drawing', deckLength, placed: 0, toast: null as null | (() => void) };
     const deps = {
       doc,
-      drawingInPicture: () => '<CDXML/>',
-      readCdxml: () => ({ doc: {} }),
-      isEmpty: () => false,
-      pasteFrom: async () => { steps.push({}, {}); },
       flash: (_msg: string, _ms?: number, action?: { run: () => void }) => { if (action) state.toast = action.run; },
       // (Undo acts on the tab in front: only a drawing's is this history)
       undo: () => { if (state.mode === 'drawing') steps.pop(); },
@@ -91,37 +90,41 @@ describe('Insert as Picture after the drawing inside a picture is placed', () =>
       docActive: () => state.mode === 'document',
     };
     const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const fn = new Function(...Object.keys(deps), `${js}; return placeDrawingInside;`)(...Object.values(deps)) as (b: Uint8Array, m: string, at: null) => Promise<boolean>;
-    expect(await fn(new Uint8Array(), 'image/png', null)).toBe(true);
+    const run = new Function(...Object.keys(deps), `${js}; return { historyMark, offerInsertAsPicture };`)(...Object.values(deps)) as { historyMark: () => unknown; offerInsertAsPicture: (p: unknown, at: null, mark: unknown) => void };
+    const mark = run.historyMark();
+    steps.push({}, {});
+    if (state.deckLength !== undefined) state.deckLength += 2;
+    run.offerInsertAsPicture({ mime: 'image/png', bytes: new Uint8Array() }, null, mark);
+    expect(state.toast).not.toBeNull();
     expect(steps.length).toBe(3);
     return { steps, state, swap: () => { contents = {}; } };
   }
 
-  it('takes back the paste and places the picture while the paste is the last thing done', async () => {
-    const { steps, state } = await setUp();
+  it('takes back the paste and places the picture while the paste is the last thing done', () => {
+    const { steps, state } = setUp();
     state.toast!();
     expect(steps.length).toBe(1);
     expect(state.placed).toBe(1);
   });
   for (const mode of ['document', 'sheet', 'si']) {
-    it(`does nothing when a ${mode} tab is in front`, async () => {
-      const { steps, state } = await setUp();
+    it(`does nothing when a ${mode} tab is in front`, () => {
+      const { steps, state } = setUp();
       state.mode = mode;
       state.toast!();
       expect(steps.length).toBe(3);
       expect(state.placed).toBe(0);
     });
   }
-  it('does nothing after another drawing tab is brought to the front', async () => {
-    const { steps, state, swap } = await setUp();
+  it('does nothing after another drawing tab is brought to the front', () => {
+    const { steps, state, swap } = setUp();
     swap();
     state.toast!();
     expect(steps.length).toBe(3);
     expect(state.placed).toBe(0);
   });
-  it('does nothing after a change to the presentation itself', async () => {
-    const { steps, state } = await setUp(5);
-    state.deckLength = 6;
+  it('does nothing after a change to the presentation itself', () => {
+    const { steps, state } = setUp(5);
+    state.deckLength = 8;
     state.toast!();
     expect(steps.length).toBe(3);
     expect(state.placed).toBe(0);

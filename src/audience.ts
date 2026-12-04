@@ -18,8 +18,10 @@ let blank: 'black' | 'white' | 'end' | null = null;
 // the presenter's ink and laser, drawn over the slides
 let ink: ShowInk | null = null;
 
-registerBundledFonts(() => player?.refresh());
-onImageReady(() => player?.refresh());
+// (fonts and pictures arriving late are drawn again, but not over a black or white screen)
+const again = () => { player?.forget(); paint(); };
+registerBundledFonts(again);
+onImageReady(again);
 
 function size(): void {
   player?.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
@@ -28,7 +30,14 @@ function size(): void {
 }
 
 function paint(): void {
-  if (!blank) { player?.paint(); return; }
+  // (the player paints the black or white screen itself, so nothing moving paints the slide over it)
+  if (player) {
+    if (!!player.cover !== !!blank) player.cover = blank ? paintBlank : null;
+    player.paint();
+  } else if (blank) paintBlank();
+}
+
+function paintBlank(): void {
   const dpr = window.devicePixelRatio || 1;
   const ctx = canvas.getContext('2d')!;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -57,8 +66,8 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     p.onChange = () => ink?.paint();
     wait.hidden = true;
     size();
-    player.show(m.i, { atEnd: false });
-    for (let k = 0; k < m.done; k++) player.next();
+    // (straight to the steps the presenter has shown: clicking through them would only start every other one)
+    player.show(m.i, { done: m.done, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
   } else if (m.kind === 'next') player?.next();
   else if (m.kind === 'prev') player?.prev();
   else if (m.kind === 'go' && player) {
@@ -69,10 +78,12 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
   }
   else if (m.kind === 'blank') { blank = m.how; paint(); }
   else if (m.kind === 'zoom' && player) {
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    player.zoom(m.i, { x1: m.rect.x1 * w, y1: m.rect.y1 * h, x2: m.rect.x2 * w, y2: m.rect.y2 * h }, m.out);
+    const at = player.slidePlace;
+    player.zoom(m.i, { x1: at.x + m.rect.x1 * at.k, y1: at.y + m.rect.y1 * at.k, x2: at.x + m.rect.x2 * at.k, y2: at.y + m.rect.y2 * at.k }, m.out);
   } else if (m.kind === 'tap' && player) {
-    const x = m.fx * canvas.clientWidth, y = m.fy * canvas.clientHeight;
+    // (the slide's point placed where this window shows the slide)
+    const at = player.slidePlace;
+    const x = at.x + m.x * at.k, y = at.y + m.y * at.k;
     if (!player.clickMedia(x, y)) player.fireTrigger(x, y);
   }
   else if (m.kind === 'fly') player?.flyTo(m.key, m.go);

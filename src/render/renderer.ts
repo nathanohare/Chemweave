@@ -28,7 +28,7 @@ import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
-import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons } from './fills';
+import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
@@ -1373,9 +1373,7 @@ export class Renderer {
     const js = this.bandJoin(doc, p, b.id), je = this.bandJoin(doc, q, b.id);
     const fillPoly = (poly: Vec[]) => {
       // all one way round, so where bands overlap at a join (non-zero fill) they don't cancel
-      let area = 0;
-      poly.forEach((v, i) => { const w = poly[(i + 1) % poly.length]; area += v.x * w.y - w.x * v.y; });
-      const ring = area < 0 ? [...poly].reverse() : poly;
+      const ring = signedArea(poly) < 0 ? [...poly].reverse() : poly;
       fills.moveTo(ring[0].x, ring[0].y);
       for (const v of ring.slice(1)) fills.lineTo(v.x, v.y);
       fills.closePath();

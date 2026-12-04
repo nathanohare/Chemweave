@@ -25,6 +25,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
+import { checkedOwn, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
@@ -56,7 +57,7 @@ import { askReviewName } from './review-name';
 import { askEquation } from './equation-dialog';
 import { askStructureFromName } from './structure-from-name';
 import { chooseReferences } from './references-dialog';
-import { citeSuper, formatOf, type Reference } from '../document/references';
+import { citeSuper, formatOf } from '../document/references';
 import { replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
 import { croppedPixels, dataUrl, fromDataUrl, imageSize } from '../render/images';
@@ -69,7 +70,7 @@ import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
 import { shownSize, type DocLayout } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
-import { checkChartPaneNow } from './chart-pane-hub';
+import { checkChartPaneNow, flushChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
 import { loadImage } from '../render/images';
 import { PICTURE_SHAPES } from '../render/picture-fx';
@@ -375,6 +376,8 @@ export class DocumentMode {
   private finder: DocFind;
   /** The last copy made here: pasting the same text back brings its figures and fields too (and the references its citations cite). */
   private clip: (OwnCopy & { text: string }) | null = null;
+  /** The own clipboard type as the last copy made here wrote it (the same text pasted back is that copy, taken as it is). */
+  private clipJson: string | null = null;
   /** The pixel size of a picture copied here on its own (it goes out as a PNG): pasted back, it is the copy above. */
   private clipPicture: { w: number; h: number } | null = null;
   /** A figure copied or cut on its own (as a drawing, for ChemDraw and Word): which copy that was, so pasting it back here brings the figure whole (its frame, picture and look). */
@@ -1097,6 +1100,10 @@ export class DocumentMode {
   private hfRedo: { page: number; kind: 'header' | 'footer'; step: object | undefined } | null = null;
 
   private undo(redo: boolean): void {
+    // a change still waiting in the chart pane goes onto the page first, so Undo takes it back as
+    // one step and it can't land after the Undo and take Redo away (Ctrl+Z here and the History
+    // list don't pass through the app's own Undo, which does the same)
+    flushChartPaneNow();
     const f = this.file!;
     const b = f.box;
     // Redo after Undo closed a header or footer opened for typing: it is opened again
@@ -2282,7 +2289,8 @@ export class DocumentMode {
     const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
     const from = this.docKey(f);
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from };
-    try { e.clipboardData.setData('application/x-' + OWN_KIND, JSON.stringify({ runs, paras: sel.paras, objects, references, from })); } catch { /* not every browser allows own types */ }
+    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects, references, from });
+    try { e.clipboardData.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
@@ -2305,7 +2313,8 @@ export class DocumentMode {
     let own: OwnCopy | null = null;
     try {
       const j = e?.clipboardData?.getData('application/x-' + OWN_KIND);
-      if (j) own = JSON.parse(j);
+      // (written by another window, another program or a page: its text checked first)
+      if (j) own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));
     } catch { own = null; }
     const html = e?.clipboardData?.getData('text/html') ?? '';
     const text0 = e?.clipboardData?.getData('text/plain') ?? '';
@@ -3725,6 +3734,50 @@ export class DocumentMode {
     this.editChart(id);
   }
 
+  /**
+   * Take a figure out of the place that holds it, as the page's own Delete does: from the text, or
+   * from the text box, note or table cell it is in (typed into first, as a click there does), as a
+   * step of Undo of its own. False when it is somewhere this does not reach (a header or footer
+   * that is not open).
+   */
+  private deleteFigure(f: DocFile, id: number, label: string): boolean {
+    const del = (box: NonNullable<DocFile['box']>, at: number): void => {
+      // (its own step, and typing in the box afterwards starts another)
+      if (!box.hf) box.recorded = false;
+      box.ed.select(at, at + 1);
+      box.ed.replaceSelection([], undefined, label);
+      if (!box.hf) box.recorded = false;
+    };
+    const there = (ed: DocFile['ed']): number | undefined => objectOffsets(ed.t.runs).get(id);
+    // (true only when it is gone: a document that refuses changes keeps it)
+    // in the box being typed in (a table cell, a text box, a note or a header)
+    if (f.box) {
+      const b = f.box;
+      const at = there(b.ed);
+      if (at !== undefined) { del(b, at); return there(b.ed) === undefined; }
+    }
+    // in the text
+    const at = there(f.ed);
+    if (at !== undefined) {
+      this.stopBox();
+      f.ed.select(at, at + 1);
+      f.ed.replaceSelection([], undefined, label);
+      return there(f.ed) === undefined;
+    }
+    // in a table cell, a text box or a note: typed into, then taken out of its text
+    const cell = cellHolding(f.t, id);
+    const holder = cell ? null : Object.entries(f.t.objects).find(([, o]) => (o.kind === 'textbox' || o.kind === 'note') && o.runs.some((r) => r.obj === id));
+    if (cell) { if (!this.startCell(cell.id, cell.r, cell.c)) return false; }
+    else if (holder) { this.stopBox(); if (!this.startBox(Number(holder[0]))) return false; }
+    else return false;
+    const box = f.box;
+    const inside = box ? there(box.ed) : undefined;
+    // (a box opened for it that doesn't hold it after all is closed again)
+    if (!box || inside === undefined) { if (box) this.stopBox(); return false; }
+    del(box, inside);
+    return there(box.ed) === undefined;
+  }
+
   /** A chart's data and settings (double-click it), in the chart pane beside the page; it keeps the size it is shown at. */
   private editChart(id: number): void {
     const f = this.file!;
@@ -3758,9 +3811,7 @@ export class DocumentMode {
       },
       remove: () => {
         if (!obj()) return;
-        const at = objectOffsets(f.t.runs).get(id);
-        if (at !== undefined && !f.box) { f.ed.select(at, at + 1); f.ed.replaceSelection([], undefined, 'Delete chart'); }
-        else this.host.flash('Click the chart and press Delete to remove it.');
+        if (!this.deleteFigure(f, id, 'Delete chart')) this.host.flash('Click the chart and press Delete to remove it.');
         this.focus();
       },
       undo: () => { if (this.file === f) this.undo(false); },
@@ -6641,8 +6692,6 @@ export class DocumentMode {
   }
 }
 
-/** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
-interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string }
 
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {

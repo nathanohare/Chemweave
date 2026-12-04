@@ -1,0 +1,1 @@
+Fixed: SI Project: importing a Word Supporting Information file again reads isotope labels in the formulas of HRMS and elemental analysis lines (a superscript 13 before C comes back as [13C]); the text shown for procedures, tables and names keeps its superscripts as written.

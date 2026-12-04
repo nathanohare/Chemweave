@@ -14,7 +14,7 @@ import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableData, applyBase } from '../model';
+import { Doc, sameData, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -645,8 +645,11 @@ export function showsNumber(m: Master, layout: LayoutId, hf?: SlideHF): boolean 
 
 /** Does this slide show the footer? */
 export function showsFooter(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
-  return !!m.footer.trim() && (hf?.footer ?? (!m.footerOff && !(m.footerOffTitle && titleLook(m, layout))));
+  return !!footerText(m, hf).trim() && (hf?.footer ?? (!m.footerOff && !(m.footerOffTitle && titleLook(m, layout))));
 }
+
+/** The footer text a slide shows when it shows one: its own (typed for it alone), else the master's. */
+export const footerText = (m: Master, hf?: SlideHF): string => hf?.footerText ?? m.footer;
 
 /** Does this slide show the date? */
 export function showsDate(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
@@ -657,7 +660,11 @@ export function showsDate(m: Master, layout: LayoutId, hf?: SlideHF): boolean {
  * Header & Footer > Apply (not Apply to All): which of the slide number, footer and date this
  * slide shows, in place of what the master says (each left out: as the master says).
  */
-export interface SlideHF { number?: boolean; footer?: boolean; date?: boolean }
+export interface SlideHF {
+  number?: boolean; footer?: boolean; date?: boolean;
+  /** Footer text typed for this slide alone (Apply, or a slide's own footer in PowerPoint), in place of the master's. */
+  footerText?: string;
+}
 
 /**
  * Notes pages' and handouts' header, footer, date (today's, or fixed text) and page numbers.
@@ -912,7 +919,11 @@ export interface Motion { ownItems?: boolean; transition?: Transition; anims?: A
  * relationships): saved back as they were while the notes still read `text`. Empty (no text
  * and no XML): the slide had a notes page with nothing on it, saved again as an empty one.
  */
-export interface NotesKept { text: string; xml: string; rels: KeptRel[] }
+/**
+ * A notes page's text body as PowerPoint had it, saved again while the notes' text (and their
+ * bold, italic and underlined words, `look`: notesLookKey's of them when read) are unchanged.
+ */
+export interface NotesKept { text: string; xml: string; rels: KeptRel[]; look?: string }
 const copyMotion = (m: Motion): Motion => ({
   ...(m.ownItems ? { ownItems: true } : {}),
   ...(m.transition ? { transition: { ...m.transition } } : {}),
@@ -1012,6 +1023,11 @@ function relinkSlides(d: Doc, f: (link: string) => string | null): void {
     if (sh.link) {
       const to = f(sh.link);
       if (to !== sh.link) patch.link = to ?? undefined;
+    }
+    // (a Summary Zoom's last slide too)
+    if (sh.zoom?.to) {
+      const to = f(sh.zoom.to);
+      if (to !== sh.zoom.to) { const { to: _, ...rest } = sh.zoom; patch.zoom = to ? { ...rest, to } : rest; }
     }
     // (text in a shape, and in a table's cells)
     if (sh.text) {
@@ -1118,7 +1134,61 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     for (const x of c.shapes) { const key = itemKey(x); const y = [...d.shapes.values()].find((s) => near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2) && itemKey(s) === key); if (y) d.removeShape(y.id); }
     for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) d.removeCaption(y.id); }
     for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y)); if (y) d.removeArrow(y.id); }
-    for (const x of c.atoms) { const y = [...d.atoms.values()].find((s) => s.z === x.z && (s.label ?? '') === (x.label ?? '') && near(s.x, x.x) && near(s.y, x.y)); if (y) d.removeAtom(y.id); }
+    // Match atoms and bonds before removing anything. A structure is removed as a whole.
+    const slideAtoms = [...d.atoms.values()];
+    const copies = new Map<number, number>();
+    const matchedAtoms = new Set<number>();
+    for (const x of c.atoms) {
+      const y = slideAtoms.find((s) => !matchedAtoms.has(s.id) && s.z === x.z
+        && (s.label ?? '') === (x.label ?? '') && (s.isotope || 0) === (x.isotope || 0)
+        && (s.charge || 0) === (x.charge || 0) && (s.radical ?? '') === (x.radical ?? '')
+        && (s.attach ?? '') === (x.attach ?? '') && (s.attachNum ?? 0) === (x.attachNum ?? 0)
+        && (s.hDot ?? '') === (x.hDot ?? '') && !!s.variable === !!x.variable
+        && (s.group ?? '') === (x.group ?? '') && (s.mapNo ?? 0) === (x.mapNo ?? 0)
+        && sameData(s.enhStereo, x.enhStereo)
+        && near(s.x, x.x) && near(s.y, x.y));
+      if (y) { copies.set(x.id, y.id); matchedAtoms.add(y.id); }
+    }
+    const matchedBonds = new Set<number>();
+    for (const b of c.bonds) {
+      const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
+      const y = a1 !== undefined && a2 !== undefined ? d.bondBetween(a1, a2) : undefined;
+      if (y && y.order === b.order && y.display === b.display && y.line2 === b.line2
+        && (y.a1 === a1 ? (y.beginAttach ?? 0) === (b.beginAttach ?? 0) && (y.endAttach ?? 0) === (b.endAttach ?? 0) : (y.beginAttach ?? 0) === (b.endAttach ?? 0) && (y.endAttach ?? 0) === (b.beginAttach ?? 0))
+        && (y.a1 === a1 || (!isWedge(b.display) && b.display !== 'dative'))) {
+        matchedBonds.add(y.id);
+      } else {
+        if (a1 !== undefined) matchedAtoms.delete(a1);
+        if (a2 !== undefined) matchedAtoms.delete(a2);
+      }
+    }
+    // A layout atom taken off the slide (or a multicenter point dropped with its last bond) leaves
+    // its structure edited: the atoms it was bonded to, and a point's ring, are the slide's own.
+    for (const b of c.bonds) {
+      const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
+      if (a1 === undefined && a2 !== undefined) matchedAtoms.delete(a2);
+      if (a2 === undefined && a1 !== undefined) matchedAtoms.delete(a1);
+    }
+    // Multicenter bonds link atoms through a separate point as well as through regular ends.
+    for (const x of c.atoms) {
+      const id = copies.get(x.id);
+      if (id === undefined) {
+        for (const member of x.multi ?? []) { const m = copies.get(member); if (m !== undefined) matchedAtoms.delete(m); }
+        continue;
+      }
+      const members = x.multi?.map((member) => copies.get(member));
+      if (sameData(members, d.atoms.get(id)?.multi)) continue;
+      matchedAtoms.delete(id);
+      for (const member of members ?? []) if (member !== undefined) matchedAtoms.delete(member);
+    }
+    for (const id of copies.values()) {
+      if (!matchedAtoms.has(id)) continue;
+      const frag = [...d.fragmentOf(id)];
+      const unchanged = frag.every((a) => matchedAtoms.has(a)
+        && [...(d.adj.get(a) ?? [])].every((b) => matchedBonds.has(b)));
+      for (const a of frag) matchedAtoms.delete(a);
+      if (unchanged) for (const a of frag) d.removeAtom(a);
+    }
   }
 }
 
@@ -2410,9 +2480,32 @@ export class Deck {
     const slides = this.slides.slice();
     const before = slides.map((s) => (s.hf ? { ...s.hf } : undefined));
     const picked = indices ? new Set(indices.map((i) => this.slides[i]).filter(Boolean)) : null;
-    const after = slides.map((s, k) => (picked ? (picked.has(s) ? { ...show } : before[k]) : undefined));
-    const master: Master = picked ? m : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
+    // Apply: the footer text typed goes on the picked slides alone, as PowerPoint does; the master's
+    // stays as it was for the rest (coordinators #234). Apply to All: the master's for every slide.
+    const master: Master = picked ? { ...m, footer: beforeMaster.footer } : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
     if (!master.footerOff) delete master.footerOff;
+    // Apply: the other slides go on showing what they showed, though the master's settings changed
+    const shown = (mm: Master, s: Slide, hf?: SlideHF) => ({ number: showsNumber(mm, s.layout, hf), footer: showsFooter(mm, s.layout, hf), date: showsDate(mm, s.layout, hf) });
+    const kept = (s: Slide, k: number): SlideHF | undefined => {
+      const was = shown(beforeMaster, s, before[k]), now = shown(master, s, before[k]);
+      // (only what would change is pinned; the rest still follows the master)
+      let hf = before[k];
+      for (const key of ['number', 'footer', 'date'] as const) if (was[key] !== now[key]) hf = { ...hf, [key]: was[key] };
+      return hf;
+    };
+    // the picked slides show what is ticked, but a title slide still hides what Don't show on title
+    // slide hides (left to the master's rule, as PowerPoint does)
+    const own = (s: Slide): SlideHF => {
+      const hf: SlideHF = { ...show };
+      if (m.footer !== master.footer) hf.footerText = m.footer;
+      if (titleLook(m, s.layout)) {
+        if (show.number && !m.numberTitleSlides) delete hf.number;
+        if (show.footer && m.footerOffTitle) delete hf.footer;
+        if (show.date && m.footerOffTitle) delete hf.date;
+      }
+      return hf;
+    };
+    const after = slides.map((s, k) => (picked ? (picked.has(s) ? own(s) : kept(s, k)) : undefined));
     const put = (mm: Master, hfs: (SlideHF | undefined)[]) => {
       this.master = mm;
       slides.forEach((s, k) => { if (hfs[k]) s.hf = { ...hfs[k] }; else delete s.hf; });
@@ -3020,6 +3113,13 @@ export class Deck {
     const mine = this.settings.refs?.list ?? [];
     const { list, added, ids } = mergeReferences(mine, from.refs);
     for (const s of slides) if (s.refs) s.refs = [...new Set(s.refs.map((id) => ids.get(id) ?? id))];
+    // and the citations in their text name the same references (a renamed or matched id)
+    const moved = (id: string) => ids.get(id) ?? id;
+    for (const s of slides) {
+      const d = s.doc;
+      const cited = [...d.captions.values()].filter((c) => c.runs.some((r) => r.cite && moved(r.cite) !== r.cite));
+      if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
+    }
     return added.length ? { ...(this.settings.refs ?? {}), list } : undefined;
   }
 }
