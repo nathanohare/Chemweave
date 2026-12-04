@@ -24,7 +24,7 @@ import { MAX_CELLS, cutShort, deleteCount, lastLine, usedPart } from './sheet-li
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { UNITS, unitFormat } from '../sheet/units';
-import { isError, CellError, Value, maxOf } from '../sheet/values';
+import { isError, CellError, ChemistryEngineError, Value, maxOf } from '../sheet/values';
 import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
@@ -2270,6 +2270,12 @@ export class SheetMode {
     for (let r = R.r1; r <= R.r2; r++) if (!s.hiddenRows.has(r) && areas.some((a) => r >= a.r1 && r <= a.r2)) rowList.push(r);
     for (let c = R.c1; c <= R.c2; c++) if (!s.hiddenCols.has(c) && areas.some((a) => c >= a.c1 && c <= a.c2)) colList.push(c);
     if (!rowList.length || !colList.length) { this.host.flash('Every row or column selected is hidden, so there is nothing to copy.'); return; }
+    for (const r of rowList) for (const c of colList) {
+      const failure = s.chemistryFailureAt(keyOf(r, c));
+      if (!failure) continue;
+      this.host.flash(`${failure.detail} The selected cells could not be copied.`, 10000);
+      return;
+    }
     const whole = rowList.length === R.r2 - R.r1 + 1 && colList.length === R.c2 - R.c1 + 1;
     // (a cut moves every cell of its range, so its cells are all kept)
     const block = whole || cut ? s.copy(R) : pickBlock(s.copy(R), R, rowList, colList);
@@ -2561,21 +2567,25 @@ export class SheetMode {
     const R = s.clip(v.sel.range);
     if (!R) return null;
     const out: string[] = [];
-    let busy = false, errors = false;
+    let busy = false;
+    let failure: ChemistryEngineError | undefined;
     for (const k of s.keysIn(R)) {
       const st = s.cells.get(k)?.structure;
       if (!st) continue;
       const p = this.chem.structure(st);
-      if (isError(p)) { if ((p as CellError).code === '#BUSY!') busy = true; else errors = true; continue; }
-      out.push((p as MolProps).smiles);
+      if (isError(p)) {
+        if (p.code === '#BUSY!') busy = true;
+        else if (p instanceof ChemistryEngineError) failure ??= p;
+        continue;
+      }
+      out.push(p.smiles);
     }
     if (busy) {
       await this.chem.settled();
       return this.copySmiles();
     }
     // (a failed engine could not read the structures: say so, rather than copy some of them)
-    const why = errors ? this.chem.failure() : undefined;
-    if (why) { this.host.flash(`${why} No SMILES were copied.`, 10000); return null; }
+    if (failure) { this.host.flash(`${failure.detail} No SMILES were copied.`, 10000); return null; }
     return out.length ? out.join('\n') : null;
   }
 
@@ -2749,31 +2759,35 @@ export class SheetMode {
     if (!s.colDefs.has(col)) return;
     const busy = () => {
       for (let r = s.colDefs.get(col)!.firstRow; r <= s.lastDataRow; r++) {
+        if (s.isOverride(r, col)) continue;
         const val = s.values.get(keyOf(r, col));
         if (isError(val) && (val as CellError).code === '#BUSY!') return true;
       }
       return false;
     };
-    if (busy()) {
+    if (busy() || this.chem.busy) {
       this.book!.recalc();
-      await this.chem.settled();
-      // (the sheet or the column may have changed meanwhile)
-      if (this.view.sheet !== s || !s.colDefs.has(col)) return;
-    }
-    // (a failed engine leaves errors where the values should be: keeping those would replace the formulas with error text)
-    const down = this.chem.failure();
-    if (down) {
-      for (let r = s.colDefs.get(col)!.firstRow; r <= s.lastDataRow; r++) {
-        if (isError(s.values.get(keyOf(r, col)))) { this.host.flash(`${down} The formulas were kept, because their values could not be calculated.`, 10000); return; }
-      }
+      do {
+        await this.chem.settled();
+        // (the sheet or the column may have changed meanwhile)
+        if (this.view.sheet !== s || !s.colDefs.has(col)) return;
+        this.book!.recalc();
+      } while (this.chem.busy);
     }
     const d = s.colDefs.get(col)!;
+    for (let r = d.firstRow; r <= s.lastDataRow; r++) {
+      if (s.isOverride(r, col)) continue;
+      const failure = s.chemistryFailureAt(keyOf(r, col));
+      if (!failure) continue;
+      this.host.flash(`${failure.detail} The formulas were kept, because their values could not be calculated.`, 10000);
+      return;
+    }
     let errors = 0, unfinished = 0;
-    this.edit('Keep values', (sh) => {
+    this.edit('Convert Column to Values', (sh) => {
       for (let r = d.firstRow; r <= s.lastDataRow; r++) {
+        if (sh.isOverride(r, col)) continue;
         const val = sh.values.get(keyOf(r, col));
         const cell = sh.cell(r, col);
-        if (sh.isOverride(r, col)) continue;
         // an error (#N/A…) is kept as its text: a cell can't hold one as a plain value; a result not worked out yet is left empty
         const pending = isError(val) && (val as CellError).code === '#BUSY!';
         if (pending) unfinished++;
