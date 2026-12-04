@@ -240,7 +240,7 @@ import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionS
 import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
-import { flatten3D, flattenNote, is3D } from './io/molfile-3d';
+import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
@@ -5406,6 +5406,12 @@ function picturesFor(style: DocStyle): StructurePictures {
 /** Twice the screen's pixels, so pictures stay sharp when Excel is zoomed in. */
 const FILE_PICTURE_SCALE = 2;
 
+/** Says how far laying out a big SD file's 3-D records has got (flattenProgressNote). */
+function sdProgress(done: number, total: number): void {
+  const note = flattenProgressNote(done, total);
+  if (note) flash(note, done === total ? 3000 : 20000);
+}
+
 const sheetFiles: SheetFileDeps = {
   settled: () => sheetChem.settled(),
   busy: () => sheetChem.busy,
@@ -5554,7 +5560,8 @@ const ws: Workspace = new Workspace(doc, {
   pptx: pptxOptions(),
   measure: measureText,
   sheets: {
-    read: async (bytes, name) => (await import('./io/sheet-files')).readSheetFile(bytes, name, sheetFiles),
+    // (progress only for a file being opened: Find in Files and other readers in the background stay quiet)
+    read: async (bytes, name) => (await import('./io/sheet-files')).readSheetFile(bytes, name, { ...sheetFiles, progress: sdProgress }),
     write: async (book, name) => {
       book.chem ??= sheetChem;
       return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles);
@@ -7977,19 +7984,13 @@ const compoundHost = {
     const smiles = chem.ready ? await molfileOrSmiles(text, (x) => chem.smilesToMol(x)).catch(() => null) : null;
     return smiles ? s : { ...s, name: text.trim() };
   },
-  fromMolfiles: async (mbs) => {
+  fromMolfiles: async (mbs, notes) => {
     const w = await weighMolfiles(mbs);
     // (a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it, one at a time; the record itself is what is kept)
-    const drawn: string[] = [];
-    let flatFailed = 0;
-    for (const mb of mbs) {
-      const f = is3D(mb) ? await flatten3D(mb, chem) : null;
-      drawn.push(f ? f.molblock : mb);
-      if (f?.failed) flatFailed++;
-    }
-    if (flatFailed) flash(flattenNote(flatFailed), 8000);
-    return mbs.map((mb, i) => {
+    const flat = await flattenEach(mbs, (mb) => flatten3D(mb, chem), sdProgress);
+    const drawn = flat.map((f) => f.molblock);
+    const made = mbs.map((mb, i) => {
       const r = w[i];
       if (!r) return null;
       const d = new Doc();
@@ -7997,6 +7998,10 @@ const compoundHost = {
       try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true }); }); } catch { return null; }
       return { molfile: mb, smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: d.contents() };
     });
+    // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
+    const note = flattenNoteFor(flat, (i) => !!made[i]);
+    if (note) { if (notes) notes.push(note); else flash(note, 8000); }
+    return made;
   },
   insert: (c) => insertCompound(c),
   insertsInto: () => compoundInsertsInto(),
