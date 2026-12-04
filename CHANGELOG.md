@@ -2,7 +2,74 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 181 versions and 860 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 182 versions and 867 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+
+## 0.1.341 (2026-12-04)
+
+### Added
+
+- Canvas: save Lab Calculator results to a calculation history to copy or print together. ([#1019](https://github.com/nathanohare/Chemweave/pull/1019))
+- Canvas: setup and edit windows for MO and d-orbital splitting diagrams with nine coordination geometries, textbook complex presets, d-electron warnings, and a floating quick-controls card. ([#1019](https://github.com/nathanohare/Chemweave/pull/1019))
+- Canvas: redesigned Energy Diagram into an interactive studio with draggable energy levels and Max ΔG‡ / Overall ΔG spans (both in the studio and on the canvas), ghost + state insertion, independent axis label toggles, a collapsible bulk table, and a simplified bulk-table mini-pane with a gear settings flyout. ([#1019](https://github.com/nathanohare/Chemweave/pull/1019))
+- Design & Slides: redesigned Diagram into a studio with category and theme pills, attached structure thumbnails in the outline and live preview, hierarchy-aware indent controls, a focused two-column Edit Diagram view, and a live outline mini-pane (removed from Canvas mode). ([#1019](https://github.com/nathanohare/Chemweave/pull/1019))
+- Canvas: new diagrams and cycles follow the pointer as a zoom-synced preview to click into place, and Newman and Sawhorse projections render carbonyl double bonds and CIP (R)/(S) stereocenter labels. ([#1019](https://github.com/nathanohare/Chemweave/pull/1019))
+
+### Changed
+
+- Canvas: the Lab Calculator is now a floating pane with Guided, Two-column, and Compact views, live structure sync with Freeze, structure hover tooltips, and translucent idle fade. ([#1019](https://github.com/nathanohare/Chemweave/pull/1019))
+- Canvas: reorganized Insert ▸ Diagrams into categorized two-column thumbnail cards and moved single-atom Orbital… and Transition State Brackets into Insert ▸ Mechanism. ([#1019](https://github.com/nathanohare/Chemweave/pull/1019))
+- Canvas: unified Smart Schemes and catalytic cycles with headless tangential incoming arrows, per-step reagent arrow toggles, physical scheme sizing (px, mm, in), full step names by default, collapsible step cards with drag drop-line indicators, split-button add actions, mini-canvas structure drawing, ungroup confirmation, and a two-column catalytic cycle studio. ([#1019](https://github.com/nathanohare/Chemweave/pull/1019))
+
+### Fixed
+
+- Files: opening a ChemDraw file or a molfile whose contracted label has the same name as an abbreviation you defined no longer replaces your abbreviation or reads the label as yours; the file's group stays on its own labels, and a ChemDraw file notes when the two differ (not for the same group in another atom order). ([#979](https://github.com/nathanohare/Chemweave/pull/979))
+- Files: a group abbreviated in a molfile, SD, reaction, Ketcher or Marvin file stays drawn out unless it has the abbreviation's atoms, bonds, attachment, charges and isotopes, and such files with very large or deeply nested groups open quickly. ([#979](https://github.com/nathanohare/Chemweave/pull/979))
+- Files: a ChemDraw file with many large compressed pictures no longer unpacks all of them; past 128 MB in all, the rest are left out without being unpacked (or shown from an uncompressed copy the file keeps), with a note that counts them. ([#979](https://github.com/nathanohare/Chemweave/pull/979))
+- Files: opening a PDF exported with its drawing gives only a drawing the PDF still lists as attached (in its attachments, a page's attachment or its associated files) when its cross-reference data can be read, so one removed in a later save no longer comes back. ([#979](https://github.com/nathanohare/Chemweave/pull/979))
+- Files: a contracted group in a Marvin file whose label can't be read as atoms is drawn out as its atoms instead of left as a label; a group joined at two points stays a label. ([#979](https://github.com/nathanohare/Chemweave/pull/979))
+- Files: an unlabeled group in a molfile, SD, reaction, Ketcher or Marvin file no longer contracts into a same-named abbreviation that has a carbon-13 or other isotope, and one with an isotope on another atom stays drawn out. ([#979](https://github.com/nathanohare/Chemweave/pull/979))
+- Canvas: Ring Flip, Flipped Chair and Tab on a chair that was turned on the page now always put its axial groups equatorial and its equatorial groups axial; at some turns (about 60° to 105°, 150° to 225° and 300° to 315°) they drew the same conformer again. ([#964](https://github.com/nathanohare/Chemweave/pull/964))
+- Catalytic cycles: a loop joined to another by a shared stretch of two species is no longer drawn many times too large when the shared step needs more room than the straight line between them. ([#964](https://github.com/nathanohare/Chemweave/pull/964))
+- Canvas: Clean Up Structure no longer stalls for a minute or more on a large chain that curls round on itself (600 atoms now takes a few seconds). ([#964](https://github.com/nathanohare/Chemweave/pull/964))
+- Canvas: fusing a ring onto a chair drawn in 3-D no longer takes an exocyclic =CH2 into the new ring. ([#964](https://github.com/nathanohare/Chemweave/pull/964))
+- Canvas: redrawing a ring as a chair or boat, and Ring Flip, are refused for a ring with a variable attachment over it, as they are for a ring bonded to a metal through its middle, instead of redrawing the ring under it. ([#964](https://github.com/nathanohare/Chemweave/pull/964))
+- Canvas: Clean Up Structure puts a variable attachment's group just outside its ring, on the side the attachment is drawn, instead of leaving it about two bonds away. ([#964](https://github.com/nathanohare/Chemweave/pull/964))
+- Catalytic cycles: a species box large enough to cover a whole arc of the loop no longer lets the other species be drawn inside it. ([#964](https://github.com/nathanohare/Chemweave/pull/964))
+- Catalytic cycles: Insert Catalytic Cycle with selected structures moves their compound numbers with them and makes them part of the new scheme, so they move with it, instead of leaving them where the structures were. ([#964](https://github.com/nathanohare/Chemweave/pull/964))
+- Canvas: Clean Up Structure's layout choices no longer drop a flipped layout that differs only by which end carries a label, a charge, an isotope, a radical, an attachment point's number or another mark drawn on an atom. ([#964](https://github.com/nathanohare/Chemweave/pull/964))
+- Knowledge Base: Physical Constants shows a vapor pressure below 0.001 mmHg in powers of ten with raised digits (9.8 × 10⁻¹¹) instead of 0, sorts it by its size and pastes it into a sheet as a number. ([#958](https://github.com/nathanohare/Chemweave/pull/958))
+- Canvas: File ▸ Import ▸ Import Structures from Picture and Paste Picture as Structure read SVG and EMF (Windows metafile) pictures, as Make Editable does, in the browser and the desktop app; a metafile that can't be drawn gets a message saying so. ([#958](https://github.com/nathanohare/Chemweave/pull/958))
+- Canvas: Import Structures from Picture reads a selected picture flipped or rotated the way it is shown, so a picture flipped with Rotate ▸ Flip Horizontal no longer gives the mirror-image structure. ([#958](https://github.com/nathanohare/Chemweave/pull/958))
+- Canvas: Flip Horizontal keeps rotated captions (including Energy Diagram Y-axis labels) centered. ([#1019](https://github.com/nathanohare/Chemweave/pull/1019))
+- Canvas: an aryl iodine(III) or iodine(V) compound written as one label (PhICl2, PhIF2, PhIFCl, PhIO, PhIO2, PhI(OAc)2, PhI(OH)2, ArI(OAc)2), on its own or on a structure, now has its Cl, F, O or acetate groups on the iodine; before, they were put on the phenyl carbon, joined O to O, or left unbonded. ([#970](https://github.com/nathanohare/Chemweave/pull/970))
+- Canvas: an ICl2, IF2, I(OAc)2 or IO2 label on a structure now joins it by the iodine with both groups on the iodine, and ClO4, ClO3, BrO3, IO4 or IO3 on a structure joins it by one O, as OClO3 does; before, a Cl was left unbonded or the oxygens were joined in a chain. ([#970](https://github.com/nathanohare/Chemweave/pull/970))
+- Canvas: a pyrrole, indole, imidazole, purine or other ring drawn with aromatic bonds and no label on its N now shows the H on its pyrrole-type N, and on the N next to a C=O in guanine, xanthine or a pyridone; Show/Hide Explicit Hydrogens adds it. The pyridine-type N of pyridine, imidazole, pyrazole, triazoles, tetrazole, oxazole and thiazole still gets none, and a typed NH still wins. ([#970](https://github.com/nathanohare/Chemweave/pull/970))
+- Analysis: a pyrrole, imidazole, indole, guanine or other such ring drawn with aromatic bonds now gets its formula and mass, and a molfile written from it, or Kekulize, puts the NH on the same N the drawing shows; before, the chemistry engine couldn't read it. ([#970](https://github.com/nathanohare/Chemweave/pull/970))
+- Canvas: a halogen repeated in brackets after an atom, as in N(Cl)2 or PhI(Cl)2, now bonds each halogen to that atom instead of joining the halogens in a chain. ([#970](https://github.com/nathanohare/Chemweave/pull/970))
+- Canvas: Draw Next Intermediate keeps a circled charge its full size when its structure is turned to make the new bond. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Canvas: the curved-arrow checks count the electrons of a nitrogen in an aromatic ring right (one lone pair on a pyridine nitrogen, none on a pyridinium or pyridine N-oxide nitrogen), so arrows that would give it more than an octet are caught. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Canvas: a charged carbon in a cyclopentadienide or tropylium ring drawn with a circle keeps its hydrogen, and the curved-arrow checks count its electrons and those of tellurium in an aromatic ring right. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Canvas: the curved-arrow checks see that a hydrogen drawn on its own is H₂, so an arrow can't give it a second bond. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Canvas: a curved arrow from a lone pair starts just outside its dots whichever way round the lone pair was drawn. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Canvas: a lone pair drawn near a point of attachment or a multicenter point belongs to the atom next to it. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Canvas: a charge sign drawn beside a point of attachment belongs to the atom next to it, so Contract Label takes it away with the atom's charge. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Text read as chemistry: a charge written after a space or a ^ following a formula with brackets, such as B(C₆F₅)₄ −, is read. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Text read as chemistry: NaTFA and other trifluoroacetate salts are read as the salt (sodium trifluoroacetate), not as a plain formula. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Files: an RXN file with a negative count of reactants, products or agents, or missing a molecule it counts, is no longer read as a smaller reaction, whether opened or pasted. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Settings: the scheme previews follow the distances set for how far a starting material or product can be from its arrow. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Arrange Scheme: in a snake with only one step in a row, a tall structure stays clear of the conditions under the row above. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Arrange Scheme: an arrow down the page that was drawn backwards keeps its conditions on the side they were on. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Smart Schemes: Remove Loop takes out a loop that has no species of its own left (its one step back) instead of doing nothing, and keeps a caption another step still uses. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Schemes: a row of a wrapped scheme goes on from the row above when the step above names its product by another atom of the structure. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Smart Schemes: a species with no steps is no longer taken as a branching scheme's main route. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Smart Schemes: the + buttons on the steps two loops share sit on the curved arrows, not beside them. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Smart Schemes: clearing a scheme's own text size goes back to the scheme text size set in Settings, and the Results line to its own Results size. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Smart Schemes: a text size or line width of 0 in a scheme's format (typed, or from a saved file or the clipboard) is not used; the drawing style's is (for the line, the reaction-arrow width). ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+- Smart Schemes: clearing a step's conditions, or making them a placeholder, keeps a caption another step also uses. ([#978](https://github.com/nathanohare/Chemweave/pull/978))
+
+### Under the hood
+
+- the automatic checks on each proposed change run the app's tests in four parts of about equal length instead of two uneven halves, and time start-up beside the other speed checks, so they finish several minutes sooner. ([#1037](https://github.com/nathanohare/Chemweave/pull/1037))
 
 ## 0.1.340 (2026-12-04)
 
