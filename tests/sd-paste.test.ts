@@ -78,7 +78,7 @@ describe('pasting an SD file (coordinators #450)', () => {
       'M  V30 END ATOM', 'M  V30 BEGIN BOND', 'M  V30 1 1 1 2', 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END',
     ].slice(0, end).join('\n');
     const whole = `${v3('Methanol', 15)}\n$$$$\n`;
-    for (const end of [8, 12]) {
+    for (const end of [8, 10, 12]) {
       const text = `${v3('Truncated', end)}\n$$$$\n${whole}`;
       expect(readSdfMols(text).map((m) => m.name)).toEqual(['Methanol']);
     }

@@ -368,11 +368,12 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   const listOf = (v: string | undefined) => (v ? v.replace(/[()]/g, '').trim().split(/\s+/).slice(1) : []).map((id) => index.get(id) ?? -1).filter((k) => k >= 0);
   let block = '';
   let chiral = false;
+  let counted: number[] = [];
   for (const w of words) {
     if (w[0] === 'BEGIN') { block = w[1]; continue; }
     if (w[0] === 'END') { block = ''; continue; }
     // COUNTS na nb nsg n3d chiral
-    if (w[0] === 'COUNTS') { chiral = w[5] === '1'; continue; }
+    if (w[0] === 'COUNTS') { chiral = w[5] === '1'; counted = [parseInt(w[1], 10), parseInt(w[2], 10)]; continue; }
     if (block === 'COLLECTION') {
       // enhanced stereo (BIOVIA CTfile V3000 collections): MDLV30/STEABS, STERACn (and), STERELn (or)
       const m = /^MDLV30\/STE(ABS|RAC|REL)(\d*)$/.exec(w[0] ?? '');
@@ -418,6 +419,10 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   }
   // (a record cut short inside its atom or bond block, with no END ATOM or END BOND: no structure)
   if (block === 'ATOM' || block === 'BOND') return null;
+  // (or cut between its blocks: fewer atoms or bond lines than its COUNTS line says)
+  let bondLines = 0, blk = '';
+  for (const w of words) { if (w[0] === 'BEGIN' || w[0] === 'END') blk = w[0] === 'BEGIN' ? w[1] : ''; else if (blk === 'BOND') bondLines++; }
+  if (atoms.length < (counted[0] || 0) || bondLines < (counted[1] || 0)) return null;
   hFromValence(atoms, bonds, vals);
   const mol: FMol = { atoms, bonds, ...(name ? { name } : {}), ...(chiral ? { chiral } : {}), ...(ours && !chiral ? { absAsFlags: true } : {}) };
   // (stopped at the next record's $$$$, not an M  END: that line is the record's end, not skipped)
