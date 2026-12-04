@@ -10,7 +10,7 @@ import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
 import { cellHoldsContent } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
-import { Range, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
 import { isError, type Value, maxOf } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
@@ -548,9 +548,11 @@ export class SheetAnalysis {
     if (typeof r === 'string') return r;
     if (typeof target === 'string') return target;
     const h = r.cells.length, w = maxOf(r.cells.map((x) => x.length), 1);
+    if (h > MAX_ROWS || w > MAX_COLS) return 'The results won\'t fit on a sheet.';
     const go = () => this.place(r, target, label, chart);
     if ('sheet' in target) {
       const R: Range = { r1: target.at.row, c1: target.at.col, r2: target.at.row + h - 1, c2: target.at.col + w - 1 };
+      if (R.r1 < 0 || R.c1 < 0 || R.r2 >= MAX_ROWS || R.c2 >= MAX_COLS) return 'The results won\'t fit on the sheet here: choose an output range closer to A1.';
       const busy = target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
         return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })

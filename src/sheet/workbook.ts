@@ -563,10 +563,12 @@ export class Sheet {
   // ---------------------------------------------------------------- reading
 
   cell(row: number, col: number): Cell | undefined {
+    if (row < 0 || col < 0 || row >= MAX_ROWS || col >= MAX_COLS) return undefined;
     return this.cells.get(keyOf(row, col));
   }
 
   value(row: number, col: number): Value {
+    if (row < 0 || col < 0 || row >= MAX_ROWS || col >= MAX_COLS) return null;
     return this.values.get(keyOf(row, col)) ?? null;
   }
 
@@ -745,11 +747,14 @@ export class Sheet {
   /** Every cell in use within a range (keys), without visiting empty space. */
   keysIn(r: Range): number[] {
     const out: number[] = [];
-    const span = (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+    const r1 = Math.max(0, r.r1), c1 = Math.max(0, r.c1), r2 = Math.min(MAX_ROWS - 1, r.r2), c2 = Math.min(MAX_COLS - 1, r.c2);
+    if (r1 > r2 || c1 > c2) return out;
+    const bounded: Range = { r1, c1, r2, c2 };
+    const span = (r2 - r1 + 1) * (c2 - c1 + 1);
     if (span <= this.cells.size * 2) {
-      for (let row = r.r1; row <= r.r2; row++) for (let col = r.c1; col <= r.c2; col++) if (this.cells.has(keyOf(row, col))) out.push(keyOf(row, col));
+      for (let row = r1; row <= r2; row++) for (let col = c1; col <= c2; col++) if (this.cells.has(keyOf(row, col))) out.push(keyOf(row, col));
     } else {
-      for (const k of this.cells.keys()) if (inRange(r, rowOf(k), colOf(k))) out.push(k);
+      for (const k of this.cells.keys()) if (inRange(bounded, rowOf(k), colOf(k))) out.push(k);
     }
     return out;
   }
@@ -765,7 +770,7 @@ export class Sheet {
    */
   currentRegion(row: number, col: number): Range {
     const r: Range = { r1: row, c1: col, r2: row, c2: col };
-    const filled = (rr: number, cc: number) => rr >= 0 && cc >= 0 && (this.values.has(keyOf(rr, cc)) || !!this.cell(rr, cc)?.structure);
+    const filled = (rr: number, cc: number) => rr >= 0 && cc >= 0 && rr < MAX_ROWS && cc < MAX_COLS && (this.values.has(keyOf(rr, cc)) || !!this.cell(rr, cc)?.structure);
     // is anything filled on the line just outside one side (corners included)?
     const touches = (side: Side): boolean => {
       if (side === 'top' || side === 'bottom') {
@@ -823,6 +828,7 @@ export class Sheet {
 
   /** Replace a cell (undefined or an empty cell removes it). */
   setCell(row: number, col: number, cell: Cell | undefined): void {
+    if (row < 0 || col < 0 || row >= MAX_ROWS || col >= MAX_COLS) return;
     // an empty cell set to the plain look stays where it would otherwise take its column's or the Normal style
     const plain = !!cell?.style && (this.colStyles.has(col) || this.rowStyles.has(row) || !!this.wb.normalStyle || !!this.rangeStyleAt(row, col));
     const next = isBlankCell(cell) && !plain ? undefined : cell;
@@ -3366,12 +3372,17 @@ export class Workbook {
 
   /** A formula worked out in a cell of a sheet with arrays and blocks kept whole (the Function Arguments and Name Manager previews). */
   formulaArg(s: Sheet, formula: string, row: number, col: number): Arg {
+    return this.formulaArgAt(s, formula, { row, col }, row, col);
+  }
+
+  /** A formula written for cell `home`, worked out as if moved to (row, col) with arrays and blocks kept whole (list data validation). */
+  formulaArgAt(s: Sheet, formula: string, home: { row: number; col: number }, row: number, col: number): Arg {
     const tree = this.parse(formula.startsWith('=') ? formula : '=' + formula);
     if (tree instanceof CellError) return tree;
     try {
       const host = this.hostFor(s);
       host.home = { row, col };
-      return evaluateArg(tree, host);
+      return evaluateArg(row === home.row && col === home.col ? tree : shiftTree(tree, row - home.row, col - home.col), host);
     } catch (e) {
       return ERR.value(`This formula could not be calculated (${(e as Error).message})`);
     }
@@ -3382,7 +3393,7 @@ export class Workbook {
     return {
       formulaAt: (f, home, row, col) => this.formulaAt(s, f, home, row, col),
       sheetNamed: (name) => this.sheetNamed(name),
-      formulaArg: (f, home) => this.formulaArg(s, f, home.row, home.col),
+      formulaArg: (f, home, row = home.row, col = home.col) => this.formulaArgAt(s, f, home, row, col),
     };
   }
 
@@ -3591,7 +3602,8 @@ export class Workbook {
           if (fr && row >= fr.r1 && row <= fr.r2) return true;
         }
         const f = s.formulas.get(keyOf(row, col));
-        return !!f && /^=\s*(SUBTOTAL|AGGREGATE)\s*\(/i.test(f);
+        if (!f || !/\b(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(f)) return false;
+        return /(?:^|[^A-Za-z0-9_.])(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(f.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, ''));
       },
       name: (nm) => {
         const d = resolveName(this.liveNames(), nm, home);

@@ -1,0 +1,11 @@
+Fixed: Spreadsheet: Text to Columns, PivotTables, and Data Analysis tools no longer wrap past the last column (XFD) into the next row.
+Fixed: Spreadsheet: refreshing a query table keeps hand-added column headers accurate when columns shift position and renames real duplicates reliably.
+Fixed: Spreadsheet: Remove Duplicates and Advanced Filter distinguish case-sensitive ion, bracketed complex, and hydrate formulas such as CO+ vs Co+ and CoCl2·6H2O.
+Fixed: Spreadsheet: FORMULA, MW, EXACTMASS, and HRMS report an error on wildcard structures, HRMS rejects adducts that lose atoms the molecule lacks and propagates argument errors, ISOMZ rejects formulas with unsigned trailing numbers, and Hammett ΣF/ΣR ignores unsubstituted attachment sites alongside real groups.
+Fixed: Spreadsheet: typing a value with the same unit into an mM, L, or g column stores a number instead of text, and COUNTIF/SUMIF criteria no longer strip units from text.
+Fixed: Spreadsheet: list Data Validation with relative references or formulas such as =INDIRECT(A2) resolves per cell across multi-cell ranges.
+Fixed: Spreadsheet: formulas such as =TODAY()-A1 no longer receive a date format automatically, and DATE rejects out-of-range years instead of wrapping 0–99 into the 1900s.
+Fixed: Spreadsheet: SUBTOTAL respects hidden rows, nested subtotals inside larger formulas, and text in single-cell references; IFERROR catches non-finite intermediates such as EXP(1000); empty text in arithmetic gives #VALUE!; and ROUND/PERCENTRANK handle very large digit counts and tied ranks accurately.
+Fixed: Spreadsheet: very large numbers and formats with many decimal places format cleanly without throwing; exponential and power trendlines stay accurate for large x values such as dates; z-Test p-values and T.INV stay accurate far into the tail; and GRG Solver handles domain boundaries without falsely reporting an optimal solution.
+Fixed: Spreadsheet: lookup formulas spill and round-trip cleanly with dynamic arrays, @ wraps full operands such as array constants when saved, and renaming a defined name leaves LET and LAMBDA parameters alone.
+Fixed: Spreadsheet: PivotTables showing percentages of totals, binary XMATCH/VLOOKUP lookups, and sparklines over huge ranges run faster without hanging.

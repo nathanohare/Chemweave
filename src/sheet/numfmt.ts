@@ -300,6 +300,20 @@ function test(v: number, c: { op: string; value: number }): boolean {
   }
 }
 
+/** Integer and fractional digit strings of a non-negative number (avoiding toFixed's 1e+21 exponent output). */
+function fixedParts(r: number, decimals: number): [string, string] {
+  const d = Math.min(99, Math.max(0, decimals));
+  if (!Number.isFinite(r)) return [String(r), ''];
+  if (Math.abs(r) < 1e21) {
+    const [ip, fp = ''] = r.toFixed(d).split('.');
+    return [ip, fp];
+  }
+  const [m, eStr] = Math.abs(r).toPrecision(15).split('e');
+  const digits = m.replace('.', '');
+  const ip = digits + '0'.repeat(Math.max(0, Number(eStr) - (digits.length - 1)));
+  return [ip, '0'.repeat(d)];
+}
+
 /** A number in one section of a format: placeholders 0 # ?, decimal point, thousands commas, % and E+00. */
 function formatNumber(v: number, sec: Section): string {
   const code = sec.parts.filter((p) => p.k === 'code').map((p) => p.s).join('');
@@ -314,7 +328,7 @@ function formatNumber(v: number, sec: Section): string {
   const dot = mant.indexOf('.');
   const intCode = (dot < 0 ? mant : mant.slice(0, dot)).replace(/[^0#?,]/g, '');
   const fracRaw = dot < 0 ? '' : mant.slice(dot + 1).replace(/[^0#?,]/g, '');
-  const fracCode = fracRaw.replace(/,/g, '');
+  const fracCode = fracRaw.replace(/,/g, '').slice(0, 99);
   const intMin = (intCode.match(/0/g) ?? []).length;
   const group = /[0#?],[0#?]/.test(intCode);
   // commas right after the number's last digit placeholder divide it by 1000 each, before or after the
@@ -336,7 +350,8 @@ function formatNumber(v: number, sec: Section): string {
     }
   }
   const r = roundTo(x, fracCode.length);
-  let [ip, fp = ''] = r.toFixed(fracCode.length).split('.');
+  const [rawIp, rawFp] = fixedParts(r, fracCode.length);
+  let ip = rawIp, fp = rawFp;
   // optional decimals (#) drop trailing zeros; ? leaves a space instead
   if (fracCode) {
     const chars = fp.split('');
@@ -370,7 +385,7 @@ function formatNumber(v: number, sec: Section): string {
     intCounts.push(n);
   }
   if (intCounts.filter((n) => n > 0).length >= 2) {
-    let digits = r.toFixed(fracCode.length).split('.')[0];
+    let digits = rawIp;
     if (digits === '0') digits = '';
     const rest = num.slice(ip.length);
     const pieces: string[] = sec.parts.map(() => '');
@@ -423,7 +438,7 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 function formatDate(v: number, sec: Section): string {
   if (v < 0 || v >= 2958466) return '#'.repeat(10);
   // (rounded to the tenths, hundredths or thousandths of a second shown, else the millisecond, so they carry)
-  const k = Math.max(0, ...sec.parts.filter((p) => p.k === 'code').map((p) => (/\.(0+)/.exec(p.s)?.[1].length ?? 0)));
+  const k = Math.min(3, Math.max(0, ...sec.parts.filter((p) => p.k === 'code').map((p) => (/\.(0+)/.exec(p.s)?.[1].length ?? 0))));
   if (k) v = Math.round(v * 86400 * Math.pow(10, k)) / (86400 * Math.pow(10, k));
   const ms = Math.round(v * 86400000) % 1000;
   const secs = Math.round(v * 86400000) / 1000;
@@ -460,7 +475,7 @@ function formatDate(v: number, sec: Section): string {
       else if (/^\[s+\]$/.test(low)) out += String(Math.floor(secs));
       else if (low === 'am/pm') out += h < 12 ? (t[0] === 'a' ? 'am' : 'AM') : (t[0] === 'a' ? 'pm' : 'PM');
       else if (low === 'a/p') out += h < 12 ? 'A' : 'P';
-      else if (/^\.0+$/.test(low)) out += (ms / 1000).toFixed(low.length - 1).slice(1);
+      else if (/^\.0+$/.test(low)) out += (ms / 1000).toFixed(Math.min(low.length - 1, 99)).slice(1);
       else out += t;
     });
   });

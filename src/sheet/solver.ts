@@ -511,7 +511,7 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     const inner = bfgs(x, (y) => merit(ctr.eval(y)), p, ctr);
     x = inner.x;
     cur = ctr.eval(x);
-    if (!Number.isFinite(cur.f)) return { status: 'error', x, f: cur.f, g: cur.g, evaluations: ctr.evaluations };
+    if (!Number.isFinite(cur.f) || inner.error) return { status: 'error', x, f: cur.f, g: cur.g, evaluations: ctr.evaluations };
     const viol = violation(p, x, cur.g);
     // multipliers from the limits at the new point
     p.limits.forEach((l, i) => {
@@ -531,11 +531,12 @@ function grg(p: Problem, ctr: Counter): SolveResult {
 }
 
 /** Minimise a function inside bounds: BFGS steps, projected back inside, with a backtracking line search. */
-function bfgs(x0: number[], F: (x: number[]) => number, p: Problem, ctr: Counter): { x: number[]; converged: boolean } {
+function bfgs(x0: number[], F: (x: number[]) => number, p: Problem, ctr: Counter): { x: number[]; converged: boolean; error?: boolean } {
   const n = x0.length;
   const clamp = (x: number[]) => x.map((v, j) => Math.min(p.upper[j], Math.max(p.lower[j], v)));
   let x = clamp(x0);
   let fx = F(x);
+  if (!Number.isFinite(fx)) return { x, converged: false, error: true };
   const grad = (x: number[], fx: number) => x.map((v, j) => {
     const h = 1e-6 * Math.max(1, Math.abs(v));
     const up = Math.min(p.upper[j], v + h), dn = Math.max(p.lower[j], v - h);
@@ -544,9 +545,14 @@ function bfgs(x0: number[], F: (x: number[]) => number, p: Problem, ctr: Counter
     if (up - dn <= 0) return 0;
     if (up === v) return (fx - F(xd)) / (v - dn);
     if (dn === v) return (F(xu) - fx) / (up - v);
-    return (F(xu) - F(xd)) / (up - dn);
+    const fu = F(xu), fd = F(xd);
+    if (Number.isFinite(fu) && Number.isFinite(fd)) return (fu - fd) / (up - dn);
+    if (Number.isFinite(fu)) return (fu - fx) / (up - v);
+    if (Number.isFinite(fd)) return (fx - fd) / (v - dn);
+    return NaN;
   });
   let g = grad(x, fx);
+  if (!g.every(Number.isFinite)) return { x, converged: false, error: true };
   let H: number[][] = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
   const tol = p.convergence;
   for (let iter = 0; iter < 500; iter++) {
@@ -572,6 +578,7 @@ function bfgs(x0: number[], F: (x: number[]) => number, p: Problem, ctr: Counter
     }
     if (!(fn < fx)) return { x, converged: true };
     const gn = grad(xn, fn);
+    if (!gn.every(Number.isFinite)) return { x: xn, converged: false, error: true };
     const s = xn.map((v, j) => v - x[j]), y = gn.map((v, j) => v - g[j]);
     const sy = s.reduce((a, v, j) => a + v * y[j], 0);
     const rel = Math.abs(fn - fx) / Math.max(1, Math.abs(fx));

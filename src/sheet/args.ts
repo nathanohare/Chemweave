@@ -161,7 +161,8 @@ export function flat(a: Arg): Value[] {
 /** The numbers among the arguments, as SUM sees them: in blocks only numbers count; typed arguments are read as numbers. */
 export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
   const out: number[] = [];
-  for (const a of args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
     if (isBlock(a)) {
       for (const row of a.block) for (const v of row) {
         if (typeof v === 'number') out.push(v);
@@ -169,6 +170,7 @@ export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
       }
     } else {
       if (a === null) continue;
+      if (omitted(args, i)) { out.push(0); continue; }
       const x = toNumber(a);
       if (isError(x)) { if (!skipErrors) return x; continue; }
       out.push(x);
@@ -208,7 +210,7 @@ export function optBool(args: Arg[], i: number, dflt: boolean): boolean | CellEr
 }
 
 /** Argument i as a number. */
-export const numArg = (args: Arg[], i: number): number | CellError => toNumber(scalar(args[i]));
+export const numArg = (args: Arg[], i: number): number | CellError => (omitted(args, i) ? 0 : toNumber(scalar(args[i])));
 
 /** Argument i as text. */
 export const textArg = (args: Arg[], i: number): string | CellError => toText(scalar(args[i]));

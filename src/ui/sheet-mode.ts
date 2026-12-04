@@ -3149,10 +3149,15 @@ export class SheetMode {
       table.append(tr);
     };
     const num = (x: number, d: number) => x.toFixed(d);
-    add('FORMULA', m.formula);
-    add('MW', num(m.mw, 2));
-    add('EXACTMASS', num(m.exact, 4));
-    for (const a of ['[M+H]+', '[M+Na]+']) add('HRMS', num(propertyValue('HRMS', m, [a]) as number, 4), a);
+    if (!m.unknownAtoms && !m.smiles?.includes('*')) {
+      add('FORMULA', m.formula);
+      add('MW', num(m.mw, 2));
+      add('EXACTMASS', num(m.exact, 4));
+      for (const a of ['[M+H]+', '[M+Na]+']) {
+        const mz = propertyValue('HRMS', m, [a]);
+        if (typeof mz === 'number') add('HRMS', num(mz, 4), a);
+      }
+    }
     add('CLOGP', num(m.clogp, 2));
     add('TPSA', num(m.tpsa, 1));
     add('HBD', String(m.hbd));
