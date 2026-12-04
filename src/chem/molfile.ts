@@ -168,10 +168,20 @@ function atomFieldsV3000(atoms: MAtom[]): string | null {
 /** Text on one line, for a molfile's name line, an alias or a superatom's label: a line break in it would start a new line of the file. */
 const oneLine = (t: string) => t.replace(/[\r\n\t\f\v\u2028\u2029]+/g, ' ');
 
-/** The bonds (counted from 0) that join an S-group's atoms to the rest. */
-function crossingBonds(g: MSgroup, bonds: MBond[]): number[] {
+/** Each atom's bonds, as indices into `bonds` in order: for S-groups' bonds without going through every bond per group. */
+export function bondsByAtomIndex(bonds: readonly MBond[]): Map<number, number[]> {
+  const out = new Map<number, number[]>();
+  const put = (i: number, k: number) => { const l = out.get(i); if (l) l.push(k); else out.set(i, [k]); };
+  bonds.forEach((b, k) => { put(b.a, k); if (b.b !== b.a) put(b.b, k); });
+  return out;
+}
+
+/** The bonds (counted from 0) that join an S-group's atoms to the rest, in order (byAtom: bondsByAtomIndex of `bonds`). */
+function crossingBonds(g: MSgroup, bonds: MBond[], byAtom = bondsByAtomIndex(bonds)): number[] {
   const inG = new Set(g.atoms);
-  return bonds.flatMap((b, i) => (inG.has(b.a) !== inG.has(b.b) ? [i] : []));
+  const near = new Set<number>();
+  for (const i of inG) for (const k of byAtom.get(i) ?? []) near.add(k);
+  return [...near].sort((u, v) => u - v).filter((k) => inG.has(bonds[k].a) !== inG.has(bonds[k].b));
 }
 
 /**
@@ -180,9 +190,9 @@ function crossingBonds(g: MSgroup, bonds: MBond[]): number[] {
  * group is expanded or contracted), and an id counting from 1. Some programs need these to show the
  * group contracted (review F1-R14).
  */
-export function attachPoints(g: MSgroup, bonds: MBond[]): { atom: number; id: string }[] {
+export function attachPoints(g: MSgroup, bonds: MBond[], byAtom = bondsByAtomIndex(bonds)): { atom: number; id: string }[] {
   const inG = new Set(g.atoms);
-  return crossingBonds(g, bonds).map((k, j) => ({ atom: inG.has(bonds[k].a) ? bonds[k].a : bonds[k].b, id: String(j + 1) }));
+  return crossingBonds(g, bonds, byAtom).map((k, j) => ({ atom: inG.has(bonds[k].a) ? bonds[k].a : bonds[k].b, id: String(j + 1) }));
 }
 
 /**
@@ -217,9 +227,10 @@ export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {})
   }
   if (sgroups.length) {
     out.push('BEGIN SGROUP');
+    const byAtom = bondsByAtomIndex(bonds);
     sgroups.forEach((g, i) => {
-      const x = crossingBonds(g, bonds);
-      const sap = attachPoints(g, bonds).map((p) => ` SAP=(3 ${p.atom + 1} 0 ${p.id})`).join('');
+      const x = crossingBonds(g, bonds, byAtom);
+      const sap = attachPoints(g, bonds, byAtom).map((p) => ` SAP=(3 ${p.atom + 1} 0 ${p.id})`).join('');
       out.push(`${i + 1} SUP 0 ATOMS=(${g.atoms.length} ${g.atoms.map((k) => k + 1).join(' ')})${x.length ? ` XBONDS=(${x.length} ${x.map((k) => k + 1).join(' ')})` : ''} LABEL=${q(g.label)}${sap}`);
     });
     out.push('END SGROUP');
@@ -283,6 +294,7 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
     const part = sgroups.slice(k, k + 8);
     lines.push(`M  STY${i3(part.length)}` + part.map((_, j) => ` ${i3(k + j + 1)} SUP`).join(''));
   }
+  const byAtom = sgroups.length ? bondsByAtomIndex(bonds) : new Map<number, number[]>();
   sgroups.forEach((g, j) => {
     const s = i3(j + 1);
     const each = (tag: string, ids: number[]) => {
@@ -292,8 +304,8 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
       }
     };
     each('SAL', g.atoms);
-    each('SBL', crossingBonds(g, bonds));
-    const sap = attachPoints(g, bonds);
+    each('SBL', crossingBonds(g, bonds, byAtom));
+    const sap = attachPoints(g, bonds, byAtom);
     // M  SAP sssnn6 iii ooo cc: up to six points a line (attachment atom, leaving atom, id)
     for (let k = 0; k < sap.length; k += 6) {
       const part = sap.slice(k, k + 6);

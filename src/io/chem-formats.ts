@@ -184,11 +184,16 @@ function bondsByAtom(bonds: readonly FBond[]): Map<number, number[]> {
   return out;
 }
 
-/** The bonds touching any of these atoms, each once, in their order in `bonds` (byAtom from bondsByAtom). */
-function bondsAt(bonds: readonly FBond[], byAtom: Map<number, number[]>, ids: Iterable<number>): FBond[] {
+/** The indices of the bonds touching any of these atoms, each once, in order (byAtom from bondsByAtom). */
+function bondIndicesAt(byAtom: Map<number, number[]>, ids: Iterable<number>): number[] {
   const ks = new Set<number>();
   for (const i of ids) for (const k of byAtom.get(i) ?? []) ks.add(k);
-  return [...ks].sort((u, v) => u - v).map((k) => bonds[k]);
+  return [...ks].sort((u, v) => u - v);
+}
+
+/** The bonds touching any of these atoms, each once, in their order in `bonds` (byAtom from bondsByAtom). */
+function bondsAt(bonds: readonly FBond[], byAtom: Map<number, number[]>, ids: Iterable<number>): FBond[] {
+  return bondIndicesAt(byAtom, ids).map((k) => bonds[k]);
 }
 
 /** Hydrogens stated by molfile valences (V2000 vvv, V3000 VAL=): the valence less the bonds; 0 for "none" (V2000 15, V3000 -1, kept here as 0). */
@@ -466,9 +471,11 @@ function withSup(mol: FMol, groups: SupGroup[]): FMol {
   // (a one-atom group on a "*" atom is V3000's alias: the atom is that label)
   const alias = (g: SupGroup) => g.label && g.atoms.length === 1 && mol.atoms[g.atoms[0]]?.sym === '*';
   for (const g of groups) if (alias(g)) { const a = { ...mol.atoms[g.atoms[0]] }; aliasAtom(a, g.label); mol.atoms[g.atoms[0]] = a; }
+  // (each group's bonds found through its atoms', not by going through every bond per group)
+  const byAtom = bondsByAtom(mol.bonds);
   const sup = groups.filter((g) => g.label && g.atoms.length && !alias(g)).map((g) => {
     const inG = new Set(g.atoms);
-    const head = mol.bonds.find((b) => inG.has(b.a) !== inG.has(b.b));
+    const head = bondsAt(mol.bonds, byAtom, inG).find((b) => inG.has(b.a) !== inG.has(b.b));
     const h = head ? (inG.has(head.a) ? head.a : head.b) : g.atoms[0];
     return { atoms: [h, ...g.atoms.filter((k) => k !== h)], label: g.label };
   });
@@ -1738,12 +1745,14 @@ function ctabOf(mols: FMol[]): [MAtom[], MBond[], CtabExtra] {
   let chiral = false;
   for (const m of mols) {
     const o = atoms.length;
-    for (const a of m.atoms) {
+    // (each atom's bonds added up once for the molecule, not by going through every bond per atom)
+    const sums = bondSums(m.bonds);
+    for (const [i, a] of m.atoms.entries()) {
       const z = a.label ? undefined : elementNumber(a.sym);
       const rg = z === undefined ? /^R(\d+)$/.exec(a.sym) : null;
       const sym = z !== undefined ? a.sym : rg ? 'R#' : '*';
       // (hydrogens the drawing states, as the atom's valence: V2000 vvv, V3000 VAL=)
-      const val = a.hCount !== undefined && z !== undefined ? a.hCount + Math.round(bondSum(m.bonds, m.atoms.indexOf(a))) : undefined;
+      const val = a.hCount !== undefined && z !== undefined ? a.hCount + Math.round(sums.get(i) ?? 0) : undefined;
       atoms.push({
         sym, x: a.x, y: a.y, charge: a.charge ?? 0, iso: a.iso ?? 0, rad: a.rad ?? 0, map: a.map ?? 0, ...(val !== undefined ? { val } : {}),
         ...(rg ? { rg: +rg[1] } : z === undefined && a.sym !== '*' ? { alias: a.sym } : {}), ...(a.enh ? { enh: a.enh } : {}),
@@ -1865,10 +1874,14 @@ const att = (v: string | number) => String(v).replace(/&/g, '&amp;').replace(/</
 function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv: boolean): { xml: string; used: number } {
   const aid = (i: number) => `a${first + i}`;
   let extra = m.atoms.length;
+  // (each atom's bonds and bond orders worked out once, not by going through every bond per atom or group)
+  const byAtom = bondsByAtom(m.bonds);
+  const sums = bondSums(m.bonds);
+  const bondsOf = (i: number) => (byAtom.get(i) ?? []).map((k) => m.bonds[k]);
   // the abbreviations Marvin can show contracted: bonded to the rest at one atom at most
   const groups = mrv ? (m.sup ?? []).filter((g) => {
     const inG = new Set(g.atoms);
-    const crossing = m.bonds.filter((b) => inG.has(b.a) !== inG.has(b.b));
+    const crossing = bondsAt(m.bonds, byAtom, inG).filter((b) => inG.has(b.a) !== inG.has(b.b));
     if (crossing.length > 1) return false;
     return !crossing.length || (inG.has(crossing[0].a) ? crossing[0].a : crossing[0].b) === g.atoms[0];
   }) : [];
@@ -1885,10 +1898,10 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     const enh = a.enh ? (a.enh.type === 'abs' ? 'abs' : `${a.enh.type}${a.enh.group ?? 1}`) : '';
     // CML's hydrogenCount (plain CML; Marvin works its own out): the hydrogens on an element, drawn ones included
     // (left out next to an aromatic bond, where the count depends on the ring: pyrrole's NH)
-    const aromatic = m.bonds.some((b) => (b.a === i || b.b === i) && b.order === 1.5);
+    const aromatic = bondsOf(i).some((b) => b.order === 1.5);
     const hc = !mrv && z !== undefined && z !== 1 && hasImplicitH(z) && (a.hCount !== undefined || !aromatic)
-      ? (a.hCount ?? implicitHydrogens(z, bondSum(m.bonds, i), a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0))
-        + m.bonds.filter((b) => (b.a === i && m.atoms[b.b].sym === 'H') || (b.b === i && m.atoms[b.a].sym === 'H')).length
+      ? (a.hCount ?? implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0))
+        + bondsOf(i).filter((b) => (b.a === i && m.atoms[b.b].sym === 'H') || (b.b === i && m.atoms[b.a].sym === 'H')).length
       : undefined;
     const more = [
       a.charge ? ` formalCharge="${a.charge}"` : '',
@@ -1902,7 +1915,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
       r ? ` rgroupRef="${r[1]}"` : '',
       a.map && mrv ? ` mrvMap="${a.map}"` : '',
       // (hydrogens the drawing states, as Marvin's mrvValence: the atom's whole valence)
-      mrv && a.hCount !== undefined && z !== undefined ? ` mrvValence="${a.hCount + Math.round(bondSum(m.bonds, i))}"` : '',
+      mrv && a.hCount !== undefined && z !== undefined ? ` mrvValence="${a.hCount + Math.round(sums.get(i) ?? 0)}"` : '',
       z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && mrv ? ` mrvAlias="${att(a.sym)}"` : '',
       enh ? ` mrvStereoGroup="${enh}"` : '',
       attach,
@@ -1936,11 +1949,12 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
   }
   groups.forEach((g, k) => {
     const inG = new Set(g.atoms);
-    const bonded = m.bonds.some((b) => inG.has(b.a) !== inG.has(b.b));
+    const near = bondIndicesAt(byAtom, inG);
+    const bonded = near.some((k) => inG.has(m.bonds[k].a) !== inG.has(m.bonds[k].b));
     lines.push(`${indent}  <molecule molID="${id}_${k + 1}" id="sg${first}_${k + 1}" role="SuperatomSgroup" title="${att(g.label)}">`, `${indent}    <atomArray>`);
     g.atoms.forEach((i, j) => lines.push(atomXml(m.atoms[i], i, `${indent}      `, j === 0 && bonded ? ' sgroupAttachmentPoint="1"' : '')));
     lines.push(`${indent}    </atomArray>`);
-    const inner = m.bonds.map((b, i) => [b, i] as const).filter(([b]) => inG.has(b.a) && inG.has(b.b));
+    const inner = near.map((i) => [m.bonds[i], i] as const).filter(([b]) => inG.has(b.a) && inG.has(b.b));
     if (inner.length) lines.push(`${indent}    <bondArray>`, ...inner.map(([b, i]) => bondXml(b, i, `${indent}      `, aid(b.a), aid(b.b))), `${indent}    </bondArray>`);
     lines.push(`${indent}  </molecule>`);
   });
@@ -2038,6 +2052,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
   scene.mols.forEach((m, i) => {
     const key = `mol${i}`;
     nodes.push({ $ref: key });
+    const sums = bondSums(m.bonds);
     out[key] = {
       type: 'molecule',
       atoms: m.atoms.map((a, i) => {
@@ -2049,7 +2064,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
           ...(z === undefined ? { alias: a.sym } : {}),
           ...(a.charge ? { charge: a.charge } : {}), ...(a.iso ? { isotope: a.iso } : {}), ...(a.rad ? { radical: a.rad } : {}), ...(a.map ? { mapping: a.map } : {}),
           // (hydrogens the drawing states, as Ketcher's explicitValence: the atom's whole valence, 0 for none; -1 would be "not set")
-          ...(a.hCount !== undefined && z !== undefined ? { explicitValence: a.hCount + Math.round(bondSum(m.bonds, i)) } : {}),
+          ...(a.hCount !== undefined && z !== undefined ? { explicitValence: a.hCount + Math.round(sums.get(i) ?? 0) } : {}),
           ...(a.enh ? { stereoLabel: a.enh.type === 'abs' ? 'abs' : `${a.enh.type === 'and' ? '&' : 'or'}${a.enh.group ?? 1}` } : {}),
         };
       }),
