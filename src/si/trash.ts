@@ -14,7 +14,7 @@
 
 import { parsePyJson, dumpPyJson } from './pyjson';
 import { newId, safeFilename } from './ids';
-import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, valuesOf, type Json, type SiProject } from './project';
+import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiProject } from './project';
 import { editorData, findStep, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
 
@@ -277,7 +277,9 @@ const RESTORE: Record<string, Restore> = {
       await p.saveCompound(c);
       return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”.`;
     }
-    const def = fieldDef(fieldsOf(c).find((x) => x.key === key) ?? { key });
+    // (a field taken off the page on purpose comes back with its file, a custom one with its name and kind)
+    const entry = fieldsOf(c).find((x) => x.key === key) ?? removedFieldsOf(c).find((x) => x.key === key);
+    const def = fieldDef(entry ?? { key });
     if (!def || !def.subdir) throw new SiProjectError(`Files of this field can't be put back here. The file is still in the Trash folder (${folder}), to move back by hand.`);
     const values = valuesOf(c);
     const list = Array.isArray(values[key]) ? (values[key] as Json[]) : (values[key] = []) as Json[];
@@ -310,9 +312,10 @@ const RESTORE: Record<string, Restore> = {
       else if (names(e.info, 'companions').includes(was)) delete kept.original;   // (not put back beside it)
     }
     list.push({ ...kept, file: pick });
-    await p.saveCompound(c);
+    const back = !fieldKeys(c).includes(def.key);
+    if (back) await p.addField(c, entry ?? { key }); else await p.saveCompound(c);
     const left = stuck.length ? ` ${stuck.join(', ')} could not be put back beside it; ${stuck.length === 1 ? 'it is' : 'they are'} still in the Trash (${folder}), to move back by hand.` : '';
-    return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”.${left}`;
+    return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? `, with its ${def.label} field put back on the page` : ''}.${left}`;
   },
 
   async manuscript_file(p, _e, folder, item) {

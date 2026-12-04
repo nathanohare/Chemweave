@@ -11,6 +11,9 @@ import { compoundBlock, compoundTitle } from '../src/si/blocks';
 import { allWarnings } from '../src/si/checks';
 import { packMemory, unpackToMemory } from '../src/si/unpack-memory';
 import { duplicateCompound } from '../src/si/duplicate';
+import { nmrNuclei, projectScope } from '../src/si/dashboard';
+import { listTrash, restoreFromTrash } from '../src/si/trash';
+import { ALL_FIELDS } from '../src/si/fields';
 import { siDataOf } from '../src/si/manuscript';
 import { nmrConditions } from '../src/si/spectra';
 import { planField, readSi } from '../src/si/live-si';
@@ -227,6 +230,59 @@ describe('other paths respect a removed field', () => {
     expect(read).toContain('"removed_fields":["rf"]');
     const plan = planField(ctx, { compound: C0, field: 'rf', value: { value: '0.5' }, replace: true } as Json);
     expect(plan.said).toContain('removed from this page on purpose');
+  });
+});
+
+// (the low-impact readers the first version left: a general procedure's users, references' uses,
+// the Dashboard's split NMR columns, and a file restored from the Trash)
+describe('more readers leave a removed field out', () => {
+  it('a compound whose Experimental procedure is removed no longer uses its general procedure', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    const gp = (valuesOf(c).procedure as Json).gp as string;
+    expect(p.gpUsers(gp).map((x) => x.id)).toContain(C0);
+    await p.removeField(c, 'procedure');
+    expect(p.gpUsers(gp).map((x) => x.id)).not.toContain(C0);
+  });
+
+  it('references cited only in a removed field aren’t counted as cited by the compound', async () => {
+    const { p } = await openProject();
+    const c = p.compound(C0);
+    const refs = ((valuesOf(c).references as Json).refs as unknown[]).map(String);
+    const by = async (): Promise<boolean> => { const u = await p.referenceUses(); return refs.some((r) => u.get(r)?.compounds.includes(C0)); };
+    expect(await by()).toBe(true);
+    await p.removeField(c, 'references');
+    expect(await by()).toBe(false);
+  });
+
+  it('the Dashboard’s split NMR columns come only from NMR fields on the pages', async () => {
+    const { p } = await openProject();
+    const extra = (): string[] => nmrNuclei(projectScope(p)).filter((n) => n !== '1H' && n !== '13C');
+    const withExtra = p.compounds.filter((c) => fieldKeys(c).includes('nmr') && (valuesOf(c).nmr as Json[]).some((r) => !['1H', '13C'].includes(String(r.nucleus))));
+    expect(withExtra.length).toBeGreaterThan(0);
+    expect(extra().length).toBeGreaterThan(0);
+    for (const c of withExtra) await p.removeField(c, 'nmr');
+    expect(extra()).toEqual([]);
+  });
+
+  it('restoring a file of a removed field from the Trash puts the field back with it', async () => {
+    const { p, f } = await openProject();
+    const c = p.compound(C0);
+    const def = ALL_FIELDS.get('spectra')!;
+    const file = 'pasted 1H.svg';
+    f.files.set(`${c.folder}/${def.subdir}/${file}`, new TextEncoder().encode('<svg>spectrum</svg>'));
+    (valuesOf(c).spectra as Json[]).push({ file, type: '1H' });
+    await p.saveCompound(c);
+    await p.removeAttachment(c, def, file);
+    await p.removeField(c, 'spectra');
+    const entry = (await listTrash(p)).find((e) => e.kind === 'compound_file')!;
+    const said = await restoreFromTrash(p, entry.id);
+    await p.reload();
+    const back = p.compound(C0);
+    expect(fieldKeys(back)).toContain('spectra');
+    expect(removedFieldsOf(back)).toEqual([]);
+    expect((valuesOf(back).spectra as Json[]).some((i) => i.file === file)).toBe(true);
+    expect(String(said)).toContain('field put back');
   });
 });
 

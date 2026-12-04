@@ -119,14 +119,15 @@ const byOrder = (f: (x: string) => [number, string]) => (a: string, b: string): 
 
 export function nmrNuclei(scope: Scope): string[] {
   const found = new Set<string>(DEFAULT_NMR_NUCLEI);
-  for (const c of scope.compounds) for (const r of items(valuesOf(c).nmr)) { const n = partText(r.nucleus); if (n) found.add(n); }
+  // (a compound's reports only while its NMR field is on its page; its spectra likewise)
+  for (const c of scope.compounds) for (const r of fieldsOf(c).some((e) => e.key === 'nmr') ? items(valuesOf(c).nmr) : []) { const n = partText(r.nucleus); if (n) found.add(n); }
   return [...found].sort(byOrder(nucleusOrder));
 }
 
 export function spectrumTypes(scope: Scope): string[] {
   const order = SPECTRUM_TYPES as readonly string[];
   const found = new Set(nmrNuclei(scope).filter((n) => order.includes(n)));
-  for (const c of scope.compounds) for (const i of items(valuesOf(c).spectra)) { const t = partText(i.type); if (t) found.add(t); }
+  for (const c of scope.compounds) for (const i of fieldsOf(c).some((e) => e.key === 'spectra') ? items(valuesOf(c).spectra) : []) { const t = partText(i.type); if (t) found.add(t); }
   return [...found].sort(byOrder((t) => [order.includes(t) ? order.indexOf(t) : order.length, t]));
 }
 
