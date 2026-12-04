@@ -331,8 +331,11 @@ export function parseHrms(text: string): [Values, string, string] {
   const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
   if (c) {
     let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
+    // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
+    const bracketed = /\[\d+[A-Z]/.test(f);
     f = labelsFromSuperscripts(f);
-    if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && (/\d/.test(f.replace(/\[\d+/g, '[')) || /\[\d+[A-Z]/.test(f))) formula = f;
+    if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && (/\d/.test(f.replace(/\[\d+/g, '[')) || (bracketed && /[A-Z]/.test(f.replace(/\[\d+[A-Z][a-z]?\]/g, ''))))) formula = f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
   }
