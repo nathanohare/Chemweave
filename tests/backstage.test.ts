@@ -171,7 +171,7 @@ describe('the single-column File view sections (src/ui/file-view-pages.ts)', () 
     expect(name('copy-ai-guide')).toBe('Copy Guide for AI Assistants');
     // no explanation on a line of its own: it is in the tooltip, and the section's behind its "i"
     expect(pane.querySelector('.bs-item-sub')).toBeNull();
-    expect(menu.querySelector<HTMLButtonElement>('[data-cmd="report-problem"]')!.title).toBe('Something not working as it should');
+    expect(menu.querySelector<HTMLButtonElement>('[data-cmd="report-problem"]')!.title).toBe('Report a bug or unexpected behavior');
     expect(pane.querySelector('.bs-sec-title .info-icon')).not.toBeNull();
     // each command once: Send Feedback… in Help, Export Settings… in Settings
     const all = await Promise.all(['new', 'open', 'save', 'save-as', 'export', 'print', 'share', 'settings', 'help'].map((id) => render(id, 'drawing', { root: doc })));
