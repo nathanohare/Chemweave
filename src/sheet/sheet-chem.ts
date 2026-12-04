@@ -5,7 +5,8 @@
 // so its id stands for its drawing), by SMILES text, and by query for substructure searches.
 
 import type { Contents } from '../model';
-import { CellError, ERR } from './values';
+import type { ChemistryInputError } from '../chem/client';
+import { CellError, ChemistryEngineError, ERR } from './values';
 import type { MolProps } from './properties';
 import type { HammettResult } from '../chem/hammett-match';
 import type { ChemHost, Structure } from './workbook';
@@ -15,10 +16,10 @@ export interface ChemEngine {
   readonly ready: boolean;
   /** Why the engine failed to load or stopped for good (empty while it works or is loading, or restarts). */
   readonly error?: string;
-  props(mols: string[]): Promise<(MolProps | { error: string })[]>;
+  props(mols: string[]): Promise<(MolProps | ChemistryInputError)[]>;
   substructure(query: string, mols: string[]): Promise<{ results: (boolean | null)[]; error?: string }>;
   /** The Hammett groups at a core's marked positions in each molecule (SMILES). */
-  hammett?(core: string, mols: string[]): Promise<HammettResult[]>;
+  hammett?(core: string, mols: string[]): Promise<(HammettResult | ChemistryInputError)[]>;
 }
 
 type Answer = MolProps | CellError;
@@ -44,7 +45,7 @@ export class SheetChem implements ChemHost {
   private matches = new Map<string, Kept<boolean | null>>();
   /** Why the engine could not answer a substructure query, by query id. */
   private matchErrors = new Map<number, string>();
-  private hammetts = new Map<string, Kept<HammettResult>>();
+  private hammetts = new Map<string, Kept<HammettResult | CellError>>();
   /** Counts the rounds of answers: the sheets are worked out again after each. */
   private epoch = 0;
   /** Hammett questions not sent yet, by reference: the molecules asked about, by key. */
@@ -226,6 +227,10 @@ export class SheetChem implements ChemHost {
     return out;
   }
 
+  private engineFailure(code: string, reason: unknown): ChemistryEngineError {
+    return new ChemistryEngineError(code, this.failure() ?? `The chemistry engine failed: ${String(reason)}`);
+  }
+
   private async send(): Promise<void> {
     const props = [...this.wantProps.values()];
     const matches = [...this.wantMatch.values()];
@@ -244,8 +249,11 @@ export class SheetChem implements ChemHost {
         props.forEach((p, i) => { const input = got[i]; if (input !== null) { asked.push(p); inputs.push(input); } });
         if (inputs.length) {
           jobs.push(this.engine.props(inputs).then(
-            (res) => res.forEach((r, i) => asked[i].store('error' in r ? ERR.value(r.error) : r)),
-            (e) => asked.forEach((p) => p.store(ERR.value(`The chemistry engine failed: ${String(e)}`))),
+            (res) => res.forEach((r, i) => {
+              if ('error' in r) asked[i].store(r.engineFailed ? new ChemistryEngineError('#VALUE!', r.error) : ERR.value(r.error));
+              else asked[i].store(r);
+            }),
+            (e) => asked.forEach((p) => p.store(this.engineFailure('#VALUE!', e))),
           ));
         }
       }
@@ -288,10 +296,12 @@ export class SheetChem implements ChemHost {
         const got = await this.inputs(all, ([, input]) => input());
         all.forEach(([id], i) => { const text = got[i]; if (text !== null) { ids.push(id); inputs.push(text); } });
         if (!inputs.length) continue;
-        const keep = (i: number, r: HammettResult) => this.keep(this.hammetts, `${ref}\n${ids[i]}`, r);
+        const keep = (i: number, r: HammettResult | CellError) => this.keep(this.hammetts, `${ref}\n${ids[i]}`, r);
         jobs.push(this.engine.hammett!(ref, inputs).then(
-          (res) => res.forEach((r, i) => keep(i, r)),
-          (e) => ids.forEach((_, i) => keep(i, { error: `The chemistry engine failed: ${String(e)}` })),
+          (res) => res.forEach((r, i) => {
+            keep(i, 'engineFailed' in r && r.engineFailed ? new ChemistryEngineError('#N/A', r.error) : r);
+          }),
+          (e) => ids.forEach((_, i) => keep(i, this.engineFailure('#N/A', e))),
         ));
       }
       await Promise.all(jobs);

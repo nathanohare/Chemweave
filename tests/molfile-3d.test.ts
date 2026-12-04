@@ -80,6 +80,8 @@ describe('telling a 3-D molfile', () => {
       `M  V30 1 C 0 0 0 0`, `M  V30 2 O 1.3 0 ${z} 0`, 'M  V30 END ATOM', 'M  V30 BEGIN BOND', 'M  V30 1 1 1 2', 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END', ''].join('\n');
     expect(is3D(v3(0.9))).toBe(true);
     expect(is3D(v3(0))).toBe(false);
+    // Methanol (PubChem CID 887) embedded in an SD data field (BIOVIA CTfile Formats).
+    expect(is3D(v3(0) + '>  <Example>\n' + v3(0.9) + '\n$$$$\n')).toBe(false);
   });
 });
 
@@ -163,6 +165,15 @@ describe('SD files', () => {
     expect(is3D(recs[0])).toBe(false);
     expect(recs[1]).toBe(flat + '>  <ID>\nA-2\n\n$$$$\n');
     expect(recs[2]).toContain('M  END in a title');
+  });
+  it('lays out a complete SD record whose data field contains an S-group line', async () => {
+    // L-alanine: PubChem CID 5950, isomeric SMILES C[C@@H](C(=O)O)N.
+    const molblock = alanine(1).replace(/\n/g, '\r\n');
+    const tail = '>  <Example>\r\nM  STY  1   1 SUP\r\n\r\n$$$$\r\n';
+    const got = await flatten3D(molblock + tail, engine);
+    expect(got).toMatchObject({ flattened: true, failed: false });
+    expect(got.molblock.endsWith(tail)).toBe(true);
+    expect(drawnSmiles(got.molblock)).toBe(canon('C[C@@H](C(=O)O)N'));
   });
   it('opened as a sheet: the 3-D record is drawn with its configuration, and kept as the file had it', async () => {
     const deps = { settled: async () => {}, flattenMolfile: (m: string) => flatten3D(m, engine) } as unknown as Parameters<typeof readSheetFile>[2];
