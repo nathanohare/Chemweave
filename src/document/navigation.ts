@@ -88,7 +88,9 @@ export function moveHeading(t: DocText, from: number, to: number): { t: DocText;
   const brk = (p: number): TextRun => {
     if (breaks[p]) return breaks[p];
     const b = body(p);
-    return { ...(b.length ? rt.styleOf(b[b.length - 1]) : {}), text: '\n' };
+    const look = b.length ? rt.styleOf(b[b.length - 1]) : {};
+    const { obj: _o, rev: _r, fmt: _f, cmt: _c, link: _l, ...plain } = look;
+    return { ...plain, text: '\n' };
   };
   const order: number[] = [];
   for (let p = 0; p < n; p++) {
@@ -139,11 +141,13 @@ export function searchDocument(t: DocText, query: string, opts: FindOptions = {}
   const keyed: { key: number; sub: number; hit: NavHit }[] = [];
   for (const [a, b] of withoutDeleted(t.runs, findAll(text, query, opts))) keyed.push({ key: a, sub: 0, hit: { start: a, end: b, ...snip(text, a, b) } });
   // a cell's finds come where its table is in the text (a table in a cell, where the outer one is)
-  const placeOf = (id: number): number => {
+  const placeOf = (id: number, seen = new Set<number>()): number => {
     const at = offs.get(id);
     if (at !== undefined) return at;
+    if (seen.has(id)) return Infinity;
+    seen.add(id);
     const holder = cellHolding(t, id);
-    return holder ? placeOf(holder.id) : Infinity;
+    return holder ? placeOf(holder.id, seen) : Infinity;
   };
   let sub = 0;
   for (const [k, o] of Object.entries(t.objects)) {

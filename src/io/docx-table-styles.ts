@@ -10,7 +10,10 @@ import { twips } from './docx-base';
 import { coveringCell } from '../table';
 import { DEFAULT_LOOK, PART_ORDER, resolveTable, type PartName, type StyleEdge, type StylePart, type TableStyleDef } from '../document/table-styles';
 
-const hex6 = (c: string) => (c.startsWith('#') ? c.slice(1) : c).slice(0, 6).toUpperCase();
+const hex6 = (c: string): string => {
+  const s = c.startsWith('#') ? c.slice(1) : c;
+  return /^[0-9a-f]{6}$/i.test(s) ? s.toUpperCase() : /^[0-9a-f]{3}$/i.test(s) ? `${s[0]}${s[0]}${s[1]}${s[1]}${s[2]}${s[2]}`.toUpperCase() : '000000';
+};
 const EDGE_ORDER: StyleEdge[] = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'];
 const WORD_LINE: Record<BorderLine['style'], string> = { none: 'nil', single: 'single', double: 'double', dotted: 'dotted', dashed: 'dashed' };
 

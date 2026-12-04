@@ -16,7 +16,7 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import { innerObjects, nextObjectId, type DocObject, type DocText } from './document';
-import { changesIn, decide, parseRev, revText, revisionDate } from './revisions';
+import { changesIn, countChanges, decideEverywhere, parseRev, revText, revisionDate } from './revisions';
 import { findDuplicate, newRefId, normaliseDoi, type Reference } from './references';
 
 export type CompareLevel = 'word' | 'char';
@@ -81,7 +81,7 @@ function objectKeys(t: DocText): Map<number, string> {
     if (!o || open.has(id)) return '';
     open.add(id);
     const plain = o.kind === 'cite' ? { kind: 'cite', refs: o.refs.map((r) => refs.get(r) ?? r) } : o;
-    const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'cmt' ? undefined : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}` : v));
+    const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'fmt' || name === 'cmt' ? undefined : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}` : v));
     open.delete(id);
     // (a long key, a table holding pictures with their data, is stood for by its hash: the keys are compared again and again)
     const short = key.length > 120 ? `#${hashOf(key)}` : key;
@@ -213,8 +213,8 @@ function tidy(ops: Op[]): Op[] {
   return out;
 }
 
-/** The text with every change accepted (main text only: what Compare compares). */
-const acceptedText = (t: DocText): DocText => (t.runs.some((r) => r.rev) ? decide(t, true) : t);
+/** The document with every tracked change (insertions, deletions and formatting) accepted. */
+const acceptedText = (t: DocText): DocText => (countChanges(t) ? decideEverywhere(t, true) : t);
 
 /**
  * The result's references: the base document's, then those only the other one has (with a new

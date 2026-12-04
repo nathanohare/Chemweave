@@ -52,6 +52,18 @@ const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(l
 const LINK = /^(https?|ftp|mailto|file):/i;
 /** Any other scheme (javascript:, data:...): not a link here. A drive letter (C:\, C:/) is a path. */
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i, DRIVE = /^[a-z]:[\\/]/i;
+const HEX6 = /^#?[0-9a-f]{6}$/i;
+
+/** Whether a link address is safe to keep (web, mail, file path, or, when allowed, an in-document `#place`). */
+export function allowedLink(link: string, allowAnchor = false): boolean {
+  if (!isStr(link)) return false;
+  // (read as a browser reads an address: spaces and control characters at its ends, and tabs and
+  // line breaks anywhere in it, don't count, so " javascript:" or "java\tscript:" is that scheme)
+  // eslint-disable-next-line no-control-regex
+  const l = link.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
+  const place = l.startsWith('#');
+  return place ? allowAnchor : LINK.test(l) || DRIVE.test(l) || !SCHEME.test(l);
+}
 
 /** Copy the keys of `v` among `keys` that are set into `out`, each made by `make` (undefined: the wrong kind, and the copy is not used). */
 function take(v: Record<string, unknown>, out: Record<string, unknown>, keys: readonly string[], make: (x: unknown, k: string) => unknown): boolean {
@@ -89,12 +101,7 @@ function runLook(v: Record<string, unknown>, from: OwnFrom): Record<string, unkn
   // or, from a document's own clipboard, to a place in the document
   if (v.link != null) {
     if (!isStr(v.link)) return null;
-    // (read as a browser reads an address: spaces and control characters at its ends, and tabs and
-    // line breaks anywhere in it, don't count, so " javascript:" or "java\tscript:" is that scheme)
-    // eslint-disable-next-line no-control-regex
-    const l = v.link.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
-    const place = l.startsWith('#');
-    if (place ? from === 'own' : LINK.test(l) || DRIVE.test(l) || !SCHEME.test(l)) out.link = v.link;
+    if (allowedLink(v.link, from === 'own')) out.link = v.link;
   }
   return out;
 }
@@ -126,7 +133,7 @@ function ownRun(v: unknown, from: OwnFrom): TextRun | null {
 }
 
 const borderLine = (x: Record<string, unknown>) => {
-  if (!isEnum(x.style, ['none', 'single', 'double', 'dotted', 'dashed']) || !isNum(x.w) || !isStr(x.color) || (x.word != null && !isStr(x.word))) return null;
+  if (!isEnum(x.style, ['none', 'single', 'double', 'dotted', 'dashed']) || !isNum(x.w) || !isStr(x.color) || !HEX6.test(x.color) || (x.word != null && !isStr(x.word))) return null;
   return { style: x.style, w: clamp(x.w, [0, 1000]), color: x.color, ...(x.word != null ? { word: x.word } : {}) };
 };
 

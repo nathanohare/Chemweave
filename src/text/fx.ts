@@ -20,9 +20,10 @@ export const OUTLINE_W = 0.75;
  * the text size, which the shadow's offset and blur follow. Returns how to put one piece of text.
  */
 export function withFx(ctx: CanvasRenderingContext2D, fx: TextFx, size: number): (text: string, x: number, y: number) => void {
+  const nativeShadow = 'shadowColor' in (ctx as object);
   if (fx.transparency) ctx.globalAlpha *= Math.max(0, 1 - fx.transparency);
   if (fx.noKern && 'fontKerning' in ctx) ctx.fontKerning = 'none';
-  if (fx.shadow && 'shadowColor' in ctx) {
+  if (fx.shadow && nativeShadow) {
     // shadows are in screen pixels, whatever the zoom: scale them by the canvas's own
     const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
     const k = m ? Math.hypot(m.a, m.b) || 1 : 1;
@@ -38,7 +39,7 @@ export function withFx(ctx: CanvasRenderingContext2D, fx: TextFx, size: number):
   }
   // (where shadows can't be drawn, as in a picture for a PDF: a grey copy below and to the right, as
   // 40 % black on white looks, opaque so that PDF, EPS and EMF, whose text takes no transparency, draw it so)
-  const copy = !!fx.shadow && !('shadowColor' in (ctx as object));
+  const copy = !!fx.shadow && !nativeShadow;
   return (text, x, y) => {
     if (copy) {
       const was = ctx.fillStyle;
@@ -50,10 +51,11 @@ export function withFx(ctx: CanvasRenderingContext2D, fx: TextFx, size: number):
     if (stroke) {
       // the fill's shadow is enough: the outline doesn't cast another
       // (and the next piece, drawn with the same settings, casts its own shadow again)
-      const was = ctx.shadowColor;
-      if (fx.shadow && !fx.noFill) ctx.shadowColor = 'transparent';
+      const mute = !!fx.shadow && !fx.noFill && nativeShadow;
+      const was = mute ? ctx.shadowColor : '';
+      if (mute) ctx.shadowColor = 'transparent';
       ctx.strokeText(text, x, y);
-      if (fx.shadow && !fx.noFill) ctx.shadowColor = was;
+      if (mute) ctx.shadowColor = was;
     }
   };
 }

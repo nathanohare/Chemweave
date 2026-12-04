@@ -48,10 +48,13 @@ export function allHf(t: Pick<DocText, 'hf'> & Partial<Pick<DocText, 'paras'>>):
 /** The objects (pictures, tables, fields) the headers and footers hold. */
 export function hfObjectIds(hfs: (HeaderFooter | undefined)[], objects: Record<number, DocObject>): number[] {
   const out: number[] = [];
+  const seen = new Set<number>();
   const add = (runs: TextRun[]) => {
     for (const r of runs) {
       if (r.obj === undefined) continue;
       out.push(r.obj);
+      if (seen.has(r.obj)) continue;
+      seen.add(r.obj);
       const o = objects[r.obj];
       if (o?.kind === 'table') for (const row of o.table.rows) for (const c of row) add(c.runs);
     }
@@ -107,7 +110,8 @@ export function insertInZone(body: HfBody, zone: number, run: TextRun): HfBody {
   const tabs = [...text.slice(0, end)].filter((c) => c === '\t').length;
   if (tabs < zone) {
     const look = runs.length ? rt.styleOf(runs[runs.length - 1]) : {};
-    runs = [...rt.sliceRuns(runs, 0, end), { ...look, text: '\t'.repeat(zone - tabs) }, ...rt.sliceRuns(runs, end, text.length)];
+    const { obj: _o, rev: _r, fmt: _f, cmt: _c, link: _l, ...plain } = look;
+    runs = [...rt.sliceRuns(runs, 0, end), { ...plain, text: '\t'.repeat(zone - tabs) }, ...rt.sliceRuns(runs, end, text.length)];
     text = rt.plainText(runs);
   }
   let at = 0;

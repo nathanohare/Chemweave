@@ -317,10 +317,11 @@ export class TextEditing {
     this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line');
     if (this.t === before) return;
     // the new line carries on the paragraph (or list item) above after Shift+Enter, and not after Enter
+    const next = paraAt(this.text, this.focus);
     const carry = soft && line;
-    if ((soft && ps.list) || !!this.t.paras[p + 1]?.soft !== carry) {
+    if ((soft && ps.list) || !!this.t.paras[next]?.soft !== carry) {
       const paras = this.t.paras.slice();
-      paras[p + 1] = cleanPara({ ...paras[p + 1], cont: soft && ps.list ? true : paras[p + 1]?.cont, soft: carry || undefined });
+      paras[next] = cleanPara({ ...paras[next], cont: soft && ps.list ? true : paras[next]?.cont, soft: carry || undefined });
       this.t = { ...this.t, paras };
       this.lay = null;
       this.onChange('text');
