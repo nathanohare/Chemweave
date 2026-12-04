@@ -8,9 +8,9 @@
 
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, type HighlightStyle, type MorphStep } from '../model';
+import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
 import { interpretArrow, isStepArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
-import { SYMBOLS } from '../chem/elements';
+import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
@@ -1161,7 +1161,9 @@ class CdxmlWriter {
       n.setAttribute('GenericNickname', label);
       return;
     }
-    const g = labelGraph(label);
+    const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
+      .filter((b) => !outsideValence(b)).map((b) => b.order));
+    const g = labelGraph(label, ext);
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
     const heavy = g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el');
     if (heavy) {
