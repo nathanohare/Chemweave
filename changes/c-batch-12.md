@@ -1,0 +1,1 @@
+Under the hood: Chemistry: the molfile readers for generic atoms, NMR heavy atoms, axial chirality, label expansion and stereo labels read only the atom and bond lines a file has, however many its counts line claims, and stereo labels find a V3000 bond's atoms by their IDs, which may skip numbers.

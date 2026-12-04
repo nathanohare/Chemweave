@@ -10,6 +10,7 @@ import { SYMBOLS, elementNumber, implicitHydrogens, negativeChargeSite, valenceO
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto } from './templates';
 import { ligandByAbbr } from './ligands';
+import { v2000Lines } from './engine-guard';
 
 /** Ligand abbreviations with a template, by the label written on the drawing. */
 // (no prototype: a label such as "constructor" names no template)
@@ -211,17 +212,16 @@ interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?
 
 function readMolblock(mb: string): RawMol {
   const lines = mb.split(/\r?\n/);
-  const na = parseInt(lines[3].slice(0, 3), 10), nb = parseInt(lines[3].slice(3, 6), 10);
+  // (only the atom and bond lines the file has, however many its counts line claims)
+  const table = v2000Lines(lines) ?? { atoms: [], bonds: [] };
   const atoms: RawMol['atoms'] = [];
-  for (let i = 0; i < na; i++) {
-    const l = lines[4 + i];
+  for (const l of table.atoms) {
     const sym = l.slice(31, 34).trim();
     // (D and T, which some molfiles write for deuterium and tritium, are hydrogen with a mass)
     atoms.push({ x: parseFloat(l.slice(0, 10)), y: -parseFloat(l.slice(10, 20)), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: 0, ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : {}) });
   }
   const bonds: RawMol['bonds'] = [];
-  for (let i = 0; i < nb; i++) {
-    const l = lines[4 + na + i];
+  for (const l of table.bonds) {
     bonds.push([parseInt(l.slice(0, 3), 10) - 1, parseInt(l.slice(3, 6), 10) - 1, parseInt(l.slice(6, 9), 10)]);
   }
   // charges and isotopes (CTfile format: M  CHG and M  ISO, each a count then atom–value pairs)

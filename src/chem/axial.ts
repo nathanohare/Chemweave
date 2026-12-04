@@ -20,6 +20,7 @@
 // (double-bond geometry and stereo descriptors inside the groups) are not applied.
 
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { v2000Lines } from './engine-guard';
 
 export type AxialLabel = 'Ra' | 'Sa';
 
@@ -32,20 +33,19 @@ export interface Mol { atoms: MAtom[]; bonds: MBond[]; nbrs: Nb[][] }
 /** Reads the atoms, bonds, charges and isotopes of a V2000 molfile. */
 export function readMol(molblock: string): Mol | null {
   const lines = molblock.split(/\r?\n/);
-  const na = parseInt(lines[3]?.slice(0, 3) ?? '', 10), nb = parseInt(lines[3]?.slice(3, 6) ?? '', 10);
-  if (!(na >= 0) || !(nb >= 0) || lines[3].includes('V3000')) return null;
+  // (only the atom and bond lines the file has, however many its counts line claims)
+  const table = v2000Lines(lines);
+  if (!table) return null;
   const atoms: MAtom[] = [];
-  for (let k = 0; k < na; k++) {
-    const l = lines[4 + k] ?? '';
+  for (const l of table.atoms) {
     const sym = l.slice(31, 34).trim();
     atoms.push({ z: sym === '*' || sym === 'R' || sym === 'A' ? 0 : elementNumber(sym) ?? 0, x: parseFloat(l.slice(0, 10)), y: parseFloat(l.slice(10, 20)), charge: 0, iso: sym === 'D' ? 2 : sym === 'T' ? 3 : 0, h: 0 });
   }
   const bonds: MBond[] = [];
-  for (let k = 0; k < nb; k++) {
-    const l = lines[4 + na + k] ?? '';
+  for (const l of table.bonds) {
     bonds.push({ a: parseInt(l.slice(0, 3), 10) - 1, b: parseInt(l.slice(3, 6), 10) - 1, order: parseInt(l.slice(6, 9), 10), stereo: parseInt(l.slice(9, 12), 10) || 0 });
   }
-  for (const l of lines.slice(4 + na + nb)) {
+  for (const l of lines.slice(4 + table.atoms.length + table.bonds.length)) {
     const m = /^M {2}(CHG|ISO)/.exec(l);
     if (!m) continue;
     const n = parseInt(l.slice(6, 9), 10);

@@ -160,6 +160,31 @@ export function joinV3000(lines: string[]): string[] {
 
 const V2000_BOND = /^[ \d]{2}\d[ \d]{2}\d/;
 
+/**
+ * The atom and bond lines of a V2000 molfile (split into lines); null for a V3000 file or a counts
+ * line that isn't numbers. The atoms are as many as the counts line says, but no more than the file
+ * has lines before "M  END" (a count can say 1e8 in three columns). The atom lines' contents aren't
+ * checked: the engine reads lines whose coordinates are oddly written (a blank field, a wider
+ * number), and a reader bounding its work by them counts too many rather than too few. The bonds
+ * start after those atoms, as many as the counts line says, and stop at the first line that doesn't
+ * start with two atom numbers.
+ */
+export function v2000Lines(lines: readonly string[]): { atoms: string[]; bonds: string[] } | null {
+  const counts = lines[3] ?? '';
+  if (/V3000/.test(counts)) return null;
+  const stated = Number(counts.slice(0, 3)), m = Number(counts.slice(3, 6));
+  if (!Number.isFinite(stated) || !Number.isFinite(m)) return null;
+  let n = 0;
+  while (n < stated && 4 + n < lines.length && !lines[4 + n].startsWith('M  END')) n++;
+  const bonds: string[] = [];
+  for (let k = 0; k < m; k++) {
+    const l = lines[4 + n + k] ?? '';
+    if (!V2000_BOND.test(l)) break;
+    bonds.push(l);
+  }
+  return { atoms: lines.slice(4, 4 + n), bonds };
+}
+
 /** A structure's atoms (0…n−1) and bonds, enough to bound the engine's walk. */
 export interface Graph { n: number; edges: [number, number][] }
 
@@ -195,21 +220,10 @@ export function molfileGraph(text: string): Graph | null {
     }
     return { n, edges };
   }
-  const stated = Number(counts.slice(0, 3)), m = Number(counts.slice(3, 6));
-  if (!Number.isFinite(stated) || !Number.isFinite(m)) return null;
-  // the atoms the counts line says, but only as many lines as the file has before "M  END" (a
-  // count can say 1e8 in three columns). The atom lines' contents aren't checked: the engine reads
-  // lines whose coordinates are oddly written (a blank field, a wider number), and counting too
-  // many atoms only makes the guard more careful, never less. The bonds start after the stated
-  // atoms, and a bond line starts with two atom numbers.
-  let n = 0;
-  while (n < stated && 4 + n < lines.length && !lines[4 + n].startsWith('M  END')) n++;
-  const edges: [number, number][] = [];
-  for (let k = 0; k < m; k++) {
-    const l = lines[4 + n + k] ?? '';
-    if (!V2000_BOND.test(l)) break;
-    edges.push([Number(l.slice(0, 3)) - 1, Number(l.slice(3, 6)) - 1]);
-  }
+  const table = v2000Lines(lines);
+  if (!table) return null;
+  const n = table.atoms.length;
+  const edges = table.bonds.map((l): [number, number] => [Number(l.slice(0, 3)) - 1, Number(l.slice(3, 6)) - 1]);
   return { n, edges };
 }
 
