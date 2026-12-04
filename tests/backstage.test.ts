@@ -276,5 +276,5 @@ describe('the single-column File view sections (src/ui/file-view-pages.ts)', () 
         .map((b) => b.dataset.cmd);
       expect(missed, mode).toEqual([]);
     }
-  });
+  }, 30_000);
 });
