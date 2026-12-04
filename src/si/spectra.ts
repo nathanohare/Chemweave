@@ -207,7 +207,9 @@ const isLetter = (c: string): boolean => (c >= 'a' && c <= 'z') || (c >= 'A' && 
 const isLower = (c: string): boolean => c >= 'a' && c <= 'z';
 
 /** Two-letter words a file name puts right before a nucleus (written in capitals or small letters, not "Si", silicon). */
-const PREFIX_WORDS = new Set(['SI', 'si']);
+const PREFIX_WORDS = new Set(['SI', 'si', 'ESI', 'esi', 'Fig', 'fig', 'FIG']);
+/** A prefix word and separators just before a number ("batch_SI_13c", "ESI-2h", "Fig 3a"), on its own: not run on from a letter or digit (a combining accent or a letter outside the Basic Multilingual Plane too). */
+const PREFIX_THEN_GAP = /(?:^|[^\p{L}\p{N}\p{M}])(?:SI|si|ESI|esi|Fig|fig|FIG)[\s_-]+$/u;
 
 /**
  * The NMR nuclei a spectrum's file name names, the one it is most likely a spectrum of first:
@@ -236,7 +238,8 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
     // (the letters before: a separator, a brace, a compound's letter after its number ("3a13C") or a word ("NMR13C"); not an element in a formula)
     const before = i > 0 ? stem[i - 1] : '';
     // (where the name starts, for a compound's number: the stem's start, or right after an "SI" word: "SI13c_1H", "batch_SI13c_1H")
-    let start = i === 0;
+    // (or after separators alone, "_13c_1H", or a prefix word and separators, "SI_13c_1H", "batch_ESI-13c_1H")
+    let start = i === 0 || /^[\s_-]+$/.test(stem.slice(0, i)) || PREFIX_THEN_GAP.test(stem.slice(0, i));
     // (after a formula's last element, "CHCO2H": its count, never a hydrogen nucleus; after a word, COSY13C or POCl31P, a nucleus)
     let afterFormula = false;
     if (isLetter(before)) {
@@ -246,7 +249,7 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
       // ("SI", Supporting Information, is a word too, though it also reads as S and I: "SI13C"; only on its
       // own, at the start or after a separator, not run on from a formula: "C6H5SI13C", "Me3si13C")
       // (any letter or digit before it, a subscript one too, "C₆H₅SI13C", is a formula's)
-      const prefix = PREFIX_WORDS.has(run) && (k === 0 || !/[\p{L}\p{N}]/u.test(stem[k - 1]));
+      const prefix = PREFIX_WORDS.has(run) && (k === 0 || !/[\p{L}\p{N}\p{M}]$/u.test(stem.slice(0, k)));
       afterFormula = !prefix && /^(?:[A-Z][a-z]?)+$/.test(run) && [...run.matchAll(/[A-Z][a-z]?/g)].every((e) => ELEMENT_SYMBOLS.has(e[0]));
       if (!(run.length >= 3 || prefix || (run.length === 1 && isLower(run) && k > 0 && isDigit(stem[k - 1])))) continue;
       if (prefix) start = true;
@@ -268,14 +271,15 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
       const n = listed ?? `${stem.slice(i, j)}${el}`;
       if (afterFormula && (n === '1H' || n === '2H')) break;
       let weak = false;
-      if (!opts.lenient && !named) {
+      if (!named) {
         const hydrogen = n === '1H' || n === '2H';
         // (but not 1H before another nucleus: "1H-13C", "1H,31P"; "1H,1H,2H,2H-" is indicated hydrogen all along)
         const pair = /^[-,](\d{1,3}[A-Za-z]{1,2})(?![a-z0-9])/i.exec(rest);
         const other = pair ? (LISTED.get(pair[1].toLowerCase()) ?? LISTED.get(pair[1].slice(0, -1).toLowerCase())) : undefined;
         const second = !!other && other !== '1H' && other !== '2H';
-        if (hydrogen && !second && (/^-[A-Za-z0-9]/.test(rest) || rest.startsWith(',') || (before === '(' && rest.startsWith(')')))) break;
-        if (len === 1 && isLower(el) && n === '2H') break;
+        if (!opts.lenient && hydrogen && !second && (/^-[A-Za-z0-9]/.test(rest) || rest.startsWith(',') || (before === '(' && rest.startsWith(')')))) break;
+        if (!opts.lenient && len === 1 && isLower(el) && n === '2H') break;
+        // (a compound's number where the name starts is used only when nothing else is named, read either way)
         if (start && ((len === 1 && isLower(el)) || n === '2H')) weak = true;
       }
       if (!opts.lenient && n === '2H' && isLower(el) && !/^\s*(?:nmr|\{)/i.test(rest)) break;

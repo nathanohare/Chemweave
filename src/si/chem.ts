@@ -14,7 +14,7 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES } from '../chem/analysis';
-import { ELECTRON } from '../chem/hrms';
+import { ELECTRON, MAX_ADDUCT_LENGTH } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
 import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
@@ -439,10 +439,12 @@ const PATTERN_MOST_ATOMS = 20_000;
 export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 5, maxPeaks = 6): Peak[] {
   // (a typo such as C2000000 has no real pattern to list, and working one out takes minutes: the caller has the main peak by itself)
   for (const [, n] of info.counts) if (n > PATTERN_MOST_ATOMS) return [];
-  const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel}|${minPercent}|${maxPeaks}`;
+  const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel.replace(/\s+/g, '').slice(0, MAX_ADDUCT_LENGTH + 1)}|${minPercent}|${maxPeaks}`;
+  // (the adduct as written without spaces, as it is read, and no longer than one can be: a longer one isn't kept)
   let got = patterns.get(key);
   if (!got) {
     got = computePattern(info, adductLabel, minPercent, maxPeaks);
+    if (adductLabel.replace(/\s+/g, '').length > MAX_ADDUCT_LENGTH) return got.map((p) => ({ ...p }));
     if (patterns.size > 3000) patterns.clear();
     patterns.set(key, got);
   }
