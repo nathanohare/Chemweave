@@ -9,6 +9,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import { applyStyle, normalizeRuns, plainText, replaceRange, styleOf, symbolFontShown } from '../richtext';
 import { linkSpans } from '../links';
+import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, listMarkers, paraCount, paraRange, splitParagraphs, storedParas } from './paragraphs';
 
 /** Name of the hidden object tag that carries the paragraph formatting. */
@@ -129,14 +130,15 @@ export function parseTextTag(value: string | null): TextTag | null {
 export function runsFromChemDraw(runs: TextRun[], tag: TextTag | null): { runs: TextRun[]; paras?: ParaStyle[]; lineSpacing?: number } {
   if (!tag || textSum(plainText(runs)) !== tag.sum) return { runs };
   let text = plainText(runs);
-  const paras = fitParas(tag.paras, paraCount(text));
+  const rawParas = Array.isArray(tag.paras) ? ownCopy({ runs: [], paras: tag.paras }, 'html')?.paras : undefined;
+  const paras = fitParas(rawParas, paraCount(text));
   const markers = listMarkers(paras);
   let out = runs;
   // (a tag is read from a file: its lists, and the entries in them, are not trusted to be lists)
   for (const e of Array.isArray(tag.links) ? tag.links : []) {
     if (!Array.isArray(e)) continue;
     const [a, b, link] = e;
-    if (typeof link === 'string' && a >= 0 && b > a && b <= text.length) out = applyStyle(out, a, b, { link });
+    if (typeof link === 'string' && allowedLink(link, true) && typeof a === 'number' && typeof b === 'number' && Number.isInteger(a) && Number.isInteger(b) && a >= 0 && b > a && b <= text.length) out = applyStyle(out, a, b, { link });
   }
   for (const e of Array.isArray(tag.looks) ? tag.looks : []) {
     if (!Array.isArray(e)) continue;
@@ -155,6 +157,8 @@ export function runsFromChemDraw(runs: TextRun[], tag: TextTag | null): { runs: 
   const res: { runs: TextRun[]; paras?: ParaStyle[]; lineSpacing?: number } = { runs: out };
   const stored = storedParas(paras);
   if (stored) res.paras = stored;
-  if (tag.lineSpacing) res.lineSpacing = tag.lineSpacing;
+  if (typeof tag.lineSpacing === 'number' && Number.isFinite(tag.lineSpacing) && tag.lineSpacing > 0) {
+    res.lineSpacing = Math.min(132, Math.max(0.06, tag.lineSpacing));
+  }
   return res;
 }

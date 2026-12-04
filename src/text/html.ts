@@ -6,7 +6,7 @@
 import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cssFamily } from '../render/css-string';
-import { ownCopy } from './own-copy';
+import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, formatNumber, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
 
 /** The attribute that carries our own copy of the text. */
@@ -82,7 +82,7 @@ function runSpan(r: TextRun, t: string, pos: rt.Part['pos'], opts: RunHtmlOpts):
   const inner = css.length ? `<span style="${esc(css.join(';'))}">${body}</span>` : body;
   const shown = pos === 'sub' ? `<sub>${inner}</sub>` : pos === 'sup' ? `<sup>${inner}</sup>` : inner;
   // a link other programs can follow (places in this file mean nothing there)
-  return r.link && !r.link.startsWith('#') ? `<a href="${esc(r.link)}">${shown}</a>` : shown;
+  return r.link && allowedLink(r.link) ? `<a href="${esc(r.link)}">${shown}</a>` : shown;
 }
 
 /**

@@ -100,11 +100,14 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   const a = paraAt(text, start), b = paraAt(text, end);
   const breaks = paraCount(inserted) - 1;
   let base = all[a];
-  // index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
-  if (b > a && (all[b]?.xe || all[b]?.ta)) base = cleanPara({ ...base, xe: [...(base.xe ?? []), ...(all[b].xe ?? [])], ta: [...(base.ta ?? []), ...(all[b].ta ?? [])] });
+  // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
+  if (b > a && (all[b]?.marks || all[b]?.xe || all[b]?.ta)) base = cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(all[b].marks ?? [])])], xe: [...(base.xe ?? []), ...(all[b].xe ?? [])], ta: [...(base.ta ?? []), ...(all[b].ta ?? [])] });
   const carry = (): ParaStyle => {
     const p = { ...base };
     delete p.cont;
+    // a list restart or start number belongs to the item that starts it, not the next item made by Enter
+    delete p.restart;
+    delete p.startAt;
     // a page break stays with the first part of a paragraph split in two
     delete p.pageBreak;
     delete p.colBreak;

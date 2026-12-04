@@ -207,7 +207,7 @@ export function parseFieldInstr(instr: string): FieldObj | null {
     case 'FILENAME': return { kind: 'field', code: 'filename' };
     case 'PAGE': return { kind: 'field', code: 'page' };
     case 'NUMPAGES': return { kind: 'field', code: 'numpages' };
-    case 'DOCPROPERTY': return /^DOCPROPERTY\s+"?Company"?/i.test(s) ? { kind: 'field', code: 'company' } : null;
+    case 'DOCPROPERTY': return /^DOCPROPERTY\s+(?:"Company"|Company)(?=\s|$)/i.test(s) ? { kind: 'field', code: 'company' } : null;
     case 'PAGEREF': { const m = /^PAGEREF\s+(\S+)/i.exec(s); return m ? { kind: 'field', code: 'pageref', target: m[1] } : null; }
     case 'REF': {
       const m = /^REF\s+(\S+)/i.exec(s);
