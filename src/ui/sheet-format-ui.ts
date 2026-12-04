@@ -171,7 +171,7 @@ export class SheetFormatting {
     if (kind === 'between') fields.push({ name: 'a', label: 'From', value: '' }, { name: 'b', label: 'To', value: '' });
     else if (kind === 'text') fields.push({ name: 'a', label: 'Text', value: '' });
     else if (kind === 'duplicates') fields.push({ name: 'a', label: 'Show', value: 'dup', options: [{ value: 'dup', label: 'Duplicate values' }, { value: 'unique', label: 'Unique values' }] });
-    else if (kind === 'blank') fields.push({ name: 'a', label: 'Show', value: 'blank', options: [{ value: 'blank', label: 'Empty cells' }, { value: 'filled', label: 'Cells with something in them' }] });
+    else if (kind === 'blank') fields.push({ name: 'a', label: 'Show', value: 'blank', options: [{ value: 'blank', label: 'Empty cells' }, { value: 'filled', label: 'Non-blank cells' }] });
     else fields.push({ name: 'a', label: 'Value', value: '' });
     const ruleOf = (g: Record<string, string>, l: CfLook): CfRule =>
       kind === 'text' ? { kind: 'text', op: 'contains', text: g.a, look: l }
@@ -638,7 +638,7 @@ export class SheetFormatting {
         if (mode === 'delete') sh.deleteRows(row, 1);
       }
     });
-    if (mode === 'gap') this.host.flash('The totals row is cleared. The cells under it stayed where they are, because other cells sit beside them.', 6000);
+    if (mode === 'gap') this.host.flash('The totals row is cleared. The cells below it were not shifted up because adjacent cells contain data.', 6000);
   }
 
   /** Make the table plain cells again, keeping its look as ordinary formatting (Excel's Convert to Range). */

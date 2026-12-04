@@ -229,7 +229,7 @@ describe('Save of a web SI project with no file yet', () => {
   });
   it('the Reload Project question and error name the file', () => {
     const b = body('async function reloadSiWeb(');
-    expect(b).toContain('Open ${st.name} again');
+    expect(b).toContain('Reload ${st.name} from the last saved version');
     expect(b).toContain('`${st.name} could not be read again');
   });
 });

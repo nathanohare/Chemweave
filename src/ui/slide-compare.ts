@@ -70,7 +70,7 @@ export class SlideComparePane {
     bar.append(
       btn('Accept All', 'Take every remaining change from the other version', () => this.all(true)),
       btn('Reject All', 'Keep this deck as it is for every remaining change', () => this.all(false)),
-      btn('End Review', 'Close the comparison (changes not accepted are left out)', () => this.close()),
+      btn('End Review', 'Close the comparison (unaccepted changes are not applied)', () => this.close()),
     );
     this.list = document.createElement('div');
     this.list.className = 'sc-list';
@@ -204,7 +204,7 @@ export class SlideComparePane {
 
   private ready(): boolean {
     if (!this.mine || this.host.deck() !== this.mine) {
-      this.host.flash('Go back to the deck being compared to accept changes.');
+      this.host.flash('Switch back to the presentation being compared to accept changes.');
       return false;
     }
     return true;

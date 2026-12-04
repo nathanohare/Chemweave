@@ -121,7 +121,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           <label class="wide"><span>Side title</span><input name="f-yTitle" placeholder="as the axis says (ΔG, kcal/mol)" /></label>
           <label class="wide"><span>Bottom title</span><input name="f-xTitle" placeholder="Reaction coordinate" /></label>
           <label><span>Background</span><span><input name="f-back" type="checkbox" aria-label="Fill the background" /> <input name="f-background" type="color" value="#f2f2f2" aria-label="Background color" /></span></label>
-          <label><span>Border</span><span><input name="f-bord" type="checkbox" aria-label="Border round it" /> <input name="f-border" type="color" value="#000000" aria-label="Border color" /> <input name="f-borderWidth" type="number" min="0" step="0.1" placeholder="auto" aria-label="Border width" /> pt</span></label>
+          <label><span>Border</span><span><input name="f-bord" type="checkbox" aria-label="Show border" /> <input name="f-border" type="color" value="#000000" aria-label="Border color" /> <input name="f-borderWidth" type="number" min="0" step="0.1" placeholder="auto" aria-label="Border width" /> pt</span></label>
         </div>
         <p class="ask-buttons"><button type="button" data-act="format-reset" title="Clear all of these: text and lines follow the drawing style again">Use Drawing Style</button></p>
       </details>
@@ -129,7 +129,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       <label class="ask-row ask-check"><input name="axis" type="checkbox" /><span>Axis with its title, and "Reaction coordinate" along the bottom</span></label>
       <label class="ask-row ask-check"><input name="barrier" type="checkbox" /><span>Mark the largest barrier on each pathway (ΔG‡)</span></label>
       <label class="ask-row ask-check"><input name="overall" type="checkbox" /><span>Mark the overall change on each pathway (ΔG), first species to last</span></label>
-      <label class="ask-row"><span>File geometries</span><select name="structures" title="The geometries read from Gaussian or ORCA files, beside their levels (structures drawn in the Structure column always show)"><option value="">None</option><option value="3d">3-D, balls and sticks</option><option value="3d-stick">3-D, sticks</option><option value="3d-fill">3-D, space-filling</option><option value="3d-wire">3-D, lines</option><option value="2d">2-D structures</option></select></label>
+      <label class="ask-row"><span>File geometries</span><select name="structures" title="The geometries read from Gaussian or ORCA files, beside their levels (structures drawn in the Structure column always show)"><option value="">None</option><option value="3d">3-D, ball-and-stick</option><option value="3d-stick">3-D, sticks</option><option value="3d-fill">3-D, space-filling</option><option value="3d-wire">3-D, lines</option><option value="2d">2-D structures</option></select></label>
       <label class="ask-row"><span>Place structures</span><select name="place"><option value="above">Above each level</option><option value="auto">Above peaks, below valleys</option><option value="below">Below each level</option></select></label>
       <label class="ask-row ask-check"><input name="distances" type="checkbox" /><span>Bond distances on transition states (the bonds being made and broken, Å)</span></label>
       <label class="ask-row"><span>Level of theory</span><input name="theory" placeholder="e.g. B3LYP-D3(BJ)/def2-TZVP, SMD(THF)" /></label>
@@ -326,7 +326,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         dash.dataset.d = String(j);
         dash.setAttribute('aria-label', `Pathway ${j + 1} line style`);
         dash.title = 'How its species are joined';
-        for (const [v, t] of [['', 'Usual lines'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']]) dash.append(new Option(t, v));
+        for (const [v, t] of [['', 'Default lines'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']]) dash.append(new Option(t, v));
         dash.value = p.dash ?? '';
         th.append(name, col, dash);
         if (paths.length > 1) {
@@ -427,10 +427,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         out.className = 'muted';
         const g = (k: number) => num(rows[k]?.[b.path]?.g ?? '');
         const a = g(b.from), z = g(b.to);
-        out.textContent = a === null || z === null || b.from === b.to ? 'select two species with energies'
+        out.textContent = a === null || z === null || b.from === b.to ? 'Select two species with energies'
           : bracketText({ quantity: $<HTMLSelectElement>('select[name=quantity]').value }, { label: name(b.from, b.path), g: a }, { label: name(b.to, b.path), g: z }, (v) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(Math.max(0, Math.min(3, Math.round(Number($<HTMLInputElement>('input[name=digits]').value)) || 0)))).replace('^‡', '‡');
         const del = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', title: 'Remove this bracket' });
-        del.setAttribute('aria-label', `Take out bracket ${n + 1}`);
+        del.setAttribute('aria-label', `Remove bracket ${n + 1}`);
         del.addEventListener('click', () => { brackets.splice(n, 1); drawBrackets(); redraw(); });
         li.append(' ', out, ' ', del);
         bracketList.append(li);
@@ -446,7 +446,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const unitNote = (show: boolean) => {
       const n = form.querySelector<HTMLParagraphElement>('.energy-unit-note')!;
       n.hidden = !show;
-      n.textContent = show ? `Energies typed by hand are kept as typed and now read as ${form.querySelector<HTMLSelectElement>('select[name=unit]')!.value}; only energies read from files are converted. Type over any that were in another unit.` : '';
+      n.textContent = show ? `Manually entered energies are kept as entered and now treated as ${form.querySelector<HTMLSelectElement>('select[name=unit]')!.value}; only energies imported from files are converted. Edit any values that were in another unit.` : '';
     };
     const load = (ps: EnergyPath[]) => {
       // (a new table: nothing in it was worked in yet)

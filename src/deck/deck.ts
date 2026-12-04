@@ -2782,7 +2782,7 @@ export class Deck {
     if (!have) cur.list.push(structuredClone(ref));
     const refs = on ? (s.refs?.includes(id) ? [...s.refs] : [...(s.refs ?? []), id]) : (s.refs ?? []).filter((x) => x !== id);
     const look = numbered && refLook(cur, s.refLook).numbering === 'none' ? { ...(s.refLook ?? {}), numbering: 'slide' as const } : s.refLook;
-    this.setRefState(cur, new Map([[s.id, { refs, refLook: look, refList: s.refList, zotero: s.zotero }]]), on ? 'Show Reference on Slide' : 'Take Reference off Slide');
+    this.setRefState(cur, new Map([[s.id, { refs, refLook: look, refList: s.refList, zotero: s.zotero }]]), on ? 'Show Reference on Slide' : 'Remove Reference from Slide');
     return id;
   }
 

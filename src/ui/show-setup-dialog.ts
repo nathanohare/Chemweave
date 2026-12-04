@@ -80,7 +80,7 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
     // advance
     const adv = el('fieldset');
     adv.append(el('legend', undefined, 'Advance slides'));
-    const manual = radio('ss-adv', 'Manually', !!s.manual, 'Only clicks and keys go on');
+    const manual = radio('ss-adv', 'Manually', !!s.manual, 'Advance only on clicks and key presses');
     const timed = radio('ss-adv', 'Using timings, if present', !s.manual, 'Each slide advances automatically after its time (Rehearse Timings, or Transitions ▸ After)');
     adv.append(manual.l, timed.l);
     grid.append(type, opt, which, adv);
@@ -104,7 +104,7 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
     sync();
     const cancel = el('button', undefined, 'Cancel');
     cancel.type = 'button';
-    const ok = el('button', 'primary', 'OK');
+    const ok = el('button', 'primary', 'Apply');
     ok.type = 'submit';
     buttons.append(cancel, ok);
     form.append(grid, buttons);
@@ -247,7 +247,7 @@ function editCustomShow(c: CustomShow, slides: SlideName[]): Promise<CustomShow 
     fill();
     const cancel = el('button', undefined, 'Cancel');
     cancel.type = 'button';
-    const ok = el('button', 'primary', 'OK');
+    const ok = el('button', 'primary', 'Save');
     ok.type = 'submit';
     buttons.append(cancel, ok);
     form.append(nameRow, body, buttons);

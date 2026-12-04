@@ -75,7 +75,7 @@ function atomMass(sym: string, iso: number): number {
   if (sym === 'T') return isotopeMass('H', 3)!;
   if (iso) {
     const m = isotopeMass(sym, iso);
-    if (m === null) throw new ChemError(`“${iso}${sym}” is not an isotope I know.`);
+    if (m === null) throw new ChemError(`Unknown isotope “${iso}${sym}”.`);
     return m;
   }
   return naturalIsotopes(sym)[0][1];
@@ -161,7 +161,7 @@ export function parseFormula(text: string): Counts {
 }
 
 function isotopeKey(sym: string, massNumber: number): string {
-  if (sym === 'D' || sym === 'T' || elementNumber(sym) === undefined || isotopeMass(sym, massNumber) === null) throw new ChemError(`“${massNumber}${sym}” is not an isotope I know.`);
+  if (sym === 'D' || sym === 'T' || elementNumber(sym) === undefined || isotopeMass(sym, massNumber) === null) throw new ChemError(`Unknown isotope “${massNumber}${sym}”.`);
   return isoKey(sym, massNumber);
 }
 
@@ -340,7 +340,7 @@ export function parseAdduct(label: string): Adduct {
   const close = text.lastIndexOf(']') + 1;
   text = text.slice(0, close) + superToPlain(text.slice(close));
   const m = ADDUCT.exec(text);
-  if (!m) throw new ChemError(`“${label}” is not an adduct I can read. Use the form “[M+H]+”, “[M+Na]+”, “[M-H]-”, “[2M+Na]+”, “[M+H-H2O]+” or “[M+2H]2+”.`);
+  if (!m) throw new ChemError(`Could not parse adduct “${label}”. Use a form such as “[M+H]+”, “[M+Na]+”, “[M-H]-”, “[2M+Na]+”, “[M+H-H2O]+”, or “[M+2H]2+”.`);
   const mods = m[2];
   const pieces: RegExpExecArray[] = [];
   let pos = 0;
@@ -351,7 +351,7 @@ export function parseAdduct(label: string): Adduct {
     pieces.push(p);
     pos = p.index + p[0].length;
   }
-  if (pos !== mods.length) throw new ChemError(`In “${label}”, I can't read “${mods.slice(pos)}”. Use plain formulas such as “+Na”, “+NH4” or “-H2O”.`);
+  if (pos !== mods.length) throw new ChemError(`Could not parse “${mods.slice(pos)}” in adduct “${label}”. Use plain formulas such as “+Na”, “+NH4”, or “-H2O”.`);
   const multimer = m[1] ? Number(m[1]) : 1;
   if (multimer === 0) throw new ChemError(`“${label}”: the number of M can't be 0 (use “[M+H]+” or “[2M+Na]+”).`);
   const delta: Counts = new Map();
@@ -363,7 +363,7 @@ export function parseAdduct(label: string): Adduct {
       try {
         isotopeKey(sym, Number(superToPlain(mass)));
       } catch {
-        throw new ChemError(`In “${label}”, “${all}” is not an isotope I know. A superscript number before an element is read as its mass number (as in ⁷Li); write a count as “H2O” or “H₂O”.`);
+        throw new ChemError(`Unknown isotope “${all}” in adduct “${label}”. A superscript number before an element is read as its mass number (as in ⁷Li); write atom counts as “H2O” or “H₂O”.`);
       }
       return `[${superToPlain(mass)}${sym}]`;
     });

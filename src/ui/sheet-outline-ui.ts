@@ -167,7 +167,7 @@ export class SheetOutline {
     const below = w.check('Summary below data', !s.outline?.summaryAbove);
     // the window floats beside the sheet, so it may be used after another sheet is showing
     const stillHere = () => {
-      if (this.view.sheet !== s) return `Go back to ${s.name} to add subtotals there (the window was opened on it).`;
+      if (this.view.sheet !== s) return `Switch back to ${s.name} to add subtotals (this dialog was opened on that sheet).`;
       // (and the table may have grown or moved while it stayed open: looked for where it was found, not where the selection is now)
       return JSON.stringify(this.host.table(here)) === JSON.stringify(t) ? null : 'The table has changed since this window was opened. Close it and open Subtotal again.';
     };

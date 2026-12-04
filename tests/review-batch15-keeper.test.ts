@@ -32,7 +32,7 @@ describe('AutoSave message (F344)', () => {
     const flashes: string[] = [];
     const { k, tab } = keeper(90, flashes);
     await k.toggleAutoSave(tab);
-    expect(flashes.at(-1)).toBe('AutoSave on for a.cdxml: it saves itself 90 seconds after the last change.');
+    expect(flashes.at(-1)).toBe('AutoSave on for a.cdxml: it saves automatically 90 seconds after the last change.');
     expect(flashes.at(-1)).not.toContain('a few seconds');
   });
 });

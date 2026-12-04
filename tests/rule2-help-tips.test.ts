@@ -10,7 +10,7 @@ const src = (f: string) => readFileSync(join(__dirname, '..', f), 'utf8');
 describe('help behind an "i"', () => {
   it('Lab Calculator: Make a Solution and Dilution', () => {
     const s = src('src/ui/lab-calc-dialog.ts');
-    expect(s).toContain("addInfo(sMass.row.querySelector('span'), 'Dissolve, then make up to the volume in a volumetric flask.')");
+    expect(s).toContain("addInfo(sMass.row.querySelector('span'), 'Dissolve, then dilute to volume in a volumetric flask.')");
     expect(s).toContain("addInfo(c1.row.querySelector('span'), 'Leave one box empty and it is calculated (c₁V₁ = c₂V₂).')");
     expect(s).not.toMatch(/el\('p', 'muted small', 'Dissolve|el\('p', 'muted small', 'Leave one box/);
   });

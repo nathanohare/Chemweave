@@ -325,7 +325,7 @@ export class Keeper {
     }
     tab.autoSave = on;
     this.paused.delete(tab.id);
-    this.host.flash(on ? `AutoSave on for ${tab.name}: it saves itself ${this.prefs.autoSaveSeconds} seconds after the last change.` : `AutoSave off for ${tab.name}: press Ctrl+S to save.`, 5000);
+    this.host.flash(on ? `AutoSave on for ${tab.name}: it saves automatically ${this.prefs.autoSaveSeconds} seconds after the last change.` : `AutoSave off for ${tab.name}: press Ctrl+S to save.`, 5000);
     this.host.refresh();
   }
 
@@ -411,7 +411,7 @@ export class Keeper {
     this.missingPaused.delete(tab.id);
     notice(`autosave-${tab.id}`, `AutoSave couldn’t save ${tab.name}`, `${message}\nAutoSave waits until you save it yourself (Ctrl+S). Your changes are still here, and in the recovery copies.`, [
       { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
-      { label: 'OK', run: () => {} },
+      { label: 'Dismiss', run: () => {} },
     ]);
   }
 
@@ -477,9 +477,9 @@ export class Keeper {
     if (t.ref.kind !== 'path' || this.told.get(t.id) === MISSING) return;
     this.told.set(t.id, MISSING);
     if (!this.paused.has(t.id)) { this.paused.add(t.id); this.missingPaused.add(t.id); }
-    notice(`disk-${t.id}`, `${t.name} isn’t there any more`, `${t.ref.path} was moved, renamed or deleted, or its drive is offline. Your work is still in this tab: Save recreates the file, or Save As saves it elsewhere.`, [
+    notice(`disk-${t.id}`, `${t.name} is no longer on disk`, `${t.ref.path} was moved, renamed or deleted, or its drive is offline. Your work is still in this tab: Save recreates the file, or Save As saves it elsewhere.`, [
       { label: 'Save As…', run: () => void this.ws.saveAs(t), main: true },
-      { label: 'OK', run: () => {} },
+      { label: 'Dismiss', run: () => {} },
     ]);
   }
 
@@ -587,9 +587,9 @@ export class Keeper {
     if (h) {
       const text = holderText(h);
       if (p.warnOpenElsewhere && this.holders.get(t.id) !== text) {
-        notice(`lock-${t.id}`, `${t.name} is open somewhere else`, `Open by ${text}. If you both save, the last save wins and the other changes are lost. Work on a copy, or agree who saves.`, [
+        notice(`lock-${t.id}`, `${t.name} is open elsewhere`, `Open by ${text}. If you both save, the last save wins and the other changes are lost. Work on a copy, or agree who saves.`, [
           { label: 'Work on a Copy', run: () => this.workOnCopy(t) },
-          { label: 'OK', run: () => {}, main: true },
+          { label: 'Dismiss', run: () => {}, main: true },
         ]);
       }
       this.holders.set(t.id, text);
@@ -599,8 +599,8 @@ export class Keeper {
         closeNotice(`lock-${t.id}`);
         // a notice that stays until it is read (a flash could pass unseen while working in Word)
         if (p.warnOpenElsewhere) {
-          notice(`lock-${t.id}`, `${t.name} is no longer open anywhere else`, 'No one else has it open now, so saving won\'t overwrite their changes. If it was changed, you\'ll see a “changed on disk” notice offering to reload.', [
-            { label: 'OK', run: () => {}, main: true },
+          notice(`lock-${t.id}`, `${t.name} is no longer open elsewhere`, 'No one else has it open now, so saving won\'t overwrite their changes. If it was changed, you\'ll see a “changed on disk” notice offering to reload.', [
+            { label: 'Dismiss', run: () => {}, main: true },
           ]);
         }
       }
@@ -624,8 +624,8 @@ export class Keeper {
       this.conflicts.set(t.id, there);
       if (there && before === false) {
         notice(`onedrive-${t.id}`, 'OneDrive kept a second copy', `OneDrive created ${baseName(copy)} beside ${t.name} because the file was changed in two places at once. Open it to compare and copy over what you need.`, [
-          { label: 'Open It', run: () => void readPath(copy).then((b) => this.ws.openBytes(b, baseName(copy), { kind: 'path', path: copy })), main: true },
-          { label: 'OK', run: () => {} },
+          { label: 'Open Copy', run: () => void readPath(copy).then((b) => this.ws.openBytes(b, baseName(copy), { kind: 'path', path: copy })), main: true },
+          { label: 'Dismiss', run: () => {} },
         ]);
       }
     }
@@ -712,7 +712,7 @@ export class Keeper {
     try { left = await this.recovery.leftOver(this.prefs.recoveryDays); } catch { /* none */ }
     if (!left.length) {
       const m = this.prefs.recoveryMinutes;
-      await choose('Recover Unsaved Work', `There is nothing to recover. ${m ? `While you work, each tab with unsaved changes is copied every ${m === 1 ? 'minute' : `${m} minutes`}; the copies are offered here if Chemweave closes before they are saved.` : 'Recovery copies are switched off (File ▸ Versions and Recovery ▸ AutoSave and Recovery Options).'}`, ['OK']);
+      await choose('Recover Unsaved Work', `There is nothing to recover. ${m ? `While you work, each tab with unsaved changes is copied every ${m === 1 ? 'minute' : `${m} minutes`}; the copies are offered here if Chemweave closes before they are saved.` : 'Recovery copies are switched off (File ▸ Versions and Recovery ▸ AutoSave and Recovery Options).'}`, ['Close']);
       return;
     }
     await this.offer(left, false);
@@ -753,7 +753,7 @@ export class Keeper {
       if (atStart && s.tabs.length && done.length < s.tabs.length) await this.recovery.markOffered(s).catch(() => {});
     }
     const kept = unread ? ` ${unread === 1 ? 'One copy' : `${unread} copies`} couldn’t be opened; ${unread === 1 ? 'it is' : 'they are'} kept, and File ▸ Versions and Recovery ▸ Recover Unsaved Work can try again.` : '';
-    if (r.action === 'reopen') this.host.flash((opened ? `Recovered ${opened} file${opened === 1 ? '' : 's'}, not saved yet: Save keeps ${opened === 1 ? 'it' : 'them'} (files that had been saved go back to where they were).` : 'The copies couldn’t be read.') + kept, 8000);
+    if (r.action === 'reopen') this.host.flash((opened ? `Recovered ${opened} file${opened === 1 ? '' : 's'}, not saved yet: Save keeps ${opened === 1 ? 'it' : 'them'} (files that had been saved save back to their original location).` : 'The copies couldn’t be read.') + kept, 8000);
     else this.host.flash('Deleted the copies.');
   }
 
@@ -764,7 +764,7 @@ export class Keeper {
     const key = versionKey(tab.ref, tab.name);
     const p = this.prefs;
     if (!key) {
-      await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['OK']);
+      await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close']);
       return;
     }
     const list = await this.versions.list(key).catch(() => [] as Version[]);
@@ -791,7 +791,7 @@ export class Keeper {
 
   private async restoreVersion(tab: Tab, key: string, v: Version): Promise<boolean> {
     if (!this.ws.tabs.includes(tab)) return false;
-    const i = await choose('Restore Version', `Put the version from ${when(v.at)} in ${tab.name}, in place of what the tab has now? What it has now is kept as a version first, so this can be undone from Version History.`, ['Cancel', 'Restore'], 1);
+    const i = await choose('Restore Version', `Replace the current contents of ${tab.name} with the version from ${when(v.at)}? The current state is saved as a version first, so this can be undone from Version History.`, ['Cancel', 'Restore'], 1);
     if (i !== 1) return false;
     const bytes = await this.versions.read(key, v);
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }

@@ -22,7 +22,7 @@ export const STATE_LABELS: Record<CellState, string> = { filled: 'Filled', empty
 export const STATUS_KEYS: readonly Status[] = ['filled', 'empty', 'missing', 'flagged', 'warning', 'not_used'];
 export const STATUS_NAMES: Record<Status, string> = {
   filled: 'Filled', empty: 'Empty (not required)', missing: 'Missing (required but empty)',
-  flagged: 'Flagged by a person', warning: 'Has a warning', not_used: 'Field not used for this compound',
+  flagged: 'Flagged manually', warning: 'Has a warning', not_used: 'Field not used for this compound',
 };
 export const DEFAULT_STATUS_COLORS: Record<Status, string> = { filled: '#27ae60', empty: '', missing: '#e74c3c', flagged: '#e67e22', warning: '#f1c40f', not_used: '#7f7f7f' };
 /** How strongly each status tints its cell (of 255), so the text stays readable in light and dark. */

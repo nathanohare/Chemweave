@@ -144,8 +144,8 @@ export class SheetValidation {
       if (style === 'stop') { first = btn('Retry', 'retry', true); btn('Cancel', 'cancel'); }
       else if (style === 'warning') {
         msg.append(el('br'), el('span', 'muted', 'Keep it anyway?'));
-        first = btn('Yes', 'keep', true); btn('No', 'retry'); btn('Cancel', 'cancel');
-      } else { first = btn('OK', 'keep', true); btn('Cancel', 'cancel'); }
+        first = btn('Keep Value', 'keep', true); btn('Retry', 'retry'); btn('Cancel', 'cancel');
+      } else { first = btn('Keep Value', 'keep', true); btn('Cancel', 'cancel'); }
       d.append(h, msg, buttons);
       // Escape is Cancel (for Stop, back to typing as Excel's Retry would leave it is the safer choice)
       d.addEventListener('cancel', (e) => { e.preventDefault(); done(style === 'stop' ? 'retry' : 'cancel'); });
@@ -284,10 +284,10 @@ export class SheetValidation {
     const buttons = el('p', 'ask-buttons');
     const clearAll = el('button', 'dv-clear', 'Clear All');
     clearAll.type = 'button';
-    clearAll.title = 'Take the rules off the selected cells';
+    clearAll.title = 'Remove validation rules from the selected cells';
     const cancel = el('button', undefined, 'Cancel');
     cancel.type = 'button';
-    const ok = el('button', 'primary', 'OK');
+    const ok = el('button', 'primary', 'Apply');
     ok.type = 'submit';
     buttons.append(clearAll, cancel, ok);
     form.append(tabs, ...pages, problem, buttons);
@@ -295,7 +295,7 @@ export class SheetValidation {
     pick(0);
     sync();
     if (others.length) {
-      const note = el('p', 'muted small', 'Some of the selected cells have another rule: OK replaces it there with this one.');
+      const note = el('p', 'muted small', 'Some of the selected cells already have a different rule: Apply replaces it with this one.');
       settings.append(note);
     }
 

@@ -1676,7 +1676,7 @@ export class DocumentMode {
     const got = await ask('Go To', [
       { name: 'what', label: 'Go to what', value: this.goToKind, options: GO_TO_KINDS.map(([v, label]) => ({ value: v, label })) },
       { name: 'n', label: 'Enter a number or name', value: '', placeholder: '3, +1 (the next), −2, or a bookmark\'s name', suggestions: marks },
-    ], { ok: 'Go To', note: 'A number goes to that one; + and − go on or back from where the cursor is (just + is the next one). Bookmarks go by name.' });
+    ], { ok: 'Go To', note: 'Enter a number to jump directly, or use + and − to move forward or backward from the cursor (+ alone moves to the next item). Bookmarks jump by name.' });
     this.focus();
     if (!got || this.file !== f) return;
     const kind = got.what as GoToKind;
@@ -1872,7 +1872,7 @@ export class DocumentMode {
         item(po.embed.icon ? 'Show Contents' : 'Display as Icon', () => void this.embeddedIcon(picked, !po.embed?.icon), po.embed.icon ? 'Show what the object holds instead of its icon' : 'Show an icon with the file\'s name instead of what it holds');
       }
       if (canMakeEditable(po)) {
-        cmd('Make Editable…', 'make-editable-window', 'Read the structure in the picture, see it before it goes in, and choose its style');
+        cmd('Make Editable…', 'make-editable-window', 'Read the structure from the picture, preview it, and choose its style');
         cmd('Convert to Figure…', 'convert-to-figure', 'Replace the picture with an empty figure of its size, to draw the structure yourself with the picture beside it to copy or trace');
       }
       if (po?.kind === 'drawing' && po.fromPicture) {
@@ -1885,7 +1885,7 @@ export class DocumentMode {
           ...(figure ? [] : [command('Compare with Original', 'compare-original', 'Show the picture and the structure side by side, to see what was read wrong', this.compareCard?.id === picked)]),
           command('Trace', 'trace-original', 'Show the picture faintly on the structure, where it was, while you draw in it', traceOf(po.fromPicture).on),
           ...(figure ? [] : [command('Convert to Figure…', 'convert-to-figure', 'Draw it yourself instead: an empty figure the picture\'s size, the picture beside it to copy or trace')]),
-          command('Revert to Picture', 'revert-to-picture', 'Put the picture back as it was'),
+          command('Revert to Picture', 'revert-to-picture', 'Restore the original picture'),
         ] });
       }
       if (po?.kind === 'picture' && !po.chart && !po.embed) cmd('Picture Format…', 'picture-format', 'Brightness, contrast, sharpen, recolor, transparency, Remove Background, crop to a shape or proportions');
@@ -1923,7 +1923,7 @@ export class DocumentMode {
       if (canMerge(tg.t, tg.r, tg.c, 'right')) t.push(command('Merge with Cell to the Right', 'table-merge'));
       if (canMerge(tg.t, tg.r, tg.c, 'down')) t.push(command('Merge with Cell Below', 'table-merge-down', 'Join the cell with the one under it (down a column)'));
       if (this.rangeNow() && canMergeBlock(tg.t, this.rangeNow()!)) t.push(command('Merge Cells', 'table-merge-cells', 'Join the cells chosen into one'));
-      if (spanOf(tg.t, tg.r, tg.c) > 1 || rowSpanOf(tg.t, tg.r, tg.c) > 1) t.push(command('Split Cells', 'table-split', 'Undo a merge: the cell goes back to single cells'));
+      if (spanOf(tg.t, tg.r, tg.c) > 1 || rowSpanOf(tg.t, tg.r, tg.c) > 1) t.push(command('Split Cells', 'table-split', 'Unmerge this cell back into separate cells'));
       t.push(
         command('Insert Table in Cell…', 'table-nest', 'A table inside this cell (a nested table, kept as one in Word)'),
         command('Fit Columns to Contents', 'table-fit', 'Each column as wide as its widest cell (structures at their own size)'),
@@ -1953,7 +1953,7 @@ export class DocumentMode {
       line();
     }
     cmd('Paragraph…', 'box-para', 'Indents, spacing and line spacing');
-    cmd('Style…', 'box-style', 'Change how this paragraph\'s style looks');
+    cmd('Style…', 'box-style', 'Change this paragraph style\'s formatting');
     cmd('Page Setup…', 'box-page', 'Paper, orientation and margins');
     cmd('Header and Footer…', 'box-hf', 'Header, footer and page numbers');
     showContextMenu(clientX, clientY, items, { run: (name) => { this.focus(); if (!this.run(name)) this.host.command(name); this.focus(); }, escaped: () => this.focus() });
@@ -1999,7 +1999,7 @@ export class DocumentMode {
     const none = document.createElement('button');
     none.type = 'button';
     none.textContent = 'No Color';
-    none.title = 'Take the highlight off the selected text';
+    none.title = 'Remove highlighting from the selected text';
     none.addEventListener('mousedown', (e) => e.preventDefault());
     none.addEventListener('click', () => use(undefined));
     const other = document.createElement('input');
@@ -2239,7 +2239,7 @@ export class DocumentMode {
           const stamp = this.host.lastCopyStamp?.() ?? 0;
           if (stamp) this.clipFigure = { stamp, clip };
           this.host.flash(m);
-        }, (err) => this.host.flash('Could not copy: ' + String(err) + (cut ? ' Undo puts the figure back.' : '')));
+        }, (err) => this.host.flash('Could not copy: ' + String(err) + (cut ? ' Undo restores the figure.' : '')));
         if (cut) ed.replaceSelection([], undefined, 'cut');
         return;
       }
@@ -2923,7 +2923,7 @@ export class DocumentMode {
       { name: 'name', label: 'Bookmark name', value: here?.name ?? '', placeholder: 'Results', suggestions: marks.map((b) => b.name),
         help: 'Names the paragraph the cursor is in, so a link (Insert ▸ Link ▸ Place in this document) can go to it. Type a name already used to go to it or delete it.' },
       { name: 'what', label: 'Then', value: 'add', options: [{ value: 'add', label: 'Add the bookmark here' }, { value: 'go', label: 'Go to the bookmark' }, { value: 'delete', label: 'Delete the bookmark' }] },
-    ], { ok: 'OK' });
+    ], { ok: 'Apply' });
     this.focus();
     if (!got || this.file !== f) return;
     const name = bookmarkName(got.name);
@@ -4784,7 +4784,7 @@ export class DocumentMode {
       { name: 'caps', label: 'Hyphenate words in CAPS', value: String(h.caps !== false), type: 'checkbox' },
       { name: 'zone', label: 'Hyphenation zone', value: showLength(h.zone ?? DEFAULT_ZONE, 'in'), unit: 'in', placeholder: '0.25 in' },
       { name: 'limit', label: 'Limit consecutive hyphens to', value: h.limit ? String(h.limit) : 'No limit', suggestions: ['No limit', '1', '2', '3', '4'] },
-    ], { ok: 'OK', note: 'Words are hyphenated only at valid US English break points, and only when the gap at line end would exceed the hyphenation zone. Words with digits, formulas and words under 5 letters are never hyphenated. Saved as Word hyphenation settings.' });
+    ], { ok: 'Apply', note: 'Words are hyphenated only at valid US English break points, and only when the gap at line end would exceed the hyphenation zone. Words with digits, formulas and words under 5 letters are never hyphenated. Saved as Word hyphenation settings.' });
     this.focus();
     if (!got || this.file !== f) return;
     const zone = parseLength(got.zone, 'in');
@@ -4914,7 +4914,7 @@ export class DocumentMode {
     const spot = this.cellSpot();
     const got = await askStructureFromName({
       toStructure: (t, st) => this.host.toStructure(t, st), style: f.t.drawingStyle, flash: (m, ms) => this.host.flash(m, ms),
-      ok: 'Insert', where: 'The structure goes in the text at the cursor.',
+      ok: 'Insert', where: 'The structure is inserted at the cursor.',
       closed: () => { this.focus(); return this.file === f; },
     });
     if (!got || this.file !== f) return;
@@ -4940,7 +4940,7 @@ export class DocumentMode {
    */
   private async insertEmbedded(): Promise<void> {
     const f = this.file!;
-    if (!this.host.pickObjectFile || !this.host.objectPicture) { this.host.flash('Objects can only be put in from the app.'); return; }
+    if (!this.host.pickObjectFile || !this.host.objectPicture) { this.host.flash('Inserting objects requires the desktop app.'); return; }
     const spot = this.cellSpot();
     const file = await this.host.pickObjectFile();
     this.focus();
@@ -4948,7 +4948,7 @@ export class DocumentMode {
     const shows = showsContents(file.name);
     const got = await ask('Insert Object', [{ name: 'icon', label: 'Display as icon', type: 'checkbox', value: String(!shows) }], {
       ok: 'Insert',
-      note: `${file.name} goes in the document whole, shown as ${shows ? 'what it holds' : 'an icon'}. Double-click it to open it in its own program (the Windows app): what you save there comes back here. Word opens it the same way.`,
+      note: `${file.name} is embedded in the document, shown as ${shows ? 'its contents' : 'an icon'}. Double-click it to open it in its associated program (Windows app): changes saved there update here. Word opens it the same way.`,
     });
     this.focus();
     if (!got || this.file !== f) return;
@@ -4981,7 +4981,7 @@ export class DocumentMode {
     }
     if (!canMakeEditable(o)) { this.host.flash(o.kind === 'drawing' ? 'This is already a structure you can edit.' : 'Click a picture of a structure first.'); return; }
     const reader = this.host.structureReader;
-    if (!reader) { this.host.flash('Reading structures needs the app.'); return; }
+    if (!reader) { this.host.flash('Reading structures requires the desktop app.'); return; }
     // (a reader that fails says so, rather than leaving the command silently undone)
     const made = await makeEditablePicture(reader, o, choice, f.t.drawingStyle).catch(() => { this.host.flash('This picture couldn\'t be read.'); return null; });
     this.focus();
@@ -5001,7 +5001,7 @@ export class DocumentMode {
     if (keep && made.problems.length) this.openCompare(id, made.problems);
     const look = made.drawing.fromPicture?.look;
     const how = choice === 'default' ? 'in the document\'s style' : look?.preset ? `in ${look.preset}` : `to match the picture (bonds ${look ? look.bondLength.toFixed(1) : '?'} pt)`;
-    const back = keep ? ' Revert to Picture puts the picture back.' : '';
+    const back = keep ? ' Revert to Picture restores the original picture.' : '';
     this.host.flash(made.problems.length ? `Made editable ${how}. Check it against the original: ${made.problems.join(' ')}` : `Made editable ${how}.${back}`, made.problems.length ? 10000 : 5000);
     this.redraw();
     this.focus();
@@ -5014,7 +5014,7 @@ export class DocumentMode {
     const o = id !== null ? f?.t.objects[id] : undefined;
     if (!f || id === null || !canMakeEditable(o)) { this.host.flash('Click a picture of a structure first.'); return; }
     const reader = this.host.structureReader;
-    if (!reader) { this.host.flash('Reading structures needs the app.'); return; }
+    if (!reader) { this.host.flash('Reading structures requires the desktop app.'); return; }
     const ds = f.t.drawingStyle;
     openMakeEditableWindow({
       reading: readPicture(reader, o, ds).then((r) => (r ? (choice: StyleChoice) => madeFrom(o, r, choice, ds) : null), () => null),
@@ -5023,7 +5023,7 @@ export class DocumentMode {
       apply: (made, keep, choice) => {
         setLastEditStyle(choice);
         // the document or the picture changed while the window was open: leave it as it is now
-        if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while it was being read, so it was left as it is.'); return; }
+        if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while it was being read, so no changes were applied.'); return; }
         this.putMade(id, made, keep, choice);
       },
     });
@@ -5128,7 +5128,7 @@ export class DocumentMode {
       style: ds,
       initial: lastEditStyle(),
       apply: (choice, look) => {
-        if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while the window was open, so it was left as it is.'); return; }
+        if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while the dialog was open, so no changes were applied.'); return; }
         setLastEditStyle(choice);
         const fig = figureFor(pic, size, choice, look);
         this.closeCompare();
@@ -5267,8 +5267,8 @@ export class DocumentMode {
     if (o?.kind !== 'picture' || !o.embed) return;
     if (isChemDraw(o.embed) && this.chemdrawToDrawing(id)) { this.editFigure(id); return; }
     const file = fileInside(o.embed);
-    if (!file) { this.host.flash(`This ${objectKind(o.embed)} can't be opened here; it is kept as it is, and Word opens it.`, 8000); return; }
-    if (!this.host.openObjectFile) { this.host.flash('Objects open in their programs from the app.'); return; }
+    if (!file) { this.host.flash(`This ${objectKind(o.embed)} cannot be opened here; it is preserved unchanged and opens in Word.`, 8000); return; }
+    if (!this.host.openObjectFile) { this.host.flash('Opening objects in their associated programs requires the desktop app.'); return; }
     const err = await this.host.openObjectFile(file, (bytes) => void this.objectSaved(f, id, file.name, bytes));
     if (err) this.host.flash(err, 8000);
   }
@@ -5282,7 +5282,7 @@ export class DocumentMode {
     const o = f.t.objects[id];
     if (o?.kind !== 'picture' || !o.embed) return false;
     const got = this.drawingOfChemdraw(f, o);
-    if (!got) { this.host.flash('The ChemDraw drawing in this object can\'t be read; it is kept as it is, and Word opens it.', 8000); return false; }
+    if (!got) { this.host.flash('The ChemDraw drawing in this object cannot be read; it is preserved unchanged and opens in Word.', 8000); return false; }
     // (saved as a ChemDraw object again, so it still opens in ChemDraw from Word)
     const next: DocObject = { ...got, ole: o.embed.prog };
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit ChemDraw object');
@@ -6135,7 +6135,7 @@ export class DocumentMode {
       { name: 'color', label: 'Color', value: w.color, type: 'color' },
       { name: 'layout', label: 'Layout', value: w.layout, options: [{ value: 'diagonal', label: 'Diagonal' }, { value: 'horizontal', label: 'Horizontal' }] },
       { name: 'faded', label: 'Semitransparent', value: String(w.faded), type: 'checkbox' },
-    ], { ok: 'Apply', note: 'Words across every page, behind the text. Saved in Word files as Word’s own watermark, so Word shows and edits it too.' });
+    ], { ok: 'Apply', note: 'Text across every page, behind the body content. Saved in Word files as a native watermark, so Word displays and edits it too.' });
     this.focus();
     if (!got || this.file !== f) return;
     if (!got.text.trim()) { this.setPageLook({ watermark: undefined }, 'Remove Watermark'); return; }
@@ -6153,7 +6153,7 @@ export class DocumentMode {
       { name: 'color', label: 'Color', value: b.color, type: 'color' },
       { name: 'from', label: 'Measure from', value: b.from, options: [{ value: 'page', label: 'Edge of page' }, { value: 'text', label: 'Text' }] },
       { name: 'space', label: 'Distance', value: String(b.space), unit: 'pt', type: 'number' },
-    ], { ok: 'OK', note: 'Saved in Word files as Word’s own page border. From the edge of the page, Word allows up to 31 pt; from the text, up to 31 pt outside the margins.' });
+    ], { ok: 'Apply', note: 'Saved in Word files as a native page border. From the edge of the page, Word allows up to 31 pt; from the text, up to 31 pt outside the margins.' });
     this.focus();
     if (!got || this.file !== f) return;
     if (got.on !== 'true') { this.setPageLook({ pageBorder: undefined }, 'Page Borders'); return; }
@@ -6234,7 +6234,7 @@ export class DocumentMode {
       while (a > 0 && w.test(ed.text[a - 1])) a--;
       while (b < ed.text.length && w.test(ed.text[b])) b++;
     }
-    if (a === b) { this.host.flash('Select the words to put in the character style first.'); return; }
+    if (a === b) { this.host.flash('Select the text to apply the character style to first.'); return; }
     ed.update(id ? applyCharStyle(f.t, a, b, id) : clearCharStyle(f.t, a, b), id ? 'Character style' : 'Clear character style');
     this.focus();
   }
@@ -6246,7 +6246,7 @@ export class DocumentMode {
     const ed = this.ed;
     const got = await ask('New Style', [
       { name: 'name', label: 'Name', value: '' , placeholder: 'Experimental heading' },
-      { name: 'kind', label: 'Style type', value: ed.collapsed ? 'para' : 'char', options: [{ value: 'para', label: 'Paragraph (the whole paragraph’s formatting and spacing)' }, { value: 'char', label: 'Character (formatting of the selected words)' }] },
+      { name: 'kind', label: 'Style type', value: ed.collapsed ? 'para' : 'char', options: [{ value: 'para', label: 'Paragraph (the whole paragraph’s formatting and spacing)' }, { value: 'char', label: 'Character (formatting of the selected text)' }] },
     ], { ok: 'Create Style', note: 'The new style takes the formatting of the text the cursor is in, and is given to it. Change it later with Modify; every paragraph or word in it follows.' });
     this.focus();
     if (!got || this.file !== f || !got.name.trim()) return;
@@ -6266,7 +6266,7 @@ export class DocumentMode {
       const paras = fitParas(f.t.paras, paraCount(rt.plainText(f.t.runs)));
       const cur = (this.ed.currentPara().style ?? 'Normal') === id;
       const at = cur ? -1 : paras.findIndex((p) => (p.style ?? 'Normal') === id);
-      if (!cur && at < 0) { this.host.flash('Give a paragraph this style first (click it in the list), then Modify changes how it looks.'); return; }
+      if (!cur && at < 0) { this.host.flash('Apply this style to a paragraph first (click it in the list), then use Modify to change its formatting.'); return; }
       if (at >= 0) f.ed.setCaret(paraRange(f.ed.text, at).start);
       this.panel.open('style', this.ribbon.querySelector<HTMLElement>('[data-doc="styles-pane"]'));
       return;
@@ -6285,7 +6285,7 @@ export class DocumentMode {
       { name: 'smallCaps', label: 'Small caps', value: String(!!s.smallCaps), type: 'checkbox' },
       { name: 'colorOn', label: 'Custom color', value: String(!!s.color), type: 'checkbox' },
       { name: 'color', label: 'Color', value: s.color ?? '#000000', type: 'color' },
-    ], { ok: 'OK', note: 'Every word in this style changes with it (except what was formatted by hand).' });
+    ], { ok: 'Save', note: 'All text using this style updates automatically (except manually formatted text).' });
     this.focus();
     if (!got || this.file !== f) return;
     const tv = (v: string) => (v === 'on' ? true : v === 'off' ? false : undefined);

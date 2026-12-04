@@ -110,7 +110,7 @@ describe('F165: Playback', () => {
     const dlg = document.querySelector<HTMLDialogElement>('dialog.media-dialog')!;
     const fadeIn = dlg.querySelectorAll<HTMLInputElement>('input[type=number]')[2];
     fadeIn.value = '1.5';
-    [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'OK')!.click();
+    [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Apply')!.click();
     const got = (await done)!;
     expect(got.narration).toBe(true);
     expect(got.fadeIn).toBe(1.5);
@@ -124,7 +124,7 @@ describe('F165: Playback', () => {
     dlg.querySelectorAll<HTMLInputElement>('input[type=number]')[2].value = '0';
     const loop = [...dlg.querySelectorAll<HTMLInputElement>('input[type=checkbox]')][0];
     loop.checked = true;
-    [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'OK')!.click();
+    [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Apply')!.click();
     const got = (await done)!;
     expect(got.fadeIn).toBeUndefined();
     expect(got.once).toBeUndefined();

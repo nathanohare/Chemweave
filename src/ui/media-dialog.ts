@@ -83,17 +83,17 @@ export function editMedia(m: Media): Promise<Media | null> {
     start.add(new Option('Automatically, as the slide comes in', 'auto'));
     start.add(new Option('When Clicked On', 'click'));
     start.value = m.start ?? 'auto';
-    const loop = check('Loop until Stopped', !m.once, 'Play around and around until the slide changes (or it is clicked)');
-    const rewind = check('Rewind after Playing', !!m.rewind, 'Go back to the start when it has played');
+    const loop = check('Loop until Stopped', !m.once, 'Repeat continuously until the slide changes or playback is clicked');
+    const rewind = check('Rewind after Playing', !!m.rewind, 'Return to the beginning after playback finishes');
     const full = check('Play Full Screen', !!m.full, 'Fill the screen while it plays');
     const hide = check('Hide During Show', !!m.hide, 'The loudspeaker isn\'t shown in the slide show (the sound still plays)');
-    const across = check('Play Across Slides', !!m.across, 'Keep playing when the show goes on to the next slides, as background music');
+    const across = check('Play Across Slides', !!m.across, 'Continue playing as background audio across subsequent slides');
 
     const buttons = document.createElement('p');
     buttons.className = 'ask-buttons';
     const cancel = here('Cancel', () => d.close());
     let result: Media | null = null;
-    const ok = here('OK', () => {
+    const ok = here('Apply', () => {
       const v = VOLUMES.find((x) => x.name === vol.value)!;
       const n = (i: HTMLInputElement) => Math.max(0, Number(i.value) || 0);
       // start from the media as it is (so what this window doesn't edit, such as narration, stays), then set what it does

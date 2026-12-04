@@ -42,7 +42,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           <div class="dg-rows" role="group" aria-label="Text: one item per box"></div>
           <p class="muted small dg-blurb"></p>
         </div>
-        <div class="dg-preview" aria-label="How it will look"></div>
+        <div class="dg-preview" aria-label="Diagram preview"></div>
       </div>
       <div class="dg-look">
         <label class="ask-row"><span>Colors</span><select name="colours"></select></label>

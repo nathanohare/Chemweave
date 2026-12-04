@@ -106,7 +106,7 @@ export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJo
     kind.append(new Option('Shares a species', 'share'), new Option('Shares a stretch of species', 'fused'), new Option('Turns with a step', 'mesh'), new Option('Beside the cycle', 'beside'));
     if (!o.steps.length) kind.options[2].disabled = true;
     kind.value = o.step !== undefined && o.steps.some((s) => s.k === o.step) ? 'mesh' : 'share';
-    row(labelled('Join', 'How the new loop goes with the cycle', kind));
+    row(labelled('Join', 'How the new loop connects to the cycle', kind));
 
     const at = document.createElement('select');
     for (const s of o.species) at.append(speciesOption(s));

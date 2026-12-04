@@ -406,7 +406,7 @@ export class SmartPane {
     this.el.append(this.formatBar(btn, gear));
     if (data.free) {
       // laid out by hand: said behind the "i" (marked), not on a line of its own
-      const why = read.chain ? 'Laid out by hand. Choose a layout to lay it out again.' : 'This scheme branches, so it keeps the layout it has. You can still retype its species and conditions.';
+      const why = read.chain ? 'Laid out manually. Choose a layout to arrange it automatically.' : 'This scheme branches, so it keeps the layout it has. You can still retype its species and conditions.';
       info.title = `${why}\n\n${info.title}`;
       info.setAttribute('aria-label', info.title);
       info.classList.add('marked');
@@ -477,7 +477,7 @@ export class SmartPane {
       const grip = document.createElement('span');
       grip.className = 'sp-grip';
       grip.textContent = '⋮⋮';
-      grip.title = net ? 'Drag to put this species somewhere else in its loop' : tree ? 'Drag to put this species somewhere else in its route' : 'Drag to put this species somewhere else in the scheme';
+      grip.title = net ? 'Drag to reorder this species in its loop' : tree ? 'Drag to reorder this species in its route' : 'Drag to reorder this species in the scheme';
       if (!drag) grip.style.visibility = 'hidden';
       const num = document.createElement('span');
       num.className = 'sp-num';
@@ -586,7 +586,7 @@ export class SmartPane {
     right.className = 'sp-foot-right';
     // a cycle drawn into a mess by hand: back onto one ellipse
     if (data.layout === 'cycle' && !data.free && read.closed && read.slots.length >= 3) right.append(btn('Clean Up', 'Clean Up Cycle: move the species onto one ellipse that fits where they are, with the arrows along it', 'sp-ungroup sp-cleanup', () => this.hooks.cleanUpCycle(id)));
-    else if (net) right.append(btn('Clean Up', 'Clean Up Cycle: put every loop back on its circle, joined as they are', 'sp-ungroup sp-cleanup', () => this.hooks.cleanUpCycle(id)));
+    else if (net) right.append(btn('Clean Up', 'Clean Up Cycle: arrange every loop cleanly on a circle while keeping connections', 'sp-ungroup sp-cleanup', () => this.hooks.cleanUpCycle(id)));
     right.append(btn('Ungroup', 'Make it ordinary structures, text and arrows again', 'sp-ungroup', () => this.hooks.ungroup(id)));
     foot.append(right);
     this.el.append(foot);
@@ -630,9 +630,9 @@ export class SmartPane {
         head.append(tag);
       }
       const cap = middles[i] !== undefined ? doc.captions.get(middles[i]!) : undefined;
-      const mid = h.field(`m${i}`, runParts(cap?.runs ?? []), 'middle', `Text in the middle of loop ${i + 1}`, (v) => this.hooks.loopMiddle(id, i, v));
+      const mid = h.field(`m${i}`, runParts(cap?.runs ?? []), 'center', `Text in the center of loop ${i + 1}`, (v) => this.hooks.loopMiddle(id, i, v));
       mid.classList.add('sp-loop-mid');
-      mid.title = 'Written in the middle of the loop (the catalyst)';
+      mid.title = 'Text in the center of the loop (e.g., the catalyst)';
       if (cap) this.rowOf.set(`m${i}`, `c${cap.id}`);
       head.append(mid);
       head.append(h.btn('+', `Add a species at the end of loop ${i + 1}`, 'sp-x sp-loop-add', () => this.hooks.add(id, lp.slots[lp.slots.length - 1], lp.links[lp.links.length - 1])));

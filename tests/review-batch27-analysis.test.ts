@@ -157,7 +157,7 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     const { wb, ui, state } = model();
     await submit(goalSeekOn(ui, state));
     await wait(5);
-    button(open(), 'OK').click();
+    button(open(), 'Keep Solution').click();
     expect(wb.sheets[0].value(0, 0)).toBeCloseTo(3, 2);
     expect(wb.undoLabel).toBe('Goal Seek');
     wb.undo();
@@ -191,7 +191,7 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     const { wb, ui, state } = model();
     await submit(goalSeekOn(ui, state));
     await wait(5);
-    button(open(), 'OK').click();
+    button(open(), 'Keep Solution').click();
     const kept = wb.sheets[0].cell(0, 0)?.input;
     await submit(goalSeekOn(ui, state));
     await wait(5);

@@ -129,7 +129,7 @@ export class SheetCompounds {
       this.busy = false;
     }
     if (!found.length) {
-      this.host.flash(`PubChem doesn't know ${missed.length === 1 ? missed[0] : `any of these: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`}.`, 8000);
+      this.host.flash(`PubChem found no match for ${missed.length === 1 ? missed[0] : `any of these: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`}.`, 8000);
       return;
     }
     // into the sheet looked up from, even when another tab or sheet shows by now
@@ -148,9 +148,9 @@ export class SheetCompounds {
       }
     });
     if (!wrote) return;
-    if (!made) { this.host.flash('The cells changed while PubChem was asked, so they were left as they are. Try again.', 6000); return; }
+    if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.', 6000); return; }
     const header = missed.length === 1 && list[0].shown === missed[0];
-    this.host.flash(`${onlyCards ? 'Refreshed' : 'Made'} ${made} compound${made > 1 ? 's' : ''}.${missed.length && !header ? ` PubChem doesn't know: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a column of a property.`, missed.length && !header ? 9000 : 5000);
+    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.`, missed.length && !header ? 9000 : 5000);
   }
 
   refreshCards(): Promise<void> {

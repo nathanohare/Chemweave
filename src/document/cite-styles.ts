@@ -116,9 +116,9 @@ const MDPI: CiteFormat = { ...ACS, cite: 'square', label: 'n.', initials: 'G.R.'
 export const CITE_PRESETS: Record<string, CitePreset> = {
   acs: { name: 'ACS', journals: 'J. Am. Chem. Soc., J. Org. Chem., Org. Lett., Chem. Rev.', source: 'the ACS Style Quick Guide (pubs.acs.org/doi/10.1021/acsguide.40303)', format: ACS },
   rsc: { name: 'RSC', journals: 'Chem. Sci., Chem. Commun., Org. Biomol. Chem., Dalton Trans.', source: 'the Royal Society of Chemistry\'s journal author guidelines', format: RSC },
-  angewandte: { name: 'Wiley-VCH (Angewandte)', journals: 'Angew. Chem., Chem. Eur. J., ChemCatChem', source: 'Angewandte Chemie\'s Notice to Authors as printed up to 2025 (Wiley\'s page could not be read here: please compare with a recent issue)', format: WILEY },
-  chemeurope: { name: 'Chemistry Europe', journals: 'Eur. J. Org. Chem., ChemBioChem, ChemMedChem', source: 'the Wiley-VCH style with titles in quotes, as Chemistry Europe journals print them (please compare with a recent issue)', format: CHEM_EUROPE },
-  elsevier: { name: 'Elsevier', journals: 'Tetrahedron, J. Organomet. Chem., Bioorg. Med. Chem.', source: 'Elsevier\'s numbered reference style (its Guide for Authors could not be read here: please compare with a recent issue)', format: ELSEVIER },
+  angewandte: { name: 'Wiley-VCH (Angewandte)', journals: 'Angew. Chem., Chem. Eur. J., ChemCatChem', source: 'Angewandte Chemie\'s Notice to Authors as printed up to 2025 (compare with a recent issue)', format: WILEY },
+  chemeurope: { name: 'Chemistry Europe', journals: 'Eur. J. Org. Chem., ChemBioChem, ChemMedChem', source: 'the Wiley-VCH style with titles in quotes, as Chemistry Europe journals print them (compare with a recent issue)', format: CHEM_EUROPE },
+  elsevier: { name: 'Elsevier', journals: 'Tetrahedron, J. Organomet. Chem., Bioorg. Med. Chem.', source: 'Elsevier\'s numbered reference style (compare with a recent issue)', format: ELSEVIER },
   nature: { name: 'Nature', journals: 'Nature, Nat. Chem., Nat. Synth., Nat. Commun.', source: 'Nature\'s formatting guide (nature.com/nature/for-authors/formatting-guide)', format: NATURE },
   science: { name: 'Science', journals: 'Science, Sci. Adv.', source: 'Science\'s instructions for preparing a manuscript (science.org)', format: SCIENCE },
   thieme: { name: 'Thieme', journals: 'Synthesis, Synlett, Synfacts', source: 'Thieme\'s Synlett instructions for authors (2024)', format: THIEME },

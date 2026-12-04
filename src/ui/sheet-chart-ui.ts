@@ -477,7 +477,7 @@ export class SheetCharts {
     const opened = c.path?.length ? c.path.join(' › ') : '';
     if (c.kind === 'treemap') {
       const drilled = row('Drilled into', note(opened || 'The whole', 'cp-value'), opened ? button('Drill Up', () => this.patch((x) => clean({ ...x, path: undefined }), 'Drill Up')) : null);
-      addInfo(drilled.firstElementChild, 'Click a box of the chart to drill into it, and a step of the trail above it to go back up.');
+      addInfo(drilled.firstElementChild, 'Click a chart box to drill down, and click a breadcrumb step above to drill back up.');
       out.push(drilled);
     } else if (c.kind === 'decomp') {
       const expanded = row('Expanded', note(opened || 'The first level only', 'cp-value'), opened ? button('Collapse', () => this.patch((x) => clean({ ...x, path: undefined }), 'Collapse Tree')) : null);

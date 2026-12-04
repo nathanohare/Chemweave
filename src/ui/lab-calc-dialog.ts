@@ -93,12 +93,12 @@ export function showLabCalculator(start: CalcStart = {}): Promise<void> {
     if (start.label) a.append(el('p', 'calc-compound', start.label.replace(after(/(\d+)/g, /[A-Za-z)]/), (d) => [...d].map((c) => '₀₁₂₃₄₅₆₇₈₉'[Number(c)]).join(''))));
     const mw = box('Mol. wt.', 'g/mol');
     const density = box('Density', 'g/mL', 'For the volume of the neat liquid');
-    const molarity = box('Solution', CONC, 'The concentration of a solution of it, for the volume of solution (n-BuLi in hexanes, say)');
+    const molarity = box('Solution', CONC, 'The concentration of a solution, for the volume of solution (e.g., n-BuLi in hexanes)');
     const purity = box('Purity', '%', 'Purity or weight percent; the mass to weigh is the mass of the reagent as bought');
     purity.input.max = '100';
     const props = el('div', 'calc-group');
     props.append(mw.row, density.row, molarity.row, purity.row);
-    const limiting = box('Limiting reagent', AMOUNT, 'The amount of the limiting reagent, for working from equivalents');
+    const limiting = box('Limiting reagent', AMOUNT, 'Amount of the limiting reagent, for calculating from equivalents');
     const equiv = box('Equivalents', 'equiv');
     const eq = el('div', 'calc-group');
     eq.append(limiting.row, equiv.row);
@@ -171,7 +171,7 @@ export function showLabCalculator(start: CalcStart = {}): Promise<void> {
     sGroup.append(sConc.row, sVol.row, sMw.row, sPurity.row);
     const sOut = el('div', 'calc-group calc-results');
     sOut.append(sMass.row);
-    addInfo(sMass.row.querySelector('span'), 'Dissolve, then make up to the volume in a volumetric flask.');
+    addInfo(sMass.row.querySelector('span'), 'Dissolve, then dilute to volume in a volumetric flask.');
     s.append(sGroup, sOut);
     if (start.mw) sMw.input.value = start.mw.toFixed(2);
     sPurity.input.value = '100';

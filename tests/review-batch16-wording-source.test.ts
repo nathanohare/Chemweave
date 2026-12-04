@@ -17,7 +17,7 @@ describe('Spreadsheet windows keep help behind an "i"', () => {
     hasNot('src/ui/sheet-analysis-ui.ts', 'w.note(`The table: ${rangeName(sel)}. Put');
   });
   it('F1021 chart panel: drill and expand help is on the row label', () => {
-    has('src/ui/sheet-chart-ui.ts', "addInfo(drilled.firstElementChild, 'Click a box of the chart", "addInfo(expanded.firstElementChild, 'Click a node of the chart");
+    has('src/ui/sheet-chart-ui.ts', "addInfo(drilled.firstElementChild, 'Click a chart box to drill down", "addInfo(expanded.firstElementChild, 'Click a node of the chart");
     hasNot('src/ui/sheet-chart-ui.ts', "out.push(note('Click a box", "out.push(note('Click a node");
   });
   it('F1025 Remove Duplicates', () => {

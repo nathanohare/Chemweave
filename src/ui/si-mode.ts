@@ -106,7 +106,7 @@ import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
-const READ_AGAIN = 'The project was being read again when this change was made, so the change was not saved. Make it again.';
+const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
 
 export interface SiModeHost {
   flash(msg: string, ms?: number): void;
@@ -323,7 +323,7 @@ const RIBBON = `
       </div>
       <div class="rb-col">
         <button data-si="add-field" title="Add a field (melting point, Rf, IR, optical rotation…, or a custom one) to the selected compound, or to the selected section's list of fields">Field…</button>
-        <button data-si="remove-field" title="Remove a field from the selected compound only (HRMS for a known compound, say): it isn't printed, counted or warned about, and what was typed in it is kept to add back">Remove Field…</button>
+        <button data-si="remove-field" title="Remove a field from the selected compound only (for example, HRMS for a known compound): it is not printed, counted, or checked, and its contents are preserved if you add it back">Remove Field…</button>
         <button data-si="new-gp" title="A new general procedure in the selected Data section (or the selected compound's): its text prints once at the start of the section, and its compounds get its sentence">General Procedure</button>
       </div>
     </div><div class="rb-label">Compound Data</div></div>
@@ -334,7 +334,7 @@ const RIBBON = `
       </div>
     </div><div class="rb-label">Cover Page</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si-pv="link" data-ic="link" title="Link (Ctrl+K): the words selected in the Live Preview linked to a web page, DOI, email address or a compound, figure, table or scheme of the SI; a real link in the Word file. Ctrl+click to follow; right-click to edit or remove"><span class="rb-icon">🔗</span>Link</button>
+      <button class="rb-big" data-si-pv="link" data-ic="link" title="Link (Ctrl+K): link the selected text in the Live Preview to a web page, DOI, email address, or a compound, figure, table, or scheme in the SI (exported as a live link in Word). Ctrl+click to follow; right-click to edit or remove"><span class="rb-icon">🔗</span>Link</button>
     </div><div class="rb-label">Links</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-pv="equation" data-ic="equation" title="Equation: an equation typed in LaTeX (x^2, \\frac{a}{b}, \\alpha) at the cursor in the Live Preview, in text of the SI's own; a Word equation in the Word file. Double-click it to change it"><span class="rb-icon">π</span>Equation</button>
@@ -345,7 +345,7 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
         <label class="rb-field" title="Shading: the selected cells' background color (Select Table first for every cell)">Shading <input type="color" data-si-field="shade" value="#ffffff" /></label>
-        <button data-si-tbl="shade-none" title="Take the selected cells' shading off">No Shading</button>
+        <button data-si-tbl="shade-none" title="Remove shading from the selected cells">No Shading</button>
       </div>
     </div><div class="rb-label">Shading</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -401,7 +401,7 @@ const RIBBON = `
       </div>
       <div class="rb-col">
         <button data-si-tbl="valign-top" aria-pressed="false" title="The selected cells' text at the top">Top</button>
-        <button data-si-tbl="valign-center" aria-pressed="false" title="The selected cells' text in the middle of the row (beside a tall structure)">Middle</button>
+        <button data-si-tbl="valign-center" aria-pressed="false" title="Center the selected cells' text vertically in the row (beside a tall structure)">Middle</button>
         <button data-si-tbl="valign-bottom" aria-pressed="false" title="The selected cells' text at the bottom">Bottom</button>
       </div>
       <div class="rb-col">
@@ -420,11 +420,11 @@ const RIBBON = `
     </div><div class="rb-label">Cell Size</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-tbl="picture" data-ic="picture" title="Put a picture file (PNG, JPG, SVG or PDF) in the selected cell, above its text"><span class="rb-icon">▣</span>Picture</button>
-      <button class="rb-big" data-si-tbl="draw-structure" data-ic="structure" title="Draw a structure or scheme for the selected cell with the drawing tools (a picture made here is drawn again)"><span class="rb-icon">⌬</span>Draw Structure</button>
+      <button class="rb-big" data-si-tbl="draw-structure" data-ic="structure" title="Draw a structure or scheme for the selected cell with the drawing tools (can be re-edited later)"><span class="rb-icon">⌬</span>Draw Structure</button>
       <div class="rb-col">
-        <button data-si-tbl="paste-picture" title="Paste the copied picture or drawing (ChemDraw or Chemweave, kept as a vector picture you can draw again) into the selected cell">Paste Picture</button>
+        <button data-si-tbl="paste-picture" title="Paste the copied picture or drawing (ChemDraw or Chemweave, kept as an editable vector graphic) into the selected cell">Paste Picture</button>
         <button data-si-tbl="compound" title="Put a compound's structure in the selected cell, with its ID under it">Compound…</button>
-        <button data-si-tbl="remove-picture" title="Take the picture out of the selected cell (its file stays in images/)">Remove Picture</button>
+        <button data-si-tbl="remove-picture" title="Remove the picture from the selected cell (the file remains in images/)">Remove Picture</button>
       </div>
       <div class="rb-col">
         <label class="rb-field" title="The picture's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="width" min="0" step="0.1" /> cm</label>
@@ -443,7 +443,7 @@ const RIBBON = `
         </select></div>
       <div class="rb-col">
         <button class="rb-labelled" data-si-place="reset" data-ic="picture-reset" title="Back to the Position and Wrap Text of Project Settings ▸ Layout"><span class="rb-lead"></span>Reset to Project Default</button>
-        <button class="rb-labelled" data-si-place="apply-all" data-ic="format-painter" title="Use these Position and Wrap Text for every one of its kind (Project Settings ▸ Layout); those with their own go back to it"><span class="rb-lead"></span><span data-si-place-all>Apply to All Structures</span></button>
+        <button class="rb-labelled" data-si-place="apply-all" data-ic="format-painter" title="Apply these Position and Wrap Text settings to every item of this type (Project Settings ▸ Layout), resetting individual overrides"><span class="rb-lead"></span><span data-si-place-all>Apply to All Structures</span></button>
       </div>
       <button class="rb-big" data-si-place="rotate" data-si-place-for="figures" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it (its file is not changed)"><span class="rb-icon"></span>Rotate ▾</button>
     </div><div class="rb-label">Arrange</div></div>
@@ -477,7 +477,7 @@ const RIBBON = `
       <button class="rb-big" data-si-fig="rotate" data-ic="rotate-cw" aria-haspopup="true" title="Rotate: rotate the picture 90° right or left, or flip it (its file is not changed)"><span class="rb-icon"></span>Rotate ▾</button>
     </div><div class="rb-label">Arrange</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si-fig="remove-figure" data-ic="delete" title="Take the figure and its caption out of the text (its picture stays in images/)"><span class="rb-icon">✕</span>Delete Figure</button>
+      <button class="rb-big" data-si-fig="remove-figure" data-ic="delete" title="Remove the figure and its caption from the text (the image file remains in images/)"><span class="rb-icon">✕</span>Delete Figure</button>
     </div><div class="rb-label">Figure</div></div>
   </div>
   <div class="rb-panel" data-si-panel="cover" hidden>
@@ -486,7 +486,7 @@ const RIBBON = `
   <div class="rb-panel" data-si-panel="attach" hidden>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-attach="choose" data-ic="insert-object" title="Choose File: the PDF or picture printed as this section (a copy is kept in the project; the one it replaces goes to the Trash). A file can also be dropped on the preview"><span class="rb-icon">▤</span>Choose File</button>
-      <button class="rb-big" data-si-attach="remove" data-ic="delete" title="Remove File: the file goes to the project's Trash (Project ▸ Trash puts it back)"><span class="rb-icon">✕</span>Remove File</button>
+      <button class="rb-big" data-si-attach="remove" data-ic="delete" title="Remove File: moves the file to the project Trash (restore from Project ▸ Trash)"><span class="rb-icon">✕</span>Remove File</button>
     </div><div class="rb-label">File</div></div>
   </div>
   <div class="rb-panel" data-si-panel="xray" hidden>
@@ -517,14 +517,14 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="ref-doi" data-ic="insert-citation" title="Add by DOI: filled in from Crossref (needs the internet); one already on the list is not added twice"><span class="rb-icon">＋</span>Add by DOI</button>
       <div class="rb-col">
-        <button data-si="ref-new" title="Add a reference typed in by hand">Add Reference…</button>
+        <button data-si="ref-new" title="Add a reference manually">Add Reference…</button>
         <button data-si="ref-import" title="Add the references of a BibTeX (.bib) or RIS (.ris) file, or a text file of them">Import File…</button>
         <button data-si="cite-library" title="Add references from My Library">From My Library…</button>
       </div>
     </div><div class="rb-label">Add</div></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
-        <button data-si="ref-delete" disabled data-ic="delete" title="Take the selected reference off the list; its citations stay in the text with a warning">Delete Reference</button>
+        <button data-si="ref-delete" disabled data-ic="delete" title="Remove the selected reference from the list; existing citations stay in the text with a warning">Delete Reference</button>
       </div>
     </div><div class="rb-label">Reference</div></div>
   </div>
@@ -536,7 +536,7 @@ const RIBBON = `
           <option value="portrait">Portrait</option>
           <option value="landscape">Landscape</option>
         </select></div>
-        <div class="rb-fly rb-selgal" data-size="small" data-name="Breaks" data-ic="page-breaks" data-pic="breaks" title="Breaks: start the selected compound or section on a new page (Next Page), or straight after what comes before it (Continuous)"><select data-si-page="break">
+        <div class="rb-fly rb-selgal" data-size="small" data-name="Breaks" data-ic="page-breaks" data-pic="breaks" title="Breaks: start the selected compound or section on a new page (Next Page), or immediately after the preceding content (Continuous)"><select data-si-page="break">
           <option value="nextPage">Section: Next Page</option>
           <option value="continuous">Section: Continuous</option>
         </select></div>
@@ -547,7 +547,7 @@ const RIBBON = `
       </div>
     </div><div class="rb-label">Page Setup</div></div>
     <div class="rb-group"><div class="rb-row">
-      <div class="rb-fly rb-selgal" data-name="Watermark" data-ic="watermark" data-pic="watermark" data-gal="grid" title="Watermark: words across every page of the compiled SI, behind the text (saved as Word's watermark)"><select data-si-page="watermark">
+      <div class="rb-fly rb-selgal" data-name="Watermark" data-ic="watermark" data-pic="watermark" data-gal="grid" title="Watermark: add ghosted text behind every page of the compiled SI (exported as a Word watermark)"><select data-si-page="watermark">
         <option value="" hidden>None</option>
         <option value="0">CONFIDENTIAL</option><option value="1">DRAFT</option><option value="2">DO NOT COPY</option><option value="3">SAMPLE</option><option value="4">PRELIMINARY</option><option value="5">NOT FOR DISTRIBUTION</option><option value="6">ASAP</option><option value="7">URGENT</option>
         <option value="other" hidden>Custom</option>
@@ -559,7 +559,7 @@ const RIBBON = `
       <div class="rb-col">
         <button data-si="styles" data-ic="style-set" title="Styles: the font, size, color, alignment and spacing of the compiled SI's Normal text, headings, compound titles and captions (Project Settings ▸ Styles)">Styles</button>
         <button data-si="heading-numbers" data-ic="numbers-s" title="Heading Numbers: how the headings of the compiled SI are numbered (1, 1.1, S1, A.…), and what goes before and after the number (Project Settings ▸ Headings)">Heading Numbers</button>
-        <button data-si="caption-labels" data-ic="insert-caption" title="Caption Labels: the words and numbers of figure, table and scheme captions (Figure S1, Table S2) (Project Settings ▸ Labels)">Caption Labels</button>
+        <button data-si="caption-labels" data-ic="insert-caption" title="Caption Labels: customize label text and numbering for figure, table, and scheme captions (Figure S1, Table S2) (Project Settings ▸ Labels)">Caption Labels</button>
       </div>
     </div><div class="rb-label">Styles</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -576,14 +576,14 @@ const RIBBON = `
       </div>
     </div><div class="rb-label">Proofing</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si="new-comment" data-ic="comment" title="New Comment: a note on the words at the cursor in the Live Preview, beside the page. Check Flag for checking to make it a flag: it shows on the SI page's field (or the nearest heading's, for words no field holds) and counts until it is resolved. Type @ and a name to mention someone"><span class="rb-icon">💬</span>New Comment</button>
+      <button class="rb-big" data-si="new-comment" data-ic="comment" title="New Comment: add a note to the text at the cursor in the Live Preview. Check Flag for checking to mark it as a flag: it appears on the SI page field (or nearest heading) and is counted until resolved. Type @ followed by a name to mention someone"><span class="rb-icon">💬</span>New Comment</button>
       <div class="rb-col">
         <button data-si="comment-prev" title="Go to the flag or comment before this one in the Live Preview">◀ Previous</button>
         <button data-si="comment-next" title="Go to the next flag or comment in the Live Preview">Next ▶</button>
       </div>
       <div class="rb-col">
         <button data-si="show-comments" data-ic="show-comments" aria-pressed="true" title="Show the flags and comments beside the Live Preview's pages, or hide them">Show Comments</button>
-        <button data-si="show-resolved" aria-pressed="false" title="Show resolved flags and comments too, grayed (Reopen on a card puts it back)">Show Resolved</button>
+        <button data-si="show-resolved" aria-pressed="false" title="Also show resolved flags and comments in gray (click Reopen on a card to reopen it)">Show Resolved</button>
       </div>
     </div><div class="rb-label">Comments</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -610,7 +610,7 @@ const RIBBON = `
       <button class="rb-big" data-si-ms="ms-add" data-ic="file-open" title="Add the manuscript (PDF or Word .docx) and its ChemDraw files (.cdxml) to the project’s manuscript folder; they are never printed"><span class="rb-icon">＋</span>Add Files…</button>
       <div class="rb-col">
         <button data-si-ms="ms-add-doc" title="Add a document open in Chemweave, saved into the manuscript folder as a Word file as it is now">Add Open Document…</button>
-        <button data-si-ms="ms-remove" data-ic="delete" title="Move the selected file to the project Trash (Project ▸ Trash, or Undo, puts it back)">Remove File</button>
+        <button data-si-ms="ms-remove" data-ic="delete" title="Move the selected file to the project Trash (restore from Project ▸ Trash or Undo)">Remove File</button>
       </div>
     </div><div class="rb-label">Files</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -661,7 +661,7 @@ const RIBBON = `
         <button data-si-spectrum="scope-file" aria-pressed="false" title="The settings below change every page of the PDF (a page's own settings still win)">Every Page of the File</button>
       </div>
       <div class="rb-col">
-        <button data-si-spectrum="reset" data-ic="undo" title="Every setting of this spectrum follows the Spectra section's again (a dragged box stays where it is)">Use Section Settings</button>
+        <button data-si-spectrum="reset" data-ic="undo" title="Reset this spectrum to inherit all settings from the Spectra section (a manually dragged box stays in place)">Use Section Settings</button>
         <button data-si-spectrum="reset-place" title="The structure box back in its corner, and the ID and caption back under the structure">Reset Box Position</button>
         <button data-si-spectrum="section" title="The Spectra section's page: how every spectrum is printed unless it says otherwise">Spectra Section…</button>
       </div>
@@ -685,8 +685,8 @@ const RIBBON = `
         <button data-si-scheme="step-left" title="Move the selected step (its arrow, conditions and products) before the step before it">Move Step Left</button>
       </div>
       <div class="rb-col">
-        <button data-si-scheme="remove" data-ic="delete" title="Take the selected box out of the scheme (its structure goes to the Trash)">Remove</button>
-        <button data-si-scheme="remove-step" title="Take the selected step out of the scheme: its arrow, conditions and products">Remove Step</button>
+        <button data-si-scheme="remove" data-ic="delete" title="Remove the selected box from the scheme (its structure moves to Trash)">Remove</button>
+        <button data-si-scheme="remove-step" title="Remove the selected step from the scheme (its arrow, conditions, and products)">Remove Step</button>
         <button data-si-scheme="step-right" title="Move the selected step after the step after it">Move Step Right</button>
       </div>
     </div><div class="rb-label">Boxes and Steps</div></div>
@@ -722,7 +722,7 @@ const RIBBON = `
       <div class="rb-col">
         <button data-si="cut" data-ic="cut" title="Cut (Ctrl+X): the selected text">Cut</button>
         <button data-si="copy" data-ic="copy" title="Copy (Ctrl+C): the selected text">Copy</button>
-        <button data-si-paint data-ic="format-painter" aria-pressed="false" title="Format Painter: copy the formatting of the words selected in the Live Preview to the words you click or drag over next. Double-click to keep painting until Esc">Format Painter</button>
+        <button data-si-paint data-ic="format-painter" aria-pressed="false" title="Format Painter: copy formatting from the selected text in the Live Preview to the text you click or drag over next. Double-click to keep painting until Esc">Format Painter</button>
       </div>
     </div><div class="rb-label">Clipboard</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -733,7 +733,7 @@ const RIBBON = `
       <div class="rb-col">
         <button data-si="rename" title="Rename the selected section or scheme page (F2 in the tree)">Rename</button>
         <button data-si="duplicate" title="Copies of the selected compound or scheme page, with the fields you choose (never its spectra, files, manual ID or flags): to start analogs">Duplicate…</button>
-        <button data-si="delete" data-ic="delete" title="Move the selected compound, scheme page or section to the project's Trash (Delete key in the tree); Trash puts it back">Delete</button>
+        <button data-si="delete" data-ic="delete" title="Move the selected compound, scheme page, or section to the project Trash (Delete key in the tree); restore from Project ▸ Trash">Delete</button>
       </div>
     </div><div class="rb-label">Organize</div></div>
     ${fontGroupHtml('si')}
@@ -765,8 +765,8 @@ const RIBBON = `
     </div><div class="rb-label">Paragraph</div><button class="rb-launch" data-si-para="box" title="Paragraph settings: alignment, indents, spacing before and after, line spacing, page breaks, Keep with next and Keep lines together (the paragraphs selected in the Live Preview)" aria-label="Paragraph settings"><svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2.5 2.5l5 5M7.5 3.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
-        <button data-si="find" data-ic="find" title="Find (Ctrl+F): words anywhere in the SI, lit up in the Live Preview; Enter goes to the next, and its page is chosen in the list">Find</button>
-        <button data-si="replace" title="Replace (Ctrl+H): found words changed in the fields they come from, one place or all of them (one step of Undo); words Chemweave writes, or a general procedure's, are left">Replace…</button>
+        <button data-si="find" data-ic="find" title="Find (Ctrl+F): search text anywhere in the SI and highlight matches in the Live Preview; press Enter for the next match">Find</button>
+        <button data-si="replace" title="Replace (Ctrl+H): replace matching text in its source fields one at a time or all at once (one Undo step); auto-generated text and general procedures are left unchanged">Replace…</button>
       </div>
       <div class="rb-col">
         <button data-si="go-to" data-ic="doc-go-to" title="Go To (Ctrl+G): a page of the compiled SI by its number, or a compound by its ID">Go To…</button>
@@ -819,7 +819,7 @@ const RIBBON = `
       <div class="rb-col">
         <button data-si="snapshot" title="Save Snapshot: a zipped copy of the whole project, kept in a “Snapshots” folder beside the project file, for milestones such as the submitted version">Save Snapshot…</button>
         <button data-si="save-snapshot-docx" title="Save Word Snapshot: the whole SI compiled and saved now as “(project title) (Snapshot).docx” beside the project file, a backup you can open in Word if the project can't be opened. It is also saved every 5 minutes while the project changes, and when the project closes">Save Word Snapshot</button>
-        <button data-si="reload" data-ic="refresh-all" title="Open the project file again as it was last saved (after a sync brought changes made elsewhere); changes not saved here are dropped, after asking">Reload Project</button>
+        <button data-si="reload" data-ic="refresh-all" title="Reload the project file as last saved (for example, after cloud sync brought external changes); asks before discarding unsaved changes">Reload Project</button>
       </div>
     </div><div class="rb-label">Manage</div></div>
   </div>
@@ -1218,7 +1218,7 @@ export class SiMode {
     const p = this.project;
     const pv = this.preview;
     if (!p) return;
-    if (!pv || !this.liveOn) { this.host.flash('Turn on View ▸ Live Preview and click in its text: a comment goes on the words it\'s about.'); return; }
+    if (!pv || !this.liveOn) { this.host.flash('Turn on View ▸ Live Preview and click in the text where you want to attach the comment.'); return; }
     if (!(await pv.ready())) return;
     let on = pv.commentTarget();
     // (text of a compound's that has no field row on the SI page, such as its own typed text: on its name)
@@ -1360,7 +1360,7 @@ export class SiMode {
         const now = was ? { original, rotate: was.rotate, flip: was.flip, crop: was.crop } : plain;
         const next: PictureEdit = how === 'crop' ? { ...now, crop: crop! } : turned(now, how);
         // (a picture that can't be drawn cropped is left as it was)
-        if (!isPlain(next) && !(await renderEdited(original, bytes, next, 64))) { say = 'This picture could not be read, so it was left as it was.'; return; }
+        if (!isPlain(next) && !(await renderEdited(original, bytes, next, 64))) { say = 'This picture could not be read, so it was left unchanged.'; return; }
         await keepScale(found.folder, original, now, next, bytes);
         entry.file = original;
         if (isPlain(next)) delete entry[EDIT_KEY];
@@ -1437,7 +1437,7 @@ export class SiMode {
           { name: 'color', label: 'Color', value: at.color, type: 'color' },
           { name: 'layout', label: 'Layout', value: at.layout, options: [{ value: 'diagonal', label: 'Diagonal' }, { value: 'horizontal', label: 'Horizontal' }] },
           { name: 'faded', label: 'Semitransparent', value: String(at.faded), type: 'checkbox' },
-        ], { ok: 'Apply', note: 'Words across every page of the compiled SI, behind the text. Saved in the Word document as Word’s own watermark.' });
+        ], { ok: 'Apply', note: 'Ghosted text behind every page of the compiled SI, saved as a Word watermark.' });
         if (!got || this.project !== p) return;
         // (it may have turned read-only while the box was open)
         if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
@@ -1748,7 +1748,7 @@ export class SiMode {
     const p = this.project!;
     const pl = placementOf(p.settings, key);
     const inline = pl.position === 'inline';
-    const items = POSITIONS.map((v): MenuItem => ({ label: POSITION_NAMES[v], checked: pl.position === v, ...(v === 'center' && kindOfKey(key) === 'figures' ? { title: 'In the middle the text goes above and below it' } : {}), run: () => void this.setOwn(key, { position: v }) }));
+    const items = POSITIONS.map((v): MenuItem => ({ label: POSITION_NAMES[v], checked: pl.position === v, ...(v === 'center' && kindOfKey(key) === 'figures' ? { title: 'When centered, text flows above and below the figure' } : {}), run: () => void this.setOwn(key, { position: v }) }));
     if (kindOfKey(key) === 'figures') return items;
     return [
       ...items,
@@ -1898,7 +1898,7 @@ export class SiMode {
     if (on) {
       for (const el of this.ribbon.querySelectorAll<HTMLInputElement>('.rb-font-group input[data-si-fmt]')) {
         el.disabled = false;
-        (el.closest('label') ?? el).title = el.dataset.siFmt === 'color' ? 'Text Color (the words selected in the Live Preview)' : el.dataset.siFmt === 'size' ? 'Font size in points (the words selected in the Live Preview)' : 'Font (the words selected in the Live Preview)';
+        (el.closest('label') ?? el).title = el.dataset.siFmt === 'color' ? 'Text Color (selected text in Live Preview)' : el.dataset.siFmt === 'size' ? 'Font size in points (selected text in Live Preview)' : 'Font (selected text in Live Preview)';
       }
     } else siFontBoxes(this.ribbon, defaultStyles().Normal);
   }
@@ -2095,7 +2095,7 @@ export class SiMode {
   /** Format Painter (Home ▸ Clipboard): a click paints once, a double-click keeps painting until Esc; pressed again, it stops. */
   private formatPainter(keep: boolean): void {
     const pv = this.previewTyped;
-    if (!pv) { this.host.flash('Format Painter works in the Live Preview: select the words whose formatting you want to copy there first.', 6000); return; }
+    if (!pv) { this.host.flash('Format Painter works in the Live Preview: select the text whose formatting you want to copy first.', 6000); return; }
     if (pv.painting && !keep) { pv.stopPainting(); return; }
     pv.startPainting(keep);
   }
@@ -3103,7 +3103,7 @@ export class SiMode {
     const p = this.project!;
     const card = el('div', 'si-card');
     const h = el('h2', 'si-title', 'References');
-    addInfo(h, 'The project’s references (references.json). Only the references cited are printed, numbered in order of first citation in the journal style’s format. The References tab adds them by DOI, by hand, from a BibTeX or RIS file or from My Library; double-click one to edit it.');
+    addInfo(h, 'The project’s references (references.json). Only cited references are printed, numbered in order of first citation using the journal style. Use the References tab to add references by DOI, manually, from a BibTeX or RIS file, or from My Library; double-click a reference to edit it.');
     card.append(h);
     const list = el('div', 'si-refs');
     list.setAttribute('role', 'listbox');
@@ -3169,7 +3169,7 @@ export class SiMode {
       // (the tab of another project by now: nothing is added to that one, or put in its queue and Undo history)
       if (this.project !== p) { this.host.flash('Another project is showing now, so the references were not added. Run Add by DOI again in the project they were for.', 6000); return; }
       if (found.length) await add(found);
-      if (failed.length) this.host.flash(`Could not look up ${failed.join('; ')}. Add ${failed.length === 1 ? 'it' : 'them'} by hand with Add Reference.`, 8000);
+      if (failed.length) this.host.flash(`Could not look up ${failed.join('; ')}. Add ${failed.length === 1 ? 'it' : 'them'} manually with Add Reference.`, 8000);
     } else if (cmd === 'ref-new') {
       const r = await editReference(blankRef('article', newRefId(taken)), 'Add Reference', 'acs', (doi) => fetchDoi(doi));
       if (r) await add([r]);
@@ -3269,7 +3269,7 @@ export class SiMode {
       rm.type = 'button';
       rm.title = 'Delete the general procedure (to the Trash; compounds using it keep the choice, with a warning)';
       rm.addEventListener('click', () => void (async () => {
-        const msg = users.length ? `${users.length} compound${users.length === 1 ? ' uses' : 's use'} it (${users.map((c) => this.idOf(c)).join(', ')}); they keep the choice and get a warning until you choose another.` : 'It goes to the project’s Trash; Project ▸ Trash can put it back.';
+        const msg = users.length ? `${users.length} compound${users.length === 1 ? ' uses' : 's use'} it (${users.map((c) => this.idOf(c)).join(', ')}); they keep the choice and get a warning until you choose another.` : 'It moves to the project Trash; restore it from Project ▸ Trash.';
         const go = await askChoice(`Delete ${partText(gp.name) || 'General Procedure'}`, msg, [{ value: 'go', label: 'Delete', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
         if (go === 'go') await this.act(() => p.deleteGeneralProcedure(id));
       })());
@@ -3697,18 +3697,18 @@ export class SiMode {
     };
     const pages = row('Pages');
     choice(pages, 'Spectra per page', 'per_page', [['1', '1'], ['2', '2'], ['4', '4']], 'Two are stacked on a portrait page and side by side on a landscape one; four make a 2 × 2 grid.');
-    choice(pages, 'Orientation', 'orientation', [['portrait', 'Portrait'], ['landscape', 'Landscape']], 'Spectra pages can be turned landscape; the rest of the SI stays portrait.');
+    choice(pages, 'Orientation', 'orientation', [['portrait', 'Portrait'], ['landscape', 'Landscape']], 'Spectra pages can be set to landscape while the rest of the SI remains portrait.');
     tick(pages, 'Header line', 'header_line', 'The line above each spectrum, e.g. “2a — ¹H NMR (400 MHz, CDCl₃)”, from its peak report (or the header typed for it).');
-    tick(pages, 'Auto-crop', 'auto_crop', 'Cut the white margins round each spectrum and scale it to fill its place (the axes are kept; only blank white is cut).');
-    tick(pages, 'Frame', 'spectrum_frame', 'A frame round each spectrum.');
+    tick(pages, 'Auto-crop', 'auto_crop', 'Trim the white margins around each spectrum and scale it to fit (axes are preserved; only blank margins are trimmed).');
+    tick(pages, 'Frame', 'spectrum_frame', 'Draw a frame around each spectrum.');
     if (now.spectrum_frame) {
       num(pages, 'Width', 'spectrum_frame_width', 0.1, 5, 1, 'The frame’s line width in points.', 'pt', '0.1');
       color(pages, 'Color', 'spectrum_frame_color', 'The frame’s color.');
     }
     const box = row('Structure and ID');
     tick(box, 'Show', 'struct_box', 'The compound’s structure and ID on a box over each spectrum (Org. Lett. asks for spectra labeled with both).');
-    choice(box, 'Place', 'struct_place', [['on', 'On the spectrum'], ['auto', 'On blank space'], ['above', 'Above the spectrum'], ['beside', 'Beside the spectrum']], 'On the spectrum: in the corner below. On blank space: over the spectrum where it covers only blank paper, as near that corner as it fits (above the spectrum when it fits nowhere). Above or beside: next to the spectrum, which is made smaller to leave it room. A box dragged on its spectra page stays where it was put.');
-    choice(box, 'Corner', 'corner', [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']], 'The corner of the spectrum the box goes in, or that On blank space starts from (a box dragged on its spectra page stays where it was put).');
+    choice(box, 'Place', 'struct_place', [['on', 'On the spectrum'], ['auto', 'On blank space'], ['above', 'Above the spectrum'], ['beside', 'Beside the spectrum']], 'On the spectrum: in the selected corner. On blank space: over an empty region of the spectrum as close to that corner as possible (above the spectrum if none fits). Above or beside: outside the spectrum, scaling the spectrum to make room. A manually dragged box stays where placed.');
+    choice(box, 'Corner', 'corner', [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']], 'The corner for the box, or the starting corner for On blank space (a manually dragged box stays where placed).');
     tick(box, 'Shrink to fit', 'auto_shrink', 'On blank space only: when the structure doesn’t fit any blank space at its size, make it smaller step by step, down to the size beside.');
     num(box, 'Down to', 'auto_min_scale', 25, 400, 100, 'On blank space only: the smallest the structure is made to fit.', '%');
     num(box, 'Structure size', 'struct_scale', 25, 400, 100, '100 % is the structure’s own size, no larger than 1.5 × 1.1 in.', '%');
@@ -3717,7 +3717,7 @@ export class SiMode {
     tick(box, 'Caption', 'caption', 'A caption under the structure, e.g. “¹H NMR (CDCl₃, 500 MHz)”, from the peak report (or the caption typed for the spectrum).');
     if (now.caption) num(box, 'Caption size', 'caption_size', 5, 18, 1, 'The caption’s size in points.', 'pt', '0.5');
     color(box, 'Background', 'struct_bg', 'The box’s background, so the structure reads over the spectrum.');
-    tick(box, 'Frame', 'struct_frame', 'A frame round the box.');
+    tick(box, 'Frame', 'struct_frame', 'Draw a frame around the box.');
     if (now.struct_frame) {
       num(box, 'Width', 'struct_frame_width', 0.1, 5, 1, 'The box frame’s line width in points.', 'pt', '0.1');
       color(box, 'Color', 'struct_frame_color', 'The box frame’s color.');
@@ -3960,11 +3960,11 @@ export class SiMode {
     // (spectra in the order they print in: by type, or as set by hand with Move Up and Move Down)
     const items = pasteOnly ? [] : def.key === 'spectra' ? spectrumItems(c).filter(([k]) => k === 'spectra').map(([, it]) => it) : list();
     const wrap = el('div', 'si-att-list');
-    if (!items.length) wrap.append(el('span', 'muted', def.key === 'spectra' ? 'None yet: copy one in Mnova, click here and press Ctrl+V, or Insert ▸ Spectra.' : 'None yet: Insert ▸ Files adds them.'));
+    if (!items.length) wrap.append(el('span', 'muted', def.key === 'spectra' ? 'None yet: copy a spectrum in Mnova, click here and press Ctrl+V, or use Insert ▸ Spectra.' : 'None yet: use Insert ▸ Files to add files.'));
     if (def.key === 'spectra') {
       // (a paste target: click the list, then Ctrl+V; the text boxes inside keep their own paste)
       wrap.tabIndex = 0;
-      wrap.title = 'Click here, then Ctrl+V to paste a spectrum copied in Mnova';
+      wrap.title = 'Click here, then press Ctrl+V to paste a spectrum copied in Mnova';
       wrap.addEventListener('paste', (e) => { if ((e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) return; e.preventDefault(); void this.pasteSpectrum(c, e); });
     }
     items.forEach((it, i) => {
@@ -4067,7 +4067,7 @@ export class SiMode {
       del.type = 'button';
       del.title = 'Remove this file (it goes to the Trash)';
       del.addEventListener('click', async () => {
-        const go = await askChoice(`Remove ${file}`, 'The file goes to the project’s Trash with its values, so it can be put back.', [{ value: 'go', label: 'Remove', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
+        const go = await askChoice(`Remove ${file}`, 'The file and its metadata move to the project Trash and can be restored.', [{ value: 'go', label: 'Remove', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
         if (go === 'go') await this.act(async () => { await p.removeAttachment(c, def, file); this.forgetThumbs(p); });
       });
       tools.append(up, del);
@@ -4201,7 +4201,7 @@ export class SiMode {
     if (sp.manual) {
       const differs = auto && !sameFormula(auto.info.counts, sp.info.counts) ? ` (structure gives ${auto.info.formula})` : '';
       calc.append(el('span', 'si-manual-mark', ' ✎'));
-      calc.title = `M formula typed by hand${differs}.`;
+      calc.title = `Custom M formula${differs}.`;
     }
     calc.append(` ${adductDisplay(adduct)}: `, el('b', '', mono.mz.toFixed(4)));
     if (r.found !== null && r.ppm !== null) {
@@ -4812,7 +4812,7 @@ export class SiMode {
     b.addEventListener('click', () => void (async () => {
       // (asked first: every spectrum read and drawn again after each change may be slow)
       const proj = this.project;
-      if (!all && await askChoice('Preview All Spectra?', 'Every spectrum is read and drawn again after each change, which may be slow with many spectra. Compile prints them all, whatever the preview shows.',
+      if (!all && await askChoice('Preview All Spectra?', 'Every spectrum is re-read and redrawn after each change, which may be slow with many spectra. Compile always prints all spectra regardless of what the preview shows.',
         [{ value: 'all', label: 'Preview All Spectra', primary: true }, { value: 'cancel', label: 'Cancel', focus: true }], 'cancel') !== 'all') return;
       // (only for the Spectra section, of the same project, still chosen: a bar left from a page just changed does nothing)
       const pk = this.pick;
@@ -4822,8 +4822,8 @@ export class SiMode {
     })());
     const text = el('span', 'si-live-notice-text', all ? 'All spectra shown. Updates may be slow.' : `First ${shown} ${shown === 1 ? 'spectrum' : 'spectra'} shown. Previewing all may be slow.`);
     n.append(text, b);
-    addInfo(n, all ? 'Every spectrum is read and drawn again after each change, which may be slow with many spectra. Show First Spectra goes back to the first few; choosing another page does too.'
-      : 'The preview shows only the first spectra so it updates quickly; Compile prints them all. Preview All Spectra shows every one, which may be slow with many spectra: each is read and drawn again after every change. It stays on until you choose another page.');
+    addInfo(n, all ? 'Every spectrum is re-read and redrawn after each change, which may be slow with many spectra. Click Show First Spectra or select another page to return to fast preview mode.'
+      : 'The preview shows only the first few spectra for faster updates; Compile always prints all spectra. Preview All Spectra shows every spectrum, which may be slow because all spectra are redrawn after each change. It stays on until you select another page.');
   }
 
   /** The number of the last page before the Spectra section (laid out again when the SI changed since). */
@@ -4941,7 +4941,7 @@ export class SiMode {
           const access = fields.map((x) => ({ x, a: sourceAccess(p, x.src) }));
           for (const { a, x } of access) {
             if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
-            if ((await a.read()) !== x.from) throw new Error(what === 'Replace' ? 'The text changed meanwhile. Find the words again and replace them.' : 'The text changed while it was being formatted. Select it and try again.');
+            if ((await a.read()) !== x.from) throw new Error(what === 'Replace' ? 'The text changed in the meantime. Run Find again and retry Replace.' : 'The text changed while it was being formatted. Select it and try again.');
           }
           for (const { a, x } of access) await a!.write(x.text);
           if (items) await p.folder.writeText(PREVIEW_FORMAT_FILE, previewFormatsJson(items, file?.version));
@@ -5177,7 +5177,7 @@ export class SiMode {
     const p = this.project!;
     const box = el('div', 'si-reports');
     box.tabIndex = 0;
-    box.title = 'Drag report files here, or click here and press Ctrl+V to paste files copied in File Explorer or Finder';
+    box.title = 'Drag report files here, or click and press Ctrl+V to paste copied files';
     const items = reportItems(c);
     const head = el('div', 'si-reports-head');
     head.append(el('span', 'si-plabel', 'Report files'));
@@ -5247,7 +5247,7 @@ export class SiMode {
     const p = this.project!;
     const box = el('div', 'si-reports si-stored');
     box.tabIndex = 0;
-    box.title = 'Drag files here, or click here and press Ctrl+V to paste files copied in File Explorer or Finder';
+    box.title = 'Drag files here, or click and press Ctrl+V to paste copied files';
     const v = valuesOf(c).private_files;
     const items = (Array.isArray(v) ? v : []).filter((i): i is Json => !!i && typeof i === 'object' && !Array.isArray(i));
     if (!items.length) box.append(el('div', 'muted si-reports-empty', 'None yet: Insert ▸ Stored Files…, or drag files here.'));
@@ -6230,7 +6230,7 @@ export class SiMode {
       } catch { back = false; }
       this.afterLiveChange(p, done, true);
       const why = failed instanceof Error ? failed.message : String(failed);
-      throw new Error(inTab(back ? `Nothing was saved: the change failed part way, and what it had written was taken back. ${why}` : `The change failed part way, and part of it was saved: Ctrl+Z (Edit ▸ Undo) in Chemweave takes it back. ${why}`));
+      throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back. ${why}` : `The change failed partway through, and part of it was saved. Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it. ${why}`));
     }
     if (!done?.write) return { done: inTab(done?.said ?? 'Nothing was changed.'), changed: false };
     this.afterLiveChange(p, done, false);
@@ -6738,7 +6738,7 @@ export class SiMode {
       this.compiling = false;
     }
     if (got.notes.length) {
-      await ask('Compile Notes', [], { noCancel: true, ok: 'OK', note: `The SI was compiled. ${got.notes.length === 1 ? 'One thing' : `${got.notes.length} things`} to know:`, points: got.notes });
+      await ask('Compile Notes', [], { noCancel: true, ok: 'OK', note: `The SI was compiled with ${got.notes.length === 1 ? '1 note' : `${got.notes.length} notes`}:`, points: got.notes });
     }
   }
 
@@ -7507,7 +7507,7 @@ export class SiMode {
       const contents = mol ? this.host.contentsOf(mol) : null;
       this.host.editStructure(contents, `${this.idOf(c)} ${compoundName(c) || 'Structure'}`.trim(), (got) => {
         if (!got) return;
-        if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure is as it was.'); return; }
+        if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
         if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
         void this.act(async () => { await p.setStructure(c, m.molblock!); this.forgetStructure(c); });
@@ -7638,7 +7638,7 @@ export class SiMode {
     }
     if (!molblock) { this.host.flash('The clipboard has no structure. Copy one in ChemDraw or Chemweave first, then paste.', 6000); return; }
     if (p.hasStructure(c)) {
-      const go = await askChoice('Paste Structure', `Replace ${this.idOf(c)}’s structure with the copied one? (Edit ▸ Undo puts it back.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
+      const go = await askChoice('Paste Structure', `Replace ${this.idOf(c)}’s structure with the copied structure? (Use Edit ▸ Undo to restore it.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go') return;
     }
     const mol = molblock;
@@ -7667,7 +7667,7 @@ export class SiMode {
     const m = this.host.molfileOf(got.contents);
     if (!m.molblock) { this.host.flash(m.problem ?? 'The structure could not be read as one structure.', 6000); return; }
     if (p.hasStructure(c)) {
-      const go = await askChoice('Structure from Name', `Replace ${this.idOf(c)}’s structure with this one? (Edit ▸ Undo puts it back.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
+      const go = await askChoice('Structure from Name', `Replace ${this.idOf(c)}’s structure with this one? (Use Edit ▸ Undo to restore it.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go' || this.project !== p) return;
     }
     const mol = m.molblock;

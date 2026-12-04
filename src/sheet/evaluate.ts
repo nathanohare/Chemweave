@@ -911,7 +911,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     const rest = args.slice(k);
     return lift(args.slice(0, k), (vals) => {
       const r = def.fn(markEmptySlots([...vals, ...rest], slots), host);
-      return isMulti(r) ? ERR.calc('An array where one value was wanted') : scalar(r);
+      return isMulti(r) ? ERR.calc('Expected a single value, not an array') : scalar(r);
     });
   }
   return def.fn(args, host);

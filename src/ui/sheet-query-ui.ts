@@ -484,11 +484,11 @@ export class SheetQueries {
       const a = await ask(`Replace Values: ${c[0]}`, [{ name: 'find', label: 'Value To Find', value: '' }, { name: 'with', label: 'Replace With', value: '' }]);
       if (a) addStep({ op: 'replace', col: c[0], find: a.find, with: a.with });
     });
-    tool('Trim', 'Take spaces off the ends of text in the columns selected (and runs of spaces in it)', () => { const c = need(); if (c) addStep({ op: 'trim', cols: c.slice() }); });
+    tool('Trim', 'Remove leading, trailing, and extra internal spaces from text in the selected columns', () => { const c = need(); if (c) addStep({ op: 'trim', cols: c.slice() }); });
     tool('Sort ↑', 'Sort the rows by the column selected, smallest first', () => { const c = need(); if (c) addStep({ op: 'sort', col: c[0] }); });
     tool('Sort ↓', 'Sort the rows by the column selected, largest first', () => { const c = need(); if (c) addStep({ op: 'sort', col: c[0], desc: true }); });
     tool('Remove Duplicates', 'Rows that repeat an earlier row in the columns selected (or in every column, when none are selected)', () => addStep({ op: 'removeDuplicates', cols: sel.slice() }));
-    tool('Remove Blank Rows', 'Rows with nothing in them', () => addStep({ op: 'removeBlankRows' }));
+    tool('Remove Blank Rows', 'Remove empty rows', () => addStep({ op: 'removeBlankRows' }));
     tool('Remove Top Rows…', 'Remove a number of rows at the top', async () => {
       const a = await ask('Remove Top Rows', [{ name: 'n', label: 'Number of rows', value: '1', type: 'number' }]);
       const n = Math.floor(Number(a?.n));
@@ -680,7 +680,7 @@ export class SheetQueries {
       const a = await ask('Import Data', [
         { name: 'where', label: 'Where do you want to put the data?', value: place ? 'here' : old && !old.table ? 'none' : 'new', options: [{ value: 'new', label: 'New worksheet' }, { value: 'here', label: 'Existing worksheet' }, { value: 'none', label: 'Only Create Connection' }] },
         { name: 'cell', label: 'Existing worksheet: top left cell', value: place ? `${place.sheet.name}!${cellName(place.table.range.r1, place.table.range.c1)}` : `${s.name}!${cellName(v.sel.active.r, v.sel.active.c)}` },
-      ], { ok: 'OK', note: 'The data goes in as a table, which Refresh fills in again.' });
+      ], { ok: 'OK', note: 'The data is loaded as a table that updates when you click Refresh.' });
       if (!a) return false;
       if (this.wb !== wb) return moved;
       if (a.where === 'none') target = { kind: 'none' };
@@ -704,7 +704,7 @@ export class SheetQueries {
       const p = loadProblem(target.sheet, R, own);
       if (p) return p;
       if (wouldCover(target.sheet, R, own)) {
-        const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The results would cover cells that have something in them (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}). Replace what is there?` });
+        const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}). Replace it?` });
         if (!ok) return false;
         if (this.wb !== wb) return moved;
       }
@@ -807,8 +807,8 @@ export class SheetQueries {
     if (!plan) return null;
     if ('problem' in plan) return plan.problem;
     if (plan.cover) {
-      if (quiet) return `${q.name}: the new results would cover cells beside the table. Refresh it on its own to replace them.`;
-      const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `${q.name} has grown: its results would cover cells that have something in them. Replace what is there?` });
+      if (quiet) return `${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`;
+      const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `${q.name} has grown and would overwrite existing cell data. Replace it?` });
       if (!ok) return `${q.name} was not refreshed.`;
       // (the question may have been open while the person went to another workbook)
       if (this.wb !== wb) return moved;
@@ -851,7 +851,7 @@ export class SheetQueries {
         const plan = this.refreshPlan(wb, q, t);
         if (!plan) continue;
         if ('problem' in plan) { out.push(plan.problem); continue; }
-        if (plan.cover) { out.push(`${q.name}: the new results would cover cells beside the table. Refresh it on its own to replace them.`); continue; }
+        if (plan.cover) { out.push(`${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`); continue; }
         const said = plan.write();
         if (said) out.push(said);
       }
@@ -890,7 +890,7 @@ export class SheetQueries {
       btn('Delete', async () => {
         // (query numbers repeat from file to file: the one in the workbook showing after the question may not be this one)
         const wb = this.wb;
-        const ok = await ask('Delete query?', [], { ok: 'Delete', note: `The query ${q.name} goes; its table stays as it is, as values.` });
+        const ok = await ask('Delete query?', [], { ok: 'Delete', note: `The query ${q.name} will be deleted; its table data will remain as values.` });
         if (!ok) return;
         if (this.wb !== wb) { this.host.flash(`${q.name} was not deleted: another workbook is showing now.`, 6000); return; }
         wb.edit('Delete query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());

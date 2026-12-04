@@ -31,8 +31,8 @@ export const UPDATE_CHANNELS: { value: UpdateChannel; label: string }[] = [
 
 /** How far along the program is, shown beside its name and version. */
 export const STAGE = 'Beta';
-export const STAGE_NOTE = 'Chemweave is in beta: it is still being built, new features arrive often, and some things may not work as they should yet. '
-  + 'Save your work often, and please report anything that goes wrong with Help ▸ Report a Problem.';
+export const STAGE_NOTE = 'Chemweave is in beta: it is still being built, new features arrive often, and some features may not work as expected yet. '
+  + 'Save your work often, and report any issues with Help ▸ Report a Problem.';
 
 /** Updates only exist for the desktop app; the web version is always the newest. */
 export const canUpdate = isTauri();

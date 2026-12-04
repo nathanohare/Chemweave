@@ -49,8 +49,8 @@ export class RibbonLive {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'rb-gear';
-      b.title = 'Edit this ribbon: drag its groups, hide them, reset, or save and load layouts';
-      b.setAttribute('aria-label', 'Edit the ribbon');
+      b.title = 'Customize this ribbon: drag groups, hide them, reset, or save and load layouts';
+      b.setAttribute('aria-label', 'Customize Ribbon');
       b.setAttribute('aria-pressed', 'false');
       b.innerHTML = GEAR;
       b.addEventListener('click', () => (this.editing?.id === info.id ? this.stop() : this.start(info.id)));
@@ -83,7 +83,7 @@ export class RibbonLive {
     const bar = document.createElement('div');
     bar.className = 'rb-live-bar';
     bar.setAttribute('role', 'toolbar');
-    bar.setAttribute('aria-label', 'Editing the ribbon');
+    bar.setAttribute('aria-label', 'Customize the Ribbon');
     const say = document.createElement('span');
     say.className = 'rb-live-say';
     say.textContent = 'Customize the Ribbon';
@@ -98,12 +98,12 @@ export class RibbonLive {
       return b;
     };
     bar.append(say,
-      btn('Commands ▾', 'Every command, to drag into a group on the ribbon', () => this.togglePalette()),
-      btn('Customize…', 'Every setting: rename tabs and groups, make custom groups with any command', () => { const i = this.editing!.id; this.stop(); this.hooks.customize(i); }),
-      btn('Export…', 'Save this ribbon\'s layout to a file, to load on another computer or share with the group', () => void this.exportLayout()),
+      btn('Commands ▾', 'Browse all commands to drag into a group on the ribbon', () => this.togglePalette()),
+      btn('Customize…', 'Open all settings: rename tabs and groups, or create custom groups with any command', () => { const i = this.editing!.id; this.stop(); this.hooks.customize(i); }),
+      btn('Export…', 'Save this ribbon layout to a file to load on another computer or share with others', () => void this.exportLayout()),
       btn('Import…', 'Load a layout saved with Export', () => void this.importLayout()),
-      btn('Reset to Default', 'This ribbon as it comes: every group back on its own tab, in order, and shown', () => this.save({})),
-      btn('Done', 'Stop editing', () => this.stop(), true));
+      btn('Reset to Default', 'Restore this ribbon to its default layout with all groups shown in order', () => this.save({})),
+      btn('Finish', 'Finish customizing the ribbon', () => this.stop(), true));
     info.el.querySelector(':scope > .rb-tabs')!.after(bar);
     this.bar = bar;
     this.decorate();
@@ -260,7 +260,7 @@ export class RibbonLive {
         const words = t.textContent!.replace(/[▾…]/g, '').replace(/\s+/g, ' ').trim();
         items.push({ key: k, label: words.length > 2 ? words : (buttonTip(b).split(/[.:;] /)[0] || words) });
       }
-      if (items.length) groups.push({ name: `${info.tabs.get(g.tab)?.name ?? ''} › ${g.name}`, items });
+      if (items.length) groups.push({ name: `${info.tabs.get(g.tab)?.name ?? ''} ▸ ${g.name}`, items });
       void key;
     }
     groups.push(...this.hooks.menus());
@@ -426,14 +426,14 @@ export class RibbonLive {
     const text = await this.hooks.openText();
     if (text === null) return;
     let raw: unknown;
-    try { raw = JSON.parse(text); } catch { this.hooks.flash('That file isn\'t a ribbon layout (save one with Export).'); return; }
+    try { raw = JSON.parse(text); } catch { this.hooks.flash('Invalid ribbon layout file. Save a layout using Export.'); return; }
     const o = raw as { ribbon?: unknown; layout?: unknown };
-    if (!o || typeof o !== 'object' || !o.layout) { this.hooks.flash('That file isn\'t a ribbon layout (save one with Export).'); return; }
+    if (!o || typeof o !== 'object' || !o.layout) { this.hooks.flash('Invalid ribbon layout file. Save a layout using Export.'); return; }
     // a layout saved from another ribbon goes to that ribbon
     const id = typeof o.ribbon === 'string' ? o.ribbon : info.id;
     const p = parseRibbons({ [id]: o.layout })[id];
-    if (!p) { this.hooks.flash('Nothing in that file fits Chemweave\'s ribbons.'); return; }
+    if (!p) { this.hooks.flash('No valid ribbon layout was found in that file.'); return; }
     if (id === info.id) this.save(p);
-    else { this.hooks.set({ ...this.hooks.get(), [id]: p }); this.hooks.flash(`That layout is for another ribbon; it is in use there now.`); }
+    else { this.hooks.set({ ...this.hooks.get(), [id]: p }); this.hooks.flash('That layout is for another ribbon and has been applied there.'); }
   }
 }

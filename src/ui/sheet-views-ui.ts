@@ -39,7 +39,7 @@ export class SheetViews {
     const cur = s.viewOpts?.layout ?? 'normal';
     if (cur === which) return;
     this.set(which === 'normal' ? 'Normal view' : which === 'pageLayout' ? 'Page Layout view' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
-    if (which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes don\'t show in Page Layout view; they come back in Normal view.');
+    if (which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes are not shown in Page Layout view; they return in Normal view.');
   }
 
   toggle(what: 'gridlines' | 'headings'): void {

@@ -198,7 +198,7 @@ describe('setting a field', () => {
     const o = await open();
     const before = projectFiles(o);
     const cases: [Json, RegExp][] = [
-      [{ field: 'hrms', value: { adduct: 'M plus H', found: '176.0482' } }, /HRMS ▸ Adduct: .*not an adduct/],
+      [{ field: 'hrms', value: { adduct: 'M plus H', found: '176.0482' } }, /HRMS ▸ Adduct: .*Could not parse adduct/],
       [{ field: 'hrms', value: { found: 'about 176' } }, /HRMS ▸ Found m\/z: "about 176" is not a number/],
       [{ field: 'yield', value: { percent: 57 } }, /Yield ▸ percent: give it as text, with the digits as printed \("57"\)/],
       [{ field: 'yield', value: { mass_unit: 'kg' } }, /"kg" is not one of its choices: "mg", "g" and "µg"/],
@@ -434,7 +434,7 @@ describe('while the person works in the project', () => {
       { compound: '2b', nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.45 (m, 2H).' },
       { compound: '2a', nucleus: '13C', text: '13C NMR (101 MHz, CDCl3) δ 168.5.' },
     ] });
-    expect(got.error).toMatch(/^Nothing was saved: the change failed part way, and what it had written was taken back\. .*The disk is full/);
+    expect(got.error).toMatch(/^Nothing was saved: the change failed partway through, and partial writes were rolled back\. .*The disk is full/);
     o.f.writeText = write;
     expect(projectFiles(o)).toBe(before);
     expect(o.j.history(false)).toBeNull();

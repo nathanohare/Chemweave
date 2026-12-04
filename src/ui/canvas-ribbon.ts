@@ -100,7 +100,7 @@ export const CANVAS_TABS: RibbonTab[] = [
         { fly: 'order', label: 'Order', icon: 'shape-front', tip: 'Bring the selected objects forward or send them back', items: [
           c('shape-front', 'Bring to Front'), c('shape-forward', 'Bring Forward'), c('shape-back', 'Send to Back'), c('shape-backward', 'Send Backward'),
         ] },
-        { fly: 'focal', label: 'Focal Point', icon: 'set-focal-point', tip: 'Focal points: the spot each structure lines up by when aligned, distributed or arranged', items: [
+        { fly: 'focal', label: 'Focal Point', icon: 'set-focal-point', tip: 'Focal points: the reference point each structure aligns by when aligned, distributed, or arranged', items: [
           c('set-focal-point', 'Set as Focal Point'), c('match-focal-points', 'Match Focal Points'), c('reset-focal-point', 'Reset Focal Point'), null, onOff('show-focal-points', 'Show Focal Points'),
         ] },
       ] },
@@ -121,18 +121,18 @@ export const CANVAS_TABS: RibbonTab[] = [
         ] },
       ] },
       { name: 'Diagrams', items: [
-        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, orbitals, Newman projections and more. Look them over, then choose one', items: [
+        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, orbitals, Newman projections and more', items: [
           // (two rows of five: reactions, conformations and text diagrams; then the orbitals)
-          t('energy-diagram', 'Energy Diagram', 'energy', 'Energy Diagram: a reaction energy diagram from a table of energies (opens its window)'),
+          t('energy-diagram', 'Energy Diagram', 'energy', 'Energy Diagram: a reaction energy diagram from a table of energies'),
           t('ts-brackets', 'Transition State Brackets', 'ts', 'Transition State Brackets: square brackets with ‡ around the selected transition state'),
-          t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond (opens its window)'),
-          t('newman-projection', 'Newman Projection', 'newman', 'Newman Projection: the selected single bond seen end on (opens its window)'),
-          t('insert-diagram', 'Diagram', 'diagram', 'Diagram: lists, processes, cycles, hierarchies and Venn diagrams drawn from lines of text (opens its window)'),
+          t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond'),
+          t('newman-projection', 'Newman Projection', 'newman', 'Newman Projection: the selected single bond viewed down the bond axis'),
+          t('insert-diagram', 'Diagram', 'diagram', 'Diagram: lists, processes, cycles, hierarchies and Venn diagrams drawn from lines of text'),
           t('mo-diagram', 'MO Diagram', 'mo', 'MO Diagram: two atoms (H₂ to start); choose the atoms in the Side Panel'),
           t('mo-diagram', 'MO Diagram: H₂O', 'mo', 'MO Diagram of water (H₂O), with its group orbitals', 'H2O'),
           t('mo-diagram', 'MO Diagram: NH₃', 'mo', 'MO Diagram of ammonia (NH₃), with its group orbitals', 'NH3'),
           t('d-orbital-splitting', 'd-Orbital Splitting', 'dsplit', 'd-Orbital Splitting: a metal ion\'s five d orbitals and the levels they split into; choose the geometry in the Side Panel'),
-          t('orbital', 'Orbital', 'orbital', 'Orbital: an s, p, d or hybrid orbital on each selected atom (opens its window)'),
+          t('orbital', 'Orbital', 'orbital', 'Orbital: an s, p, d or hybrid orbital on each selected atom'),
         ] },
       ] },
       { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('model-3d', '3-D Model…')] },
@@ -313,7 +313,7 @@ export class CanvasRibbon {
         launch.className = 'rb-launch';
         launch.dataset.cmd = 'toolbox-text';
         launch.title = 'Font settings: the Text Formatting toolbox, with character and line spacing, symbols and every text setting';
-        launch.setAttribute('aria-label', 'Font settings');
+        launch.setAttribute('aria-label', 'Font Settings');
         launch.textContent = '⬊';
         group.append(launch);
       }
@@ -350,8 +350,8 @@ export class CanvasRibbon {
     col.className = 'rb-col';
     col.append(
       btn('cut', 'Cut', 'Cut (Ctrl+X)'),
-      btn('copy', 'Copy', 'Copy (Ctrl+C): structures go as a drawing for ChemDraw, Word and PowerPoint'),
-      btn('format-painter', '<span class="rb-lead" data-ic-lead="format-painter"></span>Format Painter', 'Format Painter: copy the style of the selection (or of the text where the cursor is) to what you click next. Double-click to keep painting until Esc'),
+      btn('copy', 'Copy', 'Copy (Ctrl+C): copies structures as drawings for ChemDraw, Word, and PowerPoint'),
+      btn('format-painter', '<span class="rb-lead" data-ic-lead="format-painter"></span>Format Painter', 'Format Painter: copy the formatting of the selection (or text at the cursor) to the next object you click. Double-click to apply repeatedly until Esc'),
     );
     col.lastElementChild!.setAttribute('aria-pressed', 'false');
     row.append(paste, col);

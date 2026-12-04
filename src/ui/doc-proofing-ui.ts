@@ -275,13 +275,13 @@ export class DocProofingUI {
     let pick = 0;
     const items: HTMLButtonElement[] = [];
     p.choices.forEach((c, i) => {
-      const b = button(c === '' ? '(take it out)' : c, p.kind === 'chemistry' ? 'Fix it like this' : 'Change it to this', () => { pick = i; this.change(p, c); });
+      const b = button(c === '' ? '(remove)' : c, p.kind === 'chemistry' ? 'Fix it like this' : 'Change it to this', () => { pick = i; this.change(p, c); });
       b.setAttribute('role', 'option');
       b.addEventListener('focus', () => { pick = i; });
       items.push(b);
       list.append(b);
     });
-    if (!p.choices.length) list.append(el('div', 'pp-none', p.kind === 'spelling' ? 'No suggestions' : 'Change it by hand in the text'));
+    if (!p.choices.length) list.append(el('div', 'pp-none', p.kind === 'spelling' ? 'No suggestions' : 'Edit manually in the document'));
     pane.body.append(list);
     const row = el('div', 'pp-buttons');
     const word = text.slice(p.start, p.end);

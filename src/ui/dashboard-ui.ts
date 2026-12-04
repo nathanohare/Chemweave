@@ -339,7 +339,7 @@ export class DashboardUi {
     };
     const res = 'source' in t ? resolveSource(this.wb, t.source) : null;
     const names: [string, string][] = (res?.names ?? []).map((n) => [n, n]);
-    if ('source' in t && t.kind !== 'kpi' && !res) out.push(note(`The data (${sourceName(t.source)}) isn't in this workbook any more: choose it again.`, 'cp-error'));
+    if ('source' in t && t.kind !== 'kpi' && !res) out.push(note(`The data (${sourceName(t.source)}) is no longer in this workbook. Choose a new source.`, 'cp-error'));
 
     switch (t.kind) {
       case 'chart': {
@@ -361,7 +361,7 @@ export class DashboardUi {
         out.push(row('Of', select(names, t.column ?? '', (v) => this.update(t.id, { column: v } as Partial<KpiTile>))));
         out.push(row('Or a formula', text(t.formula ?? '', (v) => this.update(t.id, { formula: v ? (v.startsWith('=') ? v : '=' + v) : undefined } as Partial<KpiTile>, 'Tile formula'), '=AVERAGE(Sheet1!C2:C30)', true)));
         out.push(row('Number format', text(t.numFmt ?? '', (v) => this.update(t.id, { numFmt: v || undefined } as Partial<KpiTile>), 'automatic')));
-        out.push(row('After it', text(t.suffix ?? '', (v) => this.update(t.id, { suffix: v || undefined } as Partial<KpiTile>), ' %')));
+        out.push(row('Suffix', text(t.suffix ?? '', (v) => this.update(t.id, { suffix: v || undefined } as Partial<KpiTile>), ' %')));
         out.push(row('Target', numberBox(t.target, (v) => this.update(t.id, { target: v } as Partial<KpiTile>), 'none'), check(t.higherIsBetter !== false, (v) => this.update(t.id, { higherIsBetter: v ? undefined : false } as Partial<KpiTile>), 'Higher is better')));
         break;
       }

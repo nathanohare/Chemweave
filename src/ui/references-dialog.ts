@@ -124,7 +124,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     const preview = el('p', { className: 'ref-preview' });
     const own = el('input', { type: 'checkbox', checked: start.typed !== undefined });
     const typed = el('textarea', { rows: 3, value: start.typed ?? '' });
-    const reset = button('Reset to Automatic', 'Go back to the text generated from the boxes above', () => { own.checked = false; sync(); });
+    const reset = button('Reset to Automatic', 'Revert to the text generated from the fields above', () => { own.checked = false; sync(); });
     const ownRow = el('label', { className: 'ref-own' }, own, el('span', { textContent: 'Type custom text for this reference (it replaces the automatic text, in every style)' }));
     form.append(preview, ownRow, typed, el('div', { className: 'ref-reset' }, reset));
     const value = (): Reference => {
@@ -161,7 +161,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
         type.value = got.type;
         authors.value = got.authors.join('\n');
         for (const k of ['title', 'journal', 'year', 'volume', 'issue', 'pages', 'doi', 'url', 'publisher'] as const) if (got[k]) inputs.get(k)!.value = got[k];
-        status.textContent = 'Filled in from Crossref: check the details, then OK.';
+        status.textContent = 'Filled in from Crossref: check the details, then click Save.';
         sync();
       } catch (e) {
         status.textContent = e instanceof Error ? e.message : String(e);
@@ -170,7 +170,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
       }
     };
 
-    const buttons = el('p', { className: 'ask-buttons' }, button('Cancel', '', () => done(null)), el('button', { type: 'submit', className: 'primary', textContent: 'OK' }));
+    const buttons = el('p', { className: 'ask-buttons' }, button('Cancel', '', () => done(null)), el('button', { type: 'submit', className: 'primary', textContent: 'Save' }));
     form.append(buttons);
     form.addEventListener('submit', (e) => { e.preventDefault(); done(value()); });
     d.append(form);
@@ -208,7 +208,7 @@ export function chooseReferences(t: DocText, chosen: string[], manage: () => Pro
         const n = numbers.get(r.id);
         return el('label', { className: 'cite-row' }, box, el('span', { className: 'cite-num', textContent: n ? String(n) : '' }), el('span', { textContent: describe(r) }));
       }));
-      empty.textContent = !doc.references?.length ? 'There are no references yet: Manage References… adds them (by DOI, by hand, or from a BibTeX or RIS file).'
+      empty.textContent = !doc.references?.length ? 'There are no references yet: Manage References… adds them (by DOI, manually, or from a BibTeX or RIS file).'
         : !refs.length ? 'No reference matches.' : '';
     };
     search.addEventListener('input', fillList);
@@ -350,7 +350,7 @@ export function editCiteStyle(style: string, options: Partial<CiteFormat>): Prom
       reset.textContent = `Reset to ${p.name}`;
     };
     pick.addEventListener('change', () => { cur = pick.value; f = citeFormat(cur, {}); show(); });
-    const reset = button('Reset', 'Put every detail back as the style has it', () => { f = citeFormat(cur, {}); show(); });
+    const reset = button('Reset', 'Restore all options to the style defaults', () => { f = citeFormat(cur, {}); show(); });
     const forNew = el('input', { type: 'checkbox' });
     d.append(
       withInfo(el('h2', { textContent: 'Reference Style' }), 'Change any detail below; the preview shows real references as they will print. Choosing another style starts from that style\'s own details.'),
@@ -361,7 +361,7 @@ export function editCiteStyle(style: string, options: Partial<CiteFormat>): Prom
       preview,
       el('div', { className: 'refs-buttons' },
         el('span', {}, reset, el('label', { className: 'cite-check', title: 'Kept in settings.json. Documents that already have a style keep theirs.' }, forNew, el('span', { textContent: 'Use for new documents' }))),
-        el('span', {}, button('Cancel', '', () => done(null)), button('OK', '', () => done({ style: cur, options: changedOptions(cur, f), forNew: forNew.checked }), true))),
+        el('span', {}, button('Cancel', '', () => done(null)), button('Apply', '', () => done({ style: cur, options: changedOptions(cur, f), forNew: forNew.checked }), true))),
     );
     pick.autofocus = true;
     show();
@@ -602,7 +602,7 @@ export class ReferencesDialog {
       el('div', { className: 'refs-buttons' },
         el('span', { className: 'refs-add' },
           button('Add by DOI…', 'Paste a DOI; the details are filled in from Crossref (needs the internet)', () => void this.addByDoi()),
-          ...(this.host.pubmed ? [button('Add by PubMed ID…', 'Type one or more PubMed ids (PMID); the details are filled in from PubMed (needs the internet)', () => void this.addByPubmed())] : []),
+          ...(this.host.pubmed ? [button('Add by PubMed ID…', 'Enter one or more PubMed IDs (PMID); details are fetched from PubMed (requires internet)', () => void this.addByPubmed())] : []),
           button('Add Manually…', 'Type the details in', () => void this.addByHand()),
           button('Import BibTeX / RIS…', 'A file exported from Zotero, EndNote, Mendeley, or a journal\'s "Export citation"', () => void this.importFile()),
           button('Paste BibTeX / RIS…', 'Paste the text of BibTeX or RIS references', () => void this.pasteText())),
@@ -663,7 +663,7 @@ export class ReferencesDialog {
         rows.push(tr);
       }
       // (how to add one is said once, under the first empty file)
-      if (!all.length) { rows.push(el('tr', {}, el('td', { colSpan: 4, className: 'muted', textContent: saidHow ? 'No references yet.' : 'No references yet. Add one by DOI, by hand, or from a BibTeX or RIS file, or copy some from another file.' }))); saidHow = true; }
+      if (!all.length) { rows.push(el('tr', {}, el('td', { colSpan: 4, className: 'muted', textContent: saidHow ? 'No references yet.' : 'No references yet. Add one by DOI, manually, or from a BibTeX or RIS file, or copy some from another file.' }))); saidHow = true; }
     }
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
@@ -875,7 +875,7 @@ export class ReferencesDialog {
     const h = this.holder();
     if (!h) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     const got = await ask('Add by DOI', [{ name: 'doi', label: 'DOI', value: '' }], {
-      ok: 'Look Up', note: `Paste a DOI (10.1021/om100106e) or a doi.org link. The details are filled in from Crossref, which needs the internet; you can check and change them before they are added to ${h.name}.`,
+      ok: 'Look Up', note: `Paste a DOI (10.1000/xyz123) or a doi.org link. Details are fetched from Crossref (requires internet); you can review and edit them before adding to ${h.name}.`,
     });
     const doi = got?.doi.trim();
     if (!doi) return;
@@ -885,7 +885,7 @@ export class ReferencesDialog {
       found = await this.lookup(doi);
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      const by = await ask('Could Not Look Up the DOI', [], { ok: 'Enter Manually', note: `${why} Enter the reference by hand instead?` });
+      const by = await ask('Could Not Look Up the DOI', [], { ok: 'Enter Manually', note: `${why} Enter the reference manually instead?` });
       if (by) await this.addByHand({ ...blankRef(), doi: normaliseDoi(doi) }, h.key);
       return;
     }
@@ -899,7 +899,7 @@ export class ReferencesDialog {
     const h = this.holder();
     if (!h || !this.host.pubmed) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     const got = await ask('Add by PubMed ID', [{ name: 'ids', label: 'PubMed IDs', value: '' }], {
-      ok: 'Look Up', note: `One or more PubMed ids (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces or commas. The details come from PubMed (NCBI), which needs the internet; they are added to ${h.name}.`,
+      ok: 'Look Up', note: `One or more PubMed IDs (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces or commas. Details are fetched from PubMed (NCBI) (requires internet) and added to ${h.name}.`,
     });
     const ids = parsePmids(got?.ids ?? '');
     if (!ids.length) return;

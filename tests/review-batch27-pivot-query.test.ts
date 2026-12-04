@@ -107,7 +107,7 @@ describe('F259: Refresh All and cells under a report that has grown', () => {
     const got = ui.refreshAll(true);
     expect(got.problems.length).toBe(1);
     expect(got.problems[0]).toContain('PivotTable1');
-    expect(got.problems[0]).toContain('refresh it on its own');
+    expect(got.problems[0]).toContain('Refresh it individually');
     expect(s.cell(below, 6)?.input).toBe('my notes');
   });
 

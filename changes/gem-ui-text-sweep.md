@@ -1,0 +1,3 @@
+Changed: Menus, ribbons, dialogs, tooltips, and status messages across Canvas, Document, Presentation, Spreadsheet, Design, and SI Project now use clearer, more concise standard wording and consistent American spelling.
+Changed: Dialog confirmation buttons across modes use specific action verbs (such as Apply, Save, Close, Dismiss, Replace, Insert, and Keep Solution) instead of generic OK or Done labels.
+Changed: Chemistry labels and tooltips across Canvas, Analysis, NMR, and SI Project use proper IUPAC typography, including italicized m/z, J, R/S, E/Z, Ra/Sa, P/M, and Rf, superscripted isotopes (¹H, ¹³C) and Fsp³, subscripted T₁ and ligand types (L₂, L₂X), and Unicode minus signs.
