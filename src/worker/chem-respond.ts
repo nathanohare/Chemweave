@@ -140,17 +140,19 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     const g = graphOf(m.molblock);
     const ways = g && hasMacrocycle(g) ? [false] : [false, true];
     const mol = RDKit.get_mol(m.molblock, JSON.stringify({ sanitize: false, removeHs: false }));
-    if (mol && mol.is_valid()) {
-      for (const coordGen of ways) {
+    try {
+      if (mol && mol.is_valid()) for (const coordGen of ways) {
         try {
-          mol.set_new_coords(coordGen);
+          // (a layout the engine says failed left the file's own coordinates: not a layout)
+          if (mol.set_new_coords(coordGen) === false) continue;
           const lines = mol.get_molblock().split(/\r?\n/);
           const n = parseInt(lines[3].slice(0, 3), 10);
           coords.push(Array.from({ length: n }, (_, i) => [parseFloat(lines[4 + i].slice(0, 10)), -parseFloat(lines[4 + i].slice(10, 20))] as [number, number]));
         } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; /* that layout failed: use the other */ }
       }
+    } finally {
+      mol?.delete();
     }
-    mol?.delete();
     return { type: 'layouts', id: m.id, coords };
   } else if (m.type === 'molToSmiles') {
     if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
@@ -220,16 +222,20 @@ export function flatMolblock(RDKit: any, molblock: string, keepHs = false): stri
   const mol = keepHs ? RDKit.get_mol(molblock, keep) : RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
   try {
-    if (!keepHs) try { mol.remove_hs_in_place(); } catch { /* keep them */ }
+    // (a hydrogen with an atom-map number, a reaction's mapped atom, stays like an isotope-labeled one)
+    if (!keepHs) try { mol.remove_hs_in_place(JSON.stringify({ removeMapped: false })); } catch { /* keep them */ }
     const want = mol.get_smiles() as string;
     const g = graphOf(molblock);
     const ways = g && hasMacrocycle(g) ? [false] : [true, false];
     for (const coordGen of ways) {
-      mol.set_new_coords(coordGen);
+      // (a layout that fails, or throws, leaves the 3-D coordinates: the other layout is tried)
+      let laid = false;
+      try { laid = mol.set_new_coords(coordGen) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
+      if (!laid) continue;
       const out = mol.get_molblock() as string;
       const back = keepHs ? RDKit.get_mol(out, keep) : RDKit.get_mol(out);
-      const same = !!back && back.is_valid() && back.get_smiles() === want;
-      back?.delete();
+      let same = false;
+      try { same = !!back && back.is_valid() && back.get_smiles() === want; } finally { back?.delete(); }
       if (same) return withHeader(out, molblock, /@/.test(want));
     }
     return null;
