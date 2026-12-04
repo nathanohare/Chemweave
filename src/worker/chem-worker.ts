@@ -49,6 +49,8 @@ export interface FragmentResult {
   formula: string;
   exact: number;
   mw: number;
+  /** The calculated masses omit undefined parts of the structure. */
+  partial?: boolean;
   charge: number;
   smiles: string;
   /** Some atom has a mass number (other than 2H): the isotope pattern needs the SMILES to place it. */
