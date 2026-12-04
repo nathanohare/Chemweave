@@ -58,6 +58,8 @@ describe('the Analysis panel and spreadsheet adduct reader', () => {
     expect(formulaMass('TsOH')).toBeCloseTo(172.0194154, 4);
     expect(formulaMass('HOTs')).toBeCloseTo(172.0194154, 4);
     expect(parseAdduct('[M-OTF]+').z).toBe(1);
+    // acetate C2H3O2: 24 + 3.0234751 + 31.9898292 = 59.0133043 (never actinium + O)
+    expect(formulaMass('AcO')).toBeCloseTo(59.0133043, 4);
   });
 
   it('reads TFA added as the acid and taken away as the anion', () => {
