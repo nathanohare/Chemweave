@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path';
 import { isMain } from './is-main.mjs';
 
 /** The style sheets checked by default, relative to the repository: CSS files and HTML pages with <style>. */
-export const SHEETS = ['src/app.css', 'audience.html', 'public/privacy.html'];
+export const SHEETS = ['src/app.css', 'audience.html', 'public/privacy.html', 'mockups/ribbon-toolbox-overhaul.html'];
 
 /** Shorthands and the properties each one sets (a longhand of a longhand counts too). */
 const SIDES = ['top', 'right', 'bottom', 'left'];
