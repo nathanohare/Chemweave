@@ -158,29 +158,16 @@ export function joinV3000(lines: string[]): string[] {
   return joined;
 }
 
-/** A coordinate in its 10-column field (nothing that can try many ways to split a run of digits). */
-const V2000_COORDINATE = /^[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)[ \t]*$/;
-
-/**
- * A V2000 atom line: x, y and z in 10-column fields, which a coordinate can fill (-1000.0000), a
- * space and the atom symbol (CTfile Formats, atom block); only those columns are read.
- */
-export function isV2000AtomLine(line: string): boolean {
-  return line[30] === ' ' && /\S/.test(line.slice(31, 34))
-    && V2000_COORDINATE.test(line.slice(0, 10))
-    && V2000_COORDINATE.test(line.slice(10, 20))
-    && V2000_COORDINATE.test(line.slice(20, 30));
-}
-
 const V2000_BOND = /^[ \d]{2}\d[ \d]{2}\d/;
 
 /** A structure's atoms (0…n−1) and bonds, enough to bound the engine's walk. */
 export interface Graph { n: number; edges: [number, number][] }
 
 /**
- * The atoms and bonds of a V2000 or V3000 molfile; null when it can't be read this way. The atoms
- * are the atom lines actually in the file, whatever its counts say (a small file may claim millions), and
- * V3000 bonds name their atoms by the atoms' own IDs, which needn't run 1, 2, 3… without gaps.
+ * The atoms and bonds of a V2000 or V3000 molfile; null when it can't be read this way. A V2000
+ * file's atoms are as many as its counts line says, but no more than it has lines before "M  END"
+ * (a small file may claim millions), and V3000 bonds name their atoms by the atoms' own IDs, which
+ * needn't run 1, 2, 3… without gaps.
  */
 export function molfileGraph(text: string): Graph | null {
   const lines = text.split(/\r\n?|\n/);
@@ -210,11 +197,13 @@ export function molfileGraph(text: string): Graph | null {
   }
   const stated = Number(counts.slice(0, 3)), m = Number(counts.slice(3, 6));
   if (!Number.isFinite(stated) || !Number.isFinite(m)) return null;
-  // only the atom and bond lines the file has, however many the counts say (a count can say 1e8
-  // in three columns): an atom line starts with three coordinates, a bond line with two atom
-  // numbers, and the block ends at the first line that isn't one
+  // the atoms the counts line says, but only as many lines as the file has before "M  END" (a
+  // count can say 1e8 in three columns). The atom lines' contents aren't checked: the engine reads
+  // lines whose coordinates are oddly written (a blank field, a wider number), and counting too
+  // many atoms only makes the guard more careful, never less. The bonds start after the stated
+  // atoms, and a bond line starts with two atom numbers.
   let n = 0;
-  while (n < stated && isV2000AtomLine(lines[4 + n] ?? '')) n++;
+  while (n < stated && 4 + n < lines.length && !lines[4 + n].startsWith('M  END')) n++;
   const edges: [number, number][] = [];
   for (let k = 0; k < m; k++) {
     const l = lines[4 + n + k] ?? '';
