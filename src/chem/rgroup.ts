@@ -106,3 +106,23 @@ export function rGroupCells(labels: string[], rows: { number: string; values: st
   });
   return [head, ...body];
 }
+
+/** What the chemistry engine returns for one compound (the parts the table uses). */
+type Analyzed = { formula: string; mw: number; exact: number; error?: string } | undefined;
+
+/**
+ * Each compound's formula and masses: only the compounds in `ok` (every group given, none left as
+ * something that could be anything) are sent to be analyzed, since the others show "?" whatever the
+ * engine says. Null for the others, and for all when the engine fails.
+ */
+export async function rowMasses<M>(mols: readonly M[], ok: readonly boolean[], analyze: (sent: M[]) => Promise<{ results: Analyzed[] }>): Promise<RowMass[]> {
+  const at = mols.map((_, i) => i).filter((i) => ok[i]);
+  const out: RowMass[] = mols.map(() => null);
+  if (!at.length) return out;
+  const res = await analyze(at.map((i) => mols[i])).catch(() => null);
+  at.forEach((i, k) => {
+    const x = res?.results[k];
+    if (x && !x.error) out[i] = { formula: x.formula, mw: x.mw, exact: x.exact };
+  });
+  return out;
+}

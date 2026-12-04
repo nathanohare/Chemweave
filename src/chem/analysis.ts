@@ -11,11 +11,11 @@
 //   an average error of about 13 K for Tb and 23 K for Tm, worse for large molecules), so the
 //   panel calls these estimates.
 
-import { ALIASES, ELECTRON, type Adduct } from './hrms';
+import { ELECTRON, unalias, type Adduct } from './hrms';
 
 /** Element counts of a neutral formula such as C9H8O4, CH2Cl2, C2H5D or an adduct's NH4. */
 export function formulaCounts(formula: string): Map<string, number> | null {
-  const f = ALIASES[formula] ?? formula;
+  const f = unalias(formula);
   const counts = new Map<string, number>();
   // an element, or one labeled with its mass number: [13C]
   const re = /(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g;
@@ -50,20 +50,87 @@ export function isotopesOf(el: string): [number, number][] | undefined {
   return hit ? [[hit[0], 100]] : undefined;
 }
 
-/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is. */
-export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string, number> | null {
-  const out = new Map<string, number>();
-  for (const [el, n] of mol) out.set(el, n * adduct.n);
+/** The element a counts key stands for when it is a labeled atom ([18O] for O, D for H), else null. */
+const labelElement = (k: string): string | null => (k === 'D' ? 'H' : /^\[\d+([A-Z][a-z]?)\]$/.exec(k)?.[1] ?? null);
+
+/** What an adduct adds (+) or takes away (−), per element, over all its parts. Null when a part is no formula. */
+function adductChange(adduct: Adduct): Map<string, number> | null {
+  const net = new Map<string, number>();
   for (const p of adduct.parts) {
     const c = formulaCounts(p.formula);
     if (!c) return null;
-    for (const [el, n] of c) out.set(el, (out.get(el) ?? 0) + p.sign * p.count * n);
+    for (const [el, n] of c) net.set(el, (net.get(el) ?? 0) + p.sign * p.count * n);
+  }
+  return net;
+}
+
+/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is.
+ *  What the adduct takes away, over all its parts ([M-H2O+H]+ loses one H), comes from the element's
+ *  unlabeled atoms first, then its labeled ones (D, then [3H], for H): C[18OH] losing water loses
+ *  its 18O. (Which atoms really leave is not known: this is a rule of thumb, right when the element
+ *  has no other atoms.) */
+export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string, number> | null {
+  const out = new Map<string, number>();
+  for (const [el, n] of mol) out.set(el, n * adduct.n);
+  const net = adductChange(adduct);
+  if (!net) return null;
+  for (const [el, n] of net) {
+    let d = n;
+    if (d < 0) {
+      const own = Math.max(0, out.get(el) ?? 0);
+      for (const k of [...out.keys()].filter((x) => labelElement(x) === el).sort((x, y) => (x === 'D' ? -1 : y === 'D' ? 1 : 0))) {
+        const short = -d - own;
+        if (short <= 0) break;
+        const take = Math.min(short, out.get(k)!);
+        out.set(k, out.get(k)! - take);
+        d += take;
+      }
+    }
+    out.set(el, (out.get(el) ?? 0) + d);
   }
   for (const [el, n] of out) {
     if (n < 0) return null;
     if (n === 0) out.delete(el);
   }
   return out;
+}
+
+/** How much heavier (u) the atoms an ion loses are than if they were all unlabeled: those it takes
+ *  from labeled atoms ([18O] for O, D for H), as ionCounts takes them. 0 when it loses no labeled atom. */
+export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, n: number): number {
+  let extra = 0;
+  for (const [k, have] of mol) {
+    const el = labelElement(k);
+    const lost = have * n - (ion.get(k) ?? 0);
+    if (!el || lost <= 0) continue;
+    const own = (k === 'D' ? ISOTOPES.D : isotopesOf(k))?.[0][0], plain = ISOTOPES[el]?.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+    if (own !== undefined && plain !== undefined) extra += lost * (own - plain);
+  }
+  return extra;
+}
+
+/**
+ * An ion with its isotope labels placed, for the Analysis panel and the sheet alike. `base`: the
+ * molecule's element counts (D apart); `smiles` places the labels ([13CH3]); `labeled` says that
+ * the structure has labels when there is no SMILES to say so. Null when the adduct takes away more
+ * than there is. `counts`: the ion's counts with labeled atoms apart, or null when the labels can't
+ * be placed (no SMILES, or a label the table has no mass for): no pattern. `loss`: how much more
+ * (u) the atoms lost weigh than the unlabeled masses an m/z is worked out with, to take off the
+ * ion's mass; null when that can't be known (labels not placed, and the ion loses atoms).
+ */
+export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: string, labeled = false): { counts: Map<string, number> | null; loss: number | null } | null {
+  if (!ionCounts(base, adduct)) return null;
+  const placed = smiles ? labeledCounts(base, smiles) : labeled ? null : base;
+  if (!placed) {
+    // which atoms leave can't be told only when the ion loses an element that carries a label: any
+    // element with no SMILES to say, else those the SMILES labels ([14CH3]C(=O)O losing H or H2O
+    // loses no carbon, so its m/z stands)
+    const marked = smiles ? labeledElements(smiles) : null;
+    const loses = [...(adductChange(adduct) ?? [])].some(([el, n]) => n < 0 && (!marked || marked.has(el)));
+    return { counts: null, loss: loses ? null : 0 };
+  }
+  const ion = ionCounts(placed, adduct);
+  return ion ? { counts: ion, loss: labeledLoss(placed, ion, adduct.n) } : null;
 }
 
 /**
@@ -239,9 +306,23 @@ const patterns = new Map<string, IsotopePeak[] | null>();
  * an isotope is labeled that the table doesn't have, such as 14C, so no pattern is given rather than a
  * wrong one; tritium ([3H]) is weighed at its own mass. (An H labeled 2 is D in the formula already.)
  */
+/** An atom with a mass number in a SMILES: [13CH3], [18O-], aromatic [130te]. */
+const LABEL_IN_SMILES = /\[(\d+)(as|se|te|[A-Z][a-z]?|[bcnops])/g;
+
+/** The elements a SMILES gives a mass number to ([14CH3] → C, [18OH] → O; not D, which the formula places), read as labeledCounts reads them. */
+export function labeledElements(smiles: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of smiles.matchAll(LABEL_IN_SMILES)) {
+    const el = m[2][0].toUpperCase() + m[2].slice(1);
+    // (an H labeled 2 is D in the formula already, so placed)
+    if (!(el === 'H' && m[1] === '2')) out.add(el);
+  }
+  return out;
+}
+
 export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
   const out = new Map(counts);
-  for (const m of smiles.matchAll(/\[(\d+)(as|se|[A-Z][a-z]?|[bcnops])/g)) {
+  for (const m of smiles.matchAll(LABEL_IN_SMILES)) {
     const el = m[2][0].toUpperCase() + m[2].slice(1);
     if (el === 'H' && m[1] === '2') continue;
     const label = `[${m[1]}${el}]`;
@@ -454,8 +535,12 @@ export function joback(json: string): JobackResult {
       if (tN && hs[a] === 0) { add('-CN', a, tN[0]); continue; }
     }
     if (z[a] === 7) {
-      const os = nb[a].filter(([b]) => z[b] === 8 && terminal(b));
-      if (os.length === 2 && nb[a].length === 3 && chg[a] + os.reduce((s, [b]) => s + chg[b], 0) === 0) add('-NO2', a, ...os.map(([b]) => b));
+      // (its two O have no H, one is N=O, and its third atom is a carbon: N(OH)2 and nitric acid
+      // are no nitro groups)
+      const os = nb[a].filter(([b]) => z[b] === 8 && terminal(b) && !hs[b]);
+      const third = nb[a].find(([b]) => !os.some(([o]) => o === b));
+      if (os.length === 2 && nb[a].length === 3 && !hs[a] && third && (z[third[0]] === 7 || z[third[0]] === 8) && os.some(([, bo]) => bo === 2)) return fail('Joback\'s method has no group for a nitro group on nitrogen or oxygen (nitramines, nitrates).');
+      if (os.length === 2 && nb[a].length === 3 && !hs[a] && third && z[third[0]] === 6 && os.some(([, bo]) => bo === 2) && chg[a] + os.reduce((s, [b]) => s + chg[b], 0) === 0) add('-NO2', a, ...os.map(([b]) => b));
     }
   }
 
@@ -483,6 +568,8 @@ export function joback(json: string): JobackResult {
         break;
       case 'O':
         if (doubles) add('=O (other)', a);
+        // (an OH on N, S or another element is no alcohol or phenol: nitric acid, a hydroxylamine)
+        else if (deg === 1 && h === 1 && z[nb[a][0][0]] !== 6) return fail('Joback\'s method has no group for an OH that is not on carbon.');
         else if (deg === 1 && h === 1) add(nb[a].some(([b]) => arom.has(b)) ? '-OH (phenol)' : '-OH (alcohol)', a);
         else if (deg === 2) add(ring ? '-O- (ring)' : '-O-', a);
         else return fail('Joback\'s method has no group for water or an O like this one.');
@@ -492,7 +579,7 @@ export function joback(json: string): JobackResult {
           if (h === 1) add('>NH (ring)', a);
           else if (deg === 2) add('-N= (ring)', a);
           else return fail('Joback\'s method has no group for an aromatic N with three bonds (as in N-methylpyrrole).');
-        } else if (triples) return fail('Joback\'s method has no group for this N.');
+        } else if (triples || nb[a].some(([b, bo]) => bo === 2 && z[b] === 8)) return fail('Joback\'s method has no group for this N.');
         else if (doubles) add(h === 1 ? '=NH' : ring ? '-N= (ring)' : '-N=', a);
         else if (h === 2) add('-NH2', a);
         else if (h === 1) add(ring ? '>NH (ring)' : '>NH', a);
@@ -506,6 +593,9 @@ export function joback(json: string): JobackResult {
         else return fail('Joback\'s method has no group for S with more than two bonds (sulfoxides, sulfones).');
         break;
       default:
+        // the halogen groups are a halogen with one single bond to carbon, as in the organic
+        // halides of the Joback group-contribution data: not a hypervalent one (PhI(OAc)2) or HCl, Cl2
+        if (deg !== 1 || h || doubles || triples || z[nb[a][0][0]] !== 6) return fail(`Joback's method has no group for ${({ 9: 'fluorine', 17: 'chlorine', 35: 'bromine', 53: 'iodine' } as Record<number, string>)[z[a]]} bonded like this.`);
         add('-' + sym, a);
     }
   }

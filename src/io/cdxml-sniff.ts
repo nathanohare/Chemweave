@@ -47,3 +47,21 @@ export function withoutFirstDoctype(text: string): string {
   const end = doctypeEnd(text, at);
   return end < 0 ? text : text.slice(0, at) + text.slice(end);
 }
+
+/** Where the root element starts in XML text: after whitespace, declarations, comments and a DOCTYPE (by index, so nothing can backtrack); -1 when a prolog part isn't closed. */
+export function xmlRootAt(text: string): number {
+  let at = 0;
+  for (;;) {
+    while (at < text.length && /\s/.test(text[at])) at++;
+    if (text.startsWith('<?', at)) { const end = text.indexOf('?>', at + 2); if (end < 0) return -1; at = end + 2; continue; }
+    if (text.startsWith('<!--', at)) { const end = text.indexOf('-->', at + 4); if (end < 0) return -1; at = end + 3; continue; }
+    if (/^<!DOCTYPE/i.test(text.slice(at, at + 9))) { const end = doctypeEnd(text, at); if (end < 0) return -1; at = end; continue; }
+    return at;
+  }
+}
+
+/** Whether XML text is an SVG document: <svg is its root, after any prolog (an XML declaration and comments, in any number and order). */
+export function startsAsSvg(text: string): boolean {
+  const at = xmlRootAt(text);
+  return at >= 0 && /^<(?:[A-Za-z_][\w.-]*:)?svg[\s>/]/i.test(text.slice(at, at + 80));
+}

@@ -316,6 +316,21 @@ export interface Adduct {
   radical: boolean;
 }
 
+/**
+ * Counter-ions an adduct may name by abbreviation, such as [M−OTf]+ for a triflate salt that has
+ * lost its anion, read as these formulas. Only a whole part is read this way: "OTs" is tosylate,
+ * never O + tennessine. TFA taken away is the trifluoroacetate anion (a TFA salt's [M−TFA]+), as in
+ * SI Assistant; added ([M+TFA−H]−) it is the acid, as the Analysis panel reads it.
+ */
+export const ADDUCT_ABBREVIATIONS: Record<string, string> = {
+  OTf: 'CF3SO3', TfO: 'CF3SO3', OTs: 'C7H7SO3', TsO: 'C7H7SO3', OMs: 'CH3SO3', MsO: 'CH3SO3',
+  NTf2: 'C2F6NO4S2', Tf2N: 'C2F6NO4S2', OAc: 'C2H3O2', AcO: 'C2H3O2', TFA: 'C2F3O2',
+  BArF: 'C32H12BF24', BPh4: 'C24H20B', OTF: 'CF3SO3', OTS: 'C7H7SO3', OMS: 'CH3SO3', BARF: 'C32H12BF24',
+  // (their acids, never H + O + Ts: kept in step with the Analysis panel's, src/chem/hrms.ts)
+  TfOH: 'CHF3O3S', HOTf: 'CHF3O3S', TsOH: 'C7H8O3S', HOTs: 'C7H8O3S', MsOH: 'CH4O3S', HOMs: 'CH4O3S',
+  HNTf2: 'C2HF6NO4S2', AcOH: 'C2H4O2', HOAc: 'C2H4O2',
+};
+
 const ADDUCT = /^\[(\d*)M((?:[+\-−][^+\-−\]]+)*)\](\d*)([+\-−])([•·.]?)$/;
 const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 
@@ -342,7 +357,9 @@ export function parseAdduct(label: string): Adduct {
   const delta: Counts = new Map();
   for (const p of pieces) {
     const n = (p[2] ? Number(p[2]) : 1) * (p[1] === '+' ? 1 : -1);
-    const formula = p[3].replace(new RegExp(`([${SUPER}]+)([A-Z][a-z]?)`, 'g'), (all, mass: string, sym: string) => {
+    // (TFA added, as in [M+TFA−H]−, is the acid; taken away, the anion of a TFA salt)
+    const abbr = p[3] === 'TFA' && p[1] === '+' ? 'C2HF3O2' : Object.hasOwn(ADDUCT_ABBREVIATIONS, p[3]) ? ADDUCT_ABBREVIATIONS[p[3]] : p[3];
+    const formula = abbr.replace(new RegExp(`([${SUPER}]+)([A-Z][a-z]?)`, 'g'), (all, mass: string, sym: string) => {
       try {
         isotopeKey(sym, Number(superToPlain(mass)));
       } catch {
@@ -368,7 +385,26 @@ export function adductDisplay(label: string): string {
 function ionCounts(info: MolInfo, a: Adduct): Counts {
   const out: Counts = new Map();
   for (const [k, n] of info.counts) out.set(k, (out.get(k) ?? 0) + n * a.multimer);
-  for (const [k, n] of a.delta) out.set(k, (out.get(k) ?? 0) + n);
+  for (const [k, n] of a.delta) {
+    let d = n;
+    // a loss takes an element's unlabeled atoms first, then its labeled ones (D and T for H): the
+    // structure's 18O when C[18OH] loses water (as the Analysis panel and the sheet do)
+    const [sym, iso] = splitKey(k);
+    if (d < 0 && !iso) {
+      const from = [k, ...(sym === 'H' ? ['D', 'T'] : []), ...[...out.keys()].filter((x) => { const [s2, i2] = splitKey(x); return i2 > 0 && s2 === sym; })];
+      for (const x of from) {
+        const have = out.get(x) ?? 0;
+        if (x === k || have <= 0) continue;
+        const own = Math.max(0, out.get(k) ?? 0);
+        const short = -d - own;
+        if (short <= 0) break;
+        const take = Math.min(short, have);
+        out.set(x, have - take);
+        d += take;
+      }
+    }
+    out.set(k, (out.get(k) ?? 0) + d);
+  }
   if ([...out.values()].some((n) => n < 0)) throw new ChemError(`${a.label} removes atoms the structure does not have.`);
   for (const [k, n] of out) if (!n) out.delete(k);
   return out;

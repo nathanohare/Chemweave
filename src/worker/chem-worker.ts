@@ -49,8 +49,12 @@ export interface FragmentResult {
   formula: string;
   exact: number;
   mw: number;
+  /** The calculated masses omit undefined parts of the structure. */
+  partial?: boolean;
   charge: number;
   smiles: string;
+  /** Some atom has a mass number (other than 2H): the isotope pattern needs the SMILES to place it. */
+  labeled?: boolean;
   /** No SMILES was written: the structure has a run of atoms too long for it (engine-guard.ts, tooDeep). */
   tooDeep?: boolean;
   /** Properties, elemental analysis and estimates for the Analysis panel. */

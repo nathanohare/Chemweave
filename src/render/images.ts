@@ -4,6 +4,7 @@
 // Office) are kept as they are, and shown through an SVG copy so they stay sharp.
 
 import { emfToSvg, emfSize } from './emf-read';
+import { startsAsSvg } from '../io/cdxml-sniff';
 import { rasterSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
@@ -237,17 +238,32 @@ export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: numb
   }
 }
 
+/** Whether bytes start as a BMP: "BM", then a header whose reserved fields (bytes 6 to 9) are zero. */
+export function isBmp(b: Uint8Array): boolean {
+  return b[0] === 0x42 && b[1] === 0x4d && !b[6] && !b[7] && !b[8] && !b[9];
+}
+
+/** Whether bytes are a molfile or SD file: its fourth line is the counts line, ending V2000 or V3000. */
+export function looksLikeMolfile(b: Uint8Array): boolean {
+  const lines = new TextDecoder('latin1').decode(b.subarray(0, 1024)).split(/\r\n|\r|\n/);
+  return lines.length > 3 && /^\s*\d+\s+\d+.*V[23]000\s*$/.test(lines[3]);
+}
+
 /** A picture file's type, from its first bytes, or else from its name. Null when it isn't a picture. */
 export function pictureMime(name: string, b: Uint8Array): string | null {
   const at = (i: number, ...xs: number[]) => xs.every((x, k) => b[i + k] === x);
   if (at(0, 0x89, 0x50, 0x4e, 0x47)) return 'image/png';
   if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
-  if (at(0, 0x47, 0x49, 0x46, 0x38)) return 'image/gif';
-  if (at(0, 0x42, 0x4d)) return 'image/bmp';
+  // (the real header, GIF87a or GIF89a: a molfile's first line is a title that can start with GIF8)
+  // (a molfile first: its title line can start with GIF8 or BM)
+  const mol = (at(0, 0x47, 0x49, 0x46, 0x38) || at(0, 0x42, 0x4d)) && looksLikeMolfile(b);
+  if (!mol && at(0, 0x47, 0x49, 0x46, 0x38) && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61) return 'image/gif';
+  if (!mol && isBmp(b)) return 'image/bmp';
   if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
   // a Windows enhanced metafile: record type 1, then " EMF" 40 bytes in
   if (at(0, 1, 0, 0, 0) && at(40, 0x20, 0x45, 0x4d, 0x46)) return 'image/x-emf';
-  if (/<svg[\s>]/i.test(new TextDecoder().decode(b.subarray(0, 2000)))) return 'image/svg+xml';
+  const head = new TextDecoder().decode(b.subarray(0, 65536));
+  if (/<svg[\s>]/i.test(head.slice(0, 2000)) || startsAsSvg(head)) return 'image/svg+xml';
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 
