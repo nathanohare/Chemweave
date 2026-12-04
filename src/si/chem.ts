@@ -17,7 +17,7 @@ import { ISOTOPES } from '../chem/analysis';
 import { ELECTRON } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
-import { DEEP_LIMIT, longestPathBound } from '../chem/engine-guard';
+import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
 import { notAfter } from '../regex-behind';
 
 export class ChemError extends Error {}
@@ -885,9 +885,9 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
 /** Generic atoms of a V2000 molfile, as drawn: R1, R2 (R# with its number), R, X, A, Q, M… */
 export function genericAtoms(molblock: string): string[] {
   const lines = molblock.split(/\r?\n/);
-  const counts = lines[3] ?? '';
-  const n = Number(counts.slice(0, 3));
-  if (!Number.isFinite(n) || /V3000/.test(counts)) return [];
+  // (the atom lines the file has, however many atoms its counts line claims)
+  const atomLines = v2000Lines(lines)?.atoms;
+  if (!atomLines) return [];
   const rgp = new Map<number, number>();
   for (const l of lines) {
     if (!l.startsWith('M  RGP')) continue;
@@ -895,12 +895,12 @@ export function genericAtoms(molblock: string): string[] {
     for (let k = 1; k + 1 < f.length; k += 2) rgp.set(f[k], f[k + 1]);
   }
   const out = new Set<string>();
-  for (let i = 0; i < n; i++) {
-    const sym = (lines[4 + i] ?? '').slice(31, 34).trim();
+  atomLines.forEach((l, i) => {
+    const sym = l.slice(31, 34).trim();
     if (sym === 'R#') out.add(rgp.has(i + 1) ? `R${rgp.get(i + 1)}` : 'R');
     else if (sym === 'R' || sym === '*') out.add('R');
     else if (['A', 'Q', 'X', 'M', 'L', 'AH', 'QH', 'XH', 'MH'].includes(sym)) out.add(sym);
-  }
+  });
   return [...out].sort();
 }
 
