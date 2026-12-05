@@ -7,6 +7,9 @@ import { Doc } from '../src/model';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { circleRings, isCircleRing, kekulize, ringBonds, ringCircle, ringsThroughBond } from '../src/chem/aromatic';
+import { sceneOf } from '../src/morph/scene';
+import { recordPicture } from '../src/render/picture';
+import { pictureMeasure, Renderer, withMeasure } from '../src/render/renderer';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -74,6 +77,28 @@ describe('aromatic circles', () => {
     expect(doc.edit('c', () => circleRings(doc, []))).toBe(2);
     expect(doc.edit('k', () => kekulize(doc, [shared]))).toBe(2);
     expect([...doc.bonds.values()].filter((b) => b.order === 2)).toHaveLength(5);
+  });
+
+  it('keeps a circle through drawing, animation, and save when a single bond crosses the ring', () => {
+    // NIST Chemistry WebBook, 1H-pyrrole: a five-membered aromatic ring with one NH.
+    // The crossing single bond is a synthetic drawing input.
+    const doc = new Doc();
+    const ids = doc.edit('Draw Ring', () => {
+      const ids = ring(doc, [7, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5], 100, 100);
+      for (const id of ringBonds(doc, ids)) doc.updateBond(id, { circle: true });
+      doc.addBond(ids[1], ids[4]);
+      return ids;
+    });
+    expect(recordPicture(doc)!.items.some((i) => i.kind === 'path' && i.segs.some((s) => s.k === 'C'))).toBe(true);
+
+    const canvas = document.createElement('canvas');
+    canvas.getContext = () => null;
+    const scene = withMeasure(pictureMeasure, () => sceneOf(doc, ids, new Renderer(canvas, canvas)));
+    expect(scene.circles).toHaveLength(1);
+    const back = readCdxml(writeCdxml(doc)).doc;
+    expect([...back.bonds.values()].filter((b) => b.circle)).toHaveLength(ids.length);
+    const edge = doc.bondBetween(ids[0], ids[1])!.id;
+    expect(doc.edit('Aromatic Circles', () => kekulize(doc, [edge]))).toBe(1);
   });
 
   it('keeps the circle in a saved file', () => {

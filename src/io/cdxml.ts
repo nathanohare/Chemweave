@@ -24,7 +24,7 @@ import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
-import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
+import { ringAromatic, ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
 import { DEG } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
@@ -1756,15 +1756,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
  */
 export function ringOfCircle(doc: Doc, c: { x: number; y: number }): boolean {
   const L = doc.style.bondLength || 14.4;
+  const aromatic = (b: Bond) => ringAromatic(doc, b);
   for (const a of doc.atomsNear(c, 1.6 * L)) {
     for (const bid of doc.adj.get(a.id) ?? []) {
-      if (doc.bonds.get(bid)!.order !== 1.5) continue;
-      for (const ring of ringsThroughBond(doc, bid)) {
+      for (const ring of ringsThroughBond(doc, bid, 8, aromatic)) {
         let x = 0, y = 0;
         for (const id of ring) { const r = doc.atoms.get(id)!; x += r.x; y += r.y; }
         if (Math.hypot(x / ring.length - c.x, y / ring.length - c.y) > 0.3 * L) continue;
         const bonds = ringBonds(doc, ring);
-        if (bonds.length !== ring.length || bonds.some((id) => doc.bonds.get(id)!.order !== 1.5)) continue;
+        if (bonds.length !== ring.length || bonds.some((id) => !aromatic(doc.bonds.get(id)!))) continue;
         for (const id of bonds) doc.bonds.get(id)!.circle = true;
         return true;
       }
