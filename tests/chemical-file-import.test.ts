@@ -81,24 +81,51 @@ describe('superatom imports with a same-named abbreviation', () => {
 });
 
 describe('abbreviation conflict notes', () => {
+  const open = (smiles: string) => {
+    const tag = JSON.stringify({ label: name, smiles }).replace(/"/g, '&quot;');
+    return readCdxml(cdxml(
+      `<fragment id="10"><n id="11" p="10 10"/><n id="12" p="24 10" NodeType="Fragment">`
+      + `<objecttag TagType="String" Name="${GROUP_TAG}" Value="${tag}"/>`
+      + `<t><s font="3" size="10" face="96">${name}</s></t></n><b id="13" B="11" E="12"/></fragment>`,
+    ));
+  };
+
   // Ethoxy, O–CH2–CH3, and 2-hydroxyethyl, CH2–CH2–OH, are the two rooted readings of
   // ethanol in this test (PubChem, Ethanol, CID 702).
   it('treats equivalent SMILES as the same group and still detects a different attachment', () => {
     addNicknames({ [name]: 'OCC' });
     try {
-      const open = (smiles: string) => {
-        const tag = JSON.stringify({ label: name, smiles }).replace(/"/g, '&quot;');
-        return readCdxml(cdxml(
-          `<fragment id="10"><n id="11" p="10 10"/><n id="12" p="24 10" NodeType="Fragment">`
-          + `<objecttag TagType="String" Name="${GROUP_TAG}" Value="${tag}"/>`
-          + `<t><s font="3" size="10" face="96">${name}</s></t></n><b id="13" B="11" E="12"/></fragment>`,
-        ));
-      };
       const equivalent = open('OC(C)');
       expect(NICKNAMES[name]).toBe('OCC');
       expect([...equivalent.doc.atoms.values()].some((a) => a.group === 'OC(C)')).toBe(true);
       expect(equivalent.stats.notes ?? []).toEqual([]);
       expect(open('CCO').stats.notes?.some((n) => n.includes('different group') && n.includes(name))).toBe(true);
+    } finally { removeNickname(name); }
+  });
+
+  it('keeps abbreviation conflicts separate when imported SMILES contain a NUL', () => {
+    // The groups are rooted alkane chains from methane, ethane and propane (PubChem CIDs 297, 6324 and 6334).
+    addNicknames({ [name]: 'C\u0000C' });
+    try {
+      expect(open('CC').stats.notes ?? []).toEqual([]);
+      addNicknames({ [name]: 'C' });
+      const imported = open('C\u0000CC');
+      expect(imported.stats.notes ?? []).toContainEqual(expect.stringContaining('different group'));
+    } finally { removeNickname(name); }
+  });
+
+  it('compares both orders of a pair when the Kekulé search is limited', () => {
+    // Synthetic disconnected input built from PubChem's Methane (CID 297), Benzene-13C6 and 2-Fluoropyridine.
+    const benzenes = Array<string>(6).fill('[13CH]1=[13CH][13CH]=[13CH][13CH]=[13CH]1');
+    const pyridineFirst = ['C', 'N1=CC=CC=C1F', ...benzenes].join('.');
+    const pyridineLast = ['C', ...benzenes, 'N1=C(F)C=CC=C1'].join('.');
+    // With the pyridine first, the six benzene rings fill the first 64 forms before the
+    // pyridine can flip. With it last, the second form flips the pyridine and matches.
+    addNicknames({ [name]: pyridineFirst });
+    try {
+      expect(open(pyridineLast).stats.notes ?? []).toContainEqual(expect.stringContaining('different group'));
+      addNicknames({ [name]: pyridineLast });
+      expect(open(pyridineFirst).stats.notes ?? []).toEqual([]);
     } finally { removeNickname(name); }
   });
 });
