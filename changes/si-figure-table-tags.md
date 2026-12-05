@@ -1,0 +1,2 @@
+Changed: SI Project: a figure or table in a section's text now shows there as one tag, "[Table] - " or "[Figure] - " and its caption, that you drag to move it in the text; double-click the tag (or Ctrl+click it) to go to the figure or table.
+Changed: SI Project: a figure's or table's caption is now typed in its own Caption box, next to its Label box, and each figure and table has a Go To Text button that shows where it is in the text. Older projects' captions move there by themselves when their page opens, and print the same as before.

@@ -8,6 +8,9 @@ import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/pi
 import type { Json } from '../si/project';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
+import { SiRichBox } from './si-rich';
+import { CAPTION_KEY } from '../si/object-captions';
+import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
 
 export interface SiFigureHost extends SiPictureHost {
@@ -15,6 +18,15 @@ export interface SiFigureHost extends SiPictureHost {
   chosen(f: SiFigureEditor): void;
   /** Take the figure out of the text (its picture stays in images/). */
   remove(f: SiFigureEditor): Promise<void>;
+  /** How a mention shows, and what can be mentioned, in the Caption box. */
+  label?(ref: string): string;
+  mentionable?(): { id: string; label: string; text: string }[];
+  /** The caption the figure keeps (object-captions.ts); without it, its caption is its line in the text (an older project's, not yet moved). */
+  caption?(id: string): string;
+  /** Its caption was typed. */
+  captionChanged?(id: string, caption: string): void;
+  /** Show where the figure is in the text (Go To Text). */
+  goToText?(id: string): void;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -29,6 +41,7 @@ export class SiFigureEditor {
   private pic = el('div', 'si-fig-pic');
   private title = el('span');
   private labelBox = el('input', 'si-label-input');
+  private captionBox: SiRichBox | null = null;
   private urls: string[] = [];
   private pics: SiPictures;
 
@@ -40,17 +53,33 @@ export class SiFigureEditor {
     const h = el('h3', 'si-sub');
     h.append(this.title);
     this.title.textContent = title;
-    addInfo(h, 'The figure as it prints, about its printed size; its caption is the line under it in the text. Double-click it to draw it again; click it for the Figure tab on the ribbon to change the picture or set its width.');
+    addInfo(h, `The figure as it prints, about its printed size${host.caption ? '' : '; its caption is the line under it in the text'}. Double-click it to draw it again; click it for the Figure tab on the ribbon to change the picture or set its width.`);
+    if (host.goToText) h.append(goToTextButton('figure', () => host.goToText!(id)));
     const lab = el('label', 'si-part');
     this.labelBox.placeholder = 'Automatic';
     this.labelBox.addEventListener('change', () => void this.save({ label: this.labelBox.value.trim() }));
     lab.append('Label', this.labelBox);
     lab.title = 'The figure’s label, typed over the automatic one (Figure S1, S2…)';
-    this.el.append(h, this.pic, lab);
+    const row = el('div', 'si-objrow');
+    row.append(lab);
+    if (host.caption && host.captionChanged) {
+      const changed = host.captionChanged;
+      this.captionBox = new SiRichBox(host.caption(id), {
+        label: (ref) => host.label?.(ref) ?? ref,
+        mentionable: () => host.mentionable?.() ?? [],
+        changed: (v) => {
+          if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
+          changed(id, v);
+          void this.save({ [CAPTION_KEY]: v });
+        },
+      }, false, 'Caption of the figure');
+      row.append(captionPart(this.captionBox, 'figure'));
+    }
+    this.el.append(h, this.pic, row);
     this.el.addEventListener('focusin', () => this.host.chosen(this));
     this.el.addEventListener('mousedown', () => this.host.chosen(this));
     // (not a double-click on the Label box, to select a word in it, or on the heading's buttons)
-    this.el.addEventListener('dblclick', (e) => { if (!(e.target as Element | null)?.closest?.('input, label, button, textarea, select, .info-icon, .info-pop')) void this.command('draw-structure'); });
+    this.el.addEventListener('dblclick', (e) => { if (!(e.target as Element | null)?.closest?.('input, label, button, textarea, select, .si-rich, .info-icon, .info-pop')) void this.command('draw-structure'); });
     this.paint();
   }
 
@@ -78,6 +107,7 @@ export class SiFigureEditor {
 
   /** Done when every save of this figure so far has been written. */
   settled(): Promise<void> {
+    this.captionBox?.commit();
     // (a label typed and not left yet)
     if (!this.gone && this.labelBox.value.trim() !== String(this.entry.label ?? '')) void this.save({ label: this.labelBox.value.trim() });
     return this.pending;

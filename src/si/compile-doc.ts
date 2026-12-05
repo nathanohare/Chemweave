@@ -9,6 +9,7 @@
 // Each compound's title paragraph carries a bookmark (si_<compound id>), so a manuscript can
 // point at the compound's block.
 
+import { captionRuns } from './object-captions';
 import { dictionaryWords } from './dictionary';
 import { DocBuilder, headingId } from '../io/doc-build';
 import { OBJECT_CHAR, paraFromStyle, styleOf, type DocObject, type DocText, type NamedStyle } from '../document/document';
@@ -664,7 +665,8 @@ class Compiler {
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
     const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
     const frame = got && typeof got === 'object' ? got.frame : undefined;
-    this.caption(label || 'Figure', p.runs, where, { align, ...(frame ? { frame } : {}) }, { key, kind: 'figure' });
+    // (the caption the figure keeps; an older project's, on its line in the text, until it is moved)
+    this.caption(label || 'Figure', p.figure && owner ? captionRuns(owner.figures[p.figure], p.runs) : p.runs, where, { align, ...(frame ? { frame } : {}) }, { key, kind: 'figure' });
     if (frame) this.clearAtBlock = true;
   }
 
@@ -808,7 +810,7 @@ class Compiler {
     // (below a figure floating above it)
     if (this.clearAtBlock) { this.clearAtBlock = false; this.clearNext = true; }
     // the label and caption above, kept with the table
-    this.caption(label || 'Table', caption, where, { align, keepNext: true, spaceAfter: 4 }, { key: id, kind: 'table' });
+    this.caption(label || 'Table', captionRuns(data, caption), where, { align, keepNext: true, spaceAfter: 4 }, { key: id, kind: 'table' });
     const table: Extract<DocObject, { kind: 'table' }> = {
       kind: 'table',
       table: { ...shape, rows: cells, size: 10 },

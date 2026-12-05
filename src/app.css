@@ -5725,6 +5725,12 @@ dialog.si-import .ask-buttons { margin: 0; }
 .si-rich .si-h1, .si-rich .si-h2, .si-rich .si-h3 { font-weight: 700; }
 .si-rich .si-h1 { font-size: 1.2em; }
 .si-rich .si-object { color: var(--muted); font-style: italic; }
+.si-rich .si-object-line { font-style: normal; }
+.si-rich .si-object-tag { cursor: grab; white-space: normal; user-select: none; }
+.si-rich .si-object-line.si-dragging .si-object-tag { opacity: 0.5; }
+.si-rich .si-drop-before { box-shadow: 0 -2px 0 var(--accent); }
+.si-rich .si-drop-after { box-shadow: 0 2px 0 var(--accent); }
+.si-rich .si-object-line.si-found .si-object-tag { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* an SI table's editor (Custom sections): the grid as it prints (rules under the header and the table), label, footnotes */
 .si-table-card { display: flex; flex-direction: column; gap: 4px; }
 .si-label-input { width: 160px; }
@@ -5758,6 +5764,10 @@ dialog.si-import .ask-buttons { margin: 0; }
 .si-gp-user b { display: inline-block; min-width: 3em; }
 .si-gp-label { display: flex; align-items: center; gap: 4px; font-size: var(--fs-sm); color: var(--muted); }
 .si-tbottom { display: flex; flex-direction: column; gap: 4px; }
+.si-objrow { display: flex; align-items: center; gap: 12px; }
+.si-caption-part { flex: 1; min-width: 0; }
+.si-caption-part > .si-rich { flex: 1; min-width: 0; }
+.si-sub > .si-go-text { margin-left: 8px; vertical-align: middle; font-weight: 400; }
 .si-tnotes .si-rich { min-height: 22px; }
 .si-mention, .si-cite { padding: 0 3px; border-radius: 3px; background: var(--accent-soft); color: var(--accent); font-weight: 700; white-space: nowrap; user-select: all; }
 .si-cite { font-weight: 500; }

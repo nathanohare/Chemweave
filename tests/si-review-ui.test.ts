@@ -467,10 +467,12 @@ describe('a Custom section’s text and its figures', () => {
     box.dispatchEvent(pasteEvent());
     await tick(300);
     const text = new TextDecoder().decode(f.files.get(`${s.folder}/content.txt`)!);
-    const m = /^Intro text\.\n!figure\{(f-[^}]+)\} Caption of the figure\nMore text\.\s*$/.exec(text);
+    // (its line in the text is its place; the caption is the figure's own: object-captions.ts)
+    const m = /^Intro text\.\n!figure\{(f-[^}]+)\}\nMore text\.\s*$/.exec(text);
     expect(m, text).not.toBeNull();
     const sec = JSON.parse(new TextDecoder().decode(f.files.get(`${s.folder}/section.json`)!));
     expect(sec.figures[m![1]].file).toMatch(/^images\/pasted picture\.png$/);
+    expect(sec.figures[m![1]].caption).toBe('Caption of the figure');
     // the page was drawn again with the figure under the text, its Label box numbered as it prints
     await tick(300);
     const card = document.querySelector<HTMLElement>(`.si-figure-card[data-figure="${m![1]}"]`)!;
@@ -485,6 +487,42 @@ describe('a Custom section’s text and its figures', () => {
     expect(document.activeElement).toBe(document.body);
     caption.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
     expect(document.activeElement).toBe(card);
+    // the line is the figure's tag; a double-click on the tag goes to the figure too
+    const tag = caption.querySelector<HTMLElement>('.si-object-tag')!;
+    expect(tag.textContent).toBe('[Figure] - Caption of the figure');
+    card.blur();
+    tag.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    expect(document.activeElement).toBe(card);
+    // the figure's Caption box, next to its Label box: typed there, saved with the figure and said by the tag
+    const capBox = card.querySelector<HTMLElement>('.si-caption-part .si-rich')!;
+    capBox.textContent = 'Screening of the ligands';
+    capBox.dispatchEvent(new FocusEvent('blur'));
+    await tick(50);
+    const sec2 = JSON.parse(new TextDecoder().decode(f.files.get(`${s.folder}/section.json`)!));
+    expect(sec2.figures[m![1]].caption).toBe('Screening of the ligands');
+    expect(tag.textContent).toBe('[Figure] - Screening of the ligands');
+    expect(new TextDecoder().decode(f.files.get(`${s.folder}/content.txt`)!)).toBe(text);
+    // Go To Text, on the figure's heading, lights up its tag in the text
+    card.querySelector<HTMLButtonElement>('.si-go-text')!.click();
+    expect(caption.classList.contains('si-found')).toBe(true);
+  });
+
+  it('an older project’s table caption, on its line in the text, moves to the table’s Caption box when the page opens', async () => {
+    Element.prototype.scrollIntoView ??= function () { /* (jsdom has none) */ };
+    const { p, f } = await openProject();
+    const s = await p.addSection('text', 'Optimization Studies');
+    await p.writeTable(s, { id: 't-1', label: '', header_rows: 1, columns: ['center'], rows: [['Entry'], ['1']], footnotes: [] });
+    await p.writeSectionText(s, 'Intro text.\n!table{t-1} Screening of **bases**');
+    const mode = makeMode({});
+    const tab = tabOf(p);
+    tab.sheetState = { pick: { kind: 'section', id: s.id } };
+    show(mode, tab);
+    await tick(200);
+    expect(new TextDecoder().decode(f.files.get(`${s.folder}/content.txt`)!)).toBe('Intro text.\n!table{t-1}');
+    expect(JSON.parse(new TextDecoder().decode(f.files.get(`${s.folder}/tables/t-1.json`)!)).caption).toBe('Screening of **bases**');
+    expect(document.querySelector('.si-page .si-rich .si-object-tag')!.textContent).toBe('[Table] - Screening of bases');
+    const card = document.querySelector<HTMLElement>('.si-table-card[data-table="t-1"]')!;
+    expect(card.querySelector('.si-caption-part .si-rich b')!.textContent).toBe('bases');
   });
 });
 

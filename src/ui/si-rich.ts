@@ -30,6 +30,23 @@ export interface SiRichHost {
   pasteObject?(e: ClipboardEvent, place: (p: Paragraph) => string): void;
   /** Whether a paste with text is a drawing all the same (the text only its SMILES); it then goes to pasteObject too. */
   holdsObject?(e: ClipboardEvent): boolean;
+  /**
+   * What a figure's or table's tag in the text says ("[Table] - Caption"). With it, a figure or
+   * table line is that tag alone, which can be dragged to another place in the text (its caption
+   * is the object's own: object-captions.ts); without it, the line shows its caption, to type in.
+   */
+  objectTitle?(kind: 'figure' | 'table', id: string): string;
+}
+
+/** A figure's or table's tag in the text (with the host's objectTitle). */
+function objectTag(div: HTMLElement, kind: 'figure' | 'table', id: string, host: SiRichHost): void {
+  div.classList.add('si-object-line');
+  div.contentEditable = 'false';
+  const tag = document.createElement('span');
+  tag.className = 'si-mention si-object-tag';
+  tag.textContent = host.objectTitle!(kind, id);
+  div.title = `Where the ${kind} goes in the text. Drag it to move it; double-click or ${isMac ? '⌘' : 'Ctrl'}+click it to go to the ${kind}.`;
+  div.replaceChildren(tag);
 }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -46,6 +63,11 @@ function render(box: HTMLElement, ps: Paragraph[], host: SiRichHost, multiline: 
     for (const k of ['figure', 'table', 'image', 'align'] as const) if (p[k]) div.dataset[k] = p[k];
     if (p.figure || p.table || p.image) div.classList.add('si-object');
     if (p.figure || p.table) div.title = `${isMac ? '⌘' : 'Ctrl'}+click to go to the ${p.figure ? 'figure' : 'table'}`;
+    if ((p.figure || p.table) && host.objectTitle && multiline) {
+      objectTag(div, p.figure ? 'figure' : 'table', (p.figure ?? p.table)!, host);
+      kids.push(div);
+      continue;
+    }
     for (const r of p.runs) {
       let n: Node;
       if (r.ref) {
@@ -171,7 +193,8 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
       if (cur) out.push(cur);
       breaks = 0;
       cur = para(n);
-      for (const c of n.childNodes) walk(c, {});
+      // (a figure's or table's tag: its line holds no caption, the object keeps it)
+      if (!n.classList.contains('si-object-line')) for (const c of n.childNodes) walk(c, {});
       out.push(cur);
       cur = null;
       breaks = 0;
@@ -219,6 +242,7 @@ export class SiRichBox {
     el.addEventListener('blur', () => { this.commit(); checkSpelling(el); setTimeout(() => this.closeMenu(), 150); });
     el.addEventListener('contextmenu', (e) => { spellingMenu(el, e); });
     el.addEventListener('keydown', (e) => this.key(e));
+    if (multiline && host.objectTitle) this.dragTags();
     el.addEventListener('paste', (e) => {
       // pasted text keeps its bold, italics, sub- and superscripts (from Word or MestReNova), nothing else
       e.preventDefault();
@@ -237,6 +261,64 @@ export class SiRichBox {
       if (clean && hasFormatting(clean)) { document.execCommand('insertHTML', false, clean); return; }
       document.execCommand('insertText', false, multiline ? plain : plain.replace(/\s*\n\s*/g, ' '));
     });
+  }
+
+  /**
+   * A figure's or table's tag dragged to another place in the text: it goes between the lines it
+   * is let go over (a line shows where), saved as typing is. Esc while dragging leaves it.
+   * (Pointer events, not the browser's drag and drop, which moves text inside an editable box.)
+   */
+  private dragTags(): void {
+    const el = this.el;
+    el.addEventListener('pointerdown', (e) => {
+      const line = (e.target as Element | null)?.closest?.('.si-object-tag')?.parentElement;
+      if (e.button !== 0 || !line || line.parentElement !== el || el.contentEditable !== 'true' || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      const x0 = e.clientX, y0 = e.clientY;
+      let moving = false;
+      let before: Element | null | undefined;
+      const mark = (to: Element | null | undefined): void => {
+        for (const m of el.querySelectorAll('.si-drop-before, .si-drop-after')) m.classList.remove('si-drop-before', 'si-drop-after');
+        if (to === undefined) return;
+        if (to) to.classList.add('si-drop-before');
+        else el.lastElementChild?.classList.add('si-drop-after');
+      };
+      const move = (m: PointerEvent): void => {
+        if (!moving && Math.hypot(m.clientX - x0, m.clientY - y0) < 4) return;
+        if (!moving) { moving = true; line.classList.add('si-dragging'); }
+        // (the first line whose middle is below the pointer: the tag goes before it; none, at the end)
+        before = [...el.children].find((c) => { const r = c.getBoundingClientRect(); return r.top + r.height / 2 > m.clientY; }) ?? null;
+        mark(before);
+      };
+      const stop = (keep: boolean): void => {
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', up);
+        removeEventListener('pointercancel', cancel);
+        removeEventListener('keydown', esc, true);
+        mark(undefined);
+        line.classList.remove('si-dragging');
+        if (!keep || !moving || before === undefined || before === line || before === line.nextElementSibling) return;
+        el.insertBefore(line, before);
+        this.commit();
+      };
+      const up = (): void => stop(true);
+      const cancel = (): void => stop(false);
+      const esc = (k: KeyboardEvent): void => { if (k.key === 'Escape') { k.preventDefault(); k.stopPropagation(); stop(false); } };
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', up);
+      addEventListener('pointercancel', cancel);
+      addEventListener('keydown', esc, true);
+    });
+  }
+
+  /** Figures' and tables' tags say what they are now (a caption or label changed). */
+  refreshObjects(): void {
+    if (!this.host.objectTitle) return;
+    for (const line of this.el.querySelectorAll<HTMLElement>(':scope > .si-object-line')) {
+      const kind = line.dataset.table ? 'table' : 'figure';
+      const tag = line.querySelector('.si-object-tag');
+      if (tag) tag.textContent = this.host.objectTitle(kind, (line.dataset.table ?? line.dataset.figure)!);
+    }
   }
 
   /** Whether the box may be typed in once its text is there: not on the page of a project open read-only (si-mode.ts renderPage). */
