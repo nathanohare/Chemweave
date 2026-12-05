@@ -1,0 +1,4 @@
+Fixed: Canvas: Clean Up Options no longer drops a flipped layout that differs only in how a label or bond is styled, such as a bold, stacked or recolored label, a label run the other way, a colored, wider or highlighted bond, or a shown R/S label.
+Fixed: Canvas: Convert to Smart Scheme takes each selected structure's compound number into the scheme, even when the number itself wasn't selected.
+Fixed: Files: a Smart Scheme format with an arrow length or arrowhead length of 0 is no longer read in, and the Format box no longer accepts 0 for them.
+Under the hood: Clean Up works out double-bond geometry without squaring bond lengths, so structures drawn very small or very large don't run out of number range, and its crowding check looks at every pair when its grid can't hold a drawing instead of finding nothing.
