@@ -36,7 +36,11 @@ export interface SiRichHost {
    * is the object's own: object-captions.ts); without it, the line shows its caption, to type in.
    */
   objectTitle?(kind: 'figure' | 'table', id: string): string;
+  /** Something typed was refused, and why (a figure's or table's tag deleted from the keyboard). */
+  refused?(why: string): void;
 }
+
+const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it.';
 
 /** A figure's or table's tag in the text (with the host's objectTitle). */
 function objectTag(div: HTMLElement, kind: 'figure' | 'table', id: string, host: SiRichHost): void {
@@ -63,7 +67,8 @@ function render(box: HTMLElement, ps: Paragraph[], host: SiRichHost, multiline: 
     for (const k of ['figure', 'table', 'image', 'align'] as const) if (p[k]) div.dataset[k] = p[k];
     if (p.figure || p.table || p.image) div.classList.add('si-object');
     if (p.figure || p.table) div.title = `${isMac ? '⌘' : 'Ctrl'}+click to go to the ${p.figure ? 'figure' : 'table'}`;
-    if ((p.figure || p.table) && host.objectTitle && multiline) {
+    // (a line that still holds a caption, an older project's, shows it to be typed in, as before)
+    if ((p.figure || p.table) && host.objectTitle && multiline && !p.runs.length) {
       objectTag(div, p.figure ? 'figure' : 'table', (p.figure ?? p.table)!, host);
       kids.push(div);
       continue;
@@ -90,7 +95,18 @@ function render(box: HTMLElement, ps: Paragraph[], host: SiRichHost, multiline: 
     if (!div.childNodes.length) div.append(document.createElement('br'));
     kids.push(div);
   }
-  box.replaceChildren(...kids);
+  // (an empty line to type in before a tag on the first line or after another tag, and after one on
+  // the last line: a caret can't stop beside a line that can't be typed in. Left out when read
+  // back while nothing is typed in it.)
+  const out: HTMLElement[] = [];
+  const isTag = (d: HTMLElement | undefined): boolean => !!d?.classList.contains('si-object-line');
+  const gap = (): HTMLElement => { const d = document.createElement('div'); d.className = 'si-gap'; d.append(document.createElement('br')); return d; };
+  kids.forEach((d, i) => {
+    if (isTag(d) && (i === 0 || isTag(kids[i - 1]))) out.push(gap());
+    out.push(d);
+    if (isTag(d) && i === kids.length - 1) out.push(gap());
+  });
+  box.replaceChildren(...out);
 }
 
 /**
@@ -190,6 +206,8 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
   };
   for (const n of box.childNodes) {
     if (n instanceof HTMLElement && (n.tagName === 'DIV' || n.tagName === 'P')) {
+      // (an empty line beside a tag, there to type in: nothing of the text's own)
+      if (n.classList.contains('si-gap') && !n.textContent && !n.querySelector('[data-ref]')) continue;
       if (cur) out.push(cur);
       breaks = 0;
       cur = para(n);
@@ -242,7 +260,7 @@ export class SiRichBox {
     el.addEventListener('blur', () => { this.commit(); checkSpelling(el); setTimeout(() => this.closeMenu(), 150); });
     el.addEventListener('contextmenu', (e) => { spellingMenu(el, e); });
     el.addEventListener('keydown', (e) => this.key(e));
-    if (multiline && host.objectTitle) this.dragTags();
+    if (multiline && host.objectTitle) { this.dragTags(); this.keepTags(); }
     el.addEventListener('paste', (e) => {
       // pasted text keeps its bold, italics, sub- and superscripts (from Word or MestReNova), nothing else
       e.preventDefault();
@@ -274,6 +292,8 @@ export class SiRichBox {
       const line = (e.target as Element | null)?.closest?.('.si-object-tag')?.parentElement;
       if (e.button !== 0 || !line || line.parentElement !== el || el.contentEditable !== 'true' || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
+      // (whatever box was being typed in is left, and saved, as a click would)
+      (document.activeElement as HTMLElement | null)?.blur?.();
       const x0 = e.clientX, y0 = e.clientY;
       let moving = false;
       let before: Element | null | undefined;
@@ -297,9 +317,13 @@ export class SiRichBox {
         removeEventListener('keydown', esc, true);
         mark(undefined);
         line.classList.remove('si-dragging');
-        if (!keep || !moving || before === undefined || before === line || before === line.nextElementSibling) return;
+        // (the box drawn again meanwhile: nothing to move)
+        if (!keep || !moving || before === undefined || !line.isConnected || line.parentElement !== el || (before && before.parentElement !== el)) return;
+        if (before === line || before === line.nextElementSibling) return;
         el.insertBefore(line, before);
         this.commit();
+        // (drawn again, with the empty lines to type in beside the tags where they are now)
+        this.show(this.text);
       };
       const up = (): void => stop(true);
       const cancel = (): void => stop(false);
@@ -308,6 +332,46 @@ export class SiRichBox {
       addEventListener('pointerup', up);
       addEventListener('pointercancel', cancel);
       addEventListener('keydown', esc, true);
+    });
+  }
+
+  /**
+   * A figure's or table's tag is never deleted, cut or typed over from the keyboard (its figure or
+   * table would be left out of the text, out of reach): Delete Table and Delete Figure take it out.
+   */
+  private keepTags(): void {
+    const el = this.el;
+    const tags = (): HTMLElement[] => [...el.querySelectorAll<HTMLElement>(':scope > .si-object-line')];
+    const touches = (r: AbstractRange): boolean => {
+      if (r.collapsed) return false;
+      const x = document.createRange();
+      try { x.setStart(r.startContainer, r.startOffset); x.setEnd(r.endContainer, r.endOffset); } catch { return false; }
+      return tags().some((t) => x.intersectsNode(t));
+    };
+    const refuse = (e: Event): void => { e.preventDefault(); this.host.refused?.(KEEP_TAGS); };
+    el.addEventListener('beforeinput', (e) => {
+      const sel = getSelection();
+      const live = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0) : null;
+      const ranges: AbstractRange[] = [...(e.getTargetRanges?.() ?? []), ...(live ? [live] : [])];
+      if (ranges.some(touches)) refuse(e);
+    });
+    // (Backspace at the start of the line after a tag, Delete at the end of the line before one)
+    el.addEventListener('keydown', (e) => {
+      if ((e.key !== 'Backspace' && e.key !== 'Delete') || e.defaultPrevented) return;
+      const sel = getSelection();
+      if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+      const at = sel.getRangeAt(0);
+      let line: Node | null = at.startContainer;
+      while (line && line.parentNode !== el) line = line.parentNode;
+      if (!(line instanceof HTMLElement)) return;
+      const r = document.createRange();
+      r.selectNodeContents(line);
+      if (e.key === 'Backspace') r.setEnd(at.startContainer, at.startOffset); else r.setStart(at.startContainer, at.startOffset);
+      const empty = !r.toString() && !r.cloneContents().querySelector?.('[data-ref]');
+      // (an empty line goes, as an empty line does, leaving the tag)
+      if (!line.textContent && !line.querySelector('[data-ref]')) return;
+      const next = e.key === 'Backspace' ? line.previousElementSibling : line.nextElementSibling;
+      if (empty && next?.classList.contains('si-object-line')) refuse(e);
     });
   }
 
@@ -403,7 +467,8 @@ export class SiRichBox {
   private place(at: Range | null, p: Paragraph): string {
     const tmp = document.createElement('div');
     render(tmp, [p], this.host, true);
-    const div = tmp.firstElementChild;
+    // (a figure's tag, without the empty lines put beside it)
+    const div = tmp.querySelector(':scope > .si-object-line') ?? tmp.firstElementChild;
     if (!div) return this.text;
     let line: Node | null = at && this.el.contains(at.startContainer) ? at.startContainer : null;
     while (line && line.parentNode !== this.el) line = line.parentNode;
@@ -411,6 +476,8 @@ export class SiRichBox {
     if (blank) (line as HTMLElement).replaceWith(div);
     else if (line) (line as ChildNode).after(div);
     else this.el.append(div);
+    // (drawn again, with empty lines to type in beside the tag where it needs them)
+    if (div.classList.contains('si-object-line')) this.show(this.text);
     this.empty();
     // (the host saves it: leaving the box doesn't save it again)
     this.last = this.text;

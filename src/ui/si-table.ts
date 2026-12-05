@@ -39,6 +39,8 @@ export interface SiTableHost extends SiPictureHost {
   captionChanged?(id: string, caption: string): void;
   /** Show where the table is in the text (Go To Text). */
   goToText?(id: string): void;
+  /** The caption's source in the compiled SI (source-map.ts), linking the Caption box to the Live Preview. */
+  captionSrc?(id: string): string;
 }
 
 /** CSS pixels in a point. */
@@ -281,6 +283,7 @@ export class SiTableEditor {
         mentionable: this.host.mentionable,
         changed: (v) => void this.change(() => { this.t![CAPTION_KEY] = v; changed(this.id, v); }, false),
       }, false, 'Caption of the table');
+      if (this.host.captionSrc) this.captionBox.el.dataset.src = this.host.captionSrc(this.id);
       row.append(captionPart(this.captionBox, 'table'));
     }
     const nh = el('div', 'si-sub', 'Footnotes');

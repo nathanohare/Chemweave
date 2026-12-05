@@ -507,22 +507,36 @@ describe('a Custom section’s text and its figures', () => {
     expect(caption.classList.contains('si-found')).toBe(true);
   });
 
-  it('an older project’s table caption, on its line in the text, moves to the table’s Caption box when the page opens', async () => {
+  it('an older project’s table caption, on its line in the text, shows in the table’s Caption box, and moves there with the first change to the text', async () => {
     Element.prototype.scrollIntoView ??= function () { /* (jsdom has none) */ };
-    const { p, f } = await openProject();
-    const s = await p.addSection('text', 'Optimization Studies');
-    await p.writeTable(s, { id: 't-1', label: '', header_rows: 1, columns: ['center'], rows: [['Entry'], ['1']], footnotes: [] });
-    await p.writeSectionText(s, 'Intro text.\n!table{t-1} Screening of **bases**');
+    const { p: p0, f } = await openProject();
+    const s0 = await p0.addSection('text', 'Optimization Studies');
+    await p0.writeTable(s0, { id: 't-1', label: '', header_rows: 1, columns: ['center'], rows: [['Entry'], ['1']], footnotes: [] });
+    await p0.writeSectionText(s0, 'Intro text.\n!table{t-1} Screening of **bases**');
+    // (opened again, as an older project is)
+    const j = new JournalFolder(f);
+    const p = await SiProject.open(j);
+    const s = p.section(s0.id);
     const mode = makeMode({});
     const tab = tabOf(p);
     tab.sheetState = { pick: { kind: 'section', id: s.id } };
     show(mode, tab);
     await tick(200);
-    expect(new TextDecoder().decode(f.files.get(`${s.folder}/content.txt`)!)).toBe('Intro text.\n!table{t-1}');
-    expect(JSON.parse(new TextDecoder().decode(f.files.get(`${s.folder}/tables/t-1.json`)!)).caption).toBe('Screening of **bases**');
+    // (only looked at: nothing written, nothing to undo)
+    expect(new TextDecoder().decode(f.files.get(`${s.folder}/content.txt`)!)).toBe('Intro text.\n!table{t-1} Screening of **bases**');
+    expect(j.history(false)).toBeNull();
     expect(document.querySelector('.si-page .si-rich .si-object-tag')!.textContent).toBe('[Table] - Screening of bases');
     const card = document.querySelector<HTMLElement>('.si-table-card[data-table="t-1"]')!;
     expect(card.querySelector('.si-caption-part .si-rich b')!.textContent).toBe('bases');
+    // the text typed in: the caption moves to the table in the same step
+    const box = document.querySelector<HTMLElement>('.si-page .si-rich')!;
+    box.firstElementChild!.textContent = 'Intro text, typed.';
+    box.dispatchEvent(new FocusEvent('blur'));
+    await tick(100);
+    expect(new TextDecoder().decode(f.files.get(`${s.folder}/content.txt`)!)).toBe('Intro text, typed.\n!table{t-1}');
+    expect(JSON.parse(new TextDecoder().decode(f.files.get(`${s.folder}/tables/t-1.json`)!)).caption).toBe('Screening of **bases**');
+    j.settle();
+    expect(j.history(false)).toBe('Edit');
   });
 });
 

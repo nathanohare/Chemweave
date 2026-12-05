@@ -65,7 +65,9 @@ export function liftCaptions(text: string, has: (kind: 'figure' | 'table', id: s
     if (!kind || !p) return line;
     const id = (p.table ?? p.figure)!;
     const at = markerLength(line);
-    const caption = line.slice(at).trim();
+    let caption = line.slice(at).trim();
+    // (a caption that starts as a heading or an object would ("# of runs"): kept as text)
+    if (markerLength(caption) > 0) caption = '\\' + caption;
     if (!caption) return line;
     const state = has(kind, id);
     if (state === 'missing') return line;

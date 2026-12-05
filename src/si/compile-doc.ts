@@ -9,7 +9,7 @@
 // Each compound's title paragraph carries a bookmark (si_<compound id>), so a manuscript can
 // point at the compound's block.
 
-import { captionRuns } from './object-captions';
+import { captionRuns, storedCaption } from './object-captions';
 import { dictionaryWords } from './dictionary';
 import { DocBuilder, headingId } from '../io/doc-build';
 import { OBJECT_CHAR, paraFromStyle, styleOf, type DocObject, type DocText, type NamedStyle } from '../document/document';
@@ -44,7 +44,7 @@ import { headerFooter, pageLookOn, pageOf } from './page-setup';
 import { siDrawingStyle } from './drawing-style';
 import { countText, headingFormat, headingNumber, type CountStyle } from './heading-format';
 import { coverGaps, textBlockName, tocListed, tocLists, type TocLists } from './front-layout';
-import { TITLE_SRC, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
+import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile } from './preview-format';
@@ -650,6 +650,13 @@ class Compiler {
     this.para([R(`${label || 'Figure'}.`, { bold: true }), ...(body.length ? [R(' '), ...body] : [])], { style: 'Caption', ...own, ...(mark ? { marks: [mark] } : {}) }, where);
   }
 
+  /** A figure's or table's caption: its own (marked as its own for the Live Preview), else its line's in the text (`line`). */
+  private ownCaption(owner: Owner, kind: 'figure' | 'table', id: string, block: unknown, line: Run[]): Run[] {
+    if (storedCaption(block) === null) return line;
+    const runs = captionRuns(block, line);
+    return owner.key === 'general' ? runs : tag(runs, captionSrc(owner.key, kind, id));
+  }
+
   private async figure(owner: Owner | null, p: Paragraph, label: string, where: string, align?: Justify, key = ''): Promise<void> {
     let file = '', widthCm = 0;
     let edit: PictureEdit | null = null;
@@ -666,7 +673,8 @@ class Compiler {
     const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
     const frame = got && typeof got === 'object' ? got.frame : undefined;
     // (the caption the figure keeps; an older project's, on its line in the text, until it is moved)
-    this.caption(label || 'Figure', p.figure && owner ? captionRuns(owner.figures[p.figure], p.runs) : p.runs, where, { align, ...(frame ? { frame } : {}) }, { key, kind: 'figure' });
+    const own = p.figure && owner && Object.hasOwn(owner.figures, p.figure) ? owner.figures[p.figure] : null;
+    this.caption(label || 'Figure', p.figure && owner ? this.ownCaption(owner, 'figure', p.figure, own, p.runs) : p.runs, where, { align, ...(frame ? { frame } : {}) }, { key, kind: 'figure' });
     if (frame) this.clearAtBlock = true;
   }
 
@@ -810,7 +818,7 @@ class Compiler {
     // (below a figure floating above it)
     if (this.clearAtBlock) { this.clearAtBlock = false; this.clearNext = true; }
     // the label and caption above, kept with the table
-    this.caption(label || 'Table', captionRuns(data, caption), where, { align, keepNext: true, spaceAfter: 4 }, { key: id, kind: 'table' });
+    this.caption(label || 'Table', owner ? this.ownCaption(owner, 'table', id, data, caption) : caption, where, { align, keepNext: true, spaceAfter: 4 }, { key: id, kind: 'table' });
     const table: Extract<DocObject, { kind: 'table' }> = {
       kind: 'table',
       table: { ...shape, rows: cells, size: 10 },

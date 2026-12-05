@@ -27,6 +27,8 @@ export interface SiFigureHost extends SiPictureHost {
   captionChanged?(id: string, caption: string): void;
   /** Show where the figure is in the text (Go To Text). */
   goToText?(id: string): void;
+  /** The caption's source in the compiled SI (source-map.ts), linking the Caption box to the Live Preview. */
+  captionSrc?(id: string): string;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -73,6 +75,7 @@ export class SiFigureEditor {
           void this.save({ [CAPTION_KEY]: v });
         },
       }, false, 'Caption of the figure');
+      if (host.captionSrc) this.captionBox.el.dataset.src = host.captionSrc(id);
       row.append(captionPart(this.captionBox, 'figure'));
     }
     this.el.append(h, this.pic, row);
@@ -127,6 +130,9 @@ export class SiFigureEditor {
 
   focus(): void { scrollToItem(this.el); this.el.focus(); }
 
+  /** Mentions in the caption show their compounds' IDs (and labels) as they are now. */
+  relabel(): void { this.captionBox?.relabel(); }
+
   /** Its picture changed outside the editor (Crop, Rotate): painted again. */
   refresh(): void { this.paint(); }
 
@@ -150,11 +156,14 @@ export class SiFigureEditor {
     const s = this.host.section;
     const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
     const e = { ...this.entry };
-    for (const [k, v] of Object.entries(change)) { if (v === undefined || v === '' || v === 0) delete e[k]; else e[k] = v; }
+    // (an emptied caption stays, as an empty one: the figure has no caption, not an older one's on its line)
+    for (const [k, v] of Object.entries(change)) { if (v === undefined || ((v === '' || v === 0) && k !== CAPTION_KEY)) delete e[k]; else e[k] = v; }
     // (a picture's file is kept even when emptied: the figure needs one)
     if (!e.file && typeof this.entry.file === 'string') e.file = this.entry.file;
     figs[this.id] = e;
     try { await this.host.project.saveSection(s); } catch (err) { this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`); }
+    // (a caption typed: the picture is not drawn again)
+    if (Object.keys(change).every((k) => k === CAPTION_KEY)) return;
     this.paint();
     this.host.chosen(this);
   }

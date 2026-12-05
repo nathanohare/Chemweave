@@ -47,7 +47,7 @@ import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from '
 import { PT_PER_CM, moveColumnBorder, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
 import { parseLength } from './doc-panel';
 import { siPreviewPrefs } from './mode-prefs';
-import { compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
+import { captionSrc, compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
 import { CUSTOM_TEXT_FILE, customShown, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
 import { PREVIEW_FORMAT_FILE, paraLookOf, previewFormatsJson, readPreviewFormats, readPreviewFormatFileToChange, type FormatLook, type RunFormatLook } from '../si/preview-format';
 import { BULLET_LIBRARY, LIST_SCHEMES, indentPatch, listPatch, numberedListRange } from '../text/paragraphs';
@@ -309,10 +309,10 @@ const RIBBON = `
       <button class="rb-big" data-si="ai-import" title="Import with AI: copy the guide for AI assistants, with a starting message, to paste into your AI's chat, and add a note for AI assistants (AGENTS.md) to this project. Close the project before your AI works on it"><span class="rb-icon">✦</span>Import with AI</button>
     </div><div class="rb-label">Import</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si="new-table" data-ic="table" title="Add a table at the end of the Custom section's text (3 × 3, the first row its header); type its caption in the text"><span class="rb-icon">▦</span>Table</button>
+      <button class="rb-big" data-si="new-table" data-ic="table" title="Add a table at the end of the Custom section's text (3 × 3, the first row its header); type its caption in its Caption box"><span class="rb-icon">▦</span>Table</button>
     </div><div class="rb-label">Tables</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si="new-figure" data-ic="picture" title="A figure from a picture file (PNG, JPG, SVG or PDF), at the end of the Custom section's text; type its caption in the text"><span class="rb-icon">▣</span>Picture</button>
+      <button class="rb-big" data-si="new-figure" data-ic="picture" title="A figure from a picture file (PNG, JPG, SVG or PDF), at the end of the Custom section's text; type its caption in its Caption box"><span class="rb-icon">▣</span>Picture</button>
       <button class="rb-big" data-si="new-figure-draw" data-ic="structure" title="A figure drawn with the drawing tools (a structure or scheme you can draw again), at the end of the Custom section's text"><span class="rb-icon">⌬</span>Draw Structure</button>
       <div class="rb-col">
         <button data-si="new-figure-paste" title="A figure from the copied picture or drawing (ChemDraw or Chemweave drawings stay vector pictures you can draw again)">Paste Picture</button>
@@ -2673,7 +2673,7 @@ export class SiMode {
       this.objAutoLabels = auto;
       for (const b of this.boxes) { b.relabel(); b.refreshObjects(); }
       for (const t of this.tables) { t.relabel(); t.setTitle(got.get(t.id) ?? '', auto.get(t.id) ?? ''); }
-      for (const f of this.figures) f.setTitle(got.get(f.id) ?? '', auto.get(f.id) ?? '');
+      for (const f of this.figures) { f.relabel(); f.setTitle(got.get(f.id) ?? '', auto.get(f.id) ?? ''); }
     } catch { /* (the kinds' names show instead) */ } finally {
       this.labelsRead = false;
       if (this.labelsAgain) { this.labelsAgain = false; void this.readLabels(); }
@@ -3354,9 +3354,7 @@ export class SiMode {
     t.append(th);
     out.append(t);
     const drawn = this.drawn;
-    // (an older project's captions, on the figures' and tables' lines, moved to the figures and tables first)
-    let lifted = true;
-    void this.pendingOf(p).then(() => p.liftSectionCaptions(s).catch(() => { lifted = false; })).then(() => p.readSectionText(s)).then(async (text) => {
+    void this.pendingOf(p).then(() => p.readSectionText(s)).then(async (text) => {
       // (another page was drawn while the text was read: this one is gone)
       if (drawn !== this.drawn || this.project !== p) return;
       // each figure's and table's caption, for its tag in the text (a project open read-only: an
@@ -3366,19 +3364,24 @@ export class SiMode {
       for (const q of parseMarkup(text)) if (q.table && !tables.has(q.table)) tables.set(q.table, await p.readTable(s, q.table).catch(() => null));
       if (drawn !== this.drawn || this.project !== p) return;
       const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : {}) as Json;
-      const blockOf = (kind: 'figure' | 'table', id: string): unknown => (kind === 'figure' ? figs[id] : tables.get(id));
+      const blockOf = (kind: 'figure' | 'table', id: string): unknown => (kind === 'figure' ? (Object.hasOwn(figs, id) ? figs[id] : null) : tables.get(id));
       const old = liftCaptions(text, (kind, id) => {
         const b = blockOf(kind, id);
         return !b || typeof b !== 'object' ? 'missing' : storedCaption(b) === null ? 'none' : 'keeps';
       });
-      for (const [id, b] of [...Object.entries(figs), ...tables]) { const c = storedCaption(b); if (c !== null) caps.set(id, c); }
-      for (const c of old.captions) caps.set(c.id, c.caption);
-      // (captions that could not be moved, in a project that can be changed: shown on their lines, to be typed there, as before)
-      const tagged = !old.changed || p.readOnly || lifted;
-      const box = new SiRichBox(text, {
+      // (keyed by kind and id: an older project's figure and table can share an id)
+      const key = (kind: 'figure' | 'table', id: string): string => `${kind}:${id}`;
+      for (const [id, b] of Object.entries(figs)) { const c = storedCaption(b); if (c !== null) caps.set(key('figure', id), c); }
+      for (const [id, b] of tables) { const c = storedCaption(b); if (c !== null) caps.set(key('table', id), c); }
+      for (const c of old.captions) caps.set(key(c.kind, c.id), c.caption);
+      // An older project's captions, still on their lines, show as if moved (they are, with the first
+      // change to the text: liftSectionCaptions). A line whose figure or table is missing keeps its caption, to type in.
+      const box = new SiRichBox(old.text, {
         label: this.label, mentionable: this.mentionable,
-        ...(tagged ? { objectTitle: (kind: 'figure' | 'table', id: string) => placeholderText(kind, captionPlain(caps.get(id) ?? '', this.label), this.objLabels.get(id) ?? '') } : {}),
-        changed: (v) => void this.act(() => p.writeSectionText(s, v), false, undefined, () => box),
+        objectTitle: (kind: 'figure' | 'table', id: string) => placeholderText(kind, captionPlain(caps.get(key(kind, id)) ?? '', this.label), this.objLabels.get(id) ?? this.objAutoLabels.get(id) ?? (kind === 'figure' ? 'Figure' : 'Table')),
+        refused: (m: string) => this.host.flash(m),
+        // (an older project's captions moved to their figures and tables first, in the same step of Undo)
+        changed: (v) => void this.act(async () => { await p.liftSectionCaptions(s); await p.writeSectionText(s, v); }, false, undefined, () => box),
         pasteObject: (e, place) => void this.pasteFigure(s, e, place),
         holdsObject: (e) => this.host.pasteHoldsDrawing?.(e) === true,
       }, true, 'Type the section’s text');
@@ -3394,9 +3397,10 @@ export class SiMode {
         if (!id || seen.has(id)) return [];
         seen.add(id);
         // (its caption typed: kept by the figure or table, and its tag in the text says it)
-        const captioned = { caption: (cid: string) => caps.get(cid) ?? '', captionChanged: (cid: string, v: string) => { caps.set(cid, v); box.refreshObjects(); }, goToText: (cid: string) => this.goToTag(box, cid) };
-        if (x.table) return [new SiTableEditor({ ...this.tableHost(s), ...(tagged ? captioned : {}) }, x.table, this.objLabels.get(x.table) ?? `Table ${++nt} of the section`)];
-        if (x.figure) return [new SiFigureEditor({ ...this.figureHost(s), ...(tagged ? captioned : {}) }, x.figure, this.objLabels.get(x.figure) ?? `Figure ${++nf} of the section`)];
+        const kind = x.table ? 'table' : 'figure';
+        const captioned = { caption: (cid: string) => caps.get(key(kind, cid)) ?? '', captionChanged: (cid: string, v: string) => { caps.set(key(kind, cid), v); box.refreshObjects(); }, goToText: (cid: string) => this.goToTag(box, cid), captionSrc: (cid: string) => captionSrc(s.id, kind, cid) };
+        if (x.table) return [new SiTableEditor({ ...this.tableHost(s), ...captioned }, x.table, this.objLabels.get(x.table) ?? `Table ${++nt} of the section`)];
+        if (x.figure) return [new SiFigureEditor({ ...this.figureHost(s), ...captioned }, x.figure, this.objLabels.get(x.figure) ?? `Figure ${++nf} of the section`)];
         return [];
       });
       for (const e of editors) {
@@ -3539,6 +3543,8 @@ export class SiMode {
     await this.act(async () => {
       const file = await pics.writePending();
       const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
+      // (the box's text shows an older project's captions as moved: they are moved first)
+      await p.liftSectionCaptions(s);
       figs[id] = { file, [CAPTION_KEY]: 'Caption of the figure' };
       await p.saveSection(s);
       await p.writeSectionText(s, text);
@@ -5065,6 +5071,7 @@ export class SiMode {
       const part = def?.parts?.find((x) => x.key === s.path);
       return def ? (part?.label && (def.parts?.length ?? 0) > 1 ? `${def.label} (${part.label})` : def.label) : s.field;
     }
+    if (s.owner === 's' && s.field === 'caption') return s.path.startsWith('figure:') ? 'the figure’s caption' : 'the table’s caption';
     if (s.owner === 's') return 'the section’s text';
     if (s.owner === 'g') return 'the general procedure’s text';
     if (s.field === 'settings') return 'the title (Project Settings)';

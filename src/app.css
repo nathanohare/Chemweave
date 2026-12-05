@@ -5726,7 +5726,7 @@ dialog.si-import .ask-buttons { margin: 0; }
 .si-rich .si-h1 { font-size: 1.2em; }
 .si-rich .si-object { color: var(--muted); font-style: italic; }
 .si-rich .si-object-line { font-style: normal; }
-.si-rich .si-object-tag { cursor: grab; white-space: normal; user-select: none; }
+.si-rich .si-object-tag { cursor: grab; white-space: normal; user-select: none; touch-action: none; }
 .si-rich .si-object-line.si-dragging .si-object-tag { opacity: 0.5; }
 .si-rich .si-drop-before { box-shadow: 0 -2px 0 var(--accent); }
 .si-rich .si-drop-after { box-shadow: 0 2px 0 var(--accent); }

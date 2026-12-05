@@ -16,6 +16,8 @@ import { ACS_1996 } from '../src/style';
 import { plainText } from '../src/richtext';
 import { captionPlain, captionRuns, liftCaptions, placeholderText, storedCaption } from '../src/si/object-captions';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
+import { JournalFolder } from '../src/si/journal';
+import { captionSrc, sourceAccess } from '../src/si/source-map';
 import { SiRichBox } from '../src/ui/si-rich';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -82,10 +84,13 @@ describe('liftCaptions', () => {
 });
 
 describe('an older project’s captions', () => {
-  it('move to the table when its page opens, once, and print the same', async () => {
+  it('move to the table, once, and print the same', async () => {
     const f = folder();
-    const p = await SiProject.open(f);
+    const j = new JournalFolder(f);
+    const p = await SiProject.open(j);
     const s = p.section(TEXT);
+    // (opening writes nothing)
+    expect(j.history(false)).toBeNull();
     const before = await compiledText(p);
     expect(before).toContain(OLD_CAPTION);
     expect(await p.liftSectionCaptions(s)).toBe(true);
@@ -96,6 +101,34 @@ describe('an older project’s captions', () => {
     // (reopened: the same)
     const again = await SiProject.open(f);
     expect(await compiledText(again)).toBe(before);
+    // (and the Live Preview can type in the caption: it is the table's own)
+    expect(sourceAccess(p, captionSrc(TEXT, 'table', TABLE))).not.toBeNull();
+    await sourceAccess(p, captionSrc(TEXT, 'table', TABLE))!.write('New caption');
+    expect((await p.readTable(s, TABLE))!.caption).toBe('New caption');
+  });
+
+  it('keep a caption that starts like a heading as text, and leave a hostile id alone', () => {
+    const got = liftCaptions('!table{t-1} # of runs\n!figure{__proto__} X', (kind) => (kind === 'table' ? 'none' : 'missing'));
+    expect(got.captions[0].caption).toBe('\\# of runs');
+    expect(captionPlain(got.captions[0].caption, (r) => r)).toBe('# of runs');
+    expect(got.text.split('\n')[1]).toBe('!figure{__proto__} X');
+  });
+
+  it('never touch Object.prototype for a figure line named __proto__', async () => {
+    const p = await SiProject.open(folder());
+    const s = p.section(TEXT);
+    await p.writeSectionText(s, '!figure{__proto__} Hostile');
+    await p.liftSectionCaptions(s);
+    expect(({} as Record<string, unknown>).caption).toBeUndefined();
+    expect(await p.readSectionText(s)).toBe('!figure{__proto__} Hostile');
+  });
+
+  it('are counted where a caption cites a reference or mentions a compound', async () => {
+    const p = await SiProject.open(folder());
+    const s = p.section(TEXT);
+    await p.setObjectCaption(s, 'table', TABLE, 'Yields @cite{r-only-here}');
+    const uses = await p.referenceUses();
+    expect(uses.get('r-only-here')?.texts).toEqual([s.name]);
   });
 
   it('are left where they are in a project open read-only', async () => {
@@ -107,17 +140,20 @@ describe('an older project’s captions', () => {
     expect(await p.readSectionText(s)).toBe(text);
   });
 
-  it('a figure’s moves into its entry in section.json', async () => {
+  it('a figure’s moves into its entry in section.json, and prints the same', async () => {
     const p = await SiProject.open(folder());
     const s = p.section(TEXT);
     const path = await p.addSectionPicture(s, 'plot.png', new Uint8Array([1, 2, 3]));
     s.data.figures = { 'f-1': { file: path, label: '' } };
     await p.saveSection(s);
     await p.writeSectionText(s, 'Text.\n!figure{f-1} The **plot**.');
+    const before = await compiledText(p);
+    expect(before).toContain('The plot.');
     expect(await p.liftSectionCaptions(s)).toBe(true);
     expect(await p.readSectionText(s)).toBe('Text.\n!figure{f-1}');
     const reopened = await SiProject.open(p.folder);
     expect(((reopened.section(TEXT).data.figures as Json)['f-1'] as Json).caption).toBe('The **plot**.');
+    expect(await compiledText(reopened)).toBe(before);
   });
 });
 
@@ -161,13 +197,51 @@ describe('the text box', () => {
     expect(box.text).toBe(text);
   });
 
-  it('never saves an older line’s caption as typed text, and says a new caption when told', () => {
+  it('says a new caption when told', () => {
     const titles: Record<string, string> = { 't-1': 'Old' };
-    const box = new SiRichBox('!table{t-1} Old', host([], titles), true);
+    const box = new SiRichBox('!table{t-1}', host([], titles), true);
     expect(box.text).toBe('!table{t-1}');
     titles['t-1'] = 'New';
     box.refreshObjects();
     expect(box.el.querySelector('.si-object-tag')!.textContent).toBe('[Table] - New');
+  });
+
+  it('shows an older line’s caption to be typed in, never dropping it', () => {
+    const box = new SiRichBox('!table{t-1} Old', host([], {}), true);
+    expect(box.el.querySelector('.si-object-tag')).toBeNull();
+    expect(box.text).toBe('!table{t-1} Old');
+  });
+
+  it('has an empty line to type in after a last tag and between two tags, never saved', () => {
+    const box = new SiRichBox('!table{t-1}\n!figure{f-1}', host([], {}), true);
+    expect([...box.el.children].map((c) => c.className)).toEqual(['si-gap', 'si-object si-object-line', 'si-gap', 'si-object si-object-line', 'si-gap']);
+    expect(box.text).toBe('!table{t-1}\n!figure{f-1}');
+    (box.el.children[4] as HTMLElement).textContent = 'After.';
+    expect(box.text).toBe('!table{t-1}\n!figure{f-1}\nAfter.');
+  });
+
+  it('refuses typing over or deleting a tag, and says why', () => {
+    const refused: string[] = [];
+    const box = new SiRichBox('One.\n!table{t-1}\nTwo.', { ...host([], {}), refused: (m: string) => { refused.push(m); } }, true);
+    document.body.append(box.el);
+    const r = document.createRange();
+    r.selectNodeContents(box.el);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+    const e = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true });
+    box.el.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    // (Backspace at the start of the line after the tag)
+    const two = [...box.el.children].find((c) => c.textContent === 'Two.')!;
+    r.setStart(two.firstChild!, 0);
+    r.collapse(true);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+    const k = new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true, bubbles: true });
+    box.el.dispatchEvent(k);
+    expect(k.defaultPrevented).toBe(true);
+    expect(refused.length).toBe(2);
+    box.el.remove();
   });
 
   it('keeps the caption on the line, to type there, without objectTitle', () => {
@@ -185,10 +259,12 @@ describe('the text box', () => {
     lines.forEach((l, i) => { l.getBoundingClientRect = () => ({ top: i * 20, height: 20, bottom: i * 20 + 20, left: 0, right: 100, width: 100, x: 0, y: i * 20, toJSON: () => ({}) }); });
     const tag = box.el.querySelector('.si-object-tag')!;
     const fire = (target: EventTarget, type: string, y: number, extra: Record<string, unknown> = {}): void => { target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, button: 0, clientX: 5, clientY: y }), extra)); };
-    fire(tag, 'pointerdown', 5);
-    fire(window, 'pointermove', 45);
-    expect(lines[2].classList.contains('si-drop-before')).toBe(true);
-    fire(window, 'pointerup', 45);
+    // (an empty line to type in comes first, before the tag on the first line)
+    expect(lines.map((l) => l.textContent)).toEqual(['', '[Table] -', 'One.', 'Two.']);
+    fire(tag, 'pointerdown', 25);
+    fire(window, 'pointermove', 65);
+    expect(lines[3].classList.contains('si-drop-before')).toBe(true);
+    fire(window, 'pointerup', 65);
     expect(box.text).toBe('One.\n!table{t-1}\nTwo.');
     expect(changed).toEqual(['One.\n!table{t-1}\nTwo.']);
     // (dragged past the last line: at the end; then Esc leaves it where it is)
