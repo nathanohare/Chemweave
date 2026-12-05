@@ -2265,8 +2265,10 @@ const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'col
 
 const isFormulaText = (t: string | undefined): boolean => !!t && t.startsWith('=') && t.length > 1;
 
-/** A formula using INDIRECT or OFFSET, whose cells can't be known from its text. */
+/** Functions recalculated after every edit, including functions that can read unlisted cells. */
 const VOLATILE = new RegExp(`\\b(?:${VOLATILE_FUNCTIONS.join('|')})\\s*\\(`, 'i');
+/** Functions that can read cells their formula's text does not name. */
+const DYNAMIC_REF = /\b(?:INDIRECT|OFFSET)\s*\(/i;
 /** How many times formulas using INDIRECT or OFFSET are worked out again, to catch up with the cells they turned out to read. */
 const VOLATILE_PASSES = 4;
 
@@ -2325,8 +2327,12 @@ interface Graph {
   loop: boolean[];
   /** The formulas in the order they were worked out (each after those it reads). */
   order: number[];
-  /** Formulas using INDIRECT or OFFSET. */
+  /** Each formula's position in order. */
+  rank: number[];
+  /** Formulas using INDIRECT, OFFSET, TODAY or NOW. */
   volatile: number[];
+  /** Formulas using INDIRECT or OFFSET, whose references can change during a trial. */
+  dynamic: number[];
   bounds: { lastRow: number; lastCol: number; lastData: number }[];
 }
 
@@ -2845,9 +2851,9 @@ export class Workbook {
     for (let pass = 0; pass < 3; pass++) {
       const before = this.spillSignature();
       this.recalcOnce();
+      this.workOutDataTables();
       if (this.spillSignature() === before) break;
     }
-    this.workOutDataTables();
   }
 
   /** Where every array spills (and where those that can't would), to tell when that changed. */
@@ -2927,6 +2933,10 @@ export class Workbook {
       }
       s.lastDataRow = lastData;
       for (const col of s.colDefs.keys()) lastCol = Math.max(lastCol, col);
+      for (const { ref } of s.dataTables) {
+        lastRow = Math.max(lastRow, ref.r2);
+        lastCol = Math.max(lastCol, ref.c2);
+      }
       s.lastRow = Math.max(lastRow, lastData);
       s.lastCol = lastCol;
       for (const [k, c] of s.cells) {
@@ -3067,10 +3077,16 @@ export class Workbook {
     if (queue.length < nodes.length) {
       for (let i = 0; i < nodes.length; i++) if (!done[i] && !nodes[i].link) nodes[i].s.values.set(nodes[i].key, ERR.circ());
     }
-    const volatile: number[] = [];
-    nodes.forEach((n, i) => { if (done[i] && (VOLATILE.test(n.text) || this.usesVolatileName(n.text))) volatile.push(i); });
+    const volatile: number[] = [], dynamic: number[] = [];
+    nodes.forEach((n, i) => {
+      if (!done[i] || !(VOLATILE.test(n.text) || this.usesVolatileName(n.text, VOLATILE))) return;
+      volatile.push(i);
+      if (DYNAMIC_REF.test(n.text) || this.usesVolatileName(n.text, DYNAMIC_REF)) dynamic.push(i);
+    });
+    const rank: number[] = [];
+    queue.forEach((i, k) => { rank[i] = k; });
     this.graph = {
-      sheets: [...this.sheets], nodes, dependents, readers, loop: done.map((x) => !x), order: queue, volatile,
+      sheets: [...this.sheets], nodes, dependents, readers, loop: done.map((x) => !x), order: queue, rank, volatile, dynamic,
       bounds: this.sheets.map((s) => ({ lastRow: s.lastRow, lastCol: s.lastCol, lastData: s.lastDataRow })),
     };
     this.settleVolatile(this.graph);
@@ -3081,19 +3097,17 @@ export class Workbook {
    * worked out before those cells were. Work them out again, with the formulas that read them, in
    * the same order, until nothing changes.
    */
-  private settleVolatile(g: Graph): void {
-    if (!g.volatile.length) return;
-    const pos = new Map<number, number>();
-    g.order.forEach((i, k) => pos.set(i, k));
+  private settleVolatile(g: Graph, roots = g.volatile): void {
+    if (!roots.length) return;
     const todo = new Set<number>();
-    const stack = [...g.volatile];
+    const stack = [...roots];
     while (stack.length) {
       const i = stack.pop()!;
       if (todo.has(i) || g.loop[i]) continue;
       todo.add(i);
       for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
     }
-    const list = [...todo].sort((a, b) => pos.get(a)! - pos.get(b)!);
+    const list = [...todo].sort((a, b) => g.rank[a] - g.rank[b]);
     for (let pass = 0; pass < VOLATILE_PASSES; pass++) {
       let changed = false;
       for (const i of list) {
@@ -3124,7 +3138,10 @@ export class Workbook {
 
   private recalcAfter(changes: Change[], now: 'before' | 'after' = 'after'): void {
     if (!this.recalcChanged(changes, now)) this.recalc();
-    else if (changes.some((c) => c.field === 'cells')) this.workOutDataTables();
+    else if (changes.some((c) => c.field === 'cells')) {
+      this.workOutDataTables();
+      if (this.spillsMoved) this.recalc();
+    }
   }
 
   /** `now`: which side of each change is in place (undo puts back 'before'). */
@@ -3258,7 +3275,7 @@ export class Workbook {
     if (!plans) this.plans.set(g, (plans = new Map()));
     const had = plans.get(id);
     if (had) return had;
-    const start = new Set<number>(g.volatile);
+    const start = new Set<number>(g.dynamic);
     let all = false;
     for (const inp of inputs) {
       const si = g.sheets.indexOf(inp.s);
@@ -3279,7 +3296,8 @@ export class Workbook {
       for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
     }
     // the cells being tried keep the values put in them, even when they hold formulas
-    const plan = g.order.filter((i) => todo.has(i) && !inputKeys.has(`${g.nodes[i].s.uid}|${g.nodes[i].key}`));
+    const plan = [...todo].filter((i) => !inputKeys.has(`${g.nodes[i].s.uid}|${g.nodes[i].key}`))
+      .sort((a, b) => g.rank[a] - g.rank[b]);
     if (plans.size > 200) plans.clear();
     plans.set(id, plan);
     return plan;
@@ -3289,48 +3307,150 @@ export class Workbook {
 
   /**
    * Fill every data table's results: for each result cell, its input values tried in the input
-   * cells and its formula's answer read. Then the formulas that read the results are worked out
-   * again.
+   * cells and its formula's answer read. Each table's results are written, and the formulas that
+   * read them (INDIRECT and OFFSET too) worked out again, before the next table is tried. A table
+   * with a dependency on another table in the formula graph is tried after that table. Tables
+   * in a cycle are each tried once per pass, in the order they were made.
    */
   private workOutDataTables(): void {
-    if (!this.sheets.some((s) => s.dataTables.length)) return;
-    const results: { s: Sheet; key: number; v: Value; failure?: ChemistryEngineError }[] = [];
-    for (const s of this.sheets) {
-      for (const t of s.dataTables) {
-        const input = (ref: string | undefined) => {
-          if (!ref) return null;
-          const R = parseRange(ref.replace(/^=/, '').replace(/\$/g, '').toUpperCase());
-          return R && R.r1 === R.r2 && R.c1 === R.c2 ? keyOf(R.r1, R.c1) : -1;
-        };
-        const rowIn = input(t.rowInput), colIn = input(t.colInput);
-        const R = t.ref;
-        for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
-          const key = keyOf(r, c);
-          if (s.cells.get(key)?.input) continue;
-          if (rowIn === -1 || colIn === -1 || (rowIn === null && colIn === null)) { results.push({ s, key, v: ERR.ref('The data table\'s input cell is missing') }); continue; }
-          const dc = dataTableCell(t, r, c);
-          const fk = keyOf(dc.formula.row, dc.formula.col);
-          const inputs: { s: Sheet; key: number; value: Value }[] = [];
-          if (rowIn !== null && dc.rowValue) inputs.push({ s, key: rowIn, value: s.values.get(keyOf(dc.rowValue.row, dc.rowValue.col)) ?? null });
-          if (colIn !== null && dc.colValue) inputs.push({ s, key: colIn, value: s.values.get(keyOf(dc.colValue.row, dc.colValue.col)) ?? null });
-          const result = this.whatIf(inputs, () => ({ v: s.values.get(fk) ?? 0, failure: s.chemistryFailureAt(fk) }));
-          results.push({ s, key, ...result });
-        }
+    const tables = this.sheets.flatMap((s) => s.dataTables.map((t) => ({ s, t })));
+    if (!tables.length) return;
+    const touched = new Set<Sheet>();
+    for (const ti of this.dataTableOrder(tables)) {
+      const { s, t } = tables[ti];
+      const results: { s: Sheet; key: number; v: Value; failure?: ChemistryEngineError }[] = [];
+      const input = (ref: string | undefined) => {
+        if (!ref) return null;
+        const R = parseRange(ref.replace(/^=/, '').replace(/\$/g, '').toUpperCase());
+        return R && R.r1 === R.r2 && R.c1 === R.c2 ? keyOf(R.r1, R.c1) : -1;
+      };
+      const rowIn = input(t.rowInput), colIn = input(t.colInput);
+      const R = t.ref;
+      for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
+        const key = keyOf(r, c);
+        if (s.cells.get(key)?.input) continue;
+        if (rowIn === -1 || colIn === -1 || (rowIn === null && colIn === null)) { results.push({ s, key, v: ERR.ref('The data table\'s input cell is missing') }); continue; }
+        const dc = dataTableCell(t, r, c);
+        const fk = keyOf(dc.formula.row, dc.formula.col);
+        const inputs: { s: Sheet; key: number; value: Value }[] = [];
+        if (rowIn !== null && dc.rowValue) inputs.push({ s, key: rowIn, value: s.values.get(keyOf(dc.rowValue.row, dc.rowValue.col)) ?? null });
+        if (colIn !== null && dc.colValue) inputs.push({ s, key: colIn, value: s.values.get(keyOf(dc.colValue.row, dc.colValue.col)) ?? null });
+        const result = this.whatIf(inputs, () => ({ v: s.values.get(fk) ?? 0, failure: s.chemistryFailureAt(fk) }));
+        results.push({ s, key, ...result });
       }
+      for (const x of results) {
+        x.s.values.set(x.key, x.v);
+        if (x.failure) x.s.chemistryFailures.set(x.key, x.failure);
+        else x.s.chemistryFailures.delete(x.key);
+        touched.add(x.s);
+      }
+      if (!results.length) continue;
+      // (sums of ranges kept from before are of the old results)
+      this.identityCache.clear();
+      this.forgetRunningSums();
+      this.workOutReaders(results);
+      if (this.graph) this.settleVolatile(this.graph, this.graph.dynamic);
     }
-    for (const x of results) {
-      x.s.values.set(x.key, x.v);
-      if (x.failure) x.s.chemistryFailures.set(x.key, x.failure);
-      else x.s.chemistryFailures.delete(x.key);
-    }
-    this.workOutReaders(results);
-    for (const s of new Set(results.map((x) => x.s))) s.valuesGen++;
+    for (const s of touched) s.valuesGen++;
   }
 
-  /** Work out again the formulas that read some cells whose values changed (and those that read those). */
-  private workOutReaders(cells: { s: Sheet; key: number }[]): void {
+  /**
+   * Order tables by the dependencies in the formula graph. Keep the formula nodes in the graph
+   * so a shared chain of formulas does not turn into a separate edge for every pair of tables.
+   */
+  private dataTableOrder(tables: { s: Sheet; t: DataTable }[]): number[] {
     const g = this.graph;
-    if (!g || !cells.length) return;
+    const count = tables.length;
+    if (count < 2 || !g?.readers.size) return tables.map((_, i) => i);
+    const needs: number[][] = Array.from({ length: count + g.nodes.length }, () => []);
+    const sheetIndex = new Map(g.sheets.map((s, i) => [s, i] as const));
+    const formulaIds = new Map<Sheet, Map<number, number>>();
+    g.nodes.forEach((n, i) => {
+      if (n.link || g.loop[i]) return;
+      let ids = formulaIds.get(n.s);
+      if (!ids) formulaIds.set(n.s, (ids = new Map()));
+      ids.set(n.key, count + i);
+    });
+    g.dependents.forEach((readers, i) => {
+      if (g.loop[i]) return;
+      for (const j of readers) if (!g.loop[j]) needs[count + j].push(count + i);
+    });
+    tables.forEach(({ s, t }, i) => {
+      const R = t.ref;
+      const ids = formulaIds.get(s);
+      if (ids) {
+        // The header formulas repeat along one axis (or both) across the result block.
+        const r2 = t.colInput ? R.r1 : R.r2;
+        const c2 = t.colInput && !t.rowInput ? R.c2 : R.c1;
+        for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) {
+          const { formula } = dataTableCell(t, r, c);
+          const id = ids.get(keyOf(formula.row, formula.col));
+          if (id !== undefined) needs[i].push(id);
+        }
+      }
+      // Only written references create ordering edges. Volatile formulas can also read
+      // computed references, which are evaluated again after each table is filled.
+      const readers = new Set<number>();
+      const offset = sheetIndex.get(s)! * READER_COLS;
+      for (let c = R.c1; c <= R.c2; c++) {
+        const list = g.readers.get(offset + c);
+        if (!list) continue;
+        for (let j = 0; j < list.length; j += 3) {
+          const reader = list[j + 2];
+          if (list[j] <= R.r2 && list[j + 1] >= R.r1 && !g.loop[reader]) readers.add(reader);
+        }
+      }
+      for (const reader of readers) needs[count + reader].push(i);
+    });
+
+    // Visit prerequisites first. Tarjan's algorithm keeps each cycle together so readers
+    // outside the cycle wait for all of its tables. The walk uses no recursion.
+    const order: number[] = [], active: number[] = [];
+    const index = new Int32Array(needs.length).fill(-1);
+    const low = new Int32Array(needs.length);
+    const onStack = new Uint8Array(needs.length);
+    const walk: { node: number; next: number }[] = [];
+    let nextIndex = 0;
+    const visit = (node: number) => {
+      index[node] = low[node] = nextIndex++;
+      active.push(node);
+      onStack[node] = 1;
+      walk.push({ node, next: 0 });
+    };
+    for (let i = 0; i < count; i++) {
+      if (index[i] >= 0) continue;
+      visit(i);
+      while (walk.length) {
+        const frame = walk[walk.length - 1], node = frame.node;
+        if (frame.next < needs[node].length) {
+          const dep = needs[node][frame.next++];
+          if (index[dep] < 0) visit(dep);
+          else if (onStack[dep]) low[node] = Math.min(low[node], index[dep]);
+          continue;
+        }
+        walk.pop();
+        const parent = walk[walk.length - 1]?.node;
+        if (parent !== undefined) low[parent] = Math.min(low[parent], low[node]);
+        if (low[node] !== index[node]) continue;
+        const group: number[] = [];
+        let member: number;
+        do {
+          member = active.pop()!;
+          onStack[member] = 0;
+          if (member < count) group.push(member);
+        } while (member !== node);
+        group.sort((a, b) => a - b);
+        for (const table of group) order.push(table);
+      }
+    }
+    return order;
+  }
+
+  /** The formulas that read some cells, and those that read those. */
+  private readersOf(cells: { s: Sheet; key: number }[]): Set<number> {
+    const g = this.graph;
+    const todo = new Set<number>();
+    if (!g) return todo;
     const start = new Set<number>();
     for (const t of cells) {
       const si = g.sheets.indexOf(t.s);
@@ -3339,8 +3459,6 @@ export class Workbook {
       const r = rowOf(t.key);
       for (let j = 0; j < list.length; j += 3) if (list[j] <= r && r <= list[j + 1]) start.add(list[j + 2]);
     }
-    if (!start.size) return;
-    const todo = new Set<number>();
     const stack = [...start];
     while (stack.length) {
       const i = stack.pop()!;
@@ -3348,7 +3466,15 @@ export class Workbook {
       todo.add(i);
       for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
     }
-    for (const i of g.order) if (todo.has(i)) { this.evaluateNode(g.nodes[i]); g.nodes[i].s.valuesGen++; }
+    return todo;
+  }
+
+  /** Work out again the formulas that read some cells whose values changed (and those that read those). */
+  private workOutReaders(cells: { s: Sheet; key: number }[]): void {
+    const g = this.graph;
+    if (!g || !cells.length) return;
+    const order = [...this.readersOf(cells)].sort((a, b) => g.rank[a] - g.rank[b]);
+    for (const i of order) { this.evaluateNode(g.nodes[i]); g.nodes[i].s.valuesGen++; }
   }
 
   /** A formula written for cell `home`, worked out as if moved to (row, col) of a sheet (conditional formatting's formula rules). */
@@ -3441,8 +3567,9 @@ export class Workbook {
 
   /**
    * Spill an array from a formula's cell into the cells below and to the right, as Excel does:
-   * the formula's cell shows the first value. When anything is in the way (a typed value, another
-   * formula, a merged block, another array) or the array runs off the sheet, the cell shows #SPILL!.
+   * the formula's cell shows the first value. When anything is in the way (a typed value, a data
+   * table result, another formula, a merged block, another array) or the array runs off the
+   * sheet, the cell shows #SPILL!.
    */
   private spill(s: Sheet, key: number, a: Arg): Value {
     this.forgetRunningSums();
@@ -3459,7 +3586,8 @@ export class Workbook {
       const c = s.cells.get(k);
       return !!(c?.input || c?.structure) || s.formulas.has(k) || s.spillOwner.has(k);
     };
-    let blocked = s.merges.some((m) => rangesOverlap(m, R));
+    let blocked = s.merges.some((m) => rangesOverlap(m, R)) || s.dataTables.some(({ ref }) =>
+      rangesOverlap(ref, R) && (Math.min(ref.r2, R.r2) > r0 || Math.min(ref.c2, R.c2) > c0));
     if (!blocked) {
       if (h * w > s.cells.size + s.spillOwner.size + s.formulas.size) {
         for (const k of [...s.cells.keys(), ...s.formulas.keys(), ...s.spillOwner.keys()]) if (inRange(R, rowOf(k), colOf(k)) && inTheWay(k)) { blocked = true; break; }
@@ -3485,9 +3613,9 @@ export class Workbook {
     return cell(rows[0][0]);
   }
 
-  /** Does a formula use a defined name whose formula is worked out again after every change (TODAY, INDIRECT…)? */
-  private usesVolatileName(text: string): boolean {
-    for (const n of this.names) if (VOLATILE.test(n.formula) && notAfter(new RegExp(`${n.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.\\\\?])`, 'i'), /[\w.\\?]/).test(text)) return true;
+  /** Does a formula use a defined name that calls one of the given volatile functions? */
+  private usesVolatileName(text: string, functions: RegExp): boolean {
+    for (const n of this.names) if (functions.test(n.formula) && notAfter(new RegExp(`${n.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.\\\\?])`, 'i'), /[\w.\\?]/).test(text)) return true;
     return false;
   }
 
