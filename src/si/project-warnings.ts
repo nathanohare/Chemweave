@@ -8,6 +8,7 @@
 // placed as a figure, a table's picture or an Attachment section's file with pages that could not
 // be drawn when it was last compiled. Warnings never block anything.
 
+import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
 import { safeFilename } from './ids';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
@@ -49,7 +50,9 @@ function tableBody(t: Json): string {
     }
   }
   const notes = (Array.isArray(t.footnotes) ? t.footnotes : []).filter((n) => n !== null && n !== undefined).map((n) => (typeof n === 'string' ? n : String(n))).filter((n) => n.trim());
-  return [...cells, ...notes].join('\n');
+  // (its caption, kept by the table: object-captions.ts)
+  const caption = storedCaption(t);
+  return [...(caption?.trim() ? [caption] : []), ...cells, ...notes].join('\n');
 }
 
 async function readJson(p: SiProject, rel: string): Promise<unknown> {
@@ -103,6 +106,11 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
       const t = await p.readSectionText(s);
       out.push({ kind: 'section', owner: s.id, where: s.name, text: t });
       out.push(...(await tableTexts(p, s.id, s.folder, t, s.name)));
+      // (the figures' captions, kept by the figures: object-captions.ts)
+      const figs = isObj(s.data.figures) ? s.data.figures : {};
+      const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f)));
+      const caps = [...used].map((f) => storedCaption(figs[f]) ?? '').filter((c) => c.trim());
+      if (caps.length) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ figure caption`, text: caps.join('\n') });
     }
     if (s.type !== 'data') continue;
     for (const gp of p.generalProcedures(s)) {
