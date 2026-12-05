@@ -2,7 +2,13 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 183 versions and 874 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 184 versions and 875 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+
+## 0.1.348 (2026-12-04)
+
+### Fixed
+
+- the Drawing Tools toolbox no longer shows an empty strip down the left of its tools when its title is wider than the two columns of tools; the tools now fill the box. ([#1047](https://github.com/nathanohare/Chemweave/pull/1047))
 
 ## 0.1.347 (2026-12-04)
 
