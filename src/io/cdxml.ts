@@ -264,8 +264,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const arrowText = pg && kids(pg).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ARROW_TEXT_TAG)?.getAttribute('Value');
   if (arrowText) {
     try {
-      const v = JSON.parse(arrowText) as { size?: unknown; font?: unknown; resultsSize?: unknown; resultsFont?: unknown; width?: unknown; head?: unknown; headWidth?: unknown; scheme?: unknown };
+      const v = JSON.parse(arrowText) as { size?: unknown; arrowRatio?: unknown; captionRatio?: unknown; font?: unknown; resultsSize?: unknown; resultsFont?: unknown; width?: unknown; head?: unknown; headWidth?: unknown; scheme?: unknown };
       if (typeof v.size === 'number' && v.size > 0 && v.size < 400) doc.style.arrowTextSize = v.size;
+      if (typeof v.arrowRatio === 'number' && Number.isFinite(v.arrowRatio) && v.arrowRatio >= 0.2 && v.arrowRatio <= 3) doc.style.arrowTextSizeRatio = v.arrowRatio;
+      if (typeof v.captionRatio === 'number' && Number.isFinite(v.captionRatio) && v.captionRatio >= 0.2 && v.captionRatio <= 3) doc.style.captionSizeRatio = v.captionRatio;
       if (typeof v.font === 'string' && v.font.trim()) doc.style.arrowTextFont = v.font.trim().slice(0, 80);
       if (typeof v.resultsSize === 'number' && v.resultsSize > 0 && v.resultsSize < 400) doc.style.resultsTextSize = v.resultsSize;
       if (typeof v.resultsFont === 'string' && v.resultsFont.trim()) doc.style.resultsTextFont = v.resultsFont.trim().slice(0, 80);

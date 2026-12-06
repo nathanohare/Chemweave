@@ -4,7 +4,10 @@
 // Edit > Typing and Spelling.
 
 import type { TextEditing } from './editing';
-import { DEFAULT_REPLACEMENTS, WORD_ENDS, nameFormats, replacementAt, typingFormats, type FixEdit } from './chemtext';
+import {
+  DEFAULT_AUTO_CHEM_RULES, DEFAULT_CHEM_CHECK_RULES, DEFAULT_REPLACEMENTS, WORD_ENDS,
+  nameFormats, replacementAt, typingFormats, type AutoChemRules, type ChemCheckRules, type FixEdit,
+} from './chemtext';
 import { linkOfChar, typedLink, typedLinkLength } from '../links';
 import { alkylWants, alkylPrefixes, dashFree, type AlkylLook } from '../chem/labels';
 import { rNumberDigits, rNumberPrefs } from '../chem/r-numbers';
@@ -38,12 +41,18 @@ function autoLink(ed: TextEditing, end: number): void {
 }
 
 export interface TypingPrefs {
-  /** Format chemistry as words are finished. */
+  /** Format chemistry as words are finished (master switch). */
   chemistry: boolean;
+  /** Per-rule toggles for auto-formatting chemistry as words are finished. */
+  autoChemRules?: AutoChemRules;
   /** Replacements made as you type: [typed, replaced by]. */
   replacements: [string, string][];
-  /** Underline misspelled words and chemistry formatting slips. */
+  /** Underline misspelled words (red). */
   spelling: boolean;
+  /** Underline chemistry formatting issues (blue). */
+  chemCheck?: boolean;
+  /** Per-rule toggles for chemistry formatting check (blue underline). */
+  chemCheckRules?: ChemCheckRules;
   /** The person's own words for the spelling check. */
   dictionary: string[];
   /** Stereodescriptors in front of a name in italics as it is typed: (S)-proline. */
@@ -56,10 +65,28 @@ export interface TypingPrefs {
   linkCtrlClick: boolean;
 }
 
-export const DEFAULT_TYPING: TypingPrefs = { chemistry: true, replacements: DEFAULT_REPLACEMENTS.map(([a, b]) => [a, b]), spelling: true, dictionary: [], stereoItalic: true, boldNumbers: false, links: true, linkCtrlClick: true };
+export const DEFAULT_TYPING: TypingPrefs = {
+  chemistry: true,
+  autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES },
+  replacements: DEFAULT_REPLACEMENTS.map(([a, b]) => [a, b]),
+  spelling: true,
+  chemCheck: true,
+  chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES },
+  dictionary: [],
+  stereoItalic: true,
+  boldNumbers: false,
+  links: true,
+  linkCtrlClick: true,
+};
 
 /** The current preferences (main.ts fills these in from the settings file). */
-export const typingPrefs: TypingPrefs = { ...DEFAULT_TYPING, replacements: [...DEFAULT_TYPING.replacements], dictionary: [] };
+export const typingPrefs: TypingPrefs = {
+  ...DEFAULT_TYPING,
+  autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES },
+  chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES },
+  replacements: [...DEFAULT_TYPING.replacements],
+  dictionary: [],
+};
 
 /** After text is typed: if it ends a word, make that word's replacement and chemistry formatting. */
 export function afterTyping(ed: TextEditing, typed: string, prefs: TypingPrefs = typingPrefs): void {
@@ -164,7 +191,7 @@ function formatWord(ed: TextEditing, end: number, prefs: TypingPrefs): void {
   const looks = ed.looksBetween(from, end + 1);
   // (words the person chose to leave as written, in the dictionary or Leave as Written, stay as they are)
   const leave = new Set([...leftAsWritten, ...prefs.dictionary.map((w) => w.toLowerCase())]);
-  const edits = typingFormats(text.slice(from, end + 1), end - from, (i) => looks[i] ?? { pos: 'base', italic: false }, leave);
+  const edits = typingFormats(text.slice(from, end + 1), end - from, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, prefs.autoChemRules);
   if (edits.length) ed.fix(edits.map((e) => ({ ...e, start: e.start + from, end: e.end + from })), 'format');
 }
 

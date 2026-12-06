@@ -298,7 +298,8 @@ export function drawNewman(doc: Doc, m: Measure, d: NewmanData, c: Vec): NewmanP
   for (const p of places) if (p.back) bonds.set(p, drawGroupBond(p));
   out.shapes.push(doc.addShape({ kind: 'oval', x1: c.x - R, y1: c.y - R, x2: c.x + R, y2: c.y + R, color: '#000000', filled: true, fillColor: '#ffffff' }).id);
   for (const p of places) if (!p.back) bonds.set(p, drawGroupBond(p));
-  if (look.dot) out.shapes.push(doc.addShape({ kind: 'oval', x1: c.x - 1.6 * lw, y1: c.y - 1.6 * lw, x2: c.x + 1.6 * lw, y2: c.y + 1.6 * lw, color: '#000000', filled: true, fillColor: '#000000', lineWidth: 0 }).id);
+  const dotR = (look.dotSize ?? 1.6) * lw;
+  if (look.dot) out.shapes.push(doc.addShape({ kind: 'oval', x1: c.x - dotR, y1: c.y - dotR, x2: c.x + dotR, y2: c.y + dotR, color: '#000000', filled: true, fillColor: '#000000', lineWidth: 0 }).id);
   // the rest of a ring through the bond: an arc from one ring bond's end to the other's, bowed away from the middle
   const fTip = places.find((p) => !p.back && p.g.ring !== undefined && !p.box), bTip = places.find((p) => p.back && p.g.ring !== undefined && !p.box);
   if (fTip && bTip) {

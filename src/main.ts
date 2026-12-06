@@ -34,7 +34,7 @@ import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Show
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
 import { readRibbons, applyRibbon, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
-import { editPalettes, getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
+import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
@@ -163,7 +163,7 @@ import { clockText } from './deck/show-link';
 import type { PresenterView } from './ui/presenter-view';
 import { editDrawingStyle } from './ui/style-dialog';
 import { usedObjects, type DocText, type SiLink } from './document/document';
-import { DARK_PALETTES, darkPaletteNamed, readingPaletteToKeep, showDarkPage, type DarkPalette } from './dark-page';
+import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
@@ -232,7 +232,7 @@ import { TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templ
 import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
-import { countElectrons, electronPrefs, ELECTRON_METHODS, type ElectronMethod } from './chem/electrons';
+import { countElectrons, electronPrefs } from './chem/electrons';
 import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
@@ -262,25 +262,26 @@ import { LiveStereo } from './chem/live-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeyHandler, isTypingField } from './editor/field-keys';
-import { loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
+import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
 import { TypingDialog } from './ui/typing-dialog';
-import { ModeColoursDialog, ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColoursOnly, modeColour } from './ui/mode-colours';
+import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColoursOnly, modeColour } from './ui/mode-colours';
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { BuildHint } from './ui/build-hint';
-import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, readingPreview, stylePreview } from './ui/settings-previews';
+import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
 import { UpdateUI } from './ui/update-ui';
 import { canUpdate, appVersion, portableInfo, STAGE, STAGE_NOTE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
 import { computerName, pagePictureDpi } from './feedback';
 import { guideSpot } from './ui/guide-spot';
 import type { GuideWindow, GuideHeading } from './ui/guide-window';
-import { SettingsWindow, type SettingsHost, type SettingsPage } from './ui/settings-window';
-import { fileTypesPage, FILE_TYPES, APPS_PAGE_TITLE } from './ui/file-types-page';
+import { SettingsWindow, type SettingsAlias, type SettingsHost, type SettingsPage } from './ui/settings-window';
+import { appearanceSettingsPage } from './ui/appearance-settings';
+import { fileTypesPage, FILE_TYPES } from './ui/file-types-page';
 import { watchRibbons, fitRibbons, setRibbonCollapsed, ribbonCollapsed, repaintArrows, foldWhen } from './ui/ribbon-fit';
 import { CANVAS_TABS, CanvasRibbon } from './ui/canvas-ribbon';
 import { AnalysisBox, WarningsBox } from './ui/canvas-ribbon-boxes';
@@ -325,7 +326,7 @@ import type { DocxReadDeps } from './io/docx-read';
 import { FIGURE_MARGIN } from './document/figures';
 import { pptxOptionsWith, docxDepsWith, drawingSmilesWith, type OfficePictureDeps } from './io/office-options';
 import { recordPages } from './document/doc-paint';
-import { preferredStyle, setPreferredStyle } from './document/cite-styles';
+import { CITE_PRESETS, preferredStyle, setPreferredStyle } from './document/cite-styles';
 import { layoutTable } from './table';
 import { SheetChem } from './sheet/sheet-chem';
 import { structureDoc, structureMolfile } from './sheet/structure-doc';
@@ -3323,20 +3324,146 @@ async function redoNewman(id: number): Promise<void> {
     flash(`The Newman projection couldn't be recalculated: ${(e as Error).message}`);
   }
 }
+/** Render a { doc, box } preview onto a HiDPI canvas at up to `maxScale` (fixed-scale so central circle radius changes show clearly). */
+function paintDocBox(
+  rendered: { doc: Doc; box: { x1: number; y1: number; x2: number; y2: number } },
+  canvas: HTMLCanvasElement,
+  fallbackW: number,
+  fallbackH: number,
+  pad = 10,
+  maxScale = 1.65,
+): void {
+  const { doc: tmp, box } = rendered;
+  const w = canvas.clientWidth || fallbackW, h = canvas.clientHeight || fallbackH, dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(w * dpr));
+  canvas.height = Math.max(1, Math.round(h * dpr));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const bw = Math.max(1, box.x2 - box.x1), bh = Math.max(1, box.y2 - box.y1);
+  const k = Math.min((w - 2 * pad) / bw, (h - 2 * pad) / bh, maxScale);
+  ctx.setTransform(k * dpr, 0, 0, k * dpr, (w / 2 - (box.x1 + bw / 2) * k) * dpr, (h / 2 - (box.y1 + bh / 2) * k) * dpr);
+  drawDrawing(ctx, tmp);
+}
+
 /** Settings ▸ Newman Projections. */
 async function newmanSettingsPage(): Promise<void> {
   finishTyping();
-  const sample = (look: NewmanLook, kind: NewmanPrefs['kind']): NewmanData => ({
-    kind, turn: 0, conformer: 0, source: 'stable', look,
-    front: [{ atom: 1, angle: 0, label: 'Ph', size: 2.8 }, { atom: 2, angle: 120, label: 'CH3', size: 1.74 }, { atom: 3, angle: 240, label: 'H', size: 0 }],
-    back: [{ atom: 4, angle: 60, label: 'OH', size: 0.87 }, { atom: 5, angle: 180, label: 'CH3', size: 1.74 }, { atom: 6, angle: 300, label: 'H', size: 0 }],
-  });
+  const chiralCentres: [NewmanCentre, NewmanCentre] = [{ z: 6, rs: 'R' }, { z: 6, rs: 'S' }];
+  // Non-120° raw angles (0/126/234 and 64/182/296) so Idealized Angles visibly snaps vs true conformer angles
+  const baseFront: NewmanGroup[] = [
+    { atom: 1, angle: 0, label: 'Ph', size: 2.8 },
+    { atom: 2, angle: 126, label: 'CH3', size: 1.74 },
+    { atom: 3, angle: 234, label: 'H', size: 0 },
+  ];
+  const baseBack: NewmanGroup[] = [
+    { atom: 4, angle: 64, label: 'OH', size: 0.87 },
+    { atom: 5, angle: 182, label: 'CH3', size: 1.74 },
+    { atom: 6, angle: 296, label: 'H', size: 0 },
+  ];
+  // Substituted chair cyclohexane C1–C2 bond for the ring-fused Newman preview
+  const ringFront: NewmanGroup[] = [
+    { atom: 1, angle: 60, label: 'C', size: 1.7, ring: 1 },
+    { atom: 2, angle: 300, label: 'OH', size: 0.87 },
+    { atom: 3, angle: 180, label: 'H', size: 0 },
+  ];
+  const ringBack: NewmanGroup[] = [
+    { atom: 4, angle: 120, label: 'C', size: 1.7, ring: 1 },
+    { atom: 5, angle: 240, label: 'CH3', size: 1.74 },
+    { atom: 6, angle: 0, label: 'H', size: 0 },
+  ];
+  const butaneFront: NewmanGroup[] = [
+    { atom: 1, angle: 0, label: 'CH3', size: 1.74 },
+    { atom: 2, angle: 120, label: 'H', size: 0 },
+    { atom: 3, angle: 240, label: 'H', size: 0 },
+  ];
+  const butaneBack: NewmanGroup[] = [
+    { atom: 4, angle: 180, label: 'CH3', size: 1.74 },
+    { atom: 5, angle: 300, label: 'H', size: 0 },
+    { atom: 6, angle: 60, label: 'H', size: 0 },
+  ];
+
   const count = [...doc.shapes.values()].filter((x) => x.newman).length;
-  await newmanSettings(newmanPrefs, (look, kind, canvas) => paintNewmanPreview(sample(look, kind), canvas), (p, restyle) => {
-    newmanPrefs = structuredClone(p);
-    storeSettings();
-    if (restyle) editor.restyleNewman(newmanPrefs.look);
-  }, count);
+  await newmanSettings(
+    newmanPrefs,
+    {
+      projections: (prefs, cvs) => {
+        const look = prefs.look;
+        const staggered: NewmanData = {
+          kind: 'newman', turn: 0, conformer: 0, source: 'stable', look,
+          front: baseFront, back: baseBack, centres: chiralCentres,
+        };
+        const sawhorse: NewmanData = {
+          kind: 'sawhorse', turn: 0, conformer: 0, source: 'stable', look,
+          front: baseFront, back: baseBack, centres: chiralCentres,
+        };
+        const eclipsed: NewmanData = {
+          kind: 'newman', turn: -64, conformer: 0, source: 'angle', look,
+          front: baseFront, back: baseBack, centres: chiralCentres,
+        };
+        const ringFused: NewmanData = {
+          kind: 'newman', turn: 0, conformer: 0, source: 'stable', look,
+          front: ringFront, back: ringBack,
+        };
+        paintDocBox(editor.newmanPreview(staggered, undefined, ['R', 'S']), cvs.staggered, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(sawhorse, prefs.mark ? prefs.markColor : undefined, ['R', 'S']), cvs.sawhorse, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(eclipsed, undefined, ['R', 'S']), cvs.eclipsed, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(ringFused), cvs.ring, 170, 156, 8, 1.55);
+      },
+      chart: (prefs, cv) => {
+        const xtb = prefs.method === 'xtb';
+        const profile: Profile = xtb
+          ? { a0: 2.15, a: [0.6833, 0.125, 1.6417], b: [0, 0, 0] }
+          : { a0: 2.3167, a: [0.7333, 0.1333, 1.7167], b: [0, 0, 0] };
+        const ext: Extremum[] = xtb
+          ? [
+              { phi: 0, energy: 4.6, kind: 'max' },
+              { phi: 60, energy: 0.7, kind: 'min' },
+              { phi: 120, energy: 3.4, kind: 'max' },
+              { phi: 180, energy: 0, kind: 'min' },
+              { phi: 240, energy: 0.7, kind: 'min' },
+              { phi: 300, energy: 3.4, kind: 'max' },
+            ]
+          : [
+              { phi: 0, energy: 4.9, kind: 'max' },
+              { phi: 60, energy: 0.9, kind: 'min' },
+              { phi: 120, energy: 3.6, kind: 'max' },
+              { phi: 180, energy: 0, kind: 'min' },
+              { phi: 240, energy: 0.9, kind: 'min' },
+              { phi: 300, energy: 3.6, kind: 'max' },
+            ];
+        const td: TorsionData = {
+          profile,
+          extrema: ext,
+          front: butaneFront,
+          back: butaneBack,
+          phi0: 180,
+          a: 1,
+          d: 4,
+          unit: prefs.chart.unit,
+          insets: prefs.chart.insets,
+          names: prefs.chart.names,
+          barriers: prefs.chart.barriers,
+          barrierColor: prefs.chart.barrierColor,
+          digits: 1,
+          w: 220,
+          h: 76,
+          method: xtb ? 'GFN2-xTB' : 'MMFF94s+',
+          look: prefs.look,
+          layout: prefs.chart.layout,
+        };
+        paintDocBox(editor.torsionPreview(td), cv, 540, 224, 10, 1.8);
+      },
+    },
+    (p, restyle) => {
+      newmanPrefs = structuredClone(p);
+      storeSettings();
+      if (restyle) editor.restyleNewman(newmanPrefs.look);
+    },
+    count,
+  );
 }
 
 function atomSubstituentCount(d: Doc, id: number): number {
@@ -4164,28 +4291,6 @@ const liveHost: LiveHost = {
 };
 const liveLink = new LiveLink(liveHost);
 
-/** Edit > Settings > Live Link (desktop app only). */
-async function liveSettings(): Promise<void> {
-  // (the assistants the window lists: one allowed while it is open, on its own question, isn't among them)
-  const shown = [...livePrefs.allowed];
-  const r = await ask('Live Link', [
-    { name: 'on', label: 'Let AI assistants on this computer use the open window', type: 'checkbox', value: String(livePrefs.on),
-      help: 'For Claude Desktop or Claude Code with Chemweave\'s MCP server (see Command line and AI assistants in the user guide). Chemweave listens on this computer only, with a secret key that changes each time it starts, and asks the first time each assistant connects.' },
-    ...(livePrefs.allowed.length ? [{ name: 'h', label: 'Always allowed (uncheck one to be asked again)', value: '', type: 'heading' as const }] : []),
-    ...shown.map((who, i) => ({ name: `allowed${i}`, label: who, type: 'checkbox' as const, value: 'true' })),
-  ], { ok: 'Save', note: 'An assistant can list your open tabs, read the drawing in any Canvas tab and any SI project, add structures, drawings and text to the tab in front, and fill in an SI project in front, where you can see them. Each change is one Undo step. Assistants are known by the name they give, which Chemweave can\'t check.' });
-  if (!r) return;
-  livePrefs = prefsFromWindow(livePrefs, shown, shown.map((_, i) => r[`allowed${i}`] === 'true'), r.on === 'true');
-  storeSettings();
-  const problem = await liveLink.apply(livePrefs.on && !iPadApp);
-  if (problem) {
-    // (not kept as on, nor shown checked next time, when it didn't start)
-    livePrefs = prefsAfterStart(livePrefs, problem);
-    storeSettings();
-    flash(`${problem.endsWith('.') ? problem : `${problem}.`} Live Link was left off.`, 8000);
-  }
-}
-
 /** Edit > Assistant is only there once an AI model is linked. */
 function showAssistantMenu(): void {
   for (const b of document.querySelectorAll<HTMLElement>('[data-cmd="assistant"]')) b.hidden = aiPrefs.provider === 'none';
@@ -4554,28 +4659,35 @@ async function schemeSettings(): Promise<void> {
   const auto = (frac: number) => `${Math.round(frac * bond * 10) / 10} pt`;
   const aligns = [{ value: 'left', label: 'Left' }, { value: 'center', label: 'Center' }, { value: 'right', label: 'Right' }];
   /** A distance box, kept from 0 to its limit. */
-  const dist = (name: SchemeDistance, label: string, placeholder: string): Field => ({ name, label, value: pt(p[name] ?? null), type: 'number', unit: 'pt', placeholder, min: 0, max: SCHEME_LIMITS[name] });
-  const got = await ask('Schemes', [
-    dist('structGap', 'Gap between arrow and structures', auto(SPACING.gap)),
-    dist('plusGap', 'Space either side of +', auto(SPACING.plus)),
-    { name: 'helpers', label: 'Show text guides on reaction arrows', value: String(p.helpers), type: 'checkbox' },
-    { name: 'textAlign', label: 'Text alignment above the arrow', value: p.textAlign, options: aligns },
-    dist('textGap', 'Gap between arrow and text above', auto(SPACING.conditions)),
-    { name: 'textAlignBelow', label: 'Text alignment below the arrow', value: p.textAlignBelow ?? '', options: [{ value: '', label: 'Same as above' }, ...aligns] },
-    dist('textGapBelow', 'Gap between arrow and text below', 'Same as above'),
-    { name: 'textAlignResults', label: 'Results alignment (yield, ee under the text below)', value: p.textAlignResults ?? '', options: [{ value: '', label: 'Same as below' }, ...aligns] },
-    dist('resultsGap', 'Gap between text below and Results', auto(SPACING.results)),
-    dist('resultsMin', 'Minimum gap between arrow and Results', `1 line (${Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10} pt)`),
-    { name: 'listLeft', label: 'Left-align a numbered list of steps', value: String(p.listLeft ?? true), type: 'checkbox' },
-    { name: 'fit', label: 'Fit arrow length to its text (moves the products)', value: String(p.fit), type: 'checkbox' },
+  const dist = (name: SchemeDistance, label: string, placeholder: string, step = 0.5): Field => ({ name, label, value: pt(p[name] ?? null), type: 'number', unit: 'pt', placeholder, min: 0, max: SCHEME_LIMITS[name], step });
+  const got = await ask('Schemes and Reactions', [
+    { name: 'hLayout', label: 'Scheme layout and arrow spacing', value: '', type: 'heading', sec: 'layout',
+      help: 'Default spacing used by Clean Up Reaction and Arrange Scheme. A drawing style\'s own overrides (Drawing Style ▸ Scheme spacing overrides) take priority. Leave a distance blank to scale with bond length.' },
+    dist('structGap', 'Gap between arrow and structures', auto(SPACING.gap), 0.5),
+    dist('plusGap', 'Space either side of +', auto(SPACING.plus), 0.5),
     { name: 'sameLength', label: 'Clean Up Reaction makes arrows the same length', value: String(p.sameLength), type: 'checkbox' },
-    dist('lead', 'Arrow before the text starts', auto(SPACING.overhang)),
-    dist('headGap', 'Space between text and arrowhead', auto(SPACING.overhang)),
-    { name: 'roleReach', label: 'Starting materials and products: up to this far past the arrow', value: p.roleReach ? String(p.roleReach) : '', type: 'number', unit: 'bonds', placeholder: '3', min: 0.2, max: 20 },
-    { name: 'roleLane', label: 'Starting materials and products: up to this far off its line', value: p.roleLane ? String(p.roleLane) : '', type: 'number', unit: 'bonds', placeholder: '1', min: 0.2, max: 20 },
-  ], { ok: 'Save', note: 'Default spacing for text beside arrows, used by Clean Up Reaction and Arrange Scheme. A drawing style\'s own values (Drawing Style ▸ Reaction arrows) take priority. Leave a distance blank to scale with bond length. Existing schemes update when next cleaned up.',
+    { name: 'fit', label: 'Fit arrow length to its text (moves the products)', value: String(p.fit), type: 'checkbox' },
+    dist('lead', 'Arrow lead before text starts', auto(SPACING.overhang), 0.5),
+    dist('headGap', 'Space between text and arrowhead', auto(SPACING.overhang), 0.5),
+    { name: 'hText', label: 'Conditions and Results text', value: '', type: 'heading', sec: 'conditions' },
+    { name: 'textAlign', label: 'Text alignment above the arrow', value: p.textAlign, options: aligns },
+    dist('textGap', 'Gap between arrow and text above', auto(SPACING.conditions), 0.2),
+    { name: 'textAlignBelow', label: 'Text alignment below the arrow', value: p.textAlignBelow ?? '', options: [{ value: '', label: 'Same as above' }, ...aligns] },
+    dist('textGapBelow', 'Gap between arrow and text below', 'Same as above', 0.2),
+    { name: 'textAlignResults', label: 'Results alignment (yield, ee, dr under text below)', value: p.textAlignResults ?? '', options: [{ value: '', label: 'Same as below' }, ...aligns] },
+    dist('resultsGap', 'Gap between text below and Results', auto(SPACING.results), 0.2),
+    dist('resultsMin', 'Minimum gap between arrow and Results', `1 line (${Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10} pt)`, 0.5),
+    { name: 'listLeft', label: 'Left-align a numbered list of steps', value: String(p.listLeft ?? true), type: 'checkbox' },
+    { name: 'hRoles', label: 'Reaction roles and guides', value: '', type: 'heading', sec: 'roles' },
+    { name: 'helpers', label: 'Show text guides on reaction arrows', value: String(p.helpers), type: 'checkbox' },
+    { name: 'roles', label: 'Outline the roles of a selected reaction arrow', type: 'checkbox', value: String(editor.showRoles),
+      help: 'Outlines starting materials, products and the text above and below a selected arrow. Show Reaction Roles (Ctrl+Shift+8) shows every step\'s roles at once.' },
+    { name: 'roleReach', label: 'Starting materials and products: reach past arrow', value: p.roleReach ? String(p.roleReach) : '', type: 'number', unit: 'bonds', placeholder: '3', min: 0.2, max: 20, step: 0.25 },
+    { name: 'roleLane', label: 'Starting materials and products: distance off arrow line', value: p.roleLane ? String(p.roleLane) : '', type: 'number', unit: 'bonds', placeholder: '1', min: 0.2, max: 20, step: 0.25 },
+  ], { ok: 'Save',
     preview: { title: 'Preview', wide: true, draw: (v, focus) => schemePreview(doc.style, schemeFrom(v), 352, focus) } });
   if (!got) return;
+  editor.showRoles = got.roles === 'true';
   setSchemePrefs(schemeFrom(got));
   storeSettings();
   editor.requestOverlay();
@@ -9050,6 +9162,7 @@ async function drawingStyleDialog(): Promise<void> {
     preview: (st, focus) => stylePreview(st, undefined, undefined, focus),
     // a style saved in the window is kept even when the window is cancelled
     saveOwn: (own) => { ownStyles = own; storeSettings(); },
+    onOpenSchemes: () => settingsWindow.open('schemes'),
   });
   if (!got || ws.active !== tab) return;
   ownStyles = got.own;
@@ -10055,7 +10168,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   const what = deck ? (tab.mode === 'design' ? 'the page' : 'this slide') : 'the drawing';
   // the figure check's journal sets the resolution it asks for
   const checked = preflightPane.now()?.open ? preflightPane.now()!.last : null;
-  const dpiNow = preset.dpi ?? checked?.dpi ?? 300;
+  const dpiNow = preset.dpi ?? checked?.dpi ?? exportDpiPref;
   const v = await ask('Export Picture', [
     { name: 'format', label: 'Format', value: preset.format ?? 'png', options: [
       { value: 'png', label: 'PNG (bitmap: journals, Word, web)' },
@@ -10064,8 +10177,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       { value: 'emf', label: 'EMF (vector: Word, PowerPoint on Windows)' },
       { value: 'eps', label: 'EPS (vector: older journal systems, Illustrator)' },
     ] },
-    { name: 'dpi', label: 'Resolution (PNG, TIFF)', value: String(dpiNow), type: 'number', unit: 'dpi' },
-    { name: 'bg', label: 'Background', value: deck ? 'page' : 'clear', options: [
+    { name: 'dpi', label: 'Resolution (PNG, TIFF)', value: String(dpiNow), type: 'number', unit: 'dpi', step: 50, min: 30, max: 2400 },
+    { name: 'bg', label: 'Background', value: deck ? 'page' : exportBgPref, options: [
       { value: deck ? 'page' : 'white', label: deck ? 'The page color' : 'White' },
       { value: 'clear', label: 'Transparent' },
     ] },
@@ -15362,62 +15475,153 @@ async function openOutsideFiles(): Promise<void> {
   }
 }
 
-/** A mechanism arrow gap typed in Settings ▸ Drawing, in points: null (the usual gap) when blank or not a number. */
+/** Default resolution and background for File ▸ Export ▸ Export Picture. */
+let exportDpiPref: Settings['exportDpi'] = DEFAULT_SETTINGS.exportDpi;
+let exportBgPref: Settings['exportBackground'] = DEFAULT_SETTINGS.exportBackground;
+
+/** A mechanism arrow gap typed in Settings ▸ Structure Drawing, in points: null (the usual gap) when blank or not a number. */
 /** The most a mechanism arrow's gap at either end may be, in points. */
 const ARROW_GAP_MAX = 20;
 const arrowGap = (v: string | undefined): number | null => { const n = Number(v); return !v || v.trim() === '' || !isFinite(n) ? null : Math.min(ARROW_GAP_MAX, Math.max(0, n)); };
 
-/** Settings ▸ Drawing: how structures are written and drawn, set once rather than per structure. */
+/** Settings ▸ Structure Drawing: bond constraints, pointer aids, groups, chemical notation, stereochemistry, warnings and mechanism arrows. */
 async function drawingPreferences(): Promise<void> {
-  const r = await ask('Drawing', [
-    { name: 'methyl', label: 'Terminal methyls written as', value: editor.options.methylStyle, options: [{ value: 'Me', label: 'Me' }, { value: 'CH3', label: 'CH₃' }], inline: (v) => methylSwatch(v === 'CH3' ? 'CH3' : 'Me', doc.style),
+  const r = await ask('Structure Drawing', [
+    { name: 'hConstraints', label: 'Bond constraints and pointer aids', type: 'heading', value: '', sec: 'constraints' },
+    { name: 'fixedLength', label: 'Fixed bond lengths while dragging', type: 'checkbox', value: String(editor.options.fixedLength),
+      help: 'Keeps newly drawn bonds at the active drawing style\'s bond length unless Alt is held.' },
+    { name: 'fixedAngles', label: 'Fixed bond angles while dragging', type: 'checkbox', value: String(editor.options.fixedAngles),
+      help: 'Snaps dragged bonds to regular angle steps unless Alt is held.' },
+    { name: 'snapAngleStep', label: 'Bond snap angle increment', value: String(editor.options.snapAngleStep), short: true, options: [
+      { value: '15', label: '15° (standard: 30°, 45°, 60°, 90°)' },
+      { value: '30', label: '30° (coarse: 30°, 60°, 90°, 120°)' },
+      { value: '10', label: '10° (fine increments)' },
+    ], help: 'Angle increment used when Fixed bond angles is on (or while holding Shift when Fixed bond angles is off).' },
+    { name: 'matchStructure', label: 'New bonds match the structure they\'re added to', type: 'checkbox', value: String(matchStructure.on),
+      help: 'Bonds, rings and chains added to an existing structure inherit its bond length, line widths and colors rather than the document defaults.' },
+    { name: 'straightenLinear', label: 'Straighten alkynes and allenes when a bond becomes triple', type: 'checkbox', value: String(straightenLinear.on),
+      help: 'When a bond becomes triple (or an allene carbon gets its second double bond), moves the smaller side so the sp carbon\'s bonds are linear.' },
+    { name: 'aidAngle', label: 'Show bond angle next to pointer while drawing', type: 'checkbox', value: String(editor.aids.angle) },
+    { name: 'aidLength', label: 'Include bond length alongside angle in', type: 'checkbox', value: String(editor.aids.length), indent: true,
+      beside: { name: 'aidUnits', label: 'Length units', value: editor.aids.units, options: LENGTH_UNITS },
+      help: 'Pixels are measured at 100% zoom (96 per inch); inches are shown as decimals.' },
+    { name: 'aidLook', label: 'Pointer readout and hint style', value: editor.aids.look, short: true, options: [
+      { value: 'plain', label: 'Plain blue text' }, { value: 'box', label: 'Blue text on a pale box' }, { value: 'solid', label: 'White text on a blue box' }],
+      inline: (v) => cursorAidSwatch(v === 'box' || v === 'solid' ? v : 'plain') },
+    { name: 'aidHints', label: 'Show what Shift, Alt and Ctrl do beside the pointer', type: 'checkbox', value: String(editor.aids.hints),
+      help: 'While dragging, modifiers that change what the tool does are listed beside the pointer.' },
+
+    { name: 'hGroups', label: 'Groups, linked text and focal points', type: 'heading', value: '', sec: 'groups',
+      help: 'A focal point is the point on a structure used when aligning, distributing or arranging structures (right-click an atom, bond or ring ▸ Set as Focal Point).' },
+    { name: 'groupClick', label: 'Clicking something in a group selects', value: editor.options.groupClick, short: true, options: [
+      { value: 'group', label: 'The whole group' }, { value: 'item', label: 'Only that object' }] },
+    { name: 'groupOutline', label: 'Outline the rest of a group when part of it is selected', type: 'checkbox', value: String(editor.options.groupOutline) },
+    { name: 'linkLook', label: 'Text linked to a structure', value: linkLook, short: true, options: [
+      { value: 'style', label: 'Takes the ID label or caption style' }, { value: 'keep', label: 'Stays where it is, as formatted' }] },
+    { name: 'focalLook', label: 'Mark focal points with', value: focalPrefs.look, short: true, options: FOCAL_LOOKS.map((l) => ({ value: l.look, label: l.name })), inline: (v) => focalSwatch(v) },
+    { name: 'focalDefault', label: 'Structures without a focal point align by', value: focalPrefs.dflt, short: true, options: [
+      { value: 'box', label: 'The center of the structure' }, { value: 'ring', label: 'The center of its largest ring' }],
+      help: 'Largest ring uses the largest ring (nearest the center when tied). Structures without rings use their center.' },
+
+    { name: 'hNotation', label: 'Chemical notation, stereochemistry and warnings', type: 'heading', value: '', sec: 'notation' },
+    { name: 'methyl', label: 'Terminal methyls written as', value: editor.options.methylStyle, short: true, options: [{ value: 'Me', label: 'Me' }, { value: 'CH3', label: 'CH₃' }],
+      inline: (v) => methylSwatch(v === 'CH3' ? 'CH3' : 'Me', doc.style),
       help: 'Show Terminal Methyls writes them this way; methyls already written out in the selection (or the whole drawing, with nothing selected) change too.' },
-    { name: 'axial', label: 'Axial chirality written as', value: axialStyle.helicity ? 'PM' : 'RaSa', options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
-      help: 'Labels on biaryls and allenes follow the choice at once. Ra is the same as M, and Sa as P.' },
-    { name: 'charges', label: 'Charges from the + and − keys', value: editor.options.circledCharges ? 'circled' : 'plain', options: [{ value: 'plain', label: 'In the label' }, { value: 'circled', label: 'In a circle' }], inline: (v) => chargeSwatch(v === 'circled', doc.style),
+    { name: 'alkylLook', label: 'AutoFormat alkyl isomer prefixes', value: alkylPrefs.look, options: ALKYL_LOOK_CHOICES, short: true, inline: (v) => alkylSwatch(parseAlkylLook(v)),
+      help: 'How n-, i-, s- and t- are formatted on Pr and Bu in atom labels and text. A hyphen is never added or removed where it would read as an element.' },
+    { name: 'charges', label: 'Charges from the + and − keys', value: editor.options.circledCharges ? 'circled' : 'plain', short: true,
+      options: [{ value: 'plain', label: 'In the label' }, { value: 'circled', label: 'In a circle' }], inline: (v) => chargeSwatch(v === 'circled', doc.style),
       help: 'Charges already drawn keep their formatting; the circle tools on the Object toolbox always draw a circled charge.' },
-    { name: 'bondEnds', label: 'Ends of bond lines', value: String(bondEndPrefs.round), options: BOND_END_CHOICES.map((c) => ({ value: String(c.value), label: c.label })), inline: (v) => bondEndSwatch(Number(v)),
-      help: 'How round the free ends of bonds are, on screen and in pictures and prints. Anything but Round also gives ring corners and chain bends a sharp, mitered point.' },
-    { name: 'supR', label: 'Superscript numbers after R in chemical text (R1 → R¹)', type: 'checkbox', value: String(labelPrefs.superscriptR) },
-    { name: 'supRText', label: 'Also in plain text, as you type', type: 'checkbox', value: String(labelPrefs.plainText) },
-    { name: 'haptoDeloc', label: 'Draw η³, η⁵ and η⁶ ligands as delocalized (a circle in the ring, an arc over an allyl)', type: 'checkbox', value: String(haptoLook.delocalized),
-      help: 'Only the style: the bonds stay as drawn for SMILES and saving. Right-click ▸ Structure ▸ Kekulé Form for η Ligand switches one back.' },
-    { name: 'rolesHeading', label: 'Reaction Schemes', type: 'heading', value: '' },
-    { name: 'roles', label: 'Outline the roles of a selected reaction arrow', type: 'checkbox', value: String(editor.showRoles),
-      help: 'Its starting materials, products and the text above and below it, each named. Show Reaction Roles (Ctrl+Shift+8) shows every step\'s at once.' },
-    { name: 'mechanism', label: 'Mechanism Arrows', type: 'heading', value: '' },
+    { name: 'ionCharges', label: 'Add charges to counterions typed as text (BF₄ → BF₄⁻)', type: 'checkbox', value: String(chemText.ionCharges),
+      inline: (v) => counterionSwatch(v === 'true', doc.style),
+      help: 'Off: a counterion typed without its charge is still recognized as that ion and flagged until its charge is added.' },
+    { name: 'saltGroups', label: 'Group counterions with adjacent oppositely charged species as one salt', type: 'checkbox', value: String(chemText.saltGroups),
+      inline: (v) => saltSwatch(v === 'true', doc.style),
+      help: 'Grouped together, both parts count as one salt with one combined formula, molecular weight and SMILES.' },
+    { name: 'bondEnds', label: 'Ends of bond lines', value: String(bondEndPrefs.round), short: true, options: BOND_END_CHOICES.map((c) => ({ value: String(c.value), label: c.label })),
+      inline: (v) => bondEndSwatch(Number(v)),
+      help: 'Roundness of free bond ends on screen and in exported pictures. Non-round options also give ring corners and chain bends sharp mitered points.' },
+    { name: 'haptoDeloc', label: 'Draw η³, η⁵ and η⁶ ligands as delocalized', type: 'checkbox', value: String(haptoLook.delocalized),
+      help: 'Draws a circle inside the ring or an arc over an allyl while preserving bond orders for SMILES and saving. Right-click ▸ Structure ▸ Kekulé Form for η Ligand switches an individual ligand.' },
+    { name: 'axial', label: 'Axial chirality written as', value: axialStyle.helicity ? 'PM' : 'RaSa', short: true,
+      options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
+      help: 'Labels on biaryls and allenes update immediately. Ra corresponds to M, and Sa to P.' },
+    { name: 'unflagged', label: 'Wedges without a chiral flag mean', value: chiralPrefs.unflagged, short: true,
+      options: [{ value: 'racemic', label: 'Racemic' }, { value: 'absolute', label: 'One enantiomer' }],
+      help: 'Controls how unflagged wedges are saved and read in MOL, SDF and RXN files. A chiral flag drawn beside a structure (Chemistry ▸ Stereo ▸ Chiral Flag) always takes precedence.' },
+    { name: 'warnLook', label: 'Mark problems on the drawing with', value: renderer.warnLook, short: true,
+      inline: (v) => problemSwatch((WARN_LOOKS as readonly string[]).includes(v) ? v as WarnLook : 'box', doc.style), options: [
+        { value: 'box', label: 'A thin red box' }, { value: 'soft', label: 'A soft red disc' }, { value: 'circle', label: 'A red circle' },
+        { value: 'dashed', label: 'A dashed red circle' }, { value: 'corners', label: 'Red corner marks' }],
+      help: 'Highlights valence errors, unreadable labels, isolated bonds and other issues listed in the Warnings box.' },
+    { name: 'groupTips', label: 'Show expanded structure tooltips when hovering abbreviations', type: 'checkbox', value: String(labelTips.enabled),
+      help: 'Hovering an abbreviated group label (such as Boc, Ts or OTBS) previews its full chemical structure.' },
+    { name: 'mapLook', label: 'Default atom-map number style', value: mapLookPrefs.look, short: true, options: MAP_LOOKS,
+      help: 'Style used for atom-map numbers in drawings that have not set their own format (Chemistry ▸ Reactions and Schemes ▸ Map Number Format).' },
+    { name: 'depthShade', label: 'Shade 3-D structures from front to back by depth', type: 'checkbox', value: String(depthShadePrefs.on),
+      help: 'Fades back bonds on structures rotated in 3-D or placed from the 3-D Model window (View ▸ 3-D Depth Shading ▸ Depth Shading Settings customizes colors and fade).' },
+
+    { name: 'mechanism', label: 'Mechanism arrows', type: 'heading', value: '', sec: 'mechanism' },
     { name: 'reroute', label: 'Route mechanism arrows around structures in their path', type: 'checkbox', value: String(editor.options.rerouteArrows),
       help: 'Manually curved arrows remain unchanged.' },
-    { name: 'arrowProducts', label: 'Offer Draw Next Intermediate and Check Arrows (Chemistry ▸ Mechanism Arrows)', type: 'checkbox', value: String(editor.options.arrowProducts),
-      help: 'Check Arrows validates the curved arrows as electron movement; Draw Next Intermediate draws the structure they produce. Off hides both commands; arrows are drawn as before.' },
-    { name: 'startGap', label: 'Gap between arrow tail and origin', value: arrowGaps.start === null ? '' : String(arrowGaps.start), type: 'number', unit: 'pt', placeholder: 'Automatic', min: 0, max: ARROW_GAP_MAX },
-    { name: 'endGap', label: 'Gap between arrowhead and target', value: arrowGaps.end === null ? '' : String(arrowGaps.end), type: 'number', unit: 'pt', placeholder: 'Automatic', min: 0, max: ARROW_GAP_MAX,
-      help: 'Measured from the atom\'s label (or a bare carbon\'s corner) or the lone pair\'s dots. Blank: the default gap, which scales with bond length. Applies to new arrows, and to attached arrows when they are redrawn; Clean Up Arrow redraws the selected ones now.' },
+    { name: 'arrowProducts', label: 'Offer Draw Next Intermediate and Check Arrows', type: 'checkbox', value: String(editor.options.arrowProducts),
+      help: 'Check Arrows validates curved arrows as electron movement; Draw Next Intermediate draws the resulting structure (Chemistry ▸ Mechanism Arrows).' },
+    { name: 'startGap', label: 'Gap between arrow tail and origin', value: arrowGaps.start === null ? '' : String(arrowGaps.start), type: 'number', unit: 'pt', placeholder: 'Automatic', min: 0, max: ARROW_GAP_MAX, step: 0.2 },
+    { name: 'endGap', label: 'Gap between arrowhead and target', value: arrowGaps.end === null ? '' : String(arrowGaps.end), type: 'number', unit: 'pt', placeholder: 'Automatic', min: 0, max: ARROW_GAP_MAX, step: 0.2,
+      help: 'Measured from the atom label, bare carbon corner or lone pair dots. Leave blank to scale automatically with bond length.' },
   ], { ok: 'Save', preview: { title: 'Mechanism arrows', draw: (v, focus) => mechanismPreview({ start: arrowGap(v.startGap), end: arrowGap(v.endGap) }, doc.style, undefined, focus) } });
   if (!r) return;
+  editor.options.fixedLength = r.fixedLength === 'true';
+  editor.options.fixedAngles = r.fixedAngles === 'true';
+  editor.options.snapAngleStep = r.snapAngleStep === '10' ? 10 : r.snapAngleStep === '30' ? 30 : 15;
+  matchStructure.on = r.matchStructure === 'true';
+  straightenLinear.on = r.straightenLinear === 'true';
+  editor.aids = {
+    ...editor.aids,
+    angle: r.aidAngle === 'true',
+    length: r.aidLength === 'true',
+    hints: r.aidHints === 'true',
+    look: r.aidLook === 'box' || r.aidLook === 'solid' ? r.aidLook : 'plain',
+    units: r.aidUnits === 'px' || r.aidUnits === 'mm' ? r.aidUnits : 'in',
+  };
+  editor.options.groupClick = r.groupClick === 'item' ? 'item' : 'group';
+  if (editor.options.groupOutline !== (r.groupOutline === 'true')) { editor.options.groupOutline = r.groupOutline === 'true'; editor.requestOverlay(); }
+  linkLook = r.linkLook === 'keep' ? 'keep' : 'style';
+  Object.assign(focalPrefs, parseFocalPrefs({ ...focalPrefs, look: r.focalLook, dflt: r.focalDefault }));
+  editor.focalLook = focalPrefs.look;
+  setFocalDefault(focalPrefs.dflt);
   editor.options.circledCharges = r.charges === 'circled';
-  editor.options.rerouteArrows = r.reroute === 'true';
-  editor.showRoles = r.roles === 'true';
-  editor.options.arrowProducts = r.arrowProducts === 'true';
-  showArrowProducts();
-  arrowGaps.start = arrowGap(r.startGap);
-  arrowGaps.end = arrowGap(r.endGap);
-  if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; renderer.invalidate(doc); editor.requestScene(); }
+  chemText.ionCharges = r.ionCharges === 'true';
+  chemText.saltGroups = r.saltGroups === 'true';
   const ends = Number(r.bondEnds);
   if (isFinite(ends) && ends !== bondEndPrefs.round) {
     bondEndPrefs.round = ends;
     doc.allDirty = true;
     editor.requestScene();
   }
-  labelPrefs.plainText = r.supRText === 'true';
-  if (labelPrefs.superscriptR !== (r.supR === 'true')) {
-    labelPrefs.superscriptR = r.supR === 'true';
-    doc.allDirty = true;
-    editor.requestScene();
-  }
+  if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; renderer.invalidate(doc); editor.requestScene(); }
   showHelicity(r.axial === 'PM');
+  chiralPrefs.unflagged = r.unflagged === 'absolute' ? 'absolute' : 'racemic';
+  setWarnLook(r.warnLook as Settings['warnLook']);
+  showGroupTips(r.groupTips === 'true');
+  if (MAP_LOOKS.some((m) => m.value === r.mapLook)) mapLookPrefs.look = r.mapLook as MapLook;
+  if ((r.depthShade === 'true') !== depthShadePrefs.on) {
+    depthShadePrefs.on = r.depthShade === 'true';
+    depthShadingChanged();
+  }
+  editor.options.rerouteArrows = r.reroute === 'true';
+  editor.options.arrowProducts = r.arrowProducts === 'true';
+  showArrowProducts();
+  arrowGaps.start = arrowGap(r.startGap);
+  arrowGaps.end = arrowGap(r.endGap);
+  editor.requestOverlay();
+  refreshKeys();
+  const look = parseAlkylLook(r.alkylLook);
+  const alkylChanged = look !== alkylPrefs.look;
+  alkylPrefs.look = look;
   if (r.methyl !== editor.options.methylStyle) chooseMethylStyle(r.methyl as MethylStyle);
   else storeSettings();
+  if (alkylChanged && look !== 'typed') await offerAlkylRestyle(look);
 }
 
 /**
@@ -15478,46 +15682,160 @@ function convertSlidesChemdraw(deck: Deck): void {
 /** Settings ▸ General: how structures are saved in Word and PowerPoint files. */
 const STRUCTURES_AS_HELP = 'ChemDraw objects open in ChemDraw when double-clicked in Word, PowerPoint or Excel (they show as pictures on computers without ChemDraw). Pictures (SVG and PNG; PNG in Excel) look the same in every program. Chemweave opens both as editable drawings. ChemDraw objects already in a file stay as they are.';
 
-/** Settings ▸ General: selecting, groups, linked text, and your name on tracked changes. */
+/** Settings ▸ General: startup, new-file templates, editing safety, tracked-changes author, updates and settings backup. */
 async function generalPreferences(): Promise<void> {
   const r = await ask('General', [
-    { name: 'groupClick', label: 'Clicking something in a group selects', value: editor.options.groupClick, options: [{ value: 'group', label: 'The whole group' }, { value: 'item', label: 'Only that object' }] },
-    { name: 'groupOutline', label: 'Outline the rest of a group when part of it is selected', type: 'checkbox', value: String(editor.options.groupOutline) },
-    { name: 'linkLook', label: 'Text linked to a structure', value: linkLook, options: [{ value: 'style', label: 'Takes the ID label or caption style' }, { value: 'keep', label: 'Stays where it is, as it looks' }] },
-    { name: 'ask', label: 'Confirm before changing all structures when nothing is selected', type: 'checkbox', value: String(askWholeDrawing) },
-    { name: 'matchStructure', label: 'New bonds match the structure they\'re added to', type: 'checkbox', value: String(matchStructure.on),
-      help: 'Bonds, rings and chains added to a structure take its own bond length, line widths and colors, so a structure drawn with other settings stays consistent. Off: they always take the document\'s drawing settings.' },
-    { name: 'straightenLinear', label: 'Straighten alkynes and allenes when a bond becomes triple', type: 'checkbox', value: String(straightenLinear.on),
-      help: 'When a bond becomes triple (or an allene carbon gets its second double bond), move the smaller side so the sp carbon\'s bonds are linear. Off: atoms remain in place. New bonds are always drawn linear.' },
-    { name: 'convertChemDraw', label: 'Redraw ChemDraw objects in Word files as they open', type: 'checkbox', value: String(!!docRead.convertChemDraw),
-      help: 'Off: they keep the formatting they had in Word and become drawings when you edit one. On: each is redrawn here in the document\'s drawing style.' },
-    { name: 'docxStructures', label: 'Save structures in Word files as', value: officeStructures.docx, options: structuresAsOptions('docx'), help: STRUCTURES_AS_HELP },
-    { name: 'pptxStructures', label: 'Save structures in PowerPoint files as', value: officeStructures.pptx, options: structuresAsOptions('pptx'), help: STRUCTURES_AS_HELP },
-    { name: 'xlsxStructures', label: 'Save structures in Excel files as', value: officeStructures.xlsx, options: structuresAsOptions('xlsx'), help: STRUCTURES_AS_HELP },
-    { name: 'pictureDrawing', label: 'Keep the drawing inside exported pictures and PDFs', type: 'checkbox', value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP },
-    { name: 'reviewer', label: 'User name for tracked changes', value: reviewAuthor() },
+    { name: 'hStart', label: 'Startup and new files', type: 'heading', value: '', sec: 'startup',
+      help: 'The template window opens over each new blank file; click outside it to start with a blank page.' },
     { name: 'startView', label: 'Show the Start screen when Chemweave opens', type: 'checkbox', value: String(startView) },
     ...(isTauri() ? [] : [{ name: 'welcome', label: 'Show the welcome card when Chemweave opens', type: 'checkbox' as const, value: String(!welcomeOff) }]),
+    { name: 'tplDocument', label: 'Show templates when creating new documents', type: 'checkbox', value: String(templatesOnNew.document) },
+    { name: 'tplSheet', label: 'Show templates when creating new spreadsheets', type: 'checkbox', value: String(templatesOnNew.sheet) },
+    { name: 'tplSlides', label: 'Show templates when creating new presentations', type: 'checkbox', value: String(templatesOnNew.slides) },
+    { name: 'hSafety', label: 'Editing safety and collaboration', type: 'heading', value: '', sec: 'safety' },
+    { name: 'ask', label: 'Confirm before changing all structures when nothing is selected', type: 'checkbox', value: String(askWholeDrawing) },
+    { name: 'reviewer', label: 'User name for tracked changes', value: reviewAuthor() },
+    ...(canUpdate ? [
+      { name: 'hUpdates', label: 'Software updates', type: 'heading' as const, value: '', sec: 'updates' },
+      { name: 'updates', label: 'Check for updates on startup', type: 'checkbox' as const, value: String(updateCheck),
+        help: 'Checks GitHub for the latest release number; nothing about you or your files is sent.' },
+      { name: 'channel', label: 'Update channel', options: UPDATE_CHANNELS, value: updateChannel,
+        help: 'Stable releases are tested before rollout and change less often; Latest delivers every new feature and fix immediately.' },
+    ] : []),
   ], { ok: 'Save', actions: {
     label: 'Settings file',
     help: 'One file holds all settings: shortcuts, toolboxes, preferences, templates, abbreviations, drawing styles, palettes, slide themes and highlight styles. Export to back up or move to another computer; Import to load one. Recent files aren\'t included.',
     buttons: [{ text: 'Export Settings…', run: (say) => void exportSettings(say) }, { text: 'Import Settings…', run: (say) => void importSettingsFile(say) }],
   } });
   if (!r) return;
-  editor.options.groupClick = r.groupClick === 'item' ? 'item' : 'group';
-  // (drawn again at once, as the other drawing options are: review F335)
-  if (editor.options.groupOutline !== (r.groupOutline === 'true')) { editor.options.groupOutline = r.groupOutline === 'true'; editor.requestOverlay(); }
-  linkLook = r.linkLook === 'keep' ? 'keep' : 'style';
-  askWholeDrawing = r.ask === 'true';
-  docRead.convertChemDraw = r.convertChemDraw === 'true';
-  officeStructures = { docx: r.docxStructures === 'chemdraw' ? 'chemdraw' : 'pictures', pptx: r.pptxStructures === 'chemdraw' ? 'chemdraw' : 'pictures', xlsx: r.xlsxStructures === 'chemdraw' ? 'chemdraw' : 'pictures' };
-  keepDrawingInPictures = r.pictureDrawing === 'true';
-  matchStructure.on = r.matchStructure === 'true';
-  straightenLinear.on = r.straightenLinear === 'true';
-  setReviewAuthor(r.reviewer ?? '');
   startView = r.startView === 'true';
   if (!isTauri()) welcomeOff = r.welcome !== 'true';
+  templatesOnNew = { document: r.tplDocument === 'true', sheet: r.tplSheet === 'true', slides: r.tplSlides === 'true' };
+  askWholeDrawing = r.ask === 'true';
+  setReviewAuthor(r.reviewer ?? '');
+  if (canUpdate) {
+    if (r.updates === 'true' && !updateCheck) skipVersion = null;
+    updateCheck = r.updates === 'true';
+    if ((r.channel === 'stable' || r.channel === 'latest') && r.channel !== updateChannel) { updateChannel = r.channel; skipVersion = null; }
+  }
   storeSettings();
+}
+
+/** Settings ▸ Documents, Sheets and Export: picture export defaults, Office file embedding, document pages, spreadsheets and SI Live Preview. */
+async function officeExportPreferences(): Promise<void> {
+  const citeNow = preferredStyle().style;
+  const r = await ask('Documents, Sheets and Export', [
+    { name: 'hExport', label: 'Picture and PDF export', type: 'heading', value: '', sec: 'export' },
+    { name: 'exportDpi', label: 'Default export resolution (PNG, TIFF)', value: String(exportDpiPref), short: true, options: [
+      { value: '150', label: '150 dpi (screen and quick drafts)' },
+      { value: '300', label: '300 dpi (standard publication)' },
+      { value: '600', label: '600 dpi (high-resolution line art)' },
+    ], help: 'Initial resolution pre-filled in File ▸ Export ▸ Export Picture when no journal figure check is active.' },
+    { name: 'exportBg', label: 'Default exported picture background', value: exportBgPref, short: true, options: [
+      { value: 'clear', label: 'Transparent' },
+      { value: 'white', label: 'White' },
+    ] },
+    { name: 'pictureDrawing', label: 'Keep editable drawing data inside exported pictures and PDFs', type: 'checkbox', value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP },
+
+    { name: 'hOffice', label: 'Word, PowerPoint and Excel', type: 'heading', value: '', sec: 'office' },
+    { name: 'docxStructures', label: 'Save structures in Word files as', value: officeStructures.docx, options: structuresAsOptions('docx'), help: STRUCTURES_AS_HELP },
+    { name: 'pptxStructures', label: 'Save structures in PowerPoint files as', value: officeStructures.pptx, options: structuresAsOptions('pptx'), help: STRUCTURES_AS_HELP },
+    { name: 'xlsxStructures', label: 'Save structures in Excel files as', value: officeStructures.xlsx, options: structuresAsOptions('xlsx'), help: STRUCTURES_AS_HELP },
+
+    { name: 'hOtherPrograms', label: 'Documents from other programs', type: 'heading', value: '', sec: 'other-programs' },
+    { name: 'convertChemDraw', label: 'Redraw ChemDraw objects in Word files as they open', type: 'checkbox', value: String(!!docRead.convertChemDraw),
+      help: 'Off: objects keep the appearance they had in Word and become drawings when edited. On: each is redrawn in the document\'s drawing style on open.' },
+    { name: 'offerFigures', label: 'Offer to make structures figures when opening a document', type: 'checkbox', value: String(offerFigures),
+      help: 'When a document\'s structures aren\'t figures yet (such as a Word file from ChemDraw), a bar above the pages offers Convert to Figures. Don\'t Ask for This File on the bar turns it off for that document. All Structures to Figures on the Insert tab does it whenever you like.' },
+
+    { name: 'hDocs', label: 'Documents and spreadsheets', type: 'heading', value: '', sec: 'docs' },
+    { name: 'citeStyle', label: 'Default citation style for new documents', value: citeNow, short: true,
+      options: Object.entries(CITE_PRESETS).map(([k, p]) => ({ value: k, label: p.name })),
+      help: 'Journal reference style used by new documents and presentations until changed in References ▸ Manage References.' },
+    { name: 'cropMarks', label: 'Show margin crop marks on document pages', type: 'checkbox', value: String(docPagePrefs.cropMarks) },
+    { name: 'whiteSpace', label: 'Show white space between document pages in Print Layout view', type: 'checkbox', value: String(docPagePrefs.whiteSpace),
+      help: 'Off hides top and bottom page margins between pages; double-clicking between pages switches it too.' },
+    { name: 'tplUnits', label: 'Units in spreadsheet templates', value: unitPrefs.place, short: true, options: [
+      { value: 'both', label: 'In the heading and every cell: Temp (°C) over −78 °C' },
+      { value: 'cell', label: 'In every cell: Temp over −78 °C' },
+      { value: 'header', label: 'In the heading only: Temp (°C) over −78' }],
+      help: 'Applies to new spreadsheets from templates and Insert ▸ Reagent Table; cells still store pure numbers for sorting and formulas.' },
+    { name: 'smilesCells', label: 'Draw SMILES typed or pasted into a spreadsheet cell as a structure', type: 'checkbox', value: String(smilesPrefs.draw),
+      help: 'Automatically renders valid SMILES strings entered into spreadsheet cells as chemical structures (Undo restores plain text).' },
+
+    { name: 'hSi', label: 'SI Live Preview', type: 'heading', value: '', sec: 'si-preview',
+      help: 'Controls how the compiled Supporting Information preview looks alongside an SI Project (Home ▸ Compile ▸ Live Preview).' },
+    { name: 'siDim', label: 'Dim unselected pages', type: 'checkbox', value: String(siPreviewPrefs.dim) },
+    { name: 'siLink', label: 'Show a hovered field\'s text with', value: siPreviewPrefs.link, short: true, options: [
+      { value: 'tint', label: 'A tint and the field\'s name' }, { value: 'bracket', label: 'Brackets and the field\'s name' }] },
+    { name: 'siCustom', label: 'Mark unlinked custom text with', value: siPreviewPrefs.custom, short: true, options: [
+      { value: 'underline', label: 'An amber dotted underline and a flag' }, { value: 'fill', label: 'An amber fill and a bar' }],
+      help: 'Text typed directly in Live Preview outside any field is preserved and listed on the Warnings page.' },
+    { name: 'siWhiteSpace', label: 'Show white space between SI pages', type: 'checkbox', value: String(siPreviewPrefs.whiteSpace) },
+  ], {
+    ok: 'Save',
+    ...(platform === 'windows' ? {
+      actions: {
+        label: 'System file associations',
+        buttons: [{ text: 'File Types and Explorer Integration…', run: () => void fileTypesPage(fileTypesHost) }],
+      },
+    } : {}),
+  });
+  if (!r) return;
+  exportDpiPref = r.exportDpi === '150' ? 150 : r.exportDpi === '600' ? 600 : 300;
+  exportBgPref = r.exportBg === 'white' ? 'white' : 'clear';
+  keepDrawingInPictures = r.pictureDrawing === 'true';
+  officeStructures = {
+    docx: r.docxStructures === 'chemdraw' ? 'chemdraw' : 'pictures',
+    pptx: r.pptxStructures === 'chemdraw' ? 'chemdraw' : 'pictures',
+    xlsx: r.xlsxStructures === 'chemdraw' ? 'chemdraw' : 'pictures',
+  };
+  docRead.convertChemDraw = r.convertChemDraw === 'true';
+  offerFigures = r.offerFigures === 'true';
+  if (r.citeStyle && r.citeStyle !== citeNow) setPreferredStyle(r.citeStyle, {});
+  docPagePrefs.cropMarks = r.cropMarks === 'true';
+  docPagePrefs.whiteSpace = r.whiteSpace === 'true';
+  docMode?.applyPagePrefs();
+  unitPrefs.place = r.tplUnits === 'header' || r.tplUnits === 'cell' ? r.tplUnits : 'both';
+  smilesPrefs.draw = r.smilesCells === 'true';
+  siPreviewPrefs.dim = r.siDim === 'true';
+  siPreviewPrefs.link = r.siLink === 'bracket' ? 'bracket' : 'tint';
+  siPreviewPrefs.custom = r.siCustom === 'fill' ? 'fill' : 'underline';
+  siPreviewPrefs.whiteSpace = r.siWhiteSpace === 'true';
+  siPreviewPrefs.changed?.();
+  storeSettings();
+}
+
+/** Settings ▸ Appearance and Colors: theme, density, shadows, animations, mode colors, Reading Mode and custom palettes. */
+async function appearanceSettings(): Promise<void> {
+  await appearanceSettingsPage({
+    get: () => ({
+      appTheme,
+      density,
+      shadows,
+      animations: motionLevel(),
+      uiScale: uiScale(),
+      canScale: canScaleUi(),
+      modeColours,
+      darkOn: dark.on,
+      darkPalette: dark.palette,
+      darkOwn: dark.own,
+      docStyle: doc.style,
+    }),
+    apply: (next) => {
+      setAppTheme(next.appTheme);
+      setDensity(next.density);
+      setShadows(next.shadows);
+      if (isMotionLevel(next.animations) && next.animations !== motionLevel()) setMotion(next.animations);
+      if (next.uiScale !== undefined && Math.abs(next.uiScale - uiScale()) > 1e-4) void setUiScale(next.uiScale);
+      modeColours = next.modeColours;
+      applyModeColours(ws.active.mode, modeColours);
+      dark.own = next.darkOwn;
+      dark.palette = next.darkPalette;
+      showDark(next.darkOn);
+      storeSettings();
+    },
+  });
 }
 
 /** Settings ▸ Toolboxes: each button in a cell of its own (lines, raised, or both). */
@@ -15548,23 +15866,72 @@ function setRibbonLook(look: Settings['canvasRibbon']): void {
 }
 
 async function toolboxPreferences(): Promise<void> {
-  const r = await ask('Toolboxes and Ribbon', [
+  const r = await ask('Ribbon, Toolboxes and Bars', [
+    { name: 'hBars', label: 'Ribbon and window bars', type: 'heading', value: '', sec: 'bars' },
     { name: 'look', label: 'Canvas ribbon', value: ribbonLook, options: [{ value: 'classic', label: 'Classic: two rows of buttons' }, { value: 'simple', label: 'Simplified: one row' }],
       help: 'Both keep the tabs. View ▸ Ribbon ▸ Simplified Ribbon also switches between them; the ▴ at the right end of the tabs (or Ctrl+F1) collapses the ribbon to its tabs.' },
-    { name: 'cells', label: 'Button cells', value: toolCells, options: [{ value: 'off', label: 'None' }, { value: 'grid', label: 'Grid lines' }, { value: 'raised', label: 'Raised buttons' }, { value: 'both', label: 'Grid lines and raised buttons' }],
-      help: 'Gives each toolbox button a cell of its own, so the buttons are easier to tell apart and to hit.' },
-    { name: 'scale', label: 'Toolbox Button Size', type: 'number', unit: '%', value: String(toolboxScale),
-      help: `The size of the toolboxes' buttons alone, from ${TOOLBOX_SCALE_MIN} to ${TOOLBOX_SCALE_MAX}%. At 100% they match the ribbon's small buttons. View ▸ Window and Colors ▸ Interface Size changes everything together.` },
+    { name: 'autoFold', label: 'Collapse ribbon automatically in short windows', type: 'checkbox', value: String(ribbonAutoFold) },
+    { name: 'menuBar', label: 'Menu bar', value: menusInFile ? 'file' : 'shown', options: [
+      { value: 'shown', label: 'Shown above the ribbon' },
+      { value: 'file', label: 'Folded into the File button' }] },
+    { name: 'tabsWhere', label: 'Open file tabs', value: tabsInMenu ? 'menu' : 'row', options: [
+      { value: 'menu', label: 'In the menu bar (compact single row)' },
+      { value: 'row', label: 'On their own tab row' }] },
+    ...(isTauri() ? [{ name: 'titleWhere', label: 'Window title bar', value: titleBarPlace(), options: [
+      { value: 'app', label: 'Combined with menu bar' },
+      { value: 'system', label: 'System title bar' }] }] : []),
+    { name: 'textBar', label: 'Text formatting bar while typing on canvas', value: CaptionEditor.barPlace, options: [
+      { value: 'docked', label: 'Docked above the drawing' },
+      { value: 'floating', label: 'Floating near the text' },
+      { value: 'hidden', label: 'Hidden' }] },
+    { name: 'scrollBars', label: 'Show scroll bars on canvas', type: 'checkbox', value: String(scrollbars.shown) },
+
+    { name: 'hTools', label: 'Icons and toolboxes', type: 'heading', value: '', sec: 'toolboxes' },
+    { name: 'iconSet', label: 'Icon set', value: iconSet(), short: true, options: [
+      { value: 'new', label: 'New: one style in every mode' },
+      { value: 'classic', label: 'Classic: simple line icons, as in ChemDraw' }],
+      help: 'Classic restores the simple line icons on toolboxes and ribbons.' },
+    { name: 'iconLook', label: 'Icon colors', value: iconLook, short: true, options: [
+      { value: 'mode', label: 'Mode accent color' },
+      { value: 'kind', label: 'Color by command category' }] },
+    { name: 'shapeInk', label: 'Draw shape icons in mode accent color', type: 'checkbox', value: String(shapeInkNow === 'accent') },
+    { name: 'cells', label: 'Toolbox button cells', value: toolCells, options: [
+      { value: 'off', label: 'None' }, { value: 'grid', label: 'Grid lines' }, { value: 'raised', label: 'Raised buttons' }, { value: 'both', label: 'Grid lines and raised buttons' }],
+      help: 'Gives each toolbox button a distinct border or bevel so tools are easier to tell apart.' },
+    { name: 'scale', label: 'Toolbox Button Size', type: 'number', unit: '%', min: TOOLBOX_SCALE_MIN, max: TOOLBOX_SCALE_MAX, step: 5, value: String(toolboxScale),
+      help: `Scales toolbox buttons independently from ${TOOLBOX_SCALE_MIN} to ${TOOLBOX_SCALE_MAX}%. At 100% they match small ribbon buttons.` },
+    { name: 'oneCol', label: 'Single-column toolboxes outside Canvas mode', type: 'checkbox', value: String(oneColumnTools) },
     { name: 'tips', label: 'Detailed tooltips', type: 'checkbox', value: String(toolTip.enabled) },
+
+    { name: 'hTouch', label: 'Touch and stylus pen', type: 'heading', value: '', sec: 'touch' },
+    { name: 'touch', label: 'Touch mode', value: touchMode(), short: true, options: [
+      { value: 'auto', label: 'Automatic' },
+      { value: 'on', label: 'On (larger touch targets)' },
+      { value: 'off', label: 'Off' }] },
+    { name: 'penSketch', label: 'Stylus pen always draws freehand sketches', type: 'checkbox', value: String(editor.options.penSketch) },
   ], { ok: 'Save', preview: { title: 'Preview', draw: (v) => toolboxPreview(v.look === 'simple' ? 'simple' : 'classic', (['grid', 'raised', 'both'].includes(v.cells) ? v.cells : 'off') as ToolCells, {
     ribbon: [...document.querySelectorAll('.canvas-ribbon > .rb-panel svg.ci-ic')].slice(0, 12),
     tools: [...document.querySelectorAll('.toolbox .tool > svg')].slice(0, 8),
   }) } });
   if (!r) return;
+  setRibbonLook(r.look === 'simple' ? 'simple' : 'classic');
+  ribbonAutoFold = r.autoFold === 'true';
+  autoFoldRibbon(true);
+  setMenusInFile(r.menuBar === 'file');
+  placeTabs(r.tabsWhere !== 'row');
+  if (isTauri() && (r.titleWhere === 'app' || r.titleWhere === 'system')) void placeTitleBar(r.titleWhere);
+  if (r.textBar === 'docked' || r.textBar === 'floating' || r.textBar === 'hidden') placeTextBar(r.textBar);
+  showScrollBars(r.scrollBars === 'true');
+  setIconSet(r.iconSet === 'classic' ? 'classic' : 'new');
+  setIconLook(r.iconLook === 'kind' ? 'kind' : 'mode');
+  setShapesInk(r.shapeInk === 'true' ? 'accent' : 'neutral');
   setToolCells((['grid', 'raised', 'both'].includes(r.cells) ? r.cells : 'off') as Settings['toolCells']);
   setToolboxScale(toolboxScaleOf(r.scale));
-  setRibbonLook(r.look === 'simple' ? 'simple' : 'classic');
+  setOneColumnTools(r.oneCol === 'true');
   showToolTips(r.tips === 'true');
+  if (r.touch === 'auto' || r.touch === 'on' || r.touch === 'off') setTouchMode(r.touch);
+  editor.options.penSketch = r.penSketch === 'true';
+  $('[data-cmd="pen-sketch"]')?.setAttribute('aria-checked', String(editor.options.penSketch));
   storeSettings();
 }
 
@@ -15608,12 +15975,12 @@ async function nmrSettings(): Promise<void> {
       help: 'Fast: first-order multiplets. Balanced: exact simulation of up to 8 coupled protons. Accurate: 3-D conformers and up to 10 coupled protons; it also predicts both shifts of diastereotopic CH₂ protons and couplings from the 3-D shape, and takes a few seconds per structure. The Spectrum window\'s dropdown changes the same setting.' },
     { name: 'solvent', label: 'Solvent', value: nmrPanel.solvent, options: NMR_SOLVENTS.map((x) => ({ value: x, label: solventLabel(x) })) },
     { name: 'mhz', label: 'Spectrometer frequency', value: String(nmrSpectrumMhz()), options: [300, 400, 500, 600, 800].map((m) => ({ value: String(m), label: `${m} MHz` })) },
-    { name: 'h1lo', label: '¹H spectrum from', type: 'number', value: String(r1.lo), unit: 'ppm',
+    { name: 'h1lo', label: '¹H spectrum from', type: 'number', step: 0.5, value: String(r1.lo), unit: 'ppm',
       help: 'The spectrum is drawn over this range (−0.5 to 10 ppm unless you change it) and widens automatically when a peak falls outside it.' },
-    { name: 'h1hi', label: '¹H spectrum to', type: 'number', value: String(r1.hi), unit: 'ppm' },
-    { name: 'c13lo', label: '¹³C spectrum from', type: 'number', value: String(r13.lo), unit: 'ppm',
+    { name: 'h1hi', label: '¹H spectrum to', type: 'number', step: 0.5, value: String(r1.hi), unit: 'ppm' },
+    { name: 'c13lo', label: '¹³C spectrum from', type: 'number', step: 5, value: String(r13.lo), unit: 'ppm',
       help: 'The spectrum is drawn over this range (−5 to 200 ppm unless you change it) and widens automatically when a peak falls outside it.' },
-    { name: 'c13hi', label: '¹³C spectrum to', type: 'number', value: String(r13.hi), unit: 'ppm' },
+    { name: 'c13hi', label: '¹³C spectrum to', type: 'number', step: 5, value: String(r13.hi), unit: 'ppm' },
     { name: 'trace', label: 'Spectrum color', value: nmrTraceColor(), options: [{ value: 'maroon', label: 'Maroon' }, { value: 'blue', label: 'Blue' }],
       help: 'The color of the spectrum in the Analysis panel and the Spectrum window (lighter in the Dark theme), and in its pictures.' },
     { name: 'compare', label: 'Show a pasted report against the prediction', value: compareMode(), options: [
@@ -15626,7 +15993,7 @@ async function nmrSettings(): Promise<void> {
     { name: 'plCount', label: 'Peak labels: number of H', type: 'checkbox', value: String(pk.count) },
     { name: 'plJ', label: 'Peak labels: J values', type: 'checkbox', value: String(pk.j) },
     { name: 'plHover', label: 'Peak labels: first part only (hover for the rest)', type: 'checkbox', value: String(pk.hover) },
-    { name: 'plSize', label: 'Peak label size', type: 'number', value: String(pk.size), unit: 'px' },
+    { name: 'plSize', label: 'Peak label size', type: 'number', min: 6, max: 24, step: 1, value: String(pk.size), unit: 'px' },
     { name: 'plPlace', label: 'Peak label position', value: pk.place, options: [
       { value: 'above', label: 'Above each peak' }, { value: 'top', label: 'Along the top' }, { value: 'upright', label: 'Upright' }],
       help: 'Above each peak: one part per line. Along the top: on one line, with a line down to the peak. Upright: rotated to read upward, over each peak.' },
@@ -15651,129 +16018,30 @@ async function nmrSettings(): Promise<void> {
   nmrPanel.settingsChanged(document.getElementById('analysis-body'));
 }
 
-async function personalPreferences(): Promise<void> {
-  const alt = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? 'Option+Enter' : 'Alt+Enter';
-  const r = await ask('Preferences', [
-    { name: 'enterFinishes', label: 'Finish typing text from the Text tool with', value: enterFinishesText ? 'enter' : 'esc',
-      options: [{ value: 'esc', label: 'Esc (Enter starts a new line), as in ChemDraw' }, { value: 'enter', label: `Enter (${alt} starts a new line)` }],
-      help: 'Everywhere you draw: Canvas, structures in documents and spreadsheets, and text boxes on slides. Ctrl+Enter always finishes, and Shift+Enter always breaks the line.' },
-    { name: 'alkylLook', label: 'AutoFormat alkyl isomer prefixes', value: alkylPrefs.look, options: ALKYL_LOOK_CHOICES, short: true, inline: (v) => alkylSwatch(parseAlkylLook(v)),
-      help: 'How n-, i-, s- and t- are written on Pr and Bu in labels and text (OtBu, N(iPr)₂, nBu, P(t-Bu)₂). New labels follow it when you finish typing; you\'ll be asked about existing ones. A dash is never added or removed where it would read as an element (PtBu₃).' },
-    { name: 'electronMethod', label: 'Electron Counting Method', value: electronPrefs.method, short: true, options: [{ value: 'both', label: 'Both' }, { value: 'neutral', label: 'Neutral Ligand' }, { value: 'ionic', label: 'Donor Pair (Ionic)' }],
-      help: 'How the electron count of a metal complex is shown in the Side Panel, the Analysis panel and Insert as Table. Both shows the two columns side by side, which give the same total. Neutral Ligand starts from the metal atom\'s own electrons and adds what each ligand shares. Donor Pair (Ionic) starts from the metal ion\'s d electrons and adds the pair each ligand donates.' },
-    { name: 'warnLook', label: 'Mark problems on the drawing with', value: renderer.warnLook, short: true, inline: (v) => problemSwatch((WARN_LOOKS as readonly string[]).includes(v) ? v as WarnLook : 'box', doc.style), options: [
-      { value: 'box', label: 'A thin red box' }, { value: 'soft', label: 'A soft red disc' }, { value: 'circle', label: 'A red circle' },
-      { value: 'dashed', label: 'A dashed red circle' }, { value: 'corners', label: 'Red corner marks' }],
-      help: 'Atoms with too many bonds, unreadable labels, isolated bonds (as in the picture) and other problems listed in the Warnings box. Clear Show on Drawing (Warnings) to hide the marks.' },
-    { name: 'pointer', label: 'Pointer While Drawing', type: 'heading', value: '' },
-    { name: 'aidAngle', label: 'Show the angle next to the pointer while drawing', type: 'checkbox', value: String(editor.aids.angle) },
-    { name: 'aidLength', label: 'Also show the length, in', type: 'checkbox', value: String(editor.aids.length),
-      beside: { name: 'aidUnits', label: 'Length units', value: editor.aids.units, options: LENGTH_UNITS },
-      help: 'Pixels are measured at 100% zoom (96 per inch); inches are shown as decimals.' },
-    { name: 'aidLook', label: 'Angle and hint style', value: editor.aids.look, short: true, options: [{ value: 'plain', label: 'Plain blue text' }, { value: 'box', label: 'Blue text on a pale box' }, { value: 'solid', label: 'White text on a blue box' }], inline: (v) => cursorAidSwatch(v === 'box' || v === 'solid' ? v : 'plain') },
-    { name: 'aidHints', label: 'Show what Shift, Alt and Ctrl do beside the pointer', type: 'checkbox', value: String(editor.aids.hints),
-      help: 'While dragging, the keys that change what the tool does are listed in blue (the one held in bold). With the button up they show as a key is held.' },
-    { name: 'newFiles', label: 'New Files', type: 'heading', value: '', help: 'The template window opens over each new, blank file. Click outside it to keep the blank file. Its checkbox also turns this off.' },
-    { name: 'tplDocument', label: 'Show templates when creating new documents', type: 'checkbox', value: String(templatesOnNew.document) },
-    { name: 'tplSheet', label: 'Show templates when creating new spreadsheets', type: 'checkbox', value: String(templatesOnNew.sheet) },
-    { name: 'tplSlides', label: 'Show templates when creating new presentations', type: 'checkbox', value: String(templatesOnNew.slides) },
-    { name: 'tplUnits', label: 'Units in spreadsheet templates', value: unitPrefs.place, short: true, options: [
-      { value: 'both', label: 'In the heading and every cell: Temp (°C) over −78 °C' },
-      { value: 'cell', label: 'In every cell: Temp over −78 °C' }, { value: 'header', label: 'In the heading only: Temp (°C) over −78' }],
-      help: 'For the columns of new spreadsheets from a template, and Insert ▸ Reagent Table. Either way each cell holds just the number, so it sorts and works in formulas. Change any column later with Home ▸ Number.' },
-    { name: 'sheetsHeading', label: 'Spreadsheets', type: 'heading', value: '' },
-    { name: 'smilesCells', label: 'Draw SMILES typed or pasted into a cell as the structure', type: 'checkbox', value: String(smilesPrefs.draw),
-      help: 'The SMILES shows in the formula bar when the cell is selected, as for a structure drawn there. Undo immediately after restores the text. Off, use Paste Special ▸ Paste SMILES or Structure from Name or SMILES. A name typed in a column headed Structure is always drawn.' },
-    { name: 'counterions', label: 'Counterions Typed as Text', type: 'heading', value: '' },
-    { name: 'ionCharges', label: 'Add their charges (BF₄ becomes BF₄⁻, NBu₄ becomes NBu₄⁺)', type: 'checkbox', value: String(chemText.ionCharges), inline: (v) => counterionSwatch(v === 'true', doc.style),
-      help: 'Off, a counterion typed without its charge is still read as that ion, and flagged until the charge is added.' },
-    { name: 'saltGroups', label: 'Group each with the adjacent oppositely charged structure or ion, as one salt', type: 'checkbox', value: String(chemText.saltGroups), inline: (v) => saltSwatch(v === 'true', doc.style),
-      help: 'Grouped, the two count as one salt: one formula and mass, and a SMILES with both parts.' },
-    { name: 'stereoHeading', label: 'Stereochemistry', type: 'heading', value: '' },
-    { name: 'unflagged', label: 'Wedges without a flag mean', value: chiralPrefs.unflagged, short: true, options: [
-      { value: 'racemic', label: 'Racemic' }, { value: 'absolute', label: 'One enantiomer' }],
-      help: 'For opening and saving MOL, SDF and RXN files, which hold this as the chiral flag. Racemic (as ChemDraw reads them): a flag of 0 means the structure as drawn and its enantiomer, and wedges with no flag here are saved as 0. One enantiomer: wedges with no flag here are saved with the flag 1, and a file opened or pasted with the flag 0 gets a Rac flag so it stays racemic. A chiral flag drawn beside a structure (Chemistry ▸ Stereo ▸ Chiral Flag) always wins.' },
-    { name: 'focalHeading', label: 'Focal Points', type: 'heading', value: '', help: 'A focal point is the point on a structure used to align with other structures when you align, distribute or arrange them (right-click an atom, bond or ring ▸ Set as Focal Point).' },
-    { name: 'focalLook', label: 'Mark focal points with', value: focalPrefs.look, short: true, options: FOCAL_LOOKS.map((l) => ({ value: l.look, label: l.name })), inline: (v) => focalSwatch(v) },
-    { name: 'focalDefault', label: 'Structures without their own focal point align by', value: focalPrefs.dflt, short: true, options: [
-      { value: 'box', label: 'The center of the structure' }, { value: 'ring', label: 'The center of its largest ring' }],
-      help: 'Largest ring: the largest ring, nearest the center if there are several. A structure with no ring always uses its center.' },
-    { name: 'docPagesHeading', label: 'Document Pages', type: 'heading', value: '' },
-    { name: 'cropMarks', label: 'Show crop marks', type: 'checkbox', value: String(docPagePrefs.cropMarks),
-      help: 'Marks at the corners of the text on each page of a document, showing where the margins are.' },
-    { name: 'whiteSpace', label: 'Show white space between pages in Print Layout view', type: 'checkbox', value: String(docPagePrefs.whiteSpace),
-      help: 'Off, each page\'s top and bottom margins (with its header and footer) are hidden, the pages joined by a line. Double-clicking between pages does the same.' },
-    { name: 'siPreviewHeading', label: 'SI Live Preview', type: 'heading', value: '', help: 'The whole SI beside the SI Project tab\'s pages, typed into as in Word (Home ▸ Compile ▸ Live Preview there).' },
-    { name: 'siDim', label: 'Dim unselected pages', type: 'checkbox', value: String(siPreviewPrefs.dim),
-      help: 'A bar in the SI color beside the selected page marks it either way.' },
-    { name: 'siLink', label: 'Show a field\'s text with', value: siPreviewPrefs.link, short: true, options: [
-      { value: 'tint', label: 'A tint and the field\'s name' }, { value: 'bracket', label: 'Brackets and the field\'s name' }],
-      help: 'When a field on the SI page is hovered or typed in, or its text in the preview is hovered.' },
-    { name: 'siCustom', label: 'Mark unlinked custom text with', value: siPreviewPrefs.custom, short: true, options: [
-      { value: 'underline', label: 'An amber dotted underline and a flag' }, { value: 'fill', label: 'An amber fill and a bar' }],
-      help: 'Text typed directly in the preview outside any field: it is preserved and prints in place, and is listed on the Warnings page.' },
-    { name: 'siWhiteSpace', label: 'Show white space between pages', type: 'checkbox', value: String(siPreviewPrefs.whiteSpace),
-      help: 'Off, each page\'s top and bottom margins (with its header and footer) are hidden, the pages joined by a line, so more of the SI fits in the preview. Double-clicking between pages in the preview does the same.' },
-    { name: 'iconsHeading', label: 'Interface', type: 'heading', value: '' },
-    { name: 'animations', label: 'Animations', value: motionLevel(), short: true, options: [
-      { value: 'off', label: 'Off' }, { value: 'fast', label: 'Fast' }, { value: 'normal', label: 'Normal' }],
-      help: 'Windows, menus, ribbon tabs and panels fade or slide in briefly as they open. Off shows everything at once. Clicks and keys never wait for an animation. Unless changed here, the desktop app starts on Fast and the web app on Off, and both start on Off when your system asks for reduced motion.' },
-    { name: 'iconSet', label: 'Icon set', value: iconSet(), short: true, options: [
-      { value: 'new', label: 'New: one style in every mode' },
-      { value: 'classic', label: 'Classic: the simple line icons, closest to ChemDraw' }],
-      help: 'Classic restores the toolbox and ribbon icons from before the redesign. Buttons that were text-only keep their new icons.' },
-  ], { ok: 'Save' });
-  if (!r) return;
-  enterFinishesText = r.enterFinishes === 'enter';
-  setWarnLook(r.warnLook as Settings['warnLook']);
-  chemText.ionCharges = r.ionCharges === 'true';
-  chemText.saltGroups = r.saltGroups === 'true';
-  chiralPrefs.unflagged = r.unflagged === 'absolute' ? 'absolute' : 'racemic';
-  templatesOnNew = { document: r.tplDocument === 'true', sheet: r.tplSheet === 'true', slides: r.tplSlides === 'true' };
-  unitPrefs.place = r.tplUnits === 'header' || r.tplUnits === 'cell' ? r.tplUnits : 'both';
-  smilesPrefs.draw = r.smilesCells === 'true';
-  setIconSet(r.iconSet === 'classic' ? 'classic' : 'new');
-  // (kept only when changed here, so the automatic choice follows the system until then)
-  if (isMotionLevel(r.animations) && r.animations !== motionLevel()) setMotion(r.animations);
-  docPagePrefs.cropMarks = r.cropMarks === 'true';
-  docPagePrefs.whiteSpace = r.whiteSpace === 'true';
-  docMode?.applyPagePrefs();
-  siPreviewPrefs.dim = r.siDim === 'true';
-  siPreviewPrefs.link = r.siLink === 'bracket' ? 'bracket' : 'tint';
-  siPreviewPrefs.custom = r.siCustom === 'fill' ? 'fill' : 'underline';
-  siPreviewPrefs.whiteSpace = r.siWhiteSpace === 'true';
-  siPreviewPrefs.changed?.();
-  Object.assign(focalPrefs, parseFocalPrefs({ ...focalPrefs, look: r.focalLook, dflt: r.focalDefault }));
-  editor.focalLook = focalPrefs.look;
-  setFocalDefault(focalPrefs.dflt);
-  editor.requestOverlay();
-  editor.aids = { ...editor.aids, angle: r.aidAngle === 'true', length: r.aidLength === 'true', hints: r.aidHints === 'true', look: r.aidLook === 'box' || r.aidLook === 'solid' ? r.aidLook : 'plain', units: r.aidUnits === 'px' || r.aidUnits === 'mm' ? r.aidUnits : 'in' };
-  electronPrefs.method = ELECTRON_METHODS.includes(r.electronMethod as ElectronMethod) ? r.electronMethod as ElectronMethod : 'both';
-  stylePanel.refresh(true);
-  scheduleAnalysis(true);
-  const look = parseAlkylLook(r.alkylLook);
-  const changed = look !== alkylPrefs.look;
-  alkylPrefs.look = look;
-  storeSettings();
-  if (changed && look !== 'typed') await offerAlkylRestyle(look);
-}
-
-/** A focal point mark in Preferences, as drawn on a ring. */
+/** A focal point mark in Structure Drawing settings, rendered on a unified 68 × 30 px swatch card. */
 function focalSwatch(look: string): HTMLElement {
   const c = document.createElement('canvas');
-  const k = devicePixelRatio || 1;
-  c.width = 44 * k; c.height = 30 * k;
-  c.style.width = '44px'; c.style.height = '30px';
+  c.className = 'ask-thumb';
+  const k = Math.max(1, Math.min(3, devicePixelRatio || 1));
+  c.width = Math.round(SWATCH_W * k); c.height = Math.round(SWATCH_H * k);
+  c.style.width = `${SWATCH_W}px`; c.style.height = `${SWATCH_H}px`;
   const ctx = c.getContext('2d');
   if (ctx) {
     ctx.scale(k, k);
-    ctx.strokeStyle = getComputedStyle(document.body).color || '#000';
-    ctx.lineWidth = 1;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, SWATCH_W, SWATCH_H);
+    ctx.strokeStyle = '#1a1d22';
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    for (let i = 0; i <= 6; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 3; const x = 22 + 12 * Math.cos(a), y = 15 + 12 * Math.sin(a); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    const cx = SWATCH_W / 2, cy = SWATCH_H / 2;
+    for (let i = 0; i <= 6; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 3;
+      const x = cx + 10.5 * Math.cos(a), y = cy + 10.5 * Math.sin(a);
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
     ctx.stroke();
     const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#0f7f86';
-    drawFocalMark(ctx, { x: 22, y: 15 }, 1, accent, (FOCAL_LOOKS.find((l) => l.look === look)?.look ?? 'target'), true);
+    drawFocalMark(ctx, { x: cx, y: cy }, 1, accent, (FOCAL_LOOKS.find((l) => l.look === look)?.look ?? 'target'), true);
   }
   return c;
 }
@@ -15803,31 +16071,34 @@ async function offerAlkylRestyle(look: AlkylLook): Promise<void> {
   flash(`Changed ${parts}`);
 }
 
-/** Settings ▸ Online: what the program asks the internet for. */
-/** Edit > Settings > AI Model. */
+/** Edit > Assistant > Settings (standalone AI Model dialog). */
 async function aiSettings(): Promise<void> {
   await aiSettingsDialog(aiPrefs, (p) => { aiPrefs = p; storeSettings(); showAssistantMenu(); });
 }
 
-async function onlinePreferences(): Promise<void> {
-  const r = await ask('Online', [
-    { name: 'pubchem', label: 'Look up CAS RNs and unrecognized names on PubChem', type: 'checkbox', value: String(pubchemNames),
-      help: 'Sends the name or CAS RN typed to PubChem, a free NIH database (and a CAS RN PubChem doesn\'t know to NCI CACTUS); Find CAS RN sends the structure as SMILES. Names Chemweave can read itself never leave this computer.' },
-    ...(canUpdate ? [{ name: 'updates', label: 'Check for updates on startup', type: 'checkbox' as const, value: String(updateCheck),
-      help: 'Asks GitHub for the latest release number; nothing about you or your files is sent.' },
-    { name: 'channel', label: 'Updates', options: UPDATE_CHANNELS, value: updateChannel,
-      help: 'Stable versions have been tried out on a real computer before they are offered, so they change less often and have fewer surprises. Latest gets every new feature and fix the day it is made.' }] : []),
-  ], { ok: 'Save' });
-  if (!r) return;
-  pubchemNames = r.pubchem === 'true';
-  if (canUpdate) {
-    // turning the check back on also forgets a skipped version
-    if (r.updates === 'true' && !updateCheck) skipVersion = null;
-    updateCheck = r.updates === 'true';
-    // the other channel's versions are new to you: forget a skipped one
-    if ((r.channel === 'stable' || r.channel === 'latest') && r.channel !== updateChannel) { updateChannel = r.channel; skipVersion = null; }
-  }
-  storeSettings();
+/** Settings ▸ AI and Online: PubChem lookup, AI model link, and desktop Live Link MCP server. */
+async function aiAndOnlineSettings(): Promise<void> {
+  const shownAllowed = [...livePrefs.allowed];
+  await aiSettingsDialog(aiPrefs, (p) => { aiPrefs = p; storeSettings(); showAssistantMenu(); }, {
+    pubchem: pubchemNames,
+    setPubchem: (on) => { pubchemNames = on; storeSettings(); },
+    ...(LiveLink.available && !iPadApp ? {
+      live: {
+        on: livePrefs.on,
+        allowed: shownAllowed,
+        apply: async (on, keep) => {
+          livePrefs = prefsFromWindow(livePrefs, shownAllowed, keep, on);
+          storeSettings();
+          const problem = await liveLink.apply(livePrefs.on && !iPadApp);
+          if (problem) {
+            livePrefs = prefsAfterStart(livePrefs, problem);
+            storeSettings();
+            flash(`${problem.endsWith('.') ? problem : `${problem}.`} Live Link was left off.`, 8000);
+          }
+        },
+      },
+    } : {}),
+  });
 }
 
 let settingsLoaded = false;
@@ -15850,6 +16121,7 @@ function currentSettings(): Settings {
     stickyHotspot: editor.options.stickyHotspot,
     fixedLength: editor.options.fixedLength,
     fixedAngles: editor.options.fixedAngles,
+    snapAngleStep: editor.options.snapAngleStep,
     devTools,
     showRoles: editor.showRoles,
     showAllRoles: editor.showAllRoles,
@@ -15885,11 +16157,14 @@ function currentSettings(): Settings {
     touchMode: touchMode(),
     penSketch: editor.options.penSketch,
     chemTyping: typingPrefs.chemistry,
+    autoChemRules: { ...DEFAULT_SETTINGS.autoChemRules, ...typingPrefs.autoChemRules },
     stereoItalic: typingPrefs.stereoItalic,
     boldNumbers: typingPrefs.boldNumbers,
     autoLinks: typingPrefs.links,
     linkCtrlClick: typingPrefs.linkCtrlClick,
     spellCheck: typingPrefs.spelling,
+    chemCheck: typingPrefs.chemCheck ?? typingPrefs.spelling,
+    chemCheckRules: { ...DEFAULT_SETTINGS.chemCheckRules, ...typingPrefs.chemCheckRules },
     replacements: typingPrefs.replacements,
     dictionary: typingPrefs.dictionary,
     modeColours,
@@ -15962,6 +16237,8 @@ function currentSettings(): Settings {
     convertChemDraw: !!docRead.convertChemDraw,
     officeStructures: { ...officeStructures },
     pictureDrawing: keepDrawingInPictures,
+    exportDpi: exportDpiPref,
+    exportBackground: exportBgPref,
     matchStructure: matchStructure.on,
     straightenLinear: straightenLinear.on,
     fileTypesOffered,
@@ -16044,19 +16321,31 @@ function refreshKeys(): void {
 keymap.onChange(() => { refreshKeys(); storeSettings(); });
 onTypingPrefs(() => { storeSettings(); editor.requestOverlay(); });
 
-const modeDialog = new ModeColoursDialog({
-  get: () => modeColours,
-  set(c) {
-    modeColours = c;
-    applyModeColours(ws.active.mode, modeColours);
-    storeSettings();
-  },
-});
-
 const typingDialog = new TypingDialog({
   get: () => ({ ...typingPrefs }),
   set: (v) => setTypingPrefs(v),
   location: settingsLocation,
+  extras: {
+    enterFinishes: {
+      get: () => enterFinishesText,
+      set: (v) => { enterFinishesText = v; storeSettings(); },
+    },
+    supR: {
+      get: () => labelPrefs.superscriptR,
+      set: (v) => {
+        if (labelPrefs.superscriptR !== v) {
+          labelPrefs.superscriptR = v;
+          doc.allDirty = true;
+          editor.requestScene();
+          storeSettings();
+        }
+      },
+    },
+    supRText: {
+      get: () => labelPrefs.plainText,
+      set: (v) => { labelPrefs.plainText = v; storeSettings(); },
+    },
+  },
 });
 
 const hotkeysDialog = new HotkeysDialog({
@@ -16099,6 +16388,7 @@ function applySettings(s: Settings): void {
   editor.options.stickyHotspot = s.stickyHotspot;
   editor.options.fixedLength = s.fixedLength;
   editor.options.fixedAngles = s.fixedAngles;
+  editor.options.snapAngleStep = s.snapAngleStep;
   editor.showRoles = s.showRoles;
   showAllRoles(s.showAllRoles);
   setSchemePrefs(s.scheme);
@@ -16147,7 +16437,19 @@ function applySettings(s: Settings): void {
   modeColours = s.modeColours;
   applyModeColours(ws.active.mode, modeColours);
   keymap.setOverrides(s.hotkeys);
-  setTypingPrefs({ chemistry: s.chemTyping, stereoItalic: s.stereoItalic, boldNumbers: s.boldNumbers, links: s.autoLinks, linkCtrlClick: s.linkCtrlClick, spelling: s.spellCheck, replacements: s.replacements, dictionary: s.dictionary });
+  setTypingPrefs({
+    chemistry: s.chemTyping,
+    autoChemRules: { ...s.autoChemRules },
+    stereoItalic: s.stereoItalic,
+    boldNumbers: s.boldNumbers,
+    links: s.autoLinks,
+    linkCtrlClick: s.linkCtrlClick,
+    spelling: s.spellCheck,
+    chemCheck: s.chemCheck,
+    chemCheckRules: { ...s.chemCheckRules },
+    replacements: s.replacements,
+    dictionary: s.dictionary,
+  });
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
   useOwnTemplates(s.templates);
@@ -16202,6 +16504,8 @@ function applySettings(s: Settings): void {
   docRead.convertChemDraw = s.convertChemDraw;
   officeStructures = { ...s.officeStructures };
   keepDrawingInPictures = s.pictureDrawing;
+  exportDpiPref = s.exportDpi;
+  exportBgPref = s.exportBackground;
   matchStructure.on = s.matchStructure;
   straightenLinear.on = s.straightenLinear;
   fileTypesOffered = s.fileTypesOffered;
@@ -16589,6 +16893,8 @@ const analysisHost: AnalysisSettingsHost = {
   bench: (r) => benchOf(r),
   adduct: () => adductSel.value,
   name: (r) => { const s = nameStates.get(r.smiles); return s?.kind === 'found' ? s.name : null; },
+  electronMethod: () => electronPrefs.method,
+  setElectronMethod: (m) => { electronPrefs.method = m; stylePanel.refresh(true); scheduleAnalysis(true); },
 };
 
 /** Starts the offline namer a few seconds after the first structure is analysed, so names come without asking. */
@@ -18330,32 +18636,6 @@ function showDark(on: boolean): void {
   quickBar?.refresh();
 }
 
-/** View > Window and Colours > Reading Mode Colours…: pick a palette, change its paper and ink, or keep your own. */
-async function darkColours(): Promise<void> {
-  const all = (): DarkPalette[] => [...DARK_PALETTES, ...dark.own];
-  const cur = darkPaletteNamed(dark.palette, dark.own);
-  const got = await ask('Reading Mode', [
-    { name: 'palette', label: 'Palette', value: cur.name, options: [...all().map((p) => ({ value: p.name, label: dark.own.includes(p) ? `${p.name} (yours)` : p.name }))] },
-    { name: 'paper', label: 'Paper shows as', value: cur.paper, type: 'color' },
-    { name: 'ink', label: 'Black ink shows as', value: cur.ink, type: 'color' },
-    { name: 'name', label: 'Save as Custom…', value: '', placeholder: 'leave empty to use the palette as it is' },
-  ], { ok: 'Use', preview: { title: 'On screen', draw: (v) => {
-    const base = darkPaletteNamed(v.palette, dark.own);
-    // (shown as it will be kept: each color left as it showed is the picked palette's)
-    return readingPreview(readingPaletteToKeep({ paper: v.paper, ink: v.ink, name: 'preview' }, cur, base) ?? base, doc.style);
-  } }, note: 'Affects the screen only: files, printing, copying and exports stay black on white. Edit the colors and name the palette to save a custom one.' });
-  if (!got) return;
-  const base = darkPaletteNamed(got.palette, dark.own);
-  // colours left as they were mean "this palette as it is" (named: a copy of it, review F339)
-  const p = readingPaletteToKeep({ paper: got.paper, ink: got.ink, name: got.name }, cur, base);
-  if (p) {
-    dark.own = [...dark.own.filter((o) => o.name !== p.name), p];
-    dark.palette = p.name;
-  } else dark.palette = base.name;
-  showDark(true);
-  storeSettings();
-}
-
 function showToolTips(on: boolean): void {
   toolTip.enabled = on;
   $('[data-cmd="tool-tips"]')?.setAttribute('aria-checked', String(on));
@@ -19663,28 +19943,123 @@ const guide = {
 watchRibbons((on) => { ribbonChosen = on; storeSettings(); });
 // the Canvas ribbon's arrow switches it between Classic and Simplified (Settings ▸ Toolboxes and Ribbon has both too)
 // (in the order of the list: the pages of a group together, under its heading)
+/** Restore specific keys of Settings to their built-in defaults (used by Reset Page in Settings). */
+function resetSettingsKeys(keys: readonly (keyof Settings)[]): void {
+  const cur = currentSettings();
+  const patch: Record<string, unknown> = {};
+  for (const k of keys) patch[k] = structuredClone(DEFAULT_SETTINGS[k]);
+  applySettings({ ...cur, ...patch } as Settings);
+  storeSettings();
+}
+
+const SETTINGS_ALIASES: Record<string, SettingsAlias> = {
+  preferences: { page: 'drawing' },
+  'mode-colours': { page: 'appearance', section: 'mode-colours' },
+  palettes: { page: 'appearance', section: 'palettes' },
+  dark: { page: 'appearance', section: 'dark' },
+  'page-grid': { page: 'canvas-view', section: 'page-grid' },
+  navigation: { page: 'canvas-view', section: 'navigation' },
+  online: { page: 'ai', section: 'online' },
+  live: { page: 'ai', section: 'live' },
+  files: { page: 'office', section: 'other-programs' },
+};
+
 const SETTINGS_PAGES: SettingsPage[] = [
-  { id: 'general', group: 'General', title: 'General', words: 'backup back up copy move settings file new computer install reinstall export import groups selecting click outline linked text above below ask whole page tracked changes reviewer name start view recent files chemdraw objects ole word powerpoint docx pptx save structures pictures svg png compatibility', open: generalPreferences },
-  { id: 'preferences', group: 'General', title: 'Preferences', words: 'crop marks white space between pages margins focal point points center mark target diamond crosshair mass align line up largest ring personal personalize new files templates template window show templates habits enter return key finish text tool box new line alt option escape esc taste alkyl isomer prefix prefixes italic dash hyphen raised superscript tbu t-bu ipr i-pr nbu sbu ibu tert-butyl isopropyl problems warnings marks red box circle pointer cursor angle length units pixels px millimeters mm inches readout hints modifier shift alt ctrl keys counterions ions salt bf4 nbu4 charges group interface animation animations motion speed fast normal off icon icons icon set classic chemdraw new pictures toolbox stereochemistry stereo wedges wedge chiral flag racemic enantiomer absolute abs rac molfile mol sdf rxn', open: personalPreferences },
-  { id: 'hotkeys', group: 'General', title: 'Keyboard Shortcuts', words: 'keys keyboard shortcuts import export reset', open: () => hotkeysDialog.open() },
-  { id: 'typing', group: 'General', title: 'Typing and Spelling', words: 'typing spelling dictionary autocorrect replacements chemistry formulas subscripts', open: () => typingDialog.open() },
-  { id: 'autosave', group: 'General', title: 'AutoSave and Recovery', words: 'autosave recovery versions backup copies shared folders onedrive', open: () => keeper.optionsCommand() },
-  { id: 'drawing', group: 'Drawing', title: 'Drawing', words: 'bond ends round rounded square caps mitre corners methyl me ch3 axial chirality ra sa helicity charges circled ammonium nh4 r groups numbers superscript regular text eta hapto delocalized mechanism arrows reroute wrap around block path gap tail head origin target intermediate check arrows', open: drawingPreferences },
-  { id: 'style', group: 'Drawing', perFile: true, title: 'Drawing Style', words: 'bond length line width font journal acs rsc wiley elsevier thieme hash spacing margin arrow text reagents conditions above below size smaller reaction arrows gap fit alignment line up structures plus scheme', open: drawingStyleDialog },
-  { id: 'schemes', group: 'Drawing', title: 'Schemes', words: 'scheme arrow gap plus text reagents conditions boxes', open: schemeSettings },
-  { id: 'newman', group: 'Drawing', title: 'Newman Projections', words: 'newman sawhorse projection conformation torsion dihedral gauche anti eclipsed color largest middle smallest group strain a-value energy chart rotation barrier kcal kj', open: () => newmanSettingsPage() },
-  { id: 'analysis', group: 'Drawing', title: 'Analysis', words: 'analysis panel rows reorder hide show bench properties density boiling melting point vapor pressure flash refractive index lab calculator calculation calculations layout guided two-column mmol mass volume solution molarity dilution ribbon box attached descriptors decimal places units celsius fahrenheit kelvin pubchem name hrms elemental', open: () => analysisSettingsPage(analysisHost) },
-  ...nmrHere ? [{ id: 'nmr', group: 'Drawing', title: 'NMR Prediction', words: 'nmr prediction predict spectrum spectra proton carbon 1h 13c ppm range width solvent cdcl3 spectrometer frequency mhz quality fast balanced accurate automatic selection color trace blue maroon', open: nmrSettings }] : [],
-  { id: 'toolboxes', group: 'Appearance', title: 'Toolboxes and Ribbon', words: 'toolbox ribbon classic simplified one row two rows buttons cells grid lines raised bevel borders tooltips hints keys modifiers shortcuts', open: toolboxPreferences },
-  { id: 'navigation', group: 'Appearance', title: 'Navigation', words: 'document map navigator minimap map overview edge arrows off screen lost find dot grid dots tint outside fit go to selection orientation zoom', open: navigationSettings },
-  { id: 'page-grid', group: 'Appearance', title: 'Page Grid', words: 'pages page grid boundaries dashed dotted lines paper fixed edges hatched wall empty gray print chemdraw paste wrap', open: pageGridSettings },
-  { id: 'palettes', group: 'Appearance', title: 'Color Palettes', words: 'colors colors palette rows', open: () => editPalettes() },
-  { id: 'mode-colours', group: 'Appearance', title: 'Mode Colors', words: 'tab colors accent window drawing slides sheet document design appearance', open: () => modeDialog.open() },
-  { id: 'dark', group: 'Appearance', title: 'Reading Mode', words: 'reading mode dark page dark mode night paper ink graphite slate appearance colors', open: darkColours },
-  { id: 'online', group: 'Files and Online', title: 'Online', words: 'pubchem internet names lookup updates check version privacy stable latest channel beta', open: onlinePreferences },
-  { id: 'ai', group: 'Files and Online', title: 'AI Model', words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model link connect', open: () => aiSettings() },
-  ...LiveLink.available && !iPadApp ? [{ id: 'live', group: 'Files and Online', title: 'Live Link', words: 'live link mcp model context protocol claude desktop claude code assistant agent command line extension connect open window allow', open: liveSettings }] : [],
-  { id: 'files', group: 'Files and Online', actions: true, title: APPS_PAGE_TITLE, words: 'file types open with default app apps system computer device other programs explorer finder associations cdxml cdx mol sdf docx pptx xlsx double-click word powerpoint excel objects ole make figures offer documents', open: () => fileTypesPage(fileTypesHost) },
+  // Group 1: General and Typing
+  {
+    id: 'general', group: 'General and Typing', title: 'General',
+    words: 'startup start screen welcome card new files templates show templates confirm ask whole page tracked changes reviewer user name updates update channel stable latest backup back up copy move settings file export import',
+    open: generalPreferences,
+    reset: () => resetSettingsKeys(['startView', 'welcomeOff', 'templatesOnNew', 'askWholeDrawing', 'reviewName', 'updateCheck', 'updateChannel']),
+  },
+  {
+    id: 'typing', group: 'General and Typing', title: 'Typing and Proofing',
+    words: 'typing spelling proofing check chemistry formatting formulas subscripts superscripts solvents cdcl3 dmso nuclei 1h 13c units degc ranges en dash autocorrect replacements dictionary enter return esc finish text r groups',
+    open: () => typingDialog.open(),
+    reset: () => resetSettingsKeys(['chemTyping', 'autoChemRules', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'chemCheck', 'chemCheckRules', 'replacements', 'dictionary', 'enterFinishesText', 'superscriptR', 'superscriptRText']),
+  },
+  {
+    id: 'hotkeys', group: 'General and Typing', title: 'Keyboard Shortcuts',
+    words: 'keys keyboard shortcuts bindings import export reset hotspot sticky',
+    open: () => hotkeysDialog.open(),
+    reset: () => resetSettingsKeys(['hotkeys', 'keepHotspotOnBond', 'stickyHotspot']),
+  },
+
+  // Group 2: Appearance and Workspace
+  {
+    id: 'appearance', group: 'Appearance and Workspace', title: 'Appearance and Colors',
+    words: 'theme dark gray light dark system density compact cozy standard large shadows animations motion interface scale zoom mode accent colors tab colors window reading mode night paper ink graphite slate custom color palettes rows swatches',
+    open: appearanceSettings,
+    reset: () => resetSettingsKeys(['appTheme', 'density', 'shadows', 'animations', 'uiScale', 'modeColours', 'darkPage', 'darkPalette', 'darkPalettes', 'palettes']),
+  },
+  {
+    id: 'toolboxes', group: 'Appearance and Workspace', title: 'Ribbon, Toolboxes and Bars',
+    words: 'toolbox ribbon classic simplified one row two rows collapse auto fold menu bar file tabs title bar text formatting bar scroll bars icons icon set classic chemdraw color category shapes cells grid lines raised bevel button size tooltips touch mode stylus pen sketch',
+    open: toolboxPreferences,
+    reset: () => resetSettingsKeys(['canvasRibbon', 'ribbonAutoFold', 'menusInFile', 'tabsInMenu', 'titleBar', 'textBar', 'scrollBars', 'iconSet', 'iconLook', 'shapeInk', 'toolCells', 'toolboxScale', 'oneColumnTools', 'toolTips', 'touchMode', 'penSketch']),
+  },
+  {
+    id: 'canvas-view', group: 'Appearance and Workspace', title: 'Canvas Page and Navigation',
+    words: 'default canvas page size letter a4 endless ruler units inches centimeters page grid boundaries dashed dotted lines paper fixed edges hatched wall empty gray paste wrap document map navigator minimap edge arrows off screen dot grid dots opacity tint go to selection slide scroll',
+    open: canvasViewSettings,
+    reset: () => resetSettingsKeys(['page', 'rulerUnits', 'pageLook', 'orient']),
+  },
+
+  // Group 3: Chemistry and Drawing
+  {
+    id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
+    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows reroute gap tail head intermediate check arrows',
+    open: drawingPreferences,
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'focal', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'depthShade', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap']),
+  },
+  {
+    id: 'style', group: 'Chemistry and Drawing', perFile: true, title: 'Drawing Style',
+    words: 'bond length line width bold margin hash spacing font ratio relative journal acs rsc wiley elsevier thieme arrow text reagents conditions above below size arrowhead reaction arrows id labels captions',
+    open: drawingStyleDialog,
+  },
+  {
+    id: 'schemes', group: 'Chemistry and Drawing', title: 'Schemes and Reactions',
+    words: 'scheme reaction arrow gap plus text reagents conditions alignment results yield ee dr roles starting materials products guides clean up arrange',
+    open: schemeSettings,
+    reset: () => resetSettingsKeys(['scheme', 'showRoles']),
+  },
+  {
+    id: 'newman', group: 'Chemistry and Drawing', title: 'Newman Projections',
+    words: 'newman sawhorse projection conformation torsion dihedral gauche anti eclipsed central circle radius dot ring arc eye stereocenter r s color preset largest middle smallest group strain a-value energy chart rotation barrier kcal kj mmff xtb',
+    open: () => newmanSettingsPage(),
+    reset: () => resetSettingsKeys(['newman']),
+  },
+  {
+    id: 'analysis', group: 'Chemistry and Drawing', title: 'Analysis',
+    words: 'analysis panel rows reorder hide show bench properties density boiling melting point vapor pressure flash refractive index electron counting neutral ligand donor pair ionic lab calculator calculation layout guided two-column mmol mass volume solution molarity dilution ribbon box attached descriptors decimal places units celsius fahrenheit kelvin pubchem name hrms elemental',
+    open: () => analysisSettingsPage(analysisHost),
+    reset: () => resetSettingsKeys(['analysis', 'electronMethod']),
+  },
+  ...nmrHere ? [{
+    id: 'nmr', group: 'Chemistry and Drawing', title: 'NMR Prediction',
+    words: 'nmr prediction predict spectrum spectra proton carbon 1h 13c ppm range width solvent cdcl3 spectrometer frequency mhz quality fast balanced accurate automatic selection color trace blue maroon peak labels',
+    open: nmrSettings,
+  }] : [],
+
+  // Group 4: Documents, Export and AI
+  {
+    id: 'office', group: 'Documents, Export and AI', title: 'Documents, Sheets and Export',
+    words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells si live preview dim unlinked',
+    open: officeExportPreferences,
+    reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures', 'siPreview']),
+  },
+  {
+    id: 'autosave', group: 'Documents, Export and AI', title: 'AutoSave and Recovery',
+    words: 'autosave recovery versions backup copies shared folders onedrive interval minutes days',
+    open: () => keeper.optionsCommand(),
+    reset: () => resetSettingsKeys(['keep']),
+  },
+  {
+    id: 'ai', group: 'Documents, Export and AI', title: 'AI and Online',
+    words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model assistant local only online pubchem cas rn lookup internet live link mcp server desktop allow',
+    open: aiAndOnlineSettings,
+    reset: () => resetSettingsKeys(['pubchemNames', 'ai']),
+  },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
 // Style) apply to that file; their Set as Default is for new files too.
@@ -19702,7 +20077,7 @@ const settingsHost: SettingsHost = {
   },
   applied: () => storeSettings(),
 };
-const settingsWindow = new SettingsWindow(SETTINGS_PAGES, settingsHost);
+const settingsWindow = new SettingsWindow(SETTINGS_PAGES, settingsHost, { aliases: SETTINGS_ALIASES });
 $('#btn-search').addEventListener('click', () => commandSearch.open());
 placeSidePanel();
 // your palettes show in the Colours toolbox as soon as they change
@@ -19949,81 +20324,151 @@ async function keepPasteInside(quiet = false): Promise<void> {
   if (crossesWalls(editor.selBox() ?? box, walls)) flash('What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.', 7000);
 }
 
-/** Settings ▸ Page Grid. */
-async function pageGridSettings(): Promise<void> {
-  const o = pageLook;
-  // sizes in pixels, with the one in use kept even when it isn't one of these
+/** Settings ▸ Canvas Page and Navigation: default new-canvas page, ruler units, page grid, Document Map, edge arrows and dot grid. */
+async function canvasViewSettings(): Promise<void> {
+  const pl = pageLook;
+  const or = orientPrefs;
   const px = (vs: number[], now: number) => [...new Set([...vs, now])].sort((a, b) => a - b).map((v) => ({ value: String(v), label: `${v} px` }));
   const shade = [{ value: 'off', label: 'None' }, { value: 'faint', label: 'Faint' }, { value: 'light', label: 'Light' }, { value: 'strong', label: 'Stronger' }];
-  const r = await ask('Page Grid', [
-    { name: 'grid', label: 'Show page boundaries (pages are added as the drawing grows)', type: 'checkbox', value: String(o.grid),
-      help: 'On screen only. Off: the endless drawing with nothing fixed. The paper size and fixed edges are in File ▸ Page Setup.' },
-    { name: 'lineStyle', label: 'Page boundaries', value: o.lineStyle, options: [{ value: 'dashed', label: 'Dashed' }, { value: 'dotted', label: 'Dotted' }, { value: 'solid', label: 'Solid' }] },
-    { name: 'lineWidth', label: 'Boundary thickness', value: String(o.lineWidth), options: [0.5, 1, 1.5, 2, 3].map((v) => ({ value: String(v), label: `${v} px` })) },
-    { name: 'lineColour', label: 'Boundary color', value: o.lineColour, type: 'color' },
-    { name: 'lineOpacity', label: 'Boundary strength', value: String(o.lineOpacity), options: [[0.2, 'Very faint'], [0.35, 'Faint'], [0.55, 'Light'], [0.8, 'Strong'], [1, 'Solid']].map(([v, l]) => ({ value: String(v), label: `${l} (${Math.round(Number(v) * 100)}%)` })) },
-    { name: 'emptyShade', label: 'Empty pages', value: o.emptyShade, options: shade },
-    { name: 'outsideShade', label: 'The space around the pages', value: o.outsideShade, options: shade },
-    { name: 'ghost', label: 'Outline the pages beyond, where drawing adds pages', type: 'checkbox', value: String(o.ghost) },
-    { name: 'edges', label: 'Show fixed edges', type: 'checkbox', value: String(o.edges),
-      help: 'A bold line where nothing can go past the page grid (set in File ▸ Page Setup or by right-clicking a page edge). Off or on, scrolling stops a little past a fixed edge.' },
-    { name: 'wallStyle', label: 'Fixed edges', value: o.wallStyle, options: [{ value: 'hatch', label: 'Bold line, hatched on the outside' }, { value: 'line', label: 'Bold line' }] },
-    { name: 'wallWidth', label: 'Fixed edge line', value: String(o.wallWidth), options: px([1.5, 2, 2.2, 2.5, 3, 4], o.wallWidth) },
-    { name: 'hatchSpacing', label: 'Hatching: gap between strokes', value: String(o.hatchSpacing), options: px([4, 5, 6, 7, 8, 10, 12, 14], o.hatchSpacing) },
-    { name: 'hatchLength', label: 'Hatching: length', value: String(o.hatchLength), options: px([4, 5, 6, 7, 8, 10, 12, 16], o.hatchLength) },
-    { name: 'hatchWidth', label: 'Hatching: stroke width', value: String(o.hatchWidth), options: px([0.5, 0.75, 1, 1.25, 1.5, 2], o.hatchWidth) },
-    { name: 'hatchAngle', label: 'Hatching: slant', value: String(o.hatchAngle), options: [{ value: '45', label: '45° (/)' }, { value: '135', label: '45° (\\)' }, { value: '60', label: '60° (steep /)' }, { value: '120', label: '60° (steep \\)' }, { value: '30', label: '30° (shallow /)' }, { value: '150', label: '30° (shallow \\)' }] },
-    { name: 'hatchCorner', label: 'Hatching where two fixed edges meet', value: o.hatchCorner, options: [{ value: 'wrap', label: 'Continue around the corner' }, { value: 'mirror', label: 'Lean the other way on the sides (a chevron at the corner)' }] },
-    { name: 'pasteAtWall', label: 'Pasting beyond a fixed edge', value: o.pasteAtWall, options: [{ value: 'ask', label: 'Ask each time' }, { value: 'pages', label: 'Move it inside, adding pages' }, { value: 'wrap', label: 'Wrap its structures at the page\'s edge' }] },
-  ], { ok: 'Save', preview: { title: 'Pages', draw: (v) => pageGridPreview(readLook(v)) } });
-  if (!r) return;
-  setPageLook(readLook(r));
-  function readLook(r: Record<string, string>): PageLook {
-    return {
-    grid: r.grid === 'true', lineStyle: r.lineStyle as PageLook['lineStyle'], lineWidth: Number(r.lineWidth) || 1,
-    lineColour: /^#[0-9a-f]{6}$/i.test(r.lineColour) ? r.lineColour : o.lineColour, lineOpacity: Number(r.lineOpacity) || o.lineOpacity,
-    emptyShade: r.emptyShade as PageLook['emptyShade'], outsideShade: r.outsideShade as PageLook['outsideShade'], ghost: r.ghost === 'true', edges: r.edges === 'true',
-    wallStyle: r.wallStyle === 'line' ? 'line' : 'hatch', pasteAtWall: r.pasteAtWall as PageLook['pasteAtWall'],
-    wallWidth: Number(r.wallWidth) || o.wallWidth, hatchSpacing: Number(r.hatchSpacing) || o.hatchSpacing, hatchLength: Number(r.hatchLength) || o.hatchLength,
-    hatchWidth: Number(r.hatchWidth) || o.hatchWidth, hatchAngle: Number(r.hatchAngle) || o.hatchAngle, hatchCorner: r.hatchCorner === 'mirror' ? 'mirror' : 'wrap',
-    };
-  }
-}
-
-/** Settings ▸ Navigation. */
-async function navigationSettings(): Promise<void> {
-  const o = orientPrefs;
   const strength = [{ value: 'faint', label: 'Faint' }, { value: 'light', label: 'Light' }, { value: 'strong', label: 'Stronger' }];
-  const r = await ask('Navigation', [
-    { name: 'navigator', label: 'Document Map', type: 'checkbox', value: String(o.navigator), help: 'A small map of the drawing in a corner. Click or drag in it to move; double-click to fit.' },
-    { name: 'navCorner', label: 'Document Map corner', value: o.navCorner, options: [{ value: 'br', label: 'Bottom right' }, { value: 'bl', label: 'Bottom left' }, { value: 'tr', label: 'Top right' }, { value: 'tl', label: 'Top left' }] },
-    { name: 'navSize', label: 'Document Map size', value: o.navSize, options: [{ value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }, { value: 'large', label: 'Large' }] },
-    { name: 'navHideAll', label: 'Hide the Document Map while the whole drawing is on screen', type: 'checkbox', value: String(o.navHideAll) },
-    { name: 'edgeArrows', label: 'Edge arrows', type: 'checkbox', value: String(o.edgeArrows), help: 'Arrows at the window edges that point to content scrolled out of view. Click one to go there.' },
-    { name: 'arrowsTo', label: 'Edge arrows point to', value: o.arrowsTo, options: [{ value: 'structures', label: 'Structures' }, { value: 'everything', label: 'Structures, text, arrows and shapes' }] },
-    { name: 'dotGrid', label: 'Dot grid behind the drawing', type: 'checkbox', value: String(o.dotGrid),
-      help: 'On screen only: files, printing, copying and exports have no grid. The dots spread out as you zoom out.' },
-    { name: 'gridSpacing', label: 'Dot spacing', value: o.gridSpacing, options: [{ value: 'fine', label: 'Fine (¼ inch)' }, { value: 'normal', label: 'Normal (½ inch)' }, { value: 'wide', label: 'Wide (1 inch)' }] },
-    { name: 'gridStrength', label: 'Dots', value: o.gridStrength, options: strength },
-    { name: 'tint', label: 'Tint the empty space beyond everything drawn', type: 'checkbox', value: String(o.tint),
-      help: 'On screen only. Shows at a glance which way the drawing is when nothing of it is in the window. Not shown with the page grid, whose white pages already show where the drawing is.' },
-    { name: 'tintStrength', label: 'Tint', value: o.tintStrength, options: strength },
-    { name: 'goButtons', label: 'Go to Selection button in the status bar', type: 'checkbox', value: String(o.goButtons),
-      help: 'F6 fits the drawing and Shift+F6 goes to the selection, with or without the buttons (Edit ▸ Keyboard Shortcuts changes the keys).' },
-    { name: 'slideScroll', label: 'Scroll between slides', type: 'checkbox', value: String(o.slideScroll),
-      help: 'Presentation: scrolling past the bottom or top of a slide goes to the next or previous slide, as in PowerPoint. Off: scrolling stops at the slide\'s edge.' },
-  ], { ok: 'Save', preview: { title: 'Dots and tint', draw: (v) => navigationPreview({
-    dotGrid: v.dotGrid === 'true', gridSpacing: v.gridSpacing as OrientPrefs['gridSpacing'], gridStrength: v.gridStrength as OrientPrefs['gridStrength'],
-    tint: v.tint === 'true', tintStrength: v.tintStrength as OrientPrefs['tintStrength'] }, editor.dark) } });
+  const curPaper = !defaultPage ? 'none'
+    : PAPER.find((x) => (Math.abs(x.w - defaultPage!.w) < 1 && Math.abs(x.h - defaultPage!.h) < 1))?.name
+      ?? (PAPER.find((x) => (Math.abs(x.w - defaultPage!.h) < 1 && Math.abs(x.h - defaultPage!.w) < 1)) ? `${PAPER.find((x) => (Math.abs(x.w - defaultPage!.h) < 1 && Math.abs(x.h - defaultPage!.w) < 1))!.name}-wide` : 'keep');
+  const paperOpts = [
+    ...PAPER.flatMap((x) => [
+      { value: x.name, label: `${x.label} (portrait)` },
+      { value: `${x.name}-wide`, label: `${x.label} (landscape)` },
+    ]),
+    ...(curPaper === 'keep' ? [{ value: 'keep', label: 'Custom size (set in File ▸ Page Setup)' }] : []),
+    { value: 'none', label: 'No page (endless canvas)' },
+  ];
+
+  const readLook = (v: Record<string, string>): PageLook => ({
+    grid: v.grid === 'true',
+    lineStyle: v.lineStyle as PageLook['lineStyle'],
+    lineWidth: Number(v.lineWidth) || 1,
+    lineColour: /^#[0-9a-f]{6}$/i.test(v.lineColour) ? v.lineColour : pl.lineColour,
+    lineOpacity: Number(v.lineOpacity) || pl.lineOpacity,
+    emptyShade: v.emptyShade as PageLook['emptyShade'],
+    outsideShade: v.outsideShade as PageLook['outsideShade'],
+    ghost: v.ghost === 'true',
+    edges: v.edges === 'true',
+    wallStyle: v.wallStyle === 'line' ? 'line' : 'hatch',
+    pasteAtWall: v.pasteAtWall as PageLook['pasteAtWall'],
+    wallWidth: Number(v.wallWidth) || pl.wallWidth,
+    hatchSpacing: Number(v.hatchSpacing) || pl.hatchSpacing,
+    hatchLength: Number(v.hatchLength) || pl.hatchLength,
+    hatchWidth: Number(v.hatchWidth) || pl.hatchWidth,
+    hatchAngle: Number(v.hatchAngle) || pl.hatchAngle,
+    hatchCorner: v.hatchCorner === 'mirror' ? 'mirror' : 'wrap',
+  });
+
+  const drawPreview = (v: Record<string, string>): HTMLElement => {
+    const wrap = document.createElement('div');
+    wrap.className = 'cv-preview-stack';
+    const h1 = document.createElement('h4');
+    h1.className = 'ap-prev-sub';
+    h1.textContent = 'Page boundaries';
+    const h2 = document.createElement('h4');
+    h2.className = 'ap-prev-sub';
+    h2.textContent = 'Dot grid and outside tint';
+    wrap.append(
+      h1,
+      pageGridPreview(readLook(v)),
+      h2,
+      navigationPreview({
+        dotGrid: v.dotGrid === 'true',
+        gridSpacing: v.gridSpacing as OrientPrefs['gridSpacing'],
+        gridStrength: v.gridStrength as OrientPrefs['gridStrength'],
+        tint: v.tint === 'true',
+        tintStrength: v.tintStrength as OrientPrefs['tintStrength'],
+      }, editor.dark),
+    );
+    return wrap;
+  };
+
+  const r = await ask('Canvas Page and Navigation', [
+    { name: 'hPage', label: 'Default canvas page and rulers', type: 'heading', value: '', sec: 'canvas-page' },
+    { name: 'defaultPaper', label: 'Default page for new canvases', value: curPaper, options: paperOpts,
+      help: 'Paper size new canvases start with (File ▸ Page Setup changes the active canvas or sets a custom page size).' },
+    { name: 'rulerUnits', label: 'Ruler units', value: rulerPrefs.units, short: true, options: [
+      { value: 'in', label: 'Inches (in)' },
+      { value: 'cm', label: 'Centimeters (cm)' }] },
+
+    { name: 'hGrid', label: 'Page grid and fixed edges', type: 'heading', value: '', sec: 'page-grid' },
+    { name: 'grid', label: 'Show page boundaries (pages are added as the drawing grows)', type: 'checkbox', value: String(pl.grid),
+      help: 'On screen only. Off shows an endless canvas with no page boundaries.' },
+    { name: 'lineStyle', label: 'Page boundary line style', value: pl.lineStyle, options: [{ value: 'dashed', label: 'Dashed' }, { value: 'dotted', label: 'Dotted' }, { value: 'solid', label: 'Solid' }] },
+    { name: 'lineWidth', label: 'Boundary thickness', value: String(pl.lineWidth), options: [0.5, 1, 1.5, 2, 3].map((v) => ({ value: String(v), label: `${v} px` })) },
+    { name: 'lineColour', label: 'Boundary color', value: pl.lineColour, type: 'color' },
+    { name: 'lineOpacity', label: 'Boundary opacity', value: String(pl.lineOpacity), options: [[0.2, 'Very faint'], [0.35, 'Faint'], [0.55, 'Light'], [0.8, 'Strong'], [1, 'Solid']].map(([v, l]) => ({ value: String(v), label: `${l} (${Math.round(Number(v) * 100)}%)` })) },
+    { name: 'emptyShade', label: 'Empty pages shading', value: pl.emptyShade, options: shade },
+    { name: 'outsideShade', label: 'Space around pages shading', value: pl.outsideShade, options: shade },
+    { name: 'ghost', label: 'Outline adjacent pages where drawing adds pages', type: 'checkbox', value: String(pl.ghost) },
+    { name: 'edges', label: 'Show fixed page edges', type: 'checkbox', value: String(pl.edges),
+      help: 'Draws a bold line where content cannot cross the page grid (configured in File ▸ Page Setup or by right-clicking a page edge).' },
+    { name: 'wallStyle', label: 'Fixed edge appearance', value: pl.wallStyle, options: [{ value: 'hatch', label: 'Bold line, hatched on the outside' }, { value: 'line', label: 'Bold line' }] },
+    { name: 'wallWidth', label: 'Fixed edge line thickness', value: String(pl.wallWidth), options: px([1.5, 2, 2.2, 2.5, 3, 4], pl.wallWidth) },
+    { name: 'hatchSpacing', label: 'Hatching: gap between strokes', value: String(pl.hatchSpacing), options: px([4, 5, 6, 7, 8, 10, 12, 14], pl.hatchSpacing) },
+    { name: 'hatchLength', label: 'Hatching: stroke length', value: String(pl.hatchLength), options: px([4, 5, 6, 7, 8, 10, 12, 16], pl.hatchLength) },
+    { name: 'hatchWidth', label: 'Hatching: stroke width', value: String(pl.hatchWidth), options: px([0.5, 0.75, 1, 1.25, 1.5, 2], pl.hatchWidth) },
+    { name: 'hatchAngle', label: 'Hatching: slant angle', value: String(pl.hatchAngle), options: [{ value: '45', label: '45° (/)' }, { value: '135', label: '45° (\\)' }, { value: '60', label: '60° (steep /)' }, { value: '120', label: '60° (steep \\)' }, { value: '30', label: '30° (shallow /)' }, { value: '150', label: '30° (shallow \\)' }] },
+    { name: 'hatchCorner', label: 'Hatching at corners', value: pl.hatchCorner, options: [{ value: 'wrap', label: 'Continue around the corner' }, { value: 'mirror', label: 'Chevron at the corner' }] },
+    { name: 'pasteAtWall', label: 'Pasting beyond a fixed edge', value: pl.pasteAtWall, options: [{ value: 'ask', label: 'Ask each time' }, { value: 'pages', label: 'Move inside, adding pages' }, { value: 'wrap', label: 'Wrap structures at the page edge' }] },
+
+    { name: 'hNav', label: 'Document Map, edge arrows and dot grid', type: 'heading', value: '', sec: 'navigation' },
+    { name: 'navigator', label: 'Show Document Map in corner', type: 'checkbox', value: String(or.navigator),
+      help: 'Displays a miniature overview of the drawing in a corner. Click or drag to pan; double-click to fit.' },
+    { name: 'navCorner', label: 'Document Map corner', value: or.navCorner, options: [{ value: 'br', label: 'Bottom right' }, { value: 'bl', label: 'Bottom left' }, { value: 'tr', label: 'Top right' }, { value: 'tl', label: 'Top left' }] },
+    { name: 'navSize', label: 'Document Map size', value: or.navSize, options: [{ value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }, { value: 'large', label: 'Large' }] },
+    { name: 'navHideAll', label: 'Hide Document Map while the entire drawing fits on screen', type: 'checkbox', value: String(or.navHideAll) },
+    { name: 'edgeArrows', label: 'Show edge arrows to off-screen content', type: 'checkbox', value: String(or.edgeArrows),
+      help: 'Displays directional arrows along window edges pointing toward content scrolled out of view.' },
+    { name: 'arrowsTo', label: 'Edge arrows point to', value: or.arrowsTo, options: [{ value: 'structures', label: 'Structures only' }, { value: 'everything', label: 'Structures, text, arrows and shapes' }] },
+    { name: 'dotGrid', label: 'Show dot grid behind the drawing', type: 'checkbox', value: String(or.dotGrid),
+      help: 'On screen only: saved files, prints, copies and exports have no grid.' },
+    { name: 'gridSpacing', label: 'Dot grid spacing', value: or.gridSpacing, options: [{ value: 'fine', label: 'Fine (¼ inch)' }, { value: 'normal', label: 'Normal (½ inch)' }, { value: 'wide', label: 'Wide (1 inch)' }] },
+    { name: 'gridStrength', label: 'Dot opacity', value: or.gridStrength, options: strength },
+    { name: 'tint', label: 'Tint empty space beyond all drawn objects', type: 'checkbox', value: String(or.tint),
+      help: 'On screen only (when page boundaries are off). Helps orient the view when panned away from the drawing.' },
+    { name: 'tintStrength', label: 'Tint opacity', value: or.tintStrength, options: strength },
+    { name: 'goButtons', label: 'Show Go to Selection button in the status bar', type: 'checkbox', value: String(or.goButtons),
+      help: 'F6 fits the drawing and Shift+F6 jumps to the selection regardless of whether the button is shown.' },
+    { name: 'slideScroll', label: 'Scroll wheel moves between slides at slide edges', type: 'checkbox', value: String(or.slideScroll),
+      help: 'In Presentation mode, scrolling past the bottom or top of a slide advances to the next or previous slide.' },
+  ], { ok: 'Save', preview: { title: 'Preview', draw: drawPreview } });
   if (!r) return;
+  if (r.defaultPaper === 'none') {
+    defaultPage = null;
+  } else if (r.defaultPaper !== 'keep') {
+    const wide = r.defaultPaper.endsWith('-wide');
+    const baseName = wide ? r.defaultPaper.slice(0, -5) : r.defaultPaper;
+    const pp = PAPER.find((x) => x.name === baseName);
+    if (pp) {
+      const [w, h] = wide ? [Math.max(pp.w, pp.h), Math.min(pp.w, pp.h)] : [Math.min(pp.w, pp.h), Math.max(pp.w, pp.h)];
+      defaultPage = { name: pp.name, w, h, grow: true };
+    }
+  }
+  rulerPrefs.units = r.rulerUnits === 'cm' ? 'cm' : 'in';
+  docMode?.showRuler();
+  showGuides();
+  setPageLook(readLook(r), false);
   setOrient({
-    navigator: r.navigator === 'true', navCorner: r.navCorner as OrientPrefs['navCorner'], navSize: r.navSize as OrientPrefs['navSize'], navHideAll: r.navHideAll === 'true',
-    edgeArrows: r.edgeArrows === 'true', arrowsTo: r.arrowsTo === 'everything' ? 'everything' : 'structures',
-    dotGrid: r.dotGrid === 'true', gridSpacing: r.gridSpacing as OrientPrefs['gridSpacing'], gridStrength: r.gridStrength as OrientPrefs['gridStrength'],
-    tint: r.tint === 'true', tintStrength: r.tintStrength as OrientPrefs['tintStrength'],
+    navigator: r.navigator === 'true',
+    navCorner: r.navCorner as OrientPrefs['navCorner'],
+    navSize: r.navSize as OrientPrefs['navSize'],
+    navHideAll: r.navHideAll === 'true',
+    edgeArrows: r.edgeArrows === 'true',
+    arrowsTo: r.arrowsTo === 'everything' ? 'everything' : 'structures',
+    dotGrid: r.dotGrid === 'true',
+    gridSpacing: r.gridSpacing as OrientPrefs['gridSpacing'],
+    gridStrength: r.gridStrength as OrientPrefs['gridStrength'],
+    tint: r.tint === 'true',
+    tintStrength: r.tintStrength as OrientPrefs['tintStrength'],
     goButtons: r.goButtons === 'true',
     slideScroll: r.slideScroll === 'true',
-  });
+  }, false);
+  storeSettings();
 }
 
 $('#go-sel').addEventListener('click', () => { command('zoom-selection'); $('#overlay').focus({ preventScroll: true }); });
