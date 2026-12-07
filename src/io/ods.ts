@@ -367,8 +367,11 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // (looks alone count against the same budget when the row repeats: coordinators #779)
         let lookCopies = Math.min(copies, 1000);
         if (lookOnly.length && lookCopies > 1) {
+          const want = lookCopies;
           lookCopies = Math.min(lookCopies, Math.max(1, Math.floor(repeatBudget / lookOnly.length)));
           repeatBudget = Math.max(0, repeatBudget - lookCopies * lookOnly.length);
+          // (what is left out is said, as for values)
+          if (lookCopies < want) { cutRows += want - lookCopies; cutCells += (want - lookCopies) * lookOnly.length; }
         }
         s.loadRepeatedRows(r, copies, full);
         s.loadRepeatedRows(r, lookCopies, lookOnly);

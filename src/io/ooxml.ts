@@ -138,7 +138,7 @@ export class Package {
     // a default type only for the extensions parts use, as Office writes them (rels and xml always)
     const used = new Set(['rels', 'xml']);
     for (const path of this.parts.keys()) if (!this.types.has(path)) used.add(/\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? '');
-    for (const [ext, type] of this.defaults) if (used.has(ext.toLowerCase())) ct.push(`<Default Extension="${ext}" ContentType="${xml(type)}"/>`);
+    for (const [ext, type] of this.defaults) if (used.has(ext.toLowerCase())) ct.push(`<Default Extension="${xml(ext)}" ContentType="${xml(type)}"/>`);
     for (const [path, type] of this.types) ct.push(`<Override PartName="/${xml(path)}" ContentType="${xml(type)}"/>`);
     ct.push('</Types>');
     files['[Content_Types].xml'] = strToU8(ct.join(''));

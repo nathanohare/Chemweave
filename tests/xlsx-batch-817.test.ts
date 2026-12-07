@@ -66,6 +66,7 @@ describe('Office chart caches (coordinators #817)', () => {
   it('read every point when the count is missing or damaged, rather than none or failing', () => {
     expect(cells(chartDoc(['Pd', 'Ni', 'Cu'], null))).toEqual([['Pd', 10], ['Ni', 20], ['Cu', 30]]);
     expect(cells(chartDoc(['Pd', 'Ni', 'Cu'], 'abc'))).toEqual([['Pd', 10], ['Ni', 20], ['Cu', 30]]);
+    for (const bad of ['0', '-1', '2', '2.5']) expect(cells(chartDoc(['Pd', 'Ni', 'Cu'], bad))).toEqual([['Pd', 10], ['Ni', 20], ['Cu', 30]]);
   });
 });
 
@@ -103,6 +104,10 @@ describe('a PivotTable with the same field twice in Values', () => {
     const names = [...def.matchAll(/<dataField name="([^"]*)"/g)].map((m) => m[1]);
     expect(names).toHaveLength(2);
     expect(new Set(names.map((n) => n.toLowerCase())).size).toBe(2);
+    // (and it reads back as it was: no name of its own for the second)
+    const { readXlsx } = await import('../src/io/xlsx');
+    const back = (await readXlsx(await writeXlsx(wb, { box: () => ({ w: 0, h: 0 }), picture: async () => null }))).book.sheets[0].pivots[0];
+    expect(back.values.map((v) => v.name)).toEqual([undefined, undefined]);
   });
 });
 
@@ -113,5 +118,26 @@ describe('ODS string cells (coordinators #781)', () => {
       '<table:table-row><table:table-cell office:value-type="string" office:string-value="Toluene"/><table:table-cell office:value-type="string"><text:p>THF</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>';
     const s = readOds(zipSync({ mimetype: strToU8('application/vnd.oasis.opendocument.spreadsheet'), 'content.xml': strToU8(content) })).book.sheets[0];
     expect([s.value(0, 0), s.value(0, 1)]).toEqual(['Toluene', 'THF']);
+  });
+});
+
+describe('an .xls cell whose text runs on into a CONTINUE record', () => {
+  // BIFF8 records built here ([MS-XLS] 2.4.148 LABEL, 2.4.58 Continue: the part after the break
+  // starts with its own flags byte, 2.5.294 XLUnicodeString)
+  const rec = (id: number, data: number[]): number[] => [id & 0xff, id >> 8, data.length & 0xff, data.length >> 8, ...data];
+  const u16 = (v: number) => [v & 0xff, (v >> 8) & 0xff];
+  const u32 = (v: number) => [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff];
+  const latin = (t: string) => [...t].map((c) => c.charCodeAt(0));
+  const BOF = (type: number) => rec(0x0809, [...u16(0x0600), ...u16(type), ...u16(0), ...u16(0), ...u32(0), ...u32(0)]);
+  const EOF = rec(0x000a, []);
+
+  it('reads the text whole, without the next part\'s flags byte', async () => {
+    const { readXls } = await import('../src/io/xls');
+    const { writeCfb } = await import('../src/io/cfb');
+    const sheet = [...BOF(0x0010), ...rec(0x0204, [...u16(0), ...u16(0), ...u16(0), ...u16(6), 0, ...latin('ABC')]), ...rec(0x003c, [0, ...latin('DEF')]), ...EOF];
+    const globalsLen = (at: number) => [...BOF(0x0005), ...rec(0x0085, [...u32(at), 0, 0, 5, 0, ...latin('Sheet')]), ...EOF];
+    const g = globalsLen(globalsLen(0).length);
+    const { book } = readXls(writeCfb([['Workbook', new Uint8Array([...g, ...sheet])]]));
+    expect(book.sheets[0].value(0, 0)).toBe('ABCDEF');
   });
 });

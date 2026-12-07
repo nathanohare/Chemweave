@@ -163,14 +163,11 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
     const shown = items[fx(f)].map((it, k) => ({ it, k })).filter(({ it }) => !hiddenItems(pt, f).includes(it.text));
     return `<pageField fld="${fx(f)}"${shown.length === 1 && hiddenItems(pt, f).length > 0 ? ` item="${shown[0].k}"` : ''} hier="-1"/>`;
   }).join('')}</pageFields>` : '';
-  // (each value's name its own, as Excel makes them, "Sum of Yield2" for the second: Excel won't take two the same)
-  const usedNames = new Set<string>();
-  const dataXml = pt.values.length ? `<dataFields count="${pt.values.length}">${pt.values.map((v) => {
+  // (each value's name its own: Excel won't take two the same, or one a source column has)
+  const dataNames = valueNames(pt.values, src.fields);
+  const dataXml = pt.values.length ? `<dataFields count="${pt.values.length}">${pt.values.map((v, i) => {
     const show = v.showAs && v.showAs !== 'normal' ? ` showDataAs="${v.showAs}"` : '';
-    let name = valueCaption(v);
-    for (let n = 2; usedNames.has(name.toLowerCase()); n++) name = `${valueCaption(v)}${n}`;
-    usedNames.add(name.toLowerCase());
-    return `<dataField name="${xmlAttr(name)}" fld="${fx(v.field)}"${v.fn !== 'sum' ? ` subtotal="${v.fn}"` : ''}${show} baseField="0" baseItem="0"/>`;
+    return `<dataField name="${xmlAttr(dataNames[i])}" fld="${fx(v.field)}"${v.fn !== 'sum' ? ` subtotal="${v.fn}"` : ''}${show} baseField="0" baseItem="0"/>`;
   }).join('')}</dataFields>` : '';
   const headRows = rep.headRows;
   const table = `<pivotTableDefinition xmlns="${MAIN}" name="${xmlAttr(pt.name)}" cacheId="${cacheId}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="Values"` +
@@ -256,14 +253,21 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     }
     if (Number.isInteger(x) && x >= 0 && x < shared[fi].length) hidden[names[fi]] = shared[fi].filter((_, k) => k !== x);
   }
-  const values: PivotValueField[] = kids(kid(t, 'dataFields'), 'dataField').map((d) => {
+  // (a value of a field past the cache's fields, in a damaged file, is left out)
+  const dataEls = kids(kid(t, 'dataFields'), 'dataField').filter((d) => typeof names[Number(d.getAttribute('fld'))] === 'string');
+  const values: PivotValueField[] = dataEls.map((d) => {
     const field = names[Number(d.getAttribute('fld'))] ?? '';
     const fn = (FNS as string[]).includes(d.getAttribute('subtotal') ?? '') ? (d.getAttribute('subtotal') as PivotFn) : 'sum';
     const showAs = (SHOWS as string[]).includes(d.getAttribute('showDataAs') ?? '') ? (d.getAttribute('showDataAs') as ShowAs) : undefined;
     const v: PivotValueField = { field, fn, ...(showAs && showAs !== 'normal' ? { showAs } : {}) };
-    const name = d.getAttribute('name');
-    if (name && name !== valueCaption(v)) v.name = name;
     return v;
+  });
+  // a name of its own only where it isn't the one written for it here ("Sum of Yield2" for the
+  // second of two, valueNames), so a file saved here reads back the same
+  const made = valueNames(values, names);
+  dataEls.forEach((d, i) => {
+    const name = d.getAttribute('name');
+    if (name && name !== valueCaption(values[i]) && name !== made[i]) values[i].name = name;
   });
   const nf = pages.length;
   const at = { row: Math.max(0, R.r1 - (nf ? nf + 1 : 0)), col: R.c1 };
@@ -327,4 +331,20 @@ export function pivotCacheItems(cache: Document | null): Record<string, string[]
     if (name) out[name] = [...(kid(f, 'sharedItems')?.children ?? [])].map(readItem).filter((v): v is string => typeof v === 'string');
   }
   return out;
+}
+
+/**
+ * The names a PivotTable's values are written with: each its caption ("Sum of Yield"), made its
+ * own with a number after it ("Sum of Yield2") where an earlier value or a source column already has
+ * it, as Excel names them (it won't take two the same, case aside).
+ */
+export function valueNames(values: PivotValueField[], fields: string[]): string[] {
+  const used = new Set(fields.map((f) => f.toLowerCase()));
+  return values.map((v) => {
+    const base = valueCaption(v);
+    let name = base;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}${n}`;
+    used.add(name.toLowerCase());
+    return name;
+  });
 }

@@ -53,8 +53,8 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
 /** A cache's point count: a whole number from 0 to 100000. */
 function pointCount(v: string | null | undefined, pts: Element[]): number {
   const n = Math.floor(Number(v));
-  // (no count, or a damaged one: as many as the points' own places say)
-  const counted = v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < 100000 ? Math.max(m, i + 1) : m; }, 0);
+  // (at least as many as the points' own places say: a count missing, damaged or too small loses none)
+  const counted = Math.max(v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : 0, pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < 100000 ? Math.max(m, i + 1) : m; }, 0));
   return Math.max(0, Math.min(100000, counted));
 }
 
@@ -73,14 +73,14 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
       const i = Number(pt.getAttribute('idx'));
       const v = pt.textContent ?? '';
       // (labels stay labels: one that reads as a number or starts with = is not made one)
-      if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text ? textInput(v) : v;
+      if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text || !Number.isFinite(Number(v)) ? textInput(v) : v;
     }
     out.push({ ref: f, values });
   }
   // a name given by reference
   for (const td of Array.from(doc.getElementsByTagNameNS(CX_NS, 'txData'))) {
     const f = kids(td, 'f')[0]?.textContent?.trim();
-    if (f) out.push({ ref: f, values: [kids(td, 'v')[0]?.textContent ?? ''] });
+    if (f) out.push({ ref: f, values: [textInput(kids(td, 'v')[0]?.textContent ?? '')] });
   }
   for (const tag of ['numRef', 'strRef']) {
     for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
@@ -93,7 +93,7 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
         const i = Number(pt.getAttribute('idx'));
         const v = kids(pt, 'v')[0]?.textContent ?? '';
         // labels stay labels: one that reads as a number or starts with = is not made one
-        if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = tag === 'strRef' ? textInput(v) : v;
+        if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = tag === 'strRef' || !Number.isFinite(Number(v)) ? textInput(v) : v;
       }
       out.push({ ref: f, values });
     }
