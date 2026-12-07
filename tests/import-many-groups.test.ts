@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 //
-// Files with very many abbreviations (chemweavecoordinators #659): a V3000 molfile with thousands of
+// Files with very many abbreviations (coordinators #659): a V3000 molfile with thousands of
 // superatom groups and a Marvin file whose atoms name one contracted group thousands of times read
 // in time that grows with the file, not with its square; a file naming the same nickname on every
 // atom compares it with the person's own once; and a group's radical is matched atom by atom.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { readMolfile, readMrv } from '../src/io/chem-formats';
+import * as labels from '../src/chem/labels';
 import { addFileNicknames, addNicknames, removeNickname } from '../src/chem/labels';
 
 /** A chain of `n` carbons, each with an OMe written out and marked as a superatom group. */
@@ -42,7 +43,10 @@ function manyMethyl(n: number): string {
     + `</molecule></MChemicalStruct></MDocument></cml>`;
 }
 
-/** An ethyl group (as "CHCH3") on a methyl carbon, its group's radical on atom `on` (2 or 3). */
+/**
+ * Propane's three carbons, a methyl carbon and a "CHCH3" group, with a radical on atom `on`: on 2,
+ * propan-2-yl (CH3–ĊH–CH3); on 3, propyl (CH3–CH2–ĊH2).
+ */
 function ethylRadical(on: 2 | 3): string {
   const rad = (k: number) => (k === on ? ' RAD=2' : '');
   return ['', '  test', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 3 2 1 0 0', 'M  V30 BEGIN ATOM',
@@ -51,7 +55,7 @@ function ethylRadical(on: 2 | 3): string {
     'M  V30 BEGIN SGROUP', 'M  V30 1 SUP 0 ATOMS=(2 2 3) LABEL="CHCH3"', 'M  V30 END SGROUP', 'M  V30 END CTAB', 'M  END', ''].join('\n');
 }
 
-describe('reading files with very many abbreviations (chemweavecoordinators #659)', () => {
+describe('reading files with very many abbreviations (coordinators #659)', () => {
   it('reads a V3000 molfile with 12,000 superatom groups in linear time', () => {
     // (before: each group went through every bond of the molecule, about 17 s here)
     const text = manyMethoxy(12000);
@@ -76,7 +80,7 @@ describe('reading files with very many abbreviations (chemweavecoordinators #659
   });
 });
 
-describe("a file's nickname compared with the person's own (chemweavecoordinators #659)", () => {
+describe("a file's nickname compared with the person's own (coordinators #659)", () => {
   afterEach(() => removeNickname('Zz'));
 
   it('compares the same pair once, however many atoms name it', () => {
@@ -94,6 +98,20 @@ describe("a file's nickname compared with the person's own (chemweavecoordinator
     expect(again).toBeLessThan(5 * first + 50);
   });
 
+  it("leaves the nicknames as they are when a file names its own group again on another atom", () => {
+    // (a CDXML file brings its group once per atom that carries it: the first adds it, the rest change nothing)
+    removeNickname('Zz');
+    expect(addFileNicknames({ Zz: 'CCO' }).added).toEqual(['Zz']);
+    const version = labels.nicknameVersion;
+    for (let i = 0; i < 5; i++) expect(addFileNicknames({ Zz: 'CCO' })).toEqual({ added: [], kept: [] });
+    expect(labels.nicknameVersion).toBe(version);
+    // (another group under the name, or the person taking the name as their own, still changes it)
+    expect(addFileNicknames({ Zz: 'CCN' }).added).toEqual(['Zz']);
+    expect(labels.nicknameVersion).toBe(version + 1);
+    expect(addNicknames({ Zz: 'CCN' })).toEqual(['Zz']);
+    expect(labels.nicknameVersion).toBe(version + 2);
+  });
+
   it('tells groups of other elements apart before comparing their structures', () => {
     addNicknames({ Zz: 'CCO' });
     expect(addFileNicknames({ Zz: 'CCN' }).kept).toEqual(['Zz']);
@@ -102,7 +120,7 @@ describe("a file's nickname compared with the person's own (chemweavecoordinator
   });
 });
 
-describe("an abbreviation's radical matched atom by atom (chemweavecoordinators #659)", () => {
+describe("an abbreviation's radical matched atom by atom (coordinators #659)", () => {
   // "CHCH3" on a carbon: its CH, bonded to the carbon and to CH3, has one hydrogen fewer than its
   // valence gives, so the radical is on that carbon (R–ĊH–CH3); on the CH3's carbon it is another group.
   // (A carbon radical has three bonds and one unpaired electron: Clayden, Greeves and Warren, Organic

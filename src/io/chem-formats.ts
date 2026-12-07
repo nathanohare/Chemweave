@@ -489,7 +489,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
   // (each atom put into a label: the label's atom, for a multicentre bond's ends)
   const headOf = new Map<number, number>();
   // (each group's bonds found through the atoms', not by going through every bond of the molecule
-  // for each group: a file of many groups is read in linear time; found while checking Chemweave #979, chemweavecoordinators #659)
+  // for each group: a file of many groups is read in linear time; found while checking Chemweave #979, coordinators #659)
   const byAtom = bondsByAtom(mol.bonds);
   for (const g of groups) {
     if (!g.label || !g.atoms.length || g.expanded) continue;
@@ -733,7 +733,7 @@ function parseXml(text: string): Document | null {
 /**
  * The child elements of `el`, or those with this local name (any namespace). (Walked sibling to sibling: the
  * command line's XML reader, jsdom's, looks up each `children[i]` from the start, so going through
- * `children` takes time in the square of their number: 16 s for 16,000 bonds; chemweavecoordinators #659.)
+ * `children` takes time in the square of their number: 16 s for 16,000 bonds; coordinators #659.)
  */
 function kids(el: Element, name?: string): Element[] {
   const out: Element[] = [];
