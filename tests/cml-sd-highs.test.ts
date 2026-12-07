@@ -9,7 +9,7 @@
 // - ethanol C2H6O (PubChem CID 702), nine atoms with its hydrogens.
 import { describe, it, expect } from 'vitest';
 import { readCml, writeCml } from '../src/io/cml';
-import type { Contents } from '../src/model';
+import type { Contents, Doc } from '../src/model';
 
 const NS = 'xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"';
 const doc = (body: string) => `<?xml version="1.0" encoding="utf-8"?><cml:cml ${NS}><c4w:customXmlPartGuid>g1</c4w:customXmlPartGuid>${body}</cml:cml>`;
@@ -143,6 +143,7 @@ const ethanolSd = (fields: string, dim = '3D') => ['ethanol', `  test           
   ...ETHANOL_ATOMS.map(([x, y, z, s]) => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}${(dim === '3D' ? z : 0).toFixed(4).padStart(10)} ${s.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
   ...ETHANOL_BONDS.map(([a, b]) => `${String(a).padStart(3)}${String(b).padStart(3)}  1  0`), 'M  END', fields, '$$$$', ''].join('\n');
 const elementsOf = (record: string) => { const n = Number(record.split('\n')[3].slice(0, 3)); return record.split('\n').slice(4, 4 + n).map((l) => l.slice(31, 34).trim()); };
+const elementsOfV3000 = (sd: string) => { const block = sd.split('M  V30 BEGIN ATOM\n')[1].split('M  V30 END ATOM')[0]; return block.trim().split('\n').map((l) => l.split(/\s+/)[3]); };
 const bytes = (t: string) => new TextEncoder().encode(t);
 const FIELD_SETS: Record<string, string> = {
   'dense, numbered': '> <PARTIAL_CHARGES>\n9\n' + ETHANOL_ATOMS.map((_, i) => `${i + 1} 0.${i + 1}`).join('\n') + '\n\n> <CAS>\n64-17-5\n',
@@ -162,7 +163,8 @@ describe('command line: SD records with data fields', () => {
       expect(elementsOf(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
       expect((w.data as string).split('M  END\n')[1]).toBe(fields + '\n$$$$\n');
       expect(w.notes).toEqual([]);
-    });
+    // (the first of these starts the chemistry engine, which takes a few seconds on a busy machine)
+    }, 30000);
   }
   it('keeps the numbering of a flat record with explicit hydrogens too', async () => {
     const { readDrawings, sdFile } = await import('../src/cli/ops');
@@ -187,5 +189,121 @@ describe('command line: SD records with data fields', () => {
     const w = sdFile(drawings);
     expect(w.notes.join(' ')).toMatch(/numbered by atom may no longer match/);
     expect((w.data as string).split('M  END\n')[1]).toBe(FIELD_SETS['dense, numbered'] + '\n$$$$\n');
+  });
+});
+
+// ---- command line: a record's own atom order kept only while it still is the drawing (coordinators #879) ----
+// V3000 enhanced stereo is written in a collection block as "MDLV30/STERACn" for an AND group (BIOVIA, CTfile Formats,
+// 2020, "Stereo collections"). The flag and group are set on ethanol's CH2 carbon only to have an edit that changes
+// no atom or bond: set_stereo sets an atom that is not a stereocenter anyway, with a note.
+describe('command line: an SD record with data fields changed by set_stereo', () => {
+  it('writes the stereo group set on a 3-D record, not the record as it was read', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
+    const done = await setStereo(drawings[0].doc, { flag: 'abs', groups: [{ type: 'and', group: 1, atoms: [2] }] });
+    expect(done.join(' ')).toMatch(/&1: atom 2\b/);
+    const w = sdFile(drawings, true);
+    expect(w.data as string).toMatch(/MDLV30\/STERAC1/);
+    // the record's own atoms, its explicit hydrogens kept, in its order: the per-atom field still points at them
+    expect(elementsOfV3000(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+    // the group is on the drawing's second atom, the record's carbon numbered 3 (its CH2: atoms 1 H, 2 O, 3 C)
+    expect(w.data as string).toMatch(/MDLV30\/STERAC1 ATOMS=\(1 3\)/);
+    expect((w.data as string).split('M  END\n')[1]).toBe(FIELD_SETS['dense, numbered'] + '\n$$$$\n');
+    expect(w.notes).toEqual([]);
+  });
+
+  it('writes a chiral flag set alone on a 3-D record, in the record\'s own order', async () => {
+    // V3000 COUNTS line: na nb nsg n3d chiral, the last 1 for the chiral flag set (BIOVIA, CTfile Formats, 2020, "Counts line")
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const read = async () => (await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])))).drawings;
+    expect(sdFile(await read(), true).data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 0\b/);
+    const drawings = await read();
+    await setStereo(drawings[0].doc, { flag: 'abs' });
+    const w = sdFile(drawings, true);
+    expect(w.data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 1\b/);
+    expect(elementsOfV3000(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+    expect(w.notes).toEqual([]);
+  });
+
+  it('writes a 3-D record as read when only a shape was added beside it', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const read = async () => (await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])))).drawings;
+    const before = sdFile(await read(), true).data;
+    const drawings = await read();
+    const doc = drawings[0].doc;
+    doc.edit('Rectangle', () => { doc.addShape({ kind: 'rect', x1: 300, y1: 300, x2: 340, y2: 330 }); });
+    const w = sdFile(drawings, true);
+    expect(w.data).toBe(before);
+    expect(w.notes).toEqual([]);
+  });
+
+  it('writes it on a flat record too, still in the record\'s own order', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'], '2D')));
+    await setStereo(drawings[0].doc, { groups: [{ type: 'and', group: 1, atoms: [3] }] });
+    const w = sdFile(drawings, true);
+    expect(w.data as string).toMatch(/MDLV30\/STERAC1/);
+    expect(w.notes).toEqual([]);
+  });
+
+  it('still writes an unchanged 3-D record in its own order', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
+    const w = sdFile(drawings, true);
+    expect(w.data as string).not.toMatch(/STERAC/);
+    expect(w.notes).toEqual([]);
+  });
+});
+
+// ---- command line: a 3-D record's kept hydrogens matched to its own atoms (review of coordinators #879) ----
+// V2000 atom line: the atom-atom mapping number is the field mmm after the element (BIOVIA, CTfile Formats, 2020, "Atom
+// block"); a mapped hydrogen is kept when the others are taken off (RDKit RemoveHs, removeMapped false). "M  ISO" gives an
+// atom's mass number, 2 for deuterium (same source, "Properties block"). Ethanol's atoms as in ETHANOL_ATOMS above: 1 H on
+// O, 2 O, 3 CH2 carbon, 4 CH3 carbon, 5 and 6 on carbon 3, 7 to 9 on carbon 4.
+const ethanolWith = (map: number, iso = '') => ethanolSd(FIELD_SETS['dense, numbered'])
+  .split('\n').map((l, i) => (i === 3 + map ? l.slice(0, 60) + '  7' + l.slice(63) : l)).join('\n')
+  .replace('M  END', `${iso ? iso + '\n' : ''}M  END`);
+describe('command line: the hydrogens a 3-D record keeps in its drawing', () => {
+  const placeOf = (d: { numbered?: { doc: Doc; at?: number[] } }, k: number) => [...d.numbered!.doc.atoms.keys()].indexOf(d.numbered!.at![k]) + 1;
+  it('matches a mapped hydrogen with its own atom, not the hydrogen before it on the same carbon', async () => {
+    const { readDrawings } = await import('../src/cli/ops');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolWith(6)));
+    // the drawing keeps O, C, C and the mapped hydrogen; the hydrogen is the record's atom 6, not 5
+    expect(drawings[0].doc.atoms.size).toBe(4);
+    expect([0, 1, 2, 3].map((k) => placeOf(drawings[0], k))).toEqual([2, 3, 4, 6]);
+  });
+
+  it('matches a mapped hydrogen on the last carbon, with dropped ones on another carbon before it', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolWith(9)));
+    expect([0, 1, 2, 3].map((k) => placeOf(drawings[0], k))).toEqual([2, 3, 4, 9]);
+    await setStereo(drawings[0].doc, { flag: 'abs' });
+    const w = sdFile(drawings, true);
+    expect(w.data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 1\b/);
+    expect(elementsOfV3000(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+    expect(w.notes).toEqual([]);
+  });
+
+  it('matches a deuterium kept after a dropped hydrogen on the same carbon', async () => {
+    const { readDrawings } = await import('../src/cli/ops');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolWith(0, 'M  ISO  1   6   2')));
+    expect([0, 1, 2, 3].map((k) => placeOf(drawings[0], k))).toEqual([2, 3, 4, 6]);
+  });
+
+  it('writes the drawing, with the note, when an atom names other atoms by id', async () => {
+    // (a multicentre point names its atoms by id, which the record's own copy numbers differently: not carried onto it)
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
+    const doc = drawings[0].doc;
+    const [o, c1, c2] = [...doc.atoms.keys()];
+    doc.edit('Ring', () => { doc.updateAtom(o, { ringOf: [c1, c2] }); });
+    await setStereo(doc, { flag: 'abs' });
+    const w = sdFile(drawings, true);
+    expect(w.notes.join(' ')).toMatch(/could not be kept in the record's own order/);
   });
 });

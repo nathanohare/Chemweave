@@ -240,9 +240,16 @@ export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {})
   const list = (ids: number[]) => `ATOMS=(${ids.length} ${ids.map((k) => k + 1).join(' ')})`;
   const abs = atoms.flatMap((a, i) => (a.enh?.type === 'abs' ? [i] : []));
   if (abs.length) coll.push(`MDLV30/STEABS ${list(abs)}`);
+  // (each group's atoms gathered in one pass over the atoms, not one pass for each group: a record with thousands of
+  // groups would otherwise take seconds)
   for (const [kind, tag] of [['and', 'STERAC'], ['or', 'STEREL']] as const) {
-    const groups = [...new Set(atoms.flatMap((a) => (a.enh?.type === kind ? [a.enh.group ?? 1] : [])))].sort((p, r) => p - r);
-    for (const g of groups) coll.push(`MDLV30/${tag}${g} ${list(atoms.flatMap((a, i) => (a.enh?.type === kind && (a.enh.group ?? 1) === g ? [i] : [])))}`);
+    const groups = new Map<number, number[]>();
+    atoms.forEach((a, i) => {
+      if (a.enh?.type !== kind) return;
+      const g = a.enh.group ?? 1, at = groups.get(g);
+      if (at) at.push(i); else groups.set(g, [i]);
+    });
+    for (const g of [...groups.keys()].sort((p, r) => p - r)) coll.push(`MDLV30/${tag}${g} ${list(groups.get(g)!)}`);
   }
   if (coll.length) out.push('BEGIN COLLECTION', ...coll, 'END COLLECTION');
   out.push('END CTAB');
