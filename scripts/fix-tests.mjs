@@ -51,7 +51,7 @@
 // Why (2026-11-30): "Test too weak" was the second most common cause in the Lessons log: tests
 // added with a fix that passed on the old code too, so they never showed the bug.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { isMain } from './is-main.mjs';
@@ -306,8 +306,8 @@ function changedFiles(base) {
 }
 
 /** Runs the test files in `dir` with Vitest; a run over the time limit gives `timedOut`. */
-function vitest(dir, tests, out, modules, limitMs = RUN_LIMIT_MS) {
-  const r = spawnSync(process.execPath, [join(modules, 'vitest', 'vitest.mjs'), 'run', '--reporter=json', `--outputFile=${out}`, ...tests], {
+function vitest(dir, tests, out, modules, limitMs = RUN_LIMIT_MS, config = /** @type {string | undefined} */ (undefined)) {
+  const r = spawnSync(process.execPath, [join(modules, 'vitest', 'vitest.mjs'), 'run', ...(config ? ['--config', config] : []), '--reporter=json', `--outputFile=${out}`, ...tests], {
     cwd: dir, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, CI: 'true' }, timeout: limitMs, killSignal: 'SIGKILL',
   });
   const timedOut = r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGKILL';
@@ -339,13 +339,18 @@ export function runBoth(base, tests, copy, repo = '.', { limitMs = RUN_LIMIT_MS,
     }
     // the pull request's packages (npm ci ran for it), and the files the install makes
     symlinkSync(modules, join(tree, 'node_modules'), 'junction');
+    // Vite refuses files outside the base tree, and the linked packages live in the pull request's
+    // folder, so a test that loads a font or other package file (?url) would not load on the base
+    // at all and could never show its fix: let the base's run read the packages too
+    const config = existsSync(join(tree, 'vitest.config.ts')) ? join(tree, 'vitest.fix-tests.config.mjs') : undefined;
+    if (config) writeFileSync(config, `import { mergeConfig } from 'vitest/config';\nimport base from './vitest.config';\nexport default mergeConfig(base, { server: { fs: { allow: [${JSON.stringify(tree)}, ${JSON.stringify(realpathSync(modules))}] } } });\n`);
     const pkg = JSON.parse(readFileSync(join(tree, 'package.json'), 'utf8'));
     if (pkg.scripts?.postinstall) {
       const r = spawnSync('npm', ['run', '-s', 'postinstall'], { cwd: tree, stdio: 'inherit', shell: process.platform === 'win32' });
       if (r.status !== 0) throw new Error('the base commit\'s postinstall failed');
     }
     // failing is what is wanted on the base, so neither exit code is used
-    const onBase = { ...vitest(tree, tests, join(dir, 'base.json'), modules, limitMs), hung: /** @type {string[]} */ ([]), skipped: /** @type {string[]} */ ([]) };
+    const onBase = { ...vitest(tree, tests, join(dir, 'base.json'), modules, limitMs, config), hung: /** @type {string[]} */ ([]), skipped: /** @type {string[]} */ ([]) };
     const onHead = vitest(resolve(repo), tests, join(dir, 'head.json'), modules, limitMs);
     if (onBase.timedOut && split) {
       if (tests.length === 1) onBase.hung = [...tests];
@@ -356,7 +361,7 @@ export function runBoth(base, tests, copy, repo = '.', { limitMs = RUN_LIMIT_MS,
         tests.forEach((f, i) => {
           const left = end - Date.now();
           if (left < 1000) { onBase.skipped.push(f); return; }
-          const one = vitest(tree, [f], join(dir, `base-${i}.json`), modules, Math.min(limitMs, left));
+          const one = vitest(tree, [f], join(dir, `base-${i}.json`), modules, Math.min(limitMs, left), config);
           if (one.timedOut) { onBase.hung.push(f); return; }
           for (const [k, v] of one.result.tests) merged.tests.set(k, v);
           merged.unloadable.push(...one.result.unloadable);

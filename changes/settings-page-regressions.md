@@ -18,3 +18,4 @@ Fixed: Settings: the salt preview on Structure Drawing stays a sensible width fo
 Fixed: Canvas: pinching and dragging with two fingers zooms and moves the view again after zooming with a command, and in the Keyboard Shortcuts sandbox in Settings.
 Fixed: Canvas: with Fixed Angles off, holding Shift while drawing a bond snaps it to the angle increment chosen in Settings, as Help says. The pointer hint shows it while it applies.
 Changed: Canvas: a metal drawn with the hapto bond tool from the middle of a ring or π bond snaps to the angle increment, like other bonds, while Fixed Angles is on or Shift is held.
+Under the hood: the check that each fix's test fails before the fix can now load tests that use the app's font files on the code before the fix.
