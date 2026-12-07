@@ -129,10 +129,10 @@ describe('the editable drawing keeps hidden things, the picture does not', () =>
     proto.getContext = () => ctx;
   });
   afterAll(() => { proto.getContext = realContext; });
-  it('the drawing sent back to Word keeps hidden notes as data, and the picture Word shows holds none', () => {
+  it('the drawing sent back to Word keeps hidden notes as data, and the picture Word shows holds none', async () => {
     const d = drawing();
     const full = writeCdxml(d, { own: true });
-    const got = embeddedForWord(d, full);
+    const got = await embeddedForWord(d, full);
     // (the object's data, which a double-click opens again: the whole drawing, as saved)
     expect(got.cdxml).toBe(full);
     expect(got.cdxml).toContain('hidden note');
@@ -145,7 +145,8 @@ describe('the editable drawing keeps hidden things, the picture does not', () =>
   it('Ctrl+C keeps the whole drawing in Embed Source, ChemDraw\'s copy and the private formats, and only what is shown in the metafile', () => {
     const src = fnSource('export async function copyDrawing(', readFileSync(join(__dirname, '..', 'src/io/clipboard.ts'), 'utf8').replace(/\r\n/g, '\n'));
     expect(src).toContain('embedDrawingOf(doc, sel)');
-    expect(src).toContain('withDrawing(await pictureEmfWithPictures(pic), shownOwn)');
+    expect(src).toContain('const shownPart = holdsHidden(doc) ? embedDrawingOf(doc, sel) : part;');
+    expect(src).toContain('withDrawing(plainEmf, shownOwn)');
     expect(src).toContain("['Embed Source', enc.encode(own)]");
     expect(src).toContain('const cdxml = hasPictures(part) ? writeCdxml(part,');
     expect(src).toContain('[OWN_FORMAT, enc.encode(own)]');
