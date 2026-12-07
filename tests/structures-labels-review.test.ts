@@ -362,6 +362,23 @@ describe('an attached name follows the stereochemistry of centres with like neig
     const cis = decalin('dot', 'dot'), trans = decalin('dot', 'dash');
     expect(stereoSig(cis.doc, cis.atoms)).not.toBe(stereoSig(trans.doc, trans.atoms));
   });
+  it('a name saved before like neighbours and H-dots were counted is taken up, then worked out again after a flip', () => {
+    for (const legacy of [false, true]) {
+      const { doc, atoms } = dimethylCyclohexane('wedge', 'wedge');
+      // the signature as an older version saved it
+      const older = descriptorSig(doc, atoms, undefined, undefined, true, legacy, true);
+      expect(older).not.toBe(descriptorSig(doc, atoms, undefined, undefined, true));
+      const a = { role: 'descriptors', atoms: [...atoms], show: ['name'], sig: older } as unknown as Attachment;
+      const was = doc.version;
+      expect(descriptorSigNow(doc, a, atoms).current).toBe(true);
+      expect(a.sig).toBe(descriptorSig(doc, atoms, undefined, undefined, true));
+      expect(doc.version).toBe(was);
+      // a methyl's wedge made a hash afterwards (cis to trans): worked out again
+      const bond = [...doc.bonds.values()].find((b) => b.display === 'wedge')!;
+      doc.edit('Hash', () => doc.updateBond(bond.id, { display: 'hashWedge' }));
+      expect(descriptorSigNow(doc, a, atoms).current, `legacy ${legacy}`).toBe(false);
+    }
+  });
 });
 
 /** 2-Methylcyclohexanone, flat, with C2's methyl wedged, then drawn as a chair. */

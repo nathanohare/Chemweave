@@ -254,9 +254,9 @@ function readFormula(body: string, written: number): Species | null {
 }
 
 /**
- * A formula's graph with each neutral ligand written in it (PPh3, dppe, en) bonded to its metal
- * by the lone pair it gives, so the atom giving it has the H it has as a free molecule; null when
- * there is none. A ligand is told by its atoms off the metal making up the molecule its name stands for.
+ * A formula's graph with each neutral ligand written in it (dppe, en, cod) given to its metal as
+ * a lone pair, not a shared bond, so the atom giving it has the H it has as a free molecule; null
+ * when there is none. A ligand is told by its atoms off the metal making up the molecule its name stands for.
  */
 function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
@@ -267,6 +267,7 @@ function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
   const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
   const d = copyGraph(g);
   let changed = false;
+  const given = new Set<number>();
   g.atoms.forEach((a, i) => {
     if (a.hCount !== undefined || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
@@ -288,8 +289,13 @@ function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
     };
     if (!free.has(groupFormula(sub, 0))) return;
     d.atoms[i].hCount = sub.atoms[0].hCount;
+    given.add(i);
     changed = true;
   });
+  // the lone pair's bond to the metal is dative, which has no valence of its own and isn't
+  // written in a SMILES (as a drawn dative bond isn't): kept, it would give the en's N four
+  // bonds and the COD's carbon five, which the chemistry engine refuses
+  d.bonds = d.bonds.filter((b) => !((given.has(b.a) && metal(b.b)) || (given.has(b.b) && metal(b.a))));
   return changed ? d : null;
 }
 

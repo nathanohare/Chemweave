@@ -171,6 +171,24 @@ describe('reading a text box', () => {
       expect(sp && speciesFormula(sp), t).toBe(f);
     }
   });
+  it('a neutral ligand in a metal formula gives its lone pair without taking a bond the engine refuses', () => {
+    // chloro(1,5-cyclooctadiene)rhodium is C8H12ClRh, half of [RhCl(cod)]2, C16H24Cl2Rh2 (PubChem);
+    // a neutral carbon has at most four bonds and a neutral nitrogen three (IUPAC Gold Book,
+    // "valence"), counting its hydrogens, so the en's N and the cod's carbon keep to that
+    for (const [t, f] of [['RhCl(cod)', 'C8H12ClRh'], ['PtCl2(en)', 'C2H8Cl2N2Pt']] as const) {
+      const sp = readSpecies(t)!;
+      expect(sp && speciesFormula(sp), t).toBe(f);
+      const g = sp.graph;
+      g.atoms.forEach((a, i) => {
+        if ((a.z !== 6 && a.z !== 7) || a.charge) return;
+        const bonds = g.bonds.filter((b) => b.a === i || b.b === i).reduce((s, b) => s + (b.order === 1.5 ? 1.5 : b.order), 0);
+        expect(bonds + (a.hCount ?? 0), `${t} atom ${i}`).toBeLessThanOrEqual(a.z === 6 ? 4 : 3);
+      });
+      const mol = RDKit.get_mol(speciesSmiles(sp));
+      expect(mol?.is_valid?.() ?? !!mol, t).toBe(true);
+      mol?.delete();
+    }
+  });
   it('reads simple formulas whose bonds are worked out from the hydrogens', () => {
     for (const [t, smi] of [['CH2CH2', 'C=C'], ['HCCH', 'C#C'], ['C2H4', 'C=C'], ['C2H2', 'C#C'], ['CH2CHCH3', 'C=CC'], ['CH3NO2', 'C[N+](=O)[O-]'],
       ['PhNO2', 'O=[N+]([O-])c1ccccc1'], ['OEt2', 'CCOCC'], ['PBu3', 'CCCCP(CCCC)CCCC']] as const) {

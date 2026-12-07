@@ -163,6 +163,31 @@ describe('electron counting', () => {
     // Organometallic Chemistry of the Transition Metals, 6th ed., ch. 2)
     expect([lone('OsO4', 76).oxidation, lone('OsO4', 76).electrons]).toEqual([8, 16]);
     expect([lone('VOCl3', 23).oxidation, lone('VOCl3', 23).electrons]).toEqual([5, 10]);
+    // TiO2 is Ti(IV), MoS2 Mo(IV), MoO2Cl2 Mo(VI) (Greenwood & Earnshaw, 2nd ed., ch. 21 and 23)
+    expect(lone('TiO2', 22).oxidation).toBe(4);
+    expect(lone('MoS2', 42).oxidation).toBe(4);
+    expect(lone('MoO2Cl2', 42).oxidation).toBe(6);
+  });
+
+  it('an O, S or N in a metal label that may be part of a group written out is not read as an oxide', () => {
+    const lone = (label: string, z: number) => {
+      const doc = new Doc();
+      const id = doc.edit('p', () => doc.addAtom(0, 0, z, { label }).id);
+      return one(doc, id);
+    };
+    // FeS2 (pyrite) is Fe(II) with S2(2-) pairs, BaO2 is barium peroxide Ba(II), NaN3 an azide
+    // Na(I), CuOTf Cu(I), and the alkali-metal salts Na(I), K(I), Li(I) (Greenwood & Earnshaw,
+    // Chemistry of the Elements, 2nd ed., 1997, ch. 4, 5, 11, 15 and 28)
+    for (const [label, z, ox] of [['FeS2', 26, 2], ['BaO2', 56, 2], ['NaN3', 11, 1], ['NaOH', 11, 1], ['NaOMe', 11, 1], ['KOAc', 19, 1],
+      ['LiNEt2', 3, 1], ['KPPh2', 19, 1], ['NaPF6', 11, 1], ['CuOTf', 29, 1]] as const) {
+      expect(lone(label, z).oxidation, label).toBe(ox);
+    }
+    // in an oxyanion or a group written element by element (CuSO4, AgNO3, CuCN, RuNO, CrO4H) the
+    // label isn't one metal with its ligands, so no element in it is counted as an oxide, X2 or X3:
+    // each gives at most one X
+    for (const [label, z, n] of [['CuSO4', 29, 5], ['AgNO3', 47, 4], ['CuCN', 29, 2], ['RuNO', 44, 2], ['CrO4H', 24, 5]] as const) {
+      expect(lone(label, z).x, label).toBeLessThanOrEqual(n);
+    }
   });
 
   it('a donor drawn with a dative arrow is L; a Lewis acid taking the metal\'s pair is Z', () => {

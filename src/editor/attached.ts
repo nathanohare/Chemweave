@@ -239,8 +239,10 @@ export function drawnGraphSig(doc: Doc, atoms: Set<number>): string {
  * the stereo bond, with a hash read as a wedge going the other way round; each double bond gives
  * whether its first-ranked neighbours are on the same side. Moving or turning the structure
  * leaves it the same; mirroring it, or changing a wedge or a double bond's geometry, changes it.
+ * `olderStereo` works it out as it was before it held a wedge's sense at a centre with like
+ * neighbours and the H-dots, to check a signature saved then (descriptorSigNow).
  */
-export function stereoSig(doc: Doc, atoms: Set<number>): string {
+export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): string {
   const ids = [...atoms].filter((id) => doc.atoms.has(id));
   // a ring drawn as a chair or boat shows its configuration by its shape and depths: read as the
   // chemistry engine is shown it, flat with wedges (flatStandIn), so mirroring the chair counts
@@ -308,12 +310,6 @@ export function stereoSig(doc: Doc, atoms: Set<number>): string {
 }
 
 /**
- * stereoSig as it was worked out before it held a wedge's sense at a centre with like neighbours
- * and the H-dots, while descriptorSigNow checks a signature saved then.
- */
-let olderStereo = false;
-
-/**
  * What a structure is weighed with by the Analysis panel and Attach Descriptors: its atoms with
  * the counterions drawn and grouped with it, the ion text boxes grouped with it, and the repeat
  * groups (`groups`, every one in the drawing: pass them in to look them up once for many structures).
@@ -334,9 +330,11 @@ export function showsName(a: Pick<Attachment, 'show'>): boolean {
  * depend on, so they are worked out again when that changes too: the counterions drawn and
  * grouped with it, the text of the ion text boxes grouped with it, and the label of each repeat
  * bracket round its atoms (a count changed from 3 to 4) and which atoms it holds. Ids are left
- * out, as in structureSig. `legacy` works it out the older way (legacyStructureSig).
+ * out, as in structureSig. `legacy` works it out the older way (legacyStructureSig); `olderStereo`
+ * works the stereochemistry out as it was before it held a wedge's sense at a centre with like
+ * neighbours and the H-dots (stereoSig).
  */
-export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false): string {
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false, olderStereo = false): string {
   const w = weighInputs(doc, atoms, m, groups);
   const more: string[] = [];
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
@@ -357,7 +355,7 @@ export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?
     more.push(`repeat:${g.text}:${inner}:${crossing}`);
   }
   // (a name says the configuration too, so it is worked out again when a wedge or a geometry changes)
-  if (withStereo) more.push(`stereo:${stereoSig(doc, atoms)}`);
+  if (withStereo) more.push(`stereo:${stereoSig(doc, atoms, olderStereo)}`);
   if (legacy) return legacyStructureSig(doc, atoms, more);
   return sigOf(doc, atoms, rank!, more);
 }
@@ -379,14 +377,18 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
     a.sig = sig;
     return { sig, current: true };
   }
-  // (or one saved before a wedge at a centre with like neighbours, or an H-dot, counted)
+  // (or one saved before a wedge at a centre with like neighbours, or an H-dot, counted, also
+  // with the structure worked out the older way). A trade-off: a name saved then for the other
+  // isomer (cis kept after a wedge was flipped) matches that older signature too, so it is taken
+  // up as current and stays until the structure is next changed; the other way, every name saved
+  // before would be marked out of date at once
   if (named && a.sig !== undefined) {
-    olderStereo = true;
-    let older: string;
-    try { older = descriptorSig(doc, atoms, m, groups, true); } finally { olderStereo = false; }
-    if (older !== sig && a.sig === older) {
-      a.sig = sig;
-      return { sig, current: true };
+    for (const legacy of [false, true]) {
+      const older = descriptorSig(doc, atoms, m, groups, true, legacy, true);
+      if (older !== descriptorSig(doc, atoms, m, groups, true, legacy) && a.sig === older) {
+        a.sig = sig;
+        return { sig, current: true };
+      }
     }
   }
   return { sig, current: false };
