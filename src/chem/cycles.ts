@@ -6,13 +6,14 @@
 // step keeps its roles, so a single loop can be arranged again after its text is swapped for
 // structures.
 
-import type { Arrow, Caption, Doc, StepRoles } from '../model';
+import type { Arrow, Caption, Doc, StepRoles, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
 import { chemRuns } from '../text/chemtext';
 import { selectionBox, type Measure } from '../editor/arrange';
 import { applyArrange, planArrange, type Scope } from './scheme-arrange';
 import { schemeItems } from './reaction';
 import { labelsOf } from './scheme-layout';
+import { partsRuns, type TextPart } from './smart-scheme';
 
 /** One step, from a species to the next: its name, short and in full, and what comes in and goes out. */
 export interface CycleStep { short: string; name: string; inn: string; out: string }
@@ -20,10 +21,14 @@ export interface CycleStep { short: string; name: string; inn: string; out: stri
 export interface CycleLoop {
   /** The species, in order round the loop (text with _ and ^ markup). */
   stations: string[];
+  /** Optional rich-text runs for each station (preserves bold, italic, underline, sub, sup from Cycle Studio). */
+  stationParts?: TextPart[][];
   /** Step k goes from station k to station k + 1 (the last back to the first). */
   steps: CycleStep[];
-  /** Written in the middle (the catalyst). */
+  /** Written in the middle (the cycle or catalyst title). */
   middle?: string;
+  /** Optional rich-text runs for `middle`. */
+  middleParts?: TextPart[];
 }
 
 /**
@@ -76,7 +81,7 @@ export const CYCLE_PRESETS: CyclePreset[] = [
     spec: { loops: [{
       stations: ['L_nPd^0', 'L_nPd^{II}(Ar)X', 'L_nPd^{II}(Ar)OR', 'L_nPd^{II}(Ar)Ar′'],
       steps: [OA(), st('LE', 'ligand exchange', '^−OR', 'X^−'), st('TM', 'transmetalation', 'Ar′B(OH)2', 'ROB(OH)2'), RE('Ar–Ar′')],
-      middle: 'Pd catalyst',
+      middle: 'Suzuki–Miyaura coupling',
     }] },
   },
   {
@@ -234,8 +239,10 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
   const L = doc.style.bondLength;
   const made: BuiltCycle = { captions: [], arrows: [], box: null };
   doc.edit('Catalytic Cycle', () => {
-    const caption = (text: string, x: number, y: number): Caption =>
-      doc.addCaption({ x, y, runs: chemRuns(text), justify: 'center' });
+    const caption = (text: string, x: number, y: number, parts?: TextPart[]): Caption => {
+      const runs: TextRun[] = parts && parts.some((p) => p.text.trim()) ? partsRuns(parts, undefined, true) : chemRuns(text);
+      return doc.addCaption({ x, y, runs, justify: 'center' });
+    };
     const arrowLook = (): Omit<Arrow, 'id' | 'tail' | 'head'> => ({
       headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0,
       headLength: doc.style.lineWidth * 10, headWidth: doc.style.lineWidth * 2.5,
@@ -274,7 +281,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
         const given = li === 0 ? stations[k] : undefined;
         if (given?.atoms.length) { for (const a of given.atoms) scope.atoms.add(a); return 'a' + Math.min(...given.atoms); }
         if (given?.caption !== undefined) { scope.captions.add(given.caption); return 'c' + given.caption; }
-        const c = caption(text.trim() || '…', k * 6 * L, y);
+        const c = caption(text.trim() || '…', k * 6 * L, y, loop.stationParts?.[k]);
         scope.captions.add(c.id);
         return 'c' + c.id;
       });
@@ -301,7 +308,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
         scope.arrows.add(r.id);
         arrows.push(r.id);
       });
-      if (loop.middle) scope.captions.add(caption(loop.middle, (n - 1) * 3 * L, y - 3 * L).id);
+      if (loop.middle) scope.captions.add(caption(loop.middle, (n - 1) * 3 * L, y - 3 * L, loop.middleParts).id);
       refs.push(ref);
       stepArrows.push(arrows);
     });

@@ -283,7 +283,7 @@ describe('more readers leave a removed field out', () => {
     expect(fieldKeys(back)).toContain('spectra');
     expect(removedFieldsOf(back)).toEqual([]);
     expect((valuesOf(back).spectra as Json[]).some((i) => i.file === file)).toBe(true);
-    expect(String(said)).toContain('field put back');
+    expect(String(said)).toContain('restored its Spectra field');
   });
 
   it('an HRMS report restored from the Trash brings its removed HRMS field back', async () => {
@@ -299,7 +299,7 @@ describe('more readers leave a removed field out', () => {
     const said = await restoreFromTrash(p, entry.id);
     await p.reload();
     expect(fieldKeys(p.compound(C0))).toContain('hrms');
-    expect(String(said)).toContain('HRMS field put back');
+    expect(String(said)).toContain('restored its HRMS field');
   });
 
   it('the Dashboard and the tree don’t count a flag set aside with a removed field', async () => {

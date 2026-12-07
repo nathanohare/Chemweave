@@ -274,11 +274,11 @@ export function versionDialog(fileName: string, place: string, versions: Version
   spacer.className = 'spacer';
   buttons.append(spacer);
   button('Close', '', () => d.close(), false);
-  button('Restore', 'Put this version in the tab in place of what it has now (what it has now is kept as a version first)', () => {
+  button('Restore', 'Replace the current contents with this version (the current state is saved as a version first)', () => {
     const v = picked;
     if (v) void act.restore(v).then((ok) => { if (ok) d.close(); });
   });
-  button('Open a Copy', 'Open this version in a new tab, to look at or copy from, leaving the file as it is', () => { if (picked) { act.open(picked); d.close(); } }, true, true);
+  button('Open a Copy', 'Open this version in a new tab to view or copy from without changing the current file', () => { if (picked) { act.open(picked); d.close(); } }, true, true);
   form.append(buttons);
   render();
   d.addEventListener('close', () => d.remove());

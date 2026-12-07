@@ -91,7 +91,7 @@ export function pickDesignSize(title: string, current?: SlideSize): Promise<Slid
     const ok = document.createElement('button');
     ok.type = 'submit';
     ok.className = 'primary';
-    ok.textContent = 'OK';
+    ok.textContent = 'Apply';
     buttons.append(cancel, ok);
     form.append(h, list, custom, status, buttons);
     d.append(form);

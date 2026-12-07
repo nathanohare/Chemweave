@@ -80,7 +80,7 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
     // advance
     const adv = el('fieldset');
     adv.append(el('legend', undefined, 'Advance slides'));
-    const manual = radio('ss-adv', 'Manually', !!s.manual, 'Only clicks and keys go on');
+    const manual = radio('ss-adv', 'Manually', !!s.manual, 'Advance only on clicks and key presses');
     const timed = radio('ss-adv', 'Using timings, if present', !s.manual, 'Each slide advances automatically after its time (Rehearse Timings, or Transitions ▸ After)');
     adv.append(manual.l, timed.l);
     grid.append(type, opt, which, adv);
@@ -104,7 +104,7 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
     sync();
     const cancel = el('button', undefined, 'Cancel');
     cancel.type = 'button';
-    const ok = el('button', 'primary', 'OK');
+    const ok = el('button', 'primary', 'Apply');
     ok.type = 'submit';
     buttons.append(cancel, ok);
     form.append(grid, buttons);
@@ -148,7 +148,7 @@ export function editCustomShows(shows: CustomShow[], slides: SlideName[]): Promi
     const b = (text: string, title: string) => { const x = el('button', undefined, text); x.type = 'button'; x.title = title; side.append(x); return x; };
     const add = b('New…', 'Make a custom show: name it and choose its slides');
     const edit = b('Edit…', 'Change the custom show selected');
-    const remove = b('Remove', 'Delete the custom show selected (the slides stay in the deck)');
+    const remove = b('Remove', 'Delete the custom show selected (the slides stay in the presentation)');
     const copy = b('Copy', 'A copy of the custom show selected, to change');
     body.append(box, side);
     const fill = (pickId?: number) => {
@@ -226,7 +226,7 @@ function editCustomShow(c: CustomShow, slides: SlideName[]): Promise<CustomShow 
     down.title = 'Later in the show';
     out.title = 'Remove the selected slide from the show';
     const col = (label: string, list: HTMLElement) => { const x = el('div', 'cs-col'); x.append(el('div', 'muted small', label), list); return x; };
-    body.append(col('Slides in the deck', inDeck), mid, col('Slides in the custom show', inShow), right);
+    body.append(col('Slides in the presentation', inDeck), mid, col('Slides in the custom show', inShow), right);
     const fill = (at?: number) => {
       inShow.replaceChildren(...picked.map((id, k) => new Option(slides.find((s) => s.id === id)?.name ?? '?', String(k))));
       if (at !== undefined && at >= 0 && at < picked.length) inShow.value = String(at);
@@ -247,7 +247,7 @@ function editCustomShow(c: CustomShow, slides: SlideName[]): Promise<CustomShow 
     fill();
     const cancel = el('button', undefined, 'Cancel');
     cancel.type = 'button';
-    const ok = el('button', 'primary', 'OK');
+    const ok = el('button', 'primary', 'Save');
     ok.type = 'submit';
     buttons.append(cancel, ok);
     form.append(nameRow, body, buttons);

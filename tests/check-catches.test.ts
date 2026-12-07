@@ -89,6 +89,21 @@ describe('check-catches collect', () => {
     expect(t.runs).toBe(2); // the cancelled run is left out
   });
 
+  it('leaves out the gate jobs that only repeat the test parts\' result', async () => {
+    const api = fakeApi({
+      '/repos/o/r/actions/workflows/ci.yml/runs': { workflow_runs: [mk(1, 'failure', '2026-11-26T10:00:00Z')] },
+      '/repos/o/r/actions/runs/1/jobs': { jobs: [
+        { id: 7, name: 'tests (3/4)', conclusion: 'failure', steps: [{ name: 'Run npx vitest run --shard=3/4', conclusion: 'failure' }] },
+        { id: 10, name: 'tests (1/2)', conclusion: 'failure', steps: [{ name: 'Set up job', conclusion: 'success' }, { name: 'Gate: every part of the tests passed', conclusion: 'failure' }] },
+        { id: 11, name: 'tests (2/2)', conclusion: 'failure', steps: [{ name: 'Gate: every part of the tests passed', conclusion: 'failure' }] },
+      ] },
+      '/repos/o/r/check-runs/7/annotations': [{ path: 'tests/a.test.ts' }],
+      '/repos/o/r/commits/': [],
+    });
+    const t = tally((await collect(api, 'o/r', since, now, ['tests/a.test.ts'])).runs);
+    expect(t.rows.map((r: { name: string }) => r.name)).toEqual(['tests: tests/a.test.ts']);
+  });
+
   it('counts a failure from an earlier attempt and a job that failed outside any step', async () => {
     const api = fakeApi({
       '/repos/o/r/actions/workflows/ci.yml/runs': { workflow_runs: [mk(1, 'success', '2026-11-26T10:00:00Z', { run_attempt: 2 }), mk(2, 'failure', '2026-11-27T10:00:00Z', { head_branch: 'g' })] },

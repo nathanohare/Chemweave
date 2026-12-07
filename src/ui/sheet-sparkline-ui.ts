@@ -85,7 +85,7 @@ export class SheetSparklines {
     // a column of cells just right of the data is the usual place
     const place = w.ref('Location Range', block ? absText({ r1: block.r1, c1: block.c2 + 1, r2: block.r2, c2: block.c2 + 1 }, null) : '');
     if (block) setTimeout(() => place.focus());
-    w.actions('OK', () => {
+    w.actions('Create', () => {
       const home = wb.sheetNamed(w.home ?? '') ?? s;
       const d = readRef(wb, data.value, home);
       if (!d) return 'The data range isn\'t a block of cells.';
@@ -259,7 +259,7 @@ export class SheetSparklines {
     w.bind(() => this.view.wb, wb, s);
     const data = w.ref('Data Range', absText(all, src !== s ? src.name : null));
     const place = w.ref('Location Range', absText(where, null));
-    w.actions('OK', () => {
+    w.actions('Apply', () => {
       const d = readRef(wb, data.value, s);
       const p = readRef(wb, place.value, s);
       if (!d || !p) return 'Give the data and the location as blocks of cells.';

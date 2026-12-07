@@ -7,7 +7,7 @@
 // into the app. Without that program this suite is skipped with a message (the Checks workflow's
 // unit tests skip it); the ChemDraw library check workflow builds it and runs this file.
 //
-// Each section of the CDXML sampler (tests/cdxml-sampler.ts) is checked three ways: as built (a
+// Each section of the CDXML sampler (scripts/samplers/cdxml-sampler.ts) is checked three ways: as built (a
 // file shaped like ChemDraw's own, for the CDX converter), as Chemweave saves it again after opening
 // it, and as Chemweave writes it fresh (a copy, or a new drawing). For each:
 //   - the library opens it, and knows every element and attribute name in it (else ChemDraw's
@@ -29,7 +29,7 @@
 // workflow) fails instead of skipping when it is missing.
 
 import { describe, it, expect, beforeAll } from 'vitest';
-import { samplerCdxml, sections } from './cdxml-sampler';
+import { samplerCdxml, sections } from '../scripts/samplers/cdxml-sampler';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';

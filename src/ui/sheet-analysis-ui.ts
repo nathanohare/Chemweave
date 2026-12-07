@@ -88,7 +88,7 @@ export class SheetAnalysis {
   /** A range box's cells (on the window's sheet unless it names another). */
   private cells(text: string, what: string): { sheet: Sheet; range: Range } | string {
     const home = this.view.wb?.sheetNamed(ToolWindow.open?.home ?? '') ?? this.view.sheet!;
-    if (!text.trim()) return `Give the ${what}.`;
+    if (!text.trim()) return `Enter the ${what}.`;
     const got = readRef(this.wb, text.trim().startsWith('=') ? text.trim() : `=${text.trim()}`, home);
     return got ?? `The ${what} "${text}" isn't a block of cells.`;
   }
@@ -108,7 +108,7 @@ export class SheetAnalysis {
 
   private numberOf(inp: HTMLInputElement, what: string, check?: (x: number) => boolean): number | string {
     const x = Number(inp.value.trim());
-    if (!inp.value.trim() || !Number.isFinite(x) || (check && !check(x))) return `${what}: give a number${check ? ' in range' : ''}.`;
+    if (!inp.value.trim() || !Number.isFinite(x) || (check && !check(x))) return `${what}: enter a number${check ? ' in range' : ''}.`;
     return x;
   }
 
@@ -126,7 +126,7 @@ export class SheetAnalysis {
     w.note('Analysis Tools');
     w.body.append(list);
     list.addEventListener('dblclick', () => w.form.requestSubmit());
-    w.actions('OK', () => {
+    w.actions('Open', () => {
       const t = list.value as Tool;
       this.lastTool = t;
       // the tool's own window takes this one's place
@@ -209,7 +209,7 @@ export class SheetAnalysis {
     const kl = w.num('K', 1, g);
     const small = w.check('Kth Smallest:', false, g);
     const ks = w.num('K', 1, g);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(inp.input.value, inp.byRows(), inp.labels.checked);
       if (typeof gs === 'string') return gs;
       const lv = conf.checked ? this.numberOf(level, 'Confidence level', (x) => x > 0 && x < 100) : undefined;
@@ -230,7 +230,7 @@ export class SheetAnalysis {
     const pareto = w.check('Pareto (sorted histogram)');
     const cum = w.check('Cumulative Percentage');
     const chart = w.check('Chart Output');
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(input.value, false, labels.checked);
       if (typeof gs === 'string') return gs;
       const data = gs.flatMap((x) => x.values).filter((v): v is number => v !== null);
@@ -262,7 +262,7 @@ export class SheetAnalysis {
     const std = w.check('Standardized Residuals', false, rg);
     const ng = w.group('Normal Probability');
     const normal = w.check('Normal Probability (the table for the plot)', false, ng);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const yc = this.cells(y.value, 'input Y range');
       if (typeof yc === 'string') return yc;
       const xc = this.cells(x.value, 'input X range');
@@ -292,7 +292,7 @@ export class SheetAnalysis {
     const inp = this.inputGroup(w);
     const a = this.alpha(w);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const al = this.numberOf(a, 'Alpha', (v) => v > 0 && v < 1);
       if (typeof al === 'string') return al;
       const gs = this.groups(inp.input.value, inp.byRows(), inp.labels.checked);
@@ -310,7 +310,7 @@ export class SheetAnalysis {
     const a = this.alpha(w, g);
     w.info('Select the column labels too (first row) and the sample labels (first column), as Excel does.');
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const al = this.numberOf(a, 'Alpha', (v) => v > 0 && v < 1);
       if (typeof al === 'string') return al;
       const p = this.numberOf(per, 'Rows per sample', (v) => v >= 2);
@@ -329,7 +329,7 @@ export class SheetAnalysis {
     const labels = w.check('Labels', false, g);
     const a = this.alpha(w, g);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const al = this.numberOf(a, 'Alpha', (v) => v > 0 && v < 1);
       if (typeof al === 'string') return al;
       const c = this.cells(input.value, 'input range');
@@ -353,7 +353,7 @@ export class SheetAnalysis {
     const w = this.window(t);
     const inp = this.inputGroup(w);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(inp.input.value, inp.byRows(), inp.labels.checked);
       if (typeof gs === 'string') return gs;
       return this.write(matrix(gs, t === 'Correlation' ? 'correlation' : 'covariance'), out(), t);
@@ -370,7 +370,7 @@ export class SheetAnalysis {
     const out = this.outputGroup(w, true);
     const chart = w.check('Chart Output');
     const errs = w.check('Standard Errors');
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const c = this.cells(input.value, 'input range');
       if (typeof c === 'string') return c;
       if (c.range.r1 !== c.range.r2 && c.range.c1 !== c.range.c2) return 'The input range must be one row or one column.';
@@ -378,7 +378,7 @@ export class SheetAnalysis {
       const R: Range = { ...c.range, r2: Math.min(c.range.r2, Math.max(c.range.r1, c.sheet.lastRow)), c2: Math.min(c.range.c2, Math.max(c.range.c1, c.sheet.lastCol)) };
       const target = out();
       if (typeof target === 'string') return target;
-      if (!('sheet' in target)) return 'Give the output range.';
+      if (!('sheet' in target)) return 'Enter the output range.';
       const p = this.numberOf(param, t === 'Moving Average' ? 'Interval' : 'Damping factor');
       if (typeof p === 'string') return p;
       // a reference to each input cell, as the output's formulas read them
@@ -413,7 +413,7 @@ export class SheetAnalysis {
     const labels = w.check('Labels', false, g);
     const a = this.alpha(w, g);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const al = this.numberOf(a, 'Alpha', (v) => v > 0 && v < 1);
       if (typeof al === 'string') return al;
       const g1 = this.groups(v1.value, false, labels.checked);
@@ -440,7 +440,7 @@ export class SheetAnalysis {
     const labels = w.check('Labels in First Row', false, g);
     const out = this.outputGroup(w);
     const inv = w.check('Inverse');
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const c = this.cells(input.value, 'input range');
       if (typeof c === 'string') return c;
       const vals = this.values(c).flat();
@@ -475,7 +475,7 @@ export class SheetAnalysis {
     };
     dist.addEventListener('change', params);
     params();
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const num = (k: string) => Number(fields[k]?.value);
       const d = dist.value;
       let spec: RandomDistribution;
@@ -492,7 +492,7 @@ export class SheetAnalysis {
         spec = { kind: 'discrete', values: rows.map((r) => Number(r[0])), probs: rows.map((r) => Number(r[1])) };
       }
       const sd = seed.value.trim() ? Number(seed.value) : undefined;
-      if (sd !== undefined && !Number.isFinite(sd)) return 'Random Seed: give a number, or leave it empty.';
+      if (sd !== undefined && !Number.isFinite(sd)) return 'Random Seed: enter a number, or leave it empty.';
       const vars = nv.value.trim() ? this.numberOf(nv, 'Number of Variables', (x) => Number.isInteger(x) && x >= 1) : 1;
       if (typeof vars === 'string') return vars;
       // (the count is not used by a patterned set, whose box is greyed)
@@ -507,7 +507,7 @@ export class SheetAnalysis {
     const w = this.window('Rank and Percentile');
     const inp = this.inputGroup(w);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(inp.input.value, inp.byRows(), inp.labels.checked);
       if (typeof gs === 'string') return gs;
       return this.write(rankPercentile(gs), out(), 'Rank and Percentile');
@@ -525,7 +525,7 @@ export class SheetAnalysis {
     const period = w.num('Period:', 2, mg);
     const count = w.num('Number of Samples:', 10, mg);
     const out = this.outputGroup(w);
-    w.actions('OK', () => {
+    w.actions('Run', () => {
       const gs = this.groups(input.value, false, labels.checked);
       if (typeof gs === 'string') return gs;
       const xs = gs.flatMap((x) => x.values).filter((v): v is number => v !== null);
@@ -553,7 +553,7 @@ export class SheetAnalysis {
       const R: Range = { r1: target.at.row, c1: target.at.col, r2: target.at.row + h - 1, c2: target.at.col + w - 1 };
       const busy = target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
-        return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Press Overwrite to write over the data in it.` })
+        return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
           .then((ok) => { if (!ok) return 'Choose another output range.'; go(); return null; });
       }
     }
@@ -644,7 +644,7 @@ export class SheetAnalysis {
     const set = w.ref('Set cell:', s.formulas.has(keyOf(this.view.sel.active.r, this.view.sel.active.c)) ? absText({ r1: this.view.sel.active.r, c1: this.view.sel.active.c, r2: this.view.sel.active.r, c2: this.view.sel.active.c }, null) : '');
     const to = w.num('To value:', '');
     const by = w.ref('By changing cell:', '');
-    w.actions('OK', () => {
+    w.actions('Solve', () => {
       const a = this.cells(set.value, 'set cell'), b = this.cells(by.value, 'changing cell');
       if (typeof a === 'string') return a;
       if (typeof b === 'string') return b;
@@ -656,7 +656,7 @@ export class SheetAnalysis {
       if (!sh.formulas.has(fk)) return 'Cell must contain a formula.';
       if (sh.formulas.has(ck)) return 'Cell must contain a value (the changing cell can\'t hold a formula).';
       const target = this.numberOf(to, 'To value');
-      if (typeof target === 'string') return 'Invalid value: give the number the formula should reach.';
+      if (typeof target === 'string') return 'Invalid value: enter the number the formula should reach.';
       const start = sh.values.get(ck);
       const x0 = typeof start === 'number' ? start : 0;
       const f = (x: number) => this.wb.whatIf([{ s: sh, key: ck, value: x }], () => { const v = sh.values.get(fk); return typeof v === 'number' ? v : NaN; });
@@ -680,7 +680,7 @@ export class SheetAnalysis {
         if (!preview.retract() && sh.cell(b.range.r1, b.range.c1)?.input === String(+res.x.toPrecision(15))) this.wb.edit('Goal Seek (canceled)', () => sh.setCell(b.range.r1, b.range.c1, { ...was }), { sheet: sh, sel: b.range });
         this.view.refresh();
       };
-      st.actions('OK', () => { kept = true; });
+      st.actions('Keep Solution', () => { kept = true; });
       setTimeout(() => st.show());
       return null;
     });
@@ -699,20 +699,20 @@ export class SheetAnalysis {
     w.info('Put the input values in the top row (row input cell) or left column (column input cell), and the formula in the other, or in the top-left corner for two input cells.');
     const row = w.ref('Row input cell:', '');
     const col = w.ref('Column input cell:', '');
-    w.actions('OK', () => {
+    w.actions('Apply', () => {
       const read = (inp: HTMLInputElement, what: string) => {
         if (!inp.value.trim()) return null;
         const c = this.cells(inp.value, what);
         if (typeof c === 'string') return c;
         if (c.sheet !== s) return 'Input cell reference is not valid: it must be on this sheet.';
-        if (c.range.r1 !== c.range.r2 || c.range.c1 !== c.range.c2) return 'Input cell reference is not valid: give one cell.';
+        if (c.range.r1 !== c.range.r2 || c.range.c1 !== c.range.c2) return 'Input cell reference is not valid: enter one cell.';
         if (s.formulas.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value, not a formula.';
         return `=${absText(c.range, null)}`;
       };
       const ri = read(row, 'row input cell'), ci = read(col, 'column input cell');
       if (ri && !ri.startsWith('=')) return ri;
       if (ci && !ci.startsWith('=')) return ci;
-      if (!ri && !ci) return 'Give a row input cell, a column input cell, or both.';
+      if (!ri && !ci) return 'Enter a row input cell, a column input cell, or both.';
       if (s.dataTables.some((t) => rangesOverlap(t.ref, ref))) return 'This block overlaps another data table.';
       if (!this.wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
       // on the sheet the window was opened on, whichever sheet is showing now
@@ -759,12 +759,12 @@ export class SheetAnalysis {
     conBtns.className = 'tool-row-buttons';
     const btn = (t: string, f: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', f); conBtns.append(b); return b; };
     const current = (): SolverModel['constraints'][number] | string => {
-      if (!lhs.value.trim()) return 'Give the constraint\'s cell reference.';
+      if (!lhs.value.trim()) return 'Enter the constraint\'s cell reference.';
       const r = rel.value as SolverRel;
       const L = this.cells(lhs.value, 'cell reference');
       if (typeof L === 'string') return L;
       if (r === 'int' || r === 'bin' || r === 'dif') return { lhs: `=${lhs.value.trim().replace(/^=/, '')}`, rel: r };
-      if (!rhs.value.trim()) return 'Give the constraint (a number, a cell or a formula).';
+      if (!rhs.value.trim()) return 'Enter the constraint (a number, a cell, or a formula).';
       return { lhs: `=${lhs.value.trim().replace(/^=/, '')}`, rel: r, rhs: `=${rhs.value.trim().replace(/^=/, '')}` };
     };
     btn('Add', () => { const c = current(); if (typeof c === 'string') { w.error(c); return; } w.error(null); constraints.push(c); fill(); lhs.value = ''; rhs.value = ''; lhs.focus(); });
@@ -803,7 +803,7 @@ export class SheetAnalysis {
     // Excel takes a Constraint Precision above 0 and below 1 (0 would ask for exact answers and run to Max Time)
     const precisionProblem = (): string | null => {
       const p = numberOr(precision.value, 1e-6);
-      return p > 0 && p < 1 ? null : 'Constraint Precision: give a number above 0 and below 1 (such as 0.000001).';
+      return p > 0 && p < 1 ? null : 'Constraint Precision: enter a number above 0 and below 1 (such as 0.000001).';
     };
     let solving = false;
     w.actions('Solve', async () => {
@@ -812,8 +812,8 @@ export class SheetAnalysis {
       const bad = precisionProblem();
       if (bad) return bad;
       const mm = model();
-      if (!mm.objective) return 'Give the objective cell.';
-      if (!mm.vars) return 'Give the variable cells.';
+      if (!mm.objective) return 'Enter the objective cell.';
+      if (!mm.vars) return 'Enter the variable cells.';
       solving = true;
       const go = w.d.querySelector<HTMLButtonElement>('button.primary');
       if (go) go.disabled = true;
@@ -895,7 +895,7 @@ export class SheetAnalysis {
       show(false);
       this.saveSolverModel(s, m);
     };
-    w.actions('OK', () => {
+    w.actions('Apply', () => {
       finished = true;
       const wantKeep = keep.get() === 'keep';
       // the report reads the values as they will stand, so it is made while the sheet shows them

@@ -96,12 +96,12 @@ export const arrowGaps: { start: number | null; end: number | null } = { start: 
 
 const shapeCentre = (s: Shape): Vec => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
 
-/** Is this shape a drawn lone pair? */
-export const isLonePair = (s: Shape | undefined): s is Shape => !!s && s.kind === 'symbol' && s.symbol === 'LonePair';
+/** Is this shape a drawn lone pair, as two dots or as a bar (Lone Pair Style)? */
+export const isLonePair = (s: Shape | undefined): s is Shape => !!s && s.kind === 'symbol' && (s.symbol === 'LonePair' || s.symbol === 'LonePairBar');
 
-/** Is this shape drawn electrons an arrow can start from: a lone pair, a radical's dot or a circled minus? */
+/** Is this shape drawn electrons an arrow can start from: a lone pair (dots or bar), a radical's dot or a circled minus? */
 export const isElectrons = (s: Shape | undefined): s is Shape =>
-  !!s && s.kind === 'symbol' && (s.symbol === 'LonePair' || s.symbol === 'Electron' || s.symbol === 'CircleMinus');
+  !!s && s.kind === 'symbol' && (s.symbol === 'LonePair' || s.symbol === 'LonePairBar' || s.symbol === 'Electron' || s.symbol === 'CircleMinus');
 
 /** Is this shape a symbol that sits on an atom (lone pair, radical dot, circled charge)? */
 export const isAtomSymbol = (s: Shape | undefined): s is Shape =>

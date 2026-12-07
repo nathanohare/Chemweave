@@ -6,10 +6,10 @@
 
 import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
-import { add, mul, sub, fromAngle, dist } from '../geom';
+import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowFrame, inFrame, interpretArrow, isStep, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
-import { labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
+import { arrowTextRefs, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { arrowMid, sweepThrough } from '../objects';
 import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
@@ -81,6 +81,8 @@ export interface NewArrow {
   tail: Vec; head: Vec; sweep: number; step?: StepRoles;
   /** A small arrow bringing a reagent into a cycle's step or taking a by-product out: the step's arrow (existing, or the index of one added). */
   small?: boolean;
+  /** Incoming cycle reagent arrow: meets the primary cycle arrow without an arrowhead. */
+  noHead?: boolean;
   reagentOf?: { arrow?: number; added?: number };
 }
 
@@ -137,6 +139,15 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const used = new Set<Item>();
   for (const s of side) for (const it of [...s.r, ...s.p, ...s.rp, ...s.pp, ...s.above, ...s.below, ...s.inside]) used.add(it);
   const labels = labelsOf(items, used, doc, bond);
+  // (a short caption outside the scheme that another arrow holds or reads as its text stays with
+  // that arrow: it isn't taken as a number of a structure here, nor moved with it)
+  if (!all && [...labels.values()].some((ls) => ls.some((l) => !inScope(l)))) {
+    const away = arrowTextRefs(items, doc, bond);
+    for (const [s, ls] of labels) {
+      const kept = ls.filter((l) => inScope(l) || !away.has(l.ref));
+      if (kept.length) labels.set(s, kept); else labels.delete(s);
+    }
+  }
   const labelled = new Set([...labels.values()].flat());
 
   const nodeOf = new Map<Item, number>();
@@ -381,6 +392,7 @@ class Layout {
       above: l.above.map((it) => it.ref), below: l.below.map((it) => it.ref),
       ...(l.plusses.length ? { plusses: l.plusses.map((it) => it.ref) } : {}),
       ...(l.inside.length ? { inside: l.inside.map((it) => it.ref) } : {}),
+      ...(l.arrow?.step?.reagentArrows !== undefined ? { reagentArrows: l.arrow.step.reagentArrows } : {}),
     };
   }
 
@@ -556,7 +568,8 @@ class Layout {
         const need = Math.max(2.8 * bond, ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * Math.max(width(it.box), height(it.box))));
         if (sign * (e - s) * R < need) { ok = false; break; }
         // and the step names inside need room clear of the middle (and of the catalyst's name there)
-        const inward = [...l.inside, ...(reagentArrows ? [] : l.below)].reduce((d, it) => d + 2 * radial(it, (s + e) / 2) + spacing(bond).stack, spacing(bond).conditions * 2);
+        const stepRA = l.arrow?.step?.reagentArrows ?? reagentArrows;
+        const inward = [...l.inside, ...(stepRA ? [] : l.below)].reduce((d, it) => d + 2 * radial(it, (s + e) / 2) + spacing(bond).stack, spacing(bond).conditions * 2);
         if (inward > spacing(bond).conditions * 2 && R - inward < middle + g) { ok = false; break; }
       }
       if (ok) break;
@@ -591,7 +604,8 @@ class Layout {
     const inward = L.map((l, k) => {
       const b = block(l, k);
       if (b) return sp.conditions * 2 + 0.8 * Math.hypot(b.w, b.h);
-      const d = [...l.inside, ...(reagentArrows && !crowd.has(k) ? [] : l.below)].reduce((x, it) => x + mean(it) + sp.stack, 0);
+      const stepRA = l.arrow?.step?.reagentArrows ?? reagentArrows;
+      const d = [...l.inside, ...(stepRA && !crowd.has(k) ? [] : l.below)].reduce((x, it) => x + mean(it) + sp.stack, 0);
       return d > 0 ? d + sp.conditions * 2 : 0;
     });
     const inwide = L.map((l, k) => block(l, k)?.w ?? 0);
@@ -675,22 +689,32 @@ class Layout {
     }
     // the step's name inside the circle, nearest the arc
     const inner = l.inside.length ? out(l.inside, amid, true) : spacing(bond).conditions * 2;
-    if (reagentArrows && !crowded) {
+    const stepRA = l.arrow?.step?.reagentArrows ?? reagentArrows;
+    if (stepRA && !crowded) {
       const dirA = Math.sign(e - s) || 1, span = Math.abs(e - s);
-      const d = 1.5 * bond, delta = Math.min(span * 0.3, (1.6 * bond) / R);
+      const d = 1.45 * bond;
+      const maxDelta = Math.acos(Math.min(1, (R + 0.35 * d) / (R + d)));
+      const delta = Math.min(span * 0.34, maxDelta, Math.max(0.28, (1.8 * bond) / R));
+      const both = l.above.length > 0 && l.below.length > 0;
       const pt = (a: number, r: number) => add(cen, fromAngle(a, r));
       const owner = l.arrow ? { arrow: l.arrow.id } : { added: this.plan.added.length - 1 };
       if (l.above.length) {
-        const touch = s + (e - s) * 0.38, far = touch - dirA * delta;
-        const tail = pt(far, R + d), head = pt(touch, R + 0.12 * bond);
-        this.plan.added.push({ tail, head, sweep: sweepThrough(tail, head, pt(touch - dirA * delta * 0.3, R + d * 0.7)), small: true, reagentOf: owner });
-        out(l.above, far, false, d + 0.3 * bond);
+        const touchIn = s + (e - s) * (both ? 0.45 : 0.5), far = touchIn - dirA * delta;
+        const tail = pt(far, R + d), head = pt(touchIn, R);
+        const tHatIn = fromAngle(touchIn + dirA * (Math.PI / 2), 1);
+        const chord = sub(head, tail);
+        const sweep = 2 * Math.atan2(cross(chord, tHatIn), dot(chord, tHatIn));
+        this.plan.added.push({ tail, head, sweep, small: true, noHead: true, reagentOf: owner });
+        out(l.above, far, false, d + 0.35 * bond);
       }
       if (l.below.length) {
-        const touch = s + (e - s) * 0.62, far = touch + dirA * delta;
-        const tail = pt(touch, R + 0.12 * bond), head = pt(far, R + d);
-        this.plan.added.push({ tail, head, sweep: sweepThrough(tail, head, pt(touch + dirA * delta * 0.3, R + d * 0.7)), small: true, reagentOf: owner });
-        out(l.below, far, false, d + 0.3 * bond);
+        const touchOut = s + (e - s) * (both ? 0.55 : 0.5), far = touchOut + dirA * delta;
+        const tail = pt(touchOut, R), head = pt(far, R + d);
+        const tHatOut = fromAngle(touchOut + dirA * (Math.PI / 2), 1);
+        const chord = sub(head, tail);
+        const sweep = 2 * Math.atan2(cross(tHatOut, chord), dot(tHatOut, chord));
+        this.plan.added.push({ tail, head, sweep, small: true, reagentOf: owner });
+        out(l.below, far, false, d + 0.35 * bond);
       }
     } else {
       out(l.above, amid, false);
@@ -849,7 +873,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       const small = a.small ? { headLength: lw * 7, headWidth: lw * 2 } : {};
       const owner = a.reagentOf?.arrow ?? (a.reagentOf?.added !== undefined ? ids[a.reagentOf.added] : undefined);
       const r = doc.addArrow({
-        ...DEFAULT_ARROW, ...look, ...small, ...(a.small ? { headStyle: 'full' as const, tailStyle: 'none' as const, line: 'solid' as const } : {}),
+        ...DEFAULT_ARROW, ...look, ...small, ...(a.small ? { headStyle: (a.noHead ? 'none' : 'full') as Arrow['headStyle'], tailStyle: 'none' as const, line: 'solid' as const } : {}),
         tail: a.tail, head: a.head, sweep: a.sweep, ...(a.step ? { step: a.step } : {}), ...(owner !== undefined ? { reagentFor: owner } : {}),
       });
       ids.push(r.id);

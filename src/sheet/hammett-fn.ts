@@ -32,7 +32,7 @@ export const HAMMETT_QUANTITIES: { what: HammettWhat; label: string; help: strin
 /** What is asked for, from the ways it may be written ("σ", "sigma_p", "σp"…); null when unknown. */
 export function hammettWhat(text: string): HammettWhat | null {
   const sign = /[+⁺]\s*$/.test(text) ? '+' : /[-−⁻]\s*$/.test(text) ? '-' : '';
-  const t = text.trim().replace(/σ/g, 's').replace(/[+⁺\-−⁻]\s*$/, '').replace(/[\s_-]/g, '').toLowerCase();
+  const t = text.trim().replace(/σ/g, 's').replace(/ₘ/g, 'm').replace(/ₚ/g, 'p').replace(/[+⁺\-−⁻]\s*$/, '').replace(/[\s_-]/g, '').toLowerCase();
   if (sign) return t === 's' || t === 'sp' || t === 'sigma' || t === 'sigmap' || t === 'para' ? (sign === '+' ? 'spPlus' : 'spMinus') : null;
   if (t === 's' || t === 'sigma') return 'sigma';
   if (t === 'sm' || t === 'sigmam' || t === 'meta') return 'sm';
@@ -45,7 +45,7 @@ export function hammettWhat(text: string): HammettWhat | null {
 
 /** Ortho groups get σp (rather than no value) when the fourth argument says so: "sp", "σp" or "ortho=sp". */
 export function orthoAsPara(text: string): boolean {
-  const t = text.trim().replace(/σ/g, 's').replace(/^ortho\s*=\s*/i, '').replace(/[\s_-]/g, '').toLowerCase();
+  const t = text.trim().replace(/σ/g, 's').replace(/ₘ/g, 'm').replace(/ₚ/g, 'p').replace(/^ortho\s*=\s*/i, '').replace(/[\s_-]/g, '').toLowerCase();
   return t === 'sp' || t === 'sigmap' || t === 'para';
 }
 

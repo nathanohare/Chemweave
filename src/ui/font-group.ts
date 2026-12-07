@@ -12,7 +12,7 @@
 // and color), so the other controls are greyed there with that reason (SI_FONT_REASON).
 
 /** Why the SI tab's font, size, strikethrough and color controls are greyed. */
-export const SI_FONT_REASON = 'Text on the SI page takes its font, size and color from the journal style (Project Settings ▸ Output). To change them for some words, select them in the Live Preview.';
+export const SI_FONT_REASON = 'Text on the SI page takes its font, size, and color from the journal style (Project Settings ▸ Output). To change them for specific text, select it in the Live Preview.';
 /** The SI Font group controls SI text cannot hold. */
 export const SI_FONT_OFF: readonly string[] = ['font', 'size', 'grow', 'shrink', 'strike', 'color', 'small-caps', 'highlight'];
 
@@ -78,7 +78,7 @@ const MODES: Record<FontMode, ModeFont> = {
       size: { attr: 'id', value: 'doc-size' },
       grow: { attr: 'data-doc', value: 'font-bigger' },
       shrink: { attr: 'data-doc', value: 'font-smaller' },
-      clear: { attr: 'data-doc', value: 'clear-formatting', tip: 'Clear All Formatting: the selected text goes back to plain text, and in the body its paragraphs to Normal (links, comments and formulas stay)' },
+      clear: { attr: 'data-doc', value: 'clear-formatting', tip: 'Clear All Formatting: resets selected text to plain text and body paragraphs to Normal (links, comments, and formulas are preserved)' },
       bold: { attr: 'data-doc', value: 'doc-bold' },
       italic: { attr: 'data-doc', value: 'doc-italic' },
       underline: { attr: 'data-doc', value: 'doc-underline' },
@@ -163,11 +163,11 @@ const MODES: Record<FontMode, ModeFont> = {
     },
     extra: [
       '',
-      '<button class="rb-sq" data-si-fmt="small-caps" aria-label="Small Caps" title="Small Caps: lower-case letters as smaller capitals (the words selected in the Live Preview)">A<small>BC</small></button>'
-      + '<button class="rb-sq rb-hl" data-si-fmt="highlight" title="Highlight: a yellow background behind the words selected in the Live Preview (click again to remove it)" aria-label="Highlight"><span class="hl-ab">ab</span></button>'
+      '<button class="rb-sq" data-si-fmt="small-caps" aria-label="Small Caps" title="Small Caps: lowercase letters as smaller capitals (selected text in the Live Preview)">A<small>BC</small></button>'
+      + '<button class="rb-sq rb-hl" data-si-fmt="highlight" title="Highlight: a yellow background behind the selected text in the Live Preview (click again to remove it)" aria-label="Highlight"><span class="hl-ab">ab</span></button>'
       + '<button class="rb-sq" data-si="symbol" title="Symbol: type °, Å, ±, Greek letters, arrows… where you are typing" aria-label="Symbol">Ω</button>',
     ],
-    launcher: { attr: 'data-si-font', value: 'settings', tip: 'Font settings for the words selected in the Live Preview: Change Case, All Caps, character spacing and kerning. On the SI page: Project Settings ▸ Output, where the journal style sets the font and size of SI text' },
+    launcher: { attr: 'data-si-font', value: 'settings', tip: 'Font settings for the selected text in the Live Preview: Change Case, All Caps, character spacing, and kerning. On the SI page: Project Settings ▸ Output, where the journal style sets the font and size of SI text' },
   },
 };
 

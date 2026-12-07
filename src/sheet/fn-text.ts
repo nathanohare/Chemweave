@@ -111,7 +111,7 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
       if (omitted(args, 3)) return s.split(from).join(to);
       const k = numArg(args, 3);
       if (isError(k)) return k;
-      if (k < 1) return ERR.value('Which one must be 1 or more');
+      if (k < 1) return ERR.value('Instance number must be 1 or greater');
       let i = -1;
       for (let n = 0; n < Math.trunc(k); n++) {
         i = s.indexOf(from, i + (n ? from.length : 1));

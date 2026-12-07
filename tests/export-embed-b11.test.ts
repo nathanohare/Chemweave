@@ -158,7 +158,8 @@ describe('the editable drawing keeps hidden things, the picture does not', () =>
     expect(job).toContain('svgWithDrawing(pic.svg, shownCdxml, box)');
     expect(job).toContain('[TAG.cdxml]: cdxml');
     expect(main).toContain("writeCdxml(drawing, { name: 'picture.cdxml'");
-    expect(main).toContain('cdxmlToCdx(writeCdxml(structureDoc(contents, style), {');
+    // (the app's Word options are built in src/io/office-options.ts, shared with the command line)
+    expect(readFileSync(join(__dirname, '..', 'src/io/office-options.ts'), 'utf8')).toContain('cdxmlToCdx(writeCdxml(structureDoc(contents, style), {');
   });
 });
 

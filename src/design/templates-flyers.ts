@@ -326,7 +326,7 @@ function position(): DesignTemplate {
       words(40, 174, 532, 26, 'The group', 18, { bold: true, ink: th.dark, align: 'left' }),
       words(40, 202, 532, 60, 'Two lines on the group: what it works on, where, and who leads it.', 13, { align: 'left', valign: 'top' }),
       words(40, 268, 532, 26, 'The project', 18, { bold: true, ink: th.dark, align: 'left' }),
-      words(40, 296, 330, 110, 'Three or four lines on the project and what the person will do day to day.', 13, { align: 'left', valign: 'top' }),
+      words(40, 296, 330, 110, 'Three or four lines on the project and day-to-day responsibilities.', 13, { align: 'left', valign: 'top' }),
       spot(392, 274, 180, 132, 'A scheme or picture', 11),
       words(40, 420, 532, 26, 'You have', 18, { bold: true, ink: th.dark, align: 'left' }),
       words(40, 448, 532, 110, '• A PhD in chemistry or a related field\n• Experience with air-free synthesis and NMR\n• Good written and spoken English', 13, { align: 'left', valign: 'top' }),
@@ -362,7 +362,7 @@ function cleanup(): DesignTemplate {
   const tasks = ['Empty the waste containers', 'Clean the fume hoods', 'Throw out old samples', 'Wipe the benches and balances', 'Restock gloves and pipettes', 'Check the solvent stills'];
   return {
     id: 'flyer-cleanup', name: 'Lab cleanup day', category: 'flyer', sizeId: 'letter',
-    blurb: 'A cleanup day: when, a checklist of jobs, and pizza afterwards.',
+    blurb: 'A cleanup day: when, a checklist of tasks, and pizza afterward.',
     boxes: [
       band(0, 0, W, 170, th.dark, { name: 'Header' }),
       icon('broom', 40, 30, 110, '#ffffff'),
@@ -376,7 +376,7 @@ function cleanup(): DesignTemplate {
       }),
       band(400, 400, 172, 190, th.soft),
       icon('pizza', 446, 420, 80, th.accent),
-      words(400, 508, 172, 70, 'Pizza for everyone afterwards!', 16, { bold: true, ink: th.dark }),
+      words(400, 508, 172, 70, 'Pizza for everyone afterward!', 16, { bold: true, ink: th.dark }),
       words(40, 680, 532, 60, 'Sign up for a job on the sheet by the door. Wear your lab coat and goggles.', 14, { ink: '#404040' }),
     ],
     links: [],

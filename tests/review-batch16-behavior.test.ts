@@ -108,7 +108,7 @@ describe('F1072: the active cell is not tinted in a multi-cell selection', () =>
 
 describe('F1021: how to drill into a chart is behind an "i", not a line of its own', () => {
   it('has the treemap and decomposition tree tips on their row labels', () => {
-    for (const [kind, words] of [['treemap', 'drill into it'], ['decomp', 'split it by the next level']] as const) {
+    for (const [kind, words] of [['treemap', 'drill down'], ['decomp', 'split it by the next level']] as const) {
       const box = newChartBox(kind);
       const chart = box.chart;
       const wb = new Workbook(['Sheet1']);

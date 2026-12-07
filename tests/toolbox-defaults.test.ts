@@ -15,7 +15,7 @@ describe('the toolboxes as they come', () => {
       expect(g.lines ?? [], id).toEqual([]);
       expect(new Set(items).size, id).toBe(items.length);
     }
-    // My Toolbox too
+    // Custom Toolbox too
     const mine = defaultToolboxes().custom;
     expect(listToGrid(mine, BOX_COLS.custom).cells.every(Boolean)).toBe(true);
   });

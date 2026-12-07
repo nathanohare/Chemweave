@@ -122,7 +122,7 @@ export class SheetPage {
     if (add && list === now) { this.host.flash(`${rangeName(block)} is in the print area already.`); return; }
     this.set(add ? 'Add to print area' : 'Set print area', { printArea: list });
     this.view.showPageBreaks = true;
-    this.host.flash(`Print area: ${list.map(rangeName).join(', ')}. ${list.length > 1 ? 'Each block prints on pages of its own.' : 'Only these cells print.'}`, 5000);
+    this.host.flash(`Print area: ${list.map(rangeName).join(', ')}. ${list.length > 1 ? 'Each range prints on its own pages.' : 'Only these cells will print.'}`, 5000);
   }
 
   breaksMenu(x: number, y: number): void {
@@ -147,7 +147,7 @@ export class SheetPage {
     const ps = this.setup;
     this.set('Insert page break', { rowBreaks: row ? toggleBreak(ps?.rowBreaks, row, true) : ps?.rowBreaks, colBreaks: col ? toggleBreak(ps?.colBreaks, col, true) : ps?.colBreaks });
     this.view.showPageBreaks = true;
-    if (ps?.fit) this.host.flash('Fit to pages is on, which ignores page breaks put in by hand (as Excel does). Set Width and Height to Automatic to use them.', 7000);
+    if (ps?.fit) this.host.flash('Fit to Pages is on, which ignores manual page breaks (as in Excel). Set Width and Height to Automatic to use them.', 7000);
   }
 
   removeBreak(): void {
@@ -212,7 +212,7 @@ export class SheetPage {
       { name: 'orientation', label: 'Orientation', value: ps.orientation ?? 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }] },
       { name: 'scaling', label: 'Scaling', value: ps.fit ? 'fit' : 'scale', options: [{ value: 'scale', label: 'Adjust to a percentage' }, { value: 'fit', label: 'Fit to pages' }] },
       { name: 'scale', label: 'Adjust to', value: String(ps.scale ?? 100), type: 'number', unit: '% of normal size' },
-      { name: 'wide', label: 'Fit to: pages wide', value: String(ps.fit?.wide ?? 1), type: 'number', help: '0 leaves it as many as it takes.' },
+      { name: 'wide', label: 'Fit to: pages wide', value: String(ps.fit?.wide ?? 1), type: 'number', help: '0 uses as many pages as needed.' },
       { name: 'tall', label: 'Fit to: pages tall', value: String(ps.fit?.tall ?? 0), type: 'number' },
       { name: 'firstPage', label: 'First page number', value: ps.firstPage ? String(ps.firstPage) : '', type: 'number', placeholder: 'Auto (1)' },
       { name: 'top', label: 'Top margin', value: String(m.top), type: 'number', unit: 'in' },
@@ -223,7 +223,7 @@ export class SheetPage {
       { name: 'footer', label: 'Footer (from the bottom)', value: String(m.footer), type: 'number', unit: 'in' },
       { name: 'centerH', label: 'Center on page horizontally', value: String(!!ps.centerH), type: 'checkbox' },
       { name: 'centerV', label: 'Center on page vertically', value: String(!!ps.centerV), type: 'checkbox' },
-      { name: 'area', label: 'Print area', value: (ps.printArea ?? []).map(rangeName).join(','), placeholder: 'Everything in use', help: 'Blocks such as A1:F40; several, split by commas, print on pages of their own.' },
+      { name: 'area', label: 'Print area', value: (ps.printArea ?? []).map(rangeName).join(','), placeholder: 'Everything in use', help: 'Ranges such as A1:F40; multiple ranges separated by commas print on separate pages.' },
       { name: 'rows', label: 'Rows to repeat at top', value: rowsText(ps.titleRows), placeholder: '$1:$1' },
       { name: 'cols', label: 'Columns to repeat at left', value: colsText(ps.titleCols), placeholder: '$A:$A' },
       { name: 'gridlines', label: 'Print gridlines', value: String(!!ps.gridlines), type: 'checkbox' },
@@ -232,7 +232,7 @@ export class SheetPage {
     ];
     // Custom Margins… opens with the margins first
     if (focus === 'margins') fields.sort((a, b) => Number(!/margin|header|footer|center/.test(a.name + a.label.toLowerCase())) - Number(!/margin|header|footer|center/.test(b.name + b.label.toLowerCase())));
-    const got = await ask('Page Setup', fields, { ok: 'OK', note: 'Saved with the sheet in .xlsx files, as Excel\'s own page setup. Headers and footers are in File ▸ Print ▸ Header and Footer.' });
+    const got = await ask('Page Setup', fields, { ok: 'Apply', note: 'Saved with the sheet in .xlsx files, as Excel\'s own page setup. Headers and footers are in File ▸ Print ▸ Header and Footer.' });
     if (!got) return;
     const num = (k: string, d: number, lo: number, hi: number) => { const x = Number(got[k]); return Number.isFinite(x) && got[k].trim() !== '' ? Math.min(hi, Math.max(lo, x)) : d; };
     const area = got.area.trim() ? readRanges(got.area) : [];
@@ -274,7 +274,7 @@ export class SheetPage {
       { name: 'first', label: 'Different first page', value: String(!!ps.differentFirst), type: 'checkbox' },
       ...part('fh', 'First page header', ps.firstHeader),
       ...part('ff', 'First page footer', ps.firstFooter),
-    ], { ok: 'OK', note: 'Type &[Page] for the page number, &[Pages] for the number of pages, &[Date], &[Time], &[File] for the file\'s name and &[Tab] for the sheet\'s. Saved as Excel\'s own header and footer.' });
+    ], { ok: 'Apply', note: 'Type &[Page] for the page number, &[Pages] for the number of pages, &[Date], &[Time], &[File] for the file\'s name and &[Tab] for the sheet\'s. Saved as Excel\'s own header and footer.' });
     if (!got) return;
     const read = (prefix: string): HeaderFooter | undefined => {
       const h: HeaderFooter = {};

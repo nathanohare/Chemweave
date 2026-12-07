@@ -108,8 +108,9 @@ describe('the Trash', () => {
     const [entry] = await listTrash(p);
     expect(entry.info).toMatchObject({ kind: 'figure', object_id: 'f-1', align: 'right', caption: 'The **plot**.', label: 'Figure A' });
     expect(await restoreFromTrash(p, entry.id)).toBe('Restored the figure at the end of “Reaction Optimization”.');
-    expect(await p.readSectionText(s)).toBe('Text.\n!align{right} !figure{f-1} The **plot**.');
-    expect((s.data.figures as Json)['f-1']).toMatchObject({ file: 'images/plot.png', label: 'Figure A' });
+    // (the caption is kept by the figure now, its line in the text only its place: object-captions.ts)
+    expect(await p.readSectionText(s)).toBe('Text.\n!align{right} !figure{f-1}');
+    expect((s.data.figures as Json)['f-1']).toMatchObject({ file: 'images/plot.png', label: 'Figure A', caption: 'The **plot**.' });
     expect(await p.readSectionFile(s, 'images/plot.png')).toEqual(new Uint8Array([1, 2, 3]));
   });
 
@@ -127,9 +128,9 @@ describe('the Trash', () => {
       ['scheme_file', 'paper.png'],
     ]);
     expect(list[2]).toMatchObject({ deletedAt: '2026-11-01T12:00:00', deletedBy: 'Robin' });
-    await expect(restoreFromTrash(p, list[2].id)).rejects.toThrow(/can't be put back here/);
-    await expect(restoreFromTrash(p, list[1].id)).rejects.toThrow(/can't tell where/);
-    await expect(restoreFromTrash(p, list[0].id)).rejects.toThrow(/damaged/);
+    await expect(restoreFromTrash(p, list[2].id)).rejects.toThrow(/cannot be restored here/);
+    await expect(restoreFromTrash(p, list[1].id)).rejects.toThrow(/cannot determine where/);
+    await expect(restoreFromTrash(p, list[0].id)).rejects.toThrow(/corrupted/);
     expect(f.files.has('project.json')).toBe(true);
     await deleteFromTrash(p, list[1].id);
     expect((await listTrash(p)).length).toBe(2);

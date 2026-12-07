@@ -1924,9 +1924,17 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
       roles.inside = inside;
       roles.below = roles.below.filter((x) => !inside.includes(x));
     }
-    // roles chosen by hand (G1-15)
+    // roles chosen by hand (G1-15) and per-step cycle reagent-arrow override
     const own = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STEP_TAG)?.getAttribute('Value');
-    try { if (own && JSON.parse(own).manual === true) roles.manual = true; } catch { /* not ours to read */ }
+    try {
+      if (own) {
+        const parsed = JSON.parse(own);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.manual === true) roles.manual = true;
+          if (typeof parsed.reagentArrows === 'boolean') roles.reagentArrows = parsed.reagentArrows;
+        }
+      }
+    } catch { /* not ours to read */ }
     r.step = roles;
   }
   // ChemDraw's atom-atom map (pairs of a reactant atom and its product atom): the atoms of each

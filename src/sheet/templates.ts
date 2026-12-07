@@ -265,8 +265,8 @@ function stockSolution(): Workbook {
       ['Compound', ''],
       ['Structure or MW', ''],
       ['MW (g/mol)', '=IF(B3="","",IF(ISNUMBER(B3),B3,MW(B3)))', '0.00'],
-      ['Concentration wanted (M)', '0.1'],
-      ['Volume wanted (mL)', '10'],
+      ['Target concentration (M)', '0.1'],
+      ['Target volume (mL)', '10'],
       ['Mass to weigh (mg)', '=IF(B4="","",B4*B5*B6)', '0.0'],
     ]);
     sh.setInput(8, 0, 'From a neat liquid');
@@ -281,9 +281,9 @@ function stockSolution(): Workbook {
     sh.setInput(13, 0, 'Diluting a stock');
     labelled(sh, 14, [
       ['Stock concentration (M)', ''],
-      ['Concentration wanted (M)', ''],
+      ['Target concentration (M)', ''],
       ['Final volume (mL)', ''],
-      ['Stock to take (mL)', '=IF(OR(B15="",B15=0,B16="",B17=""),"",B16*B17/B15)', '0.000'],
+      ['Stock volume needed (mL)', '=IF(OR(B15="",B15=0,B16="",B17=""),"",B16*B17/B15)', '0.000'],
       ['Solvent to add (mL)', '=IF(B18="","",B17-B18)', '0.000'],
     ]);
     for (const r of [0, 8, 13]) sh.patchStyle({ r1: r, c1: 0, r2: r, c2: 1 }, { bold: true, size: 12, borders: { bottom: { style: 'thin' } } });
@@ -387,7 +387,7 @@ function nmrYield(): Workbook {
     }
     sh.patchStyle({ r1: 8, c1: 4, r2: 27, c2: 4 }, { numFmt: '0.0000' });
     sh.patchStyle({ r1: 8, c1: 5, r2: 27, c2: 5 }, { numFmt: '0', bold: true });
-    sh.setInput(29, 0, 'Set the relaxation delay to at least 5 × T1 of the slowest signal, so the integrals are quantitative.');
+    sh.setInput(29, 0, 'Set the relaxation delay to at least 5 × T₁ of the slowest signal, so the integrals are quantitative.');
     sh.patchStyle({ r1: 29, c1: 0, r2: 29, c2: 0 }, { italic: true, color: '#595959' });
   });
   return wb;
@@ -416,7 +416,7 @@ function titration(): Workbook {
     sh.patchStyle({ r1: 7, c1: 4, r2: 11, c2: 4 }, { numFmt: '0.000' });
     labelled(sh, 13, [
       ['Average molarity (M)', '=IF(COUNT(E8:E12)=0,"",AVERAGE(E8:E12))', '0.000'],
-      ['Spread (standard deviation)', '=IF(COUNT(E8:E12)<2,"",STDEV(E8:E12))', '0.000'],
+      ['Standard deviation (M)', '=IF(COUNT(E8:E12)<2,"",STDEV(E8:E12))', '0.000'],
     ]);
     sh.patchStyle({ r1: 13, c1: 1, r2: 13, c2: 1 }, { bold: true, fill: '#e2efda' });
   });

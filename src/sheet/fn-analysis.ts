@@ -57,7 +57,7 @@ const F_INV_RT: FnDef = {
     if (isError(n)) return n;
     const d = dfs(n);
     if (isError(d)) return d;
-    if (n[0] <= 0 || n[0] > 1) return ERR.num('The chance must be above 0, and at most 1');
+    if (n[0] <= 0 || n[0] > 1) return ERR.num('Probability must be greater than 0 and at most 1');
     return n[0] === 1 ? 0 : fInvTail(n[0], d[0], d[1]);
   },
 };
@@ -168,7 +168,7 @@ export const ANALYSIS_FUNCTIONS: Record<string, FnDef> = {
       if (isError(n)) return n;
       const d = dfs(n);
       if (isError(d)) return d;
-      if (n[0] < 0 || n[0] >= 1) return ERR.num('The chance must be at least 0, and below 1');
+      if (n[0] < 0 || n[0] >= 1) return ERR.num('Probability must be at least 0 and less than 1');
       if (n[0] === 0) return 0;
       // (a small chance from the other tail of the reversed ratio, which 1 − p can't give: it is 1 below 1e-16)
       return n[0] < 0.5 ? 1 / fInvTail(n[0], d[1], d[0]) : fInvTail(1 - n[0], d[0], d[1]);

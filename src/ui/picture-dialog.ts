@@ -190,12 +190,12 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     const bgOn = document.createElement('input');
     bgOn.type = 'checkbox';
     bgOn.checked = !!fx.bg;
-    addInfo(row(grid, 'Remove Background', bgOn).querySelector('span'), 'What joins the edges in color goes.');
-    const tol = slider((fx.bg?.tol ?? BG_TOL) * 100, 1, 60, (v) => { if (fx.bg) fx.bg = { ...fx.bg, tol: v / 100 }; draw(); }, 'How near in color to the background a part must be to go: raise it if background is left, lower it if the subject loses parts');
-    const tolRow = row(grid, 'How near counts', tol);
-    const keepBtn = button('Mark Areas to Keep', 'Click parts of the preview that should stay', () => { clickDoes = clickDoes === 'keep' ? 'none' : 'keep'; show(); });
-    const dropBtn = button('Mark Areas to Remove', 'Click parts of the preview that should go', () => { clickDoes = clickDoes === 'drop' ? 'none' : 'drop'; show(); });
-    const clearMarks = button('Clear Marks', 'Take off the marks', () => { if (fx.bg) fx.bg = { ...(fx.bg.tol !== undefined ? { tol: fx.bg.tol } : {}) }; show(); draw(); });
+    addInfo(row(grid, 'Remove Background', bgOn).querySelector('span'), 'Removes background regions matching the edge color.');
+    const tol = slider((fx.bg?.tol ?? BG_TOL) * 100, 1, 60, (v) => { if (fx.bg) fx.bg = { ...fx.bg, tol: v / 100 }; draw(); }, 'Color similarity threshold for background removal: increase if background remains, decrease if parts of the subject are removed');
+    const tolRow = row(grid, 'Tolerance', tol);
+    const keepBtn = button('Mark Areas to Keep', 'Click areas in the preview to preserve', () => { clickDoes = clickDoes === 'keep' ? 'none' : 'keep'; show(); });
+    const dropBtn = button('Mark Areas to Remove', 'Click areas in the preview to remove', () => { clickDoes = clickDoes === 'drop' ? 'none' : 'drop'; show(); });
+    const clearMarks = button('Clear Marks', 'Remove all keep and remove marks', () => { if (fx.bg) fx.bg = { ...(fx.bg.tol !== undefined ? { tol: fx.bg.tol } : {}) }; show(); draw(); });
     const marksRow = row(grid, 'Marks', keepBtn, dropBtn, clearMarks);
     bgOn.addEventListener('change', () => {
       fx.bg = bgOn.checked ? { ...(Number(tol.querySelector('input')!.value) / 100 !== BG_TOL ? { tol: Number(tol.querySelector('input')!.value) / 100 } : {}) } : undefined;

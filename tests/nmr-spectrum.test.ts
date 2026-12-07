@@ -78,7 +78,7 @@ describe('multiplicities in SI text', () => {
     const g = { atoms: [{ el: 'C', q: 0, iso: 0, legacy: null, cip: null, tag: null, arom: false, xh: 0, h: 3, rad: 0, deg: 0 }, { el: 'C', q: 0, iso: 0, legacy: null, cip: null, tag: null, arom: false, xh: 0, h: 2, rad: 0, deg: 0 }], bonds: [{ u: 0, v: 1, o: 1, ez: null, ring: false }] };
     const rows = nmrRows(g, [{ atom: 0, c13: hit(15), h1: hit(1.2), hCount: 3 }, { atom: 1, c13: hit(60), h1: hit(4.1), hCount: 2 }]);
     rows[0].mult = 't'; rows[0].j = [7.1]; rows[1].mult = 'q'; rows[1].j = [7.1];
-    expect(siText(rows, 'CDCl3')).toBe('1H NMR (400 MHz, CDCl3) δ 4.10 (q, J = 7.1 Hz, 2H), 1.20 (t, J = 7.1 Hz, 3H); 13C NMR (101 MHz, CDCl3) δ 60.0, 15.0.');
+    expect(siText(rows, 'CDCl3')).toBe('¹H NMR (400 MHz, CDCl₃) δ 4.10 (q, J = 7.1 Hz, 2H), 1.20 (t, J = 7.1 Hz, 3H); ¹³C NMR (101 MHz, CDCl₃) δ 60.0, 15.0.');
   });
 });
 

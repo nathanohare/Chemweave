@@ -5,7 +5,7 @@
 // (src/cli/ops.ts) and the app (opening a molfile or SD file, pasting one, Batch Convert, a
 // molfile typed into a structure cell) do the same.
 
-import { joinV3000 } from '../chem/engine-guard';
+import { joinV3000, v2000Lines } from '../chem/engine-guard';
 
 /** The atoms' z values and whether the bonds carry wedges, as a molfile gives them. */
 function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean } {
@@ -28,11 +28,11 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
       if (part === 'BOND' && (/\bCFG=[13]\b/.test(l) || (/\bCFG=2\b/.test(l) && f[3] === '1'))) wedged = true;
     }
   } else {
-    // (the counts are whole numbers in three columns, and there can't be more rows than lines)
-    const count = (t: string | undefined) => (/^\s*\d+\s*$/.test(t ?? '') ? Number(t) : 0);
-    const na = Math.min(count(lines[3]?.slice(0, 3)), lines.length), nb = Math.min(count(lines[3]?.slice(3, 6)), lines.length);
-    for (let i = 0; i < na; i++) zs.push(Number(lines[4 + i]?.slice(20, 30)));
-    for (let i = 0; i < nb; i++) if (/^[146]$/.test((lines[4 + na + i] ?? '').slice(9, 12).trim())) wedged = true;
+    // (require a whole decimal atom count and read only the atom and bond lines the file has)
+    const whole = /^\s*\d+\s*$/.test(lines[3]?.slice(0, 3) ?? '');
+    const table = (whole ? v2000Lines(lines) : null) ?? { atoms: [], bonds: [] };
+    for (const l of table.atoms) zs.push(Number(l.slice(20, 30)));
+    for (const l of table.bonds) if (/^[146]$/.test(l.slice(9, 12).trim())) wedged = true;
   }
   return { header3D, zs: zs.filter(Number.isFinite), wedged };
 }
@@ -153,10 +153,12 @@ export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (mo
 
 /**
  * Each molfile laid out flat where it is 3-D, one at a time (as in flattenFile), with
- * `progress(done, total)` after each 3-D one. A flat molfile makes no trip to the engine.
+ * `progress(done, total)` after each 3-D one. A flat molfile makes no trip to the engine, nor does
+ * one that `wanted` turns away (a record already found unreadable).
  */
-export async function flattenEach(molblocks: string[], flatten: (molblock: string) => Promise<Flattened>, progress?: (done: number, total: number) => void): Promise<Flattened[]> {
-  const threeD = molblocks.map((mb) => is3D(mb));
+export async function flattenEach(molblocks: string[], flatten: (molblock: string) => Promise<Flattened>, progress?: (done: number, total: number) => void, wanted?: (i: number) => boolean): Promise<Flattened[]> {
+  // (a record not `wanted`, one already turned away, is passed through as it is and not counted)
+  const threeD = molblocks.map((mb, i) => (!wanted || wanted(i)) && is3D(mb));
   const total = threeD.filter(Boolean).length;
   const out: Flattened[] = [];
   let done = 0;
