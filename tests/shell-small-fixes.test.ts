@@ -91,12 +91,16 @@ describe('losing nothing across an await', () => {
     expect(a).toContain('const stale = () =>');
     // (the repeat loop now lives in withUnits, which runAnalysis gives its stale test)
     expect(a).toContain('await withUnits(exports[i], res.results[i], stale)');
-    // (withUnits weighs the units with weighLeftUnits, shared with the command line, giving it the
-    // stale test, and stops when it says the run went stale)
+    // (withUnits counts with withLeftUnits, which weighs the units with weighLeftUnits, shared with
+    // the command line, giving it the stale test, and stops when it says the run went stale)
     const u = fn('async function withUnits(');
-    expect(u).toContain('await weighLeftUnits(doc, ex, ex.left,');
-    expect(u).toMatch(/await weighLeftUnits\(.*, stale\);/);
-    expect(u).toContain('if (!weighed) return null;');
+    expect(u).toMatch(/return withLeftUnits\(doc, .*, stale\);/);
+    const panel = readFileSync(join(__dirname, '..', 'src/ui/analysis-panel.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const lAt = panel.indexOf('export async function withLeftUnits(');
+    expect(lAt).toBeGreaterThan(-1);
+    const l = panel.slice(lAt, panel.indexOf('\n}\n', lAt) + 2);
+    expect(l).toMatch(/await weighLeftUnits\(doc, ex, ex\.left, fragments, stale\);/);
+    expect(l).toContain('if (!weighed) return null;');
     const polymer = readFileSync(join(__dirname, '..', 'src/chem/polymer.ts'), 'utf8').replace(/\r\n/g, '\n');
     const wAt = polymer.indexOf('export async function weighLeftUnits(');
     expect(wAt).toBeGreaterThan(-1);

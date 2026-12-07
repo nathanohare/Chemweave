@@ -12,7 +12,7 @@ import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
-import { repeatGroups, expandNumbered, weighLeftUnits, REPEAT_COUNT_MAX } from '../chem/polymer';
+import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
 import { writePdf } from '../io/pdf';
@@ -559,17 +559,10 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const [r0] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r0 || r0.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r0?.error ?? 'Could not read this structure.' }); continue; }
     if (left.length) {
-      const fail = (why: string) => out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: `This structure has a numbered repeat group ${why}, so its formula, mass and SMILES aren't given.` });
-      // (a count past the cap would give a formula such as C2e+25, or Infinity)
-      const huge = left.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
-      if (huge) { fail(`labeled ${huge.text.trim().length > 12 ? `${huge.text.trim().slice(0, 12)}…` : huge.text.trim()}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`); continue; }
-      // a group left inside a group that was drawn out is in each copy of it, not once: weighing
-      // it once would give the wrong formula (a group drawn out inside one left is weighed with
-      // its copies, so that one is right)
-      const drawn = x ? groups.filter((g) => g.count !== null && g.count !== 1 && !x.left.includes(g) && g.inner.some((id) => ids.has(id))) : [];
-      if (left.some((g) => drawn.some((h) => g.inner.some((id) => h.inner.includes(id)) && !h.inner.every((id) => g.inner.includes(id))))) { fail('inside or overlapping another one that is drawn out'); continue; }
-      // (the engine read the structure but couldn't give its element counts: one unit's numbers would be all there is)
-      if (!r0.props) { fail('and its element counts couldn\'t be calculated'); continue; }
+      // (a count too big, a group inside or across another that is repeated, or no element counts
+      // from the engine would give a wrong formula: checked as the Analysis panel checks, src/chem/polymer.ts)
+      const problem = leftUnitsProblem(groups, x ? x.left : groups, ids, !!r0.props);
+      if (problem) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: problem }); continue; }
       const units = await weighLeftUnits(doc, { ...ex, moved }, left, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts })).results);
       if (!units || units.some((u) => !u)) {
         out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });

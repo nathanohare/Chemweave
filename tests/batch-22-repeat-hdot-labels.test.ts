@@ -40,6 +40,9 @@ import { chiralPrefs } from '../src/chem/chiral-flag';
 import { toMolfile } from '../src/chem/molfile';
 import { addMolfile } from '../src/io/chem-formats';
 import { labelGraph } from '../src/chem/labels';
+import { repeatGroups, expandNumbered } from '../src/chem/polymer';
+import { withLeftUnits, withRepeats } from '../src/ui/analysis-panel';
+import type { FragmentResult } from '../src/worker/chem-worker';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -47,7 +50,7 @@ beforeAll(async () => {
   RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
 }, 30000);
 
-/** CH3–[CH2–CH2]–CH3 with brackets round the middle two carbons, labelled `label` (as tests/repeat-expand.test.ts draws it). */
+/** CH3–[CH2–CH2]–CH3 with brackets round the middle two carbons, labeled `label` (as tests/repeat-expand.test.ts draws it). */
 function butane(label: string): Doc {
   const doc = new Doc();
   doc.edit('d', () => {
@@ -56,6 +59,22 @@ function butane(label: string): Doc {
     const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
     doc.addShape(l);
     doc.addShape({ ...r, repeat: label });
+  });
+  return doc;
+}
+
+/**
+ * CH3-[O-[CH2]inner]outer-CH3: the outer brackets drawn as one pair round the O and the inner CH2,
+ * the inner pair round the CH2 (`outerFirst`: the outer brackets drawn first).
+ */
+function nestedEther(outer: string, inner: string, outerFirst: boolean): Doc {
+  const doc = new Doc();
+  doc.edit('d', () => {
+    const a = [6, 8, 6, 6].map((z, i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100, z));
+    for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+    const o = () => doc.addShape({ kind: 'bracket', bracket: 'square', x1: 318, y1: 119, x2: 318, y2: 74, pair: true, repeat: outer });
+    const n = () => { const [l, r] = bracketsAround({ x1: 332, y1: 88, x2: 342, y2: 106 }, 'square'); doc.addShape(l); doc.addShape({ ...r, repeat: inner }); };
+    if (outerFirst) { o(); n(); } else { n(); o(); }
   });
   return doc;
 }
@@ -126,22 +145,20 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     // (worked by hand). With the outer group drawn out first, the inner one would be weighed once
     // for all three copies (C6H14O3); with the inner one drawn out first the outer unit is weighed
     // whole, its two CH2 in it, and the formula is right.
-    const nested = (outerFirst: boolean) => {
-      const doc = new Doc();
-      doc.edit('d', () => {
-        const a = [6, 8, 6, 6].map((z, i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100, z));
-        for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
-        // (the outer brackets drawn as one pair round the O and the inner CH2, the inner pair round the CH2)
-        const outer = () => doc.addShape({ kind: 'bracket', bracket: 'square', x1: 318, y1: 119, x2: 318, y2: 74, pair: true, repeat: '3' });
-        const inner = () => { const [l, r] = bracketsAround({ x1: 332, y1: 88, x2: 342, y2: 106 }, 'square'); doc.addShape(l); doc.addShape({ ...r, repeat: '2' }); };
-        if (outerFirst) { outer(); inner(); } else { inner(); outer(); }
-      });
-      return doc;
-    };
+    const nested = (outerFirst: boolean) => nestedEther('3', '2', outerFirst);
     const [a] = await structures(nested(true));
     expect(a.formula).toBe('');
     expect(a.error).toMatch(/inside or overlapping another/);
     expect((await structures(nested(false)))[0].formula).toBe('C8H18O3');
+  }, 30000);
+  it('gives no formula for two numbered groups one inside the other, both too big to draw out', async () => {
+    // CH3-[O-[CH2]3000]5000-CH3 has 5000 × 3000 CH2 (worked by hand); counting each group's unit
+    // once more per its own count gives 5000 + 2999 of them, a wrong formula
+    for (const outerFirst of [true, false]) {
+      const [s] = await structures(nestedEther('5000', '3000', outerFirst));
+      expect(s.formula, String(outerFirst)).toBe('');
+      expect(s.error, String(outerFirst)).toMatch(/inside or overlapping another one that can't be drawn out/);
+    }
   }, 30000);
   it('multiplies a charged unit\'s charge with it', async () => {
     // CH3-[CH2-NH2+]5000-CH3: C 1 + 5000 + 1 = 5002, H 3 + 5000 × 4 + 3 = 20006, N 5000, charge +5000 (worked by hand)
@@ -155,15 +172,83 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     three.edit('n', () => { const n = [...three.atoms.values()][2]; three.updateAtom(n.id, { z: 7, charge: 1 }); });
     expect((await structures(three))[0].charge).toBe(3);
   }, 30000);
-  it('counts only the numbered groups a MOL or SD file holds: none for empty brackets or a structure left out', async () => {
+  it('counts only the numbered groups a MOL file holds: none for empty brackets', async () => {
     const empty = butane('3');
-    // (a second pair of brackets labelled 4 round nothing, far from the structure)
+    // (a second pair of brackets labeled 4 round nothing, far from the structure)
     empty.edit('e', () => { const [l, r] = bracketsAround({ x1: 500, y1: 84, x2: 525, y2: 108 }, 'square'); empty.addShape(l); empty.addShape({ ...r, repeat: '4' }); });
     expect((await writeDrawing({ name: 'Octane', doc: empty }, 'mol')).notes.join('\n')).toMatch(/^1 numbered repeat group written/m);
   }, 30000);
   it('leaves a count of 1 and a polymer\'s n as drawn', async () => {
     for (const label of ['1', 'n']) expect((await structures(butane(label)))[0].formula, label).toBe('C4H10');
   }, 30000);
+});
+
+/**
+ * The Analysis panel's numbers for a drawing of one structure, as its analysisExport and withUnits
+ * (src/main.ts) make them: the numbered groups drawn out, the rest counted by withLeftUnits, with
+ * the chemistry engine the command line uses.
+ */
+async function panelNumbers(doc: Doc, props = true) {
+  const groups = repeatGroups(doc);
+  const ids = [...doc.atoms.keys()];
+  const x = expandNumbered(doc, ids, groups);
+  const raw = x ? toMolfile(x.doc, x.ids) : toMolfile(doc, ids);
+  const at = new Map(raw.map.map((id, k) => [id, k]));
+  const moved = new Map<number, [number, number]>();
+  for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+  const ex = { ...raw, map: x ? raw.map.map((id) => (x.copies.has(id) ? -1 : id)) : raw.map, moved, left: x ? x.left : groups };
+  const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
+  return withLeftUnits(doc, groups, ex, props ? r : { ...r, props: undefined }, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts })).results);
+}
+
+describe('the Analysis panel with a numbered repeat group it can\'t draw out, as the command line', () => {
+  it('counts CH3-[CH2CH2]5000-CH3 unit by unit, with no SMILES', async () => {
+    // the n-alkane with 2 + 2 × 5000 = 10002 carbons, CnH2n+2: C10002H20006
+    const w = await panelNumbers(butane('5000'));
+    expect(w!.r.formula).toBe('C10002H20006');
+    expect(w!.r.smiles).toBe('');
+    expect(w!.r.error).toBeUndefined();
+  }, 30000);
+  it('refuses a count too big to give a formula of whole numbers, rather than C2e+25 or Infinity', async () => {
+    for (const label of ['1000001', '1' + '0'.repeat(25), '9'.repeat(320)]) {
+      const w = await panelNumbers(butane(label));
+      expect(w!.r.formula, label.slice(0, 8)).toBe('');
+      expect(w!.r.error, label.slice(0, 8)).toMatch(/too many to count/);
+    }
+  }, 30000);
+  it('gives no formula for a group inside another that is repeated, rather than a wrong one', async () => {
+    // (CH3-[O-[CH2]2]3-CH3 with the outer group drawn out first, and both groups too big to draw out)
+    for (const doc of [nestedEther('3', '2', true), nestedEther('5000', '3000', true), nestedEther('5000', '3000', false)]) {
+      const w = await panelNumbers(doc);
+      expect(w!.r.formula).toBe('');
+      expect(w!.r.error).toMatch(/inside or overlapping another/);
+    }
+    // CH3-[O-[CH2]2]3-CH3 with the inner one drawn out first: C 1 + 3 × 2 + 1 = 8, H 18, O 3 (worked by hand)
+    expect((await panelNumbers(nestedEther('3', '2', false)))!.r.formula).toBe('C8H18O3');
+  }, 30000);
+  it('gives no formula when the engine gives no element counts, rather than one unit\'s', async () => {
+    const w = await panelNumbers(butane('5000'), false);
+    expect(w!.r.formula).toBe('');
+    expect(w!.r.error).toMatch(/element counts/);
+  }, 30000);
+});
+
+describe('a polymer with charged units', () => {
+  const result = (formula: string, counts: Record<string, number>, charge: number) => ({ formula, exact: 0, mw: 0, charge, smiles: '', props: { counts } }) as unknown as FragmentResult;
+  it('counts a numbered group\'s charge into the end groups and keeps a charged unit\'s charge with the unit', () => {
+    // CH3-[CH2-NH2+]5000-[CH2CH2]n-CH3, drawn with one of each unit: CH3 + CH2NH2 + CH2CH2 + CH3 is
+    // C5H16N, charge +1. The 4999 more CH4N+ units make the ends C 5 - 2 + 4999 = 5002,
+    // H 16 - 4 + 4 × 4999 = 20008, N 5000, charge +5000 (worked by hand)
+    const both = withRepeats(result('C5H16N+', { C: 5, H: 16, N: 1 }, 1), [
+      { text: '5000', count: 5000, counts: { C: 1, H: 4, N: 1 }, exact: 0, mw: 0, charge: 1 },
+      { text: 'n', count: null, counts: { C: 2, H: 4 }, exact: 0, mw: 0 },
+    ]);
+    expect(both.polymer!.ends).toBe('C5002H20008N5000 5000+');
+    expect(both.r.charge).toBe(5000);
+    // CH3-[CH2-NH2+]n-CH3: C3H10N+ drawn; the unit CH4N+ carries the charge, the ends C2H6 none (worked by hand)
+    const charged = withRepeats(result('C3H10N+', { C: 3, H: 10, N: 1 }, 1), [{ text: 'n', count: null, counts: { C: 1, H: 4, N: 1 }, exact: 0, mw: 0, charge: 1 }]);
+    expect(charged.r.formula).toBe('C2H6(CH4N+)n');
+  });
 });
 
 const canonical = (smi: string) => { const m = RDKit.get_mol(smi); try { return m.get_smiles() as string; } finally { m.delete(); } };
