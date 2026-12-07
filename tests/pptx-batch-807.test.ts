@@ -52,10 +52,11 @@ describe('Strict Open XML percentages (coordinators #705)', () => {
   // Transitional writes thousandths of a percent ("150000"); [MS-OI29500] says Office reads both.
   const slide = (p: (n: number) => string) =>
     `<p:sp><p:nvSpPr><p:cNvPr id="2" name="TextBox 1"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xf(50, 50, 300, 100)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>` +
-    `<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:pPr><a:lnSpc><a:spcPct val="${p(150)}"/></a:lnSpc><a:spcBef><a:spcPct val="${p(50)}"/></a:spcBef></a:pPr><a:r><a:rPr lang="en-US" sz="2000"/><a:t>One</a:t></a:r></a:p>` +
+    `<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:pPr><a:lnSpc><a:spcPct val="${p(150)}"/></a:lnSpc><a:spcBef><a:spcPct val="${p(50)}"/></a:spcBef></a:pPr><a:r><a:rPr lang="en-US" sz="2000"/><a:t>One</a:t></a:r><a:r><a:rPr lang="en-US" sz="2000" baseline="${p(-25)}"/><a:t>2</a:t></a:r></a:p>` +
     `<a:p><a:pPr><a:lnSpc><a:spcPct val="${p(200)}"/></a:lnSpc></a:pPr><a:r><a:rPr lang="en-US" sz="2000"/><a:t>Two</a:t></a:r></a:p></p:txBody></p:sp>` +
-    `<p:pic><p:nvPicPr><p:cNvPr id="3" name="Picture 2"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdPic"/><a:srcRect l="${p(25)}" t="${p(10)}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
-    `<p:spPr>${xf(400, 50, 200, 150)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+    `<p:pic><p:nvPicPr><p:cNvPr id="3" name="Picture 2"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdPic"><a:alphaModFix amt="${p(60)}"/><a:lum bright="${p(20)}" contrast="${p(-10)}"/></a:blip><a:srcRect l="${p(25)}" t="${p(10)}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+    `<p:spPr>${xf(400, 50, 200, 150)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>` +
+    `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Rectangle 3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(50, 250, 200, 100)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:gradFill><a:gsLst><a:gs pos="${p(100)}"><a:srgbClr val="0000FF"/></a:gs><a:gs pos="${p(0)}"><a:srgbClr val="FF0000"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill></p:spPr></p:sp>`;
 
   it('read the same as the thousandths a Transitional file writes', () => {
     const transitional = readPptx(powerPointDeck(slide((n) => String(n * 1000)))).slides[0].contents;
@@ -68,6 +69,10 @@ describe('Strict Open XML percentages (coordinators #705)', () => {
     const pic = transitional.shapes.find((s) => s.kind === 'picture')!;
     expect(pic.crop?.l).toBeCloseTo(0.25);
     expect(pic.crop?.t).toBeCloseTo(0.1);
+    expect(cap.runs.find((r) => r.text.startsWith('2'))?.sub).toBe(true);
+    expect(pic.fx?.bright).toBeCloseTo(0.2);
+    const grad = transitional.shapes.find((s) => s.fill === 'gradient')!;
+    expect([grad.fillColor?.toLowerCase(), grad.fill2?.toLowerCase()]).toEqual(['#ff0000', '#0000ff']);
     expect(JSON.stringify(strict)).toBe(JSON.stringify(transitional));
   });
 });
@@ -171,5 +176,38 @@ describe('a structure in a group PowerPoint turned (coordinators #713)', () => {
 
   it('keeps its picture in a group that is not turned', async () => {
     expect(await resave(grouped(await deck(), 0))).toBe(0);
+  });
+});
+
+describe('structures saved as ChemDraw objects from a reopened deck (coordinators #706)', () => {
+  it('are drawn again, so the object gets its preview, not the kept picture', async () => {
+    let asked: { emf?: boolean } | undefined;
+    let n = 0;
+    const drawing: PptxOptions = {
+      async picture(doc, want) {
+        const pts = [...doc.atoms.values()];
+        if (!pts.length) return null;
+        n++;
+        asked = want;
+        const b = boxOf(pts);
+        return { svg: `<svg xmlns="http://www.w3.org/2000/svg" data-draw="${n}"><path d="M0 0"/></svg>`, png: new Uint8Array([...PNG, n]), box: { x1: b.x1 - 5, y1: b.y1 - 5, x2: b.x2 + 5, y2: b.y2 + 5 } };
+      },
+      async svgToPng() { return PNG; },
+    };
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const L = doc.style.bondLength;
+      const a = doc.addAtom(300, 300), b = doc.addAtom(300 + L, 300);
+      doc.addBond(a.id, b.id);
+    });
+    const got = readPptx(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] }, drawing));
+    expect(got.picKept?.size).toBe(1);
+    const again = new Doc();
+    again.style = { ...got.master.drawing };
+    again.restoreContents(got.slides[0].contents);
+    const before = n;
+    await writePptx({ size: got.size, master: defaultMaster(), slides: [{ layout: 'blank', doc: again, notes: '' }], picKept: got.picKept }, { ...drawing, chemdrawObjects: true });
+    expect(n - before).toBe(1);
+    expect(asked?.emf).toBe(true);
   });
 });

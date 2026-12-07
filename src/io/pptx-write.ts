@@ -302,7 +302,7 @@ export interface DrawingPicture { svg: string; png: Uint8Array; box: Rect; emf?:
 
 export interface PptxOptions {
   /** A picture of a drawing (made by the app, which can draw). Null when there is nothing to show. */
-  picture(doc: Doc): Promise<DrawingPicture | null>;
+  picture(doc: Doc, want?: { emf?: boolean }): Promise<DrawingPicture | null>;
   /** A PNG of an SVG picture, for programs that can't show SVG (w × h pixels). */
   svgToPng(svg: string, w: number, h: number): Promise<Uint8Array>;
   /**
@@ -1344,7 +1344,8 @@ class Writer {
     // a structure as the file read had it: its picture as the file had it, not drawn again (not for
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706)
     const kept = moving.length || prog ? undefined : this.keptPicture(d, sel);
-    const pic = kept ?? await this.opts.picture(bare);
+    // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
+    const pic = kept ?? await this.opts.picture(bare, prog ? { emf: true } : undefined);
     if (!pic) return;
     const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
@@ -1575,11 +1576,12 @@ class Writer {
     const rel = this.pkg.relate(from, REL.slide, relativeTarget(from, `ppt/slides/slide${i + 1}.xml`));
     const tags = this.addTags(from, { [TAG.zoom]: JSON.stringify({ v: 1, zoom: p.zoom, link: p.link }) });
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
-    const name = `Slide Zoom ${id - 1}`;
+    const name = xmlAttr(p.name?.trim() || `Slide Zoom ${id - 1}`);
+    const hide = p.hidden ? ' hidden="1"' : '';
     const guid = `{${(0x5a00 + id).toString(16).padStart(8, '0').toUpperCase()}-0000-4000-8000-${(1000000 + i).toString(16).padStart(12, '0').toUpperCase()}}`;
     const line = '<a:ln w="3175"><a:solidFill><a:prstClr val="ltGray"/></a:solidFill></a:ln>';
     const P166 = 'http://schemas.microsoft.com/office/powerpoint/2016/6/main';
-    const choice = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${name}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
+    const choice = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${name}"${hide}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="${NS_SLIDEZOOM}"><pslz:sldZm><pslz:sldZmObj sldId="${256 + i}" cId="${creationId(i)}">` +
@@ -1587,7 +1589,7 @@ class Writer {
       `<p166:blipFill xmlns:p166="${P166}"><a:blip r:embed="${blip}"/><a:stretch><a:fillRect/></a:stretch></p166:blipFill>` +
       `<p166:spPr xmlns:p166="${P166}"><a:xfrm><a:off x="0" y="0"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${line}</p166:spPr>` +
       `</pslz:zmPr></pslz:sldZmObj></pslz:sldZm></a:graphicData></a:graphic></p:graphicFrame>`;
-    const fallback = `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${name}"><a:hlinkClick r:id="${rel}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr><a:picLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvPicPr>` +
+    const fallback = `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${name}"${hide}><a:hlinkClick r:id="${rel}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr><a:picLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvPicPr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr></p:nvPicPr>` +
       `<p:blipFill><a:blip r:embed="${blip}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
       `<p:spPr>${xfrm(box)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${line}</p:spPr></p:pic>`;

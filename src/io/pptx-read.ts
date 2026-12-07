@@ -1394,11 +1394,15 @@ class Reader {
         // one of our diagrams: its shapes come in as they are, then the frame that keeps its text goes round them
         const diagramTag = this.tagsOf(s.path, kid(el, 'nvGrpSpPr', 'nvPr'))[TAG.diagram];
         const hadShapes = new Set(doc.shapes.keys()), hadArrows = new Set(doc.arrows.keys());
-        const pending = this.picPending.length;
+        const pending = this.picPending.length, oles = this.oleCount;
         this.tree(s, layout, el, inner, doc);
         // structures' pictures in a turned or flipped group show them unturned: they are drawn again
         // on save, not kept (coordinators #713)
-        if (gb && (gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) this.picPending.length = pending;
+        // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
+        if (gb && (gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) {
+          this.picPending.length = pending;
+          for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
+        }
         if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows);
         // a group stays a group (one level deep, as ours are: groups in it join it), with its name
         else {
@@ -1723,7 +1727,7 @@ class Reader {
     const svgTarget = svgEl && rels.get(rAttr(svgEl, 'embed') ?? '')?.target;
     const svg = svgTarget ? this.r.bytes(svgTarget) : null;
     const src = kid(fill, 'srcRect');
-    const cut = (k: string) => Math.max(0, dmlFraction(src?.getAttribute(k), 0));
+    const cut = (k: string) => Math.max(0, Math.min(0.99, dmlFraction(src?.getAttribute(k), 0)));
     return { picture, pictureExt: target.split('.').pop()!.toLowerCase(), ...(svg ? { svg } : {}), ...(src ? { crop: { l: cut('l'), t: cut('t'), r: cut('r'), b: cut('b') } } : {}) };
   }
 
@@ -2176,7 +2180,7 @@ class Reader {
    * text box laid over a box (laptop bench pp-538).
    */
   private textInShape(sp: Element, spPr: Element | null): boolean {
-    if (kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') === '1' || !this.plain(sp).trim()) return false;
+    if (isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) || !this.plain(sp).trim()) return false;
     const look = this.look(sp, spPr);
     return !!(look.fill || look.line);
   }
@@ -2204,8 +2208,7 @@ class Reader {
       const fancy = fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
       // are read as what they are below: #702)
-      const txBox = kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') === '1';
-      const designGeo = this.design && !txBox && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
+            const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
       if (geoTag || (GEO_BY_PRST.has(prst) && (designGeo || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
       }
@@ -2558,7 +2561,7 @@ class Reader {
   /** A gradient fill of two or more stops: its first and last colours, across at its angle or out from the middle; null for any other fill. */
   private gradient(spPr: Element | null): Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> | null {
     const grad = kid(spPr, 'gradFill');
-    const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => Number(a.getAttribute('pos') ?? 0) - Number(b.getAttribute('pos') ?? 0)) : [];
+    const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => dmlFraction(a.getAttribute('pos'), 0) - dmlFraction(b.getAttribute('pos'), 0)) : [];
     if (!grad || stops.length < 2) return null;
     const out: Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> = { fill: 'gradient', fill2: this.color(stops[stops.length - 1]) ?? '#ffffff' };
     const first = this.color(stops[0]);
@@ -3184,7 +3187,8 @@ class Reader {
     // a text box that shrinks its text to fit keeps its own sizes (it is shrunk here as there);
     // a placeholder's text comes in at the size PowerPoint shrank it to
     const shrinks = !ph && !!kid(bodyPrs[0], 'normAutofit');
-    const scale = shrinks ? 1 : dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('fontScale'), 1);
+    // (1 % to 100 %, ST_TextFontScalePercent; out of that range is damage, read as the nearest)
+    const scale = shrinks ? 1 : Math.max(0.01, Math.min(1, dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('fontScale'), 1)));
     const kind = ph ? phKind(ph.type) : null;
     const base = kind ? textStyles(this.masterOut, this.curLayout)[kind] : undefined;
 
@@ -3311,7 +3315,7 @@ class Reader {
         const spc = Number(get('spc') ?? 0);
         if (spc) r.spacing = spc / 100;
         if (get('kern') === '0') r.noKern = true;
-        const bl = Number(get('baseline') ?? 0);
+        const bl = dmlFraction(get('baseline'), 0);
         if (bl < 0) r.sub = true;
         else if (bl > 0) r.sup = true;
         // a shape's own text formatting, then its style's (fontRef: the white text on a filled
@@ -3779,7 +3783,7 @@ function ownGroupsAlone(doc: Doc, groups: { grp: number; from: number; to: numbe
 function pictureStyled(pic: Element): boolean {
   const fill = kid(pic, 'blipFill'), blip = kid(fill, 'blip'), spPr = kid(pic, 'spPr');
   const src = kid(fill, 'srcRect');
-  const cropped = !!src && ['l', 't', 'r', 'b'].some((k) => Number(src.getAttribute(k) ?? 0) !== 0);
+  const cropped = !!src && ['l', 't', 'r', 'b'].some((k) => dmlFraction(src.getAttribute(k), 0) !== 0);
   // a blip's own effects (recolor, brightness, artistic effects); its extLst only holds the SVG and such
   const recolored = kids(blip).some((k) => k.localName !== 'extLst');
   const ln = kid(spPr, 'ln');
