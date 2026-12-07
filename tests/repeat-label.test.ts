@@ -128,4 +128,17 @@ describe('A label being typed', () => {
     ed.closeCaption();
     expect(doc.atoms.get(b)!.label).toBeNull();
   });
+
+  it('ended by Enter, leaves nothing that would keep its box or drawing', () => {
+    const doc = new Doc();
+    const ed = editorWith(doc);
+    const [a] = butane(doc);
+    ed.editLabel(a);
+    const box = document.querySelector<HTMLElement>('.label-input')!;
+    box.textContent = 'OMe';
+    box.dispatchEvent(new Event('input'));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(doc.atoms.get(a)!.label).toBe('OMe');
+    expect((ed as unknown as { labelFinish: unknown }).labelFinish).toBeNull();
+  });
 });

@@ -416,23 +416,31 @@ function planCitations(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
 /** Generic atoms a molfile may hold (they have no formula or mass), and D and T. */
 const GENERIC_ATOM = /^(?:R\d*'*|R#|X|A|Q|M|L|\*|D|T)$/;
 
-/** A V2000 molfile's problems ([] when it can be stored). */
+/**
+ * A molfile's problems ([] when it can be stored): V2000, or V3000 as Chemweave keeps a structure
+ * V2000 can't hold (hapto and dative bonds, enhanced stereo), so what app_read_si gives can be set back.
+ */
 export function molfileProblems(text: string): string[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const counts = lines[3] ?? '';
-  if (/V3000/.test(counts)) return ['Structure: give a V2000 molfile (this one is V3000).'];
-  if (!/V2000/.test(counts) || !/^\s*\d+/.test(counts.slice(0, 3))) return ['Structure: give a V2000 molfile with 2D coordinates (line 4 must be its counts line).'];
+  const v3000 = /V3000/.test(counts);
+  // (V3000's counts are on its COUNTS line, BIOVIA CTfile Formats 2020, the V3000 connection table)
+  const v30 = v3000 ? /^M {2}V30 COUNTS +(\d+) +(\d+)/.exec(lines.find((l) => l.startsWith('M  V30 COUNTS')) ?? '') : null;
+  if (v3000 ? !v30 : !/V2000/.test(counts) || !/^\s*\d+/.test(counts.slice(0, 3))) return ['Structure: give a V2000 or V3000 molfile with 2D coordinates (line 4 must be its counts line).'];
   if (!lines.some((l) => l.startsWith('M  END'))) return ['Structure: the molfile has no "M  END" line.'];
-  const n = Number(counts.slice(0, 3));
+  const n = v30 ? Number(v30[1]) : Number(counts.slice(0, 3));
   if (!n) return ['Structure: the molfile has no atoms.'];
-  if (new Set(lines.slice(4, 4 + n).map((l) => l.slice(0, 20))).size < n) return ['Structure: two atoms are on the same spot in the molfile (its layout is missing).'];
+  // (each atom's x, y and z: V3000's "M  V30 index type x y z …" lines between BEGIN ATOM and END ATOM)
+  const atomBlock = lines.slice(lines.indexOf('M  V30 BEGIN ATOM') + 1, lines.indexOf('M  V30 END ATOM'));
+  const spots = v3000 ? atomBlock.map((l) => l.split(/\s+/).slice(4, 7).join(' ')) : lines.slice(4, 4 + n).map((l) => l.slice(0, 20));
+  if (new Set(spots).size < (v3000 ? spots.length : n)) return ['Structure: two atoms are on the same spot in the molfile (its layout is missing).'];
   // (read as the page reads a pasted or stored structure)
   let read: ReturnType<typeof readScene> = null;
   try { read = readScene('mol', text); } catch (e) { return [`Structure: the molfile can't be read: ${e instanceof Error ? e.message : String(e)}`]; }
   if (!read?.mols.length) return ['Structure: the molfile can\'t be read.'];
   // (the reader takes what it can: a bond to an atom that isn't there is dropped, so the counts tell)
   const atoms = read.mols.flatMap((m) => m.atoms), bonds = read.mols.reduce((k, m) => k + m.bonds.length, 0);
-  const nb = Number(counts.slice(3, 6)) || 0;
+  const nb = v30 ? Number(v30[2]) : Number(counts.slice(3, 6)) || 0;
   if (atoms.length !== n || bonds !== nb) return [`Structure: the molfile can't be read whole: its counts line says ${n} atoms and ${nb} bonds, and ${atoms.length} atoms and ${bonds} bonds could be read.`];
   const odd = [...new Set(atoms.map((x) => x.sym).filter((sym) => !elementNumber(sym) && !GENERIC_ATOM.test(sym)))];
   if (odd.length) return [`Structure: ${listed(odd.map((x) => `"${x}"`))} ${odd.length === 1 ? 'is not an element' : 'are not elements'} or a generic atom (R, X…).`];
@@ -440,7 +448,7 @@ export function molfileProblems(text: string): string[] {
 }
 
 function planStructure(ctx: LiveSiContext, c: SiCompound, value: unknown, replace: boolean): Planned {
-  if (typeof value !== 'string') throw new LiveSiError('Structure: give a V2000 molfile as text.');
+  if (typeof value !== 'string') throw new LiveSiError('Structure: give a V2000 or V3000 molfile as text.');
   if (c.schemeId) throw new LiveSiError(`${displayId(ctx.ids, c.id)} is a compound of a scheme page: its structure is drawn on the scheme page in Chemweave, so it can't be set here.`);
   const problems = molfileProblems(value);
   if (problems.length) throw new LiveSiError(problems.join('\n'));

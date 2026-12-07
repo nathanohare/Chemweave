@@ -878,7 +878,10 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   if (structures.length) {
     let molblock = '';
     try { molblock = await p.readStructure(c); } catch { molblock = ''; }
-    const generic = molblock ? genericAtoms(molblock) : [];
+    // (generic atoms as the engine's facts read them: those are worked out from the engine's molfile,
+    // and structure.mol is kept as written for files, a hapto ring's "*" atom and V3000 included)
+    const known = molblock && facts ? (await facts([molblock]).catch(() => [null]))[0] : null;
+    const generic = !molblock ? [] : known && !known.error ? known.generic : genericAtoms(molblock);
     if (molblock && generic.length) {
       add('structure', `${label}: the SI structure has a generic atom (${generic.join(', ')}), so it was not compared with the ChemDraw file.`, NOTE, 'structure', 'generic structure', structures[0][1]);
     } else if (!molblock) {

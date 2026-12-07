@@ -1431,6 +1431,46 @@ export function keptMolfileDoc(mol: string, style: DocStyle): Doc | null {
   return scene ? sceneToDoc(scene, style, null, { fromFile: !engineMolfile(mol) }).doc : null;
 }
 
+/** Kept molfiles already written for the engine (engineMolfileOf), by their text. */
+const engineOfKept = new Map<string, string>();
+const ENGINE_OF_KEPT_MOST = 2000;
+
+/**
+ * The chemistry engine's molfile for a kept molfile (an SI compound's structure.mol): what every
+ * formula, weight, SMILES and check of it is worked out from. A kept molfile is the one written for
+ * files (molfileToKeep), which the engine misreads: a hapto ring is a "*" atom with a coordination
+ * bond, a metal carbonyl is not charge-split, a label is a superatom group, and it may be V3000. So
+ * it is read as its drawing, as it is shown, and written as the engine needs it (toMolfile), as a
+ * structure drawn here always was. One the engine wrote (Structure from Name), text that is not a
+ * molfile (a SMILES) and one that can't be read whole are given back as they are.
+ */
+export function engineMolfileOf(mol: string, style: DocStyle): string {
+  if (!mol.trim() || engineMolfile(mol) || !/^M {2}END/m.test(mol)) return mol;
+  const known = engineOfKept.get(mol);
+  if (known !== undefined) return known;
+  let out = mol;
+  try {
+    const d = keptMolfileDoc(mol, style);
+    const m = d?.atoms.size ? toMolfile(d, d.atoms.keys(), '') : null;
+    if (m?.molblock && !m.unknownLabels.length) out = m.molblock;
+  } catch { out = mol; }
+  if (engineOfKept.size >= ENGINE_OF_KEPT_MOST) engineOfKept.delete(engineOfKept.keys().next().value!);
+  engineOfKept.set(mol, out);
+  return out;
+}
+
+/**
+ * The molfile an SI compound's structure or a Compound Library entry keeps: the one written for
+ * files, as Save As MOL writes it (labels as superatom groups, hapto and dative bonds, enhanced
+ * stereo and the chiral flag; V3000 only when V2000 can't hold the drawing), but without atom-map
+ * numbers, which belong to a reaction drawing and not to a compound. The engine works from
+ * engineMolfileOf of it.
+ */
+export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['species'] = []): string {
+  const v3000 = ids.length > 999 || doc.bonds.size > 999;
+  return toMolfile(doc, ids, '', { species, v3000, files: true }).molblock;
+}
+
 /** What sceneToDoc says about the file it drew. */
 export interface SceneStats { atoms: number; bonds: number; arrows: number; texts: number }
 

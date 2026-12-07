@@ -8363,6 +8363,8 @@ export class Editor {
       if (this.labelInput !== box) return;
       this.labelInput = null;
       this.labelTyping = null;
+      // (ended by Enter, Esc or a blur too: nothing keeps this box, or its drawing, any longer)
+      this.labelFinish = null;
       box.remove();
       hide(false);
       if (ok && doc.atoms.has(id) && (text !== was || marks !== wasMarks)) {
