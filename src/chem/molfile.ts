@@ -190,9 +190,9 @@ function crossingBonds(g: MSgroup, bonds: MBond[], byAtom = bondsByAtomIndex(bon
  * group is expanded or contracted), and an id counting from 1. Some programs need these to show the
  * group contracted (review F1-R14).
  */
-export function attachPoints(g: MSgroup, bonds: MBond[], byAtom = bondsByAtomIndex(bonds)): { atom: number; id: string }[] {
+export function attachPoints(g: MSgroup, bonds: MBond[], byAtom = bondsByAtomIndex(bonds), crossing = crossingBonds(g, bonds, byAtom)): { atom: number; id: string }[] {
   const inG = new Set(g.atoms);
-  return crossingBonds(g, bonds, byAtom).map((k, j) => ({ atom: inG.has(bonds[k].a) ? bonds[k].a : bonds[k].b, id: String(j + 1) }));
+  return crossing.map((k, j) => ({ atom: inG.has(bonds[k].a) ? bonds[k].a : bonds[k].b, id: String(j + 1) }));
 }
 
 /**
@@ -230,7 +230,7 @@ export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {})
     const byAtom = bondsByAtomIndex(bonds);
     sgroups.forEach((g, i) => {
       const x = crossingBonds(g, bonds, byAtom);
-      const sap = attachPoints(g, bonds, byAtom).map((p) => ` SAP=(3 ${p.atom + 1} 0 ${p.id})`).join('');
+      const sap = attachPoints(g, bonds, byAtom, x).map((p) => ` SAP=(3 ${p.atom + 1} 0 ${p.id})`).join('');
       out.push(`${i + 1} SUP 0 ATOMS=(${g.atoms.length} ${g.atoms.map((k) => k + 1).join(' ')})${x.length ? ` XBONDS=(${x.length} ${x.map((k) => k + 1).join(' ')})` : ''} LABEL=${q(g.label)}${sap}`);
     });
     out.push('END SGROUP');
@@ -304,8 +304,9 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
       }
     };
     each('SAL', g.atoms);
-    each('SBL', crossingBonds(g, bonds, byAtom));
-    const sap = attachPoints(g, bonds, byAtom);
+    const crossing = crossingBonds(g, bonds, byAtom);
+    each('SBL', crossing);
+    const sap = attachPoints(g, bonds, byAtom, crossing);
     // M  SAP sssnn6 iii ooo cc: up to six points a line (attachment atom, leaving atom, id)
     for (let k = 0; k < sap.length; k += 6) {
       const part = sap.slice(k, k + 6);

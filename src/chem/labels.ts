@@ -1167,8 +1167,9 @@ export function sameGroupGraph(a: MiniGraph, b: MiniGraph, attachment?: number, 
 }
 
 /**
- * Cache comparisons for nicknames repeated on many atoms. A length prefix separates the SMILES
- * even when either contains a NUL. Keep argument order because the graph search is bounded.
+ * Cache comparisons for nicknames repeated on many atoms. The pair is kept in a fixed order with a
+ * length prefix, which separates the SMILES even when either contains a NUL; the comparison tries
+ * both orders, so the answer does not depend on which SMILES came first.
  */
 const SAME_NICKNAME = new Map<string, boolean>();
 let nicknameKeyChars = 0;
@@ -1176,7 +1177,8 @@ let nicknameKeyChars = 0;
 /** Nickname SMILES are rooted at their first atom, where they bond to the drawing. */
 function sameNicknameSmiles(a: string, b: string): boolean {
   if (a === b) return true;
-  const key = `${a.length}:${a}${b}`;
+  const [first, second] = a < b ? [a, b] : [b, a];
+  const key = `${first.length}:${first}${second}`;
   let same = SAME_NICKNAME.get(key);
   if (same === undefined) {
     same = compareNicknameSmiles(a, b);
@@ -1201,7 +1203,10 @@ function compareNicknameSmiles(a: string, b: string): boolean {
     for (const { a, b, order } of kekuleForms(g, 0, 1)[0]) { used[a] += order; used[b] += order; }
     return { ...g, atoms: g.atoms.map((at, i) => ({ ...at, hCount: at.hCount ?? implicitHydrogens(at.z, used[i], at.charge) })) };
   };
-  return sameGroupGraph(graph(ga), graph(gb), 0);
+  // (both ways round: only the first 64 Kekulé structures of the first graph are tried, so a group
+  // whose rings fill those 64 before another ring flips would otherwise match in one order only)
+  const left = graph(ga), right = graph(gb);
+  return sameGroupGraph(left, right, 0) || sameGroupGraph(right, left, 0);
 }
 
 const nickCache = new Map<string, MiniGraph>();

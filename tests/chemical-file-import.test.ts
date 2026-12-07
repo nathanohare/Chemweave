@@ -116,14 +116,17 @@ describe('abbreviation conflict notes', () => {
 
   it('compares both orders of a pair when the Kekulé search is limited', () => {
     // Synthetic disconnected input built from PubChem's Methane (CID 297), Benzene-13C6 and 2-Fluoropyridine.
+    // The two SMILES are the same molecules written in a different order, with the pyridine's
+    // double bonds drawn the other way round: the same group either way.
     const benzenes = Array<string>(6).fill('[13CH]1=[13CH][13CH]=[13CH][13CH]=[13CH]1');
     const pyridineFirst = ['C', 'N1=CC=CC=C1F', ...benzenes].join('.');
     const pyridineLast = ['C', ...benzenes, 'N1=C(F)C=CC=C1'].join('.');
     // With the pyridine first, the six benzene rings fill the first 64 forms before the
-    // pyridine can flip. With it last, the second form flips the pyridine and matches.
+    // pyridine can flip; with it last, the second form flips it. Both orders are tried, so
+    // neither file gets a "different group" note.
     addNicknames({ [name]: pyridineFirst });
     try {
-      expect(open(pyridineLast).stats.notes ?? []).toContainEqual(expect.stringContaining('different group'));
+      expect(open(pyridineLast).stats.notes ?? []).toEqual([]);
       addNicknames({ [name]: pyridineLast });
       expect(open(pyridineFirst).stats.notes ?? []).toEqual([]);
     } finally { removeNickname(name); }
