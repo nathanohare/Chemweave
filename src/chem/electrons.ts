@@ -248,7 +248,7 @@ function labelOxo(z: number, ligands: string[]): boolean {
   if (ligands.some((l) => !bare.includes(l) && !HALOGENS.has(elementNumber(l) ?? 0))) return false;
   const e = elementNumber(bare[0])!;
   if (e !== 8 && e !== 7 && e !== 15 && bare.length === 2 && !halides && g >= 7 && g <= 10) return false;
-  const highest = g <= 10 ? g : g <= 12 ? g - 9 : g - 10;
+  const highest = g <= 10 ? g : g === 11 ? 3 : g === 12 ? 2 : g - 10; // Cu(III)/Au(III); Zn, Cd, Hg(II)
   return bare.length * lowestValence(e)! + halides <= highest;
 }
 
