@@ -126,6 +126,26 @@ describe('aromatic circles', () => {
     }
   });
 
+  it('Circle or Kekulé turns a metallabenzene\'s circle into alternating bonds and back, as staging did', () => {
+    // Osmabenzene (G. P. Elliott, W. R. Roper and J. M. Waters, J. Chem. Soc., Chem. Commun. 1982,
+    // 811) is drawn as a six-membered ring of Os and five CH with three double bonds, one of them
+    // Os=C. Its circle counts as a circle (isCircleRing reads only circled 1½ bonds, unchanged
+    // from staging), so the second press of the command gives that Kekulé pattern.
+    const doc = new Doc();
+    const ids = doc.edit('Draw Ring', () => {
+      const ids = ring(doc, [76, 6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5, 1.5], 100, 100);
+      for (const id of ringBonds(doc, ids)) doc.updateBond(id, { circle: true });
+      return ids;
+    });
+    expect(doc.edit('Aromatic Circles', () => kekulize(doc, []))).toBe(1);
+    const orders = ringBonds(doc, ids).map((id) => doc.bonds.get(id)!.order);
+    expect(orders.filter((o) => o === 2)).toHaveLength(3);
+    expect(orders.filter((o) => o === 1)).toHaveLength(3);
+    expect(ringBonds(doc, ids).some((id) => doc.bonds.get(id)!.circle)).toBe(false);
+    doc.undo();
+    expect(isCircleRing(doc, ids)).toBe(true);
+  });
+
   it('a morph scene with only part of a circled ring has no circle for it', () => {
     // Benzene, C6H6 (NIST Chemistry WebBook): six CH round one aromatic ring. The scene's circle
     // names its ring's atoms, so one with an atom left out of the scene can't be drawn.
