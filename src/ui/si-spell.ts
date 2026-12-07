@@ -131,11 +131,13 @@ export function checkSpelling(box: HTMLElement): void {
   const atCaret = (r: Range): boolean => !!caret && caret.startContainer === r.endContainer && caret.startOffset === r.endOffset;
   const words = leave();
   const issues: { r: Range; issue: Issue; block: Node }[] = [];
-  for (const block of blocksOf(box)) {
-    const { text, at } = textOf(block);
-    for (const issue of findIssues(text, lookOf(at, block), words)) {
-      const r = rangeOf(at, issue.start, issue.end);
-      if (r && !atCaret(r)) issues.push({ r, issue, block });
+  if (typingPrefs.chemCheck !== false) {
+    for (const block of blocksOf(box)) {
+      const { text, at } = textOf(block);
+      for (const issue of findIssues(text, lookOf(at, block), words, typingPrefs.chemCheckRules)) {
+        const r = rangeOf(at, issue.start, issue.end);
+        if (r && !atCaret(r)) issues.push({ r, issue, block });
+      }
     }
   }
   formatting.set(box, issues);
@@ -303,7 +305,7 @@ function fixAll(box: HTMLElement): number {
   let n = 0;
   for (const block of blocksOf(box)) {
     const { text, at } = textOf(block);
-    const issues = findIssues(text, lookOf(at, block), leave());
+    const issues = findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules);
     n += issues.length;
     applyEdits(box, block, issues.flatMap((i) => i.edits));
   }
@@ -381,7 +383,7 @@ export function formatTyped(box: HTMLElement): void {
   let index = -1;
   for (let i = 0; i < at.length; i++) if (at[i][0] === caret.startContainer && at[i][1] + 1 === caret.startOffset) { index = i + 1; break; }
   if (index < 1) return;
-  const edits = typingFormats(text, index - 1, lookOf(at, block), leave());
+  const edits = typingFormats(text, index - 1, lookOf(at, block), leave(), typingPrefs.autoChemRules);
   if (!edits.length) return;
   applyEdits(box, block, edits);
   caretAt(block, index);
