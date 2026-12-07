@@ -32,7 +32,10 @@ export function dateSerial(y: number, m: number, d: number): number | null {
   y = Math.trunc(y); m = Math.trunc(m); d = Math.trunc(d);
   const months = y * 12 + (m - 1);
   const Y = Math.floor(months / 12), M = months - Y * 12;
-  let first = (Date.UTC(Y, M, 1) - EPOCH) / DAY_MS;
+  const dt = new Date(0);
+  dt.setUTCFullYear(Y, M, 1);
+  let first = (dt.getTime() - EPOCH) / DAY_MS;
+  if (!Number.isFinite(first)) return null;
   // before 1 March 1900 Excel's count is one lower (it has no 30 December 1899 to start from)
   if (first < 61) first -= 1;
   const n = first + d - 1;
@@ -43,7 +46,9 @@ export function dateSerial(y: number, m: number, d: number): number | null {
 /** Days in a month of a year (Excel's February 1900 has 29). */
 export function daysInMonth(y: number, m: number): number {
   if (y === 1900 && m === 2) return 29;
-  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, m, 0);
+  return dt.getUTCDate();
 }
 
 /** Today's day number, in the computer's own time zone. */
@@ -157,14 +162,94 @@ function readDate(s: string, strict: boolean): ReadDate | null {
   return null;
 }
 
-/** The number format a formula's answer takes when the cell has none, as Excel picks it (=TODAY() shows as a date). */
+/** The date functions whose answer shows as a date (or a time) in a cell with no number format. */
+const DATE_CALL = /^(NOW|TODAY|DATE|TIME)\s*\(/i;
+
+/**
+ * The terms of a formula's text joined by + and − outside brackets and quotes, each with its sign
+ * (−1 for one taken away, or after a leading minus); null when the text has an operator that
+ * doesn't give a number of days (&, a comparison) outside brackets, or brackets that don't close.
+ */
+function sumTerms(text: string): { sign: number; text: string }[] | null {
+  const out: { sign: number; text: string }[] = [];
+  let depth = 0, inStr = false, inQuote = false, start = 0, sign = 1, lead = true;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) { if (ch === '"') { if (text[i + 1] === '"') i++; else inStr = false; } continue; }
+    if (inQuote) { if (ch === "'") { if (text[i + 1] === "'") i++; else inQuote = false; } continue; }
+    if (ch === '"') inStr = true;
+    else if (ch === "'") inQuote = true;
+    else if (ch === '(' || ch === '{') depth++;
+    else if (ch === ')' || ch === '}') { if (--depth < 0) return null; }
+    else if (depth === 0 && /[&<>=]/.test(ch)) return null;
+    else if (depth === 0 && (ch === '+' || ch === '-')) {
+      const before = text.slice(start, i).trim();
+      // (a sign of its own, as in =-TODAY() or 5*-2, or the exponent of 1E-5, is not a term's end)
+      if (lead || /[*/^,]$/.test(before) || /\d[eE]$/.test(before)) { if (lead && ch === '-') sign = -sign; if (lead) start = i + 1; continue; }
+      out.push({ sign, text: before });
+      sign = ch === '-' ? -1 : 1;
+      start = i + 1;
+      lead = true;
+      continue;
+    }
+    if (ch.trim() !== '') lead = false;
+  }
+  if (depth !== 0 || inStr || inQuote) return null;
+  out.push({ sign, text: text.slice(start).trim() });
+  return out;
+}
+
+/** The text in a pair of brackets around all of a term, as in (TODAY()+7); null when it isn't wrapped so. */
+function unwrapped(term: string): string | null {
+  if (!term.startsWith('(') || !term.endsWith(')')) return null;
+  let depth = 0;
+  for (let i = 0; i < term.length; i++) {
+    if (term[i] === '(') depth++;
+    else if (term[i] === ')' && --depth === 0 && i < term.length - 1) return null;
+  }
+  return term.slice(1, -1);
+}
+
+/**
+ * The date functions added (+1) or taken away (−1) in a formula's text, which otherwise adds and
+ * takes away numbers of days; null when one is used another way (=TODAY()*2, =YEAR(TODAY())) or a
+ * cell or name is taken away (=TODAY()-A1: A1 may hold a date, and a date minus a date is days).
+ */
+function dateTerms(text: string, outer: number): { fn: string; sign: number }[] | null {
+  const terms = sumTerms(text);
+  if (!terms) return null;
+  const out: { fn: string; sign: number }[] = [];
+  for (const t of terms) {
+    const sign = t.sign * outer;
+    const inner = unwrapped(t.text);
+    if (inner !== null) {
+      const sub = dateTerms(inner, sign);
+      if (!sub) return null;
+      out.push(...sub);
+      continue;
+    }
+    const plain = t.text.replace(/"(?:[^"]|"")*"/g, '""');
+    const call = DATE_CALL.exec(plain);
+    if (call && unwrapped(plain.slice(call[0].length - 1)) !== null) { out.push({ fn: call[1].toUpperCase(), sign }); continue; }
+    if (/(?:^|[^\w.])(?:NOW|TODAY|DATE|TIME)\s*\(/i.test(plain)) return null;
+    // (a cell or a name, not a function's name, taken away)
+    if (sign < 0 && /[A-Za-z_$]/.test(plain.replace(/[A-Za-z_][\w.]*\s*\(/g, '('))) return null;
+  }
+  return out;
+}
+
+/**
+ * The number format a formula's answer takes when the cell has none, as Excel picks it: =TODAY()
+ * shows as a date, and so do a date plus or minus a number of days (=TODAY()+30, =30+TODAY(),
+ * =TODAY()+7*2, =TODAY()+A1); a date minus a date or a cell (=TODAY()-A1) is a count of days.
+ */
 export function formulaDateFormat(formula: string): string | undefined {
-  const m = /^=\s*([A-Za-z.]+)\s*\(/.exec(formula);
-  if (!m) return undefined;
-  const fn = m[1].toUpperCase();
+  if (!/^=/.test(formula)) return undefined;
+  const dates = dateTerms(formula.slice(1).trim(), 1);
+  if (!dates || dates.length !== 1 || dates[0].sign !== 1) return undefined;
+  const fn = dates[0].fn;
   if (fn === 'NOW') return 'm/d/yyyy h:mm';
   // (EDATE, WORKDAY, DATEVALUE and the like give plain numbers in Excel until formatted)
   if (fn === 'TODAY' || fn === 'DATE') return 'm/d/yyyy';
-  if (fn === 'TIME') return 'h:mm AM/PM';
-  return undefined;
+  return 'h:mm AM/PM';
 }

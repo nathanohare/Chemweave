@@ -383,9 +383,11 @@ const cell = (s) => String(s).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 const table = (rows) => ['| Fix | What it says | Shown by |', '|---|---|---|', ...rows.map((r) => `| ${r.n} | ${cell(r.text)} | ${cell(r.status === 'untested' ? `untested: ${r.reason}` : r.status === 'failed' ? `NOT SHOWN: ${r.reason}` : r.tests.join('<br>'))} |`)].join('\n');
 
 export function main(argv = process.argv.slice(2), body = process.env.PR_BODY ?? '') {
-  const [cmd, base, labelText = ''] = argv;
-  if (!['plan', 'check'].includes(cmd) || !base) {
-    console.error('usage: node scripts/fix-tests.mjs plan|check <base> [labels]   (the pull request\'s description in PR_BODY)');
+  const [cmd, given, labelText = ''] = argv;
+  // (origin/staging if left out: every pull request goes there)
+  const base = given || 'origin/staging';
+  if (!['plan', 'check'].includes(cmd)) {
+    console.error('usage: node scripts/fix-tests.mjs plan|check [<base>, origin/staging if left out] [labels]   (the pull request\'s description in PR_BODY)');
     return 2;
   }
   const labels = labelText.split(',').map((s) => s.trim()).filter(Boolean);
@@ -411,7 +413,11 @@ export function main(argv = process.argv.slice(2), body = process.env.PR_BODY ??
   }
   const shown = caught(onBase.result, onHead.result, onBase.hung);
   const notes = [
-    ...(onBase.result.unloadable.length ? ['Could not load on the code before the fix (not counted: an import of something new says nothing about the bug):', ...onBase.result.unloadable.map((f) => `- ${f}`)] : []),
+    ...(onBase.result.unloadable.length ? [
+      'Could not load on the code before the fix (not counted: an import of something new says nothing about the bug):',
+      ...onBase.result.unloadable.map((f) => `- ${f}`),
+      'To make such a test count, move it into a test file that imports only what the code before the fix already has (an existing test file for that area), or name a test from one in "## Fix tests". npm run precheck runs this check before you push.',
+    ] : []),
     ...(onBase.hung.length ? [`Ran over the time limit on the code before the fix, run one file at a time (counted as showing the bug: the old code hangs, as the bug would): ${onBase.hung.join(', ')}`] : []),
     ...(onBase.skipped.length ? [`Not run on the code before the fix (the time for it ran out), so not counted: ${onBase.skipped.join(', ')}`] : []),
   ];

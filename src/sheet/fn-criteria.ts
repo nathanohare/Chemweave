@@ -5,6 +5,7 @@
 import { Arg, Block, FnDef, asBlock, at, isBlock, omitted, scalar } from './args';
 import { CellError, ERR, EXCEL_ERRORS, Value, compareValues, isError, maxOf, readTyped, sigFigs15 } from './values';
 import { MAX_COLS, MAX_ROWS } from './refs';
+import { readWithUnit } from './units';
 
 /** The most runs of * a wildcard pattern may have (more than Excel's 255-character criteria can hold). */
 export const MAX_WILDCARD_STARS = 255;
@@ -134,9 +135,10 @@ export const hasWildcards = (s: string): boolean => /[*?~]/.test(s);
 
 /** A number written in criteria text ("5", "1.5E3", "25%"), or null. */
 function criteriaNumber(s: string): number | null {
-  if (s.trim() === '') return null;
-  const t = readTyped(s.trim());
-  return typeof t.value === 'number' && !t.formula ? t.value : null;
+  const trimmed = s.trim();
+  if (trimmed === '') return null;
+  const t = readTyped(trimmed);
+  return typeof t.value === 'number' && !t.formula && !readWithUnit(trimmed) ? t.value : null;
 }
 
 /** A cell value as a number for an equality test: numbers, and text that reads as one ("1" matches 1, as in Excel). */
