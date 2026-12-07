@@ -171,6 +171,16 @@ describe('reading a text box', () => {
       expect(sp && speciesFormula(sp), t).toBe(f);
     }
   });
+  it('reads a phosphine written atom by atom, or one in two parts, in a metal formula with all its hydrogens', () => {
+    // chloro(triphenylphosphine)gold(I) is C18H15AuClP, [1,1'-bis(diphenylphosphino)ferrocene]-
+    // dichloropalladium(II) C34H28Cl2FeP2Pd (PubChem); dppf is C34H28FeP2 and 1,5-cyclooctadiene
+    // C8H12, so Pd(dppf)(cod) is C42H40FeP2Pd (Crabtree, The Organometallic Chemistry of the
+    // Transition Metals, 6th ed., sec. 2.2: a neutral ligand keeps the H it has as a free molecule)
+    for (const [t, f] of [['AuCl(PPh3)', 'C18H15AuClP'], ['PdCl2(dppf)', 'C34H28Cl2FeP2Pd'], ['Pd(dppf)(cod)', 'C42H40FeP2Pd']] as const) {
+      const sp = readSpecies(t);
+      expect(sp && speciesFormula(sp), t).toBe(f);
+    }
+  });
   it('a neutral ligand in a metal formula gives its lone pair without taking a bond the engine refuses', () => {
     // chloro(1,5-cyclooctadiene)rhodium is C8H12ClRh, half of [RhCl(cod)]2, C16H24Cl2Rh2 (PubChem);
     // a neutral carbon has at most four bonds and a neutral nitrogen three (IUPAC Gold Book,

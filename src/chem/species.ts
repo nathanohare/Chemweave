@@ -254,13 +254,15 @@ function readFormula(body: string, written: number): Species | null {
 }
 
 /**
- * A formula's graph with each neutral ligand written in it (dppe, en, cod) given to its metal as
- * a lone pair, not a shared bond, so the atom giving it has the H it has as a free molecule; null
- * when there is none. A ligand is told by its atoms off the metal making up the molecule its name stands for.
+ * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
+ * metal as a lone pair, not a shared bond, so the atom giving it has the H it has as a free
+ * molecule; null when there is none. A ligand is told by its atoms off the metal making up the
+ * molecule its name stands for, or by an atom whose bonds off the metal already leave it no H,
+ * which the bond to the metal would give one by taking it to a higher valence (the P of PPh3,
+ * P(OMe)3 or dppf, the S of SMe2).
  */
 function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
-  if (!names.length) return null;
   const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
   const bonds = kekulize(g);
   const metal = (i: number) => isMetal(g.atoms[i].z);
@@ -272,6 +274,14 @@ function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
     if (a.hCount !== undefined || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
     if (!mine.some((b) => metal(other(b, i)))) return;
+    const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), 0);
+    const all = mine.reduce((s, b) => s + b.order, 0);
+    if (implicitHydrogens(a.z, own, a.charge) === 0 && implicitHydrogens(a.z, all, a.charge) > 0) {
+      d.atoms[i].hCount = 0;
+      given.add(i);
+      changed = true;
+      return;
+    }
     // (its atoms off the metal, as a molecule of their own, with this one's bonds to the metal left out)
     const part = [i];
     for (let k = 0; k < part.length; k++) {
@@ -282,7 +292,6 @@ function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
       }
     }
     const at = new Map(part.map((x, k) => [x, k]));
-    const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), 0);
     const sub: MiniGraph = {
       atoms: part.map((x) => (x === i ? { ...g.atoms[x], hCount: implicitHydrogens(a.z, own, a.charge) } : { ...g.atoms[x] })),
       bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })),

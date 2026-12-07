@@ -169,6 +169,39 @@ describe('electron counting', () => {
     expect(lone('MoO2Cl2', 42).oxidation).toBe(6);
   });
 
+  it('an oxo in a charged metal label counts the charge: MnO4- and CrO4(2-)', () => {
+    const lone = (label: string, z: number, charge: number) => {
+      const doc = new Doc();
+      const id = doc.edit('p', () => doc.addAtom(0, 0, z, { label, charge }).id);
+      return one(doc, id);
+    };
+    // permanganate is Mn(VII) and chromate Cr(VI) (Greenwood & Earnshaw, Chemistry of the
+    // Elements, 2nd ed., 1997, ch. 24 and 23)
+    expect(lone('MnO4', 25, -1).oxidation).toBe(7);
+    expect(lone('CrO4', 24, -2).oxidation).toBe(6);
+  });
+
+  it('a layered dichalcogenide of Re or Pt is counted as two separate chalcogenides', () => {
+    const lone = (label: string, z: number) => {
+      const doc = new Doc();
+      const id = doc.edit('p', () => doc.addAtom(0, 0, z, { label }).id);
+      return one(doc, id);
+    };
+    // ReS2 is Re(IV) and PtS2, PtSe2 Pt(IV), CdI2-type layers with no S-S bond, unlike pyrite
+    // FeS2, Fe(II) (Greenwood & Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 24 and 27)
+    for (const [label, z, ox] of [['ReS2', 75, 4], ['PtS2', 78, 4], ['PtSe2', 78, 4], ['FeS2', 26, 2]] as const) {
+      expect(lone(label, z).oxidation, label).toBe(ox);
+    }
+  });
+
+  it('a metal label with very long counts is read without stalling', () => {
+    const doc = new Doc();
+    const id = doc.edit('p', () => doc.addAtom(0, 0, 22, { label: 'TiO100000Cl100000' }).id);
+    const t0 = performance.now();
+    countElectrons(doc, id);
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+
   it('an O, S or N in a metal label that may be part of a group written out is not read as an oxide', () => {
     const lone = (label: string, z: number) => {
       const doc = new Doc();

@@ -379,6 +379,31 @@ describe('an attached name follows the stereochemistry of centres with like neig
       expect(descriptorSigNow(doc, a, atoms).current, `legacy ${legacy}`).toBe(false);
     }
   });
+  it('a name saved now is worked out again when the structure is given its first H-dot', () => {
+    // decalin with no H-dot leaves its ring fusion open; given one, it is cis- or trans-decalin,
+    // two diastereomers (Eliel & Wilen, Stereochemistry of Organic Compounds, Wiley 1994, ch. 11)
+    const { doc, atoms } = decalin('dot', 'dot');
+    const fusion = [...doc.atoms.values()].filter((x) => x.hDot).map((x) => x.id);
+    doc.edit('No H-dots', () => fusion.forEach((id) => doc.updateAtom(id, { hDot: undefined })));
+    const a = { role: 'descriptors', atoms: [...atoms], show: ['name'], sig: descriptorSig(doc, atoms, undefined, undefined, true) } as unknown as Attachment;
+    expect(descriptorSigNow(doc, a, atoms).current).toBe(true);
+    doc.edit('H-Dot', () => doc.updateAtom(fusion[0], { hDot: 'dot' }));
+    expect(descriptorSigNow(doc, a, atoms).current).toBe(false);
+  });
+  it('an H-dot on an atom without exactly three neighbours is left out of the signature', () => {
+    // (the mark stands for the H of a ring-fusion carbon with three bonds drawn; the molfile writes
+    // it only there, so on a carbon with more bonds it says nothing about the structure)
+    const doc = new Doc();
+    const c = doc.edit('Star', () => {
+      const mid = doc.addAtom(200, 200).id;
+      for (let k = 0; k < 4; k++) doc.addBond(mid, doc.addAtom(200 + 30 * Math.cos(k * Math.PI / 2), 200 + 30 * Math.sin(k * Math.PI / 2)).id);
+      return mid;
+    });
+    const atoms = new Set(doc.atoms.keys());
+    const before = stereoSig(doc, atoms);
+    doc.edit('H-Dot', () => doc.updateAtom(c, { hDot: 'dot' }));
+    expect(stereoSig(doc, atoms)).toBe(before);
+  });
 });
 
 /** 2-Methylcyclohexanone, flat, with C2's methyl wedged, then drawn as a chair. */

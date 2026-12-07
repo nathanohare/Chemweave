@@ -298,14 +298,18 @@ export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): st
   }
   // an H drawn as a dot or a dash on a ring-fusion atom (cis or trans decalin): which, with its
   // neighbours in turn round it, so flipping the H or mirroring the atom counts
+  // (only on an atom with three neighbours, as the Style panel offers it and the molfile writes it)
   for (const id of olderStereo ? [] : ids) {
     const h = doc.atoms.get(id)!.hDot;
-    if (!h) continue;
+    if (!h || nbrs(id).length !== 3) continue;
     const c = at(id);
     const round = nbrs(id).map((x) => ({ r: rank.get(x.n)!, ang: Math.atan2(at(x.n).y - c.y, at(x.n).x - c.x) })).sort((p, q) => q.ang - p.ang).map((x) => x.r);
     const turns = round.map((_, i) => [...round.slice(i), ...round.slice(0, i)].join(',')).sort();
     parts.push(`h:${rank.get(id)}:${h}:${turns[0] ?? ''}`);
   }
+  // (worked out this way it is marked so, so a signature saved now never matches the older way's
+  // for a structure edited since, as one given its first H-dot: descriptorSigNow)
+  if (!olderStereo) parts.push('v:2');
   return hashText(parts.sort().join('|'));
 }
 
@@ -378,14 +382,13 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
     return { sig, current: true };
   }
   // (or one saved before a wedge at a centre with like neighbours, or an H-dot, counted, also
-  // with the structure worked out the older way). A trade-off: a name saved then for the other
-  // isomer (cis kept after a wedge was flipped) matches that older signature too, so it is taken
-  // up as current and stays until the structure is next changed; the other way, every name saved
-  // before would be marked out of date at once
+  // with the structure worked out the older way; one saved since is marked, stereoSig, so never
+  // matches). A trade-off: a name saved then for the other isomer (cis kept after a wedge was
+  // flipped) matches that older signature too, so it is taken up as current and stays until the
+  // structure is next changed; the other way, every name saved before would be marked out of date at once
   if (named && a.sig !== undefined) {
     for (const legacy of [false, true]) {
-      const older = descriptorSig(doc, atoms, m, groups, true, legacy, true);
-      if (older !== descriptorSig(doc, atoms, m, groups, true, legacy) && a.sig === older) {
+      if (a.sig === descriptorSig(doc, atoms, m, groups, true, legacy, true)) {
         a.sig = sig;
         return { sig, current: true };
       }
