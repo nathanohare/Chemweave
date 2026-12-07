@@ -1063,12 +1063,26 @@ function ringBonds(n: number, bonds: MiniBond[]): boolean[] {
  * they are when there is nothing to move.
  */
 export function kekuleForms(g: MiniGraph, attachment?: number, limit = 64): MiniBond[][] {
+  const m = kekuleMoves(g, attachment);
+  if (!m.usable.some((u) => u)) return [m.start];
+  const { forms } = kekuleSearch(m, m.atoms, limit, (mate) => {
+    const set = new Set(mate.values());
+    return m.start.map((b, i) => (m.usable[i] ? { ...b, order: set.has(i) ? 2 : 1 } : b));
+  });
+  return forms.length ? forms : [m.start];
+}
+
+/** What kekuleForms moves: its first structure, the ring bonds whose double bonds can move, the atoms they join, and each atom's such bonds. */
+interface KekuleMoves { start: MiniBond[]; usable: boolean[]; atoms: number[]; byAtom: number[][] }
+
+function kekuleMoves(g: MiniGraph, attachment?: number): KekuleMoves {
   const n = g.atoms.length;
   const out = attachment !== undefined && attachment < n;
   const withOut: MiniGraph = out ? { atoms: [...g.atoms, { z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [...g.bonds, { a: attachment!, b: n, order: 1 }] } : g;
   let start = kekulize(withOut);
   if (out) start = start.slice(0, g.bonds.length);
-  if (start.some((b) => b.order === 1.5)) return [start];
+  // (kekulize left an aromatic bond: nothing is moved)
+  if (start.some((b) => b.order === 1.5)) return { start, usable: start.map(() => false), atoms: [], byAtom: g.atoms.map(() => []) };
   // bonds in a ring: the bonds that are not bridges, found in one depth-first pass (Tarjan's
   // bridge-finding), so a long chain read from a file takes no longer than its size
   const ring = ringBonds(n, start).map((r, i) => r && (start[i].order === 1 || start[i].order === 2));
@@ -1082,24 +1096,30 @@ export function kekuleForms(g: MiniGraph, attachment?: number, limit = 64): Mini
   });
   const movable = g.atoms.map((_, i) => doubles[i] === 1 && !other[i]);
   const usable = start.map((b, i) => ring[i] && movable[b.a] && movable[b.b]);
-  if (!usable.some((u) => u)) return [start];
-  const atoms = movable.map((m, i) => (m ? i : -1)).filter((i) => i >= 0);
-  const mate = new Map<number, number>();
-  const forms: MiniBond[][] = [];
+  const atoms = movable.map((mv, i) => (mv ? i : -1)).filter((i) => i >= 0);
   const byAtom = g.atoms.map((): number[] => []);
   start.forEach((b, bi) => { if (usable[bi]) { byAtom[b.a]?.push(bi); if (b.b !== b.a) byAtom[b.b]?.push(bi); } });
+  return { start, usable, atoms, byAtom };
+}
+
+/**
+ * Each way the double bonds can sit on these atoms (each atom's one double bond on one of its
+ * movable bonds), as `form` makes it from the atoms' double bonds, up to `limit`; `cut` when the
+ * search gave up (20,000 steps) before it had seen them all.
+ */
+function kekuleSearch<T>(m: KekuleMoves, atoms: number[], limit: number, form: (mate: Map<number, number>) => T): { forms: T[]; cut: boolean } {
+  const mate = new Map<number, number>();
+  const forms: T[] = [];
   let steps = 0;
+  let cut = false;
   const solve = (k: number): void => {
-    if (forms.length >= limit || ++steps > 20000) return;
-    if (k === atoms.length) {
-      const set = new Set(mate.values());
-      forms.push(start.map((b, i) => (usable[i] ? { ...b, order: set.has(i) ? 2 : 1 } : b)));
-      return;
-    }
+    if (forms.length >= limit) return;
+    if (++steps > 20000) { cut = true; return; }
+    if (k === atoms.length) { forms.push(form(mate)); return; }
     const x = atoms[k];
     if (mate.has(x)) { solve(k + 1); return; }
-    for (const bi of byAtom[x]) {
-      const b = start[bi];
+    for (const bi of m.byAtom[x]) {
+      const b = m.start[bi];
       const y = b.a === x ? b.b : b.a;
       if (mate.has(y)) continue;
       mate.set(x, bi); mate.set(y, bi);
@@ -1108,7 +1128,46 @@ export function kekuleForms(g: MiniGraph, attachment?: number, limit = 64): Mini
     }
   };
   solve(0);
-  return forms.length ? forms : [start];
+  return { forms, cut };
+}
+
+/**
+ * The bonds of a group with each bond whose order differs between its Kekulé structures given as
+ * 1.5, and the rest as in every structure: the same for every way its rings' double bonds are
+ * drawn, so two groups are the same group when these are. Each ring system is worked out on its
+ * own, so a group with many separate rings takes no more than its largest ring system does. Null
+ * when a ring system has more than 64 structures, or kekulize leaves an aromatic bond.
+ */
+export function kekuleClass(g: MiniGraph, attachment?: number): MiniBond[] | null {
+  const m = kekuleMoves(g, attachment);
+  if (m.start.some((b) => b.order === 1.5)) return null;
+  // the atoms joined by movable bonds, one ring system at a time
+  const seen = new Set<number>();
+  const varies = new Set<number>();
+  for (const root of m.atoms) {
+    if (seen.has(root)) continue;
+    const system: number[] = [];
+    const queue = [root];
+    seen.add(root);
+    while (queue.length) {
+      const x = queue.pop()!;
+      system.push(x);
+      for (const bi of m.byAtom[x]) {
+        const y = m.start[bi].a === x ? m.start[bi].b : m.start[bi].a;
+        if (!seen.has(y)) { seen.add(y); queue.push(y); }
+      }
+    }
+    system.sort((u, v) => u - v);
+    // (65 asked for, so a system with more than 64 is seen to have them)
+    const { forms: doubles, cut } = kekuleSearch(m, system, 65, (mate) => new Set(mate.values()));
+    if (cut || doubles.length > 64) return null;
+    const bonds = new Set(system.flatMap((x) => m.byAtom[x]));
+    for (const bi of bonds) {
+      const always = doubles.every((d) => d.has(bi)), never = doubles.every((d) => !d.has(bi));
+      if (doubles.length && !always && !never) varies.add(bi);
+    }
+  }
+  return m.start.map((b, i) => (varies.has(i) ? { ...b, order: 1.5 } : b));
 }
 
 /** Whether the graphs match, with atom 0 of `a` fixed to `attachment` in `b` when given. */
@@ -1167,8 +1226,9 @@ export function sameGroupGraph(a: MiniGraph, b: MiniGraph, attachment?: number, 
 }
 
 /**
- * Pairs of nickname SMILES already compared (sameNicknameSmiles), as "a NUL b": a file names the
- * same group on every atom that carries it, and a large group takes a while to compare.
+ * Cache comparisons for nicknames repeated on many atoms. The pair is kept in a fixed order with a
+ * length prefix, which separates the SMILES even when either contains a NUL; the comparison tries
+ * both orders, so the answer does not depend on which SMILES came first.
  */
 const SAME_NICKNAME = new Map<string, boolean>();
 let nicknameKeyChars = 0;
@@ -1176,7 +1236,8 @@ let nicknameKeyChars = 0;
 /** Nickname SMILES are rooted at their first atom, where they bond to the drawing. */
 function sameNicknameSmiles(a: string, b: string): boolean {
   if (a === b) return true;
-  const key = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
+  const [first, second] = a < b ? [a, b] : [b, a];
+  const key = `${first.length}:${first}${second}`;
   let same = SAME_NICKNAME.get(key);
   if (same === undefined) {
     same = compareNicknameSmiles(a, b);
@@ -1201,7 +1262,14 @@ function compareNicknameSmiles(a: string, b: string): boolean {
     for (const { a, b, order } of kekuleForms(g, 0, 1)[0]) { used[a] += order; used[b] += order; }
     return { ...g, atoms: g.atoms.map((at, i) => ({ ...at, hCount: at.hCount ?? implicitHydrogens(at.z, used[i], at.charge) })) };
   };
-  return sameGroupGraph(graph(ga), graph(gb), 0);
+  const left = graph(ga), right = graph(gb);
+  // (the bonds that move between Kekulé structures marked as such, one ring system at a time: the
+  // same for any way round the rings are drawn, so groups with many rings compare in one pass)
+  const ka = kekuleClass(left, 0), kb = kekuleClass(right, 0);
+  if (ka && kb) return sameGroupGraph({ ...left, bonds: ka }, { ...right, bonds: kb }, 0, []);
+  // (a ring system with more structures than that: both ways round, as only the first 64
+  // Kekulé structures of the first graph are tried)
+  return sameGroupGraph(left, right, 0) || sameGroupGraph(right, left, 0);
 }
 
 const nickCache = new Map<string, MiniGraph>();
@@ -1225,8 +1293,13 @@ export interface OverValent { atom: number; z: number; used: number; max: number
  * written out (the = of CH=CH2, the # or ≡ of C≡CH) for the bond to the next atom.
  */
 type Item = { tok: Token } | GroupItem | BondItem;
-/** `hang`: a group that hangs off the atom before it, whatever free valence its own atoms have (a halogen moved in front of the atom it is on). */
-interface GroupItem { group: Item[]; count: number; charge: string; hang?: boolean }
+/**
+ * `hang`: a group that hangs off the atom before it, whatever free valence its own atoms have (a
+ * halogen moved in front of the atom it is on). `rev`: a group of a label read backwards ((MeO)3Si
+ * read as Si(MeO)3), so it is joined by the end written next to the atom, its last atom with a
+ * bond free (the O of MeO), not its first.
+ */
+interface GroupItem { group: Item[]; count: number; charge: string; hang?: boolean; rev?: boolean }
 interface BondItem { bond: number }
 
 const isH = (it: Item) => 'tok' in it && it.tok.kind === 'el' && it.tok.text === 'H';
@@ -1515,8 +1588,11 @@ class LabelBuilder {
         return;
       }
     }
-    let open = 0, tail = 0;
-    for (let i = 0; i < n; i++) { const o = sub.open(i); open += o; if (o > 0) tail = i; }
+    let open = 0, tail = 0, head = -1;
+    for (let i = 0; i < n; i++) { const o = sub.open(i); open += o; if (o > 0) { tail = i; if (head < 0) head = i; } }
+    // (read backwards after an atom, the group is joined to it by its last free atom and a chain
+    // goes on from its first; one that starts the label is joined to the structure as written)
+    const [join, end] = it.rev && b >= 0 && head >= 0 ? [tail, head] : [0, tail];
     // (CH2)3 links a chain; (OH)2, (CH3)2, (Ph)3 and (Cl)2 branch from the atom before.
     const chain = !it.hang && (b < 0 || (open >= 2 && !(n === 1 && oneBond(only.z))));
     if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();
@@ -1526,8 +1602,8 @@ class LabelBuilder {
       this.g.bonds.push(...sub.g.bonds.map((b) => ({ a: b.a + off, b: b.b + off, order: b.order })));
       for (const i of sub.body) this.body.add(i + off);
       for (const i of sub.heads) this.heads.add(i + off);
-      if (this.backbone >= 0) this.bond(this.backbone, off);
-      if (chain) this.backbone = off + tail;
+      if (this.backbone >= 0) this.bond(this.backbone, off + join);
+      if (chain) this.backbone = off + end;
     }
     this.setCharge(this.backbone, it.charge);
   }
@@ -1656,6 +1732,8 @@ const itemText = (it: Item): string => isBond(it) ? (it.bond === 2 ? '=' : '#') 
  */
 function reversedItems(items: Item[], ext: number): Item[] | null {
   if (items.some(isBond)) return null;
+  // (a group in what is read backwards is joined by the end written next to the atom)
+  const flip = (its: Item[]): Item[] => its.map((it) => ('group' in it && !it.hang ? { ...it, rev: true } : it));
   const mirror = (): Item[][] | null => {
     const units: Item[][] = [];
     let hs: Item[] = [];
@@ -1708,14 +1786,14 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
       const one: Item = { tok: { ...first.tok, count: 1, explicit: false } };
       return [one, centre, { tok: { ...first.tok, count: 1, explicit: false } }, ...units.slice(2).flat()];
     }
-    return [...units].reverse().flat();
+    return flip([...units].reverse().flat());
   }
   // NC and N3 written first, then the atom that joins (NCCH2, N3CH2): a nitrile or an azide read
   // from the other end, as long as that end has room for the bond (not NCCH3, acetonitrile)
   const lead = el(units[0], 'N') && el(units[1], 'C') ? 2 : el(units[0], 'N', 3) && 'tok' in first && first.tok.count === 3 ? 1 : 0;
   if (lead && units.length > lead && !terminal(units[units.length - 1][0])) {
     const nick: Item = { tok: { kind: 'nick', text: lead === 2 ? 'CN' : 'N3', count: 1, charge: '' } };
-    const back = [...units.slice(lead)].reverse().flat().concat(nick);
+    const back = flip([...units.slice(lead)].reverse().flat()).concat(nick);
     const b = new LabelBuilder(ext);
     b.seq(back);
     if (b.finish() && !b.overValent().length) return back;
@@ -1730,7 +1808,7 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     const on = terminal(before) ? ('tok' in before ? Math.max(1, before.tok.count) : (before as GroupItem).count) : 1;
     if (on === 1 && (i === 1 || !terminal(before))) { [order[i], order[i + 1]] = [order[i + 1], order[i]]; i++; }
   }
-  const rev = order.reverse().flat();
+  const rev = flip(order.reverse().flat());
   const text = rev.map(itemText).join('');
   if (NICKNAMES[text] || terminal(first)) return rev;
   if (isH(items[0])) {
@@ -1766,8 +1844,9 @@ function leadingGroupsFirst(items: Item[]): Item[] | null {
     && isArylItem(lead)) return null;
   // (a single Cl, Br or F makes its one bond and ends there: wrapped as a group so that the groups
   // after it, and the hydrogens, hang off the atom (ClPPh2, ClNH2, ClOH), not off the halogen)
+  // (a bracketed group written before the atom is joined to it by the end written next to it)
   const front = items.slice(0, k).map((it): Item => {
-    if (!('tok' in it)) return it;
+    if (!('tok' in it)) return 'group' in it && !it.hang ? { ...it, rev: true } : it;
     const t = it.tok;
     return t.kind === 'el' && Math.max(1, t.count) === 1 && !t.charge ? { group: [it], count: 1, charge: '', hang: true } : it;
   });

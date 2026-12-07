@@ -4,7 +4,7 @@
 // the masters as PowerPoint's own notes master and handout master parts.
 
 import type { Master, NotesHF, SlideSize } from './deck';
-import { dateText, notesFooterShown, notesHeaderShown } from './deck';
+import { dateText, notesFooterShown, notesHeaderShown, safeDateFormat } from './deck';
 
 /** Notes Master: the page's way up, how much of it the slide's picture takes, and the notes' type. */
 export interface NotesPageSetup { landscape?: boolean; slide?: number; font?: string; size?: number }
@@ -154,7 +154,7 @@ function hfShapes(f: PageFrame, hf: NotesHF | undefined, lang: string, startId: 
     `<p:spPr>${off(b)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert="horz" lIns="91440" tIns="45720" rIns="91440" bIns="45720" rtlCol="0" anchor="${type === 'hdr' || type === 'dt' ? 't' : 'b'}"/><a:lstStyle><a:lvl1pPr algn="${algn}"><a:defRPr sz="1200"/></a:lvl1pPr></a:lstStyle>` +
     `<a:p>${body}</a:p></p:txBody></p:sp>`;
   const text = (t: string) => (t ? `<a:r><a:rPr ${lang}/><a:t>${esc(t)}</a:t></a:r>` : `<a:endParaRPr ${lang}/>`);
-  const date = hf?.dateFixed?.trim() ? text(hf.dateFixed) : `<a:fld id="{B2E3F1C4-5D6A-4B7C-8E9F-0A1B2C3D4E5F}" type="${hf?.dateFormat ?? 'datetime1'}"><a:rPr ${lang}/><a:t>‹date›</a:t></a:fld>`;
+  const date = hf?.dateFixed?.trim() ? text(hf.dateFixed) : `<a:fld id="{B2E3F1C4-5D6A-4B7C-8E9F-0A1B2C3D4E5F}" type="${safeDateFormat(hf?.dateFormat)}"><a:rPr ${lang}/><a:t>‹date›</a:t></a:fld>`;
   const num = `<a:fld id="{C3F4A2D5-6E7B-4C8D-9F0A-1B2C3D4E5F60}" type="slidenum"><a:rPr ${lang}/><a:t>‹#›</a:t></a:fld>`;
   const shapes = ph(startId, 'Header Placeholder 1', 'hdr', 0, f.header, 'l', text(hf?.header ?? '')) +
     ph(startId + 1, 'Date Placeholder 2', 'dt', 1, f.date, 'r', date) +
@@ -219,7 +219,7 @@ export function readMasterHF(root: Element | null | undefined): NotesHF | null {
     ...(header && !on('hdr') ? { headerOff: true } : {}),
     ...(footer && !on('ftr') ? { footerOff: true } : {}),
     date: on('dt'),
-    ...(fld ? { dateFormat: fld.getAttribute('type') as NotesHF['dateFormat'] } : dt.text && !dt.field ? { dateFixed: dt.text } : {}),
+    ...(fld ? { dateFormat: safeDateFormat(fld.getAttribute('type') ?? undefined) } : dt.text && !dt.field ? { dateFixed: dt.text } : {}),
     pageNumbers: on('sldNum'),
   };
 }

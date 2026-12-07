@@ -135,7 +135,8 @@ function gradClear(spPr: Element | null): number {
   return Number.isFinite(v) && v < 1 ? +(1 - Math.max(0, v)).toFixed(3) : 0;
 }
 
-const EXT_MIME: Record<string, string> = Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m]));
+// (no prototype: the extension comes from a name in the file, and "constructor" or "__proto__" must find nothing)
+const EXT_MIME: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m])));
 EXT_MIME.jpg = 'image/jpeg';
 EXT_MIME.tif = 'image/tiff';
 
@@ -190,10 +191,13 @@ function boxOf(xfrmEl: Element | null, t: Xf): (Rect & { rot: number; flipH: boo
 
 interface Theme { colors: Record<string, string>; major: string; minor: string }
 
-const PRESET: Record<string, string> = {
+/** A line end's length or width (a:headEnd/a:tailEnd len and w), as a share of a medium one; no prototype, as the name comes from the file. */
+const END_SIZE: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, { sm: 0.6, med: 1, lg: 1.5 });
+// (no prototype: the name comes from the file's prstClr, and "constructor" must find nothing)
+const PRESET: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   black: '000000', white: 'FFFFFF', red: 'FF0000', green: '008000', blue: '0000FF', yellow: 'FFFF00',
   gray: '808080', grey: '808080', darkGray: 'A9A9A9', lightGray: 'D3D3D3', orange: 'FFA500', purple: '800080',
-};
+});
 
 function hexToRgb(h: string): [number, number, number] {
   const n = parseInt(h.padStart(6, '0').slice(-6), 16);
@@ -1500,7 +1504,7 @@ class Reader {
         tex: same ? ours!.tex : fromFile,
         size: same ? ours!.size : sz > 0 ? sz / 100 : 18,
         // (a slide on another master: that master's text color and font)
-        color: this.color(kid(rPr, 'solidFill')) ?? ours?.color ?? (this.slideMaster && this.masterLook(this.slideMaster).textColor) ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
+        color: this.color(kid(rPr, 'solidFill')) ?? (typeof ours?.color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(ours.color) ? ours.color : undefined) ?? (this.slideMaster && this.masterLook(this.slideMaster).textColor) ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
         font: ours?.font ?? (this.slideMaster && this.masterLook(this.slideMaster).bodyFont) ?? this.masterOut.bodyFont,
       };
       const nat = shapeMathSize(math, arialMeasure);
@@ -3132,8 +3136,8 @@ class Reader {
     if (atStart || atEnd) {
       const lw = look.width;
       const head = atEnd ?? atStart!;
-      const len = { sm: 0.6, med: 1, lg: 1.5 }[head.getAttribute('len') ?? 'med'] ?? 1;
-      const wid = { sm: 0.6, med: 1, lg: 1.5 }[head.getAttribute('w') ?? 'med'] ?? 1;
+      const len = END_SIZE[head.getAttribute('len') ?? 'med'] ?? 1;
+      const wid = END_SIZE[head.getAttribute('w') ?? 'med'] ?? 1;
       const [tail, tip] = atEnd ? [a, b] : [b, a];
       const arrow: Omit<Arrow, 'id'> = {
         tail, head: tip, headStyle: 'full', tailStyle: atStart && atEnd ? 'full' : 'none',

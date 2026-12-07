@@ -11,7 +11,7 @@ import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { valueInput } from '../sheet/workbook';
-import { rangeName } from '../sheet/refs';
+import { MAX_ROWS, MAX_COLS, rangeName } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
 import type { Value } from '../sheet/values';
 import {
@@ -341,12 +341,12 @@ export class SheetPivots {
     layout.addEventListener('change', () => this.change('Report layout', (p) => ({ ...p, layout: layout.value as PivotLayout })));
     const sub = w.check('Subtotals', pt.subtotals, g);
     sub.addEventListener('change', () => this.change('Subtotals', (p) => ({ ...p, subtotals: sub.checked })));
-    const gr = w.check('Grand Totals for Rows', pt.grandRows, g);
-    addInfo(gr.nextElementSibling, 'A Grand Total row at the bottom.');
-    gr.addEventListener('change', () => this.change('Grand totals', (p) => ({ ...p, grandRows: gr.checked })));
-    const gc = w.check('Grand Totals for Columns', pt.grandCols, g);
-    addInfo(gc.nextElementSibling, 'A Grand Total column at the right.');
-    gc.addEventListener('change', () => this.change('Grand totals', (p) => ({ ...p, grandCols: gc.checked })));
+    const gr = w.check('Grand Totals for Rows', pt.grandCols, g);
+    addInfo(gr.nextElementSibling, 'A Grand Total column at the right (totals each row).');
+    gr.addEventListener('change', () => this.change('Grand totals', (p) => ({ ...p, grandCols: gr.checked })));
+    const gc = w.check('Grand Totals for Columns', pt.grandRows, g);
+    addInfo(gc.nextElementSibling, 'A Grand Total row at the bottom (totals each column).');
+    gc.addEventListener('change', () => this.change('Grand totals', (p) => ({ ...p, grandRows: gc.checked })));
     if (pt.values.length > 1) {
       const vr = w.check('Σ Values on Rows', !!pt.valuesOnRows, g);
       addInfo(vr.nextElementSibling, 'Σ Values go down the rows instead of across the columns.');
@@ -577,6 +577,7 @@ export class SheetPivots {
     if (typeof src === 'string' || typeof rep === 'string') return;
     const rows = detailRecords(b.pt, src, rep, b.i, b.j);
     if (!rows) return;
+    if (rows.length > MAX_ROWS || (rows[0]?.length ?? 0) > MAX_COLS) { this.host.flash('The detail records do not fit on a sheet.', 6000); return; }
     this.view.commitEdit();
     let sheet: Sheet;
     this.wb.edit('Show Details', () => {

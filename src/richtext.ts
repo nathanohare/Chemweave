@@ -33,6 +33,16 @@ export function styleOf(r: TextRun): RunStyle {
   return cleanStyle(s);
 }
 
+/**
+ * A run's look alone, for text the program adds next to it (a line break, a tab, a separator):
+ * not its figure, tracked change, formatting change, comment, link, content control, field or
+ * citation, which belong to that run's own text and would be copied (or duplicated) otherwise.
+ */
+export function lookOnly(s: RunStyle): RunStyle {
+  const { obj: _o, rev: _r, fmt: _f, cmt: _c, link: _l, cc: _cc, field: _fi, cite: _ci, ...plain } = s;
+  return cleanStyle(plain);
+}
+
 export function sameStyle(a: RunStyle, b: RunStyle): boolean {
   const x = cleanStyle(a), y = cleanStyle(b);
   for (const k of KEYS) if (x[k] !== y[k]) return false;

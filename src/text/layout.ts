@@ -562,8 +562,10 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     const hasTabs = pSegs.some((s) => s.tab);
     const every = f.defaultTab && f.defaultTab > 0 ? f.defaultTab : DEFAULT_TAB;
     /** Set the widths of the tabs between two offsets of the paragraph, the first at `lineLeft` from the margin. Gives how much wider they made the line. */
+    const widened = new Map<Seg, number>();
     const fitTabs = (a: number, b: number, lineLeft: number, hang: number | null): number => {
       let x = 0, delta = 0;
+      widened.clear();
       for (let i = 0; i < pSegs.length; i++) {
         const s = pSegs[i];
         const s0 = s.start - paraStart, s1 = s0 + s.text.length;
@@ -595,6 +597,8 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         }
         const lead = stop.kind === 'right' ? after : stop.kind === 'center' ? after / 2 : stop.kind === 'decimal' ? (toPoint >= 0 ? toPoint : after) : 0;
         const w = Math.max(0, stop.pos - at - lead);
+        // (a center or right tab widened: what it may give back when its line runs past the edge)
+        if ((stop.kind === 'center' || stop.kind === 'right') && w > (s.w ?? 0)) widened.set(s, w - (s.w ?? 0));
         delta += w - (s.w ?? 0);
         s.w = w;
         if (stop.leader) s.leader = stop.leader; else delete s.leader;
@@ -749,8 +753,30 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
 
     // place the pieces of each line
     pLines.forEach((pl, li) => {
-      // the tabs of a line after the first, from where that line starts
-      if (hasTabs && li > 0) pl.width += fitTabs(pl.start, pl.end, left + pl.cut.left, null);
+      // refit each line's tabs from where that line starts and ends (line 0 too, when wrapped or narrowed)
+      if (hasTabs && (li > 0 || pLines.length > 1 || pl.cut.left)) {
+        let tabEnd = pl.end;
+        if (li < pLines.length - 1) while (tabEnd > pl.start && pText[tabEnd - 1] === ' ') tabEnd--;
+        const grew = fitTabs(pl.start, tabEnd, (li === 0 ? left + (ps.list ? 0 : firstLine) : left) + pl.cut.left, li === 0 && !ps.list && firstLine < 0 ? left + pl.cut.left : null);
+        pl.width += grew;
+        // (the line was broken with its tabs as wide as they were for the whole paragraph: a center or
+        // right tab widened now, for the text of this line alone, gives back what would run past the
+        // right edge, so the text after it ends at the edge and not past it; only such a tab, and no
+        // more than it widened: a left or decimal tab keeps its text at its stop)
+        const over = pl.width - ((li ? room : room - firstLine) - pl.cut.left - pl.cut.right);
+        if (grew > 0 && over > 1e-6) {
+          let give = Math.min(grew, over);
+          for (let i = pSegs.length - 1; i >= 0 && give > 0; i--) {
+            const s = pSegs[i];
+            const more = widened.get(s);
+            if (!more || !s.w) continue;
+            const g = Math.min(give, more, s.w);
+            s.w -= g;
+            pl.width -= g;
+            give -= g;
+          }
+        }
+      }
       const pieces: Glyphs[] = [];
       let x = 0;
       let size = 0;
@@ -1035,14 +1061,43 @@ export function offsetAt(lay: TextLayout, x: number, y: number): number {
 /** The place nearest a point, with the line it is on: past the end of a line broken after a hyphen, at its end, not the next line's start. */
 export function placeAt(lay: TextLayout, x: number, y: number): Place {
   let idx = lay.lines.map((_, i) => i);
-  // text in columns: the lines of the column nearest the point (they run down it, page after page)
+  // text in columns: pick the multi-column block nearest y, then the column band nearest x
   if (lay.lines.some((l) => l.band)) {
-    // (only lines in columns choose the column: a full-width line, a title over them, has none)
-    const gap = (l: LaidLine) => (l.band ? Math.max(0, l.band[0] - x, x - l.band[1]) : Infinity);
-    const banded = idx.filter((i) => lay.lines[i].band);
-    const best = Math.min(...banded.map((i) => gap(lay.lines[i])));
-    const band = lay.lines[banded.find((i) => gap(lay.lines[i]) === best)!].band!;
-    idx = idx.filter((i) => { const b = lay.lines[i].band; return !b || (b[0] === band[0] && b[1] === band[1]); });
+    const sameBand = (a: [number, number], b: [number, number]) => Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5;
+    type Block = { y1: number; y2: number; lines: number[]; banded: boolean };
+    const blocks: Block[] = [];
+    for (let i = 0; i < lay.lines.length; i++) {
+      const l = lay.lines[i];
+      const top = l.y - l.ascent, bot = l.y + l.descent;
+      const cur = blocks[blocks.length - 1];
+      if (!l.band) {
+        blocks.push({ y1: top, y2: bot, lines: [i], banded: false });
+        continue;
+      }
+      const prev = cur?.banded ? lay.lines[cur.lines[cur.lines.length - 1]] : undefined;
+      if (cur?.banded && prev?.band && (sameBand(prev.band, l.band) || top < cur.y2 - 0.5)) {
+        cur.lines.push(i);
+        cur.y1 = Math.min(cur.y1, top);
+        cur.y2 = Math.max(cur.y2, bot);
+      } else {
+        blocks.push({ y1: top, y2: bot, lines: [i], banded: true });
+      }
+    }
+    const yGap = (b: Block) => Math.max(0, b.y1 - y, y - b.y2);
+    let bestBlock = blocks[0], bestY = yGap(blocks[0]);
+    for (let k = 1; k < blocks.length; k++) {
+      const g = yGap(blocks[k]);
+      if (g < bestY) { bestY = g; bestBlock = blocks[k]; }
+    }
+    if (bestBlock.banded) {
+      const gap = (l: LaidLine) => (l.band ? Math.max(0, l.band[0] - x, x - l.band[1]) : Infinity);
+      let bestX = Infinity;
+      for (const i of bestBlock.lines) bestX = Math.min(bestX, gap(lay.lines[i]));
+      const band = lay.lines[bestBlock.lines.find((i) => gap(lay.lines[i]) === bestX)!].band!;
+      idx = bestBlock.lines.filter((i) => sameBand(lay.lines[i].band!, band));
+    } else {
+      idx = bestBlock.lines;
+    }
   }
   const ls = idx.map((i) => lay.lines[i]);
   let li = ls.length - 1;

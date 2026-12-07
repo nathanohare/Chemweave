@@ -455,8 +455,8 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       const rl = look.ranks[rk[i]];
       const ring = g.ring !== undefined && ringBoth;
       const el = /^[A-Z][a-z]?/.exec(g.label)?.[0] ?? 'C';
-      // a label such as Ac (acetyl) or Pr (propyl) is a group on a carbon, not actinium or praseodymium (review F063)
-      const group = GROUP_LIKE.has(el);
+      // a label such as Ac (acetyl), Pr (propyl) or Ar (aryl) is a group on a carbon, not actinium, praseodymium or argon (review F063)
+      const group = GROUP_LIKE.has(el) || el === 'Ar';
       const plain = ring || (g.label === el && elementNumber(el) !== undefined && !group);
       // the label's bold (its face) and italic (each of its characters marked italic, as a label is
       // drawn in italics; review F437), as a Newman projection writes them

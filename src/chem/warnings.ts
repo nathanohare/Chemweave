@@ -2,14 +2,14 @@
 // isotopes, atoms sitting on top of each other and lone bonds. They are shown as red boxes
 // on screen (never printed, saved or copied) and never stop anything; each can be ignored.
 //
-// The checks are worked out per atom and kept, so after an edit only the changed atoms and
-// their close neighbours are looked at again.
+// Checks are kept per atom and refreshed for edited atoms, nearby atoms, and affected
+// aromatic ring systems.
 
 import { isMetalAtom, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
 import { aromaticBondInRing } from './aromatic';
 import { stereoDisagrees } from './stereo';
-import { SYMBOLS, elementNumber, maxValence, minValence, valenceOfBonds } from './elements';
+import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, maxValence, minValence, valenceOfBonds } from './elements';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelOverValent, tokenize } from './labels';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
@@ -96,7 +96,10 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
   // metals: no valence check (how many ligands a metal holds varies too much)
   const metal = isMetalAtom(a);
   if (metal && !a.label) { if (isotope) out.push(isotope); return out; }
-  const z = a.label ? 6 : a.z;
+  // A label such as pyrrole's NH supplies the lone pair in an odd aromatic ring with no
+  // other donor. Otherwise the count includes a double bond.
+  const head = a.label ? atomLabelGraph(a, 1)?.atoms[0] : undefined;
+  const z = !a.label ? a.z : head && !head.dummy && LONE_PAIR_DONORS.has(head.z) && doc.inOddAromaticRing(a.id) ? head.z : 6;
   // (a charge lets a ring carbon go without a double bond only in an odd-sized carbocyclic ring: cyclopentadienide, not a phenyl anion or a 2-thienyl anion)
   const bonds = valenceOfBonds(orders, z, a.label || !a.charge || !doc.inOddAromaticRing(a.id) ? 0 : a.charge);
   // a label giving a metal a lone pair or π-bond (PPh3, NH3, COD) takes no valence from it
@@ -225,6 +228,7 @@ export class StructureChecks {
     w.ids.clear();
     const todo = new Set(queue);
     const add = (o: number) => { if (!todo.has(o)) { todo.add(o); queue.push(o); } };
+    const aromatic = new Set(queue);
     const dirty = queue.length;
     for (let k = 0; k < dirty; k++) {
       const id = queue[k];
@@ -239,8 +243,23 @@ export class StructureChecks {
       if (!a) continue;
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {
+        aromatic.add(n.id);
         const mid = { x: (a.x + n.x) / 2, y: (a.y + n.y) / 2 };
         for (const o of doc.atomsNear(mid, Math.hypot(a.x - n.x, a.y - n.y) / 2 + r)) add(o.id);
+      }
+    }
+    // A distant bond or donor can change the valence at a ring atom. Follow 1½ bonds
+    // from the edited atoms and their neighbors even if an edit has opened the ring.
+    // (The whole system joined by 1½ bonds is looked at again, not only the rings through the
+    // edit: which ring N carries the H is settled for the whole fused system at once, ringNH and
+    // systemKekule, so an edit in one ring of a fused system such as purine can move the NH in the other.
+    // The set grows while it is walked, which a Set's iteration allows; each atom is seen once.)
+    for (const id of aromatic) {
+      for (const bid of doc.adj.get(id) ?? []) {
+        const b = doc.bonds.get(bid)!;
+        if (b.order !== 1.5) continue;
+        aromatic.add(b.a1 === id ? b.a2 : b.a1);
+        add(id);
       }
     }
     const changed: number[] = [];

@@ -301,8 +301,13 @@ export function fromAtoms(a: string, b: string, electrons?: number, mixing?: boo
    */
   const s1 = moPeriod(A) === 3 || moPeriod(B) === 3 ? 1 : 2;
   const sg = (k: number, star = false) => `${s1 + k}σ${star ? '^{*}' : ''}`;
-  // (an atom whose p set is full, as neon and argon, takes no electron from the other: not the ionic pattern)
-  if (pa && pb && a !== b && Math.min(pa.electrons, pb.electrons) === 0 && Math.max(pa.electrons, pb.electrons) > 0 && Math.max(pa.electrons, pb.electrons) < 6 && sGap > 14) {
+  const nb = (label: string, e: number, n: number, from: string, s: 'left' | 'right') => { const l = lv('middle', label, e, n, 0, from, s); kept.add(l); return l; };
+  if (a !== b && (pa?.electrons === 6 || pb?.electrons === 6)) {
+    // A closed-shell noble gas (Ne, Ar) beside a different atom does not mix: every orbital stays as it was (no bond, as for He).
+    for (const o of A.orbitals) mid.push(nb(o.label, o.e, o.n, o.label, 'left'));
+    for (const o of B.orbitals) mid.push(nb(o.label, o.e, o.n, o.label, 'right'));
+    names = 'numbered';
+  } else if (pa && pb && a !== b && Math.min(pa.electrons, pb.electrons) === 0 && Math.max(pa.electrons, pb.electrons) > 0 && Math.max(pa.electrons, pb.electrons) < 6 && sGap > 14) {
     // An atom with no p electrons (Li, Be) beside one whose orbitals lie far below it, as in LiF
     // (Miessler, Fischer and Tarr, section 5.3.2 and Figure 5.14): the metal's 2s meets one of
     // the other atom's 2p orbitals end on, making a bonding orbital that is mostly that 2p; the
@@ -352,7 +357,6 @@ export function fromAtoms(a: string, b: string, electrons?: number, mixing?: boo
     // one side has a single orbital, the other an atom with s and p orbitals
     const one = pa ? sb : sa, single = pa ? B : A, other = pa ? A : B, side = pa ? 'left' : 'right', oneSide = pa ? 'right' : 'left';
     const os = sOf(other), op = pOf(other)!;
-    const nb = (label: string, e: number, n: number, from: string, s: 'left' | 'right') => { const l = lv('middle', label, e, n, 0, from, s); kept.add(l); return l; };
     if (single.id === 'He') {
       // helium's filled 1s lies well below the other atom's valence orbitals; it is drawn as
       // not mixing with them: every orbital stays as it was (no bond, as for He₂)
@@ -663,7 +667,8 @@ export function mixOf(levels: MoLevel[], mo: MoLevel): MoMix | null {
   const left = l ? aoKind(l.label) : null, right = r ? aoKind(r.label) : null;
   const sym = name.includes('π') && left !== 's' && right !== 's' && (left === 'p' || right === 'p') ? 'π' : 'σ';
   const mean = from.reduce((t, x) => t + x.e, 0) / from.length;
-  const bonding = name.includes('*') ? false : /[σπ]/.test(name) ? true : mo.e <= mean;
+  const anti = /[*∗⁎﹡]/.test(name) || /σ[^a-z]*u(?![a-z])/i.test(name) || /π[^a-z]*g(?![a-z])/i.test(name);
+  const bonding = anti ? false : /[σπ]/.test(name) ? true : mo.e <= mean;
   return { left, right, sym, bonding };
 }
 
