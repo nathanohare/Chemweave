@@ -153,8 +153,8 @@ it('shows #REF! for a table in the first column, with no room for its values to 
 });
 
 it('shows #REF! for a table in the first row, with no room for its formula or values to try', () => {
-  // B1:C1 as a one-input row table: its values to try would be above row 1. A3:A4 is a column
-  // table at A, and E1:E2 one whose formula would be above row 1.
+  // B1:C1 as a one-input row table, its formula =A6*2 in A1: its values to try would be above
+  // row 1. E1:E2 is a column table trying 4 and 5 (D1:D2), whose formula would be above row 1.
   const wb = new Workbook();
   const s = wb.sheet;
   wb.edit('Data Table', () => {

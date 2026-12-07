@@ -161,3 +161,55 @@ describe('data tables that read each other through INDIRECT or OFFSET', () => {
     });
   }
 });
+
+describe('data tables using INDIRECT or OFFSET, tried again only when what they read changed', () => {
+  it('try each result cell of two tables that don\'t read each other once', () => {
+    // C3 = OFFSET(B1,0,0)*2+1 = B1*2+1, 1 and 2 tried in B4:B5: 3 and 5. G3 = OFFSET(F1,0,0)*3,
+    // 1 and 2 tried in F4:F5: 3 and 6. Neither reads the other's results, so neither is tried again.
+    const { wb, s } = book({ B1: '1', C3: '=OFFSET(B1,0,0)*2+1', B4: '1', B5: '2', F1: '1', G3: '=OFFSET(F1,0,0)*3', F4: '1', F5: '2' });
+    const tries = vi.spyOn(wb, 'whatIf');
+    wb.edit('table', () => s.setDataTables([first(), { id: newDataTableId(), ref: { r1: 3, c1: 6, r2: 4, c2: 6 }, colInput: '=$F$1' }]));
+    expect([s.value(3, 2), s.value(4, 2), s.value(3, 6), s.value(4, 6)]).toEqual([3, 5, 3, 6]);
+    // (four result cells, each tried once)
+    expect(tries).toHaveBeenCalledTimes(4);
+  });
+
+  // Table k (0-based) has its input in A(3k+1), its formula in C(3k+1), 1 tried in B(3k+2) and
+  // its one result in C(3k+2). `reads(k)` is the table whose result its formula adds through INDIRECT.
+  function ladder(count: number, reads: (k: number) => number | null) {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    const tables: DataTable[] = [];
+    wb.edit('set', () => {
+      for (let k = 0; k < count; k++) {
+        const r = 3 * k, next = reads(k);
+        s.setInput(r, 0, '1');
+        s.setInput(r, 2, next === null ? `=OFFSET(A${r + 1},0,0)` : `=A${r + 1}+INDIRECT("C${3 * next + 2}")`);
+        s.setInput(r + 1, 1, '1');
+        tables.push({ id: newDataTableId(), ref: { r1: r + 1, c1: 2, r2: r + 1, c2: 2 }, colInput: `=$A$${r + 1}` });
+      }
+    });
+    return { wb, s, tables };
+  }
+
+  it('puts right a chain of five made first to last, each reading the next', () => {
+    // The last table's result is its value tried, 1; each one before adds 1 to the next's:
+    // 5, 4, 3, 2, 1 from the first to the last.
+    const { wb, s, tables } = ladder(5, (k) => (k < 4 ? k + 1 : null));
+    const tries = vi.spyOn(wb, 'whatIf');
+    wb.edit('table', () => s.setDataTables(tables));
+    expect([0, 1, 2, 3, 4].map((k) => s.value(3 * k + 1, 2))).toEqual([5, 4, 3, 2, 1]);
+    // each tried once, then the first four again after the tables they read, in one pass
+    expect(tries).toHaveBeenCalledTimes(9);
+  });
+
+  it('stops trying again a ring of fifty tables that each read the next', () => {
+    // each result is 1 plus the next table's, so around the ring they never stop changing:
+    // tried once each and then TABLE_RETRY_PASSES (3) more times at most
+    const { wb, s, tables } = ladder(50, (k) => (k + 1) % 50);
+    const tries = vi.spyOn(wb, 'whatIf');
+    wb.edit('table', () => s.setDataTables(tables));
+    expect(tries.mock.calls.length).toBeLessThanOrEqual(4 * 50);
+    expect(typeof s.value(1, 2)).toBe('number');
+  });
+});

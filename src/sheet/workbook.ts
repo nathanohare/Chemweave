@@ -2315,14 +2315,22 @@ const LINK_MIN = 64;
 /** The formula cells one stand-in links to directly (larger runs are split in two). */
 const LINK_LEAF = 16;
 
-/** The formulas of a workbook and the order they are worked out in, as the last full recalculation found them. */
-/** The order data tables are tried in, which use INDIRECT or OFFSET (late), and the tables each reads. */
+/**
+ * The order data tables are tried in, which use INDIRECT or OFFSET (late), the tables each reads
+ * through the formula graph, and for a late table the formulas its formula and values to try read
+ * (directly or not), whose reads are watched while it is tried.
+ */
 interface DataTableOrder {
   order: number[];
   late: Uint8Array;
   reads: number[][];
+  upstream: (Set<FormulaNode> | undefined)[];
 }
 
+/** How many times late data tables are tried again after the first round, at most (a ring of them can go on changing). */
+const TABLE_RETRY_PASSES = 3;
+
+/** The formulas of a workbook and the order they are worked out in, as the last full recalculation found them. */
 interface Graph {
   sheets: Sheet[];
   nodes: FormulaNode[];
@@ -3318,15 +3326,19 @@ export class Workbook {
    * read them (INDIRECT and OFFSET too) worked out again, before the next table is tried. A table
    * with a dependency on another table in the formula graph is tried after that table. Tables
    * in a cycle are each tried once per pass, in the order they were made. A table whose formula
-   * uses INDIRECT or OFFSET may read results the graph can't show, so while some table's results
-   * change after it was tried, it is tried again (and so are the tables that read it), once for
-   * each such table at most.
+   * uses INDIRECT or OFFSET may read results the graph can't show: while it is tried, the tables
+   * whose results its formulas read are noted, and when one of those (or one it reads through the
+   * graph) changes after it was tried, it is tried again, after them, with the tables that read it.
+   * Tables that only read each other's results in a ring may go on changing: they are tried again
+   * TABLE_RETRY_PASSES times at most, and keep the results of the last try.
    */
   private workOutDataTables(): void {
     const tables = this.sheets.flatMap((s) => s.dataTables.map((t) => ({ s, t })));
     if (!tables.length) return;
     const touched = new Set<Sheet>();
-    const { order, late, reads } = this.dataTableOrder(tables);
+    const { order, late, reads, upstream } = this.dataTableOrder(tables);
+    // the tables whose results each late table's formulas read when it was last tried
+    const seen: number[][] = tables.map(() => []);
     // when each table was last tried, and when its results last changed
     const triedAt = new Array<number>(tables.length).fill(-1), changedAt = new Array<number>(tables.length).fill(-1);
     let clock = 0;
@@ -3352,23 +3364,31 @@ export class Workbook {
       };
       const rowIn = input(t.rowInput), colIn = input(t.colInput);
       const R = t.ref;
-      for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
-        const key = keyOf(r, c);
-        if (s.cells.get(key)?.input) continue;
-        if (rowIn === -1 || colIn === -1 || (rowIn === null && colIn === null)) { results.push({ s, key, v: ERR.ref('The data table\'s input cell is missing') }); continue; }
-        const dc = dataTableCell(t, r, c);
-        // (a table in the first row or column, as a file can hold, has no room for its formula or values)
-        if ([dc.formula, dc.rowValue, dc.colValue].some((p) => p && (p.row < 0 || p.col < 0))) {
-          results.push({ s, key, v: ERR.ref('The data table has no room for its formula or the values to try') });
-          continue;
+      const watch = late[ti] && upstream[ti] ? { nodes: upstream[ti]!, tables, read: new Set<number>() } : null;
+      const watchBefore = this.tableWatch;
+      this.tableWatch = watch;
+      try {
+        for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
+          const key = keyOf(r, c);
+          if (s.cells.get(key)?.input) continue;
+          if (rowIn === -1 || colIn === -1 || (rowIn === null && colIn === null)) { results.push({ s, key, v: ERR.ref('The data table\'s input cell is missing') }); continue; }
+          const dc = dataTableCell(t, r, c);
+          // (a table in the first row or column, as a file can hold, has no room for its formula or values)
+          if ([dc.formula, dc.rowValue, dc.colValue].some((p) => p && (p.row < 0 || p.col < 0))) {
+            results.push({ s, key, v: ERR.ref('The data table has no room for its formula or the values to try') });
+            continue;
+          }
+          const fk = keyOf(dc.formula.row, dc.formula.col);
+          const inputs: { s: Sheet; key: number; value: Value }[] = [];
+          if (rowIn !== null && dc.rowValue) inputs.push({ s, key: rowIn, value: s.values.get(keyOf(dc.rowValue.row, dc.rowValue.col)) ?? null });
+          if (colIn !== null && dc.colValue) inputs.push({ s, key: colIn, value: s.values.get(keyOf(dc.colValue.row, dc.colValue.col)) ?? null });
+          const result = this.whatIf(inputs, () => ({ v: s.values.get(fk) ?? 0, failure: s.chemistryFailureAt(fk) }));
+          results.push({ s, key, ...result });
         }
-        const fk = keyOf(dc.formula.row, dc.formula.col);
-        const inputs: { s: Sheet; key: number; value: Value }[] = [];
-        if (rowIn !== null && dc.rowValue) inputs.push({ s, key: rowIn, value: s.values.get(keyOf(dc.rowValue.row, dc.rowValue.col)) ?? null });
-        if (colIn !== null && dc.colValue) inputs.push({ s, key: colIn, value: s.values.get(keyOf(dc.colValue.row, dc.colValue.col)) ?? null });
-        const result = this.whatIf(inputs, () => ({ v: s.values.get(fk) ?? 0, failure: s.chemistryFailureAt(fk) }));
-        results.push({ s, key, ...result });
+      } finally {
+        this.tableWatch = watchBefore;
       }
+      if (watch) { watch.read.delete(ti); seen[ti] = [...watch.read]; }
       triedAt[ti] = clock++;
       if (!again) before[ti] = results.map((x) => ({ s: x.s, key: x.key, v: x.s.values.get(x.key) ?? null }));
       if (results.some((x, j) => !sameValue(last ? last[j] : x.s.values.get(x.key) ?? null, x.v))) changedAt[ti] = triedAt[ti];
@@ -3386,18 +3406,43 @@ export class Workbook {
       if (this.graph) this.settleVolatile(this.graph, this.graph.dynamic);
     };
     for (const ti of order) tryTable(ti);
-    // Tables using INDIRECT or OFFSET, tried again while results they may read have changed
-    // since (any other table's), with the tables that read theirs (the tables in reads).
+    // Tables using INDIRECT or OFFSET, tried again when results they read have changed since,
+    // with the tables that read theirs (the tables in reads). Each pass goes through the tables
+    // after the tables they read (as last noted), so a chain is put right in one pass.
     const lateCount = late.reduce((n, x) => n + x, 0);
-    const stale = (ti: number) => (late[ti] ? order : reads[ti]).some((j) => j !== ti && changedAt[j] > triedAt[ti]);
-    for (let pass = 0; pass < lateCount; pass++) {
-      let changed = false;
-      for (const ti of order) {
+    if (!lateCount) { for (const s of touched) s.valuesGen++; return; }
+    const position = new Int32Array(tables.length);
+    order.forEach((ti, k) => { position[ti] = k; });
+    const deps = (ti: number) => (late[ti] ? [...new Set([...reads[ti], ...seen[ti]])] : reads[ti])
+      .filter((j) => j !== ti).sort((a, b) => position[a] - position[b]);
+    const stale = (ti: number) => deps(ti).some((j) => changedAt[j] > triedAt[ti]);
+    const byReads = (): number[] => {
+      const out: number[] = [], state = new Uint8Array(tables.length);
+      for (const root of order) {
+        if (state[root]) continue;
+        state[root] = 1;
+        const stack = [{ ti: root, list: deps(root), k: 0 }];
+        while (stack.length) {
+          const f = stack[stack.length - 1];
+          if (f.k < f.list.length) {
+            const j = f.list[f.k++];
+            if (!state[j]) { state[j] = 1; stack.push({ ti: j, list: deps(j), k: 0 }); }
+            continue;
+          }
+          stack.pop();
+          out.push(f.ti);
+        }
+      }
+      return out;
+    };
+    for (let pass = 0; pass < Math.min(lateCount, TABLE_RETRY_PASSES); pass++) {
+      let tried = false;
+      for (const ti of byReads()) {
         if (!stale(ti)) continue;
         tryTable(ti);
-        if (changedAt[ti] === triedAt[ti]) changed = true;
+        tried = true;
       }
-      if (!changed) break;
+      if (!tried) break;
     }
     for (const s of touched) s.valuesGen++;
   }
@@ -3417,7 +3462,7 @@ export class Workbook {
   private dataTableOrder(tables: { s: Sheet; t: DataTable }[]): DataTableOrder {
     const g = this.graph;
     const count = tables.length;
-    if (count < 2 || !g) return { order: tables.map((_, i) => i), late: new Uint8Array(count), reads: tables.map(() => []) };
+    if (count < 2 || !g) return { order: tables.map((_, i) => i), late: new Uint8Array(count), reads: tables.map(() => []), upstream: [] };
     const key = tables.map(({ s, t }) => `${g.sheets.indexOf(s)}:${rangeName(t.ref)}:${t.rowInput ?? ''}:${t.colInput ?? ''}`).join('|');
     const had = this.tableOrders.get(g);
     if (had?.key === key) return had;
@@ -3543,22 +3588,26 @@ export class Workbook {
       }
       for (const to of after[k]) if (--waiting[to] === 0) release(to);
     }
-    // the tables each table reads through the graph (only needed to try tables again after late ones)
+    // the tables each table reads through the graph (only needed to try tables again after late
+    // ones), and the formulas each late table reads
     const reads: number[][] = tables.map(() => []);
+    const upstream: (Set<FormulaNode> | undefined)[] = [];
     if (dynamicTable.some((x) => x)) {
       const seen = new Int32Array(needs.length).fill(-1);
       for (let i = 0; i < count; i++) {
         const stack = [...needs[i]];
+        const up = dynamicTable[i] ? (upstream[i] = new Set()) : undefined;
         while (stack.length) {
           const node = stack.pop()!;
           if (seen[node] === i) continue;
           seen[node] = i;
           if (node < count) reads[i].push(node);
+          else up?.add(g.nodes[node - count]);
           for (const dep of needs[node]) if (seen[dep] !== i) stack.push(dep);
         }
       }
     }
-    const result = { order, late: dynamicTable, reads };
+    const result = { order, late: dynamicTable, reads, upstream };
     this.tableOrders.set(g, { key, ...result });
     return result;
   }
@@ -3633,6 +3682,20 @@ export class Workbook {
   private spillsMoved = false;
   /** The first chemistry failure read by the formula being worked out. */
   private chemistryRead: ChemistryEngineError | null | undefined;
+  /**
+   * While a data table using INDIRECT or OFFSET is tried: the formulas it reads, and the data
+   * tables whose results those formulas read (noted while one of them is worked out, `watching`).
+   */
+  private tableWatch: { nodes: Set<FormulaNode>; tables: { s: Sheet; t: DataTable }[]; read: Set<number> } | null = null;
+  private watching = false;
+
+  /** Note which data table's results a watched formula reads. */
+  private noteTableRead(s: Sheet | undefined, key: number): void {
+    const w = this.tableWatch;
+    if (!w || !s) return;
+    const r = rowOf(key), c = colOf(key);
+    w.tables.forEach(({ s: ts, t }, j) => { if (ts === s && inRange(t.ref, r, c)) w.read.add(j); });
+  }
 
   private evaluateNode(n: FormulaNode): void {
     if (n.link) return;
@@ -3645,6 +3708,8 @@ export class Workbook {
     if (had) this.unspill(s, n.key);
     const previousChemistryRead = this.chemistryRead;
     this.chemistryRead = null;
+    const wasWatching = this.watching;
+    this.watching = !!this.tableWatch?.nodes.has(n);
     try {
       if (tree instanceof CellError) v = tree;
       else if (n.def) v = evaluate(tree, host);
@@ -3658,6 +3723,7 @@ export class Workbook {
       // one formula that fails outright shows an error in its cell rather than stopping every other
       v = ERR.value(`This formula could not be calculated (${(e as Error).message})`);
     }
+    this.watching = wasWatching;
     const failure = this.chemistryRead;
     this.chemistryRead = previousChemistryRead;
     if (failure) s.chemistryFailures.set(n.key, failure);
@@ -3775,6 +3841,7 @@ export class Workbook {
 
   private formulaValue(s: Sheet | undefined, key: number): Value {
     if (this.chemistryRead === null) this.observeChemistry(s?.chemistryFailureAt(key));
+    if (this.watching) this.noteTableRead(s, key);
     return s?.values.get(key) ?? null;
   }
 
