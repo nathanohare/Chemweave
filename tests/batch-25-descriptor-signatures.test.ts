@@ -30,6 +30,11 @@ describe('descriptor signatures', () => {
     const decalin = graph(10, [...ring(0, 6), [5, 6], [6, 7], [7, 8], [8, 9], [9, 0]]);
     const bicyclopentyl = graph(10, [...ring(0, 5), ...ring(5, 5), [0, 5]]);
     expect(sig(decalin)).not.toBe(sig(bicyclopentyl));
+    // two cages of eight carbons, three bonds to each, every atom with the same sum of distances:
+    // a Möbius ladder (no three-ring) and one with a three-ring
+    const ladder = graph(8, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 0], [0, 4], [1, 5], [2, 6], [3, 7]]);
+    const other = graph(8, [[7, 2], [2, 5], [0, 3], [1, 5], [6, 4], [0, 1], [5, 7], [7, 3], [0, 6], [4, 3], [2, 6], [4, 1]]);
+    expect(sig(ladder)).not.toBe(sig(other));
   });
 
   it('tell apart a methyl moved along a long chain, far from both ends', () => {

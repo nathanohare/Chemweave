@@ -155,29 +155,39 @@ function atomRanks(doc: Doc, atoms: Set<number>): Map<number, string> {
 
 /**
  * How far apart the atoms of a structure are: for each atom, the sum of its distances in bonds to
- * the others and how many it can't reach, taken together without ids. The ranks of atomRanks
+ * the others, how many it can't reach, and the rings of three and four it is in (by its closed
+ * walks), taken together without ids. The ranks of atomRanks
  * can't tell apart some structures in which every atom looks alike from close by, such as two
  * cyclopropanes and a cyclohexane, decalin and bicyclopentyl, or a methyl moved along a chain
- * further than RANK_ROUNDS bonds from anything else; the distances can (#605). One walk from
- * each atom, so a chain of 2000 atoms takes a few milliseconds.
+ * further than RANK_ROUNDS bonds from anything else; the distances can (#605). It walks the
+ * structure once from each atom, so its time grows with the square of the atoms: it is kept for
+ * the drawing as it is (by its change counter), so a click that changes nothing costs nothing.
  */
 function distanceSig(doc: Doc, atoms: Set<number>): string {
   const ids: number[] = [];
   const tok: string[] = [];
   for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) { ids.push(id); tok.push(t); } }
+  const key = `${doc.version}|${ids.join(',')}`;
+  const kept = distanceKept.get(doc);
+  if (kept?.key === key) return kept.sig;
+  const n = ids.length;
   const index = new Map(ids.map((id, i) => [id, i]));
-  const nbrs: number[][] = ids.map((id) => {
-    const out: number[] = [];
+  // (the bonds as flat arrays, each atom's neighbours from start[i] to start[i + 1])
+  const start = new Int32Array(n + 1);
+  const to: number[] = [];
+  ids.forEach((id, i) => {
+    start[i] = to.length;
     for (const bid of doc.adj.get(id) ?? []) {
       const bd = doc.bonds.get(bid);
       const j = bd && index.get(bd.a1 === id ? bd.a2 : bd.a1);
-      if (j !== undefined) out.push(j);
+      if (j !== undefined) to.push(j);
     }
-    return out;
   });
-  const n = ids.length;
+  start[n] = to.length;
+  const next = Int32Array.from(to);
   const dist = new Int32Array(n);
   const queue = new Int32Array(n);
+  const paths2 = new Int32Array(n);
   const each: string[] = [];
   for (let s = 0; s < n; s++) {
     dist.fill(-1);
@@ -186,12 +196,32 @@ function distanceSig(doc: Doc, atoms: Set<number>): string {
     queue[tail++] = s;
     while (head < tail) {
       const u = queue[head++];
-      for (const v of nbrs[u]) if (dist[v] < 0) { dist[v] = dist[u] + 1; sum += dist[v]; queue[tail++] = v; }
+      const du = dist[u] + 1;
+      for (let k = start[u]; k < start[u + 1]; k++) {
+        const v = next[k];
+        if (dist[v] < 0) { dist[v] = du; sum += du; queue[tail++] = v; }
+      }
     }
-    each.push(`${tok[s]}:${sum}:${n - tail}`);
+    // (and the closed walks of three and four bonds from it, counted from the paths of two bonds:
+    // triangles and four-rings, which tell apart cages in which every atom has the same sum,
+    // such as the two eight-carbon cages with three bonds to each atom)
+    let w3 = 0, w4 = 0;
+    const touched: number[] = [];
+    for (let k = start[s]; k < start[s + 1]; k++) {
+      const u = next[k];
+      for (let j = start[u]; j < start[u + 1]; j++) { const v = next[j]; if (!paths2[v]) touched.push(v); paths2[v]++; }
+    }
+    for (let k = start[s]; k < start[s + 1]; k++) w3 += paths2[next[k]];
+    for (const v of touched) { w4 += paths2[v] * paths2[v]; paths2[v] = 0; }
+    each.push(`${tok[s]}:${sum}:${n - tail}:${w3}:${w4}`);
   }
-  return hashText(each.sort().join('|'));
+  const sig = hashText(each.sort().join('|'));
+  distanceKept.set(doc, { key, sig });
+  return sig;
 }
+
+/** The last distanceSig worked out for each drawing, with the change counter and atoms it was for. */
+const distanceKept = new WeakMap<Doc, { key: string; sig: string }>();
 
 /**
  * A structure as written now (its atoms and how they are bonded), to tell when its descriptors
