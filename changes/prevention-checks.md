@@ -1,0 +1,1 @@
+Under the hood: New checks for the most common kinds of bugs: one way in for shared jobs, a test for each maintainer decision, every file reader run on damaged, huge and nested input, a helper for testing commands that await, a script that applies and tests an outside model's fix patch, and npm run precheck to run the pull request checks before pushing.
