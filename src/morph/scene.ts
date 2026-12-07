@@ -13,7 +13,7 @@ import { labelSpec, type GlyphRun } from '../chem/labels';
 import { kindOf } from './kind';
 import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
-import { isCircleRing } from '../chem/aromatic';
+import { circledRingsThroughBond } from '../chem/aromatic';
 import type { Rect, Vec } from '../geom';
 import type { Renderer } from '../render/renderer';
 
@@ -240,13 +240,14 @@ export function sceneOf(doc: Doc, atoms: Iterable<number>, r: Renderer, nums?: M
   // rings drawn with a circle
   const seen = new Set<string>();
   for (const b of doc.bonds.values()) {
-    if (!b.circle || b.order !== 1.5 || !ids.has(b.a1)) continue;
-    const ring = doc.ringThroughBond(b.id);
-    if (!ring || !isCircleRing(doc, ring)) continue;
-    const key = [...ring].sort((x, y) => x - y).join(',');
-    if (seen.has(key)) continue;
-    seen.add(key);
-    sc.circles.push(ring.map(String));
+    if (!b.circle || b.order !== 1.5 || !ids.has(b.a1) || !ids.has(b.a2)) continue;
+    for (const ring of circledRingsThroughBond(doc, b.id)) {
+      if (!ring.every((id) => ids.has(id))) continue;
+      const key = [...ring].sort((x, y) => x - y).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      sc.circles.push(ring.map(String));
+    }
   }
   return sc;
 }

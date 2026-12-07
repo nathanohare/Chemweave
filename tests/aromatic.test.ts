@@ -7,6 +7,9 @@ import { Doc } from '../src/model';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { circleRings, isCircleRing, kekulize, ringBonds, ringCircle, ringsThroughBond } from '../src/chem/aromatic';
+import { sceneOf } from '../src/morph/scene';
+import { recordPicture } from '../src/render/picture';
+import { pictureMeasure, Renderer, withMeasure } from '../src/render/renderer';
 
 /** A ring of n atoms (elements as given) with bond orders as given, round (cx, cy). */
 function ring(doc: Doc, zs: number[], orders: number[], cx = 0, cy = 0): number[] {
@@ -74,6 +77,86 @@ describe('aromatic circles', () => {
     expect(doc.edit('c', () => circleRings(doc, []))).toBe(2);
     expect(doc.edit('k', () => kekulize(doc, [shared]))).toBe(2);
     expect([...doc.bonds.values()].filter((b) => b.order === 2)).toHaveLength(5);
+  });
+
+  it('keeps a circle through drawing, animation, and save when a single bond crosses the ring', () => {
+    // NIST Chemistry WebBook, 1H-pyrrole: a five-membered aromatic ring with one NH.
+    // The crossing single bond is a synthetic drawing input.
+    const doc = new Doc();
+    const ids = doc.edit('Draw Ring', () => {
+      const ids = ring(doc, [7, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5], 100, 100);
+      for (const id of ringBonds(doc, ids)) doc.updateBond(id, { circle: true });
+      doc.addBond(ids[1], ids[4]);
+      return ids;
+    });
+    expect(recordPicture(doc)!.items.some((i) => i.kind === 'path' && i.segs.some((s) => s.k === 'C'))).toBe(true);
+
+    const canvas = document.createElement('canvas');
+    canvas.getContext = () => null;
+    const scene = withMeasure(pictureMeasure, () => sceneOf(doc, ids, new Renderer(canvas, canvas)));
+    expect(scene.circles).toHaveLength(1);
+    const back = readCdxml(writeCdxml(doc)).doc;
+    expect([...back.bonds.values()].filter((b) => b.circle)).toHaveLength(ids.length);
+    const edge = doc.bondBetween(ids[0], ids[1])!.id;
+    expect(doc.edit('Aromatic Circles', () => kekulize(doc, [edge]))).toBe(1);
+  });
+
+  it('keeps the circle of a metallabenzene and of a ring with a dative 1½ bond on screen and in a morph, the metallabenzene in a saved file too', () => {
+    // Osmabenzene, the first metallabenzene, a six-membered ring of five CH and Os (G. P. Elliott,
+    // W. R. Roper and J. M. Waters, J. Chem. Soc., Chem. Commun. 1982, 811). The dative 1½ bond
+    // is a synthetic drawing input: a circle drawn round a ring stays, whatever its bonds count for.
+    for (const kind of ['metal', 'dative']) {
+      const doc = new Doc();
+      const ids = doc.edit('Draw Ring', () => {
+        const ids = ring(doc, kind === 'metal' ? [76, 6, 6, 6, 6, 6] : [6, 6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5, 1.5], 100, 100);
+        if (kind === 'dative') doc.updateBond(doc.bondBetween(ids[0], ids[1])!.id, { display: 'dative' });
+        for (const id of ringBonds(doc, ids)) doc.updateBond(id, { circle: true });
+        return ids;
+      });
+      expect(isCircleRing(doc, ids)).toBe(true);
+      expect(recordPicture(doc)!.items.some((i) => i.kind === 'path' && i.segs.some((s) => s.k === 'C'))).toBe(true);
+      const canvas = document.createElement('canvas');
+      canvas.getContext = () => null;
+      expect(withMeasure(pictureMeasure, () => sceneOf(doc, ids, new Renderer(canvas, canvas))).circles).toHaveLength(1);
+      // (CDXML writes a dative bond as Order="dative", read back as a single bond, so only the
+      // metallabenzene's ring is still all 1½ bonds in the file)
+      if (kind === 'dative') continue;
+      const back = readCdxml(writeCdxml(doc)).doc;
+      expect([...back.bonds.values()].filter((b) => b.circle)).toHaveLength(6);
+    }
+  });
+
+  it('Circle or Kekulé turns a metallabenzene\'s circle into alternating bonds and back, as staging did', () => {
+    // Osmabenzene (G. P. Elliott, W. R. Roper and J. M. Waters, J. Chem. Soc., Chem. Commun. 1982,
+    // 811) is drawn as a six-membered ring of Os and five CH with three double bonds, one of them
+    // Os=C. Its circle counts as a circle (isCircleRing reads only circled 1½ bonds, unchanged
+    // from staging), so the second press of the command gives that Kekulé pattern.
+    const doc = new Doc();
+    const ids = doc.edit('Draw Ring', () => {
+      const ids = ring(doc, [76, 6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5, 1.5], 100, 100);
+      for (const id of ringBonds(doc, ids)) doc.updateBond(id, { circle: true });
+      return ids;
+    });
+    expect(doc.edit('Aromatic Circles', () => kekulize(doc, []))).toBe(1);
+    const orders = ringBonds(doc, ids).map((id) => doc.bonds.get(id)!.order);
+    expect(orders.filter((o) => o === 2)).toHaveLength(3);
+    expect(orders.filter((o) => o === 1)).toHaveLength(3);
+    expect(ringBonds(doc, ids).some((id) => doc.bonds.get(id)!.circle)).toBe(false);
+    doc.undo();
+    expect(isCircleRing(doc, ids)).toBe(true);
+  });
+
+  it('a morph scene with only part of a circled ring has no circle for it', () => {
+    // Benzene, C6H6 (NIST Chemistry WebBook): six CH round one aromatic ring. The scene's circle
+    // names its ring's atoms, so one with an atom left out of the scene can't be drawn.
+    const doc = new Doc();
+    const ids = doc.edit('Draw Ring', () => ring(doc, [6, 6, 6, 6, 6, 6], [2, 1, 2, 1, 2, 1], 100, 100));
+    doc.edit('Aromatic Circles', () => circleRings(doc, []));
+    const canvas = document.createElement('canvas');
+    canvas.getContext = () => null;
+    const scene = (atoms: number[]) => withMeasure(pictureMeasure, () => sceneOf(doc, atoms, new Renderer(canvas, canvas)));
+    expect(scene(ids).circles).toHaveLength(1);
+    expect(scene(ids.slice(0, 4)).circles).toHaveLength(0);
   });
 
   it('keeps the circle in a saved file', () => {
