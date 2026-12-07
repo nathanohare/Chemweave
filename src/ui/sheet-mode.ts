@@ -3170,7 +3170,7 @@ export class SheetMode {
       // (the reason is in an "i", not a line of its own: UI rule 2)
       const tr = document.createElement('tr');
       const th = document.createElement('th');
-      th.append('Formula and mass', infoIcon('This structure has a wildcard atom (*), so its formula, molecular weight, exact mass and HRMS m/z are not worked out.'));
+      th.append('Formula and mass', infoIcon('This structure has a wildcard atom (*), so its formula, molecular weight, exact mass and HRMS m/z are not calculated.'));
       tr.append(th, Object.assign(document.createElement('td'), { textContent: '—' }), document.createElement('td'));
       table.append(tr);
     } else {

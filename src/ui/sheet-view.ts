@@ -2933,10 +2933,14 @@ export class SheetView {
           // the same typing in every selected cell, in every block (formulas move with each cell)
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
           for (const { sel, lastR, lastC } of filled) {
+            // (only the merged blocks that reach this block are looked at, not every merge for every cell)
+            const merges = s.merges.filter((m) => m.r1 <= lastR && m.r2 >= sel.r1 && m.c1 <= lastC && m.c2 >= sel.c1);
             for (let r = sel.r1; r <= lastR; r++) for (let c = sel.c1; c <= lastC; c++) {
+              // (unchanged typing leaves the cell it was typed in as it is: retyping it would rebuild it,
+              // losing a Data Types card or turning 1.2 in a percent cell into 1.2%)
+              if (!changed && r === e.r && c === e.c) continue;
               // (the hidden cells inside a merged block are left alone, as in Excel)
-              const m = s.mergeAt(r, c);
-              if (m && (m.r1 !== r || m.c1 !== c)) continue;
+              if (merges.some((m) => r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2 && (m.r1 !== r || m.c1 !== c))) continue;
               // (unchanged typing taken from a calculated column leaves the cells that already calculate it as they are)
               const def = changed ? null : s.defAt(r, c);
               if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0))) continue;

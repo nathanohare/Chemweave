@@ -19,3 +19,6 @@ Fixed: Spreadsheet: live conditional-formatting previews no longer alter the she
 Fixed: Spreadsheet: in split panes, cell editors, notes and filter buttons now check the right and bottom bounds of each pane so they appear in the visible pane instead of off-screen.
 Fixed: Spreadsheet: switching to a non-sheet tab while a filter waits for chemistry calculations no longer causes an error.
 Fixed: Spreadsheet: Insert Property Columns now escapes quotes in a typed HRMS adduct so the generated formula stays valid.
+Fixed: Spreadsheet: a chart series with a marker size of 0 is now saved to .xlsx with no markers, so Excel no longer shows small circles for it.
+Fixed: Spreadsheet: pressing Ctrl+Enter with no edit no longer retypes the active cell, which turned 1.2 in a percent-formatted cell into 0.012 and could drop a structure card.
+Fixed: Spreadsheet: Sort and Remove Duplicates no longer treat the first cell of the next row as a neighbor of an empty cell in the last column.

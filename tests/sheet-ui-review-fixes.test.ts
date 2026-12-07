@@ -28,6 +28,7 @@ import { SheetPivots } from '../src/ui/sheet-pivot-ui';
 import { printSheet } from '../src/ui/sheet-print';
 import { ToolWindow } from '../src/ui/tool-window';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { chartXml } from '../src/io/xlsx-chart';
 import { DashboardView, type DashHost } from '../src/ui/dashboard-view';
 import { newDashboard, type TextTile } from '../src/sheet/dashboard';
 import type { ChemHost } from '../src/sheet/workbook';
@@ -405,6 +406,20 @@ describe('10b. Ctrl+Enter with no edit on merged cells and calculated columns', 
     for (const [r, c] of [[0, 1], [1, 0], [1, 1]]) expect(s.cell(r, c)?.input).toBeUndefined();
   });
 
+  it('leaves the active cell as it was, not retyped', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheet;
+    // 1.2 shown as 120% in a percent cell (Excel's 0% format multiplies by 100 to show it,
+    // ECMA-376 Part 1, 18.8.31 numFmts)
+    wb.edit('p', () => { s.setInput(0, 0, '1.2'); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { numFmt: '0%' }); });
+    const before = s.cell(0, 0);
+    mode.view.select({ r1: 0, c1: 0, r2: 1, c2: 0 }, { r: 0, c: 0 });
+    mode.view.editCell();
+    mode.view.commitEdit(0, 0, true);
+    expect(s.value(0, 0)).toBe(1.2);
+    expect(s.cell(0, 0)).toBe(before);
+  });
+
   it('keeps the cells of a calculated column calculating it', () => {
     const { mode, wb } = rig();
     const s = wb.sheet;
@@ -555,6 +570,17 @@ describe('15b. A marker size of 0 survives saving to .xlsx', () => {
     const { book } = await readXlsx(await writeXlsx(wb, pictures));
     const ser = book.sheets[0].charts[0].series[0];
     expect(ser.marker === 'none' || ser.markerSize === 0).toBe(true);
+  });
+  it('is written for Excel as no marker, not as Excel\'s smallest size', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('c', () => { s.setInput(0, 0, '1'); s.setInput(1, 0, '2'); s.setInput(0, 1, '3'); s.setInput(1, 1, '4'); });
+    const ch = chartFromRange(s, { r1: 0, c1: 0, r2: 1, c2: 1 }, 'scatter');
+    const out = chartXml({ ...ch, series: ch.series.map((x) => ({ ...x, markerSize: 0 })) }, [{ name: '', xs: [1, 2], cats: [], ys: [3, 4] }]);
+    // (ECMA-376 Part 1, 21.2.2.106 marker and 21.2.3.27 ST_MarkerStyle: symbol "none" draws no marker;
+    // ST_MarkerSize runs from 2 to 72, so a size cannot say "none")
+    expect(out).toMatch(/<c:marker><c:symbol val="none"\/><\/c:marker>/);
+    expect(out).not.toMatch(/<c:marker><c:symbol val="circle"/);
   });
 });
 
