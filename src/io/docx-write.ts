@@ -436,12 +436,17 @@ class DocxWriter {
     const placed = placedComments(t.runs, t.comments);
     let next = 0;
     for (const p of placed) this.cmts.set(p.id, { c: p.c, wid: next++, replies: (p.c.replies ?? []).map(() => next++) });
+    // (and how many characters each marks, an emoji or other character past U+FFFF counted as one)
+    const chars = new Map<number, number>();
     for (const r of t.runs) {
-      const n = r.text.replace(/\n/g, '').length;
-      for (const id of cmtIds(r.cmt)) if (this.cmts.has(id)) this.cmtLeft.set(id, (this.cmtLeft.get(id) ?? 0) + n);
+      const text = r.text.replace(/\n/g, ''), n = text.length;
+      const ids = cmtIds(r.cmt).filter((id) => this.cmts.has(id));
+      if (!ids.length) continue;
+      const c = [...text].length;
+      for (const id of ids) { this.cmtLeft.set(id, (this.cmtLeft.get(id) ?? 0) + n); chars.set(id, (chars.get(id) ?? 0) + c); }
     }
     // (a comment Word had on a point, still on its one character: written as a point again)
-    for (const [id, w] of this.cmts) if (w.c.point && this.cmtLeft.get(id) === 1) w.point = w.c.point;
+    for (const [id, w] of this.cmts) if (w.c.point && chars.get(id) === 1) w.point = w.c.point;
   }
 
   async write(title: string): Promise<Uint8Array> {

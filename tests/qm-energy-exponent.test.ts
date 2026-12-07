@@ -81,4 +81,18 @@ describe('energies written with an exponent', () => {
     expect(r.enthalpy).toBeCloseTo(-0.025, 12);
     expect(r.free).toBeCloseTo(-0.06, 12);
   });
+
+  it('reads no energy from a number too big to hold (an exponent past 308), never an infinite one', () => {
+    // (IEEE 754 doubles stop at about 1.8E+308: Number('-1.0E+309') is -Infinity; a made-up input)
+    const g = readQmOutput(gaussian('#p pm6', [' SCF Done:  E(RPM6) = -0.100000000000E+310 A.U. after   12 cycles']), 'a.log')!;
+    expect(g.scf).toBeNull();
+    const o = readQmOutput([
+      '                                 * O   R   C   A *',
+      'FINAL SINGLE POINT ENERGY        -1.0E+309',
+      'Total Enthalpy                    ...     -1.0D+309 Eh',
+      '                             ****ORCA TERMINATED NORMALLY****',
+    ].join('\n'), 'b.out')!;
+    expect(o.scf).toBeNull();
+    expect(o.enthalpy).toBeNull();
+  });
 });

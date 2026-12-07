@@ -137,7 +137,11 @@ function hasE2Line(text: string, method: string): boolean {
   }
   return false;
 }
-const fortran = (m: RegExpExecArray | null): number | null => (m ? Number(m[1].replace(/D/i, 'E')) : null);
+// (a number too big for a double, -1.0E+309, would be read as -Infinity: no energy then)
+const fortran = (m: RegExpExecArray | null): number | null => {
+  const v = m ? Number(m[1].replace(/D/i, 'E')) : NaN;
+  return Number.isFinite(v) ? v : null;
+};
 
 /**
  * An excited-state job (TD, TDA or CIS, as a route word): its energy is the total energy of the
