@@ -1,0 +1,3 @@
+Fixed: Canvas: an attached name is worked out again when a wedge is made a hash at a center whose other neighbors are alike, as in 1,4-dimethylcyclohexane, or when an H-dot is made an H-dash, as in decalin, so cis and trans isomers no longer keep the old name. Fixes #904.
+Fixed: Canvas: a text box with a metal formula holding a neutral ligand, such as PdCl2(dppe) or PtCl2(en), reads the ligand with all its hydrogens, so its formula and mass are right. Fixes #912.
+Fixed: Canvas: an O, S or N written in a metal's label, as in OsO4 or VOCl3, is counted as an oxide, sulfide or nitride in the electron count, so the oxidation state is right (Os(VIII), V(V)). Fixes #913.

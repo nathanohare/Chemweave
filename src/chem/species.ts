@@ -9,10 +9,10 @@
 
 import type { Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
 import { graphSmiles } from './group-smiles';
 import { groupFormula } from './label-tip';
-import { NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
@@ -185,8 +185,12 @@ function openValence(g: MiniGraph): boolean {
 /** How many H a Hill formula has. */
 const hydrogens = (f: string) => { const m = /H(?![a-z])(\d*)/.exec(f); return m ? Number(m[1] || 1) : 0; };
 
-/** H in a written formula, counting each abbreviation's own (so MeOH has 4, OMe 3). */
-function writtenH(body: string): number | null {
+/**
+ * H in a written formula, counting each abbreviation's own (so MeOH has 4, OMe 3). `freeL`: a
+ * neutral ligand (PPh3, dppe, en) keeps every H it has as a free molecule, as its bond to a metal
+ * is a lone pair given, not a shared electron.
+ */
+function writtenH(body: string, freeL = false): number | null {
   const toks = tokenize(body);
   const stack: number[] = [0];
   for (const t of toks) {
@@ -201,7 +205,7 @@ function writtenH(body: string): number | null {
     let h = 0;
     if (t.kind === 'el') h = t.text === 'H' ? 1 : 0;
     else {
-      h = hydrogens(groupFormula(parseSmiles(NICKNAMES[t.text]), 1));
+      h = hydrogens(groupFormula(parseSmiles(NICKNAMES[t.text]), freeL && L_LIGAND_NAMES.has(t.text) ? 0 : 1));
     }
     stack[stack.length - 1] += h * Math.max(1, t.count);
   }
@@ -240,9 +244,53 @@ function readFormula(body: string, written: number): Species | null {
     g = unsaturated(g);
     if (!g) return null;
   }
-  const h = writtenH(body);
+  // a neutral ligand on a metal (PdCl2(dppe), PtCl2(en)) gives it a lone pair: the bond takes
+  // no H off the atom that gives it, which keeps the H it has as a free molecule
+  const dative = givenPairs(g, body);
+  if (dative) g = dative;
+  const h = writtenH(body, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
   return { body, written, charge: netCharge(g), graph: g, kind: 'formula' };
+}
+
+/**
+ * A formula's graph with each neutral ligand written in it (PPh3, dppe, en) bonded to its metal
+ * by the lone pair it gives, so the atom giving it has the H it has as a free molecule; null when
+ * there is none. A ligand is told by its atoms off the metal making up the molecule its name stands for.
+ */
+function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
+  const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
+  if (!names.length) return null;
+  const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
+  const bonds = kekulize(g);
+  const metal = (i: number) => isMetal(g.atoms[i].z);
+  const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
+  const d = copyGraph(g);
+  let changed = false;
+  g.atoms.forEach((a, i) => {
+    if (a.hCount !== undefined || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
+    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    if (!mine.some((b) => metal(other(b, i)))) return;
+    // (its atoms off the metal, as a molecule of their own, with this one's bonds to the metal left out)
+    const part = [i];
+    for (let k = 0; k < part.length; k++) {
+      for (const b of bonds) {
+        if (b.a !== part[k] && b.b !== part[k]) continue;
+        const n = other(b, part[k]);
+        if (!metal(n) && !part.includes(n)) part.push(n);
+      }
+    }
+    const at = new Map(part.map((x, k) => [x, k]));
+    const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), 0);
+    const sub: MiniGraph = {
+      atoms: part.map((x) => (x === i ? { ...g.atoms[x], hCount: implicitHydrogens(a.z, own, a.charge) } : { ...g.atoms[x] })),
+      bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })),
+    };
+    if (!free.has(groupFormula(sub, 0))) return;
+    d.atoms[i].hCount = sub.atoms[0].hCount;
+    changed = true;
+  });
+  return changed ? d : null;
 }
 
 /** A copy of a graph to change (the label reader keeps the ones it makes). */

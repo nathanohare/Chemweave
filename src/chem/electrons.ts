@@ -300,8 +300,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands.`);
       }
       metalZ.set(m, z);
+      // (a bare O, S or N written in, as in OsO₄ or VOCl₃, is an oxide, sulfide or nitride: X₂ or X₃,
+      // as a drawn one is below; not where it may be part of a group written out, as the N of CuCN)
+      const oxo = !parts?.ligands.some((l) => l === 'C' || l === 'H');
       for (const lig of parts?.ligands ?? []) {
-        const c = labelClass(lig, 1, 0);
+        const lz = elementNumber(lig);
+        const c = oxo && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined } : labelClass(lig, 1, 0);
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }

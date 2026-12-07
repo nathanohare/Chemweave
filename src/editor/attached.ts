@@ -278,7 +278,10 @@ export function stereoSig(doc: Doc, atoms: Set<number>): string {
       const turn = (v: number) => ((from - v) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
       const order = round.filter((x) => x.n !== far).sort((p, q) => turn(p.ang) - turn(q.ang)).map((x) => rank.get(x.n));
       if (sense === 'down') order.reverse();
-      parts.push(`s:${rank.get(ca.id)}:${rank.get(far)}:${order.join(',')}`);
+      // (with like neighbours round it, as C2 and C6 of a 1,4-disubstituted cyclohexane, the order
+      // reads the same either way round, so the wedge's own sense says which face it is on)
+      const even = !olderStereo && order.every((r, i) => r === order[order.length - 1 - i]);
+      parts.push(`s:${rank.get(ca.id)}:${rank.get(far)}:${order.join(',')}${even ? `:${sense}` : ''}`);
     } else if (b.order === 2 && b.display !== 'wavy') {
       // (a crossed double bond, drawn wavy, has no geometry to keep)
       const p = { id: b.a1, ...at(b.a1) }, q = { id: b.a2, ...at(b.a2) };
@@ -291,8 +294,24 @@ export function stereoSig(doc: Doc, atoms: Set<number>): string {
       parts.push(`d:${ends}:${same > 0 ? 'cis' : same < 0 ? 'trans' : '-'}`);
     }
   }
+  // an H drawn as a dot or a dash on a ring-fusion atom (cis or trans decalin): which, with its
+  // neighbours in turn round it, so flipping the H or mirroring the atom counts
+  for (const id of olderStereo ? [] : ids) {
+    const h = doc.atoms.get(id)!.hDot;
+    if (!h) continue;
+    const c = at(id);
+    const round = nbrs(id).map((x) => ({ r: rank.get(x.n)!, ang: Math.atan2(at(x.n).y - c.y, at(x.n).x - c.x) })).sort((p, q) => q.ang - p.ang).map((x) => x.r);
+    const turns = round.map((_, i) => [...round.slice(i), ...round.slice(0, i)].join(',')).sort();
+    parts.push(`h:${rank.get(id)}:${h}:${turns[0] ?? ''}`);
+  }
   return hashText(parts.sort().join('|'));
 }
+
+/**
+ * stereoSig as it was worked out before it held a wedge's sense at a centre with like neighbours
+ * and the H-dots, while descriptorSigNow checks a signature saved then.
+ */
+let olderStereo = false;
 
 /**
  * What a structure is weighed with by the Analysis panel and Attach Descriptors: its atoms with
@@ -359,6 +378,16 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
     || a.sig === descriptorSig(doc, atoms, m, groups, named, true) || (named && a.sig === descriptorSig(doc, atoms, m, groups, false, true)))) {
     a.sig = sig;
     return { sig, current: true };
+  }
+  // (or one saved before a wedge at a centre with like neighbours, or an H-dot, counted)
+  if (named && a.sig !== undefined) {
+    olderStereo = true;
+    let older: string;
+    try { older = descriptorSig(doc, atoms, m, groups, true); } finally { olderStereo = false; }
+    if (older !== sig && a.sig === older) {
+      a.sig = sig;
+      return { sig, current: true };
+    }
   }
   return { sig, current: false };
 }

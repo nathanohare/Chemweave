@@ -152,6 +152,19 @@ describe('electron counting', () => {
     expect([lone('Pd(PPh3)4').oxidation, lone('Pd(PPh3)4').electrons]).toEqual([0, 18]);
   });
 
+  it('an oxo written in a metal label is an oxide, X2: OsO4 and VOCl3', () => {
+    const lone = (label: string, z: number) => {
+      const doc = new Doc();
+      const id = doc.edit('p', () => doc.addAtom(0, 0, z, { label }).id);
+      return one(doc, id);
+    };
+    // OsO4 is Os(VIII), VOCl3 is V(V) (Greenwood & Earnshaw, Chemistry of the Elements, 2nd ed.,
+    // 1997, pp. 1081 and 989); neutral count Os 8 + 4 × 2 = 16, V 5 + 2 + 3 = 10 (Crabtree, The
+    // Organometallic Chemistry of the Transition Metals, 6th ed., ch. 2)
+    expect([lone('OsO4', 76).oxidation, lone('OsO4', 76).electrons]).toEqual([8, 16]);
+    expect([lone('VOCl3', 23).oxidation, lone('VOCl3', 23).electrons]).toEqual([5, 10]);
+  });
+
   it('a donor drawn with a dative arrow is L; a Lewis acid taking the metal\'s pair is Z', () => {
     const doc = new Doc();
     const pt = doc.edit('z', () => {

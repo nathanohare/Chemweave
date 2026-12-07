@@ -313,6 +313,57 @@ describe('an attached name follows the stereochemistry', () => {
   });
 });
 
+/** 1,4-Dimethylcyclohexane, flat, each methyl drawn with the bond style given. */
+function dimethylCyclohexane(d1: 'wedge' | 'hashWedge', d4: 'wedge' | 'hashWedge'): { doc: Doc; atoms: Set<number> } {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  doc.bulk(() => {
+    const ring: number[] = [];
+    for (let k = 0; k < 6; k++) {
+      const t = (-90 + 60 * k) * Math.PI / 180;
+      ring.push(doc.addAtom(200 + L * Math.cos(t), 200 + L * Math.sin(t)).id);
+    }
+    ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1));
+    for (const [k, d] of [[0, d1], [3, d4]] as const) {
+      const a = doc.atoms.get(ring[k])!;
+      doc.addBond(ring[k], doc.addAtom(a.x, a.y + (k === 0 ? -L : L)).id, 1, d);
+    }
+  });
+  return { doc, atoms: new Set(doc.atoms.keys()) };
+}
+
+/** Decalin, flat, with the H on each ring-fusion carbon drawn as a dot or a dash. */
+function decalin(h1: 'dot' | 'dash', h2: 'dot' | 'dash'): { doc: Doc; atoms: Set<number> } {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  doc.bulk(() => {
+    const at = (x: number, y: number) => doc.addAtom(200 + x * L, 200 + y * L).id;
+    const s = Math.sqrt(3) / 2;
+    // the two fusion carbons, then the four more of each ring
+    const a = at(0, -0.5), b = at(0, 0.5);
+    const left = [at(-s, 1), at(-2 * s, 0.5), at(-2 * s, -0.5), at(-s, -1)];
+    const right = [at(s, 1), at(2 * s, 0.5), at(2 * s, -0.5), at(s, -1)];
+    doc.addBond(a, b);
+    for (const r of [left, right]) { doc.addBond(b, r[0]); for (let k = 0; k < 3; k++) doc.addBond(r[k], r[k + 1]); doc.addBond(r[3], a); }
+    doc.updateAtom(a, { hDot: h1 });
+    doc.updateAtom(b, { hDot: h2 });
+  });
+  return { doc, atoms: new Set(doc.atoms.keys()) };
+}
+
+describe('an attached name follows the stereochemistry of centres with like neighbours', () => {
+  // cis- and trans-1,4-dimethylcyclohexane and cis- and trans-decalin are diastereomers
+  // (Eliel & Wilen, Stereochemistry of Organic Compounds, Wiley 1994, ch. 11): the name changes
+  it('a methyl of 1,4-dimethylcyclohexane changed from a wedge to a hash changes the signature', () => {
+    const cis = dimethylCyclohexane('wedge', 'wedge'), trans = dimethylCyclohexane('wedge', 'hashWedge');
+    expect(stereoSig(cis.doc, cis.atoms)).not.toBe(stereoSig(trans.doc, trans.atoms));
+  });
+  it('an H-dot made an H-dash on decalin changes the signature', () => {
+    const cis = decalin('dot', 'dot'), trans = decalin('dot', 'dash');
+    expect(stereoSig(cis.doc, cis.atoms)).not.toBe(stereoSig(trans.doc, trans.atoms));
+  });
+});
+
 /** 2-Methylcyclohexanone, flat, with C2's methyl wedged, then drawn as a chair. */
 function methylCyclohexanoneChair(): { doc: Doc; atoms: Set<number>; methylBond: number } {
   const doc = new Doc();
