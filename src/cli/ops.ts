@@ -5,7 +5,8 @@
 
 import { sdTitle } from '../io/sd-text';
 import { Doc, type Atom } from '../model';
-import { addChiralFlag, structureFlag, type ChiralFlag } from '../chem/chiral-flag';
+import { addChiralFlag, flagOwners, isChiralFlag, type ChiralFlag } from '../chem/chiral-flag';
+import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
 import { writeCdxml } from '../io/cdxml-write';
@@ -48,11 +49,13 @@ export interface Drawing {
    * this way only while `doc` still holds just that. Other outputs draw `doc`, as before. `stamp` stands for the
    * chemistry the drawing held when read (what a molfile of it says: stereo groups, charges, the chiral flag; not a
    * caption or a highlight), so a change such as set_stereo's, which keeps every atom and bond, is still written;
-   * `bondStamp` for its bonds then. `flat` says `doc` itself is the drawing (a 2-D record, read once), its atoms in the
+   * `bondStamp` for its bonds then. Both are worked out only when an SD file is written and the drawing changed
+   * since it was read (`version`, its change counter then), from a copy kept of the drawing as read: writing a
+   * molfile for every record read would be wasted on other outputs. `flat` says `doc` itself is the drawing (a 2-D record, read once), its atoms in the
    * record's order. For a 3-D record, `at` is where each of `readIds` is among `doc`'s atoms (the same atoms in the same
    * order, with hydrogens between), so a change to the drawing's atoms can be put on `doc`'s copy.
    */
-  numbered?: { doc: Doc; readIds: number[]; bonds: number; stamp: string; bondStamp: string; flat: boolean; at?: number[] };
+  numbered?: { doc: Doc; readIds: number[]; bonds: number; version: number; stamp: () => string; bondStamp: () => string; flat: boolean; at?: number[] };
   /** Its place among the records of its file, counting from 0, whether or not the records before it could be read. */
   index?: number;
   /** Several structures drawn together (drawingOfMany): each one's own record, for the formats that keep one record each (SD, SMILES). */
@@ -286,7 +289,7 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
         }
         if (again && again.atoms.size === count && d.atoms.size > 0) {
           const flat = again === d, at = flat ? null : atomsIn(d, again);
-          numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size, stamp: chemStamp(d), bondStamp: bondStamp(d), flat, ...(at ? { at } : {}) };
+          numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(d), flat, ...(at ? { at } : {}) };
         }
       }
       if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}) });
@@ -352,6 +355,14 @@ function chemStamp(doc: Doc): string { return hashOf(writeMolFile(doc, '', { kee
 /** A drawing's bonds, all they hold, as a stamp. */
 function bondStamp(doc: Doc): string { return hashOf(JSON.stringify([...doc.bonds.values()])); }
 
+/** A drawing's chemStamp and bondStamp as it is now, worked out from a copy of it only when first asked for (each once). */
+function readStamps(doc: Doc): { stamp: () => string; bondStamp: () => string } {
+  const copy = doc.contents(), style = { ...doc.style };
+  let made: Doc | null = null, stamp: string | null = null, bonds: string | null = null;
+  const asRead = () => { if (!made) { made = new Doc(); made.style = style; made.restoreContents(copy); } return made; };
+  return { stamp: () => (stamp ??= chemStamp(asRead())), bondStamp: () => (bonds ??= bondStamp(asRead())) };
+}
+
 /**
  * Where each atom of drawing `d` is in `full`, the same record read keeping its hydrogen atoms: `full`'s atoms are
  * `d`'s in the same order with hydrogens between. A hydrogen the drawing kept (one with a map number or a charge) is
@@ -413,7 +424,7 @@ const BY_ID = new Set(['multi', 'ringOf', 'turnMorph']);
  * the record's own layout, wedges and all, can't take on, or an atom names others by id (BY_ID).
  */
 function carried(drawn: Doc, n: NonNullable<Drawing['numbered']>): Doc | null {
-  if (!n.at || bondStamp(drawn) !== n.bondStamp) return null;
+  if (!n.at || bondStamp(drawn) !== n.bondStamp()) return null;
   const out = new Doc();
   out.restoreContents(n.doc.contents());
   const to = new Map(n.readIds.map((id, k) => [id, n.at![k]]));
@@ -428,16 +439,25 @@ function carried(drawn: Doc, n: NonNullable<Drawing['numbered']>): Doc | null {
       }
       if (Object.keys(patch).length) out.updateAtom(mine, patch as Partial<Atom>);
     }
+    // (which structure owns each flag, worked out once for each drawing, not once for each structure: the record's own
+    // copy's is kept up to date as its flags change, and worked out again only where a flag is loose (pinned to no atom),
+    // since taking one away can give a loose one to another structure)
+    const drawnOwners = flagOwners(drawn);
+    let outOwners = flagOwners(out);
+    const pinned = (s: { pin?: { on: string; ref: number[] } }) => s.pin?.on === 'atom' && out.atoms.has(s.pin.ref[0]);
+    let loose = [...out.shapes.values()].some((s) => isChiralFlag(s) && !pinned(s));
     const done = new Set<number>();
     for (const id of n.readIds) {
       if (done.has(id)) continue;
       const frag = drawn.fragmentOf(id);
       for (const x of frag) done.add(x);
-      const want = structureFlag(drawn, frag)?.symbol as ChiralFlag | undefined;
-      const first = to.get(id)!, old = structureFlag(out, [first]);
+      const want = drawnOwners.get(minOf(frag))?.symbol as ChiralFlag | undefined;
+      const first = to.get(id)!, mine = out.fragmentOf(first), key = minOf(mine), old = outOwners.get(key);
       if (old?.symbol === want) continue;
-      if (old) out.removeShape(old.id);
-      if (want) addChiralFlag(out, out.fragmentOf(first), want);
+      if (old) { out.removeShape(old.id); outOwners.delete(key); }
+      const added = want ? addChiralFlag(out, mine, want) : null;
+      if (added !== null) { const flag = out.shapes.get(added)!; outOwners.set(key, flag); if (!pinned(flag)) loose = true; }
+      if (loose) outOwners = flagOwners(out);
     }
   });
   return out;
@@ -493,7 +513,7 @@ export function sdFile(drawings: Drawing[], v3000 = false): Written {
       // nothing written); an edit that keeps every atom and bond, such as set_stereo's flag and groups, is in the drawing:
       // a flat record's drawing is its atoms in the record's order, so it is written itself; a 3-D record's edit is put
       // on the record's own atoms, hydrogens kept; coordinators #879)
-      const src = !same ? null : n!.stamp === chemStamp(d.doc) ? n!.doc : n!.flat ? d.doc : carried(d.doc, n!);
+      const src = !same ? null : (d.doc.version === n!.version || n!.stamp() === chemStamp(d.doc)) ? n!.doc : n!.flat ? d.doc : carried(d.doc, n!);
       const w0 = src ? writeMolFile(src, d.name, { keepOrder: true, v3000 }) : null;
       // (the order to keep: a flat record's as it was read, whatever the drawing holds now; a 3-D record's, its own copy's)
       const ids = !n ? [] : n.flat ? n.readIds : [...n.doc.atoms.keys()];
