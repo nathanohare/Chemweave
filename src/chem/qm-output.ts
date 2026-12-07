@@ -68,7 +68,6 @@ const last = (text: string, re: RegExp): RegExpExecArray | null => {
   while ((m = g.exec(text))) out = m;
   return out;
 };
-const num = (m: RegExpExecArray | null): number | null => (m ? Number(m[1]) : null);
 /** The last match of `re` on a line that has `key` (found from the end, so a long log isn't searched through). */
 const lastAt = (text: string, key: string, re: RegExp): RegExpExecArray | null => {
   const at = text.lastIndexOf(key);
@@ -341,9 +340,10 @@ const article = (name: string) => (/^[AEFHILMNORSX]/.test(name) ? 'an' : 'a');
 
 /** One Gaussian job (a whole log, or one --Link1-- job of it). */
 function readGaussianJob(text: string, name: string): QmResult {
-  let scf = num(lastAt(text, 'SCF Done:', /SCF Done:\s+E\([^)]*\)\s*=\s*(-?\d+\.\d+)/));
-  let free = num(lastAt(text, 'Sum of electronic and thermal Free Energies=', /Sum of electronic and thermal Free Energies=\s*(-?\d+\.\d+)/));
-  let enthalpy = num(lastAt(text, 'Sum of electronic and thermal Enthalpies=', /Sum of electronic and thermal Enthalpies=\s*(-?\d+\.\d+)/));
+  // (with the exponent a semiempirical job prints its small energies with: "E(RPM6) = -0.95E-01")
+  let scf = fortran(lastAt(text, 'SCF Done:', /SCF Done:\s+E\([^)]*\)\s*=\s*(-?\d+\.\d+(?:[DE][+-]?\d+)?)/));
+  let free = fortran(lastAt(text, 'Sum of electronic and thermal Free Energies=', line('Sum of electronic and thermal Free Energies=')));
+  let enthalpy = fortran(lastAt(text, 'Sum of electronic and thermal Enthalpies=', line('Sum of electronic and thermal Enthalpies=')));
   // Keep the boundary before a wrapped excited-state keyword. Other wraps can split a
   // method or basis name in the middle, so join those continuations without a space.
   const routeLine = gaussianRoute(text, '\n')
@@ -362,11 +362,11 @@ function readGaussianJob(text: string, name: string): QmResult {
     // Accept the short CBS-4 and CBS-QB3 summary labels for their variants.
     const esc = /CBS-QB3$/.test(comp) ? '(?:RO)?CBS-QB3' : comp === 'CBS-4O' ? 'CBS-4O?' : escapeRe(comp);
     const at = (key: string, re: RegExp) => { const i = text.lastIndexOf(key); return i < 0 ? null : fortran(re.exec(text.slice(Math.max(0, i - 40), i + 200))); };
-    const e0 = at('(0 K)=', new RegExp(`${esc}\\s*\\(0 K\\)=\\s*(-?\\d+\\.\\d+)`, 'i'));
+    const e0 = at('(0 K)=', new RegExp(`${esc}\\s*\\(0 K\\)=\\s*${E}`, 'i'));
     if (e0 !== null) {
       scf = e0; energyFrom = `${comp} (0 K)`;
-      enthalpy = at(' Enthalpy=', new RegExp(`${esc}\\s+Enthalpy=\\s*(-?\\d+\\.\\d+)`, 'i'));
-      free = at(' Free Energy=', new RegExp(`${esc}\\s+Free Energy=\\s*(-?\\d+\\.\\d+)`, 'i'));
+      enthalpy = at(' Enthalpy=', new RegExp(`${esc}\\s+Enthalpy=\\s*${E}`, 'i'));
+      free = at(' Free Energy=', new RegExp(`${esc}\\s+Free Energy=\\s*${E}`, 'i'));
     } else {
       missing = comp;
       enthalpy = free = null;
@@ -578,9 +578,10 @@ function readOrca(text: string, name: string): QmResult {
 
 /** One ORCA job, at the level of theory given. */
 function readOrcaJob(text: string, name: string, theory: string): QmResult {
-  const scf = num(last(text, /FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+)/));
-  const free = num(last(text, /Final Gibbs free energy\s+\.\.\.\s+(-?\d+\.\d+)/));
-  const enthalpy = num(last(text, /Total Enthalpy\s+\.\.\.\s+(-?\d+\.\d+)/));
+  // (an exponent read too, as in the Gaussian lines)
+  const scf = fortran(last(text, /FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+(?:[DE][+-]?\d+)?)/));
+  const free = fortran(last(text, /Final Gibbs free energy\s+\.\.\.\s+(-?\d+\.\d+(?:[DE][+-]?\d+)?)/));
+  const enthalpy = fortran(last(text, /Total Enthalpy\s+\.\.\.\s+(-?\d+\.\d+(?:[DE][+-]?\d+)?)/));
   const fAt = text.lastIndexOf('VIBRATIONAL FREQUENCIES');
   const imaginary = fAt < 0 ? null : (text.slice(fAt, text.indexOf('NORMAL MODES', fAt) > 0 ? text.indexOf('NORMAL MODES', fAt) : undefined).match(/\*\*\*imaginary mode\*\*\*/g) ?? []).length;
   return { program: 'ORCA', name, scf, enthalpy, free, imaginary, theory, atoms: orcaGeometry(text), unfinished: !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000)) };

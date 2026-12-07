@@ -1,0 +1,2 @@
+Fixed: Files: a Word comment put on a point, with no text selected, is kept when a .docx file is opened (on the character before it) instead of being dropped, and goes back to Word when the document is saved.
+Fixed: Energy diagrams: energies written with an exponent, as Gaussian prints a semiempirical job's (AM1, PM6, PM7) SCF energy, enthalpy and free energy, are read with the exponent instead of without it; ORCA's energies are read the same way.

@@ -337,6 +337,8 @@ class DocxReader {
   /** Word's comments whose range the text being read is in, and those met so far. */
   private cmtOpen = new Set<number>();
   private cmtMet = new Set<number>();
+  /** Word's comments given to some text here so far (a range with no text in it gives none). */
+  private cmtCarried = new Set<number>();
   /** The paragraph being read holds a display equation (Word's equation paragraph): centred here. */
   private displayMath = false;
   private openMarks = new Map<string, string>();
@@ -1984,6 +1986,7 @@ class DocxReader {
 
   private cmtMark(ctx: Ctx): { cmt?: string } {
     if (ctx.cell || !this.cmtOpen.size) return {};
+    for (const id of this.cmtOpen) this.cmtCarried.add(id);
     return { cmt: cmtString(this.cmtOpen) };
   }
 
@@ -2004,14 +2007,17 @@ class DocxReader {
     while (i >= 0 && runs[i].obj === undefined) i--;
     if (i < 0) return;
     runs[i] = { ...runs[i], cmt: cmtString([...new Set([...cmtIds(runs[i].cmt), ...inside])]) };
+    for (const id of inside) this.cmtCarried.add(id);
     this.warn('cmtWhole');
   }
 
   /** A comment's mark in the text: one with no range of its own goes on the character before it. */
   private cmtPoint(el: Element, ctx: Ctx): void {
     const id = Number(this.a(el, 'id'));
-    if (!Number.isInteger(id) || id < 0 || this.cmtMet.has(id)) return;
+    // (a comment whose range held no text, Word's comment on a point, is marked here too)
+    if (!Number.isInteger(id) || id < 0 || this.cmtCarried.has(id)) return;
     this.cmtMet.add(id);
+    this.cmtCarried.add(id);
     // (in a table cell: the comment goes on the whole table)
     if (ctx.cell) return;
     const runs = this.piece(ctx).runs;
