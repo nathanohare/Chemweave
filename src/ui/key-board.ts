@@ -331,8 +331,8 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       const defAct = defaultFor(state.ctx, chord);
       const reset = document.createElement('button');
       reset.type = 'button';
-      reset.textContent = 'Restore Default';
-      reset.title = defAct ? `Restore default: ${actionName(defAct)}` : 'Restore default: unassigned';
+      reset.textContent = 'Standard Key';
+      reset.title = defAct ? `Restore standard action: ${actionName(defAct)}` : 'Restore standard action: unassigned';
       reset.addEventListener('click', () => {
         const target = defaultFor(state.ctx, chord);
         o.bind(state.ctx, chord, target);

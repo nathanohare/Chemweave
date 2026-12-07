@@ -100,7 +100,7 @@ export class TypingDialog {
         <div class="ty-col">
           <h3 data-sec="replacements" data-info="When you finish a word with a space or punctuation, text on the left becomes text on the right. A replacement starting with a letter applies only as a whole word (65 oC, not ZnoC).">Replacements as you type</h3>
           <div class="ty-table-wrap"><table class="ty-table"><thead><tr><th>Type</th><th>Becomes</th><th></th></tr></thead><tbody></tbody></table></div>
-          <div class="ty-row-buttons"><button type="button" data-act="add">Add Replacement</button><button type="button" data-act="reset">Use the Standard List</button></div>
+          <div class="ty-row-buttons"><button type="button" data-act="add">Add a Replacement</button><button type="button" data-act="reset">Use the Standard List</button></div>
         </div>
         <div class="ty-col">
           <h3 data-sec="dictionary" data-info="Words the spelling check accepts and chemistry formatting leaves as written, one per line (Add to Dictionary on an underlined word adds it here).">Personal dictionary</h3>

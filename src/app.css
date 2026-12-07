@@ -4680,7 +4680,7 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .ribbon button[aria-pressed='true'] { color: var(--text); } }
 /* muted words on the darker gray fill (--bg #b4b8bf): keycaps, atomic numbers, slide numbers, the
    add-sheet + (#5f687b is 2.8:1 there; #434956 is 4.5:1) */
-:root[data-gray] :is(.pt-cell small, .sh-tab-add, .sl-num) { color: #434956; }
+:root[data-gray] :is(.kb-cap, .pt-cell small, .sh-tab-add, .sl-num) { color: #434956; }
 :root[data-gray] .sh-tab-add:hover, :root[data-gray] .sl-item.current .sl-num { color: var(--text); }
 
 /* ---- item 37: interface density (View > Window and Colours > Density). Compact is as the app comes;
@@ -4784,9 +4784,9 @@ dialog.hotkeys:not([data-view="board"]) .hk-board { display: none; }
 .kb-key.picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .kb-key.kb-modkey { background: var(--kb-mod-face); color: var(--kb-cap-ink); }
 .kb-key.kb-modkey.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.kb-key.kb-modkey.on .kb-cap { color: var(--on-accent); }
 .kb-key:disabled { cursor: default; opacity: 0.82; }
-.kb-cap { font-size: var(--fs-xs); font-weight: 600; line-height: 1; color: var(--kb-cap-ink); }
+.kb-cap, :root[data-gray] .kb .kb-key .kb-cap { font-size: var(--fs-xs); font-weight: 600; line-height: 1; color: var(--kb-cap-ink); }
+.kb-key.kb-modkey.on .kb-cap, :root[data-gray] .kb .kb-key.kb-modkey.on .kb-cap { color: var(--on-accent); }
 .kb-act { font-size: var(--fs-xs); line-height: 1.1; font-weight: 600; color: var(--kb-act-ink); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kb-info { min-height: 1.3em; margin: 0; }
 .kb-edit:empty { display: none; }

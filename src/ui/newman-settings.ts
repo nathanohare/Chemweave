@@ -163,11 +163,11 @@ export function newmanSettings(
 
       <h3 data-sec="defaults">Defaults and energy calculation</h3>
       <div class="ns-row">
-        <span class="ns-lbl" data-info="Sets which view is initially selected when you open Chemistry ▸ Newman Projection. Both views remain available in that dialog, and both are shown in the preview.">Default projection type</span>
+        <span class="ns-lbl" data-info="Sets which view is initially selected when you open Newman Projection (Chemistry ▸ Look Up ▸ Newman Projection…). Both views remain available in that dialog, and both are shown in the preview.">Default projection type</span>
         <span class="ns-ctl"><select name="kind"><option value="newman">Newman projection</option><option value="sawhorse">Sawhorse projection</option></select></span>
       </div>
       <div class="ns-row">
-        <span class="ns-lbl" data-info="Controls how Chemistry ▸ Newman Projection calculates conformer relative energies and torsional rotation curves. MMFF94s+ runs instantly in Chemweave; GFN2-xTB uses a local xtb installation in the desktop app. Substituent steric ranks on each carbon always use cyclohexane A-values.">Conformer energy source</span>
+        <span class="ns-lbl" data-info="Controls how conformer relative energies and torsional rotation curves are calculated (Chemistry ▸ Look Up ▸ Newman Projection…). MMFF94s+ runs instantly in Chemweave; GFN2-xTB uses a local xtb installation in the desktop app. Substituent steric ranks on each carbon always use cyclohexane A-values.">Conformer energy source</span>
         <span class="ns-ctl"><select name="method"><option value="mmff">MMFF94s+ force field (built-in, fast)</option><option value="xtb">GFN2-xTB semiempirical (desktop app with xtb)</option></select></span>
       </div>
 

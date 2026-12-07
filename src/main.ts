@@ -20417,7 +20417,7 @@ async function canvasViewSettings(): Promise<void> {
     { name: 'pasteAtWall', label: 'Pasting beyond a fixed edge', value: pl.pasteAtWall, options: [{ value: 'ask', label: 'Ask each time' }, { value: 'pages', label: 'Move inside, adding pages' }, { value: 'wrap', label: 'Wrap structures at the page edge' }] },
 
     { name: 'hNav', label: 'Document Map, edge arrows and dot grid', type: 'heading', value: '', sec: 'navigation' },
-    { name: 'navigator', label: 'Show Document Map in corner', type: 'checkbox', value: String(or.navigator),
+    { name: 'navigator', label: 'Document Map', type: 'checkbox', value: String(or.navigator),
       help: 'Displays a miniature overview of the drawing in a corner. Click or drag to pan; double-click to fit.' },
     { name: 'navCorner', label: 'Document Map corner', value: or.navCorner, options: [{ value: 'br', label: 'Bottom right' }, { value: 'bl', label: 'Bottom left' }, { value: 'tr', label: 'Top right' }, { value: 'tl', label: 'Top left' }] },
     { name: 'navSize', label: 'Document Map size', value: or.navSize, options: [{ value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }, { value: 'large', label: 'Large' }] },
