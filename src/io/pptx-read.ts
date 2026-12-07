@@ -10,7 +10,7 @@
 // warnings, never refused.
 
 import { MOST_UNPACKED } from './inflate-capped';
-import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture } from './ole-kept';
+import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
 import type { Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
 import { followIds, READING_IDS, remapField, REF_FIELDS, type RefKind } from './remap-refs';
@@ -18,7 +18,7 @@ import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
-import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark } from '../model';
+import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFor, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark } from '../model';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
@@ -1002,6 +1002,7 @@ class Reader {
           this.curPath = part.path;
           this.element(part, null, el, IDENTITY, doc);
         }
+        this.resolveStereoGroups(doc);
         this.placeTables(doc);
         this.stackAsPlaced(doc);
       });
@@ -1095,6 +1096,7 @@ class Reader {
     this.ownGroups = [];
     doc.bulk(() => {
       this.tree(s, layout, s.tree, IDENTITY, doc);
+      this.resolveStereoGroups(doc);
       ownGroupsAlone(doc, this.ownGroups);
       this.placeTables(doc);
       // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
@@ -1673,7 +1675,7 @@ class Reader {
     const from = doc.idMark;
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
     if (tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx)) {
-      if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, true)) return false;
+      if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) return false;
       // one of ours saved as a ChemDraw object by the setting: a plain structure again
       if (tags[TAG.oleOwn] === '1') return true;
     } else {
@@ -1686,7 +1688,7 @@ class Reader {
       }
       const placed = placeChemdraw(src, text, box, { w: fromEmu(ole.getAttribute('imgW')), h: fromEmu(ole.getAttribute('imgH')) }, doc.style);
       if (!placed) return false;
-      const made = mergeDrawing(doc, src, placed, true);
+      const made = this.mergeIndependentDrawing(doc, src, placed);
       // (kept as the file had it when saved here: its things get the ids they had)
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
@@ -1707,6 +1709,8 @@ class Reader {
   }
   /** The slide's groups read so far that kept the number they were saved with (groupNew), and what each holds (ids from, to). */
   private ownGroups: { grp: number; from: number; to: number }[] = [];
+  /** Relative stereo centers by imported drawing, for each slide or artwork layer being read. */
+  private independentStereo = new WeakMap<Doc, number[][]>();
   private oleCount = 0;
   private oleKept = new Map<number, KeptOle>();
   private picKept = new Map<string, KeptPicture>();
@@ -1849,7 +1853,7 @@ class Reader {
       // (after Change Picture there, the new picture comes in); turned and flipped as PowerPoint shows it
       if (this.showsOurPicture(s.path, el, tags[TAG.picPrint])) {
         const mark = doc.idMark;
-        if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, true)) {
+        if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) {
           poseNew(doc, mark, box);
           if (pictureStyled(el)) this.warnings.add('Cropping, recoloring, borders and effects PowerPoint put on structures were left off: they came in as structures.');
           else this.keepPicture(s.path, el, doc, mark, box);
@@ -1861,7 +1865,7 @@ class Reader {
       const svg = this.svgBytes(s.path, el);
       const inside = svg ? drawingInSvg(svg) : null;
       const mark = doc.idMark;
-      if (inside && this.drawing(inside.cdxml, inside.box, box, doc)) {
+      if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg')) {
         poseNew(doc, mark, box);
         this.recovered++;
         if (!pictureStyled(el)) this.keepPicture(s.path, el, doc, mark, box);
@@ -1869,11 +1873,11 @@ class Reader {
       }
     }
     // a picture pasted into PowerPoint from Chemweave: the drawing rides inside it
-    // (each pasted on its own: its enhanced-stereo groups numbered clear of those already on the
-    // slide, as a paste is; and turned and flipped as PowerPoint shows it)
+    // (its enhanced stereo groups are made independent after reading the slide, and it is
+    // turned and flipped as PowerPoint shows it)
     const inside = this.emfDrawing(s.path, el);
     const pasted = doc.idMark;
-    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, false, true)) { poseNew(doc, pasted, box); return; }
+    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
     const look = this.pictureLook(kid(el, 'spPr'));
@@ -2079,8 +2083,42 @@ class Reader {
     });
   }
 
-  /** A structure or scheme saved here: its drawing, moved and sized as the picture now is. */
-  private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, record = false, renumber = false): boolean {
+  private mergeIndependentDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedIds {
+    const merged = mergeDrawing(doc, src, map);
+    const ids = [...merged.a.values()].filter((id) => {
+      const stereo = doc.atoms.get(id)?.enhStereo;
+      return stereo && stereo.type !== 'abs';
+    });
+    if (ids.length) {
+      const drawings = this.independentStereo.get(doc) ?? [];
+      drawings.push(ids);
+      this.independentStereo.set(doc, drawings);
+    }
+    return merged;
+  }
+
+  /** Reserve the slide's saved group numbers before assigning numbers to imported drawings. */
+  private resolveStereoGroups(doc: Doc): void {
+    const drawings = this.independentStereo.get(doc);
+    if (!drawings) return;
+    this.independentStereo.delete(doc);
+    const independent = new Set(drawings.flat());
+    const used = [...doc.atoms.values()].filter((a) => a.enhStereo && !independent.has(a.id));
+    for (const ids of drawings) {
+      const atoms = ids.map((id) => doc.atoms.get(id)).filter((a) => a !== undefined);
+      const groupFor = enhancedGroupsFor(used, atoms.map((a) => a.enhStereo));
+      for (const a of atoms) {
+        const stereo = a.enhStereo;
+        if (!stereo || stereo.type === 'abs') continue;
+        const group = groupFor(stereo.type, stereo.group ?? 1);
+        if (group !== stereo.group) doc.updateAtom(a.id, { enhStereo: { ...stereo, group } });
+        used.push(doc.atoms.get(a.id)!);
+      }
+    }
+  }
+
+  /** A structure or scheme carried by a picture or tag, moved and sized as the picture now is. */
+  private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, source: 'tag' | 'svg' | 'emf'): boolean {
     // (kept text is held to the cap packed data has)
     if (cdxml.length > MOST_UNPACKED) return false;
     let src: Doc, fileIds: Map<string, { kind: RefKind; id: number }>;
@@ -2100,9 +2138,9 @@ class Reader {
       map = (p) => ({ x: nx + (p.x - cx) * k, y: ny + (p.y - cy) * k });
     }
     const from = doc.idMark;
-    const merged = mergeDrawing(doc, src, map, renumber);
+    const merged = source === 'emf' ? this.mergeIndependentDrawing(doc, src, map) : mergeDrawing(doc, src, map);
     // (a picture saved here from the slide: its elements have the ids its things had on the slide)
-    if (record) for (const [fid, { kind, id }] of fileIds) { const now = merged[kind].get(id); if (now !== undefined && /^\d+$/.test(fid)) this.saveId(kind, Number(fid), now); }
+    if (source === 'tag') for (const [fid, { kind, id }] of fileIds) { const now = merged[kind].get(id); if (now !== undefined && /^\d+$/.test(fid)) this.saveId(kind, Number(fid), now); }
     this.drawn.push({ box: boxTag ?? '', map, from, to: doc.idMark });
     return true;
   }

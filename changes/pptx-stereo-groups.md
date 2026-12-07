@@ -1,0 +1,1 @@
+Fixed: Slides: When you open a PowerPoint file, structures pasted into it from Chemweave and ChemDraw objects keep their stereochemistry groups apart from the structures saved with the slide, whatever their order on the slide.
