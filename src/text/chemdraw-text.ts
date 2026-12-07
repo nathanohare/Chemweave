@@ -7,6 +7,7 @@
 // Links (Insert > Link) go in the same tag, ChemDraw having none: they show there as their text.
 
 import type { ParaStyle, TextRun } from '../model';
+import type { BreakKind, SectionBreak } from '../document/document';
 import { applyStyle, normalizeRuns, plainText, replaceRange, styleOf, symbolFontShown } from '../richtext';
 import { linkSpans } from '../links';
 import { allowedLink, ownCopy } from './own-copy';
@@ -126,14 +127,33 @@ export function parseTextTag(value: string | null): TextTag | null {
   }
 }
 
+const BREAK_KINDS: readonly string[] = ['nextPage', 'continuous', 'evenPage', 'oddPage'] satisfies BreakKind[];
+
+/**
+ * One paragraph's settings from a tag, checked as a copy of this program's own text. A clipboard
+ * copy leaves out Word's and PowerPoint's own properties (wpx, ppx) and section breaks, but the tag
+ * is this program's own record of its text in its own file, so they come back as written there
+ * (as from a Chemweave file), when they are what they should be: text, and a break of a known kind.
+ */
+function tagPara(p: unknown): ParaStyle {
+  const ps = ownCopy({ runs: [], paras: [p as ParaStyle] }, 'own')?.paras[0];
+  if (!ps) return {};
+  const raw = p as Record<string, unknown>;
+  const out: ParaStyle = { ...ps };
+  if (typeof raw.wpx === 'string') out.wpx = raw.wpx;
+  if (typeof raw.ppx === 'string') out.ppx = raw.ppx;
+  const sec = raw.section as Record<string, unknown> | undefined;
+  if (sec && typeof sec === 'object' && !Array.isArray(sec) && typeof sec.kind === 'string' && BREAK_KINDS.includes(sec.kind)) out.section = sec as unknown as SectionBreak;
+  return out;
+}
+
 /** Undo runsForChemDraw: take the bullets and numbers off again, if the text still fits the tag. */
 export function runsFromChemDraw(runs: TextRun[], tag: TextTag | null): { runs: TextRun[]; paras?: ParaStyle[]; lineSpacing?: number } {
   if (!tag || textSum(plainText(runs)) !== tag.sum) return { runs };
   let text = plainText(runs);
   // (each paragraph's settings checked on their own, as a copy of this program's own text: one that
-  // doesn't read is left plain, the others kept, bookmarks and index entries with them; Word's and
-  // PowerPoint's own properties and section breaks are never taken from a file's tag)
-  const rawParas = Array.isArray(tag.paras) ? tag.paras.slice(0, paraCount(text)).map((p) => ownCopy({ runs: [], paras: [p] }, 'own')?.paras[0] ?? {}) : undefined;
+  // doesn't read is left plain, the others kept, bookmarks and index entries with them)
+  const rawParas = Array.isArray(tag.paras) ? tag.paras.slice(0, paraCount(text)).map(tagPara) : undefined;
   const paras = fitParas(rawParas, paraCount(text));
   const markers = listMarkers(paras);
   let out = runs;

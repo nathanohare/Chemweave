@@ -5,7 +5,8 @@ Fixed: Document: grammar fixes for spaces before punctuation and sentence capita
 Fixed: Document: multi-paragraph headers and footers now apply paragraph space-after between paragraphs so footer lines do not overlap or sit too high.
 Fixed: Document: pressing Enter or Shift+Enter over a tracked selection that spans a line break now updates the newly created paragraph instead of the deleted one.
 Fixed: Equations: SVG export now escapes the equation color attribute so special characters cannot break the image.
-Fixed: Document: moving the last heading upward in the Navigation pane, sorting paragraphs, Convert Table to Text, Merge Cells, or inserting a picture into the center or right part of a header or footer no longer gives the line break, tab, or separator it adds the tracked change, comment, link, content control, field, or picture of the text next to it, and Quick Parts no longer keep the content controls, fields, and citations of the document they came from.
+Fixed: Document: moving the last heading upward in the Navigation pane, sorting paragraphs, Convert Table to Text, Merge Cells, or inserting a picture into the center or right part of a header or footer no longer gives the line break, tab, or separator it adds the tracked change, comment, link, content control, field, or picture of the text next to it.
+Fixed: Document: Quick Parts no longer keep the content controls, fields, and citations of the document they came from.
 Fixed: Document: PDF export and page rendering now fill the shape outline rather than a white bounding box behind shadowed non-rectangular shapes.
 Fixed: Chemistry formatting: Raise Charge Digits now leaves multi-digit organic C/H ions and non-formula words alone and treats deuterium and tritium as non-metals.
 Fixed: Document: Compare Documents now accepts pending formatting revisions and nested changes before comparing so identical documents report zero differences.
