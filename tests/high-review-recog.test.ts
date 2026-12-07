@@ -34,13 +34,13 @@ describe('Import Structures from Picture reads only what a cropped picture shows
   it('leaves out the part the crop hides, before anything reads or sends it', async () => {
     const RED: [number, number, number] = [255, 0, 0], BLUE: [number, number, number] = [0, 0, 255];
     // a picture whose left half (red) is cropped off: only the blue half shows
-    const [pic] = selectedPictures([{ ...picture, crop: { l: 0.5, t: 0, r: 0, b: 0 } }]);
+    const [pic] = await selectedPictures([{ ...picture, crop: { l: 0.5, t: 0, r: 0, b: 0 } }]);
     expect(pic.crop).toEqual({ l: 0.5, t: 0, r: 0, b: 0 });
     const px = await picturePixels(pic, async () => strip([RED, RED, BLUE, BLUE])) as Pixels;
     expect(px.width).toBe(2);
     expect([...px.data]).toEqual([0, 0, 255, 255, 0, 0, 255, 255]);
     // an uncropped picture is read whole
-    const [whole] = selectedPictures([picture]);
+    const [whole] = await selectedPictures([picture]);
     expect((await picturePixels(whole, async () => strip([RED, BLUE])) as Pixels).width).toBe(2);
   });
 
@@ -52,7 +52,7 @@ describe('Import Structures from Picture reads only what a cropped picture shows
     expect(px.height).toBe(1);
     expect([...px.data]).toEqual([255, 0, 0, 255, 255, 0, 0, 255]);
     // a crop reaching far outward makes a part too large to read: that, not an unreadable picture
-    const [far] = selectedPictures([{ ...picture, crop: { l: -5000, t: -5000, r: 0, b: 0 } }]);
+    const [far] = await selectedPictures([{ ...picture, crop: { l: -5000, t: -5000, r: 0, b: 0 } }]);
     expect(await picturePixels(far, async () => strip([BLUE]))).toBe('too large');
     expect(await picturePixels(far, async () => null)).toBeNull();
   });

@@ -32,7 +32,7 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
-import { recordPicture, pictureEmf, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
+import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
@@ -40,7 +40,7 @@ import { drawingInPng, drawingInSvg } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { extractDrawing } from './extract-drawing';
 export { extractDrawing };
-import { croppedPixels, imageSize, fromDataUrl } from '../render/images';
+import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
@@ -528,10 +528,16 @@ function objectSize(emf: Uint8Array): Uint8Array {
   return new Uint8Array(out.buffer);
 }
 
-/** The picture of a whole drawing that Word shows for it, with the drawing inside (for drawings edited for Word). */
-export function embeddedPicture(doc: Doc, cdxml: string): Uint8Array {
+/**
+ * The picture of a whole drawing that Word shows for it, photos and other pictures in it too, with the drawing inside (for
+ * drawings edited for Word). A drawing with a cropped picture goes without the drawing inside: that keeps each picture
+ * whole, so the cropped-away part would reach whoever gets the document (as takeForExport, picture-embed.ts).
+ */
+export async function embeddedPicture(doc: Doc, cdxml: string): Promise<Uint8Array> {
   const pic = recordPicture(doc);
-  return pic ? withDrawing(pictureEmf(pic), cdxml) : new Uint8Array();
+  if (!pic) return new Uint8Array();
+  const emf = await pictureEmfWithPictures(pic);
+  return holdsCroppedPicture(doc) ? emf : withDrawing(emf, cdxml);
 }
 
 /** Whether anything in a drawing is hidden from its picture (Selection Pane, Layers panel). */
@@ -542,11 +548,11 @@ const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some((s) => 
  * object's data, which a double-click opens again) and the picture Word shows, drawn from, and holding, only what the
  * picture shows (picture-embed.ts). A drawing with nothing hidden goes as it was saved.
  */
-export function embeddedForWord(doc: Doc, cdxml: string): { cdxml: string; picture: Uint8Array } {
-  if (!holdsHidden(doc)) return { cdxml, picture: embeddedPicture(doc, cdxml) };
+export async function embeddedForWord(doc: Doc, cdxml: string): Promise<{ cdxml: string; picture: Uint8Array }> {
+  if (!holdsHidden(doc)) return { cdxml, picture: await embeddedPicture(doc, cdxml) };
   const shown = embedDrawingOf(doc);
   const text = writeCdxml(shown, { name: 'Drawing.cdxml', textMeasure: measureText, own: true });
-  return { cdxml, picture: embeddedPicture(shown, text) };
+  return { cdxml, picture: await embeddedPicture(shown, text) };
 }
 /** The size in pixels of the picture of the last drawing copied (web pages), to know it again when it is pasted back. */
 let lastPictureSize: { w: number; h: number } | null = null;
@@ -592,7 +598,11 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
   // keep everything, hidden things too. Only the picture's own drawing, the CDXML inside Word's metafile, holds just what
   // the picture shows (picture-embed.ts): a metafile is a picture file, as an exported one is. (Word and PowerPoint hand back
   // the Embed Source when the object is double-clicked, not the metafile's.)
-  const shownOwn = holdsHidden(doc) ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : own;
+  // A drawing with a cropped picture keeps the picture whole, so the metafile goes without one: the cropped-away part would
+  // reach whatever the picture is pasted into (as takeForExport, picture-embed.ts; asked of what is shown, so a hidden picture
+  // does not count).
+  const shownPart = holdsHidden(doc) ? embedDrawingOf(doc, sel) : part;
+  const shownOwn = holdsCroppedPicture(shownPart) ? null : shownPart === part ? own : writeCdxml(shownPart, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
   lastCopy = own;
   lastPart = part;
@@ -611,7 +621,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
     const enc = new TextEncoder();
     // (photos and other pictures in the drawing go in the EMF too: an Office paste, and a pasted object's
     // picture, shows the metafile when there is one rather than the bitmap beside it)
-    const emf = withDrawing(await pictureEmfWithPictures(pic), shownOwn);
+    const plainEmf = await pictureEmfWithPictures(pic);
+    const emf = shownOwn === null ? plainEmf : withDrawing(plainEmf, shownOwn);
     // the structures as text too, for an ELN, a search box or a text editor (after the pictures,
     // so Word and PowerPoint still paste the picture)
     const smiles = table ? null : await structureSmiles(part);
@@ -727,7 +738,7 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
   const part = extractDrawing(doc, sel);
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
-  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop) {
+  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx) {
     try {
       const text = new TextDecoder().decode(fromDataUrl(only.src).bytes);
       const w = Math.abs(only.x2 - only.x1), h = Math.abs(only.y2 - only.y1);
@@ -769,7 +780,9 @@ export function forgetCopy(): void {
  * Copy a picture (any image a browser can show, as a URL) as a PNG; on Windows as a PNG and a
  * bitmap. A crop (fractions of the picture cut off each side) copies only what is shown.
  */
-export async function copyImage(src: string, crop?: { l: number; t: number; r: number; b: number }): Promise<string> {
+export async function copyImage(src: string, crop?: { l: number; t: number; r: number; b: number },
+  /** How the picture is turned and flipped where it is shown (a Document's Arrange > Rotate): the copy is as it is seen. */ turn?: { rot: number; flipH: boolean; flipV: boolean } | null,
+  /** The size it is shown at (points): a picture shown stretched is turned as it is seen. */ shown?: { w: number; h: number }): Promise<string> {
   forgetCopy();
   const canvas = new Promise<HTMLCanvasElement>((resolve, reject) => {
     const img = new Image();
@@ -777,9 +790,22 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
       const c = document.createElement('canvas');
       const W = Math.max(1, img.naturalWidth), H = Math.max(1, img.naturalHeight);
       const k = croppedPixels(W, H, crop);
-      c.width = k.w;
-      c.height = k.h;
-      c.getContext('2d')!.drawImage(img, k.x, k.y, k.w, k.h, 0, 0, k.w, k.h);
+      const fh = !!turn?.flipH, fv = !!turn?.flipV;
+      // (as the page draws it, turnAbout in doc-paint.ts: flipped about its middle, then turned clockwise; the canvas holds
+      // the turned picture's whole bounding box)
+      const { cs, sn } = turnTrig(turn?.rot ?? 0);
+      // (stretched to the shape it is shown at when turned, as cropToPng; kept to what a canvas can hold)
+      const turned = !!turn && (!!turn.rot || fh || fv);
+      let dw = k.w, dh = turned && shown && shown.w > 0 && shown.h > 0 ? Math.max(1, Math.round((k.w * shown.h) / shown.w)) : k.h;
+      const big = turnedPixels(dw, dh, turn?.rot ?? 0);
+      const s = Math.min(1, 16384 / big.w, 16384 / big.h, Math.sqrt(16e6 / (big.w * big.h)));
+      dw = Math.max(1, dw * s); dh = Math.max(1, dh * s);
+      const box = s < 1 ? turnedPixels(Math.round(dw), Math.round(dh), turn?.rot ?? 0) : big;
+      c.width = box.w;
+      c.height = box.h;
+      const g = c.getContext('2d')!;
+      g.setTransform(cs * (fh ? -1 : 1), sn * (fh ? -1 : 1), -sn * (fv ? -1 : 1), cs * (fv ? -1 : 1), c.width / 2, c.height / 2);
+      g.drawImage(img, k.x, k.y, k.w, k.h, -dw / 2, -dh / 2, dw, dh);
       resolve(c);
     };
     img.onerror = () => reject(new Error('this picture can\'t be shown'));
@@ -1095,7 +1121,17 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
     return fromText(text);
   }
   const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
-  if (file) return picturePasted(new Uint8Array(await file.arrayBuffer()), file.type);
+  // (a drawing with no structures copied in another window here puts no text beside its picture: read the clipboard for
+  // the drawing before taking the picture, as the Paste menu does)
+  if (file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // (not for this window's own copy, which picturePasted knows without asking the browser)
+    if (!text.trim() && !(e.clipboardData?.getData('text/html') ?? '').trim() && !(lastCopy && await isOwnPicture(bytes, file.type))) {
+      const whole = await webDrawing();
+      if (whole) return whole;
+    }
+    return picturePasted(bytes, file.type);
+  }
   if (text.trim()) return fromText(text, e.clipboardData?.getData('text/html'));
   return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
 }

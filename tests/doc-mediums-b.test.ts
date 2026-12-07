@@ -315,7 +315,8 @@ describe('Document mode', () => {
     const { f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'picture', src: 'data:image/png;base64,', w: 100, h: 50, px: { w: 200, h: 100 }, crop } } as never }, { copyPicture });
     f.ed.select(0, 1);
     ta.dispatchEvent(clipEvent('copy').e);
-    expect(copyPicture).toHaveBeenCalledWith('data:image/png;base64,', crop);
+    // (not turned or flipped)
+    await vi.waitFor(() => expect(copyPicture).toHaveBeenCalledWith('data:image/png;base64,', crop, null, { w: 100, h: 50 }));
   }, 60000);
 
   it('pastes a figure cut here back with its frame', async () => {

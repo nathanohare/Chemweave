@@ -2097,7 +2097,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
 
 /**
  * A drawing as ChemDoodle JSON. Text isn't part of the format, so it is left out, and so are
- * atom-atom map numbers (said in `notes`); abbreviations are written out as their atoms.
+ * atom-atom map numbers and enhanced stereo groups (said in `notes`); abbreviations are written out as their atoms.
  */
 export function writeChemDoodleJson(doc: Doc): WrittenChem & { leftOut: number } {
   const got = docToScene(doc);
@@ -2114,7 +2114,10 @@ export function writeChemDoodleJson(doc: Doc): WrittenChem & { leftOut: number }
   // (r counts radical electrons, 1 or 2, as the reader here takes it: a singlet's two read back as
   // a triplet's, so that is said; review F550)
   const singlet = scene.mols.some((m) => m.atoms.some((a) => a.rad === 1));
+  // (enhanced stereo, abs, &n and orn: the format has no place for it, so the drawn wedges are all that goes; said so)
+  const enh = scene.mols.some((m) => m.atoms.some((a) => a.enh));
   return { text: JSON.stringify(j) + '\n', unknown: got.unknown, leftOut: scene.texts.length + scene.pluses.length, notes: [...(maps ? ['atom-atom map numbers left out (ChemDoodle JSON has no place for them)'] : []),
+    ...(enh ? ['enhanced stereo groups (abs, and, or) left out (ChemDoodle JSON has no place for them; the wedges are kept)'] : []),
     ...(singlet ? ['singlet radicals written as two radical electrons (ChemDoodle JSON has no singlet; they open again as triplets)'] : []), ...(scene.mols.some((m) => m.bonds.some((b) => b.hbond)) ? ['hydrogen bonds written as single bonds (ChemDoodle JSON has no hydrogen bond)'] : []),
     ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft)] };
 }
