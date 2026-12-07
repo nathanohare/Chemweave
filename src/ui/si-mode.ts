@@ -3390,9 +3390,9 @@ export class SiMode {
         refused: (m: string) => this.host.flash(m),
         // (an older project's captions moved to their figures and tables first, in the same step of Undo)
         changed: (v) => {
-          const moved = order(v) !== shownOrder;
-          shownOrder = order(v);
-          void this.act(async () => { await p.liftSectionCaptions(s, old.inline); await p.writeSectionText(s, v); }, moved, undefined, () => box);
+          // (the order taken as shown only once it is saved: a save that failed redraws on the next)
+          const now = order(v);
+          void this.act(async () => { await p.liftSectionCaptions(s, old.inline); await p.writeSectionText(s, v); shownOrder = now; }, now !== shownOrder, undefined, () => box);
         },
         pasteObject: (e, place) => void this.pasteFigure(s, e, place, old.inline),
         holdsObject: (e) => this.host.pasteHoldsDrawing?.(e) === true,

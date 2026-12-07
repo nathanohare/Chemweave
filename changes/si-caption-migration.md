@@ -1,4 +1,5 @@
-Fixed: SI Project: in an older project, a table's caption that moved off its line in a section's text is no longer erased by the next change typed in the table, and a caption typed in a table's or figure's Caption box moves the old one off its line in the same step, so one Undo takes both back.
+Fixed: SI Project: in an older project, a table's caption that moved off its line in a section's text is no longer erased by the next change typed in the table.
+Fixed: SI Project: in an older project, a caption typed in a table's or figure's Caption box moves the old caption off its line in the same step, so one Undo takes both back.
 Fixed: SI Project: when saving a figure's caption as it moves off its line fails, trying again no longer loses the caption.
 Fixed: SI Project: a table or figure that an older project's text places twice, with a different caption on each line, keeps each caption where it was, instead of printing the first one at both places.
 Fixed: SI Project: a figure whose ID is not a plain file name keeps its caption when an older project's caption moves off its line, instead of losing it with the first change to the text.

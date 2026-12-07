@@ -91,7 +91,8 @@ export function liftCaptions(
     const block = blockOf(kind, id);
     if (!isObj(block) || inline.has(key)) continue;
     const own = storedCaption(block);
-    const shared = group.every((p) => p.caption === caption);
+    // (captions told apart by their words, not by spaces around them; stored as the first printed it)
+    const shared = group.every((p) => p.caption.trim() === caption.trim());
     // An empty caption at one placement is distinct from a caption at another.
     if (own === null && !shared) { inline.add(key); continue; }
     if (own === null && caption) captions.push({ kind, id, caption });

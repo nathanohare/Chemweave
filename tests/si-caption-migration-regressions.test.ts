@@ -14,6 +14,7 @@ import { captionSrc, sectionSrc } from '../src/si/source-map';
 import { cellAt, newTable } from '../src/si/tables';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
+import { liftCaptions } from '../src/si/object-captions';
 import { SiMode } from '../src/ui/si-mode';
 import { SiRichBox } from '../src/ui/si-rich';
 import { placeholderText } from '../src/si/object-captions';
@@ -174,6 +175,47 @@ describe('an older project’s captions, moved', () => {
     expect(await p.readSectionText(s)).toBe('Before.\n!table{t-example}');
     expect((await compile(p, s)).doc.runs).toEqual(before.doc.runs);
   });
+
+  it('still moves the caption when its Live Preview formatting can’t be re-keyed, leaving the formatting as it was', async () => {
+    const { p, s } = await open();
+    await p.writeTable(s, newTable(TABLE, 1, 1));
+    await p.writeSectionText(s, 'Before.\n!table{t-example} Table notes');
+    const printed = 'Before.\nTable notes';
+    const raw = previewFormatsJson(addFormat([], sectionSrc(s.id), printed, 0, 6, { color: '#0055aa' }));
+    await p.folder.writeText(PREVIEW_FORMAT_FILE, raw);
+    // (the compile that re-keys the formatting fails: the text read again for it can't be)
+    const read = p.readSectionText.bind(p);
+    const spy = vi.spyOn(p, 'readSectionText').mockImplementationOnce(read).mockRejectedValue(new Error('Could not compile'));
+    try {
+      expect(await p.liftSectionCaptions(s)).toBe(true);
+      expect(spy.mock.calls.length).toBeGreaterThan(1);
+    } finally { spy.mockRestore(); }
+    expect(await p.readSectionText(s)).toBe('Before.\n!table{t-example}');
+    expect(await p.objectCaption(s, 'table', TABLE)).toBe('Table notes');
+    expect(await p.folder.readText(PREVIEW_FORMAT_FILE)).toBe(raw);
+    // (and the text's next change saves)
+    await p.writeSectionText(s, 'After.\n!table{t-example}');
+    expect(await p.liftSectionCaptions(s)).toBe(false);
+  });
+
+  it('moves a caption shared by two placements that differ only in spaces after it', () => {
+    const got = liftCaptions('!table{t-1} Yields\nText.\n!table{t-1} Yields ', () => ({}));
+    expect(got.text).toBe('!table{t-1}\nText.\n!table{t-1}');
+    expect(got.captions).toEqual([{ kind: 'table', id: 't-1', caption: 'Yields' }]);
+  });
+
+  it('keeps a figure added while another figure of the section is being saved', async () => {
+    const { folder, p, s } = await open();
+    const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+    const [, added] = await Promise.all([
+      p.setFigureEntry(s, 'f-first', { file: 'images/first.svg', caption: 'First' }),
+      p.addTextFigure(s, svg, 'svg'),
+    ]);
+    const reopened = await SiProject.open(folder);
+    const figs = reopened.section(s.id).data.figures as Json;
+    expect(Object.keys(figs).sort()).toEqual(['f-first', added].sort());
+    expect(Object.keys(s.data.figures as Json).sort()).toEqual(['f-first', added].sort());
+  });
 });
 
 describe('the section text box’s tags', () => {
@@ -197,6 +239,21 @@ describe('the section text box’s tags', () => {
     box.el.remove();
   });
 
+  it('keeps a typed line beside a tag, and the blank line, after Enter at its start', () => {
+    const box = new SiRichBox('!table{t-1}', host(), true);
+    document.body.replaceChildren(box.el);
+    const gap = box.el.lastElementChild as HTMLElement;
+    gap.textContent = 'Typed.';
+    // (Enter at the start: the browser's copy of the line, empty, before it; the caret stays in the typed half)
+    const copy = gap.cloneNode(false) as HTMLElement;
+    copy.append(document.createElement('br'));
+    gap.before(copy);
+    getSelection()!.collapse(gap, 0);
+    box.el.dispatchEvent(new InputEvent('input', { inputType: 'insertParagraph' }));
+    expect(box.text).toBe('!table{t-1}\n\nTyped.');
+    box.el.remove();
+  });
+
   it('lets Bold, Italic and Underline through over a selection holding a tag, and still refuses deleting it', () => {
     const refused: string[] = [];
     const box = new SiRichBox('One.\n!table{t-1}\nTwo.', host(refused), true);
@@ -211,6 +268,10 @@ describe('the section text box’s tags', () => {
       expect(e.defaultPrevented, inputType).toBe(false);
     }
     expect(refused).toEqual([]);
+    // (other formatting, such as an indent, would change the tag's line: still refused)
+    const indent = new InputEvent('beforeinput', { inputType: 'formatIndent', cancelable: true, bubbles: true });
+    box.el.dispatchEvent(indent);
+    expect(indent.defaultPrevented).toBe(true);
     const del = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true });
     box.el.dispatchEvent(del);
     expect(del.defaultPrevented).toBe(true);
@@ -287,6 +348,20 @@ describe('a Custom section’s page', () => {
     expect(await p.objectCaption(s, 'table', FIXTURE_TABLE)).toBe('Reduction of acetophenone');
     expect((await p.readSectionText(s)).split('\n')).toContain(`!table{${FIXTURE_TABLE}}`);
     expect(j.history(false)).toBe('Edit');
+    // (the text box, typed in next, never writes the old caption back on its line)
+    const box = (mode as unknown as { boxes: SiRichBox[] }).boxes.find((b) => b.el.querySelector('.si-object-tag'))!;
+    expect(box.text.split('\n')).toContain(`!table{${FIXTURE_TABLE}}`);
+    expect(box.el.querySelector('.si-object-tag')!.textContent).toContain('Reduction of acetophenone');
+    const first = box.el.firstElementChild as HTMLElement;
+    first.append(' More.');
+    box.el.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: '.' }));
+    box.commit();
+    await mode.saved(p);
+    const typed = await p.readSectionText(s);
+    expect(typed).toContain('More.');
+    expect(typed).not.toContain(OLD_CAPTION);
+    expect(await p.objectCaption(s, 'table', FIXTURE_TABLE)).toBe('Reduction of acetophenone');
+    await j.undo();
     expect(await j.undo()).toBe('Edit');
     expect(await p.readSectionText(s)).toBe(text);
     expect(await p.objectCaption(s, 'table', FIXTURE_TABLE)).toBeNull();

@@ -281,7 +281,8 @@ export function rekeyPreviewFormats(
   const before = after.map((s) => ({ ...s, src: from }));
   const old = printedOf(text, before, from).printed;
   const projections = new Map<string, ReturnType<typeof printedOf>>();
-  return items.flatMap((f) => {
+  let moved = false;
+  const out = items.flatMap((f) => {
     if (f.src !== from) return [f];
     const range = locateFormat(old, f);
     if (!range) return [f];
@@ -300,8 +301,12 @@ export function rekeyPreviewFormats(
       }
       return piece;
     });
-    return pieces.length ? pieces : [f];
+    // (only formatting on a moved caption changes: the rest stays as saved, whatever the compile here printed)
+    if (!pieces.some((x) => x.src !== from)) return [f];
+    moved = true;
+    return pieces;
   });
+  return moved ? out : items;
 }
 
 /** A look as a run style patch (sub and superscript take each other off). */

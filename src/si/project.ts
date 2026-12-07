@@ -1078,9 +1078,14 @@ export class SiProject {
     const formats = raw ? parsePreviewFormats(raw) : null;
     let formatText: string | null = null;
     if (raw && formats?.length) {
-      const { rekeyCaptionFormats } = await import('./compile-doc');
-      const rekeyed = await rekeyCaptionFormats(this, s, got.captions, formats);
-      if (rekeyed !== formats) formatText = previewFormatsJson(rekeyed, previewFormatVersion(raw));
+      // (best effort: formatting that can't be moved stays as it was, and never stops the text's save)
+      try {
+        const { rekeyCaptionFormats } = await import('./compile-doc');
+        const rekeyed = await rekeyCaptionFormats(this, s, got.captions, formats);
+        if (rekeyed !== formats) formatText = previewFormatsJson(rekeyed, previewFormatVersion(raw));
+      } catch (e) {
+        console.warn('Live Preview formatting of moved captions not re-keyed', e);
+      }
     }
 
     // Save captions before removing the text, with the old sources available for a retry on failure.
@@ -1312,9 +1317,8 @@ export class SiProject {
       figs[id] = entry;
       await this.writeJson('front/front.json', front);
     } else if (owner !== 'general') {
-      const figs = isObj(owner.data.figures) ? owner.data.figures : (owner.data.figures = {});
-      figs[id] = entry;
-      await this.saveSection(owner);
+      // (in the project's queue, as every other change to the section's figures)
+      await this.setFigureEntry(owner, id, entry);
     }
     return id;
   }
