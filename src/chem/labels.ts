@@ -1063,12 +1063,26 @@ function ringBonds(n: number, bonds: MiniBond[]): boolean[] {
  * they are when there is nothing to move.
  */
 export function kekuleForms(g: MiniGraph, attachment?: number, limit = 64): MiniBond[][] {
+  const m = kekuleMoves(g, attachment);
+  if (!m.usable.some((u) => u)) return [m.start];
+  const { forms } = kekuleSearch(m, m.atoms, limit, (mate) => {
+    const set = new Set(mate.values());
+    return m.start.map((b, i) => (m.usable[i] ? { ...b, order: set.has(i) ? 2 : 1 } : b));
+  });
+  return forms.length ? forms : [m.start];
+}
+
+/** What kekuleForms moves: its first structure, the ring bonds whose double bonds can move, the atoms they join, and each atom's such bonds. */
+interface KekuleMoves { start: MiniBond[]; usable: boolean[]; atoms: number[]; byAtom: number[][] }
+
+function kekuleMoves(g: MiniGraph, attachment?: number): KekuleMoves {
   const n = g.atoms.length;
   const out = attachment !== undefined && attachment < n;
   const withOut: MiniGraph = out ? { atoms: [...g.atoms, { z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [...g.bonds, { a: attachment!, b: n, order: 1 }] } : g;
   let start = kekulize(withOut);
   if (out) start = start.slice(0, g.bonds.length);
-  if (start.some((b) => b.order === 1.5)) return [start];
+  // (kekulize left an aromatic bond: nothing is moved)
+  if (start.some((b) => b.order === 1.5)) return { start, usable: start.map(() => false), atoms: [], byAtom: g.atoms.map(() => []) };
   // bonds in a ring: the bonds that are not bridges, found in one depth-first pass (Tarjan's
   // bridge-finding), so a long chain read from a file takes no longer than its size
   const ring = ringBonds(n, start).map((r, i) => r && (start[i].order === 1 || start[i].order === 2));
@@ -1082,24 +1096,30 @@ export function kekuleForms(g: MiniGraph, attachment?: number, limit = 64): Mini
   });
   const movable = g.atoms.map((_, i) => doubles[i] === 1 && !other[i]);
   const usable = start.map((b, i) => ring[i] && movable[b.a] && movable[b.b]);
-  if (!usable.some((u) => u)) return [start];
-  const atoms = movable.map((m, i) => (m ? i : -1)).filter((i) => i >= 0);
-  const mate = new Map<number, number>();
-  const forms: MiniBond[][] = [];
+  const atoms = movable.map((mv, i) => (mv ? i : -1)).filter((i) => i >= 0);
   const byAtom = g.atoms.map((): number[] => []);
   start.forEach((b, bi) => { if (usable[bi]) { byAtom[b.a]?.push(bi); if (b.b !== b.a) byAtom[b.b]?.push(bi); } });
+  return { start, usable, atoms, byAtom };
+}
+
+/**
+ * Each way the double bonds can sit on these atoms (each atom's one double bond on one of its
+ * movable bonds), as `form` makes it from the atoms' double bonds, up to `limit`; `cut` when the
+ * search gave up (20,000 steps) before it had seen them all.
+ */
+function kekuleSearch<T>(m: KekuleMoves, atoms: number[], limit: number, form: (mate: Map<number, number>) => T): { forms: T[]; cut: boolean } {
+  const mate = new Map<number, number>();
+  const forms: T[] = [];
   let steps = 0;
+  let cut = false;
   const solve = (k: number): void => {
-    if (forms.length >= limit || ++steps > 20000) return;
-    if (k === atoms.length) {
-      const set = new Set(mate.values());
-      forms.push(start.map((b, i) => (usable[i] ? { ...b, order: set.has(i) ? 2 : 1 } : b)));
-      return;
-    }
+    if (forms.length >= limit) return;
+    if (++steps > 20000) { cut = true; return; }
+    if (k === atoms.length) { forms.push(form(mate)); return; }
     const x = atoms[k];
     if (mate.has(x)) { solve(k + 1); return; }
-    for (const bi of byAtom[x]) {
-      const b = start[bi];
+    for (const bi of m.byAtom[x]) {
+      const b = m.start[bi];
       const y = b.a === x ? b.b : b.a;
       if (mate.has(y)) continue;
       mate.set(x, bi); mate.set(y, bi);
@@ -1108,7 +1128,46 @@ export function kekuleForms(g: MiniGraph, attachment?: number, limit = 64): Mini
     }
   };
   solve(0);
-  return forms.length ? forms : [start];
+  return { forms, cut };
+}
+
+/**
+ * The bonds of a group with each bond whose order differs between its Kekulé structures given as
+ * 1.5, and the rest as in every structure: the same for every way its rings' double bonds are
+ * drawn, so two groups are the same group when these are. Each ring system is worked out on its
+ * own, so a group with many separate rings takes no more than its largest ring system does. Null
+ * when a ring system has more than 64 structures, or kekulize leaves an aromatic bond.
+ */
+export function kekuleClass(g: MiniGraph, attachment?: number): MiniBond[] | null {
+  const m = kekuleMoves(g, attachment);
+  if (m.start.some((b) => b.order === 1.5)) return null;
+  // the atoms joined by movable bonds, one ring system at a time
+  const seen = new Set<number>();
+  const varies = new Set<number>();
+  for (const root of m.atoms) {
+    if (seen.has(root)) continue;
+    const system: number[] = [];
+    const queue = [root];
+    seen.add(root);
+    while (queue.length) {
+      const x = queue.pop()!;
+      system.push(x);
+      for (const bi of m.byAtom[x]) {
+        const y = m.start[bi].a === x ? m.start[bi].b : m.start[bi].a;
+        if (!seen.has(y)) { seen.add(y); queue.push(y); }
+      }
+    }
+    system.sort((u, v) => u - v);
+    // (65 asked for, so a system with more than 64 is seen to have them)
+    const { forms: doubles, cut } = kekuleSearch(m, system, 65, (mate) => new Set(mate.values()));
+    if (cut || doubles.length > 64) return null;
+    const bonds = new Set(system.flatMap((x) => m.byAtom[x]));
+    for (const bi of bonds) {
+      const always = doubles.every((d) => d.has(bi)), never = doubles.every((d) => !d.has(bi));
+      if (doubles.length && !always && !never) varies.add(bi);
+    }
+  }
+  return m.start.map((b, i) => (varies.has(i) ? { ...b, order: 1.5 } : b));
 }
 
 /** Whether the graphs match, with atom 0 of `a` fixed to `attachment` in `b` when given. */
@@ -1167,8 +1226,9 @@ export function sameGroupGraph(a: MiniGraph, b: MiniGraph, attachment?: number, 
 }
 
 /**
- * Pairs of nickname SMILES already compared (sameNicknameSmiles), as "a NUL b": a file names the
- * same group on every atom that carries it, and a large group takes a while to compare.
+ * Cache comparisons for nicknames repeated on many atoms. The pair is kept in a fixed order with a
+ * length prefix, which separates the SMILES even when either contains a NUL; the comparison tries
+ * both orders, so the answer does not depend on which SMILES came first.
  */
 const SAME_NICKNAME = new Map<string, boolean>();
 let nicknameKeyChars = 0;
@@ -1176,7 +1236,8 @@ let nicknameKeyChars = 0;
 /** Nickname SMILES are rooted at their first atom, where they bond to the drawing. */
 function sameNicknameSmiles(a: string, b: string): boolean {
   if (a === b) return true;
-  const key = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
+  const [first, second] = a < b ? [a, b] : [b, a];
+  const key = `${first.length}:${first}${second}`;
   let same = SAME_NICKNAME.get(key);
   if (same === undefined) {
     same = compareNicknameSmiles(a, b);
@@ -1201,7 +1262,14 @@ function compareNicknameSmiles(a: string, b: string): boolean {
     for (const { a, b, order } of kekuleForms(g, 0, 1)[0]) { used[a] += order; used[b] += order; }
     return { ...g, atoms: g.atoms.map((at, i) => ({ ...at, hCount: at.hCount ?? implicitHydrogens(at.z, used[i], at.charge) })) };
   };
-  return sameGroupGraph(graph(ga), graph(gb), 0);
+  const left = graph(ga), right = graph(gb);
+  // (the bonds that move between Kekulé structures marked as such, one ring system at a time: the
+  // same for any way round the rings are drawn, so groups with many rings compare in one pass)
+  const ka = kekuleClass(left, 0), kb = kekuleClass(right, 0);
+  if (ka && kb) return sameGroupGraph({ ...left, bonds: ka }, { ...right, bonds: kb }, 0, []);
+  // (a ring system with more structures than that: both ways round, as only the first 64
+  // Kekulé structures of the first graph are tried)
+  return sameGroupGraph(left, right, 0) || sameGroupGraph(right, left, 0);
 }
 
 const nickCache = new Map<string, MiniGraph>();
