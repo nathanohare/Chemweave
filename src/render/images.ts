@@ -233,13 +233,17 @@ export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: numb
     const rot = turn && Number.isFinite(turn.rot) ? turn.rot : 0, fh = !!turn?.flipH, fv = !!turn?.flipV;
     // (drawn at its own pixels, or stretched to the shape it is shown at when turned; kept to what a canvas can hold)
     const dh = (rot || fh || fv) && shown && shown.w > 0 && shown.h > 0 ? Math.min(16384, Math.max(1, Math.round((w * shown.h) / shown.w))) : h;
-    const box = turnedPixels(w, dh, rot);
+    // (a turned picture's box is larger than the picture: kept to what a canvas can hold, 16,384 a side and 16 million in all)
+    const big = turnedPixels(w, dh, rot);
+    const k = rot || fh || fv ? Math.min(1, 16384 / big.w, 16384 / big.h, Math.sqrt(16e6 / (big.w * big.h))) : 1;
+    const dw = w * k, dhk = dh * k;
+    const box = k < 1 ? turnedPixels(Math.max(1, Math.round(dw)), Math.max(1, Math.round(dhk)), rot) : big;
     const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(box.w, box.h) : Object.assign(document.createElement('canvas'), { width: box.w, height: box.h });
     const g = c.getContext('2d') as CanvasRenderingContext2D;
     // (as the page draws it, turnAbout in doc-paint.ts: flipped about its middle, then turned clockwise)
     const { cs, sn } = turnTrig(rot);
     g.setTransform(cs * (fh ? -1 : 1), sn * (fh ? -1 : 1), -sn * (fv ? -1 : 1), cs * (fv ? -1 : 1), box.w / 2, box.h / 2);
-    g.drawImage(bmp, sx, sy, w, h, -w / 2, -dh / 2, w, dh);
+    g.drawImage(bmp, sx, sy, w, h, -dw / 2, -dhk / 2, dw, dhk);
     bmp.close();
     const blob = 'convertToBlob' in c ? await c.convertToBlob({ type: 'image/png' }) : await new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
     return new Uint8Array(await blob.arrayBuffer());
@@ -354,8 +358,10 @@ export async function imagePixels(src: string): Promise<{ w: number; h: number; 
 
 /** The cosine and sine of a turn in degrees, exact at right angles (so a quarter turn's picture is not a pixel too big). */
 export function turnTrig(rot: number): { cs: number; sn: number } {
+  // (a turn that isn't a number, from a damaged file, is none)
+  if (!Number.isFinite(rot)) rot = 0;
   const t = (rot * Math.PI) / 180;
-  const quarter = Number.isFinite(rot) && Math.abs(rot % 90) < 1e-6;
+  const quarter = Math.abs(rot % 90) < 1e-6 || Math.abs(rot % 90) > 90 - 1e-6;
   return quarter ? { cs: Math.round(Math.cos(t)), sn: Math.round(Math.sin(t)) } : { cs: Math.cos(t), sn: Math.sin(t) };
 }
 

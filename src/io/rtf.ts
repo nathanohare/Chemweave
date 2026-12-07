@@ -912,7 +912,7 @@ export async function croppedPart(bytes: Uint8Array, mime: string, crop: { l: nu
 export const CROP_PICTURE_NOTE = 'Some cropped pictures could not be cut down to the part shown and were left out: save as .docx to keep them.';
 
 /** Said when a turned or flipped picture could not be made as shown (it is saved upright instead). */
-export const TURN_PICTURE_NOTE = 'Some turned or flipped pictures could not be saved as shown and were saved upright: save as .docx to keep them as shown.';
+export const TURN_PICTURE_NOTE = 'Some turned or flipped pictures or drawings were saved upright: save as .docx to keep them as shown.';
 
 /** No cropping. */
 export const NO_CROP = { l: 0, t: 0, r: 0, b: 0 };
@@ -1165,6 +1165,8 @@ class RtfWriter {
     }
     if (o.kind === 'textbox') return await this.textBox(o);
     if (o.kind === 'picture') return await this.picture(o.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px, o.crop, turnOf(o));
+    // (a turned or flipped drawing goes upright: said so)
+    if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
       const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
       if (pic) return this.pictureBytes(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1));

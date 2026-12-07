@@ -34,6 +34,12 @@ export function tidyFx(fx: PictureFx | undefined): PictureFx | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** Whether a picture's settings hide part of it (cut to a shape, background removed, a color made see-through). */
+export function hidesPart(fx: PictureFx | undefined): boolean {
+  const t = tidyFx(fx);
+  return !!(t?.shape || t?.bg || t?.clear);
+}
+
 /** True when the picture is shown changed. */
 export const hasFx = (fx: PictureFx | undefined): fx is PictureFx => !!tidyFx(fx);
 

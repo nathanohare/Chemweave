@@ -854,6 +854,8 @@ class OdtWriter {
       }
       return this.image(bytes, ext, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
     }
+    // (a turned or flipped drawing goes upright: said so)
+    if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
       const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
       if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt);

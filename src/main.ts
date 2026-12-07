@@ -10775,7 +10775,7 @@ function loadDocMode(): Promise<DocumentMode> {
       copyDrawing: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
       copiedOther: () => forgetCopy(),
       lastCopyStamp: () => lastCopyStamp(),
-      copyPicture: (src, crop, turn) => copyImage(src, crop, turn),
+      copyPicture: (src, crop, turn, shown) => copyImage(src, crop, turn, shown),
       readPaste: (e) => readDocPaste(e),
       toStructure: (text, style) => textToStructure(text, style),
       pickPicture: () => pickPicture(),

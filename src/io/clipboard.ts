@@ -781,7 +781,8 @@ export function forgetCopy(): void {
  * bitmap. A crop (fractions of the picture cut off each side) copies only what is shown.
  */
 export async function copyImage(src: string, crop?: { l: number; t: number; r: number; b: number },
-  /** How the picture is turned and flipped where it is shown (a Document's Arrange > Rotate): the copy is as it is seen. */ turn?: { rot: number; flipH: boolean; flipV: boolean } | null): Promise<string> {
+  /** How the picture is turned and flipped where it is shown (a Document's Arrange > Rotate): the copy is as it is seen. */ turn?: { rot: number; flipH: boolean; flipV: boolean } | null,
+  /** The size it is shown at (points): a picture shown stretched is turned as it is seen. */ shown?: { w: number; h: number }): Promise<string> {
   forgetCopy();
   const canvas = new Promise<HTMLCanvasElement>((resolve, reject) => {
     const img = new Image();
@@ -793,12 +794,18 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
       // (as the page draws it, turnAbout in doc-paint.ts: flipped about its middle, then turned clockwise; the canvas holds
       // the turned picture's whole bounding box)
       const { cs, sn } = turnTrig(turn?.rot ?? 0);
-      const box = turnedPixels(k.w, k.h, turn?.rot ?? 0);
+      // (stretched to the shape it is shown at when turned, as cropToPng; kept to what a canvas can hold)
+      const turned = !!turn && (!!turn.rot || fh || fv);
+      let dw = k.w, dh = turned && shown && shown.w > 0 && shown.h > 0 ? Math.max(1, Math.round((k.w * shown.h) / shown.w)) : k.h;
+      const big = turnedPixels(dw, dh, turn?.rot ?? 0);
+      const s = Math.min(1, 16384 / big.w, 16384 / big.h, Math.sqrt(16e6 / (big.w * big.h)));
+      dw = Math.max(1, dw * s); dh = Math.max(1, dh * s);
+      const box = s < 1 ? turnedPixels(Math.round(dw), Math.round(dh), turn?.rot ?? 0) : big;
       c.width = box.w;
       c.height = box.h;
       const g = c.getContext('2d')!;
       g.setTransform(cs * (fh ? -1 : 1), sn * (fh ? -1 : 1), -sn * (fv ? -1 : 1), cs * (fv ? -1 : 1), c.width / 2, c.height / 2);
-      g.drawImage(img, k.x, k.y, k.w, k.h, -k.w / 2, -k.h / 2, k.w, k.h);
+      g.drawImage(img, k.x, k.y, k.w, k.h, -dw / 2, -dh / 2, dw, dh);
       resolve(c);
     };
     img.onerror = () => reject(new Error('this picture can\'t be shown'));
@@ -1116,11 +1123,15 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
   const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
   // (a drawing with no structures copied in another window here puts no text beside its picture: read the clipboard for
   // the drawing before taking the picture, as the Paste menu does)
-  if (file && !text.trim() && !(e.clipboardData?.getData('text/html') ?? '').trim()) {
-    const whole = await webDrawing();
-    if (whole) return whole;
+  if (file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // (not for this window's own copy, which picturePasted knows without asking the browser)
+    if (!text.trim() && !(e.clipboardData?.getData('text/html') ?? '').trim() && !(lastCopy && await isOwnPicture(bytes, file.type))) {
+      const whole = await webDrawing();
+      if (whole) return whole;
+    }
+    return picturePasted(bytes, file.type);
   }
-  if (file) return picturePasted(new Uint8Array(await file.arrayBuffer()), file.type);
   if (text.trim()) return fromText(text, e.clipboardData?.getData('text/html'));
   return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
 }

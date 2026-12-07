@@ -316,7 +316,7 @@ describe('Document mode', () => {
     f.ed.select(0, 1);
     ta.dispatchEvent(clipEvent('copy').e);
     // (not turned or flipped)
-    expect(copyPicture).toHaveBeenCalledWith('data:image/png;base64,', crop, null);
+    await vi.waitFor(() => expect(copyPicture).toHaveBeenCalledWith('data:image/png;base64,', crop, null, { w: 100, h: 50 }));
   }, 60000);
 
   it('pastes a figure cut here back with its frame', async () => {

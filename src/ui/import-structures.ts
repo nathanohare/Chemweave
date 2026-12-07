@@ -12,7 +12,7 @@ import { findDrawings, isProse, type Box } from '../recognise/find';
 import { aiName, aiReady, type AiPrefs } from '../ai/link';
 import { fromDataUrl, imageSize } from '../render/images';
 import { drawnPixels, isDrawnPicture } from './drawn-pixels';
-import { fxPng, hasFx, tidyFx } from '../render/picture-fx';
+import { fxPng, hasFx, hidesPart } from '../render/picture-fx';
 import { flipsFreely, type Shape } from '../model';
 import { shapeTurn } from '../objects';
 import type { DocStyle } from '../style';
@@ -207,7 +207,7 @@ export async function selectedPictures(shapes: Shape[], shown: (s: Shape) => Pro
       const png = await shown(s).catch(() => null);
       // (the picture as shown is the same size as its own, so its crop still fits it)
       if (png) file = { mime: 'image/png', bytes: png };
-      else if (tidyFx(s.fx)?.shape) file = { mime: 'image/png', bytes: new Uint8Array() };
+      else if (hidesPart(s.fx)) file = { mime: 'image/png', bytes: new Uint8Array() };
     }
     out.push({
       name: pics.length > 1 ? `Picture ${i + 1}` : 'Selected picture',
@@ -232,7 +232,10 @@ const MOST_DECODE = 4096;
 export async function picturePixels(p: PictureFile, decode: (bytes: Uint8Array, mime: string, most?: number) => Promise<Pixels | null> = decodePicture): Promise<Pixels | 'too large' | null> {
   const c = p.crop;
   const part = (a: number | undefined, b: number | undefined) => { const v = 1 - (Number.isFinite(a) ? a! : 0) - (Number.isFinite(b) ? b! : 0); return v > 0 ? v : 1; };
-  const frac = c ? Math.max(part(c.l, c.r), part(c.t, c.b)) : 1;
+  // (the part shown's longer side as a share of the picture's longer side: from the picture's own size where it can be read)
+  const size = c ? imageSize(p.bytes, p.mime) : null;
+  const fw = c ? part(c.l, c.r) : 1, fh = c ? part(c.t, c.b) : 1;
+  const frac = !c ? 1 : size && size.w > 0 && size.h > 0 ? Math.max(fw * size.w, fh * size.h) / Math.max(size.w, size.h) : Math.max(fw, fh);
   const most = frac < 1 ? Math.min(MOST_DECODE, Math.ceil(2000 / frac)) : 2000;
   const px = await decode(p.bytes, p.mime, most);
   const view = px && viewPixels(px, p);

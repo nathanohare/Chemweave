@@ -16,6 +16,7 @@ import { writeChemDoodleJson } from '../src/io/chem-formats';
 import { picturePixels, selectedPictures } from '../src/ui/import-structures';
 import type { Pixels } from '../src/recognise/picture';
 import { dataUrl, turnedPixels, turnedSize } from '../src/render/images';
+import { holdsCroppedPicture } from '../src/render/picture';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { writeRtf, TURN_PICTURE_NOTE, CROP_PICTURE_NOTE } from '../src/io/rtf';
 import { writeOdt } from '../src/io/odt';
@@ -26,7 +27,7 @@ const src = (f: string) => readFileSync(join(__dirname, '..', f), 'utf8').replac
 const fnSource = (head: string, text: string) => { const at = text.indexOf(head); expect(at, head).toBeGreaterThan(-1); return text.slice(at, text.indexOf('\n}\n', at) + 2); };
 const PNG_URL = dataUrl(Uint8Array.of(0x89, 0x50, 0x4e, 0x47), 'image/png');
 
-describe('a structure merged back from PowerPoint brings its ring fill and pins with it', () => {
+describe('a structure merged back from PowerPoint brings its ring fill with it', () => {
   it('maps a ring fill\'s outline through the move', () => {
     const src = new Doc();
     src.edit('make', () => { src.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, poly: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 10 }] } as Partial<Shape> as Shape); });
@@ -42,7 +43,7 @@ describe('a structure merged back from PowerPoint brings its ring fill and pins 
 describe('ChemDoodle JSON says it leaves out enhanced stereo', () => {
   it('notes the groups of a drawing that has them, and not otherwise', () => {
     const L = ACS_1996.bondLength;
-    // (R)-butan-2-ol, its stereocentre in an AND group (a racemate, as drawn)
+    // butan-2-ol drawn with a wedge, its stereocenter then put in an AND group (racemic)
     const d = new Doc();
     d.style = { ...ACS_1996 };
     let c2 = 0;
@@ -118,6 +119,9 @@ describe('a picture turned or flipped in a Document is saved to RTF and ODT as i
     const content = strFromU8(files['content.xml']);
     expect(content).toMatch(/svg:width="100(\.0+)?pt" svg:height="200(\.0+)?pt"/);
   });
+  it('takes a turn that is not a number as none', () => {
+    expect(turnedPixels(30, 20, NaN)).toEqual({ w: 30, h: 20 });
+  });
   it('works out the turned box', () => {
     expect(turnedPixels(30, 20, 90)).toEqual({ w: 20, h: 30 });
     expect(turnedPixels(30, 20, 180)).toEqual({ w: 30, h: 20 });
@@ -144,7 +148,7 @@ describe('copies and Word objects of a drawing with a cropped picture leave the 
   });
   it('a browser paste of a drawing with no structures from another window reads the clipboard for the drawing', () => {
     const paste = fnSource('export async function readPasteEvent(', clip);
-    expect(paste).toMatch(/if \(file && !text\.trim\(\)[^\n]*\n\s*const whole = await webDrawing\(\);/);
+    expect(paste).toMatch(/if \(!text\.trim\(\)[^\n]*isOwnPicture\(bytes, file\.type\)\)\) \{\n\s*const whole = await webDrawing\(\);/);
   });
 });
 
@@ -152,5 +156,29 @@ describe('pictures are loaded before a picture is made of a drawing not on scree
   it('fxPicturesReady waits for every picture, not only ones with effects', () => {
     const fx = fnSource('export function fxPicturesReady(', src('src/render/picture-fx.ts'));
     expect(fx).toContain('if (p?.src) { imageFor(p.src); srcs.push(p.src); }');
+  });
+});
+
+describe('a picture cut to a shape or with its background removed counts as hiding part of itself', () => {
+  it('leaves the drawing out of pictures given to others, as a cropped one does', () => {
+    const d = new Doc();
+    d.edit('pic', () => { d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src: PNG_URL, fx: { shape: 'ellipse' } } as Partial<Shape> as Shape); });
+    expect(holdsCroppedPicture(d)).toBe(true);
+    const e = new Doc();
+    e.edit('pic', () => { e.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src: PNG_URL, fx: { bright: 0.2 } } as Partial<Shape> as Shape); });
+    expect(holdsCroppedPicture(e)).toBe(false);
+  });
+});
+
+describe('Import Structures from Picture works out the decode size from the picture\'s own size', () => {
+  it('a tall picture cropped top and bottom is decoded larger', async () => {
+    // a 1000 × 4000 PNG header (IHDR width and height), cropped to its middle tenth top to bottom
+    const head = new Uint8Array(24); head.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+    new DataView(head.buffer).setUint32(16, 1000); new DataView(head.buffer).setUint32(20, 4000);
+    let asked = 0;
+    const file = { name: 'tall', bytes: head, mime: 'image/png', crop: { l: 0, t: 0.45, r: 0, b: 0.45 } };
+    await picturePixels(file, async (_b, _m, most) => { asked = most ?? 0; return { width: 10, height: 10, data: new Uint8ClampedArray(400).fill(255) }; });
+    // (the part shown is 1000 × 400, its longer side a quarter of the picture's: 8000, kept to 4096)
+    expect(asked).toBe(4096);
   });
 });
