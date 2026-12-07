@@ -174,64 +174,49 @@ export function drawingCanvas(doc: Doc, w: number, h: number, pad = 10, maxScale
   return out.canvas;
 }
 
-/** Drawing Style: a sample drawn in it, `w` CSS pixels wide (the wide preview column). */
+/** Single-structure preview for Drawing Style: Boc-protected 1-phenylethylamine with its ID label `1`. */
+export function sampleStructure(style: DocStyle): Doc {
+  const doc = new Doc();
+  doc.style = { ...style };
+  const L = style.bondLength;
+  doc.bulk(() => {
+    const ring = placeRing(doc, freeRing({ x: 0, y: 0 }, 6, L), { aromatic: true });
+    const c = sprout(doc, doc.atoms.get(ring[1])!.id);
+    doc.updateAtom(sprout(doc, c.id, 1, 'hashWedge').id, { label: null });
+    const n = sprout(doc, c.id, 1, 'wedge');
+    doc.updateAtom(n.id, { z: 7 });
+    const co = sprout(doc, n.id);
+    sprout(doc, co.id, 2, 'solid', 8);
+    const o = sprout(doc, co.id, 1, 'solid', 8);
+    doc.updateAtom(o.id, { label: null });
+    doc.updateAtom(sprout(doc, o.id).id, { label: 'tBu' });
+    const atoms = [...doc.atoms.keys()];
+    doc.addCaption({ ...lookCaption(doc, 'label', atoms, [{ text: '1' }]), x: 0, y: L * 2 });
+  });
+  const m = measureOf(doc);
+  doc.bulk(() => { for (const c of [...doc.captions.values()]) if (c.attach) placeAttached(doc, c, m); });
+  return doc;
+}
+
+/** Drawing Style: a sample structure above and a complete reaction scheme below, `w` CSS pixels wide. */
 export function stylePreview(style: DocStyle, scheme: Partial<SchemePrefs> = {}, w = 352, /** The box being hovered or typed in: its distance shown in a magnifier. */ focus?: string): HTMLElement {
   const box = document.createElement('div');
   const sch = { ...style.scheme, ...scheme };
+  const structDoc = sampleStructure(style);
+  const structFocus = focus ? structureSpan(structDoc, focus) : null;
+  box.append(canvasWithLoupe(structDoc, w, Math.round(w * 0.4), 8, 2.5, structFocus, { band: 'below' }));
+
   const doc = sampleDrawing(style, sch);
-  const span = focus ? schemeSpan(doc, focus, sch) ?? structureSpan(doc, focus) : null;
-  box.append(canvasWithLoupe(doc, w, Math.round(w * 0.42), 6, 3, null));
-  // a close-up under it, with the magnifier in it (so the drawing above stays put): of the arrow
-  // and its text, where its gaps show, or of the part of a structure a structure setting measures
-  const arrowView = arrowCloseUp(doc);
-  const pts = span ? [span.from, span.to, ...(span.anchors ?? [])] : [];
-  const inside = (v: Box) => pts.every((q) => q.x >= v.x1 && q.x <= v.x2 && q.y >= v.y1 && q.y <= v.y2);
-  const ch = Math.round(w * 0.36);
-  let view = arrowView, inline = false;
-  if (span && (!view || !inside(view))) {
-    // close up on what is measured (a structure setting), enlarged enough to see a line width,
-    // with the dimension drawn on it
-    const x1 = Math.min(...pts.map((q) => q.x)), x2 = Math.max(...pts.map((q) => q.x));
-    const y1 = Math.min(...pts.map((q) => q.y)), y2 = Math.max(...pts.map((q) => q.y));
-    const vw = Math.max(1.6 * style.bondLength, (x2 - x1) * 1.6, ((y2 - y1) * 1.6 * w) / ch);
-    const vh = (vw * ch) / w;
-    view = { x1: (x1 + x2) / 2 - vw / 2, y1: (y1 + y2) / 2 - vh / 2, x2: (x1 + x2) / 2 + vw / 2, y2: (y1 + y2) / 2 + vh / 2 };
-    inline = true;
-  }
-  if (view) {
-    const crop = canvasWithLoupe(doc, w, ch, 0, 40, span, { view, inline, band: 'none' });
-    crop.classList.add('sw-zoom');
-    box.append(crop);
-  }
+  const schemeFocus = focus ? schemeSpan(doc, focus, sch) : null;
+  const rxn = canvasWithLoupe(doc, w, Math.round(w * 0.44), 8, 3, schemeFocus, { band: 'below' });
+  rxn.classList.add('sw-zoom');
+  box.append(rxn);
+
   const p = document.createElement('p');
   p.className = 'muted sw-cap';
-  p.textContent = `Bond ${+style.bondLength.toFixed(2)} pt · line ${+style.lineWidth.toFixed(2)} pt · ${style.labelFont} ${style.labelSize} pt`;
+  p.textContent = `Bond ${+style.bondLength.toFixed(2)} pt · line ${+style.lineWidth.toFixed(2)} pt · ${style.labelFont} ${+style.labelSize.toFixed(1)} pt`;
   box.append(p);
   return box;
-}
-
-type Box = { x1: number; y1: number; x2: number; y2: number };
-
-/**
- * The part of a sample drawing round its first reaction arrow: the arrow, its text above and
- * below (however far out the gaps put it) and a little of the structures either side.
- */
-function arrowCloseUp(doc: Doc): Box | null {
-  const r = [...doc.arrows.values()][0];
-  if (!r) return null;
-  const L = doc.style.bondLength;
-  const m = measureOf(doc);
-  const x1 = Math.min(r.tail.x, r.head.x), x2 = Math.max(r.tail.x, r.head.x), y = r.tail.y;
-  let top = y - 1.3 * L, bottom = y + 1.3 * L;
-  for (const c of doc.captions.values()) {
-    const b = m.captionBox(c);
-    if (b.x2 < x1 - 1 || b.x1 > x2 + 1) continue;
-    top = Math.min(top, b.y1 - 0.3 * L);
-    bottom = Math.max(bottom, b.y2 + 0.3 * L);
-  }
-  // (level about the arrow, so it stays in the middle)
-  const half = Math.max(y - top, bottom - y);
-  return { x1: x1 - 1.6 * L, y1: y - half, x2: x2 + 1.6 * L, y2: y + half };
 }
 
 /** The structure distances Drawing Style sets, as they show in its sample drawing. */
@@ -450,12 +435,21 @@ export function readingPreview(p: DarkPalette, style: DocStyle): HTMLElement {
   return c;
 }
 
-/** A short bond with its free ends as round as `round` says (Settings ▸ Drawing ▸ Ends of bond lines), large enough to see. */
+/** Unified height (CSS px) and drawing scale for all inline choice swatches in Settings. */
+export const SWATCH_H = 30;
+export const SWATCH_W = 68;
+export const SWATCH_SCALE = 1.45;
+
+/** A short bond with its free ends as round as `round` says (Settings ▸ Structure Drawing), in the unified swatch card. */
 export function bondEndSwatch(round: number): HTMLElement {
-  const { canvas, ctx } = sized(54, 20);
+  const W = SWATCH_W, H = SWATCH_H;
+  const { canvas, ctx } = sized(W, H);
+  canvas.classList.add('ask-thumb');
   if (!ctx) return canvas;
-  const w = 7, x1 = 10, x2 = 44, y = 10;
-  ctx.fillStyle = getComputedStyle(document.body).color || '#111';
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, W, H);
+  const w = 7, x1 = 15, x2 = W - 15, y = H / 2;
+  ctx.fillStyle = '#111';
   const r = (round * w) / 2, ext = (round * w) / 2;
   ctx.beginPath();
   ctx.roundRect(x1 - ext, y - w / 2, x2 - x1 + 2 * ext, w, Math.min(w / 2, Math.max(0, r)));
@@ -463,10 +457,10 @@ export function bondEndSwatch(round: number): HTMLElement {
   return canvas;
 }
 
-/** OtBu written in an alkyl look (Settings ▸ Preferences), beside the list of looks. */
+/** OtBu written in an alkyl look, in the unified 30 px swatch card beside the dropdown. */
 export function alkylSwatch(look: AlkylLook): HTMLElement {
   const s = document.createElement('span');
-  s.className = 'ask-swatch alkyl-swatch';
+  s.className = 'ask-swatch alkyl-swatch ask-thumb';
   const { label, marks } = styleLabel('OtBu', undefined, look);
   for (const p of labelPieces(label, false, marks)) {
     let el: HTMLElement = document.createElement(p.sub ? 'sub' : p.sup ? 'sup' : 'span');
@@ -486,15 +480,14 @@ function measureOf(doc: Doc): Measure {
   } catch { return plainMeasure(doc); }
 }
 
-/** A small drawing beside a single choice, drawn as the canvas draws it. */
-function thumb(doc: Doc, w: number, h: number, scale = 1.5, setup?: (r: Renderer) => void): HTMLElement {
-  // (at one scale, so each choice's picture is drawn the same size)
-  const c = drawingCanvas(doc, w, h, 2, scale, setup);
+/** A small drawing beside a single choice, drawn at one uniform height and scale so sibling swatches match. */
+function thumb(doc: Doc, w = SWATCH_W, h = SWATCH_H, scale = SWATCH_SCALE, setup?: (r: Renderer) => void): HTMLElement {
+  const c = drawingCanvas(doc, w, h, 3, scale, setup);
   c.classList.add('ask-thumb');
   return c;
 }
 
-/** NH₄⁺ drawn with its charge as the + key puts one: in the label, or in a circle beside it (Settings ▸ Drawing). */
+/** NH₄⁺ drawn with its charge as the + key puts one: in the label, or in a circle beside it. */
 export function chargeSwatch(circled: boolean, style?: DocStyle): HTMLElement {
   const doc = new Doc();
   if (style) doc.style = { ...style };
@@ -502,22 +495,22 @@ export function chargeSwatch(circled: boolean, style?: DocStyle): HTMLElement {
     const n = doc.addAtom(0, 0, 7);
     applyCharge(doc, n.id, 1, circled, (a, size) => symbolSpot(doc, measureOf(doc), a.id, [], size).at);
   });
-  // (larger than the other thumbnails: the circled charge is small beside its label)
-  return thumb(doc, 72, 40, 2.6);
+  return thumb(doc, SWATCH_W, SWATCH_H, SWATCH_SCALE);
 }
 
-/** A counterion typed as text, with the charge it gets when typed (BF₄ → BF₄⁻), or as typed (Settings ▸ Preferences). */
+/** A counterion typed as text, with the charge it gets when typed (BF₄ → BF₄⁻), or as typed, at SWATCH_SCALE. */
 export function counterionSwatch(charged: boolean, style?: DocStyle): HTMLElement {
   const doc = new Doc();
   if (style) doc.style = { ...style };
   const look = newTextLook(doc);
   doc.bulk(() => doc.addCaption({ x: 0, y: 0, runs: [{ text: 'BF' }, { text: '4', sub: true }, ...(charged ? [{ text: '−', sup: true }] : [])].map((r) => ({ ...r, ...look })), justify: 'left' }));
-  return thumb(doc, 60, 30, 1.6);
+  return thumb(doc, SWATCH_W, SWATCH_H, SWATCH_SCALE);
 }
 
 /**
- * A salt typed as two text boxes (NBu₄⁺ and BF₄⁻), outlined in grey as one group when counterions
- * are grouped with their partner (as the canvas outlines a group), or apart (Settings ▸ Preferences).
+ * A salt typed as two text boxes (NBu₄⁺ and BF₄⁻), outlined in gray as one group when counterions
+ * are grouped with their partner, or apart — sized wide enough to draw at the exact same SWATCH_SCALE
+ * as counterionSwatch above it so both rows use identical font sizes.
  */
 export function saltSwatch(grouped: boolean, style?: DocStyle): HTMLElement {
   const doc = new Doc();
@@ -526,19 +519,21 @@ export function saltSwatch(grouped: boolean, style?: DocStyle): HTMLElement {
   const L = doc.style.bondLength;
   doc.bulk(() => {
     const cation = doc.addCaption({ x: 0, y: 0, runs: [{ text: 'NBu' }, { text: '4', sub: true }, { text: '+', sup: true }].map((r) => ({ ...r, ...look })), justify: 'left' });
-    // (the anion a little way after the cation, as typed beside it)
     doc.addCaption({ x: measureOf(doc).captionBox(cation).x2 + L * 0.35, y: 0, runs: [{ text: 'BF' }, { text: '4', sub: true }, { text: '−', sup: true }].map((r) => ({ ...r, ...look })), justify: 'left' });
   });
-  const W = 112, H = 30, pad = 5;
+  const H = SWATCH_H, pad = 5;
+  const pic = recordPicture(doc, 2);
+  const pw = pic ? pic.box.x2 - pic.box.x1 : 60;
+  const ph = pic ? pic.box.y2 - pic.box.y1 : 14;
+  // W grows so horizontal fit never shrinks the text below SWATCH_SCALE
+  const W = Math.max(124, Math.ceil(pw * SWATCH_SCALE + 2 * pad + 6));
   const out = sized(W, H);
   out.canvas.classList.add('ask-thumb');
-  const pic = recordPicture(doc, 2);
   if (!pic || !out.ctx) return out.canvas;
   const ctx = out.ctx;
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, W, H);
-  const pw = pic.box.x2 - pic.box.x1, ph = pic.box.y2 - pic.box.y1;
-  const fit = Math.min((W - 2 * pad) / pw, (H - 2 * pad) / ph, 1.6);
+  const fit = Math.min((W - 2 * pad) / pw, (H - 2 * pad) / ph, SWATCH_SCALE);
   const { canvas: src } = pictureCanvas(doc, pic, fit * dpr() * 72);
   const dw = pw * fit, dh = ph * fit, x = (W - dw) / 2, y = (H - dh) / 2;
   ctx.drawImage(src, x, y, dw, dh);
@@ -551,19 +546,18 @@ export function saltSwatch(grouped: boolean, style?: DocStyle): HTMLElement {
   return out.canvas;
 }
 
-/** A lone single bond (which Warnings flags: it reads as ethane), marked as problems are marked on the drawing (Settings ▸ Preferences). */
+/** A lone single bond (which Warnings flags: it reads as ethane), marked as problems are marked on the drawing. */
 export function problemSwatch(look: WarnLook, style?: DocStyle): HTMLElement {
   const doc = new Doc();
   if (style) doc.style = { ...style };
   const L = doc.style.bondLength;
-  // (watching from the start, so the checks see the atoms come)
   const checks = new StructureChecks(doc);
   doc.bulk(() => {
     const a = doc.addAtom(0, 0), b = doc.addAtom(L * 0.866, -L / 2);
     doc.addBond(a.id, b.id);
   });
   checks.update();
-  return thumb(doc, 54, 30, 1.5, (r) => { r.showWarnings = true; r.checks = checks; r.warnLook = look; });
+  return thumb(doc, SWATCH_W, SWATCH_H, SWATCH_SCALE, (r) => { r.showWarnings = true; r.checks = checks; r.warnLook = look; });
 }
 
 /** A short chain whose end is written as the terminal methyls will be (Me or CH₃), as Show Terminal Methyls writes it. */
@@ -577,19 +571,19 @@ export function methylSwatch(how: MethylStyle, style?: DocStyle): HTMLElement {
     doc.addBond(b.id, c.id);
     writeTerminalMethyls(doc, [c.id], how);
   });
-  return thumb(doc, 64, 26);
+  return thumb(doc, SWATCH_W, SWATCH_H, SWATCH_SCALE);
 }
 
-/** The angle readout and a key's hint beside the pointer, as they look while drawing (Settings ▸ Drawing). */
+/** The angle readout and a key's hint beside the pointer, as they look while drawing. */
 export function cursorAidSwatch(look: CursorAidPrefs['look']): HTMLElement {
-  const W = 84, H = 30;
+  const W = 88, H = SWATCH_H;
   const { canvas, ctx } = sized(W, H);
   if (!ctx) return canvas;
   canvas.classList.add('ask-thumb');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, W, H);
   const px = 0.8;
-  drawCursorAids(ctx, { x: 6 - 18 * px + 5 * px, y: 2 - 24 * px + 3 * px }, px, '30°', hintLines([{ key: 'Alt', text: 'any angle', on: false }]), { dark: false, look });
+  drawCursorAids(ctx, { x: 8 - 18 * px + 5 * px, y: 2 - 24 * px + 3 * px }, px, '30°', hintLines([{ key: 'Alt', text: 'any angle', on: false }]), { dark: false, look });
   return canvas;
 }
 
@@ -630,16 +624,17 @@ function nearestOnBoxes(boxes: { x1: number; y1: number; x2: number; y2: number 
 }
 
 /** The scheme distances a settings box sets, as they come out in a laid-out sample scheme. */
-export const SCHEME_SPANS = ['structGap', 'plusGap', 'textGap', 'textGapBelow', 'lead', 'headGap', 'arrowWidth', 'headLength', 'headWidth'] as const;
+export const SCHEME_SPANS = ['structGap', 'plusGap', 'textGap', 'textGapBelow', 'resultsGap', 'lead', 'headGap', 'arrowWidth', 'headLength', 'headWidth'] as const;
 export type SchemeSpanKey = (typeof SCHEME_SPANS)[number];
 
 /**
  * Where `key` shows in a laid-out scheme (its first reaction arrow): the gap from the structures
  * before the arrow to its tail, from a structure to the + after it, from the text above to the
- * arrow, from the tail to where the text starts, from where it ends to the arrowhead, and the
- * arrow's own line width, head length and head width. Labelled with the value in use.
+ * arrow, from the arrow to the text below, from the text below to Results, from the tail to where
+ * the text starts, from where it ends to the arrowhead, and the arrow's own line width, head length
+ * and head width. Labelled with the value in use.
  */
-function schemeSpan(doc: Doc, key: string, scheme: Partial<SchemePrefs>): Span | null {
+export function schemeSpan(doc: Doc, key: string, scheme: Partial<SchemePrefs>): Span | null {
   const r = [...doc.arrows.values()][0];
   if (!r || !(SCHEME_SPANS as readonly string[]).includes(key)) return null;
   const m = measureOf(doc);
@@ -688,10 +683,17 @@ function schemeSpan(doc: Doc, key: string, scheme: Partial<SchemePrefs>): Span |
       return { from: { x, y: above.b.y2 }, to: { x, y: y - lw / 2 }, label: pt(sp.conditions), side: { x: 1, y: 0 } };
     }
     case 'textGapBelow': {
-      const below = texts.filter((x) => x.b.y1 >= y).sort((p, q) => p.b.y1 - q.b.y1)[0];
+      const below = texts.filter((x) => !x.c.results && x.b.y1 >= y).sort((p, q) => p.b.y1 - q.b.y1)[0];
       if (!below) return null;
       const x = (below.b.x1 + below.b.x2) / 2;
       return { from: { x, y: y + lw / 2 }, to: { x, y: below.b.y1 }, label: pt(sp.conditionsBelow), side: { x: 1, y: 0 } };
+    }
+    case 'resultsGap': {
+      const res = texts.find((x) => x.c.results && x.b.y1 >= y);
+      const condBelow = texts.filter((x) => !x.c.results && x.b.y1 >= y).sort((p, q) => q.b.y2 - p.b.y2)[0];
+      if (!res || !condBelow) return null;
+      const x = (res.b.x1 + res.b.x2) / 2;
+      return { from: { x, y: condBelow.b.y2 }, to: { x, y: res.b.y1 }, label: pt(sp.results), side: { x: 1, y: 0 } };
     }
     case 'lead': {
       const c = textCorner('start');

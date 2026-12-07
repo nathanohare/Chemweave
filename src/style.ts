@@ -16,12 +16,16 @@ export interface DocStyle {
   labelSize: number;
   captionFont: string;
   captionSize: number;
+  /** Optional ratio (0.2–3) keeping `captionSize` proportional to `labelSize`. */
+  captionSizeRatio?: number;
   /** How new captions look, as ChemDraw's face bits (1 bold, 2 italic, 4 underline, 96 formula). */
   captionFace: number;
   /** How atom labels look, as the same face bits (absent: plain); bold is drawn, the rest is kept for saving. */
   labelFace?: number;
   /** Text above and below reaction arrows (reagents, conditions): its size and font, where not the captions'. */
   arrowTextSize?: number;
+  /** Optional ratio (0.2–3) keeping `arrowTextSize` proportional to `labelSize`. */
+  arrowTextSizeRatio?: number;
   arrowTextFont?: string;
   /** The Results line under the text below reaction arrows (yield, ee, dr): its size and font, where not the text's. */
   resultsTextSize?: number;
@@ -58,6 +62,8 @@ export interface DocStyle {
 export interface TiedLook {
   font?: string;
   size?: number;
+  /** Optional ratio (0.2–3) keeping `size` proportional to the style's `labelSize`. */
+  sizeRatio?: number;
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;

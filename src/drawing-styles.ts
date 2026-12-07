@@ -95,6 +95,8 @@ const NUMBERS = ['bondLength', 'lineWidth', 'boldWidth', 'marginWidth', 'hashSpa
 /** Do two styles draw the same? (Names aside.) */
 export function sameLook(a: DocStyle, b: DocStyle): boolean {
   return NUMBERS.every((k) => Math.abs(a[k] - b[k]) < 1e-6) && a.labelFont === b.labelFont && a.captionFont === b.captionFont
+    && (a.captionSizeRatio ?? null) === (b.captionSizeRatio ?? null)
+    && (a.arrowTextSizeRatio ?? null) === (b.arrowTextSizeRatio ?? null)
     && Math.abs(arrowTextSizeOf(a) - arrowTextSizeOf(b)) < 1e-6 && arrowTextFontOf(a) === arrowTextFontOf(b)
     && Math.abs(resultsTextSizeOf(a) - resultsTextSizeOf(b)) < 1e-6 && resultsTextFontOf(a) === resultsTextFontOf(b)
     && ARROW_SIZES.every((k) => (a[k] ?? null) === (b[k] ?? null))
@@ -144,7 +146,9 @@ export function cleanStyle(raw: unknown): DocStyle | null {
   if (typeof r.captionFace === 'number') out.captionFace = r.captionFace;
   // the atom labels' face bits (1 bold, 96 formula), as read from a ChemDraw file's LabelFace
   if (typeof r.labelFace === 'number' && Number.isFinite(r.labelFace)) out.labelFace = r.labelFace;
+  if (typeof r.captionSizeRatio === 'number' && Number.isFinite(r.captionSizeRatio) && r.captionSizeRatio >= 0.2 && r.captionSizeRatio <= 3) out.captionSizeRatio = Math.round(r.captionSizeRatio * 1000) / 1000;
   if (typeof r.arrowTextSize === 'number' && Number.isFinite(r.arrowTextSize) && r.arrowTextSize > 0) out.arrowTextSize = r.arrowTextSize;
+  if (typeof r.arrowTextSizeRatio === 'number' && Number.isFinite(r.arrowTextSizeRatio) && r.arrowTextSizeRatio >= 0.2 && r.arrowTextSizeRatio <= 3) out.arrowTextSizeRatio = Math.round(r.arrowTextSizeRatio * 1000) / 1000;
   if (typeof r.arrowTextFont === 'string' && r.arrowTextFont.trim()) out.arrowTextFont = r.arrowTextFont.trim();
   if (typeof r.resultsTextSize === 'number' && Number.isFinite(r.resultsTextSize) && r.resultsTextSize > 0) out.resultsTextSize = r.resultsTextSize;
   if (typeof r.resultsTextFont === 'string' && r.resultsTextFont.trim()) out.resultsTextFont = r.resultsTextFont.trim();
@@ -268,19 +272,26 @@ export function styleNamed(name: string, own: DocStyle[]): DocStyle | undefined 
 /** A style made bigger or smaller as a whole (bond length, widths and font sizes together). */
 export function scaleStyle(st: DocStyle, k: number): DocStyle {
   const r = (v: number) => Math.round(v * k * 1000) / 1000;
+  const rf = (v: number) => Math.round(v * k * 10) / 10;
+  const labelSize = rf(st.labelSize);
+  const captionSize = st.captionSizeRatio !== undefined ? Math.round(labelSize * st.captionSizeRatio * 10) / 10 : rf(st.captionSize);
+  const arrowTextSize = st.arrowTextSizeRatio !== undefined
+    ? Math.round(labelSize * st.arrowTextSizeRatio * 10) / 10
+    : st.arrowTextSize !== undefined ? rf(st.arrowTextSize) : undefined;
   return {
     ...st, bondLength: r(st.bondLength), lineWidth: r(st.lineWidth), boldWidth: r(st.boldWidth), marginWidth: r(st.marginWidth),
-    hashSpacing: r(st.hashSpacing), labelSize: r(st.labelSize), captionSize: r(st.captionSize),
-    ...(st.arrowTextSize !== undefined ? { arrowTextSize: r(st.arrowTextSize) } : {}),
-    ...(st.resultsTextSize !== undefined ? { resultsTextSize: r(st.resultsTextSize) } : {}),
+    hashSpacing: r(st.hashSpacing), labelSize, captionSize,
+    ...(arrowTextSize !== undefined ? { arrowTextSize } : {}),
+    ...(st.resultsTextSize !== undefined ? { resultsTextSize: rf(st.resultsTextSize) } : {}),
     ...Object.fromEntries(ARROW_SIZES.filter((x) => st[x] !== undefined).map((x) => [x, r(st[x]!)])),
-    ...(st.idLook ? { idLook: scaleLook(st.idLook, r) } : {}),
-    ...(st.tiedLook ? { tiedLook: scaleLook(st.tiedLook, r) } : {}),
+    ...(st.idLook ? { idLook: scaleLook(st.idLook, r, rf, labelSize) } : {}),
+    ...(st.tiedLook ? { tiedLook: scaleLook(st.tiedLook, r, rf, labelSize) } : {}),
     ...(st.scheme ? { scheme: { ...st.scheme, ...Object.fromEntries(SCHEME_DISTANCES.filter((x) => st.scheme![x] !== undefined).map((x) => [x, r(st.scheme![x]!)])) } } : {}),
   };
 }
 
 /** A tied text look made bigger or smaller with its style (its size and gap). */
-function scaleLook(l: TiedLook, r: (v: number) => number): TiedLook {
-  return { ...l, ...(l.size !== undefined ? { size: r(l.size) } : {}), ...(l.gap !== undefined ? { gap: r(l.gap) } : {}) };
+function scaleLook(l: TiedLook, r: (v: number) => number, rf: (v: number) => number, labelSize: number): TiedLook {
+  const size = l.sizeRatio !== undefined ? Math.round(labelSize * l.sizeRatio * 10) / 10 : l.size !== undefined ? rf(l.size) : undefined;
+  return { ...l, ...(size !== undefined ? { size } : {}), ...(l.gap !== undefined ? { gap: r(l.gap) } : {}) };
 }

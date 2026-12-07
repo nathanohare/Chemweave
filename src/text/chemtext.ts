@@ -209,6 +209,27 @@ export interface CharLook {
 export interface FixEdit { start: number; end: number; pos?: 'sub' | 'sup' | 'base'; italic?: boolean; bold?: boolean; text?: string }
 
 export type IssueKind = 'formula' | 'solvent' | 'unit' | 'range' | 'nucleus';
+export const ISSUE_KINDS: readonly IssueKind[] = ['formula', 'solvent', 'nucleus', 'unit', 'range'];
+
+export type ChemCheckRules = Record<IssueKind, boolean>;
+export const DEFAULT_CHEM_CHECK_RULES: ChemCheckRules = {
+  formula: true,
+  solvent: true,
+  nucleus: true,
+  unit: true,
+  range: true,
+};
+
+export interface AutoChemRules {
+  formula: boolean;
+  solvent: boolean;
+  nucleus: boolean;
+}
+export const DEFAULT_AUTO_CHEM_RULES: AutoChemRules = {
+  formula: true,
+  solvent: true,
+  nucleus: true,
+};
 
 export interface Issue {
   kind: IssueKind;
@@ -238,12 +259,13 @@ const supDigits = (s: string) => s.replace(/\d/g, (d) => SUP_DIGITS[Number(d)]);
  * Chemistry formatting problems in a text, in order and not overlapping. `look(i)` tells how
  * character i looks now. Issues whose text (lower case) is in `leave` are not reported.
  */
-export function findIssues(text: string, look: (i: number) => CharLook, leave: ReadonlySet<string> = new Set()): Issue[] {
+export function findIssues(text: string, look: (i: number) => CharLook, leave: ReadonlySet<string> = new Set(), rules?: Partial<ChemCheckRules>): Issue[] {
   const skip = new Uint8Array(text.length);
   for (const m of text.matchAll(URL)) skip.fill(1, m.index!, m.index! + m[0].length);
   const taken = new Uint8Array(text.length);
   const found: Issue[] = [];
   const add = (kind: IssueKind, start: number, end: number, fixed: string, edits: FixEdit[]) => {
+    if (rules && rules[kind] === false) return;
     if (!edits.length || skip.subarray(start, end).some((x) => x) || leave.has(text.slice(start, end).toLowerCase())) return;
     if (taken.subarray(start, end).some((x) => x)) return;
     taken.fill(1, start, end);
@@ -311,33 +333,39 @@ export const WORD_ENDS = ' ,.;:!?)]}/–-\t\n ';
  * and its digits down. A word before it that this word shows to be a gas ("N2 atmosphere") is
  * formatted too, unless it was already a formula before (then the person has seen it).
  */
-export function typingFormats(text: string, end: number, look: (i: number) => CharLook, leave: ReadonlySet<string> = new Set()): FixEdit[] {
+export function typingFormats(text: string, end: number, look: (i: number) => CharLook, leave: ReadonlySet<string> = new Set(), rules?: Partial<AutoChemRules>): FixEdit[] {
   const upto = text.slice(0, end);
   const wordStart = /\S*$/.exec(upto)!.index;
   const out: FixEdit[] = [];
-  const digits = formulaDigits(upto, end, leave);
-  const before = new Set(formulaMatches(upto.slice(0, wordStart), leave).map((m) => m.start));
-  for (const m of formulaMatches(upto, leave)) {
-    if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
+  if (rules?.formula !== false) {
+    const digits = formulaDigits(upto, end, leave);
+    const before = new Set(formulaMatches(upto.slice(0, wordStart), leave).map((m) => m.start));
+    for (const m of formulaMatches(upto, leave)) {
+      if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
+    }
+    for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
   }
-  for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
   // a nucleus in this word ("13C{1H}"), or just before an "NMR" typed now ("1H NMR")
-  for (const m of text.slice(0, end + 1).matchAll(NUCLEUS)) {
-    const nucEnd = m.index! + m[0].length;
-    if (nucEnd > end || !(m.index! >= wordStart || /^\s*NMR$/.test(text.slice(nucEnd, end)))) continue;
-    for (let i = m.index!; i < m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sup' });
+  if (rules?.nucleus !== false) {
+    for (const m of text.slice(0, end + 1).matchAll(NUCLEUS)) {
+      const nucEnd = m.index! + m[0].length;
+      if (nucEnd > end || !(m.index! >= wordStart || /^\s*NMR$/.test(text.slice(nucEnd, end)))) continue;
+      for (let i = m.index!; i < m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sup' });
+    }
   }
-  for (const m of upto.matchAll(DEUTERATED)) {
-    if (m.index! + m[0].length !== end) continue;
-    const s2 = m.index! + m[1].length + 2;
-    if (!look(s2 - 1).italic) out.push({ start: s2 - 1, end: s2, italic: true });
-    for (let i = s2; i < s2 + m[2].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
-  }
-  for (const m of upto.matchAll(DEUTERATED_PREFIX)) {
-    const nameEnd = /^[A-Za-z]+/.exec(upto.slice(m.index! + m[0].length));
-    if (!nameEnd || m.index! + m[0].length + nameEnd[0].length !== end) continue;
-    if (!look(m.index!).italic) out.push({ start: m.index!, end: m.index! + 1, italic: true });
-    for (let i = m.index! + 1; i <= m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
+  if (rules?.solvent !== false) {
+    for (const m of upto.matchAll(DEUTERATED)) {
+      if (m.index! + m[0].length !== end) continue;
+      const s2 = m.index! + m[1].length + 2;
+      if (!look(s2 - 1).italic) out.push({ start: s2 - 1, end: s2, italic: true });
+      for (let i = s2; i < s2 + m[2].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
+    }
+    for (const m of upto.matchAll(DEUTERATED_PREFIX)) {
+      const nameEnd = /^[A-Za-z]+/.exec(upto.slice(m.index! + m[0].length));
+      if (!nameEnd || m.index! + m[0].length + nameEnd[0].length !== end) continue;
+      if (!look(m.index!).italic) out.push({ start: m.index!, end: m.index! + 1, italic: true });
+      for (let i = m.index! + 1; i <= m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
+    }
   }
   // one change per character
   const seen = new Set<string>();
