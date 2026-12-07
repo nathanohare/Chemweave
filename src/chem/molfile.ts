@@ -762,7 +762,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const round = [...mine].sort((p, q) => angle(p) - angle(q));
     let wide = 0, gap = -1;
     for (let i = 0; i < 3; i++) {
-      const g = ((angle(round[(i + 1) % 3]) - angle(round[i])) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+      // (two bonds drawn one over the other leave no gap between them, not the widest)
+      const g = ((angle(round[(i + 1) % 3]) - angle(round[i])) + 2 * Math.PI) % (2 * Math.PI);
       if (g > gap) { gap = g; wide = i; }
     }
     const may = gap >= Math.PI - 1e-6 ? [round[wide], round[(wide + 1) % 3]] : round;
@@ -770,6 +771,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const marked = (i: number) => map[i] >= 0 && !!doc.atoms.get(map[i])?.hDot;
     const free = may.filter((b) => !b.stereo);
     const pick = free.find((b) => !marked(b.a === k ? b.b : b.a)) ?? free[0];
+    // (every bond it may use already a neighbor's wedge: a bond holds one wedge, so the mark is
+    // left unwritten rather than put on the middle bond of a fan, where it would read the other way)
     if (!pick) continue;
     if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
     pick.stereo = a.hDot === 'dot' ? 6 : 1;

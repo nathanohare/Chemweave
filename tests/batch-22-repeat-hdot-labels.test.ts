@@ -6,18 +6,30 @@
 // Sources of the molecules:
 // - n-octane: PubChem CID 356, molecular formula C8H18, SMILES CCCCCCCC; n-butane: PubChem CID
 //   7843, C4H10.
-// - trans- and cis-decalin: written as tests/stereo-cleanup-ring.test.ts writes them (PubChem keeps
-//   no record of either apart from decalin, CID 7044): the hydrogens on C4a and C8a on opposite
-//   faces (trans) or the same face (cis), IUPAC 2013 recommendations, P-93.5.1.1.
+// - trans- and cis-decalin: the hydrogens on C4a and C8a on opposite faces (trans) or the same face
+//   (cis), IUPAC 2013 recommendations, P-93.5.1.1. The SMILES are worked by hand from the OpenSMILES
+//   specification (opensmiles.org, section 3.9, tetrahedral centers: @ lists the neighbors after
+//   the first counterclockwise as seen from the first). In C1CC[C@H]2CCCC[C@@H]2C1, drawn flat with
+//   C4a at (0, 0), C8a at (1, 0), ring A above and ring B below: at C4a (neighbors C4, H, C8a, C5)
+//   @ puts the H toward the reader; at C8a (C8, H, C4a, C1) @@ puts it away: opposite faces, trans.
+//   With @ at C8a both are toward the reader: cis.
+// - (S)-bromochlorofluoromethane: F[C@@H](Cl)Br, worked by hand from the OpenSMILES rule above and
+//   the CIP rules (IUPAC 2013, P-92.1: Br > Cl > F > H; seen with the H away, Br, Cl, F run
+//   counterclockwise); RDKit's CIP labeler, a program apart from this one, gives the same S.
+// - the groups of the labels read backwards: Si(OCH3)3 is SiO3C3, nine heavy-atom bonds less the
+//   three C–H: three Si–O and three O–C; Si(OCH2CH3)3 adds three C–C; N(CH(CH3)2)2 is two N–C and
+//   four C–C (IUPAC 2013, P-29.6, isopropyl = propan-2-yl).
 // - the trimethoxysilyl, triethoxysilyl and dimethoxymethyl groups: Si(OCH3)3, Si(OCH2CH3)3 and
 //   CH(OCH3)2, each joined through its Si or C, with the O between it and each alkyl (IUPAC 2013
 //   recommendations, P-68.2 for silyl groups and P-63.2.2 for alkoxy groups).
 
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { bracketsAround } from '../src/objects';
-import { structures } from '../src/cli/ops';
+import { structures, smilesLines, writeDrawing } from '../src/cli/ops';
+import { molfileToSave } from '../src/io/chem-formats';
+import { chiralPrefs } from '../src/chem/chiral-flag';
 import { toMolfile } from '../src/chem/molfile';
 import { addMolfile } from '../src/io/chem-formats';
 import { labelGraph } from '../src/chem/labels';
@@ -49,11 +61,32 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     // (the drawing's own atoms are counted, as drawn)
     expect(s.atoms).toBe(4);
   }, 30000);
-  it('gives no formula or SMILES for a numbered group too big to draw out, rather than one unit\'s', async () => {
+  it('counts a numbered group too big to draw out unit by unit, as the Analysis panel does, with no SMILES', async () => {
+    // CH3-[CH2CH2]5000-CH3 is the n-alkane with 2 + 2 × 5000 = 10002 carbons, CnH2n+2: C10002H20006
     const [s] = await structures(butane('5000'));
+    expect(s.formula).toBe('C10002H20006');
     expect(s.smiles).toBeNull();
+    expect(s.inchi).toBeNull();
+    expect(s.error).toBeUndefined();
+    expect(s.note).toMatch(/numbered repeat group/);
+    // (12.011 × 10002 + 1.008 × 20006, IUPAC 2021 conventional atomic weights, to within their rounding)
+    expect(s.mw).toBeCloseTo(12.011 * 10002 + 1.008 * 20006, -1);
+  }, 30000);
+  it('still gives no formula for a numbered group with no bond crossing its brackets, rather than one unit\'s', async () => {
+    const doc = butane('3');
+    // (the brackets widened round all four carbons)
+    doc.edit('w', () => { for (const sh of [...doc.shapes.values()]) doc.removeShape(sh.id); const [l, r] = bracketsAround({ x1: 300, y1: 84, x2: 360, y2: 108 }, 'square'); doc.addShape(l); doc.addShape({ ...r, repeat: '3' }); });
+    const [s] = await structures(doc);
     expect(s.formula).toBe('');
     expect(s.error).toMatch(/numbered repeat group/);
+  }, 30000);
+  it('says why a structure is left out of a SMILES file, and that a MOL file holds one unit', async () => {
+    const big = await smilesLines([{ name: 'Long', doc: butane('5000') }]);
+    expect(big.data).toBe('');
+    expect(big.notes.join('\n')).toMatch(/^Long: left out: .*numbered repeat group/);
+    const mol = await writeDrawing({ name: 'Octane', doc: butane('3') }, 'mol');
+    expect(mol.notes.join('\n')).toMatch(/1 numbered repeat group written as one unit/);
+    expect((await writeDrawing({ name: 'Butane', doc: butane('n') }, 'mol')).notes.join('\n')).not.toMatch(/numbered repeat group/);
   }, 30000);
   it('leaves a count of 1 and a polymer\'s n as drawn', async () => {
     for (const label of ['1', 'n']) expect((await structures(butane(label)))[0].formula, label).toBe('C4H10');
@@ -114,6 +147,18 @@ describe('H-Dot and H-Dash at a ring fusion in a molfile (chemweavecoordinators 
   });
 });
 
+describe('H-Dot and the chiral flag', () => {
+  afterEach(() => { chiralPrefs.unflagged = 'racemic'; });
+  it('counts an H-Dot or H-Dash as a wedge: absolute only when wedges alone mean one enantiomer', () => {
+    // (BIOVIA CTfile Formats, V2000 counts line: the chiral flag in columns 13-15; the hydrogen's
+    // hash or wedge is a wedge like any other, so Settings ▸ Preferences decides it as for wedges)
+    const flag = () => { const doc = decalin('dot', 'dash'); return +molfileToSave(doc, [...doc.atoms.keys()]).molblock.split('\n')[3].slice(12, 15); };
+    expect(flag()).toBe(0);
+    chiralPrefs.unflagged = 'absolute';
+    expect(flag()).toBe(1);
+  });
+});
+
 describe('H-Dot with the three bonds within half a turn', () => {
   it('reads the same whichever order the bonds were drawn in, and as a hydrogen drawn on a wedge', () => {
     // C with F, Cl and Br at 30°, 90° and 150° (a bridgehead drawn in perspective); the H toward
@@ -131,8 +176,26 @@ describe('H-Dot with the three bonds within half a turn', () => {
       });
       return doc;
     };
-    const want = smilesOf(build([0, 1, 2], 'wedge'));
-    for (const order of [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 1, 0]]) expect(smilesOf(build(order, 'dot')), order.join('')).toBe(canonical(want));
+    // (S)-CHBrClF: F at 30°, Cl at 90°, Br at 150° with the H toward the reader (see the sources above)
+    const want = canonical('F[C@@H](Cl)Br');
+    expect(canonical(smilesOf(build([0, 1, 2], 'wedge')))).toBe(want);
+    for (const order of [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 1, 0]]) expect(smilesOf(build(order, 'dot')), order.join('')).toBe(want);
+  });
+  it('takes two bonds drawn one over the other as no gap, not the widest', () => {
+    // C with F at 30°, Cl at 30° beyond it, Br at 200°: the widest gap is between Br and the other
+    // two (190°), so the hash goes on C–Br, beside it, not on C–F or C–Cl
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const c = doc.addAtom(0, 0);
+      const put = (z: number, deg: number, r: number) => doc.addBond(c.id, doc.addAtom(r * Math.cos(deg * Math.PI / 180), -r * Math.sin(deg * Math.PI / 180), z).id, 1);
+      put(9, 30, 14); put(17, 30, 28); put(35, 200, 14);
+      doc.updateAtom(c.id, { hDot: 'dot' });
+    });
+    const ex = toMolfile(doc, doc.atoms.keys(), '', { files: true });
+    const lines = ex.molblock.split('\n');
+    const [na, nb] = [+lines[3].slice(0, 3), +lines[3].slice(3, 6)];
+    const hashed = lines.slice(4 + na, 4 + na + nb).filter((l) => +l.slice(9, 12) === 6).map((l) => doc.atoms.get(ex.map[+l.slice(3, 6) - 1])!.z);
+    expect(hashed).toEqual([35]);
   });
 });
 
@@ -146,14 +209,13 @@ describe('a label read backwards with bracketed groups (chemweavecoordinators #6
   it('joins (MeO)3Si through each O, as Si(OMe)3', () => {
     // Si–O three times and O–C three times; no Si–C
     expect(shape('(MeO)3Si')).toEqual({ first: 14, bonds: ['6-8', '6-8', '6-8', '8-14', '8-14', '8-14'] });
-    expect(shape('(MeO)3Si')).toEqual(shape('Si(OMe)3'));
-    expect(shape('(CH3O)3Si')).toEqual(shape('Si(OMe)3'));
+    expect(shape('(CH3O)3Si')).toEqual({ first: 14, bonds: ['6-8', '6-8', '6-8', '8-14', '8-14', '8-14'] });
     // (and as a whole label with no bond, (MeO)3SiH, read from its Si)
     const g = labelGraph('(MeO)3SiH', 0)!;
     expect(g.bonds.filter((b) => [g.atoms[b.a].z, g.atoms[b.b].z].sort().join('-') === '14-6').length).toBe(0);
   });
   it('does the same for (EtO)3Si, (MeO)2CH and (MeOCH2)2N', () => {
-    expect(shape('(EtO)3Si')).toEqual(shape('Si(OEt)3'));
+    expect(shape('(EtO)3Si')).toEqual({ first: 14, bonds: ['6-6', '6-6', '6-6', '6-8', '6-8', '6-8', '8-14', '8-14', '8-14'] });
     expect(shape('(MeO)2CH')).toEqual({ first: 6, bonds: ['6-8', '6-8', '6-8', '6-8'] });
     // N–CH2 twice, not N–CH3
     const g = labelGraph('(MeOCH2)2N', 1)!;
@@ -172,6 +234,6 @@ describe('a label read backwards with bracketed groups (chemweavecoordinators #6
   });
   it('keeps (HO)2B and (i-Pr)2N as before', () => {
     expect(shape('(HO)2B')).toEqual({ first: 5, bonds: ['5-8', '5-8'] });
-    expect(shape('(i-Pr)2N')).toEqual(shape('N(i-Pr)2'));
+    expect(shape('(i-Pr)2N')).toEqual({ first: 7, bonds: ['6-6', '6-6', '6-6', '6-6', '6-7', '6-7'] });
   });
 });

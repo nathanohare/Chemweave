@@ -77,7 +77,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type RepeatUnit, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, lipDirection, weighLeftUnits, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -16844,19 +16844,10 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
 async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boolean = () => false): Promise<ReturnType<typeof withRepeats> | null> {
   if (ex.names.length) r = { ...r, partial: true };
   if (!ex.left.length || r.error) return { r };
-  const index = new Map<number, number>();
-  ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
-  const units: RepeatUnit[] = [];
-  for (const g of ex.left) {
-    const cuts = g.crossing.map((c) => { const m = ex.moved?.get(c.bond); if (m) return m; const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
-      .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
-    const pieces = cuts.length ? await chem.fragments(ex.molblock, cuts).catch(() => null) : null;
-    // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
-    if (stale()) return null;
-    const at = index.get(g.inner[0]);
-    const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
-    if (unit) units.push({ text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial });
-  }
+  // (the same units the command line counts: src/cli/ops.ts `structures`)
+  const weighed = await weighLeftUnits(doc, ex, ex.left, (mb, cuts) => chem.fragments(mb, cuts), stale);
+  if (!weighed) return null;
+  const units: RepeatUnit[] = weighed.filter((u): u is RepeatUnit => !!u);
   const w = withRepeats(r, units);
   return !w.polymer && ex.left.some((g) => g.count !== null && g.count > 1) ? { r: { ...w.r, smiles: '' } } : w;
 }

@@ -239,3 +239,39 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   });
   return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved };
 }
+
+/** A repeat group's unit as the chemistry engine weighed it (cut out at its crossing bonds). */
+export interface WeighedUnit { text: string; count: number | null; counts: Record<string, number>; exact: number; mw: number; partial?: boolean }
+
+/**
+ * The unit of each repeat group `expandNumbered` left (a polymer's n, a numbered group that can't
+ * be drawn out), for counting by arithmetic: the molfile is cut at the group's crossing bonds and
+ * the piece holding the group's first atom is weighed by `fragments` (the chemistry engine's
+ * "fragments" request). `ex.map` gives each molfile atom's drawn atom id (-1 for one made for a
+ * drawn-out unit) and `ex.moved` the molfile atoms of a crossing bond the drawing-out moved. One
+ * entry per group of `left`, in order: null for a group with no crossing bond or no piece found.
+ * The Analysis panel and the command line both count with it. Null when `stale` says another run
+ * came up while the engine worked.
+ */
+export async function weighLeftUnits(
+  doc: Doc,
+  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]> },
+  left: readonly RepeatGroup[],
+  fragments: (molblock: string, cuts: [number, number][]) => Promise<{ atoms: number[]; counts: Record<string, number>; exact: number; mw: number; partial?: boolean }[] | { error: string } | null>,
+  stale: () => boolean = () => false,
+): Promise<(WeighedUnit | null)[] | null> {
+  const index = new Map<number, number>();
+  ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
+  const units: (WeighedUnit | null)[] = [];
+  for (const g of left) {
+    const cuts = g.crossing.map((c) => { const m = ex.moved?.get(c.bond); if (m) return m; const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
+      .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
+    const pieces = cuts.length ? await fragments(ex.molblock, cuts).catch(() => null) : null;
+    // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
+    if (stale()) return null;
+    const at = index.get(g.inner[0]);
+    const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
+    units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial } : null);
+  }
+  return units;
+}
