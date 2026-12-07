@@ -2315,6 +2315,29 @@ function spillState(s: Sheet, key: number): string {
   return W ? `blocked ${W.r2} ${W.c2}` : '';
 }
 
+/** Two values that show the same (errors of the same kind count as the same). */
+function sameShown(a: Value | undefined, b: Value | undefined): boolean {
+  return a === b || (isError(a) && isError(b) && a.code === b.code);
+}
+
+/** Where a formula's array spills and the values in the cells it spills into (undefined when it doesn't spill). */
+function spilledValues(s: Sheet, key: number): { at: string; values: (Value | undefined)[] } | undefined {
+  const at = spillState(s, key);
+  if (!at) return undefined;
+  const values: (Value | undefined)[] = [];
+  const R = s.spills.get(key);
+  if (R) for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
+    const k = keyOf(r, c);
+    if (k !== key) values.push(s.values.get(k));
+  }
+  return { at, values };
+}
+
+function sameSpill(a: ReturnType<typeof spilledValues>, b: ReturnType<typeof spilledValues>): boolean {
+  if (!a || !b) return a === b;
+  return a.at === b.at && a.values.every((v, i) => sameShown(v, b.values[i]));
+}
+
 /** A formula to work out: a cell's own (which can spill an array), or a property column's in one of its rows. */
 interface FormulaNode {
   s: Sheet;
@@ -3153,15 +3176,14 @@ export class Workbook {
         const n = g.nodes[i];
         const before = n.s.values.get(n.key);
         const beforeFailure = n.s.chemistryFailures.get(n.key);
-        const spilled = spillState(n.s, n.key);
+        const spillBefore = spilledValues(n.s, n.key);
         this.evaluateNode(n);
         const after = n.s.values.get(n.key);
-        const differs = !(before === after || (isError(before) && isError(after) && before.code === after.code))
-          || beforeFailure !== n.s.chemistryFailures.get(n.key);
-        if (differs) changed = true;
-        // the molecules (DUPLICATE) and running totals kept for blocks may hold the cell's old value
-        // (or, for an array, old values in the cells it spills into, though its own cell is the same)
-        else if (!spilled && !spillState(n.s, n.key)) continue;
+        // an array whose own cell is the same can still have changed in the cells it spills into
+        if (sameShown(before, after) && beforeFailure === n.s.chemistryFailures.get(n.key)
+          && sameSpill(spillBefore, spilledValues(n.s, n.key))) continue;
+        changed = true;
+        // the molecules (DUPLICATE) and running totals kept for blocks may hold the old values
         this.identityCache.clear();
         this.forgetRunningSums();
       }
@@ -3802,7 +3824,11 @@ export class Workbook {
     this.chemistryRead = previousChemistryRead;
     if (failure) s.chemistryFailures.set(n.key, failure);
     else if (s.chemistryFailures.size) s.chemistryFailures.delete(n.key);
-    if (spillState(s, n.key) !== had) this.spillsMoved = true;
+    if (spillState(s, n.key) !== had) {
+      this.spillsMoved = true;
+      // a DUPLICATE worked out earlier may have kept the molecules of cells the array now covers or left
+      this.identityCache.clear();
+    }
     s.values.set(n.key, v === null ? 0 : v);
   }
 

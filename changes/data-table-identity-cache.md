@@ -1,1 +1,2 @@
-Fixed: Spreadsheet: DUPLICATE no longer shows an out-of-date answer when it looks in cells filled by INDIRECT or OFFSET (including a data table's results read that way) that change after it first looked.
+Fixed: Spreadsheet: DUPLICATE no longer shows an out-of-date answer when it looks in cells filled by INDIRECT or OFFSET (including a data table's results read that way) that change after it first looked, and formulas that read the cells an INDIRECT or OFFSET array spills into update when only those cells change.
+Fixed: Spreadsheet: while Goal Seek, Solver or a data table tries a value that makes an array spill into more or fewer cells, DUPLICATE sees the cells the array now covers.

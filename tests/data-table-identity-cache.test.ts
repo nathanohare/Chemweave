@@ -64,3 +64,67 @@ it('DUPLICATE reads the cells an INDIRECT array spills into when only those chan
   expect([s.value(0, 4), s.value(1, 4)]).toEqual(['C', 'CC']);
   expect(s.value(0, 5)).toBe('E2');
 });
+
+it('INDIRECT reads the cells an INDIRECT array spills into when only those changed', () => {
+  const wb = new Workbook();
+  wb.chem = chem;
+  const s = wb.sheet;
+  wb.edit('Enter Formulas', () => {
+    s.setInput(0, 6, '=INDIRECT("E2")'); // G1, worked out before E1
+    s.setInput(0, 4, '=INDIRECT("A5:A6")'); // E1:E2, worked out before A6 the first time
+    s.setInput(4, 0, 'C'); // A5: the array's first cell stays "C"
+    s.setInput(5, 0, '="C"&"C"'); // A6: "CC"
+  });
+  expect([s.value(0, 4), s.value(1, 4)]).toEqual(['C', 'CC']);
+  expect(s.value(0, 6)).toBe('CC');
+});
+
+it('DUPLICATE of a cell INDIRECT reads from an INDIRECT array, when only its spilled cells changed', () => {
+  const wb = new Workbook();
+  wb.chem = chem;
+  const s = wb.sheet;
+  wb.edit('Enter Formulas', () => {
+    s.setInput(0, 6, '=INDIRECT("E2")'); // G1, worked out before E1
+    s.setInput(0, 4, '=INDIRECT("A5:A6")'); // E1:E2, worked out before A6 the first time
+    s.setInput(4, 0, 'C'); // A5: the array's first cell stays "C"
+    s.setInput(5, 0, '="C"&"C"'); // A6: "CC"
+    s.setInput(1, 9, 'CC'); // J2
+    s.setInput(0, 7, '=DUPLICATE(G1,J1:J2)'); // H1
+  });
+  expect(s.value(0, 6)).toBe('CC');
+  expect(s.value(0, 7)).toBe('J2');
+});
+
+it('DUPLICATE reads the cells an OFFSET array spills into when only those changed', () => {
+  const wb = new Workbook();
+  wb.chem = chem;
+  const s = wb.sheet;
+  wb.edit('Enter Formulas', () => {
+    s.setInput(0, 4, '=OFFSET(A5,0,0,2,1)'); // E1:E2, worked out before A6 the first time
+    s.setInput(4, 0, 'C'); // A5: the array's first cell stays "C"
+    s.setInput(5, 0, '="C"&"C"'); // A6: "CC"
+    s.setInput(0, 6, 'CC'); // G1
+    s.setInput(0, 5, '=DUPLICATE(G1,E1:E3)'); // F1
+  });
+  expect([s.value(0, 4), s.value(1, 4)]).toEqual(['C', 'CC']);
+  expect(s.value(0, 5)).toBe('E2');
+});
+
+it('DUPLICATE sees the cells an array spills into while a value is tried, when the array grows', () => {
+  const wb = new Workbook();
+  wb.chem = chem;
+  const s = wb.sheet;
+  wb.edit('Enter Formulas', () => {
+    s.setInput(0, 0, '1'); // A1: the cell tried
+    s.setInput(0, 1, 'C'); // B1
+    s.setInput(1, 1, 'N'); // B2
+    s.setInput(2, 1, 'CC'); // B3
+    s.setInput(0, 7, 'CC'); // H1
+    s.setInput(1, 0, '=IF(A1>0,DUPLICATE(H1,E3:E4),"")'); // A2: reads E3:E4 before E1 is worked out
+    s.setInput(0, 4, '=IF(A1=2,B1:B3,B1:B2)'); // E1: spills to E2, or to E3 when A1 is 2
+    s.setInput(0, 6, '=E1&DUPLICATE(H1,E3:E4)'); // G1: reads E3:E4 after E1 is worked out
+  });
+  expect(s.value(1, 4)).toBe('N');
+  const tried = wb.whatIf([{ s, key: 0, value: 2 }], () => s.value(0, 6));
+  expect(tried).toBe('CE3');
+});
