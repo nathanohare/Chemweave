@@ -11,6 +11,7 @@ import { Range, MAX_COLS, MAX_ROWS, colIndex, inRange, normRange, parseCellRef, 
 import { Value, isError, readTyped, sigFigs15, toText } from './values';
 import { extent, type Arg } from './args';
 import { formatValue } from './numfmt';
+import { shiftFormula } from './formula';
 
 export type ValidationKind = 'any' | 'whole' | 'decimal' | 'list' | 'date' | 'time' | 'length' | 'custom';
 export type ValidationOp = 'between' | 'notBetween' | 'equal' | 'notEqual' | 'greaterThan' | 'lessThan' | 'greaterThanOrEqual' | 'lessThanOrEqual';
@@ -264,11 +265,27 @@ function splitRef(text: string, dr = 0, dc = 0): { sheet?: string; range: Range 
   return { sheet, range: normRange({ r1, c1, r2, c2 }), fixed };
 }
 
-/** Does this list rule produce the same items for every cell in its range (safe to cache across cells)? */
+/** Each list source formula's answer to isFixedList, read once. */
+const FIXED_SOURCES = new Map<string, boolean>();
+
+/**
+ * Does this list rule produce the same items for every cell in its range (safe to cache across cells)?
+ * A typed list, a reference with $ throughout, and a formula with no relative reference and no ROW() or
+ * COLUMN() of its own cell (a defined name, =Catalysts, or =OFFSET($H$1,0,0,5)) do.
+ */
 function isFixedList(v: Validation): boolean {
   const src = (v.value1 ?? '').trim();
   if (!src.startsWith('=')) return true;
-  return splitRef(src)?.fixed === true;
+  const ref = splitRef(src);
+  if (ref) return ref.fixed;
+  let fixed = FIXED_SOURCES.get(src);
+  if (fixed === undefined) {
+    // (a formula copied a row down and a column across that reads the same has no relative reference)
+    fixed = shiftFormula(src, 1, 1) === src && !/\b(?:ROW|COLUMN)\s*\(\s*\)/i.test(src);
+    if (FIXED_SOURCES.size > 1000) FIXED_SOURCES.clear();
+    FIXED_SOURCES.set(src, fixed);
+  }
+  return fixed;
 }
 
 /** The items of a list rule, as the drop-down shows them (cells' items as they show). */

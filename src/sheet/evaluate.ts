@@ -130,7 +130,7 @@ function blockOf(host: EvalHost, sheet: string | undefined, range: Range): Block
 /** A leading minus or a trailing %, for each value of an array too. */
 function unary(a: Arg, f: (x: number) => number): Arg {
   const one = (v: Value): Value => {
-    const x = toNumber(v);
+    const x = arithmetic(v);
     return isError(x) ? x : tidyValue(f(x));
   };
   return isMulti(a) ? lift([a], ([v]) => one(v)) : one(scalar(a));
@@ -186,6 +186,11 @@ function lambdaValue(f: LambdaValue, args: Arg[]): Value {
   return scalar(r);
 }
 
+/** A value as an operator (+ - * / ^, a leading minus, %) reads it: empty text is #VALUE!, as Excel gives for =""+1. */
+function arithmetic(v: Value): number | CellError {
+  return typeof v === 'string' && v.trim() === '' ? ERR.value('Empty text is not a number') : toNumber(v);
+}
+
 function binary(op: string, a: Value, b: Value): Value {
   if (isError(a)) return a;
   if (isError(b)) return b;
@@ -204,7 +209,7 @@ function binary(op: string, a: Value, b: Value): Value {
       default: return c >= 0;
     }
   }
-  const x = toNumber(a), y = toNumber(b);
+  const x = arithmetic(a), y = arithmetic(b);
   if (isError(x)) return x;
   if (isError(y)) return y;
   switch (op) {
@@ -430,7 +435,8 @@ const FUNCTIONS: Record<string, FnDef> = {
       return b === 10 ? Math.log10(x) : Math.log(x) / Math.log(b);
     },
   },
-  POWER: { min: 2, max: 2, fn: (args) => binary('^', scalar(args[0]), scalar(args[1])) },
+  // (an argument left empty is 0, POWER(2,) = 1; a written "" is #VALUE! as for ^)
+  POWER: { min: 2, max: 2, fn: (args) => binary('^', omitted(args, 0) ? 0 : scalar(args[0]), omitted(args, 1) ? 0 : scalar(args[1])) },
   MOD: {
     min: 2, max: 2,
     fn: (args) => {
@@ -630,15 +636,17 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   IF: (argNodes, host) => {
     if (argNodes.length < 2 || argNodes.length > 3) return ERR.value('IF needs 2 or 3 arguments: IF(test, if true, if false)');
     const test = evalNode(argNodes[0], host);
+    // an answer left empty (IF(A1,,1)) is 0, as in Excel, not empty text (which arithmetic turns away)
+    const answer = (i: number): Arg => (isEmptySlot(argNodes[i]) ? 0 : evalNode(argNodes[i], host));
     if (isMulti(test)) {
       // a test for each value of an array: both answers are needed
-      const t = evalNode(argNodes[1], host), f = argNodes.length > 2 ? evalNode(argNodes[2], host) : false;
+      const t = answer(1), f = argNodes.length > 2 ? answer(2) : false;
       return lift([test, t, f], ([c, x, y]) => { const b = toBool(c); return isError(b) ? b : b ? x : y; });
     }
     const c = toBool(scalar(test));
     if (isError(c)) return c;
-    if (c) return evalNode(argNodes[1], host);
-    return argNodes.length > 2 ? evalNode(argNodes[2], host) : false;
+    if (c) return answer(1);
+    return argNodes.length > 2 ? answer(2) : false;
   },
   IFERROR: (argNodes, host) => {
     if (argNodes.length !== 2) return ERR.value('IFERROR needs 2 arguments');

@@ -3,9 +3,8 @@
 // the cell, which the page puts behind the cell's text.
 
 import type { Sheet } from './workbook';
-import { keyOf } from './refs';
 import { safeColor } from '../render/css-string';
-import { sparklineAt, sparkSource, sparkShape, groupLimits, sparkLimits, type SparklineGroup, type Sparkline } from './sparklines';
+import { sparklineAt, sparkSource, sparkShape, sparkValues, groupLimits, sparkLimits, type SparklineGroup, type Sparkline } from './sparklines';
 
 const ICON_COLOURS = ['#e0453a', '#f2b81b', '#3a9b4a'];
 const n = (x: number) => Math.round(x * 100) / 100;
@@ -46,18 +45,7 @@ function sparklineSvg(s: Sheet, g: SparklineGroup, it: Sparkline, w: number, h: 
     const src = sparkSource(item.data);
     const sh = src?.sheet ? wb.sheetNamed(src.sheet) : s;
     if (!src || !sh) return [];
-    const out: (number | null)[] = [];
-    const r2 = Math.min(src.range.r2, sh.lastRow), c2 = Math.min(src.range.c2, sh.lastCol);
-    for (let r = src.range.r1; r <= r2; r++) {
-      if (!g.hidden && sh.hiddenRows.has(r)) continue;
-      for (let c = src.range.c1; c <= c2; c++) {
-        if (!g.hidden && sh.hiddenCols.has(c)) continue;
-        const v = sh.values.get(keyOf(r, c));
-        out.push(typeof v === 'number' ? v : typeof v === 'boolean' ? Number(v) : null);
-        if (out.length >= 10_000) return out;
-      }
-    }
-    return out;
+    return sparkValues(sh, src.range, !!g.hidden);
   };
   const vals = valuesOf(it);
   const nums = vals.filter((v): v is number => v !== null);

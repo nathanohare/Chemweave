@@ -130,7 +130,9 @@ export function toNumber(v: Value): number | CellError {
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (v instanceof CellError) return v;
   const t = v.trim();
-  if (t === '') return ERR.value(`"${v}" is not a number`);
+  // (empty text reads as 0 here, as an omitted argument does (MOD(5,), NPV(0.1,100,,200)); the
+  // operators turn empty text away themselves: ""+1 is #VALUE!, see arithmetic in evaluate.ts)
+  if (t === '') return 0;
   if (t.length > MAX_TYPED) return ERR.value(`"${v.slice(0, 20)}…" is not a number`);
   const typed = readTyped(t);
   // text with a unit stays text in formulas, as in Excel ("5 M"*2 is #VALUE!); typed into a cell it is a number

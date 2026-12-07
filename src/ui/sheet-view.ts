@@ -34,7 +34,7 @@ import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/pag
 import { defaultPaper } from '../print-layout';
 import { BRUSH } from '../editor/cursors';
 import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
-import { SparklineGroup, sparkShape, sparkSource, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
+import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
 import { MAX_CELLS, lastLine } from './sheet-lines';
@@ -1744,18 +1744,7 @@ export class SheetView {
         const src = sparkSource(it.data);
         const sh = src?.sheet ? wb.sheetNamed(src.sheet) : s;
         if (!src || !sh) return [];
-        const R = src.range, out: (number | null)[] = [];
-        const r2 = Math.min(R.r2, sh.lastRow), c2 = Math.min(R.c2, sh.lastCol);
-        for (let r = R.r1; r <= r2; r++) {
-          if (!g.hidden && sh.hiddenRows.has(r)) continue;
-          for (let col = R.c1; col <= c2; col++) {
-            if (!g.hidden && sh.hiddenCols.has(col)) continue;
-            const v = sh.values.get(keyOf(r, col));
-            out.push(typeof v === 'number' ? v : typeof v === 'boolean' ? Number(v) : null);
-            if (out.length >= 10_000) return out;
-          }
-        }
-        return out;
+        return sparkValues(sh, src.range, !!g.hidden);
       });
       c.values.set(g, values);
       const all = values.flat().filter((v): v is number => v !== null);

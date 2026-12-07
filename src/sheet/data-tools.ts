@@ -858,6 +858,9 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
  */
 const WORDS = new Set(['no', 'in', 'as', 'be', 'he', 'at', 'am', 'i', 'on', 'of', 'if', 'is', 'so', 'us', 'ok', 'hi', 'ho', 'now', 'sun']);
 
+/** The longest text Remove Duplicates and Advanced Filter read as a formula. */
+const FORMULA_MAX = 256;
+
 /** One piece of a chemical formula: element symbols, counts, (), [], isotope tags and an optional charge suffix. */
 function formulaPart(part: string, allowLeadCount: boolean): boolean {
   let body = part.replace(/(?:\s+[1-9]\d*[+\-−]|\^?(?:[1-9]\d*)?[+\-−]|[\u00b9\u00b2\u00b3\u2074-\u2079][\u2070\u00b9\u00b2\u00b3\u2074-\u2079]*[⁺⁻]|[⁺⁻])$/, '');
@@ -882,7 +885,9 @@ function formulaPart(part: string, allowLeadCount: boolean): boolean {
 
 /** Does this read as a formula: element symbols, counts, brackets, ion charges and hydrate dots (CO, Co+, CoCl2·6H2O, [Co(NH3)6]3+, D2O)? */
 function readsAsFormula(t: string): boolean {
-  if (!/^[A-Z([]/.test(t) || WORDS.has(t.toLowerCase())) return false;
+  // (no formula is this long; longer text, such as a long run of spaces, is compared as text, without
+  // the charge and hydrate patterns below taking time that grows with the square of its length)
+  if (t.length > FORMULA_MAX || !/^[A-Z([]/.test(t) || WORDS.has(t.toLowerCase())) return false;
   const parts = t.split(/(?:\s*[·•]\s*|\.(?=\d*[A-Z([]))/);
   if (parts.some((p) => !p)) return false;
   return parts.every((p, i) => formulaPart(p, i > 0));

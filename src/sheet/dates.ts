@@ -179,7 +179,9 @@ export function formulaDateFormat(formula: string): string | undefined {
     else if (ch === '(') depth++;
     else if (ch === ')') depth--;
   }
-  if (depth !== 0 || formula.slice(i).trim() !== '') return undefined;
+  // (a number of days added or taken away still gives a date, as =TODAY()+30 does in Excel; a cell
+  // or another date taken away, =TODAY()-A1, gives a count of days, so no date format)
+  if (depth !== 0 || !/^\s*(?:[+-]\s*(?:\d+(?:\.\d*)?|\.\d+)\s*)?$/.test(formula.slice(i))) return undefined;
   if (fn === 'NOW') return 'm/d/yyyy h:mm';
   // (EDATE, WORKDAY, DATEVALUE and the like give plain numbers in Excel until formatted)
   if (fn === 'TODAY' || fn === 'DATE') return 'm/d/yyyy';

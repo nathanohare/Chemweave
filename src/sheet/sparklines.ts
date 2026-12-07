@@ -172,6 +172,43 @@ export interface SparkShape {
   axis?: number;
 }
 
+/** Cells a sparkline's range may cover before it is cut to the part of the sheet in use (a whole column, or the whole sheet). */
+export const SPARK_FULL_CELLS = 100_000;
+/** The most points a sparkline charts (far more than a cell has pixels for), so a huge range in use can't hang drawing. */
+export const SPARK_MAX_POINTS = 100_000;
+
+/** What sparkValues reads of a sheet. */
+export interface SparkSheet {
+  lastRow: number;
+  lastCol: number;
+  hiddenRows: { has(row: number): boolean };
+  hiddenCols: { has(col: number): boolean };
+  values: { get(key: number): unknown };
+}
+
+/**
+ * The values a sparkline charts from a range of a sheet: null for an empty cell (or text), so an
+ * empty cell keeps its place, trailing ones included; hidden rows and columns left out unless
+ * `showHidden`. A range of more than SPARK_FULL_CELLS cells is cut to the part in use, and no more
+ * than SPARK_MAX_POINTS values are read.
+ */
+export function sparkValues(sh: SparkSheet, range: Range, showHidden: boolean): (number | null)[] {
+  let { r2, c2 } = range;
+  const { r1, c1 } = range;
+  if ((r2 - r1 + 1) * (c2 - c1 + 1) > SPARK_FULL_CELLS) { r2 = Math.min(r2, sh.lastRow); c2 = Math.min(c2, sh.lastCol); }
+  const out: (number | null)[] = [];
+  for (let r = r1; r <= r2; r++) {
+    if (!showHidden && sh.hiddenRows.has(r)) continue;
+    for (let c = c1; c <= c2; c++) {
+      if (!showHidden && sh.hiddenCols.has(c)) continue;
+      const v = sh.values.get(keyOf(r, c));
+      out.push(typeof v === 'number' ? v : typeof v === 'boolean' ? Number(v) : null);
+      if (out.length >= SPARK_MAX_POINTS) return out;
+    }
+  }
+  return out;
+}
+
 /**
  * Where everything goes in a box of w × h pixels: values in order (null for an empty cell), and
  * the lowest and highest the axis runs to (the group's, when it shares them).

@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
 import { MAX_COLS, MAX_ROWS, parseCellRef, parseRange } from '../src/sheet/refs';
-import { CellError, toNumber, Value } from '../src/sheet/values';
+import { CellError, Value } from '../src/sheet/values';
 import { propertyValue, type MolProps } from '../src/sheet/properties';
 import { formatValue } from '../src/sheet/numfmt';
 import { fileFormula } from '../src/sheet/array-formulas';
@@ -21,7 +21,7 @@ import { tInv, normTail } from '../src/sheet/stats';
 import { fitPoints, fitAt } from '../src/sheet/fit';
 import { formulaDateFormat, dateSerial } from '../src/sheet/dates';
 import { cellMarks } from '../src/sheet/print-marks';
-import { SPARK_DEFAULTS } from '../src/sheet/sparklines';
+import { SPARK_DEFAULTS, SPARK_MAX_POINTS, sparkValues } from '../src/sheet/sparklines';
 import { readsAsFormula, formulaWithCharge } from '../src/sheet/isotopes';
 import { hammettValue } from '../src/sheet/hammett-fn';
 import { H_ROW } from '../src/chem/hammett-match';
@@ -211,12 +211,12 @@ describe('8 & 26. formatNumber large values / >100 decimals and ROUND / PERCENTR
   });
 });
 
-describe('9. Non-finite intermediates caught by IFERROR and toNumber("") gives #VALUE!', () => {
+describe('9. Non-finite intermediates caught by IFERROR and empty text in arithmetic gives #VALUE!', () => {
   it('catches EXP(1000) and overflow arithmetic in IFERROR, and rejects empty text in arithmetic', () => {
     expect(calc({ A1: '=IFERROR(EXP(1000), "overflow")' }, 'A1')).toBe('overflow');
     expect(calc({ A1: '=IFERROR(1e308 * 10, "overflow")' }, 'A1')).toBe('overflow');
     expect(calc({ A1: '=ISERROR(EXP(1000))' }, 'A1')).toBe(true);
-    expect(errCode(toNumber(''))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=-""' }, 'A1'))).toBe('#VALUE!');
     expect(errCode(calc({ A1: '=""+1' }, 'A1'))).toBe('#VALUE!');
     expect(calc({ A1: '=ROUND(2.5,)' }, 'A1')).toBe(3);
   });
@@ -397,10 +397,14 @@ describe('19. Exponential and power fits do not underflow for large x', () => {
     expect(fitAt(expFit!, 45000)).toBeCloseTo(10, 8);
     expect(fitAt(expFit!, 45003)).toBeCloseTo(80, 8);
 
-    const powFit = fitPoints('power', [1000, 1001, 1002], [10, 100, 1000]);
+    // exact power-law data, y = 3·x², so the least-squares line through (ln x, ln y) passes through
+    // every point and the fit gives back the formula's own values: 3·1000² = 3 000 000 and
+    // 3·1002² = 3 012 012 (hand-worked); compared relative to their size
+    const powFit = fitPoints('power', [1000, 1001, 1002], [3e6, 3 * 1001 ** 2, 3 * 1002 ** 2]);
     expect(powFit).not.toBeNull();
-    expect(fitAt(powFit!, 1000)).toBeCloseTo(10, 6);
-    expect(fitAt(powFit!, 1002)).toBeCloseTo(1000, 4);
+    expect(fitAt(powFit!, 1000) / 3e6).toBeCloseTo(1, 9);
+    expect(fitAt(powFit!, 1002) / 3012012).toBeCloseTo(1, 9);
+    expect(powFit!.coef[1]).toBeCloseTo(2, 6);
   });
 });
 
@@ -466,5 +470,88 @@ describe('25. Hammett ΣF/ΣR skips unsubstituted * (H) sites alongside real gro
     expect(hammettValue({ sites }, 'R')).toBe(0.13);
     // a ring with only unsubstituted H still returns H's Table I value once (0.03, not 0.06)
     expect(hammettValue({ sites: [{ place: 'meta', row: H_ROW, smiles: '' }, { place: 'para', row: H_ROW, smiles: '' }] }, 'F')).toBe(0.03);
+  });
+});
+
+// Repairs after the Claude review round of the patch above (each failed on the patch before the repair).
+describe('Review repairs: omitted arguments, date sums, sparkline gaps, list caching, long text', () => {
+  it('still reads an argument left empty as 0 while empty text in arithmetic is #VALUE!', () => {
+    // Excel reads an argument left empty after a comma as 0: MOD(5,) divides by 0 (#DIV/0!, Microsoft's
+    // MOD page: "If divisor is 0, MOD returns the #DIV/0! error value"), POWER(2,) is 2^0 = 1, and
+    // NPV(0.1,100,,200) = 100/1.1 + 0/1.1^2 + 200/1.1^3 = 90.909091 + 0 + 150.262960 = 241.172051 (hand-worked)
+    expect(errCode(calc({ A1: '=MOD(5,)' }, 'A1'))).toBe('#DIV/0!');
+    expect(calc({ A1: '=POWER(2,)' }, 'A1')).toBe(1);
+    expect(calc({ A1: '=NPV(0.1,100,,200)' }, 'A1') as number).toBeCloseTo(241.172051, 6);
+    expect(calc({ A1: '10', A2: '20', B1: '=SUM(A1,,A2)' }, 'B1')).toBe(30);
+    // Microsoft's IF page: with value_if_true left empty (only a comma after the test), IF returns 0
+    expect(calc({ A1: '=IF(TRUE,,1)' }, 'A1')).toBe(0);
+    expect(calc({ A1: '=IF(TRUE,,1)+1' }, 'A1')).toBe(1);
+    expect(calc({ A1: '=IF(FALSE,1,)' }, 'A1')).toBe(0);
+    // text that is empty, or only spaces, is not a number to an operator (Excel: =""+1 and =" "*2 are #VALUE!)
+    expect(errCode(calc({ A1: '=""+1' }, 'A1'))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=" "*2' }, 'A1'))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=-""' }, 'A1'))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=""', B1: '=A1+1' }, 'B1'))).toBe('#VALUE!');
+  });
+
+  it('keeps a date format for a date plus or minus a number of days', () => {
+    // Microsoft's TODAY page: "=TODAY()+5 Returns the current date plus 5 days" (shown as a date)
+    expect(formulaDateFormat('=TODAY()+30')).toBe('m/d/yyyy');
+    expect(formulaDateFormat('=TODAY() - 7')).toBe('m/d/yyyy');
+    expect(formulaDateFormat('=DATE(2026,1,1)+30')).toBe('m/d/yyyy');
+    expect(formulaDateFormat('=NOW()+0.5')).toBe('m/d/yyyy h:mm');
+    expect(formulaDateFormat('=TODAY()-A1')).toBeUndefined();
+    expect(formulaDateFormat('=TODAY()-DATE(2026,1,1)')).toBeUndefined();
+  });
+
+  it('keeps the empty cells at the end of a sparkline\'s range as gaps', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('spark', () => {
+      s.setInput(0, 0, '1'); s.setInput(0, 1, '3'); s.setInput(0, 2, '2'); s.setInput(0, 3, '5'); s.setInput(0, 4, '4');
+    });
+    // A1:J1 is ten cells, five of them empty: ten points, the last five gaps
+    expect(sparkValues(s, parseRange('A1:J1')!, false)).toEqual([1, 3, 2, 5, 4, null, null, null, null, null]);
+    wb.edit('spark', () => s.setSparklines([{ id: 1, kind: 'line', ...SPARK_DEFAULTS, items: [{ row: 2, col: 0, data: 'A1:J1' }] }]));
+    // drawn 80 px wide (78 inside), the 5th of 10 evenly spaced points is at 4/9 of 78 = 34.7 px, not at the right edge
+    const svg = cellMarks(s, 2, 0, 80, 20);
+    const xs = [...svg.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => Number(m[1]));
+    expect(xs.length).toBeGreaterThan(0);
+    expect(Math.max(...xs)).toBeLessThan(40);
+    // a whole-sheet range is cut to the cells in use, and never charts more than SPARK_MAX_POINTS values
+    expect(sparkValues(s, parseRange('A1:XFD1048576')!, false)).toEqual([1, 3, 2, 5, 4]);
+    const huge = { lastRow: 1048575, lastCol: 16383, hiddenRows: new Set<number>(), hiddenCols: new Set<number>(), values: new Map<number, unknown>() };
+    expect(sparkValues(huge, parseRange('A1:XFD1048576')!, false).length).toBe(SPARK_MAX_POINTS);
+  });
+
+  it('reads a defined-name list once for every cell it covers', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('setup', () => {
+      s.setInput(0, 7, 'THF'); s.setInput(1, 7, 'DMF');
+      for (let r = 0; r < 40; r++) s.setInput(r, 1, r % 2 ? 'DMF' : 'THF');
+      s.setInput(5, 1, 'MeOH');
+    });
+    wb.edit('name', () => wb.setNames([...wb.names, { name: 'Solvents', formula: '=Sheet1!$H$1:$H$2' }] as never));
+    const real = wb.validationHost(s);
+    let calls = 0;
+    const host = { ...real, formulaArg: (f: string, home: { row: number; col: number }, row?: number, col?: number) => { calls++; return real.formulaArg!(f, home, row, col); } };
+    const rule = newValidation([parseRange('B1:B40')!], { kind: 'list', value1: '=Solvents' });
+    wb.edit('val', () => s.setValidations([rule]));
+    expect(invalidCells(s, host)).toEqual([{ row: 5, col: 1 }]);
+    expect(calls).toBe(1);
+  });
+
+  it('compares very long text in Remove Duplicates without slowing down', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    // text starting like a formula (Co) with a long run of spaces: the charge pattern once took seconds on it
+    const long = 'Co' + ' '.repeat(30000) + 'x';
+    wb.edit('setup', () => { s.setInput(0, 0, 'Name'); for (let r = 1; r <= 4; r++) s.setInput(r, 0, long); });
+    const t0 = performance.now();
+    let got: { removed: number } | undefined;
+    wb.edit('Dedup', () => { got = removeDuplicates(s, { r1: 0, c1: 0, r2: 4, c2: 0 }, [0], true); });
+    expect(performance.now() - t0).toBeLessThan(1500);
+    expect(got?.removed).toBe(3);
   });
 });
