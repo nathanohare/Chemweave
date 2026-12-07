@@ -226,6 +226,13 @@ describe('the guide for AI assistants', () => {
       const bad = py(join(dir, 'check.py'), join(dir, 'si'));
       expect(bad.out).toContain("mention of c-00000000, which isn't there");
       expect(bad.status).toBe(1);
+      // a V3000 structure.mol (one Chemweave kept so) passes only with its atom block and M  END: one cut short after its header does not
+      const mol = join(dir, 'si', 'sections/s-1a2b3c4d_compounds/compounds/c-5e6f7a8b_acetanilide/structure.mol');
+      const v3Error = /structure\.mol \(V3000\) has no atom block or no M {2}END line/;
+      writeFileSync(mol, '\n  Chemweav          2D\n\n  0  0  0     0  0            999 V3000\n');
+      expect(py(join(dir, 'check.py'), join(dir, 'si')).out).toMatch(v3Error);
+      writeFileSync(mol, '\n  Chemweav          2D\n\n  0  0  0     0  0            999 V3000\nM  V30 BEGIN CTAB\nM  V30 COUNTS 1 0 0 0 0\nM  V30 BEGIN ATOM\nM  V30 1 C 0 0 0 0\nM  V30 END ATOM\nM  V30 END CTAB\nM  END\n');
+      expect(py(join(dir, 'check.py'), join(dir, 'si')).out).not.toMatch(v3Error);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

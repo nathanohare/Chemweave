@@ -16,7 +16,7 @@ import { parseAdduct } from './chem';
 import { parseNumber, type SiWarning } from './checks';
 import { displayId, normalizeId, type IdReport } from './compound-ids';
 import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, nucleusLabel, partText, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
-import { readScene } from '../io/chem-formats';
+import { readMolfile } from '../io/chem-formats';
 import { elementNumber } from '../chem/elements';
 import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import type { ProjectWarning } from './project-warnings';
@@ -413,26 +413,38 @@ function planCitations(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
   return { said: `Set ${what}.`, write: () => ctx.p.setValue(c, def.key, next), touched: [c] };
 }
 
+const SAME_SPOT = 'Structure: two atoms are on the same spot in the molfile (its layout is missing).';
+
 /** Generic atoms a molfile may hold (they have no formula or mass), and D and T. */
 const GENERIC_ATOM = /^(?:R\d*'*|R#|X|A|Q|M|L|\*|D|T)$/;
 
-/** A V2000 molfile's problems ([] when it can be stored). */
+/**
+ * A molfile's problems ([] when it can be stored): V2000, or V3000 as Chemweave keeps a structure
+ * V2000 can't hold (hapto and dative bonds, enhanced stereo), so what app_read_si gives can be set back.
+ */
 export function molfileProblems(text: string): string[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const counts = lines[3] ?? '';
-  if (/V3000/.test(counts)) return ['Structure: give a V2000 molfile (this one is V3000).'];
-  if (!/V2000/.test(counts) || !/^\s*\d+/.test(counts.slice(0, 3))) return ['Structure: give a V2000 molfile with 2D coordinates (line 4 must be its counts line).'];
+  const v3000 = /V3000/.test(counts);
+  // (V3000's counts are on its COUNTS line, BIOVIA CTfile Formats 2020, the V3000 connection table)
+  const v30 = v3000 ? /^M {2}V30 COUNTS +(\d+) +(\d+)/.exec(lines.find((l) => l.startsWith('M  V30 COUNTS')) ?? '') : null;
+  if (v3000 ? !v30 : !/V2000/.test(counts) || !/^\s*\d+/.test(counts.slice(0, 3))) return ['Structure: give a V2000 or V3000 molfile with 2D coordinates (line 4 must be its counts line).'];
   if (!lines.some((l) => l.startsWith('M  END'))) return ['Structure: the molfile has no "M  END" line.'];
-  const n = Number(counts.slice(0, 3));
+  const n = v30 ? Number(v30[1]) : Number(counts.slice(0, 3));
   if (!n) return ['Structure: the molfile has no atoms.'];
-  if (new Set(lines.slice(4, 4 + n).map((l) => l.slice(0, 20))).size < n) return ['Structure: two atoms are on the same spot in the molfile (its layout is missing).'];
-  // (read as the page reads a pasted or stored structure)
-  let read: ReturnType<typeof readScene> = null;
-  try { read = readScene('mol', text); } catch (e) { return [`Structure: the molfile can't be read: ${e instanceof Error ? e.message : String(e)}`]; }
-  if (!read?.mols.length) return ['Structure: the molfile can\'t be read.'];
+  if (!v3000 && new Set(lines.slice(4, 4 + n).map((l) => l.slice(0, 20))).size < n) return [SAME_SPOT];
+  // an atom list ([C,N], NOT [C,N]) is a query, not a compound: the reader would take its first element
+  if (v3000 && lines.some((l) => /^M {2}V30 +\d+ +(?:NOT +)?\[/.test(l))) return ['Structure: the molfile has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).'];
+  // (read as the page reads a pasted or stored structure, with its abbreviations' atoms kept: a
+  // label such as OMe is a superatom group of the atoms the counts line counts)
+  let mol: ReturnType<typeof readMolfile> = null;
+  try { mol = readMolfile(text, { keepSup: true }); } catch (e) { return [`Structure: the molfile can't be read: ${e instanceof Error ? e.message : String(e)}`]; }
+  if (!mol) return ['Structure: the molfile can\'t be read.'];
+  // (V3000's x and y as numbers, its lines joined where they go on: 0 and 0.0 are the same spot, and z is not drawn)
+  if (v3000 && new Set(mol.atoms.map((a) => `${a.x.toFixed(4)} ${a.y.toFixed(4)}`)).size < mol.atoms.length) return [SAME_SPOT];
   // (the reader takes what it can: a bond to an atom that isn't there is dropped, so the counts tell)
-  const atoms = read.mols.flatMap((m) => m.atoms), bonds = read.mols.reduce((k, m) => k + m.bonds.length, 0);
-  const nb = Number(counts.slice(3, 6)) || 0;
+  const atoms = mol.atoms, bonds = mol.bonds.length;
+  const nb = v30 ? Number(v30[2]) : Number(counts.slice(3, 6)) || 0;
   if (atoms.length !== n || bonds !== nb) return [`Structure: the molfile can't be read whole: its counts line says ${n} atoms and ${nb} bonds, and ${atoms.length} atoms and ${bonds} bonds could be read.`];
   const odd = [...new Set(atoms.map((x) => x.sym).filter((sym) => !elementNumber(sym) && !GENERIC_ATOM.test(sym)))];
   if (odd.length) return [`Structure: ${listed(odd.map((x) => `"${x}"`))} ${odd.length === 1 ? 'is not an element' : 'are not elements'} or a generic atom (R, X…).`];
@@ -440,7 +452,7 @@ export function molfileProblems(text: string): string[] {
 }
 
 function planStructure(ctx: LiveSiContext, c: SiCompound, value: unknown, replace: boolean): Planned {
-  if (typeof value !== 'string') throw new LiveSiError('Structure: give a V2000 molfile as text.');
+  if (typeof value !== 'string') throw new LiveSiError('Structure: give a V2000 or V3000 molfile as text.');
   if (c.schemeId) throw new LiveSiError(`${displayId(ctx.ids, c.id)} is a compound of a scheme page: its structure is drawn on the scheme page in Chemweave, so it can't be set here.`);
   const problems = molfileProblems(value);
   if (problems.length) throw new LiveSiError(problems.join('\n'));

@@ -97,7 +97,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
-import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
+import { addChiralFlag, chiralPrefs, flagOwners, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
 import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats } from './io/clipboard';
@@ -339,7 +339,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, keptMolfileDoc, molfileToSave, readMolfile } from './io/chem-formats';
+import { addMolfile, engineMolfileOf, keptMolfileDoc, molfileToKeep, molfileToSave, readMolfile } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -1854,12 +1854,15 @@ async function energyDiagram(id: number | null): Promise<void> {
   finishTyping();
   const L = doc.style.bondLength;
   const now = id !== null ? doc.shapes.get(id)?.energy ?? null : null;
+  // (another slide or tab may come up while the window is open, as while a structure is drawn for
+  // it: the diagram is then neither changed nor added on the drawing showing, and the person is told)
+  const here = sameDrawing('The Energy Diagram', now ? 'changed' : 'added');
   const got = await askEnergy(now, { w: Math.round(18 * L), h: Math.round(12 * L) }, paintEnergyPreview, async (mb) => (await chem.layouts(mb))[0] ?? null, energyStructureHooks);
-  if (!got) return;
-  if (now) { editor.putEnergyDiagram(got, pasteCentre(), id!, deckNow()?.size); return; }
+  if (!got || here.left()) return;
+  if (now) { if (doc.shapes.get(id!)?.energy) editor.putEnergyDiagram(got, pasteCentre(), id!, deckNow()?.size); return; }
   const prev = editor.energyPreview(got);
   const at = await placeWithPointer(prev, 'energy diagram');
-  if (at) editor.putEnergyDiagram(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
+  if (at && !here.left()) editor.putEnergyDiagram(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
 }
 
 /** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read). */
@@ -2166,6 +2169,8 @@ async function smartDiagram(id: number | null): Promise<void> {
   const now = id !== null ? doc.shapes.get(id)?.diagram ?? null : null;
   const initialStructs = id !== null ? readDiagramStructures(doc, id, editor.fullMeasure()) : undefined;
   let savedStructs: Record<string, Contents> | undefined;
+  // (as for an Energy Diagram: a structure drawn for it may take the person to another slide or tab)
+  const here = sameDrawing('The diagram', now ? 'changed' : 'added');
   const got = await askDiagram(now, {
     drawing: doc,
     preview: diagramSvg,
@@ -2174,15 +2179,15 @@ async function smartDiagram(id: number | null): Promise<void> {
     structureHooks: energyStructureHooks,
     onSaveStructures: (s) => { savedStructs = s; },
   });
-  if (!got) return;
-  if (now) { editor.putDiagramAt(got, pasteCentre(), id!, deckNow()?.size, savedStructs); return; }
+  if (!got || here.left()) return;
+  if (now) { if (doc.shapes.get(id!)?.diagram) editor.putDiagramAt(got, pasteCentre(), id!, deckNow()?.size, savedStructs); return; }
   const tmp = renderDiagramDoc(got, savedStructs, doc.style);
   tmp.textStyles = doc.textStyles;
   const fid = [...tmp.shapes.values()].find((s) => s.diagram)?.id;
   if (fid === undefined) { editor.putDiagramAt(got, pasteCentre(), undefined, deckNow()?.size, savedStructs); return; }
   const box = shapeBox(tmp.shapes.get(fid)!);
   const at = await placeWithPointer({ doc: tmp, box }, 'diagram');
-  if (at) editor.putDiagramAt(got, centerForBox(at, got.w, got.h, box), undefined, deckNow()?.size, savedStructs);
+  if (at && !here.left()) editor.putDiagramAt(got, centerForBox(at, got.w, got.h, box), undefined, deckNow()?.size, savedStructs);
 }
 editor.onDiagram = (id) => void smartDiagram(id);
 
@@ -6127,7 +6132,9 @@ function enterTab(tab: Tab, opened: boolean): void {
   if (deck) {
     deck.onChange = () => deckChanged(deck);
     deck.onSwitch = () => slideSwitched(deck);
-    deck.onLeave = () => { editor.sketcher.flush(); closeChartPaneNow(); };
+    // a structure being drawn in a box over the slide (Energy Diagram's Draw…) is kept, as with Done, before its slide is put away:
+    // the app's document holds that structure, not the slide's drawing
+    deck.onLeave = () => { editor.sketcher.flush(); finishCellStructure(true); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
     slideList.show(design ? null : deck);
@@ -8167,18 +8174,24 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
   const parts = withSalts(d, given);
   const mbs = parts.map((p) => saltMolfile(d, p));
+  // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is
+  // only weighed. Which chiral flag goes with which structure is worked out once for the drawing.)
+  const owners = flagOwners(d);
+  const kept = parts.map((p) => saltMolfile(d, p, true, owners));
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   const drawn = parts.map((p) => {
     const atoms = new Set(p.atoms);
     const bonds = new Set([...d.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-    return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: new Set() }).contents();
+    // (with its chiral flag, which its molfile has, so the structure put back from the library has it too)
+    const flags = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
+    return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: flags }).contents();
   });
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
     const r = w[i];
     if (!r) return;
-    out.push({ molfile: mbs[i], smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
+    out.push({ molfile: kept[i], smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
   });
   return out;
 }
@@ -8734,7 +8747,7 @@ async function zoteroSlides(command: ZoteroCommand): Promise<void> {
     change: (refs, slides) => { d.setRefState(refs, slides, 'Zotero', join); join = true; },
     addRefsSlide: () => { const s = d.insertRefsSlide(d.slides.length, { which: 'shown' }); join = false; return s.id; },
     removeSlide: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0) d.remove([i]); join = false; },
-    goTo: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0 && deckNow() === d) d.go(i); },
+    goTo: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0 && deckNow() === d) { finishTyping(); d.go(i); } },
     choose: (text, labels) => chooseButtons('Zotero', text, labels, 0),
     activate: () => { void invoke('zotero_activate').catch(() => {}); },
   };
@@ -10978,6 +10991,12 @@ let siModeLoading: Promise<SiMode> | null = null;
  */
 const siStyleOf = (p: SiProjectT | null | undefined): DocStyle => (p ? siDrawingStyle(p.settings) : ACS_1996);
 const siStyleNow = (): DocStyle => siStyleOf(ws.active.si);
+/**
+ * What the engine is given for an SI structure.mol (one kept as written for files): its engine
+ * molfile, worked out from the drawing it shows (engineMolfileOf), so formulas, weights, SMILES and
+ * checks are the drawing's.
+ */
+const siEngineMols = (mols: string[], style = siStyleNow()): string[] => mols.map((m) => engineMolfileOf(m, style));
 
 function loadSiMode(): Promise<SiMode> {
   siModeLoading ??= import('./ui/si-mode').then(({ SiMode: Mode }) => {
@@ -10987,17 +11006,24 @@ function loadSiMode(): Promise<SiMode> {
       changed: () => { renderTabs(); updateTitle(); siChanged(ws.active.si?.key ?? null); },
       // (a kept molfile: crossed double bonds as drawn or as another program's file has them, not the engine's)
       contentsOf: (mol) => keptMolfileDoc(mol, siStyleNow())?.contents() ?? null,
-      molfileOf: (c) => structureMolfile(c, siStyleNow()),
+      // (what is kept as structure.mol and read back as the drawing: the molfile written for files, with
+      // labels as superatom groups, enhanced stereo and the chiral flag, which the engine's leaves out)
+      molfileOf: (c) => {
+        const m = structureMolfile(c, siStyleNow());
+        if (!m.molblock) return m;
+        const d = structureDoc(c, siStyleNow());
+        return { molblock: molfileToKeep(d, [...d.atoms.keys()]) };
+      },
       pictureOf: (mol) => {
         const d = keptMolfileDoc(mol, siStyleNow());
         return d ? drawingSvg(d, null) : null;
       },
       analyze: async (mol) => {
-        const got = await chem.analyze([{ molblock: mol, map: [] }]);
+        const got = await chem.analyze([{ molblock: engineMolfileOf(mol, siStyleNow()), map: [] }]);
         const f = got.results[0];
         return f && !f.error ? { formula: f.formula, mw: f.mw, exact: f.exact, labeled: !!f.labeled } : null;
       },
-      smiles: (mol) => chem.molToSmiles(mol),
+      smiles: (mol) => chem.molToSmiles(engineMolfileOf(mol, siStyleNow())),
       editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),
       chooseDrawingStyle: async (current, note) => {
         const got = await editDrawingStyle({
@@ -11019,7 +11045,8 @@ function loadSiMode(): Promise<SiMode> {
       openSymbols: () => symbolWindow.open(),
       copyRich: (text, html) => crystalOptions().copy(text, html),
       toStructure: (text, style) => textToStructure(text, style),
-      nameStructure: async (mol) => {
+      nameStructure: async (kept) => {
+        const mol = engineMolfileOf(kept, siStyleNow());
         if (!chem.ready) return { ok: false, message: 'The chemistry engine is still loading. Try again in a moment.' };
         const smiles = await chem.molToSmiles(mol);
         if (!smiles) return { ok: false, message: 'That structure can\'t be read (check valences).' };
@@ -11039,7 +11066,7 @@ function loadSiMode(): Promise<SiMode> {
       newSiProject: () => openSiProject(true),
       noSnapshotWhy: (p) => (siWebStates.has(p) ? SI_WEB_NO_SNAPSHOT : null),
       reloadFile: (p) => reloadSiFile(p),
-      siFacts: (mols) => chem.siFacts(mols),
+      siFacts: (mols) => chem.siFacts(siEngineMols(mols)),
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
       openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: async () => (await import('./io/docx-write')).writeDocx(t.document!.t, docFiles, t.name) })),
@@ -11087,7 +11114,7 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
     compileHost: (p) => ({
       contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
       sizeOf: (c) => figures.size(c, siStyleOf(p)),
-      facts: (mols) => chem.siFacts(mols),
+      facts: (mols) => chem.siFacts(siEngineMols(mols, siStyleOf(p))),
       pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
       contentBox: (src) => import('./render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('./render/pdf-page').then((m) => m.pictureInkMap(src)),
@@ -11935,6 +11962,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     return false;
   }
   while (st.saving) await st.saving.catch(() => false);
+  // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
+  if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
   if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
   const fresh = asked;
@@ -12102,6 +12131,9 @@ async function recoverSiWeb(): Promise<void> {
   }
 }
 
+/** The web SI projects (their states) a Reload Project is under way for. */
+const siWebReloading = new WeakSet<object>();
+
 /** Project ▸ Reload Project in the web version: the file read again through its handle (Chrome and Edge). */
 async function reloadSiWeb(p: SiProjectT): Promise<void> {
   const tab = siTabOf(p);
@@ -12109,25 +12141,39 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   if (!tab || !st) return;
   while (st.saving) await st.saving.catch(() => false);
   if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again: close the project and open the file again.', 8000); return; }
-  await siMode?.saved(p).catch(() => {});
-  if (st.counter.dirty) {
-    const pick = await askChoice('Reload Project', `Reload ${st.name} from the last saved version? Unsaved changes will be discarded.`, [
-      { value: 'reload', label: 'Reload' },
-      { value: 'cancel', label: 'Cancel', primary: true },
-    ], 'cancel');
-    if (pick !== 'reload') return;
+  // (Reload pressed again while the first is asking or reading: the first one goes on)
+  if (siWebReloading.has(st)) return;
+  siWebReloading.add(st);
+  // then no AutoSave starts (it would save the changes the person is asked about dropping), as in
+  // reloadSiFile; however Reload ends, even by an error, AutoSave goes back to what it was
+  const paused = st.autoPaused;
+  st.autoPaused = true;
+  try {
+    await siMode?.saved(p).catch(() => {});
+    if (st.counter.dirty) {
+      const pick = await askChoice('Reload Project', `Reload ${st.name} from the last saved version? Unsaved changes will be discarded.`, [
+        { value: 'reload', label: 'Reload' },
+        { value: 'cancel', label: 'Cancel', primary: true },
+      ], 'cancel');
+      if (pick !== 'reload') return;
+    }
+    // (and a save asked for some other way while the question was up)
+    await siSavesDone(st);
+    // the file is read first: if it can't be, the tab stays as it is
+    const ref = st.ref;
+    const bytes = await readRef(ref);
+    if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
+    const name = st.name;
+    const saved = st.counter.saved;
+    st.discarded = true;
+    st.counter.saved = st.counter.changes;
+    ws.noteChange(tab);
+    if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; ws.noteChange(tab); return; }
+    await openSiWeb(bytes, name, ref);
+  } finally {
+    st.autoPaused = paused;
+    siWebReloading.delete(st);
   }
-  // the file is read first: if it can't be, the tab stays as it is
-  const ref = st.ref;
-  const bytes = await readRef(ref);
-  if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
-  const name = st.name;
-  const saved = st.counter.saved;
-  st.discarded = true;
-  st.counter.saved = st.counter.changes;
-  ws.noteChange(tab);
-  if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; ws.noteChange(tab); return; }
-  await openSiWeb(bytes, name, ref);
 }
 
 // ---------------------------------------------------------------- manuscripts linked to their SI (phase 4)
@@ -12288,7 +12334,7 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
   const got = await compileSi(p, {
     contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
     sizeOf: (c) => figures.size(c, siStyleOf(p)),
-    facts: (mols) => chem.siFacts(mols),
+    facts: (mols) => chem.siFacts(siEngineMols(mols, siStyleOf(p))),
     pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPageStandIns(b, most)),
     editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
     cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
@@ -12642,7 +12688,7 @@ function goToIssue(p: IssuePlace): void {
   }
   if (p.kind !== 'drawing') return;
   const deck = deckNow();
-  if (deck && p.slide !== undefined) { closeMasterView(); deck.go(p.slide); }
+  if (deck && p.slide !== undefined) { finishTyping(); closeMasterView(); deck.go(p.slide); }
   // brought into view (zoomed in to it), then picked whole
   if (p.atoms?.length) editor.reveal('atom', p.atoms[0]);
   else if (p.captions?.length) editor.reveal('caption', p.captions[0]);
@@ -20107,6 +20153,8 @@ editor.onScrollPast = (dir) => {
   if (!orientPrefs.slideScroll || !d || d.current?.canvas) return false;
   const i = d.index + dir;
   if (i < 0 || i >= d.slides.length) return false;
+  // (a label or text being typed is kept on its own slide first, as when a slide is picked in the list)
+  finishTyping();
   d.go(i);
   return true;
 };
@@ -20909,8 +20957,11 @@ diagramPane = new DiagramPane({
   editDiagramStructure: (frameId, line) => {
     void (async () => {
       const cur = readDiagramStructures(editor.doc, frameId, editor.fullMeasure());
+      // (leaving the slide or tab while the structure is drawn keeps it, as Done does: it is then not
+      // put in a diagram of the drawing showing, whose frame may have the same id)
+      const here = sameDrawing('The diagram structure', 'changed');
       const got = await energyStructureHooks.edit(cur[String(line)] ?? null, `Structure for item ${line} (Diagram)`);
-      if (!got) return;
+      if (!got || here.left() || !editor.doc.shapes.get(frameId)?.diagram) return;
       const next = { ...cur };
       if (got.atoms.length) next[String(line)] = got;
       else delete next[String(line)];

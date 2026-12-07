@@ -184,6 +184,8 @@ describe('a library entry takes its drawing together with its molfile', () => {
       // (no ions grouped with these structures)
       withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
       saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
+      // (no chiral flags in this drawing)
+      flagOwners: () => new Map(),
     });
     const got = await structuresFor(d, [{ atoms: [1, 2] }, { atoms: [3, 4] }]);
     expect(got.map((g) => g.smiles)).toEqual(['mb1-2', 'mb3-4']);
