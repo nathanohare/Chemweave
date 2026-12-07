@@ -55,12 +55,12 @@ export interface OfficePictureDeps {
 /** How slides are saved for PowerPoint: structures as pictures (PNG and SVG) or ChemDraw objects, the bundled fonts inside. */
 export function pptxOptionsWith(deps: OfficePictureDeps): PptxOptions {
   return {
-    picture: async (d) => {
+    picture: async (d, want) => {
       const pic = recordPicture(d, PPTX_PICTURE_MARGIN, undefined, deps.measure);
       if (!pic) return null;
       const png = await deps.png(d, pic, PPTX_FALLBACK_DPI);
       // (a ChemDraw object keeps an EMF of it, as ChemDraw does, to show until it is opened)
-      return { svg: pictureSvg(pic), png, box: pic.box, ...(deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
+      return { svg: pictureSvg(pic), png, box: pic.box, ...(want?.emf || deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
     },
     svgToPng: deps.svgToPng,
     ...(deps.bakePicture ? { bakePicture: deps.bakePicture } : {}),

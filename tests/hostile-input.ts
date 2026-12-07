@@ -133,7 +133,7 @@ else (async () => { for (const [i, t] of workerData.texts.entries()) {
       results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: m.ms! > budgetMs ? `too slow (${m.ms} ms)` : m.result! };
     });
     w.on('error', (e) => {
-      const msg = String(e?.message ?? e).slice(0, 160);
+      const msg = String((e as Error)?.message ?? e).slice(0, 160);
       if (current >= 0 && results[current].result === 'not run') results[current] = { name: variants[current].name, ms: 0, result: 'crashed the worker: ' + msg };
       why = current >= 0 ? `the worker crashed: ${msg}` : `the reader failed to load: ${msg}`;
       finish();

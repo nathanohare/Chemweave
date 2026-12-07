@@ -3,6 +3,7 @@
 
 import type { BevelKind, Shape } from '../model';
 import { BEVELS } from '../render/shape-fx';
+import { dmlFraction } from './dml-color';
 
 const EMU = 12700;
 const emu = (pt: number) => Math.round(pt * EMU);
@@ -57,7 +58,7 @@ export function readEffects(spPr: Element | null, colour: (el: Element | null) =
   const refl = kid(fx, 'reflection');
   if (refl) {
     const blur = num(refl, 'blurRad', 0) / EMU;
-    out.reflection = { size: num(refl, 'endPos', 100000) / 100000, opacity: num(refl, 'stA', 100000) / 100000, dist: num(refl, 'dist', 0) / EMU, ...(blur ? { blur } : {}) };
+    out.reflection = { size: dmlFraction(refl.getAttribute('endPos'), 1), opacity: dmlFraction(refl.getAttribute('stA'), 1), dist: num(refl, 'dist', 0) / EMU, ...(blur ? { blur } : {}) };
   }
   const top = kid(kid(spPr, 'sp3d'), 'bevelT');
   if (top) {
