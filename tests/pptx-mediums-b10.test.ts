@@ -20,7 +20,7 @@ import { groupPictures } from '../src/io/docx-read';
 import { listInfo } from '../src/text/paragraphs';
 import { Workbook } from '../src/sheet/workbook';
 import { chartFromRange, chartData } from '../src/sheet/chart';
-import { chartXml } from '../src/io/xlsx-chart';
+import { chartXml, REL_CHART } from '../src/io/xlsx-chart';
 import { layoutTable } from '../src/table';
 import { arialWidth } from '../src/text-metrics';
 
@@ -177,7 +177,7 @@ describe('a chart on a slide with its own color map (coordination issue 581)', (
   }
   /** The deck with its chart's relationship id the frame names. */
   function deck(o: { after?: string; masterMap?: string; own?: Record<string, string>; tree?: string } = {}): Uint8Array {
-    const bytes = powerPointDeck([{ tree: (o.tree ?? '') + frame, after: o.after, rels: [{ type: REL.chart, target: '../charts/chart1.xml' }] }], { 'ppt/charts/chart1.xml': chartPart(o.own) }, { masterClrMap: o.masterMap });
+    const bytes = powerPointDeck([{ tree: (o.tree ?? '') + frame, after: o.after, rels: [{ type: REL_CHART, target: '../charts/chart1.xml' }] }], { 'ppt/charts/chart1.xml': chartPart(o.own) }, { masterClrMap: o.masterMap });
     const files = unzipSync(bytes);
     const rels = strFromU8(files['ppt/slides/_rels/slide1.xml.rels']).replace(/Id="rId\d+"( [^>]*chart1\.xml)/, 'Id="rIdChart"$1');
     files['ppt/slides/_rels/slide1.xml.rels'] = new Uint8Array(strToU8(rels));
