@@ -317,11 +317,14 @@ export class TextEditing {
     this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line');
     if (this.t === before) return;
     // the new line carries on the paragraph (or list item) above after Shift+Enter, and not after Enter
+    // (the paragraph the new line splits: under tracked changes the deleted selection stays, and the
+    // line goes in after it, so that is the paragraph where the selection ends, not where it starts)
     const next = paraAt(this.text, this.focus);
+    const split = this.t.paras[next - 1] ?? ps;
     const carry = soft && line;
-    if ((soft && ps.list) || !!this.t.paras[next]?.soft !== carry) {
+    if ((soft && split.list) || !!this.t.paras[next]?.soft !== carry) {
       const paras = this.t.paras.slice();
-      paras[next] = cleanPara({ ...paras[next], cont: soft && ps.list ? true : paras[next]?.cont, soft: carry || undefined });
+      paras[next] = cleanPara({ ...paras[next], cont: soft && split.list ? true : paras[next]?.cont, soft: carry || undefined });
       this.t = { ...this.t, paras };
       this.lay = null;
       this.onChange('text');

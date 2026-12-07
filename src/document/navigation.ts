@@ -89,7 +89,8 @@ export function moveHeading(t: DocText, from: number, to: number): { t: DocText;
     if (breaks[p]) return breaks[p];
     const b = body(p);
     const look = b.length ? rt.styleOf(b[b.length - 1]) : {};
-    const { obj: _o, rev: _r, fmt: _f, cmt: _c, link: _l, ...plain } = look;
+    // (the look only: not a figure, tracked change, comment, link or inline content control of the text it follows)
+    const { obj: _o, rev: _r, fmt: _f, cmt: _c, link: _l, cc: _cc, field: _fi, cite: _ci, ...plain } = look;
     return { ...plain, text: '\n' };
   };
   const order: number[] = [];

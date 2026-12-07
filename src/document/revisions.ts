@@ -327,10 +327,14 @@ const lookOf = (s: rt.RunStyle): rt.RunStyle => {
   return rt.cleanStyle(rest);
 };
 
-/** Restore a run's old look from a formatting change while keeping its marks and proofing attributes. */
+/**
+ * A run's old look from a formatting change, keeping its marks (changes, comments, links, figures,
+ * controls, fields, citations). Language and proofing are part of the look the change recorded, so
+ * they go back to what they were, and away when the text had none.
+ */
 const revertFmt = (r: TextRun, old: rt.RunStyle): TextRun => {
   const marks: rt.RunStyle = { rev: r.rev, cmt: r.cmt, link: r.link, obj: r.obj, cc: r.cc, field: r.field, cite: r.cite };
-  return { ...rt.cleanStyle({ lang: r.lang, noProof: r.noProof, ...old, ...marks }), text: r.text } as TextRun;
+  return { ...rt.cleanStyle({ ...lookOf(old), ...marks }), text: r.text } as TextRun;
 };
 
 export function fmtText(f: FormatChange): string {

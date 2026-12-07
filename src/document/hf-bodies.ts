@@ -110,7 +110,8 @@ export function insertInZone(body: HfBody, zone: number, run: TextRun): HfBody {
   const tabs = [...text.slice(0, end)].filter((c) => c === '\t').length;
   if (tabs < zone) {
     const look = runs.length ? rt.styleOf(runs[runs.length - 1]) : {};
-    const { obj: _o, rev: _r, fmt: _f, cmt: _c, link: _l, ...plain } = look;
+    // (the look only: not a figure, tracked change, comment, link or inline content control of the text it follows)
+    const { obj: _o, rev: _r, fmt: _f, cmt: _c, link: _l, cc: _cc, field: _fi, cite: _ci, ...plain } = look;
     runs = [...rt.sliceRuns(runs, 0, end), { ...plain, text: '\t'.repeat(zone - tabs) }, ...rt.sliceRuns(runs, end, text.length)];
     text = rt.plainText(runs);
   }

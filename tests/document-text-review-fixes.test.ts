@@ -6,13 +6,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { DocFile } from '../src/document/doc-file';
 import { DocLayouter } from '../src/document/doc-layout';
 import { recordPages } from '../src/document/doc-paint';
-import { newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
+import { compoundSeqs, fieldTexts, newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { allowedEdit } from '../src/document/protect';
 import { decide, decideFormatting, revText, setReviewAuthor, showChanges, trackedReplace } from '../src/document/revisions';
 import { compareDocuments } from '../src/document/compare';
 import { moveHeading, searchDocument } from '../src/document/navigation';
 import { fieldOrder } from '../src/document/references';
-import { hfObjectIds } from '../src/document/hf-bodies';
+import { hfObjectIds, insertInZone } from '../src/document/hf-bodies';
 import { parseFieldInstr } from '../src/document/fields';
 import { layoutMath, mathSvg, parseMath } from '../src/document/math';
 import { checkedOwn } from '../src/document/own-clip';
@@ -21,14 +21,14 @@ import { grammarIssues } from '../src/text/grammar';
 import { TextEditing } from '../src/text/editing';
 import { chargeDigitEdits, chargeNote } from '../src/text/charge-digits';
 import { editParas, listMarkers } from '../src/text/paragraphs';
-import { runsFromChemDraw, textSum } from '../src/text/chemdraw-text';
+import { runsForChemDraw, runsFromChemDraw, textSum } from '../src/text/chemdraw-text';
 import { ownCopy } from '../src/text/own-copy';
 import { runsHtml } from '../src/text/html';
 import { withFx } from '../src/text/fx';
 import { borderXml } from '../src/io/docx-table-styles';
 import { VectorContext } from '../src/render/vector';
 import * as rt from '../src/richtext';
-import type { TextRun } from '../src/model';
+import type { ParaStyle, TextRun } from '../src/model';
 
 const measure = (s: string, size: number) => s.length * size * 0.5;
 
@@ -90,6 +90,17 @@ describe('3. right/center/decimal tabs on a wrapped first line', () => {
     const num = l0.pieces.find((g) => g.text.startsWith('100'))!;
     expect(num.x + measure('100', 10)).toBeCloseTo(110, 4);
   });
+  it('keeps text after a widened center tab on a wrapped first line inside the right edge', () => {
+    // measure: 5 pt a character at 10 pt. Center stop at 110, room 120. Line 0 is "A", tab,
+    // "BBBBBBBB" (40 pt); centered on 110 it would run to 130, so it ends at the edge, 120.
+    const text = 'A\tBBBBBBBB CCCCCCCCCCCCCCCCCCCC';
+    const lay = layoutText({ runs: [{ text }], paras: [{ tabs: [{ pos: 110, kind: 'center' }] }], justify: 'left', wrap: 120 }, 10, measure);
+    expect(lay.lines.length).toBeGreaterThan(1);
+    const l0 = lay.lines[0];
+    const bs = l0.pieces.find((g) => g.text.startsWith('B'))!;
+    expect(bs.x + measure('BBBBBBBB', 10)).toBeCloseTo(120, 4);
+    expect(l0.width).toBeLessThanOrEqual(120 + 1e-6);
+  });
 });
 
 describe('4. grammar fixes with astral (surrogate-pair) letters', () => {
@@ -124,16 +135,30 @@ describe('5. header/footer layout advances y by paragraph spaceAfter', () => {
 });
 
 describe('6. TextEditing.enter with tracked selection spanning a newline', () => {
-  it('applies soft and cont to the newly inserted paragraph rather than the deleted one', () => {
-    const ed = new TextEditing({ runs: [{ text: 'First\nSecond' }], paras: [{ list: 'bullet' }, {}] }, {}, measure, 10);
+  // Tracked: the selection "st\nSec" stays (marked deleted) and the new line goes in after it, in the
+  // paragraph where the selection ends. That paragraph, not the one where it starts, decides whether
+  // Shift+Enter carries on a list item.
+  const shiftEnter = (paras: ParaStyle[]) => {
+    const ed = new TextEditing({ runs: [{ text: 'First\nSecond' }], paras }, {}, measure, 10);
     ed.track = () => ({ author: 'Researcher', date: '2026-01-01T00:00:00Z' });
     ed.select(3, 9);
     ed.enter(true, true);
+    return ed;
+  };
+  it('applies soft and cont to the newly inserted paragraph rather than the deleted one', () => {
+    const ed = shiftEnter([{}, { list: 'bullet' }]);
+    expect(ed.text).toBe('First\nSec\nond');
+    expect(ed.t.paras[1]).toEqual({ list: 'bullet' });
+    expect(ed.t.paras[2].soft).toBe(true);
+    expect(ed.t.paras[2].list).toBe('bullet');
+    expect(ed.t.paras[2].cont).toBe(true);
+  });
+  it('does not carry a list item on when only the paragraph where the selection starts is in a list', () => {
+    const ed = shiftEnter([{ list: 'bullet' }, {}]);
     expect(ed.text).toBe('First\nSec\nond');
     expect(ed.t.paras[1].soft).toBeUndefined();
-    expect(ed.t.paras[1].cont).toBeUndefined();
     expect(ed.t.paras[2].soft).toBe(true);
-    expect(ed.t.paras[2].cont).toBe(true);
+    expect(ed.t.paras[2].list).toBeUndefined();
   });
 });
 
@@ -153,7 +178,7 @@ describe('8. moveHeading strips revision, comment and link marks from a synthesi
       ...newDocument(),
       runs: [
         { text: 'H1\n' },
-        { text: 'H2 ', rev: 'del|Researcher|2026-01-01T00:00:00Z', fmt: 'Researcher|2026-01-01T00:00:00Z|{}', cmt: '1', link: 'https://example.org' },
+        { text: 'H2 ', rev: 'del|Researcher|2026-01-01T00:00:00Z', fmt: 'Researcher|2026-01-01T00:00:00Z|{}', cmt: '1', link: 'https://example.org', cc: 'cc1' },
       ],
       paras: [{ style: 'Heading1' }, { style: 'Heading1' }],
     };
@@ -163,6 +188,17 @@ describe('8. moveHeading strips revision, comment and link marks from a synthesi
     expect(nl.fmt).toBeUndefined();
     expect(nl.cmt).toBeUndefined();
     expect(nl.link).toBeUndefined();
+    expect(nl.cc).toBeUndefined();
+  });
+  it('does not copy a figure, comment or content control onto the tabs added before a header picture', () => {
+    const body = { runs: [{ text: 'Left', cmt: '1', cc: 'cc1' }, { text: '\uFFFC', obj: 5, rev: 'ins|Researcher|2026-01-01T00:00:00Z' }] };
+    const out = insertInZone(body, 2, { text: '\uFFFC', obj: 6 });
+    const tabs = out.runs.find((r) => r.text.includes('\t'))!;
+    expect(tabs.text).toBe('\t\t');
+    expect(tabs.obj).toBeUndefined();
+    expect(tabs.rev).toBeUndefined();
+    expect(out.runs.filter((r) => r.obj === 5)).toHaveLength(1);
+    expect(out.runs.filter((r) => r.obj === 6)).toHaveLength(1);
   });
 });
 
@@ -198,6 +234,10 @@ describe('10. Raise Charge Digits on organic ions, D/T and plain words', () => {
     expect(chargeDigitEdits('T2+', () => false)).toEqual([]);
     expect(chargeDigitEdits('Carbon14-', () => false)).toEqual([]);
     expect(chargeNote.text).toBe('');
+    // Buckminsterfullerene's anion C60− (Kroto et al., Nature 1985, 318, 162; IUPAC Red Book 2005,
+    // IR-3.4.3): sixty carbons and a charge of 1−, left as typed with the reason said, as C78+ is
+    expect(chargeDigitEdits('C60-', () => false)).toEqual([]);
+    expect(chargeNote.text).toContain('C60-');
     expect(chargeDigitEdits('SO42-', () => false).map((e) => e.start)).toEqual([3, 4]);
     expect(chargeDigitEdits('C22-', () => false).map((e) => e.start)).toEqual([2, 3]);
   });
@@ -260,6 +300,15 @@ describe('14. cyclic object references do not overflow the stack', () => {
     const doc: DocText = { ...newDocument(), runs: [{ text: 'Body' }], paras: [{}], objects: { 2: cyclicTable } };
     expect(() => searchDocument(doc, 'hit')).not.toThrow();
   });
+  it('rejects a chain of notes nested too deep whichever end of it comes first', () => {
+    // note k holds note k - 1 (ids listed from the innermost): 40 deep, past the limit of 32
+    const deep: Record<number, DocObject> = { 1: { kind: 'note', runs: [{ text: 'end' }] } };
+    for (let k = 2; k <= 40; k++) deep[k] = { kind: 'note', runs: [{ text: '\uFFFC', obj: k - 1 }] };
+    expect(checkedOwn({ runs: [{ text: '\uFFFC', obj: 40 }], paras: [{}], objects: deep })).toBeNull();
+    const shallow: Record<number, DocObject> = { 1: { kind: 'note', runs: [{ text: 'end' }] } };
+    for (let k = 2; k <= 10; k++) shallow[k] = { kind: 'note', runs: [{ text: '\uFFFC', obj: k - 1 }] };
+    expect(checkedOwn({ runs: [{ text: '\uFFFC', obj: 10 }], paras: [{}], objects: shallow })).not.toBeNull();
+  });
 });
 
 describe('15. math tokenizer runs in linear time without slicing per backslash', () => {
@@ -297,6 +346,16 @@ describe('16. CDXML text tag validates link schemes, paras and lineSpacing', () 
     expect(good.lineSpacing).toBe(1.5);
     expect(runsHtml([{ text: 'x', link: 'javascript:alert(1)' }])).not.toContain('href=');
   });
+  it('keeps each valid paragraph, with its bookmarks and index entries, through a CDXML round trip', () => {
+    const { runs, tag } = runsForChemDraw({
+      runs: [{ text: 'Intro\nMethods\nResults' }],
+      paras: [{ align: 'center', marks: ['Intro'], xe: [{ main: 'ethanol' }] }, { align: 'bogus' as never }, { spaceAfter: 6, ta: [{ short: 'Example v. Sample', cat: 1 }] }],
+    });
+    const back = runsFromChemDraw(runs, JSON.parse(JSON.stringify(tag)));
+    expect(back.paras?.[0]).toEqual({ align: 'center', marks: ['Intro'], xe: [{ main: 'ethanol' }] });
+    expect(back.paras?.[1]).toEqual({});
+    expect(back.paras?.[2]).toEqual({ spaceAfter: 6, ta: [{ short: 'Example v. Sample', cat: 1 }] });
+  });
 });
 
 describe('17. clipboard border.color is validated as hex6 and sanitized on DOCX export', () => {
@@ -306,6 +365,8 @@ describe('17. clipboard border.color is validated as hex6 and sanitized on DOCX 
     const xml = borderXml('top', { style: 'single', w: 1, color: '" /><x/>' });
     expect(xml).toContain('w:color="000000"');
     expect(xml).not.toContain('<x/>');
+    // (#RRGGBBAA: the color, without its opacity)
+    expect(borderXml('top', { style: 'single', w: 1, color: '#1b7f79ff' })).toContain('w:color="1B7F79"');
   });
 });
 
@@ -337,23 +398,33 @@ describe('18. equations and fields inside text boxes lay out and paint', () => {
 });
 
 describe('19. rejecting a formatting change or Original view keeps run metadata', () => {
-  it('preserves cc, field, cite, lang and noProof while restoring the old visual formatting', () => {
+  it('preserves cc, field and cite while restoring the old visual formatting', () => {
     const run: TextRun = {
       text: 'data',
       bold: true,
       cc: 'cc1',
       field: 'f1',
       cite: 'c1',
-      lang: 'en-GB',
-      noProof: true,
       fmt: 'Researcher|2026-01-01T00:00:00Z|{}',
     };
     const rejected = decideFormatting([run], false)[0];
     expect(rejected.bold).toBeUndefined();
-    expect(rejected).toMatchObject({ cc: 'cc1', field: 'f1', cite: 'c1', lang: 'en-GB', noProof: true });
+    expect(rejected).toMatchObject({ cc: 'cc1', field: 'f1', cite: 'c1' });
     const orig = showChanges([run], { mode: 'original' })[0];
     expect(orig.bold).toBeUndefined();
-    expect(orig).toMatchObject({ cc: 'cc1', field: 'f1', cite: 'c1', lang: 'en-GB', noProof: true });
+    expect(orig).toMatchObject({ cc: 'cc1', field: 'f1', cite: 'c1' });
+  });
+  it('puts language and proofing back as they were before a tracked language change', () => {
+    // the text had no language of its own and was proofed; the tracked change set German and no proofing
+    const added: TextRun = { text: 'Daten', lang: 'de-DE', noProof: true, cc: 'cc1', fmt: 'Researcher|2026-01-01T00:00:00Z|{}' };
+    for (const r of [decideFormatting([added], false)[0], showChanges([added], { mode: 'original' })[0]]) {
+      expect(r.lang).toBeUndefined();
+      expect(r.noProof).toBeUndefined();
+      expect(r.cc).toBe('cc1');
+    }
+    // the text was British English and not proofed; the tracked change made it German
+    const changed: TextRun = { text: 'data', lang: 'de-DE', fmt: 'Researcher|2026-01-01T00:00:00Z|{"lang":"en-GB","noProof":true}' };
+    expect(decideFormatting([changed], false)[0]).toMatchObject({ lang: 'en-GB', noProof: true });
   });
 });
 
@@ -394,5 +465,29 @@ describe('23. grammar a/an check recognizes vowel-sound Greek letters and Å', (
     const issues = grammarIssues('a α-amino acid');
     expect(issues).toHaveLength(1);
     expect(issues[0].fix).toBe('an');
+  });
+});
+
+describe('24. captions and compound numbers in text boxes and footnotes are numbered in their place', () => {
+  it('counts a Figure caption in a text box between the ones before and after it in the text', () => {
+    const t: DocText = {
+      ...newDocument(),
+      runs: [{ text: 'Figure ' }, objectRun(1, {}), { text: '\n' }, objectRun(2, {}), { text: '\nFigure ' }, objectRun(3, {}), { text: ' see note' }, objectRun(5, {})],
+      paras: [{}, {}, {}],
+      objects: {
+        1: { kind: 'seq', name: 'Figure' },
+        2: { kind: 'textbox', runs: [{ text: 'Figure ' }, objectRun(4, {})], w: 100, h: 40, float: { wrap: 'square', x: 0, y: 0 } },
+        3: { kind: 'seq', name: 'Figure' },
+        4: { kind: 'seq', name: 'Figure' },
+        5: { kind: 'note', runs: [{ text: 'Compound ' }, objectRun(6, {})] },
+        6: { kind: 'seq', name: 'Compound' },
+      },
+    };
+    const shown = fieldTexts(t);
+    expect(shown.get(1)).toBe('1');
+    expect(shown.get(4)).toBe('2');
+    expect(shown.get(3)).toBe('3');
+    expect(shown.get(6)).toBe('1');
+    expect(compoundSeqs(t)).toEqual([6]);
   });
 });

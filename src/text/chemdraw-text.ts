@@ -130,7 +130,10 @@ export function parseTextTag(value: string | null): TextTag | null {
 export function runsFromChemDraw(runs: TextRun[], tag: TextTag | null): { runs: TextRun[]; paras?: ParaStyle[]; lineSpacing?: number } {
   if (!tag || textSum(plainText(runs)) !== tag.sum) return { runs };
   let text = plainText(runs);
-  const rawParas = Array.isArray(tag.paras) ? ownCopy({ runs: [], paras: tag.paras }, 'html')?.paras : undefined;
+  // (each paragraph's settings checked on their own, as a copy of this program's own text: one that
+  // doesn't read is left plain, the others kept, bookmarks and index entries with them; Word's and
+  // PowerPoint's own properties and section breaks are never taken from a file's tag)
+  const rawParas = Array.isArray(tag.paras) ? tag.paras.slice(0, paraCount(text)).map((p) => ownCopy({ runs: [], paras: [p] }, 'own')?.paras[0] ?? {}) : undefined;
   const paras = fitParas(rawParas, paraCount(text));
   const markers = listMarkers(paras);
   let out = runs;

@@ -61,7 +61,6 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
       const symbols = formula.match(/[A-Z][a-z]?/g) ?? [];
       if (!symbols.length || symbols.some((x) => elementNumber(x) === undefined && !/^(Me|Et|Pr|Bu|Ph|Ac|Bn|Bz|Ts|Ms|Tf|Cp|Py)$/.test(x))) continue;
       if (digits.length >= 2) {
-        if (digits[digits.length - 1] === '0') continue;
         // carbon clusters/fullerenes (C78+, C84+) and C/H/D/T organic ions (C12H25+, C6H13+)
         // commonly have multi-digit counts; only acetylide C22- is raised automatically
         if (symbols.every((x) => x === 'C' || x === 'H' || x === 'D' || x === 'T') && !(formula === 'C' && digits === '22' && m[2] !== '+')) {

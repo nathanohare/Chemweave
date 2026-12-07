@@ -753,7 +753,24 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       if (hasTabs && (li > 0 || pLines.length > 1 || pl.cut.left)) {
         let tabEnd = pl.end;
         if (li < pLines.length - 1) while (tabEnd > pl.start && pText[tabEnd - 1] === ' ') tabEnd--;
-        pl.width += fitTabs(pl.start, tabEnd, (li === 0 ? left + (ps.list ? 0 : firstLine) : left) + pl.cut.left, li === 0 && !ps.list && firstLine < 0 ? left + pl.cut.left : null);
+        const grew = fitTabs(pl.start, tabEnd, (li === 0 ? left + (ps.list ? 0 : firstLine) : left) + pl.cut.left, li === 0 && !ps.list && firstLine < 0 ? left + pl.cut.left : null);
+        pl.width += grew;
+        // (the line was broken with its tabs as wide as they were for the whole paragraph: a center or
+        // right tab widened now, for the text of this line alone, gives back what would run past the
+        // right edge, so the text after it ends at the edge and not past it)
+        const over = pl.width - ((li ? room : room - firstLine) - pl.cut.left - pl.cut.right);
+        if (grew > 0 && over > 1e-6) {
+          let give = Math.min(grew, over);
+          for (let i = pSegs.length - 1; i >= 0 && give > 0; i--) {
+            const s = pSegs[i];
+            const s0 = s.start - paraStart;
+            if (!s.tab || s0 < pl.start || s0 >= tabEnd || !s.w) continue;
+            const g = Math.min(give, s.w);
+            s.w -= g;
+            pl.width -= g;
+            give -= g;
+          }
+        }
       }
       const pieces: Glyphs[] = [];
       let x = 0;

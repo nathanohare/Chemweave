@@ -182,27 +182,28 @@ const MAX_NEST = 32;
 
 /** Reject cyclic or overly deep object references (a self-referencing note or table). */
 function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
-  const state = new Map<number, 1 | 2>();
-  const visit = (id: number, depth: number): boolean => {
-    if (depth > MAX_NEST) return true;
-    const s = state.get(id);
-    if (s === 1) return true;
-    if (s === 2) return false;
-    state.set(id, 1);
-    const o = objects[id];
+  // (each object's height, the most objects nested inside it, kept once worked out: so a deep chain
+  // is caught whichever of its objects is visited first, and each object is walked once)
+  const height = new Map<number, number>();
+  const open = new Set<number>();
+  // (`depth`, how far down from where the walk started: past the limit the walk stops, nested too deep)
+  const visit = (id: number, depth: number): number => {
+    const known = height.get(id);
+    if (known !== undefined) return known;
+    if (open.has(id) || depth > MAX_NEST) return Infinity;
+    open.add(id);
+    let h = 0;
     const check = (rs: TextRun[]) => {
-      for (const r of rs) if (r.obj !== undefined && Object.hasOwn(objects, r.obj) && visit(r.obj, depth + 1)) return true;
-      return false;
+      for (const r of rs) if (h <= MAX_NEST && r.obj !== undefined && Object.hasOwn(objects, r.obj)) h = Math.max(h, visit(r.obj, depth + 1) + 1);
     };
-    if (o?.kind === 'table') {
-      for (const row of o.table.rows) for (const c of row) if (check(c.runs)) return true;
-    } else if (o?.kind === 'note' || o?.kind === 'textbox') {
-      if (check(o.runs)) return true;
-    }
-    state.set(id, 2);
-    return false;
+    const o = objects[id];
+    if (o?.kind === 'table') for (const row of o.table.rows) for (const c of row) check(c.runs);
+    else if (o?.kind === 'note' || o?.kind === 'textbox') check(o.runs);
+    open.delete(id);
+    height.set(id, h);
+    return h;
   };
-  for (const k of Object.keys(objects)) if (visit(Number(k), 0)) return true;
+  for (const k of Object.keys(objects)) if (visit(Number(k), 0) > MAX_NEST) return true;
   return false;
 }
 
