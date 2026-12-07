@@ -80,10 +80,12 @@ const lastAt = (text: string, key: string, re: RegExp): RegExpExecArray | null =
  * The final energies Gaussian prints for methods beyond SCF, as its output writes them (Gaussian 16
  * User's Reference, and Foresman and Frisch, "Exploring Chemistry with Electronic Structure
  * Methods", 3rd ed., 2015): the route keyword that asks for it, its name, and the line holding it.
- * Fortran D exponents (-0.11531345437D+03) are read as E. Checked in this order, so a CCSD(T) job's
- * MP2 step is not taken for its answer.
+ * Fortran D exponents (-0.11531345437D+03) are read as E, in either case, and a number Fortran
+ * writes with no digit before its point (-.95E-01) is read too. Checked in this order, so a CCSD(T)
+ * job's MP2 step is not taken for its answer.
  */
-const E = '(-?\\d+\\.\\d+(?:[DE][+-]?\\d+)?)';
+const NUM = '-?(?:\\d+\\.\\d+|\\.\\d+)(?:[DdEe][+-]?\\d+)?';
+const E = `(${NUM})`;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
 const line = (key: string) => new RegExp(`${escapeRe(key)}\\s*${E}`);
 // (a method with options: ccsd(t,full), CCSD(T,FC), ccsd=(t,maxcyc=100), ccsd=t, qcisd(t,full),
@@ -106,7 +108,7 @@ const POST_SCF: { route: RegExp; name: string; key: string; re: RegExp }[] = [
   { route: /\b[ru]?o?mp2\b/i, name: 'MP2', key: 'EUMP2 =', re: line('EUMP2 =') },
   // a double hybrid's SCF energy leaves out its MP2-like part: "E2(B2PLYP) = … E(B2PLYP) = …"
   // (also with R, U or RO in front: RB2PLYP, UB2PLYP, ROB2PLYP)
-  { route: /\b(?:r|u|ro)?(b2plyp|mpw2plyp|b2gpplyp|dsdpbep86|pbe0dh|pbeqidh)/i, name: 'double hybrid', key: 'E2(', re: new RegExp(`E2\\([^)]*\\)\\s*=\\s*-?\\d+\\.\\d+(?:[DE][+-]?\\d+)?\\s+E\\([^)]*\\)\\s*=\\s*${E}`) },
+  { route: /\b(?:r|u|ro)?(b2plyp|mpw2plyp|b2gpplyp|dsdpbep86|pbe0dh|pbeqidh)/i, name: 'double hybrid', key: 'E2(', re: new RegExp(`E2\\([^)]*\\)\\s*=\\s*${NUM}\\s+E\\([^)]*\\)\\s*=\\s*${E}`) },
 ];
 /**
  * Methods whose energy is not the SCF energy and which are not read here (CISD, Brueckner doubles,
@@ -179,7 +181,7 @@ function excitedTheory(theory: string, excited: string): string {
   return /^HF\//.test(theory) ? theory.replace(/^HF/, 'CIS') : theory;
 }
 const EXCITED_KEY = 'Total Energy, E(';
-const EXCITED_RE = /Total Energy, E\([^)]*\)\s*=\s*(-?\d+\.\d+(?:[DE][+-]?\d+)?)/;
+const EXCITED_RE = new RegExp(`Total Energy, E\\([^)]*\\)\\s*=\\s*${E}`);
 
 /**
  * A route's words, split at spaces and optionally commas outside brackets.
@@ -341,7 +343,7 @@ const article = (name: string) => (/^[AEFHILMNORSX]/.test(name) ? 'an' : 'a');
 /** One Gaussian job (a whole log, or one --Link1-- job of it). */
 function readGaussianJob(text: string, name: string): QmResult {
   // (with the exponent a semiempirical job prints its small energies with: "E(RPM6) = -0.95E-01")
-  let scf = fortran(lastAt(text, 'SCF Done:', /SCF Done:\s+E\([^)]*\)\s*=\s*(-?\d+\.\d+(?:[DE][+-]?\d+)?)/));
+  let scf = fortran(lastAt(text, 'SCF Done:', new RegExp(`SCF Done:\\s+E\\([^)]*\\)\\s*=\\s*${E}`)));
   let free = fortran(lastAt(text, 'Sum of electronic and thermal Free Energies=', line('Sum of electronic and thermal Free Energies=')));
   let enthalpy = fortran(lastAt(text, 'Sum of electronic and thermal Enthalpies=', line('Sum of electronic and thermal Enthalpies=')));
   // Keep the boundary before a wrapped excited-state keyword. Other wraps can split a
@@ -579,9 +581,9 @@ function readOrca(text: string, name: string): QmResult {
 /** One ORCA job, at the level of theory given. */
 function readOrcaJob(text: string, name: string, theory: string): QmResult {
   // (an exponent read too, as in the Gaussian lines)
-  const scf = fortran(last(text, /FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+(?:[DE][+-]?\d+)?)/));
-  const free = fortran(last(text, /Final Gibbs free energy\s+\.\.\.\s+(-?\d+\.\d+(?:[DE][+-]?\d+)?)/));
-  const enthalpy = fortran(last(text, /Total Enthalpy\s+\.\.\.\s+(-?\d+\.\d+(?:[DE][+-]?\d+)?)/));
+  const scf = fortran(last(text, new RegExp(`FINAL SINGLE POINT ENERGY\\s+${E}`)));
+  const free = fortran(last(text, new RegExp(`Final Gibbs free energy\\s+\\.\\.\\.\\s+${E}`)));
+  const enthalpy = fortran(last(text, new RegExp(`Total Enthalpy\\s+\\.\\.\\.\\s+${E}`)));
   const fAt = text.lastIndexOf('VIBRATIONAL FREQUENCIES');
   const imaginary = fAt < 0 ? null : (text.slice(fAt, text.indexOf('NORMAL MODES', fAt) > 0 ? text.indexOf('NORMAL MODES', fAt) : undefined).match(/\*\*\*imaginary mode\*\*\*/g) ?? []).length;
   return { program: 'ORCA', name, scf, enthalpy, free, imaginary, theory, atoms: orcaGeometry(text), unfinished: !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000)) };

@@ -134,6 +134,7 @@ const WARN = {
   cellMarks: 'Index entries and marked citations inside table cells were left out.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
+  cmtMoved: 'Comments on an empty paragraph were kept on the text next to it.',
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
@@ -245,7 +246,7 @@ interface WStyle { id: string; type: string; name: string; basedOn?: string; nex
 /** A list level: its number format and text, its indents, its start value and the level after which it starts again (lvlRestart, 1-based; 0 never). */
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** The number's own bold and italic (w:lvl/w:rPr). */ r?: { bold?: boolean; italic?: boolean } }
 interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
-interface Ctx { base: RProps; pieces: Piece[]; cell: boolean }
+interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number }[] }
 interface Field { instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
@@ -1730,7 +1731,9 @@ class DocxReader {
     if (this.capture) this.capture.paras.push([]);
     const inToc = this.fields.some((f) => f.toc) || !!this.capture;
     this.displayMath = false;
+    if (this.cmtNext.length) { ctx.pend = this.cmtNext.map((id) => ({ id, piece: ctx.pieces[0], at: 0 })); this.cmtNext = []; }
     this.inline(kids(el), ctx);
+    this.cmtSettle(ctx);
     // the contents' own lines (and the paragraph its field ends in): left out
     const sectionBreak = () => { if (sect) this.breakNext = this.sectionAfter(sect); };
     // a page break that ends the paragraph, with only its mark after it: Word (2013 on) keeps the
@@ -2011,23 +2014,80 @@ class DocxReader {
     this.warn('cmtWhole');
   }
 
-  /** A comment's mark in the text: one with no range of its own goes on the character before it. */
+  /**
+   * A comment's mark in the text (Word's commentReference). One whose range held no text, Word's
+   * comment on a point, goes on the character before the point; with none before it in the
+   * paragraph's line (at its start, after a line or page break, in an empty paragraph), it waits
+   * for the paragraph's end and goes on the character after it there (cmtSettle).
+   */
   private cmtPoint(el: Element, ctx: Ctx): void {
     const id = Number(this.a(el, 'id'));
-    // (a comment whose range held no text, Word's comment on a point, is marked here too)
     if (!Number.isInteger(id) || id < 0 || this.cmtCarried.has(id)) return;
     this.cmtMet.add(id);
-    this.cmtCarried.add(id);
     // (in a table cell: the comment goes on the whole table)
-    if (ctx.cell) return;
+    if (ctx.cell) { this.cmtCarried.add(id); return; }
     const runs = this.piece(ctx).runs;
     const last = runs[runs.length - 1];
-    if (!last?.text) return;
-    // (the last character, whole: an emoji or other character past U+FFFF is two code units)
-    const n = /[\uDC00-\uDFFF]$/.test(last.text) && /[\uD800-\uDBFF]/.test(last.text.charAt(last.text.length - 2)) ? 2 : 1;
-    const keep = last.text.slice(0, -n);
-    const one = { ...last, text: last.text.slice(-n), cmt: cmtString([...cmtIds(last.cmt), id]) };
-    runs.splice(runs.length - 1, 1, ...(keep ? [{ ...last, text: keep }, one] : [one]));
+    // (a reference inside its own range, before the range's text: that text, still to come, takes
+    // it, so nothing before the reference is marked; cmtSettle checks at the paragraph's end)
+    if (!this.cmtOpen.has(id) && last?.text) {
+      this.cmtOn(runs, runs.length - 1, id, false);
+      return;
+    }
+    (ctx.pend ??= []).push({ id, piece: this.piece(ctx), at: runs.length });
+  }
+
+  /** Mark run `i`'s last character (or its first) with comment `id`, as a point after (before) it. */
+  private cmtOn(runs: TextRun[], i: number, id: number, first: boolean): void {
+    const r = runs[i];
+    // (the character whole: an emoji or other character past U+FFFF is two code units)
+    const t = r.text;
+    const n = first
+      ? (/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(t) ? 2 : 1)
+      : (/[\uDC00-\uDFFF]$/.test(t) && /[\uD800-\uDBFF]/.test(t.charAt(t.length - 2)) ? 2 : 1);
+    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: cmtString([...cmtIds(r.cmt), id]) };
+    const rest = first ? t.slice(n) : t.slice(0, -n);
+    const parts = !rest ? [one] : first ? [one, { ...r, text: rest }] : [{ ...r, text: rest }, one];
+    runs.splice(i, 1, ...parts);
+    this.cmtCarried.add(id);
+    this.cmtSide.set(id, first ? 'before' : 'after');
+  }
+
+  /** Word's comments on a point, kept as a point (on which side of their one marked character it is). */
+  private cmtSide = new Map<number, 'before' | 'after'>();
+  /** Comments on a point in an empty paragraph with no text before it in the file: for the next paragraph's first character. */
+  private cmtNext: number[] = [];
+
+  /**
+   * At a paragraph's end: the comments on a point that had no character before them in their line
+   * go on the first character after the point in the paragraph, else the last one before it (in an
+   * earlier line of it), else the paragraph before's last character, else the next paragraph's
+   * first. Never dropped while there is text to put them on.
+   */
+  private cmtSettle(ctx: Ctx): void {
+    const pend = ctx.pend ?? [];
+    ctx.pend = undefined;
+    for (const { id, piece, at } of pend) {
+      // (marked by its own range's text after all, or a range that goes on into the next paragraph)
+      if (this.cmtCarried.has(id) || this.cmtOpen.has(id)) continue;
+      const p0 = Math.max(0, ctx.pieces.indexOf(piece));
+      let done = false;
+      for (let p = p0; p < ctx.pieces.length && !done; p++) {
+        const runs = ctx.pieces[p].runs;
+        for (let i = p === p0 ? at : 0; i < runs.length; i++) if (runs[i].text) { this.cmtOn(runs, i, id, true); done = true; break; }
+      }
+      for (let p = p0; p >= 0 && !done; p--) {
+        const runs = ctx.pieces[p].runs;
+        for (let i = (p === p0 ? at : runs.length) - 1; i >= 0; i--) if (runs[i].text) { this.cmtOn(runs, i, id, false); done = true; break; }
+      }
+      if (done) continue;
+      // (an empty paragraph: on the text next to it, said in a warning)
+      this.warn('cmtMoved');
+      const prev = this.out[this.out.length - 1]?.runs;
+      const i = prev ? prev.map((r) => !!r.text).lastIndexOf(true) : -1;
+      if (prev && i >= 0) this.cmtOn(prev, i, id, false);
+      else this.cmtNext.push(id);
+    }
   }
 
   /**
@@ -4128,6 +4188,8 @@ class DocxReader {
       const on = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
       comments = {};
       for (const [id, c] of Object.entries(cm.comments)) if (on.has(Number(id))) comments[Number(id)] = c;
+      // (Word's comments on a point: kept as points, to be saved back as points)
+      for (const [id, side] of this.cmtSide) if (comments[id]) comments[id] = { ...comments[id], point: side };
       if (!Object.keys(comments).length) comments = undefined;
     } else for (let i = 0; i < runs.length; i++) if (runs[i].cmt) { const { cmt: _, ...rest } = runs[i]; runs[i] = rest; }
     // compound numbers linked to SI compounds: each by the bookmark round its own field
