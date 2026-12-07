@@ -35,7 +35,7 @@ import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
 import { readRibbons, applyRibbon, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, isMetalAtom, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, isDataFrame, type PageSetup, type PageWalls } from './model';
+import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
@@ -230,7 +230,7 @@ import { installRibbonFlyouts } from './ui/ribbon-flyout';
 import { buildColourGalleries, buildSelectGalleries } from './ui/select-gallery';
 import { TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
 import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
-import { centreEnd, haptoLook } from './chem/hapto';
+import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs } from './chem/electrons';
 import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
@@ -347,7 +347,7 @@ import { StructurePictures } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
-import { starAtoms } from './chem/label-tip';
+import { labelTipBonds, starAtoms } from './chem/label-tip';
 import { structurePlace } from './sheet/layout';
 // sheet and document files' readers and writers load the first time one is opened or saved
 import type { SheetFileDeps } from './io/sheet-files';
@@ -18169,7 +18169,7 @@ function metalMenu(): MenuItem[] {
   if (metal !== null) out.push({ label: 'Add Ligand', items: [...MENU_LIGANDS.map((id) => ({ cmd: `add-ligand:${id}`, label: templateById(id)?.name ?? id })), null, { cmd: 'ligand-library', label: 'More in the Ligand Library…' }] });
   const sel = [...editor.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && !a.multi);
   if (metal !== null && sel.length >= 3) out.push({ cmd: 'hapto-bond' });
-  const hapto = (bid: number) => { const b = doc.bonds.get(bid); return !!b && !!centreEnd(doc, b); };
+  const hapto = (bid: number) => { const b = doc.bonds.get(bid); return !!b && !!haptoEnd(doc, b); };
   if ((contextBond !== null && hapto(contextBond)) || [...editor.sel.atoms].some((id) => (doc.adj.get(id) ?? []).some(hapto))) out.push({ cmd: 'split-hapto' });
   if (editor.haptoCentresPicked(contextBond).length) out.push({ cmd: 'hapto-kekule' });
   if (editor.expandableLabels().length) out.push({ cmd: 'expand-label' }, { cmd: 'expand-label-full' });
@@ -18608,14 +18608,7 @@ function groupTipTarget(e: PointerEvent) {
   // only on the label's letters, so the tooltip goes as soon as the pointer is off them
   const pad = 2 / Math.max(1e-6, renderer.view.scale);
   if (!renderer.atomInfo(d, a).boxes.some((b) => p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad)) return null;
-  // (a bond to a metal is a dative one, which takes none of the label's valence: PPh3 on Pd is
-  // still PPh3, as in-place expansion counts it; a label with no bonds at all is a group on one)
-  const bonds = (d.adj.get(h.id) ?? []).map((bid) => d.bonds.get(bid)!).filter(Boolean);
-  const ext = bonds.filter((b) => !outsideValence(b)).map((b) => {
-    const o = d.atoms.get(b.a1 === h.id ? b.a2 : b.a1);
-    return o && isMetalAtom(o) ? 0 : b.order === 4 ? 1 : b.order;
-  });
-  return { label: a.label, ext: ext.length ? ext : bonds.length ? [0] : [1], x: e.clientX, y: e.clientY };
+  return { label: a.label, ext: labelTipBonds(d, a), x: e.clientX, y: e.clientY };
 }
 // the editor reads the pointer first (its listeners were added first), so its hover is up to date
 renderer.overlay.addEventListener('pointermove', (e) => labelTips.over(groupTipTarget(e)));

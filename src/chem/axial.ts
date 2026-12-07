@@ -123,7 +123,11 @@ const ATOMIC_WEIGHT: Record<number, number> = {
   34: 78.971, 35: 79.904, 50: 118.71, 51: 121.76, 52: 127.60, 53: 126.90,
 };
 
-/** An atom's mass for rule 2: its mass number when given, otherwise its element's atomic weight. */
+/**
+ * An atom's mass for rule 2: its mass number when given, otherwise its element's atomic weight
+ * (for an element not in the list, the mass number of its most common isotope, which then only
+ * tells it from a heavier or lighter isotope of the same element).
+ */
 function massOf(z: number, iso: number): number {
   if (iso) return iso;
   return ATOMIC_WEIGHT[z] ?? mostCommonIsotope(SYMBOLS[z] ?? '')?.[0] ?? 0;

@@ -19,6 +19,8 @@
 //   J. Chem. Inf. Model. 2018, 58, 1755; atomic weight of carbon from IUPAC CIAAW (12.011).
 // - Salicylaldehyde's intramolecular O–H···O=C hydrogen bond closes a six-atom ring of atoms that is
 //   not a ring of bonds: Clayden, Organic Chemistry, 2nd ed., ch. 3 and 21.
+// (the program's newer functions are read off their modules, so this file still loads on the code
+// before these fixes and each test fails there on its own)
 // - BINAP and BINOL are single ligand names (2,2′-bis(diphenylphosphino)-1,1′-binaphthyl and
 //   1,1′-bi-2-naphthol), not formulas: the Ligand Library's own entries.
 
@@ -29,10 +31,12 @@ import { addExplicitHydrogens, removableHydrogens } from '../src/chem/hydrogens'
 import { parsePeptide } from '../src/chem/biopolymer';
 import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
 import { inPlaceSmiles } from '../src/chem/expand';
-import { labelTip } from '../src/chem/label-tip';
+import * as tips from '../src/chem/label-tip';
+const { labelTip } = tips;
 import { atomWarnings } from '../src/chem/warnings';
 import { labelOverValent, tokenize, anyGroupNames, labelSpec } from '../src/chem/labels';
-import { centreFor, haptoTarget, splitHapto } from '../src/chem/hapto';
+import * as hapto from '../src/chem/hapto';
+const { centreFor, haptoTarget, splitHapto } = hapto;
 import { circleRings } from '../src/chem/aromatic';
 import { substituted } from '../src/chem/rgroup';
 import { readMol, rankPair } from '../src/chem/axial';
@@ -62,6 +66,25 @@ describe('Contract Label', () => {
       return [s.id, r.id];
     });
     expect(selectedGroup(rad, ids)).toHaveProperty('error');
+
+    // (a charge the label writes too is counted once; one no atom of the label can take is refused)
+    const twice = new Doc();
+    const [s2, n2] = twice.edit('d', () => {
+      const out = twice.addAtom(0, 0), s = twice.addAtom(15, 0), n = twice.addAtom(30, 0, 7, { label: 'NMe3+', charge: 1 });
+      twice.addBond(out.id, s.id, 1);
+      twice.addBond(s.id, n.id, 1);
+      return [s.id, n.id];
+    });
+    const g2 = selectedGroup(twice, [s2, n2]);
+    expect('smiles' in g2 && g2.smiles).toBe('C[N+](C)(C)C');
+    const ester = new Doc();
+    const [s3, e3] = ester.edit('d', () => {
+      const out = ester.addAtom(0, 0), s = ester.addAtom(15, 0), e = ester.addAtom(30, 0, 6, { label: 'CO2Me', charge: -1 });
+      ester.addBond(out.id, s.id, 1);
+      ester.addBond(s.id, e.id, 1);
+      return [s.id, e.id];
+    });
+    expect(selectedGroup(ester, [s3, e3])).toHaveProperty('error');
   });
 });
 
@@ -141,7 +164,17 @@ describe('Expand Label in place', () => {
 
 describe('label tooltips', () => {
   it('gives PPh3 on a metal its own formula, with no extra hydrogen', () => {
-    expect(labelTip('PPh3', [0])!.formula).toBe('C18H15P');
+    const doc = new Doc();
+    const { p, oac } = doc.edit('d', () => {
+      const pd = doc.addAtom(0, 0, 46);
+      const p = doc.addAtom(15, 0, 15, { label: 'PPh3' }), oac = doc.addAtom(-15, 0, 8, { label: 'OAc' });
+      doc.addBond(pd.id, p.id, 1);
+      doc.addBond(pd.id, oac.id, 1);
+      return { p: doc.atoms.get(p.id)!, oac: doc.atoms.get(oac.id)! };
+    });
+    expect(labelTip('PPh3', tips.labelTipBonds(doc, p))!.formula).toBe('C18H15P');
+    // (an acetate on the metal is one bond, a group: C2H3O2, not acetic acid)
+    expect(labelTip('OAc', tips.labelTipBonds(doc, oac))!.formula).toBe('C2H3O2');
   });
 });
 
@@ -175,6 +208,7 @@ describe('variable attachment points', () => {
       return { ring, point: point.id, bond: bond.id };
     });
     expect(haptoTarget(doc, { x: 0, y: 0 })?.centre?.id).not.toBe(point);
+    expect(hapto.haptoEnd(doc, doc.bonds.get(bond)!)).toBeNull();
     expect(doc.edit('c', () => centreFor(doc, ring)).id).not.toBe(point);
     expect(doc.edit('s', () => splitHapto(doc, bond))).toEqual([]);
     expect(doc.bonds.has(bond)).toBe(true);
@@ -208,8 +242,11 @@ describe('ligand names read as a whole label', () => {
       expect(anyGroupNames({ label: name })).toEqual([]);
       expect(labelSpec(6, name, 0, 0, 1, 1)!.tokens.map((t) => t.text)).toEqual([name]);
     }
-    // (CO2R's R is still a group that stands for anything)
+    // (CO2R's R is still a group that stands for anything, and P(OMe)3 and H8BINAP keep their
+    // brackets and counts, so they draw with subscripts and turn round on a bond to their right)
     expect(anyGroupNames({ label: 'CO2R' })).toEqual(['R']);
+    expect(tokenize('P(OMe)3').length).toBeGreaterThan(1);
+    expect(tokenize('H8BINAP').length).toBeGreaterThan(1);
   });
 });
 

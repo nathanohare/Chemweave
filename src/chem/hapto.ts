@@ -4,7 +4,7 @@
 // MultiAttachment node), and n in ηⁿ is how many atoms that is (IUPAC Red Book IR-10.2.5.1).
 
 import type { Atom, Bond, BondDisplay, Doc } from '../model';
-import { isCentre, isMetalAtom } from '../model';
+import { isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment } from '../geom';
 import { ringsThroughBond } from './aromatic';
 
@@ -47,7 +47,8 @@ export function ringAround(doc: Doc, p: Vec): number[] | null {
     for (const bid of doc.adj.get(a.id) ?? []) {
       if (seen.has(bid)) continue;
       seen.add(bid);
-      for (const ring of ringsThroughBond(doc, bid)) {
+      // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond)
+      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e))) {
         if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
         const pts = ring.map((id) => doc.atoms.get(id)!);
         if (!inside(p, pts)) continue;
@@ -265,6 +266,12 @@ export function centreEnd(doc: Doc, b: Bond): Atom | null {
   return p?.multi ? p : q?.multi ? q : null;
 }
 
+/** The bond's multicentre end when it is a metal's hapto bond: not a variable attachment's bond. */
+export function haptoEnd(doc: Doc, b: Bond): Atom | null {
+  const c = centreEnd(doc, b);
+  return c && !c.variable ? c : null;
+}
+
 /**
  * Turn a hapto bond into one bond to each of its atoms (some draw ferrocene that way), or
  * bonds from a metal to two or more of these atoms into one hapto bond. Call inside an edit.
@@ -272,9 +279,9 @@ export function centreEnd(doc: Doc, b: Bond): Atom | null {
 export function splitHapto(doc: Doc, bondId: number): number[] {
   const b = doc.bonds.get(bondId);
   if (!b) return [];
-  const c = centreEnd(doc, b);
   // (a variable attachment's bond goes to one of its atoms, not to all of them)
-  if (!c || c.variable) return [];
+  const c = haptoEnd(doc, b);
+  if (!c) return [];
   const metal = c.id === b.a1 ? b.a2 : b.a1;
   const out: number[] = [];
   doc.removeBond(bondId);

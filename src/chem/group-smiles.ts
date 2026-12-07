@@ -2,7 +2,8 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { SYMBOLS, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
+import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
@@ -35,7 +36,8 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
       // go where Expand Label puts them: the charge on its first atom, or a negative one on the
       // atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), the mass number on its
       // first atom
-      if (a.charge) {
+      // (not when the label writes its charge too, NMe3+: the label's own atoms carry it already)
+      if (a.charge && !labelCharge(a.label)) {
         const used = lg.atoms.map((_, i) => (i === 0 ? inner : 0));
         for (const b of lg.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
         const hs = (i: number) => lg.atoms[i].hCount ?? implicitHydrogens(lg.atoms[i].z, Math.ceil(used[i] - 1e-6), lg.atoms[i].charge);
@@ -44,6 +46,9 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
         // (a charge given to another of its atoms takes the place of one of that atom's hydrogens)
         if (at !== 0 && m.hCount) m.hCount -= 1;
         m.charge += a.charge;
+        // (a charge no atom of the label can take, CO2Me with a −, can't be written: refused)
+        const max = maxValence(m.z, m.charge);
+        if (max !== undefined && Math.ceil(used[at] - 1e-6) + (m.hCount ?? 0) > max) return null;
       }
       if (a.isotope) g.atoms[base].iso = a.isotope;
     } else {

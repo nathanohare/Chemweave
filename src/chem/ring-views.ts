@@ -715,9 +715,10 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
     if (!a || a.multi || doc.degree(id) < 3) continue;
     for (const bid of doc.adj.get(id) ?? []) {
       // (a chair or boat is a ring of single bonds; each bond is looked round once)
-      if (looked.has(bid) || doc.bonds.get(bid)!.order !== 1) continue;
+      if (looked.has(bid) || doc.bonds.get(bid)!.order !== 1 || outsideValence(doc.bonds.get(bid)!)) continue;
       looked.add(bid);
-      for (const r of ringsThroughBond(doc, bid, 6)) {
+      // (not a ring closed by a hydrogen, dative or ionic bond)
+      for (const r of ringsThroughBond(doc, bid, 6, (e) => !outsideValence(e))) {
         if (r.length !== 6) continue;
         const key = [...r].sort((x, y) => x - y).join(',');
         if (done.has(key)) continue;
@@ -781,8 +782,8 @@ export function shapedRingIn(doc: Doc, atoms: Set<number>): boolean {
   if (onHexGrid(doc, atoms)) return false;
   const done = new Set<string>();
   for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
-    if (doc.bonds.get(bid)!.order !== 1) continue;
-    for (const r of ringsThroughBond(doc, bid, 6)) {
+    if (doc.bonds.get(bid)!.order !== 1 || outsideValence(doc.bonds.get(bid)!)) continue;
+    for (const r of ringsThroughBond(doc, bid, 6, (e) => !outsideValence(e))) {
       const key = [...r].sort((x, y) => x - y).join(',');
       if (r.length !== 6 || done.has(key)) continue;
       done.add(key);

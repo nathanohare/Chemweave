@@ -301,7 +301,8 @@ export function tokenize(label: string): Token[] {
   // (an abbreviation kept out of the list above as it starts like a formula, BINAP, BINOL or
   // SIMes, is one abbreviation when it is the whole label and its letters aren't all elements, as
   // labelGraph reads it: not B, I, N, A, P, drawn backwards and read as an R group; CO2R's R is one)
-  if (label in NICKNAMES && !NICKNAMES[label].includes('*') && out.some((t) => t.kind === 'generic' || t.kind === 'other')) return [{ kind: 'nick', text: label, count: 1, charge: '', at: 0 }];
+  // (only a name of letters alone: P(OMe)3 or H8BINAP keeps its brackets, counts and direction)
+  if (/^[A-Za-z]+$/.test(label) && label in NICKNAMES && !NICKNAMES[label].includes('*') && out.some((t) => t.kind === 'generic' || t.kind === 'other')) return [{ kind: 'nick', text: label, count: 1, charge: '', at: 0 }];
   return out;
 }
 

@@ -4,7 +4,8 @@
 
 import { SYMBOLS, hasImplicitH, implicitHydrogens } from './elements';
 import { hillFormula } from './formula';
-import { isGenericLabel, kekulize, labelGraph, type MiniGraph } from './labels';
+import { atomLabelGraph, isGenericLabel, kekulize, labelDonates, labelGraph, type MiniGraph } from './labels';
+import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmiles } from './group-smiles';
 import { ligandByAbbr } from './ligands';
 
@@ -111,4 +112,19 @@ export function starAtoms(smiles: string): number[] {
     i++;
   }
   return out;
+}
+
+/**
+ * The orders of a label's bonds for its tooltip (labelTip's `ext`): its bonds that count toward
+ * valence, a bond to a metal as 0 when the label gives the metal a lone pair (PPh3, NH3), as the
+ * valence check counts it, so PPh3 on Pd is still PPh3 while OAc or Ph on a metal is one bond.
+ * A label with none is a group on one bond.
+ */
+export function labelTipBonds(doc: Doc, a: Atom): number[] {
+  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
+  const toMetal = (b: Bond) => { const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1); return !!o && isMetalAtom(o); };
+  const others = bonds.filter((b) => !toMetal(b)).length;
+  const donor = !!a.label && bonds.some(toMetal) && labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+  const ext = bonds.map((b) => (donor && toMetal(b) ? 0 : b.order === 4 ? 1 : b.order));
+  return ext.length ? ext : [1];
 }
