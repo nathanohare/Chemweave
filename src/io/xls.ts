@@ -35,9 +35,10 @@ function records(b: Uint8Array, at: number): Rec[] {
   let depth = 0, skipped = false, started = false;
   // the CONTINUE parts of the last record, joined once when the next record starts (not once per part)
   let parts: Uint8Array[] = [];
+  let partsLength = 0;
   const join = () => {
     const last = out[out.length - 1];
-    if (!last || parts.length < 2) { parts = []; return; }
+    if (!last || parts.length < 2) { parts = []; partsLength = 0; return; }
     let n = 0;
     for (const p of parts) n += p.length;
     const joined = new Uint8Array(n);
@@ -45,6 +46,7 @@ function records(b: Uint8Array, at: number): Rec[] {
     for (const p of parts) { joined.set(p, k); k += p.length; }
     last.data = joined;
     parts = [];
+    partsLength = 0;
   };
   while (at + 4 <= b.length) {
     const id = b[at] | (b[at + 1] << 8), len = b[at + 2] | (b[at + 3] << 8);
@@ -59,15 +61,16 @@ function records(b: Uint8Array, at: number): Rec[] {
     skipped = false;
     const last = out[out.length - 1];
     if (id === R.CONTINUE && last) {
-      let n = 0;
-      for (const p of parts) n += p.length;
-      last.breaks.push(n);
+      // (the bytes so far kept as they come, not summed again each time: coordinators #780)
+      last.breaks.push(partsLength);
       parts.push(data);
+      partsLength += data.length;
       continue;
     }
     join();
     out.push({ id, data, breaks: [] });
     parts = [data];
+    partsLength = data.length;
     if (id === R.EOF) break;
   }
   join();
@@ -165,10 +168,11 @@ export function decoderForCodePage(cp: number): TextDecoder {
 }
 
 /** A string with a 16-bit length (cell text, BIFF8): XLUnicodeString. */
-function xlString(d: Uint8Array, at: number, biff8: boolean, ansi: TextDecoder = WIN1252): string {
+function xlString(d: Uint8Array, at: number, biff8: boolean, ansi: TextDecoder = WIN1252, breaks: number[] = []): string {
   const cch = u16(d, at);
   if (!biff8) return ansi.decode(d.subarray(at + 2, at + 2 + cch));
-  return new StringReader(d, at + 3).chars(cch, (d[at + 2] & 1) === 1);
+  // (across CONTINUE records, each starting with its own flags byte, as the shared strings are read)
+  return new StringReader(d, at + 3, breaks).chars(cch, (d[at + 2] & 1) === 1);
 }
 
 /** A string with an 8-bit length (sheet names, formats in BIFF5): ShortXLUnicodeString. */
@@ -436,7 +440,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const r = u16(d, 0), c = u16(d, 2), xf = u16(d, 4);
         switch (rec.id) {
           case R.LABELSST: put(r, c, xf, textInput(sst[u32(d, 6)] ?? '')); break;
-          case R.LABEL: case R.RSTRING: put(r, c, xf, textInput(xlString(d, 6, biff8, ansi))); break;
+          case R.LABEL: case R.RSTRING: put(r, c, xf, textInput(xlString(d, 6, biff8, ansi, rec.breaks))); break;
           case R.NUMBER: put(r, c, xf, num(f64(d, 6), xf)); break;
           case R.RK: put(r, c, xf, num(rk(u32(d, 6)), xf)); break;
           case R.MULRK: {
@@ -474,7 +478,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
           }
           case R.STRING:
             if (stringFor) {
-              const text = xlString(d, 0, biff8, ansi);
+              const text = xlString(d, 0, biff8, ansi, rec.breaks);
               const p = pendingAt.get(`${stringFor.r},${stringFor.c}`);
               if (p) p.cached = textInput(text);
               const cur = s.cell(stringFor.r, stringFor.c);

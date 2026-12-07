@@ -79,6 +79,16 @@ describe('#SPILL! and #CALC! cells are not pictures', () => {
     expect(cellXml(xml, 'C1')).toContain('vm="2"');
   });
 
+  it('leaves the rich values out of the file once no cell points at one (coordinators #770)', async () => {
+    const { book } = await readXlsx(file(true));
+    const kept = Object.keys(unzipSync(await writeXlsx(book, pictures)));
+    expect(kept.some((k) => k.startsWith('xl/richData/'))).toBe(true);
+    book.edit('clear', () => { for (const c of [1, 2, 3]) book.sheets[0].setInput(0, c, ''); });
+    const z = unzipSync(await writeXlsx(book, pictures));
+    expect(Object.keys(z).filter((k) => k.startsWith('xl/richData/'))).toEqual([]);
+    expect(strFromU8(z['xl/worksheets/sheet1.xml'])).not.toContain('vm=');
+  });
+
   it('counts only the picture beside them', async () => {
     const { warnings } = await readXlsx(file(true));
     expect(warnings).toContain('1 cell holds a picture placed in it in Excel: shown as #VALUE! here, and kept for Excel unless the cell is changed.');
