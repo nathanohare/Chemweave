@@ -63,6 +63,16 @@ export function energyKind(quantity: string): 'G' | 'H' | 'E' {
   return /^ΔG/.test(quantity) ? 'G' : /^ΔH/.test(quantity) ? 'H' : 'E';
 }
 
+/** A number written with a decimal comma ("-1,5"), optionally signed with a plus, hyphen, minus sign or en dash. */
+export function isDecimalCommaNumber(s: string): boolean {
+  return /^[+\-−–]?\d+,\d+$/.test(s);
+}
+
+/** Text made only of digits, separators and spaces, optionally signed (plus, hyphen, minus sign, en dash). */
+export function looksNumeric(s: string): boolean {
+  return /^[+\-−–]?[\d.,\s]+$/.test(s);
+}
+
 /**
  * A number as typed in the window, or null: a minus written − or – counts, a decimal comma
  * ("1,5" is 1.5), and thousands written with commas or spaces beside a decimal point ("1,234.5",
@@ -1659,7 +1669,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const splitLine = (ln: string): string[] => {
         if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
         const clean = ln.trim();
-        if (clean.includes(',') && !/^[+-−–]?\d+,\d+$/.test(clean)) {
+        if (clean.includes(',') && !isDecimalCommaNumber(clean)) {
           const parts = clean.split(',').map((s) => s.trim());
           if (parts.length >= 2 && parts.some((p) => num(p) !== null)) return parts;
         }
@@ -1670,7 +1680,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         rows.push(paths.map(() => ({ label: '', g: '' })));
         xs.push('');
       }
-      const isNumericCell = (s: string) => s === '' || (num(s) !== null && /^[+-−–]?[\d.,\s]+$/.test(s));
+      const isNumericCell = (s: string) => s === '' || (num(s) !== null && looksNumeric(s));
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {
