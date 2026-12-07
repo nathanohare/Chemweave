@@ -157,6 +157,11 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
   return out;
 }
 
+/** The tokens (by place in `all`) that are names bound by LET or LAMBDA in this formula. */
+export function boundNameTokens(all: Token[]): Set<number> {
+  return boundTokens(all, (n) => BUILT_IN.has(n));
+}
+
 /**
  * A formula (without its =) as Excel saves it: A1# as _xlfn.ANCHORARRAY(A1), LET's and LAMBDA's
  * names with _xlpm., and @ as _xlfn.SINGLE(…) in a dynamic array formula (in an old-style one @
@@ -180,6 +185,43 @@ export function fileFormula(text: string, dynamic: boolean, /** Excel's own func
   return written(all, 0, all.length, dynamic, bound);
 }
 
+/** End index (inclusive) of the unary operand of @ starting at token j, and whether it is one bare (...) group. */
+function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped: boolean } {
+  const skipWs = (k: number) => { while (k < hi && all[k].t === 'ws') k++; return k; };
+  const isOp = (tok: Token | undefined, ops: string): boolean => tok?.t === 'op' && ops.includes(tok.v);
+  const match = (k: number, open: string, close: string): number => {
+    let depth = 0;
+    for (let p = k; p < hi; p++) {
+      if (all[p].t === open) depth++;
+      else if (all[p].t === close && --depth === 0) return p;
+    }
+    return k;
+  };
+  let cur = skipWs(j);
+  while (cur < hi && isOp(all[cur], '-+@')) {
+    cur = skipWs(cur + 1);
+  }
+  if (cur >= hi) return { end: j, grouped: false };
+  const nx = all[cur];
+  let end = cur;
+  if (nx.t === 'fn') {
+    const lp = skipWs(cur + 1);
+    if (lp < hi && all[lp].t === '(') end = match(lp, '(', ')');
+  } else if (nx.t === '(') {
+    end = match(cur, '(', ')');
+  } else if (nx.t === '{') {
+    end = match(cur, '{', '}');
+  }
+  let grouped = cur === j && nx.t === '(' && end > j;
+  for (;;) {
+    const next = skipWs(end + 1);
+    if (next < hi && all[next].t === '(' && (nx.t === 'fn' || nx.t === '(')) { end = match(next, '(', ')'); grouped = false; continue; }
+    if (next < hi && isOp(all[next], '%')) { end = next; grouped = false; continue; }
+    break;
+  }
+  return { end, grouped };
+}
+
 /** Tokens lo to hi of a formula as Excel saves them (fileFormula); `bound`: LET's and LAMBDA's names among them. */
 function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: ReadonlySet<number>): string {
   const out: string[] = [];
@@ -187,22 +229,16 @@ function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: 
     const tok = all[i];
     if (tok.t === 'op' && tok.v === '@') {
       if (!dynamic) continue;
-      // @ applies to what follows: a reference, a name, or a function with its brackets
+      // @ applies to the full unary operand that follows (a reference, name, array constant,
+      // bracketed expression, unary +/-/@, or function call with any postfix call or %)
       let j = i + 1;
       while (j < hi && all[j]?.t === 'ws') j++;
       const nx = j < hi ? all[j] : undefined;
       if (!nx) continue;
-      let end = j;
-      if (nx.t === 'fn' || nx.t === '(') {
-        let depth = 0;
-        for (let k = j; k < hi; k++) {
-          if (all[k].t === '(') depth++;
-          else if (all[k].t === ')' && --depth === 0) { end = k; break; }
-        }
-      }
+      const { end, grouped } = operandEnd(all, j, hi);
       // (@ on brackets, as SINGLE(x) is read back as @(x): SINGLE's own brackets are enough, so a
       // save doesn't add a pair each time; not round a union, A1,B1, which they would make two arguments)
-      const group = nx.t === '(' && end > j ? all.slice(j + 1, end) : null;
+      const group = grouped ? all.slice(j + 1, end) : null;
       const union = !!group && topLevelComma(group);
       out.push('_xlfn.SINGLE(' + (group && !union ? written(all, j + 1, end, dynamic, bound) : written(all, j, end + 1, dynamic, bound)) + ')');
       i = end;

@@ -20,6 +20,7 @@
     "coverage": "vitest run --coverage.enabled --coverage.provider=v8 --coverage.include=src/** --coverage.reporter=text-summary --coverage.reporter=json-summary --coverage.reporter=html",
     "typecheck:strict": "tsc --noEmit -p tsconfig.strict.json && tsc -p tsconfig.cli.json",
     "typecheck:tests": "node scripts/typecheck-tests.mjs",
+    "precheck": "node scripts/precheck.mjs",
     "build:cli": "vite build -c vite.cli.config.ts",
     "cli": "node dist-cli/chemweave.mjs",
     "tauri": "tauri",

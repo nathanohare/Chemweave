@@ -13,7 +13,7 @@
 //   boiling and melting points by Joback and Reid's groups, pKa and pKaH by Perrin, Dempsey and
 //   Serjeant's Hammett and Taft rules.
 
-import { CellError, ERR, Value } from './values';
+import { CellError, ERR, isError, Value } from './values';
 import { ionMz, parseAdduct, type Adduct } from '../chem/hrms';
 import { formulaCounts, labeledIon } from '../chem/analysis';
 import { withoutCharge } from '../chem/formula';
@@ -79,14 +79,14 @@ export const PROPERTIES: Record<string, PropertyDef> = {
 
 /** One property of a molecule (extra arguments as given in the formula). */
 export function propertyValue(name: string, m: MolProps, extra: Value[] = []): Value | CellError {
-  if (m.unknownAtoms && (name === 'FORMULA' || name === 'MW' || name === 'EXACTMASS' || name === 'HRMS')) {
-    return ERR.na('This structure has a wildcard or unknown atom (*), so it has no formula or mass');
-  }
+  for (const x of extra) if (isError(x)) return x;
+  const unknown = m.unknownAtoms || m.smiles?.includes('*');
   switch (name) {
-    case 'FORMULA': return m.formula;
-    case 'MW': return m.mw;
-    case 'EXACTMASS': return m.exact;
+    case 'FORMULA': return unknown ? ERR.value('This structure has a wildcard or unknown atom (*), so it has no formula') : m.formula;
+    case 'MW': return unknown ? ERR.value('This structure has a wildcard or unknown atom (*), so it has no molecular weight') : m.mw;
+    case 'EXACTMASS': return unknown ? ERR.value('This structure has a wildcard or unknown atom (*), so it has no exact mass') : m.exact;
     case 'HRMS': {
+      if (unknown) return ERR.value('This structure has a wildcard or unknown atom (*), so it has no HRMS m/z');
       const a = extra[0];
       const text = a === undefined || a === null || a === '' ? '[M+H]+' : String(a);
       // a charged molecule is its own ion, whatever adduct is asked for (as ISOMZ and the Analysis panel)
@@ -100,9 +100,13 @@ export function propertyValue(name: string, m: MolProps, extra: Value[] = []): V
       // isotope labels placed as the Analysis panel and ISOMZ place them: a loss that takes a
       // labeled atom (C[18OH] losing water) takes its mass too
       const base = formulaCounts(withoutCharge(m.formula, 0));
-      const lab = base ? labeledIon(base, adduct, m.smiles) : null;
-      if (lab && lab.loss === null) return ERR.na('The ion loses atoms of an isotope label that can\'t be weighed');
-      return ionMz(m.exact, adduct) - (lab?.loss ?? 0) / Math.abs(adduct.z);
+      if (base) {
+        const lab = labeledIon(base, adduct, m.smiles);
+        if (!lab) return ERR.value(`${adduct.label} removes more atoms than the molecule has`);
+        if (lab.loss === null) return ERR.na('The ion loses atoms of an isotope label that can\'t be weighed');
+        return ionMz(m.exact, adduct) - lab.loss / Math.abs(adduct.z);
+      }
+      return ionMz(m.exact, adduct);
     }
     case 'CLOGP': return m.clogp;
     case 'TPSA': return m.tpsa;

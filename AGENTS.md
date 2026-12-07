@@ -31,4 +31,4 @@ In short:
   Never edit CHANGELOG.md by hand.
 - Asked to put someone's Supporting Information or lab data into a Chemweave SI project (a `.chemsi` file or a folder with `project.json`)? That is not a code change: follow [docs/guide/si-import-for-ai.md](docs/guide/si-import-for-ai.md).
 - Run the tests for what you changed (`npx vitest run tests/<file>`) and `npm run typecheck:strict`
-  before committing.
+  before committing, and `npm run precheck` before pushing.

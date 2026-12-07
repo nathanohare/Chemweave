@@ -70,9 +70,11 @@ export function tPdf(t: number, df: number): number {
 export function tInv(p: number, df: number): number {
   if (p === 0.5) return 0;
   if (p > 0.5) return -tInv(1 - p, df);
+  if (df === 1) return -1 / Math.tan(Math.PI * p);
+  if (df === 2) return (2 * p - 1) / Math.sqrt(2 * p * (1 - p));
   // p < 0.5: t is negative; bracket it, then bisect and polish with Newton steps
   let lo = -1, hi = 0;
-  while (tCdf(lo, df) > p) { hi = lo; lo *= 2; if (lo < -1e12) break; }
+  while (tCdf(lo, df) > p) { hi = lo; lo *= 2; if (lo < -1e150) break; }
   let t = (lo + hi) / 2;
   for (let i = 0; i < 200; i++) {
     const f = tCdf(t, df) - p;
@@ -157,6 +159,9 @@ export function erfc(x: number): number {
 
 /** The standard normal distribution: the chance of a value at or below z. */
 export const normCdf = (z: number): number => 0.5 * erfc(-z / Math.SQRT2);
+
+/** The chance of a value above z (the right tail), kept exact far out in the tail. */
+export const normTail = (z: number): number => 0.5 * erfc(z / Math.SQRT2);
 
 export const normPdf = (z: number): number => Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI);
 
