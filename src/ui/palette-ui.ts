@@ -150,7 +150,7 @@ export function usePaletteMenus(): void {
       const c = t.closest('label')?.control;
       if (c instanceof HTMLInputElement && c.type === 'color') input = c;
     }
-    if (!input || input.disabled || 'systemPicker' in input.dataset || input.closest('.colour-pop, .palette-dialog')) return;
+    if (!input || input.disabled || 'systemPicker' in input.dataset || input.closest('.colour-pop, .palette-dialog, .palette-editor')) return;
     e.preventDefault();
     openFor(input);
   }, true);
@@ -176,21 +176,20 @@ export function editPalettes(): void {
   showDialog(dialog);
 }
 
-function fillDialog(d: HTMLDialogElement): void {
-  const redraw = () => fillDialog(d);
-  const change = (next: Palette[]) => { setPalettes(next); redraw(); };
-  d.replaceChildren();
-  const h = document.createElement('h2');
-  h.textContent = 'Color Palettes';
-  addInfo(h, 'Rows of colors shown in every color menu, in every mode. Click a color to change it; × removes it.');
-  d.append(h);
+/** Reusable inline palette editor (used both in the standalone Color Palettes dialog and in Settings ▸ Appearance and Colors). */
+export function renderPaletteEditor(container: HTMLElement, onChanged?: () => void): void {
+  const redraw = () => renderPaletteEditor(container, onChanged);
+  const change = (next: Palette[]) => { setPalettes(next); onChanged?.(); redraw(); };
+  container.replaceChildren();
+  const wrap = document.createElement('div');
+  wrap.className = 'palette-editor';
 
   const list = document.createElement('div');
   list.className = 'palette-list';
   if (!palettes.length) {
     const none = document.createElement('p');
     none.className = 'muted';
-    none.textContent = 'No palettes yet. Start an empty one, or add a ready-made row below.';
+    none.textContent = 'No custom palettes yet. Start an empty palette, or add a preset row below.';
     list.append(none);
   }
   palettes.forEach((p, i) => {
@@ -205,6 +204,7 @@ function fillDialog(d: HTMLDialogElement): void {
       const next = palettes.slice();
       next[i] = { ...cur, name: name.value.trim() || cur.name };
       setPalettes(next);
+      onChanged?.();
     });
     const tools = document.createElement('span');
     tools.className = 'palette-tools';
@@ -229,8 +229,8 @@ function fillDialog(d: HTMLDialogElement): void {
     const sw = document.createElement('div');
     sw.className = 'palette-swatches';
     p.colors.forEach((c, j) => {
-      const wrap = document.createElement('span');
-      wrap.className = 'palette-swatch';
+      const swWrap = document.createElement('span');
+      swWrap.className = 'palette-swatch';
       const inp = document.createElement('input');
       inp.type = 'color';
       inp.dataset.systemPicker = '';
@@ -249,15 +249,15 @@ function fillDialog(d: HTMLDialogElement): void {
       x.type = 'button';
       x.className = 'palette-x';
       x.textContent = '×';
-      x.title = `Take ${c.toUpperCase()} out`;
+      x.title = `Remove ${c.toUpperCase()}`;
       x.addEventListener('click', () => {
         const cur = palettes[i] ?? p;
         const next = palettes.slice();
         next[i] = { ...cur, colors: cur.colors.filter((_, k) => k !== j) };
         change(next);
       });
-      wrap.append(inp, x);
-      sw.append(wrap);
+      swWrap.append(inp, x);
+      sw.append(swWrap);
     });
     const add = document.createElement('label');
     add.className = 'palette-add-colour';
@@ -277,7 +277,7 @@ function fillDialog(d: HTMLDialogElement): void {
     hex.type = 'text';
     hex.className = 'palette-hex';
     hex.placeholder = '#1f5fbf';
-    hex.setAttribute('aria-label', 'Add a color by its code');
+    hex.setAttribute('aria-label', 'Add a color by hex code');
     hex.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       e.preventDefault();
@@ -294,12 +294,9 @@ function fillDialog(d: HTMLDialogElement): void {
     row.append(head, sw);
     list.append(row);
   });
-  d.append(list);
 
-  const foot = document.createElement('div');
-  foot.className = 'hk-foot';
-  const left = document.createElement('span');
-  left.className = 'hk-buttons';
+  const bar = document.createElement('div');
+  bar.className = 'hk-buttons palette-actions';
   const full = palettes.length >= PALETTES_MAX;
   const newRow = document.createElement('button');
   newRow.type = 'button';
@@ -307,9 +304,9 @@ function fillDialog(d: HTMLDialogElement): void {
   newRow.disabled = full;
   newRow.addEventListener('click', () => change([...palettes, { name: freshName(palettes), colors: [] }]));
   const preset = document.createElement('select');
-  preset.setAttribute('aria-label', 'Add a ready-made row');
+  preset.setAttribute('aria-label', 'Add a preset row');
   preset.disabled = full;
-  preset.append(new Option('Add a ready-made row…', ''));
+  preset.append(new Option('Add a preset row…', ''));
   for (const p of PRESET_PALETTES) preset.append(new Option(p.name, p.name));
   preset.addEventListener('change', () => {
     const p = PRESET_PALETTES.find((x) => x.name === preset.value);
@@ -318,7 +315,7 @@ function fillDialog(d: HTMLDialogElement): void {
   const fromDrawing = document.createElement('button');
   fromDrawing.type = 'button';
   fromDrawing.textContent = 'New Palette from Drawing';
-  fromDrawing.title = 'A row of every color used in the drawing you have open';
+  fromDrawing.title = 'Create a palette from every color used in the active drawing';
   fromDrawing.disabled = full;
   fromDrawing.addEventListener('click', () => {
     const used = drawingColours().map(cleanColour).filter((c): c is string => !!c);
@@ -327,12 +324,25 @@ function fillDialog(d: HTMLDialogElement): void {
     if (!p.colors.length) { fromDrawing.textContent = 'The drawing has no colors yet'; return; }
     change([...palettes, p]);
   });
-  left.append(newRow, fromDrawing, preset);
+  bar.append(newRow, fromDrawing, preset);
+  wrap.append(list, bar);
+  container.append(wrap);
+}
+
+function fillDialog(d: HTMLDialogElement): void {
+  d.replaceChildren();
+  const h = document.createElement('h2');
+  h.textContent = 'Color Palettes';
+  addInfo(h, 'Rows of colors shown in every color menu, in every mode. Click a color to change it; × removes it.');
+  const host = document.createElement('div');
+  renderPaletteEditor(host);
+  const foot = document.createElement('div');
+  foot.className = 'hk-foot';
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'primary';
   close.textContent = 'Close';
   close.addEventListener('click', () => d.close());
-  foot.append(left, close);
-  d.append(foot);
+  foot.append(document.createElement('span'), close);
+  d.append(h, host, foot);
 }

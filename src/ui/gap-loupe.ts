@@ -26,6 +26,16 @@ export interface Span {
 const TEAL = '#0e7c93';
 const dpr = () => (typeof window !== 'undefined' ? Math.min(3, window.devicePixelRatio || 1) : 1);
 
+/** Draw a source rectangle of `img` onto `ctx`, clamping to `[0, width] × [0, height]` when `sx`/`sy`/`sw`/`sh` extend outside `img`. */
+function drawClamped(ctx: CanvasRenderingContext2D, img: HTMLCanvasElement, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number): void {
+  if (sw <= 0 || sh <= 0 || img.width <= 0 || img.height <= 0) return;
+  const cx1 = Math.max(0, sx), cy1 = Math.max(0, sy);
+  const cx2 = Math.min(img.width, sx + sw), cy2 = Math.min(img.height, sy + sh);
+  if (cx2 <= cx1 || cy2 <= cy1) return;
+  const kx = dw / sw, ky = dh / sh;
+  ctx.drawImage(img, cx1, cy1, cx2 - cx1, cy2 - cy1, dx + (cx1 - sx) * kx, dy + (cy1 - sy) * ky, (cx2 - cx1) * kx, (cy2 - cy1) * ky);
+}
+
 export interface LoupeOptions {
   /** Where room is added for the inset when no corner is free: under the drawing, beside it (for a preview in a wide box, so its height stays put), or none (it goes in the corner with least under it). */
   band?: 'below' | 'right' | 'none';
@@ -58,7 +68,7 @@ export function canvasWithLoupe(doc: Doc, w: number, h: number, pad: number, max
       ctx.fillRect(0, 0, w + ew, h + eh);
       const { canvas: src, dpi } = pictureCanvas(doc, pic, fit * k * 72);
       const kd = dpi / 72;
-      ctx.drawImage(src, (frame.x1 - pic.box.x1) * kd, (frame.y1 - pic.box.y1) * kd, pw * kd, ph * kd, (w - pw * fit) / 2, (h - ph * fit) / 2, pw * fit, ph * fit);
+      drawClamped(ctx, src, (frame.x1 - pic.box.x1) * kd, (frame.y1 - pic.box.x1 * 0 - pic.box.y1) * kd, pw * kd, ph * kd, (w - pw * fit) / 2, (h - ph * fit) / 2, pw * fit, ph * fit);
     }
     return { canvas, ctx };
   };
@@ -124,7 +134,7 @@ export function canvasWithLoupe(doc: Doc, w: number, h: number, pad: number, max
   const { canvas: big, dpi } = pictureCanvas(doc, pic, s * k * 72);
   const kb = dpi / 72;
   const view = { x1: centre.x - half, y1: centre.y - half };
-  ctx.drawImage(big, (view.x1 - pic.box.x1) * kb, (view.y1 - pic.box.y1) * kb, 2 * half * kb, 2 * half * kb, spot.x - R, spot.y - R, 2 * R, 2 * R);
+  drawClamped(ctx, big, (view.x1 - pic.box.x1) * kb, (view.y1 - pic.box.y1) * kb, 2 * half * kb, 2 * half * kb, spot.x - R, spot.y - R, 2 * R, 2 * R);
   const inLoupe = (p: Vec): Vec => ({ x: spot!.x - R + (p.x - view.x1) * s, y: spot!.y - R + (p.y - view.y1) * s });
   dimension(ctx, inLoupe(span.from), inLoupe(span.to), side, off, span.label, 10, span.anchors && [inLoupe(span.anchors[0]), inLoupe(span.anchors[1])]);
   ctx.restore();
@@ -142,8 +152,9 @@ export function canvasWithLoupe(doc: Doc, w: number, h: number, pad: number, max
 function emptyCorner(ctx: CanvasRenderingContext2D, k: number, w: number, h: number, R: number, spot: Vec, /** Else the corner with least drawn under it. */ leastInk = false): Vec | null {
   const m = 3;
   const corners = [{ x: m + R, y: m + R }, { x: w - m - R, y: m + R }, { x: m + R, y: h - m - R }, { x: w - m - R, y: h - m - R }];
-  let img: ImageData;
+  let img: ImageData | undefined;
   try { img = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height); } catch { return null; }
+  if (!img) return null;
   // nearest the spot first, so the leader is short
   corners.sort((a, b) => Math.hypot(a.x - spot.x, a.y - spot.y) - Math.hypot(b.x - spot.x, b.y - spot.y));
   let fewest: { c: Vec; ink: number } | null = null;

@@ -24,6 +24,14 @@ export interface SettingsPage {
   actions?: boolean;
   /** A page about the open file (Drawing Style): Apply is for that file, Set as Default for new files too. */
   perFile?: boolean;
+  /** Optional handler to restore all settings on this page to Chemweave defaults. */
+  reset?: () => void | Promise<void>;
+}
+
+/** Redirects a retired or merged page ID to its consolidated page and optional `[data-sec]` section. */
+export interface SettingsAlias {
+  page: string;
+  section?: string;
 }
 
 /** How a page's settings were put to use: for now, or kept as the default. */
@@ -71,8 +79,11 @@ export class SettingsWindow {
   private foot!: HTMLElement;
   private applyBtn!: HTMLButtonElement;
   private defaultBtn!: HTMLButtonElement;
+  private resetBtn!: HTMLButtonElement;
+  private scopeBadge!: HTMLElement;
   private search!: HTMLInputElement;
   private page = '';
+  private targetSection: string | undefined;
   private reopen = 0;
   /** The page's own window, shown in the pane. */
   private current: HTMLDialogElement | null = null;
@@ -90,22 +101,34 @@ export class SettingsWindow {
   mode: ApplyMode = 'apply';
 
   /** `title`: the window's name (Settings); `noDefault`: Apply only, with no Set as Default (settings kept in a file, such as an SI project's). */
-  constructor(private pages: SettingsPage[], private host: SettingsHost | null = null, private opts: { title?: string; noDefault?: boolean } = {}) {}
+  constructor(
+    private pages: SettingsPage[],
+    private host: SettingsHost | null = null,
+    private opts: { title?: string; noDefault?: boolean; aliases?: Record<string, SettingsAlias> } = {},
+  ) {}
 
   get isOpen(): boolean { return !!this.d?.open; }
 
   /** The pane on the right where a page shows a preview (empty for pages without one). */
   get previewPane(): HTMLElement | null { return this.d?.open ? this.aside : null; }
 
-  /** Open at a page (by id), or at the first. */
+  /** Open at a page (by id, or an alias of a consolidated page), or at the first. */
   open(id = this.pages[0].id): void {
+    const resolved = this.resolveTarget(id);
+    this.targetSection = resolved.section;
     this.build();
     if (!this.d!.open) this.d!.showModal();
     this.search.value = '';
     this.fillList();
-    void this.go(id);
+    void this.go(resolved.page, resolved.section);
     // typing goes to the search box, not the page's first box (which a page focuses as it opens)
     requestAnimationFrame(() => { if (this.d?.open) this.search.focus(); });
+  }
+
+  private resolveTarget(id: string): { page: string; section?: string } {
+    const alias = this.opts.aliases?.[id];
+    if (alias) return { page: alias.page, section: alias.section };
+    return { page: id };
   }
 
   private build(): void {
@@ -114,19 +137,22 @@ export class SettingsWindow {
     const title = this.opts.title ?? 'Settings';
     d.className = 'settings-window' + (this.opts.noDefault ? ' sw-no-default' : '');
     d.setAttribute('aria-label', title);
-    d.innerHTML = `<div class="sw-head"><h2>${title.replace(/[<&]/g, '')}</h2><input type="search" class="sw-search" placeholder="Find a setting" aria-label="Find a setting"><button type="button" class="sw-close" title="Close (Esc)">×</button></div>`
+    d.innerHTML = `<div class="sw-head"><h2>${title.replace(/[<&]/g, '')}</h2><span class="sw-scope-badge" hidden>Applies to active file</span><input type="search" class="sw-search" placeholder="Find a setting" aria-label="Find a setting"><button type="button" class="sw-close" title="Close (Esc)">×</button></div>`
       + `<div class="sw-body"><nav class="sw-list" aria-label="Pages"></nav><div class="sw-pane"></div><div class="sw-aside" role="complementary" aria-label="Preview" hidden></div></div>`
-      + `<div class="sw-foot"><span class="sw-note muted"></span><button type="button" class="sw-default" title="Use these settings now and keep them: for next time, and for new files">Set as Default</button><button type="button" class="primary sw-apply" title="Use these settings now and keep them for next time">Apply</button></div>`;
+      + `<div class="sw-foot"><button type="button" class="sw-reset" title="Restore the settings on this page to Chemweave defaults" hidden>Reset Page</button><span class="sw-note muted"></span><button type="button" class="sw-default" title="Use these settings now and keep them: for next time, and for new files">Set as Default</button><button type="button" class="primary sw-apply" title="Use these settings now and keep them for next time">Apply</button></div>`;
     this.list = d.querySelector('.sw-list')!;
     this.pane = d.querySelector('.sw-pane')!;
     this.aside = d.querySelector('.sw-aside')!;
     this.foot = d.querySelector('.sw-foot')!;
     this.applyBtn = d.querySelector('.sw-apply')!;
     this.defaultBtn = d.querySelector('.sw-default')!;
+    this.resetBtn = d.querySelector('.sw-reset')!;
+    this.scopeBadge = d.querySelector('.sw-scope-badge')!;
     this.search = d.querySelector('.sw-search')!;
     d.querySelector('.sw-close')!.addEventListener('click', () => void this.close());
     this.applyBtn.addEventListener('click', () => void this.commit('apply'));
     this.defaultBtn.addEventListener('click', () => void this.commit('default'));
+    this.resetBtn.addEventListener('click', () => void this.resetPage());
     d.addEventListener('cancel', (e) => { e.preventDefault(); void this.close(); });
     // (a click outside closes it as Esc does: close() asks about changes not yet applied itself)
     d.dataset.outsideClick = 'cancel';
@@ -145,6 +171,7 @@ export class SettingsWindow {
     this.search.addEventListener('input', () => {
       const found = this.fillList();
       if (found.length && !found.some((p) => p.id === this.page)) void this.go(found[0].id);
+      else this.highlightSearch();
     });
     this.search.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); this.pane.querySelector<HTMLElement>('input, select, textarea, button')?.focus(); }
@@ -188,7 +215,16 @@ export class SettingsWindow {
       }
     }
     // a frame later, once the page has filled its boxes
-    requestAnimationFrame(() => { this.start = { settings: this.snap(), form: formState(dlg) }; this.refreshBar(); });
+    requestAnimationFrame(() => {
+      this.start = { settings: this.snap(), form: formState(dlg) };
+      this.refreshBar();
+      if (this.targetSection) {
+        const sec = this.pane.querySelector<HTMLElement>(`[data-sec="${CSS.escape(this.targetSection)}"]`);
+        this.targetSection = undefined;
+        sec?.scrollIntoView({ block: 'start' });
+      }
+      this.highlightSearch();
+    });
   }
 
   private pageOf(id: string): SettingsPage {
@@ -206,12 +242,44 @@ export class SettingsWindow {
     const page = this.pageOf(this.page);
     const actions = page.actions;
     this.foot.classList.toggle('sw-actions', !!actions);
+    this.scopeBadge.hidden = !page.perFile;
+    this.defaultBtn.hidden = !page.perFile || !!this.opts.noDefault;
+    this.resetBtn.hidden = !!actions || !page.reset;
     this.applyBtn.title = page.perFile ? 'Use these settings in the open file' : 'Use these settings now and keep them for next time';
-    this.foot.querySelector<HTMLElement>('.sw-default')!.title = page.perFile ? 'Use these settings in the open file, and for new files too' : 'Here the same as Apply: the settings are used now and kept for next time';
+    this.defaultBtn.title = page.perFile ? 'Use these settings in the open file, and for new files too' : 'Use these settings now and keep them: for next time, and for new files';
     const dirty = this.dirty();
     this.applyBtn.disabled = !dirty;
     const note = this.foot.querySelector('.sw-note')!;
     note.textContent = actions ? '' : dirty ? 'Changes not applied yet' : '';
+  }
+
+  private async resetPage(): Promise<void> {
+    const p = this.pageOf(this.page);
+    if (!p.reset) return;
+    const answer = await askResetPage(this.d!, p.title);
+    if (!answer) return;
+    const before = this.snap();
+    await p.reset();
+    this.host?.applied(p.id, 'apply', before);
+    clearTimeout(this.reopen);
+    this.show(p.id);
+  }
+
+  /** Highlight individual rows on the active page matching the search query, scrolling the first hit into view. */
+  private highlightSearch(): void {
+    for (const el of this.pane.querySelectorAll('.sw-match')) el.classList.remove('sw-match');
+    const words = this.search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return;
+    let first: HTMLElement | null = null;
+    const candidates = this.pane.querySelectorAll<HTMLElement>('.ask-row, .md-row, .hk-opt, .ty-row, .as-item, .mc-item, h3');
+    for (const row of candidates) {
+      const hay = `${row.textContent ?? ''} ${row.getAttribute('title') ?? ''} ${row.dataset.words ?? ''}`.toLowerCase();
+      if (words.every((w) => hay.includes(w))) {
+        row.classList.add('sw-match');
+        first ??= row;
+      }
+    }
+    first?.scrollIntoView({ block: 'nearest' });
   }
 
   /**
@@ -259,7 +327,7 @@ export class SettingsWindow {
     if (this.asking) return false;
     this.asking = true;
     const title = this.pageOf(this.page).title;
-    const answer = await askUnapplied(this.d!, title, this.opts.noDefault);
+    const answer = await askUnapplied(this.d!, title, this.opts.noDefault || !this.pageOf(this.page).perFile);
     this.asking = false;
     if (answer === 'stay') return false;
     if (answer === 'discard') {
@@ -314,12 +382,16 @@ export class SettingsWindow {
   }
 
   /** Move to a page, after asking about changes left on this one. */
-  private async go(id: string): Promise<void> {
-    if (this.page && this.page !== id && this.current && !(await this.settle())) {
+  private async go(id: string, section?: string): Promise<void> {
+    const resolved = this.resolveTarget(id);
+    const targetId = resolved.page;
+    const sec = section ?? resolved.section;
+    if (this.page && this.page !== targetId && this.current && !(await this.settle())) {
       for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', b.dataset.page === this.page);
       return;
     }
-    this.show(id);
+    this.targetSection = sec;
+    this.show(targetId);
   }
 
   private show(id: string): void {
@@ -368,5 +440,21 @@ function askUnapplied(over: HTMLDialogElement, title: string, noDefault = false)
     over.append(d);
     d.showModal();
     d.querySelector<HTMLButtonElement>('.primary')!.focus();
+  });
+}
+
+function askResetPage(over: HTMLDialogElement, title: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.className = 'ask sw-unapplied';
+    d.innerHTML = `<form method="dialog"><h2>Reset ${title.replace(/[<&]/g, '')}?</h2><p class="muted">Restore every setting on ${title.replace(/[<&]/g, '')} to its Chemweave default?</p><p class="ask-buttons"><button type="button" data-a="cancel">Cancel</button><button type="button" class="primary" data-a="reset">Reset Page</button></p></form>`;
+    let done = false;
+    const finish = (ok: boolean) => { if (done) return; done = true; d.close(); d.remove(); resolve(ok); };
+    d.querySelector('[data-a="cancel"]')!.addEventListener('click', () => finish(false));
+    d.querySelector('[data-a="reset"]')!.addEventListener('click', () => finish(true));
+    d.addEventListener('cancel', (e) => { e.preventDefault(); finish(false); });
+    over.append(d);
+    d.showModal();
+    d.querySelector<HTMLButtonElement>('[data-a="cancel"]')!.focus();
   });
 }

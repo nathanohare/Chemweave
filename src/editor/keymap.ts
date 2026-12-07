@@ -7,10 +7,10 @@
 
 export type KeyContext = 'atom' | 'bond' | 'space' | 'command' | 'slides' | 'sheet' | 'document' | 'text';
 
-export const CONTEXTS: { id: KeyContext; title: string; note: string }[] = [
-  { id: 'atom', title: 'Pointing at an atom', note: 'Point at an atom (it highlights blue) and press the key. Letters are case-sensitive: F and f do different things.' },
-  { id: 'bond', title: 'Pointing at a bond', note: 'Point at a bond and press the key.' },
-  { id: 'space', title: 'Pointing at empty space', note: 'Switch tools when nothing is highlighted.' },
+export const CONTEXTS: { id: KeyContext; canvas?: boolean; title: string; note: string }[] = [
+  { id: 'atom', canvas: true, title: 'Pointing at an atom (Canvas)', note: 'Point at an atom (it highlights blue) and press the key. Letters are case-sensitive: F and f do different things.' },
+  { id: 'bond', canvas: true, title: 'Pointing at a bond (Canvas)', note: 'Point at a bond and press the key.' },
+  { id: 'space', canvas: true, title: 'Pointing at empty space (Canvas)', note: 'Switch tools when nothing is highlighted.' },
   { id: 'command', title: 'Anywhere', note: 'Menu commands. Plain keys here only work when nothing is highlighted.' },
   { id: 'slides', title: 'In presentations', note: 'Menu commands for presentations. While a presentation is showing, these keys come before the ones for anywhere.' },
   { id: 'sheet', title: 'In spreadsheets', note: "Excel's keys for spreadsheets. While a spreadsheet is showing, these keys come before the ones for anywhere." },
