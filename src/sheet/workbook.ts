@@ -2060,7 +2060,8 @@ export class Sheet {
       const c = this.cell(row, col);
       if (c?.structure) {
         const p = this.wb.chem?.structure(c.structure);
-        return p && !isError(p) ? p.mw : null;
+        // (a structure with a wildcard atom has no weight: it sorts with the empty cells)
+        return p && !isError(p) && !p.unknownAtoms ? p.mw : null;
       }
       return this.value(row, col);
     };

@@ -28,6 +28,9 @@ import { SheetPivots } from '../src/ui/sheet-pivot-ui';
 import { printSheet } from '../src/ui/sheet-print';
 import { ToolWindow } from '../src/ui/tool-window';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { DashboardView, type DashHost } from '../src/ui/dashboard-view';
+import { newDashboard, type TextTile } from '../src/sheet/dashboard';
+import type { ChemHost } from '../src/sheet/workbook';
 import { rig, stubBrowser } from './review-batch12-harness';
 
 const files = vi.hoisted(() => ({ next: [] as { name: string; bytes: Uint8Array }[] }));
@@ -205,6 +208,20 @@ describe('3. Commands refuse writes past the sheet edge instead of wrapping', ()
   });
 });
 
+describe('3b. Fill to the end of the data stops at the last column', () => {
+  it('does not read the next row\'s first cell as the column right of the last one', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheet;
+    // a cell in the last column (XFD), and data down column A from row 2: keyOf(r, MAX_COLS) is keyOf(r + 1, 0)
+    wb.edit('d', () => { s.setInput(0, MAX_COLS - 1, '1'); for (let r = 1; r <= 5; r++) s.setInput(r, 0, String(r)); });
+    mode.view.select({ r1: 0, c1: MAX_COLS - 1, r2: 0, c2: MAX_COLS - 1 }, { r: 0, c: MAX_COLS - 1 });
+    mode.view.fillToEnd();
+    // nothing beside the cell in the sheet (the column to its left is empty and there is none to its right): nothing filled
+    for (let r = 1; r <= 5; r++) expect(s.value(r, MAX_COLS - 1)).toBeNull();
+    expect([1, 2, 3, 4, 5].map((r) => s.value(r, 0))).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
 describe('4. Validation drop-down asInput quotes error codes and leading apostrophes', () => {
   it('preserves #N/A and leading apostrophe text', () => {
     expect(asInput('#N/A')).toBe("'#N/A");
@@ -261,7 +278,9 @@ describe('6. Structure side panel omits formula and mass rows for wildcard (*) s
     expect(labels).not.toContain('Exact mass');
     expect(labels).not.toContain('[M+H]+ m/z');
     expect(labels).toContain('SMILES');
-    expect(box.textContent).toMatch(/wildcard/i);
+    // (the reason sits in an "i" on the row, not on a line of its own: UI rule 2)
+    expect(box.querySelector<HTMLElement>('th .info-icon')?.dataset.tip).toMatch(/wildcard/i);
+    expect([...box.querySelectorAll('p')].some((p) => /wildcard/i.test(p.textContent ?? ''))).toBe(false);
     expect(propertyValue('MW', wildcard)).toBeInstanceOf(CellError);
     expect(propertyValue('FORMULA', wildcard)).toBeInstanceOf(CellError);
     expect(propertyValue('EXACTMASS', wildcard)).toBeInstanceOf(CellError);
@@ -274,6 +293,25 @@ describe('6. Structure side panel omits formula and mass rows for wildcard (*) s
     expect(okLabels).toContain('MW');
     expect(okLabels).toContain('Exact mass');
     expect(okLabels).toContain('[M+H]+ m/z');
+  });
+});
+
+describe('6b. Sorting by a column of structures puts wildcard (*) structures with the empty cells', () => {
+  it('sorts by molecular weight and puts the structure with a wildcard atom last', () => {
+    // Molecular weights: methane CH4 16.04 g/mol (PubChem CID 297), ethanol C2H6O 46.07 g/mol (PubChem CID 702).
+    // The wildcard structure is given a smaller weight than both to show it is not used.
+    const methane: MolProps = { formula: 'CH4', mw: 16.04, exact: 16.0313, charge: 0, smiles: 'C', inchikey: '', clogp: 0, tpsa: 0, hbd: 0, hba: 0, rotb: 0 };
+    const ethanol: MolProps = { ...methane, formula: 'C2H6O', mw: 46.07, smiles: 'CCO' };
+    const wild: MolProps = { ...methane, formula: 'C', mw: 5, smiles: '*C', unknownAtoms: true };
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    const byName: Record<string, MolProps> = { wild, ethanol, methane };
+    wb.edit('d', () => {
+      ['wild', 'ethanol', 'methane'].forEach((n, r) => { s.setStructure(r, 0, sampleDrawing(n)); s.setInput(r, 1, n); });
+    });
+    wb.chem = { structure: (st) => byName[st.contents.captions[0].runs[0].text], smiles: () => new CellError('#N/A') } as ChemHost;
+    wb.edit('sort', () => s.sort({ r1: 0, c1: 0, r2: 2, c2: 1 }, [{ col: 0 }]));
+    expect([0, 1, 2].map((r) => s.value(r, 1))).toEqual(['methane', 'ethanol', 'wild']);
   });
 });
 
@@ -344,6 +382,47 @@ describe('10. Ctrl+Enter fills multi-cell selection when active cell text is unc
   });
 });
 
+describe('10b. Ctrl+Enter with no edit on merged cells and calculated columns', () => {
+  it('leaves the hidden cells of a merged block alone when the selection is that one merged cell', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheet;
+    wb.edit('m', () => { s.setInput(0, 0, '42'); s.merge({ r1: 0, c1: 0, r2: 1, c2: 1 }); });
+    mode.view.select({ r1: 0, c1: 0, r2: 1, c2: 1 }, { r: 0, c: 0 });
+    mode.view.editCell();
+    mode.view.commitEdit(0, 0, true);
+    expect(s.value(0, 0)).toBe(42);
+    for (const [r, c] of [[0, 1], [1, 0], [1, 1]]) expect(s.cell(r, c)?.input).toBeUndefined();
+  });
+
+  it('fills the shown cells of a larger selection but not the hidden cells of a merged block in it', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheet;
+    wb.edit('m', () => { s.setInput(0, 0, '7'); s.merge({ r1: 0, c1: 0, r2: 1, c2: 1 }); });
+    mode.view.select({ r1: 0, c1: 0, r2: 2, c2: 1 }, { r: 0, c: 0 });
+    mode.view.editCell();
+    mode.view.commitEdit(0, 0, true);
+    expect([s.value(0, 0), s.value(2, 0), s.value(2, 1)]).toEqual([7, 7, 7]);
+    for (const [r, c] of [[0, 1], [1, 0], [1, 1]]) expect(s.cell(r, c)?.input).toBeUndefined();
+  });
+
+  it('keeps the cells of a calculated column calculating it', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheet;
+    wb.edit('d', () => {
+      s.setInput(0, 0, 'x'); s.setInput(0, 1, 'Twice');
+      for (let r = 1; r <= 3; r++) s.setInput(r, 0, String(r));
+      s.setColDef(1, { formula: '=A2*2', firstRow: 1 });
+    });
+    mode.view.select({ r1: 1, c1: 1, r2: 3, c2: 1 }, { r: 1, c: 1 });
+    mode.view.editCell();
+    mode.view.commitEdit(0, 0, true);
+    for (let r = 1; r <= 3; r++) {
+      expect(s.cell(r, 1)?.input).toBeUndefined();
+      expect(s.value(r, 1)).toBe(2 * r);
+    }
+  });
+});
+
 describe('11. Copy as SMILES sorts sparse ranges in row-major order and skips hidden rows', () => {
   it('orders structures by row/col and omits hidden rows', async () => {
     const { mode, wb, priv } = rig();
@@ -387,6 +466,29 @@ describe('13. Ribbon swatches sanitize colours with safeColor', () => {
     const textSw = priv.ribbon.querySelector('[data-sh=text-colour] .sw') as HTMLElement;
     expect(fillSw.style.background).not.toContain('url(');
     expect(textSw.style.background).not.toContain('url(');
+  });
+});
+
+describe('13b. Dashboard text tiles sanitize their color', () => {
+  it('does not put a color from the file that is not a plain CSS color on the text', () => {
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const set: string[] = [];
+    const desc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'color')!;
+    Object.defineProperty(CSSStyleDeclaration.prototype, 'color', { ...desc, set(v: string) { set.push(v); desc.set!.call(this, v); } });
+    try {
+      const wb = new Workbook(['Data', 'Dash']);
+      const tile: TextTile = { id: 1, kind: 'text', x: 0, y: 0, w: 4, h: 2, text: 'Title', color: 'url(https://example.org/c.png)' };
+      wb.sheets[1].dashboard = { ...newDashboard(), tiles: [tile] };
+      const h = { wb, zoom: 1, structureBox: () => ({ w: 1, h: 1 }), structureBitmap: () => null, setDashboard: () => {}, picked: () => {}, open: () => {}, contextMenu: () => {}, flash: () => {}, key: () => false } as DashHost;
+      const view = new DashboardView(document.body, h);
+      view.show(wb.sheets[1]);
+      view.draw();
+      expect(view.el.querySelector('.dash-text')?.textContent).toBe('Title');
+      expect(set.some((v) => v.includes('url('))).toBe(false);
+    } finally {
+      Object.defineProperty(CSSStyleDeclaration.prototype, 'color', desc);
+    }
   });
 });
 
@@ -439,6 +541,23 @@ describe('15. Negative marker size is clamped in UI and ignored in drawMarker', 
   });
 });
 
+describe('15b. A marker size of 0 survives saving to .xlsx', () => {
+  it('comes back from .xlsx drawn without markers', async () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('c', () => {
+      s.setInput(0, 0, '1'); s.setInput(1, 0, '2');
+      s.setInput(0, 1, '3'); s.setInput(1, 1, '4');
+      const ch = chartFromRange(s, { r1: 0, c1: 0, r2: 1, c2: 1 }, 'scatter');
+      s.setCharts([{ ...ch, series: ch.series.map((x) => ({ ...x, markerSize: 0 })) }]);
+    });
+    // (Excel's own marker size runs from 2 to 72 points, ECMA-376 Part 1 ST_MarkerSize; Chemweave's size of 0 comes back from its own chart data)
+    const { book } = await readXlsx(await writeXlsx(wb, pictures));
+    const ser = book.sheets[0].charts[0].series[0];
+    expect(ser.marker === 'none' || ser.markerSize === 0).toBe(true);
+  });
+});
+
 describe('16. PivotTable Grand Totals match Excel convention in both Fields pane and menu', () => {
   it('keeps Grand Totals for Rows checked after choosing On for Rows Only in the menu', async () => {
     const { mode, wb, priv } = rig();
@@ -471,7 +590,7 @@ describe('17. Live conditional-format preview does not mutate condFormats', () =
     const { wb, priv } = rig();
     const s = wb.sheet;
     wb.edit('t', () => { s.setInput(0, 0, '1'); s.setInput(1, 0, '10'); });
-    priv.formatting.tryOut({ kind: 'cell', op: 'gt', a: 5, look: { fill: '#ff0000' } }, [{ r1: 0, c1: 0, r2: 1, c2: 0 }]);
+    priv.formatting.tryOut({ kind: 'cells', op: 'gt', value: 5, look: { fill: '#ff0000' } }, [{ r1: 0, c1: 0, r2: 1, c2: 0 }]);
     expect(s.condLook(1, 0)?.fill).toBe('#ff0000');
     expect(s.condFormats).toEqual([]);
     const { book } = await readXlsx(await writeXlsx(wb, pictures));

@@ -35,7 +35,7 @@ import { StructurePictures } from './structure-pictures';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
 import { ask } from './ask';
-import { addInfo } from './info-tip';
+import { addInfo, infoIcon } from './info-tip';
 import { SheetFormatting } from './sheet-format-ui';
 import { ChartGallery } from './chart-gallery';
 import { SheetCharts } from './sheet-chart-ui';
@@ -3167,7 +3167,12 @@ export class SheetMode {
     };
     const num = (x: number, d: number) => x.toFixed(d);
     if (m.unknownAtoms) {
-      box.append(Object.assign(document.createElement('p'), { textContent: 'Contains a wildcard atom (*): formula, molecular weight, exact mass and HRMS are not shown.', className: 'muted small' }));
+      // (the reason is in an "i", not a line of its own: UI rule 2)
+      const tr = document.createElement('tr');
+      const th = document.createElement('th');
+      th.append('Formula and mass', infoIcon('This structure has a wildcard atom (*), so its formula, molecular weight, exact mass and HRMS m/z are not worked out.'));
+      tr.append(th, Object.assign(document.createElement('td'), { textContent: '—' }), document.createElement('td'));
+      table.append(tr);
     } else {
       add('FORMULA', m.formula);
       add('MW', num(m.mw, 2));

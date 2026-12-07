@@ -19,7 +19,7 @@ import { RichInput } from './rich-input';
 /** Keys that format the selected text while typing in a cell. */
 const TYPING_KEYS: Record<string, ToggleLook> = { b: 'bold', i: 'italic', u: 'underline', 2: 'bold', 3: 'italic', 4: 'underline', 5: 'strike' };
 import { DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
-import { formulaRefs, normalizeFormula } from '../sheet/formula';
+import { formulaRefs, normalizeFormula, shiftFormula } from '../sheet/formula';
 import { Chart, chartData } from '../sheet/chart';
 import { drawChart, hitPart, ChartHits, Box } from '../render/chart-draw';
 import { DashboardView } from './dashboard-view';
@@ -2762,7 +2762,8 @@ export class SheetView {
   private edge(from: Cursor, dr: number, dc: number): Cursor {
     const s = this.sheet!;
     const filled = (r: number, c: number) => {
-      const v = s.values.get(keyOf(r, c));
+      // (the guarded reader: a column past the last one is empty, not the next row's first cell)
+      const v = s.value(r, c);
       return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
     };
     let { r, c } = from;
@@ -2913,7 +2914,10 @@ export class SheetView {
       lastC: sel.c2 >= MAX_COLS - 1 ? Math.min(sel.c2, Math.max(s.lastCol, e.c, sel.c1) + 1) : sel.c2,
     }));
     const changed = text !== e.original || !sameRuns(runs, e.runs);
-    const fillCells = allSelected && (changed || areas.length > 1 || filled[0].lastR > filled[0].sel.r1 || filled[0].lastC > filled[0].sel.c1);
+    // (a selection that is one merged block is one cell, as when moving within it)
+    const one = filled[0].sel, oneMerge = areas.length === 1 ? s.mergeAt(one.r1, one.c1) : null;
+    const single = !!oneMerge && oneMerge.r1 === one.r1 && oneMerge.c1 === one.c1 && oneMerge.r2 === one.r2 && oneMerge.c2 === one.c2;
+    const fillCells = allSelected && (changed || (!single && (areas.length > 1 || filled[0].lastR > one.r1 || filled[0].lastC > one.c1)));
     if (fillCells
       && filled.reduce((n, f) => n + (f.lastR - f.sel.r1 + 1) * (f.lastC - f.sel.c1 + 1), 0) > MAX_CELLS) {
       this.host.flash(`That is more than ${MAX_CELLS.toLocaleString('en-US')} cells. Select fewer cells, or fill a part at a time.`, 5000);
@@ -2930,6 +2934,12 @@ export class SheetView {
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
           for (const { sel, lastR, lastC } of filled) {
             for (let r = sel.r1; r <= lastR; r++) for (let c = sel.c1; c <= lastC; c++) {
+              // (the hidden cells inside a merged block are left alone, as in Excel)
+              const m = s.mergeAt(r, c);
+              if (m && (m.r1 !== r || m.c1 !== c)) continue;
+              // (unchanged typing taken from a calculated column leaves the cells that already calculate it as they are)
+              const def = changed ? null : s.defAt(r, c);
+              if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0))) continue;
               if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
               else s.typeInput(r, c, text, runs);
             }
@@ -3689,7 +3699,8 @@ export class SheetView {
     const s = wb.sheet;
     const src = growToMerges(s, this.sel.range);
     const filled = (r: number, c: number) => {
-      const v = s.values.get(keyOf(r, c));
+      // (the guarded reader: a column past the last one is empty, not the next row's first cell)
+      const v = s.value(r, c);
       return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
     };
     let end = src.r2;

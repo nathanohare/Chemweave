@@ -392,7 +392,8 @@ export class DashboardView {
     p.style.fontSize = `${(t.size ?? 16) * this.host.zoom}px`;
     p.style.fontWeight = t.bold ? '700' : '400';
     p.style.textAlign = t.align ?? 'left';
-    if (t.color) p.style.color = t.color;
+    const color = safeColor(t.color);
+    if (color) p.style.color = color;
     body.append(p);
   }
 
