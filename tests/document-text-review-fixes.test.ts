@@ -251,6 +251,18 @@ describe('11. Compare Documents accepts pending formatting revisions before comp
     expect(changes).toBe(0);
     expect(doc.runs.every((r) => !r.fmt && !r.rev)).toBe(true);
   });
+  it('reports zero differences when the pending changes are inside a table cell', () => {
+    const table = (cell: TextRun[]): DocObject => ({ kind: 'table', table: { cols: [100], rows: [[{ runs: cell }]], head: 0, lines: 'grid' } });
+    const del = revText({ kind: 'del', author: 'Researcher', date: '2026-01-01T00:00:00Z' });
+    const a: DocText = {
+      ...newDocument(),
+      runs: [{ text: 'Table ' }, objectRun(1, {})],
+      paras: [{}],
+      objects: { 1: table([{ text: 'Ethanol', bold: true, fmt: 'Researcher|2026-01-01T00:00:00Z|{}' }, { text: ' (old)', rev: del }]) },
+    };
+    const b: DocText = { ...newDocument(), runs: [{ text: 'Table ' }, objectRun(1, {})], paras: [{}], objects: { 1: table([{ text: 'Ethanol', bold: true }]) } };
+    expect(compareDocuments(a, b, { author: 'Reviewer', date: '2026-01-02T00:00:00Z' }).changes).toBe(0);
+  });
 });
 
 describe('12. placeAt picks the column band near the click\'s y/page', () => {

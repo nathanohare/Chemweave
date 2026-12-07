@@ -81,7 +81,9 @@ function objectKeys(t: DocText): Map<number, string> {
     if (!o || open.has(id)) return '';
     open.add(id);
     const plain = o.kind === 'cite' ? { kind: 'cite', refs: o.refs.map((r) => refs.get(r) ?? r) } : o;
-    const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'fmt' || name === 'cmt' ? undefined : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}` : v));
+    // (each object's keys in one order: a run whose changes were accepted is rebuilt, its keys in another order than the same run never changed)
+    const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'fmt' || name === 'cmt' ? undefined : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}`
+      : v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v));
     open.delete(id);
     // (a long key, a table holding pictures with their data, is stood for by its hash: the keys are compared again and again)
     const short = key.length > 120 ? `#${hashOf(key)}` : key;
