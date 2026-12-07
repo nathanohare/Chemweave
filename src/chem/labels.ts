@@ -1293,8 +1293,13 @@ export interface OverValent { atom: number; z: number; used: number; max: number
  * written out (the = of CH=CH2, the # or ≡ of C≡CH) for the bond to the next atom.
  */
 type Item = { tok: Token } | GroupItem | BondItem;
-/** `hang`: a group that hangs off the atom before it, whatever free valence its own atoms have (a halogen moved in front of the atom it is on). */
-interface GroupItem { group: Item[]; count: number; charge: string; hang?: boolean }
+/**
+ * `hang`: a group that hangs off the atom before it, whatever free valence its own atoms have (a
+ * halogen moved in front of the atom it is on). `rev`: a group of a label read backwards ((MeO)3Si
+ * read as Si(MeO)3), so it is joined by the end written next to the atom, its last atom with a
+ * bond free (the O of MeO), not its first.
+ */
+interface GroupItem { group: Item[]; count: number; charge: string; hang?: boolean; rev?: boolean }
 interface BondItem { bond: number }
 
 const isH = (it: Item) => 'tok' in it && it.tok.kind === 'el' && it.tok.text === 'H';
@@ -1583,8 +1588,11 @@ class LabelBuilder {
         return;
       }
     }
-    let open = 0, tail = 0;
-    for (let i = 0; i < n; i++) { const o = sub.open(i); open += o; if (o > 0) tail = i; }
+    let open = 0, tail = 0, head = -1;
+    for (let i = 0; i < n; i++) { const o = sub.open(i); open += o; if (o > 0) { tail = i; if (head < 0) head = i; } }
+    // (read backwards after an atom, the group is joined to it by its last free atom and a chain
+    // goes on from its first; one that starts the label is joined to the structure as written)
+    const [join, end] = it.rev && b >= 0 && head >= 0 ? [tail, head] : [0, tail];
     // (CH2)3 links a chain; (OH)2, (CH3)2, (Ph)3 and (Cl)2 branch from the atom before.
     const chain = !it.hang && (b < 0 || (open >= 2 && !(n === 1 && oneBond(only.z))));
     if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();
@@ -1594,8 +1602,8 @@ class LabelBuilder {
       this.g.bonds.push(...sub.g.bonds.map((b) => ({ a: b.a + off, b: b.b + off, order: b.order })));
       for (const i of sub.body) this.body.add(i + off);
       for (const i of sub.heads) this.heads.add(i + off);
-      if (this.backbone >= 0) this.bond(this.backbone, off);
-      if (chain) this.backbone = off + tail;
+      if (this.backbone >= 0) this.bond(this.backbone, off + join);
+      if (chain) this.backbone = off + end;
     }
     this.setCharge(this.backbone, it.charge);
   }
@@ -1724,6 +1732,8 @@ const itemText = (it: Item): string => isBond(it) ? (it.bond === 2 ? '=' : '#') 
  */
 function reversedItems(items: Item[], ext: number): Item[] | null {
   if (items.some(isBond)) return null;
+  // (a group in what is read backwards is joined by the end written next to the atom)
+  const flip = (its: Item[]): Item[] => its.map((it) => ('group' in it && !it.hang ? { ...it, rev: true } : it));
   const mirror = (): Item[][] | null => {
     const units: Item[][] = [];
     let hs: Item[] = [];
@@ -1776,14 +1786,14 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
       const one: Item = { tok: { ...first.tok, count: 1, explicit: false } };
       return [one, centre, { tok: { ...first.tok, count: 1, explicit: false } }, ...units.slice(2).flat()];
     }
-    return [...units].reverse().flat();
+    return flip([...units].reverse().flat());
   }
   // NC and N3 written first, then the atom that joins (NCCH2, N3CH2): a nitrile or an azide read
   // from the other end, as long as that end has room for the bond (not NCCH3, acetonitrile)
   const lead = el(units[0], 'N') && el(units[1], 'C') ? 2 : el(units[0], 'N', 3) && 'tok' in first && first.tok.count === 3 ? 1 : 0;
   if (lead && units.length > lead && !terminal(units[units.length - 1][0])) {
     const nick: Item = { tok: { kind: 'nick', text: lead === 2 ? 'CN' : 'N3', count: 1, charge: '' } };
-    const back = [...units.slice(lead)].reverse().flat().concat(nick);
+    const back = flip([...units.slice(lead)].reverse().flat()).concat(nick);
     const b = new LabelBuilder(ext);
     b.seq(back);
     if (b.finish() && !b.overValent().length) return back;
@@ -1798,7 +1808,7 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     const on = terminal(before) ? ('tok' in before ? Math.max(1, before.tok.count) : (before as GroupItem).count) : 1;
     if (on === 1 && (i === 1 || !terminal(before))) { [order[i], order[i + 1]] = [order[i + 1], order[i]]; i++; }
   }
-  const rev = order.reverse().flat();
+  const rev = flip(order.reverse().flat());
   const text = rev.map(itemText).join('');
   if (NICKNAMES[text] || terminal(first)) return rev;
   if (isH(items[0])) {
@@ -1834,8 +1844,9 @@ function leadingGroupsFirst(items: Item[]): Item[] | null {
     && isArylItem(lead)) return null;
   // (a single Cl, Br or F makes its one bond and ends there: wrapped as a group so that the groups
   // after it, and the hydrogens, hang off the atom (ClPPh2, ClNH2, ClOH), not off the halogen)
+  // (a bracketed group written before the atom is joined to it by the end written next to it)
   const front = items.slice(0, k).map((it): Item => {
-    if (!('tok' in it)) return it;
+    if (!('tok' in it)) return 'group' in it && !it.hang ? { ...it, rev: true } : it;
     const t = it.tok;
     return t.kind === 'el' && Math.max(1, t.count) === 1 && !t.charge ? { group: [it], count: 1, charge: '', hang: true } : it;
   });

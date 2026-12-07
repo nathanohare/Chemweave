@@ -754,6 +754,43 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
   }
 
+  // An H-Dot or H-Dash (a ring-fusion carbon's hydrogen toward or away from the reader, as the
+  // Ring-fusion H setting says) is written as the hydrogen it stands for implies: the carbon's
+  // three bonds drawn, one of them a hash for a dot (the hydrogen up) or a wedge for a dash, so
+  // cis- and trans-decalin drawn with them are two molecules (IUPAC 2006 recommendations,
+  // Graphical representation of stereochemical configuration, Pure Appl. Chem. 78, 1897–1970: with
+  // three bonds drawn and one hashed, the hydrogen not drawn is toward the reader). The bond is
+  // written from this carbon, so it describes this carbon only. A carbon whose stereo a wedge
+  // already gives keeps that wedge only.
+  for (const id of ids) {
+    const a = doc.atoms.get(id)!;
+    const k = attach.get(id);
+    if (!a.hDot || k === undefined || map[k] !== id || atoms[k].sym !== 'C' || atoms[k].charge || atoms[k].rad) continue;
+    // (a carbon with an H: no label, or CH; and all its bonds written, none to an atom left out)
+    if ((a.label && !/^(CH|HC)$/.test(a.label)) || doc.neighbors(id).length !== 3) continue;
+    const mine = bonds.filter((b) => b.a === k || b.b === k);
+    if (mine.length !== 3 || mine.some((b) => b.order !== 1 || b.endpts) || mine.some((b) => b.a === k && b.stereo)) continue;
+    // With the three bonds within half a turn (a bridgehead drawn in perspective, a T), a hash on
+    // the middle one reads the other way round: one of the two beside the widest gap is used.
+    const angle = (b: MBond) => { const o = atoms[b.a === k ? b.b : b.a]; return Math.atan2(o.y - atoms[k].y, o.x - atoms[k].x); };
+    const round = [...mine].sort((p, q) => angle(p) - angle(q));
+    let wide = 0, gap = -1;
+    for (let i = 0; i < 3; i++) {
+      // (two bonds drawn one over the other leave no gap between them, not the widest)
+      const g = ((angle(round[(i + 1) % 3]) - angle(round[i])) + 2 * Math.PI) % (2 * Math.PI);
+      if (g > gap) { gap = g; wide = i; }
+    }
+    const may = gap >= Math.PI - 1e-6 ? [round[wide], round[(wide + 1) % 3]] : round;
+    // (a bond to an atom that is itself marked is left to that atom's mark, when there's another)
+    const marked = (i: number) => map[i] >= 0 && !!doc.atoms.get(map[i])?.hDot;
+    const free = may.filter((b) => !b.stereo);
+    const pick = free.find((b) => !marked(b.a === k ? b.b : b.a)) ?? free[0];
+    // (every bond it may use already a neighbor's wedge: a bond holds one wedge, so the mark is
+    // left unwritten rather than put on the middle bond of a fan, where it would read the other way)
+    if (!pick) continue;
+    if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
+    pick.stereo = a.hDot === 'dot' ? 6 : 1;
+  }
   if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;

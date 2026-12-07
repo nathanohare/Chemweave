@@ -12,6 +12,8 @@ import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
+import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
+import { withRepeats } from '../ui/analysis-panel';
 import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
@@ -350,7 +352,8 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
     const all = await structures(d);
     for (const [i, s] of all.entries()) {
       if (s.smiles) lines.push(`${s.smiles}\t${partName(d, i, all.length)}`);
-      else notes.push(`${partName(d, i, all.length)}: a structure SMILES can't show was left out`);
+      // (with the reason, where there is one: a numbered repeat group, a structure the engine can't read)
+      else notes.push(`${partName(d, i, all.length)}: ${s.error || s.note ? `left out: ${s.error ?? s.note}` : 'a structure SMILES can\'t show was left out'}`);
     }
   }
   return { data: lines.join('\n') + (lines.length ? '\n' : ''), notes };
@@ -400,12 +403,28 @@ export interface WriteOptions {
 /** The formats that hold structures (and some arrows and text) only. */
 const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
 
+/**
+ * A note for a MOL, SD, RXN, MRV, CML or KET file of drawings with a numbered repeat group (×3):
+ * these writers keep neither the brackets nor the number, so the file holds one unit, not the
+ * molecule `info` describes (drawing the groups out in these files is chemweavecoordinators #688).
+ */
+function numberedNote(docs: Doc[], format: OutFormat): string[] {
+  if (format === 'smi' || !CHEMISTRY_ONLY.has(format)) return [];
+  // (a group with no atoms inside, as the CDXML writer leaves it out, is no unit)
+  const n = docs.reduce((k, doc) => k + repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.length).length, 0);
+  return n ? [`${n} numbered repeat group${n === 1 ? '' : 's'} written as one unit, without ${n === 1 ? 'its' : 'their'} brackets and number: a ${format} file from here doesn't draw ${n === 1 ? 'it' : 'them'} out; save as cdxml or cdx to keep ${n === 1 ? 'it' : 'them'}`] : [];
+}
+
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
-  const w = await writeDrawingAs(figs ? withoutFigureAtoms(d) : d, format, png, o);
-  return figs ? { ...w, notes: [...w.notes, `figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] } : w;
+  const out = figs ? withoutFigureAtoms(d) : d;
+  const w = await writeDrawingAs(out, format, png, o);
+  // (of the drawings the file holds: an SD file of several structures holds each one's own record)
+  const held = format === 'sdf' && out.each ? out.each.map((e) => e.doc) : [out.doc];
+  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : []), ...numberedNote(held, format)];
+  return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 
 /**
@@ -479,6 +498,7 @@ export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngO
     });
     const w = format === 'smi' ? await smilesLines(records) : sdFile(records, !!o.v3000);
     const note = figs.size ? [`figure objects left out (${[...figs].map(([k, c]) => `${c} ${k}`).join(', ')}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [];
+    note.push(...numberedNote(records.map((r) => r.doc), format));
     // (nothing to write is said, not written as an empty file)
     if (w.data === '') throw new Error([...w.notes, ...note].join('; ') || 'no structure to write.');
     return { ...w, notes: [...w.notes, ...note] };
@@ -502,6 +522,8 @@ export interface StructureInfo {
   /** Labels the chemistry engine can't read (abbreviations it doesn't know), so the numbers leave them out. */
   unreadLabels: string[];
   error?: string;
+  /** Why some facts are missing though the formula and masses are given (a numbered repeat group counted unit by unit). */
+  note?: string;
 }
 
 /** A number to `places` decimals (so JSON shows 180.159, not 180.15900000000002). */
@@ -517,12 +539,42 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
   const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : structureSets(doc);
   const out: StructureInfo[] = [];
+  const groups = repeatGroups(doc);
   for (const ids of sets) {
-    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)
-    const ex = smilesMolfile(doc, ids);
+    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept), with each
+    // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
+    const x = groups.length ? expandNumbered(doc, ids, groups) : null;
+    const raw = x ? smilesMolfile(x.doc, x.ids) : smilesMolfile(doc, ids);
+    // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
+    // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
+    const at = new Map(raw.map.map((id, k) => [id, k]));
+    const moved = new Map<number, [number, number]>();
+    for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+    const ex = x ? { ...raw, map: raw.map.map((id) => (x.copies.has(id) ? -1 : id)) } : raw;
     const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
-    const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
-    if (!r || r.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r?.error ?? 'Could not read this structure.' }); continue; }
+    // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
+    // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
+    // added that many times; its SMILES and InChI would be of one unit, so none are given
+    const left = (x ? x.left : groups).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
+    const [r0] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
+    if (!r0 || r0.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r0?.error ?? 'Could not read this structure.' }); continue; }
+    if (left.length) {
+      // (a count too big, a group inside or across another that is repeated, or no element counts
+      // from the engine would give a wrong formula: checked as the Analysis panel checks, src/chem/polymer.ts)
+      const problem = leftUnitsProblem(groups, x ? x.left : groups, ids, !!r0.props);
+      if (problem) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: problem }); continue; }
+      const units = await weighLeftUnits(doc, { ...ex, moved }, left, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts })).results);
+      if (!units || units.some((u) => !u)) {
+        out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });
+        continue;
+      }
+      const r = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u)).r;
+      // (a unit with an atom the engine can't weigh, such as R, is counted without it, as the Analysis panel's "core only")
+      const core = r.partial ? ' Atoms that can\'t be weighed (such as R) are left out of the numbers.' : '';
+      out.push({ smiles: null, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, inchi: null, inchiKey: null, ...base, note: `Its numbered repeat group is too big to draw out (or has no one way to repeat), so the formula and masses are counted unit by unit and no SMILES or InChI is given.${core}` });
+      continue;
+    }
+    const r = r0;
     // (a structure with a run of atoms too long for SMILES (the engine says so with no SMILES) has none, but still has its formula and mass)
     const smiles = ex.unknownLabels.length ? null : (r.smiles || (await molToSmiles(ex.molblock).catch(() => null)));
     // (no InChI where a label isn't read: it would be the InChI of the structure with a dummy atom there)
