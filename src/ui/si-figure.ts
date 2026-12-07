@@ -23,6 +23,11 @@ export interface SiFigureHost extends SiPictureHost {
   mentionable?(): { id: string; label: string; text: string }[];
   /** The caption the figure keeps (object-captions.ts); without it, its caption is its line in the text (an older project's, not yet moved). */
   caption?(id: string): string;
+  /**
+   * A typed caption's save (`save`), with any older caption still on a line of the text moved
+   * first: one step of Undo, in the project's queue with the text's own saves.
+   */
+  captionStep?(save: () => Promise<void>): Promise<void>;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Show where the figure is in the text (Go To Text). */
@@ -65,14 +70,16 @@ export class SiFigureEditor {
     const row = el('div', 'si-objrow');
     row.append(lab);
     if (host.caption && host.captionChanged) {
-      const changed = host.captionChanged;
       this.captionBox = new SiRichBox(host.caption(id), {
         label: (ref) => host.label?.(ref) ?? ref,
         mentionable: () => host.mentionable?.() ?? [],
         changed: (v) => {
           if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
-          changed(id, v);
-          void this.save({ [CAPTION_KEY]: v });
+          if (!host.captionStep) { void this.save({ [CAPTION_KEY]: v }); return; }
+          void host.captionStep(() => this.save({ [CAPTION_KEY]: v })).catch((err: unknown) => {
+            host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
+            this.captionBox?.unsaved();
+          });
         },
       }, false, 'Caption of the figure');
       if (host.captionSrc) this.captionBox.el.dataset.src = host.captionSrc(id);
@@ -89,7 +96,7 @@ export class SiFigureEditor {
   private get entry(): Json {
     const s = this.host.section;
     const figs = s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? (s.data.figures as Json) : {};
-    const e = figs[this.id];
+    const e = Object.hasOwn(figs, this.id) ? figs[this.id] : null;
     return e && typeof e === 'object' && !Array.isArray(e) ? (e as Json) : {};
   }
 
@@ -154,16 +161,25 @@ export class SiFigureEditor {
 
   private async saveNow(change: Json): Promise<void> {
     const s = this.host.section;
-    const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
-    const e = { ...this.entry };
-    // (an emptied caption stays, as an empty one: the figure has no caption, not an older one's on its line)
-    for (const [k, v] of Object.entries(change)) { if (v === undefined || ((v === '' || v === 0) && k !== CAPTION_KEY)) delete e[k]; else e[k] = v; }
-    // (a picture's file is kept even when emptied: the figure needs one)
-    if (!e.file && typeof this.entry.file === 'string') e.file = this.entry.file;
-    figs[this.id] = e;
-    try { await this.host.project.saveSection(s); } catch (err) { this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`); }
-    // (a caption typed: the picture is not drawn again)
-    if (Object.keys(change).every((k) => k === CAPTION_KEY)) return;
+    const caption = change[CAPTION_KEY];
+    try {
+      await this.host.project.setFigureEntry(s, this.id, (current) => {
+        const entry = current ?? {};
+        const file = entry.file;
+        // An explicitly cleared caption is saved as an empty string.
+        for (const [k, v] of Object.entries(change)) {
+          if (v === undefined || ((v === '' || v === 0) && k !== CAPTION_KEY)) delete entry[k];
+          else entry[k] = v;
+        }
+        if (!entry.file && typeof file === 'string') entry.file = file;
+        return entry;
+      });
+    } catch (err) {
+      this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
+      if (typeof caption === 'string') this.captionBox?.unsaved();
+      return;
+    }
+    if (typeof caption === 'string') { this.host.captionChanged?.(this.id, caption); return; }
     this.paint();
     this.host.chosen(this);
   }

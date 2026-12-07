@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // A Custom section's figures and tables keep their own captions (object-captions.ts): the text
 // holds only their places, shown as tags that can be dragged, and an older project's captions
-// (on the figures' and tables' lines in the text) move to the figures and tables when the page
-// opens, printing the same before and after.
+// (on the figures' and tables' lines in the text) move to the figures and tables with the first
+// change to the section's text, printing the same before and after.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -51,11 +51,11 @@ async function compiledText(p: SiProject): Promise<string> {
 
 describe('liftCaptions', () => {
   it('takes captions off figure and table lines, keeping alignment, and leaves other lines', () => {
-    const text = 'Some **text**.\n!align{right} !figure{f-1} The *plot*.\n!table{t-1} Yields^{a}\n# Heading\n!table{t-1} Again\n!figure{f-2}';
-    const got = liftCaptions(text, () => 'none');
+    const text = 'Some **text**.\n!align{right} !figure{f-1} The *plot*.\n!table{t-1} Yields^{a}\n# Heading\n!table{t-1} Yields^{a}\n!figure{f-2}';
+    const got = liftCaptions(text, () => ({}));
     expect(got.changed).toBe(true);
     expect(got.text).toBe('Some **text**.\n!align{right} !figure{f-1}\n!table{t-1}\n# Heading\n!table{t-1}\n!figure{f-2}');
-    // (the first caption of an object named twice)
+    // Identical captions can be shared by both placements.
     expect(got.captions).toEqual([
       { kind: 'figure', id: 'f-1', caption: 'The *plot*.' },
       { kind: 'table', id: 't-1', caption: 'Yields^{a}' },
@@ -63,10 +63,10 @@ describe('liftCaptions', () => {
   });
 
   it('drops a line’s caption when the object keeps one, and leaves a missing object’s line as it is', () => {
-    const got = liftCaptions('!table{t-1} Old\n!figure{f-9} Lost?', (kind) => (kind === 'table' ? 'keeps' : 'missing'));
+    const got = liftCaptions('!table{t-1} Old\n!figure{f-9} Lost?', (kind) => kind === 'table' ? { caption: 'Current caption' } : null);
     expect(got.text).toBe('!table{t-1}\n!figure{f-9} Lost?');
     expect(got.captions).toEqual([]);
-    expect(liftCaptions('Plain.\n!table{t-1}', () => 'none').changed).toBe(false);
+    expect(liftCaptions('Plain.\n!table{t-1}', () => ({})).changed).toBe(false);
   });
 
   it('prints a kept caption over the line’s, and the line’s while there is none', () => {
@@ -108,7 +108,7 @@ describe('an older project’s captions', () => {
   });
 
   it('keep a caption that starts like a heading as text, and leave a hostile id alone', () => {
-    const got = liftCaptions('!table{t-1} # of runs\n!figure{__proto__} X', (kind) => (kind === 'table' ? 'none' : 'missing'));
+    const got = liftCaptions('!table{t-1} # of runs\n!figure{__proto__} X', (kind) => kind === 'table' ? {} : null);
     expect(got.captions[0].caption).toBe('\\# of runs');
     expect(captionPlain(got.captions[0].caption, (r) => r)).toBe('# of runs');
     expect(got.text.split('\n')[1]).toBe('!figure{__proto__} X');
