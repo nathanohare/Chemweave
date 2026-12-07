@@ -16,9 +16,9 @@ Text is laid out as Word lays it out, so a Word file breaks its lines and pages 
 
 ## The chemistry toolbox
 
-The drawing toolbox shows on the left in Document mode too. Pick a drawing tool there and the selected structure opens for editing with that tool; if no structure is selected, a new drawing starts at the cursor. Press **Done** above the drawing to put it back in the text.
+The drawing toolbox shows on the left in Document mode too. Pick a drawing tool there and the selected structure opens for editing with that tool; if no structure is selected, a new drawing starts at the cursor. Press **Apply** above the drawing to put it back in the text.
 
-When the pointer turns into a pointing hand over a structure, it is a drawing you can open: double-click it (or pick it and use **Insert** tab ▸ **Edit Drawing**). It opens in place on its page: the drawing tools work right there, at the page's zoom (Ctrl+wheel zooms both together), and the rest of the page fades and stays as it is until you press **Done** (or Ctrl+Enter, or click the page away from the structure). **Cancel**, or Esc with nothing selected, leaves it as it was. A new structure (**Insert** tab ▸ **Structure**) is drawn the same way, in a dashed space at the cursor; Done with nothing drawn, or Cancel, leaves the document as it was. (In a table cell, a new structure is drawn in a window over the page.)
+When the pointer turns into a pointing hand over a structure, it is a drawing you can open: double-click it (or pick it and use **Insert** tab ▸ **Edit Drawing**). It opens in place on its page: the drawing tools work right there, at the page's zoom (Ctrl+wheel zooms both together), and the rest of the page fades and stays as it is until you press **Apply** (or Ctrl+Enter, or click the page away from the structure). **Cancel**, or Esc with nothing selected, leaves it as it was. A new structure (**Insert** tab ▸ **Structure**) is drawn the same way, in a dashed space at the cursor; Apply with nothing drawn, or Cancel, leaves the document as it was. (In a table cell, a new structure is drawn in a window over the page.)
 
 ## Formatting text
 
@@ -79,11 +79,11 @@ The **Design** tab's **Page Background** group sets what is behind the text on e
 
 ## Structures and pictures in the text
 
-- **Insert** tab ▸ **Structure** opens the drawing tools right at the cursor. Draw, press **Done**, and the structure sits in the text there.
+- **Insert** tab ▸ **Structure** opens the drawing tools right at the cursor. Draw, press **Apply**, and the structure sits in the text there.
 - **Insert** tab ▸ **From Name** draws a structure from a name or SMILES.
 - Paste a structure copied from a canvas tab, or from ChemDraw (Windows app).
 - **Insert** tab ▸ **Picture** adds a picture from a file; you can also paste or drop one.
-- **Insert** tab ▸ **Figure**: drag on the page to mark out an area for structures (a click gives one 3 × 2 in). Text wraps around it, even while it is empty, and it opens at once for drawing. A figure keeps its size whatever you draw in it, so changing a structure never moves the text around it. If what you draw reaches past its edges, **Done** asks to grow the figure (or go back to drawing); nothing is cut off. A figure has no border or background on paper or in files; on screen an empty one has a faint dashed outline, and any figure shows light gray when the pointer is over it. Drag its corner handle to change its area. Right-click a structure for **Convert Structure to Figure** (an area just around it), and a figure for **Fit Figure to Structure** or **Convert Figure to Structure**.
+- **Insert** tab ▸ **Figure**: drag on the page to mark out an area for structures (a click gives one 3 × 2 in). Text wraps around it, even while it is empty, and it opens at once for drawing. A figure keeps its size whatever you draw in it, so changing a structure never moves the text around it. If what you draw reaches past its edges, **Apply** asks to grow the figure (or go back to drawing); nothing is cut off. A figure has no border or background on paper or in files; on screen an empty one has a faint dashed outline, and any figure shows light gray when the pointer is over it. Drag its corner handle to change its area. Right-click a structure for **Convert Structure to Figure** (an area just around it), and a figure for **Fit Figure to Structure** or **Convert Figure to Structure**.
 - When you open a document whose structures aren't figures, a bar over the pages offers to make them figures. **Preview Figures…** shows how they would be grouped (structures side by side in one line become one figure) with each figure's area drawn on the page: drag its edges or corners to change it, click its label to leave it out, then **Convert to Figures** (one step to undo). **Insert** tab ▸ Chemistry group ▸ **All Structures to Figures** (the command **Convert All Structures to Figures…** in Search and Keyboard Shortcuts) does the same later, for the whole document.
 - **Insert** tab ▸ **Shapes**: pick a shape (basic shapes, block arrows, flowchart shapes, callouts, lab glassware), then drag on the page to draw it, or click for one of its usual size. It works as on a slide: click it to pick it and drag it to move it, drag its corner handle to change its width and height, and type (or double-click it) to write in it; its text sits in its middle. Text wraps around it (see the wrapping settings below), and the panel sets its fill and outline. In Word it is Word's own shape. **Icons** are still put in the text at the cursor, as drawings.
 - **Insert** tab ▸ **Diagram** puts a SmartArt-style diagram (lists, processes, cycles, hierarchies and more) in the text at the cursor, drawn from lines of text. Double-click it to change its text or look. Word gets it as a group of shapes. See [Design: Diagrams](design.md#diagrams).
@@ -158,10 +158,10 @@ While you are in a table, the **Table** tab offers:
 
 - **Insert Above**, **Below**, **Left**, **Right**; **Delete Row**, **Delete Column**, **Delete Table**;
 - **Merge Right**, **Merge Down**, **Split Cell**, **Table in Cell**, **Select Table**;
-- **Lines** (grid, ACS rules or none) and **Heading rows**;
+- **Lines** (grid, ACS rules or none) and **Header Rows**;
 - **Shading** and **No Shading**;
-- alignment **Across** (Left, Center, Right, for the column) and **Down** (Top, Middle, Bottom, for the cell);
-- **Column width**, **Fit to Contents**, **Fit to Page** and **Even Columns**.
+- alignment **Horizontal** (Left, Center, Right, for the column) and **Vertical** (Top, Middle, Bottom, for the cell);
+- **Column Width**, **Fit to Contents**, **Fit to Page** and **Distribute Columns**.
 - **Merge Cells** (joins the cells you dragged across), **Split Table** (a new table from this row down) and **Cell Margins…** (the room between a cell's edge and its text);
 - **Table Styles**: a gallery of ready-made looks, with check boxes for **Header Row**, **Total Row**, **Banded Rows**, **First Column**, **Last Column** and **Banded Columns**. They are saved as Word table styles;
 - **Borders**: pick the line, its weight and color, then **Borders ▾** puts it on the selected cells' edges, or **Border Painter** draws it on each edge you click or drag along (Esc stops). **View Gridlines** shows faint dotted lines where a table has no borders, on screen only;

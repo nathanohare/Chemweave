@@ -43,7 +43,7 @@ describe('open elsewhere, after Save As', () => {
     const prefs = { ...DEFAULT_KEEP, warnOpenElsewhere: true, lockFiles: true };
     const keeper = new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
     keeper.opened(tab);
-    await vi.waitFor(() => expect(titles()).toEqual(['a.cdxml is open somewhere else']));
+    await vi.waitFor(() => expect(titles()).toEqual(['a.cdxml is open elsewhere']));
     // Save As b.cdxml
     const was = tab.ref;
     tab.ref = { kind: 'path', path: '/w/b.cdxml' };

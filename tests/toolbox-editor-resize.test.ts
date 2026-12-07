@@ -23,7 +23,7 @@ function setUp(): { ed: ToolboxEditor; state: () => ToolboxState } {
   expect(st.places.custom?.shown).toBeFalsy();
   const ed = new ToolboxEditor({
     get: () => st, set: (s) => { st = s; }, catalogue: () => [], describe: (key) => ({ key, label: key.slice(4).toUpperCase() }),
-    title: () => 'My Toolbox', given: () => [], palette: () => null, flyGrid: () => ({ cols: 1, rows: 1, cells: [null] }), newPlace: () => ({ x: 0, y: 0 }),
+    title: () => 'Custom Toolbox', given: () => [], palette: () => null, flyGrid: () => ({ cols: 1, rows: 1, cells: [null] }), newPlace: () => ({ x: 0, y: 0 }),
   });
   ed.open('custom');
   return { ed, state: () => st };

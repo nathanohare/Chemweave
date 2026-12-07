@@ -59,13 +59,13 @@ export class UpdateUI {
       r = await findRelease(this.host.channel());
     } catch (e) {
       const why = stable ? 'Couldn’t find the stable version on GitHub (none may have been marked yet, or GitHub can’t be reached)' : 'Couldn’t reach GitHub to check for a newer version';
-      await ask('Check for Updates', [], { ok: 'OK', noCancel: true, note: `${why} (${String(e)}). You have version ${mine}. ${where}` });
+      await ask('Check for Updates', [], { ok: 'Close', noCancel: true, note: `${why} (${String(e)}). You have version ${mine}. ${where}` });
       return;
     }
     if (!r) {
       // on Stable, a version newer than the stable one (from Latest) is kept until Stable passes it
       const note = stable ? `You have the newest stable version, or a newer one (${mine}).` : `You have the newest version (${mine}).`;
-      await ask('Check for Updates', [], { ok: 'OK', noCancel: true, note: `${note} ${where}` });
+      await ask('Check for Updates', [], { ok: 'Close', noCancel: true, note: `${note} ${where}` });
       return;
     }
     this.offer(r);
@@ -142,7 +142,7 @@ export class UpdateUI {
     box.className = 'update-box whats-new';
     box.setAttribute('role', 'status');
     const h = document.createElement('strong');
-    h.textContent = `What’s new in Chemweave ${now}`;
+    h.textContent = `What’s New in Chemweave ${now}`;
     const list = document.createElement('div');
     list.className = 'whats-new-list';
     // every change of each version, under its kind (Added, Fixed…), so whoever reported a problem
@@ -185,7 +185,7 @@ export class UpdateUI {
     const ok = document.createElement('button');
     ok.type = 'button';
     ok.className = 'primary';
-    ok.textContent = 'OK';
+    ok.textContent = 'Close';
     ok.addEventListener('click', () => { box.remove(); this.box = null; });
     row.append(ok, all);
     box.append(h, list, row);
@@ -226,12 +226,12 @@ export class UpdateUI {
       if (at.stage === 'closed' && wait) {
         // the app can't go on safely as it is (AutoSave and recovery copies stopped): start again, the tabs as they were
         const w = wait;
-        restartText(w, `The update didn’t install: ${why}. Chemweave restarts, and your tabs come back as they were.`);
+        restartText(w, `The update didn’t install: ${why}. Chemweave restarts, and your tabs will be restored.`);
         if (!(await this.host.notInstalled?.(why).catch(() => false))) {
           // (no going on working here: AutoSave, recovery copies and the SI projects' locks are put away,
           // and closing would ask about nothing, so what was typed now would be lost; what was kept
           // comes back at the next start)
-          restartText(w, `The update didn’t install: ${why}. Close Chemweave and start it again to carry on: your tabs, unsaved changes included, come back as they were.`);
+          restartText(w, `The update didn’t install: ${why}. Close Chemweave and start it again to carry on: your tabs, unsaved changes included, will be restored.`);
           const quit = this.host.quit;
           if (quit) {
             const go = document.createElement('button');

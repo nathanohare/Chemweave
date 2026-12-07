@@ -77,6 +77,33 @@ describe('no green metrics (maintainer, 2026-11-28)', () => {
   });
 });
 
+describe('yield for generic products', () => {
+  it('uses the first generic product even with a weighed coproduct and waits for the hand-entered values', () => {
+    // Ethanol (46.07 g/mol) and methanol (32.04 g/mol): NIST Chemistry WebBook, SRD 69, rounded.
+    // Percent yield = 100 × actual / theoretical yield, OpenStax Chemistry 2e, section 4.4.
+    for (const coproduct of [[], [{ role: 'Product', name: 'Methanol', mw: 32.04 }]] as const) {
+      const rows = [
+        { role: 'Starting material', name: 'R–Br', generic: true },
+        { role: 'Product', name: 'R–OH', generic: true },
+        ...coproduct,
+      ] as const;
+      const wb = stoichiometryBook(rows, 2);
+      const sh = wb.sheet;
+      const { isolated, yield: yieldRow } = yieldRows(rows.length);
+      expect(sh.value(isolated, 0)).toBe('Product isolated (mg)');
+      expect(sh.value(yieldRow, 0)).toBe('Yield (%)');
+      wb.edit('Isolated Mass', () => { sh.setInput(isolated, 3, '46.07'); });
+      expect(sh.value(yieldRow, 3)).toBe('');
+      wb.edit('Molecular Weight', () => { sh.setInput(2, 3, '46.07'); });
+      expect(sh.value(yieldRow, 3)).toBe('');
+      wb.edit('Equivalents', () => { sh.setInput(2, 4, '1'); });
+      expect(sh.value(yieldRow, 3)).toBeCloseTo(50);
+      wb.undo();
+      expect(sh.value(yieldRow, 3)).toBe('');
+    }
+  });
+});
+
 describe('a row for each species, named in the first column', () => {
   it('heads the first column Reagent, then the role', () => {
     // (made-up round weights, not looked up: only the sheet's arithmetic is checked here)

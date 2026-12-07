@@ -2,6 +2,8 @@
 // how much to weigh out to make a solution, and dilutions (c1·V1 = c2·V2). Pure arithmetic, so the
 // window and the tests share it. Units inside are mg, mmol, mL, mol/L (M) and g/mL.
 
+import { after } from '../regex-behind';
+
 export type Given = 'mass' | 'mmol' | 'volume' | 'solution';
 
 export interface AmountInput {
@@ -85,4 +87,91 @@ export function show(x: number | undefined): string {
   const digits = Math.max(0, 3 - Math.floor(Math.log10(Math.abs(x))));
   // (four figures however small: a 2 nM concentration is 2e-9 mol/L, not 0)
   return String(Number(x.toFixed(Math.min(digits, 100))));
+}
+
+/** Lower plain formula digits to Unicode subscripts: C7H6O -> C₇H₆O. */
+export function subscriptFormula(label: string): string {
+  return label.replace(after(/(\d+)/g, /[A-Za-z)]/), (d) => [...d].map((c) => '₀₁₂₃₄₅₆₇₈₉'[Number(c)]).join(''));
+}
+
+/** One calculation kept in the Lab Calculator's history, to copy or print with others. */
+export interface CalcHistoryItem {
+  id: number;
+  kind: 'amounts' | 'solution' | 'dilution';
+  /** Compound formula/name or calculation heading (already formatted with subscripts). */
+  heading: string;
+  /** Main bench readout (such as "2 mmol → 212.2 mg · 0.2033 mL neat"). */
+  summary: string;
+  /** Optional extra context (such as "MW 106.12 g/mol · 95% purity · 1.2 equiv"). */
+  detail?: string;
+  /** Optional SVG data URL of the 2-D chemical structure, for hover tooltips and printing. */
+  picture?: string;
+}
+
+/** Plain-text bench notes for one or more saved calculations (for clipboard copy). */
+export function formatHistoryText(items: readonly CalcHistoryItem[]): string {
+  return items
+    .map((it, i) => `${i + 1}. ${it.heading}: ${it.summary}${it.detail ? ` (${it.detail})` : ''}`)
+    .join('\n');
+}
+
+const escHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+const PRINT_TABLE_MAX_PT = 620;
+
+function estimatePrintRowPt(it: CalcHistoryItem): number {
+  const hasPic = Boolean(it.picture && it.picture.startsWith('data:image/svg+xml'));
+  // the heading wraps at about 28 characters in its 160 pt column
+  const headPt = Math.max(1, Math.ceil(it.heading.length / 28)) * 14 + (hasPic ? 38 : 0);
+  const sumLines = Math.max(1, Math.ceil(it.summary.length / 52));
+  const detLines = it.detail ? Math.max(1, Math.ceil(it.detail.length / 62)) : 0;
+  const bodyPt = sumLines * 16 + (detLines ? 2 + detLines * 13 : 0);
+  return 12 + Math.max(headPt, bodyPt);
+}
+
+/** Letter-size (612 × 792 pt) printable HTML pages for saved Lab Calculator calculations. */
+export function formatHistoryPrintPages(items: readonly CalcHistoryItem[], perPage?: number): string[] {
+  if (!items.length) return [];
+  const maxRows = perPage !== undefined ? Math.max(1, Math.floor(perPage)) : 16;
+  const chunks: { it: CalcHistoryItem; n: number }[][] = [];
+  let cur: { it: CalcHistoryItem; n: number }[] = [];
+  let usedPt = 0;
+  items.forEach((it, i) => {
+    const rowPt = estimatePrintRowPt(it);
+    if (cur.length >= maxRows || (cur.length > 0 && usedPt + rowPt > PRINT_TABLE_MAX_PT)) {
+      chunks.push(cur);
+      cur = [];
+      usedPt = 0;
+    }
+    cur.push({ it, n: i + 1 });
+    usedPt += rowPt;
+  });
+  if (cur.length) chunks.push(cur);
+  const pages: string[] = [];
+  const total = chunks.length;
+  for (let p = 0; p < total; p++) {
+    const rows = chunks[p].map(({ it, n }) => {
+      const picCell = it.picture && it.picture.startsWith('data:image/svg+xml')
+        ? `<img src="${escHtml(it.picture)}" alt="" style="display:block;max-width:54pt;max-height:34pt;margin-top:2pt;" />`
+        : '';
+      return `<tr>
+        <td style="padding:6pt 8pt 6pt 0;color:#555;vertical-align:top;white-space:nowrap;">${n}.</td>
+        <td style="padding:6pt 10pt 6pt 0;font-weight:600;vertical-align:top;width:160pt;overflow-wrap:anywhere;">${escHtml(it.heading)}${picCell}</td>
+        <td style="padding:6pt 0;vertical-align:top;">
+          <div style="font-weight:500;">${escHtml(it.summary)}</div>
+          ${it.detail ? `<div style="font-size:8.5pt;color:#555;margin-top:1.5pt;">${escHtml(it.detail)}</div>` : ''}
+        </td>
+      </tr>`;
+    }).join('');
+    pages.push(`<div style="box-sizing:border-box;width:612pt;height:792pt;padding:48pt 54pt;background:#fff;color:#111;font:10pt/1.4 'IBM Plex Sans',Segoe UI,Arial,sans-serif;">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:1.2pt solid #111;padding-bottom:6pt;margin-bottom:12pt;">
+        <strong style="font-size:13pt;">Lab Calculator Notes</strong>
+        <span style="font-size:8.5pt;color:#555;">${total > 1 ? `Page ${p + 1} of ${total}` : `${items.length} calculation${items.length === 1 ? '' : 's'}`}</span>
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;">
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`);
+  }
+  return pages;
 }

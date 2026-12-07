@@ -394,7 +394,7 @@ export class SiSchemePage {
         const c = E.boxCompound(k, b);
         this.host.editStructure(mol ? this.host.contentsOf(mol) : null, c ? `${this.host.idOf(c)} ${compoundName(c)}`.trim() : str(b.label) || 'Scheme structure', (got) => {
           if (!got) return;
-          if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure is as it was.'); return; }
+          if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
           const m = this.host.molfileOf(got);
           if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
           void this.act('Draw Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!c);
@@ -450,7 +450,7 @@ export class SiSchemePage {
         const b = box();
         if (!b) return;
         const c = E.boxCompound(k, b);
-        const go = await askChoice('Remove Structure', c ? `The box goes; ${this.host.idOf(c)}’s compound page stays a compound of this scheme page (delete it from the tree if it isn’t needed).` : 'The box goes; its structure goes to the project’s Trash, so it can be put back.', [{ value: 'go', label: 'Remove', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
+        const go = await askChoice('Remove Structure', c ? `This removes the box from the scheme; ${this.host.idOf(c)}’s compound page stays on this scheme page (delete it from the tree if not needed).` : 'This removes the box from the scheme; its structure moves to the project Trash and can be restored.', [{ value: 'go', label: 'Remove', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
         if (go !== 'go') return;
         this.picked = null;
         await this.act('Remove Structure', () => E.removeBox(p, k, str(b.id)), !!c);
@@ -566,7 +566,7 @@ export function schemeLayoutFields(now: SchemeLayout): Field[] {
     { name: 'arrow_min_mm', label: 'Shortest arrow', value: String(now.arrow_min_mm), type: 'number', unit: 'mm', min: 2, max: 150 },
     { name: 'gap_mm', label: 'Gap between structures, + and arrows', value: String(now.gap_mm), type: 'number', unit: 'mm', min: 0, max: 20 },
     { name: 'h3', label: 'IDs and yields', value: '', type: 'heading' },
-    { name: 'align_ids', label: 'Line up the IDs of a row', value: String(now.align_ids), type: 'checkbox', help: 'Every ID of a row on one line, under its lowest structure; otherwise each ID sits right under its structure.' },
+    { name: 'align_ids', label: 'Align Row IDs', value: String(now.align_ids), type: 'checkbox', help: 'Every ID of a row on one line, under its lowest structure; otherwise each ID sits right under its structure.' },
     { name: 'yields', label: 'Yields', value: now.yields, options: [{ value: 'product', label: 'Under each product' }, { value: 'conditions', label: 'Under the step’s conditions' }, { value: 'none', label: 'Not printed' }] },
     { name: 'h4', label: 'Page', value: '', type: 'heading' },
     { name: 'scale_pct', label: 'Size', value: String(now.scale_pct), type: 'number', unit: '%', min: 20, max: 300 },

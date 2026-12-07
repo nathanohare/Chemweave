@@ -84,7 +84,7 @@ export class DocFind {
           <button type="button" data-act="one" title="Replace this one and go to the next (Enter in this box)">Replace</button>
           <button type="button" data-act="all" title="Replace every one (one step to undo)">Replace All</button>
         </div>
-        <div class="df-row df-look" role="group" aria-label="How the replacement looks">
+        <div class="df-row df-look" role="group" aria-label="Replacement formatting">
           <span class="muted">Make it</span>
           ${LOOKS.map((l) => `<button type="button" data-look="${l.key}" aria-pressed="false" title="${l.title}">${l.label}</button>`).join('')}
         </div>
@@ -98,7 +98,7 @@ export class DocFind {
     this.toggleEl = el.querySelector('.df-toggle')!;
     if (this.findOnly) { this.toggleEl.remove(); this.replaceEl.remove(); }
     if (this.replacer) el.querySelector('.df-look')?.remove();
-    else addInfo(el.querySelector('.df-look > span'), 'Leave “Replace with” empty to change only how the found words look.');
+    else addInfo(el.querySelector('.df-look > span'), 'Leave “Replace with” empty to change only the formatting of matched text.');
 
     this.findBox.addEventListener('input', () => { this.refresh(); this.go(0); });
     for (const c of el.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) c.addEventListener('change', () => { this.refresh(); this.go(0); });
@@ -254,7 +254,7 @@ export class DocFind {
       if (!(await this.ready())) return;
       this.refresh();
       const f = this.host.file();
-      if (!f || !this.hits.length) { this.host.flash('Nothing to replace: the words were not found.'); return; }
+      if (!f || !this.hits.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
       const with_ = this.withBox.value;
       if (all) {
         await this.replacer([...this.hits], with_);
@@ -285,7 +285,7 @@ export class DocFind {
   private replaceAll(): void {
     if (this.findOnly) return;
     const f = this.host.file();
-    if (!f || !this.hits.length) { this.host.flash('Nothing to replace: the words were not found.'); return; }
+    if (!f || !this.hits.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
     const n = this.hits.length;
     const with_ = this.withBox.value;
     if (this.replacer) { void this.hostReplace(true); return; }

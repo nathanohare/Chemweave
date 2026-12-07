@@ -107,7 +107,7 @@ describe('F659: solubility is never written with an exponent', () => {
 describe('F725: the limiting reagent\'s amount gives the equivalents', () => {
   it('300 mg of mol. wt. 100 is 3 mmol: 2 mmol limiting makes 1.5 equiv', async () => {
     void showLabCalculator({ mw: 100 });
-    const d = document.querySelector('dialog.calc-dialog')!;
+    const d = document.querySelector('.calc-pane')!;
     const input = (label: string) => [...d.querySelectorAll<HTMLElement>('label.calc-row')].find((r) => r.querySelector('span')!.textContent === label)!.querySelector('input')!;
     const mass = input('Mass');
     mass.value = '300';

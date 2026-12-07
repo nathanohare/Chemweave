@@ -214,6 +214,6 @@ describe('F852: a picture made bigger', () => {
   };
   it('about its centre is reported as resized', () => {
     expect(slideDifferences(pic(50), pic(50))).toEqual([]);
-    expect(slideDifferences(pic(50), pic(80))).toContain('Resized: 1 thing');
+    expect(slideDifferences(pic(50), pic(80))).toContain('Resized: 1 object');
   });
 });

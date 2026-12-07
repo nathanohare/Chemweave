@@ -76,7 +76,7 @@ export class DocPanel {
         unpin.type = 'button';
         unpin.className = 'dp-unpin';
         unpin.innerHTML = PINNED_ICON;
-        unpin.title = 'Unpin: it goes back to opening from its ribbon button';
+        unpin.title = 'Unpin: return to opening from its ribbon button';
         unpin.addEventListener('click', () => this.pin(box, false));
         h.append(unpin);
         this.floats[box] = new FloatBox(title, () => this.pin(box, true));
@@ -289,7 +289,7 @@ export class DocPanel {
       if (!f) return;
       const [a, b] = f.ed.selectedParas();
       this.change('Style', (t) => setParaStyle(t, a, b, id));
-    }), 'Normal, the headings and Caption (Home ▸ Styles); change how a style looks below');
+    }), 'Normal, headings, and Caption (Home ▸ Styles); edit style formatting below');
     // Word's Paragraph settings, shared with the SI's Live Preview (para-rows.ts)
     this.updatePara = buildParaRows(s, this.kit, {
       para: () => this.host.file()?.textEd.currentPara() ?? null,
@@ -301,7 +301,7 @@ export class DocPanel {
     const s = this.sections.style;
     const note = document.createElement('p');
     note.className = 'muted small dp-note';
-    note.textContent = 'Changes here change every paragraph in this style, except what was formatted by hand.';
+    note.textContent = 'Changes here update every paragraph using this style, except manually formatted text.';
     addInfo(s.querySelector(':scope > h3 > span'), note.textContent);
     const set = (patch: Partial<NamedStyle>) => {
       const f = this.host.file();
@@ -326,8 +326,8 @@ export class DocPanel {
     this.row(s, 'First line (in)', this.input('s-first', (v) => { const n = parseLength(v, 'in'); if (n !== null) set({ firstLine: n }); }));
     this.check(s, 's-keep', 'Keep with next', (v) => set({ keepNext: v }));
     this.buttons(s, [
-      ['Match This Paragraph', 'Make the style look like the paragraph the cursor is in (and change the others in this style to match)', () => this.matchParagraph()],
-      ['Reset Style', 'Put the style back as it first was', () => {
+      ['Match This Paragraph', 'Update the style to match the current paragraph (and update all other paragraphs using this style)', () => this.matchParagraph()],
+      ['Reset Style', 'Restore the style to its default formatting', () => {
         const f = this.host.file();
         if (!f) return;
         const cur = styleOf(f.t, f.ed.currentPara());
@@ -467,7 +467,7 @@ export class DocPanel {
     ]);
     this.buttons(s, [
       ['Picture…', 'Put a picture (a logo or crest) in the header or footer', () => this.host.run('hf-picture')],
-      ['Plain Text', 'Take the pictures, tables and formatting out of this section\'s headers and footers: back to plain text', () => this.host.run('hf-plain')],
+      ['Plain Text', 'Remove pictures, tables, and formatting from this section\'s headers and footers', () => this.host.run('hf-plain')],
     ]);
   }
 

@@ -209,7 +209,7 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     };
   }
   for (const f of [...pt.rows, ...pt.cols, ...pt.filters, ...pt.values.map((v) => v.field)]) {
-    if (idx(f) < 0) return `The source has no field called "${f}" any more.`;
+    if (idx(f) < 0) return `The source no longer has a field named "${f}".`;
   }
   // the records that pass every hidden list
   const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), new Set(list)] as const).filter(([i]) => i >= 0);

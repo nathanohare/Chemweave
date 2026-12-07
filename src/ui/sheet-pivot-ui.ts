@@ -111,7 +111,7 @@ export class SheetPivots {
     const problem = placeProblem(s, pt, R);
     if (problem) { this.host.flash(problem, 6000); return false; }
     if (wouldCover(s, pt, R) && !quiet) {
-      const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would cover cells that have something in them (${rangeName(R)}). Replace what is there?` });
+      const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would overwrite existing cell data (${rangeName(R)}). Replace it?` });
       if (!ok) return false;
     }
     this.view.commitEdit();
@@ -149,12 +149,12 @@ export class SheetPivots {
     const loc = w.ref('Location:', '', g);
     loc.addEventListener('input', () => { where.inputs[1].checked = true; });
     loc.addEventListener('focus', () => { where.inputs[1].checked = true; });
-    w.actions('OK', async () => {
+    w.actions('Create', async () => {
       const home = this.wb.sheetNamed(w.home ?? '') ?? s;
       const text = src.value.trim();
-      if (!text) return 'Give the table or range of records.';
+      if (!text) return 'Enter the source table or cell range.';
       const at = sourceRange(this.wb, text, home);
-      if (typeof at === 'string') return 'The reference is not valid: give a block of cells with a header row, or a table\'s name.';
+      if (typeof at === 'string') return 'Invalid reference: enter a cell range with a header row, or a table name.';
       const source = /^[A-Za-z_\\][\w.]*$/.test(text) && !readRef(this.wb, text, home) ? text : sourceText(at.sheet, at.range);
       const used = this.wb.sheets.flatMap((x) => x.pivots.map((p) => p.name));
       const fresh: PivotTable = {
@@ -166,14 +166,14 @@ export class SheetPivots {
       let sheet: Sheet;
       if (where.get() === 'here') {
         const l = readRef(this.wb, loc.value, home);
-        if (!l) return 'Give the cell where the report starts.';
+        if (!l) return 'Enter the starting cell for the report.';
         sheet = l.sheet;
         fresh.at = { row: l.range.r1, col: l.range.c1 };
         const rep = reportOf(this.wb, sheet, fresh);
         if (typeof rep === 'string') return rep;
         const problem = placeProblem(sheet, fresh, reportRange(fresh, rep));
         if (problem) return problem;
-        if (wouldCover(sheet, fresh, reportRange(fresh, rep))) return 'The PivotTable would go over cells that have something in them: choose an empty place.';
+        if (wouldCover(sheet, fresh, reportRange(fresh, rep))) return 'The PivotTable would overwrite existing cell data. Choose an empty location.';
         this.view.commitEdit();
         this.wb.edit('Insert PivotTable', () => { writePivot(sheet, fresh); if (chart) this.addChart(sheet, fresh); }, this.view.place());
       } else {
@@ -254,7 +254,7 @@ export class SheetPivots {
         const p = placeProblem(s, pt, R);
         if (p) { problems.push(`${pt.name}: ${p}`); continue; }
         // cells a grown report would cover are asked about when it is refreshed on its own, never taken silently
-        if (wouldCover(s, pt, R)) { problems.push(`${pt.name}: it would cover cells that have something in them (${rangeName(R)}): refresh it on its own.`); continue; }
+        if (wouldCover(s, pt, R)) { problems.push(`${pt.name}: refreshing would overwrite existing cell data (${rangeName(R)}). Refresh it individually to replace them.`); continue; }
         writePivot(s, pt);
       }
     }, this.view.place());
@@ -292,7 +292,7 @@ export class SheetPivots {
     if (!w) return;
     w.body.replaceChildren();
     this.shown = c?.pt ?? null;
-    if (!c) { w.note('The PivotTable has gone.'); return; }
+    if (!c) { w.note('This PivotTable no longer exists.'); return; }
     const { sheet, pt } = c;
     const src = readSource(this.wb, pt, sheet);
     w.note(`${pt.name} · records from ${pt.source.replace(/^=/, '')}`);
@@ -439,7 +439,7 @@ export class SheetPivots {
     const items = fieldItems(src, field);
     const hid = new Set(hiddenItems(c.pt, field));
     if (items.length > 200) { this.host.flash(`${field} has ${items.length} different items: too many to list. Filter the source instead.`); return; }
-    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.text, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'OK', note: 'Clear the items to exclude from the report.' });
+    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.text, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
     if (!got) return;
     const hidden = items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.text);
     if (hidden.length === items.length) { this.host.flash('Keep at least one item checked.'); return; }
@@ -516,7 +516,7 @@ export class SheetPivots {
     w.home = c.sheet;
     w.bind(() => this.view.wb, this.wb, c.sheet);
     const src = w.ref('Table/Range:', c.pt.source.replace(/^=/, ''));
-    w.actions('OK', () => {
+    w.actions('Update Source', () => {
       const text = src.value.trim();
       const at = sourceRange(this.wb, text, c.sheet);
       if (typeof at === 'string') return at;

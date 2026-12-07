@@ -98,5 +98,6 @@ export default defineConfig({
   // Tests run on UTC, as on the Checks machines, so tests with clock times (Word comment dates)
   // give the same answer on a computer in any time zone. A test about time zones sets its own.
   // The real-file suites (tests/real-files.ts) are counted when skipped, and the count printed at the end.
+  // (vitest.config.ts adds the test sequencer, so the app's builds never load tests/)
   test: { env: { TZ: 'UTC' }, globalSetup: ['tests/setup/real-files-summary.ts'] },
 });

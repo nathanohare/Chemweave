@@ -21,7 +21,7 @@ describe('element lists in the Analysis panel (coordinators #469)', () => {
   }, 30000);
   it('an element list has no masses and points to Expand Generic Structure', () => {
     const html = analysisHtml(r, 0, '[M+H]+', { prefs: structuredClone(DEFAULT_ANALYSIS), ions: ['[M+H]+'], rGroups: ['[Cl, Br, I]'] });
-    expect(html).toContain('[Cl, Br, I] could be more than one thing, so there are no masses.');
+    expect(html).toContain('[Cl, Br, I] could be more than one element, so there are no masses.');
     expect(html).toContain('Expand Generic Structure… draws each compound');
     expect(html).not.toContain('Mol. wt.');
   });

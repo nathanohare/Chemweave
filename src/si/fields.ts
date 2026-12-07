@@ -18,6 +18,8 @@ export type PartKind = 'text' | 'number' | 'choice' | 'combo';
 export interface Part {
   key: string;
   label?: string;
+  /** Optional rich HTML label (only `<i>`, `<sub>`, `<sup>`) for DOM display; `label` stays plain for tooltips/options. */
+  htmlLabel?: string;
   kind: PartKind;
   choices?: readonly string[];
   choiceLabels?: Record<string, string>;
@@ -34,6 +36,8 @@ export interface Part {
 export interface FieldDef {
   key: string;
   label: string;
+  /** Optional rich HTML label (only `<i>`, `<sub>`, `<sup>`) for DOM display; `label` stays plain for tooltips/options. */
+  htmlLabel?: string;
   kind: FieldKind;
   parts?: readonly Part[];
   /** Which parts must be filled for the field to count as filled (default: every text, number and combo part). */
@@ -121,7 +125,7 @@ export const CORE_FIELDS: readonly FieldDef[] = [
   { key: 'hrms', label: 'HRMS', kind: 'parts', parts: [
     { key: 'ionization', label: 'Ionization', kind: 'combo', choices: IONIZATION_METHODS, default: 'ESI' },
     { key: 'adduct', label: 'Adduct', kind: 'combo', choices: ADDUCTS, default: '[M+H]+' },
-    num('found', 'Found m/z', { placeholder: '188.1073' }),
+    num('found', 'Found m/z', { htmlLabel: 'Found <i>m</i>/<i>z</i>', placeholder: '188.1073' }),
   ], filledParts: ['found'] },
   { key: 'spectra', label: 'Spectra', kind: 'attachments', subdir: 'spectra', itemParts: [
     { key: 'type', label: 'Type', kind: 'choice', choices: SPECTRUM_TYPES, choiceLabels: SPECTRUM_TYPE_LABELS },
@@ -134,7 +138,7 @@ export const CORE_FIELDS: readonly FieldDef[] = [
 
 export const LIBRARY_FIELDS: readonly FieldDef[] = [
   { key: 'mp', label: 'Melting point', kind: 'parts', parts: [text('value', '', { placeholder: '102–104', suffix: '°C' }), text('solvent', 'Recryst. solvent', { placeholder: 'optional' })], filledParts: ['value'] },
-  { key: 'rf', label: 'Rf', kind: 'parts', parts: [
+  { key: 'rf', label: 'Rf', htmlLabel: '<i>R</i><sub>f</sub>', kind: 'parts', parts: [
     num('value', '', { placeholder: '0.35' }), text('eluent', 'Eluent', { placeholder: '30% EtOAc/hexanes' }),
     { key: 'visualization', label: 'Visualization', kind: 'combo', choices: TLC_VISUALIZATION, placeholder: 'e.g. UV, KMnO₄', learn: true },
   ], filledParts: ['value', 'eluent'] },
@@ -145,8 +149,8 @@ export const LIBRARY_FIELDS: readonly FieldDef[] = [
     text('sentence', 'Printed as', { placeholder: 'automatic' }),
   ], filledParts: ['method'], description: 'Printed as a sentence at the end of the experimental procedure, e.g. “The crude product was purified by flash column chromatography (SiO₂, 10% EtOAc/hexanes).” Type in “Printed as” to print a custom sentence instead.' },
   { key: 'ir', label: 'IR', kind: 'parts', parts: [{ key: 'method', label: 'Method', kind: 'combo', choices: IR_METHODS, default: 'ATR' }, text('bands', 'Bands (cm⁻¹)', { placeholder: '2925, 1715, 1250' })], filledParts: ['bands'] },
-  { key: 'rotation', label: 'Optical rotation [α]D', kind: 'parts', parts: [
-    num('value', '[α]D', { placeholder: '+23.5' }), num('temperature', 'T', { placeholder: '20', suffix: '°C' }),
+  { key: 'rotation', label: 'Optical rotation [α]D', htmlLabel: 'Optical rotation [α]<sub>D</sub>', kind: 'parts', parts: [
+    num('value', '[α]D', { htmlLabel: '[α]<sub>D</sub>', placeholder: '+23.5' }), num('temperature', 'T', { placeholder: '20', suffix: '°C' }),
     num('c', 'c', { placeholder: '1.0' }), text('solvent', 'Solvent', { placeholder: 'CHCl₃' }),
   ], filledParts: ['value', 'c', 'solvent'] },
   { key: 'ee', label: 'Enantiomeric excess / ratio', kind: 'parts', parts: [
@@ -155,9 +159,9 @@ export const LIBRARY_FIELDS: readonly FieldDef[] = [
     { key: 'column', label: 'Column', kind: 'combo', placeholder: 'Chiralpak AD-H', learn: true },
     { key: 'eluent', label: 'Eluent', kind: 'combo', placeholder: '10% iPrOH/hexanes', learn: true },
     num('flow', 'Flow', { placeholder: '1.0', suffix: 'mL/min' }), num('wavelength', 'λ', { placeholder: '254', suffix: 'nm' }),
-    num('t_major', 'tR major', { placeholder: '12.3', suffix: 'min' }), num('t_minor', 'tR minor', { placeholder: '14.8', suffix: 'min' }),
+    num('t_major', 'tR major', { htmlLabel: '<i>t</i><sub>R</sub> major', placeholder: '12.3', suffix: 'min' }), num('t_minor', 'tR minor', { htmlLabel: '<i>t</i><sub>R</sub> minor', placeholder: '14.8', suffix: 'min' }),
   ] },
-  { key: 'dr', label: 'Diastereomeric ratio', kind: 'parts', parts: [text('value', 'd.r.', { placeholder: '10:1' }), text('method', 'Determined by', { placeholder: '¹H NMR of the crude mixture' })], filledParts: ['value'] },
+  { key: 'dr', label: 'Diastereomeric ratio', kind: 'parts', parts: [text('value', 'dr', { placeholder: '10:1' }), text('method', 'Determined by', { placeholder: '¹H NMR of the crude mixture' })], filledParts: ['value'] },
   { key: 'ea', label: 'Elemental analysis', kind: 'parts', parts: [
     text('calcd', 'Calcd', { placeholder: 'C, 65.21; H, 5.47; N, 6.08' }), text('found', 'Found', { placeholder: 'C, 65.03; H, 5.52; N, 6.01' }),
     text('formula', 'Formula', { placeholder: 'auto: from the structure' }),

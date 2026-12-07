@@ -17,7 +17,7 @@ describe('Spreadsheet windows keep help behind an "i"', () => {
     hasNot('src/ui/sheet-analysis-ui.ts', 'w.note(`The table: ${rangeName(sel)}. Put');
   });
   it('F1021 chart panel: drill and expand help is on the row label', () => {
-    has('src/ui/sheet-chart-ui.ts', "addInfo(drilled.firstElementChild, 'Click a box of the chart", "addInfo(expanded.firstElementChild, 'Click a node of the chart");
+    has('src/ui/sheet-chart-ui.ts', "addInfo(drilled.firstElementChild, 'Click a chart box to drill down", "addInfo(expanded.firstElementChild, 'Click a node of the chart");
     hasNot('src/ui/sheet-chart-ui.ts', "out.push(note('Click a box", "out.push(note('Click a node");
   });
   it('F1025 Remove Duplicates', () => {
@@ -127,7 +127,7 @@ describe('Panels and windows', () => {
     has('src/ui/typing-dialog.ts', '>Add a Replacement</button>', '>Use the Standard List</button>');
   });
   it('F800, F801, F803, F805 Style panel', () => {
-    has('src/ui/style-panel.ts', "'Lone Pair Style'", "button('Crop',", "'Remove White…'", "'Original Size'", "'Edit Chart…'", "'Edit Equation…'", "'Split into Single Bonds'", "'Tie the Others Too'",
+    has('src/ui/style-panel.ts', "'Lone Pair Style'", "button('Crop',", "'Remove White…'", "'Original Size'", "'Edit Chart…'", "'Edit Equation…'", "'Split into Single Bonds'", "'Pin Others to Structure'",
       "'Insert Row Above'", "'Insert Column Right'", "'Merge Right'", "'Split Cells'", "'Fit Columns to Text'", "'Edit Title' : 'Add Title'", "['CH3', 'CH₃']",
       "this.help(cell ? 'Double-click a cell to edit; Tab moves to the next.'", "this.help('It counts in the formula, mass and SMILES");
     hasNot('src/ui/style-panel.ts', "'Lone pair look'", "'Crop with mouse'", "'Original size'", "'Row above'", "'Delete row'", "'Fit columns to text'", "['CH3', 'CH3']",
