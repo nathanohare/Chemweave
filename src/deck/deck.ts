@@ -14,7 +14,7 @@ import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableData, applyBase, isWedge } from '../model';
+import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableCell, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -1123,19 +1123,30 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
 
 /**
  * What tells a copy of a layout item from a slide's own thing in the same place: what it is and
- * what it shows (its picture, design shape, symbol, text, media), not its look (a copy may be
- * restyled, and a file saved and opened again gives it fields in another order).
+ * what it shows (its picture, design shape, symbol, text, media). A shape's look is left out (a
+ * file saved and opened again gives it fields in another order). A table's cell fills and borders
+ * and an arrow's style, color and sizes are in: a drawing style (applyStyle) never changes them, so
+ * a copy whose look differs from the layout's was changed by hand on the slide and is the slide's own.
+ * Missing and default values are written the same way, so a copy read back from a file still matches.
  */
+const num = (v: number | undefined, d = 0): number => +(v ?? d).toFixed(3);
+const colorKey = (c: string | undefined): string => (c ?? '').trim().toLowerCase();
+const borderKey = (b: TableCell['borders']) => (['top', 'bottom', 'left', 'right'] as const).map((k) => {
+  const l = b?.[k];
+  return l ? [l.style, num(l.w), colorKey(l.color)] : null;
+});
 const tableKey = (t: TableData | undefined) => t ? [
-  t.rows.map((row) => row.map((c) => [c.runs.map((r) => r.text).join(''), c.span ?? 1, c.rowSpan ?? 1])),
+  t.rows.map((row) => row.map((c) => [c.runs.map((r) => r.text).join(''), c.span ?? 1, c.rowSpan ?? 1, colorKey(c.fill), borderKey(c.borders)])),
   t.title?.map((r) => r.text).join('') ?? '',
   t.notes?.map((r) => r.text).join('') ?? '',
+  t.lines, num(t.lineW), t.style ?? '',
 ] : null;
 const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.video?.src ?? '', s.geo ?? '', s.symbol ?? '', s.bracket ?? '', s.text?.runs.map((r) => r.text).join('') ?? '', tableKey(s.table)]);
 const arrowKey = (a: Arrow): string => JSON.stringify([
-  a.headStyle, a.tailStyle, a.headType, a.line, a.noGo, a.noGoKind ?? '',
-  !!a.dipole, a.equilibrium, a.shaftSpacing ?? 0, +a.sweep.toFixed(4), !!a.elbow,
-  a.bez?.map((p) => [+p.x.toFixed(3), +p.y.toFixed(3)]) ?? null,
+  a.headStyle, a.tailStyle, a.headType, a.line, !!a.noGo, a.noGoKind ?? '',
+  !!a.dipole, !!a.equilibrium, num(a.shaftSpacing), num(a.sweep), !!a.elbow,
+  a.bez?.map((p) => [num(p.x), num(p.y)]) ?? [],
+  colorKey(a.color), num(a.lineWidth), num(a.boldWidth), num(a.hashSpacing), num(a.headLength), num(a.headWidth), num(a.headCenter, 0.75),
 ]);
 
 /**
@@ -2225,7 +2236,15 @@ export class Deck {
    */
   setSize(size: SlideSize, how: SizeFit = 'centre'): void {
     if (size.w === this.size.w && size.h === this.size.h) return;
-    if (this.view) this.closeMasterView();
+    if (this.view) {
+      // Slide Master view closes first (its changes go to the slides as a step of their own), then
+      // the slides are resized; the two are one step, as one command
+      const from = this.view.real.undo.length;
+      this.closeMasterView();
+      this.setSize(size, how);
+      this.joinSince(from, 'Change Slide Size');
+      return;
+    }
     const old = { ...this.size };
     const k = how === 'centre' ? 1 : how === 'fit' ? Math.min(size.w / old.w, size.h / old.h) : Math.max(size.w / old.w, size.h / old.h);
     const all = this.slides.map((_, i) => i);

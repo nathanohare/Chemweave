@@ -88,7 +88,12 @@ export function idealView(d: Pick<TorsionData, 'front' | 'back' | 'a' | 'd'>, ph
     const step = (g: NewmanGroup) => (gs.length === 3 ? (rest.indexOf(g) + 1) * 120 : Math.max(60, Math.min(300, Math.round(norm360(g.angle - ref.angle) / 60) * 60)));
     return gs.map((g) => ({ ...g, angle: g === ref ? ref.angle : norm360(ref.angle + step(g)) }));
   };
-  const front = snap(d.front, fr), back = snap(d.back, br);
+  // the compared front group on the nearest 30° (straight up, or a clock position) and the back atom
+  // turned with it, as idealGroups puts the front atom upright: the insets are drawn with ideal off,
+  // so nothing else would stop a drawing whose front group sits at 17° from coming out tilted
+  const upright = fr ? Math.round(fr.angle / 30) * 30 - fr.angle : 0;
+  const turned = (gs: NewmanGroup[]) => gs.map((g) => ({ ...g, angle: norm360(g.angle + upright) }));
+  const front = turned(snap(d.front, fr)), back = turned(snap(d.back, br));
   if (!fr || !br) return { front, back, turn: 0 };
   const unit = front.length === 3 && back.length === 3 ? 60 : 30;
   const want = Math.round(phi / unit) * unit;

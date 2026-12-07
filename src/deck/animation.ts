@@ -874,7 +874,8 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
       trigger = t;
     }
     const start = out.length;
-    let lastPara: number | undefined;
+    // the paragraphs the last by-paragraph animation already takes in (PowerPoint lists them first to last, or last to first for Reverse Order)
+    let paras = new Set<number>();
     for (const click of kidsOf(kid(seq, 'childTnLst'), 'par')) {
       const clickTn = kid(click, 'cTn');
       for (const group of kidsOf(kid(clickTn, 'childTnLst'), 'par')) {
@@ -895,34 +896,35 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
           const node = tn.getAttribute('nodeType');
           const startOf: Anim['start'] = node === 'withEffect' ? 'with' : node === 'afterEffect' ? 'after' : 'click';
           const prev = out.length > start ? out[out.length - 1] : undefined;
-          // the next paragraph of text played a paragraph at a time: part of the one before when it has the same class and effect
+          // the next paragraph of text played a paragraph at a time: part of the one before when it has the same class and
+          // effect and is a paragraph that one does not take in yet (in either order; a paragraph met again starts a new one)
           const sameByPara = (effKind: Effect, exit = false) =>
-            para !== undefined && para > 0 && (lastPara === undefined || para > lastPara) &&
+            para !== undefined && !paras.has(para) &&
             prev?.byPara && prev.target.kind === 'caption' && prev.target.id === target.id &&
             prev.start === startOf && prev.effect === effKind && !!prev.exit === exit;
           const extra: Partial<Anim> = { ...(para !== undefined ? { byPara: true } : {}), ...(trigger ? { trigger: { ...trigger } } : {}) };
           if (cls === 'path') {
-            if (sameByPara('path')) { lastPara = para; continue; }
+            if (sameByPara('path')) { paras.add(para!); continue; }
             const motion = tn.getElementsByTagNameNS(P, 'animMotion')[0];
             const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur'))).filter((d) => Number.isFinite(d) && d > 1);
             if (prev && node === 'withEffect' && prev.effect === 'path' && prev.target.kind === target.kind && prev.target.id === target.id) continue;
             out.push({ target, effect: 'path', path: motion?.getAttribute('path') ?? 'M 0 0 E', pathKind: 'custom', start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra });
-            lastPara = para;
+            paras = new Set(para !== undefined ? [para] : []);
             continue;
           }
           if (cls === 'emph') {
             const warns: string[] = [];
             const e = readEmphasis(tn, preset, (s) => warns.push(s));
-            if (sameByPara(e.effect)) { lastPara = para; continue; }
+            if (sameByPara(e.effect)) { paras.add(para!); continue; }
             for (const w of warns) warn(w);
             const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (c.getAttribute('autoRev') === '1' ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
             if (prev && node === 'withEffect' && prev.target.kind === target.kind && prev.target.id === target.id && prev.effect === e.effect) continue;
             out.push({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra });
-            lastPara = para;
+            paras = new Set(para !== undefined ? [para] : []);
             continue;
           }
           const effect: Effect = preset === 1 ? 'appear' : preset === 2 ? 'fly' : preset === 22 ? 'wipe' : preset === 10 ? 'fade' : 'fade';
-          if (sameByPara(effect, cls === 'exit')) { lastPara = para; continue; }
+          if (sameByPara(effect, cls === 'exit')) { paras.add(para!); continue; }
           if (![1, 2, 10, 22].includes(preset)) warn('Animations other than Appear, Fade, Wipe and Fly were imported as Fade.');
           // how long: the first behaviour that takes time
           const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur'))).filter((d) => Number.isFinite(d) && d > 1);
@@ -934,7 +936,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             ...(effect === 'wipe' || effect === 'fly' ? { from: SUBTYPE_SIDE[sub] ?? 'bottom' } : {}),
             start: startOf, dur: effect === 'appear' ? 0 : (durs[0] ?? 500) / 1000, delay: delayOf(tn), ...extra,
           });
-          lastPara = para;
+          paras = new Set(para !== undefined ? [para] : []);
         }
       }
     }

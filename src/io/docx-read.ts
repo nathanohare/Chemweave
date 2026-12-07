@@ -113,7 +113,7 @@ const TAB_LEADERS: Record<string, TabStop['leader']> = { dot: 'dot', middleDot: 
 /** Word's bullets written in symbol fonts (Symbol, Wingdings, Courier New's o), as the characters they show. */
 const SYMBOL_BULLETS: Record<string, string> = { '\uf0b7': '•', '\uf0a7': '■', '\uf0d8': '➢', '\uf0fc': '✓', '\uf076': '◆', '\uf0a8': '◆', '\uf06f': '○', o: '○', '\uf0ab': '★', '\uf02d': '–' };
 /** VML's named colours a watermark may use. */
-const VML_COLOURS: Record<string, string> = { silver: '#c0c0c0', gray: '#808080', grey: '#808080', black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', green: '#008000', yellow: '#ffff00', navy: '#000080', maroon: '#800000', teal: '#008080', purple: '#800080', olive: '#808000', lime: '#00ff00', aqua: '#00ffff', fuchsia: '#ff00ff' };
+const VML_COLOURS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { silver: '#c0c0c0', gray: '#808080', grey: '#808080', black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', green: '#008000', yellow: '#ffff00', navy: '#000080', maroon: '#800000', teal: '#008080', purple: '#800080', olive: '#808000', lime: '#00ff00', aqua: '#00ffff', fuchsia: '#ff00ff' });
 const JUSTIFY: Record<string, Justify> = { left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' };
 /** VML (Word 2003's drawings, and the fallback Word writes for its newer shapes): the elements that draw something. */
 const VML_NS = 'urn:schemas-microsoft-com:vml';
@@ -121,7 +121,8 @@ const VML_SHAPES = new Set(['shape', 'rect', 'roundrect', 'oval', 'line', 'polyl
 /** Word's building blocks kept in the file (Quick Parts: its glossary document), and the people who wrote its comments. */
 const GLOSSARY_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument';
 const PEOPLE_REL = 'http://schemas.microsoft.com/office/2011/relationships/people';
-const EXT_MIME: Record<string, string> = { wmf: 'image/x-wmf', emf: 'image/x-emf', tif: 'image/tiff', tiff: 'image/tiff' };
+// (no prototype: the extension comes from a name in the file, and "constructor" or "__proto__" must find nothing)
+const EXT_MIME: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { wmf: 'image/x-wmf', emf: 'image/x-emf', tif: 'image/tiff', tiff: 'image/tiff' });
 
 const WARN = {
   links: 'Links were kept as plain text.',

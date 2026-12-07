@@ -224,8 +224,21 @@ describe('MO diagrams', () => {
     // "Bonding molecular orbitals are more stable than the atomic orbitals" and "Antibonding
     // molecular orbitals are less stable than the atomic orbitals" (the homonuclear page above,
     // 4.2.02). For CO, 4.2.03 adds that mixing lowers 2σ* and raises 3σ, so those two are left out.
-    const atoms = MO_ATOMS.filter((a) => !a.orbital && a.orbitals.some((o) => o.n === 3 && o.electrons > 0 && o.electrons < 6)).map((a) => a.id);
+    const atoms = MO_ATOMS.filter((a) => !a.orbital && a.orbitals.some((o) => o.n === 3 && o.electrons > 0)).map((a) => a.id);
+    // a closed-shell noble gas (its p set full: Ne, Ar) beside a different atom is drawn as not mixing
+    // (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., sections 5.2 and 5.3: a filled
+    // s2 p6 shell forms no covalent bond): every orbital stays as it was, bond order 0.
+    // Ne-Ne and Ar-Ar still go through the bonding/antibonding checks below.
+    const noble = new Set(MO_ATOMS.filter((a) => a.orbitals.some((o) => o.n === 3 && o.electrons === 6)).map((a) => a.id));
     for (const a of atoms) for (const b of atoms) {
+      if (a !== b && (noble.has(a) || noble.has(b))) {
+        const spec = fromAtoms(a, b)!;
+        const sides = spec.levels.filter((l) => l.column !== 'middle'), mid = spec.levels.filter((l) => l.column === 'middle');
+        expect(mid.length, a + b).toBe(sides.length);
+        for (const l of mid) expect(sides.some((o) => o.label === l.label && o.n === l.n), `${a}${b} ${l.label} unmixed`).toBe(true);
+        expect(moCounts(spec.levels).bondOrder, a + b).toBe(0);
+        continue;
+      }
       // each side's s orbital (one) and p set (three): 2s and 2p, or 3s and 3p from sodium on
       const spec = fromAtoms(a, b)!, side = (n: number) => spec.levels.filter((l) => l.column !== 'middle' && l.n === n).map((l) => l.e);
       expect(side(1).length, a + b).toBe(2);

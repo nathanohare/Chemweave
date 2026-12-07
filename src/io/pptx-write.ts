@@ -398,10 +398,11 @@ const CT = {
 };
 
 /** Picture types a PowerPoint file can hold (EMF and WMF come from Windows programs; kept as they are). */
-export const MIME_EXT: Record<string, string> = {
+// (no prototype: a picture's type comes from the file, and "constructor" or "__proto__" must find nothing)
+export const MIME_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
   'image/tiff': 'tiff', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf', 'video/mp4': 'mp4',
-};
+});
 
 // ---------------------------------------------------------------- what goes where
 

@@ -104,10 +104,11 @@ const PART_NS = `xmlns:w="${W_NS}" xmlns:r="${NS.r}" xmlns:wp="${WP_NS}" xmlns:a
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
 const NS_SVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
-const MIME_EXT: Record<string, string> = {
+// (no prototype: a picture's type comes from the file, and "constructor" or "__proto__" must find nothing)
+const MIME_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/bmp': 'bmp', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf',
   'image/svg+xml': 'svg', 'image/tiff': 'tiff',
-};
+});
 /** Picture types Word can't show, saved as PNG instead (ECMA-376 lists no WebP; never the bytes relabelled). */
 const AS_PNG = new Set(['image/webp']);
 const EXT_TYPE: Record<string, string> = {

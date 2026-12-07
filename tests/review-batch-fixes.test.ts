@@ -8,6 +8,7 @@ import { buildSteps, expandParas, newAnim, pathPoints, readMediaTiming, readTimi
 import { newCanvas, withCameraMoves } from '../src/deck/canvas';
 import { keyframeDoc } from '../src/deck/canvas-export';
 import { mediaMime } from '../src/deck/media';
+import { MIME_EXT } from '../src/io/pptx-write';
 import { handoutMasterXml, notesMasterXml, readMasterHF } from '../src/deck/notes-pages';
 import { layoutMath, mathSvg } from '../src/document/math';
 import { plainMeasure } from '../src/chem/reaction';
@@ -26,16 +27,23 @@ const parseXml = (src: string): Element => new DOMParser().parseFromString(src, 
 
 const P_NS = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
 
+// one click's by-paragraph effect on paragraph `st` of shape 5, as PowerPoint writes it
+const paraPar = (id: number, cls: 'entr' | 'exit', preset: number, st: number) =>
+  `<p:par><p:cTn id="${id}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst>` +
+  `<p:par><p:cTn id="${id + 1}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
+  `<p:par><p:cTn id="${id + 2}" presetID="${preset}" presetClass="${cls}" presetSubtype="0" fill="hold" nodeType="clickEffect">` +
+  `<p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
+  `<p:animEffect transition="${cls === 'exit' ? 'out' : 'in'}" filter="fade"><p:cBhvr><p:cTn id="${id + 3}" dur="500"/>` +
+  `<p:tgtEl><p:spTgt spid="5"><p:txEl><p:pRg st="${st}" end="${st}"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:animEffect>` +
+  `</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>`;
+// a slide's main sequence of such clicks
+const mainSeqXml = (clicks: string) => `<p:sld ${P_NS}><p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" nodeType="tmRoot"><p:childTnLst>` +
+  `<p:seq><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>` + clicks +
+  `</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>` +
+  `<p:bldLst><p:bldP spid="5" grpId="0" build="p"/></p:bldLst></p:timing></p:sld>`;
+
 describe('Slides animation & timing fixes', () => {
   it('imports a second by-paragraph animation (exit after entrance) on the same text box', () => {
-    const paraPar = (id: number, cls: 'entr' | 'exit', preset: number, st: number) =>
-      `<p:par><p:cTn id="${id}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst>` +
-      `<p:par><p:cTn id="${id + 1}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
-      `<p:par><p:cTn id="${id + 2}" presetID="${preset}" presetClass="${cls}" presetSubtype="0" fill="hold" nodeType="clickEffect">` +
-      `<p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
-      `<p:animEffect transition="${cls === 'exit' ? 'out' : 'in'}" filter="fade"><p:cBhvr><p:cTn id="${id + 3}" dur="500"/>` +
-      `<p:tgtEl><p:spTgt spid="5"><p:txEl><p:pRg st="${st}" end="${st}"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:animEffect>` +
-      `</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>`;
     const xml = `<p:sld ${P_NS}><p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" nodeType="tmRoot"><p:childTnLst>` +
       `<p:seq><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>` +
       paraPar(10, 'entr', 10, 0) + paraPar(20, 'entr', 10, 1) +
@@ -47,6 +55,20 @@ describe('Slides animation & timing fixes', () => {
     expect(anims[0]).toMatchObject({ effect: 'fade', byPara: true });
     expect(anims[0].exit).toBeFalsy();
     expect(anims[1]).toMatchObject({ effect: 'fade', exit: true, byPara: true });
+  });
+
+  it('imports a Reverse Order by-paragraph animation as one animation, not one per paragraph', () => {
+    // PowerPoint lists a Reverse Order build last paragraph first (2, 1, 0); each step must join the first
+    const xml = mainSeqXml(paraPar(10, 'entr', 10, 2) + paraPar(20, 'entr', 10, 1) + paraPar(30, 'entr', 10, 0));
+    const anims = readTiming(parseXml(xml), (spid) => (spid === 5 ? { kind: 'caption', id: 1 } : null), () => {});
+    expect(anims.length).toBe(1);
+    expect(anims[0]).toMatchObject({ effect: 'fade', byPara: true });
+    // expanded for playback: one step per paragraph (three), not three for each of three
+    expect(expandParas(anims, () => ['One', 'Two', 'Three']).length).toBe(3);
+    // the same build played again (paragraphs 0, 1 then 0, 1) is two animations
+    const twice = readTiming(parseXml(mainSeqXml(paraPar(10, 'entr', 10, 0) + paraPar(20, 'entr', 10, 1) + paraPar(30, 'entr', 10, 0) + paraPar(40, 'entr', 10, 1))),
+      (spid) => (spid === 5 ? { kind: 'caption', id: 1 } : null), () => {});
+    expect(twice.length).toBe(2);
   });
 
   it('parses percentage media volumes and ignores invalid values without producing NaN', () => {
@@ -114,16 +136,63 @@ describe('Deck & Slide Master fixes', () => {
     expect([...host.arrows.values()].some((r) => r.id === arrow.id)).toBe(true);
   });
 
+  it('keeps recolored table and arrow copies but still removes untouched ones when locking layout items', () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    const table: TableData = {
+      cols: [60, 60],
+      rows: [[{ runs: [{ text: 'Col 1' }] }, { runs: [{ text: 'Col 2' }] }]],
+      head: 1,
+      lines: 'acs',
+    };
+    const arrowAt = (y: number) => ({
+      tail: { x: 40, y }, head: { x: 140, y },
+      headStyle: 'full' as const, tailStyle: 'none' as const, headType: 'solid' as const, line: 'solid' as const,
+      noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 3,
+    });
+    const itemsDoc = new Doc();
+    itemsDoc.bulk(() => {
+      itemsDoc.addShape({ kind: 'table', x1: 40, y1: 40, x2: 160, y2: 80, color: '#000000', table });
+      itemsDoc.addShape({ kind: 'table', x1: 200, y1: 40, x2: 320, y2: 80, color: '#000000', table: structuredClone(table) });
+      itemsDoc.addArrow(arrowAt(120));
+      itemsDoc.addArrow(arrowAt(160));
+      itemsDoc.addArrow(arrowAt(200));
+    });
+    deck.setMaster({ ...deck.master, items: itemsDoc.contents() });
+    deck.setOwnItems([0], true);
+    const [tabFilled, tabPlain] = [...host.shapes.values()].filter((s) => s.kind === 'table').sort((a, b) => a.x1 - b.x1);
+    const [recolored, widened, plain] = [...host.arrows.values()].sort((a, b) => a.tail.y - b.tail.y);
+    host.edit('Restyle copies', () => {
+      const t = tabFilled.table!;
+      host.updateShape(tabFilled.id, { table: { ...t, rows: [[{ ...t.rows[0][0], fill: '#ffcc00' }, t.rows[0][1]]] } });
+      host.updateArrow(recolored.id, { color: '#c00000' });
+      host.updateArrow(widened.id, { lineWidth: 3, headLength: 12 });
+    });
+    deck.setOwnItems([0], false);
+    // changed by hand on the slide: the slide's own, kept
+    expect(host.shapes.has(tabFilled.id)).toBe(true);
+    expect(host.arrows.has(recolored.id)).toBe(true);
+    expect(host.arrows.has(widened.id)).toBe(true);
+    // untouched copies are still the layout's, taken off
+    expect(host.shapes.has(tabPlain.id)).toBe(false);
+    expect(host.arrows.has(plain.id)).toBe(false);
+  });
+
   it('scales Keyframe.spot when resizing slides', () => {
     const host = new Doc();
     const deck = Deck.blank(host);
     deck.attach();
+    // setCanvas only changes a canvas slide: add one (it becomes the current slide)
+    deck.addCanvasSlide();
     const c = newCanvas();
     c.keys[0].spot = { x1: 100, y1: 100, x2: 300, y2: 200 };
     deck.setCanvas(c);
-    // WIDE (960x540) -> STANDARD (720x540) with 'fit' gives k = 0.75
+    expect(deck.slides[deck.index].canvas!.keys[0].spot).toEqual({ x1: 100, y1: 100, x2: 300, y2: 200 });
+    // WIDE (960x540) -> STANDARD (720x540) with 'fit' gives k = 0.75; worked by hand:
+    // x' = 720/2 + (x - 960/2) * 0.75, y' = 540/2 + (y - 540/2) * 0.75
     deck.setSize(STANDARD, 'fit');
-    const spot = deck.slides[0].canvas!.keys[0].spot!;
+    const spot = deck.slides[deck.index].canvas!.keys[0].spot!;
     expect(spot.x1).toBeCloseTo(75, 5);
     expect(spot.y1).toBeCloseTo(142.5, 5);
     expect(spot.x2).toBeCloseTo(225, 5);
@@ -145,6 +214,25 @@ describe('Deck & Slide Master fixes', () => {
     expect(deck.docOf(0).atoms.get(atomId)!.y).toBeCloseTo(270, 5);
   });
 
+  it('makes Slide Size in Slide Master view, with the master changed there, one undo step', () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    const before = deck.historyLength;
+    deck.openMasterView();
+    // a change on the master page: closing the view applies it to the slides
+    host.edit('Master atom', () => { host.addAtom(100, 100, 6); });
+    deck.setSize(STANDARD, 'centre');
+    expect(deck.inMasterView).toBe(false);
+    expect(deck.size).toEqual(STANDARD);
+    expect(deck.historyLength).toBe(before + 1);
+    // one Undo takes back both the size and the master change
+    expect(deck.undo()).toBe(true);
+    expect(deck.size).toEqual(WIDE);
+    expect(deck.master.items?.atoms.length ?? 0).toBe(0);
+    expect(deck.historyLength).toBe(before);
+  });
+
   it('clears deck redoList when the slide drawing amends its top undo step', () => {
     const host = new Doc();
     const deck = Deck.blank(host);
@@ -154,7 +242,7 @@ describe('Deck & Slide Master fixes', () => {
     host.edit('Second', () => { host.addAtom(100, 50, 6); });
     expect(deck.undo()).toBe(true);
     expect(deck.canRedo()).toBe(true);
-    host.amend(() => { host.updateAtom(a1, { x: 80 }); });
+    host.amend('Move', () => { host.updateAtom(a1, { x: 80 }); });
     expect(deck.canRedo()).toBe(false);
     expect(deck.redo()).toBe(false);
   });
@@ -327,7 +415,8 @@ describe('Design, Diagrams & Chemistry fixes', () => {
       look: { ...NEWMAN_LOOK, ideal: true }, sawhorse: false,
     };
     const doc = new Doc();
-    const parts = drawTorsion(doc, plainMeasure(doc), data, { x: 0, y: 0 });
+    let parts!: ReturnType<typeof drawTorsion>;
+    doc.edit('Torsion', () => { parts = drawTorsion(doc, plainMeasure(doc), data, { x: 0, y: 0 }); });
     const circle = parts.shapes.map((id) => doc.shapes.get(id)!).find((s) => s.kind === 'oval' && s.fillColor === '#ffffff')!;
     const cx = (circle.x1 + circle.x2) / 2, cy = (circle.y1 + circle.y2) / 2, R = (circle.x2 - circle.x1) / 2;
     const backLines = parts.shapes.map((id) => doc.shapes.get(id)!)
@@ -336,6 +425,21 @@ describe('Design, Diagrams & Chemistry fixes', () => {
     const angles = backLines.map((s) => norm360((Math.atan2(s.x2 - s.x1, -(s.y2 - s.y1)) * 180) / Math.PI));
     // At phi = 180° (antiperiplanar), one back bond must point straight down at 180° (not shifted by 25° to 155°)
     expect(angles.some((a) => Math.abs(a - 180) < 1)).toBe(true);
+  });
+
+  it('keeps torsion chart insets upright when the compared front group is not on a 30° position', () => {
+    // front methyl at 17°: drawn with ideal off, the inset must still put it on the nearest 30° (30°),
+    // its other bonds 120° on (150°, 270°), and at φ = 180° the back methyl opposite it (30 + 180 = 210°)
+    const v = idealView({
+      front: [{ atom: 1, angle: 17, label: 'CH3', size: 3 }, { atom: 2, angle: 137, label: 'H', size: 1 }, { atom: 3, angle: 257, label: 'H', size: 1 }],
+      back: [{ atom: 4, angle: 190, label: 'CH3', size: 3 }, { atom: 5, angle: 310, label: 'H', size: 1 }, { atom: 6, angle: 70, label: 'H', size: 1 }],
+      a: 1, d: 4,
+    }, 180);
+    expect(v.front.map((g) => g.angle)).toEqual([30, 150, 270]);
+    const back = v.back.map((g) => norm360(g.angle + v.turn));
+    expect(back[0]).toBeCloseTo(210, 6);
+    expect(back[1]).toBeCloseTo(330, 6);
+    expect(back[2]).toBeCloseTo(90, 6);
   });
 
   it('keeps planar 2-group centres at 180° and never merges distorted 3-group centres in idealView', () => {
@@ -437,16 +541,21 @@ describe('Design, Diagrams & Chemistry fixes', () => {
 
   it('treats sawhorse substituent Ar as aryl (carbon, z=6) rather than argon (z=18)', () => {
     const doc = new Doc();
-    drawNewman(doc, plainMeasure(doc), {
+    doc.edit('Sawhorse', () => drawNewman(doc, plainMeasure(doc), {
       kind: 'sawhorse',
       front: [{ atom: 1, angle: 0, label: 'Ar', size: 6 }, { atom: 2, angle: 120, label: 'H', size: 1 }, { atom: 3, angle: 240, label: 'H', size: 1 }],
       back: [{ atom: 4, angle: 180, label: 'CH3', size: 3 }, { atom: 5, angle: 60, label: 'H', size: 1 }, { atom: 6, angle: 300, label: 'H', size: 1 }],
       turn: 0, conformer: 0, source: 'angle', look: NEWMAN_LOOK,
-    }, { x: 100, y: 100 });
+    }, { x: 100, y: 100 }));
     const ar = [...doc.atoms.values()].find((a) => a.label === 'Ar');
     expect(ar).toBeDefined();
     expect(ar!.z).toBe(6);
     expect([...doc.atoms.values()].some((a) => a.z === 18)).toBe(false);
+  });
+
+  it('finds no picture extension for a type named like an object property', () => {
+    for (const k of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) expect(MIME_EXT[k], k).toBeUndefined();
+    expect(MIME_EXT['image/png']).toBe('png');
   });
 
   it('splits SHELX uppercase labels using the atom element in C(1) label style', () => {
