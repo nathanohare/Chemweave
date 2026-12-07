@@ -6,7 +6,7 @@
 
 import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, crystalTable, grow, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
-import { atomPoints, axisRotation, bestRotation, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
+import { atomPoints, axisRotation, bestRotation, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
@@ -203,7 +203,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         c.setAttribute('aria-label', `Label ${a.label}`);
         c.addEventListener('change', () => {
           const all = { ...s.view.labelAtoms };
-          if (c.checked === !(a.el === 'H' || a.el === 'D')) delete all[a.label]; else all[a.label] = c.checked;
+          if (c.checked === !(a.el === 'H' || a.el === 'D')) delete all[a.label]; else putOwn(all, a.label, c.checked);
           s.view.labelAtoms = all;
           draw();
         });
@@ -213,7 +213,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         const side = el('select');
         side.setAttribute('aria-label', `Where the ${a.label} label goes`);
         for (const [v, t] of SIDES) side.append(el('option', { value: v, textContent: t }));
-        side.value = s.view.labelSides?.[a.label] ?? '';
+        side.value = own(s.view.labelSides, a.label) ?? '';
         side.addEventListener('change', (e) => {
           e.stopPropagation();
           const all = { ...s.view.labelSides };

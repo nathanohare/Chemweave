@@ -27,7 +27,8 @@ const STICK_RADIUS = 0.1;
 /** Lines: the ball (Å) of an atom with no line to another (a lone ion). */
 export const WIRE_LONE_RADIUS = 0.2;
 
-const own = <T>(rec: Record<string, T> | undefined, key: string): T | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
+/** A label's own entry (none for a label named like an Object property, such as "constructor", that was never set). */
+export const own = <T>(rec: Record<string, T> | undefined, key: string): T | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
 
 /**
  * A label's dragged offset, moved by (dx, dy) from its own or, for one not dragged yet, from where

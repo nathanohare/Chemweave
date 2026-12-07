@@ -104,8 +104,10 @@ const PART_NS = `xmlns:w="${W_NS}" xmlns:r="${NS.r}" xmlns:wp="${WP_NS}" xmlns:a
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
 const NS_SVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
+/** A table looked up by a name from a file (a style id), with no prototype: "constructor" is no key of it. */
+const noProto = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, o);
 // (no prototype: a picture's type comes from the file, and "constructor" or "__proto__" must find nothing)
-const MIME_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+const MIME_EXT: Record<string, string> = noProto({
   'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/bmp': 'bmp', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf',
   'image/svg+xml': 'svg', 'image/tiff': 'tiff',
 });
@@ -115,10 +117,10 @@ const EXT_TYPE: Record<string, string> = {
   png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', emf: 'image/x-emf', wmf: 'image/x-wmf', svg: 'image/svg+xml', tiff: 'image/tiff',
 };
 /** Word's names for its built-in styles (so Word treats ours as its own: the Navigation Pane, Insert Caption…). */
-const WORD_NAMES: Record<string, string> = {
+const WORD_NAMES: Record<string, string> = noProto({
   Normal: 'Normal', Title: 'Title', Caption: 'caption',
   ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, `heading ${n}`])),
-};
+});
 /**
  * Names of Word's built-in styles, as Word writes them in w:name (ECMA-376 part 1, 17.7.4.9: a
  * style with one of them is Word's own, not marked w:customStyle). These are the names Word lists
@@ -149,11 +151,11 @@ export function wordBuiltInName(name: string, more?: ReadonlyMap<string, string>
   return BUILT_IN_BY_LOWER.get(k) ?? more?.get(k) ?? null;
 }
 
-const PRIORITY: Record<string, number> = { Normal: 0, Title: 10, Caption: 35, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, 9])) };
+const PRIORITY: Record<string, number> = noProto({ Normal: 0, Title: 10, Caption: 35, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, 9])) });
 /** Word's own character styles, by id: their names, and where Word lists them. */
-const WORD_CHAR: Record<string, [string, number]> = { Emphasis: ['Emphasis', 20], Strong: ['Strong', 22], SubtleEmphasis: ['Subtle Emphasis', 19], IntenseEmphasis: ['Intense Emphasis', 21], Hyperlink: ['Hyperlink', 99], FollowedHyperlink: ['FollowedHyperlink', 99] };
+const WORD_CHAR: Record<string, [string, number]> = noProto({ Emphasis: ['Emphasis', 20], Strong: ['Strong', 22], SubtleEmphasis: ['Subtle Emphasis', 19], IntenseEmphasis: ['Intense Emphasis', 21], Hyperlink: ['Hyperlink', 99], FollowedHyperlink: ['FollowedHyperlink', 99] });
 /** Word's link styles: not in its Quick Styles gallery, shown in its lists once used (as Word writes them). */
-const WORD_LINK_CHAR: Record<string, string> = { Hyperlink: '<w:unhideWhenUsed/>', FollowedHyperlink: '<w:semiHidden/><w:unhideWhenUsed/>' };
+const WORD_LINK_CHAR: Record<string, string> = noProto({ Hyperlink: '<w:unhideWhenUsed/>', FollowedHyperlink: '<w:semiHidden/><w:unhideWhenUsed/>' });
 const JC: Record<Justify, string> = { left: 'left', center: 'center', right: 'right', justify: 'both' };
 
 /**

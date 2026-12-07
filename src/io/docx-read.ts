@@ -173,10 +173,10 @@ type Pos = 'base' | 'sub' | 'sup';
  * e after u (effect, 17.3.2.4 bdr), f after shd (fitText), g after vertAlign (rtl, cs, 17.3.2.12
  * em), h after lang (eastAsianLayout, specVanish). The legacy shadow is also shown as a shadow.
  */
-const KEPT_RPR: Record<string, string> = {
+const KEPT_RPR: Record<string, string> = lookup({
   outline: 'a', shadow: 'a', emboss: 'a', imprint: 'a', snapToGrid: 'b', webHidden: 'c', w: 'd', effect: 'e', bdr: 'e',
   fitText: 'f', rtl: 'g', cs: 'g', em: 'g', eastAsianLayout: 'h', specVanish: 'h',
-};
+});
 
 /**
  * Paragraph properties not read here, by their place in w:pPr (CT_PPrBase, ECMA-376 part 1,
@@ -185,10 +185,10 @@ const KEPT_RPR: Record<string, string> = {
  * (mirrorIndents, suppressOverlap), e after jc (textDirection, textAlignment, textboxTightWrap,
  * 17.3.1.20 outlineLvl). The paragraph's own, written back with it (ParaStyle.wpx).
  */
-const KEPT_PPR: Record<string, string> = {
+const KEPT_PPR: Record<string, string> = lookup({
   framePr: 'a', kinsoku: 'c', wordWrap: 'c', overflowPunct: 'c', topLinePunct: 'c', autoSpaceDE: 'c', autoSpaceDN: 'c', bidi: 'c', adjustRightInd: 'c', snapToGrid: 'c',
   mirrorIndents: 'd', suppressOverlap: 'd', textDirection: 'e', textAlignment: 'e', textboxTightWrap: 'e', outlineLvl: 'e',
-};
+});
 
 /** A paragraph's kept properties (ParaStyle.wpx) with more added. */
 function withKept(wpx: string | undefined, more: Record<string, string>): string {

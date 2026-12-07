@@ -11,7 +11,7 @@ import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, runStyleOf, type DocText } from '../src/document/document';
 import { readPptx } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
-import { moveLabelOffset, putOwn } from '../src/design/xray';
+import { moveLabelOffset, own, putOwn } from '../src/design/xray';
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -70,6 +70,28 @@ describe('Word files: names from the file that are Object property names', () =>
     const files = Object.keys(unzipSync(await writeDocx(d, deps)));
     expect(files.filter((f) => f.startsWith('word/media/'))).toEqual([]);
     expect(files.some((f) => /function|native code/.test(f))).toBe(false);
+  });
+
+  it('reads a run and paragraph property named "constructor" as one it does not know, and saves the file without it', async () => {
+    // (<w:constructor/> is no element of CT_RPr or CT_PPrBase, ECMA-376 part 1, 17.3.2.28 and 17.3.1.26)
+    const body = '<w:p><w:pPr><w:constructor/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:constructor/><w:b/></w:rPr><w:t>Text</w:t></w:r></w:p>';
+    const t = (await readDocx(wordFile(body))).doc as DocText;
+    expect(t.paras[0].align).toBe('center');
+    expect(t.runs.some((r) => r.text.includes('Text') && r.bold)).toBe(true);
+    expect(JSON.stringify(t)).not.toMatch(/native code/);
+    const doc = strFromU8(unzipSync(await writeDocx(t, deps))['word/document.xml']);
+    expect(doc).not.toMatch(/function|native code/);
+  });
+
+  it('writes a paragraph and a character style with the id "constructor" as styles of their own', async () => {
+    const d = newDocument();
+    d.styles.constructor = { ...d.styles.Normal, id: 'constructor', name: 'Odd Paragraph' };
+    d.charStyles = { constructor: { id: 'constructor', name: 'Odd Character', bold: true } };
+    const styles = strFromU8(unzipSync(await writeDocx(d, deps))['word/styles.xml']);
+    expect(styles).not.toMatch(/function|native code/);
+    // (not one of Word's built-in styles, so marked custom, ECMA-376 part 1, 17.7.4.17, with its own name)
+    expect(styles).toContain('<w:style w:type="paragraph" w:customStyle="1" w:styleId="constructor"><w:name w:val="Odd Paragraph"/>');
+    expect(styles).toContain('<w:style w:type="character" w:customStyle="1" w:styleId="constructor"><w:name w:val="Odd Character"/>');
   });
 });
 
@@ -145,5 +167,13 @@ describe('X-ray Structure dialog: a label named like an Object property', () => 
     putOwn(sides, '__proto__', 'left');
     expect(Object.getPrototypeOf(sides)).toBe(Object.prototype);
     expect(Object.keys(sides)).toEqual(['__proto__']);
+  });
+
+  it('finds no side or offset for a label named "constructor" that was never given one', () => {
+    const sides: Record<string, string> = {};
+    expect(own(sides, 'constructor')).toBeUndefined();
+    expect(own(sides, 'toString')).toBeUndefined();
+    putOwn(sides, 'constructor', 'right');
+    expect(own(sides, 'constructor')).toBe('right');
   });
 });

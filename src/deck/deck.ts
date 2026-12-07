@@ -1128,6 +1128,7 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
  * and an arrow's style, color and sizes are in: a drawing style (applyStyle) never changes them, so
  * a copy whose look differs from the layout's was changed by hand on the slide and is the slide's own.
  * Missing and default values are written the same way, so a copy read back from a file still matches.
+ * A table's black fill or text is a color of its own (it is kept as black in the file), not none.
  */
 const num = (v: number | undefined, d = 0): number => +(v ?? d).toFixed(3);
 const colorKey = (c: string | undefined): string => (c ?? '').trim().toLowerCase();
@@ -1140,7 +1141,7 @@ const blackKey = (c: string | undefined): string => { const k = colorKey(c); ret
 const runsKey = (runs: TextRun[] | undefined) => {
   const out: [string, string][] = [];
   for (const r of runs ?? []) {
-    const look = JSON.stringify([!!r.bold, !!r.italic, !!r.underline, !!r.sub, !!r.sup, !!r.formula, !!r.strike, r.size === undefined ? '' : num(r.size, 0), r.font ?? '', blackKey(r.color), r.link ?? '']);
+    const look = JSON.stringify([!!r.bold, !!r.italic, !!r.underline, !!r.sub, !!r.sup, !!r.formula, !!r.strike, r.size === undefined ? '' : num(r.size, 0), r.font ?? '', colorKey(r.color), r.link ?? '']);
     const last = out[out.length - 1];
     if (last && last[1] === look) last[0] += r.text;
     else if (r.text) out.push([r.text, look]);
@@ -1154,7 +1155,7 @@ const tableKey = (t: TableData | undefined) => t ? [
   t.rowH?.map((h) => (h ? [+h.h.toFixed(1), !!h.exact] : null)) ?? [],
   t.cols.map((_, i) => t.align?.[i] ?? (i === 0 ? 'left' : 'center')),
   t.head, t.size === undefined ? '' : num(t.size),
-  t.rows.map((row) => row.map((c) => [runsKey(c.runs), c.span ?? 1, c.rowSpan ?? 1, blackKey(c.fill), borderKey(c.borders), c.align ?? '', c.valign ?? '', marginsKey(c.pad)])),
+  t.rows.map((row) => row.map((c) => [runsKey(c.runs), c.span ?? 1, c.rowSpan ?? 1, colorKey(c.fill), borderKey(c.borders), c.align ?? '', c.valign ?? '', marginsKey(c.pad)])),
   runsKey(t.title), runsKey(t.notes),
   t.lines, num(t.lineW), t.style ?? '',
   [t.look?.header ?? true, !!t.look?.total, t.look?.bandRows ?? true, !!t.look?.firstCol, !!t.look?.lastCol, !!t.look?.bandCols],
@@ -1167,8 +1168,8 @@ const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.vid
  * as a saved file keeps them (a slide's drawing goes into its file as CDXML, the layout's items as
  * they are): a missing width is the drawing style's, a bold or dashed shaft's width or spacing
  * counts only on such a shaft, black is no color, a head's sizes are kept to 1% of the line width,
- * a notch of 3/4 of the head is written as the plain head (the two read back the same), and
- * lengths to 0.01 pt.
+ * a notch of 3/4 of the head is written as the plain head (the two read back the same), one of
+ * none reads back as 7/8, and lengths to 0.01 pt.
  */
 function sameArrowLook(a: Arrow, b: Arrow, st: DocStyle): boolean {
   const close = (x: number, y: number, tol: number) => Math.abs(x - y) <= tol + 1e-9;
@@ -1182,8 +1183,10 @@ function sameArrowLook(a: Arrow, b: Arrow, st: DocStyle): boolean {
   if (a.line === 'bold' && !close(a.boldWidth ?? st.boldWidth, b.boldWidth ?? st.boldWidth, 0.01)) return false;
   if (a.line === 'dashed' && !close(a.hashSpacing ?? st.hashSpacing, b.hashSpacing ?? st.hashSpacing, 0.01)) return false;
   if (!close(a.headLength, b.headLength, head) || !close(a.headWidth, b.headWidth, head)) return false;
-  // (ArrowheadCenterSize is a whole number of hundredths of the line width, as HeadSize is)
-  if (!close(a.headCenter ?? 0.75, b.headCenter ?? 0.75, 0.6 / Math.max(1, Math.round((a.headLength / lw) * 100)))) return false;
+  // (ArrowheadCenterSize is a whole number of hundredths of the line width, as HeadSize is; one
+  // written as 0, a notch of none, reads back as ChemDraw takes it, 7/8 of the head)
+  const centre = (x: Arrow, w: number) => { const hs = Math.round((x.headLength / w) * 100), c = x.headCenter ?? 0.75; return hs > 0 && Math.round(hs * c) <= 0 ? 0.875 : c; };
+  if (!close(centre(a, lw), centre(b, lwB), 0.6 / Math.max(1, Math.round((a.headLength / lw) * 100)))) return false;
   if (!a.equilibrium && !close(a.shaftSpacing ?? 0, b.shaftSpacing ?? 0, head)) return false;
   // (the sweep is written in hundredths of a degree)
   if (!close(a.sweep ?? 0, b.sweep ?? 0, 0.006 * (Math.PI / 180))) return false;

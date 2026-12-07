@@ -256,6 +256,55 @@ describe('Deck & Slide Master fixes', () => {
     expect(host2.shapes.size).toBe(0);
   });
 
+  it('keeps a layout table copy whose cell was filled black or whose text was made black when locking layout items', () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    const table: TableData = { cols: [60, 60], rows: [[{ runs: [{ text: 'Col 1' }] }, { runs: [{ text: 'Col 2' }] }]], head: 1, lines: 'acs' };
+    const itemsDoc = new Doc();
+    itemsDoc.bulk(() => {
+      for (const y of [40, 100, 160]) itemsDoc.addShape({ kind: 'table', x1: 40, y1: y, x2: 160, y2: y + 40, table: structuredClone(table) });
+    });
+    deck.setMaster({ ...deck.master, items: itemsDoc.contents() });
+    deck.setOwnItems([0], true);
+    const [filled, inked, plain] = [...host.shapes.values()].filter((s) => s.kind === 'table').sort((a, b) => a.y1 - b.y1);
+    host.edit('Format copies', () => {
+      // (black is a color like any other: a black cell is not one with no fill)
+      const f = filled.table!;
+      host.updateShape(filled.id, { table: { ...f, rows: [[{ ...f.rows[0][0], fill: '#000000' }, f.rows[0][1]]] } });
+      const t = inked.table!;
+      host.updateShape(inked.id, { table: { ...t, rows: [[{ runs: [{ text: 'Col 1', color: '#000000' }] }, t.rows[0][1]]] } });
+    });
+    deck.setOwnItems([0], false);
+    expect(host.shapes.has(filled.id)).toBe(true);
+    expect(host.shapes.has(inked.id)).toBe(true);
+    expect(host.shapes.has(plain.id)).toBe(false);
+  });
+
+  it('still takes off an untouched layout arrow with no notch in its head after the presentation is saved and opened again', async () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    deck.setLayout('blank');
+    // Head center 0: written as ArrowheadCenterSize 0, which ChemDraw (and the reader) take as 7/8 of the head
+    const itemsDoc = new Doc();
+    itemsDoc.bulk(() => itemsDoc.addArrow({
+      tail: { x: 40, y: 120 }, head: { x: 140, y: 140 }, line: 'solid', headCenter: 0,
+      headStyle: 'full', tailStyle: 'none', headType: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 3,
+    }));
+    deck.setMaster({ ...deck.master, items: itemsDoc.contents() });
+    deck.setOwnItems([0], true);
+    const bytes = await writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((s, i) => ({ layout: s.layout, doc: deck.docOf(i), notes: s.notes, ownItems: s.ownItems })) }, pptxOpts);
+    const got = readPptx(bytes);
+    const host2 = new Doc();
+    const d2 = new Deck(host2);
+    d2.load(got.slides.map((s) => d2.makeSlide(s.layout, s.contents, s.notes, s, got.master)), got.size, got.master);
+    d2.attach();
+    expect(host2.arrows.size).toBe(1);
+    d2.setOwnItems([0], false);
+    expect(host2.arrows.size).toBe(0);
+  });
+
   it('scales Keyframe.spot when resizing slides', () => {
     const host = new Doc();
     const deck = Deck.blank(host);
@@ -546,6 +595,22 @@ describe('Design, Diagrams & Chemistry fixes', () => {
     expect(v.front.map((g) => g.angle)).toEqual(idealGroups(front, back).front.map((g) => g.angle));
     // and at φ = 180° the back methyl opposite the front one
     expect(norm360(v.back[0].angle + v.turn)).toBeCloseTo(210, 6);
+  });
+
+  it('draws the same groups as a standalone Newman drawing when the compared front group is not the largest', () => {
+    // compared groups H (atom 2) and Cl (atom 5), the methyls the largest; front distorted (14°, 154°,
+    // 274° about the methyl). Worked by hand: spread about either group, the atom's best-fit place is
+    // the same (the three ideal places are 120° apart, a multiple of 30°), so both put the methyl at
+    // 30°, H at 150°, F at 270°; at φ = 166° (to the nearest 60°: 180°) Cl is at 150 + 180 = 330°
+    const front = [{ atom: 1, angle: 14, label: 'CH3', size: 3 }, { atom: 2, angle: 154, label: 'H', size: 1 }, { atom: 3, angle: 274, label: 'F', size: 2 }];
+    const back = [{ atom: 4, angle: 200, label: 'CH3', size: 3 }, { atom: 5, angle: 320, label: 'Cl', size: 2.5 }, { atom: 6, angle: 80, label: 'H', size: 1 }];
+    const v = idealView({ front, back, a: 2, d: 5 }, 166);
+    const g = idealGroups(front, back);
+    expect(v.front.map((x) => x.angle)).toEqual([30, 150, 270]);
+    expect(v.front.map((x) => x.angle)).toEqual(g.front.map((x) => x.angle));
+    const drawnBack = v.back.map((x) => norm360(x.angle + v.turn));
+    expect(drawnBack[1]).toBeCloseTo(330, 6);
+    drawnBack.forEach((a, i) => expect(a).toBeCloseTo(g.back[i].angle, 6));
   });
 
   it('keeps planar 2-group centres at 180° and never merges distorted 3-group centres in idealView', () => {

@@ -2,7 +2,7 @@ Fixed: Slides: importing a PowerPoint slide with more than one paragraph-by-para
 Fixed: Design: attached labels and captions now follow structures when a diagram re-centers them in their item boxes.
 Fixed: Design: TLC plates with decimal-comma Rf values (such as 0,45) keep each spot intact when reopened in the TLC Plate dialog instead of splitting it into two spots.
 Fixed: Slides: Lock Layout Items keeps tables whose cells were edited and arrows whose style or curve was edited in place instead of deleting them.
-Fixed: Slides: Lock Layout Items keeps a layout table or arrow copy that was changed on the slide (a table's cell fill, border, column width or text formatting; an arrow's color, width or head size) instead of deleting it.
+Fixed: Slides: Lock Layout Items keeps a layout table or arrow copy that was changed on the slide (a table's cell fill, border, column width or text formatting, black fill or black text included; an arrow's color, width or head size) instead of deleting it, and still takes off an untouched arrow copy with no notch in its head after the file is saved and opened again.
 Fixed: Design: redrawing or clearing an energy diagram containing a multicenter complex (such as a cyclopentadienyl metal complex) cleanly replaces or removes the previous copy instead of duplicating it.
 Fixed: Slides: resizing slides now scales and moves canvas keyframe spotlights along with the rest of the slide.
 Fixed: Slides: hyperlinks and animation triggers on hidden text boxes or shapes are no longer clickable during a slide show.
@@ -20,7 +20,7 @@ Fixed: Design: the Storyboard poster template now numbers its six panels left-to
 Fixed: Slides: equation SVGs now escape color values, and PowerPoint equation tags validate colors before use.
 Fixed: Slides: notes, handout and slide date fields now allow only valid PowerPoint date formats when writing XML.
 Fixed: Files: media type detection and crystal structure rendering now ignore JavaScript prototype property names when looking up file-supplied extensions, element symbols and atom labels.
-Fixed: Files: Word and PowerPoint files that give a picture's file type, a style name, a paragraph or table alignment, a tab stop, a preset color or an arrowhead size as a word the program uses for itself now open correctly instead of taking it for a known value, and X-ray label positions in SI Projects and in the X-ray Structure dialog work for atom labels like that too.
+Fixed: Files: Word and PowerPoint files that give a picture's file type, a style name or style ID, a text or paragraph setting, an alignment, a tab stop, a preset color or an arrowhead size as a word the program uses for itself now open and save correctly instead of taking it for a known value; X-ray label positions in SI Projects and in the X-ray Structure dialog work for atom labels like that too.
 Fixed: Slides: opening a canvas slide with a malformed non-array camera moves tag no longer fails.
 Fixed: Design: molecular orbital diagrams for heteronuclear pairs with neon or argon now treat the closed-shell noble gas as non-interacting (bond order 0) instead of building covalent bonds.
 Fixed: Design: sawhorse projections now treat a substituent labeled Ar as an aryl group on carbon rather than an argon atom.
