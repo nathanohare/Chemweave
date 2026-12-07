@@ -471,7 +471,8 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
   const lineCount = along ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
   let len = along ? R.c2 - R.c1 + 1 : R.r2 - R.r1 + 1;
   // a single cell with a stop value: the series runs on until it passes it
-  if (len === 1 && o.stop !== undefined && o.type !== 'auto') len = Math.min(along ? MAX_COLS - R.c1 : MAX_ROWS - R.r1, 10000);
+  const openEnded = len === 1 && o.stop !== undefined && o.type !== 'auto';
+  if (openEnded) len = Math.min(along ? MAX_COLS - R.c1 : MAX_ROWS - R.r1, 10000);
   let filled = 0;
   for (let l = 0; l < lineCount; l++) {
     const at = (i: number): [number, number] => (along ? [R.r1 + l, R.c1 + i] : [R.r1 + i, R.c1 + l]);
@@ -509,6 +510,8 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
       const start = ys[0];
       value = o.type === 'growth' ? (i) => start * o.step ** i : o.type === 'date' ? (i) => addDate(start, o.step * i, o.unit) : (i) => start + o.step * i;
     }
+    // an open-ended series whose step never moves away from the start would otherwise repeat 10,000 identical cells
+    if (openEnded && (o.type === 'growth' ? (o.step === 1 || o.step === 0 || ys[0] === 0) : o.step === 0)) continue;
     const up = o.type === 'growth' ? (o.step >= 1) === (ys[0] >= 0) : o.step >= 0;
     for (let i = from; i < len; i++) {
       const v = sigFigs15(value(i));
@@ -803,6 +806,7 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
       const f = o.formats?.[i] ?? 'general';
       if (f === 'skip') return;
       const row = dest.row + (r - R.r1);
+      if (row >= MAX_ROWS || col >= MAX_COLS) { col++; return; }
       const old = s.cell(row, col);
       const input = f === 'text' ? (p ? `'${p}` : '') : p;
       if (input) s.setCell(row, col, { input, style: f === 'text' ? { ...old?.style, numFmt: '@' } : old?.style, link: old?.link });
@@ -812,6 +816,21 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
     widest = Math.max(widest, col - dest.col);
   }
   return widest;
+}
+
+/** The block of cells Text to Columns would write to (null when nothing is split). */
+export function textToColumnsRange(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): Range | null {
+  const lines = splitLines(s, R, o);
+  if (!lines.length) return null;
+  let maxRow = dest.row, widest = 0;
+  for (const { r, parts } of lines) {
+    maxRow = Math.max(maxRow, dest.row + (r - R.r1));
+    let cols = 0;
+    parts.forEach((_, i) => { if ((o.formats?.[i] ?? 'general') !== 'skip') cols++; });
+    widest = Math.max(widest, cols);
+  }
+  if (!widest) return null;
+  return { r1: dest.row, c1: dest.col, r2: maxRow, c2: dest.col + widest - 1 };
 }
 
 /** The cells of a Text to Columns that are split, and their pieces (formulas and structures stay as they are). */
