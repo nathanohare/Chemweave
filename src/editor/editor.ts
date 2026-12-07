@@ -568,8 +568,10 @@ export class Editor {
     stickyHotspot: false,
     /** New bonds are one bond length long, unless Alt is held (Ctrl+L). */
     fixedLength: true,
-    /** New bonds point in 15° steps, unless Alt is held (Ctrl+E). */
+    /** New bonds point in fixed degree steps, unless Alt is held (Ctrl+E). */
     fixedAngles: true,
+    /** Degree increment when fixedAngles is on (10°, 15° default, or 30°). */
+    snapAngleStep: 15 as 10 | 15 | 30,
     /** Show Terminal Methyls writes them as CH3 or as Me (Chemistry > Terminal Methyls as …). */
     methylStyle: 'Me' as MethylStyle,
     /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit > Settings). */
@@ -3061,7 +3063,7 @@ export class Editor {
       return { pt: a, atom: a };
     }
     const raw = angleOf(sub(p, from));
-    let ang = this.options.fixedAngles && !alt ? snapAngle(raw) : raw;
+    let ang = this.options.fixedAngles && !alt ? snapAngle(raw, this.options.snapAngleStep * DEG) : raw;
     // a triple bond (or an allene's second double bond) dragged roughly straight on goes straight on
     const straight = this.options.fixedAngles && !alt && fromId !== undefined ? linearDir(this.doc, fromId, order) : null;
     if (straight) {
@@ -7693,11 +7695,15 @@ export class Editor {
     return true;
   }
 
+  /** True when this editor lives inside a modal/settings dialog (such as the Keyboard Shortcuts demo canvas). */
+  allowDialogHost = false;
+
   private onKey(e: KeyboardEvent): void {
     if (this.paused) return;
     const target = e.target as HTMLElement;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
-    if (e.defaultPrevented || target?.closest?.('dialog, .menu, .flyout, #backstage')) return;
+    const inOwnDialogHost = this.allowDialogHost && (this.pointerInside || (target instanceof Node && this.host.contains(target)));
+    if (e.defaultPrevented || (!inOwnDialogHost && target?.closest?.('dialog, .menu, .flyout, #backstage'))) return;
     const chord = chordOf(e);
     if (!chord) return;
     if (this.focalPicking && chord === 'Escape') { e.preventDefault(); this.stopFocalPick(); return; }

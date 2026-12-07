@@ -8,6 +8,7 @@
 // of comment's text is plain, so a note's looks (bold, italic, sub- and superscripts set on its
 // card) go in an extension of ours too: PowerPoint shows the words, and they open here with them.
 
+import { dmlFraction } from './dml-color';
 import { cleanNoteRuns, initials, noteRuns, type CommentNote, type NoteRun, type PinnedComment } from '../document/comments';
 import { kid, kids, xml, emuOf } from './ooxml';
 
@@ -160,7 +161,7 @@ function bodyRuns(el: Element | null): NoteRun[] | null {
     for (const r of kids(p).filter((k) => k.localName === 'r' || k.localName === 'fld')) {
       const pr = kid(r, 'rPr');
       const at = (n: string) => pr?.getAttribute(n);
-      const base = Number(at('baseline') ?? 0);
+      const base = dmlFraction(at('baseline'), 0);
       out.push({ text: kid(r, 't')?.textContent ?? '', bold: at('b') === '1' || at('b') === 'true', italic: at('i') === '1' || at('i') === 'true', underline: !!at('u') && at('u') !== 'none', strike: !!at('strike') && at('strike') !== 'noStrike', sub: base < 0, sup: base > 0 });
     }
   });

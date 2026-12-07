@@ -84,3 +84,24 @@ describe('F799: a margin width of 0 is applied', () => {
     expect((await got)!.style.bondLength).toBe(4); // the box's range is 4 to 72
   });
 });
+
+describe('Settings overhaul: precision steppers and 1-decimal font sizes in Drawing Style', () => {
+  it('uses 0.1 pt step on Margin width and formats font sizes to at most 1 decimal digit', async () => {
+    document.body.replaceChildren();
+    const got = editDrawingStyle({
+      current: { ...base(), labelSize: 10.139 },
+      own: [],
+      kindPlural: 'drawings',
+      where: 'this drawing',
+      isDefault: false,
+      hasStructures: false,
+    });
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.style-dialog')!;
+    const margin = [...dlg.querySelectorAll<HTMLLabelElement>('label.md-row')].find((l) => l.textContent!.startsWith('Margin width'))!.querySelector('input')!;
+    const atomSize = [...dlg.querySelectorAll<HTMLLabelElement>('label.md-row')].find((l) => l.textContent!.startsWith('Atom labels'))!.querySelector<HTMLInputElement>('input.md-num')!;
+    expect(margin.step).toBe('0.1');
+    expect(atomSize.value).toBe('10.1');
+    button('Cancel').click();
+    await got;
+  });
+});

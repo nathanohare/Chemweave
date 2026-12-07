@@ -33,10 +33,13 @@ function relative(from: string, to: string): string {
  * print (native-print.ts) to keep with our copy of it. Histograms and box charts go in the newer
  * chart part of Office 2016 (chartEx), which the caller wraps for older programs.
  */
-export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number): Promise<{ rid: string; print: string }> {
+export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number, taken?: (path: string) => boolean): Promise<{ rid: string; print: string }> {
   const ex = isChartEx(box.chart.kind);
   const path = `${dir}/charts/${ex ? 'chartEx' : 'chart'}${n}.xml`;
-  const book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}.xlsx`;
+  // (past any part of that name already written or still to be written, such as an embedded Excel
+  // worksheet of the same number, which would otherwise be overwritten: coordinators #708)
+  let book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}.xlsx`;
+  for (let k = 2; pkg.has(book) || taken?.(book); k++) book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}_${k}.xlsx`;
   // (made afresh from the chart's data on every save: undated, so the same chart saves the same bytes)
   pkg.add(book, await writeXlsx(boxBook(box).wb, NO_PICTURES, { undated: true }));
   pkg.defaultType('xlsx', CT_XLSX);

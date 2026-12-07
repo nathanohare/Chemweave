@@ -136,7 +136,7 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
           return {
             kind: 'picture', src: pic.src, px: pic.px, fit: 'tile', ...transparency,
             tile: {
-              sx: Number(tile.getAttribute('sx') ?? 100000) / 100000 || 1, sy: Number(tile.getAttribute('sy') ?? 100000) / 100000 || 1,
+              sx: dmlFraction(tile.getAttribute('sx'), 1) || 1, sy: dmlFraction(tile.getAttribute('sy'), 1) || 1,
               tx: +fromEmu(tile.getAttribute('tx')).toFixed(2), ty: +fromEmu(tile.getAttribute('ty')).toFixed(2),
               align: (ALIGN.has(algn) ? algn : 'tl') as TileAlign, mirror: (['none', 'x', 'y', 'xy'].includes(flip) ? flip : 'none') as TileMirror,
             },

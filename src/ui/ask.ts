@@ -1,7 +1,7 @@
 // Small windows that ask for a value or two (Rotate…, Scale…). The desktop app can't rely on
 // the browser's own prompt boxes, so these are drawn by the page.
 
-import { keepInRange } from './num-range';
+import { bindNumericStep, keepInRange } from './num-range';
 import { previewSlot, showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 export interface Field {
@@ -17,6 +17,14 @@ export interface Field {
   /** A number box's range: what is typed outside it is brought back to the nearest end. */
   min?: number;
   max?: number;
+  /** Increment for a number box's spinner and Up/Down arrows (Shift: ×5). */
+  step?: number;
+  /** Visually indent a dependent sub-option under the setting above it. */
+  indent?: boolean;
+  /** Optional rich HTML example badge shown beside the control (e.g. `PdCl2 → <b>PdCl<sub>2</sub></b>`). */
+  exampleHtml?: string;
+  /** Optional section anchor (`data-sec`) on a heading row so deep-links can scroll directly to it. */
+  sec?: string;
   /** Pick one of these instead of typing. */
   options?: { value: string; label: string }[];
   /** Offered in a list under a text box, which can still be typed in. */
@@ -64,6 +72,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     d.className = 'ask';
     const form = document.createElement('form');
     form.className = 'ask-form';
+    form.noValidate = true;
     const h = document.createElement('h2');
     h.textContent = title;
     form.append(h);
@@ -98,13 +107,14 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
       if (f.type === 'heading') {
         const sub = document.createElement('h3');
         sub.className = 'ask-subhead';
+        if (f.sec) sub.dataset.sec = f.sec;
         sub.textContent = f.label;
         if (f.help) addInfo(sub, f.help);
         form.append(sub);
         continue;
       }
       const row = document.createElement('label');
-      row.className = 'ask-row';
+      row.className = 'ask-row' + (f.indent ? ' ask-indent' : '');
       row.dataset.field = f.name;
       const name = document.createElement('span');
       name.className = 'ask-name';
@@ -132,8 +142,9 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         const inp = document.createElement('input');
         inp.type = f.type ?? 'text';
         if (inp.type === 'number') {
-          inp.step = 'any';
-          if (f.min !== undefined || f.max !== undefined) keepInRange(inp, f.min ?? -Infinity, f.max ?? Infinity, f.unit);
+          inp.step = f.step !== undefined ? String(f.step) : 'any';
+          if (f.min !== undefined || f.max !== undefined) keepInRange(inp, f.min ?? -Infinity, f.max ?? Infinity, f.unit, f.step);
+          else if (f.step !== undefined) bindNumericStep(inp, f.step);
         }
         inp.value = f.value;
         if (f.placeholder) inp.placeholder = f.placeholder;
@@ -216,6 +227,14 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         if (f.type === 'checkbox') row.classList.add('ask-has-inline');
         const el = input;
         inlines.push(() => slot.replaceChildren(f.inline!(el instanceof HTMLInputElement && el.type === 'checkbox' ? String(el.checked) : el.value)));
+      }
+      if (f.exampleHtml) {
+        const ex = document.createElement('span');
+        ex.className = 'ask-example';
+        ex.setAttribute('aria-hidden', 'true');
+        ex.innerHTML = f.exampleHtml;
+        row.classList.add('ask-has-example');
+        row.append(ex);
       }
       if (f.help) addInfo(name, f.help);
       form.append(row);
@@ -381,6 +400,7 @@ export function askChoice<T extends string>(title: string, message: string, choi
     d.className = 'ask';
     const form = document.createElement('form');
     form.className = 'ask-form';
+    form.noValidate = true;
     const h = document.createElement('h2');
     h.textContent = title;
     if (info) addInfo(h, info);
