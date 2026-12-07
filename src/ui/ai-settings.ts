@@ -23,6 +23,9 @@ export interface AiOnlineExtras {
 /** Show the settings; `save` keeps the new choice. */
 export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void, extras?: AiOnlineExtras): Promise<void> {
   let cur = now;
+  let saved = now;
+  // a link whose test failed or was blocked is tested again on the next Save, even with nothing changed
+  let retest = false;
   let pubchemCur = extras?.pubchem ?? true;
   let liveOnCur = extras?.live?.on ?? false;
   const liveShown = extras?.live ? [...extras.live.allowed] : [];
@@ -86,16 +89,19 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     const next: AiPrefs = { provider, model: r.model.trim(), base: r.base.trim(), localOnly: r.localOnly === 'true', assistant: cur.assistant,
       ...(r.look === 'pane' || r.look === 'window' ? { assistantLook: r.look } : {}),
       ...(r.sendDocument === 'true' ? { sendDocument: true } : {}) };
+    const key = r.key.trim();
     // (taking a key away needs no address: it is removed for whatever address it was kept for)
     const forgetting = r.forget === 'true';
-    if (provider === 'compatible' && !/^https?:\/\//i.test(next.base) && !forgetting) {
+    const testConnection = !extras || retest || provider !== saved.provider || next.model !== saved.model
+      || (provider === 'compatible' && next.base !== saved.base) || next.localOnly !== saved.localOnly || !!key || forgetting;
+    if (testConnection && provider === 'compatible' && !/^https?:\/\//i.test(next.base) && !forgetting) {
       await ask('AI Model', [], { noCancel: true, note: 'For Other, type the service\'s address, starting with http:// or https://.' });
       cur = next;
       typed = { key: r.key, remember: r.remember === 'true' };
       continue;
     }
     // a key is sent only to the address it was saved for: after the address was changed here, the one saved is not sent
-    if (provider === 'compatible' && had && !r.key.trim() && r.forget !== 'true' && !(await hasAiKey(next).catch(() => true))) {
+    if (testConnection && provider === 'compatible' && had && !key && !forgetting && !(await hasAiKey(next).catch(() => true))) {
       const go = await ask('AI Model', [], { ok: 'Save Without Key', note: 'The key saved here was for another address, and a key is only sent to the address it was saved for, so none is sent to this one. Choose Cancel to paste a key for this address, or Save Without Key if this service needs none.' });
       if (!go) {
         cur = next;
@@ -105,14 +111,15 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     }
     try {
       if (forgetting) await setAiKey({ ...next, base: '' }, ''); // (for Other, whatever address it was kept for)
-      else if (r.key.trim()) await setAiKey(next, r.key.trim(), r.remember === 'true');
+      else if (key) await setAiKey(next, key, r.remember === 'true');
       else await rememberAiKey(next, r.remember === 'true');
     } catch (e) {
       await ask('AI Model', [], { noCancel: true, note: 'Could not save the key: ' + String(e) });
       return;
     }
     save(next);
-    if (provider === 'none') return;
+    saved = next;
+    if (!testConnection || provider === 'none') return;
     if (forgetting && provider === 'compatible' && !/^https?:\/\//i.test(next.base)) {
       await ask('AI Model', [], { noCancel: true, note: 'The saved key was removed. For Other, type the service\'s address, starting with http:// or https://, to link a model.' });
       return;
@@ -122,6 +129,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       const again = await ask('AI Model', [], { ok: 'Change', note: blocked });
       if (!again) return;
       cur = next;
+      retest = true;
       continue;
     }
     const problem = await test(next);
@@ -132,6 +140,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     const again = await ask('AI Model', [], { ok: 'Change', note: `Saved, but the test did not work: ${problem}` });
     if (!again) return;
     cur = next;
+    retest = true;
   }
 }
 

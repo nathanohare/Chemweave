@@ -33,7 +33,11 @@ describe('modifier hints', () => {
   it('a bond: Alt for any angle and length, while the fixed settings are on', () => {
     expect(modifierHints(base, none)).toEqual([{ key: 'Alt', text: 'any angle and length', on: false }]);
     expect(modifierHints({ ...base, fixedLength: false }, { ...none, alt: true })).toEqual([{ key: 'Alt', text: 'any angle', on: true }]);
-    expect(modifierHints({ ...base, fixedLength: false, fixedAngles: false }, none)).toEqual([]);
+  });
+  it('a bond with Fixed Angles off: Shift snaps to the angle steps', () => {
+    expect(modifierHints({ ...base, fixedLength: false, fixedAngles: false }, { ...none, shift: true }))
+      .toEqual([{ key: 'Shift', text: 'snap to the angle steps', on: true }]);
+    expect(modifierHints({ ...base, fixedAngles: false }, none).map((h) => h.key)).toEqual(['Shift', 'Alt']);
   });
   it('an arrow: Alt, and Ctrl for a freehand path with a curved arrow; Shift on an arrow to branch', () => {
     expect(modifierHints({ ...base, tool: 'arrow', curved: true }, none).map((h) => h.key)).toEqual(['Alt', 'Ctrl']);

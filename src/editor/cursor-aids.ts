@@ -145,6 +145,7 @@ export function modifierHints(s: HintState, m: Mods): ModHint[] {
       const drawing = s.drag === 'draw';
       switch (s.tool) {
         case 'bond':
+          if (!s.fixedAngles) add('Shift', 'snap to the angle steps');
           if (s.fixedAngles || s.fixedLength) add('Alt', s.fixedAngles && s.fixedLength ? 'any angle and length' : s.fixedAngles ? 'any angle' : 'any length');
           break;
         case 'arrow':

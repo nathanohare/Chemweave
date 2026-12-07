@@ -81,7 +81,7 @@ import { DEFAULT_NEWMAN_PREFS, parseNewmanPrefs } from '../src/design/newman-pre
 import { DEFAULT_MODE_COLOURS } from '../src/ui/mode-colours';
 import { STYLE_PRESETS } from '../src/drawing-styles';
 import {
-  SWATCH_W, SWATCH_H, alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch,
+  SALT_SWATCH_MAX_W, SWATCH_W, SWATCH_H, alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch,
   cursorAidSwatch, methylSwatch, problemSwatch, saltSwatch, sampleDrawing, schemeSpan, stylePreview,
 } from '../src/ui/settings-previews';
 import { DEFAULT_SETTINGS, parseSettings, settingsText } from '../src/settings';
@@ -251,6 +251,12 @@ describe('Unified inline preview swatches', () => {
     expect(parseFloat(ion.style.width)).toBe(SWATCH_W);
     expect(parseFloat(salt.style.width)).toBeGreaterThanOrEqual(SWATCH_W);
     expect(salt.style.height).toBe(`${SWATCH_H}px`);
+  });
+  it('keeps the salt swatch to a sensible width for a style with an implausibly long bond', () => {
+    const style = STYLE_PRESETS[0].style;
+    const huge = saltSwatch(true, { ...style, bondLength: 1e6 }) as HTMLCanvasElement;
+    expect(parseFloat(huge.style.width)).toBeLessThanOrEqual(SALT_SWATCH_MAX_W);
+    expect(parseFloat((saltSwatch(true, style) as HTMLCanvasElement).style.width)).toBeLessThan(SALT_SWATCH_MAX_W);
   });
 });
 

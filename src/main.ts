@@ -3351,7 +3351,7 @@ function paintDocBox(
 /** Settings ▸ Newman Projections. */
 async function newmanSettingsPage(): Promise<void> {
   finishTyping();
-  const chiralCentres: [NewmanCentre, NewmanCentre] = [{ z: 6, rs: 'R' }, { z: 6, rs: 'S' }];
+  const chiralCentres: [NewmanCentre, NewmanCentre] = [{ z: 6, rs: 'S' }, { z: 6, rs: 'S' }];
   // Non-120° raw angles (0/126/234 and 64/182/296) so Idealized Angles visibly snaps vs true conformer angles
   const baseFront: NewmanGroup[] = [
     { atom: 1, angle: 0, label: 'Ph', size: 2.8 },
@@ -3407,9 +3407,9 @@ async function newmanSettingsPage(): Promise<void> {
           kind: 'newman', turn: 0, conformer: 0, source: 'stable', look,
           front: ringFront, back: ringBack,
         };
-        paintDocBox(editor.newmanPreview(staggered, undefined, ['R', 'S']), cvs.staggered, 170, 156, 8, 1.55);
-        paintDocBox(editor.newmanPreview(sawhorse, prefs.mark ? prefs.markColor : undefined, ['R', 'S']), cvs.sawhorse, 170, 156, 8, 1.55);
-        paintDocBox(editor.newmanPreview(eclipsed, undefined, ['R', 'S']), cvs.eclipsed, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(staggered, undefined, linkRs(staggered)), cvs.staggered, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(sawhorse, prefs.mark ? prefs.markColor : undefined, linkRs(sawhorse)), cvs.sawhorse, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(eclipsed, undefined, linkRs(eclipsed)), cvs.eclipsed, 170, 156, 8, 1.55);
         paintDocBox(editor.newmanPreview(ringFused), cvs.ring, 170, 156, 8, 1.55);
       },
       chart: (prefs, cv) => {
@@ -3423,16 +3423,16 @@ async function newmanSettingsPage(): Promise<void> {
               { phi: 60, energy: 0.7, kind: 'min' },
               { phi: 120, energy: 3.4, kind: 'max' },
               { phi: 180, energy: 0, kind: 'min' },
-              { phi: 240, energy: 0.7, kind: 'min' },
-              { phi: 300, energy: 3.4, kind: 'max' },
+              { phi: 240, energy: 3.4, kind: 'max' },
+              { phi: 300, energy: 0.7, kind: 'min' },
             ]
           : [
               { phi: 0, energy: 4.9, kind: 'max' },
               { phi: 60, energy: 0.9, kind: 'min' },
               { phi: 120, energy: 3.6, kind: 'max' },
               { phi: 180, energy: 0, kind: 'min' },
-              { phi: 240, energy: 0.9, kind: 'min' },
-              { phi: 300, energy: 3.6, kind: 'max' },
+              { phi: 240, energy: 3.6, kind: 'max' },
+              { phi: 300, energy: 0.9, kind: 'min' },
             ];
         const td: TorsionData = {
           profile,
@@ -5509,7 +5509,7 @@ function reactionStep(dir: 'right' | 'left' | 'down' | 'up'): void {
 
 const OPTION_TEXT = {
   fixedLength: ['Fixed bond lengths on: new bonds are the standard length (hold Alt to drag any length).', 'Fixed bond lengths off: new bonds are as long as you drag them.'],
-  fixedAngles: ['Fixed angles on: new bonds point in 15° steps (hold Alt or Space for any angle).', 'Fixed angles off: new bonds point wherever you drag.'],
+  fixedAngles: ['Fixed angles on: new bonds point in 15° steps (hold Alt or Space for any angle).', 'Fixed angles off: hold Shift to snap dragged bonds to the selected angle increment.'],
 };
 function toggleOption(key: 'fixedLength' | 'fixedAngles'): void {
   editor.options[key] = !editor.options[key];
@@ -15730,6 +15730,8 @@ async function generalPreferences(): Promise<void> {
 /** Settings ▸ Documents, Sheets and Export: picture export defaults, Office file embedding, document pages, spreadsheets and SI Live Preview. */
 async function officeExportPreferences(): Promise<void> {
   const citeNow = preferredStyle().style;
+  // (File Types and Explorer Integration, opened from this page, can change it too: only a change made here is applied from here)
+  const figuresShown = offerFigures;
   const r = await ask('Documents, Sheets and Export', [
     { name: 'hExport', label: 'Picture and PDF export', type: 'heading', value: '', sec: 'export' },
     { name: 'exportDpi', label: 'Default export resolution (PNG, TIFF)', value: String(exportDpiPref), short: true, options: [
@@ -15797,7 +15799,7 @@ async function officeExportPreferences(): Promise<void> {
     xlsx: r.xlsxStructures === 'chemdraw' ? 'chemdraw' : 'pictures',
   };
   docRead.convertChemDraw = r.convertChemDraw === 'true';
-  offerFigures = r.offerFigures === 'true';
+  if ((r.offerFigures === 'true') !== figuresShown) offerFigures = r.offerFigures === 'true';
   if (r.citeStyle && r.citeStyle !== citeNow) setPreferredStyle(r.citeStyle, {});
   docPagePrefs.cropMarks = r.cropMarks === 'true';
   docPagePrefs.whiteSpace = r.whiteSpace === 'true';
@@ -16415,8 +16417,6 @@ function applySettings(s: Settings): void {
   defaultPage = s.page;
   welcomed = s.welcomed;
   welcomeOff = s.welcomeOff;
-  // the drawing open at start (empty and never saved) takes the default page
-  if (!doc.page && !doc.source && !doc.atoms.size && !deckNow()) doc.page = defaultPage && { ...defaultPage };
   placeTextBar(s.textBar);
   setAppTheme(s.appTheme);
   setDensity(s.density);
@@ -16576,6 +16576,9 @@ function applySettings(s: Settings): void {
 
 void loadSettings((msg) => flash(msg, 12000)).then((s) => {
   applySettings(s);
+  // the drawing open at start (empty and never saved) takes the default page: only here, never when a
+  // Settings page is reset or restored, which would change an open drawing's page without an Undo step
+  if (!doc.page && !doc.source && !doc.atoms.size && !deckNow()) doc.page = defaultPage && { ...defaultPage };
   settingsLoaded = true;
   // (after the tabs kept over an update are open again: the copies offered at start would otherwise be offered as they open)
   void startAfterReopen(tabsReopened.opened, (made) => keeper.start(made));
@@ -19937,11 +19940,19 @@ const guide = {
 watchRibbons((on) => { ribbonChosen = on; storeSettings(); });
 // the Canvas ribbon's arrow switches it between Classic and Simplified (Settings ▸ Toolboxes and Ribbon has both too)
 // (in the order of the list: the pages of a group together, under its heading)
-/** Restore specific keys of Settings to their built-in defaults (used by Reset Page in Settings). */
-function resetSettingsKeys(keys: readonly (keyof Settings)[]): void {
+/**
+ * Restore specific keys of Settings to their built-in defaults (used by Reset Page in Settings). `parts`
+ * restores only some fields of a key, for a page that shows only those: the rest are set elsewhere.
+ */
+function resetSettingsKeys(keys: readonly (keyof Settings)[], parts: { [K in keyof Settings]?: readonly (keyof Settings[K])[] } = {}): void {
   const cur = currentSettings();
   const patch: Record<string, unknown> = {};
   for (const k of keys) patch[k] = structuredClone(DEFAULT_SETTINGS[k]);
+  for (const [k, fields] of Object.entries(parts) as [keyof Settings, readonly string[]][]) {
+    const was = { ...(cur[k] as Record<string, unknown>) }, dflt = DEFAULT_SETTINGS[k] as Record<string, unknown>;
+    for (const f of fields) was[f] = structuredClone(dflt[f]);
+    patch[k] = was;
+  }
   applySettings({ ...cur, ...patch } as Settings);
   storeSettings();
 }
@@ -20004,7 +20015,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
     words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows reroute gap tail head intermediate check arrows',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'focal', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'depthShade', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap']),
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap'],
+      // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
+      { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
   {
     id: 'style', group: 'Chemistry and Drawing', perFile: true, title: 'Drawing Style',
@@ -20052,7 +20065,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'ai', group: 'Documents, Export and AI', title: 'AI and Online',
     words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model assistant local only online pubchem cas rn lookup internet live link mcp server desktop allow',
     open: aiAndOnlineSettings,
-    reset: () => resetSettingsKeys(['pubchemNames', 'ai']),
+    reset: () => resetSettingsKeys(['pubchemNames', 'ai', 'live']),
   },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
@@ -20432,15 +20445,17 @@ async function canvasViewSettings(): Promise<void> {
       help: 'In Presentation mode, scrolling past the bottom or top of a slide advances to the next or previous slide.' },
   ], { ok: 'Save', preview: { title: 'Preview', draw: drawPreview } });
   if (!r) return;
-  if (r.defaultPaper === 'none') {
-    defaultPage = null;
-  } else if (r.defaultPaper !== 'keep') {
-    const wide = r.defaultPaper.endsWith('-wide');
-    const baseName = wide ? r.defaultPaper.slice(0, -5) : r.defaultPaper;
-    const pp = PAPER.find((x) => x.name === baseName);
-    if (pp) {
-      const [w, h] = wide ? [Math.max(pp.w, pp.h), Math.min(pp.w, pp.h)] : [Math.min(pp.w, pp.h), Math.max(pp.w, pp.h)];
-      defaultPage = { name: pp.name, w, h, grow: true };
+  if (r.defaultPaper !== curPaper && r.defaultPaper !== 'keep') {
+    if (r.defaultPaper === 'none') {
+      defaultPage = null;
+    } else {
+      const wide = r.defaultPaper.endsWith('-wide');
+      const baseName = wide ? r.defaultPaper.slice(0, -5) : r.defaultPaper;
+      const pp = PAPER.find((x) => x.name === baseName);
+      if (pp) {
+        const [w, h] = wide ? [Math.max(pp.w, pp.h), Math.min(pp.w, pp.h)] : [Math.min(pp.w, pp.h), Math.max(pp.w, pp.h)];
+        defaultPage = { name: pp.name, w, h, grow: true };
+      }
     }
   }
   rulerPrefs.units = r.rulerUnits === 'cm' ? 'cm' : 'in';
