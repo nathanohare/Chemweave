@@ -180,9 +180,9 @@ export function fitPoints(kind: FitKind, xs: number[], ys: number[], intercept?:
     }
     case 'exp': {
       const ly = py.map(Math.log);
-      const c = polyFit(px, ly, 1, intercept !== undefined && intercept > 0 ? Math.log(intercept) : undefined);
-      if (!c) return null;
-      return { kind, coef: [Math.exp(c[0]), c[1]], r2: rSquared(ly, px.map((x) => c[0] + c[1] * x)), n: px.length };
+      const got = centredPolyFit(px, ly, 1, intercept !== undefined && intercept > 0 ? Math.log(intercept) : undefined);
+      if (!got) return null;
+      return { kind, coef: [Math.exp(got.coef[0]), got.coef[1]], centred: got.centred, r2: rSquared(ly, px.map((x) => centredAt(got.centred, x))), n: px.length };
     }
     case 'log': {
       const lx = px.map(Math.log);
@@ -192,9 +192,9 @@ export function fitPoints(kind: FitKind, xs: number[], ys: number[], intercept?:
     }
     case 'power': {
       const lx = px.map(Math.log), ly = py.map(Math.log);
-      const c = polyFit(lx, ly, 1);
-      if (!c) return null;
-      return { kind, coef: [Math.exp(c[0]), c[1]], r2: rSquared(ly, lx.map((x) => c[0] + c[1] * x)), n: px.length };
+      const got = centredPolyFit(lx, ly, 1);
+      if (!got) return null;
+      return { kind, coef: [Math.exp(got.coef[0]), got.coef[1]], centred: got.centred, r2: rSquared(ly, lx.map((x) => centredAt(got.centred, x))), n: px.length };
     }
   }
 }
@@ -205,15 +205,15 @@ function chemFit(kind: ChemFitKind, px: number[], py: number[], intercept: numbe
   // R² about zero only for a Hammett line fixed through the origin; first-order decay's fixed
   // intercept is ln y₀ (0 when y₀ = 1), which is not a line through the origin of the data
   const line = (xs: number[], ys: number[], icpt?: number, throughOrigin = false) => {
-    const c = polyFit(xs, ys, 1, icpt);
-    return c ? { c, r2: rSquared(ys, xs.map((x) => c[0] + c[1] * x), throughOrigin) } : null;
+    const got = centredPolyFit(xs, ys, 1, icpt);
+    return got ? { c: got.coef, centred: got.centred, r2: rSquared(ys, xs.map((x) => centredAt(got.centred, x)), throughOrigin) } : null;
   };
   const extra = celsius && isTemperatureFit(kind) ? { celsius: true } : {};
   switch (kind) {
     case 'order1': {
       // ln y = ln y₀ − k·x; a fixed y₀ fixes the intercept
       const l = line(px, py.map(Math.log), intercept !== undefined && intercept > 0 ? Math.log(intercept) : undefined);
-      return l ? { kind, coef: [Math.exp(l.c[0]), -l.c[1]], r2: l.r2, n: px.length } : null;
+      return l ? { kind, coef: [Math.exp(l.c[0]), -l.c[1]], centred: l.centred, r2: l.r2, n: px.length } : null;
     }
     case 'order2': {
       // 1/y = 1/y₀ + k·x
@@ -223,7 +223,7 @@ function chemFit(kind: ChemFitKind, px: number[], py: number[], intercept: numbe
     case 'arrhenius': {
       // ln k = ln A − (Ea/R)·(1/T)
       const l = line(px.map((t) => 1 / t), py.map(Math.log));
-      return l ? { kind, coef: [Math.exp(l.c[0]), -l.c[1] * R_GAS], r2: l.r2, n: px.length, ...extra } : null;
+      return l ? { kind, coef: [Math.exp(l.c[0]), -l.c[1] * R_GAS], centred: l.centred, r2: l.r2, n: px.length, ...extra } : null;
     }
     case 'eyring': {
       // ln(k/T) = ln(kB/h) + ΔS‡/R − (ΔH‡/R)·(1/T)
@@ -241,15 +241,15 @@ function chemFit(kind: ChemFitKind, px: number[], py: number[], intercept: numbe
 export function fitAt(f: Fit, x: number): number {
   const t = x + (f.celsius ? 273.15 : 0);
   switch (f.kind) {
-    case 'order1': return f.coef[0] * Math.exp(-f.coef[1] * x);
+    case 'order1': return f.centred ? Math.exp(centredAt(f.centred, x)) : f.coef[0] * Math.exp(-f.coef[1] * x);
     case 'order2': return f.coef[0] / (1 + f.coef[1] * f.coef[0] * x);
-    case 'arrhenius': return t > 0 ? f.coef[0] * Math.exp(-f.coef[1] / (R_GAS * t)) : NaN;
-    case 'eyring': return t > 0 ? ((KB * t) / H_PLANCK) * Math.exp(f.coef[1] / R_GAS) * Math.exp(-f.coef[0] / (R_GAS * t)) : NaN;
+    case 'arrhenius': return t > 0 ? (f.centred ? Math.exp(centredAt(f.centred, 1 / t)) : f.coef[0] * Math.exp(-f.coef[1] / (R_GAS * t))) : NaN;
+    case 'eyring': return t > 0 ? ((KB * t) / H_PLANCK) * Math.exp((f.coef[1] - f.coef[0] / t) / R_GAS) : NaN;
     case 'hammett': return f.coef[0] + f.coef[1] * x;
     case 'linear': case 'poly2': case 'poly3': case 'poly4': case 'poly5': case 'poly6': return f.centred ? centredAt(f.centred, x) : polyAt(f.coef, x);
-    case 'exp': return f.coef[0] * Math.exp(f.coef[1] * x);
+    case 'exp': return f.centred ? Math.exp(centredAt(f.centred, x)) : f.coef[0] * Math.exp(f.coef[1] * x);
     case 'log': return x > 0 ? f.coef[0] * Math.log(x) + f.coef[1] : NaN;
-    case 'power': return x > 0 ? f.coef[0] * Math.pow(x, f.coef[1]) : NaN;
+    case 'power': return x > 0 ? (f.centred ? Math.exp(centredAt(f.centred, Math.log(x))) : f.coef[0] * Math.pow(x, f.coef[1])) : NaN;
   }
 }
 

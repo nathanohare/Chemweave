@@ -145,7 +145,8 @@ export function unitEntry(input: string, numFmt: string | undefined): { input: s
   const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))\s*%$/.exec(s);
   if (pct && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace('−', '-') };
   const t = typedWithUnit(s) ?? (cell !== null ? typedWithUnit(s, MORE) : null);
-  if (!t || t.u.unit === cell) return { input };
+  if (!t) return { input };
+  if (t.u.unit === cell) return MORE.includes(t.u) ? { input: String(t.value) } : { input };
   const from = SIZES[t.u.unit], to = cell !== null ? SIZES[cell] : undefined;
   // (a unit read only for converting, put where it can't be converted, stays as it was typed)
   if (MORE.includes(t.u) && (!to || !from || from.of !== to.of)) return { input };

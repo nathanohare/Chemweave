@@ -12,7 +12,7 @@ const LAST_DAY = 2958465;
 
 /** Argument i as a day number (the time of day kept): #NUM! before 1900 or after 9999. */
 function dateArg(args: Arg[], i: number): number | CellError {
-  const x = toNumber(scalar(args[i]));
+  const x = omitted(args, i) ? 0 : toNumber(scalar(args[i]));
   if (isError(x)) return x;
   if (x < 0 || x >= LAST_DAY + 1) return ERR.num('Not a date Excel can hold (1900 to 9999)');
   return x;
