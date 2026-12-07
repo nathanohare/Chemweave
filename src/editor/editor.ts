@@ -8407,7 +8407,8 @@ export class Editor {
       e.stopPropagation();
     });
     box.addEventListener('blur', () => finish(true));
-    this.labelFinish = () => finish(true);
+    // (and what an input method is still composing, shown in the box but not yet taken as typed, is kept too)
+    this.labelFinish = () => { if ((box.textContent ?? '') !== text) box.dispatchEvent(new Event('input')); finish(true); };
     // the ribbon shows which of Bold, Italic… the selected characters have
     const selMoved = () => { if (this.labelInput === box) CaptionEditor.onState?.(); else document.removeEventListener('selectionchange', selMoved); };
     document.addEventListener('selectionchange', selMoved);

@@ -21,6 +21,8 @@ import { StepCache } from '../src/chem/step-cache';
 import { Library, type LibraryPlace } from '../src/library/library-store';
 import { emptyLibrary, libraryText, parseLibrary } from '../src/library/library';
 import { parseIdStart, planNumbers } from '../src/chem/compound-numbers';
+import { addChiralFlag, flagOwners, isChiralFlag } from '../src/chem/chiral-flag';
+import { readSdRecords } from '../src/io/sheet-files';
 import { foundInContents, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
@@ -258,7 +260,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, extractDrawing,
+    withSalts, saltMolfile, extractDrawing, flagOwners,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');
@@ -315,6 +317,29 @@ describe('the compound library keeps a charged structure\'s counterions', () => 
     expect(got.molfile).toMatch(/M {2}SMT +\d+ OMe/);
     expect(symbols(got.molfile)).toBe('C C O OMe');
     expect([...keptMolfileDoc(got.molfile, d.style)!.atoms.values()].map((a) => a.label).filter(Boolean)).toEqual(['OMe']);
+  });
+  it('keeps a structure\'s chiral flag in the drawing it puts back, as in its molfile', async () => {
+    // alanine, CH3CH(NH2)COOH (IUPAC, Nomenclature of Organic Chemistry, 2013, P-103.1.1), drawn with a hashed wedge and a Rac flag
+    const d = new Doc();
+    d.edit('Ala', () => {
+      const ca = d.addAtom(0, 0), me = d.addAtom(-L * 0.87, L / 2), n = d.addAtom(0, -L, 7), c = d.addAtom(L * 0.87, L / 2), o1 = d.addAtom(L * 1.73, 0, 8), o2 = d.addAtom(L * 0.87, L * 1.5, 8);
+      d.addBond(ca.id, me.id, 1, 'hashWedge'); d.addBond(ca.id, n.id); d.addBond(ca.id, c.id); d.addBond(c.id, o1.id, 2); d.addBond(c.id, o2.id);
+      addChiralFlag(d, [ca.id, me.id, n.id, c.id, o1.id, o2.id], 'Racemic');
+    });
+    const [got] = await structuresFor(d, structuresIn(d));
+    expect(got.molfile).toMatch(/STERAC1/);
+    expect((got.drawing as unknown as { shapes: Parameters<typeof isChiralFlag>[0][] }).shapes.filter(isChiralFlag).map((s) => s.symbol)).toEqual(['Racemic']);
+  });
+  it('keeps a label typed as $$$$ inside its record of an SD file, not as the record\'s end', async () => {
+    // propane, C3H8, with a made-up label on its end carbon
+    const d = new Doc();
+    d.edit('x', () => { const a = d.addAtom(0, 0, 6), b = d.addAtom(L, -L / 2, 6), c = d.addAtom(2 * L, 0, 6, { label: '$$$$' }); d.addBond(a.id, b.id); d.addBond(b.id, c.id); });
+    const [got] = await structuresFor(d, structuresIn(d));
+    expect(got.molfile.split('\n').some((l) => l.startsWith('$$$$'))).toBe(false);
+    const { records } = readSdRecords(`${got.molfile}\n$$$$\n`);
+    expect(records).toHaveLength(1);
+    expect(records[0].molblock).toMatch(/M {2}END/);
+    expect(readMolfile(records[0].molblock)!.atoms.some((a) => a.alias === '$$$$' || a.sym === '$$$$')).toBe(true);
   });
   it('a file searched for library structures finds the salt as one structure too', () => {
     const found = foundInContents(salt().contents(), { kind: 'drawing' });

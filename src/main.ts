@@ -97,7 +97,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
-import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
+import { addChiralFlag, chiralPrefs, flagOwners, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
 import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats } from './io/clipboard';
@@ -8174,13 +8174,17 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
   const parts = withSalts(d, given);
   const mbs = parts.map((p) => saltMolfile(d, p));
-  // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is only weighed)
-  const kept = parts.map((p) => saltMolfile(d, p, true));
+  // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is
+  // only weighed. Which chiral flag goes with which structure is worked out once for the drawing.)
+  const owners = flagOwners(d);
+  const kept = parts.map((p) => saltMolfile(d, p, true, owners));
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   const drawn = parts.map((p) => {
     const atoms = new Set(p.atoms);
     const bonds = new Set([...d.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-    return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: new Set() }).contents();
+    // (with its chiral flag, which its molfile has, so the structure put back from the library has it too)
+    const flags = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
+    return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: flags }).contents();
   });
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
@@ -11958,6 +11962,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     return false;
   }
   while (st.saving) await st.saving.catch(() => false);
+  // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
+  if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
   if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
   const fresh = asked;

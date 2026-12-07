@@ -3,7 +3,7 @@
 // it has one. File > Find Structure in Files searches these, and the compound library notes the
 // files its compounds appear in from them.
 
-import { Doc, type Caption, type Contents } from '../model';
+import { Doc, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
@@ -104,9 +104,9 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  * formula and weight), or with `forFile` the one written for files and kept (molfileToKeep: labels
  * as superatom groups, enhanced stereo and the chiral flag, as Save As MOL writes them, without atom maps).
  */
-export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false): string {
+export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>): string {
   const species = placeSpecies(doc, s.ions);
-  return forFile ? molfileToKeep(doc, s.atoms, species) : toMolfile(doc, s.atoms, '', { species }).molblock;
+  return forFile ? molfileToKeep(doc, s.atoms, species, flagOwners) : toMolfile(doc, s.atoms, '', { species }).molblock;
 }
 
 function foundIn(doc: Doc, spot: Spot): Found[] {

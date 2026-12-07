@@ -501,4 +501,24 @@ describe('high-severity app fixes (set app)', () => {
     await expect(first).rejects.toThrow('the file is gone');
     expect(st.autoPaused).toBe(false);
   });
+
+  it('an AutoSave waiting on the browser\'s permission when Reload Project pauses it saves nothing', async () => {
+    const p = {}, tab = { si: p };
+    const st = { ref: { kind: 'handle', handle: {} }, counter: { dirty: true, saved: 0, changes: 2 }, saving: null, autoPaused: false, stamp: null, name: 'Example.chemsi' };
+    let allow!: (v: boolean) => void;
+    const wrote = vi.fn();
+    const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
+      siWebStates: new Map([[p, st]]), flash: () => {}, siWebSaveName: () => st.name, canSaveBack: () => true,
+      mayWrite: () => new Promise<boolean>((r) => { allow = r; }),
+      siMode: { saved: async () => { wrote(); } }, stampOf: async () => { wrote(); return null; },
+    });
+    const autosave = save(tab, 'autosaved', false);
+    await new Promise((r) => setTimeout(r, 0));
+    // (Reload Project starts while the browser is asked, and pauses AutoSave for its question)
+    st.autoPaused = true;
+    allow(true);
+    expect(await autosave).toBe(false);
+    expect(wrote).not.toHaveBeenCalled();
+    expect(st.saving).toBeNull();
+  });
 });

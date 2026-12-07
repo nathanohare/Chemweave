@@ -111,3 +111,84 @@ describe('an SI structure kept as the molfile written for files', () => {
     expect(molfileProblems(keep(ferrocene()))).toEqual([]);
   });
 });
+
+describe('kept molfiles, as the outside review found them', () => {
+  /** A V3000 molfile with these atom lines (M  V30 written before each) and one bond, from atom 1 to 2. */
+  const v3 = (atoms: string[], n = 2) => `\n  Chemweav          2D\n\n  0  0  0     0  0            999 V3000\nM  V30 BEGIN CTAB\nM  V30 COUNTS ${n} 1 0 0 0\nM  V30 BEGIN ATOM\n${atoms.map((l) => `M  V30 ${l}`).join('\n')}\nM  V30 END ATOM\nM  V30 BEGIN BOND\nM  V30 1 1 1 2\nM  V30 END BOND\nM  V30 END CTAB\nM  END\n`;
+
+  it('a structure kept with a label such as OMe can be set back through the live SI tools', async () => {
+    const { keep } = await kept();
+    // methyl acetate, CH3C(=O)OCH3 (IUPAC, Nomenclature of Organic Chemistry, 2013, P-65.6.3.2), its methoxy group drawn as the label OMe
+    const d = new Doc();
+    d.edit('ester', () => {
+      const me = d.addAtom(0, 0, 6), c = d.addAtom(L, -L / 2, 6), o = d.addAtom(L, -1.5 * L, 8), ome = d.addAtom(2 * L, 0, 8, { label: 'OMe' });
+      d.addBond(me.id, c.id); d.addBond(c.id, o.id, 2); d.addBond(c.id, ome.id);
+    });
+    const mol = keep(d);
+    expect(mol).toMatch(/M {2}SMT +\d+ OMe/);
+    expect(molfileProblems(mol)).toEqual([]);
+  });
+
+  it('a V3000 molfile: its atoms\' spots compared as numbers in x and y, its lines that go on joined, and an atom list refused', () => {
+    // (two atoms differing only in z, or written 0 and 0.0, are drawn on the same spot)
+    expect(molfileProblems(v3(['1 C 0 0 0 0', '2 C 0 0 1 0']))).toEqual([expect.stringMatching(/same spot/)]);
+    expect(molfileProblems(v3(['1 C 0 0 0 0', '2 C 0.0 0 0 0']))).toEqual([expect.stringMatching(/same spot/)]);
+    // (atom lines a writer broke at 80 characters, each going on with "-", BIOVIA CTfile Formats 2020, V3000)
+    expect(molfileProblems(v3(['1 C 1000.1234 1000.1234 0 0 CHG=1 -', 'VAL=4', '2 C 2000.1234 1000.1234 0 0 CHG=-1 -', 'VAL=4']))).toEqual([]);
+    // (an atom list, carbon or nitrogen, is a query: it has no formula)
+    expect(molfileProblems(v3(['1 C 0 0 0 0', '2 [C,N] 1.5 0 0 0']))).toEqual([expect.stringMatching(/atom list/)]);
+    expect(molfileProblems(v3(['1 C 0 0 0 0', '2 NOT [C,N] 1.5 0 0 0']))).toEqual([expect.stringMatching(/atom list/)]);
+    expect(molfileProblems(v3(['1 C 0 0 0 0', '2 O 1.5 0 0 0']))).toEqual([]);
+  });
+
+  it('a V3000 line of unclosed brackets is read in one pass', async () => {
+    const { readMolfile } = await import('../src/io/chem-formats');
+    const mol = v3(['1 C 0 0 0 0', `2 O 1.5 0 0 0 X=${'('.repeat(200000)}`]);
+    const t = performance.now();
+    readMolfile(mol);
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
+
+  it('only a molfile kept here as written for files is worked out again for the engine', async () => {
+    const { engine } = await kept();
+    const { toMolfile } = await import('../src/chem/molfile');
+    // (one written for the engine here before structures were kept for files: Cr(CO)6 with its dative Cr–C bonds, type 9)
+    const old = toMolfile(chromiumHexacarbonyl(), chromiumHexacarbonyl().atoms.keys(), '').molblock;
+    expect(old).toMatch(/^ +\d+ +\d+ +9 +0$/m);
+    expect(engine(old)).toBe(old);
+    // (another program's, here a 3-D L-alanine whose configuration is in its z coordinates, with a 13C
+    // as the atom line's mass difference: the drawing would keep neither)
+    const other = '\n  OtherPrg          3D\n\n  6  5  0  0  0  0  0  0  0  0999 V2000\n'
+      + '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n'
+      + '    1.0270    0.0000    0.7260 N   0  0  0  0  0  0  0  0  0  0  0  0\n'
+      + '   -1.0270    0.0000    0.7260 C   1  0  0  0  0  0  0  0  0  0  0  0\n'
+      + '    0.0000    1.2580   -0.7260 C   0  0  0  0  0  0  0  0  0  0  0  0\n'
+      + '    0.0000    2.3500   -0.1500 O   0  0  0  0  0  0  0  0  0  0  0  0\n'
+      + '    0.0000    1.2580   -2.1000 O   0  0  0  0  0  0  0  0  0  0  0  0\n'
+      + '  1  2  1  0\n  1  3  1  0\n  1  4  1  0\n  4  5  2  0\n  4  6  1  0\nM  END\n';
+    expect(engine(other)).toBe(other);
+    // (one of ours that can't be read whole, its bond to an atom 3 that isn't there, goes to the engine as it is)
+    const cut = '\n  Chemweav          2D\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n  1  3  1  0\nM  END\n';
+    expect(engine(cut)).toBe(cut);
+  });
+
+  it('an η³-allyl on palladium kept as written for files goes to the engine as the allyl anion on Pd⁺, as drawn', async () => {
+    const { keep, engine } = await kept();
+    // (allylpalladium chloride, PubChem CID 2734086, here one C3H5 on a PdCl: in the ionic model the
+    // η³-allyl is the allyl anion, C3H5⁻, on Pd(II), Crabtree, The Organometallic Chemistry of the Transition Metals, ch. 5)
+    const doc = new Doc();
+    doc.edit('a', () => {
+      const c = [doc.addAtom(-12, -20).id, doc.addAtom(0, -27).id, doc.addAtom(12, -20).id];
+      doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2]);
+      const pd = doc.addAtom(0, 0, 46).id;
+      doc.addBond(pd, doc.addAtom(0, 14, 17).id);
+      bondHapto(doc, pd, c);
+    });
+    const m = RDKit.get_mol(engine(keep(doc)));
+    try {
+      expect(m.get_smiles()).toContain('[CH2-]');
+      expect(m.get_smiles()).toContain('[Pd+]');
+      expect(JSON.parse(m.get_descriptors()).NumRadicalElectrons ?? 0).toBe(0);
+    } finally { m.delete(); }
+  });
+});

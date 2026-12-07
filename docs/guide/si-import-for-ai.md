@@ -597,7 +597,7 @@ Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min
 
 ### Structures from ChemDraw
 
-- Chemweave needs a **V2000 molfile with 2D coordinates** in `structure.mol` (not a SMILES; write V2000, not V3000).
+- Chemweave needs a **V2000 molfile with 2D coordinates** in `structure.mol` (not a SMILES; write V2000, not V3000). A V3000 one that Chemweave wrote itself (for hapto or dative bonds, or enhanced stereo) is kept as it is.
 - Prefer the chemist's drawing over a generated layout. RDKit reads `.cdxml` (`Chem.MolsFromCDXMLFile`); `.cdx` is binary: ask for `.cdxml`. You can also have the chemist use **Paste Structure** on the page.
 - Any scale and position will do: drawings are fitted to the SI's style.
 - If a source gives only a SMILES or a name, say that the layout was generated, and flag the structure [CHECK].
@@ -858,7 +858,8 @@ def compound(c, j):
     if "structure" in keys:
         L = rd(os.path.join(c, "structure.mol")).split("\n")
         if len(L) < 2: N(f"{w}: no structure.mol")
-        elif len(L) >= 4 and "V3000" in L[3]: pass  # (one Chemweave kept as V3000: hapto or dative bonds, enhanced stereo)
+        elif len(L) >= 4 and "V3000" in L[3]:  # (one Chemweave kept as V3000: hapto or dative bonds, enhanced stereo)
+            if not any(l.startswith("M  V30 BEGIN ATOM") for l in L) or not any(l.startswith("M  END") for l in L): E(f"{w}: structure.mol (V3000) has no atom block or no M  END line")
         elif len(L) < 4 or "V2000" not in L[3] or not L[3][:3].strip().isdigit(): E(f"{w}: structure.mol is not V2000 (line 4 must be the counts line)")
         else:
             n = int(L[3][:3])

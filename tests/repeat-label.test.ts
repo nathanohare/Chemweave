@@ -141,4 +141,17 @@ describe('A label being typed', () => {
     expect(doc.atoms.get(a)!.label).toBe('OMe');
     expect((ed as unknown as { labelFinish: unknown }).labelFinish).toBeNull();
   });
+
+  it('keeps what an input method is still composing, shown in the box, when typing is finished', () => {
+    const doc = new Doc();
+    const ed = editorWith(doc);
+    const [a] = butane(doc);
+    ed.editLabel(a);
+    const box = document.querySelector<HTMLElement>('.label-input')!;
+    // (composing: the box shows the text, and its input events, isComposing, are not taken yet)
+    box.textContent = 'OMe';
+    box.dispatchEvent(new InputEvent('input', { isComposing: true }));
+    ed.closeCaption();
+    expect(doc.atoms.get(a)!.label).toBe('OMe');
+  });
 });
