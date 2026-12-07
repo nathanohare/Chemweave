@@ -2,7 +2,7 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { SYMBOLS, implicitHydrogens, valenceOfBonds } from './elements';
+import { SYMBOLS, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
 import { atomLabelGraph, kekulize, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
@@ -31,6 +31,21 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
       const base = g.atoms.length;
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));
       g.bonds.push(...lg.bonds.map((b) => ({ a: b.a + base, b: b.b + base, order: b.order })));
+      // the label's own charge and mass number (kept apart from its text: NH3 with a +, a ¹³CH3)
+      // go where Expand Label puts them: the charge on its first atom, or a negative one on the
+      // atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), the mass number on its
+      // first atom
+      if (a.charge) {
+        const used = lg.atoms.map((_, i) => (i === 0 ? inner : 0));
+        for (const b of lg.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+        const hs = (i: number) => lg.atoms[i].hCount ?? implicitHydrogens(lg.atoms[i].z, Math.ceil(used[i] - 1e-6), lg.atoms[i].charge);
+        const at = negativeChargeSite(lg.atoms, used, 0, a.charge, (i) => hs(i) > 0);
+        const m = g.atoms[base + at];
+        // (a charge given to another of its atoms takes the place of one of that atom's hydrogens)
+        if (at !== 0 && m.hCount) m.hCount -= 1;
+        m.charge += a.charge;
+      }
+      if (a.isotope) g.atoms[base].iso = a.isotope;
     } else {
       // Keep the H of an aromatic carbon ion when the small graph assigns double bonds.
       const hCount = a.z === 6 && Math.abs(a.charge) === 1 && doc.inOddAromaticRing(id)
@@ -168,6 +183,8 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
     }
   }
   if (reached.size < set.size) return { error: 'Select the atoms of one group: the selection is in more than one piece.' };
+  // (a radical isn't written in the group's SMILES: on another of its atoms it would become a hydrogen)
+  for (const id of set) if (id !== start && doc.atoms.get(id)!.radical) return { error: 'An atom of the group other than the one where it joins is a radical, which a label can\'t keep. Draw the group without it, or leave it drawn out.' };
   const g = groupGraph(doc, set, start);
   if (!g) return { error: 'A label in the group can\'t be read as chemistry.' };
   const join = out[0] ? doc.bondBetween(out[0].inside, out[0].outside) : undefined;

@@ -66,7 +66,8 @@ export function ringAround(doc: Doc, p: Vec): number[] | null {
  */
 export function haptoTarget(doc: Doc, p: Vec, skip?: number): { centre?: Atom; atoms: number[]; at: Vec } | null {
   const L = doc.style.bondLength || 14.4;
-  for (const a of doc.atomsNear(p, 0.35 * L)) if (a.multi && a.id !== skip) return { centre: a, atoms: a.multi, at: a };
+  // (a Markush variable attachment point is no π-system: a substituent's bond to one of the ring's atoms)
+  for (const a of doc.atomsNear(p, 0.35 * L)) if (a.multi && !a.variable && a.id !== skip) return { centre: a, atoms: a.multi, at: a };
   // a bond under the pointer: η² (an alkene, an alkyne, an agostic C–H)
   let bb: Bond | null = null, bd = 0.22 * L;
   for (const b of doc.bondsNear(p, bd)) {
@@ -227,7 +228,8 @@ export function centreFor(doc: Doc, atoms: number[], scale?: number): Atom {
   const key = want.join(' ');
   for (const id of doc.centresOf.get(want[0]) ?? []) {
     const c = doc.atoms.get(id);
-    if (c?.multi && [...c.multi].sort((a, b) => a - b).join(' ') === key) return c;
+    // (not a variable attachment point over the same atoms, which is a substituent's, not a metal's)
+    if (c?.multi && !c.variable && [...c.multi].sort((a, b) => a - b).join(' ') === key) return c;
   }
   const at = doc.centreOf({ multi: want })!;
   return doc.addAtom(at.x, at.y, 0, { multi: atoms.slice(), ...(scale && scale !== 1 ? { s: scale } : {}) });
@@ -252,7 +254,7 @@ export function haptoBonds(doc: Doc, metal: number): { bond: Bond; centre: Atom 
   for (const bid of doc.adj.get(metal) ?? []) {
     const b = doc.bonds.get(bid)!;
     const c = doc.atoms.get(b.a1 === metal ? b.a2 : b.a1);
-    if (c && isCentre(c)) out.push({ bond: b, centre: c });
+    if (c && isCentre(c) && !c.variable) out.push({ bond: b, centre: c });
   }
   return out;
 }
@@ -271,7 +273,8 @@ export function splitHapto(doc: Doc, bondId: number): number[] {
   const b = doc.bonds.get(bondId);
   if (!b) return [];
   const c = centreEnd(doc, b);
-  if (!c) return [];
+  // (a variable attachment's bond goes to one of its atoms, not to all of them)
+  if (!c || c.variable) return [];
   const metal = c.id === b.a1 ? b.a2 : b.a1;
   const out: number[] = [];
   doc.removeBond(bondId);

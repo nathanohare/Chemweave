@@ -61,7 +61,9 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   table.addEventListener('paste', (e) => {
     const t = e.target as HTMLElement;
     const text = e.clipboardData?.getData('text/plain') ?? '';
-    if (!(t instanceof HTMLInputElement) || !/[\t\n]/.test(text.trim())) return;
+    // (only the line break that ends a copied block is dropped first: a row that starts with an
+    // empty cell starts with a tab, which still makes it cells)
+    if (!(t instanceof HTMLInputElement) || !/[\t\n]/.test(text.replace(/[\r\n]+$/, ''))) return;
     e.preventDefault();
     const td = t.closest('td')!, tr = td.parentElement as HTMLTableRowElement;
     const col0 = td.cellIndex, row0 = tr.sectionRowIndex;

@@ -27,21 +27,25 @@ export function rGroupsOf(doc: Doc, atomIds: Iterable<number>): { label: string;
  * an atom label is (Me, Ph, OMe, CO2Et, Cl, H…); an empty one leaves the R label as it is.
  */
 export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<string, string>): MolExport {
-  // (a ring's middle, where a metal is bonded, is not an atom)
-  const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi));
+  const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id)));
   const tmp = new Doc();
   tmp.style = doc.style;
-  const map = new Map<number, number>();
   tmp.edit('r', () => {
-    for (const id of ids) {
+    // every atom as drawn (a file's label read by its own rule, a ring's middle where a metal is
+    // bonded), the multicentre points after the atoms they stand for, then the R groups replaced
+    const order = [...ids].sort((p, q) => Number(!!doc.atoms.get(p)!.multi) - Number(!!doc.atoms.get(q)!.multi));
+    for (const id of order) {
       const a = doc.atoms.get(id)!;
-      const v = a.label ? values[a.label]?.trim() : undefined;
-      const extra = { charge: a.charge, isotope: a.isotope, radical: a.radical };
-      let n;
-      if (v === 'H') n = tmp.addAtom(a.x, a.y, 1, extra);
-      else if (v) n = tmp.addAtom(a.x, a.y, 6, { ...extra, label: v });
-      else n = tmp.addAtom(a.x, a.y, a.z, { ...extra, label: a.label, group: a.group });
-      map.set(id, n.id);
+      const { x, y, z, ...rest } = a;
+      const v = a.label && !a.multi ? values[a.label]?.trim() : undefined;
+      // (a group typed is read the way an atom label is: none of the R label's file reading or group)
+      const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined };
+      tmp.addAtom(x, y, v === 'H' ? 1 : v ? 6 : z, {
+        ...rest,
+        ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m)) } : {}),
+        ...(a.ringOf ? { ringOf: a.ringOf.filter((m) => ids.has(m)) } : {}),
+        ...(v === 'H' ? typed : v ? { ...typed, label: v } : {}),
+      });
     }
     const seen = new Set<number>();
     for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
@@ -49,7 +53,8 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
       seen.add(bid);
       const b = doc.bonds.get(bid)!;
       if (!ids.has(b.a1) || !ids.has(b.a2)) continue;
-      tmp.addBond(map.get(b.a1)!, map.get(b.a2)!, b.order, b.display);
+      const { a1, a2, order: o, display, ...rest } = b;
+      tmp.addBond(a1, a2, o, display, rest);
     }
   });
   return toMolfile(tmp, tmp.atoms.keys());

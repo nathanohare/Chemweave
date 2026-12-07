@@ -355,14 +355,14 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const sym = SYMBOLS[head.z];
   if (!sym || head.charge) return null;
   if (!a.group && (!a.label.startsWith(sym) || a.label[sym.length] === 'H')) return null;
-  // a bond to a metal is a dative one, not counted against the atom's valence
-  const outside = (doc.adj.get(a.id) ?? []).filter((bid) => {
-    const b = doc.bonds.get(bid)!;
+  // a bond to a metal is a dative one, not counted against the atom's valence, nor is a dative,
+  // hydrogen or ionic bond; the others count by their order (a =N– bridge is three, not two)
+  const outside = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => {
     const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
-    return !(o && isMetalAtom(o));
-  }).length;
-  const inside = g.bonds.filter((b) => b.a === 0 || b.b === 0).length;
-  return VALENCE[head.z] !== undefined && inside + outside <= VALENCE[head.z] ? smi : null;
+    return !outsideValence(b) && !(o && isMetalAtom(o));
+  }).map((b) => b.order);
+  const inside = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
+  return VALENCE[head.z] !== undefined && valenceOfBonds([...inside, ...outside], head.z) <= VALENCE[head.z] ? smi : null;
 }
 
 /**

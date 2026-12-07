@@ -153,10 +153,11 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   const n = ring.length;
   if (n < 5 || n > 7) return false;
   const bs = ringBonds(doc, ring).map((id) => doc.bonds.get(id)!);
-  if (bs.length !== n || bs.some((b) => b.order !== 1 && b.order !== 2 && b.order !== 1.5)) return false;
+  // (a ring closed by a hydrogen, dative or ionic bond, salicylaldehyde's O–H···O=C, is no ring of bonds)
+  if (bs.length !== n || bs.some((b) => outsideValence(b) || (b.order !== 1 && b.order !== 2 && b.order !== 1.5))) return false;
   const ringDouble = (id: number) => [...(doc.adj.get(id) ?? [])].some((bid) => {
     const b = doc.bonds.get(bid)!;
-    return (b.order === 2 || b.order === 1.5) && doc.ringThroughBond(bid) !== null;
+    return (b.order === 2 || b.order === 1.5) && !outsideValence(b) && doc.ringThroughBond(bid, undefined, (e) => !outsideValence(e)) !== null;
   });
   const free = ring.filter((id) => !ringDouble(id));
   if (n === 6) return free.length === 0;
@@ -178,7 +179,7 @@ export function ringsAmong(doc: Doc, bonds: Iterable<number>, maxSize = 8, accep
 
 /** Draw the aromatic rings among these bonds (all, when empty) with circles. Returns how many. */
 export function circleRings(doc: Doc, bonds: Iterable<number>): number {
-  const rings = ringsAmong(doc, bonds).filter((r) => !isCircleRing(doc, r) && kekuleAromatic(doc, r));
+  const rings = ringsAmong(doc, bonds, 8, (b) => !outsideValence(b)).filter((r) => !isCircleRing(doc, r) && kekuleAromatic(doc, r));
   // an NH (pyrrole, indole) keeps its H as a written label, which aromatic bonds alone can't show
   const nh = new Set<number>();
   for (const r of rings) {
