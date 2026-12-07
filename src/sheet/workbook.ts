@@ -2316,6 +2316,13 @@ const LINK_MIN = 64;
 const LINK_LEAF = 16;
 
 /** The formulas of a workbook and the order they are worked out in, as the last full recalculation found them. */
+/** The order data tables are tried in, which use INDIRECT or OFFSET (late), and the tables each reads. */
+interface DataTableOrder {
+  order: number[];
+  late: Uint8Array;
+  reads: number[][];
+}
+
 interface Graph {
   sheets: Sheet[];
   nodes: FormulaNode[];
@@ -3310,14 +3317,33 @@ export class Workbook {
    * cells and its formula's answer read. Each table's results are written, and the formulas that
    * read them (INDIRECT and OFFSET too) worked out again, before the next table is tried. A table
    * with a dependency on another table in the formula graph is tried after that table. Tables
-   * in a cycle are each tried once per pass, in the order they were made.
+   * in a cycle are each tried once per pass, in the order they were made. A table whose formula
+   * uses INDIRECT or OFFSET may read results the graph can't show, so while some table's results
+   * change after it was tried, it is tried again (and so are the tables that read it), once for
+   * each such table at most.
    */
   private workOutDataTables(): void {
     const tables = this.sheets.flatMap((s) => s.dataTables.map((t) => ({ s, t })));
     if (!tables.length) return;
     const touched = new Set<Sheet>();
-    for (const ti of this.dataTableOrder(tables)) {
+    const { order, late, reads } = this.dataTableOrder(tables);
+    // when each table was last tried, and when its results last changed
+    const triedAt = new Array<number>(tables.length).fill(-1), changedAt = new Array<number>(tables.length).fill(-1);
+    let clock = 0;
+    // each table's results from before it was first tried, put back when it is tried again so a
+    // table that reads its own results reads the same ones each time
+    const before: { s: Sheet; key: number; v: Value }[][] = [];
+    const tryTable = (ti: number) => {
       const { s, t } = tables[ti];
+      const again = before[ti];
+      const last = again?.map((x) => x.s.values.get(x.key) ?? null);
+      if (again?.length) {
+        for (const x of again) x.s.values.set(x.key, x.v);
+        this.identityCache.clear();
+        this.forgetRunningSums();
+        this.workOutReaders(again);
+        if (this.graph) this.settleVolatile(this.graph, this.graph.dynamic);
+      }
       const results: { s: Sheet; key: number; v: Value; failure?: ChemistryEngineError }[] = [];
       const input = (ref: string | undefined) => {
         if (!ref) return null;
@@ -3343,40 +3369,58 @@ export class Workbook {
         const result = this.whatIf(inputs, () => ({ v: s.values.get(fk) ?? 0, failure: s.chemistryFailureAt(fk) }));
         results.push({ s, key, ...result });
       }
+      triedAt[ti] = clock++;
+      if (!again) before[ti] = results.map((x) => ({ s: x.s, key: x.key, v: x.s.values.get(x.key) ?? null }));
+      if (results.some((x, j) => !sameValue(last ? last[j] : x.s.values.get(x.key) ?? null, x.v))) changedAt[ti] = triedAt[ti];
       for (const x of results) {
         x.s.values.set(x.key, x.v);
         if (x.failure) x.s.chemistryFailures.set(x.key, x.failure);
         else x.s.chemistryFailures.delete(x.key);
         touched.add(x.s);
       }
-      if (!results.length) continue;
+      if (!results.length) return;
       // (sums of ranges kept from before are of the old results)
       this.identityCache.clear();
       this.forgetRunningSums();
       this.workOutReaders(results);
       if (this.graph) this.settleVolatile(this.graph, this.graph.dynamic);
+    };
+    for (const ti of order) tryTable(ti);
+    // Tables using INDIRECT or OFFSET, tried again while results they may read have changed
+    // since (any other table's), with the tables that read theirs (the tables in reads).
+    const lateCount = late.reduce((n, x) => n + x, 0);
+    const stale = (ti: number) => (late[ti] ? order : reads[ti]).some((j) => j !== ti && changedAt[j] > triedAt[ti]);
+    for (let pass = 0; pass < lateCount; pass++) {
+      let changed = false;
+      for (const ti of order) {
+        if (!stale(ti)) continue;
+        tryTable(ti);
+        if (changedAt[ti] === triedAt[ti]) changed = true;
+      }
+      if (!changed) break;
     }
     for (const s of touched) s.valuesGen++;
   }
 
   /** Data table orders worked out for a formula graph, by the tables they were worked out for. */
-  private tableOrders = new WeakMap<Graph, { key: string; order: number[] }>();
+  private tableOrders = new WeakMap<Graph, { key: string } & DataTableOrder>();
 
   /**
    * Order tables by the dependencies in the formula graph: a table goes after the tables whose
    * results its formula, or its values to try, read. The formula nodes stay in the graph so a
    * shared chain of formulas doesn't turn into a separate edge for every pair of tables.
    * A table whose formula uses INDIRECT or OFFSET (or reads a formula that does) may read any
-   * table's results, so it goes after every table it doesn't feed. Tables that read each other
-   * are tried in the order they were made.
+   * table's results, so it goes after every table it doesn't feed (and is marked late). Tables
+   * that read each other are tried in the order they were made. When there are late tables, each
+   * table's reads lists the tables it reads through the graph, so it can be tried again after them.
    */
-  private dataTableOrder(tables: { s: Sheet; t: DataTable }[]): number[] {
+  private dataTableOrder(tables: { s: Sheet; t: DataTable }[]): DataTableOrder {
     const g = this.graph;
     const count = tables.length;
-    if (count < 2 || !g) return tables.map((_, i) => i);
+    if (count < 2 || !g) return { order: tables.map((_, i) => i), late: new Uint8Array(count), reads: tables.map(() => []) };
     const key = tables.map(({ s, t }) => `${g.sheets.indexOf(s)}:${rangeName(t.ref)}:${t.rowInput ?? ''}:${t.colInput ?? ''}`).join('|');
     const had = this.tableOrders.get(g);
-    if (had?.key === key) return had.order;
+    if (had?.key === key) return had;
     const needs: number[][] = Array.from({ length: count + g.nodes.length }, () => []);
     const sheetIndex = new Map(g.sheets.map((s, i) => [s, i] as const));
     const formulaIds = new Map<Sheet, Map<number, number>>();
@@ -3499,8 +3543,24 @@ export class Workbook {
       }
       for (const to of after[k]) if (--waiting[to] === 0) release(to);
     }
-    this.tableOrders.set(g, { key, order });
-    return order;
+    // the tables each table reads through the graph (only needed to try tables again after late ones)
+    const reads: number[][] = tables.map(() => []);
+    if (dynamicTable.some((x) => x)) {
+      const seen = new Int32Array(needs.length).fill(-1);
+      for (let i = 0; i < count; i++) {
+        const stack = [...needs[i]];
+        while (stack.length) {
+          const node = stack.pop()!;
+          if (seen[node] === i) continue;
+          seen[node] = i;
+          if (node < count) reads[i].push(node);
+          for (const dep of needs[node]) if (seen[dep] !== i) stack.push(dep);
+        }
+      }
+    }
+    const result = { order, late: dynamicTable, reads };
+    this.tableOrders.set(g, { key, ...result });
+    return result;
   }
 
   /** The formulas that read some cells, and those that read those. */

@@ -116,3 +116,48 @@ describe('data tables that don\'t read each other', () => {
     expect([own(0), own(1), own(3)]).toEqual([1, 1, 1]);
   });
 });
+
+describe('data tables that read each other through INDIRECT or OFFSET', () => {
+  // L: C3 = OFFSET(B1,0,0)*2+1 = B1*2+1; 1 and 2 tried in B4:B5, so C4:C5 hold 3 and 5
+  const offsetFirst = { B1: '1', C3: '=OFFSET(B1,0,0)*2+1', B4: '1', B5: '2' };
+  // A: G3 = SUM(INDIRECT("C4:C5")) = 3 + 5 = 8; it doesn't read B1, so both of G4:G5 are 8
+  const reader = (): DataTable => ({ id: newDataTableId(), ref: { r1: 3, c1: 6, r2: 4, c2: 6 }, colInput: '=$B$1' });
+  for (const readerFirst of [true, false]) {
+    it(`gives a table that reads another's results through INDIRECT those results, made ${readerFirst ? 'first' : 'second'}`, () => {
+      const { wb, s } = book({ ...offsetFirst, G3: '=SUM(INDIRECT("C4:C5"))', F4: '1', F5: '2' });
+      wb.edit('table', () => s.setDataTables(readerFirst ? [reader(), first()] : [first(), reader()]));
+      expect([s.value(3, 2), s.value(4, 2)]).toEqual([3, 5]);
+      expect([s.value(3, 6), s.value(4, 6)]).toEqual([8, 8]);
+    });
+  }
+
+  it('give a table that reads its own results through INDIRECT the same answer however the other tables are made', () => {
+    // C3 = B1+SUM(INDIRECT("C4:C5")) reads its own results: tried against the blank results,
+    // C4:C5 are 1 and 2. G3 = OFFSET(F1,0,0)*3, with 1 and 2 tried in F4:F5, so G4:G5 are 3 and 6.
+    const own = (otherFirst: boolean | null) => {
+      const { wb, s } = book({ B1: '1', C3: '=B1+SUM(INDIRECT("C4:C5"))', B4: '1', B5: '2', F1: '1', G3: '=OFFSET(F1,0,0)*3', F4: '1', F5: '2' });
+      const other = (): DataTable => ({ id: newDataTableId(), ref: { r1: 3, c1: 6, r2: 4, c2: 6 }, colInput: '=$F$1' });
+      wb.edit('table', () => s.setDataTables(otherFirst === null ? [first()] : otherFirst ? [other(), first()] : [first(), other()]));
+      if (otherFirst !== null) expect([s.value(3, 6), s.value(4, 6)]).toEqual([3, 6]);
+      return [s.value(3, 2), s.value(4, 2)];
+    };
+    expect([own(null), own(true), own(false)]).toEqual([[1, 2], [1, 2], [1, 2]]);
+  });
+
+  // L2: C4:C5 = 3, 5 as above (OFFSET). N: H3 = SUM(C4:C5)*F1 = 8*F1; 1 and 2 tried in G4:G5,
+  // so H4:H5 hold 8 and 16. L: K3 = SUM(INDIRECT("H4:H5")) = 24, not reading B1, so K4:K5 are 24.
+  const l2 = (): DataTable => ({ id: newDataTableId(), ref: { r1: 3, c1: 2, r2: 4, c2: 2 }, colInput: '=$B$1' });
+  const n = (): DataTable => ({ id: newDataTableId(), ref: { r1: 3, c1: 7, r2: 4, c2: 7 }, colInput: '=$F$1' });
+  const l = (): DataTable => ({ id: newDataTableId(), ref: { r1: 3, c1: 10, r2: 4, c2: 10 }, colInput: '=$B$1' });
+  const orders: [string, () => DataTable][][] = [];
+  const all: [string, () => DataTable][] = [['L', l], ['L2', l2], ['N', n]];
+  for (const a of all) for (const b of all) for (const c of all) if (new Set([a, b, c]).size === 3) orders.push([a, b, c]);
+  for (const order of orders) {
+    it(`follows a late table through a plain one, made ${order.map(([name]) => name).join(', ')}`, () => {
+      const { wb, s } = book({ ...offsetFirst, F1: '1', H3: '=SUM(C4:C5)*F1', G4: '1', G5: '2', K3: '=SUM(INDIRECT("H4:H5"))', J4: '1', J5: '2' });
+      wb.edit('table', () => s.setDataTables(order.map(([, make]) => make())));
+      expect([s.value(3, 7), s.value(4, 7)]).toEqual([8, 16]);
+      expect([s.value(3, 10), s.value(4, 10)]).toEqual([24, 24]);
+    });
+  }
+});

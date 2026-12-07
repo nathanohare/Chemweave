@@ -57,7 +57,7 @@ it('avoids pairwise ordering entries for independent volatile headers', () => {
   const add = vi.spyOn(Set.prototype, 'add');
   let order: number[] = [], additions = 0;
   try {
-    order = wb['dataTableOrder'](tables);
+    order = wb['dataTableOrder'](tables).order;
     additions = add.mock.calls.length;
   } finally {
     add.mockRestore();
@@ -150,4 +150,22 @@ it('shows #REF! for a table in the first column, with no room for its values to 
     s.setDataTables([{ id: newDataTableId(), ref: { r1: 3, c1: 0, r2: 4, c2: 0 }, colInput: '=$B$1' }]);
   });
   expect([s.value(3, 0), s.value(4, 0)]).toMatchObject([{ code: '#REF!' }, { code: '#REF!' }]);
+});
+
+it('shows #REF! for a table in the first row, with no room for its formula or values to try', () => {
+  // B1:C1 as a one-input row table: its values to try would be above row 1. A3:A4 is a column
+  // table at A, and E1:E2 one whose formula would be above row 1.
+  const wb = new Workbook();
+  const s = wb.sheet;
+  wb.edit('Data Table', () => {
+    s.setInput(5, 0, '1');
+    s.setInput(0, 0, '=A6*2');
+    s.setInput(0, 3, '4');
+    s.setInput(1, 3, '5');
+    s.setDataTables([
+      { id: newDataTableId(), ref: { r1: 0, c1: 1, r2: 0, c2: 2 }, rowInput: '=$A$6' },
+      { id: newDataTableId(), ref: { r1: 0, c1: 4, r2: 1, c2: 4 }, colInput: '=$A$6' },
+    ]);
+  });
+  expect([s.value(0, 1), s.value(0, 2), s.value(0, 4), s.value(1, 4)]).toMatchObject([{ code: '#REF!' }, { code: '#REF!' }, { code: '#REF!' }, { code: '#REF!' }]);
 });
