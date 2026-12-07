@@ -68,7 +68,8 @@ const t = (s: string) => `<w:r><w:t xml:space="preserve">${s}</w:t></w:r>`;
 /** Word's id of the comment with this text in a saved file. */
 function commentWordId(bytes: Uint8Array, text: string): string {
   const xml = strFromU8(unzipSync(bytes)['word/comments.xml']);
-  const m = new RegExp(`<w:comment [^>]*w:id="(\\d+)"[^>]*>(?:(?!</w:comment>)[\\s\\S])*${text}`).exec(xml);
+  const one = xml.split('<w:comment ').find((c) => c.includes(text))!;
+  const m = /w:id="(\d+)"/.exec(one);
   return m![1];
 }
 

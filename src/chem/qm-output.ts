@@ -84,6 +84,8 @@ const lastAt = (text: string, key: string, re: RegExp): RegExpExecArray | null =
  * writes with no digit before its point (-.95E-01) is read too. Checked in this order, so a CCSD(T)
  * job's MP2 step is not taken for its answer.
  */
+// (the same number is written out in the literal regular expressions below, SCF Done, excited
+// states and ORCA's lines: keep them in step)
 const NUM = '-?(?:\\d+\\.\\d+|\\.\\d+)(?:[DdEe][+-]?\\d+)?';
 const E = `(${NUM})`;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
@@ -181,7 +183,7 @@ function excitedTheory(theory: string, excited: string): string {
   return /^HF\//.test(theory) ? theory.replace(/^HF/, 'CIS') : theory;
 }
 const EXCITED_KEY = 'Total Energy, E(';
-const EXCITED_RE = new RegExp(`Total Energy, E\\([^)]*\\)\\s*=\\s*${E}`);
+const EXCITED_RE = /Total Energy, E\([^)]*\)\s*=\s*(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/;
 
 /**
  * A route's words, split at spaces and optionally commas outside brackets.
@@ -343,7 +345,7 @@ const article = (name: string) => (/^[AEFHILMNORSX]/.test(name) ? 'an' : 'a');
 /** One Gaussian job (a whole log, or one --Link1-- job of it). */
 function readGaussianJob(text: string, name: string): QmResult {
   // (with the exponent a semiempirical job prints its small energies with: "E(RPM6) = -0.95E-01")
-  let scf = fortran(lastAt(text, 'SCF Done:', new RegExp(`SCF Done:\\s+E\\([^)]*\\)\\s*=\\s*${E}`)));
+  let scf = fortran(lastAt(text, 'SCF Done:', /SCF Done:\s+E\([^)]*\)\s*=\s*(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/));
   let free = fortran(lastAt(text, 'Sum of electronic and thermal Free Energies=', line('Sum of electronic and thermal Free Energies=')));
   let enthalpy = fortran(lastAt(text, 'Sum of electronic and thermal Enthalpies=', line('Sum of electronic and thermal Enthalpies=')));
   // Keep the boundary before a wrapped excited-state keyword. Other wraps can split a
@@ -581,9 +583,9 @@ function readOrca(text: string, name: string): QmResult {
 /** One ORCA job, at the level of theory given. */
 function readOrcaJob(text: string, name: string, theory: string): QmResult {
   // (an exponent read too, as in the Gaussian lines)
-  const scf = fortran(last(text, new RegExp(`FINAL SINGLE POINT ENERGY\\s+${E}`)));
-  const free = fortran(last(text, new RegExp(`Final Gibbs free energy\\s+\\.\\.\\.\\s+${E}`)));
-  const enthalpy = fortran(last(text, new RegExp(`Total Enthalpy\\s+\\.\\.\\.\\s+${E}`)));
+  const scf = fortran(last(text, /FINAL SINGLE POINT ENERGY\s+(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/));
+  const free = fortran(last(text, /Final Gibbs free energy\s+\.\.\.\s+(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/));
+  const enthalpy = fortran(last(text, /Total Enthalpy\s+\.\.\.\s+(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/));
   const fAt = text.lastIndexOf('VIBRATIONAL FREQUENCIES');
   const imaginary = fAt < 0 ? null : (text.slice(fAt, text.indexOf('NORMAL MODES', fAt) > 0 ? text.indexOf('NORMAL MODES', fAt) : undefined).match(/\*\*\*imaginary mode\*\*\*/g) ?? []).length;
   return { program: 'ORCA', name, scf, enthalpy, free, imaginary, theory, atoms: orcaGeometry(text), unfinished: !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000)) };
