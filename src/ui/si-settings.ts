@@ -58,7 +58,7 @@ async function output(p: SiProject, host: SiSettingsHost): Promise<void> {
   const s = p.settings;
   const got = await ask('Output', [
     { name: 'style', label: 'Journal style', value: str(s.journal_style) || 'ACS', options: ['ACS', 'Wiley', 'RSC'].map((x) => ({ value: x, label: x })), help: 'Its paper size, heading numbers, page number place and figure word, unless set otherwise on the other pages.' },
-    { name: 'ppm', label: 'HRMS tolerance', value: String(s.hrms_tolerance_ppm ?? 5), unit: 'ppm', type: 'number', min: 0.01, max: 1000, help: 'How far a found mass may be from the calculated one before it is flagged.' },
+    { name: 'ppm', label: 'HRMS tolerance', value: String(s.hrms_tolerance_ppm ?? 5), unit: 'ppm', type: 'number', min: 0.01, max: 1000, step: 0.5, help: 'How far a found mass may be from the calculated one before it is flagged.' },
     { name: 'salt', label: 'HRMS ion for salts', value: saltLabelStyle(s), options: [{ value: 'piece', label: '[M]⁺: M is the charged piece' }, { value: 'whole', label: '[M−Br]⁺: M is the whole salt' }], help: 'How the HRMS ion of a salt is printed when its charged piece is M and the adduct is [M]⁺ or [M]⁻: as [M]⁺, or for M = the whole salt with its counter-ions taken off, as [M−Br]⁺, [M−OTf]⁺, [M−2Br]²⁺ or [M−Na]⁻. The calculated m/z is the same either way. A compound’s Printed as box wins.' },
     { name: 'formula', label: 'HRMS formula', value: hrmsFormulaStyle(s), options: Object.entries(HRMS_FORMULA_STYLES).map(([value, label]) => ({ value, label })), help: 'How the ion’s formula prints after “calcd for” in each HRMS line: without its charge, with it (C₁₂H₁₂N⁺), or in brackets with it ([C₁₂H₁₂N]⁺).' },
     { name: 'h1', label: 'NMR reports added for you', value: '', type: 'heading', help: '¹⁹F NMR reports are always added for compounds containing F.' },
@@ -123,12 +123,12 @@ async function pageSetup(p: SiProject, host: SiSettingsHost): Promise<void> {
     { name: 'h3', label: 'Page numbers', value: '', type: 'heading' },
     { name: 'prefix', label: 'Before the number', value: v.number_prefix, placeholder: 'S', help: 'S makes S1, S2, S3 (as SIs are usually numbered); leave empty for 1, 2, 3.' },
     { name: 'style', label: 'Numbers', value: v.number_style, options: Object.entries(NUMBER_STYLES).map(([value, label]) => ({ value, label })) },
-    { name: 'size', label: 'Size', value: String(v.number_size), type: 'number', unit: 'pt (0: as the text)', min: 0, max: 72 },
+    { name: 'size', label: 'Size', value: String(v.number_size), type: 'number', unit: 'pt (0: as the text)', min: 0, max: 72, step: 0.5 },
     { name: 'bold', label: 'Bold', value: String(v.number_bold), type: 'checkbox' },
     { name: 'cover', label: 'Header, footer and number on the cover page', value: String(v.number_on_cover), type: 'checkbox', help: 'Off: the cover page has none (its number still counts). With no cover page printed, the first page has them.' },
     { name: 'h4', label: 'Paper and margins', value: '', type: 'heading', help: 'The compiled SI’s paper and margins (Word document and PDF). Spectra pages use them too.' },
     { name: 'paper', label: 'Paper size', value: v.paper, options: Object.entries(PAPER_SIZES).map(([value, label]) => ({ value, label })) },
-    ...(['top', 'bottom', 'left', 'right'] as const).map((k): Field => ({ name: `m_${k}`, label: `${k[0].toUpperCase()}${k.slice(1)} margin`, value: String(v.margins[k]), type: 'number', unit: 'in', min: MARGIN_MIN, max: MARGIN_MAX })),
+    ...(['top', 'bottom', 'left', 'right'] as const).map((k): Field => ({ name: `m_${k}`, label: `${k[0].toUpperCase()}${k.slice(1)} margin`, value: String(v.margins[k]), type: 'number', unit: 'in', min: MARGIN_MIN, max: MARGIN_MAX, step: 0.05 })),
   ];
   const fill = (text: string, prefix: string, style: string): string => {
     const num = (n: number): string => prefix + (style === 'i' ? ['i', 'ii'][n - 1] ?? String(n) : style === 'I' ? ['I', 'II'][n - 1] ?? String(n) : String(n));
@@ -232,11 +232,11 @@ async function layout(p: SiProject, host: SiSettingsHost): Promise<void> {
     { name: 'position', label: 'Position', value: now.position, short: true, options: POSITIONS.map((v) => ({ value: v, label: POSITION_NAMES[v] })) },
     { name: 'wrap', label: 'Wrap Text', value: now.wrap, short: true, options: WRAPS.map((v) => ({ value: v, label: WRAP_NAMES[v] })), help: 'How the text goes around a structure that isn’t in the line.' },
     { name: 'top', label: 'Start', value: now.top, short: true, options: [{ value: 'below', label: 'Below the Title' }, { value: 'title', label: 'Beside the Title' }], help: 'Below the Title: its top level with the first line under the compound’s title. Beside the Title: level with the title.' },
-    { name: 'gap', label: 'Space to text', value: String(now.gap), type: 'number', min: 0, max: MAX_GAP, unit: 'cm', help: 'The room between a structure and the text beside it (half of it below).' },
+    { name: 'gap', label: 'Space to text', value: String(now.gap), type: 'number', min: 0, max: MAX_GAP, step: 0.05, unit: 'cm', help: 'The room between a structure and the text beside it (half of it below).' },
     { name: 'hf', label: 'Figures', value: '', type: 'heading', help: `Default placement and text wrapping for figures and captions in text sections (compound figures and X-ray structures remain inline). In Line with Text places the figure on its own line; other positions float it with its caption, wrapping text beside (Square) or above and below (Top and Bottom, centered). Individual overrides (Picture Format) take precedence${ownF ? `; ${ownF === 1 ? '1 figure has' : `${ownF} figures have`} an override` : ''}.` },
     { name: 'fposition', label: 'Position', value: fig.position, short: true, options: POSITIONS.map((v) => ({ value: v, label: POSITION_NAMES[v] })) },
     { name: 'fwrap', label: 'Wrap Text', value: fig.wrap, short: true, options: FIGURE_WRAPS.map((v) => ({ value: v, label: WRAP_NAMES[v] })) },
-    { name: 'fgap', label: 'Space to text', value: String(fig.gap), type: 'number', min: 0, max: MAX_GAP, unit: 'cm', help: 'The room between a figure and the text beside it.' },
+    { name: 'fgap', label: 'Space to text', value: String(fig.gap), type: 'number', min: 0, max: MAX_GAP, step: 0.05, unit: 'cm', help: 'The room between a figure and the text beside it.' },
   ], { ok: 'Save' });
   if (!got || p.readOnly) return;
   // (an empty box keeps the space as it was)
@@ -365,8 +365,8 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
   if (p.readOnly) for (const el of body.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input, button, select')) if (el !== show) el.disabled = true;
 
   const got = await ask('NMR Impurities', [
-    { name: 'tolH', label: 'Match ¹H within', value: tolH.toFixed(3), unit: 'ppm', type: 'number', min: 0, max: 1, help: `Default ${DEFAULT_TOLERANCES[0].toFixed(3)} ppm.` },
-    { name: 'tolC', label: 'Match ¹³C within', value: tolC.toFixed(3), unit: 'ppm', type: 'number', min: 0, max: 1, help: `Default ${DEFAULT_TOLERANCES[1].toFixed(3)} ppm.` },
+    { name: 'tolH', label: 'Match ¹H within', value: tolH.toFixed(3), unit: 'ppm', type: 'number', min: 0, max: 1, step: 0.005, help: `Default ${DEFAULT_TOLERANCES[0].toFixed(3)} ppm.` },
+    { name: 'tolC', label: 'Match ¹³C within', value: tolC.toFixed(3), unit: 'ppm', type: 'number', min: 0, max: 1, step: 0.05, help: `Default ${DEFAULT_TOLERANCES[1].toFixed(3)} ppm.` },
   ], { ok: 'Save', body, note: 'A ¹H peak reported as a singlet, or any ¹³C peak, at one of these shifts (in the same solvent) gets a “check it isn’t a solvent or impurity peak” warning. The built-in values are from Fulmer et al., Organometallics 2010, 29, 2176. Uncheck a row to stop checking it; edit, add or remove rows. Changes apply to this project only.' });
   if (!got || p.readOnly) return;
   const table2 = rows().map((tr) => impurityRowFrom(...cells(tr))).filter((r): r is ImpurityRow => !!r);
@@ -435,15 +435,15 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
     const tr = tbody.insertRow();
     tr.insertCell().textContent = name;
     const font = input('text', `${name} font`, 'si-st-font'); font.setAttribute('list', 'ci-fonts'); font.spellcheck = false;
-    const size = input('number', `${name} size`, 'si-st-num'); size.min = '1'; size.max = '400'; size.step = 'any';
+    const size = input('number', `${name} size`, 'si-st-num'); size.min = '1'; size.max = '400'; size.step = '0.5';
     const bold = input('checkbox', `${name} bold`);
     const italic = input('checkbox', `${name} italic`);
     const color = input('color', `${name} color`);
     const align = document.createElement('select');
     align.setAttribute('aria-label', `${name} alignment`);
     for (const [v, l] of [['left', 'Left'], ['center', 'Center'], ['right', 'Right'], ['justify', 'Justify']]) align.append(new Option(l, v));
-    const before = input('number', `${name} space before`, 'si-st-num'); before.min = '0'; before.max = '200'; before.step = 'any';
-    const after = input('number', `${name} space after`, 'si-st-num'); after.min = '0'; after.max = '200'; after.step = 'any';
+    const before = input('number', `${name} space before`, 'si-st-num'); before.min = '0'; before.max = '200'; before.step = '1';
+    const after = input('number', `${name} space after`, 'si-st-num'); after.min = '0'; after.max = '200'; after.step = '1';
     const line = input('number', `${name} line spacing`, 'si-st-num'); line.min = '0.5'; line.max = '5'; line.step = '0.05';
     const reset = document.createElement('button');
     reset.type = 'button';

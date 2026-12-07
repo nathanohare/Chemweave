@@ -104,6 +104,7 @@ export class CaptionEditor {
   private speller: Speller | null = null;
   private spellerAsked = false;
   private dictSeen: string[] | null = null;
+  private prefsSig = '';
   private checked: { t: RichText; spell: [number, number][]; issues: Issue[] } | null = null;
   private menu: HTMLDivElement | null = null;
   /** Called when the right-click menu closes (its arrow keys go). */
@@ -382,10 +383,12 @@ export class CaptionEditor {
 
   /** Misspelled words and chemistry formatting slips (not the word being typed). */
   private checks(): { spell: [number, number][]; issues: Issue[] } {
-    if (!typingPrefs.spelling) return { spell: [], issues: [] };
+    const wantSpell = typingPrefs.spelling;
+    const wantChem = typingPrefs.chemCheck !== false;
+    if (!wantSpell && !wantChem) return { spell: [], issues: [] };
     const sp = this.speller;
     // the word lists are read the first time there is text to check, not when the app starts
-    if (!sp && typingPrefs.spelling && !this.spellerAsked) {
+    if (!sp && wantSpell && !this.spellerAsked) {
       this.spellerAsked = true;
       void loadSpeller().then((got) => {
         this.speller = got;
@@ -400,14 +403,19 @@ export class CaptionEditor {
       this.dictSeen = typingPrefs.dictionary;
       this.checked = null;
     }
+    const sig = JSON.stringify([wantSpell, wantChem, typingPrefs.chemCheckRules]);
+    if (sig !== this.prefsSig) {
+      this.prefsSig = sig;
+      this.checked = null;
+    }
     if (!this.checked || this.checked.t !== this.ed.t) {
       const text = this.ed.text;
       const looks = this.ed.looks();
       const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
       this.checked = {
         t: this.ed.t,
-        spell: sp ? sp.misspelled(text) : [],
-        issues: findIssues(text, (i) => looks[i] ?? { pos: 'base', italic: false }, leave),
+        spell: wantSpell && sp ? sp.misspelled(text) : [],
+        issues: wantChem ? findIssues(text, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
       };
     }
     // the word the caret is at the end of is still being typed
