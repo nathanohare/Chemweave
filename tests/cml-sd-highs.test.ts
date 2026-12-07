@@ -9,7 +9,7 @@
 // - ethanol C2H6O (PubChem CID 702), nine atoms with its hydrogens.
 import { describe, it, expect } from 'vitest';
 import { readCml, writeCml } from '../src/io/cml';
-import type { Contents } from '../src/model';
+import type { Contents, Doc } from '../src/model';
 
 const NS = 'xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"';
 const doc = (body: string) => `<?xml version="1.0" encoding="utf-8"?><cml:cml ${NS}><c4w:customXmlPartGuid>g1</c4w:customXmlPartGuid>${body}</cml:cml>`;
@@ -255,5 +255,55 @@ describe('command line: an SD record with data fields changed by set_stereo', ()
     const w = sdFile(drawings, true);
     expect(w.data as string).not.toMatch(/STERAC/);
     expect(w.notes).toEqual([]);
+  });
+});
+
+// ---- command line: a 3-D record's kept hydrogens matched to its own atoms (review of coordinators #879) ----
+// V2000 atom line: the atom-atom mapping number is the field mmm after the element (BIOVIA, CTfile Formats, 2020, "Atom
+// block"); a mapped hydrogen is kept when the others are taken off (RDKit RemoveHs, removeMapped false). "M  ISO" gives an
+// atom's mass number, 2 for deuterium (same source, "Properties block"). Ethanol's atoms as in ETHANOL_ATOMS above: 1 H on
+// O, 2 O, 3 CH2 carbon, 4 CH3 carbon, 5 and 6 on carbon 3, 7 to 9 on carbon 4.
+const ethanolWith = (map: number, iso = '') => ethanolSd(FIELD_SETS['dense, numbered'])
+  .split('\n').map((l, i) => (i === 3 + map ? l.slice(0, 60) + '  7' + l.slice(63) : l)).join('\n')
+  .replace('M  END', `${iso ? iso + '\n' : ''}M  END`);
+describe('command line: the hydrogens a 3-D record keeps in its drawing', () => {
+  const placeOf = (d: { numbered?: { doc: Doc; at?: number[] } }, k: number) => [...d.numbered!.doc.atoms.keys()].indexOf(d.numbered!.at![k]) + 1;
+  it('matches a mapped hydrogen with its own atom, not the hydrogen before it on the same carbon', async () => {
+    const { readDrawings } = await import('../src/cli/ops');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolWith(6)));
+    // the drawing keeps O, C, C and the mapped hydrogen; the hydrogen is the record's atom 6, not 5
+    expect(drawings[0].doc.atoms.size).toBe(4);
+    expect([0, 1, 2, 3].map((k) => placeOf(drawings[0], k))).toEqual([2, 3, 4, 6]);
+  });
+
+  it('matches a mapped hydrogen on the last carbon, with dropped ones on another carbon before it', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolWith(9)));
+    expect([0, 1, 2, 3].map((k) => placeOf(drawings[0], k))).toEqual([2, 3, 4, 9]);
+    await setStereo(drawings[0].doc, { flag: 'abs' });
+    const w = sdFile(drawings, true);
+    expect(w.data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 1\b/);
+    expect(elementsOfV3000(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+    expect(w.notes).toEqual([]);
+  });
+
+  it('matches a deuterium kept after a dropped hydrogen on the same carbon', async () => {
+    const { readDrawings } = await import('../src/cli/ops');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolWith(0, 'M  ISO  1   6   2')));
+    expect([0, 1, 2, 3].map((k) => placeOf(drawings[0], k))).toEqual([2, 3, 4, 6]);
+  });
+
+  it('writes the drawing, with the note, when an atom names other atoms by id', async () => {
+    // (a multicentre point names its atoms by id, which the record's own copy numbers differently: not carried onto it)
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
+    const doc = drawings[0].doc;
+    const [o, c1, c2] = [...doc.atoms.keys()];
+    doc.edit('Ring', () => { doc.updateAtom(o, { ringOf: [c1, c2] }); });
+    await setStereo(doc, { flag: 'abs' });
+    const w = sdFile(drawings, true);
+    expect(w.notes.join(' ')).toMatch(/could not be kept in the record's own order/);
   });
 });

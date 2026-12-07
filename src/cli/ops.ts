@@ -354,40 +354,78 @@ function bondStamp(doc: Doc): string { return hashOf(JSON.stringify([...doc.bond
 
 /**
  * Where each atom of drawing `d` is in `full`, the same record read keeping its hydrogen atoms: `full`'s atoms are
- * `d`'s in the same order with hydrogens between. Null where they don't line up, element by element and bond by bond.
+ * `d`'s in the same order with hydrogens between. A hydrogen the drawing kept (one with a map number or a charge) is
+ * matched by the atom it is bonded to and by what it holds (its map number, charge), not by being the next hydrogen, since
+ * a dropped one can come before it on the same or another atom. Null where they don't line up, element by element and bond by bond.
  */
 function atomsIn(d: Doc, full: Doc): number[] | null {
   const have = [...full.atoms.values()];
-  const at: number[] = [];
+  const plainH = (a: Atom) => a.z === 1 && !a.isotope;
+  const sameH = (a: Atom, b: Atom) => (a.mapNo ?? 0) === (b.mapNo ?? 0) && a.charge === b.charge && (a.radical ?? null) === (b.radical ?? null);
+  const mine = [...d.atoms.values()];
+  const at: (number | undefined)[] = new Array(mine.length);
+  const place: (number | undefined)[] = new Array(mine.length);
+  // (every atom but a plain hydrogen is kept, so those line up one for one, in order)
   let k = 0;
-  for (const a of d.atoms.values()) {
-    while (k < have.length && (have[k].z !== a.z || have[k].isotope !== a.isotope)) { if (have[k].z !== 1) return null; k++; }
-    if (k >= have.length) return null;
-    at.push(have[k++].id);
+  for (const [i, a] of mine.entries()) {
+    if (plainH(a)) continue;
+    while (k < have.length && plainH(have[k])) k++;
+    if (k >= have.length || have[k].z !== a.z || have[k].isotope !== a.isotope) return null;
+    place[i] = k; at[i] = have[k++].id;
   }
-  const to = new Map([...d.atoms.keys()].map((id, i) => [id, at[i]]));
+  while (k < have.length && plainH(have[k])) k++;
+  if (k < have.length) return null;
+  const to = new Map<number, number>();
+  for (const [i, a] of mine.entries()) if (at[i] !== undefined) to.set(a.id, at[i]!);
+  // (then each kept plain hydrogen: the first one not yet taken, between its neighbors in order, bonded as it is)
+  const used = new Set<number>();
+  for (const [i, a] of mine.entries()) {
+    if (at[i] !== undefined) continue;
+    const lo = i > 0 ? place[i - 1]! : -1;
+    let hi = have.length;
+    for (let j = i + 1; j < mine.length; j++) if (place[j] !== undefined && !plainH(mine[j])) { hi = place[j]!; break; }
+    const near = d.neighbors(a.id).map((b) => to.get(b.id)).filter((x): x is number => x !== undefined);
+    const fits = [];
+    for (let j = lo + 1; j < hi; j++) if (plainH(have[j]) && !used.has(j) && near.every((n) => full.bondBetween(have[j].id, n))) fits.push(j);
+    // (of those, the one that is the same hydrogen, its map number, charge and radical as read, which is why it was kept)
+    const found = fits.find((j) => sameH(a, have[j])) ?? fits[0];
+    if (found === undefined) return null;
+    used.add(found); place[i] = found; at[i] = have[found].id; to.set(a.id, have[found].id);
+  }
   for (const b of d.bonds.values()) { const o = full.bondBetween(to.get(b.a1)!, to.get(b.a2)!); if (!o || o.order !== b.order) return null; }
-  return at;
+  return at as number[];
 }
 
-/** Where an atom is drawn: not carried from a drawing onto its record's own copy, which is laid out with its hydrogens. */
+/**
+ * Where an atom is drawn: not carried from a drawing onto its record's own copy, which is laid out with its hydrogens (so
+ * moving the atoms of a 3-D record, as against changing them, is not written: its own copy's layout is).
+ */
 const PLACE = new Set(['id', 'x', 'y']);
+/**
+ * What names other atoms by id, which the drawing and its record's own copy number differently: not carried, the drawing
+ * is written instead (a 3-D record has none as read: the flattening reads no multicentre bond).
+ */
+const BY_ID = new Set(['multi', 'ringOf', 'turnMorph']);
 
 /**
  * A 3-D record's own atoms (its hydrogens kept, in its order) with what was changed on the drawing of it put on them:
  * each atom's chemistry (stereo groups, charges…) and each structure's chiral flag. Null when a bond was changed, which
- * the record's own layout, wedges and all, can't take on.
+ * the record's own layout, wedges and all, can't take on, or an atom names others by id (BY_ID).
  */
 function carried(drawn: Doc, n: NonNullable<Drawing['numbered']>): Doc | null {
   if (!n.at || bondStamp(drawn) !== n.bondStamp) return null;
   const out = new Doc();
   out.restoreContents(n.doc.contents());
   const to = new Map(n.readIds.map((id, k) => [id, n.at![k]]));
+  const named = (a: object | undefined) => !!a && Object.entries(a).some(([key, v]) => BY_ID.has(key) && v !== undefined);
+  for (const [id, mine] of to) if (named(drawn.atoms.get(id)) || named(out.atoms.get(mine))) return null;
   out.bulk(() => {
     for (const [id, mine] of to) {
       const a = drawn.atoms.get(id) as unknown as Record<string, unknown>, b = out.atoms.get(mine) as unknown as Record<string, unknown>;
       const patch: Record<string, unknown> = {};
-      for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) if (!PLACE.has(key) && JSON.stringify(a[key]) !== JSON.stringify(b[key])) patch[key] = a[key];
+      for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        if (!PLACE.has(key) && JSON.stringify(a[key]) !== JSON.stringify(b[key])) patch[key] = a[key];
+      }
       if (Object.keys(patch).length) out.updateAtom(mine, patch as Partial<Atom>);
     }
     const done = new Set<number>();
