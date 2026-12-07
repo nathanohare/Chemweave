@@ -333,15 +333,15 @@ export interface EnhancedStereo {
 }
 
 /**
- * The enhanced stereo group numbers a drawing's atoms (their `incoming` groups) take when merged or pasted into `doc`: their own, but
- * a number `doc` already has for an AND or OR group goes to the next one free, so a group of the
+ * The enhanced stereo group numbers a drawing's atoms (their `incoming` groups) take when merged or pasted:
+ * a number the existing atoms already have for an AND or OR group goes to the next one free, so a group of the
  * drawing merged in never joins a group already there: centres with the same AND or OR number are
  * one group, whatever structure they are in (CTfile Formats, BIOVIA 2020, the V3000 collection
  * block's MDLV30/STERACn and MDLV30/STERELn), and two structures' &1 are two mixtures, not one.
  */
-export function enhancedGroupsFor(doc: Doc, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
+export function enhancedGroupsFor(existing: Doc | Iterable<Atom>, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
   const used = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of doc.atoms.values()) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
+  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
   const map = { and: new Map<number, number>(), or: new Map<number, number>() };
   if (!used.and.size && !used.or.size) return (_t, g) => g;
   // (the drawing's own numbers are taken too, so two of its groups never become one)
