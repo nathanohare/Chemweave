@@ -162,26 +162,34 @@ export const norm360 = (a: number): number => ((a % 360) + 360) % 360;
 export const norm180 = (a: number): number => { const x = norm360(a); return x > 180 ? x - 360 : x; };
 
 /**
+ * One atom's groups as a textbook draws them, `ref` kept where it is: three groups 120° apart (in
+ * the order they really are), two a multiple of 60° apart, four or more left as they are. `shift`
+ * is how far the real groups sit, on average, from where the ideal ones were put.
+ */
+export function spreadGroups(gs: NewmanGroup[], ref: NewmanGroup | undefined): { gs: NewmanGroup[]; shift: number } {
+  if (!ref || gs.length > 3) return { gs: gs.map((g) => ({ ...g })), shift: 0 };
+  const rest = gs.filter((g) => g !== ref).sort((p, q) => norm360(p.angle - ref.angle) - norm360(q.angle - ref.angle));
+  const step = (g: NewmanGroup) => (gs.length === 3 ? (rest.indexOf(g) + 1) * 120 : Math.max(60, Math.min(300, Math.round(norm360(g.angle - ref.angle) / 60) * 60)));
+  const out = gs.map((g) => ({ ...g, angle: g === ref ? ref.angle : norm360(ref.angle + step(g)) }));
+  const shift = gs.reduce((sum, g, i) => sum + norm180(g.angle - out[i].angle), 0) / gs.length;
+  return { gs: out, shift };
+}
+
+/** Where the front atom's reference group is drawn: the whole atom's real place (its groups' average shift added) on the nearest 30°. */
+export const uprightAngle = (ref: NewmanGroup, shift: number): number => Math.round((ref.angle + shift) / 30) * 30;
+
+/**
  * The groups as a textbook draws them: the bonds on an atom with three groups 120° apart (in the
  * order they really are), and the back atom turned to the nearest staggered or eclipsed position
  * (a gauche conformer at 53° is drawn at 60°). An atom with two groups keeps them a multiple of
  * 60° apart; one with four or more is left as it is.
  */
 export function idealGroups(front: NewmanGroup[], back: NewmanGroup[]): { front: NewmanGroup[]; back: NewmanGroup[] } {
-  const spread = (gs: NewmanGroup[]): { gs: NewmanGroup[]; ref: NewmanGroup | undefined; shift: number } => {
-    const ref = largest(gs);
-    if (!ref || gs.length > 3) return { gs: gs.map((g) => ({ ...g })), ref, shift: 0 };
-    const rest = gs.filter((g) => g !== ref).sort((p, q) => norm360(p.angle - ref.angle) - norm360(q.angle - ref.angle));
-    const step = (g: NewmanGroup) => (gs.length === 3 ? (rest.indexOf(g) + 1) * 120 : Math.max(60, Math.min(300, Math.round(norm360(g.angle - ref.angle) / 60) * 60)));
-    const out = gs.map((g) => ({ ...g, angle: g === ref ? ref.angle : norm360(ref.angle + step(g)) }));
-    // how far the real groups sit, on average, from where the ideal ones were put
-    const shift = gs.reduce((sum, g, i) => sum + norm180(g.angle - out[i].angle), 0) / gs.length;
-    return { gs: out, ref, shift };
-  };
+  const spread = (gs: NewmanGroup[]) => { const ref = largest(gs); return { ...spreadGroups(gs, ref), ref }; };
   const f = spread(front), b = spread(back);
   const turnAll = (x: typeof f, by: number) => x.gs.map((g) => ({ ...g, angle: norm360(g.angle + by) }));
   if (!f.ref) return { front: f.gs, back: b.gs };
-  const fRef = Math.round((f.ref.angle + f.shift) / 30) * 30;
+  const fRef = uprightAngle(f.ref, f.shift);
   const fOut = turnAll(f, fRef - f.ref.angle);
   if (!b.ref) return { front: fOut, back: b.gs };
   const unit = front.length === 3 && back.length === 3 ? 60 : 30;

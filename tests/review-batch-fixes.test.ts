@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // Regression tests for Slides and Design code-review findings (bugs 1-6, 9-28).
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { Doc, type TableData } from '../src/model';
 import { Deck, WIDE, STANDARD, defaultMaster } from '../src/deck/deck';
@@ -8,7 +10,8 @@ import { buildSteps, expandParas, newAnim, pathPoints, readMediaTiming, readTimi
 import { newCanvas, withCameraMoves } from '../src/deck/canvas';
 import { keyframeDoc } from '../src/deck/canvas-export';
 import { mediaMime } from '../src/deck/media';
-import { MIME_EXT } from '../src/io/pptx-write';
+import { MIME_EXT, writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
 import { handoutMasterXml, notesMasterXml, readMasterHF } from '../src/deck/notes-pages';
 import { layoutMath, mathSvg } from '../src/document/math';
 import { plainMeasure } from '../src/chem/reaction';
@@ -21,7 +24,11 @@ import { POSTERS } from '../src/design/templates-posters';
 import { axisMarks } from '../src/design/timescale';
 import { drawTorsion, idealView, type TorsionData } from '../src/design/torsion';
 import { crystalShapes, defaultView, elementColour, labelText, type CrystalSpec } from '../src/design/xray';
-import { norm360 } from '../src/chem/newman';
+import { idealGroups, norm360 } from '../src/chem/newman';
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
+// a picture of each drawing as big as the drawing (what is read back is the CDXML kept with it)
+const pptxOpts: PptxOptions = { async picture(d) { const b = d.bounds(); return b ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: b } : null; }, async svgToPng() { return PNG; } };
 
 const parseXml = (src: string): Element => new DOMParser().parseFromString(src, 'application/xml').documentElement;
 
@@ -179,6 +186,76 @@ describe('Deck & Slide Master fixes', () => {
     expect(host.arrows.has(plain.id)).toBe(false);
   });
 
+  it('keeps a layout table copy whose column was widened or whose cell was made bold when locking layout items', () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    const table: TableData = { cols: [60, 60], rows: [[{ runs: [{ text: 'Col 1' }] }, { runs: [{ text: 'Col 2' }] }]], head: 1, lines: 'acs' };
+    const itemsDoc = new Doc();
+    itemsDoc.bulk(() => {
+      for (const y of [40, 100, 160]) itemsDoc.addShape({ kind: 'table', x1: 40, y1: y, x2: 160, y2: y + 40, table: structuredClone(table) });
+    });
+    deck.setMaster({ ...deck.master, items: itemsDoc.contents() });
+    deck.setOwnItems([0], true);
+    const [widened, bolded, plain] = [...host.shapes.values()].filter((s) => s.kind === 'table').sort((a, b) => a.y1 - b.y1);
+    host.edit('Format copies', () => {
+      // (the table's box kept where it was, so only the table itself tells the copy apart)
+      host.updateShape(widened.id, { table: { ...widened.table!, cols: [80, 60] } });
+      const t = bolded.table!;
+      host.updateShape(bolded.id, { table: { ...t, rows: [[{ runs: [{ text: 'Col 1', bold: true }] }, t.rows[0][1]]] } });
+    });
+    deck.setOwnItems([0], false);
+    expect(host.shapes.has(widened.id)).toBe(true);
+    expect(host.shapes.has(bolded.id)).toBe(true);
+    expect(host.shapes.has(plain.id)).toBe(false);
+  });
+
+  it('still takes off untouched layout arrow and table copies after the presentation is saved and opened again', async () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    deck.setLayout('blank');
+    // head sizes that are not whole hundredths of the line width (the file keeps them to 1%), a bold
+    // and a dashed shaft with the drawing style's own width and spacing (the file writes them out)
+    const arrow = (y: number, line: 'bold' | 'dashed' | 'solid') => ({
+      tail: { x: 40, y }, head: { x: 140, y: y + 20 }, line,
+      headStyle: 'full' as const, tailStyle: 'none' as const, headType: 'solid' as const,
+      noGo: false, equilibrium: false, sweep: 0, headLength: 6.13, headWidth: 2.71,
+    });
+    const table: TableData = {
+      cols: [60.3, 70.7], head: 1, lines: 'grid', style: 'pp-medium2-1', align: ['left', 'right'], size: 14,
+      rows: [[{ runs: [{ text: 'Col 1', bold: true }] }, { runs: [{ text: 'Col 2' }] }], [{ runs: [{ text: 'a' }], fill: '#ffcc00' }, { runs: [{ text: 'b', italic: true }] }]],
+    };
+    const itemsDoc = new Doc();
+    itemsDoc.bulk(() => {
+      itemsDoc.addArrow(arrow(120, 'bold'));
+      itemsDoc.addArrow(arrow(160, 'dashed'));
+      itemsDoc.addArrow(arrow(200, 'solid'));
+      itemsDoc.addShape({ kind: 'table', x1: 300, y1: 40, x2: 431, y2: 80, table });
+    });
+    deck.setMaster({ ...deck.master, items: itemsDoc.contents() });
+    deck.setOwnItems([0], true);
+    // the table's box as the slide lays it out (the file gives it its laid-out height)
+    const own = [...host.shapes.values()].find((s) => s.kind === 'table')!;
+    const bytes = await writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((s, i) => ({ layout: s.layout, doc: deck.docOf(i), notes: s.notes, ownItems: s.ownItems })) }, pptxOpts);
+    const got = readPptx(bytes);
+    const read = got.slides[0].contents;
+    const back = read.shapes.find((s) => s.kind === 'table')!;
+    // (the master's own table at the box the slide's copy came back with, as one made on the slide has)
+    const master = { ...got.master, items: { ...got.master.items!, shapes: got.master.items!.shapes.map((s) => (s.kind === 'table' ? { ...s, y2: back.y2 } : s)) } };
+    expect(own.y1).toBe(back.y1);
+    const host2 = new Doc();
+    const d2 = new Deck(host2);
+    d2.load(got.slides.map((s) => d2.makeSlide(s.layout, s.contents, s.notes, s, master)), got.size, master);
+    d2.attach();
+    expect(host2.arrows.size).toBe(3);
+    expect(host2.shapes.size).toBe(1);
+    d2.setOwnItems([0], false);
+    // each copy is the layout's still, and goes: none is left to show twice under the layout's own
+    expect(host2.arrows.size).toBe(0);
+    expect(host2.shapes.size).toBe(0);
+  });
+
   it('scales Keyframe.spot when resizing slides', () => {
     const host = new Doc();
     const deck = Deck.blank(host);
@@ -231,6 +308,19 @@ describe('Deck & Slide Master fixes', () => {
     expect(deck.size).toEqual(WIDE);
     expect(deck.master.items?.atoms.length ?? 0).toBe(0);
     expect(deck.historyLength).toBe(before);
+  });
+
+  it('leaves closing Slide Master view to Deck.setSize on every Slide Size path in the app, so its one Undo step is reached', () => {
+    // main.ts runs the whole app when imported: what its Slide Size path does is read from its source
+    const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const fn = (head: string) => { const at = main.indexOf(head); expect(at, head).toBeGreaterThan(-1); return main.slice(at, main.indexOf('\n}\n', at) + 2); };
+    const set = fn('function setSlideSize(');
+    // the view is not closed (as a step of its own) before the deck resizes; its UI is put away after
+    expect(set).not.toContain('closeMasterView()');
+    expect(set).toMatch(/d\.setSize\(size, fit\);[\s\S]*showMasterView\(\)/);
+    // the ribbon's commands don't close it first either (the rest of the slide commands do)
+    const ok = main.slice(main.indexOf('const MASTER_VIEW_OK = new Set(['), main.indexOf(']);', main.indexOf('const MASTER_VIEW_OK = new Set([')));
+    for (const cmd of ['size-wide', 'size-standard', 'size-custom']) expect(ok).toContain(`'${cmd}'`);
   });
 
   it('clears deck redoList when the slide drawing amends its top undo step', () => {
@@ -440,6 +530,22 @@ describe('Design, Diagrams & Chemistry fixes', () => {
     expect(back[0]).toBeCloseTo(210, 6);
     expect(back[1]).toBeCloseTo(330, 6);
     expect(back[2]).toBeCloseTo(90, 6);
+  });
+
+  it('puts a distorted front atom upright by the same rule as a standalone Newman drawing (idealGroups)', () => {
+    // front methyl at 14°, its hydrogens at 154° and 274° (each 20° past 134° and 254°, where three
+    // groups 120° apart about the methyl would be): worked by hand, the atom as a whole sits
+    // (0 + 20 + 20) / 3 = 13.3° past the ideal one, so it is at 14 + 13.3 = 27.3°, on the nearest
+    // 30° at 30°: the methyl at 30°, the hydrogens at 150° and 270° (rounding the methyl alone, 14°,
+    // would put it at 0°)
+    const front = [{ atom: 1, angle: 14, label: 'CH3', size: 3 }, { atom: 2, angle: 154, label: 'H', size: 1 }, { atom: 3, angle: 274, label: 'H', size: 1 }];
+    const back = [{ atom: 4, angle: 194, label: 'CH3', size: 3 }, { atom: 5, angle: 314, label: 'H', size: 1 }, { atom: 6, angle: 74, label: 'H', size: 1 }];
+    const v = idealView({ front, back, a: 1, d: 4 }, 180);
+    expect(v.front.map((g) => g.angle)).toEqual([30, 150, 270]);
+    // the same as the Newman projection drawn on its own with Ideal on
+    expect(v.front.map((g) => g.angle)).toEqual(idealGroups(front, back).front.map((g) => g.angle));
+    // and at φ = 180° the back methyl opposite the front one
+    expect(norm360(v.back[0].angle + v.turn)).toBeCloseTo(210, 6);
   });
 
   it('keeps planar 2-group centres at 180° and never merges distorted 3-group centres in idealView', () => {

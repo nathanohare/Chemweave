@@ -7147,8 +7147,11 @@ function setSlideSize(size: { w: number; h: number }, fit: SizeFit = 'centre'): 
   const d = deckNow();
   if (!d) return;
   finishTyping();
-  if (d.inMasterView) closeMasterView();
+  // in Slide Master view the deck closes the view itself and joins that with the new size, so one
+  // Undo takes back both; the view's own UI is then put away here
+  const wasMaster = d.inMasterView;
   d.setSize(size, fit);
+  if (wasMaster && !d.inMasterView) showMasterView();
   editor.fit();
 }
 
@@ -12979,8 +12982,11 @@ function layoutPickId(name: string): string | null {
   if (name === 'layout-has-title' || name === 'layout-has-refs' || name === 'layout-title-look') return null;
   return name.slice('layout-'.length);
 }
-/** Slide commands that work on Slide Master view's pages as they are (the rest close it first). */
-const MASTER_VIEW_OK = new Set(['slide-master', 'edit-layouts', 'edit-layout', 'lock-items-deck', 'layout-has-refs', 'insert-placeholder-refs', 'view-slide-ruler', 'view-gridlines', 'view-guides', 'grid-settings', 'add-vertical-guide', 'add-horizontal-guide', 'layout-has-title', 'layout-title-look']);
+/**
+ * Slide commands that work on Slide Master view's pages as they are (the rest close it first).
+ * Slide Size closes the view itself, in Deck.setSize, as part of the same Undo step.
+ */
+const MASTER_VIEW_OK = new Set(['size-wide', 'size-standard', 'size-custom', 'slide-master', 'edit-layouts', 'edit-layout', 'lock-items-deck', 'layout-has-refs', 'insert-placeholder-refs', 'view-slide-ruler', 'view-gridlines', 'view-guides', 'grid-settings', 'add-vertical-guide', 'add-horizontal-guide', 'layout-has-title', 'layout-title-look']);
 /** Commands that are about the deck's slides (the show, printing, PDF): Slide Master view closes first. */
 const CLOSE_MASTER_FIRST = new Set(['present', 'present-current', 'presenter-view', 'print', 'export-pdf', 'export-picture', 'view-normal', 'view-outline', 'view-notes-page', 'view-sorter', 'reading-view']);
 

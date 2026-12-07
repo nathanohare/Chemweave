@@ -191,10 +191,13 @@ function boxOf(xfrmEl: Element | null, t: Xf): (Rect & { rot: number; flipH: boo
 
 interface Theme { colors: Record<string, string>; major: string; minor: string }
 
-const PRESET: Record<string, string> = {
+/** A line end's length or width (a:headEnd/a:tailEnd len and w), as a share of a medium one; no prototype, as the name comes from the file. */
+const END_SIZE: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, { sm: 0.6, med: 1, lg: 1.5 });
+// (no prototype: the name comes from the file's prstClr, and "constructor" must find nothing)
+const PRESET: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   black: '000000', white: 'FFFFFF', red: 'FF0000', green: '008000', blue: '0000FF', yellow: 'FFFF00',
   gray: '808080', grey: '808080', darkGray: 'A9A9A9', lightGray: 'D3D3D3', orange: 'FFA500', purple: '800080',
-};
+});
 
 function hexToRgb(h: string): [number, number, number] {
   const n = parseInt(h.padStart(6, '0').slice(-6), 16);
@@ -3133,8 +3136,8 @@ class Reader {
     if (atStart || atEnd) {
       const lw = look.width;
       const head = atEnd ?? atStart!;
-      const len = { sm: 0.6, med: 1, lg: 1.5 }[head.getAttribute('len') ?? 'med'] ?? 1;
-      const wid = { sm: 0.6, med: 1, lg: 1.5 }[head.getAttribute('w') ?? 'med'] ?? 1;
+      const len = END_SIZE[head.getAttribute('len') ?? 'med'] ?? 1;
+      const wid = END_SIZE[head.getAttribute('w') ?? 'med'] ?? 1;
       const [tail, tip] = atEnd ? [a, b] : [b, a];
       const arrow: Omit<Arrow, 'id'> = {
         tail, head: tip, headStyle: 'full', tailStyle: atStart && atEnd ? 'full' : 'none',

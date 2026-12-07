@@ -29,6 +29,21 @@ export const WIRE_LONE_RADIUS = 0.2;
 
 const own = <T>(rec: Record<string, T> | undefined, key: string): T | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
 
+/**
+ * A label's dragged offset, moved by (dx, dy) from its own or, for one not dragged yet, from where
+ * it was placed. Labels come from the CIF: one named like an Object property ("constructor",
+ * "__proto__") is read and stored as a label of its own, never as the object's property.
+ */
+export function moveLabelOffset(offsets: Record<string, [number, number]>, key: string, placed: [number, number], dx: number, dy: number): void {
+  const off = own(offsets, key) ?? placed;
+  putOwn(offsets, key, [off[0] + dx, off[1] + dy]);
+}
+
+/** Set a label's own entry (a key "__proto__" too, which plain assignment would take as the object's prototype). */
+export function putOwn<T>(rec: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(rec, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 /** An element's colour as drawn (for the atom list's dots). */
 export const elementColour = (el: string): string => own(COLOURS, el) ?? '#b0b0b0';
 

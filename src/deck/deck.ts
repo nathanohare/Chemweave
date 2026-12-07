@@ -14,7 +14,7 @@ import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, ParaStyle, Contents, Shape, TableCell, TableData, applyBase, isWedge } from '../model';
+import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -1135,19 +1135,64 @@ const borderKey = (b: TableCell['borders']) => (['top', 'bottom', 'left', 'right
   const l = b?.[k];
   return l ? [l.style, num(l.w), colorKey(l.color)] : null;
 });
+const blackKey = (c: string | undefined): string => { const k = colorKey(c); return k === '#000000' || k === 'black' ? '' : k; };
+/** A cell's text with how it looks, runs that look alike joined (a file may split or join them). */
+const runsKey = (runs: TextRun[] | undefined) => {
+  const out: [string, string][] = [];
+  for (const r of runs ?? []) {
+    const look = JSON.stringify([!!r.bold, !!r.italic, !!r.underline, !!r.sub, !!r.sup, !!r.formula, !!r.strike, r.size === undefined ? '' : num(r.size, 0), r.font ?? '', blackKey(r.color), r.link ?? '']);
+    const last = out[out.length - 1];
+    if (last && last[1] === look) last[0] += r.text;
+    else if (r.text) out.push([r.text, look]);
+  }
+  return out;
+};
+const marginsKey = (m: Partial<CellMargins> | undefined) => m ? [m.top, m.bottom, m.left, m.right].map((v) => (v === undefined ? null : num(v))) : null;
 const tableKey = (t: TableData | undefined) => t ? [
-  t.rows.map((row) => row.map((c) => [c.runs.map((r) => r.text).join(''), c.span ?? 1, c.rowSpan ?? 1, colorKey(c.fill), borderKey(c.borders)])),
-  t.title?.map((r) => r.text).join('') ?? '',
-  t.notes?.map((r) => r.text).join('') ?? '',
+  // (column widths and row heights to a tenth of a point: a file keeps them in EMUs)
+  t.cols.map((w) => +w.toFixed(1)),
+  t.rowH?.map((h) => (h ? [+h.h.toFixed(1), !!h.exact] : null)) ?? [],
+  t.cols.map((_, i) => t.align?.[i] ?? (i === 0 ? 'left' : 'center')),
+  t.head, t.size === undefined ? '' : num(t.size),
+  t.rows.map((row) => row.map((c) => [runsKey(c.runs), c.span ?? 1, c.rowSpan ?? 1, blackKey(c.fill), borderKey(c.borders), c.align ?? '', c.valign ?? '', marginsKey(c.pad)])),
+  runsKey(t.title), runsKey(t.notes),
   t.lines, num(t.lineW), t.style ?? '',
+  [t.look?.header ?? true, !!t.look?.total, t.look?.bandRows ?? true, !!t.look?.firstCol, !!t.look?.lastCol, !!t.look?.bandCols],
+  t.edges?.map((row) => row.map((e) => [num(e.left), num(e.top), num(e.bottom), num(e.right)])) ?? null,
+  marginsKey(t.pad), t.width ? JSON.stringify(t.width) : '',
 ] : null;
 const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.video?.src ?? '', s.geo ?? '', s.symbol ?? '', s.bracket ?? '', s.text?.runs.map((r) => r.text).join('') ?? '', tableKey(s.table)]);
-const arrowKey = (a: Arrow): string => JSON.stringify([
-  a.headStyle, a.tailStyle, a.headType, a.line, !!a.noGo, a.noGoKind ?? '',
-  !!a.dipole, !!a.equilibrium, num(a.shaftSpacing), num(a.sweep), !!a.elbow,
-  a.bez?.map((p) => [num(p.x), num(p.y)]) ?? [],
-  colorKey(a.color), num(a.lineWidth), num(a.boldWidth), num(a.hashSpacing), num(a.headLength), num(a.headWidth), num(a.headCenter, 0.75),
-]);
+/**
+ * Whether two arrows look the same, as a layout arrow and its copy on a slide. Values are compared
+ * as a saved file keeps them (a slide's drawing goes into its file as CDXML, the layout's items as
+ * they are): a missing width is the drawing style's, a bold or dashed shaft's width or spacing
+ * counts only on such a shaft, black is no color, a head's sizes are kept to 1% of the line width,
+ * a notch of 3/4 of the head is written as the plain head (the two read back the same), and
+ * lengths to 0.01 pt.
+ */
+function sameArrowLook(a: Arrow, b: Arrow, st: DocStyle): boolean {
+  const close = (x: number, y: number, tol: number) => Math.abs(x - y) <= tol + 1e-9;
+  const lw = a.lineWidth ?? st.lineWidth, lwB = b.lineWidth ?? st.lineWidth;
+  // (1% of the line width, as HeadSize and ArrowheadWidth are written, with room for the rounding)
+  const head = Math.max(lw, lwB) * 0.006;
+  if (a.headStyle !== b.headStyle || a.tailStyle !== b.tailStyle || a.headType !== b.headType || a.line !== b.line) return false;
+  if (!!a.noGo !== !!b.noGo || (a.noGo && (a.noGoKind ?? '') !== (b.noGoKind ?? ''))) return false;
+  if (!!a.dipole !== !!b.dipole || !!a.equilibrium !== !!b.equilibrium || !!a.elbow !== !!b.elbow) return false;
+  if (blackKey(a.color) !== blackKey(b.color) || !close(lw, lwB, 0.01)) return false;
+  if (a.line === 'bold' && !close(a.boldWidth ?? st.boldWidth, b.boldWidth ?? st.boldWidth, 0.01)) return false;
+  if (a.line === 'dashed' && !close(a.hashSpacing ?? st.hashSpacing, b.hashSpacing ?? st.hashSpacing, 0.01)) return false;
+  if (!close(a.headLength, b.headLength, head) || !close(a.headWidth, b.headWidth, head)) return false;
+  // (ArrowheadCenterSize is a whole number of hundredths of the line width, as HeadSize is)
+  if (!close(a.headCenter ?? 0.75, b.headCenter ?? 0.75, 0.6 / Math.max(1, Math.round((a.headLength / lw) * 100)))) return false;
+  if (!a.equilibrium && !close(a.shaftSpacing ?? 0, b.shaftSpacing ?? 0, head)) return false;
+  // (the sweep is written in hundredths of a degree)
+  if (!close(a.sweep ?? 0, b.sweep ?? 0, 0.006 * (Math.PI / 180))) return false;
+  const pa = a.bez ?? [], pb = b.bez ?? [];
+  if (pa.length !== pb.length) return false;
+  // (the curve's points are fractions of the chord, written in hundredths of a point)
+  const chord = Math.max(1, Math.hypot(a.head.x - a.tail.x, a.head.y - a.tail.y));
+  return pa.every((p, i) => close(p.x, pb[i].x, 0.02 / chord) && close(p.y, pb[i].y, 0.02 / chord));
+}
 
 /**
  * The copies of the master's and layout's items on a slide's drawing taken off (Lock Layout
@@ -1162,7 +1207,7 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     // same bounds (a full-slide picture over a full-slide background) is not one
     for (const x of c.shapes) { const key = itemKey(x); const y = [...d.shapes.values()].find((s) => near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2) && itemKey(s) === key); if (y) d.removeShape(y.id); }
     for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) d.removeCaption(y.id); }
-    for (const x of c.arrows) { const key = arrowKey(x); const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y) && arrowKey(s) === key); if (y) d.removeArrow(y.id); }
+    for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y) && sameArrowLook(s, x, d.style)); if (y) d.removeArrow(y.id); }
     // Match atoms and bonds before removing anything. A structure is removed as a whole.
     const slideAtoms = [...d.atoms.values()];
     const copies = new Map<number, number>();

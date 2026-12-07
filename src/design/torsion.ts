@@ -12,7 +12,7 @@ import { chemRuns } from '../text/chemtext';
 import { chordLocal, shapeBox } from '../objects';
 import { frameBox, frameMembers } from '../editor/frames';
 import { profileAt, type Extremum, type Profile } from '../chem/torsion-profile';
-import { norm180, norm360, type NewmanGroup } from '../chem/newman';
+import { norm180, norm360, spreadGroups, uprightAngle, type NewmanGroup } from '../chem/newman';
 import { drawEyeMark, drawNewman, newmanTextSize, type NewmanCentre, type NewmanLook } from './newman';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
@@ -82,18 +82,14 @@ export function extremumName(phi: number, kind: 'min' | 'max', names: ConformerN
 export function idealView(d: Pick<TorsionData, 'front' | 'back' | 'a' | 'd'>, phi: number): { front: NewmanGroup[]; back: NewmanGroup[]; turn: number } {
   const big = (gs: NewmanGroup[]) => [...gs].sort((p, q) => q.size - p.size || p.angle - q.angle)[0];
   const fr = d.front.find((g) => g.atom === d.a) ?? big(d.front), br = d.back.find((g) => g.atom === d.d) ?? big(d.back);
-  const snap = (gs: NewmanGroup[], ref: NewmanGroup | undefined): NewmanGroup[] => {
-    if (!ref || gs.length > 3) return gs.map((g) => ({ ...g }));
-    const rest = gs.filter((g) => g !== ref).sort((p, q) => norm360(p.angle - ref.angle) - norm360(q.angle - ref.angle));
-    const step = (g: NewmanGroup) => (gs.length === 3 ? (rest.indexOf(g) + 1) * 120 : Math.max(60, Math.min(300, Math.round(norm360(g.angle - ref.angle) / 60) * 60)));
-    return gs.map((g) => ({ ...g, angle: g === ref ? ref.angle : norm360(ref.angle + step(g)) }));
-  };
-  // the compared front group on the nearest 30° (straight up, or a clock position) and the back atom
-  // turned with it, as idealGroups puts the front atom upright: the insets are drawn with ideal off,
-  // so nothing else would stop a drawing whose front group sits at 17° from coming out tilted
-  const upright = fr ? Math.round(fr.angle / 30) * 30 - fr.angle : 0;
+  // each atom's groups spread as idealGroups spreads them (about the compared group), and the front
+  // group upright by the same rule as idealGroups (the whole atom's place, on the nearest 30°), the
+  // back atom turned with it: the insets are drawn with ideal off, so they match a Newman drawing
+  // of the same conformer with ideal on, and one whose front group sits at 17° is not drawn tilted
+  const f = spreadGroups(d.front, fr), b = spreadGroups(d.back, br);
+  const upright = fr ? uprightAngle(fr, f.shift) - fr.angle : 0;
   const turned = (gs: NewmanGroup[]) => gs.map((g) => ({ ...g, angle: norm360(g.angle + upright) }));
-  const front = turned(snap(d.front, fr)), back = turned(snap(d.back, br));
+  const front = turned(f.gs), back = turned(b.gs);
   if (!fr || !br) return { front, back, turn: 0 };
   const unit = front.length === 3 && back.length === 3 ? 60 : 30;
   const want = Math.round(phi / unit) * unit;
