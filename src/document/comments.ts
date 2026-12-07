@@ -87,6 +87,12 @@ export function sliceNoteRuns(runs: NoteRun[], from: number, to: number): NoteRu
 export interface CommentThread extends CommentNote {
   replies?: CommentNote[];
   done?: boolean;
+  /**
+   * A comment Word had on a point, with no text in its range: it marks one character here, and the
+   * point is just before (`before`) or after (`after`) it. Saved back to Word as a point there while
+   * the comment still marks one character; otherwise saved as an ordinary comment on its text.
+   */
+  point?: 'before' | 'after';
 }
 
 /** The ids of the comments on a run. */
