@@ -167,6 +167,12 @@ export class SettingsWindow {
       if (t?.closest('select, [aria-expanded="true"], .colour-pop, .kb-remap-search, .recording, .sw-unapplied')) return;
       e.preventDefault();
       e.stopPropagation();
+      // (Esc in the search box clears it first, as in the shortcut search)
+      if (t === this.search && this.search.value) {
+        this.search.value = '';
+        this.search.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
       void this.close();
     }, true);
     this.search.addEventListener('input', () => {
@@ -236,6 +242,8 @@ export class SettingsWindow {
   private dirty(): boolean {
     if (!this.start || this.pageOf(this.page).actions) return false;
     if (this.current && formState(this.current) !== this.start.form) return true;
+    // (a page can say it has something to apply with nothing changed: a test that did not work, to run again)
+    if (this.current?.querySelector('[data-unapplied]')) return true;
     return !!this.host && changedKeys(this.start.settings, this.snap()).length > 0;
   }
 

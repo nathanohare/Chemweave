@@ -16280,6 +16280,15 @@ async function exportSettings(say: (text: string) => void = flash): Promise<void
   );
 }
 
+/**
+ * The drawing open at start, or an empty one never saved, takes the default page: at start and after
+ * Import Settings, never when a Settings page is reset or restored, which would change an open
+ * drawing's page without an Undo step.
+ */
+function emptyDrawingTakesDefaultPage(): void {
+  if (!doc.page && !doc.source && !doc.atoms.size && !deckNow()) doc.page = defaultPage && { ...defaultPage };
+}
+
 /** Use the settings saved in a file with Export Settings (or the keys from a hotkeys file). */
 async function importSettingsFile(say: (text: string) => void = flash): Promise<void> {
   const got = await openFileDialog([SETTINGS_FILE]).catch((e) => { say(String(e)); return null; });
@@ -16287,6 +16296,7 @@ async function importSettingsFile(say: (text: string) => void = flash): Promise<
   const read = importSettings(got.text, currentSettings());
   if (!read) { say(`${got.name} isn't a Chemweave settings file (use one saved with Export Settings).`); return; }
   applySettings(read.settings);
+  emptyDrawingTakesDefaultPage();
   storeSettings();
   say(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
 }
@@ -16576,9 +16586,7 @@ function applySettings(s: Settings): void {
 
 void loadSettings((msg) => flash(msg, 12000)).then((s) => {
   applySettings(s);
-  // the drawing open at start (empty and never saved) takes the default page: only here, never when a
-  // Settings page is reset or restored, which would change an open drawing's page without an Undo step
-  if (!doc.page && !doc.source && !doc.atoms.size && !deckNow()) doc.page = defaultPage && { ...defaultPage };
+  emptyDrawingTakesDefaultPage();
   settingsLoaded = true;
   // (after the tabs kept over an update are open again: the copies offered at start would otherwise be offered as they open)
   void startAfterReopen(tabsReopened.opened, (made) => keeper.start(made));
@@ -20053,7 +20061,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'office', group: 'Documents, Export and AI', title: 'Documents, Sheets and Export',
     words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells si live preview dim unlinked',
     open: officeExportPreferences,
-    reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures', 'siPreview']),
+    reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures'],
+      // (SI Live Preview's ruler is switched from View ▸ Ruler, not on this page)
+      { siPreview: ['dim', 'link', 'custom', 'whiteSpace'] }),
   },
   {
     id: 'autosave', group: 'Documents, Export and AI', title: 'AutoSave and Recovery',
@@ -20065,7 +20075,8 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'ai', group: 'Documents, Export and AI', title: 'AI and Online',
     words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model assistant local only online pubchem cas rn lookup internet live link mcp server desktop allow',
     open: aiAndOnlineSettings,
-    reset: () => resetSettingsKeys(['pubchemNames', 'ai', 'live']),
+    // (the Assistant is switched on and off from Edit ▸ Assistant, not on this page)
+    reset: () => resetSettingsKeys(['pubchemNames', 'live'], { ai: ['provider', 'model', 'base', 'localOnly', 'assistantLook', 'sendDocument'] }),
   },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
@@ -20338,7 +20349,11 @@ async function canvasViewSettings(): Promise<void> {
   const px = (vs: number[], now: number) => [...new Set([...vs, now])].sort((a, b) => a - b).map((v) => ({ value: String(v), label: `${v} px` }));
   const shade = [{ value: 'off', label: 'None' }, { value: 'faint', label: 'Faint' }, { value: 'light', label: 'Light' }, { value: 'strong', label: 'Stronger' }];
   const strength = [{ value: 'faint', label: 'Faint' }, { value: 'light', label: 'Light' }, { value: 'strong', label: 'Stronger' }];
+  // a page set in File ▸ Page Setup with fixed edges or several pages shows as its own choice, so that
+  // picking its paper size here (even the same one) makes it a plain growing page again
+  const fixedPage = !!defaultPage && (!defaultPage.grow || (defaultPage.across ?? 1) > 1 || (defaultPage.down ?? 1) > 1 || !!defaultPage.walls || !!defaultPage.poster);
   const curPaper = !defaultPage ? 'none'
+    : fixedPage ? 'keep'
     : PAPER.find((x) => (Math.abs(x.w - defaultPage!.w) < 1 && Math.abs(x.h - defaultPage!.h) < 1))?.name
       ?? (PAPER.find((x) => (Math.abs(x.w - defaultPage!.h) < 1 && Math.abs(x.h - defaultPage!.w) < 1)) ? `${PAPER.find((x) => (Math.abs(x.w - defaultPage!.h) < 1 && Math.abs(x.h - defaultPage!.w) < 1))!.name}-wide` : 'keep');
   const paperOpts = [
@@ -20346,7 +20361,7 @@ async function canvasViewSettings(): Promise<void> {
       { value: x.name, label: `${x.label} (portrait)` },
       { value: `${x.name}-wide`, label: `${x.label} (landscape)` },
     ]),
-    ...(curPaper === 'keep' ? [{ value: 'keep', label: 'Custom size (set in File ▸ Page Setup)' }] : []),
+    ...(curPaper === 'keep' ? [{ value: 'keep', label: fixedPage ? 'As set in File ▸ Page Setup' : 'Custom size (set in File ▸ Page Setup)' }] : []),
     { value: 'none', label: 'No page (endless canvas)' },
   ];
 

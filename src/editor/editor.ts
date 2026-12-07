@@ -9608,6 +9608,7 @@ export class Editor {
       shape: t.kind === 'shape' ? t.shape.kind : undefined,
       curved: t.kind === 'arrow' && this.curvedTool(),
       aromatic: t.kind === 'ring' && t.aromatic,
+      variable: t.kind === 'bond' && !!t.variable,
       drag: d && !d.moved && drag !== 'draw' && drag !== 'pan' ? 'none' : drag,
       over: over === 'atom' || over === 'bond' || over === 'arrow' || over === 'shape' || over === 'caption' ? over : null,
       handle: h && (h.kind === 'arrow' || h.kind === 'shape') ? { kind: h.kind, which: h.which, line: h.kind === 'shape' && this.doc.shapes.get(h.id)?.kind === 'line' } : undefined,

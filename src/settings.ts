@@ -73,7 +73,7 @@ export interface Settings {
   fixedLength: boolean;
   /** New bonds point in fixed degree steps unless Alt is held (Chemistry > Fixed Angles, Ctrl+E). */
   fixedAngles: boolean;
-  /** Angle increment in degrees when Fixed Angles is on (10°, 15° default, or 30°). */
+  /** Angle increment in degrees when Fixed Angles is on, or while Shift is held with it off (10°, 15° default, or 30°). */
   snapAngleStep: 10 | 15 | 30;
   /** View > Developer Tools: the Speed panel and the stress test. Off unless switched on. */
   devTools: boolean;

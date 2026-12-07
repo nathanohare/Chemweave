@@ -601,7 +601,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
         fill(scaled);
         name.value = keepName;
       }
-      lastBond = v;
+      // (a box left empty or not a number keeps the length to scale from)
+      if (Number.isFinite(v) && v > 0) lastBond = v;
       showCm();
     });
     for (const i of inputs.values()) i.addEventListener('input', showCm);

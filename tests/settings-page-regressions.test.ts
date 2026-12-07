@@ -43,6 +43,14 @@ function shellFunction(name: string): string {
   return main.slice(main.lastIndexOf('\n', start) + 1, main.indexOf('\n}\n', start) + 2);
 }
 
+/** A Settings page's Reset Page callback, by the function that opens the page. */
+function pageReset(open: string): string {
+  const at = main.indexOf(`open: ${open},`);
+  expect(at, open).toBeGreaterThanOrEqual(0);
+  const from = main.indexOf('reset: ', at) + 'reset: '.length;
+  return main.slice(from, main.indexOf(',\n  },', from));
+}
+
 function shell<T>(source: string, result: string, globals: Record<string, unknown>): T {
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   return new Function(...Object.keys(globals), `${js}\nreturn ${result};`)(...Object.values(globals)) as T;
@@ -50,13 +58,13 @@ function shell<T>(source: string, result: string, globals: Record<string, unknow
 
 it('Reset Page restores all AI and Online settings, including Live Link approvals', () => {
   const before = { ...DEFAULT_SETTINGS, pubchemNames: !DEFAULT_SETTINGS.pubchemNames,
-    ai: { ...ai.DEFAULT_AI, provider: 'openai' as const }, live: { on: true, allowed: ['Example Assistant'] } };
+    ai: { ...ai.DEFAULT_AI, provider: 'openai' as const, assistant: !ai.DEFAULT_AI.assistant }, live: { on: true, allowed: ['Example Assistant'] } };
   const applied = vi.fn();
-  const callback = main.match(/open: aiAndOnlineSettings,\s+reset: ([^\n]+),/)![1];
-  shell<() => void>(shellFunction('resetSettingsKeys'), callback, {
+  shell<() => void>(shellFunction('resetSettingsKeys'), pageReset('aiAndOnlineSettings'), {
     DEFAULT_SETTINGS, currentSettings: () => before, applySettings: applied, storeSettings: () => {},
   })();
-  expect(applied).toHaveBeenCalledWith(DEFAULT_SETTINGS);
+  // (the Assistant is switched on in Edit ▸ Assistant, not on this page)
+  expect(applied).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, ai: { ...DEFAULT_SETTINGS.ai, assistant: before.ai.assistant } });
 });
 
 it('saves PubChem without contacting the AI provider and tests an edited model', async () => {
@@ -110,6 +118,9 @@ it.each([false, true])('keeps all fixed page settings when changing ruler units 
     });
   expect(await save()).toBe(fixed);
   expect(rulerPrefs.units).toBe('cm');
+  // choosing its paper size again (listed apart from the fixed page) makes it a plain growing page
+  newPaper = wide ? 'letter-wide' : 'letter';
+  expect(await save()).toEqual({ name: 'letter', w: fixed.w, h: fixed.h, grow: true });
   newPaper = 'a4';
   expect(await save()).toMatchObject({ name: 'a4', grow: true });
   newPaper = 'none';
@@ -265,8 +276,7 @@ it('Reset Page on Structure Drawing keeps the depth shading colors and the Distr
     depthShade: { ...DEFAULT_SETTINGS.depthShade, on: !DEFAULT_SETTINGS.depthShade.on, near: '#123456', far: '#abcdef' },
     focal: { ...DEFAULT_SETTINGS.focal, look: 'dot' as const, distribute: 'focal' as const, tipShown: true } };
   const applied = vi.fn();
-  const callback = main.match(/open: drawingPreferences,\s+reset: (\(\) => resetSettingsKeys\([\s\S]*?\)),\n  \},/)![1];
-  shell<() => void>(shellFunction('resetSettingsKeys'), callback, {
+  shell<() => void>(shellFunction('resetSettingsKeys'), pageReset('drawingPreferences'), {
     DEFAULT_SETTINGS, currentSettings: () => before, applySettings: applied, storeSettings: () => {},
   })();
   const s = applied.mock.calls[0][0] as typeof DEFAULT_SETTINGS;
@@ -275,7 +285,7 @@ it('Reset Page on Structure Drawing keeps the depth shading colors and the Distr
 });
 
 /** Run a main.ts function with `vars` as its globals and a harmless stand-in for every other name it uses. */
-function scoped<T>(name: string, vars: Record<string, unknown>): T {
+function scoped<T>(name: string, vars: Record<string, unknown>, also: string[] = []): T {
   const any: unknown = new Proxy(function () {}, {
     get: (_t, k) => (k === Symbol.iterator ? function* () {} : k === Symbol.toPrimitive ? () => 0
       : k === 'then' ? (done?: (v: unknown) => void) => { done?.(undefined); return any; } : any),
@@ -287,7 +297,7 @@ function scoped<T>(name: string, vars: Record<string, unknown>): T {
     get: (t, k) => (k in t ? t[k as string] : k === Symbol.unscopables ? undefined : any),
     set: (t, k, v) => { t[k as string] = v; return true; },
   });
-  const js = ts.transpileModule(shellFunction(name), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  const js = ts.transpileModule([name, ...also].map(shellFunction).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   return new Function('scope', `with (scope) { ${js}; return ${name}; }`)(scope) as T;
 }
 
@@ -309,4 +319,52 @@ it('keeps the File Types choice to offer figures when the page that opened it is
   };
   await scoped<() => Promise<void>>('officeExportPreferences', vars)();
   expect(vars.offerFigures).toBe(false);
+});
+
+it('Reset Page on Documents, Sheets and Export keeps the SI Live Preview ruler, switched from View ▸ Ruler', () => {
+  const before = { ...DEFAULT_SETTINGS, siPreview: { ...DEFAULT_SETTINGS.siPreview, dim: !DEFAULT_SETTINGS.siPreview.dim, ruler: !DEFAULT_SETTINGS.siPreview.ruler } };
+  const applied = vi.fn();
+  shell<() => void>(shellFunction('resetSettingsKeys'), pageReset('officeExportPreferences'), {
+    DEFAULT_SETTINGS, currentSettings: () => before, applySettings: applied, storeSettings: () => {},
+  })();
+  expect(applied.mock.calls[0][0].siPreview).toEqual({ ...DEFAULT_SETTINGS.siPreview, ruler: before.siPreview.ruler });
+});
+
+it('Import Settings still gives an empty drawing never saved the imported default page', async () => {
+  const page: PageSetup = { name: 'a4', w: 523, h: 770, grow: true };
+  const doc = { page: null as PageSetup | null, source: null, atoms: new Map() };
+  const vars: Record<string, unknown> = { doc, deckNow: () => null, defaultPage: null,
+    openFileDialog: async () => ({ name: 'example.json', text: '{}' }),
+    importSettings: () => ({ settings: DEFAULT_SETTINGS }),
+    applySettings: () => { vars.defaultPage = page; }, storeSettings: () => {} };
+  await scoped<(say: (text: string) => void) => Promise<void>>('importSettingsFile', vars, ['emptyDrawingTakesDefaultPage'])(() => {});
+  expect(doc.page).toEqual(page);
+});
+
+it('clears the Settings search with Esc before Esc closes Settings', async () => {
+  const settings = new SettingsWindow([{ id: 'a', title: 'Example Page', words: 'example', open: () => {} }], null);
+  settings.open();
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.settings-window')!;
+  const search = dialog.querySelector<HTMLInputElement>('.sw-search')!;
+  search.value = 'example';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  const escape = () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  escape();
+  expect(search.value).toBe('');
+  expect(dialog.open).toBe(true);
+  escape();
+  await new Promise((done) => setTimeout(done, 0));
+  expect(dialog.open).toBe(false);
+});
+
+it('scales the style from the last bond length after the bond length box was cleared', async () => {
+  const current = { ...STYLE_PRESETS[0].style };
+  const choice = editDrawingStyle({ current, own: [], kindPlural: 'drawings', where: 'this drawing', isDefault: false, hasStructures: false });
+  const dialog = document.querySelector('dialog.style-dialog')!;
+  const bond = dialog.querySelector<HTMLInputElement>('input[data-span="bondLength"]')!;
+  const type = (v: string) => { bond.value = v; bond.dispatchEvent(new Event('change', { bubbles: true })); };
+  type('');
+  type(String(current.bondLength * 2));
+  dialog.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+  expect((await choice)!.style.lineWidth).toBeCloseTo(current.lineWidth * 2, 3);
 });
