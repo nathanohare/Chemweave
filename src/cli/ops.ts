@@ -44,9 +44,12 @@ export interface Drawing {
    * With `fields`: the record's atoms exactly as the record numbers them (its hydrogen atoms kept),
    * for writing an SD file, so any data field that is numbered by atom still points at the right
    * atoms. `readIds` and `bonds` are what the drawing `doc` held when read: the record is written
-   * this way only while `doc` still holds just that. Other outputs draw `doc`, as before.
+   * this way only while `doc` still holds just that. Other outputs draw `doc`, as before. `stamp` is what `doc` held
+   * when read, all of it (stereo groups, charges, the chiral flag), so a change such as set_stereo's, which keeps every
+   * atom and bond, is still written; `flat` says `doc` itself holds the record's atoms in its order (a 2-D record, read
+   * once), so a changed `doc` can still be written in that order.
    */
-  numbered?: { doc: Doc; readIds: number[]; bonds: number };
+  numbered?: { doc: Doc; readIds: number[]; bonds: number; stamp: string; flat: boolean };
   /** Its place among the records of its file, counting from 0, whether or not the records before it could be read. */
   index?: number;
   /** Several structures drawn together (drawingOfMany): each one's own record, for the formats that keep one record each (SD, SMILES). */
@@ -278,7 +281,7 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
           // (only a flatten that worked keeps the hydrogens; one that failed leaves the 3-D record as it is, with no numbering to keep)
           try { const f = await flatten3DWith(r.molblock, { flatten3D: flattenMol }, true); again = f.flattened ? sceneDoc('mol', f.molblock) : null; } catch { again = null; }
         }
-        if (again && again.atoms.size === count && d.atoms.size > 0) numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size };
+        if (again && again.atoms.size === count && d.atoms.size > 0) numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size, stamp: stampOf(d), flat: again === d };
       }
       if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
@@ -327,6 +330,9 @@ export function unreadNote(file: string, u: Unread): string {
   return out.join(' ');
 }
 
+/** All a drawing holds, as text: to tell whether it changed since it was read. */
+function stampOf(doc: Doc): string { return JSON.stringify(doc.contents()); }
+
 /** A written file: its contents and anything the format holds differently from the drawing. */
 export interface Written { data: Uint8Array | string; notes: string[] }
 
@@ -373,8 +379,12 @@ export function sdFile(drawings: Drawing[], v3000 = false): Written {
     if (d.record && d.fields && hasDataFields(d.fields)) {
       const n = d.numbered;
       const same = !!n && d.doc.bonds.size === n.bonds && d.doc.atoms.size === n.readIds.length && n.readIds.every((id) => d.doc.atoms.has(id));
-      const w0 = same ? writeMolFile(n!.doc, d.name, { keepOrder: true, v3000 }) : null;
-      const ids = same ? [...n!.doc.atoms.keys()] : [];
+      // (the record as read only while the drawing is just as it was read: an edit that keeps every atom and bond, such
+      // as set_stereo's flag and groups, is in the drawing, not in that copy; a flat record's drawing is its atoms in the
+      // record's order, so it is written itself; coordinators #879)
+      const src = !same ? null : n!.stamp === stampOf(d.doc) ? n!.doc : n!.flat ? d.doc : null;
+      const w0 = src ? writeMolFile(src, d.name, { keepOrder: true, v3000 }) : null;
+      const ids = src === n?.doc ? [...n!.doc.atoms.keys()] : src ? n!.readIds : [];
       if (w0?.map && w0.map.length === ids.length && w0.map.every((id, k) => id === ids[k])) kept = w0;
       else notes.push(`${d.name}: the atoms of this record could not be kept in the record's own order, so data fields numbered by atom may no longer match its atoms`);
     }

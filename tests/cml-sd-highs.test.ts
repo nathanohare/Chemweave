@@ -189,3 +189,40 @@ describe('command line: SD records with data fields', () => {
     expect((w.data as string).split('M  END\n')[1]).toBe(FIELD_SETS['dense, numbered'] + '\n$$$$\n');
   });
 });
+
+// ---- command line: a record's own atom order kept only while it still is the drawing (coordinators #879) ----
+// V3000 enhanced stereo is written in a collection block as "MDLV30/STERACn" for an AND group (BIOVIA, CTfile Formats,
+// 2020, "Stereo collections"). The flag and group are set on ethanol's CH2 carbon only to have an edit that changes
+// no atom or bond: set_stereo sets an atom that is not a stereocenter anyway, with a note.
+describe('command line: an SD record with data fields changed by set_stereo', () => {
+  it('writes the stereo group set on a 3-D record, not the record as it was read', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
+    const done = await setStereo(drawings[0].doc, { flag: 'abs', groups: [{ type: 'and', group: 1, atoms: [2] }] });
+    expect(done.join(' ')).toMatch(/&1: atom 2\b/);
+    const w = sdFile(drawings, true);
+    expect(w.data as string).toMatch(/MDLV30\/STERAC1/);
+    // the fields as read; the atoms no longer in the record's order, and said so
+    expect((w.data as string).split('M  END\n')[1]).toBe(FIELD_SETS['dense, numbered'] + '\n$$$$\n');
+    expect(w.notes.join(' ')).toMatch(/numbered by atom may no longer match/);
+  });
+
+  it('writes it on a flat record too, still in the record\'s own order', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'], '2D')));
+    await setStereo(drawings[0].doc, { groups: [{ type: 'and', group: 1, atoms: [3] }] });
+    const w = sdFile(drawings, true);
+    expect(w.data as string).toMatch(/MDLV30\/STERAC1/);
+    expect(w.notes).toEqual([]);
+  });
+
+  it('still writes an unchanged 3-D record in its own order', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
+    const w = sdFile(drawings, true);
+    expect(w.data as string).not.toMatch(/STERAC/);
+    expect(w.notes).toEqual([]);
+  });
+});
