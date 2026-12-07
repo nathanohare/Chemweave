@@ -18,8 +18,8 @@ import { frameBox, frameMembers } from '../editor/frames';
 import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
-import { arrowFrame, type Item } from './reaction';
-import { prefsOf, spacing } from './scheme-layout';
+import { arrowFrame, schemeItems, type Item } from './reaction';
+import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatPrefs, restyleSmart, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
@@ -307,12 +307,38 @@ export function partsRuns(parts: TextPart[], like?: TextRun, ownLooks = false): 
 
 const partsPlain = (parts: TextPart[]) => parts.map((p) => p.text).join('');
 
+/**
+ * Short compound IDs, such as 2a, 3′, (±)-4, S1, B and iv: a number with letters round it, one
+ * letter, or a Roman numeral up to xxxix (not a word such as rt, THF or Boc).
+ */
+const COMPOUND_NUMBER = /^(?:\([^()]{1,3}\)-|ent-)?(?:[a-z]*\d+[a-z]*|[a-z]|(?=[ivx]{2})x{0,3}(?:ix|iv|v?i{0,3}))['′″]*$/i;
+
 /** Put a new Smart Scheme round the selection. Returns the frame's id, or null when there is no scheme there. Call inside an edit. */
 export function makeSmart(doc: Doc, m: Measure, sel: Selection, data?: Partial<SmartData>): number | null {
   const f: Frame = {
     atoms: [...sel.atoms], captions: [...sel.captions], arrows: [...sel.arrows],
     shapes: [...sel.shapes].filter((id) => !doc.shapes.get(id)?.frame), padX: 0, padY: 0, fit: true,
   };
+  // a selected structure's compound number (a short caption just under it, or an ID label tied to
+  // it) goes with it, picked or not, as Catalytic Cycle takes it, unless another frame has it
+  if (f.atoms.length) {
+    const atoms = new Set(f.atoms), caps = new Set(f.captions);
+    for (const sh of doc.shapes.values()) if (sh.frame) for (const c of sh.frame.captions) caps.add(c);
+    const items = schemeItems(doc, m), bond = doc.style.bondLength;
+    // (nor a short caption an arrow elsewhere holds or reads as its text: it stays with that arrow)
+    const arrowText = arrowTextRefs(items, doc, bond);
+    for (const [st, ls] of labelsOf(items, new Set(), doc, bond)) {
+      if (!st.atoms.some((a) => atoms.has(a))) continue;
+      for (const l of ls) {
+        if (l.caption === undefined || caps.has(l.caption) || arrowText.has(l.ref)) continue;
+        // An attached ID is explicit. An unattached caption has to read like an ID.
+        const c = doc.captions.get(l.caption);
+        if (!c || (c.attach?.role !== 'label' && !COMPOUND_NUMBER.test(plainText(c.runs).trim()))) continue;
+        caps.add(l.caption);
+        f.captions.push(l.caption);
+      }
+    }
+  }
   // the reagent arrows of a cycle's steps go with them
   const mine = new Set(f.arrows);
   for (const r of doc.arrows.values()) if (r.reagentFor !== undefined && mine.has(r.reagentFor) && !mine.has(r.id)) f.arrows.push(r.id);
@@ -566,6 +592,15 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
   if (Object.keys(back).length) {
     const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
     restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
+  }
+  // Older files can keep a zero-sized head on an arrow after their zero head length is dropped
+  // from the format (alone or beside other settings): it gets the drawing style's head again.
+  if (clean?.headLength === undefined) {
+    for (const id of s.frame.arrows) {
+      const arrow = doc.arrows.get(id);
+      if (arrow?.headLength !== 0 || (arrow.headStyle === 'none' && arrow.tailStyle === 'none')) continue;
+      doc.updateArrow(id, { headLength: st.arrowHeadLength ?? st.lineWidth * 10, headWidth: st.arrowHeadWidth ?? st.lineWidth * 2.5 });
+    }
   }
   if (smartIsFree(data, read)) { restyleSmart(doc, frameId, data.fmt, smartParts(read)); return true; }
   return arrangeSmart(doc, m, frameId) || true;

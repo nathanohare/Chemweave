@@ -126,7 +126,7 @@ describe('Clean Up options', () => {
   it('a cyclohexane ring turned 60° is the same picture, so it is offered once', () => {
     const doc = pasted('C1CCCCC1');
     const opts = cleanUpOptions(doc, doc.fragments()[0]);
-    const turned = opts.filter((o) => o.label.startsWith('Turned'));
+    const turned = opts.filter((o) => o.label.startsWith('Rotated'));
     // turned 30° each way look alike, and so do the flips
     expect(turned.length).toBe(1);
     expect(opts.length).toBe(2);
