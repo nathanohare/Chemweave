@@ -143,6 +143,7 @@ const ethanolSd = (fields: string, dim = '3D') => ['ethanol', `  test           
   ...ETHANOL_ATOMS.map(([x, y, z, s]) => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}${(dim === '3D' ? z : 0).toFixed(4).padStart(10)} ${s.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
   ...ETHANOL_BONDS.map(([a, b]) => `${String(a).padStart(3)}${String(b).padStart(3)}  1  0`), 'M  END', fields, '$$$$', ''].join('\n');
 const elementsOf = (record: string) => { const n = Number(record.split('\n')[3].slice(0, 3)); return record.split('\n').slice(4, 4 + n).map((l) => l.slice(31, 34).trim()); };
+const elementsOfV3000 = (sd: string) => { const block = sd.split('M  V30 BEGIN ATOM\n')[1].split('M  V30 END ATOM')[0]; return block.trim().split('\n').map((l) => l.split(/\s+/)[3]); };
 const bytes = (t: string) => new TextEncoder().encode(t);
 const FIELD_SETS: Record<string, string> = {
   'dense, numbered': '> <PARTIAL_CHARGES>\n9\n' + ETHANOL_ATOMS.map((_, i) => `${i + 1} 0.${i + 1}`).join('\n') + '\n\n> <CAS>\n64-17-5\n',
@@ -162,7 +163,8 @@ describe('command line: SD records with data fields', () => {
       expect(elementsOf(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
       expect((w.data as string).split('M  END\n')[1]).toBe(fields + '\n$$$$\n');
       expect(w.notes).toEqual([]);
-    });
+    // (the first of these starts the chemistry engine, which takes a few seconds on a busy machine)
+    }, 30000);
   }
   it('keeps the numbering of a flat record with explicit hydrogens too', async () => {
     const { readDrawings, sdFile } = await import('../src/cli/ops');
@@ -203,9 +205,38 @@ describe('command line: an SD record with data fields changed by set_stereo', ()
     expect(done.join(' ')).toMatch(/&1: atom 2\b/);
     const w = sdFile(drawings, true);
     expect(w.data as string).toMatch(/MDLV30\/STERAC1/);
-    // the fields as read; the atoms no longer in the record's order, and said so
+    // the record's own atoms, its explicit hydrogens kept, in its order: the per-atom field still points at them
+    expect(elementsOfV3000(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+    // the group is on the drawing's second atom, the record's carbon numbered 3 (its CH2: atoms 1 H, 2 O, 3 C)
+    expect(w.data as string).toMatch(/MDLV30\/STERAC1 ATOMS=\(1 3\)/);
     expect((w.data as string).split('M  END\n')[1]).toBe(FIELD_SETS['dense, numbered'] + '\n$$$$\n');
-    expect(w.notes.join(' ')).toMatch(/numbered by atom may no longer match/);
+    expect(w.notes).toEqual([]);
+  });
+
+  it('writes a chiral flag set alone on a 3-D record, in the record\'s own order', async () => {
+    // V3000 COUNTS line: na nb nsg n3d chiral, the last 1 for the chiral flag set (BIOVIA, CTfile Formats, 2020, "Counts line")
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { setStereo } = await import('../src/cli/figures');
+    const read = async () => (await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])))).drawings;
+    expect(sdFile(await read(), true).data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 0\b/);
+    const drawings = await read();
+    await setStereo(drawings[0].doc, { flag: 'abs' });
+    const w = sdFile(drawings, true);
+    expect(w.data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 1\b/);
+    expect(elementsOfV3000(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+    expect(w.notes).toEqual([]);
+  });
+
+  it('writes a 3-D record as read when only a shape was added beside it', async () => {
+    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const read = async () => (await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])))).drawings;
+    const before = sdFile(await read(), true).data;
+    const drawings = await read();
+    const doc = drawings[0].doc;
+    doc.edit('Rectangle', () => { doc.addShape({ kind: 'rect', x1: 300, y1: 300, x2: 340, y2: 330 }); });
+    const w = sdFile(drawings, true);
+    expect(w.data).toBe(before);
+    expect(w.notes).toEqual([]);
   });
 
   it('writes it on a flat record too, still in the record\'s own order', async () => {
