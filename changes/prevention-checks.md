@@ -1,0 +1,1 @@
+Under the hood: New checks for common kinds of bugs: shared jobs kept to one function, a pinned test for each design decision, file readers run on damaged and huge files, and npm run precheck to run the pull request checks before pushing.

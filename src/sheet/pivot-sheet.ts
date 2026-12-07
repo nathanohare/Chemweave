@@ -103,6 +103,7 @@ export function writePivot(s: Sheet, pt: PivotTable): PivotTable | string {
   const rep = reportOf(s.wb, s, pt);
   if (typeof rep === 'string') return rep;
   const R = reportRange(pt, rep);
+  if (!fitsOnSheet(R)) return 'The PivotTable does not fit on the sheet: move it further up or to the left.';
   if (pt.last) s.clear(pt.last, 'all');
   // cells the person agreed to cover (outside the last report) lose their contents too, so none shows through a blank
   // report cell; their formats and notes are not the report's to take (the person was asked about contents only)

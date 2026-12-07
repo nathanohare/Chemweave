@@ -3166,7 +3166,7 @@ export class SheetMode {
       table.append(tr);
     };
     const num = (x: number, d: number) => x.toFixed(d);
-    if (m.unknownAtoms) {
+    if (m.unknownAtoms || m.smiles?.includes('*')) {
       // (the reason is in an "i", not a line of its own: UI rule 2)
       const tr = document.createElement('tr');
       const th = document.createElement('th');

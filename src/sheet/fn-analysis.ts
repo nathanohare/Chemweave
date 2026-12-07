@@ -131,17 +131,19 @@ const percentRank = (exc: boolean): FnDef => ({
       while (lo < n && s[lo] < v) lo++;
       return lo;
     };
+    const rankValue = (k: number) => (exc ? (k + 1) / (n + 1) : n > 1 ? k / (n - 1) : 1);
     let r: number;
     const i = rankAt(x);
-    if (s[i] === x) r = exc ? (i + 1) / (n + 1) : n > 1 ? i / (n - 1) : 1;
+    if (s[i] === x) r = rankValue(i);
     else {
-      // between s[i − 1] and s[i]
+      // between s[i − 1] and s[i], interpolating from the first occurrence of s[i − 1] as Excel does
       const lo = s[i - 1], hi = s[i];
-      const r0 = exc ? i / (n + 1) : (i - 1) / (n - 1), r1 = exc ? (i + 1) / (n + 1) : i / (n - 1);
+      const r0 = rankValue(rankAt(lo)), r1 = rankValue(i);
       r = r0 + ((x - lo) / (hi - lo)) * (r1 - r0);
     }
+    if (r === 0 || digits > 308) return r;
     const f = 10 ** digits;
-    return Math.floor(r * f + 1e-9) / f;
+    return Number.isFinite(r * f) ? Math.floor(r * f + 1e-9) / f : r;
   },
 });
 
