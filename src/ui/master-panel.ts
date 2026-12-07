@@ -171,8 +171,8 @@ export class MasterPanel {
     const looks = (el: HTMLElement, inherited: () => boolean) => this.fills.push(() => el.classList.toggle('mp-inherited', isLayout && inherited()));
 
     this.head(picked.length > 1 ? 'Placeholders' : `${PH_NAME[kind]} Placeholder`, isLayout
-      ? 'How this layout\'s placeholder looks on its slides. Gray values come from the slide master and follow it; ↺ gives a value of this layout\'s own back to the master. Text you format on a slide keeps its own look.'
-      : 'How this kind of placeholder looks on every layout that doesn\'t set its own. Text you format on a slide keeps its own look.');
+      ? 'Formatting for this layout\'s placeholder on its slides. Gray values are inherited from the slide master; ↺ resets a layout override back to the master. Text formatted directly on a slide keeps its formatting.'
+      : 'Default formatting for this placeholder type on every layout without an override. Text formatted directly on a slide keeps its formatting.');
 
     this.sub('Font');
     const font = this.input('text', 'mp-text', (v) => setRuns('Font', 'font', v.trim() || undefined), { list: 'ci-fonts', 'aria-label': 'Font', spellcheck: 'false' });
@@ -350,7 +350,7 @@ export class MasterPanel {
 
   private layout(deck: Deck): void {
     const def = () => deck.pageLayout();
-    this.head('Layout', 'Select a placeholder to set how its text looks on this layout\'s slides; anything else drawn here is on every slide with this layout, behind the slide\'s own things.');
+    this.head('Layout', 'Select a placeholder to set its text formatting for slides using this layout; other objects drawn here appear on every slide with this layout, behind slide content.');
     const name = this.input('text', 'mp-text', (v) => { if (v.trim()) deck.setLayoutMeta({ name: v.trim() }, 'Rename Layout'); }, { 'aria-label': 'Layout name' });
     this.fills.push(() => { name.value = def()?.name ?? ''; });
     this.row('Name', [name]);

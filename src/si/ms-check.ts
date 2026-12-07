@@ -888,7 +888,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
         const [status, f, aF, bF] = await compareStructures(facts, smiles, molblock);
         const key = `structure:${P.idKey(label)}:${where}`;
         if (status === 'same') add('structure', `${label}: the structure agrees (${bF}).`, OK, aF, bF, where);
-        else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is left out (compared by the largest piece, ${bF}).`, OK, aF, bF, where);
+        else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is omitted (compared by the largest piece, ${bF}).`, OK, aF, bF, where);
         else if (status === 'solvent') add('structure', `${label}: the structure agrees; only the water or solvent of crystallization drawn with it differs (${bF}).`, OK, aF, bF, where);
         else if (status === 'stereo') add('structure', `${label}: ${where} and the SI have the same compound with different stereochemistry (wedges, E/Z or R/S).`, PROBLEM, `${aF}, other stereo`, bF, where, key, f);
         else if (status === 'charge') add('structure', `${label}: ${where} and the SI have the same compound with a different charge or protonation.`, PROBLEM, aF, bF, where, key, f);

@@ -98,12 +98,12 @@ export const TEMPLATE_SAMPLES: Record<string, (wb: Workbook) => void> = {
   'booking': (wb) => {
     const sh = wb.sheets[0];
     sh.setInput(0, 1, 'NMR 400');
-    const slots: [number, number, string][] = [[4, 1, 'AB'], [5, 1, 'AB'], [6, 2, 'CD'], [8, 3, 'EF'], [9, 3, 'EF'], [4, 4, 'CD'], [10, 5, 'AB'], [17, 2, 'EF: 13C, 2k scans'], [17, 5, 'AB: NOESY']];
+    const slots: [number, number, string][] = [[4, 1, 'AB'], [5, 1, 'AB'], [6, 2, 'CD'], [8, 3, 'EF'], [9, 3, 'EF'], [4, 4, 'CD'], [10, 5, 'AB'], [17, 2, 'EF: ¹³C, 2k scans'], [17, 5, 'AB: NOESY']];
     for (const [r, c, v] of slots) sh.setInput(r, c, v);
   },
   'rota': (wb) => {
     const sh = wb.sheets[0];
-    const names = ['Alex', 'Jordan', 'Priya', 'Sam', 'Taylor'];
+    const names = ['Member 1', 'Member 2', 'Member 3', 'Member 4', 'Member 5'];
     for (let r = 1; r <= 6; r++) for (let c = 1; c <= 7; c++) sh.setInput(r, c, names[(r + c) % names.length]);
   },
 };

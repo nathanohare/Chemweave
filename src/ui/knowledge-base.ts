@@ -380,7 +380,7 @@ export class KnowledgeBaseWindow {
     try {
       text = await this.host.readImported();
     } catch {
-      this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left as they are). Try again.', 9000);
+      this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left unchanged). Try again.', 9000);
       return false;
     }
     let raw: unknown[] = [];
@@ -392,7 +392,7 @@ export class KnowledgeBaseWindow {
         let copy: string | null = null;
         try { copy = (await this.host.keepDamaged?.(text)) ?? null; } catch { copy = null; }
         if (!copy) {
-          this.host.flash('Your imported tables file is damaged and a copy of it couldn\'t be kept, so the change was not saved (the file is left as it is).', 9000);
+          this.host.flash('Your imported tables file is damaged and a copy of it couldn\'t be kept, so the change was not saved (the file is left unchanged).', 9000);
           return false;
         }
         this.host.flash(`Your imported tables file was damaged: a copy is kept as ${copy}, and a new list of imported tables is started.`, 12000);
@@ -872,8 +872,8 @@ export class KnowledgeBaseWindow {
       // (a table whose groups start folded keeps the groups opened: none when all are folded)
       const all = (fold: boolean) => { this.folded.set(t.id, new Set(fold === !t.groupInline ? t.rows.map((r) => String(r[t.group!] ?? '')) : [])); this.showTable(); };
       this.filters.append(el('span', { className: 'kb-fold-all' },
-        button('Collapse All', 'Collapse All Groups', () => all(true)),
-        button('Expand All', 'Open every group', () => all(false))));
+        button('Collapse All', 'Collapse all groups', () => all(true)),
+        button('Expand All', 'Expand all groups', () => all(false))));
     }
     this.filters.hidden = !this.filters.childElementCount;
     let rows = this.matches(t);
@@ -1141,7 +1141,7 @@ export class KnowledgeBaseWindow {
   private async importTable(): Promise<void> {
     const how = await ask('Import Table', [
       { name: 'title', label: 'Name', value: '', placeholder: 'NMR impurities (my copy)' },
-      { name: 'paste', label: 'Or paste the table', value: '', type: 'textarea', placeholder: 'Tab- or comma-separated; first line is the header', help: 'Leave this empty to choose a CSV or tab-separated file. Columns named 1H or 13C (ppm) are searched as chemical shifts.' },
+      { name: 'paste', label: 'Or paste the table', value: '', type: 'textarea', placeholder: 'Tab- or comma-separated; first line is the header', help: 'Leave this empty to choose a CSV or tab-separated file. Columns named "1H" or "13C" (ppm) are searched as chemical shifts.' },
     ], { ok: 'Import', note: 'A custom table, kept on this computer only and never shared with Chemweave. The first line names the columns.' });
     if (!how) return;
     let text = how.paste.trim(), name = how.title.trim();

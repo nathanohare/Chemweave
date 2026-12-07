@@ -253,7 +253,7 @@ export function fromCrossref(m: Json): Reference {
  */
 export async function fetchDoi(text: string, fetchFn: typeof fetch = fetch, timeoutMs = 15000): Promise<Reference> {
   const doi = normaliseDoi(text);
-  if (!/^10\.\d{4,9}\/\S+$/.test(doi)) throw new ReferenceError(`"${doi}" doesn't look like a DOI (they start with 10.…/, such as 10.1021/om100106e).`);
+  if (!/^10\.\d{4,9}\/\S+$/.test(doi)) throw new ReferenceError(`"${doi}" is not a valid DOI format (DOIs start with 10.…/, such as 10.1000/xyz123).`);
   const url = CROSSREF_URL + encodeURIComponent(doi).replace(/%2F/gi, '/').replace(/%3A/gi, ':').replace(/%3B/gi, ';');
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
@@ -261,12 +261,12 @@ export async function fetchDoi(text: string, fetchFn: typeof fetch = fetch, time
   try {
     res = await fetchFn(url, { signal: ctl?.signal, headers: { Accept: 'application/json' } });
   } catch {
-    throw new ReferenceError('Could not connect to Crossref. Are you online? You can also enter the reference by hand.');
+    throw new ReferenceError('Could not connect to Crossref. Are you online? You can also enter the reference manually.');
   } finally {
     if (timer) clearTimeout(timer);
   }
-  if (res.status === 404) throw new ReferenceError(`Crossref has no record of the DOI ${doi}. Check it, or enter the reference by hand.`);
-  if (!res.ok) throw new ReferenceError(`Crossref could not be reached (error ${res.status}). Try again later, or enter the reference by hand.`);
+  if (res.status === 404) throw new ReferenceError(`Crossref has no record of the DOI ${doi}. Check it, or enter the reference manually.`);
+  if (!res.ok) throw new ReferenceError(`Crossref could not be reached (error ${res.status}). Try again later, or enter the reference manually.`);
   let data: Json;
   try {
     data = (await res.json()) as Json;

@@ -652,7 +652,7 @@ export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progr
         page.cleanup();
         pageLines.push([n, height, toLines(frames[0] ?? [])]);
       } catch {
-        res.notes.push(`Page ${n} could not be read and was left out.`);
+        res.notes.push(`Page ${n} could not be read and was skipped.`);
       }
     }
     if (progress && !res.stopped) progress(doc.numPages, doc.numPages);

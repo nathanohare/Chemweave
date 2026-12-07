@@ -2876,8 +2876,11 @@ class CdxmlWriter {
       this.changed = true;
     }
     this.fillAtomMap(st, roles);
-    // a cycle's step names, and roles chosen by hand (audit G1-15: Clean Up Reaction keeps them)
-    const own: [string, string][] = [[INSIDE_TAG, ids(roles.inside)], [STEP_TAG, roles.manual ? JSON.stringify({ manual: true }) : '']];
+    // a cycle's step names, roles chosen by hand (audit G1-15: Clean Up Reaction keeps them), and per-step reagent-arrow override
+    const stepMeta: Record<string, unknown> = {};
+    if (roles.manual) stepMeta.manual = true;
+    if (roles.reagentArrows !== undefined) stepMeta.reagentArrows = roles.reagentArrows;
+    const own: [string, string][] = [[INSIDE_TAG, ids(roles.inside)], [STEP_TAG, Object.keys(stepMeta).length ? JSON.stringify(stepMeta) : '']];
     for (const [name, value] of own) {
       const tag = kids(st).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === name);
       if ((tag?.getAttribute('Value') ?? '') === value) continue;

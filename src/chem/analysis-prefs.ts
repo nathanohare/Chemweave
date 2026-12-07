@@ -31,6 +31,7 @@ export const DESC_LABELS: Record<string, string> = { formula: '', name: '', exac
 
 export type TempUnit = '°C' | '°F' | 'K';
 export type PressureUnit = 'kPa' | 'mmHg' | 'Pa' | 'bar';
+export type LabCalcLook = 'standard' | 'compact' | 'guided';
 
 export interface AnalysisPrefs {
   rows: { key: RowKey; on: boolean }[];
@@ -46,6 +47,8 @@ export interface AnalysisPrefs {
   autoName: boolean;
   /** Look structures up on PubChem by themselves (sends their SMILES) for measured bench values. */
   autoPubchem: boolean;
+  /** How the floating Lab Calculator lays out its fields: two-column bidirectional boxes, or guided with a known-quantity picker. */
+  labCalcLook: LabCalcLook;
 }
 
 export const DEFAULT_ROWS: AnalysisPrefs['rows'] = [
@@ -70,6 +73,7 @@ export const DEFAULT_ANALYSIS: AnalysisPrefs = {
   ],
   autoName: true,
   autoPubchem: false,
+  labCalcLook: 'guided',
 };
 
 const copy = (p: AnalysisPrefs): AnalysisPrefs => structuredClone(p);
@@ -168,6 +172,7 @@ export function parseAnalysisPrefs(v: unknown): AnalysisPrefs {
   }
   if (typeof o.autoName === 'boolean') out.autoName = o.autoName;
   if (typeof o.autoPubchem === 'boolean') out.autoPubchem = o.autoPubchem;
+  if (o.labCalcLook === 'standard' || o.labCalcLook === 'compact' || o.labCalcLook === 'guided') out.labCalcLook = o.labCalcLook;
   return out;
 }
 

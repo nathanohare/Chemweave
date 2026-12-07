@@ -21,7 +21,7 @@ const host = (): CanvasRibbonHost => ({
   textGroups: () => {},
   pasteMenu: () => {},
   itemMenu: (c) => menus.push(c),
-  thumb: (it) => (it.arg === 'H2O' ? '<svg data-drawn-by-app=""></svg>' : undefined),
+  thumb: (it) => (it.cmd === 'mo-diagram' ? '<svg data-drawn-by-app=""></svg>' : undefined),
 });
 
 const fly = (slug: string) => rb.el.querySelector<HTMLElement>(`[data-cr-fly="${slug}"]`)!;
@@ -106,31 +106,54 @@ describe('Canvas ribbon flyouts', () => {
     expect(moveIn(tiles, 1, 'ArrowRight', false)).toBeNull();
   });
 
-  it('Diagrams is a pane of labeled pictures; the drawing code draws what it can when it first opens; a pick inserts', () => {
+  it('Diagrams is a categorized pane of five chemistry picture cards with subtitles (no SmartArt Diagram); the drawing code draws what it can when it first opens; a pick inserts', () => {
     rb.pick('insert');
     const pane = menuOf('diagrams');
     expect(pane.classList.contains('cr-tpl-pane')).toBe(true);
     expect(pane.hasAttribute('data-grid')).toBe(true);
+    expect([...pane.querySelectorAll('.rb-fly-head')].map((h) => h.textContent)).toEqual([
+      'Energy and Electronic Structure',
+      'Conformations',
+    ]);
+    expect(pane.querySelectorAll('.cr-tpl-grid').length).toBe(2);
     const tiles = [...pane.querySelectorAll<HTMLButtonElement>('button.cr-tpl')];
-    expect(tiles.map((b) => b.getAttribute('aria-label'))).toEqual(['Energy Diagram', 'Transition State Brackets', 'Torsional Energy Chart', 'Newman Projection', 'Diagram', 'MO Diagram', 'MO Diagram: H₂O', 'MO Diagram: NH₃', 'd-Orbital Splitting', 'Orbital']);
-    // every one has a picture and a tooltip saying what it is
+    expect(tiles.map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Energy Diagram',
+      'MO Diagram',
+      'd-Orbital Splitting',
+      'Newman Projection',
+      'Torsional Energy Chart',
+    ]);
+    expect(pane.querySelector('[data-cmd="insert-diagram"]')).toBeNull();
+    // every card has a picture, its name, a hidden subtitle and a tooltip saying what it is
     for (const b of tiles) {
       expect(b.querySelector('.cr-tpl-pic svg'), b.title).not.toBeNull();
+      expect(b.querySelector('.cr-tpl-text > .cr-tpl-name')?.textContent).toBe(b.getAttribute('aria-label'));
+      const sub = b.querySelector('.cr-tpl-text > .cr-tpl-sub');
+      expect(sub?.textContent?.length, b.title).toBeGreaterThan(0);
+      expect(sub?.getAttribute('aria-hidden')).toBe('true');
       expect(b.title.length).toBeGreaterThan(b.getAttribute('aria-label')!.length);
     }
-    expect(pane.querySelector('[data-arg="H2O"] [data-drawn-by-app]')).toBeNull();
+    const dsplit = pane.querySelector<HTMLButtonElement>('[data-cmd="d-orbital-splitting"]')!;
+    expect(dsplit.getAttribute('aria-label')).toBe('d-Orbital Splitting');
+    expect(dsplit.querySelector('.cr-tpl-name')!.innerHTML).toBe('<i>d</i>-Orbital Splitting');
+    expect(pane.querySelector('[data-cmd="mo-diagram"] [data-drawn-by-app]')).toBeNull();
     open('diagrams');
-    expect(pane.querySelector('[data-arg="H2O"] [data-drawn-by-app]')).not.toBeNull();
+    expect(pane.querySelector('[data-cmd="mo-diagram"] [data-drawn-by-app]')).not.toBeNull();
     // nothing went on the page by opening it
     expect(ran).toEqual([]);
-    pane.querySelector<HTMLButtonElement>('[data-arg="H2O"]')!.click();
+    pane.querySelector<HTMLButtonElement>('[data-cmd="mo-diagram"]')!.click();
     pane.querySelector<HTMLButtonElement>('[data-cmd="energy-diagram"]')!.click();
-    expect(ran).toEqual(['mo-diagram H2O', 'energy-diagram']);
+    expect(ran).toEqual(['mo-diagram', 'energy-diagram']);
   });
 
   it('Structure From… and Schemes hold their commands; Predict NMR its four', () => {
     const cmds = (slug: string) => [...menuOf(slug).querySelectorAll<HTMLElement>('button')].map((b) => b.dataset.cmd);
     expect(cmds('structure-from')).toEqual(['name-to-structure', 'import-picture', 'sequence-to-structure']);
+    expect(menuOf('structure-from').querySelector('[data-cmd="name-to-structure"] .cr-fly-name')!.textContent).toBe('Structure from Name or SMILES…');
+    expect([...menuOf('rotate').querySelectorAll<HTMLElement>('.cr-fly-name')].map((x) => x.textContent)).toEqual([
+      'Rotate Right 90°', 'Rotate Left 90°', 'Rotate…', 'Flip Horizontal (Left-Right)', 'Flip Vertical (Top-Bottom)',
+    ]);
     expect(fly('structure-from').querySelector('.rb-fly-btn')!.textContent).toContain('Structure From…');
     expect(cmds('schemes')).toEqual(['smart-scheme', 'convert-smart-scheme', 'show-roles', 'stoichiometry-table', 'check-balance', 'map-atoms']);
     expect(cmds('nmr')).toEqual(['nmr-1h', 'nmr-13c', 'nmr-marks', 'nmr-window']);

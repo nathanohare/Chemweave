@@ -23,7 +23,7 @@ export type EditKind =
 export function markupSrc(src: string): boolean {
   const s = parseSrc(src);
   if (!s) return false;
-  return s.path === '@text' || s.path.startsWith('values.') || (s.owner === 'c' && (s.field === 'nmr' || s.field === 'references' || s.field === 'name'));
+  return s.path === '@text' || s.path.startsWith('values.') || (s.owner === 's' && s.field === 'caption') || (s.owner === 'c' && (s.field === 'nmr' || s.field === 'references' || s.field === 'name'));
 }
 
 /** Whether a source's value can hold more than one paragraph (a text kept in its own file). */

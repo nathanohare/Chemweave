@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Caption } from '../src/model';
 import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
+import { stoichiometryBook } from '../src/chem/stoichiometry';
 import type { StepMember } from '../src/chem/species';
 
 /** A stand-in for the chemistry engine: each structure's "formula" is its count of atoms (no chemistry is checked here). */
@@ -77,5 +78,81 @@ describe('the rows of a Stoichiometry Table', () => {
     const members: StepMember[] = [{ role: 'Product', atoms, species: [] }];
     const rows = await stoichRows(doc, members, async () => null);
     expect(rows).toEqual([{ role: 'Product', name: '' }]);
+  });
+});
+
+describe('Stoichiometry Table rows drawn with R groups or element lists (coordinators #652)', () => {
+  /** A two-atom structure whose second atom carries this label. */
+  const labeled = (doc: Doc, label: string) => doc.edit('build', () => {
+    const a = doc.addAtom(0, 0, 6), b = doc.addAtom(20, 0, 6, { label } as never);
+    doc.addBond(a.id, b.id, 1);
+    return [a.id, b.id];
+  });
+
+  it('gives a structure with an R group or an element list no formula or weight, named as its core', async () => {
+    for (const label of ['R1', '[Cl, Br, I]']) {
+      const doc = new Doc();
+      const [row] = await stoichRows(doc, [{ role: 'Starting material', atoms: labeled(doc, label), species: [] }], analyze);
+      expect(row.formula).toBeUndefined();
+      expect(row.mw).toBeUndefined();
+      expect(row.generic).toBe(true);
+      expect(row.name).toBe('n2 (core only)');
+    }
+  });
+
+  it('keeps a written name, and weighs a structure with neither', async () => {
+    const doc = new Doc();
+    const [named] = await stoichRows(doc, [{ role: 'Product', atoms: labeled(doc, 'R'), species: [], cap: caption(doc, 'aryl ester') }], analyze);
+    expect([named.name, named.mw]).toEqual(['aryl ester', undefined]);
+    const plain = new Doc();
+    const [row] = await stoichRows(plain, [{ role: 'Product', atoms: labeled(plain, 'OMe'), species: [] }], analyze);
+    // (the stand-in weighs 10 a molfile atom: OMe is written out as O and C, so three atoms)
+    expect([row.mw, row.generic]).toEqual([30, undefined]);
+  });
+
+  it('keeps the generic starting material as the reference after failed analysis', async () => {
+    const doc = new Doc();
+    const members: StepMember[] = [
+      { role: 'Starting material', atoms: labeled(doc, 'R'), species: [] },
+      { role: 'Conditions', atoms: [], cap: caption(doc, 'MeOH'), species: [] },
+    ];
+    // Methanol (CH4O, 32.04 g/mol): PubChem CID 887.
+    const oneError: StoichAnalyze = async () => ({
+      results: [{ formula: '', mw: 0, error: 'Unreadable' }, { formula: 'CH4O', mw: 32.04 }],
+    });
+    for (const failed of [oneError, async () => null]) {
+      const rows = await stoichRows(doc, members, failed);
+      expect(rows[0]).toEqual({ role: 'Starting material', name: 'Generic structure', generic: true });
+      const sh = stoichiometryBook(rows, 2).sheet;
+      expect([sh.value(1, 4), sh.value(1, 5)]).toEqual([1, 2]);
+    }
+  });
+});
+
+describe('Stoichiometry Table with rows drawn with R groups (coordinators #652, reviews)', () => {
+  // weights of benzaldehyde and sodium borohydride as typed or worked out (any numbers do: the
+  // table's arithmetic is checked, not chemistry)
+  it('takes an R-group starting material as the reference row, its weight typed by hand', () => {
+    const wb = stoichiometryBook([
+      { role: 'Starting material', name: 'ArCHO', generic: true },
+      { role: 'Reagent', name: 'NaBH4', formula: 'BH4Na', mw: 37.83, equiv: 1.5 },
+      { role: 'Product', name: 'ArCH2OH', generic: true },
+    ], 2);
+    const sh = wb.sheets[0];
+    const v = (r: number, c: number) => Number(sh.value(r, c));
+    expect([v(1, 4), v(1, 5)]).toEqual([1, 2]);
+    expect([v(2, 4), v(2, 5)]).toEqual([1.5, 3]);
+  });
+
+  it('works out a table of R-group rows only once their weights are typed', () => {
+    const wb = stoichiometryBook([
+      { role: 'Starting material', name: 'R–Br', generic: true },
+      { role: 'Product', name: 'R–OH', generic: true },
+    ], 2);
+    const sh = wb.sheets[0];
+    wb.edit('Weights', () => { sh.setInput(1, 3, '106.12'); sh.setInput(2, 3, '108.14'); sh.setInput(2, 4, '1'); });
+    expect(Number(sh.value(1, 5))).toBe(2);
+    expect(Number(sh.value(1, 6))).toBeCloseTo(212.24, 2);
+    expect(Number(sh.value(2, 5))).toBe(2);
   });
 });

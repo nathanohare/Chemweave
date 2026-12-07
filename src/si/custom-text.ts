@@ -67,7 +67,7 @@ export async function readCustomTextToChange(folder: SiFolder): Promise<CustomTe
   const raw = await folder.readText(CUSTOM_TEXT_FILE);
   if (!raw || !raw.trim()) return [];
   const got = parseCustomText(raw);
-  if (!got) throw new Error(`${CUSTOM_TEXT_FILE} in the project folder can’t be read (half synced, or changed by hand), so it wasn’t saved over. Fix or remove it, then type again`);
+  if (!got) throw new Error(`${CUSTOM_TEXT_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
   return got;
 }
 

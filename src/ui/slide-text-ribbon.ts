@@ -142,7 +142,7 @@ export class SlideTextRibbon {
       let v = this.spacing.value;
       if (v === 'more') {
         const now = this.hooks.look()?.style.spacing ?? 0;
-        const got = await ask('Character Spacing', [{ name: 'by', label: 'Spacing by', value: String(now), type: 'number', unit: 'pt', help: 'More than 0 spreads the letters out (expanded); less than 0 draws them closer (condensed).' }], { ok: 'OK' });
+        const got = await ask('Character Spacing', [{ name: 'by', label: 'Spacing by', value: String(now), type: 'number', unit: 'pt', help: 'More than 0 spreads the letters out (expanded); less than 0 draws them closer (condensed).' }], { ok: 'Apply' });
         if (!got) { this.refresh(); hooks.refocus(); return; }
         v = got.by;
       }
@@ -159,7 +159,7 @@ export class SlideTextRibbon {
       const got = await ask('Columns', [
         { name: 'n', label: 'Number', value: String(hooks.boxLook()?.cols ?? 2), type: 'number' },
         { name: 'gap', label: 'Spacing', value: '18', type: 'number', unit: 'pt' },
-      ], { ok: 'OK' });
+      ], { ok: 'Apply' });
       if (!got) { this.refresh(); return; }
       boxRun({ kind: 'cols', cols: Number(got.n) || 1, gap: Math.max(0, Number(got.gap) || 0) });
     });

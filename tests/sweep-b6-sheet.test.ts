@@ -157,7 +157,7 @@ describe('Copying with hidden rows or several selected areas (2, 14)', () => {
     mode.view.selectAreas([R(0, 0, 0, 0), R(3, 2, 3, 2)]);
     await mode.copy();
     expect(clip.text).toBeUndefined();
-    expect(flashes.some((f) => /several areas/.test(f))).toBe(true);
+    expect(flashes.some((f) => /multiple ranges/.test(f))).toBe(true);
   });
 });
 
