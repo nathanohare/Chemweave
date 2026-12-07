@@ -8,7 +8,7 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
 import { Range, rangeName, colName } from '../sheet/refs';
-import { readTyped } from '../sheet/values';
+import { CellError, readTyped } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
 import { valueInput } from '../sheet/workbook';
 import {
@@ -54,8 +54,9 @@ function check(label: string, on: boolean): { row: HTMLLabelElement; box: HTMLIn
  * Numbers that show as typed (12, 0.5, 5%) and dates with a year (2024-01-02) are read.
  */
 export const asInput = (t: string): string => {
+  if (t.startsWith("'")) return `'${t}`;
   const typed = readTyped(t);
-  if (typed.formula || typeof typed.value === 'boolean') return `'${t}`;
+  if (typed.formula || typeof typed.value === 'boolean' || typed.value instanceof CellError) return `'${t}`;
   if (typeof typed.value !== 'number') return t;
   const trimmed = t.trim();
   const dated = !!typed.format && /[dmyh]/i.test(typed.format.replace(/"[^"]*"|\[[^\]]*\]/g, ''));
@@ -78,14 +79,14 @@ export class SheetValidation {
     const wb = this.host.view.wb!;
     const rule = s.validationAt(r, c);
     const fromRule = rule?.kind === 'list' && !rule.noDropDown;
-    const items = fromRule ? listItems(rule!, s, wb.validationHost(s)) : this.columnEntries(s, r, c);
+    const items = fromRule ? listItems(rule!, s, wb.validationHost(s), r, c) : this.columnEntries(s, r, c);
     if (!items.length) {
       this.host.flash(fromRule ? 'The list for this cell is empty: check its source in Data Validation.' : 'There is no text above or below this cell to choose from.');
       return;
     }
     const now = s.shownText(r, c);
     // (from a block of cells, the cell's own value; from a typed list, the item's text read as typing)
-    const cells = fromRule ? listSourceCells(rule!, s, wb.validationHost(s)) : new Map<string, { sheet: Sheet; row: number; col: number }>();
+    const cells = fromRule ? listSourceCells(rule!, s, wb.validationHost(s), r, c) : new Map<string, { sheet: Sheet; row: number; col: number }>();
     const m = popupMenu(at.x, at.y, items.map((t) => [t, () => {
       const src = cells.get(t);
       const input = src ? valueInput(src.sheet.value(src.row, src.col)) : asInput(t);

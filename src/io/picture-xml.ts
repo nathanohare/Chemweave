@@ -8,7 +8,7 @@
 import type { BackgroundRemoval, PictureFx } from '../model';
 import { SEPIA_LIGHT, WASHOUT, knownShape, tidyFx } from '../render/picture-fx';
 import { hex6, kid, kids, NS } from './ooxml';
-import { applyColorMods } from './dml-color';
+import { applyColorMods, dmlFraction } from './dml-color';
 
 /** Office 2010's drawing namespace, and the blip extension that holds a picture's layer and effects. */
 export const NS_A14 = 'http://schemas.microsoft.com/office/drawing/2010/main';
@@ -87,10 +87,8 @@ export interface ReadPictureFx {
   dropped: boolean;
 }
 
-const num = (el: Element, name: string, dflt = 0) => {
-  const v = Number(el.getAttribute(name));
-  return Number.isFinite(v) && el.hasAttribute(name) ? v / 100000 : dflt;
-};
+// (thousandths of a percent, or "50%" as Strict files write them: dmlFraction)
+const num = (el: Element, name: string, dflt = 0) => dmlFraction(el.getAttribute(name), dflt);
 
 /** A picture's settings from its a:blip (and its geometry from spPr). */
 export function readPictureFx(blip: Element | null, spPr: Element | null): ReadPictureFx {

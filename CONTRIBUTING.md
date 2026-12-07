@@ -56,6 +56,7 @@ tested, and never from the CHEM21 solvent guide. See "Rules for changes" in
 
 Fill in the [pull request template](.github/pull_request_template.md), and keep the places listed
 under [Places that must stay in step](docs/developers.md#places-that-must-stay-in-step) in step.
+Run `npm run precheck` before pushing: it runs the checks the pull request will meet.
 
 ## Building and testing
 

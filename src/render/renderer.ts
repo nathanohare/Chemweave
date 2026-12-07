@@ -9,7 +9,7 @@ import { radicalDotSpots, RADICAL_DOT } from './radical-dots';
 import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, type TextBase, type HighlightStyle } from '../model';
 import { centredSpots, fullStyle, highlightPieces, highlightSizes, movePieces, tracePieces, type Piece } from './highlight';
 import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionOf, type FxLayer, type FxPaint, type FxStep, type HighlightFx, type Region, shapeShadow } from './highlight-fx';
-import { ellipseArc, isCircleRing, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
+import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
 import { FADE, tint } from '../colours';
@@ -486,7 +486,7 @@ export class Renderer {
       }
     }
     if (b.order === 1.5 && b.circle) {
-      c.circles = ringsThroughBond(doc, b.id).filter((r) => isCircleRing(doc, r)).map((r) => ringCircle(doc, r));
+      c.circles = circledRingsThroughBond(doc, b.id).map((r) => ringCircle(doc, r));
     } else if (b.order === 2 || b.order === 1.5) {
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
       const dir = norm(sub(q, p));

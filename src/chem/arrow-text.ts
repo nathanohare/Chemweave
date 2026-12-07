@@ -149,7 +149,10 @@ export function takesHelpers(r: Arrow, doc?: Doc): boolean {
  * arrows, and Results under arrows), else the captions'.
  */
 export const textSize = (doc: Doc, side: ArrowSide = 'above'): number => {
-  const base = doc.style.arrowTextSize ?? schemePrefs.textSize ?? doc.style.captionSize;
+  const ratioSize = doc.style.arrowTextSizeRatio !== undefined
+    ? Math.min(72, Math.max(4, Math.round(doc.style.labelSize * doc.style.arrowTextSizeRatio * 10) / 10))
+    : undefined;
+  const base = ratioSize ?? doc.style.arrowTextSize ?? schemePrefs.textSize ?? doc.style.captionSize;
   return side === 'results' ? doc.style.resultsTextSize ?? base : base;
 };
 
@@ -233,8 +236,8 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     const d = mul(f.u, dl);
     // the frame runs tail to head the way the arrow points: move whichever end is the head
     const fwd = r.headStyle !== 'none' || r.tailStyle === 'none';
-    doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });
-    // the products, their + signs and the numbers under them move with the head
+    // the products, their + signs and the numbers under them move with the head (all found
+    // before the arrow grows, so a number the longer arrow would reach isn't read as its text)
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
     const roles = rolesOf(r, items, bond);
@@ -246,6 +249,7 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     const used = new Set<Item>();
     for (const k of ['reactants', 'products', 'above', 'below'] as const) for (const ref of roles[k]) { const it = find(ref); if (it) used.add(it); }
     const labels = labelsOf(items, used, doc, bond);
+    doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });
     const moving = new Set<Item>();
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
     for (const it of moving) moveItem(doc, it, d);

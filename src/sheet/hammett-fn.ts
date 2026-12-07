@@ -67,8 +67,11 @@ export function hammettValue(res: HammettResult | CellError, what: HammettWhat, 
     // 4-OCH3, or 3-Cl, 4-Cl (locants from the reference position); m-Cl for a core's positions
     return sites.map((s) => `${s.locant ?? PLACE_PREFIX[s.place]}-${g(s)}`).join(', ');
   }
+  // unsubstituted * sites (H) do not contribute alongside substituted sites (F(H) = 0.03 in Table I);
+  // an entirely unsubstituted ring keeps a single H row
+  const active = sites.filter((s) => s.row !== H_ROW);
   let sum = 0;
-  for (const s of sites) {
+  for (const s of active.length ? active : sites.slice(0, 1)) {
     const h = HAMMETT[s.row];
     let key: 'sm' | 'sp' | 'spPlus' | 'spMinus' | 'F' | 'R';
     if (what !== 'sigma') key = what;

@@ -69,7 +69,7 @@ export function newCanvas(): CanvasData {
 }
 
 export const copyCanvas = (c: CanvasData): CanvasData => ({
-  keys: c.keys.map((k) => ({ ...k })),
+  keys: c.keys.map((k) => ({ ...k, ...(k.spot ? { spot: { ...k.spot } } : {}) })),
   ...(c.look ? { look: { ...c.look, ...(c.look.route ? { route: [...c.look.route] } : {}) } } : {}),
   ...(c.show ? { show: { ...c.show } } : {}),
 });
@@ -406,7 +406,10 @@ export function canvasTag(c: CanvasData, anims: Anim[] = [], saved: (a: Anim) =>
 /** The slide's animations read from PowerPoint with the keyframe moves from its tag put back in their places. */
 export function withCameraMoves(anims: Anim[], text: string | undefined): Anim[] {
   let rows: unknown[] = [];
-  try { rows = (JSON.parse(text ?? '{}') as { moves?: unknown[] }).moves ?? []; } catch { return anims; }
+  try {
+    const m = (JSON.parse(text ?? '{}') as { moves?: unknown } | null)?.moves;
+    rows = Array.isArray(m) ? m : [];
+  } catch { return anims; }
   const others = anims.filter((a) => !isCamera(a));
   const out: Anim[] = [];
   const MOVE_IDS: CameraMove[] = ['pan', 'fly', 'fade', 'cut'];

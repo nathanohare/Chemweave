@@ -1,4 +1,4 @@
-// Polymer and repeat brackets: a pair of brackets round part of a structure, labelled n (a
+// Polymer and repeat brackets: a pair of brackets round part of a structure, labeled n (a
 // polymer's structural repeat unit, ChemDraw's "SRU") or a number (a group repeated that many
 // times, ChemDraw's "Multiple Group"). Which atoms are inside and which bonds cross the brackets
 // are worked out from where things are drawn, so moving atoms in or out changes the unit.
@@ -8,7 +8,7 @@ import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul } from '../geom';
 
 export interface RepeatGroup {
-  /** The labelled bracket and the one facing it (the same shape for a pair drawn as one). */
+  /** The labeled bracket and the one facing it (the same shape for a pair drawn as one). */
   label: Shape;
   other: Shape;
   /** The label as typed: n, x, 3… */
@@ -77,7 +77,7 @@ function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
   return cr(c, d, a) * cr(c, d, b) < 0 && cr(a, b, c) * cr(a, b, d) < 0;
 }
 
-/** Every labelled repeat group in the drawing. */
+/** Every labeled repeat group in the drawing. */
 export function repeatGroups(doc: Doc): RepeatGroup[] {
   const out: RepeatGroup[] = [];
   for (const s of doc.shapes.values()) {
@@ -119,11 +119,17 @@ export function repeatLabelPlace(s: Shape, size: number, width: number): Vec {
   return { x, y: low.y + size * 0.31 };
 }
 
-/** The most atoms a structure with numbered repeat groups is drawn out to (a bracket labelled 5000 is weighed by counting instead). */
+/**
+ * The largest repeat count weighed unit by unit: above it a formula's counts would no longer be
+ * plain whole numbers (2e+25), and no molecule is that long.
+ */
+export const REPEAT_COUNT_MAX = 1_000_000;
+
+/** The most atoms a structure with numbered repeat groups is drawn out to (a bracket labeled 5000 is weighed by counting instead). */
 export const REPEAT_ATOM_CAP = 2000;
 
 export interface RepeatExpansion {
-  /** The structure with its numbered repeat groups drawn out: a group labelled 3 is three units. */
+  /** The structure with its numbered repeat groups drawn out: a group labeled 3 is three units. */
   doc: Doc;
   /** The atoms of that structure in the new doc. */
   ids: number[];
@@ -140,7 +146,7 @@ export interface RepeatExpansion {
 }
 
 /**
- * A structure with each numbered repeat group (a Multiple Group, labelled 3) drawn out in full, so
+ * A structure with each numbered repeat group (a Multiple Group, labeled 3) drawn out in full, so
  * that the molecule is the one the label says and every property of it (formula, mass, SMILES,
  * name, CAS number, NMR) is of that one molecule. A group with two bonds crossing its brackets is
  * a chain, the units joined end to end with the structure's two outside bonds at the ends; one
@@ -238,4 +244,70 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     }
   });
   return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved };
+}
+
+/** A repeat group's unit as the chemistry engine weighed it (cut out at its crossing bonds). */
+export interface WeighedUnit { text: string; count: number | null; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }
+
+/**
+ * The unit of each repeat group `expandNumbered` left (a polymer's n, a numbered group that can't
+ * be drawn out), for counting by arithmetic: the molfile is cut at the group's crossing bonds and
+ * the piece holding the group's first atom is weighed by `fragments` (the chemistry engine's
+ * "fragments" request). `ex.map` gives each molfile atom's drawn atom id (-1 for one made for a
+ * drawn-out unit) and `ex.moved` the molfile atoms of a crossing bond the drawing-out moved. One
+ * entry per group of `left`, in order: null for a group with no crossing bond or no piece found.
+ * The Analysis panel and the command line both count with it. Null when `stale` says another run
+ * came up while the engine worked.
+ */
+export async function weighLeftUnits(
+  doc: Doc,
+  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]> },
+  left: readonly RepeatGroup[],
+  fragments: (molblock: string, cuts: [number, number][]) => Promise<{ atoms: number[]; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }[] | { error: string } | null>,
+  stale: () => boolean = () => false,
+): Promise<(WeighedUnit | null)[] | null> {
+  const index = new Map<number, number>();
+  ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
+  const units: (WeighedUnit | null)[] = [];
+  for (const g of left) {
+    const cuts = g.crossing.map((c) => { const m = ex.moved?.get(c.bond); if (m) return m; const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
+      .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
+    const pieces = cuts.length ? await fragments(ex.molblock, cuts).catch(() => null) : null;
+    // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
+    if (stale()) return null;
+    const at = index.get(g.inner[0]);
+    const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
+    units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial, ...(unit.charge ? { charge: unit.charge } : {}) } : null);
+  }
+  return units;
+}
+
+/**
+ * Why the numbered repeat groups `expandNumbered` left in a structure (`ids`, its atoms in the
+ * drawing) can't be counted unit by unit, as the sentence to show; null when they can. Counting
+ * adds each unit's numbers count - 1 more times, which is right only for a group on its own: one
+ * inside a group that is repeated (drawn out or counted) is in every copy of that one, not once,
+ * and one round another would be weighed with only one copy of it (CH3-[O-[CH2]3000]5000-CH3
+ * would come out with 5000 + 2999 CH2, not 5000 × 3000). A count over REPEAT_COUNT_MAX would give
+ * a formula such as C2e+25, or Infinity; and with no element counts from the engine (`hasCounts`
+ * false) one unit's numbers would be all there is. The Analysis panel and the command line both
+ * check with it, so neither gives a wrong formula.
+ */
+export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly RepeatGroup[], ids: ReadonlySet<number>, hasCounts: boolean): string | null {
+  const mine = (g: RepeatGroup) => g.inner.some((id) => ids.has(id));
+  const numbered = (g: RepeatGroup) => g.count !== null && g.count !== 1;
+  const counted = left.filter((g) => numbered(g) && mine(g));
+  if (!counted.length) return null;
+  const why = (s: string) => `This structure has a numbered repeat group ${s}, so its formula, mass and SMILES aren't given.`;
+  const huge = counted.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
+  if (huge) { const t = huge.text.trim(); return why(`labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`); }
+  const overlap = (g: RepeatGroup, h: RepeatGroup) => g.inner.some((id) => h.inner.includes(id));
+  // (a group drawn out inside one left is weighed with its copies, so that one is right)
+  const drawn = groups.filter((g) => numbered(g) && mine(g) && !left.includes(g));
+  if (counted.some((g) => drawn.some((h) => overlap(g, h) && !h.inner.every((id) => g.inner.includes(id))))) return why('inside or overlapping another one that is drawn out');
+  // (two groups left, one in or across the other: neither is weighed with the other's copies)
+  const others = left.filter((h) => h.count !== 1 && mine(h));
+  if (counted.some((g) => others.some((h) => h !== g && overlap(g, h)))) return why('inside or overlapping another one that can\'t be drawn out');
+  if (!hasCounts) return why('and its element counts couldn\'t be calculated');
+  return null;
 }

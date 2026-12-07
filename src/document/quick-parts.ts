@@ -37,8 +37,8 @@ export function parseQuickParts(v: unknown): QuickPart[] {
     if (typeof o.name !== 'string' || !o.name.trim() || !Array.isArray(o.runs)) continue;
     // (text a tracked change deleted is not part of it)
     const runs = (o.runs as unknown[]).filter((r): r is TextRun => !!r && typeof r === 'object' && typeof (r as TextRun).text === 'string' && parseRev((r as TextRun).rev)?.kind !== 'del').map((r) => {
-      // figures and fields don't travel between documents: just their text
-      const { obj: _o, rev: _r, cmt: _c, fmt: _f, hide: _h, ...rest } = r as TextRun;
+      // figures, fields and content controls don't travel between documents: just their text
+      const { obj: _o, rev: _r, cmt: _c, fmt: _f, hide: _h, cc: _cc, field: _fi, cite: _ci, ...rest } = r as TextRun;
       return rest;
     });
     const paras = Array.isArray(o.paras) ? (o.paras as unknown[]).filter((p): p is ParaStyle => !!p && typeof p === 'object') : [];
@@ -61,7 +61,8 @@ export function partFromSelection(t: DocText, start: number, end: number, name: 
   // the text as it will read: tracked changes accepted (deleted text out, new looks kept)
   const read = decide({ runs: sliced, paras: paras.slice(first, first + paraCount(rt.plainText(sliced))) }, true);
   const runs = read.runs.map((r) => {
-    const { rev: _r, fmt: _f, hide: _h, cmt: _c, link: _l, ...rest } = r;
+    // (content controls, fields and citations are the document's own, by id, as figures are)
+    const { rev: _r, fmt: _f, hide: _h, cmt: _c, link: _l, cc: _cc, field: _fi, cite: _ci, ...rest } = r;
     return rest;
   });
   if (!runs.some((r) => r.text.trim())) return null;

@@ -10,7 +10,7 @@
 // warnings, never refused.
 
 import { MOST_UNPACKED } from './inflate-capped';
-import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture } from './ole-kept';
+import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
 import type { Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
 import { followIds, READING_IDS, remapField, REF_FIELDS, type RefKind } from './remap-refs';
@@ -18,7 +18,7 @@ import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
-import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark } from '../model';
+import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFor, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark } from '../model';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
@@ -135,7 +135,8 @@ function gradClear(spPr: Element | null): number {
   return Number.isFinite(v) && v < 1 ? +(1 - Math.max(0, v)).toFixed(3) : 0;
 }
 
-const EXT_MIME: Record<string, string> = Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m]));
+// (no prototype: the extension comes from a name in the file, and "constructor" or "__proto__" must find nothing)
+const EXT_MIME: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m])));
 EXT_MIME.jpg = 'image/jpeg';
 EXT_MIME.tif = 'image/tiff';
 
@@ -190,10 +191,13 @@ function boxOf(xfrmEl: Element | null, t: Xf): (Rect & { rot: number; flipH: boo
 
 interface Theme { colors: Record<string, string>; major: string; minor: string }
 
-const PRESET: Record<string, string> = {
+/** A line end's length or width (a:headEnd/a:tailEnd len and w), as a share of a medium one; no prototype, as the name comes from the file. */
+const END_SIZE: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, { sm: 0.6, med: 1, lg: 1.5 });
+// (no prototype: the name comes from the file's prstClr, and "constructor" must find nothing)
+const PRESET: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   black: '000000', white: 'FFFFFF', red: 'FF0000', green: '008000', blue: '0000FF', yellow: 'FFFF00',
   gray: '808080', grey: '808080', darkGray: 'A9A9A9', lightGray: 'D3D3D3', orange: 'FFA500', purple: '800080',
-};
+});
 
 function hexToRgb(h: string): [number, number, number] {
   const n = parseInt(h.padStart(6, '0').slice(-6), 16);
@@ -748,6 +752,8 @@ class Reader {
   /** The layout part used by slides of one of our layouts (files saved here have one of each). */
   private layoutPart(id: LayoutId): Part | null {
     for (const rel of this.r.rels(this.master.path).values()) {
+      // only layouts: the master's other targets (a logo, a theme) may not be XML at all (#704)
+      if (rel.type !== REL.slideLayout) continue;
       const p = this.part(rel.target);
       if (p && p.doc.documentElement.localName === 'sldLayout' && p.doc.documentElement.getAttribute('type') === ({ title: 'title', 'title-content': 'obj', 'two-content': 'twoObj', 'title-only': 'titleOnly', blank: 'blank' } as const)[id]) return p;
     }
@@ -996,6 +1002,7 @@ class Reader {
           this.curPath = part.path;
           this.element(part, null, el, IDENTITY, doc);
         }
+        this.resolveStereoGroups(doc);
         this.placeTables(doc);
         this.stackAsPlaced(doc);
       });
@@ -1089,6 +1096,7 @@ class Reader {
     this.ownGroups = [];
     doc.bulk(() => {
       this.tree(s, layout, s.tree, IDENTITY, doc);
+      this.resolveStereoGroups(doc);
       ownGroupsAlone(doc, this.ownGroups);
       this.placeTables(doc);
       // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
@@ -1392,7 +1400,15 @@ class Reader {
         // one of our diagrams: its shapes come in as they are, then the frame that keeps its text goes round them
         const diagramTag = this.tagsOf(s.path, kid(el, 'nvGrpSpPr', 'nvPr'))[TAG.diagram];
         const hadShapes = new Set(doc.shapes.keys()), hadArrows = new Set(doc.arrows.keys());
+        const pending = this.picPending.length, oles = this.oleCount;
         this.tree(s, layout, el, inner, doc);
+        // structures' pictures in a turned or flipped group show them unturned: they are drawn again
+        // on save, not kept (coordinators #713)
+        // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
+        if (gb && (gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) {
+          this.picPending.length = pending;
+          for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
+        }
         if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows);
         // a group stays a group (one level deep, as ours are: groups in it join it), with its name
         else {
@@ -1500,7 +1516,7 @@ class Reader {
         tex: same ? ours!.tex : fromFile,
         size: same ? ours!.size : sz > 0 ? sz / 100 : 18,
         // (a slide on another master: that master's text color and font)
-        color: this.color(kid(rPr, 'solidFill')) ?? ours?.color ?? (this.slideMaster && this.masterLook(this.slideMaster).textColor) ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
+        color: this.color(kid(rPr, 'solidFill')) ?? (typeof ours?.color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(ours.color) ? ours.color : undefined) ?? (this.slideMaster && this.masterLook(this.slideMaster).textColor) ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
         font: ours?.font ?? (this.slideMaster && this.masterLook(this.slideMaster).bodyFont) ?? this.masterOut.bodyFont,
       };
       const nat = shapeMathSize(math, arialMeasure);
@@ -1659,7 +1675,7 @@ class Reader {
     const from = doc.idMark;
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
     if (tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx)) {
-      if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, true)) return false;
+      if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) return false;
       // one of ours saved as a ChemDraw object by the setting: a plain structure again
       if (tags[TAG.oleOwn] === '1') return true;
     } else {
@@ -1672,7 +1688,7 @@ class Reader {
       }
       const placed = placeChemdraw(src, text, box, { w: fromEmu(ole.getAttribute('imgW')), h: fromEmu(ole.getAttribute('imgH')) }, doc.style);
       if (!placed) return false;
-      const made = mergeDrawing(doc, src, placed, true);
+      const made = this.mergeIndependentDrawing(doc, src, placed);
       // (kept as the file had it when saved here: its things get the ids they had)
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
@@ -1693,6 +1709,8 @@ class Reader {
   }
   /** The slide's groups read so far that kept the number they were saved with (groupNew), and what each holds (ids from, to). */
   private ownGroups: { grp: number; from: number; to: number }[] = [];
+  /** Relative stereo centers by imported drawing, for each slide or artwork layer being read. */
+  private independentStereo = new WeakMap<Doc, number[][]>();
   private oleCount = 0;
   private oleKept = new Map<number, KeptOle>();
   private picKept = new Map<string, KeptPicture>();
@@ -1717,7 +1735,7 @@ class Reader {
     const svgTarget = svgEl && rels.get(rAttr(svgEl, 'embed') ?? '')?.target;
     const svg = svgTarget ? this.r.bytes(svgTarget) : null;
     const src = kid(fill, 'srcRect');
-    const cut = (k: string) => Math.max(0, Number(src?.getAttribute(k) ?? 0) / 100000);
+    const cut = (k: string) => Math.max(0, Math.min(0.99, dmlFraction(src?.getAttribute(k), 0)));
     return { picture, pictureExt: target.split('.').pop()!.toLowerCase(), ...(svg ? { svg } : {}), ...(src ? { crop: { l: cut('l'), t: cut('t'), r: cut('r'), b: cut('b') } } : {}) };
   }
 
@@ -1776,7 +1794,7 @@ class Reader {
     const mime = EXT_MIME[target.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream';
     if (!SHOWABLE.has(mime)) this.warnings.add('Some pictures (old Windows WMF metafiles, or TIFF) can\'t be shown here yet; they are kept and saved back as they were.');
     const src = kid(fill, 'srcRect');
-    const v = (k: string) => Number(src?.getAttribute(k) ?? 0) / 100000 || 0;
+    const v = (k: string) => dmlFraction(src?.getAttribute(k), 0);
     const f = (k: string) => Math.max(0, v(k));
     const crop = src ? { l: f('l'), t: f('t'), r: f('r'), b: f('b') } : null;
     // less than nothing cut off a side: the picture sits in from that side of its box
@@ -1835,7 +1853,7 @@ class Reader {
       // (after Change Picture there, the new picture comes in); turned and flipped as PowerPoint shows it
       if (this.showsOurPicture(s.path, el, tags[TAG.picPrint])) {
         const mark = doc.idMark;
-        if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, true)) {
+        if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) {
           poseNew(doc, mark, box);
           if (pictureStyled(el)) this.warnings.add('Cropping, recoloring, borders and effects PowerPoint put on structures were left off: they came in as structures.');
           else this.keepPicture(s.path, el, doc, mark, box);
@@ -1847,7 +1865,7 @@ class Reader {
       const svg = this.svgBytes(s.path, el);
       const inside = svg ? drawingInSvg(svg) : null;
       const mark = doc.idMark;
-      if (inside && this.drawing(inside.cdxml, inside.box, box, doc)) {
+      if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg')) {
         poseNew(doc, mark, box);
         this.recovered++;
         if (!pictureStyled(el)) this.keepPicture(s.path, el, doc, mark, box);
@@ -1855,8 +1873,11 @@ class Reader {
       }
     }
     // a picture pasted into PowerPoint from Chemweave: the drawing rides inside it
+    // (its enhanced stereo groups are made independent after reading the slide, and it is
+    // turned and flipped as PowerPoint shows it)
     const inside = this.emfDrawing(s.path, el);
-    if (inside && this.drawing(inside.cdxml, inside.box, box, doc)) return;
+    const pasted = doc.idMark;
+    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
     const look = this.pictureLook(kid(el, 'spPr'));
@@ -2062,8 +2083,42 @@ class Reader {
     });
   }
 
-  /** A structure or scheme saved here: its drawing, moved and sized as the picture now is. */
-  private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, record = false): boolean {
+  private mergeIndependentDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedIds {
+    const merged = mergeDrawing(doc, src, map);
+    const ids = [...merged.a.values()].filter((id) => {
+      const stereo = doc.atoms.get(id)?.enhStereo;
+      return stereo && stereo.type !== 'abs';
+    });
+    if (ids.length) {
+      const drawings = this.independentStereo.get(doc) ?? [];
+      drawings.push(ids);
+      this.independentStereo.set(doc, drawings);
+    }
+    return merged;
+  }
+
+  /** Reserve the slide's saved group numbers before assigning numbers to imported drawings. */
+  private resolveStereoGroups(doc: Doc): void {
+    const drawings = this.independentStereo.get(doc);
+    if (!drawings) return;
+    this.independentStereo.delete(doc);
+    const independent = new Set(drawings.flat());
+    const used = [...doc.atoms.values()].filter((a) => a.enhStereo && !independent.has(a.id));
+    for (const ids of drawings) {
+      const atoms = ids.map((id) => doc.atoms.get(id)).filter((a) => a !== undefined);
+      const groupFor = enhancedGroupsFor(used, atoms.map((a) => a.enhStereo));
+      for (const a of atoms) {
+        const stereo = a.enhStereo;
+        if (!stereo || stereo.type === 'abs') continue;
+        const group = groupFor(stereo.type, stereo.group ?? 1);
+        if (group !== stereo.group) doc.updateAtom(a.id, { enhStereo: { ...stereo, group } });
+        used.push(doc.atoms.get(a.id)!);
+      }
+    }
+  }
+
+  /** A structure or scheme carried by a picture or tag, moved and sized as the picture now is. */
+  private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, source: 'tag' | 'svg' | 'emf'): boolean {
     // (kept text is held to the cap packed data has)
     if (cdxml.length > MOST_UNPACKED) return false;
     let src: Doc, fileIds: Map<string, { kind: RefKind; id: number }>;
@@ -2083,9 +2138,9 @@ class Reader {
       map = (p) => ({ x: nx + (p.x - cx) * k, y: ny + (p.y - cy) * k });
     }
     const from = doc.idMark;
-    const merged = mergeDrawing(doc, src, map);
+    const merged = source === 'emf' ? this.mergeIndependentDrawing(doc, src, map) : mergeDrawing(doc, src, map);
     // (a picture saved here from the slide: its elements have the ids its things had on the slide)
-    if (record) for (const [fid, { kind, id }] of fileIds) { const now = merged[kind].get(id); if (now !== undefined && /^\d+$/.test(fid)) this.saveId(kind, Number(fid), now); }
+    if (source === 'tag') for (const [fid, { kind, id }] of fileIds) { const now = merged[kind].get(id); if (now !== undefined && /^\d+$/.test(fid)) this.saveId(kind, Number(fid), now); }
     this.drawn.push({ box: boxTag ?? '', map, from, to: doc.idMark });
     return true;
   }
@@ -2167,7 +2222,7 @@ class Reader {
    * text box laid over a box (laptop bench pp-538).
    */
   private textInShape(sp: Element, spPr: Element | null): boolean {
-    if (kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') === '1' || !this.plain(sp).trim()) return false;
+    if (isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) || !this.plain(sp).trim()) return false;
     const look = this.look(sp, spPr);
     return !!(look.fill || look.line);
   }
@@ -2193,7 +2248,10 @@ class Reader {
       // (a box or oval saved here with a shaded or see-through fill, as written here, is ours, read
       // from its tag below, not a design shape; one given a picture fill or effects in PowerPoint is one)
       const fancy = fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
-      if (geoTag || (GEO_BY_PRST.has(prst) && (this.design || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
+      // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
+      // are read as what they are below: #702)
+            const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
+      if (geoTag || (GEO_BY_PRST.has(prst) && (designGeo || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
       }
     }
@@ -2545,7 +2603,7 @@ class Reader {
   /** A gradient fill of two or more stops: its first and last colours, across at its angle or out from the middle; null for any other fill. */
   private gradient(spPr: Element | null): Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> | null {
     const grad = kid(spPr, 'gradFill');
-    const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => Number(a.getAttribute('pos') ?? 0) - Number(b.getAttribute('pos') ?? 0)) : [];
+    const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => dmlFraction(a.getAttribute('pos'), 0) - dmlFraction(b.getAttribute('pos'), 0)) : [];
     if (!grad || stops.length < 2) return null;
     const out: Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> = { fill: 'gradient', fill2: this.color(stops[stops.length - 1]) ?? '#ffffff' };
     const first = this.color(stops[0]);
@@ -2612,7 +2670,7 @@ class Reader {
         const tc = tcs[c];
         const tcPr = kid(tc ?? null, 'tcPr');
         // (a cell covered by a joined one shows none of its own lines)
-        if (!tc || tc.getAttribute('hMerge') === '1' || tc.getAttribute('vMerge') === '1') { bs.push({ left: 0, top: 0, bottom: 0, right: 0 }); row.push({ runs: [] }); covered.add(`${rows.length},${c}`); continue; }
+        if (!tc || isOn(tc.getAttribute('hMerge')) || isOn(tc.getAttribute('vMerge'))) { bs.push({ left: 0, top: 0, bottom: 0, right: 0 }); row.push({ runs: [] }); covered.add(`${rows.length},${c}`); continue; }
         bs.push({ left: width(tcPr, 'lnL'), top: width(tcPr, 'lnT'), bottom: width(tcPr, 'lnB'), right: width(tcPr, 'lnR') });
         this.inCell = true;
         let cap: ReturnType<Reader['text']>;
@@ -3132,8 +3190,8 @@ class Reader {
     if (atStart || atEnd) {
       const lw = look.width;
       const head = atEnd ?? atStart!;
-      const len = { sm: 0.6, med: 1, lg: 1.5 }[head.getAttribute('len') ?? 'med'] ?? 1;
-      const wid = { sm: 0.6, med: 1, lg: 1.5 }[head.getAttribute('w') ?? 'med'] ?? 1;
+      const len = END_SIZE[head.getAttribute('len') ?? 'med'] ?? 1;
+      const wid = END_SIZE[head.getAttribute('w') ?? 'med'] ?? 1;
       const [tail, tip] = atEnd ? [a, b] : [b, a];
       const arrow: Omit<Arrow, 'id'> = {
         tail, head: tip, headStyle: 'full', tailStyle: atStart && atEnd ? 'full' : 'none',
@@ -3171,7 +3229,8 @@ class Reader {
     // a text box that shrinks its text to fit keeps its own sizes (it is shrunk here as there);
     // a placeholder's text comes in at the size PowerPoint shrank it to
     const shrinks = !ph && !!kid(bodyPrs[0], 'normAutofit');
-    const scale = shrinks ? 1 : Number(kid(bodyPrs[0], 'normAutofit')?.getAttribute('fontScale') ?? 100000) / 100000;
+    // (1 % to 100 %, ST_TextFontScalePercent; out of that range is damage, read as the nearest)
+    const scale = shrinks ? 1 : Math.max(0.01, Math.min(1, dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('fontScale'), 1)));
     const kind = ph ? phKind(ph.type) : null;
     const base = kind ? textStyles(this.masterOut, this.curLayout)[kind] : undefined;
 
@@ -3210,8 +3269,8 @@ class Reader {
       {
         const ls = inheritEl(pPr, chain, lvl, ['lnSpc']);
         const pct = kid(ls, 'spcPct')?.getAttribute('val'), fixed = kid(ls, 'spcPts')?.getAttribute('val');
-        const red = shrinks ? 0 : Number(kid(bodyPrs[0], 'normAutofit')?.getAttribute('lnSpcReduction') ?? 0) / 100000;
-        const own = fixed ? { pt: Number(fixed) / 100 } : { pct: (pct ? Number(pct) / 100000 : 1) * (1 - red) };
+        const red = shrinks ? 0 : dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('lnSpcReduction'), 0);
+        const own = fixed ? { pt: Number(fixed) / 100 } : { pct: dmlFraction(pct, 1) * (1 - red) };
         if (pi === 0) {
           if (own.pt !== undefined) lineHeight = own.pt;
           else if (own.pct !== 1) lineSpacing = own.pct;
@@ -3243,7 +3302,7 @@ class Reader {
       const pts = (names: string[]) => {
         const el = inheritEl(pPr, chain, lvl, names);
         const v = kid(el, 'spcPts')?.getAttribute('val'), pct = kid(el, 'spcPct')?.getAttribute('val');
-        return v ? Number(v) / 100 : pct ? Math.round((Number(pct) / 100000) * firstSize * 1.2 * 100) / 100 : null;
+        return v ? Number(v) / 100 : pct ? Math.round(dmlFraction(pct, 0) * firstSize * 1.2 * 100) / 100 : null;
       };
       const before = pts(['spcBef']), after = pts(['spcAft']);
       if (before) para.spaceBefore = before;
@@ -3298,7 +3357,7 @@ class Reader {
         const spc = Number(get('spc') ?? 0);
         if (spc) r.spacing = spc / 100;
         if (get('kern') === '0') r.noKern = true;
-        const bl = Number(get('baseline') ?? 0);
+        const bl = dmlFraction(get('baseline'), 0);
         if (bl < 0) r.sub = true;
         else if (bl > 0) r.sup = true;
         // a shape's own text formatting, then its style's (fontRef: the white text on a filled
@@ -3766,7 +3825,7 @@ function ownGroupsAlone(doc: Doc, groups: { grp: number; from: number; to: numbe
 function pictureStyled(pic: Element): boolean {
   const fill = kid(pic, 'blipFill'), blip = kid(fill, 'blip'), spPr = kid(pic, 'spPr');
   const src = kid(fill, 'srcRect');
-  const cropped = !!src && ['l', 't', 'r', 'b'].some((k) => Number(src.getAttribute(k) ?? 0) !== 0);
+  const cropped = !!src && ['l', 't', 'r', 'b'].some((k) => dmlFraction(src.getAttribute(k), 0) !== 0);
   // a blip's own effects (recolor, brightness, artistic effects); its extLst only holds the SVG and such
   const recolored = kids(blip).some((k) => k.localName !== 'extLst');
   const ln = kid(spPr, 'ln');

@@ -104,20 +104,23 @@ const PART_NS = `xmlns:w="${W_NS}" xmlns:r="${NS.r}" xmlns:wp="${WP_NS}" xmlns:a
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
 const NS_SVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
-const MIME_EXT: Record<string, string> = {
+/** A table looked up by a name from a file (a style id), with no prototype: "constructor" is no key of it. */
+const noProto = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, o);
+// (no prototype: a picture's type comes from the file, and "constructor" or "__proto__" must find nothing)
+const MIME_EXT: Record<string, string> = noProto({
   'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/bmp': 'bmp', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf',
   'image/svg+xml': 'svg', 'image/tiff': 'tiff',
-};
+});
 /** Picture types Word can't show, saved as PNG instead (ECMA-376 lists no WebP; never the bytes relabelled). */
 const AS_PNG = new Set(['image/webp']);
 const EXT_TYPE: Record<string, string> = {
   png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', emf: 'image/x-emf', wmf: 'image/x-wmf', svg: 'image/svg+xml', tiff: 'image/tiff',
 };
 /** Word's names for its built-in styles (so Word treats ours as its own: the Navigation Pane, Insert Caption…). */
-const WORD_NAMES: Record<string, string> = {
+const WORD_NAMES: Record<string, string> = noProto({
   Normal: 'Normal', Title: 'Title', Caption: 'caption',
   ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, `heading ${n}`])),
-};
+});
 /**
  * Names of Word's built-in styles, as Word writes them in w:name (ECMA-376 part 1, 17.7.4.9: a
  * style with one of them is Word's own, not marked w:customStyle). These are the names Word lists
@@ -148,11 +151,11 @@ export function wordBuiltInName(name: string, more?: ReadonlyMap<string, string>
   return BUILT_IN_BY_LOWER.get(k) ?? more?.get(k) ?? null;
 }
 
-const PRIORITY: Record<string, number> = { Normal: 0, Title: 10, Caption: 35, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, 9])) };
+const PRIORITY: Record<string, number> = noProto({ Normal: 0, Title: 10, Caption: 35, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, 9])) });
 /** Word's own character styles, by id: their names, and where Word lists them. */
-const WORD_CHAR: Record<string, [string, number]> = { Emphasis: ['Emphasis', 20], Strong: ['Strong', 22], SubtleEmphasis: ['Subtle Emphasis', 19], IntenseEmphasis: ['Intense Emphasis', 21], Hyperlink: ['Hyperlink', 99], FollowedHyperlink: ['FollowedHyperlink', 99] };
+const WORD_CHAR: Record<string, [string, number]> = noProto({ Emphasis: ['Emphasis', 20], Strong: ['Strong', 22], SubtleEmphasis: ['Subtle Emphasis', 19], IntenseEmphasis: ['Intense Emphasis', 21], Hyperlink: ['Hyperlink', 99], FollowedHyperlink: ['FollowedHyperlink', 99] });
 /** Word's link styles: not in its Quick Styles gallery, shown in its lists once used (as Word writes them). */
-const WORD_LINK_CHAR: Record<string, string> = { Hyperlink: '<w:unhideWhenUsed/>', FollowedHyperlink: '<w:semiHidden/><w:unhideWhenUsed/>' };
+const WORD_LINK_CHAR: Record<string, string> = noProto({ Hyperlink: '<w:unhideWhenUsed/>', FollowedHyperlink: '<w:semiHidden/><w:unhideWhenUsed/>' });
 const JC: Record<Justify, string> = { left: 'left', center: 'center', right: 'right', justify: 'both' };
 
 /**
@@ -246,7 +249,7 @@ class DocxWriter {
   private textW: number;
   private fullW: number;
   /** The comments to write (those on some text), by their ids here: each one's Word id, and its replies'. */
-  private cmts = new Map<number, { c: CommentThread; wid: number; replies: number[] }>();
+  private cmts = new Map<number, { c: CommentThread; wid: number; replies: number[]; point?: 'before' | 'after' }>();
   /** How much of each comment's text is still to be written (its range closes when none is left). */
   private cmtLeft = new Map<number, number>();
   private cmtOpen = new Set<number>();
@@ -433,10 +436,17 @@ class DocxWriter {
     const placed = placedComments(t.runs, t.comments);
     let next = 0;
     for (const p of placed) this.cmts.set(p.id, { c: p.c, wid: next++, replies: (p.c.replies ?? []).map(() => next++) });
+    // (and how many characters each marks, an emoji or other character past U+FFFF counted as one)
+    const chars = new Map<number, number>();
     for (const r of t.runs) {
-      const n = r.text.replace(/\n/g, '').length;
-      for (const id of cmtIds(r.cmt)) if (this.cmts.has(id)) this.cmtLeft.set(id, (this.cmtLeft.get(id) ?? 0) + n);
+      const text = r.text.replace(/\n/g, ''), n = text.length;
+      const ids = cmtIds(r.cmt).filter((id) => this.cmts.has(id));
+      if (!ids.length) continue;
+      const c = [...text].length;
+      for (const id of ids) { this.cmtLeft.set(id, (this.cmtLeft.get(id) ?? 0) + n); chars.set(id, (chars.get(id) ?? 0) + c); }
     }
+    // (a comment Word had on a point, still on its one character: written as a point again)
+    for (const [id, w] of this.cmts) if (w.c.point && chars.get(id) === 1) w.point = w.c.point;
   }
 
   async write(title: string): Promise<Uint8Array> {
@@ -733,7 +743,9 @@ class DocxWriter {
     let out = '';
     for (const id of cmtIds(r.cmt)) {
       const w = this.cmts.get(id);
-      if (!w || this.cmtOpen.has(id) || (this.cmtLeft.get(id) ?? 0) <= 0) continue;
+      if (!w || this.cmtOpen.has(id) || (this.cmtLeft.get(id) ?? 0) <= 0 || w.point === 'after') continue;
+      // (a point before the character: written here, with nothing in its range)
+      if (w.point === 'before') { this.cmtLeft.set(id, 0); out += this.cmtZero(id); continue; }
       this.cmtOpen.add(id);
       for (const x of [w.wid, ...w.replies]) out += `<w:commentRangeStart w:id="${x}"/>`;
     }
@@ -746,9 +758,11 @@ class DocxWriter {
     const n = r.text.replace(/\n/g, '').length;
     for (const id of cmtIds(r.cmt)) {
       if (!this.cmts.has(id)) continue;
-      const left = (this.cmtLeft.get(id) ?? 0) - n;
+      const had = this.cmtLeft.get(id) ?? 0, left = had - n;
       this.cmtLeft.set(id, left);
       if (left <= 0 && this.cmtOpen.has(id)) out += this.cmtEnd(id);
+      // (a point after the character: written once its character is)
+      else if (left <= 0 && had > 0 && this.cmts.get(id)!.point === 'after') out += this.cmtZero(id);
     }
     return out;
   }
@@ -762,6 +776,12 @@ class DocxWriter {
     if (!first || last < 0) return tbl;
     const at = first.index + first[0].length;
     return tbl.slice(0, at) + start + tbl.slice(at, last) + end + tbl.slice(last);
+  }
+
+  /** A comment on a point: Word's range with nothing in it, and its mark, as Word writes one put in with no text selected. */
+  private cmtZero(id: number): string {
+    const w = this.cmts.get(id)!;
+    return [w.wid, ...w.replies].map((x) => `<w:commentRangeStart w:id="${x}"/>`).join('') + this.cmtEnd(id);
   }
 
   private cmtEnd(id: number): string {
@@ -1563,7 +1583,9 @@ class DocxWriter {
    * `size` big (its own size `own`), and the OLEObject naming the program that opens the part.
    */
   private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string): string {
-    const n = ++this.oleCount;
+    let n = ++this.oleCount;
+    // (past a part already written, such as a chart's data workbook of the same name: coordinators #708)
+    while (this.pkg.has(`word/embeddings/${part.path.replace('{n}', String(n))}`)) n = ++this.oleCount;
     const path = `embeddings/${part.path.replace('{n}', String(n))}`;
     this.pkg.add(`word/${path}`, part.bytes, part.type);
     const rel = this.pkg.relate(main, part.rel, path);

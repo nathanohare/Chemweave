@@ -28,7 +28,7 @@ import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlace
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
-import { cleanUpOptions, type CleanUpOption } from '../chem/cleanup';
+import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
 import { mirrorRule, turnedHDot } from '../chem/stereo';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
@@ -568,8 +568,10 @@ export class Editor {
     stickyHotspot: false,
     /** New bonds are one bond length long, unless Alt is held (Ctrl+L). */
     fixedLength: true,
-    /** New bonds point in 15° steps, unless Alt is held (Ctrl+E). */
+    /** New bonds point in fixed degree steps, unless Alt is held (Ctrl+E). */
     fixedAngles: true,
+    /** Degree increment when fixedAngles is on (10°, 15° default, or 30°). */
+    snapAngleStep: 15 as 10 | 15 | 30,
     /** Show Terminal Methyls writes them as CH3 or as Me (Chemistry > Terminal Methyls as …). */
     methylStyle: 'Me' as MethylStyle,
     /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit > Settings). */
@@ -3061,7 +3063,7 @@ export class Editor {
       return { pt: a, atom: a };
     }
     const raw = angleOf(sub(p, from));
-    let ang = this.options.fixedAngles && !alt ? snapAngle(raw) : raw;
+    let ang = this.options.fixedAngles && !alt ? snapAngle(raw, this.options.snapAngleStep * DEG) : raw;
     // a triple bond (or an allene's second double bond) dragged roughly straight on goes straight on
     const straight = this.options.fixedAngles && !alt && fromId !== undefined ? linearDir(this.doc, fromId, order) : null;
     if (straight) {
@@ -6457,42 +6459,41 @@ export class Editor {
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
     if (picked && c && c.version === doc.version && c.key === key) return this.nextCleanUp(c);
-    const options = frags.map((f) => cleanUpOptions(doc, f, seeds)).filter((o) => o.length);
+    const options = groupCleanUpOptions(frags.map((f) => cleanUpOptions(doc, f, seeds)));
     if (!options.length) return false;
     const cycle = { version: -1, key, options, k: 0 };
     this.cleanCycle = cycle;
     // the structures, then what they sit in: their scheme, or rows and grids (one undo)
     let did = false;
     doc.edit('Clean Up Structure', () => {
-      did = this.applyCleanUp(options.map((o) => o[0]));
+      did = this.applyCleanUp(options[0]);
       did = this.tidyLayout() || did;
     });
     if (!did) {
       // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;
-      return options.some((o) => o[0].held) ? 'kept' : false;
+      return options[0].some((o) => o.held) ? 'kept' : false;
     }
     // the tidying round them (a scheme, a grid) may have moved whole structures: the other ways
     // go where each structure is now, so stepping through them doesn't undo that
-    for (const list of options) {
-      const first = list[0];
+    for (const [k, first] of options[0].entries()) {
       const ids = [...first.pos.keys()].filter((id) => doc.atoms.has(id));
       if (!ids.length) continue;
       const mean = (pick: (id: number) => Vec) => ids.reduce((s, id) => { const p = pick(id); return { x: s.x + p.x / ids.length, y: s.y + p.y / ids.length }; }, { x: 0, y: 0 });
       const now = mean((id) => doc.atoms.get(id)!), was = mean((id) => first.pos.get(id)!);
       const dx = now.x - was.x, dy = now.y - was.y;
       if (Math.hypot(dx, dy) < 1e-6) continue;
-      for (const o of list) for (const [id, p] of o.pos) o.pos.set(id, { x: p.x + dx, y: p.y + dy });
+      for (const row of options) for (const [id, p] of row[k].pos) row[k].pos.set(id, { x: p.x + dx, y: p.y + dy });
     }
     cycle.version = doc.version;
-    return { k: 0, of: Math.max(...options.map((o) => o.length)), label: options[0][0].label };
+    return { k: 0, of: options.length, label: options[0][0].label };
   }
 
   private nextCleanUp(c: { version: number; options: CleanUpOption[][]; k: number }): false | { k: number; of: number; label: string } {
-    const of = Math.max(...c.options.map((o) => o.length));
+    const of = c.options.length;
     if (of < 2) return false;
     c.k = (c.k + 1) % of;
-    const pick = c.options.map((o) => o[Math.min(c.k, o.length - 1)]);
+    const pick = c.options[c.k];
     this.applyCleanUp(pick);
     c.version = this.doc.version;
     return { k: c.k, of, label: pick[0].label };
@@ -6518,14 +6519,14 @@ export class Editor {
     return this.autoArrange();
   }
 
-  /** The ways Clean Up can lay out the target structures (for the Clean Up Options window). */
+  /** The ways Clean Up can lay out the target structures, with one row per choice in the window. */
   cleanUpChoices(seeds: Map<number, Vec>[] = []): { frags: Set<number>[]; options: CleanUpOption[][] } {
     const c = this.cleanCycle;
     const frags = this.cleanUpTargets();
     const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
     // straight after a Clean Up, offer the ways worked out from the drawing as it was before it
     if (c && c.version === this.doc.version && c.key === key) return { frags, options: c.options };
-    return { frags, options: frags.map((f) => cleanUpOptions(this.doc, f, seeds)).filter((o) => o.length) };
+    return { frags, options: groupCleanUpOptions(frags.map((f) => cleanUpOptions(this.doc, f, seeds))) };
   }
 
   /** Put structures as the options say, as one undoable step. False when nothing changes. */
@@ -7694,11 +7695,15 @@ export class Editor {
     return true;
   }
 
+  /** True when this editor lives inside a modal/settings dialog (such as the Keyboard Shortcuts demo canvas). */
+  allowDialogHost = false;
+
   private onKey(e: KeyboardEvent): void {
     if (this.paused) return;
     const target = e.target as HTMLElement;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
-    if (e.defaultPrevented || target?.closest?.('dialog, .menu, .flyout, #backstage')) return;
+    const inOwnDialogHost = this.allowDialogHost && (this.pointerInside || (target instanceof Node && this.host.contains(target)));
+    if (e.defaultPrevented || (!inOwnDialogHost && target?.closest?.('dialog, .menu, .flyout, #backstage'))) return;
     const chord = chordOf(e);
     if (!chord) return;
     if (this.focalPicking && chord === 'Escape') { e.preventDefault(); this.stopFocalPick(); return; }

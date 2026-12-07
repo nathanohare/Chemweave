@@ -264,8 +264,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const arrowText = pg && kids(pg).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ARROW_TEXT_TAG)?.getAttribute('Value');
   if (arrowText) {
     try {
-      const v = JSON.parse(arrowText) as { size?: unknown; font?: unknown; resultsSize?: unknown; resultsFont?: unknown; width?: unknown; head?: unknown; headWidth?: unknown; scheme?: unknown };
+      const v = JSON.parse(arrowText) as { size?: unknown; arrowRatio?: unknown; captionRatio?: unknown; font?: unknown; resultsSize?: unknown; resultsFont?: unknown; width?: unknown; head?: unknown; headWidth?: unknown; scheme?: unknown };
       if (typeof v.size === 'number' && v.size > 0 && v.size < 400) doc.style.arrowTextSize = v.size;
+      if (typeof v.arrowRatio === 'number' && Number.isFinite(v.arrowRatio) && v.arrowRatio >= 0.2 && v.arrowRatio <= 3) doc.style.arrowTextSizeRatio = v.arrowRatio;
+      if (typeof v.captionRatio === 'number' && Number.isFinite(v.captionRatio) && v.captionRatio >= 0.2 && v.captionRatio <= 3) doc.style.captionSizeRatio = v.captionRatio;
       if (typeof v.font === 'string' && v.font.trim()) doc.style.arrowTextFont = v.font.trim().slice(0, 80);
       if (typeof v.resultsSize === 'number' && v.resultsSize > 0 && v.resultsSize < 400) doc.style.resultsTextSize = v.resultsSize;
       if (typeof v.resultsFont === 'string' && v.resultsFont.trim()) doc.style.resultsTextFont = v.resultsFont.trim().slice(0, 80);
@@ -1756,15 +1758,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
  */
 export function ringOfCircle(doc: Doc, c: { x: number; y: number }): boolean {
   const L = doc.style.bondLength || 14.4;
+  // (any ring of 1½ bonds takes the circle, a metallabenzene's too, as isCircleRing reads it back)
+  const aromatic = (b: Pick<Bond, 'order'>) => b.order === 1.5;
   for (const a of doc.atomsNear(c, 1.6 * L)) {
     for (const bid of doc.adj.get(a.id) ?? []) {
-      if (doc.bonds.get(bid)!.order !== 1.5) continue;
-      for (const ring of ringsThroughBond(doc, bid)) {
+      for (const ring of ringsThroughBond(doc, bid, 8, aromatic)) {
         let x = 0, y = 0;
         for (const id of ring) { const r = doc.atoms.get(id)!; x += r.x; y += r.y; }
         if (Math.hypot(x / ring.length - c.x, y / ring.length - c.y) > 0.3 * L) continue;
         const bonds = ringBonds(doc, ring);
-        if (bonds.length !== ring.length || bonds.some((id) => doc.bonds.get(id)!.order !== 1.5)) continue;
+        if (bonds.length !== ring.length || bonds.some((id) => !aromatic(doc.bonds.get(id)!))) continue;
         for (const id of bonds) doc.bonds.get(id)!.circle = true;
         return true;
       }

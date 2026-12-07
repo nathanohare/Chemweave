@@ -3,6 +3,7 @@
 // axes and legend, and reading charts made in Excel back in. Each series keeps its cell
 // references and a copy of its numbers (for programs that don't work them out).
 
+import { dmlFraction } from './dml-color';
 import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { seenChartId, isChartEx, hasLevels, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
@@ -185,7 +186,9 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
     : bubble ? `<c:spPr><a:solidFill><a:srgbClr val="${hex6(color)}"><a:alpha val="75000"/></a:srgbClr></a:solidFill><a:ln w="9525">${fill(color)}</a:ln></c:spPr>`
       : `<c:spPr>${paint(color)}</c:spPr>`;
   const sticks = scatter && !!s.sticks;
-  const markerShape = s.marker ?? (scatter && !sticks ? 'circle' : 'none');
+  // (a size of 0 draws no marker; Excel's sizes run from 2 to 72, so it is written as symbol none,
+  // ECMA-376 Part 1, 21.2.3.27 ST_MarkerStyle)
+  const markerShape = s.markerSize !== undefined && !(s.markerSize > 0) ? 'none' : s.marker ?? (scatter && !sticks ? 'circle' : 'none');
   const marker = lineLike ? `<c:marker>${v('symbol', MARKER_NAME[markerShape])}${markerShape !== 'none' ? `${v('size', Math.max(2, Math.min(72, Math.round((s.markerSize ?? 7) * 0.75))))}<c:spPr>${paint(color)}<a:ln w="9525">${paint(color)}</a:ln></c:spPr>` : ''}</c:marker>` : '';
   const showX = scatter && !!s.labelX;
   const lblFmt = s.labelFmt ? `<c:numFmt formatCode="${xml(s.labelFmt)}" sourceLinked="0"/>` : '';
@@ -486,7 +489,7 @@ function readTitle(t: Element | null): { title?: string; runs?: TitleRun[]; size
         const look = (a: string) => pr?.getAttribute(a) ?? def?.getAttribute(a) ?? null;
         const on = (a: string) => look(a) === '1' || look(a) === 'true';
         const u = look('u');
-        const base = Number(pr?.getAttribute('baseline') ?? 0);
+        const base = dmlFraction(pr?.getAttribute('baseline'), 0);
         const run: TitleRun = { text: kid(r, 't')?.textContent ?? '', ...(on('b') ? { bold: true } : {}), ...(on('i') ? { italic: true } : {}), ...(u && u !== 'none' ? { underline: true } : {}), ...(base < 0 ? { sub: true } : base > 0 ? { sup: true } : {}) };
         if (run.bold || run.italic || run.underline) more = true;
         if (run.text) runs.push(run);

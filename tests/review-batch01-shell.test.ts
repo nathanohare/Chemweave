@@ -457,7 +457,8 @@ describe('F338: Check Structure steps through the problems the Warnings box list
 
 describe('F339, F340: Reading Mode and Format Favorites read through their helpers', () => {
   it('Reading Mode keeps the palette picked when it is named', () => {
-    expect(body('darkColours', 'async function darkColours(')).toContain('readingPaletteToKeep(');
+    const ap = readFileSync(join(__dirname, '..', 'src/ui/appearance-settings.ts'), 'utf8');
+    expect(ap).toContain('readingPaletteToKeep(');
   });
   it('Rename of a favorite never removes another favorite', () => {
     const at = main.indexOf("['Rename…', async () => {");

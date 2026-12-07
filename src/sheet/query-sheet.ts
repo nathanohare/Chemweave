@@ -86,10 +86,17 @@ function madeByHand(s: Sheet, O: Range, c: number): boolean {
   return false;
 }
 
-/** Why a result can't go there (another table, a PivotTable or merged cells in the way), or null. */
-export function loadProblem(s: Sheet, R: Range, own: TableDef | null): string | null {
+/** Why a result is too large for a sheet (rows or columns past the edge), or null. */
+export function sizeProblem(R: Range): string | null {
   if (R.r2 >= MAX_ROWS) return `The results have ${R.r2 - R.r1} rows: more than fit on a sheet.`;
   if (R.c2 >= MAX_COLS) return 'The results have more columns than fit on the sheet.';
+  return null;
+}
+
+/** Why a result can't go there (another table, a PivotTable or merged cells in the way), or null. */
+export function loadProblem(s: Sheet, R: Range, own: TableDef | null): string | null {
+  const size = sizeProblem(R);
+  if (size) return size;
   if (s.dashboard) return 'Results can\'t go on a dashboard sheet.';
   const other = s.tables.find((t) => t.id !== own?.id && rangesOverlap(t.range, R));
   if (other) return `The results (${rangeName(R)}) would overlap table ${other.name}. Move the table or load the query elsewhere.`;
@@ -144,6 +151,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   // the added columns' cells (as many rows as the new table has), and their widths
   const kept = moves.map((m) => ({
     ...m,
+    head: s.value(own!.range.r1, m.from),
     block: s.copy({ r1: own!.range.r1, c1: m.from, r2: Math.min(own!.totals ? own!.range.r2 - 1 : own!.range.r2, dataEnd), c2: m.from }),
     width: s.colWidths.get(m.from),
   }));
@@ -164,10 +172,10 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   // a kept column whose header is now also a query column's gets a numbered one: a table's headers are all different
   // (the names in use are taken first, so only the column that clashes is renamed, and to a name nobody has)
   const heads = new Set(cols.map(headKey));
-  const clashing = kept.filter((k) => { const h = headKey(s.value(R.r1, k.to)); return h && heads.has(h); });
-  for (const k of kept) if (!clashing.includes(k)) heads.add(headKey(s.value(R.r1, k.to)));
+  const clashing = kept.filter((k) => { const h = headKey(k.head); return h && heads.has(h); });
+  for (const k of kept) if (!clashing.includes(k)) heads.add(headKey(k.head));
   for (const k of clashing) {
-    const name = String(s.value(R.r1, k.to)).trim();
+    const name = String(k.head).trim();
     let n = 2;
     while (heads.has(headKey(`${name}${n}`))) n++;
     heads.add(headKey(`${name}${n}`));

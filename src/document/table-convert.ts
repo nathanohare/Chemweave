@@ -141,7 +141,8 @@ function tableParas(t: DocText, tab: TableData, sep: Separator): { runs: TextRun
         for (const p of ps) out.push({ runs: p, align: cell.align });
         continue;
       }
-      if (!first) line.push({ ...(line.length ? cleanStyle(rt.styleOf(line[line.length - 1])) : {}), text: ch });
+      // (a separator added between cells: the look of the text before it, not its marks)
+      if (!first) line.push({ ...(line.length ? rt.lookOnly(rt.styleOf(line[line.length - 1])) : {}), text: ch });
       first = false;
       ps.forEach((p, i) => {
         if (i > 0) line.push({ text: '\n' });
@@ -259,7 +260,7 @@ export function mergeBlock(t: TableData, b: CellBlock): TableData {
       const cell = t.rows[r][c];
       // (empty cells add nothing, the top left one too: no empty paragraph above the text)
       if (!cell.runs.some((x) => x.text)) continue;
-      if (any) runs.push({ ...(runs.length ? cleanStyle(rt.styleOf(runs[runs.length - 1])) : {}), text: '\n' });
+      if (any) runs.push({ ...(runs.length ? rt.lookOnly(rt.styleOf(runs[runs.length - 1])) : {}), text: '\n' });
       any = true;
       runs.push(...cell.runs);
       const n = paraCount(rt.plainText(cell.runs));

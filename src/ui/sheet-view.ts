@@ -19,7 +19,7 @@ import { RichInput } from './rich-input';
 /** Keys that format the selected text while typing in a cell. */
 const TYPING_KEYS: Record<string, ToggleLook> = { b: 'bold', i: 'italic', u: 'underline', 2: 'bold', 3: 'italic', 4: 'underline', 5: 'strike' };
 import { DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
-import { formulaRefs, normalizeFormula } from '../sheet/formula';
+import { formulaRefs, normalizeFormula, shiftFormula } from '../sheet/formula';
 import { Chart, chartData } from '../sheet/chart';
 import { drawChart, hitPart, ChartHits, Box } from '../render/chart-draw';
 import { DashboardView } from './dashboard-view';
@@ -34,7 +34,7 @@ import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/pag
 import { defaultPaper } from '../print-layout';
 import { BRUSH } from '../editor/cursors';
 import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
-import { SparklineGroup, sparkShape, sparkSource, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
+import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
 import { MAX_CELLS, lastLine } from './sheet-lines';
@@ -764,7 +764,7 @@ export class SheetView {
     for (const g of this.regions()) {
       if (r < g.rlo || r > g.rhi || c < g.clo || c > g.chi) continue;
       const x = g.x + this.cols.pos(c) - g.ox, y = g.y + this.rows.pos(r) - g.oy;
-      if (x + w < g.x || y + h < g.y) continue;
+      if (x + w <= g.x || y + h <= g.y || x >= g.x + g.w || y >= g.y + g.h) continue;
       return { x, y, w, h };
     }
     return null;
@@ -1744,16 +1744,7 @@ export class SheetView {
         const src = sparkSource(it.data);
         const sh = src?.sheet ? wb.sheetNamed(src.sheet) : s;
         if (!src || !sh) return [];
-        const R = src.range, out: (number | null)[] = [];
-        for (let r = R.r1; r <= R.r2; r++) {
-          if (!g.hidden && sh.hiddenRows.has(r)) continue;
-          for (let col = R.c1; col <= R.c2; col++) {
-            if (!g.hidden && sh.hiddenCols.has(col)) continue;
-            const v = sh.values.get(keyOf(r, col));
-            out.push(typeof v === 'number' ? v : typeof v === 'boolean' ? Number(v) : null);
-          }
-        }
-        return out;
+        return sparkValues(sh, src.range, !!g.hidden);
       });
       c.values.set(g, values);
       const all = values.flat().filter((v): v is number => v !== null);
@@ -2762,7 +2753,8 @@ export class SheetView {
   private edge(from: Cursor, dr: number, dc: number): Cursor {
     const s = this.sheet!;
     const filled = (r: number, c: number) => {
-      const v = s.values.get(keyOf(r, c));
+      // (the guarded reader: a column past the last one is empty, not the next row's first cell)
+      const v = s.value(r, c);
       return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
     };
     let { r, c } = from;
@@ -2798,7 +2790,9 @@ export class SheetView {
   editCell(text?: string): void {
     const s = this.sheet;
     if (!s) return;
-    const { r, c } = this.sel.active;
+    const active = this.sel.active;
+    const m = s.mergeAt(active.r, active.c);
+    const r = m?.r1 ?? active.r, c = m?.c1 ?? active.c;
     const cell = s.cell(r, c);
     if (cell?.structure && text === undefined) {
       this.host.editStructure(r, c);
@@ -2821,8 +2815,10 @@ export class SheetView {
   /** Type in the formula bar: the same as typing in the cell. */
   beginFromBar(): void {
     if (!this.editing) {
-      const { r, c } = this.sel.active;
       const s = this.sheet!;
+      const active = this.sel.active;
+      const m = s.mergeAt(active.r, active.c);
+      const r = m?.r1 ?? active.r, c = m?.c1 ?? active.c;
       if (s.cell(r, c)?.structure) return;
       const runs = runsOf(s.cell(r, c));
       this.editing = { r, c, mode: 'edit', original: s.effectiveInput(r, c) ?? '', runs, sheet: s };
@@ -2834,10 +2830,19 @@ export class SheetView {
   }
 
   /** The formula bar's text changed. */
-  setTyping(text: string): void {
+  setTyping(text: string, start = text.length, end = start): void {
     if (!this.editing) this.beginFromBar();
+    this.pointRef = null;
     this.input.value = text;
+    this.input.setSelectionRange(start, end);
     this.fitInput();
+  }
+
+  /** The formula bar's cursor or selection moved without changing text. */
+  setTypingSelection(start: number, end = start): void {
+    if (!this.editing) return;
+    this.pointRef = null;
+    this.input.setSelectionRange(start, end);
   }
 
   private placeInput(): void {
@@ -2899,7 +2904,12 @@ export class SheetView {
       lastR: sel.r2 >= MAX_ROWS - 1 ? Math.min(sel.r2, Math.max(s.lastRow, e.r, sel.r1) + 1) : sel.r2,
       lastC: sel.c2 >= MAX_COLS - 1 ? Math.min(sel.c2, Math.max(s.lastCol, e.c, sel.c1) + 1) : sel.c2,
     }));
-    if (allSelected && (text !== e.original || !sameRuns(runs, e.runs))
+    const changed = text !== e.original || !sameRuns(runs, e.runs);
+    // (a selection that is one merged block is one cell, as when moving within it)
+    const one = filled[0].sel, oneMerge = areas.length === 1 ? s.mergeAt(one.r1, one.c1) : null;
+    const single = !!oneMerge && oneMerge.r1 === one.r1 && oneMerge.c1 === one.c1 && oneMerge.r2 === one.r2 && oneMerge.c2 === one.c2;
+    const fillCells = allSelected && (changed || (!single && (areas.length > 1 || filled[0].lastR > one.r1 || filled[0].lastC > one.c1)));
+    if (fillCells
       && filled.reduce((n, f) => n + (f.lastR - f.sel.r1 + 1) * (f.lastC - f.sel.c1 + 1), 0) > MAX_CELLS) {
       this.host.flash(`That is more than ${MAX_CELLS.toLocaleString('en-US')} cells. Select fewer cells, or fill a part at a time.`, 5000);
       return true; // the typing stays open
@@ -2908,13 +2918,23 @@ export class SheetView {
     this.pointRef = null;
     this.input.hidden = true;
     this.copied = null;
-    if (text !== e.original || !sameRuns(runs, e.runs)) {
+    if (changed || fillCells) {
       wb.edit('Typing', () => {
         if (allSelected) {
           // the same typing in every selected cell, in every block (formulas move with each cell)
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
           for (const { sel, lastR, lastC } of filled) {
+            // (only the merged blocks that reach this block are looked at, not every merge for every cell)
+            const merges = s.merges.filter((m) => m.r1 <= lastR && m.r2 >= sel.r1 && m.c1 <= lastC && m.c2 >= sel.c1);
             for (let r = sel.r1; r <= lastR; r++) for (let c = sel.c1; c <= lastC; c++) {
+              // (unchanged typing leaves the cell it was typed in as it is: retyping it would rebuild it,
+              // losing a Data Types card or turning 1.2 in a percent cell into 1.2%)
+              if (!changed && r === e.r && c === e.c) continue;
+              // (the hidden cells inside a merged block are left alone, as in Excel)
+              if (merges.some((m) => r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2 && (m.r1 !== r || m.c1 !== c))) continue;
+              // (unchanged typing taken from a calculated column leaves the cells that already calculate it as they are)
+              const def = changed ? null : s.defAt(r, c);
+              if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0))) continue;
               if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
               else s.typeInput(r, c, text, runs);
             }
@@ -3032,8 +3052,13 @@ export class SheetView {
       return;
     }
     let { r, c } = sel.active;
-    // (hidden rows and columns are passed over, as in Excel: it moves among the cells shown)
+    // (hidden rows and columns and merge interiors are passed over, as in Excel: it moves among the cells shown)
     const s = this.sheet!;
+    const skip = (rr: number, cc: number): boolean => {
+      if (s.hiddenRows.has(rr) || s.hiddenCols.has(cc)) return true;
+      const m = s.mergeAt(rr, cc);
+      return !!m && (m.r1 !== rr || m.c1 !== cc);
+    };
     for (let guard = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1); guard > 0; guard--) {
       if (dr) {
         r += dr;
@@ -3044,8 +3069,10 @@ export class SheetView {
         if (c > R.c2) { c = R.c1; r = r + 1 > R.r2 ? R.r1 : r + 1; }
         if (c < R.c1) { c = R.c2; r = r - 1 < R.r1 ? R.r2 : r - 1; }
       }
-      if (!s.hiddenRows.has(r) && !s.hiddenCols.has(c)) break;
+      if (!skip(r, c)) break;
     }
+    const m = s.mergeAt(r, c);
+    if (m) { r = m.r1; c = m.c1; }
     this.sels.set(this.sheet!, { ...sel, active: { r, c } });
     this.reveal(r, c);
     this.render();
@@ -3058,10 +3085,15 @@ export class SheetView {
     const R = sel.range, { r, c } = sel.active;
     const width = R.c2 - R.c1 + 1, size = width * (R.r2 - R.r1 + 1);
     let i = (r - R.r1) * width + (c - R.c1) + dir;
-    // (past the hidden rows and columns)
+    // (past the hidden rows and columns and merge interiors)
     const s = this.sheet!;
-    const hidden = (k: number) => s.hiddenRows.has(R.r1 + Math.floor(k / width)) || s.hiddenCols.has(R.c1 + (k % width));
-    while (i >= 0 && i < size && hidden(i)) i += dir;
+    const skipAt = (box: Range, w: number, k: number): boolean => {
+      const rr = box.r1 + Math.floor(k / w), cc = box.c1 + (k % w);
+      if (s.hiddenRows.has(rr) || s.hiddenCols.has(cc)) return true;
+      const m = s.mergeAt(rr, cc);
+      return !!m && (m.r1 !== rr || m.c1 !== cc);
+    };
+    while (i >= 0 && i < size && skipAt(R, width, i)) i += dir;
     if (i >= 0 && i < size) {
       this.sels.set(this.sheet!, { ...sel, active: { r: R.r1 + Math.floor(i / width), c: R.c1 + (i % width) } });
     } else {
@@ -3071,10 +3103,11 @@ export class SheetView {
       const rest = dir > 0 ? [...all.slice(2), R] : [R, ...all.slice(1, -1)];
       const width2 = next.c2 - next.c1 + 1, size2 = width2 * (next.r2 - next.r1 + 1);
       let j = dir > 0 ? 0 : size2 - 1;
-      const hidden2 = (k: number) => s.hiddenRows.has(next.r1 + Math.floor(k / width2)) || s.hiddenCols.has(next.c1 + (k % width2));
-      while (j >= 0 && j < size2 && hidden2(j)) j += dir;
+      while (j >= 0 && j < size2 && skipAt(next, width2, j)) j += dir;
       if (j < 0 || j >= size2) j = dir > 0 ? 0 : size2 - 1;   // (a block with nothing shown: its corner)
-      const at = { r: next.r1 + Math.floor(j / width2), c: next.c1 + (j % width2) };
+      const rr = next.r1 + Math.floor(j / width2), cc = next.c1 + (j % width2);
+      const m = s.mergeAt(rr, cc);
+      const at = m ? { r: m.r1, c: m.c1 } : { r: rr, c: cc };
       this.sels.set(this.sheet!, { active: at, anchor: at, range: next, more: rest });
     }
     this.reveal(this.sel.active.r, this.sel.active.c);
@@ -3292,7 +3325,8 @@ export class SheetView {
     const fb = this.filterButtonAt(x, y);
     if (fb !== null) {
       this.commitEdit();
-      const rect = this.cellRect(this.sheet!.filter!.range.r1, fb)!;
+      const rect = this.cellRect(this.sheet!.filter!.range.r1, fb);
+      if (!rect) return;
       const b = this.scroller.getBoundingClientRect();
       this.host.filterMenu(fb, { x: b.left + rect.x + rect.w - 16, y: b.top + rect.y + rect.h });
       return;
@@ -3660,7 +3694,8 @@ export class SheetView {
     const s = wb.sheet;
     const src = growToMerges(s, this.sel.range);
     const filled = (r: number, c: number) => {
-      const v = s.values.get(keyOf(r, c));
+      // (the guarded reader: a column past the last one is empty, not the next row's first cell)
+      const v = s.value(r, c);
       return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
     };
     let end = src.r2;

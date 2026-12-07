@@ -60,7 +60,7 @@ import { mathText, ommlToTex } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { listIndent, ownStyleXml, tableText } from './docx-write';
 import { readChart, rethemed, themeColorsOf } from './office-chart';
-import { applyColorMods } from './dml-color';
+import { applyColorMods, dmlFraction } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -100,34 +100,42 @@ export interface DocxReadDeps {
   keepBibliography?(app: CiteManager): boolean | Promise<boolean>;
 }
 
+/**
+ * A lookup table with no prototype: its keys come from names in the file (a style name, a w:jc or
+ * w:val value, a picture's extension), and one such as "constructor" or "__proto__" must find
+ * nothing rather than an Object property.
+ */
+const lookup = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, o);
 /** Word's text font and size when a file gives none. */
 const WORD_FONT = 'Times New Roman';
 const WORD_SIZE = 10;
 /** The standard styles, by the names Word gives them (in every language). */
-const BUILT_IN: Record<string, string> = { normal: 'Normal', title: 'Title', caption: 'Caption', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`heading ${n}`, `Heading${n}`])) };
-const OUTLINE: Record<string, number> = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, n]));
+const BUILT_IN: Record<string, string> = lookup({ normal: 'Normal', title: 'Title', caption: 'Caption', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`heading ${n}`, `Heading${n}`])) });
+const OUTLINE: Record<string, number> = lookup(Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, n])));
 /** Word's character styles that are part of how something works (not a look to keep as a style here; our formula style neither). */
 const WORD_INNER_CHAR = new Set(['DefaultParagraphFont', 'FootnoteReference', 'EndnoteReference', 'CommentReference', 'PageNumber', 'LineNumber', 'PlaceholderText']);
-const TAB_KINDS: Record<string, TabStop['kind']> = { left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', decimal: 'decimal' };
-const TAB_LEADERS: Record<string, TabStop['leader']> = { dot: 'dot', middleDot: 'dot', hyphen: 'hyphen', underscore: 'underscore', heavy: 'underscore' };
+const TAB_KINDS: Record<string, TabStop['kind']> = lookup({ left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', decimal: 'decimal' });
+const TAB_LEADERS: Record<string, TabStop['leader']> = lookup({ dot: 'dot', middleDot: 'dot', hyphen: 'hyphen', underscore: 'underscore', heavy: 'underscore' });
 /** Word's bullets written in symbol fonts (Symbol, Wingdings, Courier New's o), as the characters they show. */
-const SYMBOL_BULLETS: Record<string, string> = { '\uf0b7': '•', '\uf0a7': '■', '\uf0d8': '➢', '\uf0fc': '✓', '\uf076': '◆', '\uf0a8': '◆', '\uf06f': '○', o: '○', '\uf0ab': '★', '\uf02d': '–' };
+const SYMBOL_BULLETS: Record<string, string> = lookup({ '\uf0b7': '•', '\uf0a7': '■', '\uf0d8': '➢', '\uf0fc': '✓', '\uf076': '◆', '\uf0a8': '◆', '\uf06f': '○', o: '○', '\uf0ab': '★', '\uf02d': '–' });
 /** VML's named colours a watermark may use. */
-const VML_COLOURS: Record<string, string> = { silver: '#c0c0c0', gray: '#808080', grey: '#808080', black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', green: '#008000', yellow: '#ffff00', navy: '#000080', maroon: '#800000', teal: '#008080', purple: '#800080', olive: '#808000', lime: '#00ff00', aqua: '#00ffff', fuchsia: '#ff00ff' };
-const JUSTIFY: Record<string, Justify> = { left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' };
+const VML_COLOURS: Record<string, string> = lookup({ silver: '#c0c0c0', gray: '#808080', grey: '#808080', black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', green: '#008000', yellow: '#ffff00', navy: '#000080', maroon: '#800000', teal: '#008080', purple: '#800080', olive: '#808000', lime: '#00ff00', aqua: '#00ffff', fuchsia: '#ff00ff' });
+const JUSTIFY: Record<string, Justify> = lookup({ left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' });
 /** VML (Word 2003's drawings, and the fallback Word writes for its newer shapes): the elements that draw something. */
 const VML_NS = 'urn:schemas-microsoft-com:vml';
 const VML_SHAPES = new Set(['shape', 'rect', 'roundrect', 'oval', 'line', 'polyline', 'arc', 'curve', 'image']);
 /** Word's building blocks kept in the file (Quick Parts: its glossary document), and the people who wrote its comments. */
 const GLOSSARY_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument';
 const PEOPLE_REL = 'http://schemas.microsoft.com/office/2011/relationships/people';
-const EXT_MIME: Record<string, string> = { wmf: 'image/x-wmf', emf: 'image/x-emf', tif: 'image/tiff', tiff: 'image/tiff' };
+const EXT_MIME: Record<string, string> = lookup({ wmf: 'image/x-wmf', emf: 'image/x-emf', tif: 'image/tiff', tiff: 'image/tiff' });
 
 const WARN = {
   links: 'Links were kept as plain text.',
   cellMarks: 'Index entries and marked citations inside table cells were left out.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
+  cmtMoved: 'Comments on an empty paragraph were kept on the text next to it.',
+  cmtLost: 'Comments on empty paragraphs in a file with no text were left out.',
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
@@ -167,10 +175,10 @@ type Pos = 'base' | 'sub' | 'sup';
  * e after u (effect, 17.3.2.4 bdr), f after shd (fitText), g after vertAlign (rtl, cs, 17.3.2.12
  * em), h after lang (eastAsianLayout, specVanish). The legacy shadow is also shown as a shadow.
  */
-const KEPT_RPR: Record<string, string> = {
+const KEPT_RPR: Record<string, string> = lookup({
   outline: 'a', shadow: 'a', emboss: 'a', imprint: 'a', snapToGrid: 'b', webHidden: 'c', w: 'd', effect: 'e', bdr: 'e',
   fitText: 'f', rtl: 'g', cs: 'g', em: 'g', eastAsianLayout: 'h', specVanish: 'h',
-};
+});
 
 /**
  * Paragraph properties not read here, by their place in w:pPr (CT_PPrBase, ECMA-376 part 1,
@@ -179,10 +187,10 @@ const KEPT_RPR: Record<string, string> = {
  * (mirrorIndents, suppressOverlap), e after jc (textDirection, textAlignment, textboxTightWrap,
  * 17.3.1.20 outlineLvl). The paragraph's own, written back with it (ParaStyle.wpx).
  */
-const KEPT_PPR: Record<string, string> = {
+const KEPT_PPR: Record<string, string> = lookup({
   framePr: 'a', kinsoku: 'c', wordWrap: 'c', overflowPunct: 'c', topLinePunct: 'c', autoSpaceDE: 'c', autoSpaceDN: 'c', bidi: 'c', adjustRightInd: 'c', snapToGrid: 'c',
   mirrorIndents: 'd', suppressOverlap: 'd', textDirection: 'e', textAlignment: 'e', textboxTightWrap: 'e', outlineLvl: 'e',
-};
+});
 
 /** A paragraph's kept properties (ParaStyle.wpx) with more added. */
 function withKept(wpx: string | undefined, more: Record<string, string>): string {
@@ -239,7 +247,7 @@ interface WStyle { id: string; type: string; name: string; basedOn?: string; nex
 /** A list level: its number format and text, its indents, its start value and the level after which it starts again (lvlRestart, 1-based; 0 never). */
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** The number's own bold and italic (w:lvl/w:rPr). */ r?: { bold?: boolean; italic?: boolean } }
 interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
-interface Ctx { base: RProps; pieces: Piece[]; cell: boolean }
+interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number; moved?: boolean }[] }
 interface Field { instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
@@ -331,6 +339,8 @@ class DocxReader {
   /** Word's comments whose range the text being read is in, and those met so far. */
   private cmtOpen = new Set<number>();
   private cmtMet = new Set<number>();
+  /** Word's comments given to some text here so far (a range with no text in it gives none). */
+  private cmtCarried = new Set<number>();
   /** The paragraph being read holds a display equation (Word's equation paragraph): centred here. */
   private displayMath = false;
   private openMarks = new Map<string, string>();
@@ -435,6 +445,8 @@ class DocxReader {
     this.lastHf = hf;
     this.firstHf = hf;
     this.blocks(kids(body));
+    // (comments on a point in empty paragraphs, with no text anywhere to put them on)
+    if (this.cmtNext.length) { this.warn('cmtLost'); this.cmtNext = []; }
     this.trackedOthers(root);
     this.resolveRefs();
     this.joinBibliographies();
@@ -1386,8 +1398,12 @@ class DocxReader {
         case 'tbl': {
           // comments on text in its cells (which keep no comment marks here) go on the whole table
           const met = new Set(this.cmtMet), n = this.out.length;
+          // (points from an empty paragraph before it, waiting for text: the table is that text)
+          const waiting = this.inCell ? [] : this.cmtNext;
+          if (!this.inCell) this.cmtNext = [];
           this.table(el);
-          if (!this.inCell && this.out.length > n) this.cmtOnObject(met, this.out[this.out.length - 1].runs);
+          if (!this.inCell && this.out.length > n) this.cmtOnObject(met, this.out[this.out.length - 1].runs, waiting);
+          else if (!this.inCell) this.cmtNext.unshift(...waiting);
           break;
         }
         case 'sdt': {
@@ -1592,12 +1608,15 @@ class DocxReader {
    * A text box's paragraphs, read as the document's are. `styled` keeps each paragraph's style
    * (a table cell's or text box's); `look` is what the table's style gives a cell's paragraphs.
    */
-  private boxText(content: Element, styled = false, look: CellLook | null = null, cell = false): { runs: TextRun[]; paras: ParaStyle[]; nums: CellNum[] } {
+  private boxText(content: Element, styled = false, look: CellLook | null = null, cell = false): { runs: TextRun[]; paras: ParaStyle[]; nums: CellNum[]; cmtLeft: number[] } {
     // (a stray section break inside doesn't change the page the body after it is measured on)
-    const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW;
+    // (and comments on a point waiting for text stay where they are: in the body, or in here)
+    const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW, next = this.cmtNext;
     this.out = [];
+    this.cmtNext = [];
     this.cellLook = look;
-    try { this.blocks(kids(content)); } finally { this.cellLook = was; }
+    let cmtLeft: number[] = [];
+    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; }
     const got = this.out;
     this.out = out;
     this.breakNext = brk;
@@ -1616,7 +1635,7 @@ class DocxReader {
       nums.push(...(p.cellNums ?? []));
       if (p.num && p.ps.list && !p.ps.cont) { nums.push({ num: p.num, at, idx: i }); p.ps = this.keptListMark(p); }
     });
-    return { runs: rt.normalizeRuns(ownFormulaPos(runs)), nums, paras: got.map((p) => { const q = cleanPara(p.ps); if (!styled) delete q.style; delete q.pageBreak; delete q.section; return q; }) };
+    return { cmtLeft, runs: rt.normalizeRuns(ownFormulaPos(runs)), nums, paras: got.map((p) => { const q = cleanPara(p.ps); if (!styled) delete q.style; delete q.pageBreak; delete q.section; return q; }) };
   }
 
   /** What the style of the table whose cell is being read gives its paragraphs (null outside a cell). */
@@ -1722,7 +1741,9 @@ class DocxReader {
     if (this.capture) this.capture.paras.push([]);
     const inToc = this.fields.some((f) => f.toc) || !!this.capture;
     this.displayMath = false;
+    if (this.cmtNext.length) { ctx.pend = this.cmtNext.map((id) => ({ id, piece: ctx.pieces[0], at: 0, moved: true })); this.cmtNext = []; }
     this.inline(kids(el), ctx);
+    this.cmtSettle(ctx);
     // the contents' own lines (and the paragraph its field ends in): left out
     const sectionBreak = () => { if (sect) this.breakNext = this.sectionAfter(sect); };
     // a page break that ends the paragraph, with only its mark after it: Word (2013 on) keeps the
@@ -1978,6 +1999,7 @@ class DocxReader {
 
   private cmtMark(ctx: Ctx): { cmt?: string } {
     if (ctx.cell || !this.cmtOpen.size) return {};
+    for (const id of this.cmtOpen) this.cmtCarried.add(id);
     return { cmt: cmtString(this.cmtOpen) };
   }
 
@@ -1991,31 +2013,127 @@ class DocxReader {
    * Comments met while reading a table's cells or a note's text, which keep no marks of their own
    * here: put on the table's or the note's character in the text (`runs`, its last object run).
    */
-  private cmtOnObject(before: Set<number>, runs: TextRun[]): void {
-    const inside = [...this.cmtMet].filter((id) => !before.has(id));
+  private cmtOnObject(before: Set<number>, runs: TextRun[], carried: number[] = []): void {
+    const met = [...this.cmtMet].filter((id) => !before.has(id));
+    const inside = [...met, ...carried];
     if (!inside.length) return;
     let i = runs.length - 1;
     while (i >= 0 && runs[i].obj === undefined) i--;
     if (i < 0) return;
     runs[i] = { ...runs[i], cmt: cmtString([...new Set([...cmtIds(runs[i].cmt), ...inside])]) };
-    this.warn('cmtWhole');
+    // (a point inside is an ordinary comment on the whole object now, not a point beside it)
+    for (const id of inside) { this.cmtCarried.add(id); this.cmtSide.delete(id); }
+    if (met.length) this.warn('cmtWhole');
+    if (carried.length) this.warn('cmtMoved');
   }
 
-  /** A comment's mark in the text: one with no range of its own goes on the character before it. */
+  /**
+   * A comment's mark in the text (Word's commentReference). One whose range held no text, Word's
+   * comment on a point, goes on the character before the point; with none before it in the
+   * paragraph's line (at its start, after a line or page break, in an empty paragraph), it waits
+   * for the paragraph's end and goes on the character after it there (cmtSettle).
+   */
   private cmtPoint(el: Element, ctx: Ctx): void {
     const id = Number(this.a(el, 'id'));
-    if (!Number.isInteger(id) || id < 0 || this.cmtMet.has(id)) return;
+    if (!Number.isInteger(id) || id < 0 || this.cmtCarried.has(id)) return;
     this.cmtMet.add(id);
     // (in a table cell: the comment goes on the whole table)
-    if (ctx.cell) return;
+    if (ctx.cell) { this.cmtCarried.add(id); return; }
     const runs = this.piece(ctx).runs;
     const last = runs[runs.length - 1];
-    if (!last?.text) return;
-    // (the last character, whole: an emoji or other character past U+FFFF is two code units)
-    const n = /[\uDC00-\uDFFF]$/.test(last.text) && /[\uD800-\uDBFF]/.test(last.text.charAt(last.text.length - 2)) ? 2 : 1;
-    const keep = last.text.slice(0, -n);
-    const one = { ...last, text: last.text.slice(-n), cmt: cmtString([...cmtIds(last.cmt), id]) };
-    runs.splice(runs.length - 1, 1, ...(keep ? [{ ...last, text: keep }, one] : [one]));
+    // (a reference inside its own range, before the range's text: that text, still to come, takes
+    // it, so nothing before the reference is marked; cmtSettle checks at the paragraph's end)
+    if (!this.cmtOpen.has(id) && last?.text) {
+      this.cmtOn(runs, runs.length - 1, [id], false, ctx);
+      return;
+    }
+    (ctx.pend ??= []).push({ id, piece: this.piece(ctx), at: runs.length });
+  }
+
+  /**
+   * Mark run `i`'s last character (or its first) with comments `ids`, as points after (before) it.
+   * Points still waiting in `ctx` (cmtSettle) after the run split here move along with it.
+   */
+  private cmtOn(runs: TextRun[], i: number, ids: number[], first: boolean, ctx?: Ctx): void {
+    const r = runs[i];
+    // (the character whole: an emoji or other character past U+FFFF is two code units)
+    const t = r.text;
+    const n = first
+      ? (/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(t) ? 2 : 1)
+      : (/[\uDC00-\uDFFF]$/.test(t) && /[\uD800-\uDBFF]/.test(t.charAt(t.length - 2)) ? 2 : 1);
+    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: cmtString([...cmtIds(r.cmt), ...ids]) };
+    const rest = first ? t.slice(n) : t.slice(0, -n);
+    const parts = !rest ? [one] : first ? [one, { ...r, text: rest }] : [{ ...r, text: rest }, one];
+    runs.splice(i, 1, ...parts);
+    if (parts.length > 1) for (const e of ctx?.pend ?? []) if (e.piece.runs === runs && e.at > i) e.at += parts.length - 1;
+    for (const id of ids) { this.cmtCarried.add(id); this.cmtSide.set(id, first ? 'before' : 'after'); }
+    // (hidden text after it is not joined to this run's: the point stays where it is)
+    this.lastHidden = null;
+  }
+
+  /** Word's comments on a point, kept as a point (on which side of their one marked character it is). */
+  private cmtSide = new Map<number, 'before' | 'after'>();
+  /** Comments on a point in an empty paragraph with no text before it in the file: for the next paragraph's first character. */
+  private cmtNext: number[] = [];
+
+  /**
+   * At a paragraph's end: the comments on a point that had no character before them in their line
+   * go on the first character after the point in the paragraph, else the last one before it (in an
+   * earlier line of it), else the last character of the text before (cmtBefore), else the next
+   * paragraph's first. Never dropped while there is text to put them on. Done in one sweep from the
+   * paragraph's end, so many points cost no more than the paragraph's length.
+   */
+  private cmtSettle(ctx: Ctx): void {
+    const pend = ctx.pend ?? [];
+    ctx.pend = undefined;
+    // (marked by its own range's text after all, or a range that goes on into the next paragraph)
+    const live = pend.filter((e) => !this.cmtCarried.has(e.id) && !this.cmtOpen.has(e.id));
+    if (!live.length) return;
+    const where = new Map(ctx.pieces.map((pc, k) => [pc, k]));
+    const todo = live.map((e) => ({ ...e, p: where.get(e.piece) ?? 0 })).sort((a, b) => b.p - a.p || b.at - a.at);
+    // the sweep, from the end: (p, i) is the next run to look at, below it; `next` the nearest text
+    // at or after it. Nothing is marked until the sweep is done, each run once with all its comments.
+    let p = ctx.pieces.length - 1, i = p >= 0 ? ctx.pieces[p].runs.length : 0;
+    let next: { p: number; i: number; ids: number[] } | null = null;
+    const ahead: { p: number; i: number; ids: number[] }[] = [], back: number[] = [];
+    let moved = false;
+    for (const e of todo) {
+      const at = Math.min(e.at, ctx.pieces[e.p]?.runs.length ?? 0);
+      while (p > e.p || (p === e.p && i > at)) {
+        if (i > 0) { i--; if (ctx.pieces[p].runs[i].text) ahead.push(next = { p, i, ids: [] }); } else { p--; i = p >= 0 ? ctx.pieces[p].runs.length : 0; }
+      }
+      if (next) next.ids.push(e.id); else back.push(e.id);
+      if (e.moved) moved = true;
+    }
+    // no text after these: on the paragraph's last text, else the text before it (an empty paragraph)
+    if (back.length) {
+      let runs: TextRun[] | undefined, j = -1;
+      for (let q = ctx.pieces.length - 1; q >= 0 && j < 0; q--) {
+        runs = ctx.pieces[q].runs;
+        for (j = runs.length - 1; j >= 0 && !runs[j].text; j--);
+      }
+      if (j < 0) { moved = true; runs = this.cmtBefore(); j = runs ? runs.map((r) => !!r.text).lastIndexOf(true) : -1; }
+      if (runs && j >= 0) this.cmtOn(runs, j, back, false);
+      // (no text anywhere before either: for the next paragraph's first character, warned there)
+      else { this.cmtNext.push(...back); moved = false; }
+    }
+    // (from the end, so marking one never moves another; the first character stays where it was)
+    for (const t of ahead) if (t.ids.length) this.cmtOn(ctx.pieces[t.p].runs, t.i, t.ids, true);
+    if (moved) this.warn('cmtMoved');
+  }
+
+  /** Where the last text before this point was, among the paragraphs read (`this.out`), found once. */
+  private cmtLast: { out: OutPara[]; len: number; at: number } | null = null;
+
+  /** The runs of the last paragraph read that has text (an object's character counts), if any. */
+  private cmtBefore(): TextRun[] | undefined {
+    const out = this.out, c = this.cmtLast;
+    const stop = c && c.out === out && c.len <= out.length && (c.at < 0 || out[c.at]?.runs.some((r) => r.text)) ? c.len : 0;
+    let at = -1;
+    for (let k = out.length - 1; k >= stop && at < 0; k--) if (out[k].runs.some((r) => r.text)) at = k;
+    if (at < 0 && stop > 0) at = c!.at;
+    this.cmtLast = { out, len: out.length, at };
+    return at >= 0 ? out[at].runs : undefined;
   }
 
   /**
@@ -2862,10 +2980,12 @@ class DocxReader {
       const grad = gradOf(kid(spPr, 'gradFill'));
       const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
       const float = (box.localName === 'anchor' ? this.floatOf(box, look, shown.w) : null) ?? { wrap: 'topBottom' as const, x: 0, y: 0, ...(box.localName === 'inline' ? { inline: true } : {}) };
-      const { runs, paras } = this.boxText(content, true);
+      const { runs, paras, cmtLeft } = this.boxText(content, true);
       const geo = this.shapeGeo(spPr, name);
       const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
       this.emitObject(ctx, o, r);
+      // (a comment on a point in a text box with no text: on the text box)
+      if (cmtLeft.length && !ctx.cell) this.cmtOnObject(new Set(this.cmtMet), this.piece(ctx).runs, cmtLeft);
       return;
     }
     // a shape with no text in it (Word's Insert > Shapes): one of ours, empty
@@ -2994,7 +3114,7 @@ class DocxReader {
     // a negative side (an inset, which srcRect allows) is read as 0 here: Document pictures and
     // their writers (Word, OpenDocument, Rich Text, PDF) only cut, so an inset would need all of
     // them changed; spreadsheet pictures draw insets (sheet-objects.ts, pictureCrop)
-    const f = (k: string) => Math.max(0, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0);
+    const f = (k: string) => Math.max(0, dmlFraction(sr?.getAttribute(k), 0));
     const crop = sr ? { l: f('l'), t: f('t'), r: f('r'), b: f('b') } : null;
     // turned and flipped (a:xfrm's rot in 60000ths of a degree)
     const xf = kid(kid(pic, 'spPr'), 'xfrm');
@@ -3015,7 +3135,7 @@ class DocxReader {
   private wordLookOf(pic: Element | null, m: DocxModel['drawings'][number]): Omit<WordLook, 'print'> | null {
     if (!pic) return null;
     const sr = kid(pic, 'blipFill', 'srcRect');
-    const f = (k: string) => Math.max(0, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0);
+    const f = (k: string) => Math.max(0, dmlFraction(sr?.getAttribute(k), 0));
     const crop = { l: f('l'), t: f('t'), r: f('r'), b: f('b') };
     const cropped = cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) && (crop.l || crop.t || crop.r || crop.b);
     const got = readPictureFx(kid(pic, 'blipFill', 'blip'), null).fx;
@@ -4116,6 +4236,8 @@ class DocxReader {
       const on = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
       comments = {};
       for (const [id, c] of Object.entries(cm.comments)) if (on.has(Number(id))) comments[Number(id)] = c;
+      // (Word's comments on a point: kept as points, to be saved back as points)
+      for (const [id, side] of this.cmtSide) if (comments[id]) comments[id] = { ...comments[id], point: side };
       if (!Object.keys(comments).length) comments = undefined;
     } else for (let i = 0; i < runs.length; i++) if (runs[i].cmt) { const { cmt: _, ...rest } = runs[i]; runs[i] = rest; }
     // compound numbers linked to SI compounds: each by the bookmark round its own field
@@ -4181,7 +4303,7 @@ class DocxReader {
   }
 }
 
-const BUILT_IN_IDS: Record<string, true> = { Normal: true, Title: true, Caption: true, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, true as const])) };
+const BUILT_IN_IDS: Record<string, true> = lookup({ Normal: true, Title: true, Caption: true, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, true as const])) });
 
 /** A VML shape's size from its style ("width:120pt;height:36.5pt"), in points. */
 function vmlSize(style: string): { w: number; h: number } {

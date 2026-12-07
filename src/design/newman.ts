@@ -298,7 +298,8 @@ export function drawNewman(doc: Doc, m: Measure, d: NewmanData, c: Vec): NewmanP
   for (const p of places) if (p.back) bonds.set(p, drawGroupBond(p));
   out.shapes.push(doc.addShape({ kind: 'oval', x1: c.x - R, y1: c.y - R, x2: c.x + R, y2: c.y + R, color: '#000000', filled: true, fillColor: '#ffffff' }).id);
   for (const p of places) if (!p.back) bonds.set(p, drawGroupBond(p));
-  if (look.dot) out.shapes.push(doc.addShape({ kind: 'oval', x1: c.x - 1.6 * lw, y1: c.y - 1.6 * lw, x2: c.x + 1.6 * lw, y2: c.y + 1.6 * lw, color: '#000000', filled: true, fillColor: '#000000', lineWidth: 0 }).id);
+  const dotR = (look.dotSize ?? 1.6) * lw;
+  if (look.dot) out.shapes.push(doc.addShape({ kind: 'oval', x1: c.x - dotR, y1: c.y - dotR, x2: c.x + dotR, y2: c.y + dotR, color: '#000000', filled: true, fillColor: '#000000', lineWidth: 0 }).id);
   // the rest of a ring through the bond: an arc from one ring bond's end to the other's, bowed away from the middle
   const fTip = places.find((p) => !p.back && p.g.ring !== undefined && !p.box), bTip = places.find((p) => p.back && p.g.ring !== undefined && !p.box);
   if (fTip && bTip) {
@@ -455,8 +456,8 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       const rl = look.ranks[rk[i]];
       const ring = g.ring !== undefined && ringBoth;
       const el = /^[A-Z][a-z]?/.exec(g.label)?.[0] ?? 'C';
-      // a label such as Ac (acetyl) or Pr (propyl) is a group on a carbon, not actinium or praseodymium (review F063)
-      const group = GROUP_LIKE.has(el);
+      // a label such as Ac (acetyl), Pr (propyl) or Ar (aryl) is a group on a carbon, not actinium, praseodymium or argon (review F063)
+      const group = GROUP_LIKE.has(el) || el === 'Ar';
       const plain = ring || (g.label === el && elementNumber(el) !== undefined && !group);
       // the label's bold (its face) and italic (each of its characters marked italic, as a label is
       // drawn in italics; review F437), as a Newman projection writes them

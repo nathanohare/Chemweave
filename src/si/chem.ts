@@ -14,7 +14,7 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES } from '../chem/analysis';
-import { ELECTRON } from '../chem/hrms';
+import { ELECTRON, MAX_ADDUCT_LENGTH } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
 import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
@@ -337,6 +337,8 @@ const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 /** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+•. */
 export function parseAdduct(label: string): Adduct {
   let text = subToPlain(label.trim()).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
+  // (no adduct is this long, as chem/hrms.ts's reader says too: refused before the patterns below read it)
+  if (text.length > MAX_ADDUCT_LENGTH) throw new ChemError(`“${label.trim().slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   const close = text.lastIndexOf(']') + 1;
   text = text.slice(0, close) + superToPlain(text.slice(close));
   const m = ADDUCT.exec(text);
@@ -439,7 +441,9 @@ const PATTERN_MOST_ATOMS = 20_000;
 export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 5, maxPeaks = 6): Peak[] {
   // (a typo such as C2000000 has no real pattern to list, and working one out takes minutes: the caller has the main peak by itself)
   for (const [, n] of info.counts) if (n > PATTERN_MOST_ATOMS) return [];
-  const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel}|${minPercent}|${maxPeaks}`;
+  const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel.trim().replace(/ /g, '')}|${minPercent}|${maxPeaks}`;
+  // (the adduct as parseAdduct reads it, ends trimmed and spaces taken out: one written with many spaces keeps a short
+  // key; one longer than an adduct can be written is refused by parseAdduct, so never kept)
   let got = patterns.get(key);
   if (!got) {
     got = computePattern(info, adductLabel, minPercent, maxPeaks);
