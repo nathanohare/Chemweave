@@ -16,15 +16,22 @@
 // - (S)-bromochlorofluoromethane: F[C@@H](Cl)Br, worked by hand from the OpenSMILES rule above and
 //   the CIP rules (IUPAC 2013, P-92.1: Br > Cl > F > H; seen with the H away, Br, Cl, F run
 //   counterclockwise); RDKit's CIP labeler, a program apart from this one, gives the same S.
-// - the groups of the labels read backwards: Si(OCH3)3 is SiO3C3, nine heavy-atom bonds less the
-//   three C–H: three Si–O and three O–C; Si(OCH2CH3)3 adds three C–C; N(CH(CH3)2)2 is two N–C and
+// - the groups of the labels read backwards: Si(OCH3)3 is SiO3C3H9, six heavy-atom bonds (its nine
+//   C–H bonds are not in the graph): three Si–O and three O–C; Si(OCH2CH3)3 adds three C–C; N(CH(CH3)2)2 is two N–C and
 //   four C–C (IUPAC 2013, P-29.6, isopropyl = propan-2-yl).
 // - the trimethoxysilyl, triethoxysilyl and dimethoxymethyl groups: Si(OCH3)3, Si(OCH2CH3)3 and
 //   CH(OCH3)2, each joined through its Si or C, with the O between it and each alkyl (IUPAC 2013
 //   recommendations, P-68.2 for silyl groups and P-63.2.2 for alkoxy groups).
 
-import { describe, it, expect, beforeAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { createRequire } from 'node:module';
+
+// (the engine as it is, but one answer can be changed: a structure the engine reads without its element counts)
+vi.mock('../src/cli/engine', async (orig) => {
+  const real = await orig<typeof import('../src/cli/engine')>();
+  return { ...real, ask: vi.fn(real.ask) };
+});
+import { ask } from '../src/cli/engine';
 import { Doc } from '../src/model';
 import { bracketsAround } from '../src/objects';
 import { structures, smilesLines, writeDrawing } from '../src/cli/ops';
@@ -88,6 +95,72 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     expect(mol.notes.join('\n')).toMatch(/1 numbered repeat group written as one unit/);
     expect((await writeDrawing({ name: 'Butane', doc: butane('n') }, 'mol')).notes.join('\n')).not.toMatch(/numbered repeat group/);
   }, 30000);
+  it('refuses a count too big to give a formula of whole numbers, rather than C2e+25 or Infinity', async () => {
+    // CH3-[CH2CH2]1000000-CH3 is the n-alkane with 2 + 2 × 1000000 = 2000002 carbons, CnH2n+2
+    expect((await structures(butane('1000000')))[0].formula).toBe('C2000002H4000006');
+    for (const label of ['1000001', '1' + '0'.repeat(25), '9'.repeat(320)]) {
+      const [s] = await structures(butane(label));
+      expect(s.formula, label.slice(0, 8)).toBe('');
+      expect(s.error, label.slice(0, 8)).toMatch(/too many to count/);
+    }
+  }, 30000);
+  it('gives no formula when the engine reads the structure without its element counts, rather than one unit\'s', async () => {
+    const real = vi.mocked(ask).getMockImplementation()!;
+    vi.mocked(ask).mockImplementationOnce(async (m) => {
+      const a = await real(m) as Awaited<ReturnType<typeof ask<'analyze'>>>;
+      return { ...a, results: a.results.map((r) => ({ ...r, props: undefined })) } as never;
+    });
+    const [s] = await structures(butane('5000'));
+    expect(s.formula).toBe('');
+    expect(s.error).toMatch(/element counts/);
+  }, 30000);
+  it('says when a unit counted unit by unit has atoms that can\'t be weighed', async () => {
+    // CH3-[CH2-CH(R)]5000-CH3: R is left out of the numbers, so they are of the core only
+    const doc = butane('5000');
+    doc.edit('r', () => { const c = [...doc.atoms.values()][2]; const r = doc.addAtom(c.x, c.y - 14, 6, { label: 'R' }); doc.addBond(c.id, r.id, 1); });
+    const [s] = await structures(doc);
+    expect(s.note).toMatch(/can't be weighed/);
+  }, 30000);
+  it('gives no formula for a numbered group inside one that is drawn out, rather than a wrong one', async () => {
+    // CH3-[O-[CH2]2]3-CH3 is CH3-O-CH2CH2-O-CH2CH2-O-CH2CH2-CH3: C 1 + 3 × 2 + 1 = 8, H 3 + 3 × 4 + 3 = 18, O 3
+    // (worked by hand). With the outer group drawn out first, the inner one would be weighed once
+    // for all three copies (C6H14O3); with the inner one drawn out first the outer unit is weighed
+    // whole, its two CH2 in it, and the formula is right.
+    const nested = (outerFirst: boolean) => {
+      const doc = new Doc();
+      doc.edit('d', () => {
+        const a = [6, 8, 6, 6].map((z, i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100, z));
+        for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+        // (the outer brackets drawn as one pair round the O and the inner CH2, the inner pair round the CH2)
+        const outer = () => doc.addShape({ kind: 'bracket', bracket: 'square', x1: 318, y1: 119, x2: 318, y2: 74, pair: true, repeat: '3' });
+        const inner = () => { const [l, r] = bracketsAround({ x1: 332, y1: 88, x2: 342, y2: 106 }, 'square'); doc.addShape(l); doc.addShape({ ...r, repeat: '2' }); };
+        if (outerFirst) { outer(); inner(); } else { inner(); outer(); }
+      });
+      return doc;
+    };
+    const [a] = await structures(nested(true));
+    expect(a.formula).toBe('');
+    expect(a.error).toMatch(/inside or overlapping another/);
+    expect((await structures(nested(false)))[0].formula).toBe('C8H18O3');
+  }, 30000);
+  it('multiplies a charged unit\'s charge with it', async () => {
+    // CH3-[CH2-NH2+]5000-CH3: C 1 + 5000 + 1 = 5002, H 3 + 5000 × 4 + 3 = 20006, N 5000, charge +5000 (worked by hand)
+    const doc = butane('5000');
+    doc.edit('n', () => { const n = [...doc.atoms.values()][2]; doc.updateAtom(n.id, { z: 7, charge: 1 }); });
+    const [s] = await structures(doc);
+    expect(s.charge).toBe(5000);
+    expect(s.formula).toMatch(/^C5002H20006N5000\b/);
+    // (and three drawn out: CH3-(CH2NH2+)3-CH3 is C5H18N3, charge +3)
+    const three = butane('3');
+    three.edit('n', () => { const n = [...three.atoms.values()][2]; three.updateAtom(n.id, { z: 7, charge: 1 }); });
+    expect((await structures(three))[0].charge).toBe(3);
+  }, 30000);
+  it('counts only the numbered groups a MOL or SD file holds: none for empty brackets or a structure left out', async () => {
+    const empty = butane('3');
+    // (a second pair of brackets labelled 4 round nothing, far from the structure)
+    empty.edit('e', () => { const [l, r] = bracketsAround({ x1: 500, y1: 84, x2: 525, y2: 108 }, 'square'); empty.addShape(l); empty.addShape({ ...r, repeat: '4' }); });
+    expect((await writeDrawing({ name: 'Octane', doc: empty }, 'mol')).notes.join('\n')).toMatch(/^1 numbered repeat group written/m);
+  }, 30000);
   it('leaves a count of 1 and a polymer\'s n as drawn', async () => {
     for (const label of ['1', 'n']) expect((await structures(butane(label)))[0].formula, label).toBe('C4H10');
   }, 30000);
@@ -140,7 +213,7 @@ describe('H-Dot and H-Dash at a ring fusion in a molfile (chemweavecoordinators 
     const b = doc.bondBetween(atom.id, ring.id)!;
     doc.edit('w', () => doc.updateBond(b.id, { a1: atom.id, a2: ring.id, display: 'wedge' }));
     expect(smilesOf(doc)).toBe(canonical(TRANS_DECALIN));
-    // (a carbon with two bonds marked by hand: nothing written for it)
+    // (a marked carbon with one bond, not three: nothing written for it)
     const me = new Doc();
     me.edit('m', () => { const c = me.addAtom(0, 0); const o = me.addAtom(14, 0); me.addBond(c.id, o.id, 1); me.updateAtom(c.id, { hDot: 'dot' }); });
     expect(toMolfile(me, me.atoms.keys()).molblock).not.toMatch(/^ {2}1 {2}2 {2}1 {2}[16]/m);

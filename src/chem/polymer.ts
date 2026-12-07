@@ -119,6 +119,12 @@ export function repeatLabelPlace(s: Shape, size: number, width: number): Vec {
   return { x, y: low.y + size * 0.31 };
 }
 
+/**
+ * The largest repeat count weighed unit by unit: above it a formula's counts would no longer be
+ * plain whole numbers (2e+25), and no molecule is that long.
+ */
+export const REPEAT_COUNT_MAX = 1_000_000;
+
 /** The most atoms a structure with numbered repeat groups is drawn out to (a bracket labelled 5000 is weighed by counting instead). */
 export const REPEAT_ATOM_CAP = 2000;
 
@@ -241,7 +247,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
 }
 
 /** A repeat group's unit as the chemistry engine weighed it (cut out at its crossing bonds). */
-export interface WeighedUnit { text: string; count: number | null; counts: Record<string, number>; exact: number; mw: number; partial?: boolean }
+export interface WeighedUnit { text: string; count: number | null; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }
 
 /**
  * The unit of each repeat group `expandNumbered` left (a polymer's n, a numbered group that can't
@@ -257,7 +263,7 @@ export async function weighLeftUnits(
   doc: Doc,
   ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]> },
   left: readonly RepeatGroup[],
-  fragments: (molblock: string, cuts: [number, number][]) => Promise<{ atoms: number[]; counts: Record<string, number>; exact: number; mw: number; partial?: boolean }[] | { error: string } | null>,
+  fragments: (molblock: string, cuts: [number, number][]) => Promise<{ atoms: number[]; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }[] | { error: string } | null>,
   stale: () => boolean = () => false,
 ): Promise<(WeighedUnit | null)[] | null> {
   const index = new Map<number, number>();
@@ -271,7 +277,7 @@ export async function weighLeftUnits(
     if (stale()) return null;
     const at = index.get(g.inner[0]);
     const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
-    units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial } : null);
+    units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial, ...(unit.charge ? { charge: unit.charge } : {}) } : null);
   }
   return units;
 }

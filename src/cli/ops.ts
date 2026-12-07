@@ -12,7 +12,7 @@ import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
-import { repeatGroups, expandNumbered, weighLeftUnits } from '../chem/polymer';
+import { repeatGroups, expandNumbered, weighLeftUnits, REPEAT_COUNT_MAX } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
 import { writePdf } from '../io/pdf';
@@ -410,7 +410,8 @@ const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'k
  */
 function numberedNote(docs: Doc[], format: OutFormat): string[] {
   if (format === 'smi' || !CHEMISTRY_ONLY.has(format)) return [];
-  const n = docs.reduce((k, doc) => k + repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1).length, 0);
+  // (a group with no atoms inside, as the CDXML writer leaves it out, is no unit)
+  const n = docs.reduce((k, doc) => k + repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.length).length, 0);
   return n ? [`${n} numbered repeat group${n === 1 ? '' : 's'} written as one unit, without ${n === 1 ? 'its' : 'their'} brackets and number: a ${format} file from here doesn't draw ${n === 1 ? 'it' : 'them'} out; save as cdxml or cdx to keep ${n === 1 ? 'it' : 'them'}`] : [];
 }
 
@@ -418,8 +419,11 @@ function numberedNote(docs: Doc[], format: OutFormat): string[] {
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
-  const w = await writeDrawingAs(figs ? withoutFigureAtoms(d) : d, format, png, o);
-  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : []), ...numberedNote([d.doc], format)];
+  const out = figs ? withoutFigureAtoms(d) : d;
+  const w = await writeDrawingAs(out, format, png, o);
+  // (of the drawings the file holds: an SD file of several structures holds each one's own record)
+  const held = format === 'sdf' && out.each ? out.each.map((e) => e.doc) : [out.doc];
+  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : []), ...numberedNote(held, format)];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 
@@ -555,13 +559,26 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const [r0] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r0 || r0.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r0?.error ?? 'Could not read this structure.' }); continue; }
     if (left.length) {
+      const fail = (why: string) => out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: `This structure has a numbered repeat group ${why}, so its formula, mass and SMILES aren't given.` });
+      // (a count past the cap would give a formula such as C2e+25, or Infinity)
+      const huge = left.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
+      if (huge) { fail(`labelled ${huge.text.trim().length > 12 ? `${huge.text.trim().slice(0, 12)}…` : huge.text.trim()}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`); continue; }
+      // a group left inside a group that was drawn out is in each copy of it, not once: weighing
+      // it once would give the wrong formula (a group drawn out inside one left is weighed with
+      // its copies, so that one is right)
+      const drawn = x ? groups.filter((g) => g.count !== null && g.count !== 1 && !x.left.includes(g) && g.inner.some((id) => ids.has(id))) : [];
+      if (left.some((g) => drawn.some((h) => g.inner.some((id) => h.inner.includes(id)) && !h.inner.every((id) => g.inner.includes(id))))) { fail('inside or overlapping another one that is drawn out'); continue; }
+      // (the engine read the structure but couldn't give its element counts: one unit's numbers would be all there is)
+      if (!r0.props) { fail('and its element counts couldn\'t be worked out'); continue; }
       const units = await weighLeftUnits(doc, { ...ex, moved }, left, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts })).results);
       if (!units || units.some((u) => !u)) {
         out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });
         continue;
       }
       const r = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u)).r;
-      out.push({ smiles: null, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, inchi: null, inchiKey: null, ...base, note: 'Its numbered repeat group is too big to draw out (or has no one way to repeat), so the formula and masses are counted unit by unit and no SMILES or InChI is given.' });
+      // (a unit with an atom the engine can't weigh, such as R, is counted without it, as the Analysis panel's "core only")
+      const core = r.partial ? ' Atoms that can\'t be weighed (such as R) are left out of the numbers.' : '';
+      out.push({ smiles: null, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, inchi: null, inchiKey: null, ...base, note: `Its numbered repeat group is too big to draw out (or has no one way to repeat), so the formula and masses are counted unit by unit and no SMILES or InChI is given.${core}` });
       continue;
     }
     const r = r0;

@@ -658,6 +658,8 @@ export interface RepeatUnit {
   exact: number;
   mw: number;
   partial?: boolean;
+  /** The unit's net charge, when it has one: a group of 3 charged units adds it twice more. */
+  charge?: number;
 }
 
 /**
@@ -669,18 +671,19 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
   if (units.some((u) => u.partial)) r = { ...r, partial: true };
   if (!units.length || r.error || !r.props) return { r };
   let counts = { ...r.props.counts };
-  let exact = r.exact, mw = r.mw;
+  let exact = r.exact, mw = r.mw, charge = r.charge;
   const add = (c: Record<string, number>, k: number) => { for (const [el, n] of Object.entries(c)) counts[el] = (counts[el] ?? 0) + k * n; };
   for (const u of units.filter((x) => x.count !== null)) {
     add(u.counts, u.count! - 1);
     exact += (u.count! - 1) * u.exact;
     mw += (u.count! - 1) * u.mw;
+    charge += (u.count! - 1) * (u.charge ?? 0);
   }
   const letters = units.filter((x) => x.count === null);
   if (!letters.length) {
     counts = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
-    const formula = hillFormula(counts, r.charge);
-    return { r: { ...r, formula, exact, mw, props: { ...r.props, counts } } };
+    const formula = hillFormula(counts, charge);
+    return { r: { ...r, formula, exact, mw, charge, props: { ...r.props, counts } } };
   }
   // a polymer: the end groups, then each unit in brackets with its letter
   for (const u of letters) { add(u.counts, -1); exact -= u.exact; mw -= u.mw; }
