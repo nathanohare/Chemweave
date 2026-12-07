@@ -39,6 +39,8 @@ function viewOf(stored: Json, atoms: CrystalSpec['atoms']): { view: XView; zoom:
   const size = Number(stored.label_size);
   if (Number.isFinite(size) && size >= 4 && size <= 30) v.labelSize = size;
   for (const [k, o] of Object.entries(dict(stored.label_offsets))) {
+    // (a key "__proto__" read from the file would set the object's prototype, not add a label)
+    if (k === '__proto__') continue;
     if (Array.isArray(o) && o.length === 2 && o.every((x) => typeof x === 'number' && Number.isFinite(x))) v.labelOffsets[k] = [o[0], o[1]];
   }
   if (Array.isArray(stored.hidden_molecules)) v.hiddenMolecules = stored.hidden_molecules.filter((x): x is number => typeof x === 'number');

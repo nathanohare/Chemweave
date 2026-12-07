@@ -1506,6 +1506,7 @@ export function drawnPieces(c: Pick<Contents, 'atoms' | 'bonds'>): Contents['ato
     return r;
   };
   for (const b of c.bonds) if (up.has(b.a1) && up.has(b.a2)) up.set(root(b.a1), root(b.a2));
+  for (const a of c.atoms) if (a.multi) for (const m of a.multi) if (up.has(m)) up.set(root(a.id), root(m));
   const pieces = new Map<number, Contents['atoms']>();
   for (const a of c.atoms) {
     const r = root(a.id);

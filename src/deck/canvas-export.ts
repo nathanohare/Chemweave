@@ -11,7 +11,8 @@
 import { Doc, type Contents, type TableData, type TextRun } from '../model';
 import { plainText } from '../richtext';
 import type { Selection } from '../editor/editor';
-import { units, POINTS } from '../editor/arrange';
+import { units } from '../editor/arrange';
+import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
 import { frameFields, layoutFrames, slideBackground, slideColours, textStyles, hasLayout, type LayoutId, type Master, type SlideSize } from './deck';
 import { backgroundColour, type Background } from './background';
@@ -104,7 +105,7 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[]): void {
   }
   // what lies wholly outside the window (a structure partly in it stays whole)
   const all: Selection = { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(d.captions.keys()), arrows: new Set(d.arrows.keys()), shapes: new Set(d.shapes.keys()) };
-  for (const u of units(d, all, POINTS)) {
+  for (const u of units(d, all, plainMeasure(d))) {
     if (intersects(u.box, view)) continue;
     for (const id of u.shapes) if (d.shapes.has(id)) d.removeShape(id);
     for (const id of u.arrows) if (d.arrows.has(id)) d.removeArrow(id);

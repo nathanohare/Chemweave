@@ -257,7 +257,7 @@ export function presetPath(kind: PathKind, size: { w: number; h: number }): stri
 
 /** A path's points, as fractions of the slide: its corners, and points along its curves. */
 export function pathPoints(path: string): { x: number; y: number }[] {
-  const tok = path.replace(/([MLCZEmlcze])/g, ' $1 ').trim().split(/[\s,]+/).filter(Boolean);
+  const tok = path.match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z]/g) ?? [];
   const out: { x: number; y: number }[] = [];
   let cur = { x: 0, y: 0 }, start = { x: 0, y: 0 }, cmd = '', i = 0;
   const num = () => Number(tok[i++]);
@@ -331,7 +331,7 @@ export function expandParas(anims: Anim[], paras: (captionId: number) => string[
     if (!texts) return [a];
     const full = texts.map((t, k) => (t.trim() ? k : -1)).filter((k) => k >= 0);
     if (!full.length) return [a];
-    return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, ...(j ? { delay: 0 } : {}) }));
+    return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}) }));
   });
 }
 
@@ -874,6 +874,8 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
       trigger = t;
     }
     const start = out.length;
+    // the paragraphs the last by-paragraph animation already takes in (PowerPoint lists them first to last, or last to first for Reverse Order)
+    let paras = new Set<number>();
     for (const click of kidsOf(kid(seq, 'childTnLst'), 'par')) {
       const clickTn = kid(click, 'cTn');
       for (const group of kidsOf(kid(clickTn, 'childTnLst'), 'par')) {
@@ -894,24 +896,35 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
           const node = tn.getAttribute('nodeType');
           const startOf: Anim['start'] = node === 'withEffect' ? 'with' : node === 'afterEffect' ? 'after' : 'click';
           const prev = out.length > start ? out[out.length - 1] : undefined;
-          // the next paragraph of text played a paragraph at a time: part of the one before
-          if (para !== undefined && prev?.byPara && prev.target.kind === 'caption' && prev.target.id === target.id && prev.start === startOf) continue;
+          // the next paragraph of text played a paragraph at a time: part of the one before when it has the same class and
+          // effect and is a paragraph that one does not take in yet (in either order; a paragraph met again starts a new one)
+          const sameByPara = (effKind: Effect, exit = false) =>
+            para !== undefined && !paras.has(para) &&
+            prev?.byPara && prev.target.kind === 'caption' && prev.target.id === target.id &&
+            prev.start === startOf && prev.effect === effKind && !!prev.exit === exit;
           const extra: Partial<Anim> = { ...(para !== undefined ? { byPara: true } : {}), ...(trigger ? { trigger: { ...trigger } } : {}) };
           if (cls === 'path') {
+            if (sameByPara('path')) { paras.add(para!); continue; }
             const motion = tn.getElementsByTagNameNS(P, 'animMotion')[0];
             const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur'))).filter((d) => Number.isFinite(d) && d > 1);
             if (prev && node === 'withEffect' && prev.effect === 'path' && prev.target.kind === target.kind && prev.target.id === target.id) continue;
             out.push({ target, effect: 'path', path: motion?.getAttribute('path') ?? 'M 0 0 E', pathKind: 'custom', start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra });
+            paras = new Set(para !== undefined ? [para] : []);
             continue;
           }
           if (cls === 'emph') {
-            const e = readEmphasis(tn, preset, warn);
+            const warns: string[] = [];
+            const e = readEmphasis(tn, preset, (s) => warns.push(s));
+            if (sameByPara(e.effect)) { paras.add(para!); continue; }
+            for (const w of warns) warn(w);
             const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (c.getAttribute('autoRev') === '1' ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
             if (prev && node === 'withEffect' && prev.target.kind === target.kind && prev.target.id === target.id && prev.effect === e.effect) continue;
             out.push({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra });
+            paras = new Set(para !== undefined ? [para] : []);
             continue;
           }
           const effect: Effect = preset === 1 ? 'appear' : preset === 2 ? 'fly' : preset === 22 ? 'wipe' : preset === 10 ? 'fade' : 'fade';
+          if (sameByPara(effect, cls === 'exit')) { paras.add(para!); continue; }
           if (![1, 2, 10, 22].includes(preset)) warn('Animations other than Appear, Fade, Wipe and Fly were imported as Fade.');
           // how long: the first behaviour that takes time
           const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur'))).filter((d) => Number.isFinite(d) && d > 1);
@@ -923,6 +936,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             ...(effect === 'wipe' || effect === 'fly' ? { from: SUBTYPE_SIDE[sub] ?? 'bottom' } : {}),
             start: startOf, dur: effect === 'appear' ? 0 : (durs[0] ?? 500) / 1000, delay: delayOf(tn), ...extra,
           });
+          paras = new Set(para !== undefined ? [para] : []);
         }
       }
     }
@@ -977,8 +991,11 @@ export function readMediaTiming(sld: Element): Map<number, Partial<Media>> {
     const spid = spidIn(node);
     if (!Number.isFinite(spid)) continue;
     const m = got(spid);
-    const vol = node.getAttribute('vol');
-    if (vol !== null && Number(vol) !== 80000) m.vol = Math.max(0, Math.min(1, Number(vol) / 100000));
+    const vol = node.getAttribute('vol')?.trim() ?? null;
+    if (vol) {
+      const v = vol.endsWith('%') ? Number(vol.slice(0, -1)) / 100 : Number(vol) / 100000;
+      if (Number.isFinite(v) && v !== 0.8) m.vol = Math.max(0, Math.min(1, v));
+    }
     if (/^(1|true)$/.test(node.getAttribute('mute') ?? '')) m.mute = true;
     if (Number(node.getAttribute('numSld') ?? 1) > 1) m.across = true;
     if (/^(0|false)$/.test(node.getAttribute('showWhenStopped') ?? '')) m.hide = true;

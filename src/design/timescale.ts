@@ -168,7 +168,7 @@ export function axisMarks(axis: TimeAxis, most: number): { at: number; text: str
     let every = 1;
     for (let mag = 1; (hi - lo) / every > room; mag *= 10) every = [1, 2, 5, 10].map((k) => k * mag).find((k) => (hi - lo) / k <= room) ?? 10 * mag;
     const out: { at: number; text: string }[] = [];
-    for (let n = Math.ceil(lo / every) * every; n < hi && out.length <= room; n += every) out.push({ at: n, text: axis.stepWord ? `${axis.stepWord} ${n}` : String(n) });
+    for (let n = Math.ceil(axis.lo / every) * every; n < axis.hi && out.length <= room; n += every) out.push({ at: n, text: axis.stepWord ? `${axis.stepWord} ${n}` : String(n) });
     return out;
   }
   // the finest of days, weeks, months, quarters and years that fits; years then thinned to round numbers

@@ -679,6 +679,7 @@ export function mathSvg(b: MathBox, family: string, color = '#000'): string {
   const w = Math.max(1, b.w), h = Math.max(1, b.ascent + b.descent), y0 = b.ascent;
   const col = esc(color);
   const n = (v: number) => +v.toFixed(2);
+  const col = esc(color);
   const out: string[] = [];
   for (const it of b.items) {
     if (it.k === 'text') {
