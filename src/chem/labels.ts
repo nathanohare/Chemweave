@@ -187,6 +187,8 @@ function putNicknames(more: Record<string, string>, fromFile: boolean): { added:
       if (!sameNicknameSmiles(NICKNAMES[name], smi)) kept.push(name);
       continue;
     }
+    // (the same name, group and source again, as a file gives on every atom that carries it: nothing changes)
+    if (NICKNAMES[name] === smi && FROM_FILE.has(name) === fromFile) continue;
     if (fromFile) FROM_FILE.add(name); else FROM_FILE.delete(name);
     NICKNAMES[name] = smi;
     nickCache.delete(name);
