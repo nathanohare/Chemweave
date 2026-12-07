@@ -1,0 +1,1 @@
+Fixed: Spreadsheet: DUPLICATE no longer shows an out-of-date answer when it looks in cells filled by INDIRECT or OFFSET (including a data table's results read that way) that change after it first looked.

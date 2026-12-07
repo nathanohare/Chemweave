@@ -3153,10 +3153,17 @@ export class Workbook {
         const n = g.nodes[i];
         const before = n.s.values.get(n.key);
         const beforeFailure = n.s.chemistryFailures.get(n.key);
+        const spilled = spillState(n.s, n.key);
         this.evaluateNode(n);
         const after = n.s.values.get(n.key);
-        if (!(before === after || (isError(before) && isError(after) && before.code === after.code))) changed = true;
-        if (beforeFailure !== n.s.chemistryFailures.get(n.key)) changed = true;
+        const differs = !(before === after || (isError(before) && isError(after) && before.code === after.code))
+          || beforeFailure !== n.s.chemistryFailures.get(n.key);
+        if (differs) changed = true;
+        // the molecules (DUPLICATE) and running totals kept for blocks may hold the cell's old value
+        // (or, for an array, old values in the cells it spills into, though its own cell is the same)
+        else if (!spilled && !spillState(n.s, n.key)) continue;
+        this.identityCache.clear();
+        this.forgetRunningSums();
       }
       if (!changed) break;
     }
