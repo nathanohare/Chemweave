@@ -154,13 +154,54 @@ function atomRanks(doc: Doc, atoms: Set<number>): Map<number, string> {
 }
 
 /**
+ * How far apart the atoms of a structure are: for each atom, the sum of its distances in bonds to
+ * the others and how many it can't reach, taken together without ids. The ranks of atomRanks
+ * can't tell apart some structures in which every atom looks alike from close by, such as two
+ * cyclopropanes and a cyclohexane, decalin and bicyclopentyl, or a methyl moved along a chain
+ * further than RANK_ROUNDS bonds from anything else; the distances can (#605). One walk from
+ * each atom, so a chain of 2000 atoms takes a few milliseconds.
+ */
+function distanceSig(doc: Doc, atoms: Set<number>): string {
+  const ids: number[] = [];
+  const tok: string[] = [];
+  for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) { ids.push(id); tok.push(t); } }
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const nbrs: number[][] = ids.map((id) => {
+    const out: number[] = [];
+    for (const bid of doc.adj.get(id) ?? []) {
+      const bd = doc.bonds.get(bid);
+      const j = bd && index.get(bd.a1 === id ? bd.a2 : bd.a1);
+      if (j !== undefined) out.push(j);
+    }
+    return out;
+  });
+  const n = ids.length;
+  const dist = new Int32Array(n);
+  const queue = new Int32Array(n);
+  const each: string[] = [];
+  for (let s = 0; s < n; s++) {
+    dist.fill(-1);
+    dist[s] = 0;
+    let head = 0, tail = 0, sum = 0;
+    queue[tail++] = s;
+    while (head < tail) {
+      const u = queue[head++];
+      for (const v of nbrs[u]) if (dist[v] < 0) { dist[v] = dist[u] + 1; sum += dist[v]; queue[tail++] = v; }
+    }
+    each.push(`${tok[s]}:${sum}:${n - tail}`);
+  }
+  return hashText(each.sort().join('|'));
+}
+
+/**
  * A structure as written now (its atoms and how they are bonded), to tell when its descriptors
  * need working out again. It leaves out atom numbers and positions, so it is the same for the
  * same structure read back from a file, and is saved with the descriptors. Atoms are told apart
- * by where they sit in the structure (atomRanks), so regioisomers (o- and m-xylene) differ.
+ * by where they sit in the structure (atomRanks) and how far apart they are (distanceSig), so
+ * regioisomers (o- and m-xylene) differ, and so do two cyclopropanes and a cyclohexane.
  */
-export function structureSig(doc: Doc, atoms: Set<number>, more: readonly string[] = []): string {
-  return sigOf(doc, atoms, atomRanks(doc, atoms), more);
+export function structureSig(doc: Doc, atoms: Set<number>, more: readonly string[] = [], withDistances = true): string {
+  return sigOf(doc, atoms, atomRanks(doc, atoms), withDistances ? [...more, `dist:${distanceSig(doc, atoms)}`] : more);
 }
 
 function sigOf(doc: Doc, atoms: Set<number>, rank: Map<number, string>, more: readonly string[]): string {
@@ -317,11 +358,11 @@ export function showsName(a: Pick<Attachment, 'show'>): boolean {
  * bracket round its atoms (a count changed from 3 to 4) and which atoms it holds. Ids are left
  * out, as in structureSig. `legacy` works it out the older way (legacyStructureSig).
  */
-export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false): string {
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false, withDistances = !legacy): string {
   const w = weighInputs(doc, atoms, m, groups);
   const more: string[] = [];
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
-  const sig = legacy ? (ids: Set<number>, x: readonly string[] = []) => legacyStructureSig(doc, ids, x) : (ids: Set<number>, x: readonly string[] = []) => structureSig(doc, ids, x);
+  const sig = legacy ? (ids: Set<number>, x: readonly string[] = []) => legacyStructureSig(doc, ids, x) : (ids: Set<number>, x: readonly string[] = []) => structureSig(doc, ids, x, withDistances);
   if (ionAtoms.length) more.push(`ions:${sig(new Set(ionAtoms))}`);
   for (const c of w.ions) more.push(`ion:${chemText(c.runs)}`);
   // (which atoms a bracket holds, by where they sit, so moving a bracket to other atoms counts)
@@ -339,6 +380,8 @@ export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?
   }
   // (a name says the configuration too, so it is worked out again when a wedge or a geometry changes)
   if (withStereo) more.push(`stereo:${stereoSig(doc, atoms)}`);
+  // (and how far apart its atoms are, which the ranks can miss)
+  if (withDistances) more.push(`dist:${distanceSig(doc, atoms)}`);
   if (legacy) return legacyStructureSig(doc, atoms, more);
   return sigOf(doc, atoms, rank!, more);
 }
@@ -355,7 +398,9 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
   const sig = descriptorSig(doc, atoms, m, groups, named);
   if (sig === a.sig) return { sig, current: true };
   // (one saved before it held the stereochemistry, or before atoms were told apart by where they sit)
+  // (or before the distances between atoms were part of it)
   if (a.sig !== undefined && ((named && a.sig === descriptorSig(doc, atoms, m, groups, false))
+    || a.sig === descriptorSig(doc, atoms, m, groups, named, false, false) || (named && a.sig === descriptorSig(doc, atoms, m, groups, false, false, false))
     || a.sig === descriptorSig(doc, atoms, m, groups, named, true) || (named && a.sig === descriptorSig(doc, atoms, m, groups, false, true)))) {
     a.sig = sig;
     return { sig, current: true };
