@@ -291,7 +291,11 @@ async function writeSections(project: SiProject, plan: ImportPlan, result: Apply
     made.set(s.key, section);
     result.sections.push(section.id);
     if (kind === 'data') data.push([section, s]);
-    else await project.writeSectionText(section, await resolve(project, section, s, result, figureFor, citer));
+    else {
+      await project.writeSectionText(section, await resolve(project, section, s, result, figureFor, citer));
+      // (the captions read with the text kept by its figures and tables, as Chemweave keeps them: object-captions.ts)
+      await project.liftSectionCaptions(section);
+    }
   }
   return data;
 }

@@ -247,7 +247,7 @@ Text files, GP sentences and the values filled into them, NMR report texts, tabl
 | `# Heading`, `## Heading` | headings, at the start of a line |
 | `@{c-5e6f7a8b}` | a compound's printed ID; also `@{t-…}`, `@{f-…}`, `@{k-…}` for a table's, figure's or scheme's label (a scheme page prints `??` unless its **Label and caption** is on) |
 | `@cite{r-1a2b3c4d,r-5e6f7a8b}` | citations |
-| `!table{t-…} Caption` / `!figure{f-…} Caption` | puts a table or figure there (a line of its own) |
+| `!table{t-…} Caption` / `!figure{f-…} Caption` | puts a table or figure there (a line of its own). Chemweave moves the caption into the table's file or the figure's entry (`"caption"`) when the project opens, so writing it on the line is fine |
 | `!align{center} text` | alignment (`left`, `center`, `right`, `justify`) |
 
 - Escape a literal `*`, `\`, `^{`, `_{`, a `}` inside a super- or subscript, or a `#` at the start of a line with `\`. Write `(R\*)` and `L\*`. A single `_` is fine; two in a row start underlining, so a file name with `__` needs `\_\_`, and a blank left as "\_\_\_\_" in a draft becomes a [MISSING] marker.

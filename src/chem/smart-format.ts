@@ -29,8 +29,8 @@ export interface SmartFormat {
 }
 
 const NUMS = ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap'] as const;
-/** Sizes that can't be nothing (text of size 0, a line no width), unlike a gap. */
-export const NONZERO_FORMAT = new Set<keyof SmartFormat>(['speciesSize', 'textSize', 'arrowWidth']);
+/** Sizes that can't be nothing (text of size 0, a line no width, an arrow or its head no length), unlike a gap. */
+export const NONZERO_FORMAT = new Set<keyof SmartFormat>(['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength']);
 const HEADS = new Set(['solid', 'hollow', 'angle']);
 
 /** A scheme format from a file: only what makes sense, or undefined when nothing is set. */
