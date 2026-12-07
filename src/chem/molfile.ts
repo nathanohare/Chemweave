@@ -459,11 +459,24 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (every bond of the atom, not only those in the ring: a fusion carbon with a double or 1½ bond
     // out to a fused ring can't take the charge, as indenyl's C3a and C7a can't)
     const all = (m: number) => (doc.adj.get(m) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
-    const plain = (m: number) => all(m).every((b) => b.order !== 2 && (b.order !== 1.5 || members.has(b.a1 === m ? b.a2 : b.a1)));
     const ends = c.multi.filter((m) => inner(m).length === 1);
+    // (an open chain, an allyl or a benzyl's η³ end in a ring, is read by its own bonds only, as before)
+    const plain = (m: number) => ends.length
+      ? inner(m).every((b) => b.order !== 2)
+      : all(m).every((b) => b.order !== 2 && (b.order !== 1.5 || members.has(b.a1 === m ? b.a2 : b.a1)));
+    // A ring with an atom that brings its own lone pair (the O of furan, the S of thiophene, an N
+    // with three bonds or a label, as in N-methylpyrrole or NH) is a neutral six-electron ring on the metal,
+    // not an anion: it is left as drawn. (A two-bonded N or P with no H, the pyrrolyl of
+    // azaferrocene, is part of an anion.)
+    const lonePair = (m: number) => {
+      const x = doc.atoms.get(m)!;
+      if ([8, 16, 34, 52].includes(x.z)) return true;
+      return (x.z === 7 || x.z === 15) && (!!x.label || all(m).length >= 3);
+    };
+    if (!ends.length && c.multi.some(lonePair)) continue;
     // the anion: the carbon with no double bond (an end of an allyl, the CH of a Kekulé Cp)
     // (a carbon: a ring N listed first, as in azaferrocene's pyrrolyl, is passed over, not the ring)
-    const carbon = (m: number) => { const x = doc.atoms.get(m)!; return x.z === 6 && !x.label && !x.charge && !charged.has(m) && !hapticValence.has(m); };
+    const carbon = (m: number) => doc.atoms.get(m)!.z === 6;
     const anion = (ends.length ? ends : c.multi).find((m) => plain(m) && carbon(m));
     const at = anion !== undefined ? doc.atoms.get(anion)! : null;
     if (!at || at.z !== 6 || at.label || at.charge || charged.has(anion!) || hapticValence.has(anion!)) continue;

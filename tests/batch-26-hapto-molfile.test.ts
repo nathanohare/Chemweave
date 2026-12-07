@@ -3,7 +3,8 @@
 // Indenyl is C9H7 (the anion of indene, C9H8) and cyclopentadienyl C5H5, so the complex is
 // C14H12Fe (Elschenbroich, Organometallics, 3rd ed., Wiley-VCH 2006, ch. 15: indenyl complexes).
 // Azaferrocene, (η⁵-pyrrolyl)(η⁵-cyclopentadienyl)iron, is C9H9FeN (pyrrolyl C4H4N), from the
-// same chapter.
+// same chapter. (η⁵-Thiophene)Cr(CO)3 and (η⁵-N-methylpyrrole)Cr(CO)3 hold the neutral ring:
+// C4H4S and C5H7N (Elschenbroich, ch. 15). (η³-Benzyl)palladium chloride is C7H7ClPd.
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
@@ -69,6 +70,59 @@ function azaferrocene(): Doc {
   });
   return doc;
 }
+
+/** A circled five-ring with `hetero` (z) at one position bonded η⁵ to Cr, listed from the heteroatom. */
+function heteroOnCr(hetero: number, methyl: boolean): Doc {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  doc.edit('a', () => {
+    const cr = doc.addAtom(0, 0, 24).id;
+    const ring: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const t = (-90 + i * 72) * Math.PI / 180;
+      ring.push(doc.addAtom(Math.cos(t) * L * 0.85, Math.sin(t) * L * 0.34 - 30, i === 0 ? hetero : 6).id);
+    }
+    for (let i = 0; i < 5; i++) doc.addBond(ring[i], ring[(i + 1) % 5], 1.5, 'solid', { circle: true });
+    if (methyl) doc.addBond(ring[0], doc.addAtom(0, -30 - L * 1.3).id, 1);
+    bondHapto(doc, cr, ring);
+  });
+  return doc;
+}
+
+/** (η³-Benzyl)PdCl, the phenyl circled, bonded through CH2, ipso and one ortho carbon in `order`. */
+function benzylPd(order: 'ortho' | 'ch2'): Doc {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  doc.edit('a', () => {
+    const pd = doc.addAtom(0, 0, 46).id;
+    const cl = doc.addAtom(-L, 0, 17).id;
+    doc.addBond(pd, cl, 1);
+    const ring: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const t = (i * 60) * Math.PI / 180;
+      ring.push(doc.addAtom(L * 2 + Math.cos(t) * L, -30 + Math.sin(t) * L).id);
+    }
+    for (let i = 0; i < 6; i++) doc.addBond(ring[i], ring[(i + 1) % 6], 1.5, 'solid', { circle: true });
+    const ch2 = doc.addAtom(L, -30).id;
+    doc.addBond(ch2, ring[3], 1);
+    bondHapto(doc, pd, order === 'ortho' ? [ring[2], ring[3], ch2] : [ch2, ring[3], ring[2]]);
+  });
+  return doc;
+}
+
+describe('η⁵ and η³ ligands that stay as they were', () => {
+  it('keep a neutral thiophene or N-methylpyrrole neutral when the ring is listed from its heteroatom', () => {
+    const s = heteroOnCr(16, false);
+    expect(formulaOf(toMolfile(s, s.atoms.keys()).molblock)).toBe('C4H4CrS');
+    const n = heteroOnCr(7, true);
+    expect(formulaOf(toMolfile(n, n.atoms.keys()).molblock)).toBe('C5H7CrN');
+  });
+
+  it('keep an η³-benzyl listed from its ortho carbon readable', () => {
+    const doc = benzylPd('ortho');
+    expect(formulaOf(toMolfile(doc, doc.atoms.keys()).molblock)).toBe('C7H7ClPd');
+  });
+});
 
 describe('fused η⁵ ligands in molfiles', () => {
   it('give the engine a pyrrolyl anion when the ring is listed from its N', () => {
