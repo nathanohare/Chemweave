@@ -345,7 +345,8 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   for (const { deg, mirror, label } of CLEAN_UP_TURNS) opts.push(turnOption(best, deg, mirror, label));
   // keep only the ones that look different (a cyclohexane ring turned 60° is the same picture)
   const L = bondLength(doc, doc.atoms.get([...f][0]));
-  const looks = opts.map((o) => optionLook(doc, o));
+  const cache: LookCache = { atoms: new Map(), bonds: new Map() };
+  const looks = opts.map((o) => optionLook(doc, o, cache));
   const out: CleanUpOption[] = [];
   const kept: number[] = [];
   opts.forEach((o, i) => {
@@ -412,8 +413,11 @@ function stereoLook(text: string | null, label: StereoLabel | undefined): string
   return label ? [text, label.dx, label.dy, label.size, !!label.italic] : text;
 }
 
+/** Each atom's and bond's look, built once for all of a structure's options. */
+type LookCache = { atoms: Map<string, string>; bonds: Map<string, string> };
+
 /** What an option looks like: its atoms and bond middles about its centre, each with what it is. */
-function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
+function optionLook(doc: Doc, o: CleanUpOption, cache: LookCache): { kind: string; p: Vec }[] {
   const st = doc.style;
   const c = centroid([...o.pos.values()]);
   // (everything drawn on an atom, not only its element: a flip that swaps two labels, charges,
@@ -421,6 +425,10 @@ function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
   // one that swaps two labels' direction, stacking, face, font, size or raised characters, an R/S
   // label as drawn or a charge left to a circled symbol)
   const out = [...o.pos].map(([id, p]) => {
+    // (only an option's H-Dots differ between options: the rest of an atom's look is the same)
+    const key = `${id}|${o.hDot?.get(id) ?? ''}`;
+    const known = cache.atoms.get(key);
+    if (known !== undefined) return { kind: known, p: sub(p, c) };
     const a = doc.atoms.get(id);
     // Match the atom labels drawn by the renderer, including isotopic carbons.
     const drawn = a && !a.attach && !a.multi && (!!a.label || a.z !== 6 || !!a.showCarbon || !!a.isotope);
@@ -430,19 +438,25 @@ function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
       drawn ? [a.just, a.stacked ?? '', !!a.centred, labelBold(st, a), (a.font?.trim() || st.labelFont.trim() || 'Arial').toLowerCase(),
         a.label ? a.labelMarks ?? '' : '', a.s ?? 1, a.supDigits ?? null, !!a.stackedLoose] : 0,
       !!a.charge && !!a.hideCharge, stereoLook(atomStereoText(a, doc.stereo), a.stereoLabel)]) : 'a0';
+    cache.atoms.set(key, kind);
     return { kind, p: sub(p, c) };
   });
   // (and a bond's color, width, second line, highlight and shown E/Z label, besides its order and look)
   for (const [id, d] of o.displays) {
     const b = doc.bonds.get(id)!;
     const p = o.pos.get(b.a1)!, r = o.pos.get(b.a2)!;
+    const key = `${id}|${d}`;
+    const known = cache.bonds.get(key);
+    if (known !== undefined) { out.push({ kind: known, p: sub(mul(add(p, r), 0.5), c) }); continue; }
     const line2 = b.order === 2 ? b.line2 ?? '' : '';
     const wide = d === 'bold' || d === 'hash' || isWedge(d) || line2 === 'bold' || line2 === 'hash' ||
       doc.atoms.get(b.a1)?.attach === 'Wavy' || doc.atoms.get(b.a2)?.attach === 'Wavy';
     const style = JSON.stringify([b.color ?? '', b.s ?? 1, line2, b.order === 1.5 ? [!!b.circle, !!b.plain] : 0,
       wide ? bondWidths(st, b).boldWidth : null, b.highlight ? [b.highlight, fullStyle(b.hl)] : null,
       stereoLook(bondStereoText(b, doc.stereo), b.stereoLabel)]);
-    out.push({ kind: `b${b.order}${d}${style}`, p: sub(mul(add(p, r), 0.5), c) });
+    const kind = `b${b.order}${d}${style}`;
+    cache.bonds.set(key, kind);
+    out.push({ kind, p: sub(mul(add(p, r), 0.5), c) });
   }
   return out;
 }
@@ -1197,8 +1211,8 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
   const crossings = found.length;
   const where = new Map<string, number[]>();
   const cellOf = (p: Vec) => [Math.floor(p.x / reach), Math.floor(p.y / reach)];
-  const tryAtoms = (i: number, j: number) => {
-    const p = pos.get(ids[i])!, q = pos.get(ids[j])!;
+  const tryAtoms = (i: number, j: number, p = pos.get(ids[i])!) => {
+    const q = pos.get(ids[j])!;
     if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) return;
     const near = labelled[ids[i]] && labelled[ids[j]] ? reach : L * 0.8;
     const d = dist(p, q);
@@ -1212,9 +1226,10 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
     if (l) l.push(i); else where.set(k, [i]);
   });
   if (indexable) for (let i = 0; i < ids.length; i++) {
-    const [x, y] = cellOf(pos.get(ids[i])!);
+    const p = pos.get(ids[i])!;
+    const [x, y] = cellOf(p);
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      for (const j of where.get(x + dx + ',' + (y + dy)) ?? []) if (j > i) tryAtoms(i, j);
+      for (const j of where.get(x + dx + ',' + (y + dy)) ?? []) if (j > i) tryAtoms(i, j, p);
     }
   }
   const order = (x: { i: number; j: number }, y: { i: number; j: number }) => x.i - y.i || x.j - y.j;
