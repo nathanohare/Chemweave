@@ -364,8 +364,14 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           const cell = { input: input?.text || undefined, style: fmt ? { ...shown, numFmt: fmt } : shown };
           for (let j = 0; j < (input !== undefined ? cn : Math.min(cn, 256)); j++) (input !== undefined ? full : lookOnly).push({ col: at + j, cell });
         }
+        // (looks alone count against the same budget when the row repeats: coordinators #779)
+        let lookCopies = Math.min(copies, 1000);
+        if (lookOnly.length && lookCopies > 1) {
+          lookCopies = Math.min(lookCopies, Math.max(1, Math.floor(repeatBudget / lookOnly.length)));
+          repeatBudget = Math.max(0, repeatBudget - lookCopies * lookOnly.length);
+        }
         s.loadRepeatedRows(r, copies, full);
-        s.loadRepeatedRows(r, Math.min(copies, 1000), lookOnly);
+        s.loadRepeatedRows(r, lookCopies, lookOnly);
         for (const { cell, at } of read) {
           const cs = Number(tAttr(cell, 'number-columns-spanned') ?? 1), rs = Number(tAttr(cell, 'number-rows-spanned') ?? 1);
           if (cell.localName === 'table-cell' && (cs > 1 || rs > 1)) merges.push({ r1: r, c1: at, r2: r + rs - 1, c2: at + cs - 1 });
@@ -425,7 +431,11 @@ function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text
       return v === null ? { text: textInput(cellText(cell)) } : { text: String(v), numFmt: Math.abs(v) >= 1 ? '[h]:mm:ss' : 'h:mm:ss' };
     }
     case 'boolean': return { text: oAttr(cell, 'boolean-value') === 'true' ? 'TRUE' : 'FALSE' };
-    case 'string': return { text: textInput(cellText(cell)) };
+    case 'string': {
+      // (the text as shown, or the value alone where a writer gives no text:p: coordinators #781)
+      const shown = cellText(cell);
+      return { text: textInput(shown === '' ? oAttr(cell, 'string-value') ?? '' : shown) };
+    }
     default: {
       const text = cellText(cell);
       return text ? { text: textInput(text) } : undefined;

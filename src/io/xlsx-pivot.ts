@@ -163,9 +163,14 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
     const shown = items[fx(f)].map((it, k) => ({ it, k })).filter(({ it }) => !hiddenItems(pt, f).includes(it.text));
     return `<pageField fld="${fx(f)}"${shown.length === 1 && hiddenItems(pt, f).length > 0 ? ` item="${shown[0].k}"` : ''} hier="-1"/>`;
   }).join('')}</pageFields>` : '';
+  // (each value's name its own, as Excel makes them, "Sum of Yield2" for the second: Excel won't take two the same)
+  const usedNames = new Set<string>();
   const dataXml = pt.values.length ? `<dataFields count="${pt.values.length}">${pt.values.map((v) => {
     const show = v.showAs && v.showAs !== 'normal' ? ` showDataAs="${v.showAs}"` : '';
-    return `<dataField name="${xmlAttr(valueCaption(v))}" fld="${fx(v.field)}"${v.fn !== 'sum' ? ` subtotal="${v.fn}"` : ''}${show} baseField="0" baseItem="0"/>`;
+    let name = valueCaption(v);
+    for (let n = 2; usedNames.has(name.toLowerCase()); n++) name = `${valueCaption(v)}${n}`;
+    usedNames.add(name.toLowerCase());
+    return `<dataField name="${xmlAttr(name)}" fld="${fx(v.field)}"${v.fn !== 'sum' ? ` subtotal="${v.fn}"` : ''}${show} baseField="0" baseItem="0"/>`;
   }).join('')}</dataFields>` : '';
   const headRows = rep.headRows;
   const table = `<pivotTableDefinition xmlns="${MAIN}" name="${xmlAttr(pt.name)}" cacheId="${cacheId}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="Values"` +
@@ -264,9 +269,10 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   const at = { row: Math.max(0, R.r1 - (nf ? nf + 1 : 0)), col: R.c1 };
   const pt: PivotTable = {
     id: newPivotId(), name: t.getAttribute('name') ?? 'PivotTable1', source, at,
-    rows: rowsX.filter((x) => x >= 0).map((x) => names[x]),
-    cols: colsX.filter((x) => x >= 0).map((x) => names[x]),
-    values, filters: pages.map((p) => names[Number(p.getAttribute('fld'))]), hidden,
+    // (a field number past the cache's fields, in a damaged file, is left out)
+    rows: rowsX.filter((x) => x >= 0).map((x) => names[x]).filter((n): n is string => typeof n === 'string'),
+    cols: colsX.filter((x) => x >= 0).map((x) => names[x]).filter((n): n is string => typeof n === 'string'),
+    values, filters: pages.map((p) => names[Number(p.getAttribute('fld'))]).filter((n): n is string => typeof n === 'string'), hidden,
     layout: tabular ? 'tabular' : compact && on(t.getAttribute('compact'), true) ? 'compact' : 'outline',
     subtotals, grandRows: on(t.getAttribute('colGrandTotals'), true), grandCols: on(t.getAttribute('rowGrandTotals'), true),
     last: { r1: at.row, c1: R.c1, r2: R.r2, c2: R.c2 },

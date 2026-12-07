@@ -8,7 +8,8 @@ import { Workbook, Sheet, CellStyle } from '../sheet/workbook';
 import type { Range } from '../sheet/refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../sheet/layout';
 import { formatValue } from '../sheet/numfmt';
-import { isError, readTyped } from '../sheet/values';
+import { isError } from '../sheet/values';
+import { textInput } from './xlsx';
 import { Chart, Series, SeriesData, chartData, refText, isXY } from '../sheet/chart';
 import {
   Dashboard, Tile, AGGREGATE_NAMES, groupSeries, tileMask, kpiValue, resolveSource, shownRows, columnOf, sourceName,
@@ -29,8 +30,8 @@ export function tileBox(d: Dashboard, t: Tile, width = EXCEL_DASH_WIDTH): { x: n
   };
 }
 
-/** Text written so it is never read as a formula or a number. */
-const asText = (s: string) => (/^[=+\-@]/.test(s) || (s.trim() !== '' && Number.isFinite(Number(s))) || isError(readTyped(s).value) ? ` ${s}` : s);
+/** Text written so it is never read as a formula, a number, a date or an error (as typed with an apostrophe first: coordinators #767). */
+const asText = (s: string) => textInput(s);
 
 /** The sheet Excel is given for a dashboard (not part of the workbook: only written out). */
 export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data: Map<number, SeriesData[]> } {

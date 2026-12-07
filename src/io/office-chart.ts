@@ -6,7 +6,7 @@
 import { Package, PackageReader, kids, NS, REL } from './ooxml';
 import { applyColorMods, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
-import { writeXlsx, type XlsxPictures } from './xlsx';
+import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
@@ -50,6 +50,14 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
   return { rid: pkg.relate(from, ex ? REL_CHARTEX : REL_CHART, relative(from, path)), print: chartPrintXml(body, sized.w, sized.h) };
 }
 
+/** A cache's point count: a whole number from 0 to 100000. */
+function pointCount(v: string | null | undefined, pts: Element[]): number {
+  const n = Math.floor(Number(v));
+  // (no count, or a damaged one: as many as the points' own places say)
+  const counted = v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < 100000 ? Math.max(m, i + 1) : m; }, 0);
+  return Math.max(0, Math.min(100000, counted));
+}
+
 /** The numbers and labels a chart part cached beside each of its references. */
 function cachesOf(doc: Document): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
@@ -58,13 +66,14 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
     const f = kids(dim, 'f')[0]?.textContent?.trim();
     const lvl = kids(dim, 'lvl')[0];
     if (!f || !lvl) continue;
-    const n = Number(lvl.getAttribute('ptCount') ?? 0);
-    const values: string[] = Array(Math.max(0, Math.min(100000, n))).fill('');
+    const pts = kids(lvl, 'pt');
+    const values: string[] = Array(pointCount(lvl.getAttribute('ptCount'), pts)).fill('');
     const text = dim.localName === 'strDim';
-    for (const pt of kids(lvl, 'pt')) {
+    for (const pt of pts) {
       const i = Number(pt.getAttribute('idx'));
       const v = pt.textContent ?? '';
-      if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text && v.trim() !== '' && Number.isFinite(Number(v)) ? `'${v}` : v;
+      // (labels stay labels: one that reads as a number or starts with = is not made one)
+      if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text ? textInput(v) : v;
     }
     out.push({ ref: f, values });
   }
@@ -78,13 +87,13 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
       const f = kids(el, 'f')[0]?.textContent?.trim();
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
-      const n = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0);
-      const values: string[] = Array(Math.max(0, Math.min(100000, n))).fill('');
-      for (const pt of kids(cache, 'pt')) {
+      const pts = kids(cache, 'pt');
+      const values: string[] = Array(pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts)).fill('');
+      for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
         const v = kids(pt, 'v')[0]?.textContent ?? '';
-        // labels that read as numbers stay labels
-        if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = tag === 'strRef' && v.trim() !== '' && Number.isFinite(Number(v)) ? `'${v}` : v;
+        // labels stay labels: one that reads as a number or starts with = is not made one
+        if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = tag === 'strRef' ? textInput(v) : v;
       }
       out.push({ ref: f, values });
     }

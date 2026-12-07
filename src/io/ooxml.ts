@@ -138,8 +138,8 @@ export class Package {
     // a default type only for the extensions parts use, as Office writes them (rels and xml always)
     const used = new Set(['rels', 'xml']);
     for (const path of this.parts.keys()) if (!this.types.has(path)) used.add(/\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? '');
-    for (const [ext, type] of this.defaults) if (used.has(ext.toLowerCase())) ct.push(`<Default Extension="${ext}" ContentType="${type}"/>`);
-    for (const [path, type] of this.types) ct.push(`<Override PartName="/${xml(path)}" ContentType="${type}"/>`);
+    for (const [ext, type] of this.defaults) if (used.has(ext.toLowerCase())) ct.push(`<Default Extension="${ext}" ContentType="${xml(type)}"/>`);
+    for (const [path, type] of this.types) ct.push(`<Override PartName="/${xml(path)}" ContentType="${xml(type)}"/>`);
     ct.push('</Types>');
     files['[Content_Types].xml'] = strToU8(ct.join(''));
     for (const [from, list] of this.rels) {
@@ -147,7 +147,7 @@ export class Package {
       const name = from ? `${dir}_rels/${from.slice(dir.length)}.rels` : '_rels/.rels';
       const out = [`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`, `<Relationships xmlns="${NS.rels}">`];
       for (const r of list) {
-        out.push(`<Relationship Id="${r.id}" Type="${r.type}" Target="${xml(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`);
+        out.push(`<Relationship Id="${xml(r.id)}" Type="${xml(r.type)}" Target="${xml(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`);
       }
       out.push('</Relationships>');
       files[name] = strToU8(out.join(''));
