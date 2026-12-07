@@ -34,19 +34,28 @@ export function ringBonds(doc: Doc, ring: number[]): number[] {
   return out;
 }
 
-/** Is this ring drawn with a circle (every bond round it aromatic and circled)? */
+/** Is this ring drawn with a circle (every bond round it a circled 1½ bond)? */
 export function isCircleRing(doc: Doc, ring: number[]): boolean {
   const bs = ringBonds(doc, ring);
-  return bs.length === ring.length && bs.every((id) => circledAromaticBond(doc, doc.bonds.get(id)!));
+  return bs.length === ring.length && bs.every((id) => circledBond(doc.bonds.get(id)!));
 }
 
-function circledAromaticBond(doc: Doc, b: Bond): boolean {
-  return !!b.circle && ringAromatic(doc, b);
+/**
+ * A 1½ bond drawn with a circle. A circle is kept round any ring drawn with one, a metallabenzene's
+ * or a ring with a dative 1½ bond too: unlike the odd-ring rule (ringAromatic), it doesn't ask
+ * whether the ring is counted as aromatic.
+ */
+function circledBond(b: Bond): boolean {
+  return !!b.circle && b.order === 1.5;
 }
 
-/** Find rings through a bond by following their marked aromatic bonds. */
+/**
+ * The rings drawn with a circle through a bond, found along circled 1½ bonds only, so a bond drawn
+ * across the ring doesn't hide the ring. Rings of up to 8 atoms, as Circle Rings and kekulize look
+ * for (the odd-ring rule, Doc.oddAromaticRings, looks for up to 9).
+ */
 export function circledRingsThroughBond(doc: Doc, bondId: number): number[][] {
-  return ringsThroughBond(doc, bondId, 8, (b) => circledAromaticBond(doc, b));
+  return ringsThroughBond(doc, bondId, 8, circledBond);
 }
 
 /**
@@ -196,7 +205,7 @@ export function circleRing(doc: Doc, ring: number[]): void {
  * changed, or −1 when no such pattern exists.
  */
 export function kekulize(doc: Doc, bonds: Iterable<number>): number {
-  const rings = ringsAmong(doc, bonds, 8, (b) => circledAromaticBond(doc, b));
+  const rings = ringsAmong(doc, bonds, 8, circledBond);
   if (!rings.length) return 0;
   // all circled bonds joined to these rings (a fused system has to be done as one)
   const todo = new Set<number>();

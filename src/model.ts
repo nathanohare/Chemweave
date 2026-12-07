@@ -268,13 +268,6 @@ export function isMetalAtom(a: Atom | undefined): boolean {
 }
 
 /**
- * Which ring N (or P) atoms drawn between two aromatic (1½) bonds carry an H, for the aromatic
- * ring system holding `start` (its atoms joined by counted 1½ bonds between non-metals): true for
- * each such N with one (pyrrole's, indole's N1), false for one without (pyridine's, imidazole's
- * N3), from the system's Kekulé structure (systemKekule, which also says how tautomers are
- * settled). A system with no Kekulé structure gives none an H, as before.
- */
-/**
  * Whether a ring atom's label graph is a ring carbon that can take one of the ring's double bonds:
  * an uncharged carbon first, with single bonds in the label and room for one more bond after
  * counting its drawn bonds, the label's own bonds, and its written hydrogens.
@@ -286,6 +279,13 @@ function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
   return !own.some((b) => b.order !== 1) && drawn + own.length + (head.hCount ?? 0) < 4;
 }
 
+/**
+ * Which ring N (or P) atoms drawn between two aromatic (1½) bonds carry an H, for the aromatic
+ * ring system holding `start` (its atoms joined by counted 1½ bonds between non-metals): true for
+ * each such N with one (pyrrole's, indole's N1), false for one without (pyridine's, imidazole's
+ * N3), from the system's Kekulé structure (systemKekule, which also says how tautomers are
+ * settled). A system with no Kekulé structure gives none an H, as before.
+ */
 function ringNH(doc: Doc, start: number): Map<number, boolean> {
   const atoms = [start];
   const seen = new Set(atoms);
@@ -2950,7 +2950,11 @@ export class Doc {
 
   /**
    * The smallest rings through an atom's counted aromatic bonds (up to 9 atoms), keeping the
-   * odd-sized ones. Only counted 1½ bonds between nonmetals can close these rings.
+   * odd-sized ones. Only counted 1½ bonds between nonmetals can close these rings. (Up to 9 for
+   * cyclononatetraenide; Circle Rings, kekulize and circledRingsThroughBond still stop at 8, so a
+   * nine-membered ring is counted here but isn't given a circle: chemweavecoordinators#667. Only
+   * the smallest ring through each bond is looked at, so at an atom shared by three rings one of
+   * them can be missed.)
    */
   oddAromaticRings(atomId: number): number[][] {
     const out: number[][] = [];

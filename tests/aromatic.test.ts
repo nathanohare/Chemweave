@@ -101,6 +101,44 @@ describe('aromatic circles', () => {
     expect(doc.edit('Aromatic Circles', () => kekulize(doc, [edge]))).toBe(1);
   });
 
+  it('keeps the circle of a metallabenzene and of a ring with a dative 1½ bond on screen and in a morph, the metallabenzene in a saved file too', () => {
+    // Osmabenzene, the first metallabenzene, a six-membered ring of five CH and Os (G. P. Elliott,
+    // W. R. Roper and J. M. Waters, J. Chem. Soc., Chem. Commun. 1982, 811). The dative 1½ bond
+    // is a synthetic drawing input: a circle drawn round a ring stays, whatever its bonds count for.
+    for (const kind of ['metal', 'dative']) {
+      const doc = new Doc();
+      const ids = doc.edit('Draw Ring', () => {
+        const ids = ring(doc, kind === 'metal' ? [76, 6, 6, 6, 6, 6] : [6, 6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5, 1.5], 100, 100);
+        if (kind === 'dative') doc.updateBond(doc.bondBetween(ids[0], ids[1])!.id, { display: 'dative' });
+        for (const id of ringBonds(doc, ids)) doc.updateBond(id, { circle: true });
+        return ids;
+      });
+      expect(isCircleRing(doc, ids)).toBe(true);
+      expect(recordPicture(doc)!.items.some((i) => i.kind === 'path' && i.segs.some((s) => s.k === 'C'))).toBe(true);
+      const canvas = document.createElement('canvas');
+      canvas.getContext = () => null;
+      expect(withMeasure(pictureMeasure, () => sceneOf(doc, ids, new Renderer(canvas, canvas))).circles).toHaveLength(1);
+      // (CDXML writes a dative bond as Order="dative", read back as a single bond, so only the
+      // metallabenzene's ring is still all 1½ bonds in the file)
+      if (kind === 'dative') continue;
+      const back = readCdxml(writeCdxml(doc)).doc;
+      expect([...back.bonds.values()].filter((b) => b.circle)).toHaveLength(6);
+    }
+  });
+
+  it('a morph scene with only part of a circled ring has no circle for it', () => {
+    // Benzene, C6H6 (NIST Chemistry WebBook): six CH round one aromatic ring. The scene's circle
+    // names its ring's atoms, so one with an atom left out of the scene can't be drawn.
+    const doc = new Doc();
+    const ids = doc.edit('Draw Ring', () => ring(doc, [6, 6, 6, 6, 6, 6], [2, 1, 2, 1, 2, 1], 100, 100));
+    doc.edit('Aromatic Circles', () => circleRings(doc, []));
+    const canvas = document.createElement('canvas');
+    canvas.getContext = () => null;
+    const scene = (atoms: number[]) => withMeasure(pictureMeasure, () => sceneOf(doc, atoms, new Renderer(canvas, canvas)));
+    expect(scene(ids).circles).toHaveLength(1);
+    expect(scene(ids.slice(0, 4)).circles).toHaveLength(0);
+  });
+
   it('keeps the circle in a saved file', () => {
     const doc = new Doc();
     doc.edit('b', () => ring(doc, [6, 6, 6, 6, 6, 6], [2, 1, 2, 1, 2, 1]));

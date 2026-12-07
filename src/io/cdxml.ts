@@ -24,7 +24,7 @@ import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
-import { ringAromatic, ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
+import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
 import { DEG } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
@@ -1756,7 +1756,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
  */
 export function ringOfCircle(doc: Doc, c: { x: number; y: number }): boolean {
   const L = doc.style.bondLength || 14.4;
-  const aromatic = (b: Bond) => ringAromatic(doc, b);
+  // (any ring of 1½ bonds takes the circle, a metallabenzene's too, as isCircleRing reads it back)
+  const aromatic = (b: Pick<Bond, 'order'>) => b.order === 1.5;
   for (const a of doc.atomsNear(c, 1.6 * L)) {
     for (const bid of doc.adj.get(a.id) ?? []) {
       for (const ring of ringsThroughBond(doc, bid, 8, aromatic)) {

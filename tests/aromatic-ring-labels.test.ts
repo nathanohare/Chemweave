@@ -113,7 +113,10 @@ describe('charged carbons in odd aromatic rings (chemweavecoordinators #662)', (
 
   it('a ring carbon labeled CO or CH2 has no room for a ring double bond: the charged carbon takes one', () => {
     // (cyclopentadienone's enolate-like anion C5H3O⁻ drawn with a CO label: its only Kekulé structure
-    // has C=O outside the ring, the C⁻ in a ring double bond and no H on it)
+    // has C=O outside the ring, the C⁻ in a ring double bond and no H on it. Hand-worked from carbon's
+    // four bonds (OpenStax Chemistry 2e, §7.3, "Lewis Symbols and Structures"): the CO carbon has two
+    // ring bonds and C=O, so no ring double bond; the ring's two double bonds then go C⁻=C and C=C, and
+    // the C⁻ with three bonds and its lone pair has no H. CH2 likewise has two ring bonds and two H.)
     for (const label of ['CO', 'CH2']) {
       const { doc, ids } = ring(5, (k) => (k === 0 ? [6, { charge: -1 }] : k === 1 ? [6, { label }] : [6, {}]));
       expect(hOf(doc, ids[0])).toBe(0);

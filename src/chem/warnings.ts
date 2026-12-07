@@ -250,6 +250,10 @@ export class StructureChecks {
     }
     // A distant bond or donor can change the valence at a ring atom. Follow 1½ bonds
     // from the edited atoms and their neighbors even if an edit has opened the ring.
+    // (The whole system joined by 1½ bonds is looked at again, not only the rings through the
+    // edit: which ring N carries the H is settled for the whole fused system at once, ringNH and
+    // systemKekule, so an edit in one ring of a fused system such as purine can move the NH in the other.
+    // The set grows while it is walked, which a Set's iteration allows; each atom is seen once.)
     for (const id of aromatic) {
       for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
