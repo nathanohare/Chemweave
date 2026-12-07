@@ -17,6 +17,7 @@ import { newId, safeFilename } from './ids';
 import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiProject } from './project';
 import { editorData, findStep, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
+import { CAPTION_KEY, storedCaption } from './object-captions';
 
 export interface TrashEntry {
   /** The entry's folder name (trash/<id>). */
@@ -406,17 +407,19 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
       }
     } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
     const figs = isObj(s.data.figures) ? s.data.figures : (s.data.figures = {});
-    figs[id] = { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}) };
+    figs[id] = { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: str(e.info.caption) } : {}) };
     await p.saveSection(s);
   } else {
     const table = await readTrashedJson(p, join(folder, item));
     table.id = id;
+    // (an older project's caption, on its line in the text when it was deleted: kept with the table now)
+    if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = str(e.info.caption);
     await p.writeTable(s, table);
   }
   await p.folder.removeTrash(folder).catch(() => {});
   if (refill) return `Restored the ${kind} in “${s.name}”.`;
   const align = str(e.info.align);
-  const line = `${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}${mark(id)} ${str(e.info.caption)}`.trimEnd();
+  const line = `${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}${mark(id)}`;
   const body = text.replace(/\n+$/, '');
   await p.writeSectionText(s, (body ? body + '\n' : '') + line);
   return `Restored the ${kind} at the end of “${s.name}”.`;

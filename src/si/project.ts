@@ -25,6 +25,7 @@ import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyj
 import { UNDO_HOLDING, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
+import { CAPTION_KEY, liftCaptions, storedCaption } from './object-captions';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, partText, type FieldDef, type FieldEntry } from './fields';
 import { checkIds, type IdReport } from './compound-ids';
 import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayout } from './spectra';
@@ -1043,6 +1044,64 @@ export class SiProject {
     await this.folder.writeText(join(s.folder, TEXT_CONTENT_FILE), text);
   }
 
+  /**
+   * An older Custom section's captions (on its figure and table lines in the text) moved to the
+   * figures and tables themselves (object-captions.ts); true when something moved. Nothing is
+   * written in a project open read-only, nor for a figure or table that can't be found or read.
+   * Done with the first change to the section's text (in that change's step of Undo), and after an
+   * import: a section only looked at is never written (its page shows the captions as moved).
+   */
+  async liftSectionCaptions(s: SiSection): Promise<boolean> {
+    if (this.readOnly || s.type !== 'text') return false;
+    const text = await this.readSectionText(s);
+    if (!text.includes('!')) return false;
+    const figs = isObj(s.data.figures) ? s.data.figures : {};
+    const tables = new Map<string, Json | null>();
+    // (an id that is not a plain file name, or "__proto__", is taken as missing: its line is left as it is)
+    const plainId = (id: string): boolean => safeFilename(id) === id && id !== '__proto__';
+    for (const q of parseMarkup(text)) if (q.table && plainId(q.table) && !tables.has(q.table)) tables.set(q.table, await this.readTable(s, q.table));
+    const got = liftCaptions(text, (kind, id) => {
+      const block = !plainId(id) ? null : kind === 'figure' ? (Object.hasOwn(figs, id) ? figs[id] : null) : tables.get(id);
+      return !isObj(block) ? 'missing' : storedCaption(block) === null ? 'none' : 'keeps';
+    });
+    if (!got.changed) return false;
+    // (the objects first, then the text: stopped between them, a caption is in both places, never in neither)
+    let figsChanged = false;
+    for (const c of got.captions) {
+      if (c.kind === 'figure') { (figs[c.id] as Json)[CAPTION_KEY] = c.caption; figsChanged = true; continue; }
+      // (the table as read, its decimal marks kept, written back to the file it was read from)
+      const t = tables.get(c.id)!;
+      t[CAPTION_KEY] = c.caption;
+      await this.writeJson(join(s.folder, 'tables', `${c.id}.json`), t);
+    }
+    if (figsChanged) await this.saveSection(s);
+    await this.writeSectionText(s, got.text);
+    return true;
+  }
+
+  /** A figure's or table's caption as it keeps it (null: it is gone, or keeps none). */
+  async objectCaption(s: SiSection, kind: 'figure' | 'table', id: string): Promise<string | null> {
+    if (kind === 'table') return storedCaption(await this.readTable(s, id));
+    const figs = isObj(s.data.figures) ? s.data.figures : {};
+    return Object.hasOwn(figs, id) ? storedCaption(figs[id]) : null;
+  }
+
+  /** A figure's or table's caption changed (the Live Preview's typing). */
+  async setObjectCaption(s: SiSection, kind: 'figure' | 'table', id: string, caption: string): Promise<void> {
+    this.checkWritable();
+    if (kind === 'table') {
+      const t = await this.readTable(s, id);
+      if (!t) throw new SiProjectError('This table is no longer in the project.');
+      t[CAPTION_KEY] = caption;
+      await this.writeJson(join(s.folder, 'tables', `${id}.json`), t);
+      return;
+    }
+    const figs = isObj(s.data.figures) ? s.data.figures : {};
+    if (!Object.hasOwn(figs, id) || !isObj(figs[id])) throw new SiProjectError('This figure is no longer in the project.');
+    (figs[id] as Json)[CAPTION_KEY] = caption;
+    await this.saveSection(s);
+  }
+
   /** A table of a Custom section's text (tables/t-….json), null when it is missing or can't be read. */
   async readTable(s: SiSection, id: string): Promise<Json | null> {
     const got = await this.readJson(join(s.folder, 'tables', `${id}.json`));
@@ -1345,9 +1404,10 @@ export class SiProject {
     const at = lines.findIndex((l) => l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark));
     const line = at >= 0 ? lines[at] : '';
     const align = /^!align\{([^}]*)\}/.exec(line)?.[1] ?? '';
-    const caption = line.replace(/^!align\{[^}]*\}\s*/, '').slice(mark.length).trim();
     const figs = isObj(s.data.figures) ? s.data.figures : {};
     const fig = kind === 'figure' && isObj(figs[id]) ? (figs[id] as Json) : {};
+    // (the caption the figure or table keeps, else an older project's, on its line)
+    const caption = storedCaption(kind === 'figure' ? fig : await this.readTable(s, id)) ?? line.replace(/^!align\{[^}]*\}\s*/, '').slice(mark.length).trim();
     const file = kind === 'figure' ? str(fig.file) : `tables/${safeFilename(id)}.json`;
     if (file && (await this.folder.exists(join(s.folder, file)))) {
       const main = join(s.folder, file);

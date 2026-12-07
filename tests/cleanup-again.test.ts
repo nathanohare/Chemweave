@@ -68,3 +68,42 @@ it('Clean Up leaves an already tidy structure alone, however often it is pressed
   expect(doc.version).toBe(v);
   expect([...doc.atoms.values()].map((a) => [a.x, a.y])).toEqual(at);
 });
+
+it.each([false, true])('applies the same horizontal flip to both structures (repeat: %s)', (repeat) => {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  // Dimethoxymethane (PubChem CID 8020, https://pubchem.ncbi.nlm.nih.gov/compound/8020).
+  const groups = doc.edit('Draw', () => [100, 200].map((x, i) => {
+    const a = doc.addAtom(x - L, 100, 8, { label: 'OMe', ...(i === 1 ? { color: '#FF0000' } : {}) });
+    const b = doc.addAtom(x, 100 - L);
+    const c = doc.addAtom(x + L, 100, 8, { label: 'OMe' });
+    doc.addBond(a.id, b.id);
+    doc.addBond(b.id, c.id);
+    return [a.id, b.id, c.id];
+  }));
+  const ed = editorFor(doc);
+  ed.sel.atoms = new Set(groups.flat());
+  const horizontal = 'Flipped left to right';
+  if (repeat) {
+    const first = ed.cleanUp();
+    if (!first || first === 'kept') throw new Error('Expected Clean Up to adjust the bond angles');
+    let label = first.label;
+    for (let k = 1; k < first.of && label !== horizontal; k++) {
+      const next = ed.cleanUp();
+      if (!next || next === 'kept') throw new Error('Expected another Clean Up choice');
+      label = next.label;
+    }
+    expect(label).toBe(horizontal);
+  } else {
+    const row = ed.cleanUpChoices().options.find(([o]) => o.label === horizontal);
+    expect(row?.map((o) => o.label)).toEqual([horizontal, horizontal]);
+    expect(ed.applyCleanUp(row!)).toBe(true);
+  }
+  for (const [left, , right] of groups) {
+    expect(doc.atoms.get(left)!.x).toBeGreaterThan(doc.atoms.get(right)!.x);
+  }
+  doc.undo();
+  for (const [left, , right] of groups) {
+    expect(doc.atoms.get(left)!.x).toBeLessThan(doc.atoms.get(right)!.x);
+  }
+});

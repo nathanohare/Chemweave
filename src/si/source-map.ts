@@ -12,6 +12,7 @@
 //   f:|general|@text, f:|cover|@text the General Information and the cover page's text
 //   f:|settings|title                the project's title
 //   g:<section id>/<gp id>|text|@text a general procedure's text
+//   s:<section id>|caption|table:<id> a table's (or figure:<id>, a figure's) caption in a Custom section
 //
 // Without a <path> the text is the field's but made by the program (the "calcd for" of HRMS, a
 // sentence's own words): it can't be typed into, and clicking it goes to the field.
@@ -32,6 +33,8 @@ export const sectionSrc = (id: string): string => `s:${id}|content|@text`;
 export const frontSrc = (which: 'general' | 'cover'): string => `f:|${which}|@text`;
 export const TITLE_SRC = 'f:|settings|title';
 export const gpSrc = (sectionId: string, gpId: string): string => `g:${sectionId}/${gpId}|text|@text`;
+/** A figure's or table's caption, kept by it (object-captions.ts). */
+export const captionSrc = (sectionId: string, kind: 'figure' | 'table', id: string): string => `s:${sectionId}|caption|${kind}:${id}`;
 
 export interface ParsedSrc { owner: 'c' | 's' | 'f' | 'g'; id: string; field: string; path: string }
 
@@ -124,6 +127,12 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
   if (s.owner === 's') {
     const sec: SiSection | undefined = p.sections.find((x) => x.id === s.id);
     if (!sec || sec.type !== 'text') return null;
+    if (s.field === 'caption') {
+      const m = /^(figure|table):(.+)$/.exec(s.path);
+      if (!m) return null;
+      const kind = m[1] as 'figure' | 'table', id = m[2];
+      return { read: () => p.objectCaption(sec, kind, id), write: (t) => p.setObjectCaption(sec, kind, id, t) };
+    }
     return { read: () => p.readSectionText(sec), write: (t) => p.writeSectionText(sec, t) };
   }
   if (s.owner === 'f') {

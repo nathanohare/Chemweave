@@ -11,6 +11,8 @@ import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, in
 import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
+import { CAPTION_KEY } from '../si/object-captions';
+import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
 import type { BorderLine, TableData } from '../model';
 import { PaintDrag, cellMargins, resolveTable, strokeOf, type CellBlock, type Edge, type ResolvedTable } from '../document/table-styles';
@@ -31,6 +33,14 @@ export interface SiTableHost extends SiPictureHost {
   stopPainting(): void;
   /** A change to the table's file as one named step of Undo. */
   step(label: string, f: () => Promise<void>): Promise<void>;
+  /** The caption the table keeps (object-captions.ts); without it, its caption is its line in the text (an older project's, not yet moved). */
+  caption?(id: string): string;
+  /** Its caption was typed. */
+  captionChanged?(id: string, caption: string): void;
+  /** Show where the table is in the text (Go To Text). */
+  goToText?(id: string): void;
+  /** The caption's source in the compiled SI (source-map.ts), linking the Caption box to the Live Preview. */
+  captionSrc?(id: string): string;
 }
 
 /** CSS pixels in a point. */
@@ -54,6 +64,7 @@ export class SiTableEditor {
   private grid = el('table', 'si-tgrid');
   private notes: HTMLElement = el('div');
   private noteBox: SiRichBox | null = null;
+  private captionBox: SiRichBox | null = null;
   private labelBox = el('input', 'si-label-input');
   private title = el('span');
   private pics: SiPictures;
@@ -65,7 +76,8 @@ export class SiTableEditor {
     const h = el('h3', 'si-sub');
     h.append(this.title);
     this.title.textContent = title;
-    addInfo(h, 'The table as it prints, with its caption on the line under it in the text. Click a cell to type in it; Shift+click another to select a block. The Table Layout tab on the ribbon adds rows and columns, merges cells and puts pictures in them. Ctrl+V in a cell pastes cells from Excel or Word, or a picture or ChemDraw drawing into the cell.');
+    addInfo(h, `The table as it prints${host.caption ? ', with its label and caption above it' : ', with its caption on the line under it in the text'}. Click a cell to type in it; Shift+click another to select a block. The Table Layout tab on the ribbon adds rows and columns, merges cells and puts pictures in them. Ctrl+V in a cell pastes cells from Excel or Word, or a picture or ChemDraw drawing into the cell.`);
+    if (host.goToText) h.append(goToTextButton('table', () => host.goToText!(id)));
     this.el.append(h);
   }
 
@@ -86,6 +98,7 @@ export class SiTableEditor {
   commit(): Promise<void> {
     for (const b of this.boxes) b.commit();
     this.noteBox?.commit();
+    this.captionBox?.commit();
     // (a label typed and not left yet)
     if (this.t && !this.gone && this.labelBox.value.trim() !== String(this.t.label ?? '')) void this.change(() => { this.t!.label = this.labelBox.value.trim(); }, false);
     return this.pending;
@@ -110,6 +123,7 @@ export class SiTableEditor {
   relabel(): void {
     for (const b of this.boxes) b.relabel();
     this.noteBox?.relabel();
+    this.captionBox?.relabel();
   }
 
   /** The table's label as the compiled SI gives it; `auto`: the numbered one it gets without a typed label (the Label box's placeholder). */
@@ -260,6 +274,18 @@ export class SiTableEditor {
     this.labelBox.addEventListener('change', () => void this.change(() => { this.t!.label = this.labelBox.value.trim(); }, false));
     lab.append('Label', this.labelBox);
     lab.title = 'The table’s label, typed over the automatic one (Table S1, S2…)';
+    const row = el('div', 'si-objrow');
+    row.append(lab);
+    if (this.host.caption && this.host.captionChanged) {
+      const changed = this.host.captionChanged;
+      this.captionBox = new SiRichBox(this.host.caption(this.id), {
+        label: this.host.label,
+        mentionable: this.host.mentionable,
+        changed: (v) => void this.change(() => { this.t![CAPTION_KEY] = v; changed(this.id, v); }, false),
+      }, false, 'Caption of the table');
+      if (this.host.captionSrc) this.captionBox.el.dataset.src = this.host.captionSrc(this.id);
+      row.append(captionPart(this.captionBox, 'table'));
+    }
     const nh = el('div', 'si-sub', 'Footnotes');
     addInfo(nh, 'Printed under the table, one a line. Type a footnote mark as a superscript (Ctrl+Shift+=), as in the cells.');
     this.noteBox = new SiRichBox(footnotesOf(this.t!).join('\n'), {
@@ -269,7 +295,7 @@ export class SiTableEditor {
     }, true, 'a) Isolated yield. b) Determined by ¹H NMR.');
     this.notes = el('div', 'si-tnotes');
     this.notes.append(nh, this.noteBox.el);
-    box.append(lab, this.notes);
+    box.append(row, this.notes);
     return box;
   }
 

@@ -523,11 +523,12 @@ html.touch-ui :is(.info-icon, .info-i)::after { content: ''; position: absolute;
 .toolbox[data-id='main'] > .tb-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .toolbox[data-id='main'].tb-scrolls > .tb-body { scrollbar-gutter: stable; }
 /* its scroll bar: on the left (the window's outer edge), a faint thumb with no track or arrows, a little
-   stronger while the mouse is over the box. rtl only moves the bar; the tools inside stay ltr.
+   stronger while the mouse is over the box. rtl only moves the bar; the tools inside stay ltr, and
+   fill the box (rtl would push them right, leaving an empty strip on the left when the box's title is wider).
    Chromium and WebKit (every Tauri webview) draw it from the ::-webkit-scrollbar rules, which they use only
    while scrollbar-width/-color are unset; other browsers get the standard properties. */
 .toolbox[data-id='main'] > .tb-body { direction: rtl; scrollbar-width: auto; scrollbar-color: auto; }
-.toolbox[data-id='main'] > .tb-body > * { direction: ltr; }
+.toolbox[data-id='main'] > .tb-body > * { direction: ltr; flex: 1 0 auto; }
 @supports not selector(::-webkit-scrollbar) {
   .toolbox[data-id='main'] > .tb-body { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted, currentColor) 35%, transparent) transparent; }
   .toolbox[data-id='main']:hover > .tb-body { scrollbar-color: color-mix(in srgb, var(--muted, currentColor) 70%, transparent) transparent; }
@@ -5724,6 +5725,12 @@ dialog.si-import .ask-buttons { margin: 0; }
 .si-rich .si-h1, .si-rich .si-h2, .si-rich .si-h3 { font-weight: 700; }
 .si-rich .si-h1 { font-size: 1.2em; }
 .si-rich .si-object { color: var(--muted); font-style: italic; }
+.si-rich .si-object-line { font-style: normal; }
+.si-rich .si-object-tag { cursor: grab; white-space: normal; user-select: none; touch-action: none; }
+.si-rich .si-object-line.si-dragging .si-object-tag { opacity: 0.5; }
+.si-rich .si-drop-before { box-shadow: 0 -2px 0 var(--accent); }
+.si-rich .si-drop-after { box-shadow: 0 2px 0 var(--accent); }
+.si-rich .si-object-line.si-found .si-object-tag { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* an SI table's editor (Custom sections): the grid as it prints (rules under the header and the table), label, footnotes */
 .si-table-card { display: flex; flex-direction: column; gap: 4px; }
 .si-label-input { width: 160px; }
@@ -5757,6 +5764,10 @@ dialog.si-import .ask-buttons { margin: 0; }
 .si-gp-user b { display: inline-block; min-width: 3em; }
 .si-gp-label { display: flex; align-items: center; gap: 4px; font-size: var(--fs-sm); color: var(--muted); }
 .si-tbottom { display: flex; flex-direction: column; gap: 4px; }
+.si-objrow { display: flex; align-items: center; gap: 12px; }
+.si-caption-part { flex: 1; min-width: 0; }
+.si-caption-part > .si-rich { flex: 1; min-width: 0; }
+.si-sub > .si-go-text { margin-left: 8px; vertical-align: middle; font-weight: 400; }
 .si-tnotes .si-rich { min-height: 22px; }
 .si-mention, .si-cite { padding: 0 3px; border-radius: 3px; background: var(--accent-soft); color: var(--accent); font-weight: 700; white-space: nowrap; user-select: all; }
 .si-cite { font-weight: 500; }
