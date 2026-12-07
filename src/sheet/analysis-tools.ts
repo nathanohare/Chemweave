@@ -9,7 +9,7 @@
 
 import type { CellStyle } from './workbook';
 import { ERR, Value, isError, maxOf, minOf } from './values';
-import { leastSquares, tTail, tInv, normCdf, normInv, fTail, fCdf, fInvTail } from './stats';
+import { leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
 
 /** A cell of a tool's results: a value, or a formula (moving averages and smoothing). */
 export type OutCell = Value | { f: string };
@@ -575,9 +575,10 @@ export function zTest(a: Group, b: Group, var1: number, var2: number, hypDiff: n
   out.row(5, 0, ['Observations', xa.length, xb.length]);
   out.row(6, 0, ['Hypothesized Mean Difference', hypDiff]);
   out.row(7, 0, ['z', z]);
-  out.row(8, 0, ['P(Z<=z) one-tail', 1 - normCdf(Math.abs(z))]);
+  const p = normTail(Math.abs(z));
+  out.row(8, 0, ['P(Z<=z) one-tail', p]);
   out.row(9, 0, ['z Critical one-tail', -normInv(alpha)]);
-  out.row(10, 0, ['P(Z<=z) two-tail', 2 * (1 - normCdf(Math.abs(z)))]);
+  out.row(10, 0, ['P(Z<=z) two-tail', 2 * p]);
   out.row(11, 0, ['z Critical two-tail', -normInv(alpha / 2)]);
   out.table(2, 11, 0, 2);
   return out.done();

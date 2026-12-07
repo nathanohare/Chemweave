@@ -28,35 +28,37 @@ function exactIndex(v: Vec, x: Value, wild: boolean, fromEnd = false): number {
 }
 
 /**
+ * Bisect directly on `v` (0 .. v.held − 1), skipping values of other kinds without allocating an
+ * index array. Every matching-kind element below the split satisfies `goRight`; every one at or
+ * above does not. Returns the last matching-kind index satisfying `goRight` (when `wantLast`) or
+ * the first not satisfying it (when `!wantLast`), or −1.
+ */
+function binarySearch(v: Vec, x: Value, goRight: (c: number) => boolean, wantLast: boolean): number {
+  const k = kind(x);
+  let lo = 0, hi = v.held, lastLeft = -1, firstRight = -1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    let r = mid;
+    while (r < hi && kind(v.get(r)) !== k) r++;
+    if (r === hi) { hi = mid; continue; }
+    if (goRight(compareValues(v.get(r), x))) { lastLeft = r; lo = r + 1; }
+    else { firstRight = r; hi = mid; }
+  }
+  return wantLast ? lastLeft : firstRight;
+}
+
+/**
  * Searching data sorted ascending (or descending) by halving, as Excel does for an approximate
  * match: the last position whose value is at or below x (at or above, descending). Only values
  * of x's kind take part. −1 when none.
  */
 function sortedIndex(v: Vec, x: Value, descending: boolean): number {
-  const k = kind(x);
-  const idx: number[] = [];
-  for (let i = 0; i < v.held; i++) if (kind(v.get(i)) === k) idx.push(i);
-  let lo = 0, hi = idx.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    const c = compareValues(v.get(idx[mid]), x);
-    if (descending ? c >= 0 : c <= 0) lo = mid + 1; else hi = mid;
-  }
-  return lo > 0 ? idx[lo - 1] : -1;
+  return binarySearch(v, x, (c) => (descending ? c >= 0 : c <= 0), true);
 }
 
 /** The first position, in sorted data, whose value is at or above x (at or below, descending). */
 function sortedIndexAbove(v: Vec, x: Value, descending: boolean): number {
-  const k = kind(x);
-  const idx: number[] = [];
-  for (let i = 0; i < v.held; i++) if (kind(v.get(i)) === k) idx.push(i);
-  let lo = 0, hi = idx.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    const c = compareValues(v.get(idx[mid]), x);
-    if (descending ? c > 0 : c < 0) lo = mid + 1; else hi = mid;
-  }
-  return lo < idx.length ? idx[lo] : -1;
+  return binarySearch(v, x, (c) => (descending ? c > 0 : c < 0), false);
 }
 
 /**
@@ -67,13 +69,12 @@ function xmatch(v: Vec, x: Value, mode: number, search: number): number {
   if (search === 2 || search === -2) {
     const desc = search === -2;
     if (mode === 2) return exactIndex(v, x, true);
-    const below = desc ? sortedIndexAbove(v, x, true) : sortedIndex(v, x, false);
-    const above = desc ? sortedIndex(v, x, true) : sortedIndexAbove(v, x, false);
-    // `below` holds the nearest value at or below x, `above` the nearest at or above it
-    const exact = [below, above].find((i) => i >= 0 && compareValues(v.get(i), x) === 0);
-    if (exact !== undefined) return exact;
-    if (mode === -1) return below;
-    if (mode === 1) return above;
+    if (mode === 0) {
+      const i = desc ? sortedIndexAbove(v, x, true) : sortedIndex(v, x, false);
+      return i >= 0 && compareValues(v.get(i), x) === 0 ? i : -1;
+    }
+    if (mode === -1) return desc ? sortedIndexAbove(v, x, true) : sortedIndex(v, x, false);
+    if (mode === 1) return desc ? sortedIndex(v, x, true) : sortedIndexAbove(v, x, false);
     return -1;
   }
   const fromEnd = search === -1;

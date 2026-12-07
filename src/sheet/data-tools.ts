@@ -806,7 +806,7 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
       const f = o.formats?.[i] ?? 'general';
       if (f === 'skip') return;
       const row = dest.row + (r - R.r1);
-      if (row >= MAX_ROWS || col >= MAX_COLS) { col++; return; }
+      if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return;
       const old = s.cell(row, col);
       const input = f === 'text' ? (p ? `'${p}` : '') : p;
       if (input) s.setCell(row, col, { input, style: f === 'text' ? { ...old?.style, numFmt: '@' } : old?.style, link: old?.link });
@@ -859,6 +859,7 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
     let col = dest.col;
     parts.forEach((_, i) => {
       if ((o.formats?.[i] ?? 'general') === 'skip') return;
+      if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return;
       const c = s.cell(row, col);
       if (!(row === r && col === R.c1) && (c?.input || c?.structure)) n++;
       col++;
@@ -875,19 +876,39 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
  */
 const WORDS = new Set(['no', 'in', 'as', 'be', 'he', 'at', 'am', 'i', 'on', 'of', 'if', 'is', 'so', 'us', 'ok', 'hi', 'ho', 'now', 'sun']);
 
-/** Does this read as a formula: element symbols, each with an optional count, and brackets (CO, Co, CoCl2, Ca(OH)2, D2O)? */
-function readsAsFormula(t: string): boolean {
-  if (!/^[A-Z]/.test(t) || WORDS.has(t.toLowerCase())) return false;
-  // (every count 0, as C0 or C0H0: no atom, so no formula)
-  if (/^(?:[A-Z][a-z]?0+)+$/.test(t)) return false;
-  let depth = 0;
-  for (const m of t.matchAll(/([A-Z][a-z]?)\d*|\(|\)\d*|(.)/g)) {
-    if (m[2] !== undefined) return false;
-    if (m[1] !== undefined) { if (elementNumber(m[1]) === undefined) return false; }
-    else if (m[0] === '(') depth++;
-    else if (--depth < 0) return false;
+/** The longest text Remove Duplicates and Advanced Filter read as a formula. */
+const FORMULA_MAX = 256;
+
+/** One piece of a chemical formula: element symbols, counts, (), [], isotope tags and an optional charge suffix. */
+function formulaPart(part: string, allowLeadCount: boolean): boolean {
+  let body = part.replace(/(?:\s+[1-9]\d*[+\-−]|\^?(?:[1-9]\d*)?[+\-−]|[\u00b9\u00b2\u00b3\u2074-\u2079][\u2070\u00b9\u00b2\u00b3\u2074-\u2079]*[⁺⁻]|[⁺⁻])$/, '');
+  if (allowLeadCount) body = body.replace(/^\d+(?:\.\d+)?/, '');
+  if (!/^[A-Z([]/.test(body)) return false;
+  const stack: string[] = [];
+  let hasAtom = false;
+  for (const m of body.matchAll(/(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)|([([])|([)\]])(\d*)|(.)/g)) {
+    if (m[6] !== undefined) return false;
+    if (m[1] !== undefined) {
+      const el = m[1].startsWith('[') ? m[1].replace(/^\[\d+|\]$/g, '') : m[1];
+      if (elementNumber(el) === undefined) return false;
+      if (m[2] === '' || Number(m[2]) > 0) hasAtom = true;
+    } else if (m[3] !== undefined) {
+      stack.push(m[3] === '(' ? ')' : ']');
+    } else if (stack.pop() !== m[4]) {
+      return false;
+    }
   }
-  return depth === 0;
+  return stack.length === 0 && hasAtom;
+}
+
+/** Does this read as a formula: element symbols, counts, brackets, ion charges and hydrate dots (CO, Co+, CoCl2·6H2O, [Co(NH3)6]3+, D2O)? */
+function readsAsFormula(t: string): boolean {
+  // (no formula is this long; longer text, such as a long run of spaces, is compared as text, without
+  // the charge and hydrate patterns below taking time that grows with the square of its length)
+  if (t.length > FORMULA_MAX || !/^[A-Z([]/.test(t) || WORDS.has(t.toLowerCase())) return false;
+  const parts = t.split(/(?:\s*[·•]\s*|\.(?=\d*[A-Z([]))/);
+  if (parts.some((p) => !p)) return false;
+  return parts.every((p, i) => formulaPart(p, i > 0));
 }
 
 /**
@@ -931,8 +952,8 @@ const PLACEHOLDERS = new Set(['n/a', 'na', 'none', '-', '--', '\u2014', '\u2013'
  * an email): those compare as Excel compares text.
  */
 function moleculeLike(t: string): boolean {
-  if (t.length < 2 || /\s/.test(t) || WORDS.has(t.toLowerCase())) return false;
-  if (smilesPieces(t)) return true;
+  if (t.length < 2 || WORDS.has(t.toLowerCase())) return false;
+  if (!/\s/.test(t) && smilesPieces(t)) return true;
   return readsAsFormula(t) && !/^[A-Z]{4,}$/.test(t);
 }
 

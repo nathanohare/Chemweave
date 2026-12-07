@@ -37,7 +37,7 @@ export function holdsCompound(v: Value | undefined, structure: boolean): boolean
  */
 export function readsAsFormula(text: string, known: (el: string) => boolean = (el) => !!isotopesOf(el)): boolean {
   const t = text.trim();
-  const m = /^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)(\s+\d+)?([+\-−])?$/.exec(t);
+  const m = /^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)((?:\s+\d+)?[+\-−])?$/.exec(t);
   if (!m) return false;
   const seen = new Set<string>();
   for (const g of m[1].matchAll(/(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g)) {
@@ -50,14 +50,14 @@ export function readsAsFormula(text: string, known: (el: string) => boolean = (e
   const bare = m[1].replace(/\[[^\]]*\]/g, ' ');
   // text SMILES can't be is the formula: an element outside SMILES's organic subset with no
   // brackets (Na[37Cl]) or a charge outside the brackets ([37Cl]-)
-  const notSmiles = !!m[2] || !!m[3] || [...bare.matchAll(/[A-Z][a-z]?/g)].some((g) => !/^(?:B|C|N|O|P|S|F|Cl|Br|I)$/.test(g[0]));
+  const notSmiles = !!m[2] || [...bare.matchAll(/[A-Z][a-z]?/g)].some((g) => !/^(?:B|C|N|O|P|S|F|Cl|Br|I)$/.test(g[0]));
   return (/\d/.test(bare) || seen.has('H') || notSmiles) && !ringSmiles(t);
 }
 
 /** Is this text written as a formula whose every count is 0 (C0, C0H0), so it has no atom? */
 export function noAtoms(text: string): boolean {
   const t = text.trim();
-  if (!/^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)(\s+\d+)?([+\-−])?$/.test(t)) return false;
+  if (!/^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)(?:(?:\s+\d+)?[+\-−])?$/.test(t)) return false;
   const counts = [...t.matchAll(/(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g)].map((g) => g[1]);
   return counts.length > 0 && counts.every((c) => c !== '' && Number(c) === 0);
 }
@@ -113,7 +113,7 @@ export function isotopeCell(text: string, filled: (row: number, col: number) => 
  * charge bigger than one) is +2.
  */
 export function formulaWithCharge(text: string): { counts: Map<string, number>; charge: number } | null {
-  const m = /^(.*?)(?:\s+(\d+))?([+-])?$/.exec(text.trim().replace(/[−–]/g, '-'));
+  const m = /^(.*?)(?:(?:\s+(\d+))?([+-]))?$/.exec(text.trim().replace(/[−–]/g, '-'));
   if (!m) return null;
   const counts = formulaCounts(m[1].trim());
   if (!counts) return null;

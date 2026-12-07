@@ -399,9 +399,10 @@ const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 const run = !!process.argv[1] && real(fileURLToPath(import.meta.url)) === real(process.argv[1]);
 if (run) {
   const [cmd, ...rest] = process.argv.slice(2);
-  if (cmd === 'check') check(rest[0], rest[1]);
+  // (the base defaults to origin/staging, where every pull request goes, so a run without one checks something)
+  if (cmd === 'check') check(rest[0] || 'origin/staging', rest[1]);
   else if (cmd === 'notes') writeFileSync(rest[0], notes(rest[1]) + '\n');
   else if (cmd === 'write') write(rest[0] || 'Unreleased');
   else if (cmd === 'push') push(rest[0], rest[1] === '--dry-run');
-  else { console.error('usage: node scripts/changelog.mjs check <base> [labels] | notes <out> [<version>] | write [<version>] | push <version> [--dry-run]'); process.exit(2); }
+  else { console.error('usage: node scripts/changelog.mjs check [<base>, origin/staging if left out] [labels] | notes <out> [<version>] | write [<version>] | push <version> [--dry-run]'); process.exit(2); }
 }
