@@ -12,6 +12,7 @@
 
 import { CHIRAL_FLAGS, type Doc, type Pin, type Shape } from '../model';
 import { arialWidth } from '../text-metrics';
+import { maxOf, minOf } from '../io/min-max';
 
 export type ChiralFlag = 'Absolute' | 'Relative' | 'Racemic';
 
@@ -61,6 +62,9 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
   if (pin) doc.updateShape(s.id, { pin });
 }
 
+// (minOf and maxOf, not a spread into Math.min or Math.max: a structure of a few hundred thousand
+// atoms would overflow the stack)
+
 /**
  * Which structure each chiral flag belongs to: by the lowest atom id of the structure, its flag.
  * A flag stuck to an atom belongs to that atom's structure; a loose flag to the nearest structure
@@ -73,7 +77,7 @@ export function flagOwners(doc: Doc): Map<number, Shape> {
   const fragKey = new Map<number, number>();
   const keyOf = (id: number) => {
     let k = fragKey.get(id);
-    if (k === undefined) { const f = doc.fragmentOf(id); k = Math.min(...f); for (const x of f) fragKey.set(x, k); }
+    if (k === undefined) { const f = doc.fragmentOf(id); k = minOf(f); for (const x of f) fragKey.set(x, k); }
     return k;
   };
   const loose: Shape[] = [];
@@ -108,7 +112,7 @@ export function flagOwners(doc: Doc): Map<number, Shape> {
 export function structureFlag(doc: Doc, atomIds: Iterable<number>): Shape | undefined {
   const first = [...atomIds].find((id) => doc.atoms.has(id));
   if (first === undefined) return undefined;
-  return flagOwners(doc).get(Math.min(...doc.fragmentOf(first)));
+  return flagOwners(doc).get(minOf(doc.fragmentOf(first)));
 }
 
 /** Each atom's structure's chiral flag (atoms of a structure without one are left out), with the structure's lowest atom id; `known`: flagOwners already worked out. */
@@ -121,7 +125,7 @@ export function flagsByAtom(doc: Doc, atomIds: Iterable<number>, known?: Map<num
     if (done.has(id) || !doc.atoms.has(id)) continue;
     const frag = doc.fragmentOf(id);
     for (const k of frag) done.add(k);
-    const first = Math.min(...frag);
+    const first = minOf(frag);
     const f = owners.get(first)?.symbol as ChiralFlag | undefined;
     if (!f) continue;
     for (const k of frag) out.set(k, { flag: f, frag: first });
@@ -134,7 +138,7 @@ export function addChiralFlag(doc: Doc, atomIds: Iterable<number>, flag: ChiralF
   const ids = [...atomIds].filter((id) => doc.atoms.has(id));
   const atoms = ids.map((id) => doc.atoms.get(id)!);
   if (!atoms.length) return null;
-  const x2a = Math.max(...atoms.map((a) => a.x)), y2a = Math.max(...atoms.map((a) => a.y));
+  const x2a = maxOf(atoms.map((a) => a.x)), y2a = maxOf(atoms.map((a) => a.y));
   const L = doc.style.bondLength;
   const size = doc.style.captionSize || 10;
   const w = (width ?? arialWidth)(CHIRAL_FLAGS[flag], size) + 4, h = size * 1.15 + 4;

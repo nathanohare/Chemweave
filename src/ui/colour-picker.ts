@@ -5,6 +5,7 @@
 import type { Doc } from '../model';
 import { documentColours } from '../colours';
 import { paletteRows } from './palette-ui';
+import { safeColor } from '../render/css-string';
 
 export interface ColourPickerOptions {
   /** What "no colour set" means here, shown as the first choice (Automatic, None…). */
@@ -34,7 +35,8 @@ export function colourButton(doc: Doc, value: string | undefined, on: (v: string
 }
 
 function paint(el: HTMLElement, colour: string | undefined): void {
-  if (colour) { el.style.background = colour; el.classList.remove('none'); } else { el.style.background = ''; el.classList.add('none'); }
+  const safe = safeColor(colour);
+  if (safe) { el.style.background = safe; el.classList.remove('none'); } else { el.style.background = ''; el.classList.add('none'); }
 }
 
 let open: HTMLElement | null = null;

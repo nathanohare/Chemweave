@@ -169,6 +169,18 @@ describe('X-ray structures edited in Chemweave', () => {
     expect(again.spec.view.rotation).toEqual(stored.rotation);
   });
 
+  it('reads a stored label offset named __proto__ as nothing, leaving the other offsets and the object itself alone', () => {
+    const { block } = xrayBlock(CIF, '');
+    // JSON.parse makes "__proto__" an ordinary key, as a project file read from disk would have it
+    const stored = JSON.parse('{"label_offsets": {"__proto__": [1, 2], "O1": [3, 4]}}') as Json;
+    const got = xrayDrawing(block!, stored, 460);
+    if ('error' in got) throw new Error(got.error);
+    const offsets = got.spec.view.labelOffsets;
+    expect(Object.getPrototypeOf(offsets)).toBe(Object.prototype);
+    expect(Object.keys(offsets)).toEqual(['O1']);
+    expect(offsets.O1).toEqual([3, 4]);
+  });
+
   it('replaces the CIF, the old one going to the Trash, and starts again from the best view', async () => {
     const f = withXray({ view: { zoom: 12 }, table_values: { ccdc: '99' } });
     const p = await SiProject.open(f);

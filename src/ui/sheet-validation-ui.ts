@@ -8,7 +8,7 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
 import { Range, rangeName, colName } from '../sheet/refs';
-import { readTyped } from '../sheet/values';
+import { CellError, readTyped } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
 import { valueInput } from '../sheet/workbook';
 import {
@@ -54,8 +54,9 @@ function check(label: string, on: boolean): { row: HTMLLabelElement; box: HTMLIn
  * Numbers that show as typed (12, 0.5, 5%) and dates with a year (2024-01-02) are read.
  */
 export const asInput = (t: string): string => {
+  if (t.startsWith("'")) return `'${t}`;
   const typed = readTyped(t);
-  if (typed.formula || typeof typed.value === 'boolean') return `'${t}`;
+  if (typed.formula || typeof typed.value === 'boolean' || typed.value instanceof CellError) return `'${t}`;
   if (typeof typed.value !== 'number') return t;
   const trimmed = t.trim();
   const dated = !!typed.format && /[dmyh]/i.test(typed.format.replace(/"[^"]*"|\[[^\]]*\]/g, ''));

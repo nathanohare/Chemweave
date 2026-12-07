@@ -257,6 +257,8 @@ export interface MassFragment {
   mw: number;
   /** The piece has R groups or other atoms that can't be weighed (left out of the numbers). */
   partial?: boolean;
+  /** The piece's net charge, when it has one (the sum of its atoms' charges). */
+  charge?: number;
 }
 
 /**
@@ -326,7 +328,7 @@ export function massFragments(RDKit: any, molblock: string, cuts: [number, numbe
       }
       m?.delete?.();
     }
-    out.push({ atoms: piece, formula: hillFormula(counts, charge), counts, exact, mw, partial: partial || undefined });
+    out.push({ atoms: piece, formula: hillFormula(counts, charge), counts, exact, mw, partial: partial || undefined, ...(charge ? { charge } : {}) });
   }
   return out;
 }

@@ -6,10 +6,10 @@
 // A role is named by a reference: 'a12' is the structure holding atom 12, 'c5' caption 5 and
 // 's7' shape 7 (a picture, say).
 
-import type { Arrow, ArrowKind, Atom, Caption, Doc, StepRoles } from '../model';
+import { applyBase, type Arrow, type ArrowKind, type Atom, type Caption, type Doc, type StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
-import { dot, norm, sub } from '../geom';
-import { arrowBox } from '../objects';
+import { dot, norm, sub, turnedCorners } from '../geom';
+import { arrowBox, boxOf } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
 import { labelBonds, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
@@ -414,8 +414,10 @@ export function plainMeasure(doc: Doc): Measure {
       return lay.boxes.map((b) => ({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m }));
     },
     captionBox(c: Caption): Rect {
-      const b = layoutText(c, doc.style.captionSize, (t, s, _f, style) => arialWidth(t, s, style.includes('bold'))).box;
-      return { x1: c.x + b.x1, y1: c.y + b.y1, x2: c.x + b.x2, y2: c.y + b.y2 };
+      const base = c.ph ? doc.textStyles?.[c.ph] : undefined;
+      const b = layoutText(base ? { ...c, runs: applyBase(c.runs, base) } : c, base?.size ?? doc.style.captionSize, (t, s, _f, style) => arialWidth(t, s, style.includes('bold'))).box;
+      const r = { x1: c.x + b.x1, y1: c.y + b.y1, x2: c.x + b.x2, y2: c.y + b.y2 };
+      return c.rot ? boxOf(turnedCorners(r, c, c.rot)) : r;
     },
   };
 }

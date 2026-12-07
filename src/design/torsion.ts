@@ -12,7 +12,7 @@ import { chemRuns } from '../text/chemtext';
 import { chordLocal, shapeBox } from '../objects';
 import { frameBox, frameMembers } from '../editor/frames';
 import { profileAt, type Extremum, type Profile } from '../chem/torsion-profile';
-import { norm180, norm360, type NewmanGroup } from '../chem/newman';
+import { norm180, norm360, spreadGroups, uprightAngle, type NewmanGroup } from '../chem/newman';
 import { drawEyeMark, drawNewman, newmanTextSize, type NewmanCentre, type NewmanLook } from './newman';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
@@ -82,10 +82,17 @@ export function extremumName(phi: number, kind: 'min' | 'max', names: ConformerN
 export function idealView(d: Pick<TorsionData, 'front' | 'back' | 'a' | 'd'>, phi: number): { front: NewmanGroup[]; back: NewmanGroup[]; turn: number } {
   const big = (gs: NewmanGroup[]) => [...gs].sort((p, q) => q.size - p.size || p.angle - q.angle)[0];
   const fr = d.front.find((g) => g.atom === d.a) ?? big(d.front), br = d.back.find((g) => g.atom === d.d) ?? big(d.back);
-  const snap = (gs: NewmanGroup[], ref: NewmanGroup | undefined) => gs.map((g) => ({ ...g, angle: ref ? norm360(ref.angle + Math.round(norm180(g.angle - ref.angle) / 120) * 120) : g.angle }));
-  const front = snap(d.front, fr), back = snap(d.back, br);
+  // each atom's groups spread as idealGroups spreads them (about the compared group), and the front
+  // group upright by the same rule as idealGroups (the whole atom's place, on the nearest 30°), the
+  // back atom turned with it: the insets are drawn with ideal off, so they match a Newman drawing
+  // of the same conformer with ideal on, and one whose front group sits at 17° is not drawn tilted
+  const f = spreadGroups(d.front, fr), b = spreadGroups(d.back, br);
+  const upright = fr ? uprightAngle(fr, f.shift) - fr.angle : 0;
+  const turned = (gs: NewmanGroup[]) => gs.map((g) => ({ ...g, angle: norm360(g.angle + upright) }));
+  const front = turned(f.gs), back = turned(b.gs);
   if (!fr || !br) return { front, back, turn: 0 };
-  const want = Math.round(phi / 60) * 60;
+  const unit = front.length === 3 && back.length === 3 ? 60 : 30;
+  const want = Math.round(phi / unit) * unit;
   return { front, back, turn: norm180(want - (br.angle - fr.angle)) };
 }
 
@@ -171,7 +178,8 @@ export function drawTorsion(doc: Doc, m: Measure, d: TorsionData, at: Vec): Tors
   const rows = (d.layout ?? 'rows') === 'rows';
   const wanted = (e: Extremum) => d.insets === 'all' || (d.insets === 'minima' && e.kind === 'min');
   // every projection with its labels the same size: the smallest any of them needs
-  let look = d.look;
+  // (idealView already snapped the groups and set turn: passing ideal: true would re-snap back and shift the dihedral)
+  let look = { ...d.look, ideal: false };
   if (look.text?.auto) {
     let least = 1;
     for (const e of ext) {
@@ -281,7 +289,7 @@ function drawSawhorseBox(doc: Doc, m: Measure, d: TorsionData, at: Vec, out: Tor
   // the most stable conformation, the one the reader compares the rest with
   const lowest = [...d.extrema].filter((e) => e.kind === 'min').sort((p, q) => p.energy - q.energy)[0];
   const v = idealView(d, lowest ? lowest.phi : 180);
-  const parts = drawNewman(doc, m, { kind: 'sawhorse', front: v.front, back: v.back, turn: v.turn, conformer: 0, source: 'angle', look: d.look, ...(d.centres ? { centres: d.centres } : {}) }, { x: 0, y: 0 });
+  const parts = drawNewman(doc, m, { kind: 'sawhorse', front: v.front, back: v.back, turn: v.turn, conformer: 0, source: 'angle', look: { ...d.look, ideal: false }, ...(d.centres ? { centres: d.centres } : {}) }, { x: 0, y: 0 });
   // where the sawhorse put its two atoms (drawNewman: yaw 48°, pitch 32°, the atoms 1.35 bond lengths apart)
   const sep = 1.35 * L, yaw = (48 * Math.PI) / 180, pitch = (32 * Math.PI) / 180;
   const back = { x: sep * Math.sin(yaw), y: -sep * Math.cos(yaw) * Math.sin(pitch) };

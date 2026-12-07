@@ -233,11 +233,13 @@ export function structureFromCif(block: CifBlock): Structure {
   return { name: block.name, cell: c6, symops, atoms, orth };
 }
 
+const covalent = (el: string): number => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : 1.5);
+
 function bonded(a: XAtomSite, b: XAtomSite, distance: number): boolean {
   if (distance < 0.1) return false;
   if (a.part && b.part && a.part !== b.part && a.part !== '0' && b.part !== '0') return false;
   if ((a.element === 'H' || a.element === 'D') && (b.element === 'H' || b.element === 'D')) return false;
-  return distance <= (COVALENT[a.element] ?? 1.5) + (COVALENT[b.element] ?? 1.5) + BOND_TOLERANCE;
+  return distance <= covalent(a.element) + covalent(b.element) + BOND_TOLERANCE;
 }
 
 /** The molecules of a structure: the asymmetric unit completed through bonds to its symmetry-related copies. */
@@ -273,7 +275,7 @@ export function grow(s: Structure): Grown {
   // placed once (and not again, one cell along, from the bonds across the cell face).
   // (only atoms in the same or a touching box of the cell, counted round the cell's faces, can be
   // bonded: boxes at least as thick as the longest bond, so the search isn't every pair; review F391)
-  const far = 2 * s.atoms.reduce((m, a) => Math.max(m, COVALENT[a.element] ?? 1.5), 0) + BOND_TOLERANCE;
+  const far = 2 * s.atoms.reduce((m, a) => Math.max(m, covalent(a.element)), 0) + BOND_TOLERANCE;
   const axis = [0, 1, 2].map((k) => [s.orth[0][k], s.orth[1][k], s.orth[2][k]] as V3);
   const cross = (u: V3, v: V3): V3 => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
   const volume = Math.abs(det3(s.orth));
@@ -331,7 +333,7 @@ export function grow(s: Structure): Grown {
   }));
   const STEPS = [-1, 0, 1];
   const O = s.orth;
-  const reach = 2 * Math.max(...s.atoms.map((a) => COVALENT[a.element] ?? 1.5)) + BOND_TOLERANCE;
+  const reach = 2 * Math.max(...s.atoms.map((a) => covalent(a.element))) + BOND_TOLERANCE;
   const reach2 = reach * reach;
   const spacing = orthInv.map((row) => 1 / Math.hypot(row[0], row[1], row[2]));
   let complete = true;

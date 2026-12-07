@@ -8,7 +8,7 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
-import { colName, parseCellRef, type Range } from '../sheet/refs';
+import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, parseCellRef, type Range } from '../sheet/refs';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
@@ -352,7 +352,7 @@ export class SheetCharts {
     const yr = readRef(this.view.wb!, s.y, this.sheet);
     const xr = s.x ? readRef(this.view.wb!, s.x, this.sheet) : null;
     if (!yr) return;
-    const at = { r: yr.range.r2 + 2, c: xr && xr.sheet === yr.sheet ? xr.range.c1 : yr.range.c1 };
+    const at = { r: Math.min(yr.range.r2 + 2, MAX_ROWS - 4), c: Math.min(xr && xr.sheet === yr.sheet ? xr.range.c1 : yr.range.c1, MAX_COLS - 2) };
     // as in Excel, the chart leaves out hidden rows and columns (unless it shows them) but SLOPE and the others don't
     const hidden = (b: { sheet: Sheet; range: Range } | null): boolean => !!b && ([...b.sheet.hiddenRows.keys()].some((r) => r >= b.range.r1 && r <= b.range.r2) || [...b.sheet.hiddenCols.keys()].some((k) => k >= b.range.c1 && k <= b.range.c2));
     const hiddenNote = !c.showHidden && (hidden(yr) || hidden(xr)) ? ' Rows and columns that are hidden are counted too, as in Excel, though the chart leaves them out.' : '';
@@ -371,9 +371,14 @@ export class SheetCharts {
       ['R²', `=RSQ(${yref},${xs})`],
       ['Standard error of y', `=STEYX(${yref},${xs})`],
     ];
+    const range: Range = { r1: ref.row, c1: ref.col, r2: ref.row + rows.length - 1, c2: ref.col + 1 };
+    if (!fitsOnSheet(range)) {
+      this.host.flash('The fitted line cells do not fit there: choose a cell further up or to the left.', 6000);
+      return;
+    }
     this.host.edit('Fitted line in cells', (sh) => rows.forEach(([label, f], k) => { sh.setInput(ref.row + k, ref.col, label); sh.setInput(ref.row + k, ref.col + 1, f); }));
     this.view.pickChart(null);
-    this.view.select({ r1: ref.row, c1: ref.col, r2: ref.row + rows.length - 1, c2: ref.col + 1 });
+    this.view.select(range);
   }
 
   /** Delete, and the right-click menu's chart items. */
@@ -466,7 +471,7 @@ export class SheetCharts {
       out.push(row('Quartiles', select([['exclusive', 'Exclusive median (Excel\'s default)'], ['inclusive', 'Inclusive median']], o.quartiles ?? 'exclusive', (v) => setO({ quartiles: v === 'inclusive' ? 'inclusive' : undefined }))));
     }
     out.push(row('Font', text(c.font ?? '', (v) => this.patch((x) => clean({ ...x, font: v || undefined }), 'Chart font'), 'Arial')));
-    out.push(row('Font size', numberBox(c.fontSize, (v) => this.patch((x) => clean({ ...x, fontSize: v, titleSize: undefined }), 'Chart font size'), '12', 'px')));
+    out.push(row('Font size', numberBox(c.fontSize, (v) => this.patch((x) => clean({ ...x, fontSize: v, titleSize: undefined }), 'Chart font size'), '12', 'px', 1)));
     if (!this.ownData) out.push(row('Size', numberBox(c.w, (v) => v && this.patch((x) => ({ ...x, w: Math.max(80, v) }), 'Resize chart'), '', '×'), numberBox(c.h, (v) => v && this.patch((x) => ({ ...x, h: Math.max(80, v) }), 'Resize chart'), '', 'px')));
     out.push(row('Background', colour(c.background && c.background !== 'none' ? c.background : '#ffffff', (v) => this.patch((x) => ({ ...x, background: v === '#ffffff' ? undefined : v }), 'Chart background')),
       check(c.background === 'none', (v) => this.patch((x) => clean({ ...x, background: v ? 'none' : undefined }), 'Chart background'), 'No Fill (transparent)')));
@@ -533,11 +538,11 @@ export class SheetCharts {
         const joined = c.kind !== 'scatter';
         if (c.kind === 'scatter') out.push(row('Sticks', check(!!s.sticks, (v) => this.patchSeries(i, { sticks: v || undefined, ...(v ? { errors: undefined } : {}) }, 'Sticks'), 'Peaks drawn from zero, as a mass spectrum')));
         out.push(row('Markers', select([...MARKERS, 'none'].map((m) => [m, m[0].toUpperCase() + m.slice(1)]), s.marker ?? (c.kind === 'scatter' && !s.sticks ? 'circle' : 'none'), (v) => this.patchSeries(i, { marker: v as MarkerShape }, 'Markers')),
-          numberBox(s.markerSize, (v) => this.patchSeries(i, { markerSize: v }, 'Marker size'), '7', 'px')));
+          numberBox(s.markerSize, (v) => this.patchSeries(i, { markerSize: v !== undefined ? Math.max(0, v) : undefined }, 'Marker size'), '7', 'px', 0)));
         out.push(row('Line', check(joined ? s.line !== false : !!s.line, (v) => this.patchSeries(i, { line: joined ? (v ? undefined : false) : v || undefined }, 'Series line')),
           c.kind !== 'radar' ? check(!!s.smooth, (v) => this.patchSeries(i, { smooth: v || undefined }, 'Smooth line'), 'Smooth') : null));
         out.push(row('Line style', select([['solid', 'Solid'], ['dash', 'Dashed'], ['dot', 'Dotted']], s.dash ?? 'solid', (v) => this.patchSeries(i, { dash: v === 'solid' ? undefined : (v as 'dash') }, 'Line style')),
-          numberBox(s.lineWidth, (v) => this.patchSeries(i, { lineWidth: v }, 'Line width'), '2', 'px')));
+          numberBox(s.lineWidth, (v) => this.patchSeries(i, { lineWidth: v !== undefined ? Math.max(0, v) : undefined }, 'Line width'), '2', 'px', 0)));
       }
       const remove = () => row('', button('Remove Series', () => this.patch((x) => ({ ...x, series: x.series.filter((_, j) => j !== i) }), 'Remove Series')));
       if (c.kind !== 'box') out.push(row('Values shown', check(!!s.labels, (v) => this.patchSeries(i, { labels: v || undefined }, 'Data labels')),
@@ -548,7 +553,7 @@ export class SheetCharts {
       if (!s.sticks) out.push(row('Error bars', select([['', 'None'], ['fixed', 'Fixed amount'], ['percent', 'Percentage'], ['stdev', 'Standard deviations'], ['cells', 'From cells']], e?.kind ?? '', (v) => this.patchSeries(i, { errors: v ? withDir({ kind: v as ErrorBars['kind'], value: v === 'percent' ? 5 : 1 }, e) : undefined }, 'Error bars'))));
       // Excel's Direction: both ways, or up (Plus) or down (Minus) only
       if (e) out.push(row('Direction', select([['', 'Both'], ['minus', 'Minus'], ['plus', 'Plus']], e.dir ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, dir: (v || undefined) as ErrorBars['dir'] }) }, 'Error bars'))));
-      if (e && e.kind !== 'cells') out.push(row(e.kind === 'percent' ? 'Percent' : e.kind === 'stdev' ? 'How many' : 'Amount', numberBox(e.value, (v) => this.patchSeries(i, { errors: { ...e, value: v } }, 'Error bars'), '1')));
+      if (e && e.kind !== 'cells') out.push(row(e.kind === 'percent' ? 'Percent' : e.kind === 'stdev' ? 'How many' : 'Amount', numberBox(e.value, (v) => this.patchSeries(i, { errors: { ...e, value: v } }, 'Error bars'), '1', '', 0)));
       if (e?.kind === 'cells') {
         out.push(row('Plus', text(e.plus ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, plus: this.asRef(v) }) }, 'Error bars'), 'D2:D9', true)));
         out.push(row('Minus', text(e.minus ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, minus: this.asRef(v) }) }, 'Error bars'), 'same as plus', true)));
@@ -570,7 +575,7 @@ export class SheetCharts {
         out.push(row('Show', check(!!f.showEq, (v) => setFit({ showEq: v }), 'Equation'), check(!!f.showR2, (v) => setFit({ showR2: v }), 'R²')));
         if (f.kind === 'linear' || f.kind.startsWith('poly') || f.kind === 'exp' || f.kind === 'order1' || f.kind === 'hammett') out.push(row(f.kind === 'exp' || f.kind === 'order1' ? 'Value at x = 0' : 'Crosses y at', numberBox(f.intercept, (v) => setFit({ intercept: v }), 'fitted')));
         if (isTemperatureFit(f.kind)) out.push(row('x is in', select([['K', 'kelvin (K)'], ['C', 'degrees Celsius (°C)']], f.celsius ? 'C' : 'K', (v) => setFit({ celsius: v === 'C' || undefined }))));
-        out.push(row('Extend', numberBox(f.backward, (v) => setFit({ backward: v }), '0', 'back'), numberBox(f.forward, (v) => setFit({ forward: v }), '0', 'forward')));
+        out.push(row('Extend', numberBox(f.backward, (v) => setFit({ backward: v }), '0', 'back', 0), numberBox(f.forward, (v) => setFit({ forward: v }), '0', 'forward', 0)));
         out.push(row('Color', colour(f.color ?? data[i]?.color ?? '#4472c4', (v) => setFit({ color: v })), f.color ? button('Auto', () => setFit({ color: undefined })) : null));
         out.push(row('Legend', check(f.legend !== false, (v) => setFit({ legend: v ? undefined : false }), 'List it')));
         if (f.labelAt) out.push(row('Equation', button('Reset Position', () => setFit({ labelAt: undefined }))));
@@ -661,15 +666,20 @@ function text(value: string, set: (v: string) => void, placeholder = '', wide = 
   return i;
 }
 
-function numberBox(value: number | undefined, set: (v: number | undefined) => void, placeholder = '', unit = ''): HTMLElement {
+function numberBox(value: number | undefined, set: (v: number | undefined) => void, placeholder = '', unit = '', min?: number): HTMLElement {
   const i = document.createElement('input');
   i.type = 'number';
   i.step = 'any';
+  if (min !== undefined) i.min = String(min);
   i.value = value === undefined ? '' : String(value);
   i.placeholder = placeholder;
   i.className = 'cp-num';
   guard(i);
-  i.addEventListener('change', () => set(num(i.value)));
+  i.addEventListener('change', () => {
+    let v = num(i.value);
+    if (v !== undefined && min !== undefined && v < min) { v = min; i.value = String(v); }
+    set(v);
+  });
   if (!unit) return i;
   const w = document.createElement('label');
   w.className = 'cp-unit';

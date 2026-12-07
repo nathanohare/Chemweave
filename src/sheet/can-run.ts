@@ -5,7 +5,7 @@
 // and kept until the sheet or the selection changes.
 
 import type { Sheet } from './workbook';
-import { keyOf, inRange, colName, type Range } from './refs';
+import { keyOf, inRange, colName, MAX_ROWS, MAX_COLS, type Range } from './refs';
 import { dataTableRef } from './what-if';
 
 export interface SheetSelection { active: { r: number; c: number }; range: Range }
@@ -32,7 +32,8 @@ export function tableHere(s: Sheet, sel: SheetSelection): boolean {
   if (R.r1 !== R.r2 || R.c1 !== R.c2) return true;
   if (s.values.has(keyOf(r, c))) return true;
   for (let rr = r - 1; rr <= r + 1; rr++) for (let cc = c - 1; cc <= c + 1; cc++) {
-    if ((rr === r && cc === c) || rr < 0 || cc < 0) continue;
+    // (past the last column is off the sheet, not the next row's first cell)
+    if ((rr === r && cc === c) || rr < 0 || cc < 0 || rr >= MAX_ROWS || cc >= MAX_COLS) continue;
     if (s.values.has(keyOf(rr, cc)) || s.cell(rr, cc)?.structure) return true;
   }
   return false;

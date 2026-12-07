@@ -6,7 +6,7 @@
 
 import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, crystalTable, grow, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
-import { atomPoints, axisRotation, bestRotation, crystalShapes, elementColour, labelled, defaultView, fittingZoom, paintShapes, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
+import { atomPoints, axisRotation, bestRotation, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
@@ -203,7 +203,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         c.setAttribute('aria-label', `Label ${a.label}`);
         c.addEventListener('change', () => {
           const all = { ...s.view.labelAtoms };
-          if (c.checked === !(a.el === 'H' || a.el === 'D')) delete all[a.label]; else all[a.label] = c.checked;
+          if (c.checked === !(a.el === 'H' || a.el === 'D')) delete all[a.label]; else putOwn(all, a.label, c.checked);
           s.view.labelAtoms = all;
           draw();
         });
@@ -213,11 +213,11 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         const side = el('select');
         side.setAttribute('aria-label', `Where the ${a.label} label goes`);
         for (const [v, t] of SIDES) side.append(el('option', { value: v, textContent: t }));
-        side.value = s.view.labelSides?.[a.label] ?? '';
+        side.value = own(s.view.labelSides, a.label) ?? '';
         side.addEventListener('change', (e) => {
           e.stopPropagation();
           const all = { ...s.view.labelSides };
-          if (side.value) all[a.label] = side.value as LabelPlace; else delete all[a.label];
+          if (side.value) putOwn(all, a.label, side.value as LabelPlace); else delete all[a.label];
           s.view.labelSides = all;
           // (a label dragged by hand goes where it is now told)
           delete s.view.labelOffsets[a.label];
@@ -288,7 +288,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       // while dragging: the other labels stay where they were (placing them all takes a moment)
       if (frozen) v.labelOffsets = { ...frozen, ...spec.view.labelOffsets };
       shown = crystalShapes(spec, v);
-      if (!frozen) { placedAt = {}; for (const t of shown) if (t.kind === 'text' && t.key) placedAt[t.key] = [t.centre![0] - t.anchor![0], t.centre![1] - t.anchor![1]]; lastFull = performance.now(); }
+      if (!frozen) { placedAt = {}; for (const t of shown) if (t.kind === 'text' && t.key) putOwn(placedAt, t.key, [t.centre![0] - t.anchor![0], t.centre![1] - t.anchor![1]]); lastFull = performance.now(); }
       // the page's box for the figure, fitted to the canvas, then magnified about its middle
       k = Math.min((cw - 16) / size.w, (ch - 16) / size.h) * mag;
       ox = cw / 2;
@@ -356,8 +356,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       drag.y = e.clientY;
       if (drag.label) {
         const s = drag.label;
-        const off = spec.view.labelOffsets[s.key!] ?? [s.centre![0] - s.anchor![0], s.centre![1] - s.anchor![1]];
-        spec.view.labelOffsets[s.key!] = [off[0] + dx / k, off[1] + dy / k];
+        moveLabelOffset(spec.view.labelOffsets, s.key!, [s.centre![0] - s.anchor![0], s.centre![1] - s.anchor![1]], dx / k, dy / k);
         draw();
         drag.label = shown.find((x) => x.kind === 'text' && x.key === s.key) ?? null;
         return;

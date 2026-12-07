@@ -86,3 +86,14 @@ describe('Spreadsheet can-run checks on a 20,000-row sheet', () => {
     expect(can.why(s, at(5, 2), 'bold', wb.edits)).toBeUndefined();
   });
 });
+
+describe('tableHere at the last column', () => {
+  it('does not take the next row\'s first cell for a neighbor past the last column', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    // A3 is filled; the active cell is the empty last cell of row 1 (XFD1, column 16384)
+    wb.edit('fill', () => s.setInput(2, 0, 'x'));
+    const last = 16384 - 1;
+    expect(tableHere(s, { active: { r: 1, c: last }, range: { r1: 1, c1: last, r2: 1, c2: last } })).toBe(false);
+  });
+});

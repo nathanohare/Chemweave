@@ -121,17 +121,21 @@ export class DocFile {
    * one session as one step of the document's Undo.
    */
   editBox(id: number): TextEditing | null {
-    const o = this.t.objects[id];
-    if (o?.kind === 'note') return this.editNote(id);
-    if (o?.kind !== 'textbox') return null;
+    const cur0 = this.t.objects[id];
+    if (cur0?.kind === 'note') return this.editNote(id);
+    if (cur0?.kind !== 'textbox') return null;
     if (this.box?.id === id) return this.box.ed;
+    if (this.box) this.endBox();
+    const o = this.t.objects[id];
+    if (o?.kind !== 'textbox') return null;
     const N = styleOf(this.t, {});
     const ed = new TextEditing({ runs: o.runs, paras: o.paras ?? [], justify: 'left', wrap: o.w - 2 * BOX_PAD.x }, runStyleOf(N), docMeasure, N.size);
     ed.anchor = ed.focus = ed.text.length;
     ed.layoutWith = (frame) => {
       const cur = this.t.objects[id];
-      const lay = this.layouter.boxText(this.t, frame.runs, frame.paras, cur?.kind === 'textbox' ? cur.w : o.w);
-      const at = this.layout().objects.find((x) => x.id === id);
+      const docLay = this.layout();
+      const lay = this.layouter.boxText(this.t, frame.runs, frame.paras, cur?.kind === 'textbox' ? cur.w : o.w, docLay.fields, docLay.maths);
+      const at = docLay.objects.find((x) => x.id === id);
       // the same top as the painter: a shape's text sits in its middle (boxTextTop)
       return at ? movedLayout(lay, at.x + BOX_PAD.x, boxTextTop(cur?.kind === 'textbox' ? cur : o, at, lay)) : lay;
     };
@@ -157,9 +161,12 @@ export class DocFile {
    * where the note is (at the foot of its page, or after the text), every change going back into it.
    */
   editNote(id: number): TextEditing | null {
+    const cur0 = this.t.objects[id];
+    if (cur0?.kind !== 'note') return null;
+    if (this.box?.id === id) return this.box.ed;
+    if (this.box) this.endBox();
     const o = this.t.objects[id];
     if (o?.kind !== 'note') return null;
-    if (this.box?.id === id) return this.box.ed;
     const st = noteStyle(this.t);
     const ed = new TextEditing({ runs: o.runs, paras: o.paras ?? [], justify: 'left', wrap: 100 }, runStyleOf(st), docMeasure, st.size);
     ed.anchor = ed.focus = ed.text.length;
@@ -192,11 +199,15 @@ export class DocFile {
    * text laid out where the cell is, every change going back into the table.
    */
   editCell(id: number, r: number, c: number): TextEditing | null {
+    const cur0 = this.t.objects[id];
+    if (cur0?.kind !== 'table') return null;
+    if (!cur0.table.rows[r]?.[c]) return null;
+    if (this.box?.id === id && this.box.cell?.r === r && this.box.cell.c === c) return this.box.ed;
+    if (this.box) this.endBox();
     const o = this.t.objects[id];
     if (o?.kind !== 'table') return null;
     const cell = o.table.rows[r]?.[c];
     if (!cell) return null;
-    if (this.box?.id === id && this.box.cell?.r === r && this.box.cell.c === c) return this.box.ed;
     const N = styleOf(this.t, {});
     const ed = new TextEditing({ runs: cell.runs, paras: cell.paras ?? [], justify: 'left', wrap: 100 }, runStyleOf(N), docMeasure, N.size);
     ed.anchor = ed.focus = ed.text.length;
@@ -207,7 +218,7 @@ export class DocFile {
       const tab = cur?.kind === 'table' ? cur.table : o.table;
       const cl = this.layouter.cellNow(tab, r, c, frame.runs, frame.paras) ?? tb?.cells[r]?.[c];
       const at = tb?.rows[r];
-      if (!cl) return this.layouter.boxText(this.t, frame.runs, frame.paras, 100);
+      if (!cl) return this.layouter.boxText(this.t, frame.runs, frame.paras, 100, lay.fields, lay.maths);
       const m = cellMargins(tab, r, c);
       return at && tb ? movedLayout(cl, at.x + tb.xs[c] + m.left, at.y + m.top + (tb.drop[r]?.[c] ?? 0) - cl.box.y1) : cl;
     };

@@ -555,7 +555,7 @@ export class DocLayouter {
     const boxes = new Map<number, TextLayout>();
     for (const [k, o] of Object.entries(t.objects)) {
       if (o.kind !== 'textbox') continue;
-      const lay = this.boxText(t, o.runs, o.paras, o.w);
+      const lay = this.boxText(t, o.runs, o.paras, o.w, fields, maths);
       boxes.set(Number(k), lay);
       sizes.set(Number(k), { w: o.w, h: Math.max(o.h ?? 0, lay.box.y2 - lay.box.y1 + 2 * BOX_PAD.y) });
     }
@@ -1217,9 +1217,9 @@ export class DocLayouter {
             const moved = movedLayout(part.lay, x0, y - part.lay.box.y1);
             placed.texts.push(moved);
             for (const l of moved.lines) placed.whole.lines.push(shiftLine(l, 0, 0, starts[p], p));
-            p++;
             picsIn(part.lay, x0, y - part.lay.box.y1);
-            y += part.lay.box.y2 - part.lay.box.y1;
+            y += part.lay.box.y2 - part.lay.box.y1 + (ps[p].spaceAfter ?? 0);
+            p++;
             continue;
           }
           const { tb } = part;
@@ -1451,17 +1451,24 @@ export class DocLayouter {
   }
 
   /** A text box's text laid out inside it (`w` the box's width), from the top left of its inner margins. */
-  boxText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, w: number): TextLayout {
+  boxText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, w: number, fields?: Map<number, string>, maths?: Map<number, PlacedMath>): TextLayout {
     this.tabsOf(t);
     const N = t.styles.Normal ?? styleOf(t, {});
     if (hasChanges(runs)) runs = showChanges(runs, this.review);
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
     const n = paraCount(rt.plainText(runs));
     const ps = fitParas(paras, n);
-    const frame: TextFrame = { runs: resolved, paras: ps, justify: 'left', wrap: Math.max(6, w - 2 * BOX_PAD.x), boxes: true, markers: listMarkers(ps), markerStyles: ps.map((x) => numberStyle(t, x)), font: N.font };
-    const key = `box|${JSON.stringify([resolved, ps, w, N.font])}`;
+    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : null); });
+    const key = `box|${JSON.stringify([resolved, ps, w, N.font, shownIn])}`;
     let lay = this.cache.get(key);
     if (!lay) {
+      const inline = (x: number): InlineBox | null => {
+        const f = fields?.get(x);
+        if (f !== undefined) return { text: f };
+        const m = maths?.get(x);
+        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : null;
+      };
+      const frame: TextFrame = { runs: resolved, paras: ps, justify: 'left', wrap: Math.max(6, w - 2 * BOX_PAD.x), boxes: true, markers: listMarkers(ps), markerStyles: ps.map((x) => numberStyle(t, x)), font: N.font, inline };
       lay = this.laidText(frame, N.size, this.deps.measure);
       this.cache.set(key, lay);
     }

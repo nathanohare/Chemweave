@@ -497,6 +497,8 @@ export class Sheet {
   split: { rows: number; cols: number } | null = null;
   /** Conditional formatting rules, the first in the list winning. */
   condFormats: CondFormat[] = [];
+  /** Temporary conditional-format overlay shown during live preview (never saved or recorded in undo). */
+  private condFormatPreview: CondFormat[] | null = null;
   /** Blocks formatted as tables (Excel's Format as Table). */
   tables: TableDef[] = [];
   /** Charts floating over the cells. */
@@ -563,12 +565,12 @@ export class Sheet {
   // ---------------------------------------------------------------- reading
 
   cell(row: number, col: number): Cell | undefined {
-    if (row < 0 || col < 0 || row >= MAX_ROWS || col >= MAX_COLS) return undefined;
+    if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return undefined;
     return this.cells.get(keyOf(row, col));
   }
 
   value(row: number, col: number): Value {
-    if (row < 0 || col < 0 || row >= MAX_ROWS || col >= MAX_COLS) return null;
+    if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return null;
     return this.values.get(keyOf(row, col)) ?? null;
   }
 
@@ -639,16 +641,22 @@ export class Sheet {
     return this.rangeStyleAt(row, col) ?? this.lineStyle(row, col);
   }
 
+  /** Show a temporary conditional-format preview without mutating `condFormats` (null clears it). */
+  setCondFormatPreview(rules: CondFormat[] | null): void {
+    this.condFormatPreview = rules;
+  }
+
   /**
    * What conditional formatting does to a cell (worked out once per change of values or rules).
    * The empty cells past the cells in use are worked out as they are asked for (the cells drawn),
    * so a rule on whole columns that marks empty cells shades them down to the end of the sheet.
    */
   condLook(row: number, col: number): CellLook | undefined {
-    if (!this.condFormats.length) return undefined;
-    if (!this.looks || this.looks.gen !== this.valuesGen || this.looks.rules !== this.condFormats) {
+    const rules = this.condFormatPreview ?? this.condFormats;
+    if (!rules.length) return undefined;
+    if (!this.looks || this.looks.gen !== this.valuesGen || this.looks.rules !== rules) {
       const lastRow = Math.max(this.lastRow, this.lastDataRow), lastCol = this.lastCol;
-      this.looks = { gen: this.valuesGen, rules: this.condFormats, map: workOutLooks(this.condFormats, this.cfHost(), lastRow, lastCol), lastRow, lastCol, past: marksEmptyCellsPastUse(this.condFormats) ? new Map() : null };
+      this.looks = { gen: this.valuesGen, rules, map: workOutLooks(rules, this.cfHost(), lastRow, lastCol), lastRow, lastCol, past: marksEmptyCellsPastUse(rules) ? new Map() : null };
     }
     const k = keyOf(row, col);
     const L = this.looks;
@@ -658,7 +666,7 @@ export class Sheet {
       if (L.past.has(k)) return L.past.get(k);
       // (a long scroll down keeps only the latest cells drawn)
       if (L.past.size > 50000) L.past.clear();
-      const look = emptyCellLook(this.condFormats, this.cfHost(), row, col);
+      const look = emptyCellLook(rules, this.cfHost(), row, col);
       L.past.set(k, look);
       return look;
     }
@@ -770,17 +778,17 @@ export class Sheet {
    */
   currentRegion(row: number, col: number): Range {
     const r: Range = { r1: row, c1: col, r2: row, c2: col };
-    const filled = (rr: number, cc: number) => rr >= 0 && cc >= 0 && rr < MAX_ROWS && cc < MAX_COLS && (this.values.has(keyOf(rr, cc)) || !!this.cell(rr, cc)?.structure);
+    const filled = (rr: number, cc: number) => rr >= 0 && rr < MAX_ROWS && cc >= 0 && cc < MAX_COLS && (this.values.has(keyOf(rr, cc)) || !!this.cell(rr, cc)?.structure);
     // is anything filled on the line just outside one side (corners included)?
     const touches = (side: Side): boolean => {
       if (side === 'top' || side === 'bottom') {
         const rr = side === 'top' ? r.r1 - 1 : r.r2 + 1;
-        if (rr < 0) return false;
+        if (rr < 0 || rr >= MAX_ROWS) return false;
         for (let cc = r.c1 - 1; cc <= r.c2 + 1; cc++) if (filled(rr, cc)) return true;
         return false;
       }
       const cc = side === 'left' ? r.c1 - 1 : r.c2 + 1;
-      if (cc < 0) return false;
+      if (cc < 0 || cc >= MAX_COLS) return false;
       for (let rr = r.r1 - 1; rr <= r.r2 + 1; rr++) if (filled(rr, cc)) return true;
       return false;
     };
@@ -828,7 +836,7 @@ export class Sheet {
 
   /** Replace a cell (undefined or an empty cell removes it). */
   setCell(row: number, col: number, cell: Cell | undefined): void {
-    if (row < 0 || col < 0 || row >= MAX_ROWS || col >= MAX_COLS) return;
+    if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return;
     // an empty cell set to the plain look stays where it would otherwise take its column's or the Normal style
     const plain = !!cell?.style && (this.colStyles.has(col) || this.rowStyles.has(row) || !!this.wb.normalStyle || !!this.rangeStyleAt(row, col));
     const next = isBlankCell(cell) && !plain ? undefined : cell;
@@ -1280,10 +1288,12 @@ export class Sheet {
   }
 
   setColWidth(col: number, px: number | undefined): void {
+    if (col < 0 || col >= MAX_COLS) return;
     this.put('colWidths', this.colWidths, col, px === undefined ? undefined : Math.max(0, Math.round(px)));
   }
 
   setRowHeight(row: number, px: number | undefined): void {
+    if (row < 0 || row >= MAX_ROWS) return;
     this.put('rowHeights', this.rowHeights, row, px === undefined ? undefined : Math.max(0, Math.round(px)));
     // a height set here (or AutoFit) takes the place of the one Excel fitted
     if (this.fittedRows.has(row)) this.put('fittedRows', this.fittedRows, row, undefined);
@@ -1295,6 +1305,7 @@ export class Sheet {
   }
 
   setColDef(col: number, def: ColumnDef | undefined): void {
+    if (col < 0 || col >= MAX_COLS) return;
     this.put('colDefs', this.colDefs, col, def ? { ...def, formula: normalizeFormula(def.formula) } : undefined);
   }
 
@@ -1465,6 +1476,7 @@ export class Sheet {
 
   /** Put a note or comment on a cell (undefined takes it off). */
   setNote(row: number, col: number, note: CellNote | undefined): void {
+    if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return;
     this.put('notes', this.notes, keyOf(row, col), note);
   }
 
@@ -2051,7 +2063,8 @@ export class Sheet {
       const c = this.cell(row, col);
       if (c?.structure) {
         const p = this.wb.chem?.structure(c.structure);
-        return p && !isError(p) ? p.mw : null;
+        // (a structure with a wildcard atom has no weight: it sorts with the empty cells)
+        return p && !isError(p) && !p.unknownAtoms ? p.mw : null;
       }
       return this.value(row, col);
     };

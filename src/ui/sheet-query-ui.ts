@@ -23,7 +23,7 @@ import {
   TYPE_NAMES, FILTER_NAMES, DELIMITERS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
   rawTable, firstSteps, runSteps, stepName, splitCount, sourceText,
 } from '../sheet/query';
-import { queryTable, queryOfTable, resultRange, addedColumns, loadProblem, wouldCover, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
+import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
 import { openBytesDialog, readPath, type FileType } from '../io/files';
 import { baseName, windowsPath } from '../io/path-name';
 import { decodeText } from '../io/sheet-files';
@@ -126,7 +126,7 @@ function bookItems(wb: Workbook): { item: string; label: string }[] {
 }
 
 /** A workbook's table or sheet as a table of values (a sheet's first row not yet taken as headers). */
-function bookTable(wb: Workbook, item: string): { table: QTable; headed: boolean } {
+export function bookTable(wb: Workbook, item: string, maxRows?: number, maxCols?: number): { table: QTable; headed: boolean } {
   const [kind, ...rest] = item.split(':');
   const name = rest.join(':');
   const values = (s: Sheet, r1: number, c1: number, r2: number, c2: number): Value[][] => {
@@ -146,7 +146,10 @@ function bookTable(wb: Workbook, item: string): { table: QTable; headed: boolean
       const t = s.tables.find((x) => x.name.toLowerCase() === name.toLowerCase());
       if (!t) continue;
       const R = t.range;
-      const rows = values(s, R.r1, R.c1, t.totals ? R.r2 - 1 : R.r2, R.c2);
+      const endR = t.totals ? R.r2 - 1 : R.r2;
+      const r2 = maxRows !== undefined ? Math.min(endR, R.r1 + maxRows) : endR;
+      const c2 = maxCols !== undefined ? Math.min(R.c2, R.c1 + maxCols - 1) : R.c2;
+      const rows = values(s, R.r1, R.c1, r2, c2);
       const heads = rows.shift()!.map((v, i) => (v === null ? `Column${i + 1}` : String(v)));
       return { table: { cols: heads, types: heads.map(() => 'any'), rows }, headed: true };
     }
@@ -155,7 +158,10 @@ function bookTable(wb: Workbook, item: string): { table: QTable; headed: boolean
   const s = wb.sheetNamed(name);
   if (!s) throw new Error(`The workbook has no sheet called ${name}.`);
   if (s.lastRow < 0) return { table: rawTable([]), headed: false };
-  return { table: rawTable(values(s, 0, 0, Math.max(s.lastRow, s.lastDataRow), s.lastCol)), headed: false };
+  const lastR = Math.max(s.lastRow, s.lastDataRow);
+  const r2 = maxRows !== undefined ? Math.min(lastR, maxRows - 1) : lastR;
+  const c2 = maxCols !== undefined ? Math.min(s.lastCol, maxCols - 1) : s.lastCol;
+  return { table: rawTable(values(s, 0, 0, r2, c2)), headed: false };
 }
 
 /** What a source gave when read, so its settings can change without reading it again. */
@@ -300,7 +306,7 @@ export class SheetQueries {
     }
     const tables = htmlTables(text);
     if (!tables.length) { this.host.flash('The page has no tables to read.', 6000); return; }
-    const pick = tables.length === 1 ? 0 : await this.navigator('Navigator', tables.map((t, i) => ({ id: String(i), label: `${t.name} (${t.table.rows.length} rows)`, table: t.table })));
+    const pick = tables.length === 1 ? 0 : await this.navigator('Navigator', tables.map((t, i) => ({ id: String(i), label: `${t.name} (${t.table.rows.length} rows)`, table: () => t.table })));
     if (pick === null) return;
     const i = Number(pick);
     this.start({ kind: 'web', url, table: i }, { bytes }, tables[i].name.startsWith('Table ') ? name : tables[i].name, wb);
@@ -319,24 +325,27 @@ export class SheetQueries {
     }
     const items = bookItems(book);
     if (!items.length) { this.host.flash('The workbook has nothing to read.', 5000); return; }
-    const pick = await this.navigator(`Navigator: ${got.name}`, items.map((x) => ({ id: x.item, label: x.label, table: bookTable(book, x.item).table })));
+    const pick = await this.navigator(`Navigator: ${got.name}`, items.map((x) => ({ id: x.item, label: x.label, table: () => bookTable(book, x.item, 20, 100).table })));
     if (pick === null) return;
     const label = pick.replace(/^[a-z]+:/, '');
     this.start({ kind: 'workbook', file: got.ref.kind === 'path' ? got.ref.path : got.name, item: pick }, { bytes: got.bytes, book }, label, wb);
   }
 
   /** Excel's Navigator: pick one of several tables, each previewed. Null when cancelled. */
-  private navigator(title: string, items: { id: string; label: string; table: QTable }[]): Promise<string | null> {
+  private navigator(title: string, items: { id: string; label: string; table: () => QTable }[]): Promise<string | null> {
     return new Promise((resolve) => {
       const w = new ToolWindow(title, 'query-nav');
       let done = false;
       const list = el('div', 'qn-list');
       const preview = el('div', 'qn-preview');
+      const cache = new Map<string, QTable>();
       let chosen = items[0].id;
       const show = (id: string) => {
         chosen = id;
         for (const b of list.querySelectorAll('button')) b.classList.toggle('on', b.dataset.id === id);
-        preview.replaceChildren(this.grid(items.find((x) => x.id === id)!.table, 20));
+        let t = cache.get(id);
+        if (!t) { t = items.find((x) => x.id === id)!.table(); cache.set(id, t); }
+        preview.replaceChildren(this.grid(t, 20));
       };
       for (const it of items) {
         const b = el('button', undefined, it.label);
@@ -368,8 +377,6 @@ export class SheetQueries {
       return;
     }
     const q: Query = { id: newQueryId(), name: newQueryName(name, this.wb.queries.map((x) => x.name)), source, steps: firstSteps(raw.table, raw.headed), table: null };
-    // the file just picked is the one this query reads again in a browser (which can't open a file by its path)
-    if ('file' in source && source.file && got.bytes && !isUrl(source.file)) rememberFile(wb, q.id, baseName(source.file), got.bytes);
     this.editor(q, got, true);
   }
 
@@ -377,8 +384,12 @@ export class SheetQueries {
 
   /** The Query Editor on a query (`fresh`: not yet in the workbook). */
   editor(query: Query, got: Fetched | null, fresh: boolean): void {
+    const wb = this.wb;
     let q: Query = { ...query, steps: query.steps.slice() };
     let fetched = got;
+    // browser session bytes are staged and committed only when Close & Load succeeds, so Cancel leaves the previous source untouched
+    let stagedFile: { name: string; bytes: Uint8Array } | null = fresh && 'file' in q.source && q.source.file && got?.bytes && !isUrl(q.source.file)
+      ? { name: baseName(q.source.file), bytes: got.bytes } : null;
     let raw: QTable | null = null;
     let problem: string | null = null;
     /** The step shown: the result after it (the last, unless one is picked). */
@@ -542,7 +553,7 @@ export class SheetQueries {
           if (src.kind === 'workbook') {
             try { book = await readBook(g.bytes, g.name); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
           }
-          rememberFile(this.wb, q.id, g.name, g.bytes);
+          stagedFile = { name: baseName(file), bytes: g.bytes };
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
           // (the settings as they are now, not as they were when this button was drawn)
           q.source = { ...q.source, file } as QuerySource;
@@ -612,7 +623,9 @@ export class SheetQueries {
       if (!raw) return problem ?? 'The source hasn\'t been read.';
       const res = runSteps(raw, q.steps);
       if ('error' in res) return `Step ${res.step + 1} (${stepName(q.steps[res.step])}): ${res.error}`;
-      return this.load(q, res.table, fresh, where);
+      const out = await this.load(q, res.table, fresh, where);
+      if (out === null && stagedFile) rememberFile(wb, q.id, stagedFile.name, stagedFile.bytes);
+      return out;
     };
     w.actions('Close & Load', () => finish('default'), [['Close & Load To…', async () => { const p = await finish('ask'); if (typeof p === 'string') w.error(p); else if (p !== false) w.close(); }]]);
 
@@ -698,7 +711,10 @@ export class SheetQueries {
         if (place && (place.sheet !== sheet || place.table.range.r1 !== ref.row || place.table.range.c1 !== ref.col)) place = null;
       }
     }
-    if (target.kind === 'here') {
+    if (target.kind === 'new') {
+      const p = sizeProblem(resultRange({ row: 0, col: 0 }, t, 0, false));
+      if (p) return p;
+    } else if (target.kind === 'here') {
       const own = place && place.sheet === target.sheet ? place.table : null;
       const R = resultRange(target.at, t, own ? addedColumns(target.sheet, own, t, old ?? q).length : 0, !!own?.totals);
       const p = loadProblem(target.sheet, R, own);

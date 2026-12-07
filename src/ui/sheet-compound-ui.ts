@@ -6,7 +6,7 @@
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
-import { colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
+import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
 import { isError } from '../sheet/values';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
 import { pubchemCard, PubChemError } from '../chem/pubchem';
@@ -187,6 +187,7 @@ export class SheetCompounds {
     const table = s.tableAt(r, c);
     const region = table?.range ?? s.currentRegion(r, c);
     const col = region.c2 + 1;
+    if (!fitsOnSheet({ r1, c1: col, r2, c2: col })) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     const head = r1 > 0 && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
     let used = false;
     for (let row = head >= 0 ? head : r1; row <= r2; row++) if (s.cell(row, col)?.input || s.cell(row, col)?.structure) used = true;

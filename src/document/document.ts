@@ -1118,7 +1118,7 @@ export function innerObjects(o: DocObject | undefined): number[] {
  * objects come in, for numbering captions and compounds wherever they are.
  */
 export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false): TextRun[] {
-  if (!Object.values(t.objects).some((o) => o.kind === 'table')) return t.runs;
+  if (!Object.values(t.objects).some((o) => o.kind === 'table' || o.kind === 'textbox' || o.kind === 'note')) return t.runs;
   const out: TextRun[] = [];
   const seen = new Set<number>();
   const add = (runs: TextRun[]) => {
@@ -1130,6 +1130,11 @@ export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = fals
         seen.add(r.obj!);
         // (a paragraph break around each cell, so a caption's label never reads into the cell before it)
         for (const row of o.table.rows) for (const c of row) { if (cellBreaks) out.push({ text: '\n' }); add(c.runs); }
+        if (cellBreaks) out.push({ text: '\n' });
+      } else if ((o?.kind === 'textbox' || o?.kind === 'note') && !seen.has(r.obj!)) {
+        seen.add(r.obj!);
+        if (cellBreaks) out.push({ text: '\n' });
+        add(o.runs);
         if (cellBreaks) out.push({ text: '\n' });
       }
     }

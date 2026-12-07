@@ -1756,15 +1756,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
  */
 export function ringOfCircle(doc: Doc, c: { x: number; y: number }): boolean {
   const L = doc.style.bondLength || 14.4;
+  // (any ring of 1½ bonds takes the circle, a metallabenzene's too, as isCircleRing reads it back)
+  const aromatic = (b: Pick<Bond, 'order'>) => b.order === 1.5;
   for (const a of doc.atomsNear(c, 1.6 * L)) {
     for (const bid of doc.adj.get(a.id) ?? []) {
-      if (doc.bonds.get(bid)!.order !== 1.5) continue;
-      for (const ring of ringsThroughBond(doc, bid)) {
+      for (const ring of ringsThroughBond(doc, bid, 8, aromatic)) {
         let x = 0, y = 0;
         for (const id of ring) { const r = doc.atoms.get(id)!; x += r.x; y += r.y; }
         if (Math.hypot(x / ring.length - c.x, y / ring.length - c.y) > 0.3 * L) continue;
         const bonds = ringBonds(doc, ring);
-        if (bonds.length !== ring.length || bonds.some((id) => doc.bonds.get(id)!.order !== 1.5)) continue;
+        if (bonds.length !== ring.length || bonds.some((id) => !aromatic(doc.bonds.get(id)!))) continue;
         for (const id of bonds) doc.bonds.get(id)!.circle = true;
         return true;
       }

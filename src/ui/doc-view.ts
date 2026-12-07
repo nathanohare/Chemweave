@@ -1044,7 +1044,8 @@ export class DocView {
       ctx.shadowBlur = s.blur * k;
       ctx.shadowOffsetX = ctx.shadowOffsetY = s.off * k;
       ctx.fillStyle = '#fff';
-      ctx.fillRect(o.x, o.y, o.w, o.h);
+      if (obj.kind === 'textbox' && obj.geo) { ctx.beginPath(); traceGeo(ctx, obj.geo, o); ctx.fill(); }
+      else ctx.fillRect(o.x, o.y, o.w, o.h);
       ctx.restore();
     }
     if (obj.kind === 'note') {
@@ -1062,12 +1063,14 @@ export class DocView {
       }
       const bl = lay.boxes.get(o.id);
       if (bl) {
+        const bx = o.x + BOX_PAD.x, by = boxTextTop(obj, o, bl);
         ctx.save();
         ctx.beginPath();
         ctx.rect(o.x, o.y, o.w, o.h);
         ctx.clip();
-        drawLayout(ctx, bl, o.x + BOX_PAD.x, boxTextTop(obj, o, bl));
-        if (this.showMarks) drawMarks(ctx, bl, o.x + BOX_PAD.x, boxTextTop(obj, o, bl));
+        drawLayout(ctx, bl, bx, by);
+        for (const q of mathsIn(bl, lay.maths)) drawMath(ctx, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
+        if (this.showMarks) drawMarks(ctx, bl, bx, by);
         ctx.restore();
       }
     } else if (obj.kind === 'math') {
