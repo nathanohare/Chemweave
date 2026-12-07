@@ -748,6 +748,8 @@ class Reader {
   /** The layout part used by slides of one of our layouts (files saved here have one of each). */
   private layoutPart(id: LayoutId): Part | null {
     for (const rel of this.r.rels(this.master.path).values()) {
+      // only layouts: the master's other targets (a logo, a theme) may not be XML at all (#704)
+      if (rel.type !== REL.slideLayout) continue;
       const p = this.part(rel.target);
       if (p && p.doc.documentElement.localName === 'sldLayout' && p.doc.documentElement.getAttribute('type') === ({ title: 'title', 'title-content': 'obj', 'two-content': 'twoObj', 'title-only': 'titleOnly', blank: 'blank' } as const)[id]) return p;
     }
@@ -1392,7 +1394,11 @@ class Reader {
         // one of our diagrams: its shapes come in as they are, then the frame that keeps its text goes round them
         const diagramTag = this.tagsOf(s.path, kid(el, 'nvGrpSpPr', 'nvPr'))[TAG.diagram];
         const hadShapes = new Set(doc.shapes.keys()), hadArrows = new Set(doc.arrows.keys());
+        const pending = this.picPending.length;
         this.tree(s, layout, el, inner, doc);
+        // structures' pictures in a turned or flipped group show them unturned: they are drawn again
+        // on save, not kept (coordinators #713)
+        if (gb && (gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) this.picPending.length = pending;
         if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows);
         // a group stays a group (one level deep, as ours are: groups in it join it), with its name
         else {
@@ -1717,7 +1723,7 @@ class Reader {
     const svgTarget = svgEl && rels.get(rAttr(svgEl, 'embed') ?? '')?.target;
     const svg = svgTarget ? this.r.bytes(svgTarget) : null;
     const src = kid(fill, 'srcRect');
-    const cut = (k: string) => Math.max(0, Number(src?.getAttribute(k) ?? 0) / 100000);
+    const cut = (k: string) => Math.max(0, dmlFraction(src?.getAttribute(k), 0));
     return { picture, pictureExt: target.split('.').pop()!.toLowerCase(), ...(svg ? { svg } : {}), ...(src ? { crop: { l: cut('l'), t: cut('t'), r: cut('r'), b: cut('b') } } : {}) };
   }
 
@@ -1776,7 +1782,7 @@ class Reader {
     const mime = EXT_MIME[target.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream';
     if (!SHOWABLE.has(mime)) this.warnings.add('Some pictures (old Windows WMF metafiles, or TIFF) can\'t be shown here yet; they are kept and saved back as they were.');
     const src = kid(fill, 'srcRect');
-    const v = (k: string) => Number(src?.getAttribute(k) ?? 0) / 100000 || 0;
+    const v = (k: string) => dmlFraction(src?.getAttribute(k), 0);
     const f = (k: string) => Math.max(0, v(k));
     const crop = src ? { l: f('l'), t: f('t'), r: f('r'), b: f('b') } : null;
     // less than nothing cut off a side: the picture sits in from that side of its box
@@ -1855,8 +1861,11 @@ class Reader {
       }
     }
     // a picture pasted into PowerPoint from Chemweave: the drawing rides inside it
+    // (each pasted on its own: its enhanced-stereo groups numbered clear of those already on the
+    // slide, as a paste is; and turned and flipped as PowerPoint shows it)
     const inside = this.emfDrawing(s.path, el);
-    if (inside && this.drawing(inside.cdxml, inside.box, box, doc)) return;
+    const pasted = doc.idMark;
+    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, false, true)) { poseNew(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
     const look = this.pictureLook(kid(el, 'spPr'));
@@ -2063,7 +2072,7 @@ class Reader {
   }
 
   /** A structure or scheme saved here: its drawing, moved and sized as the picture now is. */
-  private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, record = false): boolean {
+  private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, record = false, renumber = false): boolean {
     // (kept text is held to the cap packed data has)
     if (cdxml.length > MOST_UNPACKED) return false;
     let src: Doc, fileIds: Map<string, { kind: RefKind; id: number }>;
@@ -2083,7 +2092,7 @@ class Reader {
       map = (p) => ({ x: nx + (p.x - cx) * k, y: ny + (p.y - cy) * k });
     }
     const from = doc.idMark;
-    const merged = mergeDrawing(doc, src, map);
+    const merged = mergeDrawing(doc, src, map, renumber);
     // (a picture saved here from the slide: its elements have the ids its things had on the slide)
     if (record) for (const [fid, { kind, id }] of fileIds) { const now = merged[kind].get(id); if (now !== undefined && /^\d+$/.test(fid)) this.saveId(kind, Number(fid), now); }
     this.drawn.push({ box: boxTag ?? '', map, from, to: doc.idMark });
@@ -2193,7 +2202,11 @@ class Reader {
       // (a box or oval saved here with a shaded or see-through fill, as written here, is ours, read
       // from its tag below, not a design shape; one given a picture fill or effects in PowerPoint is one)
       const fancy = fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
-      if (geoTag || (GEO_BY_PRST.has(prst) && (this.design || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
+      // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
+      // are read as what they are below: #702)
+      const txBox = kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') === '1';
+      const designGeo = this.design && !txBox && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
+      if (geoTag || (GEO_BY_PRST.has(prst) && (designGeo || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
       }
     }
@@ -2612,7 +2625,7 @@ class Reader {
         const tc = tcs[c];
         const tcPr = kid(tc ?? null, 'tcPr');
         // (a cell covered by a joined one shows none of its own lines)
-        if (!tc || tc.getAttribute('hMerge') === '1' || tc.getAttribute('vMerge') === '1') { bs.push({ left: 0, top: 0, bottom: 0, right: 0 }); row.push({ runs: [] }); covered.add(`${rows.length},${c}`); continue; }
+        if (!tc || isOn(tc.getAttribute('hMerge')) || isOn(tc.getAttribute('vMerge'))) { bs.push({ left: 0, top: 0, bottom: 0, right: 0 }); row.push({ runs: [] }); covered.add(`${rows.length},${c}`); continue; }
         bs.push({ left: width(tcPr, 'lnL'), top: width(tcPr, 'lnT'), bottom: width(tcPr, 'lnB'), right: width(tcPr, 'lnR') });
         this.inCell = true;
         let cap: ReturnType<Reader['text']>;
@@ -3171,7 +3184,7 @@ class Reader {
     // a text box that shrinks its text to fit keeps its own sizes (it is shrunk here as there);
     // a placeholder's text comes in at the size PowerPoint shrank it to
     const shrinks = !ph && !!kid(bodyPrs[0], 'normAutofit');
-    const scale = shrinks ? 1 : Number(kid(bodyPrs[0], 'normAutofit')?.getAttribute('fontScale') ?? 100000) / 100000;
+    const scale = shrinks ? 1 : dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('fontScale'), 1);
     const kind = ph ? phKind(ph.type) : null;
     const base = kind ? textStyles(this.masterOut, this.curLayout)[kind] : undefined;
 
@@ -3210,8 +3223,8 @@ class Reader {
       {
         const ls = inheritEl(pPr, chain, lvl, ['lnSpc']);
         const pct = kid(ls, 'spcPct')?.getAttribute('val'), fixed = kid(ls, 'spcPts')?.getAttribute('val');
-        const red = shrinks ? 0 : Number(kid(bodyPrs[0], 'normAutofit')?.getAttribute('lnSpcReduction') ?? 0) / 100000;
-        const own = fixed ? { pt: Number(fixed) / 100 } : { pct: (pct ? Number(pct) / 100000 : 1) * (1 - red) };
+        const red = shrinks ? 0 : dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('lnSpcReduction'), 0);
+        const own = fixed ? { pt: Number(fixed) / 100 } : { pct: dmlFraction(pct, 1) * (1 - red) };
         if (pi === 0) {
           if (own.pt !== undefined) lineHeight = own.pt;
           else if (own.pct !== 1) lineSpacing = own.pct;
@@ -3243,7 +3256,7 @@ class Reader {
       const pts = (names: string[]) => {
         const el = inheritEl(pPr, chain, lvl, names);
         const v = kid(el, 'spcPts')?.getAttribute('val'), pct = kid(el, 'spcPct')?.getAttribute('val');
-        return v ? Number(v) / 100 : pct ? Math.round((Number(pct) / 100000) * firstSize * 1.2 * 100) / 100 : null;
+        return v ? Number(v) / 100 : pct ? Math.round(dmlFraction(pct, 0) * firstSize * 1.2 * 100) / 100 : null;
       };
       const before = pts(['spcBef']), after = pts(['spcAft']);
       if (before) para.spaceBefore = before;
