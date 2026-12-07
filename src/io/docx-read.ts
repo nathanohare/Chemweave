@@ -60,7 +60,7 @@ import { mathText, ommlToTex } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { listIndent, ownStyleXml, tableText } from './docx-write';
 import { readChart, rethemed, themeColorsOf } from './office-chart';
-import { applyColorMods } from './dml-color';
+import { applyColorMods, dmlFraction } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -3000,7 +3000,7 @@ class DocxReader {
     // a negative side (an inset, which srcRect allows) is read as 0 here: Document pictures and
     // their writers (Word, OpenDocument, Rich Text, PDF) only cut, so an inset would need all of
     // them changed; spreadsheet pictures draw insets (sheet-objects.ts, pictureCrop)
-    const f = (k: string) => Math.max(0, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0);
+    const f = (k: string) => Math.max(0, dmlFraction(sr?.getAttribute(k), 0));
     const crop = sr ? { l: f('l'), t: f('t'), r: f('r'), b: f('b') } : null;
     // turned and flipped (a:xfrm's rot in 60000ths of a degree)
     const xf = kid(kid(pic, 'spPr'), 'xfrm');
@@ -3021,7 +3021,7 @@ class DocxReader {
   private wordLookOf(pic: Element | null, m: DocxModel['drawings'][number]): Omit<WordLook, 'print'> | null {
     if (!pic) return null;
     const sr = kid(pic, 'blipFill', 'srcRect');
-    const f = (k: string) => Math.max(0, Number(sr?.getAttribute(k) ?? 0) / 100000 || 0);
+    const f = (k: string) => Math.max(0, dmlFraction(sr?.getAttribute(k), 0));
     const crop = { l: f('l'), t: f('t'), r: f('r'), b: f('b') };
     const cropped = cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) && (crop.l || crop.t || crop.r || crop.b);
     const got = readPictureFx(kid(pic, 'blipFill', 'blip'), null).fx;
