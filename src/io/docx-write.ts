@@ -1566,7 +1566,9 @@ class DocxWriter {
    * `size` big (its own size `own`), and the OLEObject naming the program that opens the part.
    */
   private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string): string {
-    const n = ++this.oleCount;
+    let n = ++this.oleCount;
+    // (past a part already written, such as a chart's data workbook of the same name: coordinators #708)
+    while (this.pkg.has(`word/embeddings/${part.path.replace('{n}', String(n))}`)) n = ++this.oleCount;
     const path = `embeddings/${part.path.replace('{n}', String(n))}`;
     this.pkg.add(`word/${path}`, part.bytes, part.type);
     const rel = this.pkg.relate(main, part.rel, path);
