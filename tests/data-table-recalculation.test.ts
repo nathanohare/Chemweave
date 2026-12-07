@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { newDataTableId } from '../src/sheet/what-if';
 import { Workbook } from '../src/sheet/workbook';
+import { MAX_COLS } from '../src/sheet/refs';
 
 function columnTable(row: number, col: number, last = row) {
   return { id: newDataTableId(), ref: { r1: row, c1: col, r2: last, c2: col }, colInput: '=$A$1' };
@@ -134,4 +135,19 @@ it('updates cross-sheet readers of results beyond the stored rows and columns', 
     readers.setInput(2, 0, '=SUM(Results!C7:C8)');
   });
   expect([readers.value(0, 0), readers.value(1, 0), readers.value(2, 0)]).toEqual([7, 16, 16]);
+});
+
+it('shows #REF! for a table in the first column, with no room for its values to try', () => {
+  // A4:A5 as a one-input column table (as a file can hold): its values to try would be left of
+  // column A. They must not be read from the last column of the row above.
+  const wb = new Workbook();
+  const s = wb.sheet;
+  wb.edit('Data Table', () => {
+    s.setInput(0, 1, '1');
+    s.setInput(2, 0, '=B1*2');
+    s.setInput(2, MAX_COLS - 1, '7');
+    s.setInput(3, MAX_COLS - 1, '8');
+    s.setDataTables([{ id: newDataTableId(), ref: { r1: 3, c1: 0, r2: 4, c2: 0 }, colInput: '=$B$1' }]);
+  });
+  expect([s.value(3, 0), s.value(4, 0)]).toMatchObject([{ code: '#REF!' }, { code: '#REF!' }]);
 });

@@ -3331,6 +3331,11 @@ export class Workbook {
         if (s.cells.get(key)?.input) continue;
         if (rowIn === -1 || colIn === -1 || (rowIn === null && colIn === null)) { results.push({ s, key, v: ERR.ref('The data table\'s input cell is missing') }); continue; }
         const dc = dataTableCell(t, r, c);
+        // (a table in the first row or column, as a file can hold, has no room for its formula or values)
+        if ([dc.formula, dc.rowValue, dc.colValue].some((p) => p && (p.row < 0 || p.col < 0))) {
+          results.push({ s, key, v: ERR.ref('The data table has no room for its formula or the values to try') });
+          continue;
+        }
         const fk = keyOf(dc.formula.row, dc.formula.col);
         const inputs: { s: Sheet; key: number; value: Value }[] = [];
         if (rowIn !== null && dc.rowValue) inputs.push({ s, key: rowIn, value: s.values.get(keyOf(dc.rowValue.row, dc.rowValue.col)) ?? null });
@@ -3354,14 +3359,24 @@ export class Workbook {
     for (const s of touched) s.valuesGen++;
   }
 
+  /** Data table orders worked out for a formula graph, by the tables they were worked out for. */
+  private tableOrders = new WeakMap<Graph, { key: string; order: number[] }>();
+
   /**
-   * Order tables by the dependencies in the formula graph. Keep the formula nodes in the graph
-   * so a shared chain of formulas does not turn into a separate edge for every pair of tables.
+   * Order tables by the dependencies in the formula graph: a table goes after the tables whose
+   * results its formula, or its values to try, read. The formula nodes stay in the graph so a
+   * shared chain of formulas doesn't turn into a separate edge for every pair of tables.
+   * A table whose formula uses INDIRECT or OFFSET (or reads a formula that does) may read any
+   * table's results, so it goes after every table it doesn't feed. Tables that read each other
+   * are tried in the order they were made.
    */
   private dataTableOrder(tables: { s: Sheet; t: DataTable }[]): number[] {
     const g = this.graph;
     const count = tables.length;
-    if (count < 2 || !g?.readers.size) return tables.map((_, i) => i);
+    if (count < 2 || !g) return tables.map((_, i) => i);
+    const key = tables.map(({ s, t }) => `${g.sheets.indexOf(s)}:${rangeName(t.ref)}:${t.rowInput ?? ''}:${t.colInput ?? ''}`).join('|');
+    const had = this.tableOrders.get(g);
+    if (had?.key === key) return had.order;
     const needs: number[][] = Array.from({ length: count + g.nodes.length }, () => []);
     const sheetIndex = new Map(g.sheets.map((s, i) => [s, i] as const));
     const formulaIds = new Map<Sheet, Map<number, number>>();
@@ -3375,18 +3390,31 @@ export class Workbook {
       if (g.loop[i]) return;
       for (const j of readers) if (!g.loop[j]) needs[count + j].push(count + i);
     });
+    // formulas using INDIRECT or OFFSET, and those that read them
+    const dynamic = new Uint8Array(g.nodes.length);
+    for (const i of g.dynamic) dynamic[i] = 1;
+    for (const i of g.order) if (dynamic[i]) for (const j of g.dependents[i]) if (!g.loop[j]) dynamic[j] = 1;
+    const dynamicTable = new Uint8Array(count);
     tables.forEach(({ s, t }, i) => {
       const R = t.ref;
       const ids = formulaIds.get(s);
-      if (ids) {
-        // The header formulas repeat along one axis (or both) across the result block.
-        const r2 = t.colInput ? R.r1 : R.r2;
-        const c2 = t.colInput && !t.rowInput ? R.c2 : R.c1;
-        for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) {
-          const { formula } = dataTableCell(t, r, c);
-          const id = ids.get(keyOf(formula.row, formula.col));
-          if (id !== undefined) needs[i].push(id);
+      // The cells the table reads: its formulas and the values it tries, along the top row and
+      // down the left column (the corner holds the formula of a table with two inputs).
+      const strips: Range[] = [];
+      if (R.r1 > 0) strips.push({ r1: R.r1 - 1, c1: R.c1, r2: R.r1 - 1, c2: R.c2 });
+      if (R.c1 > 0) strips.push({ r1: R.r1, c1: R.c1 - 1, r2: R.r2, c2: R.c1 - 1 });
+      if (t.rowInput && t.colInput && R.r1 > 0 && R.c1 > 0) strips.push({ r1: R.r1 - 1, c1: R.c1 - 1, r2: R.r1 - 1, c2: R.c1 - 1 });
+      for (const strip of strips) {
+        if (ids) {
+          for (let r = strip.r1; r <= strip.r2; r++) for (let c = strip.c1; c <= strip.c2; c++) {
+            const id = ids.get(keyOf(r, c));
+            if (id === undefined) continue;
+            needs[i].push(id);
+            if (dynamic[id - count]) dynamicTable[i] = 1;
+          }
         }
+        // (a value to try that is another table's result)
+        tables.forEach((o, j) => { if (j !== i && o.s === s && rangesOverlap(o.t.ref, strip)) needs[i].push(j); });
       }
       // Only written references create ordering edges. Volatile formulas can also read
       // computed references, which are evaluated again after each table is filled.
@@ -3403,9 +3431,9 @@ export class Workbook {
       for (const reader of readers) needs[count + reader].push(i);
     });
 
-    // Visit prerequisites first. Tarjan's algorithm keeps each cycle together so readers
-    // outside the cycle wait for all of its tables. The walk uses no recursion.
-    const order: number[] = [], active: number[] = [];
+    // Group what reads in a loop (Tarjan's algorithm, without recursion), so readers outside
+    // the loop wait for all of its tables.
+    const groups: number[][] = [], groupOf = new Int32Array(needs.length).fill(-1), active: number[] = [];
     const index = new Int32Array(needs.length).fill(-1);
     const low = new Int32Array(needs.length);
     const onStack = new Uint8Array(needs.length);
@@ -3437,12 +3465,41 @@ export class Workbook {
         do {
           member = active.pop()!;
           onStack[member] = 0;
+          groupOf[member] = groups.length;
           if (member < count) group.push(member);
         } while (member !== node);
-        group.sort((a, b) => a - b);
-        for (const table of group) order.push(table);
+        groups.push(group.sort((a, b) => a - b));
       }
     }
+
+    // Then each group once the groups it reads are done: groups of formulas at once, then the
+    // earliest-made group of tables, keeping tables that use INDIRECT or OFFSET for last.
+    const after: number[][] = groups.map(() => []);
+    const waiting = new Int32Array(groups.length);
+    needs.forEach((deps, node) => {
+      const to = groupOf[node];
+      if (to < 0) return;
+      for (const dep of deps) if (groupOf[dep] !== to) { after[groupOf[dep]].push(to); waiting[to]++; }
+    });
+    const late = groups.map((group) => group.some((t) => dynamicTable[t]));
+    const free: number[] = [], ready: number[] = [], order: number[] = [];
+    const release = (k: number) => { (groups[k].length ? ready : free).push(k); };
+    groups.forEach((_, k) => { if (!waiting[k]) release(k); });
+    while (free.length || ready.length) {
+      let k: number;
+      if (free.length) k = free.pop()!;
+      else {
+        let best = 0;
+        for (let x = 1; x < ready.length; x++) {
+          const a = ready[x], b = ready[best];
+          if (late[a] !== late[b] ? !late[a] : groups[a][0] < groups[b][0]) best = x;
+        }
+        k = ready.splice(best, 1)[0];
+        order.push(...groups[k]);
+      }
+      for (const to of after[k]) if (--waiting[to] === 0) release(to);
+    }
+    this.tableOrders.set(g, { key, order });
     return order;
   }
 
