@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { guessSpectrum } from '../src/ui/si-mode';
 import { nmrNucleus, nucleiInFileName } from '../src/si/spectra';
-import { infoFromCounts, isotopePattern } from '../src/si/chem';
+import { ChemError, infoFromCounts, isotopePattern, parseAdduct } from '../src/si/chem';
 
 describe('a compound number after a prefix word and a separator', () => {
   it('is used only when nothing else is named, as right after SI', () => {
@@ -23,7 +23,14 @@ describe('a compound number after a prefix word and a separator', () => {
     // (batch is no prefix word: its 13c is read as before)
     expect(nucleiInFileName('batch_13c_1H.pdf')).toEqual(['13C', '1H']);
     // (a prefix word after something already named starts nothing: 13c stays the compound's number)
-    for (const [n, want] of [['13c_SI_1h.pdf', '1H'], ['13c_ESI_1h.pdf', '1H'], ['13c_Fig 1h.pdf', '1H'], ['2H_SI_13c.pdf', '13C'], ['SI13c_SI1h.pdf', '1H']] as const) expect(guessSpectrum(n), n).toBe(want);
+    for (const [n, want] of [['13c_SI_1h.pdf', '1H'], ['13c_ESI_1h.pdf', '1H'], ['13c_Fig 1h.pdf', '1H'], ['2H_SI_13c.pdf', '13C'], ['SI13c_SI1h.pdf', '1H'], ['13c_SI11b.pdf', '11B'], ['SI_1h_13c.pdf', '13C']] as const) expect(guessSpectrum(n), n).toBe(want);
+  });
+  it('is read after ESI run on, as after SI', () => {
+    expect(nucleiInFileName('ESI13c_1H.pdf')).toEqual(['1H']);
+  });
+  it('is read after "Fig." with or without a space, the way the abbreviation is written', () => {
+    for (const n of ['Fig.13c_1H.pdf', 'Fig. 13c_1H.pdf', 'fig._13c_1H.pdf']) expect(nucleiInFileName(n), n).toEqual(['1H']);
+    expect(nucleiInFileName('Fig.13c.pdf')).toEqual(['13C']);
   });
 });
 
@@ -39,6 +46,10 @@ describe('a file typed Other NMR, read leniently', () => {
     // the name names 13C, which is a type of its own: nothing is left for Other NMR, not the compound's 2H
     expect(nmrNucleus({ file: 'batch_SI2H_13C.pdf', type: 'Other NMR' })).toBeNull();
     expect(nmrNucleus({ file: 'SI2h_13C.pdf', type: 'Other NMR' })).toBeNull();
+    // (the same rule for any compound's number after SI: "11b" and "15n" here are compounds' numbers, not 11B or 15N;
+    // 15N is no type of its own, so this one took 15N before)
+    expect(nmrNucleus({ file: 'SI11b_19F.pdf', type: 'Other NMR' })).toBeNull();
+    expect(nmrNucleus({ file: 'SI_15n_13C.pdf', type: 'Other NMR' })).toBeNull();
     // (a lone 2H is still read, and one that starts the name before another nucleus, as before)
     expect(nmrNucleus({ file: '2H.pdf', type: 'Other NMR' })).toBe('2H');
     for (const f of ['2H_1H.pdf', '2H_13C.pdf', '2h_13C.pdf']) expect(nmrNucleus({ file: f, type: 'Other NMR' }), f).toBe('2H');
@@ -57,14 +68,13 @@ describe('isotope patterns for an adduct written with many spaces', () => {
     } finally {
       set.mockRestore();
     }
-    // (an adduct longer than one can be written is worked out but not kept)
+    // (an adduct longer than one can be written, as chem/hrms.ts's MAX_ADDUCT_LENGTH says, is refused: never kept)
     const many = '[M+' + 'H'.repeat(150) + ']+';
     const set2 = vi.spyOn(Map.prototype, 'set');
     try {
-      isotopePattern(info, many, 1, 6);
+      expect(() => isotopePattern(info, many, 1, 6)).toThrow(ChemError);
+      expect(() => parseAdduct(many)).toThrow(/too long/);
       expect(set2.mock.calls.some(([key]) => typeof key === 'string' && key.includes('H'.repeat(150)))).toBe(false);
-    } catch {
-      // (or refused outright)
     } finally {
       set2.mockRestore();
     }

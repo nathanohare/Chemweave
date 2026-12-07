@@ -337,6 +337,8 @@ const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 /** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+•. */
 export function parseAdduct(label: string): Adduct {
   let text = subToPlain(label.trim()).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
+  // (no adduct is this long, as chem/hrms.ts's reader says too: refused before the patterns below read it)
+  if (text.length > MAX_ADDUCT_LENGTH) throw new ChemError(`“${label.trim().slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   const close = text.lastIndexOf(']') + 1;
   text = text.slice(0, close) + superToPlain(text.slice(close));
   const m = ADDUCT.exec(text);
@@ -441,11 +443,10 @@ export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 
   for (const [, n] of info.counts) if (n > PATTERN_MOST_ATOMS) return [];
   const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel.trim().replace(/ /g, '')}|${minPercent}|${maxPeaks}`;
   // (the adduct as parseAdduct reads it, ends trimmed and spaces taken out: one written with many spaces keeps a short
-  // key; one longer than an adduct can be written is worked out but not kept)
+  // key; one longer than an adduct can be written is refused by parseAdduct, so never kept)
   let got = patterns.get(key);
   if (!got) {
     got = computePattern(info, adductLabel, minPercent, maxPeaks);
-    if (adductLabel.trim().replace(/ /g, '').length > MAX_ADDUCT_LENGTH) return got.map((p) => ({ ...p }));
     if (patterns.size > 3000) patterns.clear();
     patterns.set(key, got);
   }

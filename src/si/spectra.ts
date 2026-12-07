@@ -206,10 +206,10 @@ const isDigit = (c: string): boolean => c >= '0' && c <= '9';
 const isLetter = (c: string): boolean => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 const isLower = (c: string): boolean => c >= 'a' && c <= 'z';
 
-/** Two-letter words a file name puts right before a nucleus (written in capitals or small letters, not "Si", silicon). */
+/** Words a file name puts right before a nucleus or a compound's number, run on ("SI13c", "ESI13c") or after separators (written in capitals or small letters, not "Si", silicon). */
 const PREFIX_WORDS = new Set(['SI', 'si', 'ESI', 'esi', 'Fig', 'fig', 'FIG']);
-/** A prefix word and separators just before a number ("batch_SI_13c", "ESI-2h", "Fig 3a"), on its own: not run on from a letter or digit (a combining accent or a letter outside the Basic Multilingual Plane too). */
-const PREFIX_THEN_GAP = /(?:^|[^\p{L}\p{N}\p{M}])(?:SI|si|ESI|esi|Fig|fig|FIG)[\s_-]+$/u;
+/** A prefix word and separators just before a number ("batch_SI_13c", "ESI-2h", "Fig 3a", "Fig.13c", "Fig. 13c"), on its own: not run on from a letter or digit (a combining accent or a letter outside the Basic Multilingual Plane too). */
+const PREFIX_THEN_GAP = /(?:^|[^\p{L}\p{N}\p{M}])(?:SI|si|ESI|esi|Fig|fig|FIG)[\s._-]+$/u;
 
 /**
  * The NMR nuclei a spectrum's file name names, the one it is most likely a spectrum of first:
