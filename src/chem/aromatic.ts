@@ -767,8 +767,9 @@ function systemRingBonds(doc: Doc, root: number): Map<number, boolean> {
  * pyranose: the ring and its OH, OMe and anomeric bonds, all Order="1.5"). A 1½ bond is read as
  * single when it is in no ring of 1½ bonds, or when its ring system has no Kekulé structure
  * (its carbons can't each get a double bond). The drawing is not changed, so it saves as it came.
+ * Bonds in `written` already have their order and are not part of any ring system here.
  */
-export function aromaticAsSingle(doc: Doc, bonds: Iterable<number>): Set<number> {
+export function aromaticAsSingle(doc: Doc, bonds: Iterable<number>, written: ReadonlySet<number> = new Set()): Set<number> {
   const out = new Set<number>();
   const ring = new Set<number>();
   for (const id of bonds) {
@@ -784,7 +785,7 @@ export function aromaticAsSingle(doc: Doc, bonds: Iterable<number>): Set<number>
       const b = doc.bonds.get(bid)!;
       for (const a of [b.a1, b.a2]) {
         for (const n of doc.adj.get(a) ?? []) {
-          if (part.has(n) || out.has(n) || doc.bonds.get(n)!.order !== 1.5) continue;
+          if (part.has(n) || out.has(n) || written.has(n) || doc.bonds.get(n)!.order !== 1.5) continue;
           if (aromaticBondInRing(doc, n)) stack.push(n);
           else out.add(n);
         }

@@ -456,10 +456,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (!metals.length) continue;
     const members = new Set(c.multi);
     const inner = (m: number) => (doc.adj.get(m) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => members.has(b.a1 === m ? b.a2 : b.a1));
-    const plain = (m: number) => inner(m).every((b) => b.order !== 2);
+    // (every bond of the atom, not only those in the ring: a fusion carbon with a double or 1½ bond
+    // out to a fused ring can't take the charge, as indenyl's C3a and C7a can't)
+    const all = (m: number) => (doc.adj.get(m) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+    const plain = (m: number) => all(m).every((b) => b.order !== 2 && (b.order !== 1.5 || members.has(b.a1 === m ? b.a2 : b.a1)));
     const ends = c.multi.filter((m) => inner(m).length === 1);
     // the anion: the carbon with no double bond (an end of an allyl, the CH of a Kekulé Cp)
-    const anion = (ends.length ? ends : c.multi).find(plain);
+    // (a carbon: a ring N listed first, as in azaferrocene's pyrrolyl, is passed over, not the ring)
+    const carbon = (m: number) => { const x = doc.atoms.get(m)!; return x.z === 6 && !x.label && !x.charge && !charged.has(m) && !hapticValence.has(m); };
+    const anion = (ends.length ? ends : c.multi).find((m) => plain(m) && carbon(m));
     const at = anion !== undefined ? doc.atoms.get(anion)! : null;
     if (!at || at.z !== 6 || at.label || at.charge || charged.has(anion!) || hapticValence.has(anion!)) continue;
     const ring15 = !ends.length && c.multi.every((m) => inner(m).every((b) => b.order === 1.5));
@@ -500,7 +505,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // as a pyranose from an old file) are single bonds, as ChemDraw draws them
   const bonds15: number[] = [];
   for (const id of ids) for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (b.order === 1.5 && inSet.has(b.a1) && inSet.has(b.a2) && !kekule.has(bid)) bonds15.push(bid); }
-  if (bonds15.length) for (const bid of aromaticAsSingle(doc, bonds15)) kekule.set(bid, 1);
+  // (the bonds of an η⁵ ring already written out above are left out of the ring systems, so a
+  // benzo ring fused to an indenyl is taken on its own, not with the five-ring as one system of
+  // nine carbons that has no Kekulé structure)
+  if (bonds15.length) for (const bid of aromaticAsSingle(doc, bonds15, new Set(kekule.keys()))) kekule.set(bid, 1);
   // A charged atom in a ring of 1½ bonds (tropylium's C⁺, cyclopentadienide's C⁻) takes its
   // hydrogen from the double bonds it hasn't got, which aromatic bonds alone don't tell the
   // engine (it gives C⁺ with two aromatic bonds no H, and can't kekulize the ring): the ring is
