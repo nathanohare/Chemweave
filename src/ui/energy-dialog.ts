@@ -74,6 +74,20 @@ export function looksNumeric(s: string): boolean {
 }
 
 /**
+ * One pasted line as cells: tab-separated cells, else comma-separated when some part is a number
+ * ("A1,5" is the name A1 and the energy 5), else the whole line ("-1,5" is one number with a decimal comma).
+ */
+export function splitPasteLine(ln: string): string[] {
+  if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
+  const clean = ln.trim();
+  if (clean.includes(',') && !isDecimalCommaNumber(clean)) {
+    const parts = clean.split(',').map((s) => s.trim());
+    if (parts.length >= 2 && parts.some((p) => energyNumber(p) !== null)) return parts;
+  }
+  return [clean];
+}
+
+/**
  * A number as typed in the window, or null: a minus written − or – counts, a decimal comma
  * ("1,5" is 1.5), and thousands written with commas or spaces beside a decimal point ("1,234.5",
  * "1 234.5"; and "1.234,5" or "1 234,5" with a decimal comma).
@@ -1666,16 +1680,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // one value with stray line breaks around it (copied from a document) is a plain paste
       if (!norm.includes('\t') && lines.filter((l) => l.trim()).length <= 1) return false;
       read();
-      const splitLine = (ln: string): string[] => {
-        if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
-        const clean = ln.trim();
-        if (clean.includes(',') && !isDecimalCommaNumber(clean)) {
-          const parts = clean.split(',').map((s) => s.trim());
-          if (parts.length >= 2 && parts.some((p) => num(p) !== null)) return parts;
-        }
-        return [clean];
-      };
-      const grid = lines.map(splitLine);
+      const grid = lines.map(splitPasteLine);
       while (rows.length < startRow + grid.length) {
         rows.push(paths.map(() => ({ label: '', g: '' })));
         xs.push('');
