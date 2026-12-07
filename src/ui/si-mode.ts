@@ -47,7 +47,7 @@ import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from '
 import { PT_PER_CM, moveColumnBorder, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
 import { parseLength } from './doc-panel';
 import { siPreviewPrefs } from './mode-prefs';
-import { compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
+import { captionSrc, compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
 import { CUSTOM_TEXT_FILE, customShown, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
 import { PREVIEW_FORMAT_FILE, paraLookOf, previewFormatsJson, readPreviewFormats, readPreviewFormatFileToChange, type FormatLook, type RunFormatLook } from '../si/preview-format';
 import { BULLET_LIBRARY, LIST_SCHEMES, indentPatch, listPatch, numberedListRange } from '../text/paragraphs';
@@ -69,6 +69,7 @@ import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, 
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
+import { CAPTION_KEY, captionPlain, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
@@ -308,10 +309,10 @@ const RIBBON = `
       <button class="rb-big" data-si="ai-import" title="Import with AI: copy the guide for AI assistants, with a starting message, to paste into your AI's chat, and add a note for AI assistants (AGENTS.md) to this project. Close the project before your AI works on it"><span class="rb-icon">✦</span>Import with AI</button>
     </div><div class="rb-label">Import</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si="new-table" data-ic="table" title="Add a table at the end of the Custom section's text (3 × 3, the first row its header); type its caption in the text"><span class="rb-icon">▦</span>Table</button>
+      <button class="rb-big" data-si="new-table" data-ic="table" title="Add a table at the end of the Custom section's text (3 × 3, the first row its header); type its caption in its Caption box"><span class="rb-icon">▦</span>Table</button>
     </div><div class="rb-label">Tables</div></div>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si="new-figure" data-ic="picture" title="A figure from a picture file (PNG, JPG, SVG or PDF), at the end of the Custom section's text; type its caption in the text"><span class="rb-icon">▣</span>Picture</button>
+      <button class="rb-big" data-si="new-figure" data-ic="picture" title="A figure from a picture file (PNG, JPG, SVG or PDF), at the end of the Custom section's text; type its caption in its Caption box"><span class="rb-icon">▣</span>Picture</button>
       <button class="rb-big" data-si="new-figure-draw" data-ic="structure" title="A figure drawn with the drawing tools (a structure or scheme you can draw again), at the end of the Custom section's text"><span class="rb-icon">⌬</span>Draw Structure</button>
       <div class="rb-col">
         <button data-si="new-figure-paste" title="A figure from the copied picture or drawing (ChemDraw or Chemweave drawings stay vector pictures you can draw again)">Paste Picture</button>
@@ -2670,9 +2671,9 @@ export class SiMode {
       if (this.project !== p) return;
       this.objLabels = got;
       this.objAutoLabels = auto;
-      for (const b of this.boxes) b.relabel();
+      for (const b of this.boxes) { b.relabel(); b.refreshObjects(); }
       for (const t of this.tables) { t.relabel(); t.setTitle(got.get(t.id) ?? '', auto.get(t.id) ?? ''); }
-      for (const f of this.figures) f.setTitle(got.get(f.id) ?? '', auto.get(f.id) ?? '');
+      for (const f of this.figures) { f.relabel(); f.setTitle(got.get(f.id) ?? '', auto.get(f.id) ?? ''); }
     } catch { /* (the kinds' names show instead) */ } finally {
       this.labelsRead = false;
       if (this.labelsAgain) { this.labelsAgain = false; void this.readLabels(); }
@@ -3348,7 +3349,7 @@ export class SiMode {
     const t = el('div', 'si-card');
     const th = el('div', 'si-head-row');
     const h = el('h3', 'si-sub', 'Text');
-    addInfo(h, 'The section’s text. Lines starting with # are headings. Mention a compound, table or figure with @ (it prints as its ID or label). A table shows as its caption here, and is edited under the text (Insert ▸ Table adds one).');
+    addInfo(h, 'The section’s text. Lines starting with # are headings. Mention a compound, table or figure with @ (it prints as its ID or label). A table or figure shows here as a tag where it goes in the text: drag the tag to move it, and double-click it to go to the table or figure, edited with its caption under the text (Insert ▸ Table adds one).');
     th.append(h);
     t.append(th);
     out.append(t);
@@ -3356,9 +3357,31 @@ export class SiMode {
     void this.pendingOf(p).then(() => p.readSectionText(s)).then(async (text) => {
       // (another page was drawn while the text was read: this one is gone)
       if (drawn !== this.drawn || this.project !== p) return;
-      const box = new SiRichBox(text, {
+      // each figure's and table's caption, for its tag in the text (a project open read-only: an
+      // older one's still on its line, shown as if moved)
+      const caps = new Map<string, string>();
+      const tables = new Map<string, Json | null>();
+      for (const q of parseMarkup(text)) if (q.table && !tables.has(q.table)) tables.set(q.table, await p.readTable(s, q.table).catch(() => null));
+      if (drawn !== this.drawn || this.project !== p) return;
+      const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : {}) as Json;
+      const blockOf = (kind: 'figure' | 'table', id: string): unknown => (kind === 'figure' ? (Object.hasOwn(figs, id) ? figs[id] : null) : tables.get(id));
+      const old = liftCaptions(text, (kind, id) => {
+        const b = blockOf(kind, id);
+        return !b || typeof b !== 'object' ? 'missing' : storedCaption(b) === null ? 'none' : 'keeps';
+      });
+      // (keyed by kind and id: an older project's figure and table can share an id)
+      const key = (kind: 'figure' | 'table', id: string): string => `${kind}:${id}`;
+      for (const [id, b] of Object.entries(figs)) { const c = storedCaption(b); if (c !== null) caps.set(key('figure', id), c); }
+      for (const [id, b] of tables) { const c = storedCaption(b); if (c !== null) caps.set(key('table', id), c); }
+      for (const c of old.captions) caps.set(key(c.kind, c.id), c.caption);
+      // An older project's captions, still on their lines, show as if moved (they are, with the first
+      // change to the text: liftSectionCaptions). A line whose figure or table is missing keeps its caption, to type in.
+      const box = new SiRichBox(old.text, {
         label: this.label, mentionable: this.mentionable,
-        changed: (v) => void this.act(() => p.writeSectionText(s, v), false, undefined, () => box),
+        objectTitle: (kind: 'figure' | 'table', id: string) => placeholderText(kind, captionPlain(caps.get(key(kind, id)) ?? '', this.label), this.objLabels.get(id) ?? this.objAutoLabels.get(id) ?? (kind === 'figure' ? 'Figure' : 'Table')),
+        refused: (m: string) => this.host.flash(m),
+        // (an older project's captions moved to their figures and tables first, in the same step of Undo)
+        changed: (v) => void this.act(async () => { await p.liftSectionCaptions(s); await p.writeSectionText(s, v); }, false, undefined, () => box),
         pasteObject: (e, place) => void this.pasteFigure(s, e, place),
         holdsObject: (e) => this.host.pasteHoldsDrawing?.(e) === true,
       }, true, 'Type the section’s text');
@@ -3373,8 +3396,11 @@ export class SiMode {
         const id = x.table ?? x.figure;
         if (!id || seen.has(id)) return [];
         seen.add(id);
-        if (x.table) return [new SiTableEditor(this.tableHost(s), x.table, this.objLabels.get(x.table) ?? `Table ${++nt} of the section`)];
-        if (x.figure) return [new SiFigureEditor(this.figureHost(s), x.figure, this.objLabels.get(x.figure) ?? `Figure ${++nf} of the section`)];
+        // (its caption typed: kept by the figure or table, and its tag in the text says it)
+        const kind = x.table ? 'table' : 'figure';
+        const captioned = { caption: (cid: string) => caps.get(key(kind, cid)) ?? '', captionChanged: (cid: string, v: string) => { caps.set(key(kind, cid), v); box.refreshObjects(); }, goToText: (cid: string) => this.goToTag(box, cid), captionSrc: (cid: string) => captionSrc(s.id, kind, cid) };
+        if (x.table) return [new SiTableEditor({ ...this.tableHost(s), ...captioned }, x.table, this.objLabels.get(x.table) ?? `Table ${++nt} of the section`)];
+        if (x.figure) return [new SiFigureEditor({ ...this.figureHost(s), ...captioned }, x.figure, this.objLabels.get(x.figure) ?? `Figure ${++nf} of the section`)];
         return [];
       });
       for (const e of editors) {
@@ -3392,8 +3418,9 @@ export class SiMode {
       }
       // Ctrl+click (⌘-click) on a table's or figure's caption line goes to it, as a link in Word does
       // (not a double-click, which selects a word of the caption, and starts a triple-click's line)
+      // (and a double-click on a figure's or table's tag)
       box.el.addEventListener('click', (e) => {
-        if (!(e.ctrlKey || e.metaKey)) return;
+        if (!(e.ctrlKey || e.metaKey) && !(e.detail === 2 && (e.target as HTMLElement).closest('.si-object-tag'))) return;
         const id = (e.target as HTMLElement).closest<HTMLElement>('[data-table]')?.dataset.table;
         const fig = (e.target as HTMLElement).closest<HTMLElement>('[data-figure]')?.dataset.figure;
         const to = editors.find((x) => x.id === (id ?? fig));
@@ -3402,6 +3429,15 @@ export class SiMode {
         to.focus();
       });
     }).catch((e) => { if (drawn === this.drawn) t.append(el('p', 'muted si-note', `The section’s text could not be read: ${e instanceof Error ? e.message : String(e)}`)); });
+  }
+
+  /** A figure's or table's tag in a section's text brought into view and lit up for a moment (its editor's Go To Text). */
+  private goToTag(box: SiRichBox, id: string): void {
+    const line = [...box.el.querySelectorAll<HTMLElement>('.si-object-line')].find((l) => (l.dataset.table ?? l.dataset.figure) === id);
+    if (!line) { this.host.flash('This is no longer in the text.'); return; }
+    scrollToItem(line);
+    line.classList.add('si-found');
+    setTimeout(() => line.classList.remove('si-found'), HIGHLIGHT_MS);
   }
 
   private tableHost(s: SiSection): ConstructorParameters<typeof SiTableEditor>[0] {
@@ -3469,10 +3505,10 @@ export class SiMode {
     await this.act(async () => {
       const file = await pics.writePending();
       const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
-      figs[id] = { file };
+      figs[id] = { file, [CAPTION_KEY]: caption };
       await p.saveSection(s);
       const text = (await p.readSectionText(s)).replace(/\s+$/, '');
-      await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}} ${caption}`);
+      await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
     }, true, undefined, undefined, 'Insert Figure');
     this.focusTable = id;
     // (the name reader's notes once the figure is in)
@@ -3501,13 +3537,15 @@ export class SiMode {
     } catch (err) { this.host.flash(`The picture could not be added: ${err instanceof Error ? err.message : String(err)}`); return; }
     if (!rel || this.project !== p) return;
     const id = newId('f');
-    const text = place(parseMarkup(`!figure{${id}} Caption of the figure`)[0]);
+    const text = place(parseMarkup(`!figure{${id}}`)[0]);
     // (the figure gets the focus when the page is drawn again with it)
     this.focusTable = id;
     await this.act(async () => {
       const file = await pics.writePending();
       const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
-      figs[id] = { file };
+      // (the box's text shows an older project's captions as moved: they are moved first)
+      await p.liftSectionCaptions(s);
+      figs[id] = { file, [CAPTION_KEY]: 'Caption of the figure' };
       await p.saveSection(s);
       await p.writeSectionText(s, text);
     });
@@ -3611,9 +3649,9 @@ export class SiMode {
     await this.commitAll();
     const id = newId('t');
     await this.act(async () => {
-      await p.writeTable(s, newTable(id));
+      await p.writeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' });
       const text = (await p.readSectionText(s)).replace(/\s+$/, '');
-      await p.writeSectionText(s, `${text ? text + '\n' : ''}!table{${id}} Caption of the table`);
+      await p.writeSectionText(s, `${text ? text + '\n' : ''}!table{${id}}`);
     });
     this.focusTable = id;
   }
@@ -5033,6 +5071,7 @@ export class SiMode {
       const part = def?.parts?.find((x) => x.key === s.path);
       return def ? (part?.label && (def.parts?.length ?? 0) > 1 ? `${def.label} (${part.label})` : def.label) : s.field;
     }
+    if (s.owner === 's' && s.field === 'caption') return s.path.startsWith('figure:') ? 'the figure’s caption' : 'the table’s caption';
     if (s.owner === 's') return 'the section’s text';
     if (s.owner === 'g') return 'the general procedure’s text';
     if (s.field === 'settings') return 'the title (Project Settings)';
