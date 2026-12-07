@@ -191,6 +191,19 @@ export function markEmptySlots(args: Arg[], slots: ReadonlySet<number>): Arg[] {
 /** Whether optional argument i was left out (missing, or an empty slot as in ROUND(A1,)); a written "" is not left out. */
 export const omitted = (args: Arg[], i: number): boolean => i >= args.length || (EMPTY_SLOTS.get(args)?.has(i) ?? false);
 
+/** The arguments from position k on, with their empty slots kept marked (NPV(0.1,100,,200) reads its third as 0). */
+export function argsFrom(args: Arg[], k: number): Arg[] {
+  const slots = EMPTY_SLOTS.get(args);
+  const rest = args.slice(k);
+  return slots ? markEmptySlots(rest, new Set([...slots].filter((i) => i >= k).map((i) => i - k))) : rest;
+}
+
+/** New arguments in the places of `args` (one for one), with the same empty slots marked. */
+export function argsLike(args: Arg[], next: Arg[]): Arg[] {
+  const slots = EMPTY_SLOTS.get(args);
+  return slots ? markEmptySlots(next, slots) : next;
+}
+
 /** Optional number argument i, `dflt` when left out. */
 export function optNumber(args: Arg[], i: number, dflt: number): number | CellError {
   if (omitted(args, i)) return dflt;

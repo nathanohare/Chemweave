@@ -3394,6 +3394,7 @@ export class Workbook {
       formulaAt: (f, home, row, col) => this.formulaAt(s, f, home, row, col),
       sheetNamed: (name) => this.sheetNamed(name),
       formulaArg: (f, home, row = home.row, col = home.col) => this.formulaArgAt(s, f, home, row, col),
+      nameFormula: (name) => resolveName(this.liveNames(), name, s)?.formula,
     };
   }
 

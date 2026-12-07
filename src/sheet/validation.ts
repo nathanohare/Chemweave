@@ -141,6 +141,8 @@ export interface ValidationHost {
   sheetNamed(name: string): Sheet | undefined;
   /** A list's source that isn't a plain reference (a defined name, =OFFSET(…)) worked out with its block kept whole. */
   formulaArg?(formula: string, home: { row: number; col: number }, row?: number, col?: number): Arg;
+  /** The formula a defined name stands for (=Sheet1!$H$1:$H$9), or undefined when there is no such name. */
+  nameFormula?(name: string): string | undefined;
 }
 
 const homeOf = (v: Validation) => ({ row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 });
@@ -265,25 +267,51 @@ function splitRef(text: string, dr = 0, dc = 0): { sheet?: string; range: Range 
   return { sheet, range: normRange({ r1, c1, r2, c2 }), fixed };
 }
 
-/** Each list source formula's answer to isFixedList, read once. */
+/** Each list source formula's answer to isFixedList (with the formulas of the names it uses), read once. */
 const FIXED_SOURCES = new Map<string, boolean>();
+
+/** A formula's text with the formulas of the defined names it uses, and theirs, after it (null when it uses more than 64 names, too many to check). */
+function withNameFormulas(src: string, host: ValidationHost): string | null {
+  if (!host.nameFormula) return src;
+  const seen = new Set<string>();
+  const parts = [src];
+  for (let i = 0; i < parts.length; i++) {
+    // (text in quotes, and a word followed by ( or ! (a function or a sheet), are not names)
+    const bare = parts[i].replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'!/g, ' ');
+    for (const m of bare.matchAll(/(?:^|[^\w.$])([A-Za-z_\\][\w.]*)(?![\w.]*\s*[(!])/g)) {
+      const key = m[1].toUpperCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const f = host.nameFormula(m[1]);
+      if (f === undefined) continue;
+      if (parts.length > 64) return null;
+      parts.push(f.trim().startsWith('=') ? f.trim() : '=' + f.trim());
+    }
+  }
+  return parts.join('\u0000');
+}
 
 /**
  * Does this list rule produce the same items for every cell in its range (safe to cache across cells)?
- * A typed list, a reference with $ throughout, and a formula with no relative reference and no ROW() or
- * COLUMN() of its own cell (a defined name, =Catalysts, or =OFFSET($H$1,0,0,5)) do.
+ * A typed list, a reference with $ throughout, and a formula with no relative reference, no ROW() or
+ * COLUMN() of its own cell, no INDIRECT (its text may be relative, as INDIRECT("RC[-1]",FALSE)) and
+ * no @ (which picks the value in the cell's own row or column) do: a defined name (=Catalysts) or
+ * =OFFSET($H$1,0,0,5). The formulas of the names it uses are checked the same way, as Excel works a
+ * name out for the cell (a name =OFFSET(Sheet1!$H$1,ROW()-1,0,1,3) gives each row its own list).
  */
-function isFixedList(v: Validation): boolean {
+function isFixedList(v: Validation, host: ValidationHost): boolean {
   const src = (v.value1 ?? '').trim();
   if (!src.startsWith('=')) return true;
   const ref = splitRef(src);
   if (ref) return ref.fixed;
-  let fixed = FIXED_SOURCES.get(src);
+  const all = withNameFormulas(src, host);
+  if (all === null) return false;
+  let fixed = FIXED_SOURCES.get(all);
   if (fixed === undefined) {
     // (a formula copied a row down and a column across that reads the same has no relative reference)
-    fixed = shiftFormula(src, 1, 1) === src && !/\b(?:ROW|COLUMN)\s*\(\s*\)/i.test(src);
+    fixed = all.split('\u0000').every((f) => shiftFormula(f, 1, 1) === f && !/\b(?:ROW|COLUMN)\s*\(\s*\)|\bINDIRECT\s*\(|@/i.test(f.replace(/"(?:[^"]|"")*"/g, '""')));
     if (FIXED_SOURCES.size > 1000) FIXED_SOURCES.clear();
-    FIXED_SOURCES.set(src, fixed);
+    FIXED_SOURCES.set(all, fixed);
   }
   return fixed;
 }
@@ -386,7 +414,7 @@ export function passes(v: Validation, value: Value, shown: string, sheet: Sheet,
       return withinLimits(op, plainText(value).length, limits(), ib);
     case 'list': {
       // Excel matches list items without minding capitals
-      const fixed = isFixedList(v);
+      const fixed = isFixedList(v, host);
       let items = fixed ? lists?.get(v) : undefined;
       if (items === undefined) { items = readList(v, sheet, host, row, col); if (fixed) lists?.set(v, items); }
       return items === null || inList(items, value, shown);

@@ -6,7 +6,7 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, array, at, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, pairedValues, rowsOf, scalar } from './args';
+import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, pairedValues, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS } from './fn-criteria';
@@ -130,7 +130,7 @@ function blockOf(host: EvalHost, sheet: string | undefined, range: Range): Block
 /** A leading minus or a trailing %, for each value of an array too. */
 function unary(a: Arg, f: (x: number) => number): Arg {
   const one = (v: Value): Value => {
-    const x = arithmetic(v);
+    const x = toNumber(v);
     return isError(x) ? x : tidyValue(f(x));
   };
   return isMulti(a) ? lift([a], ([v]) => one(v)) : one(scalar(a));
@@ -186,11 +186,6 @@ function lambdaValue(f: LambdaValue, args: Arg[]): Value {
   return scalar(r);
 }
 
-/** A value as an operator (+ - * / ^, a leading minus, %) reads it: empty text is #VALUE!, as Excel gives for =""+1. */
-function arithmetic(v: Value): number | CellError {
-  return typeof v === 'string' && v.trim() === '' ? ERR.value('Empty text is not a number') : toNumber(v);
-}
-
 function binary(op: string, a: Value, b: Value): Value {
   if (isError(a)) return a;
   if (isError(b)) return b;
@@ -209,7 +204,7 @@ function binary(op: string, a: Value, b: Value): Value {
       default: return c >= 0;
     }
   }
-  const x = arithmetic(a), y = arithmetic(b);
+  const x = toNumber(a), y = toNumber(b);
   if (isError(x)) return x;
   if (isError(y)) return y;
   switch (op) {
@@ -233,7 +228,7 @@ const agg = (f: (xs: number[]) => Value): Fn => (args) => {
 };
 
 const num1 = (f: (x: number) => Value): Fn => (args) => {
-  const x = toNumber(scalar(args[0]));
+  const x = numArg(args, 0);
   return isError(x) ? x : tidyValue(f(x));
 };
 
@@ -273,7 +268,7 @@ export function roundTo(x: number, digits: number, mode: 'near' | 'up' | 'down' 
 }
 
 const roundFn = (mode: 'near' | 'up' | 'down'): Fn => (args) => {
-  const x = toNumber(scalar(args[0]));
+  const x = numArg(args, 0);
   const d = optNumber(args, 1, 0);
   if (isError(x)) return x;
   if (isError(d)) return d;
@@ -350,7 +345,7 @@ const FUNCTIONS: Record<string, FnDef> = {
   FORECAST: {
     min: 3, max: 3,
     fn: (args, host) => {
-      const x = toNumber(scalar(args[0]));
+      const x = numArg(args, 0);
       if (isError(x)) return x;
       return lineStat((p) => p.intercept + p.slope * x)([args[1], args[2]], host);
     },
@@ -403,14 +398,15 @@ const FUNCTIONS: Record<string, FnDef> = {
   SUBTOTAL: {
     min: 2, max: 255,
     fn: (args, host) => {
-      const k = toNumber(scalar(args[0]));
+      const k = numArg(args, 0);
       if (isError(k)) return k;
       const name = ({ 1: 'AVERAGE', 2: 'COUNT', 3: 'COUNTA', 4: 'MAX', 5: 'MIN', 6: 'PRODUCT', 7: 'STDEV', 8: 'STDEVP', 9: 'SUM', 10: 'VAR', 11: 'VARP' } as Record<number, string>)[Math.trunc(k) > 100 ? Math.trunc(k) - 100 : Math.trunc(k)];
       if (!name || Math.trunc(k) > 111) return ERR.value('SUBTOTAL calculates 1 to 11 (101 to 111)');
       // other subtotals in the block, and rows filtered out (any hidden row, for 101 to 111), are left out
       const hidden = Math.trunc(k) > 100;
       const skip = host.subtotalSkip;
-      const cells = skip ? args.slice(1).map((a) => (isBlock(a) && a.at ? { ...a, block: a.block.map((row, i) => row.map((v, j) => (skip(a.sheet, a.at!.r + i, a.at!.c + j, hidden) ? null : v))) } : a)) : args.slice(1);
+      const rest = argsFrom(args, 1);
+      const cells = skip ? argsLike(rest, rest.map((a) => (isBlock(a) && a.at ? { ...a, block: a.block.map((row, i) => row.map((v, j) => (skip(a.sheet, a.at!.r + i, a.at!.c + j, hidden) ? null : v))) } : a))) : rest;
       return scalar(FUNCTIONS[name].fn(cells, host));
     },
   },
@@ -426,7 +422,7 @@ const FUNCTIONS: Record<string, FnDef> = {
   LOG: {
     min: 1, max: 2,
     fn: (args) => {
-      const x = toNumber(scalar(args[0]));
+      const x = numArg(args, 0);
       const b = optNumber(args, 1, 10);
       if (isError(x)) return x;
       if (isError(b)) return b;
@@ -440,7 +436,7 @@ const FUNCTIONS: Record<string, FnDef> = {
   MOD: {
     min: 2, max: 2,
     fn: (args) => {
-      const x = toNumber(scalar(args[0])), d = toNumber(scalar(args[1]));
+      const x = numArg(args, 0), d = numArg(args, 1);
       if (isError(x)) return x;
       if (isError(d)) return d;
       if (d === 0) return ERR.div0();
@@ -463,7 +459,7 @@ const FUNCTIONS: Record<string, FnDef> = {
   COMBIN: {
     min: 2, max: 2,
     fn: (args) => {
-      const a = toNumber(scalar(args[0])), b = toNumber(scalar(args[1]));
+      const a = numArg(args, 0), b = numArg(args, 1);
       if (isError(a)) return a;
       if (isError(b)) return b;
       const n = Math.trunc(a), k = Math.trunc(b);
@@ -499,7 +495,7 @@ const FUNCTIONS: Record<string, FnDef> = {
       const r = numArg(args, 0);
       if (isError(r)) return r;
       if (r === -1) return ERR.div0();
-      const xs = numbers(args.slice(1));
+      const xs = numbers(argsFrom(args, 1));
       if (isError(xs)) return xs;
       return xs.reduce((s, x, i) => s + x / Math.pow(1 + r, i + 1), 0);
     },
@@ -567,7 +563,7 @@ const FUNCTIONS: Record<string, FnDef> = {
   MAKEARRAY: {
     min: 3, max: 3,
     fn: (args) => {
-      const r = toNumber(scalar(args[0])), c = toNumber(scalar(args[1]));
+      const r = numArg(args, 0), c = numArg(args, 1);
       if (isError(r)) return r;
       if (isError(c)) return c;
       const f = args[2];
@@ -584,6 +580,9 @@ const needLambda = (name: string, got: Arg): CellError => (isError(got) && !(got
 
 /** An empty argument slot, as in ROUND(A1,): not the same as a written "". */
 const isEmptySlot = (n: Node | undefined): boolean => n?.t === 'str' && n.missing === true;
+
+/** An argument that gives a value back as it is (IF's answers, CHOOSE's choices, IFERROR's fallback…): left empty it is 0, as in Excel (=CHOOSE(1,,5)+1 is 1), not empty text. */
+const slotValue = (n: Node, host: EvalHost): Arg => (isEmptySlot(n) ? 0 : evalNode(n, host));
 
 /** REDUCE and SCAN. */
 function scan(args: Arg[], keepAll: boolean): Arg {
@@ -637,7 +636,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     if (argNodes.length < 2 || argNodes.length > 3) return ERR.value('IF needs 2 or 3 arguments: IF(test, if true, if false)');
     const test = evalNode(argNodes[0], host);
     // an answer left empty (IF(A1,,1)) is 0, as in Excel, not empty text (which arithmetic turns away)
-    const answer = (i: number): Arg => (isEmptySlot(argNodes[i]) ? 0 : evalNode(argNodes[i], host));
+    const answer = (i: number): Arg => slotValue(argNodes[i], host);
     if (isMulti(test)) {
       // a test for each value of an array: both answers are needed
       const t = answer(1), f = argNodes.length > 2 ? answer(2) : false;
@@ -651,19 +650,19 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   IFERROR: (argNodes, host) => {
     if (argNodes.length !== 2) return ERR.value('IFERROR needs 2 arguments');
     const a = evalNode(argNodes[0], host);
-    if (isMulti(a)) return lift([a, evalNode(argNodes[1], host)], ([x, y]) => {
+    if (isMulti(a)) return lift([a, slotValue(argNodes[1], host)], ([x, y]) => {
       const tx = tidyValue(x);
       return isError(tx) && tx.code !== '#BUSY!' ? y : tx;
     });
     const v = tidyValue(scalar(a));
-    return isError(v) && v.code !== '#BUSY!' ? evalNode(argNodes[1], host) : v;
+    return isError(v) && v.code !== '#BUSY!' ? slotValue(argNodes[1], host) : v;
   },
   IFNA: (argNodes, host) => {
     if (argNodes.length !== 2) return ERR.value('IFNA needs 2 arguments');
     const a = evalNode(argNodes[0], host);
-    if (isMulti(a)) return lift([a, evalNode(argNodes[1], host)], ([x, y]) => (isError(x) && x.code === '#N/A' ? y : x));
+    if (isMulti(a)) return lift([a, slotValue(argNodes[1], host)], ([x, y]) => (isError(x) && x.code === '#N/A' ? y : x));
     const v = scalar(a);
-    return isError(v) && v.code === '#N/A' ? evalNode(argNodes[1], host) : v;
+    return isError(v) && v.code === '#N/A' ? slotValue(argNodes[1], host) : v;
   },
   // LET(name1, value1, …, calculation): names for values, used in the calculation
   LET: (argNodes, host) => {
@@ -672,7 +671,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     for (let i = 0; i + 1 < argNodes.length; i += 2) {
       const nm = argNodes[i];
       if (nm.t !== 'name') return ERR.value('LET\'s names are plain names such as x or total (not cell addresses or numbers)');
-      h = withVars(h, new Map([[nm.v.toUpperCase(), evalNode(argNodes[i + 1], h)]]));
+      h = withVars(h, new Map([[nm.v.toUpperCase(), slotValue(argNodes[i + 1], h)]]));
     }
     return evalNode(argNodes[argNodes.length - 1], h);
   },
@@ -696,7 +695,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     for (let i = 0; i < argNodes.length; i += 2) {
       const c = toBool(scalar(evalNode(argNodes[i], host)));
       if (isError(c)) return c;
-      if (c) return evalNode(argNodes[i + 1], host);
+      if (c) return slotValue(argNodes[i + 1], host);
     }
     return ERR.na('None of the tests is TRUE');
   },
@@ -709,14 +708,14 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     for (; i + 1 < argNodes.length; i += 2) {
       const m = scalar(evalNode(argNodes[i], host));
       if (isError(m)) return m;
-      if (typeof m === typeof v && compareValues(m, v) === 0) return evalNode(argNodes[i + 1], host);
+      if (typeof m === typeof v && compareValues(m, v) === 0) return slotValue(argNodes[i + 1], host);
     }
-    return i < argNodes.length ? evalNode(argNodes[i], host) : ERR.na('No match, and no value for otherwise');
+    return i < argNodes.length ? slotValue(argNodes[i], host) : ERR.na('No match, and no value for otherwise');
   },
   CHOOSE: (argNodes, host) => {
     if (argNodes.length < 2) return ERR.value('CHOOSE needs a number and the values to choose from');
     const i = chooseIndex(scalar(evalNode(argNodes[0], host)), argNodes.length - 1);
-    return isError(i) ? i : evalNode(argNodes[i], host);
+    return isError(i) ? i : slotValue(argNodes[i], host);
   },
   OFFSET: (argNodes, host) => {
     const r = offsetRef(argNodes, host);

@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
 import { MAX_COLS, MAX_ROWS, parseCellRef, parseRange } from '../src/sheet/refs';
-import { CellError, Value } from '../src/sheet/values';
+import { CellError, toNumber, Value } from '../src/sheet/values';
 import { propertyValue, type MolProps } from '../src/sheet/properties';
 import { formatValue } from '../src/sheet/numfmt';
 import { fileFormula } from '../src/sheet/array-formulas';
@@ -21,7 +21,7 @@ import { tInv, normTail } from '../src/sheet/stats';
 import { fitPoints, fitAt } from '../src/sheet/fit';
 import { formulaDateFormat, dateSerial } from '../src/sheet/dates';
 import { cellMarks } from '../src/sheet/print-marks';
-import { SPARK_DEFAULTS, SPARK_MAX_POINTS, sparkValues } from '../src/sheet/sparklines';
+import { SPARK_DEFAULTS, SPARK_MAX_CELLS, sparkValues } from '../src/sheet/sparklines';
 import { readsAsFormula, formulaWithCharge } from '../src/sheet/isotopes';
 import { hammettValue } from '../src/sheet/hammett-fn';
 import { H_ROW } from '../src/chem/hammett-match';
@@ -216,6 +216,7 @@ describe('9. Non-finite intermediates caught by IFERROR and empty text in arithm
     expect(calc({ A1: '=IFERROR(EXP(1000), "overflow")' }, 'A1')).toBe('overflow');
     expect(calc({ A1: '=IFERROR(1e308 * 10, "overflow")' }, 'A1')).toBe('overflow');
     expect(calc({ A1: '=ISERROR(EXP(1000))' }, 'A1')).toBe(true);
+    expect(errCode(toNumber(''))).toBe('#VALUE!');
     expect(errCode(calc({ A1: '=-""' }, 'A1'))).toBe('#VALUE!');
     expect(errCode(calc({ A1: '=""+1' }, 'A1'))).toBe('#VALUE!');
     expect(calc({ A1: '=ROUND(2.5,)' }, 'A1')).toBe(3);
@@ -494,6 +495,40 @@ describe('Review repairs: omitted arguments, date sums, sparkline gaps, list cac
     expect(errCode(calc({ A1: '=""', B1: '=A1+1' }, 'B1'))).toBe('#VALUE!');
   });
 
+  it('turns a written "" away in a function that wants a number, while a slot left empty is 0', () => {
+    // Excel: a text argument that is not a number gives #VALUE! (Microsoft's "How to correct a #VALUE!
+    // error" page); "" typed into the formula, or given by a cell holding ="", is such text
+    expect(errCode(calc({ A1: '=SUM("")' }, 'A1'))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=ABS("")' }, 'A1'))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=SQRT("")' }, 'A1'))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=MIN("",5)' }, 'A1'))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=ROUND("",1)' }, 'A1'))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=MOD(5,"")' }, 'A1'))).toBe('#VALUE!');
+    expect(errCode(calc({ A1: '=""', B1: '=ABS(A1)' }, 'B1'))).toBe('#VALUE!');
+    // ...and an argument left empty is 0: ROUND(,1) rounds 0; LOG(,10) is a
+    // logarithm of 0 (#NUM!, Microsoft's LOG page: the number must be positive); COMBIN(4,) = 4C0 = 1
+    expect(calc({ A1: '=ROUND(,1)' }, 'A1')).toBe(0);
+    expect(errCode(calc({ A1: '=LOG(,10)' }, 'A1'))).toBe('#NUM!');
+    expect(calc({ A1: '=COMBIN(4,)' }, 'A1')).toBe(1);
+    // SUBTOTAL passes its own slots on: 9 adds A1 and A2, the empty slot between them 0 (10 + 0 + 20 = 30)
+    expect(calc({ A1: '10', A2: '20', B1: '=SUBTOTAL(9,A1,,A2)' }, 'B1')).toBe(30);
+  });
+
+  it('gives 0 for a value left empty in CHOOSE, IFERROR, IFNA, IFS, SWITCH and LET', () => {
+    // as IF does (Microsoft's IF page: a value left empty after its comma is 0), the value given back
+    // from an empty slot is 0, so adding 1 gives 1
+    expect(calc({ A1: '=CHOOSE(1,,5)+1' }, 'A1')).toBe(1);
+    expect(calc({ A1: '=CHOOSE(1,,5)' }, 'A1')).toBe(0);
+    expect(calc({ A1: '=IFERROR(1/0,)+1' }, 'A1')).toBe(1);
+    expect(calc({ A1: '=IFNA(NA(),)+1' }, 'A1')).toBe(1);
+    expect(calc({ A1: '=IFS(TRUE,)+1' }, 'A1')).toBe(1);
+    expect(calc({ A1: '=SWITCH(1,1,)+1' }, 'A1')).toBe(1);
+    expect(calc({ A1: '=SWITCH(2,1,5,)+1' }, 'A1')).toBe(1);
+    expect(calc({ A1: '=LET(x,,x+1)' }, 'A1')).toBe(1);
+    // a written "" is still text: =CHOOSE(1,"",5)+1 is ""+1, #VALUE!
+    expect(errCode(calc({ A1: '=CHOOSE(1,"",5)+1' }, 'A1'))).toBe('#VALUE!');
+  });
+
   it('keeps a date format for a date plus or minus a number of days', () => {
     // Microsoft's TODAY page: "=TODAY()+5 Returns the current date plus 5 days" (shown as a date)
     expect(formulaDateFormat('=TODAY()+30')).toBe('m/d/yyyy');
@@ -502,6 +537,23 @@ describe('Review repairs: omitted arguments, date sums, sparkline gaps, list cac
     expect(formulaDateFormat('=NOW()+0.5')).toBe('m/d/yyyy h:mm');
     expect(formulaDateFormat('=TODAY()-A1')).toBeUndefined();
     expect(formulaDateFormat('=TODAY()-DATE(2026,1,1)')).toBeUndefined();
+  });
+
+  it('keeps a date format for a date plus any number of days, in either order', () => {
+    // Microsoft's TODAY page: "=TODAY()+5 Returns the current date plus 5 days"; adding days to a date in
+    // either order, or as a sum worked out (7*2) or a cell holding a count of days, still gives a date
+    expect(formulaDateFormat('=30+TODAY()')).toBe('m/d/yyyy');
+    expect(formulaDateFormat('=TODAY()+7*2')).toBe('m/d/yyyy');
+    expect(formulaDateFormat('=TODAY()+A1')).toBe('m/d/yyyy');
+    expect(formulaDateFormat('=(TODAY()+7)')).toBe('m/d/yyyy');
+    expect(formulaDateFormat('=TODAY()-ROUND(3.2,0)')).toBe('m/d/yyyy');
+    // a date taken from a date, a date used another way, or a cell taken away is not given a date format
+    expect(formulaDateFormat('=TODAY()-SUM(A1:A2)')).toBeUndefined();
+    expect(formulaDateFormat('=TODAY()*2')).toBeUndefined();
+    expect(formulaDateFormat('=YEAR(TODAY())')).toBeUndefined();
+    expect(formulaDateFormat('=-TODAY()')).toBeUndefined();
+    expect(formulaDateFormat('=TODAY()&"x"')).toBeUndefined();
+    expect(formulaDateFormat('=EDATE(A1,1)')).toBeUndefined();
   });
 
   it('keeps the empty cells at the end of a sparkline\'s range as gaps', () => {
@@ -518,10 +570,24 @@ describe('Review repairs: omitted arguments, date sums, sparkline gaps, list cac
     const xs = [...svg.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => Number(m[1]));
     expect(xs.length).toBeGreaterThan(0);
     expect(Math.max(...xs)).toBeLessThan(40);
-    // a whole-sheet range is cut to the cells in use, and never charts more than SPARK_MAX_POINTS values
+    // a whole-sheet range is cut to the cells in use
     expect(sparkValues(s, parseRange('A1:XFD1048576')!, false)).toEqual([1, 3, 2, 5, 4]);
-    const huge = { lastRow: 1048575, lastCol: 16383, hiddenRows: new Set<number>(), hiddenCols: new Set<number>(), values: new Map<number, unknown>() };
-    expect(sparkValues(huge, parseRange('A1:XFD1048576')!, false).length).toBe(SPARK_MAX_POINTS);
+  });
+
+  it('looks at no more than 10,000 cells for a sparkline, hidden ones counted', () => {
+    expect(SPARK_MAX_CELLS).toBe(10_000);
+    const empty = { lastRow: 0, lastCol: 0, hiddenRows: new Set<number>(), hiddenCols: new Set<number>(), values: new Map<number, unknown>() };
+    // a range of exactly 10,000 cells keeps its empty cells as gaps; one cell more is cut to the cells in use
+    expect(sparkValues(empty, parseRange('A1:A10000')!, false).length).toBe(10_000);
+    expect(sparkValues(empty, parseRange('A1:A10001')!, false).length).toBe(1);
+    // a sheet in use to its last cell charts no more than 10,000 values
+    const full = { ...empty, lastRow: 1048575, lastCol: 16383 };
+    expect(sparkValues(full, parseRange('A1:XFD1048576')!, false).length).toBe(10_000);
+    // hidden rows count toward the 10,000 cells looked at, so a sheet hidden almost to its end can't run on
+    let asked = 0;
+    const hidden = { ...full, hiddenRows: { has: (r: number) => { asked++; return r < 1048575; } } };
+    expect(sparkValues(hidden, parseRange('A1:A1048576')!, false)).toEqual([]);
+    expect(asked).toBeLessThanOrEqual(10_000);
   });
 
   it('reads a defined-name list once for every cell it covers', () => {
@@ -542,16 +608,36 @@ describe('Review repairs: omitted arguments, date sums, sparkline gaps, list cac
     expect(calls).toBe(1);
   });
 
+  it('reads a defined-name list for each cell when the name depends on the cell', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    // each row's own allowed items in H:J; B1 to B3 pick one of their own row's
+    wb.edit('setup', () => {
+      s.setInput(0, 7, 'THF'); s.setInput(0, 8, 'DMF'); s.setInput(0, 9, 'DMSO');
+      s.setInput(1, 7, 'MeOH'); s.setInput(1, 8, 'EtOH'); s.setInput(1, 9, 'PrOH');
+      s.setInput(2, 7, 'Hexane'); s.setInput(2, 8, 'Pentane'); s.setInput(2, 9, 'Heptane');
+      s.setInput(0, 1, 'THF'); s.setInput(1, 1, 'EtOH'); s.setInput(2, 1, 'THF');
+    });
+    // (ROW() in the name is the row of the cell checked, as Excel works a name out for the cell)
+    wb.edit('name', () => wb.setNames([...wb.names, { name: 'RowSolvents', formula: '=OFFSET(Sheet1!$H$1,ROW()-1,0,1,3)' }] as never));
+    const host = wb.validationHost(s);
+    wb.edit('val', () => s.setValidations([newValidation([parseRange('B1:B3')!], { kind: 'list', value1: '=RowSolvents' })]));
+    // B2 (EtOH) is in row 2's list; B3 (THF) is not in row 3's, though it is in row 1's
+    expect(invalidCells(s, host)).toEqual([{ row: 2, col: 1 }]);
+  });
+
   it('compares very long text in Remove Duplicates without slowing down', () => {
     const wb = new Workbook();
     const s = wb.sheet;
     // text starting like a formula (Co) with a long run of spaces: the charge pattern once took seconds on it
-    const long = 'Co' + ' '.repeat(30000) + 'x';
+    const long = 'Co' + ' '.repeat(60000) + 'x';
     wb.edit('setup', () => { s.setInput(0, 0, 'Name'); for (let r = 1; r <= 4; r++) s.setInput(r, 0, long); });
     const t0 = performance.now();
     let got: { removed: number } | undefined;
     wb.edit('Dedup', () => { got = removeDuplicates(s, { r1: 0, c1: 0, r2: 4, c2: 0 }, [0], true); });
-    expect(performance.now() - t0).toBeLessThan(1500);
+    // (before the fix this took about 13 s, the time growing with the square of the length; after it a
+    // few milliseconds, so a limit of 5 s holds on a slow, busy test machine and still catches it)
+    expect(performance.now() - t0).toBeLessThan(5000);
     expect(got?.removed).toBe(3);
   });
 });
