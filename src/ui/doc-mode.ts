@@ -60,7 +60,7 @@ import { chooseReferences } from './references-dialog';
 import { citeSuper, formatOf } from '../document/references';
 import { replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
-import { croppedPixels, dataUrl, fromDataUrl, imageSize } from '../render/images';
+import { croppedPixels, dataUrl, fromDataUrl, imageSize, turnedPixels } from '../render/images';
 import { CompareCard } from './doc-compare-card';
 import { canMakeEditable, drawingStyleOf, figureFor, isConvertedFigure, keptPicture, madeFrom, makeEditable as makeEditablePicture, measurePicture, pictureBack, readPicture, restyle, withLook, type Made, type MakeEditableHost } from './doc-make-editable';
 import { openConvertFigureWindow } from './convert-figure-dialog';
@@ -151,8 +151,8 @@ export interface DocModeHost {
   copyDrawing(contents: Contents, style: DocStyle): Promise<string>;
   /** Something other than a drawing was copied (so a paste elsewhere doesn't fall back on an old drawing). */
   copiedOther?(): void;
-  /** Put a picture (its image's URL) on the clipboard as a picture, for other programs and modes: only the part a crop leaves. */
-  copyPicture?(src: string, crop?: { l: number; t: number; r: number; b: number }): Promise<string>;
+  /** Put a picture (its image's URL) on the clipboard as a picture, for other programs and modes: only the part a crop leaves, turned and flipped as shown. */
+  copyPicture?(src: string, crop?: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null): Promise<string>;
   /** The number of the last drawing put on the clipboard (see DocPaste.own). */
   lastCopyStamp?(): number;
   /** What a paste brings: a drawing (from ChemDraw or a drawing here), a picture, or text. */
@@ -2295,8 +2295,11 @@ export class DocumentMode {
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
       // (cropped: only what is shown, which is the size it comes back at)
-      const px = lone.px && lone.crop ? (({ w, h }) => ({ w, h }))(croppedPixels(lone.px.w, lone.px.h, lone.crop)) : lone.px ?? null;
-      void this.host.copyPicture(lone.src, lone.crop).then((m) => { this.clipPicture = px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
+      // (turned or flipped: as it is seen, so its size is the turned picture's)
+      const turn = turnOf(lone);
+      const shownPx = lone.px && lone.crop ? (({ w, h }) => ({ w, h }))(croppedPixels(lone.px.w, lone.px.h, lone.crop)) : lone.px ?? null;
+      const px = shownPx && turn ? turnedPixels(shownPx.w, shownPx.h, turn.rot) : shownPx;
+      void this.host.copyPicture(lone.src, lone.crop, turn).then((m) => { this.clipPicture = px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
     }
     if (cut) ed.replaceSelection([], undefined, 'cut');
   }

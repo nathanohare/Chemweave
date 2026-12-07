@@ -223,13 +223,23 @@ export async function bitmapToPng(bytes: Uint8Array, mime: string): Promise<Uint
  * The part of a picture left by its cropping (fractions cut off each side), as PNG: for files
  * that can't crop a picture themselves, so what was cropped away isn't in them. Null when it can't be read.
  */
-export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null> {
+export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number },
+  /** Turned and flipped as it is shown (a Document's Arrange > Rotate): the PNG is the turned picture's whole bounding box. */ turn?: { rot: number; flipH: boolean; flipV: boolean } | null,
+  /** The size it is shown at (points): a picture shown stretched is turned as it is seen, not as its pixels are. */ shown?: { w: number; h: number }): Promise<Uint8Array | null> {
   try {
     const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }));
     const sx = Math.round(bmp.width * crop.l), sy = Math.round(bmp.height * crop.t);
     const w = Math.max(1, Math.round(bmp.width * (1 - crop.l - crop.r))), h = Math.max(1, Math.round(bmp.height * (1 - crop.t - crop.b)));
-    const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
-    (c.getContext('2d') as CanvasRenderingContext2D).drawImage(bmp, sx, sy, w, h, 0, 0, w, h);
+    const rot = turn && Number.isFinite(turn.rot) ? turn.rot : 0, fh = !!turn?.flipH, fv = !!turn?.flipV;
+    // (drawn at its own pixels, or stretched to the shape it is shown at when turned; kept to what a canvas can hold)
+    const dh = (rot || fh || fv) && shown && shown.w > 0 && shown.h > 0 ? Math.min(16384, Math.max(1, Math.round((w * shown.h) / shown.w))) : h;
+    const box = turnedPixels(w, dh, rot);
+    const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(box.w, box.h) : Object.assign(document.createElement('canvas'), { width: box.w, height: box.h });
+    const g = c.getContext('2d') as CanvasRenderingContext2D;
+    // (as the page draws it, turnAbout in doc-paint.ts: flipped about its middle, then turned clockwise)
+    const { cs, sn } = turnTrig(rot);
+    g.setTransform(cs * (fh ? -1 : 1), sn * (fh ? -1 : 1), -sn * (fv ? -1 : 1), cs * (fv ? -1 : 1), box.w / 2, box.h / 2);
+    g.drawImage(bmp, sx, sy, w, h, -w / 2, -dh / 2, w, dh);
     bmp.close();
     const blob = 'convertToBlob' in c ? await c.convertToBlob({ type: 'image/png' }) : await new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
     return new Uint8Array(await blob.arrayBuffer());
@@ -340,6 +350,25 @@ export async function imagePixels(src: string): Promise<{ w: number; h: number; 
   const rgba = g.getImageData(0, 0, w, h).data;
   c.width = c.height = 0;   // (its memory freed now)
   return { w, h, rgba };
+}
+
+/** The cosine and sine of a turn in degrees, exact at right angles (so a quarter turn's picture is not a pixel too big). */
+export function turnTrig(rot: number): { cs: number; sn: number } {
+  const t = (rot * Math.PI) / 180;
+  const quarter = Number.isFinite(rot) && Math.abs(rot % 90) < 1e-6;
+  return quarter ? { cs: Math.round(Math.cos(t)), sn: Math.round(Math.sin(t)) } : { cs: Math.cos(t), sn: Math.sin(t) };
+}
+
+/** The size of a `w` × `h` box turned `rot` degrees: its whole bounding box, in the same units. */
+export function turnedSize(w: number, h: number, rot: number): { w: number; h: number } {
+  const { cs, sn } = turnTrig(rot);
+  return { w: Math.abs(w * cs) + Math.abs(h * sn), h: Math.abs(w * sn) + Math.abs(h * cs) };
+}
+
+/** The size in pixels of a `w` × `h` pixel picture turned `rot` degrees: its whole bounding box (copyImage). */
+export function turnedPixels(w: number, h: number, rot: number): { w: number; h: number } {
+  const { cs, sn } = turnTrig(rot);
+  return { w: Math.max(1, Math.ceil(Math.abs(w * cs) + Math.abs(h * sn) - 1e-6)), h: Math.max(1, Math.ceil(Math.abs(w * sn) + Math.abs(h * cs) - 1e-6)) };
 }
 
 /** The part of a W × H picture a crop (fractions cut off each side) leaves, in whole pixels (at least one). */

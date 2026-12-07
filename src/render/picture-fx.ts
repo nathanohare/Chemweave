@@ -484,13 +484,15 @@ export function fxCanvas(p: FxPicture, need?: number): HTMLCanvasElement | null 
 }
 
 /**
- * Wait (up to `ms`) for the pictures with effects among `pics` to load, so a PDF, print or
- * exported picture recorded right after shows their effects (crop to shape, background removed)
- * rather than the plain image fxSrc gives while one is still loading.
+ * Wait (up to `ms`) for the pictures among `pics` to load, so a PDF, print or exported picture
+ * recorded right after shows them: with their effects (crop to shape, background removed) rather
+ * than the plain image fxSrc gives while one is still loading, and a plain picture not yet shown
+ * on screen (another slide, a file Batch Convert opened) rather than the gray box drawn for one
+ * still loading.
  */
 export function fxPicturesReady(pics: Iterable<FxPicture | undefined>, ms?: number): Promise<void> {
   const srcs: string[] = [];
-  for (const p of pics) if (p?.src && tidyFx(p.fx)) { imageFor(p.src); srcs.push(p.src); }
+  for (const p of pics) if (p?.src) { imageFor(p.src); srcs.push(p.src); }
   return picturesDecoded(srcs, ms);
 }
 
