@@ -342,3 +342,60 @@ describe('Whole Scheme', () => {
     expect(schemeCopy(doc, plan).atoms.has(acid[0])).toBe(false);
   }));
 });
+
+describe('high-severity app fixes (set app)', () => {
+  /** Code of main.ts made runnable, with what it uses from the rest of the app passed in. */
+  const run = <T>(src: string, deps: Record<string, unknown>): T =>
+    new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
+
+  it('leaving a slide while a structure is drawn in a box over it keeps that structure, as Done does', () => {
+    // the slide's drawing is put away by Deck.detach, which calls onLeave first: the structure being
+    // drawn has to be finished there, or the slide is put away holding it
+    const line = main.split('\n').find((l) => l.trimStart().startsWith('deck.onLeave = () =>'))!;
+    expect(line).toContain('finishCellStructure(true)');
+    expect(line.indexOf('editor.sketcher.flush()')).toBeLessThan(line.indexOf('finishCellStructure(true)'));
+    // and the Energy Diagram window, back after its structure was drawn, does not change a diagram on another slide
+    const e = body('async function energyDiagram(');
+    expect(e).toContain('const tab = ws.active, slide = deckNow()?.current;');
+    expect(e).toContain('if (now && (ws.active !== tab || deckNow()?.current !== slide))');
+  });
+
+  it('an SI compound\'s structure is kept as the molfile written for files, so its labels come back as labels', async () => {
+    const { keptMolfileDoc, molfileToSave } = await import('../src/io/chem-formats');
+    const { structureDoc, structureMolfile } = await import('../src/sheet/structure-doc');
+    const { ACS_1996 } = await import('../src/style');
+    const at = main.indexOf('molfileOf: (c) => {');
+    expect(at).toBeGreaterThan(-1);
+    const src = main.slice(at + 'molfileOf: '.length, main.indexOf('\n      },', at) + '\n      }'.length);
+    const molfileOf = run<(c: unknown) => { molblock: string | null; problem?: string }>(src, { structureMolfile, structureDoc, molfileToSave, siStyleNow: () => ACS_1996 });
+    // methyl acetate, CH3C(=O)OCH3 (IUPAC, Nomenclature of Organic Chemistry, 2013, P-65.6.3.2), its methoxy group drawn as the label OMe
+    const L = 14.4, d = new Doc();
+    d.edit('ester', () => {
+      const me = d.addAtom(0, 0, 6), c = d.addAtom(L, -L / 2, 6), o = d.addAtom(L, -1.5 * L, 8), ome = d.addAtom(2 * L, 0, 8, { label: 'OMe' });
+      d.addBond(me.id, c.id, 1);
+      d.addBond(c.id, o.id, 2);
+      d.addBond(c.id, ome.id, 1);
+    });
+    const m = molfileOf(d.contents());
+    expect(m.molblock).toMatch(/M {2}SMT +\d+ OMe/);
+    const back = keptMolfileDoc(m.molblock!, ACS_1996)!;
+    expect([...back.atoms.values()].map((a) => a.label).filter(Boolean)).toEqual(['OMe']);
+    // nothing drawn still says why
+    expect(molfileOf({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }).molblock).toBeNull();
+  });
+
+  it('Reload Project (web) holds AutoSave off while it asks whether to discard the changes', async () => {
+    const p = {}, tab = { id: 1 };
+    const st: { ref: { kind: string }; counter: { dirty: boolean; saved: number; changes: number }; saving: Promise<boolean> | null; autoPaused: boolean; discarded: boolean; name: string } = { ref: { kind: 'handle' }, counter: { dirty: true, saved: 0, changes: 2 }, saving: null, autoPaused: false, discarded: false, name: 'Example.chemsi' };
+    let pausedWhileAsked: boolean | null = null;
+    const reload = run<(p: unknown) => Promise<void>>(body('async function reloadSiWeb('), {
+      siTabOf: () => tab, siWebStates: new Map([[p, st]]), flash: () => {}, siMode: { saved: async () => {} },
+      askChoice: async () => { pausedWhileAsked = st.autoPaused; return 'cancel'; },
+      siSavesDone: async () => {}, readRef: async () => null, showError: async () => {}, ws: { noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
+    });
+    await reload(p);
+    expect(pausedWhileAsked).toBe(true);
+    // Cancel: AutoSave goes on as before
+    expect(st.autoPaused).toBe(false);
+  });
+});

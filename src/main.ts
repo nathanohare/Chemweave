@@ -1854,8 +1854,11 @@ async function energyDiagram(id: number | null): Promise<void> {
   finishTyping();
   const L = doc.style.bondLength;
   const now = id !== null ? doc.shapes.get(id)?.energy ?? null : null;
+  const tab = ws.active, slide = deckNow()?.current;
   const got = await askEnergy(now, { w: Math.round(18 * L), h: Math.round(12 * L) }, paintEnergyPreview, async (mb) => (await chem.layouts(mb))[0] ?? null, energyStructureHooks);
   if (!got) return;
+  // (another slide or tab came up while a structure was drawn for the diagram: the diagram is not on it)
+  if (now && (ws.active !== tab || deckNow()?.current !== slide)) { flash('The Energy Diagram was not changed: its slide was left while a structure was drawn for it.'); return; }
   if (now) { editor.putEnergyDiagram(got, pasteCentre(), id!, deckNow()?.size); return; }
   const prev = editor.energyPreview(got);
   const at = await placeWithPointer(prev, 'energy diagram');
@@ -6127,7 +6130,9 @@ function enterTab(tab: Tab, opened: boolean): void {
   if (deck) {
     deck.onChange = () => deckChanged(deck);
     deck.onSwitch = () => slideSwitched(deck);
-    deck.onLeave = () => { editor.sketcher.flush(); closeChartPaneNow(); };
+    // a structure being drawn in a box over the slide (Energy Diagram's Draw…) is kept, as with Done, before its slide is put away:
+    // the app's document holds that structure, not the slide's drawing
+    deck.onLeave = () => { editor.sketcher.flush(); finishCellStructure(true); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
     slideList.show(design ? null : deck);
@@ -8167,6 +8172,8 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
   const parts = withSalts(d, given);
   const mbs = parts.map((p) => saltMolfile(d, p));
+  // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is only weighed)
+  const kept = parts.map((p) => saltMolfile(d, p, true));
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   const drawn = parts.map((p) => {
     const atoms = new Set(p.atoms);
@@ -8178,7 +8185,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   parts.forEach((p, i) => {
     const r = w[i];
     if (!r) return;
-    out.push({ molfile: mbs[i], smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
+    out.push({ molfile: kept[i], smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
   });
   return out;
 }
@@ -10987,7 +10994,14 @@ function loadSiMode(): Promise<SiMode> {
       changed: () => { renderTabs(); updateTitle(); siChanged(ws.active.si?.key ?? null); },
       // (a kept molfile: crossed double bonds as drawn or as another program's file has them, not the engine's)
       contentsOf: (mol) => keptMolfileDoc(mol, siStyleNow())?.contents() ?? null,
-      molfileOf: (c) => structureMolfile(c, siStyleNow()),
+      // (what is kept as structure.mol and read back as the drawing: the molfile written for files, with
+      // labels as superatom groups, enhanced stereo and the chiral flag, which the engine's leaves out)
+      molfileOf: (c) => {
+        const m = structureMolfile(c, siStyleNow());
+        if (!m.molblock) return m;
+        const d = structureDoc(c, siStyleNow());
+        return { molblock: molfileToSave(d, [...d.atoms.keys()], '', { species: [] }).molblock };
+      },
       pictureOf: (mol) => {
         const d = keptMolfileDoc(mol, siStyleNow());
         return d ? drawingSvg(d, null) : null;
@@ -12109,24 +12123,29 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   if (!tab || !st) return;
   while (st.saving) await st.saving.catch(() => false);
   if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again: close the project and open the file again.', 8000); return; }
+  // then no AutoSave starts (it would save the changes the person is asked about dropping), as in reloadSiFile
+  const paused = st.autoPaused;
+  st.autoPaused = true;
   await siMode?.saved(p).catch(() => {});
   if (st.counter.dirty) {
     const pick = await askChoice('Reload Project', `Reload ${st.name} from the last saved version? Unsaved changes will be discarded.`, [
       { value: 'reload', label: 'Reload' },
       { value: 'cancel', label: 'Cancel', primary: true },
     ], 'cancel');
-    if (pick !== 'reload') return;
+    if (pick !== 'reload') { st.autoPaused = paused; return; }
   }
+  // (and a save asked for some other way while the question was up)
+  await siSavesDone(st);
   // the file is read first: if it can't be, the tab stays as it is
   const ref = st.ref;
   const bytes = await readRef(ref);
-  if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
+  if (!bytes) { st.autoPaused = paused; await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
   const name = st.name;
   const saved = st.counter.saved;
   st.discarded = true;
   st.counter.saved = st.counter.changes;
   ws.noteChange(tab);
-  if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; ws.noteChange(tab); return; }
+  if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; st.autoPaused = paused; ws.noteChange(tab); return; }
   await openSiWeb(bytes, name, ref);
 }
 

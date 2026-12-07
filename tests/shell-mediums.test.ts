@@ -25,7 +25,7 @@ import { foundInContents, saltMolfile, structuresIn, withSalts } from '../src/li
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
-import { addMolfile, readMolfile } from '../src/io/chem-formats';
+import { addMolfile, keptMolfileDoc, readMolfile } from '../src/io/chem-formats';
 import { is3D } from '../src/io/molfile-3d';
 import { sharedStereoGroups } from '../src/io/ole-kept';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from '../src/io/sd-paste';
@@ -299,6 +299,22 @@ describe('the compound library keeps a charged structure\'s counterions', () => 
     const got = await structuresFor(d, structuresIn(d));
     expect(got).toHaveLength(1);
     expect(symbols(got[0].molfile)).toBe('Br C N');
+  });
+  it('keeps the molfile written for files, so a label such as OMe stays a label in the library and its SD file', async () => {
+    // methyl acetate, CH3C(=O)OCH3, C3H6O2 (IUPAC, Nomenclature of Organic Chemistry, 2013, P-65.6.3.2),
+    // drawn with its methoxy group as the label OMe
+    const d = new Doc();
+    d.edit('ester', () => {
+      const me = d.addAtom(0, 0, 6), c = d.addAtom(L, -L / 2, 6), o = d.addAtom(L, -1.5 * L, 8), ome = d.addAtom(2 * L, 0, 8, { label: 'OMe' });
+      d.addBond(me.id, c.id, 1);
+      d.addBond(c.id, o.id, 2);
+      d.addBond(c.id, ome.id, 1);
+    });
+    const [got] = await structuresFor(d, structuresIn(d));
+    // (the methoxy group as a superatom group named OMe, as Save As MOL writes it, read back as the label)
+    expect(got.molfile).toMatch(/M {2}SMT +\d+ OMe/);
+    expect(symbols(got.molfile)).toBe('C C O OMe');
+    expect([...keptMolfileDoc(got.molfile, d.style)!.atoms.values()].map((a) => a.label).filter(Boolean)).toEqual(['OMe']);
   });
   it('a file searched for library structures finds the salt as one structure too', () => {
     const found = foundInContents(salt().contents(), { kind: 'drawing' });

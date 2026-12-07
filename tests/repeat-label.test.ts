@@ -101,3 +101,31 @@ describe('Repeat Label', () => {
     expect(COMMAND_NAMES['repeat-label']).toBe('Repeat Last Label');
   });
 });
+
+describe('A label being typed', () => {
+  /** Type in the label box without pressing Enter, and move the focus away (a menu, the tab bar). */
+  function typeOnly(ed: Editor, id: number, text: string): void {
+    ed.editLabel(id);
+    const box = document.querySelector<HTMLElement>('.label-input')!;
+    box.textContent = text;
+    box.dispatchEvent(new Event('input'));
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  }
+
+  it('is kept when typing is finished before a save, a tab change or Undo', () => {
+    const doc = new Doc();
+    const ed = editorWith(doc);
+    const [a, b] = butane(doc);
+    typeOnly(ed, a, 'OMe');
+    ed.closeCaption();
+    expect(doc.atoms.get(a)!.label).toBe('OMe');
+    expect(document.querySelector('.label-input')).toBeNull();
+    typeOnly(ed, b, 'NHAc');
+    ed.finishTypingForUndo();
+    expect(doc.atoms.get(b)!.label).toBe('NHAc');
+    // once kept, it is not put on again later (on another drawing's atom with the same id)
+    doc.edit('Clear', () => doc.updateAtom(b, { label: null }));
+    ed.closeCaption();
+    expect(doc.atoms.get(b)!.label).toBeNull();
+  });
+});

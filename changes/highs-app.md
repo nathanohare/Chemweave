@@ -1,0 +1,4 @@
+Fixed: Canvas: an atom label still being typed is kept when the file is saved, the tab is closed or another tab is picked, or Undo is pressed, instead of being lost or later landing on an atom of another drawing. Fixes #903.
+Fixed: Slides: going to another slide while a structure is drawn in a box over the slide (an Energy Diagram's Draw…) keeps that structure, as Done does, instead of swapping the two slides' contents. Fixes #915.
+Fixed: SI Project and Compound Library: structures are kept as the molfile Save As MOL writes, so labels such as OMe, enhanced stereo and the chiral flag stay as drawn when the structure is opened again or exported as an SD file. Fixes #917.
+Fixed: Web version: Reload Project holds AutoSave off while it asks whether to discard the unsaved changes, so the changes being discarded are no longer saved over the file first. Fixes #918.

@@ -8405,6 +8405,7 @@ export class Editor {
       e.stopPropagation();
     });
     box.addEventListener('blur', () => finish(true));
+    this.labelFinish = () => finish(true);
     // the ribbon shows which of Bold, Italic… the selected characters have
     const selMoved = () => { if (this.labelInput === box) CaptionEditor.onState?.(); else document.removeEventListener('selectionchange', selMoved); };
     document.addEventListener('selectionchange', selMoved);
@@ -8458,8 +8459,13 @@ export class Editor {
     return true;
   }
 
+  /** Keeps what is typed in the label box (finish(true) of editLabel), whether or not the box has the focus. */
+  private labelFinish: (() => void) | null = null;
+
   private commitLabel(): void {
-    if (this.labelInput) this.labelInput.blur();
+    const done = this.labelInput ? this.labelFinish : null;
+    this.labelFinish = null;
+    done?.();
   }
 
   private captionEd: CaptionEditor | null = null;
@@ -8468,9 +8474,10 @@ export class Editor {
   /** The text being typed, if any. */
   get typingCaption(): CaptionEditor | null { return this.captionEd?.isOpen ? this.captionEd : null; }
 
-  /** Finish typing in a caption, if one is open. */
+  /** Finish typing in a caption or an atom's label, if one is open (before a save, Undo or tab change). */
   closeCaption(): void {
     this.captionEd?.finish();
+    this.commitLabel();
   }
 
   /** Put the keyboard back in the text being typed, if any. */
