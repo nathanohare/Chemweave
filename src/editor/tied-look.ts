@@ -39,8 +39,9 @@ export const USUAL: Record<LookRole, FullLook> = {
 export function fullLook(style: DocStyle, role: LookRole): FullLook {
   const own = (role === 'label' ? style.idLook : style.tiedLook) ?? {};
   const u = USUAL[role];
+  const ratioSize = own.sizeRatio !== undefined ? Math.min(72, Math.max(4, Math.round(style.labelSize * own.sizeRatio * 10) / 10)) : undefined;
   return {
-    font: own.font, size: own.size,
+    font: own.font, size: ratioSize ?? own.size,
     bold: own.bold ?? u.bold, italic: own.italic ?? u.italic, underline: own.underline ?? u.underline,
     color: own.color, align: own.align ?? u.align, side: own.side ?? u.side, gap: own.gap,
   };
@@ -126,6 +127,7 @@ export function cleanTiedLook(raw: unknown): TiedLook | undefined {
   const out: TiedLook = {};
   if (typeof r.font === 'string' && r.font.trim()) out.font = r.font.trim().slice(0, 80);
   if (typeof r.size === 'number' && Number.isFinite(r.size) && r.size >= 4 && r.size <= 72) out.size = r.size;
+  if (typeof r.sizeRatio === 'number' && Number.isFinite(r.sizeRatio) && r.sizeRatio >= 0.2 && r.sizeRatio <= 3) out.sizeRatio = Math.round(r.sizeRatio * 1000) / 1000;
   for (const k of ['bold', 'italic', 'underline'] as const) if (typeof r[k] === 'boolean') out[k] = r[k] as boolean;
   if (typeof r.color === 'string' && /^#[0-9a-f]{6}$/i.test(r.color)) out.color = r.color.toLowerCase();
   if (ALIGNS.includes(r.align as never)) out.align = r.align as TiedLook['align'];

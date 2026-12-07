@@ -2407,8 +2407,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (tables.length) s.setTables(tables);
       // data tables and PivotTables: our own copy where it says the same as Excel's
       if (dataTables.length) {
+        const saved = new Map<string, DataTable>();
+        for (const t of ms?.dataTables ?? []) {
+          const ref = rangeName(t.ref);
+          if (!saved.has(ref)) saved.set(ref, t);
+        }
         s.setDataTables(dataTables.map((t) => {
-          const mine = ms?.dataTables?.find((x) => sameRange(x.ref, t.ref) && x.ref.r2 === t.ref.r2);
+          const mine = saved.get(rangeName(t.ref));
           if (!mine) { foreignDataTables.push(t); return t; }
           // (Excel's copy says all a data table is, its input cells too, which can be changed
           // there: kept with our id, which charts point at)

@@ -3,9 +3,13 @@
 // that another action had is allowed (the window says what changed), never blocked.
 
 import { showDialog } from './dialog-host';
-import { foldIntoInfo, infoFromAttrs } from './info-tip';
+import { addInfo, foldIntoInfo, infoFromAttrs } from './info-tip';
 import { keyBoard } from './key-board';
 import { keymap, CONTEXTS, KeyContext, DEFAULT_KEYS, actionsFor, actionName, displayChord, chordOf, parseAction } from '../editor/keymap';
+import { Doc } from '../model';
+import { Renderer } from '../render/renderer';
+import { Editor } from '../editor/editor';
+import { freeRing, placeRing, sprout } from '../chem/chemgeom';
 
 export interface HotkeysOptions {
   mac: boolean;
@@ -32,6 +36,14 @@ export class HotkeysDialog {
   private resetAllBtn: HTMLButtonElement;
   private recording: Recording | null = null;
   private resetTimer = 0;
+  private demoWrap!: HTMLDivElement;
+  private demoStage!: HTMLDivElement;
+  private demoReadout!: HTMLSpanElement;
+  private demoDoc: Doc | null = null;
+  private demoRenderer: Renderer | null = null;
+  private demoEditor: Editor | null = null;
+  private demoResizeObs: ResizeObserver | null = null;
+  private activeCtx: KeyContext = 'atom';
 
   constructor(private opts: HotkeysOptions) {
     const d = (this.d = document.createElement('dialog'));
@@ -71,8 +83,14 @@ export class HotkeysDialog {
     this.stickyBox = d.querySelector('input[data-opt=sticky]')!;
     this.resetAllBtn = d.querySelector('[data-act=reset-all]')!;
     this.search.addEventListener('input', () => this.applyFilter());
-    this.keepBox.addEventListener('change', () => opts.keepHotspot.set(this.keepBox.checked));
-    this.stickyBox.addEventListener('change', () => opts.stickyHotspot.set(this.stickyBox.checked));
+    this.keepBox.addEventListener('change', () => {
+      opts.keepHotspot.set(this.keepBox.checked);
+      if (this.demoEditor) this.demoEditor.options.keepHotspotOnBond = this.keepBox.checked;
+    });
+    this.stickyBox.addEventListener('change', () => {
+      opts.stickyHotspot.set(this.stickyBox.checked);
+      if (this.demoEditor) this.demoEditor.options.stickyHotspot = this.stickyBox.checked;
+    });
     d.querySelector('[data-act=close]')!.addEventListener('click', () => d.close());
     d.querySelector('[data-act=export]')!.addEventListener('click', () => opts.exportKeys());
     d.querySelector('[data-act=import]')!.addEventListener('click', () => opts.importKeys());
@@ -86,10 +104,17 @@ export class HotkeysDialog {
         if (action) this.say(this.assign(ctx, action, chord));
         else { const was = keymap.lookup(ctx, chord); keymap.bind(ctx, chord, null); this.say(was ? `${displayChord(chord, opts.mac)} no longer does “${actionName(was)}”.` : ''); }
       },
+      onContextChange: (ctx) => {
+        this.activeCtx = ctx;
+        this.syncDemoVisibility();
+      },
     }));
+    boardBox.append(this.buildDemoSandbox());
     const show = (view: 'board' | 'list') => {
       d.dataset.view = view;
       for (const b of d.querySelectorAll<HTMLButtonElement>('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+      if (view === 'board') requestAnimationFrame(() => this.resizeDemo(false));
+      else this.setDemoPaused(true);
     };
     for (const b of d.querySelectorAll<HTMLButtonElement>('[data-view]')) b.addEventListener('click', () => show(b.dataset.view as 'board' | 'list'));
     // typing in the search box goes to the list
@@ -98,7 +123,7 @@ export class HotkeysDialog {
     // while waiting for a key, every key press is the new key (Esc cancels)
     d.addEventListener('keydown', (e) => this.onRecordKey(e), true);
     d.addEventListener('cancel', (e) => { if (this.recording) { e.preventDefault(); this.stopRecording('Canceled: no key changed.'); } });
-    d.addEventListener('close', () => this.stopRecording(''));
+    d.addEventListener('close', () => { this.stopRecording(''); this.setDemoPaused(true); });
     keymap.onChange(() => { if (d.open) this.render(); });
     document.body.append(d);
   }
@@ -111,7 +136,170 @@ export class HotkeysDialog {
     this.render();
     void this.opts.location().then((w) => { this.where.textContent = w; });
     showDialog(this.d);
+    this.ensureDemoEditor();
+    this.syncDemoVisibility();
+    requestAnimationFrame(() => this.resizeDemo(false));
     this.search.focus();
+  }
+
+  private isCanvasDemoCtx(ctx: KeyContext): boolean {
+    const def = CONTEXTS.find((c) => c.id === ctx);
+    return !!def?.canvas || ctx === 'command';
+  }
+
+  private syncDemoVisibility(): void {
+    if (!this.demoWrap) return;
+    const show = this.isCanvasDemoCtx(this.activeCtx);
+    this.demoWrap.hidden = !show;
+    if (!show) this.setDemoPaused(true);
+    else requestAnimationFrame(() => this.resizeDemo(false));
+  }
+
+  private setDemoPaused(paused: boolean): void {
+    if (this.demoEditor) this.demoEditor.paused = paused || !!this.recording;
+  }
+
+  private buildDemoSandbox(): HTMLElement {
+    const wrap = (this.demoWrap = document.createElement('div'));
+    wrap.className = 'kb-demo';
+    wrap.dataset.noDirty = '';
+    const bar = document.createElement('div');
+    bar.className = 'kb-demo-bar';
+    const title = document.createElement('span');
+    title.className = 'kb-demo-title';
+    title.textContent = 'Try Canvas Shortcuts';
+    addInfo(title, 'Move the pointer over an atom, bond, or empty space on the sample canvas below and press shortcuts (such as 1, 6, o, n, w, Space, or Ctrl+Z) to test them live without closing Settings.');
+    const readout = (this.demoReadout = document.createElement('span'));
+    readout.className = 'kb-demo-readout muted';
+    readout.textContent = 'Point at an atom, bond, or empty space below and press a key';
+    const actions = document.createElement('span');
+    actions.className = 'kb-demo-actions';
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.textContent = 'Reset Sample';
+    resetBtn.addEventListener('click', () => { this.populateDemoSample(); this.demoStage.focus(); });
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.textContent = 'Clear';
+    clearBtn.addEventListener('click', () => { this.clearDemoCanvas(); this.demoStage.focus(); });
+    actions.append(resetBtn, clearBtn);
+    bar.append(title, readout, actions);
+
+    const stage = (this.demoStage = document.createElement('div'));
+    stage.className = 'kb-demo-stage';
+    stage.tabIndex = 0;
+    stage.setAttribute('role', 'application');
+    stage.setAttribute('aria-label', 'Live Canvas shortcut sandbox');
+    wrap.append(bar, stage);
+    return wrap;
+  }
+
+  private ensureDemoEditor(): void {
+    if (this.demoEditor) {
+      this.demoEditor.options.keepHotspotOnBond = this.keepBox.checked;
+      this.demoEditor.options.stickyHotspot = this.stickyBox.checked;
+      return;
+    }
+    try {
+      const scene = document.createElement('canvas');
+      const overlay = document.createElement('canvas');
+      scene.className = 'kb-demo-canvas';
+      overlay.className = 'kb-demo-canvas kb-demo-overlay';
+      this.demoStage.append(scene, overlay);
+      const doc = (this.demoDoc = new Doc());
+      const r = (this.demoRenderer = new Renderer(scene, overlay));
+      r.showWarnings = false;
+      const ed = (this.demoEditor = new Editor(doc, r, this.demoStage));
+      ed.allowDialogHost = true;
+      ed.paused = true;
+      ed.options.keepHotspotOnBond = this.keepBox.checked;
+      ed.options.stickyHotspot = this.stickyBox.checked;
+      ed.runCommand = (cmd) => {
+        if (cmd === 'undo') { ed.undo(); return true; }
+        if (cmd === 'redo') { ed.redo(); return true; }
+        if (cmd === 'select-all') { ed.selectAll(); return true; }
+        if (cmd === 'fixed-length') { ed.options.fixedLength = !ed.options.fixedLength; return true; }
+        if (cmd === 'fixed-angles') { ed.options.fixedAngles = !ed.options.fixedAngles; return true; }
+        if (cmd === 'zoom-fit' || cmd === 'zoom-actual') { this.resizeDemo(true); return true; }
+        return false;
+      };
+      const syncActive = () => {
+        const inside = this.demoStage.matches(':hover') || document.activeElement === this.demoStage || this.demoStage.contains(document.activeElement);
+        this.setDemoPaused(!inside);
+      };
+      const updateReadout = (lastChord?: string, lastAct?: string) => {
+        const hs = ed.hotspot();
+        const where = hs?.kind === 'atom' ? 'Atom highlighted' : hs?.kind === 'bond' ? 'Bond highlighted' : 'Empty space';
+        const toolLabel = actionName(`tool ${ed.toolName}`).replace(/\s+tool$/i, '');
+        this.demoReadout.textContent = lastChord && lastAct
+          ? `${where} · ${displayChord(lastChord, this.opts.mac)} → ${actionName(lastAct)}`
+          : `${where} · ${toolLabel}`;
+      };
+      this.demoStage.addEventListener('pointerenter', () => { this.setDemoPaused(false); updateReadout(); });
+      this.demoStage.addEventListener('pointermove', () => updateReadout());
+      this.demoStage.addEventListener('pointerdown', () => { this.demoStage.focus({ preventScroll: true }); this.setDemoPaused(false); });
+      this.demoStage.addEventListener('pointerleave', () => { syncActive(); });
+      this.demoStage.addEventListener('focusin', () => { this.setDemoPaused(false); updateReadout(); });
+      this.demoStage.addEventListener('focusout', () => { syncActive(); });
+      window.addEventListener('keydown', (e) => {
+        if (ed.paused || this.recording) return;
+        const chord = chordOf(e);
+        if (!chord) return;
+        const hs = ed.hotspot();
+        const place: KeyContext = hs?.kind === 'atom' ? 'atom' : hs?.kind === 'bond' ? 'bond' : 'space';
+        const act = keymap.lookup(place, chord) ?? keymap.lookup('command', chord);
+        if (act) queueMicrotask(() => updateReadout(chord, act));
+      });
+      if (typeof ResizeObserver !== 'undefined') {
+        this.demoResizeObs = new ResizeObserver(() => this.resizeDemo(false));
+        this.demoResizeObs.observe(this.demoStage);
+      }
+      this.populateDemoSample();
+    } catch {
+      /* Headless test environments without canvas support leave the stage static */
+    }
+  }
+
+  private populateDemoSample(): void {
+    const doc = this.demoDoc, ed = this.demoEditor;
+    if (!doc || !ed) return;
+    const fresh = new Doc();
+    const L = fresh.style.bondLength;
+    fresh.bulk(() => {
+      const ring = placeRing(fresh, freeRing({ x: -L * 1.1, y: 0 }, 6, L), { aromatic: true });
+      const c = sprout(fresh, ring[1]);
+      sprout(fresh, c.id, 2, 'solid', 8);
+      sprout(fresh, c.id, 1, 'solid', 6);
+    });
+    doc.loadFrom(fresh, true);
+    ed.clearSelection();
+    ed.setTool('select');
+    this.resizeDemo(true);
+    this.demoReadout.textContent = 'Point at an atom, bond, or empty space below and press a key';
+  }
+
+  private clearDemoCanvas(): void {
+    const doc = this.demoDoc, ed = this.demoEditor;
+    if (!doc || !ed) return;
+    doc.loadFrom(new Doc(), true);
+    ed.clearSelection();
+    ed.setTool('bond-single');
+    this.resizeDemo(true);
+    this.demoReadout.textContent = 'Empty space · Press Space, x, j, or click and drag to draw';
+  }
+
+  private resizeDemo(recenter: boolean): void {
+    const r = this.demoRenderer, ed = this.demoEditor;
+    if (!r || !ed || !this.demoStage.isConnected) return;
+    const w = Math.max(240, this.demoStage.clientWidth || 560);
+    const h = Math.max(140, this.demoStage.clientHeight || 168);
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const changed = r.resize(w, h, dpr);
+    if (recenter || changed || r.view.ox === 0) {
+      r.view = { scale: 1.55, ox: w / 2, oy: h / 2 };
+    }
+    ed.requestScene();
+    ed.requestOverlay();
   }
 
   /** Say something at the top of the window (after an import, say). */
@@ -279,6 +467,7 @@ export class HotkeysDialog {
   private startRecording(ctx: KeyContext, action: string, button: HTMLButtonElement): void {
     this.stopRecording('');
     this.recording = { ctx, action, button };
+    this.setDemoPaused(true);
     button.dataset.text = button.textContent ?? '';
     button.textContent = 'Press a key…';
     button.classList.add('recording');
@@ -326,7 +515,7 @@ export class HotkeysDialog {
     if (ctx === 'command') {
       const places = CONTEXTS.filter((c) => c.id === 'atom' || c.id === 'bond' || c.id === 'space')
         .filter((c) => keymap.lookup(c.id, chord))
-        .map((c) => c.title.toLowerCase());
+        .map((c) => c.title.replace(/\s*\(Canvas\)$/i, '').toLowerCase());
       if (places.length) msg += ` When ${places.join(' or ')}, ${shown} does that place’s action instead.`;
     }
     return msg;

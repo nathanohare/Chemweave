@@ -29,6 +29,9 @@ export interface AnalysisSettingsHost {
   adduct(): string;
   /** The structure's systematic name, if worked out already. */
   name(r: FragmentResult): string | null;
+  /** Organometallic electron counting method (Both, Neutral Ligand, or Donor Pair). */
+  electronMethod?(): 'both' | 'neutral' | 'ionic';
+  setElectronMethod?(m: 'both' | 'neutral' | 'ionic'): void;
 }
 
 /** Where the page opens: at its panel rows, at attached descriptors, or at the Lab Calculator section. */
@@ -47,6 +50,7 @@ const ribbonChoices = (p: AnalysisPrefs) => p.rows.map((r) => r.key).filter((k) 
 export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> {
   // the page works on a copy, kept when it is saved
   const w = structuredClone(host.prefs());
+  let elecMethod: 'both' | 'neutral' | 'ionic' = host.electronMethod?.() ?? 'both';
   const d = document.createElement('dialog');
   d.className = 'ask analysis-settings';
   d.setAttribute('aria-label', 'Analysis settings');
@@ -78,6 +82,7 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
           <div class="as-btns"><button type="button" data-a="add-calc">Add Lab Calculation…</button><button type="button" data-a="reset-rows">Reset</button></div>
           <div class="as-row"><span>Temperatures in</span>${select('temp', w.units.temp, ['°C', '°F', 'K'])}</div>
           <div class="as-row"><span>Vapor pressure in</span>${select('pressure', w.units.pressure, ['kPa', 'mmHg', 'Pa', 'bar'])}</div>
+          ${host.electronMethod ? `<div class="as-row"><span>Electron counting <span class="info-slot" data-info="How the electron count of a metal complex is shown in the Side Panel, the Analysis panel and Insert as Table. Both shows Neutral Ligand and Donor Pair (Ionic) side by side."></span></span><select data-k="electron"><option value="both"${elecMethod === 'both' ? ' selected' : ''}>Both</option><option value="neutral"${elecMethod === 'neutral' ? ' selected' : ''}>Neutral Ligand</option><option value="ionic"${elecMethod === 'ionic' ? ' selected' : ''}>Donor Pair (Ionic)</option></select></div>` : ''}
           <label class="as-row as-check"><input type="checkbox" data-k="autoName"${w.autoName ? ' checked' : ''}> Name structures automatically <span class="info-slot" data-info="The offline naming engine loads a few seconds after the first structure is analyzed (about 14 MB, once per session). Off: no name is generated."></span></label>
           <label class="as-row as-check"><input type="checkbox" data-k="autoPubchem"${w.autoPubchem ? ' checked' : ''}> Look up measured values on PubChem automatically <span class="info-slot" data-info="Sends each analyzed structure (as SMILES) to PubChem, the free NIH database, for its measured density, boiling and melting points, vapor pressure, flash point and refractive index. Off: only when you click Look Up on PubChem."></span></label>
         </div>
@@ -140,6 +145,8 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
     w.autoPubchem = !!form.querySelector<HTMLInputElement>('input[data-k="autoPubchem"]')?.checked;
     const look = val('labCalcLook');
     w.labCalcLook = (look === 'standard' || look === 'compact' ? look : 'guided') as LabCalcLook;
+    const em = val('electron');
+    if (em === 'both' || em === 'neutral' || em === 'ionic') elecMethod = em;
   };
 
   /** The attached descriptors and Lab Calculator layout as they will appear. */
@@ -215,6 +222,7 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       read();
+      host.setElectronMethod?.(elecMethod);
       host.apply(w);
       finish();
     });
