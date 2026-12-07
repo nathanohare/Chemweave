@@ -70,28 +70,40 @@ export function allowedEdit(before: DocText, after: DocText): boolean {
  * insertion is one way of rejecting it that reads the same once changes are set aside. Your own
  * changes can still be taken back, as when typing.
  */
+function keepsAll(had: string, has: string | undefined): boolean {
+  if (has === had) return true;
+  if (!has || has.length < had.length) return false;
+  let i = 0;
+  for (let j = 0; j < has.length && i < had.length; j++) if (has[j] === had[i]) i++;
+  return i === had.length;
+}
+
 function othersKept(before: DocText, after: DocText): boolean {
   const me = reviewAuthor() || 'Author';
-  const marks = (t: DocText, mine: boolean): Set<string> => {
-    const out = new Set<string>();
-    const add = (runs: TextRun[] | undefined) => {
+  const marks = (t: DocText): Map<string, string> => {
+    const out = new Map<string, string>();
+    const put = (key: string, chunk: string) => out.set(key, (out.get(key) ?? '') + chunk);
+    const add = (scope: string, runs: TextRun[] | undefined) => {
       for (const r of runs ?? []) {
-        if (r.rev) { const v = parseRev(r.rev); if (v && (v.author === me) === mine) out.add('r' + r.rev); }
-        if (r.fmt) { const f = parseFmt(r.fmt); if (f && (f.author === me) === mine) out.add('f' + r.fmt); }
+        const chunk = r.obj !== undefined ? `${r.obj}:${r.text}` : r.text;
+        if (r.rev) { const v = parseRev(r.rev); if (v && v.author !== me) put(`${scope}|r${r.rev}`, chunk); }
+        if (r.fmt) { const f = parseFmt(r.fmt); if (f && f.author !== me) put(`${scope}|f${r.fmt}`, chunk); }
       }
     };
-    add(t.runs);
-    for (const o of Object.values(t.objects)) {
-      if (o.kind === 'textbox' || o.kind === 'note') add(o.runs);
-      else if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) add(c.runs);
+    add('b', t.runs);
+    for (const [k, o] of Object.entries(t.objects)) {
+      if (o.kind === 'textbox' || o.kind === 'note') add(`o${k}`, o.runs);
+      else if (o.kind === 'table') o.table.rows.forEach((row, ri) => row.forEach((c, ci) => add(`t${k}:${ri}:${ci}`, c.runs)));
     }
-    for (const hf of allHf(t)) for (const b of Object.values(hf?.bodies ?? {})) add(b?.runs);
+    allHf(t).forEach((hf, hi) => {
+      for (const [k, b] of Object.entries(hf?.bodies ?? {})) add(`h${hi}:${k}`, b?.runs);
+    });
     return out;
   };
-  const had = marks(before, false);
+  const had = marks(before);
   if (!had.size) return true;
-  const has = marks(after, false);
-  for (const m of had) if (!has.has(m)) return false;
+  const has = marks(after);
+  for (const [m, text] of had) if (!keepsAll(text, has.get(m))) return false;
   return true;
 }
 

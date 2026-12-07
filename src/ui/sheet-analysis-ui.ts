@@ -10,7 +10,7 @@ import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
 import { cellHoldsContent } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
-import { Range, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
+import { Range, fitsOnSheet, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
 import { isError, type Value, maxOf } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
@@ -548,9 +548,11 @@ export class SheetAnalysis {
     if (typeof r === 'string') return r;
     if (typeof target === 'string') return target;
     const h = r.cells.length, w = maxOf(r.cells.map((x) => x.length), 1);
+    const at = 'sheet' in target ? target.at : { row: 0, col: 0 };
+    const R: Range = { r1: at.row, c1: at.col, r2: at.row + h - 1, c2: at.col + w - 1 };
+    if (!fitsOnSheet(R)) return 'sheet' in target ? 'The output does not fit on the sheet: choose a cell further up or to the left.' : 'The output is larger than a sheet.';
     const go = () => this.place(r, target, label, chart);
     if ('sheet' in target) {
-      const R: Range = { r1: target.at.row, c1: target.at.col, r2: target.at.row + h - 1, c2: target.at.col + w - 1 };
       const busy = target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
         return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })

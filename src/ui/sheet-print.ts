@@ -47,7 +47,8 @@ export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: {
   if (!pag.pages.length) return null;
   const date = opts.date ?? new Date();
   const first = ps?.firstPage ?? 1;
-  const pages = pag.pages.map((p, i) => pageHtml(wb, s, ps, pag, p, sizes, deps, { page: first + i, pages: first + pag.pages.length - 1, sheet: s.name, file: opts.file, date }, i === 0));
+  const colPos = new Positions(sizes.colW), rowPos = new Positions(sizes.rowH);
+  const pages = pag.pages.map((p, i) => pageHtml(wb, s, ps, pag, p, sizes, colPos, rowPos, deps, { page: first + i, pages: first + pag.pages.length - 1, sheet: s.name, file: opts.file, date }, i === 0));
   return { pages, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
 }
 
@@ -61,7 +62,7 @@ class Positions {
   }
 }
 
-function pageHtml(wb: Workbook, s: Sheet, ps: PageSetup | null, pag: Pagination, p: PrintPage, sizes: SheetSizes, deps: SheetPrintDeps, ctx: HfContext, isFirst: boolean): string {
+function pageHtml(wb: Workbook, s: Sheet, ps: PageSetup | null, pag: Pagination, p: PrintPage, sizes: SheetSizes, colPos: Positions, rowPos: Positions, deps: SheetPrintDeps, ctx: HfContext, isFirst: boolean): string {
   const tr = ps?.titleRows, tc = ps?.titleCols;
   // titles print on the pages after the ones they are on
   const titleRows = tr && p.rows[0] > tr[1] ? range(tr[0], tr[1]) : [];
@@ -99,7 +100,6 @@ function pageHtml(wb: Workbook, s: Sheet, ps: PageSetup | null, pag: Pagination,
   out.push('</table>');
 
   // charts, pictures and shapes over the cells of the page's block
-  const colPos = new Positions(sizes.colW), rowPos = new Positions(sizes.rowH);
   const titleW = titleCols.reduce((a, c) => a + sizes.colW(c), 0) + headW, titleH = titleRows.reduce((a, r) => a + sizes.rowH(r), 0) + headH;
   const bx = colPos.at(p.cols[0]), by = rowPos.at(p.rows[0]);
   const bw = colPos.at(p.cols[1] + 1) - bx, bh = rowPos.at(p.rows[1] + 1) - by;

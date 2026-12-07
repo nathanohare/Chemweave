@@ -378,9 +378,9 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       const look = lookOf(obj);
       // a picture cut to a shape has the shape's outline for its shadow and frame
       const cut = obj?.kind === 'picture' ? obj.fx?.shape : undefined;
-      const outline = (dx: number) => {
+      const outline = (dx: number, lines = false) => {
         c.beginPath();
-        if (obj?.kind === 'textbox' && obj.geo) traceGeo(c, obj.geo, { x: o.x + dx, y: o.y + dx, w: o.w, h: o.h }, dx === 0);
+        if (obj?.kind === 'textbox' && obj.geo) traceGeo(c, obj.geo, { x: o.x + dx, y: o.y + dx, w: o.w, h: o.h }, lines);
         else if (!cut || !traceShape(c, cut, o.x + dx, o.y + dx, o.w, o.h)) c.rect(o.x + dx, o.y + dx, o.w, o.h);
       };
       if (look?.shadow) {
@@ -391,7 +391,8 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         c.fill();
         if (!(obj?.kind === 'picture' && hasFx(obj.fx))) {
           c.fillStyle = '#fff';
-          c.fillRect(o.x, o.y, o.w, o.h);
+          outline(0);
+          c.fill();
         }
       }
       if (obj?.kind === 'table') {
@@ -400,7 +401,11 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       } else if (obj?.kind === 'textbox') {
         if (obj.fill) { c.fillStyle = obj.fill; if (obj.geo) { c.beginPath(); traceGeo(c, obj.geo, o); c.fill(); } else c.fillRect(o.x, o.y, o.w, o.h); }
         const bl = lay.boxes.get(o.id);
-        if (bl) drawLayout(c, bl, o.x + BOX_PAD.x, boxTextTop(obj, o, bl));
+        if (bl) {
+          const bx = o.x + BOX_PAD.x, by = boxTextTop(obj, o, bl);
+          drawLayout(c, bl, bx, by);
+          for (const q of mathsIn(bl, lay.maths)) drawMath(c, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
+        }
       } else if (obj?.kind === 'math') {
         const m = lay.maths.get(o.id);
         if (m) drawMath(c, m, o.x, o.y + m.ascent, m.family, m.color);
@@ -416,7 +421,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       if (look?.frame) {
         c.strokeStyle = look.frameColor ?? '#000';
         c.lineWidth = look.frame;
-        outline(0);
+        outline(0, true);
         c.stroke();
       }
     };

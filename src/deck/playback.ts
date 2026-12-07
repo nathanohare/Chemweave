@@ -16,7 +16,7 @@ import type { Deck } from './deck';
 import { paintSlide, drawDrawing, drawCanvasUnder, drawScreen, drawKeyTitle, pageBase, type SlidePage } from './slide-view';
 import { drawVeil } from './canvas-look';
 import { cameraAt, compoundId, distanceDur, isCamera, keyRect, keysBounds, shownRect, slidePlace, slideShaped, timedCamera, unionRect, viewBetween, type CameraAt, type CanvasData, type Keyframe } from './canvas';
-import { selectionBox, POINTS } from '../editor/arrange';
+import { selectionBox } from '../editor/arrange';
 import { stackItems } from '../editor/stacking';
 import { paintedBox } from '../objects';
 import { plainMeasure } from '../chem/reaction';
@@ -87,14 +87,14 @@ function paraBands(doc: Doc, id: number): Rect[] {
   if (!c) return [];
   const base = c.ph ? doc.textStyles?.[c.ph] : captionBase(doc.style);
   const lay = layoutText({ ...(base ? { ...c, runs: applyBase(c.runs, base) } : c), single: PPT_SINGLE }, base?.size ?? doc.style.captionSize, (t, s, family, style) => measureText(t, s, family, style));
-  const box = selectionBox(doc, { atoms: new Set(), bonds: new Set(), captions: new Set([id]), arrows: new Set(), shapes: new Set() }, POINTS);
+  const x1 = c.x + lay.box.x1, x2 = c.x + lay.box.x2;
   const n = plainText(c.runs).split('\n').length;
   const out: Rect[] = [];
   for (let k = 0; k < n; k++) {
     const lines = lay.lines.filter((l) => l.para === k);
     if (!lines.length) { out.push({ x1: 0, y1: 0, x2: 0, y2: 0 }); continue; }
     const y1 = c.y + Math.min(...lines.map((l) => l.y - l.ascent)), y2 = c.y + Math.max(...lines.map((l) => l.y + l.descent));
-    out.push({ x1: box?.x1 ?? c.x, y1, x2: box?.x2 ?? c.x + (c.wrap ?? 0), y2 });
+    out.push({ x1, y1, x2, y2 });
   }
   return out;
 }
@@ -342,16 +342,23 @@ export class SlideFrames {
   /** The slide's triggers: the part a click sets each sequence off on, and the sequence's clicks. */
   readonly triggers = new Map<string, { part: Part; steps: Step[] }>();
 
+  private partHidden(part: Part): boolean {
+    if (part.sel.atoms.size || part.sel.arrows.size) return false;
+    const caps = [...part.sel.captions].map((id) => this.doc.captions.get(id)).filter((c): c is Caption => !!c);
+    const shapes = [...part.sel.shapes].map((id) => this.doc.shapes.get(id)).filter((s): s is Shape => !!s);
+    return caps.length + shapes.length > 0 && caps.every((c) => !!c.hidden) && shapes.every((s) => !!s.hidden);
+  }
+
   /** The trigger at a point on the canvas (CSS pixels): its key, when it has clicks still to play (`fired` says how many have). */
   triggerAt(px: number, py: number, fired: Map<string, { done: number }>, done = 0, idle?: Map<string, { done: number; t: number }>): string | null {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
     for (const [key, t] of this.triggers) {
       if ((fired.get(key)?.done ?? 0) >= t.steps.length) continue;
-      // (a trigger that has not come in yet, or has gone out, can't be clicked)
-      if (!this.partShowing(done, t.part, idle)) continue;
+      // (a trigger hidden in Layers/Selection Pane, not yet in, or gone out, can't be clicked)
+      if (this.partHidden(t.part) || !this.partShowing(done, t.part, idle)) continue;
       let b = this.triggerBoxes.get(t.part);
-      if (b === undefined) this.triggerBoxes.set(t.part, (b = selectionBox(this.doc, t.part.sel, POINTS)));
+      if (b === undefined) this.triggerBoxes.set(t.part, (b = selectionBox(this.doc, t.part.sel, plainMeasure(this.doc))));
       if (b && p.x >= b.x1 - 2 && p.x <= b.x2 + 2 && p.y >= b.y1 - 2 && p.y <= b.y2 + 2) return key;
     }
     return null;
@@ -413,7 +420,7 @@ export class SlideFrames {
     const p = { x: (px - x) / k, y: (py - y) / k };
     const doc = this.doc;
     for (const c of doc.captions.values()) {
-      if (!c.runs.some((r) => r.link) || !this.showing(done, 'captions', c.id, fired)) continue;
+      if (c.hidden || !c.runs.some((r) => r.link) || !this.showing(done, 'captions', c.id, fired)) continue;
       const lay = this.layoutOf(c);
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
       if (!this.showing(done, 'captions', c.id, fired, this.paraAt(lay, q.y - c.y))) continue;
@@ -676,7 +683,8 @@ export class MorphFrames {
       parts.filter((p) => p.kind !== 'highlight').map((part) => {
         const one = subDoc(doc, (kind, id) => inPart(part, kind, id));
         const at = slidePlace(w, h, page);
-        const b0 = selectionBox(doc, part.sel, POINTS) ?? { x1: 0, y1: 0, x2: page.size.w, y2: page.size.h };
+        let b0 = selectionBox(doc, part.sel, plainMeasure(doc)) ?? { x1: 0, y1: 0, x2: page.size.w, y2: page.size.h };
+        for (const id of part.sel.shapes) { const s = doc.shapes.get(id); if (s) b0 = unionRect(b0, paintedBox(s)); }
         const pad = 8;
         const box = { x1: b0.x1 - pad, y1: b0.y1 - pad, x2: b0.x2 + pad, y2: b0.y2 + pad };
         const c = document.createElement('canvas');

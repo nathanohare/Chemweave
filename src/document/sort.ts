@@ -175,9 +175,7 @@ export function sortParagraphs(t: DocText, first: number, last: number, o: SortO
     if (at === n - 1) break;
     if (breaks[src]) { runs.push(breaks[src]); continue; }
     // (the document's last paragraph, moved up, had none: the look of the text before it)
-    const look = rs.length ? rt.styleOf(rs[rs.length - 1]) : {};
-    const { obj: _o, rev: _r, fmt: _f, cmt: _c, link: _l, ...plain } = look;
-    runs.push({ ...plain, text: '\n' });
+    runs.push({ ...(rs.length ? rt.lookOnly(rt.styleOf(rs[rs.length - 1])) : {}), text: '\n' });
   }
   return { ...t, runs: rt.normalizeRuns(runs), paras: newParas };
 }
