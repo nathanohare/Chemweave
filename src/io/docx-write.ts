@@ -249,7 +249,7 @@ class DocxWriter {
   private textW: number;
   private fullW: number;
   /** The comments to write (those on some text), by their ids here: each one's Word id, and its replies'. */
-  private cmts = new Map<number, { c: CommentThread; wid: number; replies: number[] }>();
+  private cmts = new Map<number, { c: CommentThread; wid: number; replies: number[]; point?: 'before' | 'after' }>();
   /** How much of each comment's text is still to be written (its range closes when none is left). */
   private cmtLeft = new Map<number, number>();
   private cmtOpen = new Set<number>();
@@ -436,10 +436,17 @@ class DocxWriter {
     const placed = placedComments(t.runs, t.comments);
     let next = 0;
     for (const p of placed) this.cmts.set(p.id, { c: p.c, wid: next++, replies: (p.c.replies ?? []).map(() => next++) });
+    // (and how many characters each marks, an emoji or other character past U+FFFF counted as one)
+    const chars = new Map<number, number>();
     for (const r of t.runs) {
-      const n = r.text.replace(/\n/g, '').length;
-      for (const id of cmtIds(r.cmt)) if (this.cmts.has(id)) this.cmtLeft.set(id, (this.cmtLeft.get(id) ?? 0) + n);
+      const text = r.text.replace(/\n/g, ''), n = text.length;
+      const ids = cmtIds(r.cmt).filter((id) => this.cmts.has(id));
+      if (!ids.length) continue;
+      const c = [...text].length;
+      for (const id of ids) { this.cmtLeft.set(id, (this.cmtLeft.get(id) ?? 0) + n); chars.set(id, (chars.get(id) ?? 0) + c); }
     }
+    // (a comment Word had on a point, still on its one character: written as a point again)
+    for (const [id, w] of this.cmts) if (w.c.point && chars.get(id) === 1) w.point = w.c.point;
   }
 
   async write(title: string): Promise<Uint8Array> {
@@ -736,7 +743,9 @@ class DocxWriter {
     let out = '';
     for (const id of cmtIds(r.cmt)) {
       const w = this.cmts.get(id);
-      if (!w || this.cmtOpen.has(id) || (this.cmtLeft.get(id) ?? 0) <= 0) continue;
+      if (!w || this.cmtOpen.has(id) || (this.cmtLeft.get(id) ?? 0) <= 0 || w.point === 'after') continue;
+      // (a point before the character: written here, with nothing in its range)
+      if (w.point === 'before') { this.cmtLeft.set(id, 0); out += this.cmtZero(id); continue; }
       this.cmtOpen.add(id);
       for (const x of [w.wid, ...w.replies]) out += `<w:commentRangeStart w:id="${x}"/>`;
     }
@@ -749,9 +758,11 @@ class DocxWriter {
     const n = r.text.replace(/\n/g, '').length;
     for (const id of cmtIds(r.cmt)) {
       if (!this.cmts.has(id)) continue;
-      const left = (this.cmtLeft.get(id) ?? 0) - n;
+      const had = this.cmtLeft.get(id) ?? 0, left = had - n;
       this.cmtLeft.set(id, left);
       if (left <= 0 && this.cmtOpen.has(id)) out += this.cmtEnd(id);
+      // (a point after the character: written once its character is)
+      else if (left <= 0 && had > 0 && this.cmts.get(id)!.point === 'after') out += this.cmtZero(id);
     }
     return out;
   }
@@ -765,6 +776,12 @@ class DocxWriter {
     if (!first || last < 0) return tbl;
     const at = first.index + first[0].length;
     return tbl.slice(0, at) + start + tbl.slice(at, last) + end + tbl.slice(last);
+  }
+
+  /** A comment on a point: Word's range with nothing in it, and its mark, as Word writes one put in with no text selected. */
+  private cmtZero(id: number): string {
+    const w = this.cmts.get(id)!;
+    return [w.wid, ...w.replies].map((x) => `<w:commentRangeStart w:id="${x}"/>`).join('') + this.cmtEnd(id);
   }
 
   private cmtEnd(id: number): string {
@@ -1566,7 +1583,9 @@ class DocxWriter {
    * `size` big (its own size `own`), and the OLEObject naming the program that opens the part.
    */
   private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string): string {
-    const n = ++this.oleCount;
+    let n = ++this.oleCount;
+    // (past a part already written, such as a chart's data workbook of the same name: coordinators #708)
+    while (this.pkg.has(`word/embeddings/${part.path.replace('{n}', String(n))}`)) n = ++this.oleCount;
     const path = `embeddings/${part.path.replace('{n}', String(n))}`;
     this.pkg.add(`word/${path}`, part.bytes, part.type);
     const rel = this.pkg.relate(main, part.rel, path);

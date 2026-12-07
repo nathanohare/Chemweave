@@ -871,6 +871,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const oleState: OleWriteState = { embedNo: 0, mediaNo: 0 };
   const pivotCaches: string[] = [];
   let anyDynamic = false;
+  // (whether any cell still points at a rich value: none, and the rich values' parts aren't written)
+  let anyRich = false;
   // the data connections kept from the file, and the query tables written that use them
   const connectionsKept = !!book.kept?.trees?.some((t) => t.type === KEPT_FEATURE_REL.connections);
   const queryParts = new Set<string>();
@@ -1082,6 +1084,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         // a dynamic array formula's cell points at the metadata that says so
         // a picture placed in the cell (a rich value), while the cell is as it was read
         const vm = book.excel?.richValues ? pointerOf(cell) : undefined;
+        if (vm !== undefined) anyRich = true;
         const sAttr = (arrayRef ? `${sAttr0} cm="1"` : sAttr0) + (vm !== undefined ? ` vm="${vm}"` : '');
         let body = '';
         if (v === '' && f) {
@@ -1448,7 +1451,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const linkIds = book.externalLinks.map((t) => writeTree(pkg, t, 'xl/workbook.xml')).filter((id): id is string => !!id);
 
   // cell metadata (dynamic arrays) and value metadata (rich values, with their parts)
-  const rich = book.excel?.richValues;
+  // (none when no cell points at one any more: the pictures deleted here don't ride along in the file, coordinators #770)
+  const rich = anyRich ? book.excel?.richValues : undefined;
   if (rich) writeRichParts(pkg, rich.trees, 'xl/workbook.xml');
   if (anyDynamic || rich) {
     const dyn = anyDynamic ? DYNAMIC_ARRAY_METADATA : null;
@@ -2403,8 +2407,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (tables.length) s.setTables(tables);
       // data tables and PivotTables: our own copy where it says the same as Excel's
       if (dataTables.length) {
+        const saved = new Map<string, DataTable>();
+        for (const t of ms?.dataTables ?? []) {
+          const ref = rangeName(t.ref);
+          if (!saved.has(ref)) saved.set(ref, t);
+        }
         s.setDataTables(dataTables.map((t) => {
-          const mine = ms?.dataTables?.find((x) => sameRange(x.ref, t.ref) && x.ref.r2 === t.ref.r2);
+          const mine = saved.get(rangeName(t.ref));
           if (!mine) { foreignDataTables.push(t); return t; }
           // (Excel's copy says all a data table is, its input cells too, which can be changed
           // there: kept with our id, which charts point at)

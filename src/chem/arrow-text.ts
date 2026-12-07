@@ -149,7 +149,10 @@ export function takesHelpers(r: Arrow, doc?: Doc): boolean {
  * arrows, and Results under arrows), else the captions'.
  */
 export const textSize = (doc: Doc, side: ArrowSide = 'above'): number => {
-  const base = doc.style.arrowTextSize ?? schemePrefs.textSize ?? doc.style.captionSize;
+  const ratioSize = doc.style.arrowTextSizeRatio !== undefined
+    ? Math.min(72, Math.max(4, Math.round(doc.style.labelSize * doc.style.arrowTextSizeRatio * 10) / 10))
+    : undefined;
+  const base = ratioSize ?? doc.style.arrowTextSize ?? schemePrefs.textSize ?? doc.style.captionSize;
   return side === 'results' ? doc.style.resultsTextSize ?? base : base;
 };
 

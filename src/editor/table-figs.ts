@@ -6,7 +6,7 @@
 
 import type { Doc, Entity, Shape, TableData } from '../model';
 import type { Rect, Vec } from '../geom';
-import { cellMovedTo, partAt, spanOf, type TableLayout } from '../table';
+import { cellMovedTo, forgetShifts, partAt, spanOf, type TableLayout } from '../table';
 import { selectionBox, type Measure, type Selection } from './arrange';
 import { followPins, hasPins } from '../chem/pins';
 import { refitRingFills } from '../chem/ring-fill';
@@ -131,6 +131,8 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       moved = true;
     }
   }
+  // (how each table was renumbered has been followed now: a later change keeping the same table must not follow it again)
+  for (const s of tables) forgetShifts(s.table!);
   if (moved && hasPins(doc)) followPins(doc);
   // the ring fills ran before this: they follow the atoms moved here
   if (moved) refitRingFills(doc, before);

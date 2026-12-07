@@ -6,7 +6,7 @@
 import { Package, PackageReader, kids, NS, REL } from './ooxml';
 import { applyColorMods, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
-import { writeXlsx, type XlsxPictures } from './xlsx';
+import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
@@ -33,10 +33,13 @@ function relative(from: string, to: string): string {
  * print (native-print.ts) to keep with our copy of it. Histograms and box charts go in the newer
  * chart part of Office 2016 (chartEx), which the caller wraps for older programs.
  */
-export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number): Promise<{ rid: string; print: string }> {
+export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number, taken?: (path: string) => boolean): Promise<{ rid: string; print: string }> {
   const ex = isChartEx(box.chart.kind);
   const path = `${dir}/charts/${ex ? 'chartEx' : 'chart'}${n}.xml`;
-  const book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}.xlsx`;
+  // (past any part of that name already written or still to be written, such as an embedded Excel
+  // worksheet of the same number, which would otherwise be overwritten: coordinators #708)
+  let book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}.xlsx`;
+  for (let k = 2; pkg.has(book) || taken?.(book); k++) book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}_${k}.xlsx`;
   // (made afresh from the chart's data on every save: undated, so the same chart saves the same bytes)
   pkg.add(book, await writeXlsx(boxBook(box).wb, NO_PICTURES, { undated: true }));
   pkg.defaultType('xlsx', CT_XLSX);
@@ -50,6 +53,14 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
   return { rid: pkg.relate(from, ex ? REL_CHARTEX : REL_CHART, relative(from, path)), print: chartPrintXml(body, sized.w, sized.h) };
 }
 
+/** A cache's point count: a whole number from 0 to 100000. */
+function pointCount(v: string | null | undefined, pts: Element[]): number {
+  const n = Math.floor(Number(v));
+  // (at least as many as the points' own places say: a count missing, damaged or too small loses none)
+  const counted = Math.max(v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : 0, pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < 100000 ? Math.max(m, i + 1) : m; }, 0));
+  return Math.max(0, Math.min(100000, counted));
+}
+
 /** The numbers and labels a chart part cached beside each of its references. */
 function cachesOf(doc: Document): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
@@ -58,33 +69,34 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
     const f = kids(dim, 'f')[0]?.textContent?.trim();
     const lvl = kids(dim, 'lvl')[0];
     if (!f || !lvl) continue;
-    const n = Number(lvl.getAttribute('ptCount') ?? 0);
-    const values: string[] = Array(Math.max(0, Math.min(100000, n))).fill('');
+    const pts = kids(lvl, 'pt');
+    const values: string[] = Array(pointCount(lvl.getAttribute('ptCount'), pts)).fill('');
     const text = dim.localName === 'strDim';
-    for (const pt of kids(lvl, 'pt')) {
+    for (const pt of pts) {
       const i = Number(pt.getAttribute('idx'));
       const v = pt.textContent ?? '';
-      if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text && v.trim() !== '' && Number.isFinite(Number(v)) ? `'${v}` : v;
+      // (labels stay labels: one that reads as a number or starts with = is not made one)
+      if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text || !Number.isFinite(Number(v)) ? textInput(v) : v;
     }
     out.push({ ref: f, values });
   }
   // a name given by reference
   for (const td of Array.from(doc.getElementsByTagNameNS(CX_NS, 'txData'))) {
     const f = kids(td, 'f')[0]?.textContent?.trim();
-    if (f) out.push({ ref: f, values: [kids(td, 'v')[0]?.textContent ?? ''] });
+    if (f) out.push({ ref: f, values: [textInput(kids(td, 'v')[0]?.textContent ?? '')] });
   }
   for (const tag of ['numRef', 'strRef']) {
     for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
       const f = kids(el, 'f')[0]?.textContent?.trim();
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
-      const n = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0);
-      const values: string[] = Array(Math.max(0, Math.min(100000, n))).fill('');
-      for (const pt of kids(cache, 'pt')) {
+      const pts = kids(cache, 'pt');
+      const values: string[] = Array(pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts)).fill('');
+      for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
         const v = kids(pt, 'v')[0]?.textContent ?? '';
-        // labels that read as numbers stay labels
-        if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = tag === 'strRef' && v.trim() !== '' && Number.isFinite(Number(v)) ? `'${v}` : v;
+        // labels stay labels: one that reads as a number or starts with = is not made one
+        if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = tag === 'strRef' || !Number.isFinite(Number(v)) ? textInput(v) : v;
       }
       out.push({ ref: f, values });
     }

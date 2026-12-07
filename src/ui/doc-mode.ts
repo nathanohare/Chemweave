@@ -371,6 +371,7 @@ export class DocumentMode {
   private speller: Speller | null = null;
   private spellerAsked = false;
   private dictSeen: string[] | null = null;
+  private prefsSig = '';
   private checkCache = new Map<string, { spell: [number, number][]; issues: Issue[] }>();
   private checked: { t: DocText; spell: [number, number][]; issues: Issue[] } | null = null;
   private menu: HTMLDivElement | null = null;
@@ -1416,10 +1417,10 @@ export class DocumentMode {
     const showCaret = this.caretOn && (ed.collapsed || ed.composing !== null) && document.activeElement === this.ta;
     const c = showCaret ? ed.caret() : null;
     const squiggles: Overlay['squiggles'] = [];
-    if (ed.composing === null && typingPrefs.spelling) {
+    if (ed.composing === null && (typingPrefs.spelling || typingPrefs.chemCheck !== false)) {
       const ch = this.checks();
-      for (const [a, b] of ch.spell) squiggles.push({ start: a, end: b, color: SELECTION_SQUIGGLE });
-      for (const i of ch.issues) squiggles.push({ start: i.start, end: i.end, color: FORMATTING });
+      if (typingPrefs.spelling) for (const [a, b] of ch.spell) squiggles.push({ start: a, end: b, color: SELECTION_SQUIGGLE });
+      if (typingPrefs.chemCheck !== false) for (const i of ch.issues) squiggles.push({ start: i.start, end: i.end, color: FORMATTING });
     }
     return {
       selection: !ed.collapsed && picked === null && framed === null && !ed.composing ? [ed.start, ed.end] : null,
@@ -1723,6 +1724,14 @@ export class DocumentMode {
       this.checkCache.clear();
       this.checked = null;
     }
+    const wantSpell = typingPrefs.spelling;
+    const wantChem = typingPrefs.chemCheck !== false;
+    const sig = JSON.stringify([wantSpell, wantChem, typingPrefs.chemCheckRules]);
+    if (sig !== this.prefsSig) {
+      this.prefsSig = sig;
+      this.checkCache.clear();
+      this.checked = null;
+    }
     if (!this.checked || this.checked.t !== f.t) {
       const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
       const spell: [number, number][] = [];
@@ -1733,12 +1742,15 @@ export class DocumentMode {
         const text = runs.map((r) => r.text).join('');
         // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
         const read = proofedRuns(runs);
-        const key = (sp ? 's' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
+        const key = (wantSpell && sp ? 's' : '') + (wantChem ? 'c' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
         let got = this.checkCache.get(key);
         if (!got) {
           const kept = read.runs.map((r) => r.text).join('');
           const looks = runLooks(read.runs);
-          got = { spell: sp ? sp.misspelled(kept) : [], issues: findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave) };
+          got = {
+            spell: wantSpell && sp ? sp.misspelled(kept) : [],
+            issues: wantChem ? findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
+          };
           this.checkCache.set(key, got);
         }
         used.add(key);

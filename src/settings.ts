@@ -15,6 +15,7 @@ import { parseLooks, type HighlightLookPreset } from './ui/highlight-looks';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { KeyOverrides } from './editor/keymap';
 import { DEFAULT_TYPING } from './text/typing';
+import { DEFAULT_AUTO_CHEM_RULES, DEFAULT_CHEM_CHECK_RULES, ISSUE_KINDS, type AutoChemRules, type ChemCheckRules } from './text/chemtext';
 import { ModeColours, DEFAULT_MODE_COLOURS, parseModeColours } from './ui/mode-colours';
 import { parseOwnTemplates, type Template } from './chem/templates';
 import { parsePalettes, type Palette } from './palettes';
@@ -70,8 +71,10 @@ export interface Settings {
   stickyHotspot: boolean;
   /** New bonds are one bond length long unless Alt is held (Chemistry > Fixed Bond Lengths, Ctrl+L). */
   fixedLength: boolean;
-  /** New bonds point in 15° steps unless Alt is held (Chemistry > Fixed Angles, Ctrl+E). */
+  /** New bonds point in fixed degree steps unless Alt is held (Chemistry > Fixed Angles, Ctrl+E). */
   fixedAngles: boolean;
+  /** Angle increment in degrees when Fixed Angles is on (10°, 15° default, or 30°). */
+  snapAngleStep: 10 | 15 | 30;
   /** View > Developer Tools: the Speed panel and the stress test. Off unless switched on. */
   devTools: boolean;
   /** Chemistry > Reactions and Schemes > Show Reaction Roles: with a reaction arrow selected, outline its starting materials, products and conditions. */
@@ -80,6 +83,8 @@ export interface Settings {
   showAllRoles: boolean;
   /** Format chemistry as words are finished (CH2Cl2, 1H NMR, DMSO-d6). Edit > Typing and Spelling. */
   chemTyping: boolean;
+  /** Per-rule toggles for auto-formatting chemistry as words are finished. */
+  autoChemRules: AutoChemRules;
   /** Stereodescriptors in front of a name in italics as it is typed: (S)-proline. Edit > Typing and Spelling. */
   stereoItalic: boolean;
   /** Compound numbers in bold as they are typed: (4), compound 4a. Edit > Typing and Spelling. */
@@ -88,8 +93,12 @@ export interface Settings {
   autoLinks: boolean;
   /** Links open with Ctrl+click, or with a plain click (Edit > Typing and Spelling). */
   linkCtrlClick: boolean;
-  /** Underline misspelled words (red) and chemistry formatting slips (blue) while typing. */
+  /** Underline misspelled words (red) while typing. */
   spellCheck: boolean;
+  /** Underline chemistry formatting issues (blue) while typing. */
+  chemCheck: boolean;
+  /** Per-rule toggles for chemistry formatting checks (formula, solvent, nucleus, unit, range). */
+  chemCheckRules: ChemCheckRules;
   /** Replacements made as you type: [typed, replaced by] (oC → °C). */
   replacements: [string, string][];
   /** Words added to the spelling check. */
@@ -282,6 +291,10 @@ export interface Settings {
   officeStructures: { docx: StructuresAs; pptx: StructuresAs; xlsx: StructuresAs };
   /** Exported pictures and PDFs of a drawing keep the drawing inside, so Chemweave can open them again for editing (src/io/picture-drawing.ts). */
   pictureDrawing: boolean;
+  /** Default bitmap export resolution (DPI) for PNG and TIFF in File ▸ Export Picture. */
+  exportDpi: 150 | 300 | 600;
+  /** Default bitmap export background ('clear' transparent or 'white') in File ▸ Export Picture. */
+  exportBackground: 'clear' | 'white';
   /** New bonds, rings and chains on a structure take that structure's own bond length, line widths and colours (off: the drawing style's). */
   matchStructure: boolean;
   /** Straighten an alkyne or allene carbon left bent when a bond to it becomes triple or cumulated. */
@@ -348,8 +361,8 @@ function webDefaults(): boolean {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  hotkeys: {}, keepHotspotOnBond: true, stickyHotspot: false, fixedLength: true, fixedAngles: true, devTools: false, showRoles: true, showAllRoles: false,
-  chemTyping: true, stereoItalic: true, boldNumbers: false, autoLinks: true, linkCtrlClick: true, spellCheck: true, replacements: DEFAULT_TYPING.replacements, dictionary: [],
+  hotkeys: {}, keepHotspotOnBond: true, stickyHotspot: false, fixedLength: true, fixedAngles: true, snapAngleStep: 15, devTools: false, showRoles: true, showAllRoles: false,
+  chemTyping: true, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, stereoItalic: true, boldNumbers: false, autoLinks: true, linkCtrlClick: true, spellCheck: true, chemCheck: true, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_TYPING.replacements, dictionary: [],
   modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, groupTips: true, toolTips: true, touchMode: 'auto', penSketch: false,
   citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', circledCharges: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
   myStyles: [], modeStyles: {}, darkPage: false, darkPalette: 'Graphite', darkPalettes: [],
@@ -362,7 +375,7 @@ export const DEFAULT_SETTINGS: Settings = {
   docWhiteSpace: true,
   siPreview: DEFAULT_SI_PREVIEW,
   sheetFormulaBar: true,
-  updateCheck: true, updateChannel: 'latest', pubchemNames: true, convertChemDraw: false, officeStructures: { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' }, pictureDrawing: true, matchStructure: true, fileTypesOffered: false, wordObjectsOffered: false, reviewName: '', skipVersion: null, lastVersion: null, recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], docDesign: null,
+  updateCheck: true, updateChannel: 'latest', pubchemNames: true, convertChemDraw: false, officeStructures: { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' }, pictureDrawing: true, exportDpi: 300, exportBackground: 'clear', matchStructure: true, fileTypesOffered: false, wordObjectsOffered: false, reviewName: '', skipVersion: null, lastVersion: null, recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], docDesign: null,
   slideRuler: false,
   slidePanes: { warnings: false, analysis: false },
   slideGrid: false,
@@ -396,7 +409,7 @@ const STORAGE_KEY = 'chem-illustrator.settings';
 
 /** Read settings saved as text, keeping only what makes sense. */
 export function parseSettings(text: string | null | undefined): Settings {
-  const s: Settings = { ...DEFAULT_SETTINGS, hotkeys: {}, replacements: DEFAULT_SETTINGS.replacements.map(([a, b]) => [a, b]), dictionary: [], modeColours: { ...DEFAULT_MODE_COLOURS }, nicknames: {}, templates: [], palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null, myStyles: [], modeStyles: {}, darkPalettes: [], guides: { ...DEFAULT_SETTINGS.guides }, orient: { ...DEFAULT_ORIENT }, pageLook: { ...DEFAULT_PAGE_LOOK }, docPins: [], recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], scheme: { ...DEFAULT_SCHEME_PREFS }, analysis: parseAnalysisPrefs(null), newman: parseNewmanPrefs(null), focal: { ...DEFAULT_FOCAL_PREFS }, siPreview: { ...DEFAULT_SI_PREVIEW }, keep: { ...DEFAULT_KEEP }, ai: { ...DEFAULT_AI }, live: { ...DEFAULT_LIVE, allowed: [] }, kbColumns: {}, officeStructures: { ...DEFAULT_SETTINGS.officeStructures } };
+  const s: Settings = { ...DEFAULT_SETTINGS, hotkeys: {}, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_SETTINGS.replacements.map(([a, b]) => [a, b]), dictionary: [], modeColours: { ...DEFAULT_MODE_COLOURS }, nicknames: {}, templates: [], palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null, myStyles: [], modeStyles: {}, darkPalettes: [], guides: { ...DEFAULT_SETTINGS.guides }, orient: { ...DEFAULT_ORIENT }, pageLook: { ...DEFAULT_PAGE_LOOK }, docPins: [], recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], scheme: { ...DEFAULT_SCHEME_PREFS }, analysis: parseAnalysisPrefs(null), newman: parseNewmanPrefs(null), focal: { ...DEFAULT_FOCAL_PREFS }, siPreview: { ...DEFAULT_SI_PREVIEW }, keep: { ...DEFAULT_KEEP }, ai: { ...DEFAULT_AI }, live: { ...DEFAULT_LIVE, allowed: [] }, kbColumns: {}, officeStructures: { ...DEFAULT_SETTINGS.officeStructures } };
   if (!text) return s;
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return s; }
@@ -404,6 +417,19 @@ export function parseSettings(text: string | null | undefined): Settings {
   const r = raw as Record<string, unknown>;
   if (r.hotkeys && typeof r.hotkeys === 'object' && !Array.isArray(r.hotkeys)) s.hotkeys = r.hotkeys as KeyOverrides;
   for (const k of ['keepHotspotOnBond', 'stickyHotspot', 'fixedLength', 'fixedAngles', 'devTools', 'showRoles', 'showAllRoles', 'chemTyping', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'scrollBars', 'ribbonCollapsed', 'ribbonAutoFold', 'tabsInMenu', 'menusInFile', 'welcomed', 'welcomeOff', 'groupTips', 'toolTips', 'penSketch', 'askWholeDrawing', 'darkPage', 'circledCharges', 'ionCharges', 'saltGroups', 'groupOutline', 'rerouteArrows', 'arrowProducts', 'superscriptR', 'superscriptRText', 'updateCheck', 'pubchemNames', 'convertChemDraw', 'pictureDrawing', 'matchStructure', 'fileTypesOffered', 'wordObjectsOffered'] as const) if (typeof r[k] === 'boolean') s[k] = r[k] as boolean;
+  if (typeof r.chemCheck === 'boolean') s.chemCheck = r.chemCheck;
+  else if (typeof r.spellCheck === 'boolean') s.chemCheck = r.spellCheck;
+  if (r.chemCheckRules && typeof r.chemCheckRules === 'object') {
+    const cr = r.chemCheckRules as Record<string, unknown>;
+    for (const k of ISSUE_KINDS) if (typeof cr[k] === 'boolean') s.chemCheckRules[k] = cr[k] as boolean;
+  }
+  if (r.autoChemRules && typeof r.autoChemRules === 'object') {
+    const ar = r.autoChemRules as Record<string, unknown>;
+    for (const k of ['formula', 'solvent', 'nucleus'] as const) if (typeof ar[k] === 'boolean') s.autoChemRules[k] = ar[k] as boolean;
+  }
+  if (r.snapAngleStep === 10 || r.snapAngleStep === 15 || r.snapAngleStep === 30) s.snapAngleStep = r.snapAngleStep;
+  if (r.exportDpi === 150 || r.exportDpi === 300 || r.exportDpi === 600) s.exportDpi = r.exportDpi;
+  if (r.exportBackground === 'clear' || r.exportBackground === 'white') s.exportBackground = r.exportBackground;
   for (const k of ['arrowStartGap', 'arrowEndGap'] as const) if (typeof r[k] === 'number' && isFinite(r[k] as number) && (r[k] as number) >= 0) s[k] = Math.min(50, r[k] as number);
   if (typeof r.bondEnds === 'number' && isFinite(r.bondEnds)) s.bondEnds = Math.max(0, Math.min(1, r.bondEnds));
   if (MAP_LOOKS.some((l) => l.value === r.mapLook)) s.mapLook = r.mapLook as MapLook;

@@ -47,6 +47,8 @@ export interface NewmanLook {
   offset: number;
   /** A dot on the front atom, where its three bonds meet. */
   dot: boolean;
+  /** Radius of the front-atom central dot, as a multiple of the drawing's line width (default 1.6). */
+  dotSize?: number;
   /** Largest, middle and smallest group on each atom, by A-value. */
   ranks: [RankLook, RankLook, RankLook];
   /** Looking down a ring bond, the arc for the rest of the ring (absent: OLD_RING_ARC). */
@@ -70,6 +72,7 @@ export const NEWMAN_LOOK: NewmanLook = {
   reach: 0.78,
   offset: 12,
   dot: false,
+  dotSize: 1.6,
   ranks: [
     { color: '#e00000', bold: false, italic: false, bond: false },
     { color: '#000000', bold: false, italic: false, bond: false },
@@ -128,7 +131,7 @@ export function parseNewmanPrefs(raw: unknown): NewmanPrefs {
   const flag = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
   const arc: RingArcLook = { line: pick(a.line, ['solid', 'dashed'], da.line), color: isColour(a.color) ? a.color : da.color, bonds: typeof a.bonds === 'boolean' ? a.bonds : da.bonds };
   return {
-    look: { radius: num(l.radius, 0.2, 2, D.look.radius), reach: num(l.reach, 0.1, 3, D.look.reach), offset: num(l.offset, -45, 45, D.look.offset), dot: typeof l.dot === 'boolean' ? l.dot : D.look.dot, ranks, arc, eye: pick(l.eye, EYE_STYLES, D.look.eye!), ideal: flag(l.ideal, true), text, wedges: flag(l.wedges, true), rs: flag(l.rs, false) },
+    look: { radius: num(l.radius, 0.2, 2, D.look.radius), reach: num(l.reach, 0.1, 3, D.look.reach), offset: num(l.offset, -45, 45, D.look.offset), dot: typeof l.dot === 'boolean' ? l.dot : D.look.dot, dotSize: num(l.dotSize, 0.5, 5, D.look.dotSize ?? 1.6), ranks, arc, eye: pick(l.eye, EYE_STYLES, D.look.eye!), ideal: flag(l.ideal, true), text, wedges: flag(l.wedges, true), rs: flag(l.rs, false) },
     kind: pick(r.kind, ['newman', 'sawhorse'], D.kind),
     mark: typeof r.mark === 'boolean' ? r.mark : D.mark,
     markColor: isColour(r.markColor) ? r.markColor : D.markColor,
