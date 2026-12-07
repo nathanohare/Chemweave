@@ -263,7 +263,9 @@ function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
     const b = m.bonds[nb.bond];
     if (nb.to === g && b.a === end && sense(b)) return sense(b);
   }
-  if (!viaGroup) return 0;
+  // (a wedge further out tilts the end only from a flat (sp2) group, a ring atom next to the axis:
+  // on a tetrahedral atom it is that atom's own stereocentre, and says nothing of the axis)
+  if (!viaGroup || !multiple(m, g)) return 0;
   for (const nb of m.nbrs[g]) {
     const b = m.bonds[nb.bond];
     if (nb.to !== end && b.a === g && sense(b)) return sense(b);
@@ -416,6 +418,10 @@ export function axialTags(molblock: string, skip: readonly number[] = []): Axial
         if (ringNbrs.length !== 2) continue;
         const gb = twoGroups(m, across, ringNbrs);
         if (!ga || !gb) continue;
+        // (only when the ring's two ways round from the double bond are the same: otherwise the
+        // double bond is E or Z and the atom across is a stereocentre)
+        const sides = m.nbrs[ringAtom].filter((n) => rings.has(n.bond)).map((n) => n.to);
+        if (sides.length !== 2 || rankPair(m, ringAtom, sides[0], sides[1]) !== 0) continue;
         const l = axialDescriptor(m, { atom: outer, groups: ga }, { atom: across, groups: gb });
         if (l) out.bonds.push([b.a, b.b, l]);
       }

@@ -149,7 +149,9 @@ export interface RepeatExpansion {
  * A structure with each numbered repeat group (a Multiple Group, labeled 3) drawn out in full, so
  * that the molecule is the one the label says and every property of it (formula, mass, SMILES,
  * name, CAS number, NMR) is of that one molecule. A group with two bonds crossing its brackets is
- * a chain, the units joined end to end with the structure's two outside bonds at the ends; one
+ * a chain, the units joined end to end with the structure's two outside bonds at the ends (unless
+ * both go to the same atom, a chelating ligand's to its metal: then each copy is bonded to it the
+ * same way); one
  * with one crossing bond is that many copies on the same outside atom (the CH3 of C(CH3)3). A
  * group with any other number of crossing bonds, a unit with a hapto point in it, or too many
  * atoms is left as it is (listed in "left"), as is a polymer (a letter). Null when no group was
@@ -232,7 +234,11 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         if (a1 === c.inner) tmp.addBond(from, to, o, display, rest); else tmp.addBond(to, from, o, display, rest);
       };
       const outer = (c: RepeatGroup['crossing'][number]) => { const b = bondOf(c); return b.a1 === c.inner ? b.a2 : b.a1; };
-      if (chain) {
+      if (chain && outer(left0) === outer(right0)) {
+        // (both bonds go to the same atom outside, a chelating ligand's two to its metal: each copy
+        // is bonded to it the same way, not joined to the next copy as a chain)
+        for (let k = 1; k < unit.length; k++) for (const c of [left0, right0]) join(c, unit[k].get(c.inner)!, outer(c));
+      } else if (chain) {
         // the outside bond at the far end moves to the last unit, and each unit joins the next
         tmp.removeBond(right0.bond);
         join(right0, unit[unit.length - 1].get(right0.inner)!, outer(right0));
