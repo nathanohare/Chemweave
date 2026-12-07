@@ -9,6 +9,7 @@
 // A paragraph (a:pPr, 21.1.2.2.7) keeps: attributes not read here (rtl, fontAlgn, defTabSz,
 // eaLnBrk...), algn="dist", the bullet's colour and size, and its level and margins as read.
 
+import { dmlFraction } from './dml-color';
 import { elementXml } from './kept-parts';
 import { kid, kids, emuOf } from './ooxml';
 import { turnAbout } from '../geom';
@@ -92,7 +93,7 @@ export function readRunKept(rPr: Element | null): RunKept | null {
   if (a) k.a = a;
   const kern = rPr.getAttribute('kern');
   if (kern && kern !== '0') k.kern = kern;
-  const bl = Number(rPr.getAttribute('baseline') ?? 0);
+  const bl = Math.round(dmlFraction(rPr.getAttribute('baseline'), 0) * 100000);
   if (bl && bl !== -25000 && bl !== 30000) k.bl = bl;
   let hasFill = false;
   for (const ch of kids(rPr)) {
