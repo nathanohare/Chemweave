@@ -121,6 +121,26 @@ describe('Smart Scheme format', () => {
     expect(back.arrows.get(arrow)?.headLength).toBe(0);
   });
 
+  it('restores a zero-length arrowhead kept beside other format settings, with the drawing style\'s head', () => {
+    // (the head length of 0 is dropped from the format as read, the text size stays: the arrow
+    // still gets the drawing style's head back, its own length and width as set in the style)
+    const { doc, id } = schemeWithResults();
+    doc.edit('Set File Data', () => {
+      const frame = doc.shapes.get(id)!;
+      doc.updateShape(id, { smart: { ...frame.smart!, fmt: { headLength: 0, textSize: 9 } } });
+      doc.updateArrow(frame.frame!.arrows[0], { headLength: 0, headWidth: 0 });
+    });
+    const back = readCdxml(writeCdxml(doc)).doc;
+    const frame = [...back.shapes.values()].find((s) => s.smart)!;
+    const arrow = frame.frame!.arrows[0];
+    expect(frame.smart!.fmt).toEqual({ textSize: 9 });
+    back.edit('Drawing Style', () => { back.style = { ...back.style, arrowHeadLength: 8, arrowHeadWidth: 3 }; });
+    back.edit('Format Smart Scheme', () => { expect(formatSmart(back, plainMeasure(back), frame.id, { textSize: 10 })).toBe(true); });
+    expect(back.arrows.get(arrow)).toMatchObject({ headLength: 8, headWidth: 3 });
+    back.undo();
+    expect(back.arrows.get(arrow)?.headLength).toBe(0);
+  });
+
   it.each([false, true])('restores the Results text size when clearing the scheme size (free: %s)', (free) => {
     const { doc, m, id, condition, results } = schemeWithResults(free);
     doc.edit('Drawing Style', () => { doc.style = { ...doc.style, arrowTextSize: 11, resultsTextSize: 8 }; });

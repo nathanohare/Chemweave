@@ -8,7 +8,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { Doc, type Atom, type Bond } from '../src/model';
-import { cleanUpOptions } from '../src/chem/cleanup';
+import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../src/chem/cleanup';
+import { nextNumber } from '../src/chem/compound-numbers';
 import { interpretArrow, plainMeasure, schemeItems } from '../src/chem/reaction';
 import { arrangeSmart, makeSmart, readSmart } from '../src/chem/smart-scheme';
 import { cleanFormat } from '../src/chem/smart-format';
@@ -182,6 +183,44 @@ describe('Convert to Smart Scheme with only the structures selected', () => {
     expect(doc.captions.get(condition.id)).toMatchObject({ x: condition.x, y: condition.y });
   });
 
+  it('still counts a compound number an arrow below could read as its text everywhere else', () => {
+    // "1" just under A, and a reaction arrow a little below it: Convert to Smart Scheme leaves the
+    // caption with that arrow, but the next free compound number still counts it as A's number
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    const { one, nearby } = doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0), b = doc.addAtom(L, 0);
+      doc.addBond(a.id, b.id);
+      const one = doc.addCaption({ x: L / 2, y: 1.25 * L, runs: [{ text: '1' }], justify: 'center' });
+      const nearby = doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, tail: { x: -2 * L, y: 2.5 * L }, head: { x: 2 * L, y: 2.5 * L } });
+      return { one, nearby };
+    });
+    expect(interpretArrow(nearby, schemeItems(doc, m), L).above).toContain(`c${one.id}`);
+    expect(nextNumber(doc, m)).toBe(2);
+  });
+
+  it.each(['rt', 'THF', 'Boc', 'DMF'])('leaves a word such as %s under a structure out of the scheme', (word) => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    const made = doc.edit('Draw', () => {
+      const atoms = [0, 1].flatMap((i) => {
+        const x = i * 10 * L;
+        const a = doc.addAtom(x, 0), b = doc.addAtom(x + L, 0);
+        doc.addBond(a.id, b.id);
+        return [a.id, b.id];
+      });
+      const c = doc.addCaption({ x: L / 2, y: 0.9 * L, runs: [{ text: word }], justify: 'center' });
+      const r = doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, tail: { x: 2.5 * L, y: 0 }, head: { x: 8.5 * L, y: 0 } });
+      return { atoms, caption: c.id, arrow: r.id };
+    });
+    const sel = { atoms: new Set(made.atoms), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set([made.arrow]), shapes: new Set<number>() };
+    const id = doc.edit('Convert to Smart Scheme', () => makeSmart(doc, m, sel));
+    expect(id).not.toBeNull();
+    expect(doc.shapes.get(id!)!.frame!.captions).not.toContain(made.caption);
+  });
+
   it('leaves out a short condition beside an arrow that has no roles stored', () => {
     // A over B with a downward arrow; "Δ" beside the arrow sits just under A, inside its width
     const doc = new Doc();
@@ -234,5 +273,25 @@ describe('Smart Scheme format read from a file', () => {
   it('leaves out an arrow or arrowhead of no length, keeping one with a length', () => {
     expect(cleanFormat({ headLength: 0, arrowLength: 0, structGap: 0 })).toEqual({ structGap: 0 });
     expect(cleanFormat({ headLength: 6, arrowLength: 40 })).toEqual({ headLength: 6, arrowLength: 40 });
+  });
+});
+
+describe('Clean Up Options with several structures', () => {
+  /** A made-up option: one atom (id) at x, with this label. */
+  const opt = (id: number, x: number, label: string): CleanUpOption => ({ pos: new Map([[id, { x, y: 0 }], [id + 1, { x: x + 10, y: 0 }]]), displays: new Map(), label });
+
+  it('keeps each structure\'s other layouts, the others staying at their best fit', () => {
+    const first = [opt(1, 0, 'Best fit'), opt(1, 100, 'Layout 2'), opt(1, 200, 'Layout 3'), opt(1, 300, 'Flipped left to right')];
+    const second = [opt(10, 0, 'Best fit'), opt(10, 500, 'Layout 3')];
+    const rows = groupCleanUpOptions([first, second]);
+    expect(rows.map((r) => r[0].label)).toEqual(['Best fit', 'Layout 2', 'Layout 3', 'Flipped left to right']);
+    // Layout 2: the second structure has none, so it stays as its best fit (a copy of it)
+    expect(rows[1][0]).toBe(first[1]);
+    expect(rows[1][1].pos.get(10)).toEqual({ x: 0, y: 0 });
+    expect(rows[1][1].pos).not.toBe(second[0].pos);
+    // Layout 3: each structure's own
+    expect(rows[2]).toEqual([first[2], second[1]]);
+    // the flip: the second structure's best fit flipped too (mirrored about its centre, x = 5)
+    expect(rows[3][1].pos.get(10)!.x).toBeCloseTo(10);
   });
 });

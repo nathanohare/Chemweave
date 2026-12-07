@@ -260,10 +260,16 @@ export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number)
     }
     if (best) out.set(best, [...(out.get(best) ?? []), it]);
   }
-  if (!out.size || !doc.arrows.size) return out;
+  return out;
+}
 
-  // A short caption can sit below a structure and still belong to an arrow elsewhere in the drawing.
-  const stored = new Set<string>(), interpreted = new Set<string>();
+/**
+ * Short captions an arrow elsewhere in the drawing holds or reads as its text (stored in its step,
+ * or read above or below it), by reference. Convert to Smart Scheme leaves these with their arrow
+ * rather than taking them as a structure's number.
+ */
+export function arrowTextRefs(items: Item[], doc: Doc, bond: number): Set<string> {
+  const stored = new Set<string>(), read = new Set<string>();
   for (const r of doc.arrows.values()) {
     if (r.step) {
       for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
@@ -272,14 +278,11 @@ export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number)
     }
     if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
     const { above, below } = rolesOf(r, items, bond);
-    for (const ref of [...above, ...below]) interpreted.add(ref);
+    for (const ref of [...above, ...below]) read.add(ref);
   }
-  for (const [s, labels] of out) {
-    const remaining = labels.filter((it) => !stored.has(it.ref) &&
-      (!interpreted.has(it.ref) || doc.captions.get(it.caption!)?.attach?.role === 'label'));
-    if (remaining.length) out.set(s, remaining); else out.delete(s);
-  }
-  return out;
+  // (an ID label tied to a structure stays its label, whatever an arrow reads it as)
+  for (const it of items) if (it.caption !== undefined && doc.captions.get(it.caption)?.attach?.role === 'label') read.delete(it.ref);
+  return new Set([...stored, ...read]);
 }
 
 /** Point at (t, s) in a frame. */

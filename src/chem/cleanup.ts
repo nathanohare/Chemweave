@@ -363,11 +363,19 @@ export function groupCleanUpOptions(lists: CleanUpOption[][]): CleanUpOption[][]
   const byLabel = byStructure.map((list) => new Map(list.map((o) => [o.label, o] as const)));
   const rows: CleanUpOption[][] = [];
 
-  // Offer alternate layouts shared by all structures.
-  for (const { label } of byStructure[0]) {
-    if (CLEAN_UP_TURNS.some((turn) => turn.label === label)) continue;
-    const row = byLabel.map((list) => list.get(label));
-    if (row.every((o): o is CleanUpOption => o !== undefined)) rows.push(row);
+  // Every structure's other layouts, Layout 2 with Layout 2: a structure without that one (fewer
+  // different layouts, or one dropped as the same picture) stays at its best fit in that row.
+  const layouts: string[] = [];
+  for (const list of byStructure) {
+    for (const { label } of list) {
+      if (!CLEAN_UP_TURNS.some((turn) => turn.label === label) && !layouts.includes(label)) layouts.push(label);
+    }
+  }
+  const rank = (label: string) => Number(/^Layout (\d+)$/.exec(label)?.[1] ?? 1);
+  layouts.sort((a, b) => rank(a) - rank(b));
+  for (const label of layouts) {
+    // (a stand-in is a copy, so moving one row's structures doesn't move another's)
+    rows.push(byLabel.map((list, i) => list.get(label) ?? turnOption(byStructure[i][0], 0, false, label)));
   }
   // A transform skipped for symmetry can still be applied to the best layout.
   for (const { label, deg, mirror } of CLEAN_UP_TURNS) {
@@ -1140,6 +1148,11 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
   // chain that curls round take tens of seconds: this is asked for every way of moving a branch).
   // What is found is put in the order the pairs come in the lists, and added up in that order,
   // so the result is the same as looking at every pair.
+  // (where the squares can't be numbered, coordinates too large, every pair is looked at instead,
+  // up to 600 atoms, as many as untangle works on; a larger drawing that far out is left unscored,
+  // checked before the bonds' pairs as well as the atoms')
+  const indexable = reach > 0 && ids.every((id) => { const p = pos.get(id)!; return Math.abs(p.x / reach) < Number.MAX_SAFE_INTEGER && Math.abs(p.y / reach) < Number.MAX_SAFE_INTEGER; });
+  if (!indexable && ids.length > 600) return { score: 0, pairs: [] };
   const found: { i: number; j: number; add: number; pair: [number, number] }[] = [];
   // a substituent's bond crossing another bond counts as badly as two atoms on top of each other
   if (ringBonds) {
@@ -1167,8 +1180,10 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
     };
     // (where the grid can't hold the drawing, coordinates too large to number its squares, every
     // pair is looked at, rather than counting no crossings at all)
-    if (!grid) for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) tryPair(i, j);
-    else for (const [k, list] of cells) {
+    if (!grid) {
+      if (ids.length > 600) return { score: 0, pairs: [] };
+      for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) tryPair(i, j);
+    } else for (const [k, list] of cells) {
       if (list.length < 2) continue;
       const [cx, cy] = k.split(',').map(Number);
       for (let u = 0; u < list.length; u++) for (let w = u + 1; w < list.length; w++) {
@@ -1182,10 +1197,6 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
   const crossings = found.length;
   const where = new Map<string, number[]>();
   const cellOf = (p: Vec) => [Math.floor(p.x / reach), Math.floor(p.y / reach)];
-  // (the same where the atoms' squares can't be numbered: every pair of atoms is looked at, up to
-  // 600 atoms, as many as untangle works on; a larger drawing that far out is left unscored)
-  const indexable = reach > 0 && ids.every((id) => { const p = pos.get(id)!; return Math.abs(p.x / reach) < Number.MAX_SAFE_INTEGER && Math.abs(p.y / reach) < Number.MAX_SAFE_INTEGER; });
-  if (!indexable && ids.length > 600) return { score: 0, pairs: [] };
   const tryAtoms = (i: number, j: number) => {
     const p = pos.get(ids[i])!, q = pos.get(ids[j])!;
     if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) return;

@@ -18,7 +18,7 @@ import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
 import { arrowFrame, schemeItems, type Item } from './reaction';
-import { labelsOf, prefsOf, spacing } from './scheme-layout';
+import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatPrefs, restyleSmart, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt, sweepThrough } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
@@ -306,8 +306,11 @@ export function partsRuns(parts: TextPart[], like?: TextRun, ownLooks = false): 
 
 const partsPlain = (parts: TextPart[]) => parts.map((p) => p.text).join('');
 
-/** Short compound IDs, such as 2a, 3′, (±)-4, S1, B and iv. */
-const COMPOUND_NUMBER = /^(?:\([^()]{1,3}\)-|ent-)?(?:[a-z]*\d+[a-z]*|[a-z]+)['′″]*$/i;
+/**
+ * Short compound IDs, such as 2a, 3′, (±)-4, S1, B and iv: a number with letters round it, one
+ * letter, or a Roman numeral up to xxxix (not a word such as rt, THF or Boc).
+ */
+const COMPOUND_NUMBER = /^(?:\([^()]{1,3}\)-|ent-)?(?:[a-z]*\d+[a-z]*|[a-z]|(?=[ivx]{2})x{0,3}(?:ix|iv|v?i{0,3}))['′″]*$/i;
 
 /** Put a new Smart Scheme round the selection. Returns the frame's id, or null when there is no scheme there. Call inside an edit. */
 export function makeSmart(doc: Doc, m: Measure, sel: Selection, data?: Partial<SmartData>): number | null {
@@ -320,10 +323,13 @@ export function makeSmart(doc: Doc, m: Measure, sel: Selection, data?: Partial<S
   if (f.atoms.length) {
     const atoms = new Set(f.atoms), caps = new Set(f.captions);
     for (const sh of doc.shapes.values()) if (sh.frame) for (const c of sh.frame.captions) caps.add(c);
-    for (const [st, ls] of labelsOf(schemeItems(doc, m), new Set(), doc, doc.style.bondLength)) {
+    const items = schemeItems(doc, m), bond = doc.style.bondLength;
+    // (nor a short caption an arrow elsewhere holds or reads as its text: it stays with that arrow)
+    const arrowText = arrowTextRefs(items, doc, bond);
+    for (const [st, ls] of labelsOf(items, new Set(), doc, bond)) {
       if (!st.atoms.some((a) => atoms.has(a))) continue;
       for (const l of ls) {
-        if (l.caption === undefined || caps.has(l.caption)) continue;
+        if (l.caption === undefined || caps.has(l.caption) || arrowText.has(l.ref)) continue;
         // An attached ID is explicit. An unattached caption has to read like an ID.
         const c = doc.captions.get(l.caption);
         if (!c || (c.attach?.role !== 'label' && !COMPOUND_NUMBER.test(plainText(c.runs).trim()))) continue;
@@ -586,13 +592,13 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
     const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
     restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
   }
-  // Older files can retain a zero-sized head on the arrow after its format override is discarded.
-  if (!clean) {
+  // Older files can keep a zero-sized head on an arrow after their zero head length is dropped
+  // from the format (alone or beside other settings): it gets the drawing style's head again.
+  if (clean?.headLength === undefined) {
     for (const id of s.frame.arrows) {
       const arrow = doc.arrows.get(id);
       if (arrow?.headLength !== 0 || (arrow.headStyle === 'none' && arrow.tailStyle === 'none')) continue;
-      const headLength = st.lineWidth * 10;
-      doc.updateArrow(id, { headLength, headWidth: headLength / 4 });
+      doc.updateArrow(id, { headLength: st.arrowHeadLength ?? st.lineWidth * 10, headWidth: st.arrowHeadWidth ?? st.lineWidth * 2.5 });
     }
   }
   if (smartIsFree(data, read)) { restyleSmart(doc, frameId, data.fmt, smartParts(read)); return true; }

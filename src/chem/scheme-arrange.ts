@@ -9,7 +9,7 @@ import type { Rect, Vec } from '../geom';
 import { add, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowFrame, inFrame, interpretArrow, isStep, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
-import { labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
+import { arrowTextRefs, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { arrowMid, sweepThrough } from '../objects';
 import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
@@ -137,6 +137,15 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const used = new Set<Item>();
   for (const s of side) for (const it of [...s.r, ...s.p, ...s.rp, ...s.pp, ...s.above, ...s.below, ...s.inside]) used.add(it);
   const labels = labelsOf(items, used, doc, bond);
+  // (a short caption outside the scheme that another arrow holds or reads as its text stays with
+  // that arrow: it isn't taken as a number of a structure here, nor moved with it)
+  if (!all && [...labels.values()].some((ls) => ls.some((l) => !inScope(l)))) {
+    const away = arrowTextRefs(items, doc, bond);
+    for (const [s, ls] of labels) {
+      const kept = ls.filter((l) => inScope(l) || !away.has(l.ref));
+      if (kept.length) labels.set(s, kept); else labels.delete(s);
+    }
+  }
   const labelled = new Set([...labels.values()].flat());
 
   const nodeOf = new Map<Item, number>();
