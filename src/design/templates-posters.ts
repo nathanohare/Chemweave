@@ -20,6 +20,8 @@ interface Sec {
   cycle?: boolean;
   /** The one big sentence the poster is about, set large. */
   hero?: string;
+  /** Explicit section number for numbered headings (overrides automatic order). */
+  n?: number;
 }
 
 interface Spec {
@@ -44,6 +46,8 @@ interface Spec {
   footer?: boolean;
   /** The page is this color (a dark poster). */
   paper?: string;
+  /** Number panels left-to-right across rows before moving down (comic-strip / storyboard order). */
+  rowOrder?: boolean;
 }
 
 const BODY: Record<string, string> = {
@@ -130,6 +134,12 @@ function layout(p: Spec): DesignTemplate {
   const weights = p.colW ?? p.cols.map(() => 1);
   const total = weights.reduce((a, b) => a + b, 0);
   const room = x1 - x0 - gap * (p.cols.length - 1);
+  const numOf = new Map<Sec, number>();
+  if (p.rowOrder) {
+    let k = 0;
+    const rows = Math.max(0, ...p.cols.map((c) => c.length));
+    for (let ri = 0; ri < rows; ri++) for (const col of p.cols) if (ri < col.length) numOf.set(col[ri], ++k);
+  }
   let x = x0, n = 0;
   p.cols.forEach((col, ci) => {
     const w = (room * weights[ci]) / total;
@@ -141,7 +151,7 @@ function layout(p: Spec): DesignTemplate {
     let yy = y;
     for (const s of col) {
       n++;
-      heading(out, p, th, s.t, n, x, yy, w, hh, hf, dark);
+      heading(out, p, th, s.t, s.n ?? numOf.get(s) ?? n, x, yy, w, hh, hf, dark);
       yy += hh + under;
       const bhh = (avail * (s.w ?? 1)) / sum;
       sectionBody(out, p, th, s, x, yy, w, bhh, bf, ink, dark, u);
@@ -256,7 +266,7 @@ const SPECS: Spec[] = [
     cols: [[intro, { t: 'Kinetics' }], [{ t: 'Proposed mechanism', cycle: true, w: 2 }], [{ t: 'Labeling studies' }, { t: 'Computations' }, concl]],
   },
   {
-    id: 'poster-story', name: 'Storyboard', blurb: 'Six numbered panels read left to right, top to bottom, like a comic strip.', sizeId: 'poster-48x36', theme: T.plum, banner: 'band', head: 'number', body: 'outline',
+    id: 'poster-story', name: 'Storyboard', blurb: 'Six numbered panels read left to right, top to bottom, like a comic strip.', sizeId: 'poster-48x36', theme: T.plum, banner: 'band', head: 'number', body: 'outline', rowOrder: true,
     cols: [[{ t: 'The problem' }, { t: 'First result' }], [{ t: 'The idea' }, { t: 'What we learned' }], [{ t: 'How we tested it' }, { t: 'Next steps' }]],
   },
   {
@@ -315,7 +325,7 @@ const SPECS: Spec[] = [
   },
   {
     id: 'poster-group', name: 'Research group overview', blurb: 'Four research areas in quadrants with the group photo and contact details.', sizeId: 'poster-48x36', theme: T.forest, banner: 'band', head: 'number', body: 'card', colW: [1, 1, 0.8],
-    cols: [[{ t: 'Research area one' }, { t: 'Research area three' }], [{ t: 'Research area two' }, { t: 'Research area four' }], [{ t: 'The group', spot: 'Group photo' }, { t: 'Join us', body: 'Open positions, contact and website.' }, { t: 'Recent papers' }]],
+    cols: [[{ t: 'Research area one', n: 1 }, { t: 'Research area three', n: 3 }], [{ t: 'Research area two', n: 2 }, { t: 'Research area four', n: 4 }], [{ t: 'The group', spot: 'Group photo' }, { t: 'Join us', body: 'Open positions, contact and website.' }, { t: 'Recent papers' }]],
   },
   {
     id: 'poster-retro', name: 'Retrosynthesis', blurb: 'A full-width retrosynthetic analysis under the title, with the forward route and results below.', sizeId: 'poster-48x36', theme: T.teal, banner: 'band', head: 'bar', body: 'card',

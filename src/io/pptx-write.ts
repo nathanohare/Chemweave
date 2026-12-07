@@ -52,7 +52,7 @@ import { viewPropsXml, slideGuidesExt } from '../deck/guides';
 import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
 import {
-  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
+  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
@@ -398,10 +398,11 @@ const CT = {
 };
 
 /** Picture types a PowerPoint file can hold (EMF and WMF come from Windows programs; kept as they are). */
-export const MIME_EXT: Record<string, string> = {
+// (no prototype: a picture's type comes from the file, and "constructor" or "__proto__" must find nothing)
+export const MIME_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
   'image/tiff': 'tiff', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf', 'video/mp4': 'mp4',
-};
+});
 
 // ---------------------------------------------------------------- what goes where
 
@@ -1674,8 +1675,8 @@ class Writer {
     } catch {
       return '';
     }
-    const ext = MIME_EXT[still.mime];
-    const mext = MEDIA_EXT[file.mime];
+    const ext = Object.hasOwn(MIME_EXT, still.mime) ? MIME_EXT[still.mime] : undefined;
+    const mext = Object.hasOwn(MEDIA_EXT, file.mime) ? MEDIA_EXT[file.mime] : undefined;
     if (!ext || ext === 'svg' || !mext) return '';
     const path = `ppt/media/media${++this.media}.${mext}`;
     this.pkg.add(path, file.bytes);
@@ -2456,7 +2457,7 @@ function footerShape(id: number, name: string, ph: string, r: Rect, m: Master, t
   // today's date as a field PowerPoint keeps up to date, in the form picked; a fixed date as text
   const run = isNum
     ? `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr ${lang}/><a:t>${xml(text || '‹#›')}</a:t></a:fld>`
-    : isDate && !m.dateFixed?.trim() ? `<a:fld id="{3E1A4C2B-7D9F-4B8E-9C61-2F0A5D7E8B13}" type="${m.dateFormat ?? 'datetime1'}"><a:rPr ${lang}/><a:t>${xml(text)}</a:t></a:fld>`
+    : isDate && !m.dateFixed?.trim() ? `<a:fld id="{3E1A4C2B-7D9F-4B8E-9C61-2F0A5D7E8B13}" type="${safeDateFormat(m.dateFormat)}"><a:rPr ${lang}/><a:t>${xml(text)}</a:t></a:fld>`
       : text ? `<a:r><a:rPr ${lang}/><a:t>${xml(text)}</a:t></a:r>` : '';
   const algn = isNum ? 'r' : isDate ? 'l' : 'ctr';
   const lst = onSlide ? '' : `<a:lvl1pPr algn="${algn}"><a:defRPr sz="${Math.round(m.footerSize * 100)}"><a:solidFill><a:srgbClr val="${hex6(m.footerColor)}"/></a:solidFill></a:defRPr></a:lvl1pPr>`;

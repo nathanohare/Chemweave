@@ -14,6 +14,8 @@ import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labC
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
+import type { Doc } from '../model';
+import { weighLeftUnits, leftUnitsProblem, type RepeatGroup } from '../chem/polymer';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -658,6 +660,8 @@ export interface RepeatUnit {
   exact: number;
   mw: number;
   partial?: boolean;
+  /** The unit's net charge, when it has one: a group of 3 charged units adds it twice more. */
+  charge?: number;
 }
 
 /**
@@ -669,26 +673,56 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
   if (units.some((u) => u.partial)) r = { ...r, partial: true };
   if (!units.length || r.error || !r.props) return { r };
   let counts = { ...r.props.counts };
-  let exact = r.exact, mw = r.mw;
+  let exact = r.exact, mw = r.mw, charge = r.charge;
   const add = (c: Record<string, number>, k: number) => { for (const [el, n] of Object.entries(c)) counts[el] = (counts[el] ?? 0) + k * n; };
   for (const u of units.filter((x) => x.count !== null)) {
     add(u.counts, u.count! - 1);
     exact += (u.count! - 1) * u.exact;
     mw += (u.count! - 1) * u.mw;
+    charge += (u.count! - 1) * (u.charge ?? 0);
   }
   const letters = units.filter((x) => x.count === null);
   if (!letters.length) {
     counts = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
-    const formula = hillFormula(counts, r.charge);
-    return { r: { ...r, formula, exact, mw, props: { ...r.props, counts } } };
+    const formula = hillFormula(counts, charge);
+    return { r: { ...r, formula, exact, mw, charge, props: { ...r.props, counts } } };
   }
   // a polymer: the end groups, then each unit in brackets with its letter
-  for (const u of letters) { add(u.counts, -1); exact -= u.exact; mw -= u.mw; }
+  // (a charged unit's charge goes with its own formula, not the end groups', and a numbered group's is counted)
+  let endCharge = charge;
+  for (const u of letters) { add(u.counts, -1); exact -= u.exact; mw -= u.mw; endCharge -= u.charge ?? 0; }
   counts = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
-  const ends = Object.keys(counts).length ? hillFormula(counts, r.charge) : '';
-  const parts = letters.map((u) => ({ text: u.text, formula: hillFormula(u.counts), exact: u.exact, mw: u.mw }));
+  const ends = Object.keys(counts).length ? hillFormula(counts, endCharge) : '';
+  const parts = letters.map((u) => ({ text: u.text, formula: hillFormula(u.counts, u.charge ?? 0), exact: u.exact, mw: u.mw }));
   const formula = ends + parts.map((p) => `(${p.formula})${p.text}`).join('');
-  return { r: { ...r, formula, exact, mw, props: undefined }, polymer: { ends, units: parts, endExact: exact, endMw: mw, partial: r.partial } };
+  return { r: { ...r, formula, exact, mw, charge, props: undefined }, polymer: { ends, units: parts, endExact: exact, endMw: mw, partial: r.partial } };
+}
+
+/**
+ * The Analysis panel's numbers for a structure with the repeat groups `expandNumbered` left (its
+ * `withUnits`): each unit weighed and counted as its label says (a polymer's n is written
+ * (unit)n). A numbered group counted this way has its mass and formula only, so the SMILES of
+ * the single unit is not given; one that can't be counted rightly (leftUnitsProblem: a count too
+ * big, a group inside another that is repeated, no element counts) gives an error, not a wrong
+ * formula, as the command line does. `ex.map` gives each molfile atom's drawn atom id (-1 for one
+ * made for a drawn-out unit); `groups` are the drawing's repeat groups. Null when `stale` says
+ * another run came up while the engine worked.
+ */
+export async function withLeftUnits(
+  doc: Doc,
+  groups: readonly RepeatGroup[],
+  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]>; left: RepeatGroup[] },
+  r: FragmentResult,
+  fragments: Parameters<typeof weighLeftUnits>[3],
+  stale: () => boolean = () => false,
+): Promise<ReturnType<typeof withRepeats> | null> {
+  if (!ex.left.length || r.error) return { r };
+  const problem = leftUnitsProblem(groups, ex.left, new Set(ex.map.filter((id) => id >= 0)), !!r.props);
+  if (problem) return { r: { ...r, formula: '', smiles: '', error: problem } };
+  const weighed = await weighLeftUnits(doc, ex, ex.left, fragments, stale);
+  if (!weighed) return null;
+  const w = withRepeats(r, weighed.filter((u): u is RepeatUnit => !!u));
+  return !w.polymer && ex.left.some((g) => g.count !== null && g.count > 1) ? { r: { ...w.r, smiles: '' } } : w;
 }
 
 /** A polymer's formula as HTML: (C<sub>2</sub>H<sub>4</sub>)<i>n</i>. */

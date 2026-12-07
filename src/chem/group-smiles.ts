@@ -32,7 +32,10 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));
       g.bonds.push(...lg.bonds.map((b) => ({ a: b.a + base, b: b.b + base, order: b.order })));
     } else {
-      g.atoms.push({ z: a.z, charge: a.charge, aromatic: false, dummy: a.z === 0, iso: a.isotope || undefined });
+      // Keep the H of an aromatic carbon ion when the small graph assigns double bonds.
+      const hCount = a.z === 6 && Math.abs(a.charge) === 1 && doc.inOddAromaticRing(id)
+        ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : undefined;
+      g.atoms.push({ z: a.z, charge: a.charge, aromatic: false, dummy: a.z === 0, iso: a.isotope || undefined, hCount });
     }
   }
   for (const b of doc.bonds.values()) {

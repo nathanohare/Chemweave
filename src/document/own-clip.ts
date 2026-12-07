@@ -126,7 +126,9 @@ const textbox = obj({
   // (a text box floats: one whose place doesn't read goes at the left of the paragraph it is pasted into)
   float: { make: (v) => rebuild(v, float) ?? { wrap: 'square', x: 0, y: 0 } },
 }, 'kind', 'runs', 'w', 'float');
-const line = obj({ style: oneOf('none', 'single', 'double', 'dotted', 'dashed'), w: num(0, 1000), color: 'str', word: 'str' }, 'style', 'w', 'color');
+// (#RRGGBB, or #RRGGBBAA with its opacity, as Word export takes it)
+const hex6: Spec = { make: (v) => (typeof v === 'string' && /^#?[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(v) ? v : undefined) };
+const line = obj({ style: oneOf('none', 'single', 'double', 'dotted', 'dashed'), w: num(0, 1000), color: hex6, word: 'str' }, 'style', 'w', 'color');
 const margins = obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }, 'top', 'bottom', 'left', 'right');
 const justify = oneOf('left', 'center', 'right', 'justify');
 const cell = obj({
@@ -177,6 +179,35 @@ export function ownObject(v: unknown): DocObject | null {
   return (rebuild(v, KINDS[v.kind]) as DocObject | undefined) ?? null;
 }
 
+const MAX_NEST = 32;
+
+/** Reject cyclic or overly deep object references (a self-referencing note or table). */
+function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
+  // (each object's height, the most objects nested inside it, kept once worked out: so a deep chain
+  // is caught whichever of its objects is visited first, and each object is walked once)
+  const height = new Map<number, number>();
+  const open = new Set<number>();
+  // (`depth`, how far down from where the walk started: past the limit the walk stops, nested too deep)
+  const visit = (id: number, depth: number): number => {
+    const known = height.get(id);
+    if (known !== undefined) return known;
+    if (open.has(id) || depth > MAX_NEST) return Infinity;
+    open.add(id);
+    let h = 0;
+    const check = (rs: TextRun[]) => {
+      for (const r of rs) if (h <= MAX_NEST && r.obj !== undefined && Object.hasOwn(objects, r.obj)) h = Math.max(h, visit(r.obj, depth + 1) + 1);
+    };
+    const o = objects[id];
+    if (o?.kind === 'table') for (const row of o.table.rows) for (const c of row) check(c.runs);
+    else if (o?.kind === 'note' || o?.kind === 'textbox') check(o.runs);
+    open.delete(id);
+    height.set(id, h);
+    return h;
+  };
+  for (const k of Object.keys(objects)) if (visit(Number(k), 0) > MAX_NEST) return true;
+  return false;
+}
+
 /**
  * A document's own clipboard type not written by the copy made here, checked (see the top of this
  * file); null when its text doesn't read as a copy's, so the clipboard's HTML or text is pasted.
@@ -193,6 +224,7 @@ export function checkedOwn(v: unknown): OwnCopy | null {
     const got = Number.isSafeInteger(id) && id >= 0 ? ownObject(o) : null;
     if (got) { objects[id] = got; n++; }
   }
+  if (hasCycleOrDeepNest(objects)) return null;
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];

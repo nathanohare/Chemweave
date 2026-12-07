@@ -100,28 +100,34 @@ export interface DocxReadDeps {
   keepBibliography?(app: CiteManager): boolean | Promise<boolean>;
 }
 
+/**
+ * A lookup table with no prototype: its keys come from names in the file (a style name, a w:jc or
+ * w:val value, a picture's extension), and one such as "constructor" or "__proto__" must find
+ * nothing rather than an Object property.
+ */
+const lookup = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, o);
 /** Word's text font and size when a file gives none. */
 const WORD_FONT = 'Times New Roman';
 const WORD_SIZE = 10;
 /** The standard styles, by the names Word gives them (in every language). */
-const BUILT_IN: Record<string, string> = { normal: 'Normal', title: 'Title', caption: 'Caption', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`heading ${n}`, `Heading${n}`])) };
-const OUTLINE: Record<string, number> = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, n]));
+const BUILT_IN: Record<string, string> = lookup({ normal: 'Normal', title: 'Title', caption: 'Caption', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`heading ${n}`, `Heading${n}`])) });
+const OUTLINE: Record<string, number> = lookup(Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, n])));
 /** Word's character styles that are part of how something works (not a look to keep as a style here; our formula style neither). */
 const WORD_INNER_CHAR = new Set(['DefaultParagraphFont', 'FootnoteReference', 'EndnoteReference', 'CommentReference', 'PageNumber', 'LineNumber', 'PlaceholderText']);
-const TAB_KINDS: Record<string, TabStop['kind']> = { left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', decimal: 'decimal' };
-const TAB_LEADERS: Record<string, TabStop['leader']> = { dot: 'dot', middleDot: 'dot', hyphen: 'hyphen', underscore: 'underscore', heavy: 'underscore' };
+const TAB_KINDS: Record<string, TabStop['kind']> = lookup({ left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', decimal: 'decimal' });
+const TAB_LEADERS: Record<string, TabStop['leader']> = lookup({ dot: 'dot', middleDot: 'dot', hyphen: 'hyphen', underscore: 'underscore', heavy: 'underscore' });
 /** Word's bullets written in symbol fonts (Symbol, Wingdings, Courier New's o), as the characters they show. */
-const SYMBOL_BULLETS: Record<string, string> = { '\uf0b7': '•', '\uf0a7': '■', '\uf0d8': '➢', '\uf0fc': '✓', '\uf076': '◆', '\uf0a8': '◆', '\uf06f': '○', o: '○', '\uf0ab': '★', '\uf02d': '–' };
+const SYMBOL_BULLETS: Record<string, string> = lookup({ '\uf0b7': '•', '\uf0a7': '■', '\uf0d8': '➢', '\uf0fc': '✓', '\uf076': '◆', '\uf0a8': '◆', '\uf06f': '○', o: '○', '\uf0ab': '★', '\uf02d': '–' });
 /** VML's named colours a watermark may use. */
-const VML_COLOURS: Record<string, string> = { silver: '#c0c0c0', gray: '#808080', grey: '#808080', black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', green: '#008000', yellow: '#ffff00', navy: '#000080', maroon: '#800000', teal: '#008080', purple: '#800080', olive: '#808000', lime: '#00ff00', aqua: '#00ffff', fuchsia: '#ff00ff' };
-const JUSTIFY: Record<string, Justify> = { left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' };
+const VML_COLOURS: Record<string, string> = lookup({ silver: '#c0c0c0', gray: '#808080', grey: '#808080', black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', green: '#008000', yellow: '#ffff00', navy: '#000080', maroon: '#800000', teal: '#008080', purple: '#800080', olive: '#808000', lime: '#00ff00', aqua: '#00ffff', fuchsia: '#ff00ff' });
+const JUSTIFY: Record<string, Justify> = lookup({ left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' });
 /** VML (Word 2003's drawings, and the fallback Word writes for its newer shapes): the elements that draw something. */
 const VML_NS = 'urn:schemas-microsoft-com:vml';
 const VML_SHAPES = new Set(['shape', 'rect', 'roundrect', 'oval', 'line', 'polyline', 'arc', 'curve', 'image']);
 /** Word's building blocks kept in the file (Quick Parts: its glossary document), and the people who wrote its comments. */
 const GLOSSARY_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument';
 const PEOPLE_REL = 'http://schemas.microsoft.com/office/2011/relationships/people';
-const EXT_MIME: Record<string, string> = { wmf: 'image/x-wmf', emf: 'image/x-emf', tif: 'image/tiff', tiff: 'image/tiff' };
+const EXT_MIME: Record<string, string> = lookup({ wmf: 'image/x-wmf', emf: 'image/x-emf', tif: 'image/tiff', tiff: 'image/tiff' });
 
 const WARN = {
   links: 'Links were kept as plain text.',
@@ -167,10 +173,10 @@ type Pos = 'base' | 'sub' | 'sup';
  * e after u (effect, 17.3.2.4 bdr), f after shd (fitText), g after vertAlign (rtl, cs, 17.3.2.12
  * em), h after lang (eastAsianLayout, specVanish). The legacy shadow is also shown as a shadow.
  */
-const KEPT_RPR: Record<string, string> = {
+const KEPT_RPR: Record<string, string> = lookup({
   outline: 'a', shadow: 'a', emboss: 'a', imprint: 'a', snapToGrid: 'b', webHidden: 'c', w: 'd', effect: 'e', bdr: 'e',
   fitText: 'f', rtl: 'g', cs: 'g', em: 'g', eastAsianLayout: 'h', specVanish: 'h',
-};
+});
 
 /**
  * Paragraph properties not read here, by their place in w:pPr (CT_PPrBase, ECMA-376 part 1,
@@ -179,10 +185,10 @@ const KEPT_RPR: Record<string, string> = {
  * (mirrorIndents, suppressOverlap), e after jc (textDirection, textAlignment, textboxTightWrap,
  * 17.3.1.20 outlineLvl). The paragraph's own, written back with it (ParaStyle.wpx).
  */
-const KEPT_PPR: Record<string, string> = {
+const KEPT_PPR: Record<string, string> = lookup({
   framePr: 'a', kinsoku: 'c', wordWrap: 'c', overflowPunct: 'c', topLinePunct: 'c', autoSpaceDE: 'c', autoSpaceDN: 'c', bidi: 'c', adjustRightInd: 'c', snapToGrid: 'c',
   mirrorIndents: 'd', suppressOverlap: 'd', textDirection: 'e', textAlignment: 'e', textboxTightWrap: 'e', outlineLvl: 'e',
-};
+});
 
 /** A paragraph's kept properties (ParaStyle.wpx) with more added. */
 function withKept(wpx: string | undefined, more: Record<string, string>): string {
@@ -4181,7 +4187,7 @@ class DocxReader {
   }
 }
 
-const BUILT_IN_IDS: Record<string, true> = { Normal: true, Title: true, Caption: true, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, true as const])) };
+const BUILT_IN_IDS: Record<string, true> = lookup({ Normal: true, Title: true, Caption: true, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Heading${n}`, true as const])) });
 
 /** A VML shape's size from its style ("width:120pt;height:36.5pt"), in points. */
 function vmlSize(style: string): { w: number; h: number } {

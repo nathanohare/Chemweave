@@ -79,6 +79,9 @@ export const PROPERTIES: Record<string, PropertyDef> = {
 
 /** One property of a molecule (extra arguments as given in the formula). */
 export function propertyValue(name: string, m: MolProps, extra: Value[] = []): Value | CellError {
+  if (m.unknownAtoms && (name === 'FORMULA' || name === 'MW' || name === 'EXACTMASS' || name === 'HRMS')) {
+    return ERR.na('This structure has a wildcard or unknown atom (*), so it has no formula or mass');
+  }
   switch (name) {
     case 'FORMULA': return m.formula;
     case 'MW': return m.mw;

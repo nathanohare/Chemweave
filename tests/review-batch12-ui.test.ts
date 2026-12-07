@@ -203,11 +203,14 @@ describe('F1029: the Data Bars preview', () => {
     // the first solid entry, and the one after it
     for (const i of [n, n + 1]) {
       items[i].dispatchEvent(new Event('pointerenter'));
-      expect(s.condFormats[0].rule).toMatchObject({ kind: 'bar', color: PRESET_BARS[i - n].color, gradient: false });
+      // (the preview is shown on the cells without being added to the sheet's rules)
+      expect(s.condLook(4, 0)?.bar).toMatchObject({ color: PRESET_BARS[i - n].color, gradient: false });
+      expect(s.condFormats.length).toBe(0);
       items[i].dispatchEvent(new Event('pointerleave'));
     }
     // Custom… has none to show
     items[2 * n].dispatchEvent(new Event('pointerenter'));
+    expect(s.condLook(4, 0)?.bar).toBeUndefined();
     expect(s.condFormats.length).toBe(0);
   });
 });

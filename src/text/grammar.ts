@@ -17,6 +17,8 @@ export interface GrammarIssue {
 /** Words "an" goes before though they start with a consonant letter, and "a" before though they start with a vowel. */
 const AN_WORDS = /^(?:hour|honou?r|honest|heir|herb|NMR|HPLC|HRMS|MS\b|FTIR|ESI|LC|X-ray|SN[12]|SEM|STM|HMBC|HSQC|NOE|NOESY|IR|MRI|R[- ]?group|F\b|H\b|L\b|M\b|N\b|S\b|X\b)/;
 const A_WORDS = /^(?:uni|use|usu|uti|ura|uro|eu|one\b|once|ewe|U[.-]|UV|US\b)/i;
+/** Vowel sounds at the start of a word (ASCII, accented Latin including Å, Angstrom sign, and Greek vowel letters). */
+const VOWEL_START = /^[aeiouàáâãäåæèéêëìíîïòóôõöøùúûüαεηιουω\u212b]/iu;
 /** Words after a full stop that don't start a sentence. */
 const ABBREVIATIONS = /(?:\b(?:e\.g|i\.e|etc|et al|vs|cf|approx|ca|Fig|Figs|Eq|Eqs|Ref|Refs|No|Vol|ed|eds|Dr|Prof|Mr|Ms|Mrs|St|aq|equiv|min|h|mL|mmol|mol|calcd|Anal|obsd|resp|ppm|conc|sat|soln|temp|Tab|Chem|Soc|Am|J|Org|Lett|Angew|Int|Ed|Engl|Nat|Sci|Commun|Rev|Acc|Res|Synth|Catal)\.)$/;
 
@@ -37,7 +39,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
   }
   // a space before a full stop, comma, semicolon or colon (not "…" or a decimal like " .5")
   for (const m of text.matchAll(/(\p{L})( +)([.,;:])(?=\s|$)/gu)) {
-    const start = m.index! + 1;
+    const start = m.index! + m[1].length;
     out.push({ start, end: start + m[2].length, message: `Space before “${m[3]}”`, fix: '' });
   }
   // "a" or "an" before the wrong sound
@@ -53,7 +55,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
       out.push(articleIssue(m.index!, art, vowelSound));
       continue;
     }
-    const vowel = AN_WORDS.test(next) || (/^[aeiou]/i.test(next) && !A_WORDS.test(next));
+    const vowel = AN_WORDS.test(next) || (VOWEL_START.test(next) && !A_WORDS.test(next));
     if (vowel === (art.toLowerCase() === 'an')) continue;
     // one letter on its own ("a b"), and words that are not English ("a la") are left
     if (next.length < 2) continue;
@@ -67,8 +69,11 @@ export function grammarIssues(text: string): GrammarIssue[] {
     if (m[1] === '.' && /\d$|\.\p{L}$|\b\p{L}$/u.test(text.slice(0, m.index!))) continue;
     const word = m[3];
     if (/^(?:n|i|s|t|o|m|p|d|l|cis|trans|syn|anti|endo|exo|tert|sec|iso|neo|rac|meso|ipso|erythro|threo|mCPBA|pH|pKa|mL|mg|mmol|μ)$/.test(word) || /^[a-z][A-Z]/.test(word)) continue;
-    const start = m.index! + 1 + m[2].length;
-    out.push({ start, end: start + 1, message: 'A sentence starting with a small letter', fix: word[0].toUpperCase() });
+    const first = Array.from(word)[0];
+    const upper = first.toUpperCase();
+    if (upper === first) continue;
+    const start = m.index! + m[1].length + m[2].length;
+    out.push({ start, end: start + first.length, message: 'A sentence starting with a small letter', fix: upper });
   }
   return out.sort((a, b) => a.start - b.start);
 }

@@ -16,6 +16,7 @@ import {
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour,
 } from '../sheet/conditional';
 import { TABLE_STYLES, TableDef, newTable, tableCellLook, tableColumnNames, DEFAULT_TABLE_STYLE, tableStyleInfo } from '../sheet/table-styles';
+import { safeColor } from '../render/css-string';
 
 export interface FormatHost {
   readonly view: SheetView;
@@ -67,20 +68,21 @@ export class SheetFormatting {
     };
   }
 
-  /** The rules as they were while a rule is tried out on the cells (pointing at a choice, typing in a rule's window). */
-  private before: CondFormat[] | null = null;
+  /** The sheet currently showing a live conditional-format preview, if any. */
+  private previewSheet: Sheet | null = null;
 
   /** Show a rule on the cells for now, without changing the sheet (null: back as they were). `instead` is a rule being changed, left out meanwhile. */
   private tryOut(rule: CfRule | null, ranges: Range[] | null = [this.target()], instead?: number): void {
     const s = this.host.view.sheet;
-    if (!s) return;
     if (!rule || !ranges) {
-      if (this.before === null) return;
-      s.condFormats = this.before;
-      this.before = null;
+      if (!this.previewSheet) return;
+      this.previewSheet.setCondFormatPreview(null);
+      this.previewSheet = null;
     } else {
-      if (this.before === null) this.before = s.condFormats;
-      s.condFormats = [{ id: -1, ranges, rule }, ...this.before.filter((cf) => cf.id !== instead)];
+      if (!s) return;
+      if (this.previewSheet && this.previewSheet !== s) this.previewSheet.setCondFormatPreview(null);
+      this.previewSheet = s;
+      s.setCondFormatPreview([{ id: -1, ranges, rule }, ...s.condFormats.filter((cf) => cf.id !== instead)]);
     }
     this.host.view.draw();
   }
@@ -559,7 +561,7 @@ export class SheetFormatting {
     while (taken.has(`table${k}`)) k++;
     const t = { ...t0, name: `Table${k}` };
     // (a header row goes in above: not when that pushes cells off the sheet)
-    if (!header && s.insertLosesData('row', range.r1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+    if (!header && (range.r2 + 1 >= MAX_ROWS || s.insertLosesData('row', range.r1, 1))) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit('Format as table', (sh) => {
       let tr = range;
       if (!header) {
@@ -691,12 +693,14 @@ export function subtract(a: Range, b: Range): Range[] {
 
 /** A small picture of a rule, for the rules list. */
 function paintSwatch(el: HTMLElement, rule: CfRule): void {
-  if (rule.kind === 'scale') el.style.background = `linear-gradient(90deg, ${rule.stops.map((s) => s.color).join(', ')})`;
-  else if (rule.kind === 'bar') el.style.background = rule.gradient === false ? rule.color : `linear-gradient(90deg, ${rule.color}, #ffffff)`;
-  else if (rule.kind === 'icons') { el.textContent = rule.set === 'arrows' ? '↑' : rule.set === 'lights' ? '●' : rule.set === 'marks' ? '✓' : rule.set === 'flags' ? '⚑' : '★'; }
+  if (rule.kind === 'scale') el.style.background = `linear-gradient(90deg, ${rule.stops.map((s) => safeColor(s.color) ?? 'transparent').join(', ')})`;
+  else if (rule.kind === 'bar') {
+    const c = safeColor(rule.color) ?? '#638ec6';
+    el.style.background = rule.gradient === false ? c : `linear-gradient(90deg, ${c}, #ffffff)`;
+  } else if (rule.kind === 'icons') { el.textContent = rule.set === 'arrows' ? '↑' : rule.set === 'lights' ? '●' : rule.set === 'marks' ? '✓' : rule.set === 'flags' ? '⚑' : '★'; }
   else {
-    el.style.background = rule.look.fill ?? 'transparent';
-    el.style.color = rule.look.color ?? 'inherit';
+    el.style.background = safeColor(rule.look.fill) ?? 'transparent';
+    el.style.color = safeColor(rule.look.color) ?? 'inherit';
     el.style.fontWeight = rule.look.bold ? '700' : '400';
     el.textContent = 'Ab';
   }

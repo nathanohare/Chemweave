@@ -206,7 +206,7 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: [number, number][]
     const [a, b] = ends[i];
     if (b <= a) continue;
     const base = ps[a]!, last = ps[b];
-    ps[a] = last && (last.xe || last.ta) ? cleanPara({ ...base, xe: [...(base.xe ?? []), ...(last.xe ?? [])], ta: [...(base.ta ?? []), ...(last.ta ?? [])] }) : base;
+    ps[a] = last && (last.marks || last.xe || last.ta) ? cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(last.marks ?? [])])], xe: [...(base.xe ?? []), ...(last.xe ?? [])], ta: [...(base.ta ?? []), ...(last.ta ?? [])] }) : base;
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
   return ps.filter((p): p is ParaStyle => p !== null);
@@ -321,10 +321,20 @@ export function markedRuns(runs: TextRun[], colours = authorColours(runs)): Text
 /** A formatting change: who made it, when, and how the text looked before (its run style). */
 export interface FormatChange { author: string; date: string; old: rt.RunStyle }
 
-/** The style keys a formatting change records (the look, not the text's marks: changes, comments, links, figures). */
+/** The style keys a formatting change records (the look, not the text's marks: changes, comments, links, figures, controls). */
 const lookOf = (s: rt.RunStyle): rt.RunStyle => {
-  const { rev: _r, fmt: _f, cmt: _c, link: _l, obj: _o, hide: _h, ...rest } = s;
+  const { rev: _r, fmt: _f, cmt: _c, link: _l, obj: _o, hide: _h, cc: _cc, field: _fi, cite: _ci, ...rest } = s;
   return rt.cleanStyle(rest);
+};
+
+/**
+ * A run's old look from a formatting change, keeping its marks (changes, comments, links, figures,
+ * controls, fields, citations). Language and proofing are part of the look the change recorded, so
+ * they go back to what they were, and away when the text had none.
+ */
+const revertFmt = (r: TextRun, old: rt.RunStyle): TextRun => {
+  const marks: rt.RunStyle = { rev: r.rev, cmt: r.cmt, link: r.link, obj: r.obj, cc: r.cc, field: r.field, cite: r.cite };
+  return { ...rt.cleanStyle({ ...lookOf(old), ...marks }), text: r.text } as TextRun;
 };
 
 export function fmtText(f: FormatChange): string {
@@ -392,9 +402,8 @@ export function decideFormatting(runs: TextRun[], accept: boolean, start = 0, en
     if (!f) return r;
     const { fmt: _f, ...rest } = r;
     if (accept) return rest;
-    // the marks stay (changes, comments, links); the look goes back
-    const keep: rt.RunStyle = { rev: r.rev, cmt: r.cmt, link: r.link, obj: r.obj };
-    return { ...rt.cleanStyle({ ...keep, ...f.old }), text: r.text } as TextRun;
+    // the marks stay (changes, comments, links, controls, language); the look goes back
+    return revertFmt(r, f.old);
   });
   return rt.normalizeRuns([...rt.sliceRuns(runs, 0, a), ...mid, ...rt.sliceRuns(runs, b, n)]);
 }
@@ -436,7 +445,7 @@ export function showChanges(runs: TextRun[], view: ReviewView = ALL_MARKUP, colo
     const f = parseFmt(r.fmt);
     if (!v && !f) return r;
     let out: TextRun = r;
-    if (view.mode === 'original' && f) out = { ...rt.cleanStyle({ ...f.old, rev: r.rev, cmt: r.cmt, link: r.link, obj: r.obj }), text: r.text } as TextRun;
+    if (view.mode === 'original' && f) out = revertFmt(r, f.old);
     if (v) {
       const marked = view.mode === 'all' && view.insDel !== false && !view.hidden?.includes(v.author);
       // the text as it will read (deleted text hidden), or as it was (inserted text hidden)

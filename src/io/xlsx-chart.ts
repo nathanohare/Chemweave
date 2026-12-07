@@ -186,7 +186,9 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
     : bubble ? `<c:spPr><a:solidFill><a:srgbClr val="${hex6(color)}"><a:alpha val="75000"/></a:srgbClr></a:solidFill><a:ln w="9525">${fill(color)}</a:ln></c:spPr>`
       : `<c:spPr>${paint(color)}</c:spPr>`;
   const sticks = scatter && !!s.sticks;
-  const markerShape = s.marker ?? (scatter && !sticks ? 'circle' : 'none');
+  // (a size of 0 draws no marker; Excel's sizes run from 2 to 72, so it is written as symbol none,
+  // ECMA-376 Part 1, 21.2.3.27 ST_MarkerStyle)
+  const markerShape = s.markerSize !== undefined && !(s.markerSize > 0) ? 'none' : s.marker ?? (scatter && !sticks ? 'circle' : 'none');
   const marker = lineLike ? `<c:marker>${v('symbol', MARKER_NAME[markerShape])}${markerShape !== 'none' ? `${v('size', Math.max(2, Math.min(72, Math.round((s.markerSize ?? 7) * 0.75))))}<c:spPr>${paint(color)}<a:ln w="9525">${paint(color)}</a:ln></c:spPr>` : ''}</c:marker>` : '';
   const showX = scatter && !!s.labelX;
   const lblFmt = s.labelFmt ? `<c:numFmt formatCode="${xml(s.labelFmt)}" sourceLinked="0"/>` : '';

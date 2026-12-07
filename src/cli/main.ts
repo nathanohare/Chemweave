@@ -188,6 +188,7 @@ async function info(inputs: string[], o: Opts): Promise<number> {
         ...(s.inchi ? [`InChI: ${s.inchi}`] : []),
         ...(s.inchiKey ? [`InChIKey: ${s.inchiKey}`] : []),
         ...(s.unreadLabels.length ? [`Labels not read as chemistry: ${s.unreadLabels.join(', ')}`] : []),
+        ...(s.note ? [s.note] : []),
       ].map((l) => `  ${l}\n`).join(''));
     });
   }

@@ -72,23 +72,37 @@ type Tok = { k: 'cmd'; v: string } | { k: 'ch'; v: string } | { k: 'open' } | { 
 
 function tokens(src: string): Tok[] {
   const out: Tok[] = [];
-  const chars = [...src];
-  for (let i = 0; i < chars.length; i++) {
-    const c = chars[i];
-    if (c === '\\') {
-      const rest = chars.slice(i + 1);
-      const m = /^[A-Za-z]+/.exec(rest.join(''));
-      if (m) { out.push({ k: 'cmd', v: m[0] }); i += m[0].length; }
-      else if (rest.length) { out.push({ k: 'cmd', v: rest[0] }); i += 1; }
+  const n = src.length;
+  for (let i = 0; i < n;) {
+    const cp = src.codePointAt(i)!;
+    const step = cp > 0xffff ? 2 : 1;
+    if (cp === 92) {
+      i += 1;
+      if (i < n) {
+        let j = i;
+        while (j < n) {
+          const b = src.charCodeAt(j);
+          if ((b >= 65 && b <= 90) || (b >= 97 && b <= 122)) j++;
+          else break;
+        }
+        if (j > i) { out.push({ k: 'cmd', v: src.slice(i, j) }); i = j; }
+        else {
+          const next = src.codePointAt(i)!;
+          const ns = next > 0xffff ? 2 : 1;
+          out.push({ k: 'cmd', v: src.slice(i, i + ns) });
+          i += ns;
+        }
+      }
       continue;
     }
-    if (c === '{') out.push({ k: 'open' });
-    else if (c === '}') out.push({ k: 'close' });
-    else if (c === '^') out.push({ k: '^' });
-    else if (c === '_') out.push({ k: '_' });
-    else if (c === '[') out.push({ k: 'lbr' });
-    else if (c === ']') out.push({ k: 'rbr' });
-    else out.push({ k: 'ch', v: c });
+    if (cp === 123) out.push({ k: 'open' });
+    else if (cp === 125) out.push({ k: 'close' });
+    else if (cp === 94) out.push({ k: '^' });
+    else if (cp === 95) out.push({ k: '_' });
+    else if (cp === 91) out.push({ k: 'lbr' });
+    else if (cp === 93) out.push({ k: 'rbr' });
+    else out.push({ k: 'ch', v: src.slice(i, i + step) });
+    i += step;
   }
   return out;
 }
@@ -663,7 +677,9 @@ export function drawMath(ctx: CanvasRenderingContext2D, b: MathBox, x: number, y
 /** A laid-out equation as an SVG picture, `color` throughout (for exports, and programs that can't lay out equations). */
 export function mathSvg(b: MathBox, family: string, color = '#000'): string {
   const w = Math.max(1, b.w), h = Math.max(1, b.ascent + b.descent), y0 = b.ascent;
+  const col = esc(color);
   const n = (v: number) => +v.toFixed(2);
+  const col = esc(color);
   const out: string[] = [];
   for (const it of b.items) {
     if (it.k === 'text') {
@@ -672,10 +688,10 @@ export function mathSvg(b: MathBox, family: string, color = '#000'): string {
       continue;
     }
     const d = it.d.map((c) => (c[0] === 'Z' ? 'Z' : c[0] === 'Q' ? `Q${n(c[1])} ${n(y0 + c[2])} ${n(c[3])} ${n(y0 + c[4])}` : `${c[0]}${n(c[1])} ${n(y0 + c[2])}`)).join('');
-    out.push(it.fill ? `<path d="${d}" fill="${color}"/>` : `<path d="${d}" fill="none" stroke="${color}" stroke-width="${n(it.width)}" stroke-linecap="round" stroke-linejoin="round"/>`);
+    out.push(it.fill ? `<path d="${d}" fill="${col}"/>` : `<path d="${d}" fill="none" stroke="${col}" stroke-width="${n(it.width)}" stroke-linecap="round" stroke-linejoin="round"/>`);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(w)}" height="${n(h)}" viewBox="0 0 ${n(w)} ${n(h)}">` +
-    `<g font-family="${esc(family)}" fill="${color}">${out.join('')}</g></svg>`;
+    `<g font-family="${esc(family)}" fill="${col}">${out.join('')}</g></svg>`;
 }
 
 // ---------------------------------------------------------------- Word's equations (OMML)
