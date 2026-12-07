@@ -79,7 +79,7 @@ const mzmlOf = (n: number) => {
   return MZML.replace(/<spectrumList count="1">[\s\S]*<\/spectrumList>/, `<spectrumList count="${n}">${Array.from({ length: n }, (_, i) => one.replace('index="0"', `index="${i}"`)).join('')}</spectrumList>`);
 };
 
-interface Reader { entry: string; fn: string; sample: string; name?: string; nest?: (n: number) => string; depth?: number; grow?: (n: number) => string; growTo?: number; args?: unknown[] }
+interface Reader { entry: string; fn: string; sample: string; name?: string; nest?: (n: number) => string; depth?: number; bigBytes?: number; grow?: (n: number) => string; growTo?: number; args?: unknown[] }
 export const READERS: Reader[] = [
   { entry: 'src/io/chem-formats.ts', fn: 'readMolfile', sample: MOL, grow: molOf, growTo: 999 },
   { entry: 'src/io/chem-formats.ts', fn: 'readSdfMols', sample: SDF },
@@ -112,7 +112,9 @@ export const READERS: Reader[] = [
   { entry: 'src/sheet/csv.ts', fn: 'parseDelimited', sample: CSV, grow: rowsOf(',') },
   { entry: 'src/sheet/csv.ts', fn: 'parsePasted', sample: TSV, grow: rowsOf('\t') },
   { entry: 'src/io/table-clip.ts', fn: 'parseTextTable', sample: TSV, grow: rowsOf('\t') },
-  { entry: 'src/io/table-clip.ts', fn: 'parseHtmlTable', sample: HTML_TABLE, nest: (n) => '<table><tr><td>' + '<div>'.repeat(n) + 'x' + '</div>'.repeat(n) + '</td></tr></table>', depth: XML_DEPTH },
+  // (jsdom's HTML parser alone takes about 2.3 s for the usual 2 MB, near the 4 s limit on a busy CI
+  // runner, while the reader's own work on it is under 0.2 s: 1 MB here, as XML_DEPTH does for depth)
+  { entry: 'src/io/table-clip.ts', fn: 'parseHtmlTable', sample: HTML_TABLE, nest: (n) => '<table><tr><td>' + '<div>'.repeat(n) + 'x' + '</div>'.repeat(n) + '</td></tr></table>', depth: XML_DEPTH, bigBytes: 1_000_000 },
   // a formula read from a workbook (Excel allows 8,192 characters, so about 4,000 brackets deep)
   { entry: 'src/sheet/formula.ts', fn: 'parseFormula', sample: FORMULA, nest: (n) => '('.repeat(n) + '1' + ')'.repeat(n), depth: 4_000 },
 ];
@@ -212,7 +214,7 @@ describe('hostile input', () => {
 
   for (const r of READERS) {
     it(`${r.fn}${r.name ? ` (${r.name})` : ''} (${r.entry}) survives hostile input`, async () => {
-      const outcomes = await runHostile(r.entry, r.fn, hostileVariants(r.sample, { nest: r.nest, depth: r.depth, grow: r.grow, growTo: r.growTo }), undefined, r.args);
+      const outcomes = await runHostile(r.entry, r.fn, hostileVariants(r.sample, { nest: r.nest, depth: r.depth, bigBytes: r.bigBytes, grow: r.grow, growTo: r.growTo }), undefined, r.args);
       // the good sample is read (so the cut and lying versions start from a real file)
       expect(outcomes[0]).toMatchObject({ name: 'the sample', result: 'ok' });
       const known = KNOWN_PROBLEMS[r.fn] ?? [];
