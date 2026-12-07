@@ -206,7 +206,7 @@ export async function readPicture(host: MakeEditableHost, pic: Picture, ds: DocS
     try {
       texts = rest ? await host.readText(rest) : [];
     } catch (e) {
-      host.flash(`The text in the picture could not be read (${e instanceof Error ? e.message : String(e)}): it is kept as picture.`, 8000);
+      host.flash(`The text in the picture could not be read (${e instanceof Error ? e.message : String(e)}): it is kept as a picture.`, 8000);
     }
   }
   return { p: shown.p, ptPerPx: shown.ptPerPx, parts, problems, ...(texts ? { texts } : {}) };

@@ -27,7 +27,10 @@ const COMMON = new Set(['cmd:new', 'cmd:open', 'cmd:save', 'cmd:save-as', 'cmd:p
   'cmd:insert-table', 'cmd:check-structure', 'cmd:new-slide', 'cmd:hotkeys', 'cmd:preferences']);
 
 /** The words of a name or a search, with subscripts as plain digits (ch3 finds CH₃). */
-const words = (s: string) => plainScripts(s.toLowerCase()).replace(/[…'’]/g, '').split(/[^a-z0-9α-ω+#]+/).filter(Boolean);
+const words = (s: string) => plainScripts(s.toLowerCase())
+  // (counter-clockwise or counter clockwise, also while it is being typed: counter-cl, counter cl)
+  .replace(/\bcounter[\s\-‐‑–—]*(?=c)/g, 'counter')
+  .replace(/[…'’]/g, '').split(/[^a-z0-9α-ω+#]+/).filter(Boolean);
 /** British spellings typed into the search find the commands, which are spelt the American way. */
 const US: [RegExp, string][] = [[/colour/g, 'color'], [/centre/g, 'center'], [/^grey/, 'gray'], [/^anticlockwise$/, 'counterclockwise'], [/(behavi|favo|neighb)our/, '$1or'],
   [/^(analy|recogni|organi|customi|optimi|normali|minimi|maximi|summari|visuali|categori|randomi)s(e|ed|es|ing|ation)$/, '$1z$2'], [/^(label|cancel|model)led$/, '$1ed'], [/^maths$/, 'math']];
@@ -41,10 +44,14 @@ const FORMER_NAMES: [RegExp, string][] = [
   [/^Align (Left|Right|Top|Bottom)$/, 'line up edges'],
   [/^Align (Center|Middle)$/, 'line up centres centers middles across down'],
   [/^Distribute (Horizontally|Vertically)$/, 'space evenly across down'],
+  [/^Structure from Name or SMILES/, 'name to structure'],
   [/^Flip Horizontal/, 'flip left to right'],
   [/^Flip Vertical/, 'flip top to bottom'],
   [/Preserve Stereochemistry/, 'keeping configuration'],
   [/^Rotate\b/, 'turn'],
+  // (the Edit menu and Arrange toolbox said "Rotate 90° Clockwise/Counterclockwise" until 2026-12)
+  [/^Rotate Right 90°$/, 'clockwise'],
+  [/^Rotate Left 90°$/, 'counterclockwise'],
   [/3-D Rotation/, 'turn in 3-d'],
   [/Collapse/, 'fold'],
   [/^(Select|Deselect) All$/, 'tick all none'],

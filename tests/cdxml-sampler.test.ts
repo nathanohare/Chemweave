@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The CDXML sampler (tests/cdxml-sampler.ts): a file built here in code that holds every object
+// The CDXML sampler (scripts/samplers/cdxml-sampler.ts): a file built here in code that holds every object
 // of the CDX/CDXML specification and every value its property pages list. Checks that it does,
 // that this program opens it, draws it and saves it again (as CDXML and as CDX), and prints
 // which of its element and attribute names a save drops, for a person to look at. (A drop is
@@ -10,7 +10,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { writeFileSync } from 'node:fs';
-import { samplerCdxml, SPEC_OBJECTS, SPEC_VALUES, ELEMENTS } from './cdxml-sampler';
+import { samplerCdxml, SPEC_OBJECTS, SPEC_VALUES, ELEMENTS } from '../scripts/samplers/cdxml-sampler';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';

@@ -15,14 +15,14 @@ export class ChemistryEngineError extends CellError {}
 
 export const ERR = {
   div0: (detail = 'Divided by zero') => new CellError('#DIV/0!', detail),
-  value: (detail = 'A value of the wrong kind') => new CellError('#VALUE!', detail),
+  value: (detail = 'Wrong value type') => new CellError('#VALUE!', detail),
   ref: (detail = 'A cell that no longer exists') => new CellError('#REF!', detail),
-  name: (detail = 'A name Chemweave does not know') => new CellError('#NAME?', detail),
+  name: (detail = 'Unrecognized name or function') => new CellError('#NAME?', detail),
   num: (detail = 'A number out of range') => new CellError('#NUM!', detail),
   na: (detail = 'Not available') => new CellError('#N/A', detail),
   circ: () => new CellError('#CIRC!', 'This formula uses its own result (a circular reference)'),
   /** An array result that can't spill into the cells it needs (something is in the way). */
-  spill: (detail = 'The answer needs more cells, and something is in the way') => new CellError('#SPILL!', detail),
+  spill: (detail = 'The array result needs more cells, but non-empty cells are in the way') => new CellError('#SPILL!', detail),
   /** A calculation Excel can't finish: an empty array, or a LAMBDA left uncalled. */
   calc: (detail = 'The calculation gives nothing to show') => new CellError('#CALC!', detail),
   /** Still being worked out (structure properties come from the chemistry engine a moment later). */

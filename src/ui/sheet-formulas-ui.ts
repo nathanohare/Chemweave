@@ -193,7 +193,7 @@ export class SheetFormulas {
     form.append(row('Search', search), row('Category', cat), list, syntax, about);
     const buttons = el('p', 'ask-buttons');
     const cancel = button('Cancel');
-    const ok = el('button', 'primary', 'OK');
+    const ok = el('button', 'primary', 'Select Function');
     ok.type = 'submit';
     buttons.append(cancel, ok);
     form.append(buttons);
@@ -209,7 +209,7 @@ export class SheetFormulas {
     };
     const show = () => {
       const h = functionHelp().get(list.value);
-      syntax.textContent = h ? syntaxOf(h) : search.value ? 'Nothing matches: try other words, or All categories.' : '';
+      syntax.textContent = h ? syntaxOf(h) : search.value ? 'No matching functions. Try different words or select All categories.' : '';
       about.textContent = h?.about ?? '';
       ok.disabled = !h;
     };
@@ -256,7 +256,7 @@ export class SheetFormulas {
     form.append(box, help, about, result);
     const buttons = el('p', 'ask-buttons');
     const cancel = button('Cancel');
-    const ok = el('button', 'primary', 'OK');
+    const ok = el('button', 'primary', 'Insert');
     ok.type = 'submit';
     buttons.append(cancel, ok);
     form.append(buttons);
@@ -290,7 +290,7 @@ export class SheetFormulas {
       if (!arg.optional && !(arg.repeats && n > 1)) rw.classList.add('fx-needed');
       if (before) box.insertBefore(rw, before.input.closest('label')); else box.append(rw);
       fields.splice(at, 0, f);
-      input.addEventListener('focus', () => { help.textContent = `${label(f)}: ${arg.help}${arg.optional || (arg.repeats && n > 1) ? ' (can be left out)' : ''}`; });
+      input.addEventListener('focus', () => { help.textContent = `${label(f)}: ${arg.help}${arg.optional || (arg.repeats && n > 1) ? ' (optional)' : ''}`; });
       input.addEventListener('input', () => {
         // the repeating arguments get another turn of boxes once their last turn is used
         const lastN = Math.max(0, ...fields.filter((o) => o.arg.repeats).map((o) => o.n));
@@ -317,7 +317,7 @@ export class SheetFormulas {
       e.preventDefault();
       const t = text();
       const p = wb.formulaProblem('=' + t);
-      if (p) { result.textContent = `That can't be read: ${p}`; return; }
+      if (p) { result.textContent = `Invalid formula: ${p}`; return; }
       finish();
       if (replace || !v.editing) {
         this.host.edit(`Insert ${h.name}`, (sh) => sh.setInput(r, c, '=' + t));
@@ -434,7 +434,7 @@ export class SheetFormulas {
       form.append(row('Name', name), row('Scope', scope), row('Comment', comment), refersRow, problem);
       const buttons = el('p', 'ask-buttons');
       const cancel = button('Cancel');
-      const ok = el('button', 'primary', 'OK');
+      const ok = el('button', 'primary', was ? 'Save' : 'Create');
       ok.type = 'submit';
       buttons.append(cancel, ok);
       form.append(buttons);
@@ -451,10 +451,10 @@ export class SheetFormulas {
         const why = nameProblem(nm);
         if (why) return fail(why);
         const clash = findName(wb.names, nm, sheet);
-        if (wb.sheets.some((x) => x.tables.some((t) => t.name.toLowerCase() === nm.toLowerCase()))) return fail(`${nm} is the name of a table: a name needs one of its own.`);
+        if (wb.sheets.some((x) => x.tables.some((t) => t.name.toLowerCase() === nm.toLowerCase()))) return fail(`${nm} is already the name of a table. Choose a unique name.`);
         if (clash && clash !== was) return fail(`There is already a name ${clash.name} ${sheet ? `on ${sheet.name}` : 'in the workbook'}.`);
         let f = refers.value.trim();
-        if (!f) return fail('Give what the name refers to.');
+        if (!f) return fail('Enter what the name refers to.');
         if (!f.startsWith('=')) f = '=' + f;
         const p = wb.formulaProblem(f);
         if (p) return fail(`"Refers to" can't be read: ${p}`);
@@ -541,7 +541,7 @@ export class SheetFormulas {
       }
       if (!list.length) {
         const tr = el('tr');
-        const td = el('td', 'muted', q ? 'No names match.' : 'No names yet. A name stands for cells, a number or a formula: =SUM(Yields) reads better than =SUM($C$2:$C$40).');
+        const td = el('td', 'muted', q ? 'No names match.' : 'No names yet. A name represents cells, a number, or a formula—for example, =SUM(Yields) instead of =SUM($C$2:$C$40).');
         td.colSpan = 5;
         tr.append(td);
         body.append(tr);
@@ -592,7 +592,9 @@ export class SheetFormulas {
     if (R.r1 === R.r2 && R.c1 === R.c2) { this.host.flash('Select the headings and the cells under them (or beside them) first.'); return; }
     const d = el('dialog', 'ask');
     const form = el('form');
-    form.append(el('h2', undefined, 'Create Names from Selection'), el('p', 'ask-help', 'Name the cells by the headings in the selection\'s:'));
+    const group = el('fieldset', 'sd-sub');
+    group.append(el('legend', undefined, 'Create names from values in the:'));
+    form.append(el('h2', undefined, 'Create Names from Selection'), group);
     const boxes: Record<'top' | 'left' | 'bottom' | 'right', HTMLInputElement> = {} as never;
     const labels = { top: 'Top row', left: 'Left column', bottom: 'Bottom row', right: 'Right column' } as const;
     // Excel's guess: headings along the top when the first row is text, down the left when the first column is
@@ -606,11 +608,11 @@ export class SheetFormulas {
       b.checked = k === 'top' ? topGuess || !leftGuess : k === 'left' ? leftGuess : false;
       boxes[k] = b;
       r.append(b, el('span', undefined, labels[k]));
-      form.append(r);
+      group.append(r);
     }
     const buttons = el('p', 'ask-buttons');
     const cancel = button('Cancel');
-    const ok = el('button', 'primary', 'OK');
+    const ok = el('button', 'primary', 'Create Names');
     ok.type = 'submit';
     buttons.append(cancel, ok);
     form.append(buttons);

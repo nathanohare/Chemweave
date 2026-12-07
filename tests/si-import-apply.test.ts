@@ -173,7 +173,11 @@ describe('Import SI: a Word SI with sections, figures, tables and references', (
     const table = (await p.readTable(optimization, tableId))!;
     expect(table.label).toBe('Table S1');
     expect(table.footnotes).toEqual(['^{a} Isolated yield.']);
-    expect(text).toContain(`!figure{${figureId}} The reaction setup.`);
+    // (the captions kept by the figure and the table, their lines in the text their places: object-captions.ts)
+    expect(text).toContain(`!figure{${figureId}}\n`.trimEnd());
+    expect(text).not.toContain('The reaction setup.');
+    expect(entry.caption).toBe('The reaction setup.');
+    expect(typeof table.caption).toBe('string');
     const byId = shownIds(p);
     expect((valuesOf(p.compound(byId.get('1a')!)).references as Json).refs).toEqual([ids[1]]);
     expect((valuesOf(p.compound(byId.get('2a')!)).procedure as Json).gp).toBeTruthy();   // (linked to its procedure)

@@ -228,12 +228,12 @@ async function layout(p: SiProject, host: SiSettingsHost): Promise<void> {
   const fig = projectPlacement(p.settings, 'figures');
   const ownF = ownPlacementCount(p.settings, 'figures');
   const got = await ask('Layout', [
-    { name: 'h', label: 'Compound structures', value: '', type: 'heading', help: `Where each compound’s structure goes under its title and how its text wraps around it, in the Live Preview and the compiled SI. In Line with Text centers it on a line of its own. A structure’s own choice (Picture Format, or right-click it in the Live Preview) wins over these${own ? `; ${own === 1 ? '1 structure has' : `${own} structures have`} one` : ''}.` },
+    { name: 'h', label: 'Compound structures', value: '', type: 'heading', help: `Default placement and text wrapping for compound structures in the Live Preview and compiled SI. In Line with Text centers the structure on its own line. Individual overrides (via Picture Format or right-clicking in the Live Preview) take precedence${own ? `; ${own === 1 ? '1 structure has' : `${own} structures have`} an override` : ''}.` },
     { name: 'position', label: 'Position', value: now.position, short: true, options: POSITIONS.map((v) => ({ value: v, label: POSITION_NAMES[v] })) },
     { name: 'wrap', label: 'Wrap Text', value: now.wrap, short: true, options: WRAPS.map((v) => ({ value: v, label: WRAP_NAMES[v] })), help: 'How the text goes around a structure that isn’t in the line.' },
     { name: 'top', label: 'Start', value: now.top, short: true, options: [{ value: 'below', label: 'Below the Title' }, { value: 'title', label: 'Beside the Title' }], help: 'Below the Title: its top level with the first line under the compound’s title. Beside the Title: level with the title.' },
     { name: 'gap', label: 'Space to text', value: String(now.gap), type: 'number', min: 0, max: MAX_GAP, unit: 'cm', help: 'The room between a structure and the text beside it (half of it below).' },
-    { name: 'hf', label: 'Figures', value: '', type: 'heading', help: `Where each figure of a text section goes with its caption, in the Live Preview and the compiled SI (a compound’s own figures and X-ray structures stay in the line). In Line with Text puts it on lines of its own, as before; another position floats it with its caption, the text beside it (Square) or above and below it (Top and Bottom, and always in the middle). A figure’s own choice (Picture Format) wins over these${ownF ? `; ${ownF === 1 ? '1 figure has' : `${ownF} figures have`} one` : ''}.` },
+    { name: 'hf', label: 'Figures', value: '', type: 'heading', help: `Default placement and text wrapping for figures and captions in text sections (compound figures and X-ray structures remain inline). In Line with Text places the figure on its own line; other positions float it with its caption, wrapping text beside (Square) or above and below (Top and Bottom, centered). Individual overrides (Picture Format) take precedence${ownF ? `; ${ownF === 1 ? '1 figure has' : `${ownF} figures have`} an override` : ''}.` },
     { name: 'fposition', label: 'Position', value: fig.position, short: true, options: POSITIONS.map((v) => ({ value: v, label: POSITION_NAMES[v] })) },
     { name: 'fwrap', label: 'Wrap Text', value: fig.wrap, short: true, options: FIGURE_WRAPS.map((v) => ({ value: v, label: WRAP_NAMES[v] })) },
     { name: 'fgap', label: 'Space to text', value: String(fig.gap), type: 'number', min: 0, max: MAX_GAP, unit: 'cm', help: 'The room between a figure and the text beside it.' },
@@ -290,7 +290,7 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
     const th = head.appendChild(document.createElement('th'));
     th.textContent = h;
     if (h === 'Solvent') addInfo(th, 'Solvents are recognized however the NMR report writes them (CD₃OD, MeOD or methanol-d₄; DMSO-d₆ or (CD₃)₂SO; CDCl₃ or chloroform-d).');
-    if (h === 'δ (ppm)') addInfo(th, 'Rows without a number in δ are left out.');
+    if (h === 'δ (ppm)') addInfo(th, 'Rows without a number in δ are skipped.');
   }
   const tbody = table.createTBody();
   wrap.append(table);
@@ -386,7 +386,7 @@ async function dictionary(p: SiProject, host: SiSettingsHost): Promise<void> {
   // (a file that is there but can't be read now is never shown as empty and written over: null is only a file that isn't there)
   let text: string;
   try { text = (await p.folder.readText(DICTIONARY_FILE)) ?? ''; } catch (e) {
-    await host.save(() => { throw new SiProjectError(`${DICTIONARY_FILE} in the project folder can’t be read just now (half synced, or open in another program), so the dictionary was not opened. Try again in a moment. (${e instanceof Error ? e.message : String(e)})`); });
+    await host.save(() => { throw new SiProjectError(`${DICTIONARY_FILE} in the project folder cannot be read right now (it may be partially synced or open in another program), so the dictionary was not opened. Try again in a moment. (${e instanceof Error ? e.message : String(e)})`); });
     return;
   }
   const got = await ask('Dictionary', [
@@ -410,7 +410,7 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
   for (const h of ['Style', 'Font', 'Size', 'B', 'I', 'Color', 'Alignment', 'Before', 'After', 'Line Spacing', '']) {
     const th = head.appendChild(document.createElement('th'));
     th.textContent = h;
-    if (h === 'Style') addInfo(th, 'How the compiled SI’s paragraphs look (Word document, PDF and the Live Preview). Words formatted in the Live Preview keep their own look.');
+    if (h === 'Style') addInfo(th, 'Paragraph styles for the compiled SI (Word document, PDF, and Live Preview). Text formatted directly in the Live Preview keeps its own formatting.');
     if (h === 'B') th.title = 'Bold';
     if (h === 'I') th.title = 'Italic';
     if (h === 'Before') addInfo(th, 'Space above the paragraph, in points.');
@@ -505,7 +505,7 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
     body,
     actions: {
       label: 'New SI projects',
-      help: 'Use for New SI Projects: projects made from now on, on this computer, start with these styles. Use Defaults: put every style back as Chemweave makes it (saved when you press Save).',
+      help: 'Use for New SI Projects: new projects created on this computer will start with these styles. Use Defaults: reset all styles to Chemweave defaults (applied when you click Save).',
       buttons: [
         { text: 'Use for New SI Projects', run: (say) => say(setNewProjectStyleLooks(collect()) ? 'New SI projects will start with these styles.' : 'Could not keep them on this computer.') },
         { text: 'Use Saved', run: (say) => { const keep = newProjectStyleLooks(); for (const r of rows) r.fill(keep[r.id] ?? {}); say(Object.keys(keep).length ? 'The styles kept for new projects are filled in.' : 'No styles are kept for new projects yet: Chemweave’s are filled in.'); } },

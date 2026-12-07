@@ -9,6 +9,7 @@
 // Each compound's title paragraph carries a bookmark (si_<compound id>), so a manuscript can
 // point at the compound's block.
 
+import { captionRuns, storedCaption } from './object-captions';
 import { dictionaryWords } from './dictionary';
 import { DocBuilder, headingId } from '../io/doc-build';
 import { OBJECT_CHAR, paraFromStyle, styleOf, type DocObject, type DocText, type NamedStyle } from '../document/document';
@@ -43,7 +44,7 @@ import { headerFooter, pageLookOn, pageOf } from './page-setup';
 import { siDrawingStyle } from './drawing-style';
 import { countText, headingFormat, headingNumber, type CountStyle } from './heading-format';
 import { coverGaps, textBlockName, tocListed, tocLists, type TocLists } from './front-layout';
-import { TITLE_SRC, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
+import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile } from './preview-format';
@@ -503,7 +504,7 @@ class Compiler {
       } else if (r.ref?.startsWith(CITE)) {
         const ids = citationsOf(r);
         const known = ids.filter((i) => this.knownRefs.has(i));
-        if (known.length < ids.length) this.notes.push(`${where}: a citation points to a reference that is no longer in the References list; it was left out.`);
+        if (known.length < ids.length) this.notes.push(`${where}: a citation points to a reference that is no longer in the References list; it was omitted.`);
         if (known.length) out.push(R('', { ref: CITE + known.join(','), valign: r.valign }));
       } else if (r.ref) continue;   // (a small structure of a scheme's conditions)
       else out.push(r);
@@ -649,6 +650,13 @@ class Compiler {
     this.para([R(`${label || 'Figure'}.`, { bold: true }), ...(body.length ? [R(' '), ...body] : [])], { style: 'Caption', ...own, ...(mark ? { marks: [mark] } : {}) }, where);
   }
 
+  /** A figure's or table's caption: its own (marked as its own for the Live Preview), else its line's in the text (`line`). */
+  private ownCaption(owner: Owner, kind: 'figure' | 'table', id: string, block: unknown, line: Run[]): Run[] {
+    if (storedCaption(block) === null) return line;
+    const runs = captionRuns(block, line);
+    return owner.key === 'general' ? runs : tag(runs, captionSrc(owner.key, kind, id));
+  }
+
   private async figure(owner: Owner | null, p: Paragraph, label: string, where: string, align?: Justify, key = ''): Promise<void> {
     let file = '', widthCm = 0;
     let edit: PictureEdit | null = null;
@@ -657,14 +665,16 @@ class Compiler {
       file = str(entry.file);
       edit = shownEdit(entry);
       widthCm = Number(entry.width ?? entry.width_cm ?? 0) || 0;
-      if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; left out.`); return; }
+      if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; omitted.`); return; }
     } else if (p.image && owner) file = p.image;
     if (!file || !owner) return;
     // (floating with its caption, at the place chosen for it: Picture Format ▸ Position)
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
     const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
     const frame = got && typeof got === 'object' ? got.frame : undefined;
-    this.caption(label || 'Figure', p.runs, where, { align, ...(frame ? { frame } : {}) }, { key, kind: 'figure' });
+    // (the caption the figure keeps; an older project's, on its line in the text, until it is moved)
+    const own = p.figure && owner && Object.hasOwn(owner.figures, p.figure) ? owner.figures[p.figure] : null;
+    this.caption(label || 'Figure', p.figure && owner ? this.ownCaption(owner, 'figure', p.figure, own, p.runs) : p.runs, where, { align, ...(frame ? { frame } : {}) }, { key, kind: 'figure' });
     if (frame) this.clearAtBlock = true;
   }
 
@@ -677,7 +687,7 @@ class Compiler {
   private async pictureBlock(rel: string, room: { w: number; h: number }, where: string, widthPt?: number, align?: Justify, figure?: { place: Placement; key: string }, structure?: { key: string; compound: string }, undrawn?: UndrawnPlace, edit?: PictureEdit | null): Promise<boolean | { frame?: ParaFramePlace }> {
     let bytes = await this.p.folder.readBytes(rel);
     let name = rel.slice(rel.lastIndexOf('/') + 1);
-    if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; left out.`); return false; }
+    if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; omitted.`); return false; }
     // (a figure cropped or turned: drawn so from its picture, which stays as it is)
     if (edit && !/\.pdf$/i.test(name)) {
       const got = await this.editedPicture(name, bytes, edit);
@@ -688,7 +698,7 @@ class Compiler {
     const pics = /\.pdf$/i.test(name) ? await this.pdfPictures(bytes, name, where, room, widthPt) : [pictureObject(name, bytes, room, widthPt)];
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pics.length || !pics[0]) {
-      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`);
+      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`);
       return false;
     }
     const of = /\.pdf$/i.test(name) ? this.pdfPageCount ?? pics.length : 1;
@@ -754,7 +764,7 @@ class Compiler {
     if (this.preview && !this.whole) most = 1;
     this.lastPdf = { failed: [], drawn: 0 };
     const pages = this.host.pdfPages ? await this.host.pdfPages(bytes, most).catch(() => null) : null;
-    if (!this.host.pdfPages) { this.notes.push(`${where}: ${name} is a PDF; PDFs are placed only in the desktop app and the web app (left out).`); return []; }
+    if (!this.host.pdfPages) { this.notes.push(`${where}: ${name} is a PDF; PDFs are placed only in the desktop app and the web app (omitted).`); return []; }
     if (!pages?.length) { this.lastPdf = { failed: 'all', drawn: 0 }; this.notes.push(`${where}: ${unreadablePdf(name)}`); return []; }
     if (most && pages.length > most) pages.length = most;
     const of = pages[0].of ?? pages.length;
@@ -773,7 +783,7 @@ class Compiler {
     const data = owner ? dict(await this.readJson(joinPath(owner.folder, 'tables', `${id}.json`))) : {};
     const rows = list(data.rows).filter(Array.isArray) as unknown[][];
     const nCols = Math.max(0, ...rows.map((r) => r.length));
-    if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (tables/${id}.json); left out.`); return; }
+    if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (tables/${id}.json); omitted.`); return; }
     const look: RunStyle = { ...this.b.styleLook({}), size: 10 };
     // the table as the SI tab's commands see it: its cells' spans, alignment and own look, its
     // header rows, the ACS rules, the columns' widths and the cell margins (table-format.ts)
@@ -789,11 +799,11 @@ class Compiler {
       if (!image || !owner) continue;
       const bytes = await this.p.folder.readBytes(joinPath(owner.folder, image));
       const name = image.slice(image.lastIndexOf('/') + 1);
-      if (!bytes) { this.notes.push(`${where}: the picture ${name} in a table cell is no longer in the project; left out.`); continue; }
+      if (!bytes) { this.notes.push(`${where}: the picture ${name} in a table cell is no longer in the project; omitted.`); continue; }
       const widthCm = Number(cd.image_width) || 0;
       const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? (widthCm / 2.54) * PT : undefined, 1))[0] : pictureObject(name, bytes, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined);
       if (/\.pdf$/i.test(name)) this.noteUndrawnAt({ owner: owner.key, field: 'table', file: image });
-      if (!pic) { if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: the picture ${name} in a table cell could not be read; left out.`); continue; }
+      if (!pic) { if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: the picture ${name} in a table cell could not be read; omitted.`); continue; }
       pictures.set(`${r}:${k}`, this.b.reserve(pic));
     }
     // each cell: its text (and picture) into its place in the shape
@@ -808,7 +818,7 @@ class Compiler {
     // (below a figure floating above it)
     if (this.clearAtBlock) { this.clearAtBlock = false; this.clearNext = true; }
     // the label and caption above, kept with the table
-    this.caption(label || 'Table', caption, where, { align, keepNext: true, spaceAfter: 4 }, { key: id, kind: 'table' });
+    this.caption(label || 'Table', owner ? this.ownCaption(owner, 'table', id, data, caption) : caption, where, { align, keepNext: true, spaceAfter: 4 }, { key: id, kind: 'table' });
     const table: Extract<DocObject, { kind: 'table' }> = {
       kind: 'table',
       table: { ...shape, rows: cells, size: 10 },
@@ -922,7 +932,7 @@ class Compiler {
   private async sectionNow(s: SiSection, level: number): Promise<void> {
     if (s.type === 'spectra') {
       if (this.excluded.has('spectra')) return;
-      if (this.spectraDone) { this.notes.push(`“${s.name}”: a project has only one Spectra section; this one was left out.`); return; }
+      if (this.spectraDone) { this.notes.push(`“${s.name}”: a project has only one Spectra section; this one was omitted.`); return; }
       this.spectraDone = true;
       await this.spectraSection(s, level);
       return;
@@ -1019,7 +1029,7 @@ class Compiler {
       gpSentence(this.p, c, problems);
       for (const x of problems) this.notes.push(`${where}: general procedure sentence has ${x}; printed in [brackets].`);
       const choice = dict(valuesOf(c).procedure);
-      if (str(choice.gp) && fieldKeys(c).includes('procedure') && !this.p.compoundGp(c)) this.notes.push(`${where}: its general procedure no longer exists; the “Prepared according to…” sentence was left out.`);
+      if (str(choice.gp) && fieldKeys(c).includes('procedure') && !this.p.compoundGp(c)) this.notes.push(`${where}: its general procedure no longer exists; the “Prepared according to…” sentence was omitted.`);
     }
     for (const x of block.paragraphs) {
       if (x.heading) this.para(x.runs, { style: this.headingStyle(x.heading + level, false) }, where);
@@ -1051,13 +1061,13 @@ class Compiler {
     if (heading) this.sectionHeading(level, s.name);
     const where = `X-ray structure “${s.name}”`;
     const file = str(s.data.file);
-    if (!file) { this.notes.push(`${where}: no CIF file has been chosen yet; left out.`); return; }
+    if (!file) { this.notes.push(`${where}: no CIF file has been chosen yet; omitted.`); return; }
     const cif = await this.p.folder.readText(joinPath(s.folder, file));
-    if (cif === null) { this.notes.push(`${where}: ${file} is no longer in the project; left out.`); return; }
+    if (cif === null) { this.notes.push(`${where}: ${file} is no longer in the project; omitted.`); return; }
     const { block, error } = xrayBlock(cif, str(s.data.block));
-    if (!block) { this.notes.push(`${where}: ${error}; left out.`); return; }
+    if (!block) { this.notes.push(`${where}: ${error}; omitted.`); return; }
     const got = xrayDrawing(block, dict(s.data.view), this.textW);
-    if ('error' in got) { this.notes.push(`${where}: ${got.error}; left out.`); return; }
+    if ('error' in got) { this.notes.push(`${where}: ${got.error}; omitted.`); return; }
     const doc = new Doc();
     doc.edit('Crystal Structure', () => {
       putPlate(doc, POINTS, { ...newPlate('crystal', doc.style.bondLength), w: got.w, h: got.h, crystal: { ...got.spec, table: crystalTable(block).map(([, l, v]) => [l, v]) } }, { x: 0, y: 0 });
@@ -1070,7 +1080,7 @@ class Compiler {
     const caption = str(s.data.caption).trim() || xrayAutoCaption(got.spec.view, ref, ccdc);
     this.caption(this.labels.at(s.id, 0) || 'Figure', parseMarkup(caption).flatMap((p) => p.runs), where, { spaceAfter: 10 }, { key: s.id, kind: 'figure' });
     if (s.data.table === false) return;
-    if (!rows.length) { this.notes.push(`${where}: its crystal data table has no values; left out.`); return; }
+    if (!rows.length) { this.notes.push(`${where}: its crystal data table has no values; omitted.`); return; }
     const look: RunStyle = { ...this.b.styleLook({}), size: 10 };
     // its width: as its contents need (the default), or a share of the text's width
     const tableW = Math.max(0, Math.min(100, Number(s.data.table_width) || 0));
@@ -1111,7 +1121,7 @@ class Compiler {
         const mol = await inlineMol(this.p, k, sid);
         const c = mol ? this.host.contentsOf(mol) : null;
         if (c) out.push(c);
-        else this.notes.push(`${where}: a structure in the conditions ${mol ? 'could not be drawn' : 'is only a picture (no structure file), which isn’t drawn in the scheme yet'}; left out.`);
+        else this.notes.push(`${where}: a structure in the conditions ${mol ? 'could not be drawn' : 'is only a picture (no structure file), which isn’t drawn in the scheme yet'}; omitted.`);
       }
       return out;
     };
@@ -1124,9 +1134,9 @@ class Compiler {
       else if (str(b.structure)) mol = (await this.p.folder.readText(joinPath(k.folder, str(b.structure)))) ?? '';
       const contents = mol ? this.host.contentsOf(mol) : null;
       if (!contents) {
-        if (str(b.picture) || (linked && str(dict(valuesOf(linked).structure).image_override))) this.notes.push(`${where}: a structure that is only a picture (no structure file) isn’t drawn in the scheme yet; left out.`);
-        else if (mol) this.notes.push(`${where}: a structure could not be drawn; left out.`);
-        else this.notes.push(`${where}: an empty box was left out.`);
+        if (str(b.picture) || (linked && str(dict(valuesOf(linked).structure).image_override))) this.notes.push(`${where}: a structure that is only a picture (no structure file) isn’t drawn in the scheme yet; omitted.`);
+        else if (mol) this.notes.push(`${where}: a structure could not be drawn; omitted.`);
+        else this.notes.push(`${where}: an empty box was omitted.`);
         return null;
       }
       if (linked) drawn.add(linked.id);
@@ -1153,7 +1163,7 @@ class Compiler {
     }
     const got = drawScheme(starting, steps, lay, this.textW, siDrawingStyle(this.p.settings));
     if (!got) {
-      this.notes.push(`${where}: it has no structures to draw; left out. Its compounds are printed with their own structures.`);
+      this.notes.push(`${where}: it has no structures to draw; omitted. Its compounds are printed with their own structures.`);
       drawn.clear();
       return drawn;
     }
@@ -1189,7 +1199,7 @@ class Compiler {
       if (picture) {
         const pic = await this.firstPicture(joinPath(c.folder, picture), STRUCTURE_MAX, where, { owner: c.id, field: 'structure', file: picture });
         if (pic) { o = pic; w = pic.w; }
-      } else if (mol) this.notes.push(`${where}: its structure could not be drawn; left out.`);
+      } else if (mol) this.notes.push(`${where}: its structure could not be drawn; omitted.`);
     }
     if (!o) return null;
     const fl = placedFloat(pl, w, this.textW);
@@ -1201,11 +1211,11 @@ class Compiler {
   private async firstPicture(rel: string, room: { w: number; h: number }, where: string, undrawn?: UndrawnPlace): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
     const bytes = await this.p.folder.readBytes(rel);
     const name = rel.slice(rel.lastIndexOf('/') + 1);
-    if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; left out.`); return null; }
+    if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; omitted.`); return null; }
     this.pdfPageCount = null;
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
-    if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`);
+    if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`);
     if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first floats beside the text (In Line with Text prints them all).`);
     return pic;
   }
@@ -1302,10 +1312,10 @@ class Compiler {
         if (files) await this.host.progress!(read++, files, `Spectra: ${read} of ${files}`);
         const where = `${displayId(this.report, c.id)} ▸ ${key === 'spectra' ? 'Spectra' : 'Additional files'}`;
         const bytes = await this.p.folder.readBytes(joinPath(c.folder, attachmentDir(c, key), file));
-        if (!bytes) { this.notes.push(`${where}: ${file} is no longer in the project; left out.`); continue; }
+        if (!bytes) { this.notes.push(`${where}: ${file} is no longer in the project; omitted.`); continue; }
         let pages: PagePicture[] = [];
         if (/\.pdf$/i.test(file)) {
-          if (!this.host.pdfPages) { this.notes.push(`${where}: ${file} is a PDF; PDFs are placed only in the desktop app and the web app (left out).`); continue; }
+          if (!this.host.pdfPages) { this.notes.push(`${where}: ${file} is a PDF; PDFs are placed only in the desktop app and the web app (omitted).`); continue; }
           pages = (await this.host.pdfPages(bytes).catch(() => null)) ?? [];
           // (and a warning on the compound's page, naming the file and the pages, or saying it can't be read)
           if (!pages.length) { this.notes.push(`${where}: ${unreadablePdf(file)}`); this.lastPdf = { failed: 'all', drawn: 0 }; this.noteUndrawn(c.id, key, file); continue; }
@@ -1313,7 +1323,7 @@ class Compiler {
           this.noteUndrawn(c.id, key, file);
         } else {
           const pic = pictureObject(file, bytes, { w: 1e6, h: 1e6 });
-          if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; left out.`); continue; }
+          if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`); continue; }
           pages = [{ src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}) }];
         }
         // (a page that could not be drawn is a box saying so, the pages after it keeping their numbers and settings)
@@ -1459,7 +1469,7 @@ class Compiler {
     if (contents) {
       const scale = own && own.w > 0 ? size.w / own.w : 1;
       out.push({ kind: 'drawing', contents, ...(Math.abs(scale - 1) > 1e-3 ? { scale: Math.round(scale * 1000) / 1000 } : {}), float: at(bx + (w - size.w) / 2, by + SI_BOX_PAD, `Structure ${id}`) });
-    } else if (mol) this.notes.push(`${id}: its structure could not be drawn on its spectra; left out.`);
+    } else if (mol) this.notes.push(`${id}: its structure could not be drawn on its spectra; omitted.`);
     return out;
   }
 
@@ -1489,7 +1499,7 @@ class Compiler {
         try {
           await this.hrmsReport(c, file, where, room, start);
         } catch (e) {
-          this.notes.push(`${where}: the HRMS report ${file} could not be printed (${e instanceof Error ? e.message : String(e)}); left out.`);
+          this.notes.push(`${where}: the HRMS report ${file} could not be printed (${e instanceof Error ? e.message : String(e)}); omitted.`);
         }
       }
     }
@@ -1499,16 +1509,16 @@ class Compiler {
   private async hrmsReport(c: SiCompound, file: string, where: string, room: { w: number; h: number }, start: () => boolean): Promise<void> {
     const id = displayId(this.report, c.id);
     const kind = printKind(file);
-    if (kind === 'none') { this.notes.push(`${where}: the HRMS report ${file} can't be printed (raw data or a kind of file that can't be shown); left out.`); return; }
+    if (kind === 'none') { this.notes.push(`${where}: the HRMS report ${file} can't be printed (raw data or a kind of file that can't be shown); omitted.`); return; }
     const title = (more = ''): void => this.para([R(id, { bold: true }), R(` — HRMS report: ${file}${more}`)], { keepNext: true, spaceBefore: 14, spaceAfter: 6 }, where);
     if (kind === 'peaks') {
       // (read through the shared cache, off the UI thread: the compound page has usually read it already)
       const data = await readReportFile(this.p.folder, joinPath(c.folder, 'hrms'), file);
-      if (data.kind === 'missing') { this.notes.push(`${where}: the HRMS report ${file} is missing; left out.`); return; }
+      if (data.kind === 'missing') { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
       start(); title(); this.peaksTable(c, file, data, where); return;
     }
     const bytes = await this.p.folder.readBytes(joinPath(c.folder, 'hrms', file));
-    if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; left out.`); return; }
+    if (!bytes) { this.notes.push(`${where}: the HRMS report ${file} is missing; omitted.`); return; }
     if (kind === 'pdf') {
       const pics = await this.pdfPictures(bytes, file, where, room);
       this.noteUndrawnAt({ owner: c.id, field: 'hrms', file });
@@ -1524,7 +1534,7 @@ class Compiler {
     }
     if (kind === 'picture') {
       const pic = pictureObject(file, bytes, room);
-      if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture; left out.`); return; }
+      if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture; omitted.`); return; }
       start();
       title();
       this.b.object(pic);
@@ -1746,7 +1756,7 @@ const HEADING_ROOM = 34;
 export const PREVIEW_SPECTRA = 12;
 
 /** What is said when a PDF can't be opened (SI Assistant's words). */
-const unreadablePdf = (name: string): string => `${name} could not be opened as a PDF (it may be damaged, password-protected or not really a PDF). Export it again and replace it on the compound page; left out.`;
+const unreadablePdf = (name: string): string => `${name} could not be opened as a PDF (it may be damaged, password-protected or not really a PDF). Export it again and replace it on the compound page; omitted.`;
 
 /** Runs as a text box's text, in `look`. */
 function textRuns(runs: Run[], look: RunStyle): TextRun[] {

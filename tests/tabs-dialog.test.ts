@@ -24,7 +24,7 @@ describe('Tabs window', () => {
     expect(q('h2 .info-icon, h2 [data-tip]')).toBeTruthy();
     expect([...document.querySelectorAll('dialog.tabs-dialog legend')].map((l) => l.textContent)).toEqual(['Alignment', 'Leader']);
     expect([...document.querySelectorAll('dialog.tabs-dialog input[name=kind]')].map((r) => r.parentElement!.textContent!.trim())).toEqual(['Left', 'Center', 'Right', 'Decimal']);
-    expect(['Set', 'Clear', 'Clear All', 'Cancel', 'OK'].every((t) => button(t))).toBe(true);
+    expect(['Set', 'Clear', 'Clear All', 'Cancel', 'Apply'].every((t) => button(t))).toBe(true);
     expect(q<HTMLSelectElement>('.tabs-list').options[0].text).toBe('1 in');
     expect(q<HTMLInputElement>('input[name=kind][value=center]').checked).toBe(true);
     expect(document.querySelector('dialog.tabs-dialog textarea')).toBeNull();

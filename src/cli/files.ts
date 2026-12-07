@@ -81,8 +81,8 @@ export interface Converted { wrote: string[]; notes: string[]; problems: string[
  */
 export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; png?: PngOptions; inputs?: Inputs }): Promise<Converted> {
   const inputs = await inputsOf([input], o.inputs);
-  const { drawings, unread } = await readDrawings(input, new Uint8Array(await readFile(input)));
-  const out: Converted = { wrote: [], notes: [], problems: [] };
+  const { drawings, unread, notes } = await readDrawings(input, new Uint8Array(await readFile(input)));
+  const out: Converted = { wrote: [], notes: [...(notes ?? [])], problems: [] };
   const left = unreadNote(input, unread);
   if (left) out.problems.push(left);
   if (!drawings.length) { if (!left) out.problems.push(`${input}: nothing to convert in it.`); return out; }

@@ -213,7 +213,7 @@ export const PATHS: { id: PathKind; name: string; tip: string }[] = [
   { id: 'turn', name: 'Turn', tip: 'to the right, then around a corner and down' },
   { id: 'circle', name: 'Circle', tip: 'around in a circle, back to where it started' },
   { id: 'square', name: 'Square', tip: 'around a square, back to where it started' },
-  { id: 'loop', name: 'Loop', tip: 'to the right with a loop in the middle' },
+  { id: 'loop', name: 'Loop', tip: 'to the right with a loop in the center' },
   { id: 'wave', name: 'Wave', tip: 'to the right in a wave' },
   { id: 'custom', name: 'Custom Path', tip: 'along a path you click out on the slide (double-click to finish)' },
 ];

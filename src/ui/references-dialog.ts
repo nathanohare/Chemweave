@@ -94,7 +94,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     for (const [k, v] of Object.entries(REF_TYPES)) type.add(new Option(v, k, false, k === start.type));
     inputs.set('type', type);
     row('Type', type);
-    const authors = el('textarea', { rows: 4, value: start.authors.join('\n'), placeholder: 'One per line, Last, First: Fulmer, Gregory R.' });
+    const authors = el('textarea', { rows: 4, value: start.authors.join('\n'), placeholder: 'One per line, Last, First: Doe, Jane A.' });
     authors.setAttribute('autofocus', '');
     inputs.set('authors', authors);
     row('Authors', authors, undefined, 'One author per line, as "Last, First" (initials are derived). A name without a comma, such as a group, is printed as typed.');
@@ -124,7 +124,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     const preview = el('p', { className: 'ref-preview' });
     const own = el('input', { type: 'checkbox', checked: start.typed !== undefined });
     const typed = el('textarea', { rows: 3, value: start.typed ?? '' });
-    const reset = button('Reset to Automatic', 'Go back to the text generated from the boxes above', () => { own.checked = false; sync(); });
+    const reset = button('Reset to Automatic', 'Revert to the text generated from the fields above', () => { own.checked = false; sync(); });
     const ownRow = el('label', { className: 'ref-own' }, own, el('span', { textContent: 'Type custom text for this reference (it replaces the automatic text, in every style)' }));
     form.append(preview, ownRow, typed, el('div', { className: 'ref-reset' }, reset));
     const value = (): Reference => {
@@ -161,7 +161,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
         type.value = got.type;
         authors.value = got.authors.join('\n');
         for (const k of ['title', 'journal', 'year', 'volume', 'issue', 'pages', 'doi', 'url', 'publisher'] as const) if (got[k]) inputs.get(k)!.value = got[k];
-        status.textContent = 'Filled in from Crossref: check the details, then OK.';
+        status.textContent = 'Filled in from Crossref: check the details, then click Save.';
         sync();
       } catch (e) {
         status.textContent = e instanceof Error ? e.message : String(e);
@@ -170,7 +170,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
       }
     };
 
-    const buttons = el('p', { className: 'ask-buttons' }, button('Cancel', '', () => done(null)), el('button', { type: 'submit', className: 'primary', textContent: 'OK' }));
+    const buttons = el('p', { className: 'ask-buttons' }, button('Cancel', '', () => done(null)), el('button', { type: 'submit', className: 'primary', textContent: 'Save' }));
     form.append(buttons);
     form.addEventListener('submit', (e) => { e.preventDefault(); done(value()); });
     d.append(form);
@@ -208,7 +208,7 @@ export function chooseReferences(t: DocText, chosen: string[], manage: () => Pro
         const n = numbers.get(r.id);
         return el('label', { className: 'cite-row' }, box, el('span', { className: 'cite-num', textContent: n ? String(n) : '' }), el('span', { textContent: describe(r) }));
       }));
-      empty.textContent = !doc.references?.length ? 'There are no references yet: Manage References… adds them (by DOI, by hand, or from a BibTeX or RIS file).'
+      empty.textContent = !doc.references?.length ? 'There are no references yet: Manage References… adds them (by DOI, manually, or from a BibTeX or RIS file).'
         : !refs.length ? 'No reference matches.' : '';
     };
     search.addEventListener('input', fillList);
@@ -253,7 +253,7 @@ const STYLE_GROUPS: [string, Control[]][] = [
     { key: 'label', label: 'Number before each entry', kind: 'select', options: [['(n)', '(1)'], ['[n]', '[1]'], ['n.', '1.'], ['n', '1']] },
   ]],
   ['Authors', [
-    { key: 'familyFirst', label: 'Order', kind: 'select', options: [['true', 'Fulmer, G. R.'], ['false', 'G. R. Fulmer']] },
+    { key: 'familyFirst', label: 'Order', kind: 'select', options: [['true', 'Doe, J. A.'], ['false', 'J. A. Doe']] },
     { key: 'initials', label: 'Initials', kind: 'select', options: [['G. R.', 'G. R.'], ['G.R.', 'G.R.'], ['GR', 'GR']] },
     { key: 'authorSep', label: 'Between authors', kind: 'select', options: [['; ', 'Semicolon ( ; )'], [', ', 'Comma ( , )']] },
     { key: 'lastAuthor', label: 'Before the last author', kind: 'select', options: [['none', 'Nothing'], ['and', '"and"'], ['&', '"&"']] },
@@ -283,18 +283,18 @@ const STYLE_GROUPS: [string, Control[]][] = [
   ]],
 ];
 
-/** Real references the preview shows each style with. */
+/** Sample references the preview shows each style with. */
 const SAMPLES: Reference[] = [
-  { ...blankRef('article', 's1'), authors: ['Fulmer, Gregory R.', 'Miller, Alexander J. M.', 'Sherden, Nathaniel H.', 'Gottlieb, Hugo E.', 'Nudelman, Abraham', 'Stoltz, Brian M.', 'Bercaw, John E.', 'Goldberg, Karen I.'], title: 'NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist', journal: 'Organometallics', year: '2010', volume: '29', issue: '9', pages: '2176–2179', doi: '10.1021/om100106e' },
-  { ...blankRef('article', 's2'), authors: ['Gottlieb, Hugo E.', 'Kotlyar, Vadim', 'Nudelman, Abraham'], title: 'NMR Chemical Shifts of Common Laboratory Solvents as Trace Impurities', journal: 'J. Org. Chem.', year: '1997', volume: '62', issue: '21', pages: '7512–7515', doi: '10.1021/jo971176v' },
-  { ...blankRef('book', 's3'), authors: ['Clayden, Jonathan', 'Greeves, Nick', 'Warren, Stuart'], title: 'Organic Chemistry', year: '2012', publisher: 'Oxford University Press' },
+  { ...blankRef('article', 's1'), authors: ['Doe, Jane A.', 'Smith, John B.', 'Patel, Priya C.', 'Kim, Min-Jae', 'Garcia, Elena R.', 'Chen, Wei L.', 'Novak, Tomas', 'Okafor, Chidi'], title: 'Catalytic Cross-Coupling of Aryl Halides under Mild Conditions', journal: 'J. Sample Chem.', year: '2024', volume: '42', issue: '3', pages: '1120–1128', doi: '10.1000/jsc.2024.01120' },
+  { ...blankRef('article', 's2'), authors: ['Smith, John B.', 'Lee, Hannah K.', 'Rivera, Mateo'], title: 'Solvent Effects in Enantioselective Hydrogenation of Ketones', journal: 'Org. Synth. Lett.', year: '2022', volume: '18', issue: '11', pages: '4510–4514', doi: '10.1000/osl.2022.04510' },
+  { ...blankRef('book', 's3'), authors: ['Doe, Jane A.', 'Patel, Priya C.', 'Kim, Min-Jae'], title: 'Principles of Modern Organic Synthesis', year: '2023', publisher: 'Academic Science Press' },
 ];
 
 export interface StyleChoice { style: string; options: Partial<CiteFormat>; forNew: boolean }
 
 /**
  * References > Manage References > Style options: a style from the list, and any of its
- * details changed, with a preview of real references as they will print.
+ * details changed, with a preview of sample references as they will print.
  */
 export function editCiteStyle(style: string, options: Partial<CiteFormat>): Promise<StyleChoice | null> {
   return modal<StyleChoice>('cite-style-dialog', (d, done) => {
@@ -350,10 +350,10 @@ export function editCiteStyle(style: string, options: Partial<CiteFormat>): Prom
       reset.textContent = `Reset to ${p.name}`;
     };
     pick.addEventListener('change', () => { cur = pick.value; f = citeFormat(cur, {}); show(); });
-    const reset = button('Reset', 'Put every detail back as the style has it', () => { f = citeFormat(cur, {}); show(); });
+    const reset = button('Reset', 'Restore all options to the style defaults', () => { f = citeFormat(cur, {}); show(); });
     const forNew = el('input', { type: 'checkbox' });
     d.append(
-      withInfo(el('h2', { textContent: 'Reference Style' }), 'Change any detail below; the preview shows real references as they will print. Choosing another style starts from that style\'s own details.'),
+      withInfo(el('h2', { textContent: 'Reference Style' }), 'Change any detail below; the preview shows sample references as they will print. Choosing another style starts from that style\'s own details.'),
       el('label', { className: 'ask-row refs-style' }, el('span', { textContent: 'Style' }), pick),
       source,
       el('div', { className: 'cite-groups' }, ...groups),
@@ -361,7 +361,7 @@ export function editCiteStyle(style: string, options: Partial<CiteFormat>): Prom
       preview,
       el('div', { className: 'refs-buttons' },
         el('span', {}, reset, el('label', { className: 'cite-check', title: 'Kept in settings.json. Documents that already have a style keep theirs.' }, forNew, el('span', { textContent: 'Use for new documents' }))),
-        el('span', {}, button('Cancel', '', () => done(null)), button('OK', '', () => done({ style: cur, options: changedOptions(cur, f), forNew: forNew.checked }), true))),
+        el('span', {}, button('Cancel', '', () => done(null)), button('Apply', '', () => done({ style: cur, options: changedOptions(cur, f), forNew: forNew.checked }), true))),
     );
     pick.autofocus = true;
     show();
@@ -602,7 +602,7 @@ export class ReferencesDialog {
       el('div', { className: 'refs-buttons' },
         el('span', { className: 'refs-add' },
           button('Add by DOI…', 'Paste a DOI; the details are filled in from Crossref (needs the internet)', () => void this.addByDoi()),
-          ...(this.host.pubmed ? [button('Add by PubMed ID…', 'Type one or more PubMed ids (PMID); the details are filled in from PubMed (needs the internet)', () => void this.addByPubmed())] : []),
+          ...(this.host.pubmed ? [button('Add by PubMed ID…', 'Enter one or more PubMed IDs (PMID); details are fetched from PubMed (requires internet)', () => void this.addByPubmed())] : []),
           button('Add Manually…', 'Type the details in', () => void this.addByHand()),
           button('Import BibTeX / RIS…', 'A file exported from Zotero, EndNote, Mendeley, or a journal\'s "Export citation"', () => void this.importFile()),
           button('Paste BibTeX / RIS…', 'Paste the text of BibTeX or RIS references', () => void this.pasteText())),
@@ -663,7 +663,7 @@ export class ReferencesDialog {
         rows.push(tr);
       }
       // (how to add one is said once, under the first empty file)
-      if (!all.length) { rows.push(el('tr', {}, el('td', { colSpan: 4, className: 'muted', textContent: saidHow ? 'No references yet.' : 'No references yet. Add one by DOI, by hand, or from a BibTeX or RIS file, or copy some from another file.' }))); saidHow = true; }
+      if (!all.length) { rows.push(el('tr', {}, el('td', { colSpan: 4, className: 'muted', textContent: saidHow ? 'No references yet.' : 'No references yet. Add one by DOI, manually, or from a BibTeX or RIS file, or copy some from another file.' }))); saidHow = true; }
     }
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
@@ -875,7 +875,7 @@ export class ReferencesDialog {
     const h = this.holder();
     if (!h) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     const got = await ask('Add by DOI', [{ name: 'doi', label: 'DOI', value: '' }], {
-      ok: 'Look Up', note: `Paste a DOI (10.1021/om100106e) or a doi.org link. The details are filled in from Crossref, which needs the internet; you can check and change them before they are added to ${h.name}.`,
+      ok: 'Look Up', note: `Paste a DOI (10.1000/xyz123) or a doi.org link. Details are fetched from Crossref (requires internet); you can review and edit them before adding to ${h.name}.`,
     });
     const doi = got?.doi.trim();
     if (!doi) return;
@@ -885,7 +885,7 @@ export class ReferencesDialog {
       found = await this.lookup(doi);
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      const by = await ask('Could Not Look Up the DOI', [], { ok: 'Enter Manually', note: `${why} Enter the reference by hand instead?` });
+      const by = await ask('Could Not Look Up the DOI', [], { ok: 'Enter Manually', note: `${why} Enter the reference manually instead?` });
       if (by) await this.addByHand({ ...blankRef(), doi: normaliseDoi(doi) }, h.key);
       return;
     }
@@ -899,7 +899,7 @@ export class ReferencesDialog {
     const h = this.holder();
     if (!h || !this.host.pubmed) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     const got = await ask('Add by PubMed ID', [{ name: 'ids', label: 'PubMed IDs', value: '' }], {
-      ok: 'Look Up', note: `One or more PubMed ids (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces or commas. The details come from PubMed (NCBI), which needs the internet; they are added to ${h.name}.`,
+      ok: 'Look Up', note: `One or more PubMed IDs (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces or commas. Details are fetched from PubMed (NCBI) (requires internet) and added to ${h.name}.`,
     });
     const ids = parsePmids(got?.ids ?? '');
     if (!ids.length) return;

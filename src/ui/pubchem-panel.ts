@@ -26,7 +26,7 @@ function values(label: string, v: string[]): string {
 export function pubchemHtml(state: PubChemState, i: number): string {
   const ask = (label: string) => `<button type="button" data-pubchem="${i}" title="Send this structure (as SMILES) to PubChem, the free NIH database, and show what it has on it: name, CAS number, hazards and measured values">${label}</button>`;
   if (state.kind === 'idle') return `<div class="pubchem an-buttons">${ask('Look Up on PubChem')}</div>`;
-  if (state.kind === 'busy') return '<div class="pubchem"><p class="muted small">Looking it up on PubChem…</p></div>';
+  if (state.kind === 'busy') return '<div class="pubchem"><p class="muted small">Looking up on PubChem…</p></div>';
   if (state.kind === 'none') return `<div class="pubchem"><p class="muted small">PubChem has no record of this exact structure (stereochemistry and charges count).</p><div class="an-buttons">${ask('Look Up Again')}</div></div>`;
   if (state.kind === 'error') return `<div class="pubchem"><p class="warn">${esc(state.message)}</p><div class="an-buttons">${ask('Try Again')}</div></div>`;
   const c = state.c;
@@ -34,10 +34,9 @@ export function pubchemHtml(state: PubChemState, i: number): string {
   const iupac = c.iupac && c.iupac.toLowerCase() !== c.title.toLowerCase()
     ? `<tr><th>IUPAC name</th><td class="pc-name">${c.iupac.length > LONG_NAME ? `<details><summary>${esc(c.iupac.slice(0, 40))}…</summary>${esc(c.iupac)}</details>` : esc(c.iupac)}</td></tr>` : '';
   const hazards = h.signal || h.pictograms.length || h.statements.length
-    ? `<details class="pc-hazards" open><summary>GHS hazards${h.signal ? `: <span class="pc-signal pc-${h.signal.toLowerCase()}">${h.signal}</span>` : ''}</summary>
+    ? `<details class="pc-hazards" open><summary data-info="Merged from every source PubChem collects; check the supplier's safety data sheet before use.">GHS hazards${h.signal ? `: <span class="pc-signal pc-${h.signal.toLowerCase()}">${h.signal}</span>` : ''}</summary>
         ${h.pictograms.length ? `<div class="pc-pictos">${h.pictograms.map((p) => `<span class="pc-picto" title="${esc(p.code)}"><span class="pc-diamond" aria-hidden="true"></span>${esc(p.name)}</span>`).join('')}</div>` : ''}
         ${h.statements.length ? `<ul class="pc-h">${h.statements.map((s) => `<li><b>${esc(s.code)}</b> ${esc(s.text)}</li>`).join('')}</ul>` : ''}
-        <p class="muted small">Merged from every source PubChem collects; check the supplier's safety data sheet before use.</p>
       </details>`
     : '<p class="muted small">No GHS hazard classification on PubChem.</p>';
   const measured = values('Melting point', c.meltingPoint) + values('Boiling point', c.boilingPoint) + values('Density', c.density);
@@ -52,9 +51,9 @@ export function pubchemHtml(state: PubChemState, i: number): string {
     </table>
     ${hazards}
     <div class="an-buttons">
-      ${c.title ? `<button type="button" data-insert="pcname:${i}" title="Put the name under the structure; it follows the structure and can be edited like any text">Name Caption</button>` : ''}
-      ${c.cas.length ? `<button type="button" data-insert="pccas:${i}" title="Put the CAS number under the structure">CAS Caption</button>` : ''}
-      ${h.statements.length || h.signal ? `<button type="button" data-insert="pchaz:${i}" title="Put the signal word and H statements under the structure">Hazards Caption</button>` : ''}
+      ${c.title ? `<button type="button" data-insert="pcname:${i}" title="Add the name under the structure; it follows the structure and can be edited like any text">Insert Name</button>` : ''}
+      ${c.cas.length ? `<button type="button" data-insert="pccas:${i}" title="Add the CAS number under the structure">Insert CAS</button>` : ''}
+      ${h.statements.length || h.signal ? `<button type="button" data-insert="pchaz:${i}" title="Add the signal word and H statements under the structure">Insert Hazards</button>` : ''}
     </div>
     </details>
   </div>`;

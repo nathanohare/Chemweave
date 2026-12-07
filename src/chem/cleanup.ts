@@ -9,12 +9,14 @@
 // rings such as norbornane) keep their drawn shape, resized.
 
 import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
-import { Doc, turnedOverWedge, type Bond, type BondDisplay } from '../model';
+import { Doc, isWedge, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
 import { hasAttachDiamond } from '../render/atom-marks';
+import { fullStyle } from '../render/highlight';
+import { bondWidths, labelBold } from '../style';
 import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
-import { stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
+import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength } from './chemgeom';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
@@ -267,7 +269,7 @@ export function looksTangled(doc: Doc, f: Set<number>): boolean {
 export interface CleanUpOption {
   pos: Map<number, Vec>;
   displays: Map<number, BondDisplay>;
-  /** What it is, for the Clean Up Options window ("Best fit", "Layout 2", "Turned 30° left"…). */
+  /** What it is, for the Clean Up Options window ("Best fit", "Layout 2", "Rotated 30° left"…). */
   label: string;
   /** The stereo bonds among them, turned over in a mirror image (see mirrorRule). */
   stereo?: Set<number>;
@@ -280,6 +282,13 @@ export interface CleanUpOption {
   /** Ring-fusion H-Dots and H-Dashes, turned over (dot for dash) in a mirror image so each keeps its configuration. */
   hDot?: Map<number, 'dot' | 'dash'>;
 }
+
+const CLEAN_UP_TURNS = [
+  { deg: 30, mirror: false, label: 'Rotated 30° left' },
+  { deg: -30, mirror: false, label: 'Rotated 30° right' },
+  { deg: 0, mirror: true, label: 'Flipped left to right' },
+  { deg: 180, mirror: true, label: 'Flipped top to bottom' },
+];
 
 /**
  * The ways Clean Up can offer for one structure, best first: each different layout, then the
@@ -333,7 +342,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth } : {}), ...(hDot.size ? { hDot } : {}) };
   });
   const best = opts[0];
-  opts.push(turnOption(best, 30, false, 'Turned 30° left'), turnOption(best, -30, false, 'Turned 30° right'), turnOption(best, 0, true, 'Flipped left to right'), turnOption(best, 180, true, 'Flipped top to bottom'));
+  for (const { deg, mirror, label } of CLEAN_UP_TURNS) opts.push(turnOption(best, deg, mirror, label));
   // keep only the ones that look different (a cyclohexane ring turned 60° is the same picture)
   const L = bondLength(doc, doc.atoms.get([...f][0]));
   const looks = opts.map((o) => optionLook(doc, o));
@@ -345,6 +354,35 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     out.push(o);
   });
   return out;
+}
+
+/** Group options for several structures, with one row per choice. */
+export function groupCleanUpOptions(lists: CleanUpOption[][]): CleanUpOption[][] {
+  const byStructure = lists.filter((list) => list.length);
+  if (!byStructure.length) return [];
+  const byLabel = byStructure.map((list) => new Map(list.map((o) => [o.label, o] as const)));
+  const rows: CleanUpOption[][] = [];
+
+  // Every structure's other layouts, Layout 2 with Layout 2: a structure without that one (fewer
+  // different layouts, or one dropped as the same picture) stays at its best fit in that row.
+  const layouts: string[] = [];
+  for (const list of byStructure) {
+    for (const { label } of list) {
+      if (!CLEAN_UP_TURNS.some((turn) => turn.label === label) && !layouts.includes(label)) layouts.push(label);
+    }
+  }
+  const rank = (label: string) => Number(/^Layout (\d+)$/.exec(label)?.[1] ?? 1);
+  layouts.sort((a, b) => rank(a) - rank(b));
+  for (const label of layouts) {
+    // (a stand-in is a copy, so moving one row's structures doesn't move another's)
+    rows.push(byLabel.map((list, i) => list.get(label) ?? turnOption(byStructure[i][0], 0, false, label)));
+  }
+  // A transform skipped for symmetry can still be applied to the best layout.
+  for (const { label, deg, mirror } of CLEAN_UP_TURNS) {
+    if (!byLabel.some((list) => list.has(label))) continue;
+    rows.push(byLabel.map((list, i) => list.get(label) ?? turnOption(byStructure[i][0], deg, mirror, label)));
+  }
+  return rows;
 }
 
 /**
@@ -369,22 +407,42 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
   return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}), ...(hDot ? { hDot } : {}) };
 }
 
+function stereoLook(text: string | null, label: StereoLabel | undefined): string | [string, number, number, number, boolean] {
+  if (!text) return '';
+  return label ? [text, label.dx, label.dy, label.size, !!label.italic] : text;
+}
+
 /** What an option looks like: its atoms and bond middles about its centre, each with what it is. */
 function optionLook(doc: Doc, o: CleanUpOption): { kind: string; p: Vec }[] {
+  const st = doc.style;
   const c = centroid([...o.pos.values()]);
   // (everything drawn on an atom, not only its element: a flip that swaps two labels, charges,
-  // mass numbers, radicals, shown carbons, H-Dots, colors or numbers is another picture)
+  // mass numbers, radicals, shown carbons, H-Dots, colors or numbers is another picture, and so is
+  // one that swaps two labels' direction, stacking, face, font, size or raised characters, an R/S
+  // label as drawn or a charge left to a circled symbol)
   const out = [...o.pos].map(([id, p]) => {
     const a = doc.atoms.get(id);
+    // Match the atom labels drawn by the renderer, including isotopic carbons.
+    const drawn = a && !a.attach && !a.multi && (!!a.label || a.z !== 6 || !!a.showCarbon || !!a.isotope);
     const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
-      a.color ?? '', a.highlight ?? '', a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
-      a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null]) : 'a0';
+      a.color ?? '', a.highlight ? [a.highlight, fullStyle(a.hl), a.s ?? 1] : null, a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
+      a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null,
+      drawn ? [a.just, a.stacked ?? '', !!a.centred, labelBold(st, a), (a.font?.trim() || st.labelFont.trim() || 'Arial').toLowerCase(),
+        a.label ? a.labelMarks ?? '' : '', a.s ?? 1, a.supDigits ?? null, !!a.stackedLoose] : 0,
+      !!a.charge && !!a.hideCharge, stereoLook(atomStereoText(a, doc.stereo), a.stereoLabel)]) : 'a0';
     return { kind, p: sub(p, c) };
   });
+  // (and a bond's color, width, second line, highlight and shown E/Z label, besides its order and look)
   for (const [id, d] of o.displays) {
     const b = doc.bonds.get(id)!;
     const p = o.pos.get(b.a1)!, r = o.pos.get(b.a2)!;
-    out.push({ kind: `b${b.order}${d}`, p: sub(mul(add(p, r), 0.5), c) });
+    const line2 = b.order === 2 ? b.line2 ?? '' : '';
+    const wide = d === 'bold' || d === 'hash' || isWedge(d) || line2 === 'bold' || line2 === 'hash' ||
+      doc.atoms.get(b.a1)?.attach === 'Wavy' || doc.atoms.get(b.a2)?.attach === 'Wavy';
+    const style = JSON.stringify([b.color ?? '', b.s ?? 1, line2, b.order === 1.5 ? [!!b.circle, !!b.plain] : 0,
+      wide ? bondWidths(st, b).boldWidth : null, b.highlight ? [b.highlight, fullStyle(b.hl)] : null,
+      stereoLook(bondStereoText(b, doc.stereo), b.stereoLabel)]);
+    out.push({ kind: `b${b.order}${d}${style}`, p: sub(mul(add(p, r), 0.5), c) });
   }
   return out;
 }
@@ -428,10 +486,15 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots:
     if (!ni.length || !nj.length || ni.length > 2 || nj.length > 2) continue;
     const ri = Math.min(...ni), rj = Math.min(...nj);
     const sense = (pos: Vec[]) => {
+      // (each neighbour's distance off the bond's line, against a twentieth of the bond's length:
+      // worked out along the bond's direction, not by the squared length, which runs out of range
+      // on a very short or very long bond)
       const axis = sub(pos[j], pos[i]);
-      const a = cross(axis, sub(pos[ri], pos[i])), c = cross(axis, sub(pos[rj], pos[i]));
       const l = Math.hypot(axis.x, axis.y);
-      return Math.abs(a) < 0.05 * l * l || Math.abs(c) < 0.05 * l * l ? 0 : Math.sign(a) * Math.sign(c);
+      if (!(l > 0) || !Number.isFinite(l)) return 0;
+      const u = { x: axis.x / l, y: axis.y / l };
+      const a = cross(u, sub(pos[ri], pos[i])), c = cross(u, sub(pos[rj], pos[i]));
+      return Math.abs(a) < 0.05 * l || Math.abs(c) < 0.05 * l ? 0 : Math.sign(a) * Math.sign(c);
     };
     const was = sense(before), now = sense(after);
     if (!now || was === now) continue;
@@ -462,12 +525,16 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots:
     const other = sideOf(j, i);
     const [pivot, move] = side.length <= other.length ? [i, side] : [j, other];
     const p0 = after[pivot], axis = sub(after[pivot === i ? j : i], p0);
-    const k = 1 / (axis.x * axis.x + axis.y * axis.y);
+    // (across the bond's direction, not divided by its squared length, which runs out of range on
+    // a structure drawn very small or very large)
+    const l = Math.hypot(axis.x, axis.y);
+    if (!(l > 0) || !Number.isFinite(l)) continue;
+    const u = { x: axis.x / l, y: axis.y / l };
     for (const a of move) {
       if (a === i || a === j) continue;
       const d = sub(after[a], p0);
-      const t = (d.x * axis.x + d.y * axis.y) * k;
-      after[a] = add(p0, sub(mul(axis, 2 * t), d));
+      const t = d.x * u.x + d.y * u.y;
+      after[a] = add(p0, sub(mul(u, 2 * t), d));
     }
   }
   // stereocentres: the handedness the wedges give, before and after
@@ -1081,6 +1148,11 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
   // chain that curls round take tens of seconds: this is asked for every way of moving a branch).
   // What is found is put in the order the pairs come in the lists, and added up in that order,
   // so the result is the same as looking at every pair.
+  // (where the squares can't be numbered, coordinates too large, every pair is looked at instead,
+  // up to 600 atoms, as many as untangle works on; a larger drawing that far out is left unscored,
+  // checked before the bonds' pairs as well as the atoms')
+  const indexable = reach > 0 && ids.every((id) => { const p = pos.get(id)!; return Math.abs(p.x / reach) < Number.MAX_SAFE_INTEGER && Math.abs(p.y / reach) < Number.MAX_SAFE_INTEGER; });
+  if (!indexable && ids.length > 600) return { score: 0, pairs: [] };
   const found: { i: number; j: number; add: number; pair: [number, number] }[] = [];
   // a substituent's bond crossing another bond counts as badly as two atoms on top of each other
   if (ringBonds) {
@@ -1092,48 +1164,57 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
     for (const [a, b] of edges) { const p = pos.get(a)!, q = pos.get(b)!; size = Math.max(size, Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
     const span = edges.map(([a, b]) => cellSpan(pos.get(a)!, pos.get(b)!, size));
     const cells = new Map<string, number[]>();
+    let grid = true;
     for (const [i, bounds] of span.entries()) {
-      const ok = visitCells(bounds, (k) => {
+      grid = visitCells(bounds, (k) => {
         const l = cells.get(k);
         if (l) l.push(i); else cells.set(k, [i]);
       });
-      if (!ok) return { score: 0, pairs: [] };
+      if (!grid) break;
     }
-    for (const [k, list] of cells) {
+    const tryPair = (i: number, j: number) => {
+      const [a, b] = edges[i], [c, d] = edges[j];
+      if (a === c || a === d || b === c || b === d) return;
+      if (ringBonds.has(key(a, b)) && ringBonds.has(key(c, d))) return;
+      if (segmentsCross(pos.get(a)!, pos.get(b)!, pos.get(c)!, pos.get(d)!)) found.push({ i, j, add: L, pair: ringBonds.has(key(a, b)) ? [c, a] : [a, c] });
+    };
+    // (where the grid can't hold the drawing, coordinates too large to number its squares, every
+    // pair is looked at, rather than counting no crossings at all)
+    if (!grid) {
+      if (ids.length > 600) return { score: 0, pairs: [] };
+      for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) tryPair(i, j);
+    } else for (const [k, list] of cells) {
       if (list.length < 2) continue;
       const [cx, cy] = k.split(',').map(Number);
       for (let u = 0; u < list.length; u++) for (let w = u + 1; w < list.length; w++) {
         const i = Math.min(list[u], list[w]), j = Math.max(list[u], list[w]);
         // (each pair once: in the first square both cover)
         if (Math.max(span[i][0], span[j][0]) !== cx || Math.max(span[i][1], span[j][1]) !== cy) continue;
-        const [a, b] = edges[i], [c, d] = edges[j];
-        if (a === c || a === d || b === c || b === d) continue;
-        if (ringBonds.has(key(a, b)) && ringBonds.has(key(c, d))) continue;
-        if (segmentsCross(pos.get(a)!, pos.get(b)!, pos.get(c)!, pos.get(d)!)) found.push({ i, j, add: L, pair: ringBonds.has(key(a, b)) ? [c, a] : [a, c] });
+        tryPair(i, j);
       }
     }
   }
   const crossings = found.length;
   const where = new Map<string, number[]>();
   const cellOf = (p: Vec) => [Math.floor(p.x / reach), Math.floor(p.y / reach)];
-  ids.forEach((id, i) => {
+  const tryAtoms = (i: number, j: number) => {
+    const p = pos.get(ids[i])!, q = pos.get(ids[j])!;
+    if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) return;
+    const near = labelled[ids[i]] && labelled[ids[j]] ? reach : L * 0.8;
+    const d = dist(p, q);
+    if (d < near && !g.nbr[ids[i]].includes(ids[j])) found.push({ i, j, add: near - d, pair: [ids[i], ids[j]] });
+  };
+  if (!indexable) for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) tryAtoms(i, j);
+  else ids.forEach((id, i) => {
     const [x, y] = cellOf(pos.get(id)!);
     const k = x + ',' + y;
     const l = where.get(k);
     if (l) l.push(i); else where.set(k, [i]);
   });
-  for (let i = 0; i < ids.length; i++) {
-    const p = pos.get(ids[i])!;
-    const [x, y] = cellOf(p);
+  if (indexable) for (let i = 0; i < ids.length; i++) {
+    const [x, y] = cellOf(pos.get(ids[i])!);
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      for (const j of where.get(x + dx + ',' + (y + dy)) ?? []) {
-        if (j <= i) continue;
-        const q = pos.get(ids[j])!;
-        if (Math.abs(p.x - q.x) >= reach || Math.abs(p.y - q.y) >= reach) continue;
-        const near = labelled[ids[i]] && labelled[ids[j]] ? reach : L * 0.8;
-        const d = dist(p, q);
-        if (d < near && !g.nbr[ids[i]].includes(ids[j])) found.push({ i, j, add: near - d, pair: [ids[i], ids[j]] });
-      }
+      for (const j of where.get(x + dx + ',' + (y + dy)) ?? []) if (j > i) tryAtoms(i, j);
     }
   }
   const order = (x: { i: number; j: number }, y: { i: number; j: number }) => x.i - y.i || x.j - y.j;

@@ -263,6 +263,28 @@ export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number)
   return out;
 }
 
+/**
+ * Short captions an arrow elsewhere in the drawing holds or reads as its text (stored in its step,
+ * or read above or below it), by reference. Convert to Smart Scheme leaves these with their arrow
+ * rather than taking them as a structure's number.
+ */
+export function arrowTextRefs(items: Item[], doc: Doc, bond: number): Set<string> {
+  const stored = new Set<string>(), read = new Set<string>();
+  for (const r of doc.arrows.values()) {
+    if (r.step) {
+      for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
+        for (const ref of refs) stored.add(ref);
+      }
+    }
+    if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
+    const { above, below } = rolesOf(r, items, bond);
+    for (const ref of [...above, ...below]) read.add(ref);
+  }
+  // (an ID label tied to a structure stays its label, whatever an arrow reads it as)
+  for (const it of items) if (it.caption !== undefined && doc.captions.get(it.caption)?.attach?.role === 'label') read.delete(it.ref);
+  return new Set([...stored, ...read]);
+}
+
 /** Point at (t, s) in a frame. */
 const at = (f: Frame, t: number, s: number): Vec => add(f.tail, add(mul(f.u, t), mul(f.n, s)));
 

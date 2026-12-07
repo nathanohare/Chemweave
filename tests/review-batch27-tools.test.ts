@@ -445,7 +445,7 @@ describe('F1051 to F1053: Subtotal', () => {
     for (const l of d.querySelectorAll('fieldset label')) if (l.textContent === 'Yield') l.querySelector('input')!.checked = true;
     state.cur = 1;
     await submit(d);
-    expect(d.querySelector('.tool-error')!.textContent).toContain('Go back to Sheet1');
+    expect(d.querySelector('.tool-error')!.textContent).toContain('Switch back to Sheet1');
     expect(wb.sheets[1].lastRow).toBe(-1);
     expect(wb.canUndo()).toBe(true); // (only the typing of the data above)
     expect(wb.undoLabel).not.toBe('Subtotal');
@@ -535,7 +535,7 @@ describe('F246 and F1023: Compound cards are written back to the cells they were
     expect(s.values.get(0)).toBe('Aspirin ');
     await ui.convert(false);
     expect(s.cell(0, 0)?.compound?.cid).toBe(2244);
-    expect(String(flash.mock.calls.at(-1)?.[0])).toContain('Made 1 compound.');
+    expect(String(flash.mock.calls.at(-1)?.[0])).toContain('Converted 1 compound.');
   });
 
   it('F246: says so, rather than "Made 1 compound", when the cell changed meanwhile', async () => {

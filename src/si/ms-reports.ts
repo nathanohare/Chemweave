@@ -36,6 +36,8 @@ const MAX_PEAKS_PER_SCAN = 3000;
 const MAX_PEAKS = 50000;
 export const MAX_FILE_BYTES = 400 * 1024 * 1024;
 const MAX_ARRAY_BYTES = 256 * 1024 * 1024;
+/** The most all of one file's packed data arrays may unpack to together (each is also at most MAX_ARRAY_BYTES). */
+export const MAX_UNPACKED_BYTES = 4 * 1024 * 1024 * 1024;
 /** A sheet's XML (or the shared strings) unpacked, at most (a damaged or "zip bomb" workbook is not unpacked). */
 const XLSX_MAX_PART_BYTES = 200 * 1024 * 1024;
 /** All the sheets and the shared strings unpacked together, at most (as for an Office file: src/io/ooxml.ts). */
@@ -411,20 +413,30 @@ function base64Bytes(text: string): Uint8Array {
   return out;
 }
 
-/** zlib-unpacked data, at most MAX_ARRAY_BYTES: unpacking stops as soon as it would be larger (ReportReadError). */
-export function inflate(raw: Uint8Array, most = MAX_ARRAY_BYTES): Uint8Array {
+/** What is left of one file's unpacking budget (MAX_UNPACKED_BYTES), shared by its arrays. */
+export interface UnpackBudget { left: number }
+
+/**
+ * zlib-unpacked data, at most MAX_ARRAY_BYTES, and no more than what is left of the file's
+ * `budget` (taken from it): unpacking stops as soon as it would be larger (ReportReadError).
+ */
+export function inflate(raw: Uint8Array, most = MAX_ARRAY_BYTES, budget?: UnpackBudget): Uint8Array {
   const body = raw.subarray(2); // (zlib: a 2-byte header before the deflate data)
   const chunks: Uint8Array[] = [];
   let total = 0;
+  const cap = budget ? Math.min(most, budget.left) : most;
   const inf = new Inflate((chunk) => {
     total += chunk.length;
-    if (total > most) throw new ReportReadError('A data array in this file is too large to read here.');
+    if (total > cap) {
+      throw new ReportReadError(total > most ? 'A data array in this file is too large to read here.' : "This file's data arrays are too large to read here together. Export the spectrum you need on its own, or a peak list, and add that.");
+    }
     chunks.push(chunk);
   });
   // (in small pieces, so that a piece that unpacks to far too much is stopped early)
   const STEP = 64 * 1024;
   if (!body.length) inf.push(body, true);
   for (let i = 0; i < body.length; i += STEP) inf.push(body.subarray(i, i + STEP), i + STEP >= body.length);
+  if (budget) budget.left -= total;
   if (chunks.length === 1) return chunks[0];
   const out = new Uint8Array(total);
   let at = 0;
@@ -471,6 +483,8 @@ export function readMzml(text: string): ReportData {
   // (parameters kept once in a group at the top and named by the spectra and arrays that have them: MSConvert and others write the usual ones so)
   const groups = new Map<string, string>();
   for (const g of elements(text, 'referenceableParamGroup')) { const id = attr(g.attrs, 'id'); if (id) groups.set(id, g.inner); }
+  // (every array of the file unpacks out of one budget: a file of many arrays can't each take the most)
+  const budget: UnpackBudget = { left: MAX_UNPACKED_BYTES };
   const withGroups = (part: string): string => part + [...part.matchAll(/<(?:[\w.-]+:)?referenceableParamGroupRef\s[^>]*?\bref\s*=\s*["']([^"']+)["']/g)].map((m) => groups.get(m[1]) ?? '').join('');
   for (const sp of elements(text, 'spectrum')) {
     const listAt = sp.inner.search(/<(?:[\w.-]+:)?binaryDataArrayList/);
@@ -490,7 +504,7 @@ export function readMzml(text: string): ReportData {
       if (NUMPRESS.some((a) => accs.has(a))) throw new ReportReadError("This mzML file is compressed with MS-Numpress, which Chemweave can't read. Convert it again with MSConvert with Numpress switched off.");
       const bin = /<(?:[\w.-]+:)?binary(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?binary>/.exec(bda.inner);
       let raw = base64Bytes(bin ? bin[1] : '');
-      if (accs.has(MZML.zlib) && raw.length) raw = inflate(raw);
+      if (accs.has(MZML.zlib) && raw.length) raw = inflate(raw, MAX_ARRAY_BYTES, budget);
       const values = floats(raw, accs.has(MZML.f32) ? 4 : 8, true);
       if (accs.has(MZML.mz)) arrays.mz = values; else if (accs.has(MZML.inten)) arrays.i = values;
     }
@@ -514,6 +528,7 @@ export function readMzxml(text: string): ReportData {
   const re = /<(?:[\w.-]+:)?scan(\s[^>]*)?>|<(?:[\w.-]+:)?peaks(?:\s[^>]*?)?\/>|<(?:[\w.-]+:)?peaks(\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?peaks>/g;
   let scan = '';
   let m: RegExpExecArray | null;
+  const budget: UnpackBudget = { left: MAX_UNPACKED_BYTES };
   while ((m = re.exec(text))) {
     if (m[3] === undefined && /^<(?:[\w.-]+:)?peaks/.test(m[0])) { levels++; continue; }   // (a scan with no peaks)
     if (m[3] === undefined) { scan = m[1] ?? ''; continue; }
@@ -522,7 +537,7 @@ export function readMzxml(text: string): ReportData {
     levels++;
     if (level !== 1) continue;
     let raw = base64Bytes(m[3]);
-    if ((attr(pAttrs, 'compressionType') || 'none').toLowerCase() === 'zlib' && raw.length) raw = inflate(raw);
+    if ((attr(pAttrs, 'compressionType') || 'none').toLowerCase() === 'zlib' && raw.length) raw = inflate(raw, MAX_ARRAY_BYTES, budget);
     const precision = attr(pAttrs, 'precision') ?? '32';
     const order = (attr(pAttrs, 'byteOrder') || 'network').toLowerCase();
     const values = floats(raw, precision === '64' ? 8 : 4, !(order === 'network' || order === 'big'));

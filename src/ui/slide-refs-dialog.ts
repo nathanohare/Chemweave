@@ -103,7 +103,7 @@ export function editSlideRefs(input: SlideRefsInput): Promise<SlideRefsResult | 
     });
 
     const preview = el('div', 'slide-refs-preview');
-    preview.setAttribute('aria-label', 'How the lines look');
+    preview.setAttribute('aria-label', 'Reference lines preview');
     const showPreview = () => {
       const refs = new Map(input.refs().map((r) => [r.id, r]));
       const l = look();
@@ -140,7 +140,7 @@ export function editSlideRefs(input: SlideRefsInput): Promise<SlideRefsResult | 
         l.append(box, text);
         return l;
       }));
-      if (!refs.length) list.append(el('p', 'muted', 'This presentation has no references yet. Add them with Manage References (by DOI, by hand, from a BibTeX or RIS file, or copied from another open file).'));
+      if (!refs.length) list.append(el('p', 'muted', 'This presentation has no references yet. Add them with Manage References (by DOI, manually, from a BibTeX or RIS file, or copied from another open file).'));
       showPreview();
     };
 

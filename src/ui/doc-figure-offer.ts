@@ -189,7 +189,7 @@ export class FigureOffer {
     this.proposals = proposeFigures(f);
     this.paint();
     const n = this.proposals.length;
-    this.show(`${n === 1 ? 'One figure' : `${n} figures`}, as shown. Drag a figure's edges or corners to change its area; click its label to leave it out or restore it.`, [
+    this.show(`${n === 1 ? 'One figure' : `${n} figures`}, as shown. Drag a figure's edges or corners to resize it; click its label to exclude or include it.`, [
       ['Convert to Figures', () => void this.accept(), true],
       ['Cancel', () => this.close(), false],
     ]);

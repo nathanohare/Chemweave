@@ -8,6 +8,9 @@ import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/pi
 import type { Json } from '../si/project';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
+import { SiRichBox } from './si-rich';
+import { CAPTION_KEY } from '../si/object-captions';
+import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
 
 export interface SiFigureHost extends SiPictureHost {
@@ -15,6 +18,17 @@ export interface SiFigureHost extends SiPictureHost {
   chosen(f: SiFigureEditor): void;
   /** Take the figure out of the text (its picture stays in images/). */
   remove(f: SiFigureEditor): Promise<void>;
+  /** How a mention shows, and what can be mentioned, in the Caption box. */
+  label?(ref: string): string;
+  mentionable?(): { id: string; label: string; text: string }[];
+  /** The caption the figure keeps (object-captions.ts); without it, its caption is its line in the text (an older project's, not yet moved). */
+  caption?(id: string): string;
+  /** Its caption was typed. */
+  captionChanged?(id: string, caption: string): void;
+  /** Show where the figure is in the text (Go To Text). */
+  goToText?(id: string): void;
+  /** The caption's source in the compiled SI (source-map.ts), linking the Caption box to the Live Preview. */
+  captionSrc?(id: string): string;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -29,6 +43,7 @@ export class SiFigureEditor {
   private pic = el('div', 'si-fig-pic');
   private title = el('span');
   private labelBox = el('input', 'si-label-input');
+  private captionBox: SiRichBox | null = null;
   private urls: string[] = [];
   private pics: SiPictures;
 
@@ -40,17 +55,34 @@ export class SiFigureEditor {
     const h = el('h3', 'si-sub');
     h.append(this.title);
     this.title.textContent = title;
-    addInfo(h, 'The figure as it prints, about its printed size; its caption is the line under it in the text. Double-click it to draw it again; click it for the Figure tab on the ribbon to change the picture or set its width.');
+    addInfo(h, `The figure as it prints, about its printed size${host.caption ? '' : '; its caption is the line under it in the text'}. Double-click it to draw it again; click it for the Figure tab on the ribbon to change the picture or set its width.`);
+    if (host.goToText) h.append(goToTextButton('figure', () => host.goToText!(id)));
     const lab = el('label', 'si-part');
     this.labelBox.placeholder = 'Automatic';
     this.labelBox.addEventListener('change', () => void this.save({ label: this.labelBox.value.trim() }));
     lab.append('Label', this.labelBox);
     lab.title = 'The figure’s label, typed over the automatic one (Figure S1, S2…)';
-    this.el.append(h, this.pic, lab);
+    const row = el('div', 'si-objrow');
+    row.append(lab);
+    if (host.caption && host.captionChanged) {
+      const changed = host.captionChanged;
+      this.captionBox = new SiRichBox(host.caption(id), {
+        label: (ref) => host.label?.(ref) ?? ref,
+        mentionable: () => host.mentionable?.() ?? [],
+        changed: (v) => {
+          if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
+          changed(id, v);
+          void this.save({ [CAPTION_KEY]: v });
+        },
+      }, false, 'Caption of the figure');
+      if (host.captionSrc) this.captionBox.el.dataset.src = host.captionSrc(id);
+      row.append(captionPart(this.captionBox, 'figure'));
+    }
+    this.el.append(h, this.pic, row);
     this.el.addEventListener('focusin', () => this.host.chosen(this));
     this.el.addEventListener('mousedown', () => this.host.chosen(this));
     // (not a double-click on the Label box, to select a word in it, or on the heading's buttons)
-    this.el.addEventListener('dblclick', (e) => { if (!(e.target as Element | null)?.closest?.('input, label, button, textarea, select, .info-icon, .info-pop')) void this.command('draw-structure'); });
+    this.el.addEventListener('dblclick', (e) => { if (!(e.target as Element | null)?.closest?.('input, label, button, textarea, select, .si-rich, .info-icon, .info-pop')) void this.command('draw-structure'); });
     this.paint();
   }
 
@@ -78,6 +110,7 @@ export class SiFigureEditor {
 
   /** Done when every save of this figure so far has been written. */
   settled(): Promise<void> {
+    this.captionBox?.commit();
     // (a label typed and not left yet)
     if (!this.gone && this.labelBox.value.trim() !== String(this.entry.label ?? '')) void this.save({ label: this.labelBox.value.trim() });
     return this.pending;
@@ -96,6 +129,9 @@ export class SiFigureEditor {
   private gone = false;
 
   focus(): void { scrollToItem(this.el); this.el.focus(); }
+
+  /** Mentions in the caption show their compounds' IDs (and labels) as they are now. */
+  relabel(): void { this.captionBox?.relabel(); }
 
   /** Its picture changed outside the editor (Crop, Rotate): painted again. */
   refresh(): void { this.paint(); }
@@ -120,11 +156,14 @@ export class SiFigureEditor {
     const s = this.host.section;
     const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
     const e = { ...this.entry };
-    for (const [k, v] of Object.entries(change)) { if (v === undefined || v === '' || v === 0) delete e[k]; else e[k] = v; }
+    // (an emptied caption stays, as an empty one: the figure has no caption, not an older one's on its line)
+    for (const [k, v] of Object.entries(change)) { if (v === undefined || ((v === '' || v === 0) && k !== CAPTION_KEY)) delete e[k]; else e[k] = v; }
     // (a picture's file is kept even when emptied: the figure needs one)
     if (!e.file && typeof this.entry.file === 'string') e.file = this.entry.file;
     figs[this.id] = e;
     try { await this.host.project.saveSection(s); } catch (err) { this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`); }
+    // (a caption typed: the picture is not drawn again)
+    if (Object.keys(change).every((k) => k === CAPTION_KEY)) return;
     this.paint();
     this.host.chosen(this);
   }

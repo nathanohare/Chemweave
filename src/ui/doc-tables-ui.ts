@@ -41,11 +41,11 @@ export interface DocTablesHost {
 
 /** The look choices for a table (other than the style), in the order Word lists them. */
 export const LOOK_OPTIONS: [keyof TableLook, string, string][] = [
-  ['header', 'Header Row', 'The heading rows look different (and repeat on each page)'],
-  ['total', 'Total Row', 'The last row looks different, as a total'],
+  ['header', 'Header Row', 'Apply distinct header formatting (and repeat on each page)'],
+  ['total', 'Total Row', 'Apply distinct summary formatting to the last row'],
   ['bandRows', 'Banded Rows', 'Every other row shaded, to read across easily'],
-  ['firstCol', 'First Column', 'The first column looks different'],
-  ['lastCol', 'Last Column', 'The last column looks different'],
+  ['firstCol', 'First Column', 'Apply distinct formatting to the first column'],
+  ['lastCol', 'Last Column', 'Apply distinct formatting to the last column'],
   ['bandCols', 'Banded Columns', 'Every other column shaded'],
 ];
 
@@ -193,7 +193,7 @@ export class DocTablesUI {
         { name: 'cleft', label: 'This cell: left', value: len(mine.left), unit },
         { name: 'cright', label: 'This cell: right', value: len(mine.right), unit },
       ] : []),
-    ], { ok: 'OK', note: `Room between each cell's edge and its text, for every cell of the table (Word's default cell margins). Any unit can be typed (${unit === 'cm' ? '0.2 cm' : '0.1 in'}, 2 mm, 4 pt).` });
+    ], { ok: 'Apply', note: `Room between each cell's edge and its text, for every cell of the table (Word's default cell margins). Any unit can be typed (${unit === 'cm' ? '0.2 cm' : '0.1 in'}, 2 mm, 4 pt).` });
     this.host.focus();
     if (!got) return;
     const t = this.host.target();

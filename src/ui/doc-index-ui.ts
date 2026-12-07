@@ -143,7 +143,7 @@ export class DocIndexUI {
         o.type === 'drop'
           ? { name: 'value', label: 'Choose', value: o.value ?? o.items?.[0] ?? '', options: (o.items ?? []).map((x) => ({ value: x, label: x })) }
           : { name: 'value', label: 'Entry', value: o.value ?? '' },
-      ], { ok: 'OK', ...(o.help ? { note: o.help } : {}) });
+      ], { ok: 'Apply', ...(o.help ? { note: o.help } : {}) });
       this.host.focus();
       if (!got || this.host.file() !== f) return;
       next = { ...o, value: got.value || undefined };
@@ -272,7 +272,7 @@ export class DocIndexUI {
   async insertIndex(): Promise<void> {
     const f = this.host.file();
     if (!f) return;
-    if (f.box) { this.host.flash('An index goes in the document\'s own text. Click outside the text box or table first.'); return; }
+    if (f.box) { this.host.flash('An index must be placed in the main document text. Click outside the text box or table first.'); return; }
     const o = await this.askIndex({ kind: 'index', cols: 2 }, 'Insert');
     this.host.focus();
     if (!o || this.host.file() !== f) return;
@@ -360,7 +360,7 @@ export class DocIndexUI {
     const known = authorities(f.t);
     const same = known.find((a) => a.short.toLowerCase() === text.toLowerCase() || a.long.toLowerCase() === text.toLowerCase());
     const got = await ask('Mark Citation', [
-      { name: 'long', label: 'Long citation (as listed)', value: same?.long ?? text, placeholder: 'Brown v. Board of Education, 347 U.S. 483 (1954)' },
+      { name: 'long', label: 'Long citation (as listed)', value: same?.long ?? text, placeholder: 'Smith v. Jones, 100 U.S. 200 (2020)' },
       { name: 'short', label: 'Short citation', value: same?.short ?? text, suggestions: known.map((a) => a.short), help: 'Later mentions are marked by it' },
       { name: 'cat', label: 'Category', value: String(same?.cat ?? 1), options: TOA_CATEGORIES.map((c, i) => ({ value: String(i + 1), label: c })) },
       { name: 'all', label: 'Mark All: every paragraph where the short citation appears', type: 'checkbox', value: 'false' },
@@ -395,7 +395,7 @@ export class DocIndexUI {
   async insertToa(): Promise<void> {
     const f = this.host.file();
     if (!f) return;
-    if (f.box) { this.host.flash('A table of authorities goes in the document\'s own text. Click outside the text box or table first.'); return; }
+    if (f.box) { this.host.flash('A table of authorities must be placed in the main document text. Click outside the text box or table first.'); return; }
     const o = await this.askToa({ kind: 'toa', cat: 0 }, 'Insert');
     this.host.focus();
     if (!o || this.host.file() !== f) return;

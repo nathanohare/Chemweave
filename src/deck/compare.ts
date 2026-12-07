@@ -454,9 +454,9 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     arrowMoved = ar.moved; arrowResized = ar.resized;
   }
   const moved = t.moved + s.moved + sh.moved + arrowMoved;
-  if (moved) out.push(`Moved: ${moved} thing${moved > 1 ? 's' : ''}`);
+  if (moved) out.push(`Moved: ${moved} object${moved > 1 ? 's' : ''}`);
   const resized = sh.resized + arrowResized;
-  if (resized) out.push(`Resized: ${resized} thing${resized > 1 ? 's' : ''}`);
+  if (resized) out.push(`Resized: ${resized} object${resized > 1 ? 's' : ''}`);
   if (a.notes.trim() !== b.notes.trim()) out.push('Speaker notes changed');
   if (a.show && b.show) {
     const trans = (x?: Transition) => JSON.stringify(x && x.kind !== 'none' ? x : null);

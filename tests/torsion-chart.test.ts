@@ -172,6 +172,23 @@ describe('the chart as a textbook draws it', () => {
     back.edit('Drag', () => back.updateArrow(a2.id, { tail: { x: a2.tail.x + 20, y: a2.tail.y }, head: { x: a2.head.x + 20, y: a2.head.y } }));
     expect(Object.values(back.shapes.get(s2.id)!.torsion!.shifts ?? {})).toEqual([-30]);
   });
+
+  it('scales the chart plot and axes when its outer frame is resized by a corner handle', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    doc.beforeCommit = (before) => refitTorsion(doc, m, before);
+    let id = 0;
+    doc.edit('Chart', () => { id = putTorsion(doc, m, { ...butane, sawhorse: false }, { x: 100, y: 200 }); });
+    const s0 = doc.shapes.get(id)!;
+    const w0 = s0.torsion!.w, h0 = s0.torsion!.h;
+    doc.edit('Resize', () => doc.updateShape(id, { x2: s0.x2 + 90, y2: s0.y2 + 40 }));
+    const s1 = doc.shapes.get(id)!;
+    expect(s1.torsion!.w).toBeCloseTo(w0 + 90, 4);
+    expect(s1.torsion!.h).toBeCloseTo(h0 + 40, 4);
+    // Horizontal axis arrow also grew by 90 pt
+    const xAxis = s1.frame!.arrows.map((aid) => doc.arrows.get(aid)!).find((a) => a.headStyle !== 'none' && Math.abs(a.head.y - a.tail.y) < 0.01)!;
+    expect(xAxis.head.x - xAxis.tail.x).toBeCloseTo(w0 + 90 + doc.style.bondLength, 4);
+  });
 });
 
 describe('the Energy Chart tab', () => {
