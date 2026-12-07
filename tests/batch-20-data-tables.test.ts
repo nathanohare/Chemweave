@@ -213,3 +213,24 @@ describe('data tables using INDIRECT or OFFSET, tried again only when what they 
     expect(typeof s.value(1, 2)).toBe('number');
   });
 });
+
+describe('a data table reading another\'s results through INDIRECT and a plain formula', () => {
+  // B: C3 = OFFSET(B1,0,0)*2+1 = B1*2+1; 1 and 2 tried in B4:B5, so C4:C5 hold 3 and 5.
+  // D1 = SUM(C4:C5)+1 = 9. A: G3 = INDIRECT("D1") = 9, not reading F1, so G4:G5 are 9 and 9.
+  const a = (): DataTable => ({ id: newDataTableId(), ref: { r1: 3, c1: 6, r2: 4, c2: 6 }, colInput: '=$F$1' });
+  for (const readerFirst of [true, false]) {
+    it(`gives the reader the other table's results, made ${readerFirst ? 'first' : 'second'}`, () => {
+      const { wb, s } = book({ B1: '1', C3: '=OFFSET(B1,0,0)*2+1', B4: '1', B5: '2', D1: '=SUM(C4:C5)+1', F1: '1', G3: '=INDIRECT("D1")', F4: '1', F5: '2' });
+      wb.edit('table', () => s.setDataTables(readerFirst ? [a(), first()] : [first(), a()]));
+      expect([s.value(3, 2), s.value(4, 2), s.value(0, 3)]).toEqual([3, 5, 9]);
+      expect([s.value(3, 6), s.value(4, 6)]).toEqual([9, 9]);
+    });
+    it(`gives the reader the other table's results through a formula using INDIRECT, made ${readerFirst ? 'first' : 'second'}`, () => {
+      // as above, with D1 = SUM(INDIRECT("C4:C5"))+1 = 9
+      const { wb, s } = book({ B1: '1', C3: '=OFFSET(B1,0,0)*2+1', B4: '1', B5: '2', D1: '=SUM(INDIRECT("C4:C5"))+1', F1: '1', G3: '=INDIRECT("D1")', F4: '1', F5: '2' });
+      wb.edit('table', () => s.setDataTables(readerFirst ? [a(), first()] : [first(), a()]));
+      expect([s.value(3, 2), s.value(4, 2), s.value(0, 3)]).toEqual([3, 5, 9]);
+      expect([s.value(3, 6), s.value(4, 6)]).toEqual([9, 9]);
+    });
+  }
+});

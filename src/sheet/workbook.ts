@@ -2325,6 +2325,11 @@ interface DataTableOrder {
   late: Uint8Array;
   reads: number[][];
   upstream: (Set<FormulaNode> | undefined)[];
+  /**
+   * The tables whose results the formula in a cell reads (through the graph, or any table when it
+   * uses INDIRECT or OFFSET or is in a loop), for a watched formula that reads that cell.
+   */
+  behind: (s: Sheet, key: number) => readonly number[];
 }
 
 /** How many times late data tables are tried again after the first round, at most (a ring of them can go on changing). */
@@ -3336,7 +3341,7 @@ export class Workbook {
     const tables = this.sheets.flatMap((s) => s.dataTables.map((t) => ({ s, t })));
     if (!tables.length) return;
     const touched = new Set<Sheet>();
-    const { order, late, reads, upstream } = this.dataTableOrder(tables);
+    const { order, late, reads, upstream, behind } = this.dataTableOrder(tables);
     // the tables whose results each late table's formulas read when it was last tried
     const seen: number[][] = tables.map(() => []);
     // when each table was last tried, and when its results last changed
@@ -3364,7 +3369,7 @@ export class Workbook {
       };
       const rowIn = input(t.rowInput), colIn = input(t.colInput);
       const R = t.ref;
-      const watch = late[ti] && upstream[ti] ? { nodes: upstream[ti]!, tables, read: new Set<number>() } : null;
+      const watch = late[ti] && upstream[ti] ? { nodes: upstream[ti]!, tables, behind, read: new Set<number>() } : null;
       const watchBefore = this.tableWatch;
       this.tableWatch = watch;
       try {
@@ -3462,7 +3467,7 @@ export class Workbook {
   private dataTableOrder(tables: { s: Sheet; t: DataTable }[]): DataTableOrder {
     const g = this.graph;
     const count = tables.length;
-    if (count < 2 || !g) return { order: tables.map((_, i) => i), late: new Uint8Array(count), reads: tables.map(() => []), upstream: [] };
+    if (count < 2 || !g) return { order: tables.map((_, i) => i), late: new Uint8Array(count), reads: tables.map(() => []), upstream: [], behind: () => [] };
     const key = tables.map(({ s, t }) => `${g.sheets.indexOf(s)}:${rangeName(t.ref)}:${t.rowInput ?? ''}:${t.colInput ?? ''}`).join('|');
     const had = this.tableOrders.get(g);
     if (had?.key === key) return had;
@@ -3607,7 +3612,37 @@ export class Workbook {
         }
       }
     }
-    const result = { order, late: dynamicTable, reads, upstream };
+    // (worked out only for the cells a watched formula reads)
+    const everyTable = tables.map((_, i) => i);
+    const cellIds = new Map<Sheet, Map<number, number>>();
+    g.nodes.forEach((n, i) => {
+      if (n.link) return;
+      let ids = cellIds.get(n.s);
+      if (!ids) cellIds.set(n.s, (ids = new Map()));
+      ids.set(n.key, i);
+    });
+    const behindNode = new Map<number, readonly number[]>();
+    const behind = (s: Sheet, key: number): readonly number[] => {
+      const i = cellIds.get(s)?.get(key);
+      if (i === undefined) return [];
+      let list = behindNode.get(i);
+      if (list) return list;
+      if (dynamic[i] || g.loop[i]) list = everyTable;
+      else {
+        const found = new Set<number>(), visited = new Set<number>(), stack = [count + i];
+        while (stack.length) {
+          const node = stack.pop()!;
+          if (visited.has(node)) continue;
+          visited.add(node);
+          if (node < count) found.add(node);
+          for (const dep of needs[node]) if (!visited.has(dep)) stack.push(dep);
+        }
+        list = [...found];
+      }
+      behindNode.set(i, list);
+      return list;
+    };
+    const result = { order, late: dynamicTable, reads, upstream, behind };
     this.tableOrders.set(g, { key, ...result });
     return result;
   }
@@ -3686,7 +3721,12 @@ export class Workbook {
    * While a data table using INDIRECT or OFFSET is tried: the formulas it reads, and the data
    * tables whose results those formulas read (noted while one of them is worked out, `watching`).
    */
-  private tableWatch: { nodes: Set<FormulaNode>; tables: { s: Sheet; t: DataTable }[]; read: Set<number> } | null = null;
+  private tableWatch: {
+    nodes: Set<FormulaNode>;
+    tables: { s: Sheet; t: DataTable }[];
+    behind: (s: Sheet, key: number) => readonly number[];
+    read: Set<number>;
+  } | null = null;
   private watching = false;
 
   /** Note which data table's results a watched formula reads. */
@@ -3695,6 +3735,8 @@ export class Workbook {
     if (!w || !s) return;
     const r = rowOf(key), c = colOf(key);
     w.tables.forEach(({ s: ts, t }, j) => { if (ts === s && inRange(t.ref, r, c)) w.read.add(j); });
+    // (a formula outside the formulas watched, such as one INDIRECT points at, that reads results)
+    for (const j of w.behind(s, key)) w.read.add(j);
   }
 
   private evaluateNode(n: FormulaNode): void {
