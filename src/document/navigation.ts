@@ -88,10 +88,8 @@ export function moveHeading(t: DocText, from: number, to: number): { t: DocText;
   const brk = (p: number): TextRun => {
     if (breaks[p]) return breaks[p];
     const b = body(p);
-    const look = b.length ? rt.styleOf(b[b.length - 1]) : {};
     // (the look only: not a figure, tracked change, comment, link or inline content control of the text it follows)
-    const { obj: _o, rev: _r, fmt: _f, cmt: _c, link: _l, cc: _cc, field: _fi, cite: _ci, ...plain } = look;
-    return { ...plain, text: '\n' };
+    return { ...(b.length ? rt.lookOnly(rt.styleOf(b[b.length - 1])) : {}), text: '\n' };
   };
   const order: number[] = [];
   for (let p = 0; p < n; p++) {

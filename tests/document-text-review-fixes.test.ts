@@ -15,7 +15,10 @@ import { fieldOrder } from '../src/document/references';
 import { hfObjectIds, insertInZone } from '../src/document/hf-bodies';
 import { parseFieldInstr } from '../src/document/fields';
 import { layoutMath, mathSvg, parseMath } from '../src/document/math';
-import { checkedOwn } from '../src/document/own-clip';
+import { checkedOwn, ownObject } from '../src/document/own-clip';
+import { sortParagraphs } from '../src/document/sort';
+import { mergeBlock, tableToText } from '../src/document/table-convert';
+import { parseQuickParts, partFromSelection } from '../src/document/quick-parts';
 import { layoutText, placeAt, type TextLayout } from '../src/text/layout';
 import { grammarIssues } from '../src/text/grammar';
 import { TextEditing } from '../src/text/editing';
@@ -28,7 +31,7 @@ import { withFx } from '../src/text/fx';
 import { borderXml } from '../src/io/docx-table-styles';
 import { VectorContext } from '../src/render/vector';
 import * as rt from '../src/richtext';
-import type { ParaStyle, TextRun } from '../src/model';
+import type { ParaStyle, TableCell, TableData, TextRun } from '../src/model';
 
 const measure = (s: string, size: number) => s.length * size * 0.5;
 
@@ -101,6 +104,15 @@ describe('3. right/center/decimal tabs on a wrapped first line', () => {
     expect(bs.x + measure('BBBBBBBB', 10)).toBeCloseTo(120, 4);
     expect(l0.width).toBeLessThanOrEqual(120 + 1e-6);
   });
+  it('keeps the text after a left tab at its stop on a wrapped line', () => {
+    // measure: 5 pt a character. Line 1 is a tab then "CCCCCC" (30 pt); the left stop is at 100, so
+    // the text starts at 100, as a left tab puts it (Word does the same), even past the right edge.
+    const text = 'AAAAAAAAAAAAAAAAAAAAAA \tCCCCCC';
+    const lay = layoutText({ runs: [{ text }], paras: [{ tabs: [{ pos: 100, kind: 'left' }] }], justify: 'left', wrap: 120 }, 10, measure);
+    expect(lay.lines).toHaveLength(2);
+    const cs = lay.lines[1].pieces.find((g) => g.text.startsWith('C'))!;
+    expect(cs.x).toBeCloseTo(100, 4);
+  });
 });
 
 describe('4. grammar fixes with astral (surrogate-pair) letters', () => {
@@ -156,9 +168,11 @@ describe('6. TextEditing.enter with tracked selection spanning a newline', () =>
   it('does not carry a list item on when only the paragraph where the selection starts is in a list', () => {
     const ed = shiftEnter([{ list: 'bullet' }, {}]);
     expect(ed.text).toBe('First\nSec\nond');
-    expect(ed.t.paras[1].soft).toBeUndefined();
+    // (the paragraph the selection ran into is left as it was: no line break or list mark of the new line)
+    expect(ed.t.paras[1]).toEqual({});
     expect(ed.t.paras[2].soft).toBe(true);
     expect(ed.t.paras[2].list).toBeUndefined();
+    expect(ed.t.paras[2].cont).toBeUndefined();
   });
 });
 
@@ -178,7 +192,7 @@ describe('8. moveHeading strips revision, comment and link marks from a synthesi
       ...newDocument(),
       runs: [
         { text: 'H1\n' },
-        { text: 'H2 ', rev: 'del|Researcher|2026-01-01T00:00:00Z', fmt: 'Researcher|2026-01-01T00:00:00Z|{}', cmt: '1', link: 'https://example.org', cc: 'cc1' },
+        { text: 'H2 ', rev: 'del|Researcher|2026-01-01T00:00:00Z', fmt: 'Researcher|2026-01-01T00:00:00Z|{}', cmt: '1', link: 'https://example.org', cc: 'cc1', field: 'slidenum', cite: 'ref1' },
       ],
       paras: [{ style: 'Heading1' }, { style: 'Heading1' }],
     };
@@ -189,9 +203,12 @@ describe('8. moveHeading strips revision, comment and link marks from a synthesi
     expect(nl.cmt).toBeUndefined();
     expect(nl.link).toBeUndefined();
     expect(nl.cc).toBeUndefined();
+    expect(nl.field).toBeUndefined();
+    expect(nl.cite).toBeUndefined();
+    expect(nl.bold).toBeUndefined();
   });
-  it('does not copy a figure, comment or content control onto the tabs added before a header picture', () => {
-    const body = { runs: [{ text: 'Left', cmt: '1', cc: 'cc1' }, { text: '\uFFFC', obj: 5, rev: 'ins|Researcher|2026-01-01T00:00:00Z' }] };
+  it('does not copy a figure or tracked change onto the tabs added after a header picture', () => {
+    const body = { runs: [{ text: 'Left' }, { text: '\uFFFC', obj: 5, rev: 'ins|Researcher|2026-01-01T00:00:00Z' }] };
     const out = insertInZone(body, 2, { text: '\uFFFC', obj: 6 });
     const tabs = out.runs.find((r) => r.text.includes('\t'))!;
     expect(tabs.text).toBe('\t\t');
@@ -199,6 +216,37 @@ describe('8. moveHeading strips revision, comment and link marks from a synthesi
     expect(tabs.rev).toBeUndefined();
     expect(out.runs.filter((r) => r.obj === 5)).toHaveLength(1);
     expect(out.runs.filter((r) => r.obj === 6)).toHaveLength(1);
+  });
+  it('does not copy a comment, link, content control, field or citation onto the tabs added after header text', () => {
+    // (the tabs take the look of the text they follow, here bold: only its look)
+    const body = { runs: [{ text: 'Left', bold: true, cmt: '1', link: 'https://example.org', cc: 'cc1', field: 'slidenum', cite: 'ref1' }] };
+    const out = insertInZone(body, 2, { text: '\uFFFC', obj: 6 });
+    const tabs = out.runs.find((r) => r.text.includes('\t'))!;
+    expect(tabs).toEqual({ text: '\t\t', bold: true });
+  });
+  it('does not copy marks onto the break Sort adds after the last paragraph, or the separators of Convert Table to Text and Merge Cells', () => {
+    const marks = { bold: true, cmt: '1', link: 'https://example.org', cc: 'cc1', field: 'slidenum', cite: 'ref1', rev: 'ins|Researcher|2026-01-01T00:00:00Z' } as const;
+    // Sort: "b" then "a" (the last paragraph, with no break of its own), sorted A to Z
+    const sorted = sortParagraphs({ ...newDocument(), runs: [{ text: 'b\n' }, { text: 'a', ...marks }], paras: [{}, {}] }, 0, 1, { keys: [{ type: 'text' }] });
+    expect(rt.plainText(sorted.runs)).toBe('a\nb');
+    expect(sorted.runs.find((r) => r.text.includes('\n'))).toEqual({ text: '\n', bold: true });
+    // Convert Table to Text with tabs: the tab between the cells
+    const cell = (text: string): TableCell => ({ runs: [{ text, ...marks }] });
+    const table: TableData = { cols: [50, 50], rows: [[cell('x'), cell('y')]], head: 0, lines: 'grid', align: ['left', 'left'] };
+    const doc: DocText = { ...newDocument(), runs: [objectRun(1, {}), { text: '\n' }], paras: [{}, {}], objects: { 1: { kind: 'table', table } } };
+    const text = tableToText(doc, 1, 'tab')!;
+    expect(rt.plainText(text.t.runs)).toBe('x\ty\n');
+    expect(text.t.runs.find((r) => r.text === '\t')).toEqual({ text: '\t', bold: true });
+    // Merge Cells: the break between the two cells' text
+    const merged = mergeBlock(table, { r0: 0, c0: 0, r1: 0, c1: 1 });
+    expect(merged.rows[0][0].runs.find((r) => r.text === '\n')).toEqual({ text: '\n', bold: true });
+  });
+  it('leaves content controls, fields and citations out of a Quick Part, made or read back', () => {
+    const t: DocText = { ...newDocument(), runs: [{ text: 'Example Lab', bold: true, cc: 'cc1', field: 'slidenum', cite: 'ref1' }], paras: [{}] };
+    const part = partFromSelection(t, 0, 11, 'Lab')!;
+    expect(part.runs).toEqual([{ text: 'Example Lab', bold: true }]);
+    const read = parseQuickParts([{ name: 'Lab', runs: [{ text: 'Example Lab', bold: true, cc: 'cc1', field: 'slidenum', cite: 'ref1' }], paras: [] }]);
+    expect(read[0].runs).toEqual([{ text: 'Example Lab', bold: true }]);
   });
 });
 
@@ -222,7 +270,8 @@ describe('9. PDF export fills the shape outline behind shadowed non-rectangular 
 });
 
 describe('10. Raise Charge Digits on organic ions, D/T and plain words', () => {
-  // IUPAC Red Book 2005 (IR-3.4, IR-4.4.2.2): charge follows formula with count of 1 omitted.
+  // IUPAC Red Book 2005, IR-4.3 (Indication of ionic charge): the charge is a right upper index
+  // after the formula, a charge of one written without its 1 (Cu+, Cu2+).
   // Dodecyl cation C12H25+ (PubChem CID 136988) has 25 hydrogens and charge 1+; D2+ is the
   // diatomic deuterium cation; SO4^2- (sulfate) and C2^2- (acetylide) are standard inorganic ions
   // (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997).
@@ -234,8 +283,8 @@ describe('10. Raise Charge Digits on organic ions, D/T and plain words', () => {
     expect(chargeDigitEdits('T2+', () => false)).toEqual([]);
     expect(chargeDigitEdits('Carbon14-', () => false)).toEqual([]);
     expect(chargeNote.text).toBe('');
-    // Buckminsterfullerene's anion C60− (Kroto et al., Nature 1985, 318, 162; IUPAC Red Book 2005,
-    // IR-3.4.3): sixty carbons and a charge of 1−, left as typed with the reason said, as C78+ is
+    // C60− (a fulleride anion): the molecule C60, [60]fullerene (IUPAC Red Book 2005, IR-3.4.3,
+    // Example 12), with a charge of 1− written as IR-4.3 says; left as typed with the reason said, as C78+ is
     expect(chargeDigitEdits('C60-', () => false)).toEqual([]);
     expect(chargeNote.text).toContain('C60-');
     expect(chargeDigitEdits('SO42-', () => false).map((e) => e.start)).toEqual([3, 4]);
@@ -374,6 +423,13 @@ describe('17. clipboard border.color is validated as hex6 and sanitized on DOCX 
   it('rejects non-hex border colors in ownCopy and sanitizes hex6 in borderXml', () => {
     expect(ownCopy({ runs: [{ text: 'a' }], paras: [{ border: { top: { style: 'single', w: 1, color: '" /><w:x/>' } } }] }, 'own')).toBeNull();
     expect(ownCopy({ runs: [{ text: 'a' }], paras: [{ border: { top: { style: 'single', w: 1, color: '#1b7f79' } } }] }, 'own')).not.toBeNull();
+    // (a color with its opacity, #RRGGBBAA, pastes too: Word export takes it, below)
+    expect(ownCopy({ runs: [{ text: 'a' }], paras: [{ border: { top: { style: 'single', w: 1, color: '#1b7f79ff' } } }] }, 'own')).not.toBeNull();
+    const withBorder = (color: string) => ownObject({ kind: 'table', table: { cols: [50], rows: [[{ runs: [{ text: 'x' }], borders: { top: { style: 'single', w: 1, color } } }]], head: 0, lines: 'grid' } });
+    const cellTop = (o: DocObject | null) => (o?.kind === 'table' ? o.table.rows[0][0].borders?.top : undefined);
+    expect(cellTop(withBorder('#1b7f79ff'))).toEqual({ style: 'single', w: 1, color: '#1b7f79ff' });
+    expect(cellTop(withBorder('#1b7f79'))).toEqual({ style: 'single', w: 1, color: '#1b7f79' });
+    expect(cellTop(withBorder('" /><w:x/>'))).toBeUndefined();
     const xml = borderXml('top', { style: 'single', w: 1, color: '" /><x/>' });
     expect(xml).toContain('w:color="000000"');
     expect(xml).not.toContain('<x/>');

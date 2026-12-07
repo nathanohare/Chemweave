@@ -126,7 +126,8 @@ const textbox = obj({
   // (a text box floats: one whose place doesn't read goes at the left of the paragraph it is pasted into)
   float: { make: (v) => rebuild(v, float) ?? { wrap: 'square', x: 0, y: 0 } },
 }, 'kind', 'runs', 'w', 'float');
-const hex6: Spec = { make: (v) => (typeof v === 'string' && /^#?[0-9a-f]{6}$/i.test(v) ? v : undefined) };
+// (#RRGGBB, or #RRGGBBAA with its opacity, as Word export takes it)
+const hex6: Spec = { make: (v) => (typeof v === 'string' && /^#?[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(v) ? v : undefined) };
 const line = obj({ style: oneOf('none', 'single', 'double', 'dotted', 'dashed'), w: num(0, 1000), color: hex6, word: 'str' }, 'style', 'w', 'color');
 const margins = obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }, 'top', 'bottom', 'left', 'right');
 const justify = oneOf('left', 'center', 'right', 'justify');

@@ -52,7 +52,8 @@ const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(l
 const LINK = /^(https?|ftp|mailto|file):/i;
 /** Any other scheme (javascript:, data:...): not a link here. A drive letter (C:\, C:/) is a path. */
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i, DRIVE = /^[a-z]:[\\/]/i;
-const HEX6 = /^#?[0-9a-f]{6}$/i;
+/** A color as #RRGGBB, or #RRGGBBAA with its opacity (as Word export takes it). */
+const HEX6 = /^#?[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
 
 /** Whether a link address is safe to keep (web, mail, file path, or, when allowed, an in-document `#place`). */
 export function allowedLink(link: string, allowAnchor = false): boolean {
