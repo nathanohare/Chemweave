@@ -13,7 +13,8 @@
 //   Eliel and Wilen, Stereochemistry of Organic Compounds (1994), ch. 14.
 // - Formulas: 4-methylanisole (4-MeC6H4OMe) is C8H10O and 4-methyldiphenyl ether
 //   (4-MeC6H4OPh) is C13H12O (CRC Handbook of Chemistry and Physics, 97th ed., physical constants
-//   of organic compounds).
+//   of organic compounds), as are 4,N,N-trimethylaniline (C9H13N) and butyl 4-methylphenyl sulfide
+//   (C11H16S).
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
@@ -59,6 +60,26 @@ describe('repeat groups', () => {
     expect(x.doc.adj.get(pd)!.length).toBe(4);
     const nn = [...x.doc.bonds.values()].filter((b) => x.doc.atoms.get(b.a1)!.z === 7 && x.doc.atoms.get(b.a2)!.z === 7);
     expect(nn).toEqual([]);
+  });
+
+  it('still draws out a bracketed (CH2)n closed through one carbon as a bigger ring, not as rings sharing it', () => {
+    const doc = new Doc();
+    const { c0 } = doc.edit('d', () => {
+      const c0 = doc.addAtom(290, 96);
+      const c1 = doc.addAtom(325, 86), c2 = doc.addAtom(325, 106);
+      doc.addBond(c1.id, c2.id, 1);
+      doc.addBond(c0.id, c1.id, 1);
+      doc.addBond(c0.id, c2.id, 1);
+      const [l, r] = bracketsAround({ x1: 318, y1: 76, x2: 343, y2: 116 }, 'square');
+      doc.addShape(l);
+      doc.addShape({ ...r, repeat: '3' });
+      return { c0: c0.id };
+    });
+    const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
+    // cycloheptane: seven carbons, each bonded to two others
+    expect(x.ids).toHaveLength(7);
+    expect(x.doc.adj.get(c0)!.length).toBe(2);
+    expect(x.ids.every((id) => x.doc.adj.get(id)!.length === 2)).toBe(true);
   });
 });
 
@@ -109,10 +130,25 @@ describe('R-Group Table', () => {
 
   it('fills in a generic group written inside a label (the R of OR, the Ar of OAr)', () => {
     const or = core('OR');
-    expect(rgroup.rGroupsOf(or.doc, or.ids).map((g) => g.label)).toEqual(['R']);
+    expect(rgroup.rGroupsOf(or.doc, or.ids, true).map((g) => g.label)).toEqual(['R']);
     expect(formulaOf(rgroup.substituted(or.doc, or.ids, { R: 'Me' }).molblock)).toBe('C8H10O');
     const oar = core('OAr');
-    expect(rgroup.rGroupsOf(oar.doc, oar.ids).map((g) => g.label)).toEqual(['Ar']);
+    expect(rgroup.rGroupsOf(oar.doc, oar.ids, true).map((g) => g.label)).toEqual(['Ar']);
     expect(formulaOf(rgroup.substituted(oar.doc, oar.ids, { Ar: 'Ph' }).molblock)).toBe('C13H12O');
+  });
+
+  it('counts the R of NR2 twice, and keeps a typed group from reading as an element (S with nBu is not tin)', () => {
+    const nr2 = core('NR2');
+    expect(rgroup.rGroupsOf(nr2.doc, nr2.ids, true).map((g) => g.label)).toEqual(['R']);
+    expect(formulaOf(rgroup.substituted(nr2.doc, nr2.ids, { R: 'Me' }).molblock)).toBe('C9H13N');
+    const sr = core('SR');
+    expect(formulaOf(rgroup.substituted(sr.doc, sr.ids, { R: 'nBu' }).molblock)).toBe('C11H16S');
+  });
+
+  it('leaves labels alone where only a one-letter generic is in a name (LDA), and Expand Generic Structure reads whole labels', () => {
+    const lda = core('LDA');
+    expect(rgroup.rGroupsOf(lda.doc, lda.ids, true)).toEqual([]);
+    const or = core('OR');
+    expect(rgroup.rGroupsOf(or.doc, or.ids)).toEqual([]);
   });
 });

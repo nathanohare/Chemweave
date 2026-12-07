@@ -3935,7 +3935,7 @@ function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefin
     case 'rgroup-table': {
       if (!picked.structure) return 'Select a structure with R groups (R1, R2, X…) first.';
       const r = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited!;
-      return rGroupsOf(doc, [...doc.fragmentOf(r)]).length ? null : 'This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.';
+      return rGroupsOf(doc, [...doc.fragmentOf(r)], true).length ? null : 'This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.';
     }
     case 'expand-generic': {
       if (!picked.structure) return 'Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).';
@@ -17494,7 +17494,7 @@ async function rGroupTable(): Promise<void> {
   const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
   if (root === null || !doc.atoms.has(root)) { flash('Select a structure with R groups (R1, R2, X…) first.'); return; }
   const ids = [...doc.fragmentOf(root)];
-  const groups = rGroupsOf(doc, ids);
+  const groups = rGroupsOf(doc, ids, true);
   if (!groups.length) { flash('This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.'); return; }
   const labels = groups.map((g) => g.label);
   // the compounds as a grid, one row each (G5-10); the rows kept from last time when the R groups match

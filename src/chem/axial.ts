@@ -256,6 +256,13 @@ interface End { atom: number; groups: [number, number] }
  * to it, or (for a biaryl's ring atoms, `viaGroup`) from it to one of its own substituents.
  * An allene's groups may be stereocentres with wedges of their own, so only the end's bonds count there.
  */
+/** A flat ring atom: one with a double bond, or an N with three bonds and no H beside one (pyrrole). */
+function flat(m: Mol, g: number): boolean {
+  if (multiple(m, g)) return true;
+  const a = m.atoms[g];
+  return a.z === 7 && !a.charge && a.h === 0 && m.nbrs[g].length === 3 && m.nbrs[g].some((n) => multiple(m, n.to));
+}
+
 function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
   if (g < 0) return 0;
   const sense = (b: MBond) => (b.stereo === 1 ? 1 : b.stereo === 6 ? -1 : 0);
@@ -263,9 +270,9 @@ function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
     const b = m.bonds[nb.bond];
     if (nb.to === g && b.a === end && sense(b)) return sense(b);
   }
-  // (a wedge further out tilts the end only from a flat (sp2) group, a ring atom next to the axis:
-  // on a tetrahedral atom it is that atom's own stereocentre, and says nothing of the axis)
-  if (!viaGroup || !multiple(m, g)) return 0;
+  // (a wedge further out tilts the end only from a flat group, a ring atom next to the axis (sp2, or
+  // a pyrrole-type N beside one): on a tetrahedral atom it is that atom's own stereocentre)
+  if (!viaGroup || !flat(m, g)) return 0;
   for (const nb of m.nbrs[g]) {
     const b = m.bonds[nb.bond];
     if (nb.to !== end && b.a === g && sense(b)) return sense(b);

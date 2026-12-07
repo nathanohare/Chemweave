@@ -6,6 +6,7 @@
 import { Doc, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul } from '../geom';
+import { isMetal } from './elements';
 
 export interface RepeatGroup {
   /** The labeled bracket and the one facing it (the same shape for a pair drawn as one). */
@@ -234,9 +235,10 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         if (a1 === c.inner) tmp.addBond(from, to, o, display, rest); else tmp.addBond(to, from, o, display, rest);
       };
       const outer = (c: RepeatGroup['crossing'][number]) => { const b = bondOf(c); return b.a1 === c.inner ? b.a2 : b.a1; };
-      if (chain && outer(left0) === outer(right0)) {
-        // (both bonds go to the same atom outside, a chelating ligand's two to its metal: each copy
-        // is bonded to it the same way, not joined to the next copy as a chain)
+      if (chain && outer(left0) === outer(right0) && isMetal(doc.atoms.get(outer(left0))?.z ?? 0)) {
+        // (both bonds go to the same metal outside, a chelating ligand's two: each copy is bonded to
+        // it the same way, not joined to the next copy as a chain. A ring closed through one carbon
+        // with a bracketed (CH2)n is still a chain, a bigger ring)
         for (let k = 1; k < unit.length; k++) for (const c of [left0, right0]) join(c, unit[k].get(c.inner)!, outer(c));
       } else if (chain) {
         // the outside bond at the far end moves to the last unit, and each unit joins the next
