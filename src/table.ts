@@ -464,6 +464,14 @@ function shifted(next: TableData, from: TableData, step: IndexShift): TableData 
 }
 
 /**
+ * Lets go of how table `t` was renumbered, once what follows the cells has followed them (as the change that made `t`
+ * finishes): a later change that keeps the same table, such as Bring to Front or an atom drawn elsewhere, must not take
+ * those old commands for new ones (a row put in and another taken out leave the table its old size, and were played
+ * again over cells that had already moved, taking a structure out with a cell; coordinators #876).
+ */
+export function forgetShifts(t: TableData): void { shifts.delete(t); }
+
+/**
  * Where the cell at `r,c` of table `from` is in table `to` when `to` was made from it by putting in or taking out rows or
  * columns; null when that cell was taken out. The same place when `to` wasn't made that way (or isn't known to be).
  * (`to` is the very table the commands made, which the document keeps as it is; `from` is a copy of the old one, so it
@@ -471,7 +479,8 @@ function shifted(next: TableData, from: TableData, step: IndexShift): TableData 
  */
 export function cellMovedTo(from: TableData, to: TableData, r: number, c: number): { r: number; c: number } | null {
   const steps = shifts.get(to);
-  if (!steps) return { r, c };
+  // (the same table: nothing was renumbered between them)
+  if (!steps || from === to) return { r, c };
   // (the table the commands started from may itself have come from earlier commands: the fewest last steps that make up the difference in size)
   let use: IndexShift[] | null = null;
   for (let k = 1; k <= steps.length && !use; k++) {

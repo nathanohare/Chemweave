@@ -2290,6 +2290,8 @@ const VOLATILE = new RegExp(`\\b(?:${VOLATILE_FUNCTIONS.join('|')})\\s*\\(`, 'i'
 const DYNAMIC_REF = /\b(?:INDIRECT|OFFSET)\s*\(/i;
 /** How many times formulas using INDIRECT or OFFSET are worked out again, to catch up with the cells they turned out to read. */
 const VOLATILE_PASSES = 4;
+/** How many times a trial (whatIf) is worked out when arrays spill into more or fewer cells in it. */
+const TRIAL_SPILL_PASSES = 3;
 
 const GONE = Symbol('gone');
 
@@ -2313,6 +2315,29 @@ function spillState(s: Sheet, key: number): string {
   if (R) return `spills ${R.r2} ${R.c2}`;
   const W = s.spillWanted.get(key);
   return W ? `blocked ${W.r2} ${W.c2}` : '';
+}
+
+/** Two values that show the same (errors of the same kind count as the same). */
+function sameShown(a: Value | undefined, b: Value | undefined): boolean {
+  return a === b || (isError(a) && isError(b) && a.code === b.code);
+}
+
+/** Where a formula's array spills and the values in the cells it spills into (undefined when it doesn't spill). */
+function spilledValues(s: Sheet, key: number): { at: string; values: (Value | undefined)[] } | undefined {
+  const at = spillState(s, key);
+  if (!at) return undefined;
+  const values: (Value | undefined)[] = [];
+  const R = s.spills.get(key);
+  if (R) for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
+    const k = keyOf(r, c);
+    if (k !== key) values.push(s.values.get(k));
+  }
+  return { at, values };
+}
+
+function sameSpill(a: ReturnType<typeof spilledValues>, b: ReturnType<typeof spilledValues>): boolean {
+  if (!a || !b) return a === b;
+  return a.at === b.at && a.values.every((v, i) => sameShown(v, b.values[i]));
 }
 
 /** A formula to work out: a cell's own (which can spill an array), or a property column's in one of its rows. */
@@ -2941,7 +2966,7 @@ export class Workbook {
   }
 
   private recalcOnce(): void {
-    this.identityCache.clear();
+    this.forgetAllIdentities();
     this.forgetRunningSums();
     this.graph = null;
     const sheetIndex = new Map(this.sheets.map((s, i) => [s, i] as const));
@@ -3153,10 +3178,20 @@ export class Workbook {
         const n = g.nodes[i];
         const before = n.s.values.get(n.key);
         const beforeFailure = n.s.chemistryFailures.get(n.key);
+        const spillBefore = spilledValues(n.s, n.key);
+        const spilledBefore = n.s.spills.get(n.key);
         this.evaluateNode(n);
         const after = n.s.values.get(n.key);
-        if (!(before === after || (isError(before) && isError(after) && before.code === after.code))) changed = true;
-        if (beforeFailure !== n.s.chemistryFailures.get(n.key)) changed = true;
+        // an array whose own cell is the same can still have changed in the cells it spills into
+        if (sameShown(before, after) && beforeFailure === n.s.chemistryFailures.get(n.key)
+          && sameSpill(spillBefore, spilledValues(n.s, n.key))) continue;
+        changed = true;
+        // the molecules (DUPLICATE) kept for blocks holding this cell, or the cells it spills into,
+        // may be the old ones. (Running totals are only kept for columns without formulas or arrays,
+        // and an array forgets them when it spills, so they stay.)
+        this.forgetIdentities(n.s, { r1: rowOf(n.key), c1: colOf(n.key), r2: rowOf(n.key), c2: colOf(n.key) });
+        this.forgetIdentities(n.s, spilledBefore);
+        this.forgetIdentities(n.s, n.s.spills.get(n.key));
       }
       if (!changed) break;
     }
@@ -3237,7 +3272,7 @@ export class Workbook {
       for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
     }
     if (todo.size > g.nodes.length / 2) return false;
-    this.identityCache.clear();
+    this.forgetAllIdentities();
     this.forgetRunningSums();
     for (const t of typed) {
       if (t.cell?.input) t.s.values.set(t.key, this.literal(t.cell));
@@ -3278,18 +3313,22 @@ export class Workbook {
     const g0 = this.graph;
     if (!g0 || g0.sheets.length !== this.sheets.length || g0.sheets.some((s, i) => s !== this.sheets[i])) this.recalc();
     const g = this.graph!;
-    const plan = this.trialPlan(g, inputs);
-    const sheets = new Set<Sheet>(inputs.map((i) => i.s));
-    for (const i of plan) sheets.add(g.nodes[i].s);
+    let plan = this.trialPlan(g, inputs);
+    const sheets = new Set<Sheet>();
     const undo: (() => void)[] = [];
-    const moved = this.spillsMoved;
-    for (const s of sheets) {
+    const keep = (s: Sheet) => {
+      if (sheets.has(s)) return;
+      sheets.add(s);
       undo.push(journal(s.values));
       undo.push(journal(s.chemistryFailures));
       const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted);
       undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; });
-    }
-    this.identityCache.clear();
+    };
+    for (const i of inputs) keep(i.s);
+    for (const i of plan) keep(g.nodes[i].s);
+    const moved = this.spillsMoved;
+    const movesBefore = this.spillMoves;
+    this.forgetAllIdentities();
     this.forgetRunningSums();
     try {
       for (const i of inputs) {
@@ -3297,12 +3336,24 @@ export class Workbook {
         if (i.value === null) i.s.values.delete(i.key);
         else i.s.values.set(i.key, i.value);
       }
-      for (const i of plan) this.evaluateNode(g.nodes[i]);
+      // An array that spills into more or fewer cells in the trial changes cells the plan, made from
+      // where arrays spilled before, doesn't know about: the formulas that read those cells (worked
+      // out before the array, or not in the plan) are worked out again, with those that read them.
+      for (let pass = 0; pass < TRIAL_SPILL_PASSES; pass++) {
+        this.spillMoves = [];
+        for (const i of plan) this.evaluateNode(g.nodes[i]);
+        const moves = this.spillMoves;
+        if (!moves.length || pass === TRIAL_SPILL_PASSES - 1) break;
+        plan = this.widenTrialPlan(g, plan, moves, inputs);
+        for (const i of plan) keep(g.nodes[i].s);
+      }
+      this.spillMoves = movesBefore;
       return read();
     } finally {
+      this.spillMoves = movesBefore;
       for (let i = undo.length - 1; i >= 0; i--) undo[i]();
       this.spillsMoved = moved;
-      this.identityCache.clear();
+      this.forgetAllIdentities();
       this.forgetRunningSums();
     }
   }
@@ -3344,6 +3395,37 @@ export class Workbook {
 
   private plans = new WeakMap<Graph, Map<string, number[]>>();
 
+  /** A trial's plan with the formulas that read the cells arrays spilled into or out of, and those that read those. */
+  private widenTrialPlan(g: Graph, plan: number[], moves: { s: Sheet; ranges: (Range | undefined)[] }[], inputs: { s: Sheet; key: number }[]): number[] {
+    const todo = new Set<number>(plan);
+    const start: number[] = [];
+    let all = false;
+    for (const { s, ranges } of moves) {
+      const si = g.sheets.indexOf(s);
+      for (const R of ranges) {
+        if (!R) continue;
+        if (si < 0 || R.c2 > g.bounds[si].lastCol) { all = true; break; }
+        for (let col = R.c1; col <= R.c2; col++) {
+          const list = g.readers.get(si * READER_COLS + col);
+          if (list) for (let j = 0; j < list.length; j += 3) if (list[j] <= R.r2 && R.r1 <= list[j + 1]) start.push(list[j + 2]);
+        }
+      }
+      if (all) break;
+    }
+    if (all) start.push(...g.order);
+    const stack = start.filter((i) => !todo.has(i));
+    // (the readers already in the plan are worked out again in the next pass anyway)
+    while (stack.length) {
+      const i = stack.pop()!;
+      if (todo.has(i) || g.loop[i]) continue;
+      todo.add(i);
+      for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
+    }
+    const inputKeys = new Set(inputs.map((i) => `${i.s.uid}|${i.key}`));
+    return [...todo].filter((i) => !inputKeys.has(`${g.nodes[i].s.uid}|${g.nodes[i].key}`))
+      .sort((a, b) => g.rank[a] - g.rank[b]);
+  }
+
   /**
    * Fill every data table's results: for each result cell, its input values tried in the input
    * cells and its formula's answer read. Each table's results are written, and the formulas that
@@ -3375,7 +3457,7 @@ export class Workbook {
       const last = again?.map((x) => x.s.values.get(x.key) ?? null);
       if (again?.length) {
         for (const x of again) x.s.values.set(x.key, x.v);
-        this.identityCache.clear();
+        this.forgetAllIdentities();
         this.forgetRunningSums();
         this.workOutReaders(again);
         if (this.graph) this.settleVolatile(this.graph, this.graph.dynamic);
@@ -3424,7 +3506,7 @@ export class Workbook {
       }
       if (!results.length) return;
       // (sums of ranges kept from before are of the old results)
-      this.identityCache.clear();
+      this.forgetAllIdentities();
       this.forgetRunningSums();
       this.workOutReaders(results);
       if (this.graph) this.settleVolatile(this.graph, this.graph.dynamic);
@@ -3772,6 +3854,7 @@ export class Workbook {
     host.home = { row: rowOf(n.key), col: colOf(n.key) };
     let v: Value | CellError;
     const had = spillState(s, n.key);
+    const spilled = s.spills.get(n.key);
     if (had) this.unspill(s, n.key);
     const previousChemistryRead = this.chemistryRead;
     this.chemistryRead = null;
@@ -3795,7 +3878,14 @@ export class Workbook {
     this.chemistryRead = previousChemistryRead;
     if (failure) s.chemistryFailures.set(n.key, failure);
     else if (s.chemistryFailures.size) s.chemistryFailures.delete(n.key);
-    if (spillState(s, n.key) !== had) this.spillsMoved = true;
+    if (spillState(s, n.key) !== had) {
+      this.spillsMoved = true;
+      // a DUPLICATE worked out earlier may have kept the molecules of cells the array now covers or left
+      const now = s.spills.get(n.key);
+      this.forgetIdentities(s, spilled);
+      this.forgetIdentities(s, now);
+      this.spillMoves?.push({ s, ranges: [spilled, now] });
+    }
     s.values.set(n.key, v === null ? 0 : v);
   }
 
@@ -3873,7 +3963,33 @@ export class Workbook {
   /** Names being worked out (a name that uses itself is an error, not a hang). */
   private namesBusy = new Set<DefinedName>();
   /** Which molecule each cell of a block holds, kept while the sheets are worked out (DUPLICATE asks once per row). */
-  private identityCache = new Map<string, { rows: (string | CellError | null)[][]; failure?: ChemistryEngineError }>();
+  private identityCache = new Map<string, { s: Sheet; R: Range; rows: (string | CellError | null)[][]; failure?: ChemistryEngineError }>();
+  /** The keys of identityCache by sheet and column, to forget only the blocks holding cells that changed. */
+  private identityCols = new Map<Sheet, Map<number, Set<string>>>();
+  private forgetAllIdentities(): void {
+    this.identityCache.clear();
+    this.identityCols.clear();
+  }
+  /** Forget the molecules kept for the blocks that hold any cell of R. */
+  private forgetIdentities(s: Sheet, R: Range | undefined): void {
+    const cols = R && this.identityCols.get(s);
+    if (!R || !cols) return;
+    const forget = (keys: Set<string>) => {
+      for (const key of keys) {
+        const e = this.identityCache.get(key);
+        if (e && !rangesOverlap(e.R, R)) continue;
+        this.identityCache.delete(key);
+        for (let c = e ? e.R.c1 : 0; e && c <= e.R.c2; c++) cols.get(c)?.delete(key);
+      }
+    };
+    if (R.c2 - R.c1 < cols.size) {
+      for (let c = R.c1; c <= R.c2; c++) { const keys = cols.get(c); if (keys) forget(keys); }
+    } else {
+      for (const [c, keys] of cols) if (c >= R.c1 && c <= R.c2) forget(keys);
+    }
+  }
+  /** While a trial (whatIf) is worked out: the arrays whose spills moved, with where they spilled before and after. */
+  private spillMoves: { s: Sheet; ranges: (Range | undefined)[] }[] | null = null;
   /**
    * Running totals down columns that hold no formulas (so SUM(A$1:An) in every row reads the
    * column once instead of once per row), by sheet, then column and first row. Cleared wherever
@@ -4046,7 +4162,15 @@ export class Workbook {
           }
           out.push(line);
         }
-        this.identityCache.set(key, { rows: out, failure });
+        const R: Range = { r1: r.r1, c1: r.c1, r2, c2 };
+        this.identityCache.set(key, { s, R, rows: out, failure });
+        let cols = this.identityCols.get(s);
+        if (!cols) this.identityCols.set(s, (cols = new Map()));
+        for (let col = r.c1; col <= c2; col++) {
+          let keys = cols.get(col);
+          if (!keys) cols.set(col, (keys = new Set()));
+          keys.add(key);
+        }
         return out;
       },
     };

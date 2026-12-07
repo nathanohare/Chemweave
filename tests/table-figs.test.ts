@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Entity, type TableData } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
-import { emptyTable, layoutTable } from '../src/table';
+import { deleteColumn, deleteRow, emptyTable, insertColumn, insertRow, layoutTable } from '../src/table';
 import { refitTableFigures } from '../src/editor/table-figs';
 import { arialWidth } from '../src/text-metrics';
 
@@ -128,5 +128,80 @@ describe('a structure in a table cell in a file', () => {
     const again = writeCdxml(back);
     expect(again.match(/<fragment/g)?.length).toBe(1);
     expect(readCdxml(again).doc.atoms.size).toBe(2);
+  });
+});
+
+describe('a structure in a table cell after rows were put in and taken out', () => {
+  // Ethane (two carbons, one single bond) in the first cell; a row put in above it, then the third row (empty) taken out:
+  // the table is as tall as it was. A later change that keeps the same table (Bring to Front, an atom added elsewhere)
+  // must not read those two old commands as if they were made again, which took the structure out with a cell.
+  function build(): { doc: Doc; tid: number; ids: number[] } {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const t = emptyTable(3, 2, 10);
+    const lay = layoutOf(t);
+    let tid = 0;
+    doc.edit('build', () => { tid = doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }).id; });
+    const cell = { x: (lay.xs[0] + lay.xs[1]) / 2, y: (lay.ys[0] + lay.ys[1]) / 2 };
+    const ids: number[] = [];
+    change(doc, () => {
+      const a = doc.addAtom(cell.x - L / 2, cell.y, 6).id, b = doc.addAtom(cell.x + L / 2, cell.y, 6).id;
+      doc.addBond(a, b, 1);
+      ids.push(a, b);
+    });
+    expect(doc.shapes.get(tid)!.table!.rows[0][0].fig).toBeDefined();
+    change(doc, () => doc.updateShape(tid, { table: insertRow(doc.shapes.get(tid)!.table!, 0) }));
+    change(doc, () => doc.updateShape(tid, { table: deleteRow(doc.shapes.get(tid)!.table!, 2) }));
+    const tab = doc.shapes.get(tid)!.table!;
+    expect(tab.rows.length).toBe(3);
+    expect(tab.rows[1][0].fig).toBeDefined();
+    expect(ids.every((id) => doc.atoms.has(id))).toBe(true);
+    return { doc, tid, ids };
+  }
+
+  it('keeps the structure when the table is only brought to the front', () => {
+    const { doc, tid, ids } = build();
+    change(doc, () => doc.updateShape(tid, { z: 5 }));
+    expect(ids.every((id) => doc.atoms.has(id))).toBe(true);
+    expect(doc.shapes.get(tid)!.table!.rows[1][0].fig).toBeDefined();
+  });
+
+  it('keeps the structure when an atom is drawn elsewhere on the page', () => {
+    const { doc, ids } = build();
+    change(doc, () => { doc.addAtom(900, 900, 8); });
+    expect(ids.every((id) => doc.atoms.has(id))).toBe(true);
+  });
+
+  it('keeps the structure when the table and the structure are grouped', () => {
+    const { doc, tid, ids } = build();
+    change(doc, () => { doc.updateShape(tid, { grp: 7 }); for (const id of ids) doc.updateAtom(id, { grp: 7 }); });
+    expect(ids.every((id) => doc.atoms.has(id))).toBe(true);
+    expect(doc.shapes.get(tid)!.table!.rows[1][0].fig).toBeDefined();
+  });
+
+  it('keeps the structure after a column was put in and another taken out', () => {
+    // the same with columns: ethane in the first cell of a table three columns wide, a column put in before it and the
+    // third (empty) taken out, then the table brought to the front
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const t = emptyTable(2, 3, 10);
+    const lay = layoutOf(t);
+    let tid = 0;
+    doc.edit('build', () => { tid = doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }).id; });
+    const cell = { x: (lay.xs[0] + lay.xs[1]) / 2, y: (lay.ys[0] + lay.ys[1]) / 2 };
+    const ids: number[] = [];
+    change(doc, () => {
+      const a = doc.addAtom(cell.x - L / 2, cell.y, 6).id, b = doc.addAtom(cell.x + L / 2, cell.y, 6).id;
+      doc.addBond(a, b, 1);
+      ids.push(a, b);
+    });
+    expect(doc.shapes.get(tid)!.table!.rows[0][0].fig).toBeDefined();
+    change(doc, () => doc.updateShape(tid, { table: insertColumn(doc.shapes.get(tid)!.table!, 0) }));
+    change(doc, () => doc.updateShape(tid, { table: deleteColumn(doc.shapes.get(tid)!.table!, 2) }));
+    expect(doc.shapes.get(tid)!.table!.cols.length).toBe(3);
+    expect(doc.shapes.get(tid)!.table!.rows[0][1].fig).toBeDefined();
+    change(doc, () => doc.updateShape(tid, { z: 5 }));
+    expect(ids.every((id) => doc.atoms.has(id))).toBe(true);
+    expect(doc.shapes.get(tid)!.table!.rows[0][1].fig).toBeDefined();
   });
 });
