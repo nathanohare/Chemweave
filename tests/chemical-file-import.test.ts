@@ -127,8 +127,33 @@ describe('abbreviation conflict notes', () => {
     addNicknames({ [name]: pyridineFirst });
     try {
       expect(open(pyridineLast).stats.notes ?? []).toEqual([]);
-      addNicknames({ [name]: pyridineLast });
+      // (the comparison of a pair is cached whichever way round it came, so the other order is
+      // asked with the ring closures numbered 2: a new pair, worked out again)
+      const renumbered = ['C', ...Array<string>(6).fill('[13CH]2=[13CH][13CH]=[13CH][13CH]=[13CH]2'), 'N2=C(F)C=CC=C2'];
+      addNicknames({ [name]: renumbered.join('.') });
       expect(open(pyridineFirst).stats.notes ?? []).toEqual([]);
+    } finally { removeNickname(name); }
+  });
+
+  it('matches a group whose flipped ring comes first in both SMILES', () => {
+    // Synthetic disconnected input built from PubChem's Methane (CID 297), Benzene-13C6 and 2-Fluoropyridine.
+    // The pyridine comes before the six benzene rings in both, with its double bonds drawn the
+    // other way round in the file: the same group, however many rings come after it.
+    const benzenes = Array<string>(6).fill('[13CH]1=[13CH][13CH]=[13CH][13CH]=[13CH]1');
+    addNicknames({ [name]: ['C', 'N1=CC=CC=C1F', ...benzenes].join('.') });
+    try {
+      expect(open(['C', 'N1=C(F)C=CC=C1', ...benzenes].join('.')).stats.notes ?? []).toEqual([]);
+    } finally { removeNickname(name); }
+  });
+
+  it('still notes a group with the same rings bonded differently', () => {
+    // Synthetic input from PubChem's Methane (CID 297), Benzene-13C6, 2-Fluoropyridine (CID 9746)
+    // and 3-Fluoropyridine (CID 67794): the fluorine on C2 or on C3 are different groups.
+    const benzenes = Array<string>(6).fill('[13CH]1=[13CH][13CH]=[13CH][13CH]=[13CH]1');
+    addNicknames({ [name]: ['C', 'N1=CC=CC=C1F', ...benzenes].join('.') });
+    try {
+      expect(open(['C', 'N1=CC(F)=CC=C1', ...benzenes].join('.')).stats.notes ?? [])
+        .toContainEqual(expect.stringContaining('different group'));
     } finally { removeNickname(name); }
   });
 });

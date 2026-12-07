@@ -13,6 +13,7 @@ import { flatStandIn } from './ring-views';
 import { readSpecies } from './species';
 import { chiralPrefs, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { cleanUp } from './cleanup';
+import { maxOf } from '../io/min-max';
 import { molProgramLine } from './molfile-header';
 import { labelHydrogens, ruleHydrogens } from './hydrogen-count';
 
@@ -893,7 +894,7 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
         queue.push(v);
       });
     }
-    right = Math.max(...guess.map((p) => p.x));
+    right = maxOf(guess.map((p) => p.x));
   }
   let pos: { x: number; y: number }[] = guess;
   try {
@@ -929,7 +930,8 @@ function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: n
   for (let i = 0; i < n; i++) if (degree[i] > 1) simple[i] = false;
   const order = [...atoms.keys()].filter((i) => !simple[i]);
   const firstH = order.length;
-  order.push(...[...atoms.keys()].filter((i) => simple[i]));
+  // (one at a time, not spread into push: a structure can have more drawn H than the stack takes arguments)
+  for (let i = 0; i < n; i++) if (simple[i]) order.push(i);
   if (order.every((old, i) => old === i) || firstH === n) return;
   const to = new Array<number>(n);
   order.forEach((old, i) => { to[old] = i; });
