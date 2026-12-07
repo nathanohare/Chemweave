@@ -1,6 +1,6 @@
 // scripts/apply-outside-patch.mjs: which files a patch touches, and which of them its findings don't name.
 import { describe, expect, it } from 'vitest';
-import { outsideScope, touchedFiles } from '../scripts/apply-outside-patch.mjs';
+import { options, outsideScope, patchChanges, touchedFiles, unquote } from '../scripts/apply-outside-patch.mjs';
 
 const PATCH = `diff --git a/src/io/cml.ts b/src/io/cml.ts
 index 1..2 100644
@@ -31,5 +31,36 @@ describe('apply-outside-patch', () => {
     const files = touchedFiles(PATCH);
     expect(outsideScope(files, ['src/io/cml.ts'])).toEqual(['src/chem/labels.ts']);
     expect(outsideScope(files, ['src/io/cml.ts', 'src/chem/'])).toEqual([]);
+  });
+  it('sees both names of a renamed file and paths git quotes', () => {
+    const renamed = 'diff --git a/src/secret.ts b/tests/moved.ts\nsimilarity index 90%\nrename from src/secret.ts\nrename to tests/moved.ts\n';
+    expect(touchedFiles(renamed)).toEqual(['src/secret.ts', 'tests/moved.ts']);
+    expect(outsideScope(patchChanges(renamed), [])).toEqual(['src/secret.ts', 'tests/moved.ts (renamed)']);
+    const quoted = 'diff --git "a/src/caf\\303\\251.ts" "b/src/caf\\303\\251.ts"\n--- "a/src/caf\\303\\251.ts"\n+++ "b/src/caf\\303\\251.ts"\n@@ -1 +1 @@\n-a\n+b\n';
+    expect(touchedFiles(quoted)).toEqual(['src/café.ts']);
+    expect(unquote('"a/x\\ty"')).toBe('a/x\ty');
+    const spaced = 'diff --git a/src/a b.ts b/src/a b.ts\n--- a/src/a b.ts\n+++ b/src/a b.ts\n@@ -1 +1 @@\n-a\n+b\n';
+    expect(touchedFiles(spaced)).toEqual(['src/a b.ts']);
+  });
+  it('lets a patch add test lines but not take test lines out or delete a test', () => {
+    const adds = 'diff --git a/tests/x.test.ts b/tests/x.test.ts\n--- a/tests/x.test.ts\n+++ b/tests/x.test.ts\n@@ -1 +1,2 @@\n a\n+b\n';
+    expect(outsideScope(patchChanges(adds), [])).toEqual([]);
+    const loosens = "diff --git a/tests/x.test.ts b/tests/x.test.ts\n--- a/tests/x.test.ts\n+++ b/tests/x.test.ts\n@@ -1 +1 @@\n-const KNOWN = [];\n+const KNOWN = ['new problem'];\n";
+    expect(outsideScope(patchChanges(loosens), [])).toEqual(['tests/x.test.ts (changes existing test lines)']);
+    const gone = 'diff --git a/tests/x.test.ts b/tests/x.test.ts\ndeleted file mode 100644\n--- a/tests/x.test.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n';
+    expect(outsideScope(patchChanges(gone), [])).toEqual(['tests/x.test.ts (deleted)']);
+    expect(patchChanges(PATCH).find((f) => f.path === 'tests/cml.test.ts')).toMatchObject({ change: 'added', removesLines: false });
+  });
+  it('takes --expect in either form, and needs it or --any', () => {
+    expect(options(['p.patch', '--expect=src/a.ts,src/b/']).expected).toEqual(['src/a.ts', 'src/b/']);
+    expect(options(['--expect', 'src/a.ts', 'p.patch'])).toMatchObject({ patch: 'p.patch', expected: ['src/a.ts'] });
+    expect(options(['p.patch', '--any'])).toMatchObject({ expected: null, any: true });
+    expect(() => options(['p.patch', '--expects', 'x'])).toThrow(/unknown option/);
+  });
+  it('reads a plain unified diff, and never takes a hunk line for a file', () => {
+    const plain = '--- a/src/io/gone.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n--- src/io/new.ts\n+++ b/src/io/new.ts\n@@ -1 +1 @@\n-x\n+y\n';
+    expect(patchChanges(plain).map((f) => [f.path, f.change])).toEqual([['src/io/gone.ts', 'deleted'], ['src/io/new.ts', 'modified']]);
+    const sly = 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n--- b/src/evil.ts\n+++ b/src/evil.ts\n';
+    expect(touchedFiles(sly)).toEqual(['src/a.ts']);
   });
 });

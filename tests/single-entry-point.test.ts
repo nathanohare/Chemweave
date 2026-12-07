@@ -1,7 +1,7 @@
 // One way in. Some jobs have one function that must be the only way to do them, because it holds a
 // guard or a rule every caller needs: a fix put in one caller of a shared job leaves the others
 // broken ("Parallel path missed", the most common cause of bugs found in review). Each rule below
-// names that function, the raw calls it stands in for, where they may stay (the function's own
+// names that function, the raw function it stands in for, where that may be used (the function's own
 // file) and why. Outside those files, a file may not gain a raw call, and a file that loses one
 // must lower its number in `known`, so the lists only shrink. To add a rule when a fix makes a new
 // single way in, add an entry with the calls that are there now in `known`.
@@ -9,14 +9,17 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import ts from 'typescript';
 
 const ROOT = join(__dirname, '..');
 
 export interface EntryRule {
   /** The function every caller must use. */
   use: string;
-  /** The raw call it stands in for (a regular expression with the g flag). */
-  raw: RegExp;
+  /** The file that exports `use`. */
+  home: string;
+  /** The name of the function it stands in for: every use of it counts (a call, passing it on, an import under another name). */
+  raw: string;
   /** Where the rule applies: path prefixes under the repository. */
   scope: string[];
   /** Files where the raw call may stay: the function's own file and the raw call's own. */
@@ -29,24 +32,27 @@ export interface EntryRule {
 
 export const RULES: EntryRule[] = [
   {
-    use: 'isStepArrow(doc, arrow)',
-    raw: /\bisReactionArrow\s*\(/g,
+    use: 'isStepArrow',
+    home: 'src/chem/reaction.ts',
+    raw: 'isReactionArrow',
     scope: ['src/'],
     owners: ['src/chem/reaction.ts'],
     known: { 'src/chem/arrow-text.ts': 1, 'src/chem/scheme-layout.ts': 2, 'src/editor/editor.ts': 1 },
     why: 'a chart arrow is no reaction step: about a dozen callers used isReactionArrow directly and the first fix covered four (#987)',
   },
   {
-    use: 'embedDrawingOf (src/io/picture-embed.ts)',
-    raw: /\bextractDrawing\s*\(/g,
-    scope: ['src/io/'],
+    use: 'embedDrawingOf',
+    home: 'src/io/picture-embed.ts',
+    raw: 'extractDrawing',
+    scope: ['src/'],
     owners: ['src/io/extract-drawing.ts', 'src/io/picture-embed.ts'],
-    known: { 'src/io/clipboard.ts': 3, 'src/io/ole-kept.ts': 1, 'src/io/pptx-write.ts': 3 },
+    known: { 'src/editor/editor.ts': 4, 'src/io/clipboard.ts': 3, 'src/io/ole-kept.ts': 1, 'src/io/pptx-write.ts': 3, 'src/main.ts': 7 },
     why: 'hidden items went out in PowerPoint structure pictures and the Ctrl+C metafile: a drawing reaches other programs by about ten paths, and the first fix covered the four menu exports (#1002)',
   },
   {
-    use: 'genericNamesOf (src/chem/markush.ts)',
-    raw: /\banyGroupNames\s*\(/g,
+    use: 'genericNamesOf',
+    home: 'src/chem/markush.ts',
+    raw: 'anyGroupNames',
     scope: ['src/'],
     owners: ['src/chem/labels.ts', 'src/chem/markush.ts'],
     known: {},
@@ -66,17 +72,38 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** Comments are left out, so a note that names the raw call is no call. */
-export function withoutComments(code: string): string {
-  return code.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
+/**
+ * Uses of `name` in one file, read with the TypeScript parser so comments and strings never count:
+ * calls, passing the function on (`.filter(name)`) and importing it under another name all count;
+ * a plain import, an export list and the function's own declaration do not.
+ */
+export function countUses(name: string, path: string, code: string): number {
+  if (!code.includes(name)) return 0;
+  const sf = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true, path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  let n = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportSpecifier(node)) {
+      if (node.propertyName?.text === name && node.name.text !== name) n++;
+      return;
+    }
+    if (ts.isExportDeclaration(node) || (ts.isImportClause(node) && !node.namedBindings)) return;
+    if (ts.isIdentifier(node) && node.text === name) {
+      const p = node.parent;
+      const isOwnName = p && (ts.isImportClause(p) || ts.isFunctionDeclaration(p) || ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p)) && (p as { name?: ts.Node }).name === node;
+      if (!isOwnName) n++;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return n;
 }
 
-/** Raw calls per file, outside the rule's owners. */
+/** Uses per file, outside the rule's owners. */
 export function rawCalls(rule: EntryRule, files: { path: string; code: string }[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const f of files) {
     if (!rule.scope.some((s) => f.path.startsWith(s)) || rule.owners.includes(f.path)) continue;
-    const n = (withoutComments(f.code).match(rule.raw) ?? []).length;
+    const n = countUses(rule.raw, f.path, f.code);
     if (n) out[f.path] = n;
   }
   return out;
@@ -87,11 +114,11 @@ export function problems(rule: EntryRule, found: Record<string, number>): string
   const out: string[] = [];
   for (const [path, n] of Object.entries(found)) {
     const was = rule.known[path] ?? 0;
-    if (n > was) out.push(`${path} has ${n} raw call(s) where ${rule.use} must be used (${was} allowed): ${rule.why}`);
+    if (n > was) out.push(`${path} has ${n} use(s) of ${rule.raw} where ${rule.use} must be used (${was} allowed): ${rule.why}`);
   }
   for (const [path, was] of Object.entries(rule.known)) {
     const n = found[path] ?? 0;
-    if (n < was) out.push(`${path} now has ${n} raw call(s), not ${was}: lower its number in the rule for ${rule.use} (the list only shrinks)`);
+    if (n < was) out.push(`${path} now has ${n} use(s) of ${rule.raw}, not ${was}: lower its number in the rule for ${rule.use} (the list only shrinks)`);
   }
   return out;
 }
@@ -105,22 +132,37 @@ describe('one way in (single entry points)', () => {
     });
   }
 
-  it("each rule's owner files exist and hold the function it names", () => {
-    for (const rule of RULES) for (const o of rule.owners) expect(existsSync(join(ROOT, o)), o).toBe(true);
+  it("each rule's files exist and export the functions it names", () => {
+    const exports = (path: string, name: string): boolean =>
+      existsSync(join(ROOT, path)) && readFileSync(join(ROOT, path), 'utf8').split('\n').some((l) => l.startsWith(`export function ${name}(`) || l.startsWith(`export async function ${name}(`));
+    for (const rule of RULES) {
+      expect(rule.owners, rule.use).toContain(rule.home);
+      expect(exports(rule.home, rule.use), `${rule.home} exports ${rule.use}`).toBe(true);
+      expect(rule.owners.some((o) => exports(o, rule.raw)), `an owner exports ${rule.raw}`).toBe(true);
+      for (const o of rule.owners) expect(existsSync(join(ROOT, o)), o).toBe(true);
+    }
   });
 
   it('counts a new raw call, skips comments and owners, and asks for a lower number when one goes', () => {
-    const rule: EntryRule = { use: 'one()', raw: /\braw\s*\(/g, scope: ['src/'], owners: ['src/own.ts'], known: { 'src/old.ts': 2 }, why: 'test' };
+    const rule: EntryRule = { use: 'one', home: 'src/own.ts', raw: 'raw', scope: ['src/'], owners: ['src/own.ts'], known: { 'src/old.ts': 2 }, why: 'test' };
     const found = rawCalls(rule, [
       { path: 'src/own.ts', code: 'raw(1); raw(2);' },
-      { path: 'src/old.ts', code: 'raw(1); // raw(2)\n/* raw(3) */' },
+      { path: 'src/old.ts', code: "import { raw } from './own';\nraw(1); // raw(2)\n/* raw(3) */ const s = 'raw(4) /*'; const t = `${s}//`; " },
       { path: 'src/new.ts', code: 'const x = raw (1);' },
       { path: 'tests/t.ts', code: 'raw(1)' },
     ]);
     expect(found).toEqual({ 'src/old.ts': 1, 'src/new.ts': 1 });
     const p = problems(rule, found);
     expect(p).toHaveLength(2);
-    expect(p[0]).toContain('src/new.ts has 1 raw call(s)');
-    expect(p[1]).toContain('src/old.ts now has 1 raw call(s), not 2');
+    expect(p[0]).toContain('src/new.ts has 1 use(s) of raw');
+    expect(p[1]).toContain('src/old.ts now has 1 use(s) of raw, not 2');
+  });
+
+  it('counts a function passed on or imported under another name, and not its own declaration', () => {
+    expect(countUses('raw', 'a.ts', "const s = '/*'; raw(a); /* x */")).toBe(1);
+    expect(countUses('raw', 'a.ts', 'const t = `${b}//x`; raw(a);')).toBe(1);
+    expect(countUses('raw', 'a.ts', 'xs.filter(raw);')).toBe(1);
+    expect(countUses('raw', 'a.ts', "import { raw as r } from './own'; r(1);")).toBe(1);
+    expect(countUses('raw', 'a.ts', 'export function raw() {} export { raw };')).toBe(0);
   });
 });

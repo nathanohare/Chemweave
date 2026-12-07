@@ -26,10 +26,13 @@ describe('change it while it awaits', () => {
     expect(s.atoms).toEqual({ A: 1, B: 1 });
   });
 
-  it('reports an error the command throws, and a command that never paused', async () => {
+  it('reports an error the command throws, and fails a test whose change never ran or failed', async () => {
     const r = await changeWhileAwaiting(async (pause) => { await pause(); throw new Error('gone'); }, () => undefined);
     expect((r.error as Error).message).toBe('gone');
-    expect((await changeWhileAwaiting(async () => 1, () => undefined)).pauses).toBe(0);
+    await expect(changeWhileAwaiting(async () => 1, () => undefined)).rejects.toThrow(/paused 0 time/);
+    expect((await changeWhileAwaiting(async () => 1, () => undefined, { atLeast: 0 })).pauses).toBe(0);
+    // a failed expect in the change is the test's failure, even when the command swallows it
+    await expect(changeWhileAwaiting(async (pause) => { try { await pause(); } catch { /* swallowed */ } return 1; }, () => { throw new Error('expect failed'); })).rejects.toThrow('expect failed');
   });
 
   it('pausingAt changes things between a method\'s answer and its caller', async () => {
@@ -43,6 +46,18 @@ describe('change it while it awaits', () => {
     } finally { p.restore(); }
     expect(await dialog.ask()).toBe('OK');
     expect(s.tab).toBe('B');
+  });
+
+  it('pausingAt counts a call that rejects, puts an inherited method back, and refuses a read-only module', async () => {
+    class Client { async ask(): Promise<string> { throw new Error('no'); } }
+    const c = new Client();
+    const p = pausingAt(c, 'ask', () => undefined);
+    await expect(c.ask()).rejects.toThrow('no');
+    expect(p.calls()).toBe(1);
+    p.restore();
+    expect(Object.prototype.hasOwnProperty.call(c, 'ask')).toBe(false);
+    const frozen = Object.freeze({ ask: async () => 'OK' });
+    expect(() => pausingAt(frozen, 'ask', () => undefined)).toThrow(/read-only/);
   });
 
   it('gate settles by hand', async () => {

@@ -8,7 +8,7 @@
 // number (#<number>). To change a decision, change its test in the same pull request and say so; to
 // add one, add a file. See docs/developers.md, Rules for changes ("Decisions").
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const DIR = join(__dirname, 'decisions');
@@ -17,16 +17,26 @@ const DIR = join(__dirname, 'decisions');
 export function decisionProblems(name: string, code: string): string[] {
   const m = /^(\d+)-[a-z0-9]+(?:-[a-z0-9]+)*\.test\.ts$/.exec(name);
   if (!m) return [`${name}: name it <issue number>-<what>.test.ts (lower case, hyphens)`];
-  const header = code.split('\n').filter((l) => l.startsWith('//')).join('\n');
+  // the comment block at the top of the file, after any test pragmas (// @vitest-environment …)
+  const lines = code.split('\n');
+  while (lines.length && /^\/\/\s*(?:@\S.*)?$/.test(lines[0])) lines.shift();
+  const top = lines.slice(0, Math.max(0, lines.findIndex((l) => !l.startsWith('//')))).join('\n') || (lines.every((l) => l.startsWith('//')) ? lines.join('\n') : '');
   const out: string[] = [];
-  if (!/^\/\/ Decision \(/m.test(header)) out.push(`${name}: start with a "// Decision (...)" comment saying the decision`);
-  else if (![...header.matchAll(/#(\d+)/g)].some((x) => x[1] === m[1])) out.push(`${name}: its "// Decision" comment names #${m[1]}`);
+  if (!top.startsWith('// Decision (')) out.push(`${name}: start with a "// Decision (...)" comment saying the decision`);
+  else if (![...top.matchAll(/#(\d+)/g)].some((x) => x[1] === m[1])) out.push(`${name}: its "// Decision" comment names #${m[1]}`);
   if (!/\bdescribe\(\s*['"`]decision: /.test(code)) out.push(`${name}: its describe block starts with "decision: "`);
+  if (/\b(?:it|test|describe)\.(?:skip|todo)\b|\bx(?:it|describe)\(/.test(code)) out.push(`${name}: a decision test is never skipped or left to do`);
+  if (!/\bexpect\(/.test(code)) out.push(`${name}: it checks something (an expect)`);
   return out;
 }
 
 describe('the decisions folder', () => {
-  const files = readdirSync(DIR).filter((n) => !n.startsWith('.'));
+  const entries = readdirSync(DIR).filter((n) => !n.startsWith('.'));
+  const files = entries.filter((n) => !statSync(join(DIR, n)).isDirectory());
+
+  it('holds files only (no folders)', () => {
+    expect(entries.filter((n) => !files.includes(n))).toEqual([]);
+  });
 
   it('holds decisions', () => {
     expect(files.length).toBeGreaterThan(0);
@@ -38,8 +48,14 @@ describe('the decisions folder', () => {
 
   it('refuses a file without a number, a header or the number in its header', () => {
     expect(decisionProblems('ar-aryl.test.ts', '')).toHaveLength(1);
-    expect(decisionProblems('466-ar.test.ts', "describe('x', () => {});")).toHaveLength(2);
-    expect(decisionProblems('466-ar.test.ts', "// Decision (coordinators #46): x\ndescribe('decision: x', () => {});")).toEqual(['466-ar.test.ts: its "// Decision" comment names #466']);
-    expect(decisionProblems('466-ar.test.ts', "// Decision (coordinators #466): x\ndescribe('decision: x', () => {});")).toEqual([]);
+    expect(decisionProblems('466-ar.test.ts', "describe('x', () => { expect(1); });")).toHaveLength(2);
+    const ok = "// Decision (coordinators #466): x\nimport { it } from 'vitest';\ndescribe('decision: x', () => { it('y', () => expect(1).toBe(1)); });";
+    expect(decisionProblems('466-ar.test.ts', ok)).toEqual([]);
+    expect(decisionProblems('466-ar.test.ts', `// @vitest-environment jsdom\n//\n${ok}`)).toEqual([]);
+    // the Decision comment opens the file, and the number is in that comment
+    expect(decisionProblems('466-ar.test.ts', `import x from 'y';\n${ok}`)).toHaveLength(1);
+    expect(decisionProblems('466-ar.test.ts', ok.replace('#466', '#46') + '\n// see #466')).toEqual(['466-ar.test.ts: its "// Decision" comment names #466']);
+    expect(decisionProblems('466-ar.test.ts', ok.replace("it('y'", "it.skip('y'"))).toEqual(['466-ar.test.ts: a decision test is never skipped or left to do']);
+    expect(decisionProblems('466-ar.test.ts', ok.replace('expect(1).toBe(1)', ''))).toEqual(['466-ar.test.ts: it checks something (an expect)']);
   });
 });

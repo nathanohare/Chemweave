@@ -20,11 +20,15 @@ export interface Variant { name: string; text: string }
 /** How one variant ended: 'ok' (returned something), 'ok: nothing read' (null or an empty list), 'refused: <message>' (the reader's own Error), or a problem. */
 export interface Outcome { name: string; ms: number; result: string }
 
-/** The most cut points tried, spread evenly over the sample's lines. */
+/** The most cut points tried, spread evenly over the sample's lines (every line of a sample up to 40 lines). */
 const MAX_CUTS = 40;
 
-/** Damaged, lying, huge and nested versions of a good sample. */
-export function hostileVariants(sample: string, o: { nest?: (depth: number) => string; depth?: number; bigBytes?: number } = {}): Variant[] {
+/**
+ * Damaged, lying, huge and nested versions of a good sample. `grow(n)` gives a well-formed file with
+ * n items (atoms, records, spectra): repeats of the sample are no well-formed XML or JSON, so for
+ * those formats only a grown file reaches the reader's own work on a big input.
+ */
+export function hostileVariants(sample: string, o: { nest?: (depth: number) => string; depth?: number; bigBytes?: number; grow?: (n: number) => string; growTo?: number } = {}): Variant[] {
   const out: Variant[] = [
     { name: 'the sample', text: sample },
     { name: 'empty', text: '' },
@@ -46,34 +50,46 @@ export function hostileVariants(sample: string, o: { nest?: (depth: number) => s
   out.push({ name: 'repeated many times', text: Array(Math.max(2, Math.ceil(big / Math.max(1, sample.length)))).fill(sample).join('\n') });
   out.push({ name: 'one very long line', text: 'A'.repeat(big / 2) });
   out.push({ name: 'long run of digits', text: '1'.repeat(400_000) });
+  if (o.grow) { const n = o.growTo ?? 20_000; out.push({ name: `well-formed with ${n.toLocaleString('en-US')} items`, text: o.grow(n) }); }
   const depth = o.depth ?? 10_000;
   if (o.nest) out.push({ name: `nested ${depth.toLocaleString('en-US')} deep`, text: o.nest(depth) });
   return out;
 }
 
+const bundles = new Map<string, Promise<string>>();
+/** The entry bundled once per run of the tests (several readers share a file). */
+function bundle(entry: string): Promise<string> {
+  let b = bundles.get(entry);
+  if (!b) {
+    b = build({ entryPoints: [`${ROOT}/${entry}`], bundle: true, write: false, format: 'cjs', platform: 'node', logLevel: 'error' }).then((r) => r.outputFiles[0].text);
+    bundles.set(entry, b);
+  }
+  return b;
+}
+
 /**
  * Runs `fn` exported by `entry` (a path in the repository) on each variant, with `args` after the
- * text, in a worker. A variant over `budgetMs` stops the run: it and every later one are reported
- * 'still running' / 'not run'.
+ * text, in a worker; a reader that returns a promise is awaited. A variant over `budgetMs` stops the
+ * run: it and every later one are reported 'still running' / 'not run'. The worker's stack is 1 MB,
+ * Node's own default, so recursion that only just fits here has little room in a browser either.
  */
 export async function runHostile(entry: string, fn: string, variants: Variant[], budgetMs = 4000, args: unknown[] = []): Promise<Outcome[]> {
-  const out = await build({ entryPoints: [`${ROOT}/${entry}`], bundle: true, write: false, format: 'cjs', platform: 'node', logLevel: 'silent' });
-  const lib = out.outputFiles[0].text;
+  const lib = await bundle(entry);
   const code = `const { parentPort, workerData } = require('node:worker_threads');
 const module = { exports: {} }; const exports = module.exports;
 { const { JSDOM } = require(${JSON.stringify(JSDOM_PATH)}); const win = new JSDOM('').window;
   for (const k of ['DOMParser', 'XMLSerializer', 'Node', 'Element', 'Document', 'document']) globalThis[k] = win[k]; }
 (function (module, exports) { ${lib} })(module, exports);
 const f = module.exports[${JSON.stringify(fn)}];
-if (typeof f !== 'function') { parentPort.postMessage({ i: -1, ms: 0, result: 'no export named ${fn}' }); }
-else workerData.texts.forEach((t, i) => {
+if (typeof f !== 'function') { parentPort.postMessage({ i: -1, ms: 0, result: ${JSON.stringify(`no export named ${fn}`)} }); }
+else (async () => { for (const [i, t] of workerData.texts.entries()) {
   parentPort.postMessage({ i, start: true });
   const t0 = performance.now();
   let result = 'ok';
   try {
-    const r = f(t, ...workerData.args);
-    if (r && typeof r.then === 'function') result = 'returned a promise (not checked)';
-    else if (r == null || (Array.isArray(r) && !r.length)) result = 'ok: nothing read';
+    let r = f(t, ...workerData.args);
+    if (r && typeof r.then === 'function') r = await r;
+    if (r == null || (Array.isArray(r) && !r.length)) result = 'ok: nothing read';
   }
   catch (e) {
     const kind = e && e.constructor && e.constructor.name;
@@ -83,26 +99,45 @@ else workerData.texts.forEach((t, i) => {
     result = own ? 'refused: ' + msg : 'crashed (' + (kind || typeof e) + '): ' + msg;
   }
   parentPort.postMessage({ i, ms: Math.round(performance.now() - t0), result });
-});
-parentPort.postMessage({ i: -2 });`;
-  const w = new Worker(code, { eval: true, workerData: { texts: variants.map((v) => v.text), args }, resourceLimits: { maxOldGenerationSizeMb: 1024, stackSizeMb: 4 } });
+} parentPort.postMessage({ i: -2 }); })();`;
+  const w = new Worker(code, { eval: true, workerData: { texts: variants.map((v) => v.text), args }, resourceLimits: { maxOldGenerationSizeMb: 1024, stackSizeMb: 1 } });
   const results: Outcome[] = variants.map((v) => ({ name: v.name, ms: 0, result: 'not run' }));
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let current = -1;
-    const finish = () => { if (timer) clearTimeout(timer); void w.terminate(); resolve(results); };
-    const arm = () => {
+    let done = false;
+    // why the rest never ran (a worker that failed to load, or stopped), so 'not run' says so
+    let why = '';
+    const finish = () => {
+      if (done) return;
+      done = true;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => { if (current >= 0) results[current] = { name: variants[current].name, ms: budgetMs, result: 'still running' }; finish(); }, budgetMs + 1000);
+      void w.terminate();
+      if (why) for (const r of results) if (r.result === 'not run') r.result = `not run (${why})`;
+      resolve(results);
     };
-    arm();
+    // loading jsdom and the bundle gets its own, longer limit, so a slow machine isn't taken for a hang
+    const arm = (ms = budgetMs + 1000) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (current >= 0) { results[current] = { name: variants[current].name, ms: budgetMs, result: 'still running' }; why = `stopped: ${variants[current].name} was still running`; }
+        else why = 'the worker did not start within 30 s';
+        finish();
+      }, ms);
+    };
+    arm(30_000);
     w.on('message', (m: { i: number; ms?: number; result?: string; start?: boolean }) => {
       if (m.i === -2) return finish();
       if (m.i === -1) { results.forEach((r) => { r.result = m.result!; }); return finish(); }
       if (m.start) { current = m.i; arm(); return; }
       results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: m.ms! > budgetMs ? `too slow (${m.ms} ms)` : m.result! };
     });
-    w.on('error', (e) => { if (current >= 0) results[current] = { name: variants[current].name, ms: 0, result: 'crashed the worker: ' + e.message.slice(0, 160) }; finish(); });
+    w.on('error', (e) => {
+      const msg = String(e?.message ?? e).slice(0, 160);
+      if (current >= 0 && results[current].result === 'not run') results[current] = { name: variants[current].name, ms: 0, result: 'crashed the worker: ' + msg };
+      why = current >= 0 ? `the worker crashed: ${msg}` : `the reader failed to load: ${msg}`;
+      finish();
+    });
   });
 }
 
