@@ -1735,7 +1735,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
     // (while the engine loads, a molfile or reaction waits to be pasted again; a word that might be
     // SMILES becomes a text box at once, and the user is told how to get the structure)
     else if (text.includes('M  END') || isRxn(text) || isReactionSmiles(text)) { flash(engineDownText(' paste again in a moment')); return; }
-    else flash(chem.error && !chem.ready ? `Pasted as text. ${chem.error}` : 'Pasted as text: the chemistry engine is still loading. Paste again in a moment to get a structure.', 6000);
+    else flash(`Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000);
   }
   if (here.left()) return;
   const rich = html ? htmlToRich(html) : null;
