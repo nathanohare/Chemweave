@@ -61,3 +61,32 @@ describe('charts and equations in exported pictures', () => {
     expect(pic.items.some((i) => i.kind === 'text')).toBe(true);
   });
 });
+
+describe('charts on a document page in PDF and print', () => {
+  it('are drawn from their data, not their saved picture', async () => {
+    const { newDocument, objectRun, paraFromStyle, runStyleOf } = await import('../src/document/document');
+    const { DocLayouter } = await import('../src/document/doc-layout');
+    const { recordPages } = await import('../src/document/doc-paint');
+    const { documentMeasure } = await import('../src/text/font-measure');
+    const { newChartBox } = await import('../src/sheet/chart-box');
+    const rt = await import('../src/richtext');
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N = paraFromStyle(d.styles.Normal, {});
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const t = { ...d, runs: rt.normalizeRuns([{ ...n, text: 'Before\n' }, objectRun(1, n), { ...n, text: '\nAfter' }]), paras: [N, N, N], objects: { 1: { kind: 'picture' as const, src: png, w: 360, h: 216, chart: newChartBox('column', 360, 216) } } };
+    const lay = new DocLayouter({ measure: documentMeasure((s: string, size: number) => s.length * size * 0.5), drawingSize: () => ({ w: 200, h: 100 }) }).layout(t as never);
+    const items = recordPages(t as never, lay, () => null).flatMap((p) => p.items);
+    expect(items.some((i) => i.kind === 'image')).toBe(false);
+    expect(items.some((i) => i.kind === 'path')).toBe(true);
+  });
+});
+
+describe('a picture cut to a shape, written to PowerPoint and Word', () => {
+  it('writes only shape names this program knows', async () => {
+    const { pictureGeomXml } = await import('../src/io/picture-xml');
+    const RECT = '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+    expect(pictureGeomXml({ shape: 'flowChartTerminator' } as never, RECT)).toContain('prst="flowChartTerminator"');
+    expect(pictureGeomXml({ shape: 'a"/><x:evil/><a x="' } as never, RECT)).toBe(RECT);
+  });
+});

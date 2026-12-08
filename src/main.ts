@@ -9985,7 +9985,8 @@ interface PdfWatch { hide(): void; show(): void; progress(done: number, total: n
 /** The pictures in a tab that may carry effects (its slides, master and layouts, a document's pictures and figures, or the drawing). */
 function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
   const out: FxPicture[] = [];
-  const add = (shapes: Iterable<Shape> | undefined) => { for (const s of shapes ?? []) if (s.kind === 'picture') out.push(s); };
+  // (a shape filled with a picture too: its picture is cut to the shape once loaded)
+  const add = (shapes: Iterable<Shape> | undefined) => { for (const s of shapes ?? []) { if (s.kind === 'picture') out.push(s); else if (s.picFill?.src) out.push({ src: s.picFill.src }); } };
   if (tab.document && tab.mode === 'document') {
     for (const o of Object.values(tab.document.t.objects)) {
       if (o?.kind === 'picture') out.push(o);
@@ -10000,6 +10001,9 @@ function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
     add(deck.master.items?.shapes);
     for (const l of deck.master.layouts ?? []) add(l.items?.shapes);
     bg(deck.master.fill);
+    // (pictures in a PowerPoint template's own artwork)
+    add(deck.master.art?.master?.contents?.shapes);
+    for (const l of Object.values(deck.master.art?.layouts ?? {})) add(l?.contents?.shapes);
     bg(deck.master.titleSlide?.fill);
     if (deck.master.logo?.src) out.push({ src: deck.master.logo.src });
   } else add(ws.docOf(tab).shapes.values());

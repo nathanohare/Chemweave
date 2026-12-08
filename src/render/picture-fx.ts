@@ -299,8 +299,8 @@ export const PICTURE_SHAPES: { prst: string; name: string }[] = [
 export function shapeDef(prst: string | undefined): ReturnType<typeof geoDef> | null {
   if (!prst || prst === 'rect') return null;
   // (by the preset name, which for flowchart shapes and action buttons isn't the library's id: coordinators #874)
-  const def = GEO_BY_PRST.get(prst) ?? geoDef(prst);
-  return def.prst === prst ? def : null;
+  const def = GEO_BY_PRST.get(prst);
+  return def && def.prst === prst ? def : null;
 }
 
 /** True when a picture can be cut to PowerPoint's preset shape of this name. */
