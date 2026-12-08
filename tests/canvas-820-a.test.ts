@@ -425,3 +425,18 @@ describe('Flip Arrow Bend on a curved arrow stuck to atoms', () => {
     expect(doc.arrows.get(arrow.id)!.bent).toBe(true);
   });
 });
+
+describe('Text typed beside an arrow in a drawing whose captions have a font of their own', () => {
+  it('is set in the arrow text font', () => {
+    const doc = new Doc();
+    doc.style = { ...doc.style, captionFont: 'Times New Roman', arrowTextFont: 'Courier New' };
+    const id = doc.edit('Arrow', () => doc.addArrow({ tail: { x: 100, y: 100 }, head: { x: 200, y: 100 }, sweep: 0, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 } as never).id);
+    const { ed } = setup(doc);
+    ed.typeBesideArrow(id, 'above');
+    const priv = ed as unknown as { captionEd: { ed: { type(s: string): void } } };
+    priv.captionEd.ed.type('heat');
+    ed.closeCaption();
+    const c = [...doc.captions.values()][0];
+    expect(c.runs.map((r) => r.font)).toEqual(['Courier New']);
+  });
+});
