@@ -204,7 +204,8 @@ export function isCas(text: string): boolean {
 /** Does this look like SMILES rather than a word or number (has ring digits, bonds or brackets)? */
 export function looksLikeSmiles(q: string): boolean {
   const s = q.trim();
-  if (!s || /\s/.test(s) || isCas(s) || searchedShift(s) !== null) return false;
+  // (a SMILES can't start with "(": a branch needs an atom before it, so "(S)-proline" is a name)
+  if (!s || /\s/.test(s) || s.startsWith('(') || isCas(s) || searchedShift(s) !== null) return false;
   return /[=#()[\]@]|[a-z]\d|\d[A-Za-z]/.test(s) && /^[A-Za-z0-9@+\-[\]()=#$/\\%.:*]+$/.test(s);
 }
 

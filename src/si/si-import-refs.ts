@@ -320,7 +320,9 @@ const NOT_BEFORE = rx('(?:(?:[A-Za-z]|[a-zµμ]?m|[kM]?Hz|[kmµμ]?[gL]|[mµμ]?
  */
 const notAfter = (before: string): boolean =>
   /(?:^|[^A-Za-z0-9])10$/.test(before) || (/sp$/.test(before) && !/[a-z]sp$/.test(before))
-  || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || (/_\{[^{}]*\}$/.test(before) && !formulaCount(before));
+  || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || (/_\{[^{}]*\}$/.test(before) && !formulaCount(before))
+  // (the same in brackets, an orbital set (t_{2g})^{6}; a formula in brackets, (CDCl_{3})^{3}, can be cited)
+  || (/_\{[^{}]*\}\)$/.test(before) && !formulaCount(before.slice(0, -1)));
 
 /**
  * A subscript that is a formula's count: digits after an element's symbol or a closing bracket

@@ -61,6 +61,8 @@ export interface Template {
   shapes?: TemplateShape[];
   /** Hapto (η) bonds: the metal, the atoms it is bonded to the middle of (a Cp ring, a C=C), and how the bond is drawn when not plain. */
   hapto?: TemplateHapto[];
+  /** Variable attachments (a group on any atom of a ring): the group's atom, the ring atoms it may be on, the ring its point sits in the middle of, and how the bond is drawn when not plain. */
+  variable?: TemplateVariable[];
   /** The attach atom is a stand-in for a metal (a ligand on M): put on a clicked atom, never joined to it by a bond. */
   onMetal?: boolean;
   /**
@@ -78,6 +80,7 @@ export interface Template {
 }
 
 export type TemplateHapto = [number, number[], BondDisplay?];
+export type TemplateVariable = [number, number[], number[], BondDisplay?];
 
 export type TemplateShape = ['line' | 'oval', number, number, number, number];
 
@@ -116,7 +119,8 @@ export function parseOwnTemplates(raw: unknown): Template[] {
     const fuse = Array.isArray(t.fuse) && t.fuse.length === 2 && t.fuse.every((i) => Number.isInteger(i) && i >= 0 && i < n) ? t.fuse : undefined;
     const idx = (i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < n;
     const hapto = Array.isArray(t.hapto) ? t.hapto.filter((h) => Array.isArray(h) && idx(h[0]) && Array.isArray(h[1]) && h[1].length >= 2 && h[1].every(idx)) : [];
-    out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}) });
+    const variable = Array.isArray(t.variable) ? t.variable.filter((v) => Array.isArray(v) && idx(v[0]) && Array.isArray(v[1]) && v[1].length >= 2 && v[1].every(idx) && Array.isArray(v[2]) && v[2].length >= 2 && v[2].every(idx)) : [];
+    out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}) });
   }
   return out;
 }
@@ -152,11 +156,21 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
     return t;
   });
   // hapto bonds: a metal bonded to the middle of drawn atoms, all of them in the template
-  const hapto: TemplateHapto[] = [];
+  // (a variable attachment, a group on any atom of a ring, is a multicentre point too, but it is not
+  // a metal's hapto bond: it is kept as its own kind, so a saved template puts it back as one)
+  const hapto: TemplateHapto[] = [], variable: TemplateVariable[] = [];
   for (const b of doc.bonds.values()) {
     const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
     const [c, m] = p?.multi ? [p, q] : q?.multi ? [q, p] : [];
     if (!c?.multi || !m || !index.has(m.id) || !c.multi.every((i) => index.has(i))) continue;
+    if (c.variable) {
+      const ring = c.ringOf ?? c.multi;
+      if (!ring.every((i) => index.has(i))) continue;
+      const v: TemplateVariable = [index.get(m.id)!, c.multi.map((i) => index.get(i)!), ring.map((i) => index.get(i)!)];
+      if (b.display !== 'solid') v.push(b.display);
+      variable.push(v);
+      continue;
+    }
     const h: TemplateHapto = [index.get(m.id)!, c.multi.map((i) => index.get(i)!)];
     if (b.display !== 'solid') h.push(b.display);
     hapto.push(h);
@@ -169,6 +183,7 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   const ringBond = bonds.find((b) => doc.ringThroughBond(b.id) !== null);
   const out: Template = { id, name, group: 'own', atoms, bonds: tb, attach };
   if (hapto.length) out.hapto = hapto;
+  if (variable.length) out.variable = variable;
   if (ringBond) out.fuse = [index.get(ringBond.a1)!, index.get(ringBond.a2)!];
   else out.join = 'bond';
   return out;
@@ -333,6 +348,13 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     for (const [id, d] of turned) if (d !== doc.bonds.get(id)!.display) doc.updateBond(id, { display: d });
   }
   for (const [m, members, display] of t.hapto ?? []) bondHapto(doc, ids[m], members.map((i) => ids[i]), display ?? 'solid');
+  for (const [from, members, ring, display] of t.variable ?? []) {
+    const multi = members.map((i) => ids[i]), ringOf = ring.map((i) => ids[i]);
+    const at = doc.centreOf({ multi, ringOf });
+    if (!at) continue;
+    const pt = doc.addAtom(at.x, at.y, 0, { multi, ringOf, variable: true, ...extra });
+    doc.addBond(ids[from], pt.id, 1, display ?? 'solid', extra);
+  }
   if (opts.bondFrom !== undefined && !doc.bondBetween(opts.bondFrom, ids[t.attach])) doc.addBond(opts.bondFrom, ids[t.attach], 1, 'solid', extra);
   if (depth) layerByDepth(doc, ids);
   for (const ring of t.circle ?? []) circleRing(doc, ring.map((i) => ids[i]));

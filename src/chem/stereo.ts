@@ -309,9 +309,17 @@ export const GENERIC_RULE: GenericRule = 'undecided';
 export function stereoTags(RDKit: any, molblock: string, skip: readonly number[] = [], generic: GenericRule = GENERIC_RULE, groups: readonly [number, string][] = []): StereoTags {
   const high = readTags(RDKit, molblock, skip);
   if (generic === 'highest' || !high.ok) return high;
-  const table = readCtab(molblock);
+  const table = readCtab(molblock, (v2000) => v3000Of(RDKit, v2000));
   if (!table || !table.atoms.some((a) => a.sym === 'Og')) return high;
-  const runs = [high, ...probeBlocks(table, groups).map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
+  let blocks: string[];
+  try {
+    blocks = probeBlocks(table, groups);
+  } catch (e) {
+    if (!(e instanceof V2000Overflow)) throw e;
+    // (probes that can't be written can't show that a label holds whatever the group is: none is decided)
+    return { ok: true, atoms: [], bonds: [], undecided: high.atoms.map(([i]) => i), undecidedBonds: high.bonds.map(([i, j]) => [i, j] as [number, number]) };
+  }
+  const runs = [high, ...blocks.map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
   const atomLabels = new Map<number, Set<string>>();
   const bondLabels = new Map<string, Set<string>>();
   const key = (i: number, j: number) => (i < j ? `${i},${j}` : `${j},${i}`);
@@ -365,8 +373,19 @@ export interface Ctab {
 /** A bond type's order for counting valence (BIOVIA CTfile Formats: 4 aromatic; 5 to 8 queries, 9 coordination and 10 hydrogen take none). */
 const ctabOrder = (t: number) => (t >= 1 && t <= 3 ? t : t === 4 ? 1.5 : 0);
 
-/** Read a molfile's connection table, V2000 or V3000 (BIOVIA CTfile Formats); null when it can't be read. */
-export function readCtab(molblock: string): Ctab | null {
+/** Most atoms or bonds a V2000 molfile's three-column counts can hold (BIOVIA CTfile Formats). */
+const V2000_MAX = 999;
+
+/** Thrown by `Ctab.write` when the molfile it was asked for would be a V2000 one with a count past 999 and no way to write it as V3000 was given. */
+export class V2000Overflow extends Error {}
+
+/**
+ * Read a molfile's connection table, V2000 or V3000 (BIOVIA CTfile Formats); null when it can't be
+ * read. A V2000 table with atoms or bonds added past 999 can't keep its three-column counts: with
+ * `toV3000` (a function that writes a molfile as V3000) it is written as V3000 then, without it
+ * `write` throws V2000Overflow.
+ */
+export function readCtab(molblock: string, toV3000?: (v2000: string) => string | null): Ctab | null {
   const lines = molblock.split(/\r?\n/);
   if (lines[3]?.includes('V3000')) return readV3000(lines);
   // (the atom and bond lines the file has; one that has fewer than its counts line says is unreadable)
@@ -376,6 +395,8 @@ export function readCtab(molblock: string): Ctab | null {
   const atoms = lines.slice(4, 4 + na).map((l) => ({ sym: l.slice(31, 34).trim(), x: parseFloat(l.slice(0, 10)), y: parseFloat(l.slice(10, 20)) }));
   const bonds = lines.slice(4 + na, 4 + na + nb).map((l) => ({ a: parseInt(l.slice(0, 3), 10) - 1, b: parseInt(l.slice(3, 6), 10) - 1, order: ctabOrder(parseInt(l.slice(6, 9), 10)) }));
   if (bonds.some((b) => !(b.a >= 0 && b.a < na) || !(b.b >= 0 && b.b < na))) return null;
+  // (the same table as V3000, made when first needed)
+  let widened: Ctab | null | undefined;
   return {
     atoms, bonds,
     write(sym, added) {
@@ -384,6 +405,16 @@ export function readCtab(molblock: string): Ctab | null {
       for (const p of added) {
         atomLines.push(`${p.x.toFixed(4).padStart(10)}${p.y.toFixed(4).padStart(10)}${'0.0000'.padStart(10)} ${p.sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
         bondLines.push(`${String(p.to + 1).padStart(3)}${String(atomLines.length).padStart(3)}  1  0`);
+      }
+      if (atomLines.length > V2000_MAX || bondLines.length > V2000_MAX) {
+        // (the counts would run into each other: written as V3000, whose counts have room)
+        if (widened === undefined) {
+          const wide = toV3000 ? toV3000(molblock) : null;
+          const table = wide ? readCtab(wide) : null;
+          widened = table && table.atoms.length === na && table.bonds.length === nb ? table : null;
+        }
+        if (!widened) throw new V2000Overflow('too many atoms or bonds for a V2000 molfile');
+        return widened.write(sym, added);
       }
       const counts = String(atomLines.length).padStart(3) + String(bondLines.length).padStart(3) + lines[3].slice(6);
       return [...lines.slice(0, 3), counts, ...atomLines, ...bondLines, ...lines.slice(4 + na + nb)].join('\n');
@@ -518,6 +549,19 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): string[]
     }
   }
   return [...new Set(out)].filter((b) => b !== same);
+}
+
+/** A molfile written as V3000 by the chemistry engine (atoms keep their order), or null when it can't be. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function v3000Of(RDKit: any, molblock: string): string | null {
+  const mol = RDKit.get_mol(molblock);
+  if (!mol || !mol.is_valid()) { mol?.delete?.(); return null; }
+  try {
+    const out = mol.get_v3Kmolblock();
+    return typeof out === 'string' && out.includes('V3000') ? out : null;
+  } finally {
+    mol.delete();
+  }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

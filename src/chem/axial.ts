@@ -96,12 +96,18 @@ function markAromatic(atoms: MAtom[], bonds: MBond[]): void {
   };
   for (let i = 0; i < atoms.length; i++) if (nb[i].length >= 2) walk([i], []);
   const ringAtoms = rings.map((r) => new Set(r.flatMap((bi) => [bonds[bi].a, bonds[bi].b])));
-  ringAtoms.forEach((s) => s.forEach((a) => inSixRing.add(a)));
+  // (rings that share atoms are one ring system, naphthalene's two rings: a double bond may run from one
+  // ring of it to the other, but not to a six-membered ring of another system, as in a quinoid ring
+  // with two cyclohexylidene groups, which is no aromatic ring)
+  const system = new Map<number, number>();
+  const root = (a: number): number => { let r = a; while (system.get(r) !== r) r = system.get(r)!; return r; };
+  ringAtoms.forEach((s) => s.forEach((a) => { inSixRing.add(a); if (!system.has(a)) system.set(a, a); }));
+  ringAtoms.forEach((s) => { const [first, ...rest] = s; for (const a of rest) system.set(root(a), root(first)); });
   rings.forEach((r, k) => {
     const ok = [...ringAtoms[k]].every((a) => {
       if (r.some((bi) => bonds[bi].order === 4 && (bonds[bi].a === a || bonds[bi].b === a))) return true;
       const d = doubles(a);
-      return d.length === 1 && inSixRing.has(d[0].to) && r.every((bi) => bonds[bi].order !== 3);
+      return d.length === 1 && inSixRing.has(d[0].to) && root(d[0].to) === root(a) && r.every((bi) => bonds[bi].order !== 3);
     });
     if (ok) for (const bi of r) if (bonds[bi].order === 1 || bonds[bi].order === 2) bonds[bi].order = 4;
   });

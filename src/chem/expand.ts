@@ -195,6 +195,8 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     // one donor (PPh3, CO, py): it goes where the label was, so the metal's bonds keep their length
     const donors = t.bonds.filter(([i, j]) => i === t.attach || j === t.attach).map(([i, j]) => (i === t.attach ? j : i));
     if (donors.length === 1 && !t.hapto?.length) {
+      // (the label's atom-atom map number and atom number go to its one donor atom)
+      passNumbers(doc, a, ids[donors[0]]);
       const dn = doc.atoms.get(ids[donors[0]])!;
       const dx = at.x - dn.x, dy = at.y - dn.y;
       if (Math.hypot(dx, dy) > 0.5) doc.moveAtoms(ids.filter((x) => x !== m.id), dx, dy);
@@ -267,6 +269,18 @@ const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(us
 
 const isDummy = (sym: string) => sym === '*' || sym === 'R' || sym === 'R#' || sym === 'A';
 
+/** The numbers an atom carries (its atom-atom map number, atom number and how it is shown) go to the atom that replaces it. */
+function passNumbers(doc: Doc, from: Atom, to: number): void {
+  if (to < 0) return;
+  const mine: Partial<Atom> = {
+    ...(from.mapNo ? { mapNo: from.mapNo } : {}),
+    ...(from.atomNumber !== undefined ? { atomNumber: from.atomNumber } : {}),
+    ...(from.showNumber !== undefined ? { showNumber: from.showNumber } : {}),
+    ...(from.numberLabel ? { numberLabel: { ...from.numberLabel } } : {}),
+  };
+  if (Object.keys(mine).length) doc.updateAtom(to, mine);
+}
+
 /**
  * Replace a label by the structure in a molfile (laid out from "*" + its SMILES, the * standing
  * for the atom the label hangs from): the * goes on that atom, the label's first atom where
@@ -328,9 +342,13 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     // the bond the label hung from now goes to its first atom, drawn as it was
     const { id: _id, a1, a2, ...rest } = old;
     void _id;
+    // (the label's atom-atom map number and atom number go to the atom that takes its place, as the
+    // in-place expansion below keeps them on the atom it keeps)
+    passNumbers(doc, a, ids[f]);
     doc.removeAtom(a.id);
     doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
   } else {
+    passNumbers(doc, a, ids[f]);
     doc.removeAtom(a.id);
   }
   return ids.filter((id) => id >= 0);

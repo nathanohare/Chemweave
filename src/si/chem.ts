@@ -249,7 +249,9 @@ const EXPLICIT_CHARGE = [
 // brackets must be one pair, so [C5H5][Fe]2+ is not taken for one: see outerPair)
 // (read as typed, spaces kept, and a run of plain digits never joined with raised ones: in
 // "[(C5H5)2Fe]2 2+" and "[(C5H5)2Fe]2²⁺" the first 2 is a count, not part of a charge of 22)
-const BRACKETED_ION = new RegExp(`^\\[(?<f>[A-Z([].*)\\][${RADICAL}]?(?<n>[0-9]*|[${SUPER}]*)(?<signs>[${SIGNS}]+)(?<n2>[0-9]*|[${SUPER}]*)$`);
+// (a space just inside the "[" or between the charge's number and its sign, [ Fe(CN)6]3- and [Fe(C5H5)2]2 +,
+// is read as it is typed, not as a charge of 1 after a count of 2)
+const BRACKETED_ION = new RegExp(`^\\[\\s*(?<f>[A-Z([].*)\\][${RADICAL}]?(?<n>[0-9]*|[${SUPER}]*)\\s*(?<signs>[${SIGNS}]+)(?<n2>[0-9]*|[${SUPER}]*)$`);
 /** Does the "[" that starts `t` close at its last "]"? */
 const outerPair = (t: string): boolean => {
   let depth = 0;

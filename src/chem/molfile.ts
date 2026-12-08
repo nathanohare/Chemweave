@@ -15,7 +15,7 @@ import { chiralPrefs, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { molProgramLine } from './molfile-header';
-import { labelHydrogens, ruleHydrogens } from './hydrogen-count';
+import { labelHydrogens, labelWithoutCharge, ruleHydrogens } from './hydrogen-count';
 
 export { molProgramLine };
 
@@ -351,7 +351,8 @@ function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
 /**
  * The valence to write for a bonded atom labelled with its element and the hydrogens it shows (N,
  * NH, CH on a structure) when the valence rule would give it another number of hydrogens: its
- * bonds and those hydrogens. Undefined for any other label, for a count the rule already gives
+ * bonds and those hydrogens (`label` without a charge typed at its end, whose charge is in `charge`).
+ * Undefined for any other label, for a count the rule already gives
  * or one above it, and beside a 1½ or partial bond, where the count depends on the ring.
  */
 export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set()): number | undefined {
@@ -662,7 +663,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // atom with those hydrogens, whatever the valence rule gives (maintainer, 2026-11-23): its valence is
     // written (V2000 vvv, V3000 VAL=; BIOVIA CTfile Formats), so the engine and every reader take
     // the count as shown ([N] in SMILES). Check Structure warns when that valence is unusual.
-    const val = g.atoms.length === 1 ? shownValence(doc, id, a.label!, labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0), dative) : undefined;
+    // (a charge typed in the label, N+ or NH+, is the atom's too: the label is its element and hydrogens
+    // without the sign, as for the bare N)
+    const val = g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)

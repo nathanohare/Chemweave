@@ -332,7 +332,7 @@ function tokenPieces(t: Token, supDigits?: boolean, marks?: LabelMarks): Piece[]
   const rUp = up || (!!t.rNum && supDigits !== false && rNumberPrefs.superscriptR);
   const p: Piece[] = m ? [{ text: m[1], at }, { text: m[2], sub: !rUp, sup: rUp, at: at === undefined ? undefined : at + m[1].length }] : [{ text: t.text, at }];
   if (t.count > 1 || t.explicit) p.push({ text: String(t.count), sub: !up, sup: up, at: t.countAt });
-  if (t.charge) p.push({ text: t.charge.replace('-', '−'), sup: true, at: t.chargeAt });
+  if (t.charge) p.push({ text: t.charge.replace(/-/g, '−'), sup: true, at: t.chargeAt });
   return marks ? markPieces(p, marks) : p;
 }
 
@@ -790,7 +790,8 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
     const lastTok = tail[tail.length - 1];
     let endCharge: Piece[] = [];
     let units = bracketUnits(tail) ?? tail.map((t) => [t]);
-    if (lastTok?.charge && lastTok.kind !== 'other') {
+    // (a charge on the closing bracket of a group, (HO)3B−, moves to the end too, as one on an atom does)
+    if (lastTok?.charge && (lastTok.kind !== 'other' || /^[)\]]$/.test(lastTok.text))) {
       const bare = { ...lastTok, charge: '' };
       const full = tokenPieces(lastTok, sd, mk);
       endCharge = lastTok.chargeAt !== undefined ? full.filter((p) => p.at !== undefined && p.at >= lastTok.chargeAt!) : full.slice(tokenPieces(bare, sd, mk).length);
@@ -1812,6 +1813,19 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     return hs.length ? null : units;
   };
   const units = mirror() ?? byHand();
+  // One element with a count and the hydrogens written before it (H5C2, H7C3, H5C6) is the formula
+  // written backwards, C2H5 (ethyl), C3H7, C6H5 (phenyl): read forwards its hydrogens would all be on
+  // the first atom, over its valence. Only when forwards is over-valent and backwards is not.
+  if (units?.length === 1 && units[0].length > 1 && 'tok' in units[0][0] && units[0][0].tok.kind === 'el' && units[0][0].tok.count > 1) {
+    const forward = new LabelBuilder(ext);
+    forward.seq(items);
+    forward.finish();
+    if (forward.overValent().length) {
+      const back = new LabelBuilder(ext);
+      back.seq(units[0]);
+      if (back.finish() && !back.overValent().length) return units[0];
+    }
+  }
   if (!units || units.length < 2) return null;
   const first = units[0][0];
   const el = (u: Item[] | undefined, sym: string, count = 1) => !!u && u.length === 1 && 'tok' in u[0] && u[0].tok.kind === 'el' && u[0].tok.text === sym && u[0].tok.count <= count && !u[0].tok.charge;

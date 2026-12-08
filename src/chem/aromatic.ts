@@ -2,13 +2,25 @@
 // `circle`, so they draw as single lines round a circle; turning the circle off puts alternating
 // single and double bonds back (a Kekulé structure).
 
-import { isMetalAtom, outsideValence, type Bond, type Doc } from '../model';
+import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { labelOverValent } from './labels';
 import { AROMATIC_CHALCOGENS, aromaticCarbonIon, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import { atomCharge } from '../label-charge';
 import type { Vec } from '../geom';
 
 const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(',');
+
+/**
+ * Whether an atom can have this many bonds (its own, counted with each one's order, and the one
+ * being made): by its element and charge, or, for a labelled atom, by its label ("O", NH and NMe
+ * are what they say, not an atom open to any number of bonds; a metal's label takes any number). An
+ * atom whose element has no top valence listed takes any number.
+ */
+export function takesBonds(a: Atom, bonds: number): boolean {
+  if (a.label) return !!a.group || isMetalAtom(a) || labelOverValent(a.label, bonds, a.charge).length === 0;
+  const max = maxValence(a.z, a.charge);
+  return max === undefined || bonds <= max;
+}
 
 /** The smallest rings through a bond, one on each side, using only accepted bonds if specified. */
 export function ringsThroughBond(doc: Doc, bondId: number, maxSize = 8, accept?: (b: Bond) => boolean): number[][] {
@@ -267,9 +279,7 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false): Set<
       if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) continue;
       used += b.order === 1.5 ? 1 : b.order;
     }
-    if (a.label) return !!a.group || labelOverValent(a.label, used + 1, a.charge).length === 0;
-    const max = maxValence(a.z, a.charge);
-    return max === undefined || used + 1 <= max;
+    return takesBonds(a, used + 1);
   };
   const paired = new Map<number, number>();
   const chosen = new Set<number>();
