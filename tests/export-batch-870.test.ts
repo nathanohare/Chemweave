@@ -43,3 +43,21 @@ describe('stacked charts on a log axis', () => {
     });
   }
 });
+
+describe('charts and equations in exported pictures', () => {
+  it('are drawn from their data at their size now, not their saved picture stretched', async () => {
+    const { Doc } = await import('../src/model');
+    const { recordPicture } = await import('../src/render/picture');
+    const { newChartBox } = await import('../src/sheet/chart-box');
+    const doc = new Doc();
+    const stale = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    doc.edit('Insert', () => {
+      doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 300, y2: 200, src: stale, px: { w: 10, h: 10 }, chart: newChartBox('column', 300, 200) } as never);
+      doc.addShape({ kind: 'picture', x1: 0, y1: 220, x2: 72, y2: 256, src: stale, px: { w: 10, h: 10 }, math: { tex: 'E=mc^2', size: 12 } } as never);
+    });
+    const pic = recordPicture(doc)!;
+    // no picture item for either: both are drawn as shapes and text
+    expect(pic.items.some((i) => i.kind === 'image')).toBe(false);
+    expect(pic.items.some((i) => i.kind === 'text')).toBe(true);
+  });
+});

@@ -2043,7 +2043,11 @@ export class Renderer {
         outline(d, d);
         ctx.fill();
       }
-      (ctx as unknown as PictureSink).picture({ ...s, src: fxSrc(s) }, r);
+      // a chart or an equation drawn from its data at the size it has now, not its saved picture
+      // stretched (that one is only made again when it is edited in its dialog: coordinators #874)
+      if (s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
+      else if (s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
+      else (ctx as unknown as PictureSink).picture({ ...s, src: fxSrc(s) }, r);
       edge();
       return;
     }
