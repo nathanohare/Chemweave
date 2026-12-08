@@ -3,7 +3,7 @@
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
 import { MOST_UNPACKED_IN_ALL, inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
-import { labelHydrogens, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
+import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
@@ -1658,7 +1658,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // the valence requirements for the atom." Carbon too, as the SDK makes no exception: a "CH"
         // from a writer that leaves NumHydrogens out is CH3 on one bond, as ChemDraw reads it;
         // ChemDraw itself always writes NumHydrogens on such labels.)
-        if (hShown === null && labelHydrogens(text, atom.z) !== null) atom.hByRule = true;
+        // (a charge written in the label, N+ or NH2+, is read off first: the label is still the element
+        // with its hydrogens, NH2 with a plus)
+        if (hShown === null && labelHydrogens(labelWithoutCharge(text, atom.z), atom.z) !== null) atom.hByRule = true;
         // told to run left, ChemDraw draws the text as written (MeO, the O on the atom); this program
         // keeps a label from the atom out (OMe) and turns it to draw it
         if (atom.fixedDir && atom.just === 'left' && !atom.labelMarks) {

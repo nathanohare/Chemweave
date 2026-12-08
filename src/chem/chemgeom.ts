@@ -3,8 +3,7 @@
 // the same spot. All positions are in points with y running down.
 
 import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
-import { ringsThroughBond } from './aromatic';
-import { maxValence } from './elements';
+import { ringsThroughBond, takesBonds } from './aromatic';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
 /** New atoms closer than this fraction of a bond length to an existing atom join it. */
@@ -340,15 +339,15 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
   // An existing atom can't take a ring double bond when it already has a double or aromatic (1½)
   // bond, or when its bonds, with the ring's still to be made counted as single, leave no room for
   // one more (a saturated ring carbon a benzene is drawn on, spiro: 2 + 2 bonds already).
+  // (a labeled atom is checked by its label: a typed NMe or NH is as full as the atom is, aromatic.ts takesBonds)
   const full = (id: number) => {
     const a = doc.atoms.get(id);
-    const max = a && !a.label ? maxValence(a.z, a.charge) : undefined;
-    if (max === undefined) return false;
+    if (!a) return false;
     let used = 0;
     for (const bid of doc.adj.get(id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
     const k = ids.indexOf(id);
     for (const j of [k - 1 + n, k + 1]) if (!between(id, ids[j % n])) used++;
-    return Math.ceil(used - 1e-6) + radicalElectrons(a!) + 1 > max;
+    return !takesBonds(a, Math.ceil(used - 1e-6) + radicalElectrons(a) + 1);
   };
   const hasDouble = (id: number | undefined, skip: Bond | undefined) =>
     id !== undefined && ((doc.adj.get(id) ?? []).some((bid) => { const bb = doc.bonds.get(bid)!; return bb !== skip && bb.order >= 1.5; }) || full(id));

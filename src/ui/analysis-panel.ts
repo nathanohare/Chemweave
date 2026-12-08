@@ -28,7 +28,8 @@ export function formulaHtml(f: string): string {
 
 /** An adduct label with its charge raised: [M+H]<sup>+</sup>. */
 export function adductHtml(label: string): string {
-  return esc(label).replace(/\](\d*[+-])$/, (_, c) => `]<sup>${c.replace('-', '−')}</sup>`);
+  // (every sign of a charge written with several, [M−2H]−−, and each minus as a minus sign)
+  return esc(label).replace(/\](\d*[+-]+)$/, (_, c) => `]<sup>${c.replace(/-/g, '−')}</sup>`);
 }
 
 export interface IonInfo {
