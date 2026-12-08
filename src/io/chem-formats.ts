@@ -38,6 +38,7 @@ import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, maxOf } from './min-max';
+import { mostCommonIsotope } from '../si/isotope-masses';
 
 // ---------------------------------------------------------------- the plain scene
 
@@ -232,6 +233,10 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     if (!sym) return null;
     const ccc = parseInt(l.slice(36, 39), 10) || 0;
     const a: FAtom = { sym, x: parseFloat(l.slice(0, 10)) || 0, y: parseFloat(l.slice(10, 20)) || 0 };
+    // dd, the mass difference (-3 to +4) from the element's most common isotope (BIOVIA CTfile
+    // Formats, V2000 atom block; RDKit reads it the same way); M  ISO lines replace it below
+    const dd = parseInt(l.slice(34, 36), 10);
+    if (dd && dd >= -3 && dd <= 4) { const common = mostCommonIsotope(sym); if (common && common[0] + dd >= 1) a.iso = common[0] + dd; }
     // the old charge column: 1 = +3, 2 = +2, 3 = +1, 4 = doublet radical, 5 = −1, 6 = −2, 7 = −3
     if (ccc >= 1 && ccc <= 7 && ccc !== 4) a.charge = 4 - ccc;
     if (ccc === 4) a.rad = 2;
@@ -254,7 +259,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   }
   let i = start + 4 + na + nb;
   const sup = new Map<number, SupGroup>();
-  let chgSeen = false;
+  let chgSeen = false, isoSeen = false;
   for (; i < lines.length; i++) {
     const l = lines[i];
     if (l.startsWith('M  END')) { i++; break; }
@@ -279,7 +284,11 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       // M  CHG lines replace the old charge column for the whole molecule
       if (!chgSeen) { for (const a of atoms) { delete a.charge; } chgSeen = true; }
       pairs('charge');
-    } else if (l.startsWith('M  ISO')) pairs('iso');
+    } else if (l.startsWith('M  ISO')) {
+      // M  ISO lines replace the atom block's mass differences for the whole molecule, as M  CHG does charges
+      if (!isoSeen) { for (const a of atoms) { delete a.iso; } isoSeen = true; }
+      pairs('iso');
+    }
     else if (l.startsWith('M  RAD')) pairs('rad');
     else if (l.startsWith('M  RGP')) {
       // M  RGP: the R-group number of each R# atom
@@ -522,13 +531,25 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     const reading = labelAsWritten(g.label, ext, outside);
     // Old files written here can use a one-atom group as an alias with an unreadable label.
     if (!reading && (!ours || g.atoms.length !== 1)) continue;
-    if (reading && !sameGroupAsLabel(reading, mol, g.atoms, ext, crossing.length ? head : undefined, near)) continue;
     const was = mol.atoms[head];
+    // (a label written here with the drawn atom's own isotope or radical, a ¹⁸O OMe, has them on its
+    // first atom, which the label's text doesn't say: matched without them, and given back below)
+    let carried: Pick<FAtom, 'iso' | 'rad'> = {};
+    if (reading && !sameGroupAsLabel(reading, mol, g.atoms, ext, crossing.length ? head : undefined, near)) {
+      if (!ours || !(was.iso || was.rad) || reading.atoms[0]?.iso) continue;
+      const bare: FAtom = { ...was };
+      delete bare.iso;
+      delete bare.rad;
+      const atoms = mol.atoms.slice();
+      atoms[head] = bare;
+      if (!sameGroupAsLabel(reading, { ...mol, atoms }, g.atoms, ext, crossing.length ? head : undefined, near)) continue;
+      carried = { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) };
+    }
     // the group's charge less what the label's text says (PPh3 with +, CO2 with −; review F1d-R02)
     const own = reading?.atoms.reduce((t, a) => t + a.charge, 0) ?? 0;
     const charge = g.atoms.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0) - own;
     for (const k of g.atoms) headOf.set(k, head);
-    mol.atoms[head] = { sym: g.label, x: was.x, y: was.y, label: true, ...(charge ? { charge } : {}), ...(was.map ? { map: was.map } : {}), ...(was.enh ? { enh: was.enh } : {}) };
+    mol.atoms[head] = { sym: g.label, x: was.x, y: was.y, label: true, ...(charge ? { charge } : {}), ...carried, ...(was.map ? { map: was.map } : {}), ...(was.enh ? { enh: was.enh } : {}) };
     for (const k of g.atoms) if (k !== head) drop.add(k);
   }
   if (!drop.size) return mol;
@@ -835,14 +856,18 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   };
   const addBonds = (owner: Element) => {
     for (const arr of kids(owner, 'bondArray')) {
-      for (const b of kids(arr, 'bond')) {
-        const [r1, r2] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
-        const a = index.get(r1), c = index.get(r2);
+      const list = kids(arr, 'bond');
+      // (the array form: atomRef1, atomRef2 and order as space-separated lists, one entry per bond; CML schema)
+      const rows: { r1?: string; r2?: string; order?: string; convention?: string; el?: Element }[] = list.length
+        ? list.map((b) => { const [r1, r2] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/); return { r1, r2, order: b.getAttribute('order') ?? undefined, convention: b.getAttribute('convention') ?? undefined, el: b }; })
+        : arrayRows(arr).map((r) => ({ r1: r.atomRef1, r2: r.atomRef2, order: r.order || undefined }));
+      for (const { r1, r2, order, convention, el: b } of rows) {
+        const a = index.get(r1 ?? ''), c = index.get(r2 ?? '');
         if (a === undefined || c === undefined) continue;
-        const o = b.getAttribute('order') ?? '1';
+        const o = order ?? '1';
         const f: FBond = { a, b: c, order: o === '2' || o === 'D' ? 2 : o === '3' || o === 'T' ? 3 : o === 'A' || o === '1.5' ? 1.5 : 1 };
-        if (b.getAttribute('convention') === 'cxn:coord') f.dative = true;
-        const st = kids(b, 'bondStereo')[0];
+        if (convention === 'cxn:coord') f.dative = true;
+        const st = b ? kids(b, 'bondStereo')[0] : undefined;
         const sv = (st?.textContent ?? '').trim() || st?.getAttribute('convention') || '';
         if (f.order === 1 && sv === 'W') f.stereo = 'wedge';
         else if (f.order === 1 && sv === 'H') f.stereo = 'hash';
@@ -1183,6 +1208,8 @@ export function readChemDoodleJson(text: string): FScene | null {
       const f: FBond = { a: p, b: q, order: o === 2 ? 2 : o === 3 ? 3 : o === 1.5 ? 1.5 : o === 0.5 ? 0.5 : 1 };
       if (o === 0) f.dative = true;
       if (f.order === 1) f.stereo = b.s === 'protruding' ? 'wedge' : b.s === 'recessed' ? 'hash' : b.s === 'ambiguous' ? 'wavy' : undefined;
+      // (an "ambiguous" double bond: cis or trans not known, drawn crossed, as the writer here puts it)
+      else if (f.order === 2 && b.s === 'ambiguous') f.stereo = 'wavy';
       if (!f.stereo) delete f.stereo;
       bonds.push(f);
     }

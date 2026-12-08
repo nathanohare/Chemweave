@@ -130,7 +130,8 @@ export interface FileReaders {
 /** The kinds of file searched. */
 export const SEARCHED_EXTENSIONS = ['cdxml', 'cdx', 'docx', 'pptx', 'xlsx', 'xlsm', 'sdf', 'sd', ...FOREIGN_EXTENSIONS];
 
-const zip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b;
+// (a ZIP's whole signature, as opening a file checks: PK\x03\x04, or an empty one's PK\x05\x06)
+const zip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
 
 /** The structures in a document's figures, in the order they come in the text. */
 export function foundInDocument(t: DocText): Found[] {

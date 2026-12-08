@@ -736,7 +736,8 @@ export class Workspace {
       else await showError(`${name} is a workspace: open it with File ▸ Workspace ▸ Open Workspace in the desktop app.`);
       return ref.kind === 'path';
     }
-    const zip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+    // (a ZIP's whole signature, PK\x03\x04 or an empty one's PK\x05\x06: a molfile titled PK11195 is text)
+    const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6));
     try {
       let ok: boolean;
       let recovered: boolean | undefined;
@@ -1251,6 +1252,9 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
+    // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
+    // another .json name, written as ChemDoodle JSON, is saved as that again)
+    if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;
     tab.savedAt = Date.now();
     tab.savedHow = how;
     tab.stamp = await stampOf(ref);

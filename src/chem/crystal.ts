@@ -15,6 +15,7 @@
 
 import { CifBlock, cifMarked, cifNumber, cifPlain } from './cif';
 import { notAfter } from '../regex-behind';
+import { elementNumber } from './elements';
 
 export type V3 = [number, number, number];
 export type M3 = [V3, V3, V3];
@@ -165,6 +166,8 @@ export function parseSymop(text: string): [M3, V3] {
 }
 
 const TWO_LETTER_UNLIKELY = new Set(['Cs', 'Ca', 'Co', 'Cu', 'Cd', 'Ce', 'Hf', 'Os', 'Np', 'Nb', 'Sc', 'Sn', 'In', 'Ho', 'Pb']);
+/** Whether a symbol is an element's (any, also one with no radius in COVALENT: Pu, Np, Th…). */
+const isElement = (sym: string): boolean => sym === 'D' || (sym !== 'T' && elementNumber(sym) !== undefined);
 
 /** The element of an atom: its type symbol ("C", "O2-", "Cl1-" → "C", "O", "Cl"), else the letters its label starts with ("CL1" → "Cl", "C12A" → "C"). */
 export function elementOf(label: string, typeSymbol: string | null | undefined): string {
@@ -174,10 +177,16 @@ export function elementOf(label: string, typeSymbol: string | null | undefined):
     if (!m) continue;
     const letters = m[1];
     const two = letters[0].toUpperCase() + letters.slice(1, 2).toLowerCase();
-    if (letters.length === 2 && two in COVALENT && (source === typeSymbol || !TWO_LETTER_UNLIKELY.has(two))) return two;
+    // (a type symbol may name any element, Pu or Np, but one with no radius here only written exactly,
+    // with nothing but a number or charge after it, so "NO3", "PO4" and "CN" stay N, P and C; a
+    // label's letters only an element with a radius here, as before)
+    const rest = source.slice(letters.length);
+    const exact = (el: string) => source.startsWith(el) && (el.length === letters.length ? /^[\d.+\-]*$/.test(rest) : true);
+    const known = (el: string) => el in COVALENT || (source === typeSymbol && isElement(el) && exact(el));
+    if (letters.length === 2 && known(two) && (source === typeSymbol || !TWO_LETTER_UNLIKELY.has(two))) return two;
     const one = letters[0].toUpperCase();
-    if (one in COVALENT) return one;
-    if (two in COVALENT) return two;
+    if (known(one)) return one;
+    if (known(two)) return two;
   }
   return 'C';
 }
@@ -259,7 +268,9 @@ export function grow(s: Structure): Grown {
   const orthInv = inv3(s.orth);
   const add = (i: number, op: number, shift: V3): number | null => {
     const f = fracOf(i, op, shift);
-    const k = key(f);
+    // (keyed by element too: two species sharing one site, a mixed-occupancy Fe/Mn, are both placed,
+    // while a symmetry copy landing on another listed site of its element is still that one atom)
+    const k = `${s.atoms[i].element}:${key(f)}`;
     const had = where.get(k);
     if (had !== undefined) return had;
     if (placed.length >= MAX_ATOMS) return null;
