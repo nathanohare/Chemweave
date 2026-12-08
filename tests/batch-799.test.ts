@@ -47,3 +47,50 @@ describe('generic structures: no masses for element lists and R groups (#642)', 
     expect(genericAtoms(ex.molblock)).toEqual(['[Cl, Br]']);
   });
 });
+
+describe('Stoichiometry Table yield with a 0 or text weight (#674)', () => {
+  it('stays blank instead of #DIV/0! or #VALUE!', async () => {
+    const { stoichiometryBook, yieldRows } = await import('../src/chem/stoichiometry');
+    // (made-up round weights: only the sheet's arithmetic is checked here)
+    const rows = [{ role: 'Starting material', name: 'A', generic: true }, { role: 'Product', name: 'B', generic: true }] as const;
+    const wb = stoichiometryBook(rows, 2);
+    const sh = wb.sheet;
+    const { isolated, yield: y } = yieldRows(rows.length);
+    wb.edit('Isolated Mass', () => { sh.setInput(isolated, 3, '50'); sh.setInput(2, 4, '1'); });
+    for (const mw of ['0', 'n/a']) {
+      wb.edit('Molecular Weight', () => { sh.setInput(2, 3, mw); });
+      expect(sh.value(y, 3), mw).toBe('');
+    }
+    wb.edit('Molecular Weight', () => { sh.setInput(2, 3, '100'); });
+    expect(Number(sh.value(y, 3))).toBeCloseTo(25);
+  });
+});
+
+describe('a typed Ar is the generic aryl group, not argon (#674)', () => {
+  it('typed on an atom, and as Text to Atom', async () => {
+    const { Editor } = await import('../src/editor/editor');
+    const { Renderer } = await import('../src/render/renderer');
+    const d = new Doc();
+    let id = 0;
+    d.bulk(() => { const a = d.addAtom(0, 0); id = d.addAtom(L, 0).id; d.addBond(a.id, id); });
+    const canvas = document.createElement('canvas');
+    canvas.getContext = () => null;
+    const ed = new Editor(d, new Renderer(canvas, canvas), document.createElement('div'));
+    ed.paused = true;
+    d.edit('Label', () => ed.applyLabel(id, 'Ar'));
+    expect(d.atoms.get(id)).toMatchObject({ label: 'Ar', z: 6 });
+    // (argon still from the periodic table, which asks for the element)
+    d.edit('Element', () => ed.applyLabel(id, 'Ar', true));
+    expect(d.atoms.get(id)).toMatchObject({ label: null, z: 18 });
+  });
+});
+
+describe('a lone generic Ar in a molfile (#674)', () => {
+  it('is written as a generic atom, not argon', () => {
+    const d = new Doc();
+    d.bulk(() => { const a = d.addAtom(0, 0, 6); d.updateAtom(a.id, { label: 'Ar' }); });
+    const ex = toMolfile(d, new Set(d.atoms.keys()));
+    expect(ex.molblock).not.toMatch(/ Ar  /);
+    expect(ex.generic.length).toBe(1);
+  });
+});

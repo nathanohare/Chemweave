@@ -8198,7 +8198,9 @@ export class Editor {
     // its letters changed, say)
     const own = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)).filter((b) => !!b);
     const already = !!was && !was.label && SYMBOLS[was.z] === t;
-    const asGroup = !asElement && !already && typedGroup(t) && own.length <= 1 && !own.some((b) => b!.display === 'dative');
+    // (a typed Ar is the generic aryl group, never argon, the maintainer's choice, coordinators #466:
+    // argon is had from the periodic table)
+    const asGroup = !asElement && !already && (t === 'Ar' || (typedGroup(t) && own.length <= 1 && !own.some((b) => b!.display === 'dative')));
     if (z !== undefined && t !== 'D' && t !== 'T' && !asGroup) { doc.updateAtom(id, { label: null, z, fileLabel: false }); return; }
     // "OH", "NH2", "HO", "H2N", "CH3": element with its normal hydrogens → automatic label
     const toks = tokenize(t);
@@ -8915,7 +8917,8 @@ export class Editor {
     // until it is bonded (Doc.addBond), not with the hydrogens worked out (NH3, OH2)
     const el = ELEMENT_WITH_H.exec(text)?.[1];
     // (Ac, Pr, Np and Ts written alone are the groups, as typed on an atom: applyLabel)
-    const z = el && el !== 'D' && el !== 'T' && !typedGroup(text) ? elementNumber(el) : undefined;
+    // (and Ar the generic aryl group, as typed on an atom)
+    const z = el && el !== 'D' && el !== 'T' && el !== 'Ar' && !typedGroup(text) ? elementNumber(el) : undefined;
     let id = 0;
     doc.edit('Text to Atom', () => {
       doc.removeCaption(caption);

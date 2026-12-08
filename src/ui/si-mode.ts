@@ -7658,7 +7658,9 @@ export class SiMode {
     const analyzed = mol === null ? undefined : this.analyzed.get(mol);
     let formula = analyzed?.formula ?? '';
     if (mol !== null && analyzed?.labeled) {
-      formula = (await this.cachedFacts([mol]))[0]?.info?.formula ?? '';
+      // (facts that can't be read leave the formula as worked out, labels dropped: a ¹³C- or
+      // D-labeled compound with fluorine still gets its ¹⁹F guess; only a guess, the chemist picks)
+      formula = (await this.cachedFacts([mol]))[0]?.info?.formula || formula;
       if (this.project !== p || !p.compounds.includes(c)) return;
     }
     const guess = guessPastedType(c, hasFluorine(formula));
