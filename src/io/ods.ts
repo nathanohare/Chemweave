@@ -400,11 +400,26 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   return { book, warnings };
 }
 
+/** The number format a formula cell's value type needs (as the same type of constant gets, below). */
+function formulaFormat(cell: Element, type: string | null): string | undefined {
+  switch (type) {
+    case 'date': return 'yyyy-mm-dd';
+    case 'percentage': return '0%';
+    case 'currency': return '#,##0.00';
+    case 'time': {
+      // (a duration of a day or more shows its hours past 24, as a typed one does)
+      const v = timeValue(oAttr(cell, 'time-value') ?? '');
+      return v !== null && Math.abs(v) >= 1 ? '[h]:mm:ss' : 'h:mm:ss';
+    }
+    default: return undefined;
+  }
+}
+
 /** What to type into the cell for an OpenDocument cell, and the number format its value needs. */
 function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text: string; numFmt?: string } | undefined {
   const f = tAttr(cell, 'formula');
   const type = oAttr(cell, 'value-type');
-  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed)), numFmt: type === 'date' ? 'yyyy-mm-dd' : type === 'percentage' ? '0%' : undefined };
+  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed)), numFmt: formulaFormat(cell, type) };
   switch (type) {
     case 'float': case 'currency': {
       const v = oAttr(cell, 'value');

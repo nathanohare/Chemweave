@@ -2,3 +2,4 @@ Fixed: Spreadsheet: an SD file opened in a sheet keeps its record titles and fie
 Fixed: Spreadsheet: an Excel array formula entered with Ctrl+Shift+Enter over several cells that Chemweave can't work out (such as one using a table reference) is saved back as an array formula over all its cells, with the values Excel showed in them, rather than as a formula in its first cell only.
 Fixed: Spreadsheet: a CSV or text file saved in Windows' Cyrillic code page opens as Cyrillic rather than as accented Latin letters, and Data ▸ Get Data ▸ From Text/CSV has a File Origin list to choose the file's encoding by hand.
 Fixed: Spreadsheet: values typed in Excel in the way of a formula's spilled results (so that Excel shows #SPILL!) are kept when the workbook is opened again.
+Fixed: Spreadsheet: in an OpenDocument spreadsheet, a formula whose result is a time or an amount of money shows it as a time or an amount, as a typed one does, rather than as a plain number.

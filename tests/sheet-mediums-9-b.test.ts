@@ -168,6 +168,22 @@ describe('OpenDocument spreadsheets (batch 9, fixes 4 and 8 to 10)', () => {
     expect(s.shownText(0, 1)).toBe('13:30:00');
   });
 
+  it('a formula whose value is a time or an amount of money shows as one', () => {
+    const { book } = readOds(ods(
+      '<table:table table:name="T"><table:table-row>' +
+      '<table:table-cell office:value-type="time" office:time-value="PT13H30M00S"><text:p>13:30:00</text:p></table:table-cell>' +
+      '<table:table-cell office:value-type="time" office:time-value="PT00H30M00S"><text:p>00:30:00</text:p></table:table-cell>' +
+      '<table:table-cell table:formula="of:=[.A1]+[.B1]" office:value-type="time" office:time-value="PT14H00M00S"><text:p>14:00:00</text:p></table:table-cell>' +
+      '<table:table-cell table:formula="of:=[.A1]*2" office:value-type="time" office:time-value="PT27H00M00S"><text:p>27:00:00</text:p></table:table-cell>' +
+      '<table:table-cell table:formula="of:=1234.5" office:value-type="currency" office:currency="USD" office:value="1234.5"><text:p>1,234.50</text:p></table:table-cell>' +
+      '</table:table-row></table:table>'));
+    const s = book.sheets[0];
+    book.recalc();
+    expect(s.shownText(0, 2)).toBe('14:00:00');
+    expect(s.shownText(0, 3)).toBe('27:00:00');
+    expect(s.shownText(0, 4)).toBe('1,234.50');
+  });
+
   it('a percentage cell with no value attribute reads its text, and stays empty when it has none', () => {
     const { book } = readOds(ods(
       '<table:table table:name="P"><table:table-row>' +
