@@ -159,7 +159,7 @@ describe('command line: SD records with data fields', () => {
     it(`writes the record's atoms in the record's order and the fields as read (${what})`, async () => {
       const { readDrawings, sdFile } = await import('../src/cli/ops');
       const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(fields)));
-      const w = sdFile(drawings);
+      const w = await sdFile(drawings);
       expect(elementsOf(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
       expect((w.data as string).split('M  END\n')[1]).toBe(fields + '\n$$$$\n');
       expect(w.notes).toEqual([]);
@@ -169,7 +169,7 @@ describe('command line: SD records with data fields', () => {
   it('keeps the numbering of a flat record with explicit hydrogens too', async () => {
     const { readDrawings, sdFile } = await import('../src/cli/ops');
     const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'], '2D')));
-    expect(elementsOf(sdFile(drawings).data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
+    expect(elementsOf((await sdFile(drawings)).data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
   });
   it('draws the record as before for other outputs: no hydrogens gained', async () => {
     const { readDrawings, writeDrawing } = await import('../src/cli/ops');
@@ -186,7 +186,7 @@ describe('command line: SD records with data fields', () => {
     const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
     const hydrogen = [...drawings[0].doc.atoms.values()].find((a) => a.z === 1) ?? [...drawings[0].doc.atoms.values()][0];
     drawings[0].doc.begin('Delete'); drawings[0].doc.removeAtom(hydrogen.id); drawings[0].doc.commit();
-    const w = sdFile(drawings);
+    const w = await sdFile(drawings);
     expect(w.notes.join(' ')).toMatch(/numbered by atom may no longer match/);
     expect((w.data as string).split('M  END\n')[1]).toBe(FIELD_SETS['dense, numbered'] + '\n$$$$\n');
   });
@@ -203,7 +203,7 @@ describe('command line: an SD record with data fields changed by set_stereo', ()
     const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
     const done = await setStereo(drawings[0].doc, { flag: 'abs', groups: [{ type: 'and', group: 1, atoms: [2] }] });
     expect(done.join(' ')).toMatch(/&1: atom 2\b/);
-    const w = sdFile(drawings, true);
+    const w = await sdFile(drawings, true);
     expect(w.data as string).toMatch(/MDLV30\/STERAC1/);
     // the record's own atoms, its explicit hydrogens kept, in its order: the per-atom field still points at them
     expect(elementsOfV3000(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
@@ -218,10 +218,10 @@ describe('command line: an SD record with data fields changed by set_stereo', ()
     const { readDrawings, sdFile } = await import('../src/cli/ops');
     const { setStereo } = await import('../src/cli/figures');
     const read = async () => (await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])))).drawings;
-    expect(sdFile(await read(), true).data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 0\b/);
+    expect((await sdFile(await read(), true)).data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 0\b/);
     const drawings = await read();
     await setStereo(drawings[0].doc, { flag: 'abs' });
-    const w = sdFile(drawings, true);
+    const w = await sdFile(drawings, true);
     expect(w.data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 1\b/);
     expect(elementsOfV3000(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
     expect(w.notes).toEqual([]);
@@ -230,11 +230,11 @@ describe('command line: an SD record with data fields changed by set_stereo', ()
   it('writes a 3-D record as read when only a shape was added beside it', async () => {
     const { readDrawings, sdFile } = await import('../src/cli/ops');
     const read = async () => (await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])))).drawings;
-    const before = sdFile(await read(), true).data;
+    const before = (await sdFile(await read(), true)).data;
     const drawings = await read();
     const doc = drawings[0].doc;
     doc.edit('Rectangle', () => { doc.addShape({ kind: 'rect', x1: 300, y1: 300, x2: 340, y2: 330 }); });
-    const w = sdFile(drawings, true);
+    const w = await sdFile(drawings, true);
     expect(w.data).toBe(before);
     expect(w.notes).toEqual([]);
   });
@@ -244,7 +244,7 @@ describe('command line: an SD record with data fields changed by set_stereo', ()
     const { setStereo } = await import('../src/cli/figures');
     const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'], '2D')));
     await setStereo(drawings[0].doc, { groups: [{ type: 'and', group: 1, atoms: [3] }] });
-    const w = sdFile(drawings, true);
+    const w = await sdFile(drawings, true);
     expect(w.data as string).toMatch(/MDLV30\/STERAC1/);
     expect(w.notes).toEqual([]);
   });
@@ -252,7 +252,7 @@ describe('command line: an SD record with data fields changed by set_stereo', ()
   it('still writes an unchanged 3-D record in its own order', async () => {
     const { readDrawings, sdFile } = await import('../src/cli/ops');
     const { drawings } = await readDrawings('e.sdf', bytes(ethanolSd(FIELD_SETS['dense, numbered'])));
-    const w = sdFile(drawings, true);
+    const w = await sdFile(drawings, true);
     expect(w.data as string).not.toMatch(/STERAC/);
     expect(w.notes).toEqual([]);
   });
@@ -269,28 +269,28 @@ const ethanolWith = (map: number, iso = '') => ethanolSd(FIELD_SETS['dense, numb
 describe('command line: the hydrogens a 3-D record keeps in its drawing', () => {
   const placeOf = (d: { numbered?: { doc: Doc; at?: number[] } }, k: number) => [...d.numbered!.doc.atoms.keys()].indexOf(d.numbered!.at![k]) + 1;
   it('matches a mapped hydrogen with its own atom, not the hydrogen before it on the same carbon', async () => {
-    const { readDrawings } = await import('../src/cli/ops');
-    const { drawings } = await readDrawings('e.sdf', bytes(ethanolWith(6)));
+    const { readDrawings, withNumbering } = await import('../src/cli/ops');
+    const drawings = await withNumbering((await readDrawings('e.sdf', bytes(ethanolWith(6)))).drawings);
     // the drawing keeps O, C, C and the mapped hydrogen; the hydrogen is the record's atom 6, not 5
     expect(drawings[0].doc.atoms.size).toBe(4);
     expect([0, 1, 2, 3].map((k) => placeOf(drawings[0], k))).toEqual([2, 3, 4, 6]);
   });
 
   it('matches a mapped hydrogen on the last carbon, with dropped ones on another carbon before it', async () => {
-    const { readDrawings, sdFile } = await import('../src/cli/ops');
+    const { readDrawings, sdFile, withNumbering } = await import('../src/cli/ops');
     const { setStereo } = await import('../src/cli/figures');
-    const { drawings } = await readDrawings('e.sdf', bytes(ethanolWith(9)));
+    const drawings = await withNumbering((await readDrawings('e.sdf', bytes(ethanolWith(9)))).drawings);
     expect([0, 1, 2, 3].map((k) => placeOf(drawings[0], k))).toEqual([2, 3, 4, 9]);
     await setStereo(drawings[0].doc, { flag: 'abs' });
-    const w = sdFile(drawings, true);
+    const w = await sdFile(drawings, true);
     expect(w.data as string).toMatch(/M {2}V30 COUNTS 9 8 0 0 1\b/);
     expect(elementsOfV3000(w.data as string)).toEqual(ETHANOL_ATOMS.map((a) => a[3]));
     expect(w.notes).toEqual([]);
   });
 
   it('matches a deuterium kept after a dropped hydrogen on the same carbon', async () => {
-    const { readDrawings } = await import('../src/cli/ops');
-    const { drawings } = await readDrawings('e.sdf', bytes(ethanolWith(0, 'M  ISO  1   6   2')));
+    const { readDrawings, withNumbering } = await import('../src/cli/ops');
+    const drawings = await withNumbering((await readDrawings('e.sdf', bytes(ethanolWith(0, 'M  ISO  1   6   2')))).drawings);
     expect([0, 1, 2, 3].map((k) => placeOf(drawings[0], k))).toEqual([2, 3, 4, 6]);
   });
 
@@ -303,7 +303,7 @@ describe('command line: the hydrogens a 3-D record keeps in its drawing', () => 
     const [o, c1, c2] = [...doc.atoms.keys()];
     doc.edit('Ring', () => { doc.updateAtom(o, { ringOf: [c1, c2] }); });
     await setStereo(doc, { flag: 'abs' });
-    const w = sdFile(drawings, true);
+    const w = await sdFile(drawings, true);
     expect(w.notes.join(' ')).toMatch(/could not be kept in the record's own order/);
   });
 });

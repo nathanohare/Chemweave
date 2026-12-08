@@ -56,6 +56,8 @@ export interface Drawing {
    * order, with hydrogens between), so a change to the drawing's atoms can be put on `doc`'s copy.
    */
   numbered?: { doc: Doc; readIds: number[]; bonds: number; version: number; stamp: () => string; bondStamp: () => string; flat: boolean; at?: number[] };
+  /** For a 3-D record with data fields: works `numbered` out, when an SD file is written (withNumbering). */
+  numbering?: () => Promise<Drawing['numbered']>;
   /** Its place among the records of its file, counting from 0, whether or not the records before it could be read. */
   index?: number;
   /** Several structures drawn together (drawingOfMany): each one's own record, for the formats that keep one record each (SD, SMILES). */
@@ -280,19 +282,26 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       // (data fields can be numbered by atom: for an SD file the record's own atoms are read once more,
       // with the hydrogens a 3-D record would lose, so that numbering holds; the drawing itself is as before)
       let numbered: Drawing['numbered'];
-      if (d && r.fields && hasDataFields(r.fields)) {
-        const count = molfileAtomCount(r.molblock);
-        let again: Doc | null = d;
-        if (is3D(r.molblock)) {
-          // (only a flatten that worked keeps the hydrogens; one that failed leaves the 3-D record as it is, with no numbering to keep)
-          try { const f = await flatten3DWith(r.molblock, { flatten3D: flattenMol }, true); again = f.flattened ? sceneDoc('mol', f.molblock) : null; } catch { again = null; }
-        }
-        if (again && again.atoms.size === count && d.atoms.size > 0) {
-          const flat = again === d, at = flat ? null : atomsIn(d, again);
-          numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(d), flat, ...(at ? { at } : {}) };
+      let numbering: Drawing['numbering'];
+      if (d && r.fields && hasDataFields(r.fields) && d.atoms.size > 0) {
+        const count = molfileAtomCount(r.molblock), drawn = d;
+        const asRead = { readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(d) };
+        if (!is3D(r.molblock)) { if (d.atoms.size === count) numbered = { doc: d, ...asRead, flat: true }; }
+        else {
+          // (a 3-D record's atoms with its hydrogens are flattened again only when an SD file is
+          // written (withNumbering), not for every output; only a flatten that worked keeps the
+          // hydrogens: one that failed leaves the 3-D record as it is, with no numbering to keep)
+          const molblock = r.molblock;
+          numbering = async () => {
+            let again: Doc | null;
+            try { const f = await flatten3DWith(molblock, { flatten3D: flattenMol }, true); again = f.flattened ? sceneDoc('mol', f.molblock) : null; } catch { again = null; }
+            if (!again || again.atoms.size !== count) return undefined;
+            const at = atomsIn(drawn, again);
+            return { doc: again, ...asRead, flat: false, ...(at ? { at } : {}) };
+          };
         }
       }
-      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}) });
+      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}), ...(numbering ? { numbering } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
   } else if (ext === 'smi' || ext === 'smiles') {
@@ -495,11 +504,23 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
   return { data: lines.join('\n') + (lines.length ? '\n' : ''), notes };
 }
 
+/** The records' own atom numbering (Drawing.numbering), worked out for the 3-D records about to be written to an SD file. */
+export async function withNumbering(ds: Drawing[]): Promise<Drawing[]> {
+  const out: Drawing[] = [];
+  for (const d of ds) {
+    if (!d.numbering || d.numbered) { out.push(d); continue; }
+    const numbered = await d.numbering();
+    out.push({ ...d, ...(numbered ? { numbered } : {}) });
+  }
+  return out;
+}
+
 /**
  * Drawings as one SD file: a record each (a record read from a structure file keeps its name and
  * data fields), and one record per structure of other drawings, each named for its drawing.
  */
-export function sdFile(drawings: Drawing[], v3000 = false): Written {
+export async function sdFile(all: Drawing[], v3000 = false): Promise<Written> {
+  const drawings = await withNumbering(all);
   let text = '';
   const notes: string[] = [];
   for (const d of drawings) {
@@ -608,7 +629,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
     case 'cdxml': return { data: writeCdxml(doc), notes: [] };
     case 'cdx': return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true })), notes: [] };
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
-    case 'sdf': needAtoms(); return holds(sdFile(d.each ?? [d], v3000));
+    case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
     case 'rxn': return chem(writeRxnFile(doc, d.name, { v3000 }));
     case 'mrv': return chem(writeMrvFile(doc));
     case 'cml': return chem(writeCmlFile(doc));
@@ -638,7 +659,7 @@ export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngO
       for (const s of r.doc.shapes.values()) { const k = figureKind(s); if (k) figs.set(k, (figs.get(k) ?? 0) + 1); }
       return withoutFigureAtoms(r);
     });
-    const w = format === 'smi' ? await smilesLines(records) : sdFile(records, !!o.v3000);
+    const w = format === 'smi' ? await smilesLines(records) : await sdFile(records, !!o.v3000);
     const note = figs.size ? [`figure objects left out (${[...figs].map(([k, c]) => `${c} ${k}`).join(', ')}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [];
     note.push(...numberedNote(records.map((r) => r.doc), format));
     // (nothing to write is said, not written as an empty file)

@@ -3,12 +3,18 @@
 // Command line: an SD record with data fields, read and written without needless work (outside review of #1060).
 // Counts calls, not time, so it holds on a busy machine:
 // - reading such a record writes no molfile (its stamp is worked out only when an SD file is written of a changed drawing);
+// - a 3-D record is flattened once when read; its atoms with their hydrogens are flattened again only when an SD file is
+//   written (batch #801, from the #1006 reviews: it was twice whatever the output);
 // - carrying a chiral flag set on a record of several structures works out which structure owns each flag once for each
 //   drawing, not once for each structure.
 // Ethanol C2H6O, nine atoms (PubChem CID 702: 2 C, 6 H, 1 O); the data field values are made up.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const count = vi.hoisted(() => ({ mol: 0, owners: 0 }));
+const count = vi.hoisted(() => ({ mol: 0, owners: 0, flat: 0 }));
+vi.mock('../src/cli/engine', async (orig) => {
+  const m = await orig<typeof import('../src/cli/engine')>();
+  return { ...m, flattenMol: (...a: Parameters<typeof m.flattenMol>) => { count.flat++; return m.flattenMol(...a); } };
+});
 vi.mock('../src/io/chem-formats', async (orig) => {
   const m = await orig<typeof import('../src/io/chem-formats')>();
   return { ...m, writeMolFile: (...a: Parameters<typeof m.writeMolFile>) => { count.mol++; return m.writeMolFile(...a); } };
@@ -37,16 +43,18 @@ const ethanols = (n: number) => {
 };
 const bytes = (t: string) => new TextEncoder().encode(t);
 
-beforeEach(() => { count.mol = 0; count.owners = 0; });
+beforeEach(() => { count.mol = 0; count.owners = 0; count.flat = 0; });
 
 describe('command line: an SD record with data fields, no needless work', () => {
   it('writes no molfile when reading the record, only when writing an SD file', async () => {
     const { readDrawings, writeDrawing } = await import('../src/cli/ops');
     const { drawings } = await readDrawings('e.sdf', bytes(ethanols(1)));
-    expect(drawings[0].numbered).toBeTruthy();
+    expect(drawings[0].numbered ?? drawings[0].numbering).toBeTruthy();
     expect(count.mol).toBe(0);
     await writeDrawing(drawings[0], 'cdxml');
     expect(count.mol).toBe(0);
+    // flattened once for the drawing, not again for a CDXML file
+    expect(count.flat).toBe(1);
   // (the first test starts the chemistry engine, which takes a few seconds on a busy machine)
   }, 30000);
 
@@ -57,7 +65,7 @@ describe('command line: an SD record with data fields, no needless work', () => 
     const { drawings } = await readDrawings('e.sdf', bytes(ethanols(n)));
     for (let s = 1; s <= n; s++) await setStereo(drawings[0].doc, { structure: s, flag: 'abs' });
     count.owners = 0;
-    const w = sdFile(drawings, true);
+    const w = await sdFile(drawings, true);
     expect(w.notes).toEqual([]);
     // the flags carried onto the record's own atoms, its hydrogens kept: 9 atoms for each ethanol
     expect((w.data as string).split('\n')).toContain(`M  V30 COUNTS ${9 * n} ${8 * n} 0 0 1`);
