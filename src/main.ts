@@ -16102,8 +16102,11 @@ function nmrSettingsPreview(v: Record<string, string>, was: PeakLabels): HTMLEle
   const pic = (title: string, svg: string) => { const f = document.createElement('figure'); const c = document.createElement('figcaption'); c.textContent = title; f.innerHTML = svg; f.append(c); f.setAttribute('aria-label', title); return f; };
   const sample = sampleSpectrumData(sf, false);
   const previewSize = spectrumPreviewSize(sample, pl);
+  // (kept at its drawn size, so large labels are not shrunk to fit the pane: it scrolls sideways instead)
+  const labelsPic = pic('Peak labels (ethyl acetate)', spectrumSvg(sample, { ...previewSize, hi: 4.6, lo: 0.8, labels: true, hotRow: null, peakLabels: pl, trace, yZoom: 1 }));
+  labelsPic.className = 'nmr-set-labels';
   box.append(
-    pic('Peak labels (ethyl acetate)', spectrumSvg(sample, { ...previewSize, hi: 4.6, lo: 0.8, labels: true, hotRow: null, peakLabels: pl, trace, yZoom: 1 })),
+    labelsPic,
     pic('A pasted report against the prediction', spectrumSvg(sampleSpectrumData(sf, true), { w: 240, h: 150, hi: 4.6, lo: 0.8, labels: false, hotRow: null, overlay: true, compare, trace, yZoom: 1, legendSpace: true })),
   );
   return box;
@@ -17109,7 +17112,7 @@ function nmrRibbon(act: Parameters<NmrPanel['ribbon']>[0]): void {
   const blocked = nmrCommandBlock(act, nmrHere, chem);
   if (blocked) { nmrNotes.say(blocked.title, blocked.message); return; }
   // a solvent is a setting: kept now, even with no structure (or while the chemistry engine loads)
-  if (typeof act === 'object') nmrPanel.solvent = act.solvent;
+  if (typeof act === 'object') nmrPanel.keepSolvent(act.solvent);
   showAnalysisList();
   nmrNotes.retry(() => nmrPanel.ribbon(act), nmrCommandTitle(act), typeof act === 'object' ? null : 'Select a structure, then run this command again.');
 }

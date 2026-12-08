@@ -347,6 +347,8 @@ interface Shown {
   netGap: Record<number, number>;
   /** The rows with each such CH2 as two rows, and the list row of each atom for them; set when the gaps are in. */
   baseRows: NmrRow[]; baseRowOf: number[]; splitRows?: NmrRow[]; splitRowOf?: number[];
+  /** The solvent the rows were predicted for. */
+  solvent: string;
 }
 
 export interface NmrHost {
@@ -645,7 +647,7 @@ export class NmrPanel {
       }
       for (const r of rows) if (r.exch) for (const a of r.atoms) h1[a] = NaN;
       const netGap = predictedGaps(graph, shifts, h1);
-      this.shown.set(i, { rows, ids, ring, graph, h1, codes, rowOf, specs: new Map(), pending: new Set(), molblock: item.molblock, heavy, baseRows: rows, baseRowOf: rowOf, netGap });
+      this.shown.set(i, { rows, ids, ring, graph, h1, codes, rowOf, specs: new Map(), pending: new Set(), molblock: item.molblock, heavy, baseRows: rows, baseRowOf: rowOf, netGap, solvent });
       this.render(i, d);
       // a measured list checked before was compared with the last prediction (another solvent, say): check it again against this one
       const ck = this.checkState(i, false);
@@ -928,11 +930,18 @@ export class NmrPanel {
     return true;
   }
 
+  /** A solvent chosen with no NMR section yet (Chemistry ▸ NMR ▸ Solvent before a structure is
+   *  picked): kept, and an open Spectrum window stops showing a prediction made for another solvent. */
+  keepSolvent(v: string): void {
+    this.solvent = v;
+    this.win?.refresh();
+  }
+
   /** A solvent chosen in the Spectrum window: as if chosen in the structure's NMR section. */
   private setSolvent(v: string): void {
     const sel = document.querySelector<HTMLSelectElement>(`details.nmr[data-item="${this.winItem}"] .nmr-solvent`);
     if (sel) { sel.value = v; sel.dispatchEvent(new Event('change')); }
-    else { this.solvent = v; this.win?.refresh(); }
+    else this.keepSolvent(v);
   }
 
   /** Check Data… in the Spectrum window: the Analysis panel shown, and the paste box for a measured
@@ -1001,7 +1010,8 @@ export class NmrPanel {
     if (this.win && this.winItem !== i) { this.win.forget(); this.stopCheckWait(); }
     this.winItem = i;
     this.win ??= new SpectrumWindow({
-      data: (sf, q) => this.dataFor(this.winItem, sf, q, this.specNuc(this.winItem)),
+      // a prediction made for another solvent is not shown (the solvent changed with no section to predict again)
+      data: (sf, q) => (this.shown.get(this.winItem)?.solvent === this.solvent ? this.dataFor(this.winItem, sf, q, this.specNuc(this.winItem)) : null),
       hover: (row) => this.hoverRow(this.winItem, row, 'window'),
       copyPicture: (png) => (this.host.copyPicture ? this.host.copyPicture(png) : navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })])),
       putOnCanvas: (png) => { if (this.host.placePicture) this.host.placePicture(png); else this.host.flash('Pictures can\'t be placed on this page.'); },

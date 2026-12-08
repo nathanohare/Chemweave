@@ -5,6 +5,8 @@
 //   F808: typing a symbol from the grid with the keyboard destroyed the focused tile, so the arrow
 //         keys and Esc stopped working.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SymbolWindow } from '../src/ui/symbol-window';
 
@@ -84,5 +86,14 @@ describe('Recently used: hidden until a symbol has been used', () => {
     expect(head.hidden).toBe(false);
     expect(row.hidden).toBe(false);
     expect(row.querySelectorAll('button.sym').length).toBe(1);
+  });
+});
+
+describe('Symbol window width', () => {
+  it('drops the small-question minimum width, so the window is 322 px and not 340 px', () => {
+    const css = readFileSync(join(__dirname, '../src/app.css'), 'utf8');
+    const rule = css.split('\n').find((l) => l.startsWith('dialog.symbol-window {'));
+    expect(rule).toContain('width: min(calc(100vw - 32px), 322px)');
+    expect(rule).toContain('min-width: 0');
   });
 });

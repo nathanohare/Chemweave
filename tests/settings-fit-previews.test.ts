@@ -99,6 +99,12 @@ describe('NMR Prediction preview (G5-11)', () => {
       else expect(Math.min(...ys('sp-line'))).toBeGreaterThan(20);
     }
   });
+  it('keeps the peak labels sample at its drawn size (scrolling sideways), so large labels are not shrunk to fit the pane', () => {
+    const css = src('src/app.css');
+    expect(css).toContain('.nmr-set-preview figure.nmr-set-labels { overflow-x: auto; }');
+    expect(css).toContain('.nmr-set-preview figure.nmr-set-labels > svg { width: auto; min-width: 100%; max-width: none; }');
+    expect(src('src/main.ts')).toContain("labelsPic.className = 'nmr-set-labels';");
+  });
   it('is the page\'s preview', () => {
     expect(src('src/main.ts')).toContain("{ ok: 'Save', preview: { title: 'Preview', draw: (v) => nmrSettingsPreview(v, pk) } });");
   });

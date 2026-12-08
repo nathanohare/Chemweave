@@ -31,6 +31,9 @@ export function nmrCommandBlock(
   return null;
 }
 
+/** The windows open on screen: dialogs, and floating windows (FloatBox, a div with role="dialog") that are not hidden. */
+const OPEN_WINDOWS = 'dialog[open], [role="dialog"]:not(dialog):not([hidden])';
+
 /**
  * The NMR commands' messages, one window at a time: a click while one is open does not stack another,
  * and a new command stops the wait of the one before.
@@ -51,18 +54,19 @@ export class NmrCommandNotes {
   /**
    * Try `act` now and every 100 ms for about 3 s (the Analysis panel may take a moment to draw the
    * structure's section). If it never works, say `message`, unless a window opened meanwhile (the
-   * message would cover it) or `message` is null.
+   * message would cover it: a dialog, or a floating window such as the Lab Calculator) or `message` is null.
    */
   retry(act: () => boolean, title: string, message: string | null): void {
     clearTimeout(this.timer);
     this.timer = undefined;
-    const before = new Set(document.querySelectorAll('dialog[open]'));
+    const open = () => document.querySelectorAll(OPEN_WINDOWS);
+    const before = new Set(open());
     let tries = 0;
     const go = (): void => {
       this.timer = undefined;
       if (act()) return;
       if (++tries < 30) { this.timer = setTimeout(go, 100); return; }
-      if (message === null || [...document.querySelectorAll('dialog[open]')].some((d) => !before.has(d))) return;
+      if (message === null || [...open()].some((d) => !before.has(d))) return;
       this.say(title, message);
     };
     go();

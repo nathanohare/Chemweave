@@ -80,4 +80,15 @@ describe('Insert Reference with no references', () => {
     expect(empty.firstChild!.textContent).toBe('No references.');
     expect(empty.childNodes).toHaveLength(2); // the words and the "i", nothing else
   });
+  it('says the same when the only groups (My Library, the file) are empty', () => {
+    document.body.replaceChildren();
+    void chooseRefsToInsert([{ name: 'My Library', refs: [] }, { name: 'File', refs: [] }], async () => null, async (): Promise<RefGroup[]> => []);
+    const d = document.querySelector<HTMLDialogElement>('dialog.insert-refs-dialog')!;
+    const empty = d.querySelector<HTMLElement>('p.muted.has-info')!;
+    expect(empty).not.toBeNull();
+    expect(empty.querySelector<HTMLElement>('.info-icon')!.dataset.tip).toBe('Use By DOI… or Manage References… to add one.');
+    // one line in the list: no group headings, no "No references." under each
+    expect(d.querySelector('.slide-refs-list')!.children).toHaveLength(1);
+    expect(d.querySelectorAll('.slide-refs-sub')).toHaveLength(0);
+  });
 });

@@ -66,7 +66,9 @@ export function chooseRefsToInsert(groups: RefGroup[], byDoi: () => Promise<Refe
     const fill = (gs: RefGroup[]) => {
       const kids: HTMLElement[] = [];
       const all = [...gs, ...(extra.length ? [{ name: 'Looked up by DOI', refs: extra }] : [])];
-      for (const g of all) {
+      // (no reference in any group, My Library included: one line, with how to add one)
+      const none = all.every((g) => !g.refs.length);
+      if (!none) for (const g of all) {
         kids.push(el('h3', 'slide-refs-sub', g.name));
         for (const r of g.refs) {
           const l = el('label', 'slide-refs-row');
@@ -86,7 +88,7 @@ export function chooseRefsToInsert(groups: RefGroup[], byDoi: () => Promise<Refe
         if (!g.refs.length) kids.push(el('p', 'muted small', 'No references.'));
       }
       // (how to add one is behind the "i", not a line of its own)
-      if (!all.length) kids.push(withInfo(el('p', 'muted', 'No references.'), 'Use By DOI… or Manage References… to add one.'));
+      if (none) kids.push(withInfo(el('p', 'muted', 'No references.'), 'Use By DOI… or Manage References… to add one.'));
       list.replaceChildren(...kids);
       show();
     };

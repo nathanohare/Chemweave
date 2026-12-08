@@ -75,6 +75,32 @@ describe('NMR command messages, one at a time', () => {
     expect(shown).toEqual([]);
   });
 
+  it('drops the message when a floating window (the Lab Calculator) opened while it waited', () => {
+    vi.useFakeTimers();
+    const { n, shown } = notes();
+    // a FloatBox: a div with role="dialog", made hidden and shown by clearing hidden
+    const calc = document.createElement('div');
+    calc.className = 'float-box';
+    calc.setAttribute('role', 'dialog');
+    calc.hidden = true;
+    document.body.append(calc);
+    n.retry(() => false, 'Predict NMR', 'Select a structure.');
+    calc.hidden = false;
+    vi.advanceTimersByTime(5000);
+    expect(shown).toEqual([]);
+  });
+
+  it('still says it when a floating window was already open before the command', () => {
+    vi.useFakeTimers();
+    const { n, shown } = notes();
+    const calc = document.createElement('div');
+    calc.setAttribute('role', 'dialog');
+    document.body.append(calc);
+    n.retry(() => false, 'Predict NMR', 'Select a structure.');
+    vi.advanceTimersByTime(5000);
+    expect(shown).toEqual(['Predict NMR']);
+  });
+
   it('says nothing for a solvent choice that found no structure', () => {
     vi.useFakeTimers();
     const { n, shown } = notes();

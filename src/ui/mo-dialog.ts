@@ -654,7 +654,7 @@ export function askMo(
       const canMix = !isMol && !isCustom && !!A && !!B && !A.orbital && !B.orbital && A.orbitals.length > 1 && B.orbitals.length > 1;
       mixRow.hidden = isMol || isCustom;
       mixInp.disabled = !canMix;
-      mixInp.checked = canMix && sides.mixing;
+      mixInp.checked = sides.mixing;
 
       const counts = moCounts(spec.levels);
       elecInp.max = String(2 * counts.moOrbitals);

@@ -163,7 +163,7 @@ export function appearanceSettingsPage(host: AppearanceHost): Promise<void> {
       const std = document.createElement('button');
       std.type = 'button';
       std.textContent = '↺';
-      std.title = `Restore standard ${label.toLowerCase()} color`;
+      std.title = `Restore the standard color for ${label}`;
       std.setAttribute('aria-label', std.title);
       std.addEventListener('click', (e) => {
         e.preventDefault();

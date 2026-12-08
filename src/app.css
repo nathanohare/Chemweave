@@ -3738,7 +3738,7 @@ dialog.si-crop-dialog { width: auto; max-width: min(94vw, 560px); }
 .md-row[hidden] { display: none; }
 
 /* Insert > Symbol: a non-modal window that types into the text being edited */
-dialog.symbol-window { width: min(calc(100vw - 32px), 322px); max-height: calc(100vh - 120px); }
+dialog.symbol-window { width: min(calc(100vw - 32px), 322px); min-width: 0; max-height: calc(100vh - 120px); }
 .sym-top { display: flex; gap: 6px; margin: 4px 0 8px; }
 .sym-top input { flex: 1 1 auto; min-width: 0; }
 .sym-top select { flex: 0 1 auto; min-width: 0; max-width: 45%; }
@@ -5368,6 +5368,9 @@ details.nmr .nmr-mode { font: inherit; font-size: var(--fs-xs); padding: 0 2px; 
 .nmr-set-preview { display: flex; flex-direction: column; gap: 10px; }
 .nmr-set-preview figure { margin: 0; }
 .nmr-set-preview figure > svg { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--r-control); }
+/* the peak labels sample keeps its drawn size, so its labels show at the size chosen: wider than the pane, it scrolls sideways */
+.nmr-set-preview figure.nmr-set-labels { overflow-x: auto; }
+.nmr-set-preview figure.nmr-set-labels > svg { width: auto; min-width: 100%; max-width: none; }
 .nmr-set-preview figcaption { font-size: var(--fs-sm); color: var(--muted); margin-top: 3px; }
 /* the trace: dark blue or maroon (Settings ▸ NMR Prediction), apart from the gray axis; lighter in
    the dark theme (#7fb0ff 7.0:1 and #f08a96 6.4:1 on its #252a32 panel; #1b3f9c 9.6:1 and #800000
