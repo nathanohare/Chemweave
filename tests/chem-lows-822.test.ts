@@ -83,6 +83,14 @@ describe('electron counting', () => {
       return m.id;
     });
     expect(countElectrons(doc, ti)[0].oxidation).toBe(3);
+    // a one-atom abbreviation is not a bare atom: Me (methyl) and Ac (acetyl) stay one X each, Ti(IV)
+    const doc2 = new Doc();
+    const ti2 = doc2.edit('m', () => {
+      const m = doc2.addAtom(0, 0, 22);
+      for (const [k, label] of ['Me', 'Ac', 'Cl', 'Cl'].entries()) doc2.addBond(m.id, doc2.addAtom(20 * Math.cos(k * 1.5), 20 * Math.sin(k * 1.5), 6, { label }).id, 1);
+      return m.id;
+    });
+    expect([countElectrons(doc2, ti2)[0].x, countElectrons(doc2, ti2)[0].oxidation]).toEqual([4, 4]);
   });
 });
 

@@ -243,14 +243,14 @@ function electronsOf(l: number, x: number): { neutral: number; ionic: number } {
 const BARE_ION: Record<number, string> = { 7: 'a nitride (N³⁻)', 8: 'an oxide (O²⁻)', 15: 'a phosphide (P³⁻)', 16: 'a sulfide (S²⁻)', 34: 'a selenide (Se²⁻)', 52: 'a telluride (Te²⁻)' };
 
 /**
- * The element of a label that is one bare atom with no hydrogens and no charge of its own (O, S, N
- * typed as text), or null for any other label.
+ * The element of a label that is just the symbol of an oxide-, sulfide- or nitride-forming element
+ * or a halogen (O, S, N, Cl typed as text: no hydrogens, nothing else), or null for any other label
+ * (Me is a methyl; Ac, Pr, Np and Ts are acetyl, propyl, naphthyl and tosyl, not the elements).
  */
 function bareLabelElement(a: Atom): number | null {
-  const g = atomLabelGraph(a, 0);
-  const head = g?.atoms[0];
-  if (!g || g.atoms.length !== 1 || !head || head.dummy || head.hCount || head.charge) return null;
-  return head.z;
+  if (a.group || !a.label) return null;
+  const z = elementNumber(a.label.trim());
+  return z !== undefined && (BARE_ION[z] || HALOGENS.has(z)) ? z : null;
 }
 
 /** Halogens, as a halide written in a metal label. */
