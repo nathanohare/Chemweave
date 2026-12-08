@@ -138,12 +138,13 @@ export class SheetPivots {
     const { r, c } = this.view.sel.active;
     const R = this.view.sel.range;
     const table = s.tableAt(r, c);
-    const block = R.r1 !== R.r2 || R.c1 !== R.c2 ? (s.clip(R) ?? R) : s.currentRegion(r, c);
+    // (a selection running past the cells in use, everything selected say, as far as its last filled cell; nothing on a blank sheet)
+    const block = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
     const w = new ToolWindow(chart ? 'Create PivotChart' : 'Create PivotTable');
     w.home = s;
     w.bind(() => this.view.wb, this.wb, s);
     w.note('Choose the data that you want to analyze');
-    const src = w.ref('Table/Range:', table ? table.name : s.value(block.r1, block.c1) === null && block.r1 === block.r2 ? '' : absText(block, null));
+    const src = w.ref('Table/Range:', table ? table.name : !block || (s.value(block.r1, block.c1) === null && block.r1 === block.r2) ? '' : absText(block, null));
     const g = w.group(`Choose where you want the ${chart ? 'PivotChart' : 'PivotTable'} to be placed`);
     const where = w.radios('pivot-where', [['new', 'New Worksheet'], ['here', 'Existing Worksheet']], 'new', g);
     const loc = w.ref('Location:', '', g);

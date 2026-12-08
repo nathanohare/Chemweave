@@ -74,7 +74,9 @@ export class SheetAnalysis {
     const s = this.view.sheet!;
     const R = this.view.sel.range;
     if (R.r1 === R.r2 && R.c1 === R.c2 && s.value(R.r1, R.c1) === null) return '';
-    return absText(s.clip(R) ?? R, null);
+    // (a selection running past the cells in use as far as its last filled cell; nothing on a blank sheet)
+    const used = s.chartableIn(R);
+    return used ? absText(used, null) : '';
   }
 
   private window(title: string, cls = ''): ToolWindow {

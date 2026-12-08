@@ -7,6 +7,7 @@ import { openReview, pixelsPng, type FoundPicture } from './import-review';
 import { pickDrawings, type PagePreview } from './import-pick';
 import { canReadHere, cancelPack, downloadPack, localReader, packReady, readWithAi, PACK_MB, type ReadResult } from '../recognise/reader';
 import { checkRead, type Checked, type Engine } from '../recognise/check';
+import { engineDownText } from '../chem/engine-down';
 import { cleanPhoto, shrinkTo, viewPixels, type PictureView, type Pixels } from '../recognise/picture';
 import { findDrawings, isProse, type Box } from '../recognise/find';
 import { aiName, aiReady, type AiPrefs } from '../ai/link';
@@ -19,7 +20,8 @@ import type { DocStyle } from '../style';
 
 export interface ImportHost {
   style: () => DocStyle;
-  chem: Engine & { ready: boolean };
+  /** The chemistry engine: `error` says why it failed for good, when it has. */
+  chem: Engine & { ready: boolean; error?: string };
   ai: () => AiPrefs;
   flash: (msg: string, ms?: number) => void;
   place: (chosen: { result: ReadResult; checked: Checked }[]) => void;
@@ -120,7 +122,7 @@ async function downloadReader(): Promise<boolean> {
  */
 export async function importPictures(host: ImportHost, found: FoundPicture[], o: { title: string; note: string; tickDoubtful: boolean; photo: boolean; hideJunk?: boolean }): Promise<void> {
   if (!found.length) { host.flash('No pictures to read.'); return; }
-  if (!host.chem.ready) { host.flash('The chemistry engine is still loading. Try again in a moment.'); return; }
+  if (!host.chem.ready) { host.flash(engineDownText(host.chem)); return; }
   const how = await chooseReader(host, o.photo);
   if (!how) return;
   await review(host, how, found, o);
@@ -168,7 +170,7 @@ export async function canReadStructures(host: ImportHost): Promise<boolean> {
  * and only those are read, by their AI model (when linked) or the reader on this computer.
  */
 export async function importPdfDrawings(host: ImportHost, found: FoundPicture[], pages: PagePreview[], o: ReviewText & { file: string }): Promise<void> {
-  if (!host.chem.ready) { host.flash('The chemistry engine is still loading. Try again in a moment.'); return; }
+  if (!host.chem.ready) { host.flash(engineDownText(host.chem)); return; }
   const ai = host.ai();
   const linked = await aiReady(ai).catch(() => false);
   const ready = canReadHere && await packReady();
@@ -359,7 +361,7 @@ export async function readHereQuietly(p: Pixels): Promise<{ result: ReadResult; 
 }
 
 export async function readForEditing(host: ImportHost, p: Pixels): Promise<{ result: ReadResult; molblock: string | null } | null> {
-  if (!host.chem.ready) { host.flash('The chemistry engine is still loading. Try again in a moment.'); return null; }
+  if (!host.chem.ready) { host.flash(engineDownText(host.chem)); return null; }
   const how = await chooseReader(host, false);
   if (!how) return null;
   host.flash(how === 'here' ? 'Reading the picture…' : `Reading the picture with ${aiName(host.ai()).split(',')[0]}…`, 60000);

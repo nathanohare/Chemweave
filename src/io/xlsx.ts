@@ -20,7 +20,7 @@ import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, Pack
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
-import { GRID_NAME, gridOf, gridNameXml, readGridName, restoreSheet, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
+import { GRID_NAME, gridOf, gridNameXml, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
@@ -44,10 +44,10 @@ import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, type ErrorBars } from '../sheet/chart';
+import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
-import { Dashboard, seenTileId } from '../sheet/dashboard';
-import { condFormatsXml, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
+import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
+import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
 import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId } from '../sheet/validation';
@@ -67,8 +67,8 @@ import { themeOf } from '../sheet/themes';
 import type { CustomView } from '../sheet/views';
 import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
-import { type Query, seenQueryId } from '../sheet/query';
-import { keepFileValues, fileValues, type FileValue } from './xlsx-cached';
+import { type Query, seenQueryId, newQueryId } from '../sheet/query';
+import { keepFileValues, fileValues, keptBlockCells, blockFinder, type FileValue } from './xlsx-cached';
 import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds, pruneRichValues } from './xlsx-rich';
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
@@ -352,20 +352,45 @@ function errorsKey(e: ErrorBars | undefined): string {
   return JSON.stringify([e.kind, e.kind === 'cells' ? null : +(e.value ?? (e.kind === 'percent' ? 5 : 1)).toPrecision(12), e.kind === 'cells' ? norm(e.plus) : '', minus, e.dir ?? '']);
 }
 
+/** The kinds of chart whose axes and their titles Excel is given as they are (xlsx-chart.ts axisXml). */
+const AXIS_TITLE_KINDS = new Set<Chart['kind']>(['scatter', 'line', 'column', 'bar', 'area', 'bubble', 'combo']);
+
 /**
- * Our own copy of a chart with what was changed in Excel taken from Excel's: its title, and each
- * series' error bars (our copy can say more, so it is kept where Excel's says the same).
+ * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
+ * its looks and its size), its axes' titles, and each series' error bars (our copy can say more, so
+ * it is kept where Excel's says the same).
  */
 function withExcelEdits(mine: Chart, excel: Chart): Chart {
   const out: Chart = { ...mine };
-  const text = (c: Chart) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
+  const text = (c: { title?: string; titleRuns?: TitleRun[] }) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
+  // (the looks Excel's file can say and is given, xlsx-chart.ts titleParas: bold, italic, underline,
+  // set lower or higher, and paragraphs; with none of those, Excel's copy is read back as plain words)
+  const looks = (c: { title?: string; titleRuns?: TitleRun[] }) => {
+    const runs = titleRunsOf(c.title, c.titleRuns);
+    return runs?.some((r) => r.bold || r.italic || r.underline || r.sub || r.sup || r.text === '\n') ? JSON.stringify(runs.map((r) => [r.text, !!r.bold, !!r.italic, !!r.underline, !!r.sub, !!r.sup])) : '';
+  };
+  // (the title's text size as written: its own, else 1.4 times the chart's)
+  const size = (c: Chart) => c.titleSize ?? (c.fontSize ?? 12) * 1.4;
   // (the title as Excel was given it, xlsx-chart.ts: its text, else Excel's automatic one, else none;
   // and as Excel's file says it now)
   const title = (c: Chart) => (text(c) ? `text:${text(c)}` : c.autoTitle ? 'auto' : 'none');
-  if (title(mine) !== title(excel)) {
+  if (title(mine) !== title(excel) || (text(mine) && (looks(mine) !== looks(excel) || Math.abs(size(mine) - size(excel)) > 0.5))) {
     if (excel.title !== undefined) out.title = excel.title; else delete out.title;
     if (excel.titleRuns) out.titleRuns = excel.titleRuns; else delete out.titleRuns;
     if (excel.autoTitle) out.autoTitle = excel.autoTitle; else delete out.autoTitle;
+    if (excel.titleSize !== undefined) out.titleSize = excel.titleSize; else delete out.titleSize;
+  }
+  // axis titles: their words and looks as Excel's file has them now (the second value axis only
+  // where Excel was given one)
+  if (AXIS_TITLE_KINDS.has(mine.kind)) {
+    const axisKey = (a: ChartAxis | undefined) => JSON.stringify([text(a ?? {}), looks(a ?? {})]);
+    for (const k of ['x', 'y', 'y2'] as const) {
+      const theirs = excel[k];
+      if (k === 'y2' && !theirs) continue;
+      if (axisKey(mine[k]) === axisKey(theirs)) continue;
+      const { title: _t, titleRuns: _r, ...rest } = mine[k] ?? {};
+      out[k] = { ...rest, ...(theirs?.title !== undefined ? { title: theirs.title } : {}), ...(theirs?.titleRuns ? { titleRuns: theirs.titleRuns } : {}) };
+    }
   }
   // (error bars go to Excel only on the charts and series it draws them for, errBarsXml: the
   // others keep ours)
@@ -460,6 +485,8 @@ export interface ModelCell {
   spill?: [number, number];
   /** The values saved in those other cells, row by row (its own cell left out), to tell on opening which ones Excel changed. */
   spillWrote?: Wrote[];
+  /** For an array of more than 100,000 cells, in place of spillWrote: a number for each of those values (spillHash), as base64 text. */
+  spillHashes?: string;
   /** Worked out by its property column. */
   computed?: true;
   /** Data > Data Types > Compound: the cell's card (Excel is given the compound's name). */
@@ -889,7 +916,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // (threaded comments' ids, each used once in the workbook)
   const usedIds = new Set<string>();
   // Excel's own values for formulas this program can't work out, while they still hold
-  const saved = fileValues(book);
+  // (the blocks of legacy array formulas that fill none here, each worked out once)
+  const freeBlock = blockFinder();
+  const saved = fileValues(book, freeBlock);
   pkg.defaultType('png', 'image/png');
   // drop-down lists too long for Excel to hold typed: their items on a hidden sheet, as Excel does itself
   const lists: { ref: string; text: string; items: string[] }[] = [];
@@ -991,6 +1020,12 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
 
     // every cell in use: typed, formatted, or worked out by a property column
     const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys()]);
+    // (and the other cells of a legacy array formula's block that holds no array here, with the
+    // file's values kept for them)
+    for (const k of s.cells.keys()) {
+      if (!freeBlock(s, k)) continue;
+      for (const x of keptBlockCells(s, k)) if (saved(s, x) !== undefined) keys.add(x);
+    }
     const byRow = new Map<number, number[]>();
     for (const k of keys) {
       const r = rowOf(k);
@@ -1017,7 +1052,10 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const drawingPath = `xl/drawings/drawing${drawingNo + 1}.xml`;
     const rowXml: string[] = [];
     // the cells a chemistry formula spilled into, each with the formula's entry and its place in that entry's list of their values
-    const spillSlots = new Map<number, { entry: ModelCell; i: number }>();
+    // (by the formula's cell: a spilled cell's place in the list is worked out from where it is in the block)
+    const spillSlots = new Map<number, { entry: ModelCell; sp: Range; hashes?: Uint32Array }>();
+    // (an array of more than 100,000 cells: a number for each value, put in its entry once the rows are written)
+    const bigSpills: { entry: ModelCell; hashes: Uint32Array }[] = [];
     for (const r of [...byRow.keys()].sort((a, b) => a - b)) {
       const cells: string[] = [];
       // the row's empty cells a formatted block formats, put in among the others in column order
@@ -1060,14 +1098,20 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           entry = { r, c, wrote: null, fix, formula: input, ...(sp ? { spill: [sp.r2, sp.c2] as [number, number] } : {}) };
           // (the values of the spilled cells are noted as each is written, below)
           if (sp && (sp.r2 - sp.r1 + 1) * (sp.c2 - sp.c1 + 1) <= 100000) {
-            const width = sp.c2 - sp.c1 + 1;
-            entry.spillWrote = Array.from({ length: (sp.r2 - sp.r1 + 1) * width - 1 }, () => null);
-            for (let i = 0; i < entry.spillWrote.length; i++) spillSlots.set(keyOf(sp.r1 + Math.floor((i + 1) / width), sp.c1 + ((i + 1) % width)), { entry, i });
+            entry.spillWrote = Array.from({ length: (sp.r2 - sp.r1 + 1) * (sp.c2 - sp.c1 + 1) - 1 }, () => null);
+            spillSlots.set(k, { entry, sp });
+          } else if (sp) {
+            const hashes = new Uint32Array((sp.r2 - sp.r1 + 1) * (sp.c2 - sp.c1 + 1) - 1);
+            bigSpills.push({ entry, hashes });
+            spillSlots.set(k, { entry, sp, hashes });
           }
         } else if (input?.startsWith('=') && header === undefined) {
           const sp = s.spills.get(k);
           // a legacy array formula (Ctrl+Shift+Enter) goes back as one, over its block, unless something here is in its way
-          const legacy = cell?.array && (cell.array.rows * cell.array.cols === 1 || sp) ? (sp ? rangeName(sp) : ref) : null;
+          // (one this program can't work out, such as a structured reference it can't read, fills no
+          // block here, and goes back over its block while nothing has been typed there)
+          const block = cell?.array && !sp ? freeBlock(s, k) : null;
+          const legacy = cell?.array && (cell.array.rows * cell.array.cols === 1 || sp || block) ? (sp ? rangeName(sp) : block ? rangeName(block) : ref) : null;
           const dynamic = !legacy && (!!sp || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames));
           formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), book.excelPrefixes);
           if (legacy) legacyRef = legacy;
@@ -1119,8 +1163,11 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
             : `<c r="${ref}"${sAttr} t="s"><v>${strings.index(wrote, chem, wrote === v ? runsOf(cell) : undefined, style)}</v></c>`;
         }
         if (entry) entry.wrote = wrote;
-        const slot = spillSlots.get(k);
-        if (slot) slot.entry.spillWrote![slot.i] = wrote;
+        const owner = s.spillOwner.get(k);
+        const slot = owner !== undefined && owner !== k ? spillSlots.get(owner) : undefined;
+        // (its place after the formula's own cell, row by row)
+        const i = slot ? (r - slot.sp.r1) * (slot.sp.c2 - slot.sp.c1 + 1) + (c - slot.sp.c1) - 1 : -1;
+        if (slot && i >= 0) { if (slot.hashes) slot.hashes[i] = spillHash(wrote); else slot.entry.spillWrote![i] = wrote; }
         if (standWrote) standWrote.push([k, wrote]);
         // (a rich value's cell holds the error Excel shows where it can't show the value)
         if (vm !== undefined && !f && typeof v === 'string' && FILE_ERRORS.includes(v)) body = `<c r="${ref}"${sAttr} t="e"><v>${v}</v></c>`;
@@ -1205,6 +1252,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const attrs = `${rx !== null ? ` s="${rx}" customFormat="1"` : ''}${custom !== undefined ? ` ht="${own.excel?.rowPts?.get(custom) ?? ptFromPx(custom)}"${fixed ? ' customHeight="1"' : ''}` : zero && !s.hiddenRows.has(r) ? ` ht="${own.fileRowHeight!.pt}"` : ''}${s.hiddenRows.has(r) ? ' hidden="1"' : ''}${outlineAttrs(s.rowLevels, s.hiddenRows, s.rowFolded, r, !!s.outline?.summaryAbove)}`;
       if (cells.length || attrs || zero) rowXml.push(`<row r="${r + 1}"${attrs}>${cells.join('')}</row>`);
     }
+    for (const { entry, hashes } of bigSpills) entry.spillHashes = spillHashText(hashes);
 
     // columns: widths, hidden, and whole-column formatting
     // (columns pushed past the sheet's last by inserting ones are gone, as in Excel)
@@ -1256,7 +1304,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     // (rules whose formulas use chemistry stay out of Excel's copy, kept in ours: see cfLeftOut)
     const cfOut = s.condFormats.filter((cf) => cfUsesChemistry(cf, chemHere));
     if (cfOut.length) ms.cfLeftOut = cfOut.map((cf) => cf.id);
-    const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)), (l) => styles.dxf(l), ruleFormula);
+    const cfX14: string[] = [];
+    const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)), (l) => styles.dxf(l), ruleFormula, cfX14);
     const tableIds: string[] = [];
     for (const t of s.tables) {
       tableNo++;
@@ -1405,7 +1454,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       `<sheetFormatPr defaultRowHeight="${own.fileRowHeight?.pt ?? ptFromPx(DEFAULT_ROW_H)}"${own.fileRowHeight ? (own.fileRowHeight.custom ? ' customHeight="1"' : '') : ' customHeight="1"'}${own.fileRowHeight?.zero ? ' zeroHeight="1"' : ''}${outlineLevelAttrs(s)}/>` +
       (colXml.length ? `<cols>${colXml.join('')}</cols>` : '') +
       `<sheetData>${rowXml.join('')}</sheetData>${sheetProtectionXml(own.excel)}${filterXml}${withDxfs(own.excel?.sortState, own.excel?.sortDxfs, (d) => styles.keptDxf(d))}${standIn ? '' : customSheetViewsXml(book, own)}${merges}${cfXml}${dvXml}${hyperlinks}` +
-      `${page.printOptions}${page.pageMargins}${page.pageSetup}${page.headerFooter}${page.breaks}${own.excel?.ignoredErrors ?? ''}${drawingXml}${ole?.oleObjects ?? ''}${tableParts}${sparkExt ? `<extLst>${sparkExt}</extLst>` : ''}</worksheet>`,
+      `${page.printOptions}${page.pageMargins}${page.pageSetup}${page.headerFooter}${page.breaks}${own.excel?.ignoredErrors ?? ''}${drawingXml}${ole?.oleObjects ?? ''}${tableParts}${worksheetExt(condFormatsExt(cfX14), sparkExt)}</worksheet>`,
       CT.sheet);
     const rid = pkg.relate('xl/workbook.xml', RELS.worksheet, `worksheets/sheet${si + 1}.xml`);
     sheetEntries.push(`<sheet name="${xml(s.name)}" sheetId="${si + 1}" r:id="${rid}"/>`);
@@ -1509,7 +1558,21 @@ const absRef = (R: Range) => `$${colName(R.c1)}$${R.r1 + 1}:$${colName(R.c2)}$${
 
 const OPS: Record<CompareOp, string> = { '<': 'lessThan', '<=': 'lessThanOrEqual', '>': 'greaterThan', '>=': 'greaterThanOrEqual', '=': 'equal', '<>': 'notEqual' };
 
-/** A filter condition as Excel writes it (a substructure can't be: the rows it hid stay hidden). */
+/**
+ * What Excel is given for a substructure filter, which it can't test: "does not equal" this text,
+ * which keeps every row. Excel shows the column as filtered, and Clear Filter there takes it away,
+ * so a substructure filter cleared in Excel is known to be cleared even when it hid no rows, and
+ * rows shown again by hand there (the filter left on) are not taken for a cleared filter.
+ */
+export const SUBSTRUCTURE_FILTER_MARK = '(Chemweave substructure filter)';
+
+/**
+ * A worksheet's extLst from its extensions, in the order Excel writes them (conditional
+ * formatting before sparklines); '' for none.
+ */
+const worksheetExt = (...exts: string[]): string => (exts.some(Boolean) ? `<extLst>${exts.join('')}</extLst>` : '');
+
+/** A filter condition as Excel writes it (a substructure as SUBSTRUCTURE_FILTER_MARK, which Excel can't test: the rows it hid stay hidden). */
 function filterColumnXml(colId: number, cond: Condition): string {
   const val = (v: number | string) => xml(String(v));
   switch (cond.kind) {
@@ -1525,6 +1588,8 @@ function filterColumnXml(colId: number, cond: Condition): string {
     case 'contains':
       // (* ? and ~ in the text are Excel's wildcards and escape: ~ before each makes it the character itself)
       return `<filterColumn colId="${colId}"><customFilters><customFilter val="*${val(cond.text.replace(/[*?~]/g, '~$&'))}*"/></customFilters></filterColumn>`;
+    case 'substructure':
+      return `<filterColumn colId="${colId}"><customFilters><customFilter operator="${OPS['<>']}" val="${val(SUBSTRUCTURE_FILTER_MARK)}"/></customFilters></filterColumn>`;
     default:
       return '';
   }
@@ -2021,7 +2086,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     book.macros = { project: vbaBytes, signatures, ...(codeName ? { codeName } : {}) };
   }
 
-  const filters: { s: Sheet; f: Filter }[] = [];
+  // (with the columns given to Excel as substructure filters, SUBSTRUCTURE_FILTER_MARK, that Excel's copy still has)
+  const filters: { s: Sheet; f: Filter; marked?: Set<number> }[] = [];
   /** Tables made in Excel: given ids once every saved table's id is known (so none is shared). */
   const foreignTables: TableDef[] = [];
   // (a table id our copy gives once only: a file saved with two tables of one id, before ids were
@@ -2030,7 +2096,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   // (PivotTables and data tables made or changed in Excel: their ids too, once every saved one is known)
   const foreignPivots: PivotTable[] = [];
   const foreignDataTables: DataTable[] = [];
+  // (and, as for tables, a PivotTable or data table id our copy gives once only: a second saved
+  // with an id already taken, on another sheet say, keeps what our copy says of it with a new id)
+  const ourPivotIds = new Set<number>(), ourDataTableIds = new Set<number>();
   const foreignCharts: Chart[] = [];
+  // (the same for charts, and for dashboards' tiles: a second with an id already taken gets a new one)
+  const ourChartIds = new Set<number>(), ourTileIds = new Set<number>();
+  const foreignTiles: Tile[] = [];
   /** Cells added or changed in Excel on dashboards' stand-ins, by dashboard. */
   const excelCells: { after: Sheet; cells: [number, Cell][]; changed: number }[] = [];
   const sheetDocs: { name: string; ws: Element | null; sheetId?: number }[] = [];
@@ -2222,7 +2294,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
               // a formula from before arrays spilled keeps working out one value (Excel shows it with @)
               input = normalizeFormula(isArray ? readFileFormula(text) : legacyFormula(readFileFormula(text)), nameCase);
               const R = isArray ? parseRange(f.getAttribute('ref') ?? '') : null;
-              if (R && (R.r2 > R.r1 || R.c2 > R.c1)) addArray({ R, r, c: col });
+              // (a dynamic array Excel couldn't spill, #SPILL! for something typed in its way, fills
+              // none of its block: what the file has there was typed, and is kept)
+              const unspilled = c.hasAttribute('cm') && t === 'e' && v?.trim().toUpperCase() === '#SPILL!';
+              if (R && (R.r2 > R.r1 || R.c2 > R.c1) && !unspilled) addArray({ R, r, c: col });
               // an array formula not marked as dynamic (cm, Excel 365's cell metadata) is a legacy one: it fills its block and no more
               if (isArray && !c.hasAttribute('cm')) legacyArray = R && R.r1 === r && R.c1 === col ? { rows: R.r2 - R.r1 + 1, cols: R.c2 - R.c1 + 1 } : { rows: 1, cols: 1 };
               if (v !== null && value !== null) {
@@ -2304,12 +2379,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       const afRange = af ? parseRange(af.getAttribute('ref') ?? '') : null;
       if (af && afRange) {
         const conditions: Record<number, Condition> = {};
+        const marked = new Set<number>();
         for (const fc of kids(af, 'filterColumn')) {
+          const col = afRange.c1 + Number(fc.getAttribute('colId') ?? 0);
           const cond = readFilterColumn(fc);
-          if (cond) conditions[afRange.c1 + Number(fc.getAttribute('colId') ?? 0)] = cond;
+          if (cond) conditions[col] = cond;
+          else if (substructureMark(fc)) marked.add(col);
           else notKept.add('some filter settings');
         }
-        filters.push({ s, f: { range: afRange, conditions } });
+        filters.push({ s, f: { range: afRange, conditions }, marked });
       }
 
       // what Excel can't show for itself, where the cells still hold what was saved (wherever Excel moved them)
@@ -2334,7 +2412,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
-          if (i >= 0 && filterAsExcel(mine, filters[i].f) && !clearedInExcel(s, ms, mine, filters[i].f)) filters[i].f = mine;
+          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) filters[i].f = mine;
+          else if (i >= 0) filters[i].f = withSubstructures(filters[i].f, mine, filters[i].marked);
         }
       }
 
@@ -2366,7 +2445,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (cf.skipped) notKept.add('some conditional formatting rules');
       // tables
       const tables: TableDef[] = [];
-      const tableFilters: { range: Range; conditions: Record<number, Condition>; set: boolean }[] = [];
+      const tableFilters: { range: Range; conditions: Record<number, Condition>; marked: Set<number>; set: boolean }[] = [];
       for (const r of pkg.rels(path!).values()) {
         if (r.type !== RELS.table) continue;
         const td = pkg.xml(r.target);
@@ -2393,11 +2472,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const afr = got.autoFilter ? parseRange(got.autoFilter.getAttribute('ref') ?? '') : null;
         if (got.autoFilter && afr) {
           const conditions: Record<number, Condition> = {};
+          const marked = new Set<number>();
           for (const fc of kids(got.autoFilter, 'filterColumn')) {
+            const col = afr.c1 + Number(fc.getAttribute('colId') ?? 0);
             const cond = readFilterColumn(fc);
-            if (cond) conditions[afr.c1 + Number(fc.getAttribute('colId') ?? 0)] = cond;
+            if (cond) conditions[col] = cond;
+            else if (substructureMark(fc)) marked.add(col);
           }
-          tableFilters.push({ range: afr, conditions, set: kids(got.autoFilter, 'filterColumn').length > 0 });
+          tableFilters.push({ range: afr, conditions, marked, set: kids(got.autoFilter, 'filterColumn').length > 0 });
         }
       }
       // the sheet's one filter, from its tables' (each table has its buttons): ours where we saved it,
@@ -2405,9 +2487,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (!filters.some((f) => f.s === s)) {
         // (our filter where its rows are now, for which rows it hides)
         const tf = ms?.filter ? moveFilter(ms.filter, mover) ?? ms.filter : null;
-        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions })) : undefined;
+        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }, x.marked) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions }, x.marked)) : undefined;
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
-        if (pick) filters.push({ s, f: ours && ms?.filter ? ms.filter : { range: pick.range, conditions: pick.conditions } });
+        // (Excel's, with our substructure tests on the columns Excel still has them on)
+        if (pick) filters.push({ s, f: ours && ms?.filter ? ms.filter : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
       }
       if (tables.length) s.setTables(tables);
       // data tables and PivotTables: our own copy where it says the same as Excel's
@@ -2422,7 +2505,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (!mine) { foreignDataTables.push(t); return t; }
           // (Excel's copy says all a data table is, its input cells too, which can be changed
           // there: kept with our id, which charts point at)
+          if (ourDataTableIds.has(mine.id)) { foreignDataTables.push(t); return t; }
           seenDataTableId(mine.id);
+          ourDataTableIds.add(mine.id);
           return { ...t, id: mine.id };
         }));
       }
@@ -2435,7 +2520,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const got = td ? readPivot(td, cacheDoc, s.name) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const mine = ms?.pivots?.find((p) => p.name === got.name);
-        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc))) { seenPivotId(mine.id); pivots.push({ ...mine, last: mine.last ?? got.last }); } else { pivots.push(got); foreignPivots.push(got); }
+        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc))) {
+          const kept = { ...mine, last: mine.last ?? got.last };
+          if (ourPivotIds.has(mine.id)) foreignPivots.push(kept);
+          else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }
+          pivots.push(kept);
+        } else { pivots.push(got); foreignPivots.push(got); }
       }
       if (pivots.length) s.setPivots(pivots);
 
@@ -2497,16 +2587,21 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const withFile = (c: Chart): Chart => (tree ? { ...c, file: { print: keptChartPrint(c), path: target!, ...tree } } : c);
           // (where it is and its size as the file has them: moved or resized in Excel)
           for (const l of got.lost ?? []) notKept.add(l);
+          // (our copy's id, once in the workbook)
+          const dupId = !!mine && ourChartIds.has(mine.id);
+          if (mine) ourChartIds.add(mine.id);
           if (mine && sameChartData(mine, got.chart, excelFitKind)) {
             seenChartId(mine.id);
             const { alt: _was, placement: _had, ...kept } = mine;
-            charts.push(withFile({ ...withExcelEdits(kept, got.chart), at, w: got.chart.w, h: got.chart.h, ...placement, ...alt }));
+            const chart = withFile({ ...withExcelEdits(kept, got.chart), at, w: got.chart.w, h: got.chart.h, ...placement, ...alt });
+            charts.push(chart);
+            if (dupId) foreignCharts.push(chart);
             continue;
           }
           if (got.partial) notKept.add('parts of combined charts');
           const made = withFile({ ...got.chart, ...alt, ...placement });
           charts.push(made);
-          if (!mine) foreignCharts.push(made);
+          if (!mine || dupId) foreignCharts.push(made);
         }
         if (charts.length) s.setCharts(charts);
       }
@@ -2529,7 +2624,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         }
         if (s.lastRow >= 0) s.clear({ r1: 0, c1: 0, r2: Math.max(0, s.lastRow), c2: Math.max(0, s.lastCol) }, 'all');
         s.setCharts([]);
-        for (const t of ms.dashboard.tiles) { seenTileId(t.id); if (t.kind === 'chart') seenTileId(t.chart.id); }
+        for (const t of ms.dashboard.tiles) {
+          seenTileId(t.id);
+          if (t.kind === 'chart') seenTileId(t.chart.id);
+          if (ourTileIds.has(t.id)) foreignTiles.push(t); else ourTileIds.add(t.id);
+        }
         s.setDashboard(ms.dashboard);
       }
       // notes and comments, and data validation
@@ -2647,6 +2746,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     if (Array.isArray(model?.queries)) {
       const qs = model.queries.filter((q) => q && typeof q.id === 'number' && typeof q.name === 'string' && q.source && Array.isArray(q.steps));
       for (const q of qs) seenQueryId(q.id);
+      // (each id once: a second query with an id already taken gets a new one)
+      const queryIds = new Set<number>();
+      for (let i = 0; i < qs.length; i++) { if (queryIds.has(qs[i].id)) qs[i] = { ...qs[i], id: newQueryId() }; queryIds.add(qs[i].id); }
       // (a query whose table is no longer in the file loads nowhere: a connection only, not a new sheet on its next edit)
       const have = new Set(book.sheets.flatMap((sh) => sh.tables.map((t) => t.name.toLowerCase())));
       for (let i = 0; i < qs.length; i++) if (qs[i].table && !have.has(qs[i].table!.toLowerCase())) qs[i] = { ...qs[i], table: null };
@@ -2675,6 +2777,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   for (const p of foreignPivots) p.id = newPivotId();
   for (const t of foreignDataTables) t.id = newDataTableId();
   for (const c of foreignCharts) c.id = newChartId();
+  for (const t of foreignTiles) t.id = newTileId();
   // the sheet the file had active (found before sheets are put in below, which would shift it)
   const activeSheet = book.sheets[Math.min(Math.max(0, activeTab), book.sheets.length - 1)];
   // cells added or changed in Excel on a dashboard's stand-in: the sheet as Excel saved it, on a
@@ -2944,11 +3047,12 @@ function hidesRows(s: Sheet, f: Filter): boolean {
 }
 
 /**
- * Was our filter, one Excel was given with no conditions (a substructure), cleared in Excel? Excel's
- * copy then says the same as the one it was given, but the rows ours hid are shown again.
+ * Was our filter, one Excel was given with no conditions (a substructure, in a file saved before
+ * SUBSTRUCTURE_FILTER_MARK), cleared in Excel? Excel's copy then says the same as the one it was
+ * given, but the rows ours hid are shown again.
  */
-function clearedInExcel(s: Sheet, ms: ModelSheet, ours: Filter, excel: Filter): boolean {
-  return !!ms.filterHid && Object.keys(excel.conditions).length === 0 && Object.keys(ours.conditions).length > 0 && !hidesRows(s, ours);
+function clearedInExcel(s: Sheet, ms: ModelSheet, ours: Filter, excel: Filter, marked?: ReadonlySet<number>): boolean {
+  return !!ms.filterHid && Object.keys(excel.conditions).length === 0 && !marked?.size && Object.keys(ours.conditions).length > 0 && !hidesRows(s, ours);
 }
 
 /**
@@ -2956,13 +3060,18 @@ function clearedInExcel(s: Sheet, ms: ModelSheet, ours: Filter, excel: Filter): 
  * taken (it holds what Excel can't: a substructure, a test Excel's part can't say); a filter
  * changed in Excel is Excel's.
  */
-export function filterAsExcel(ours: Filter, excel: Filter): boolean {
+export function filterAsExcel(ours: Filter, excel: Filter, marked?: ReadonlySet<number>): boolean {
   if (!sameRange(ours.range, excel.range)) return false;
   const asRead = (f: Filter, own: boolean): string => {
     const out: string[] = [];
-    for (const [c, cond] of Object.entries(f.conditions).sort(([a], [b]) => Number(a) - Number(b))) {
+    // (a substructure column is written with its mark, SUBSTRUCTURE_FILTER_MARK, which reads as no
+    // condition but as a column Excel was given and still has)
+    const entries: [string, Condition | null][] = Object.entries(f.conditions);
+    if (!own) for (const c of marked ?? []) entries.push([String(c), null]);
+    for (const [c, cond] of entries.sort(([a], [b]) => Number(a) - Number(b))) {
+      if (own ? cond?.kind === 'substructure' : cond === null) { out.push(`${c}:mark`); continue; }
       let back: Condition | null = cond;
-      if (own) {
+      if (own && cond) {
         const x = filterColumnXml(Number(c) - f.range.c1, cond);
         const el = x ? new DOMParser().parseFromString(`<f xmlns="${MAIN}">${x}</f>`, 'application/xml').documentElement.firstElementChild : null;
         back = el ? readFilterColumn(el) : null;
@@ -2976,8 +3085,32 @@ export function filterAsExcel(ours: Filter, excel: Filter): boolean {
   return asRead(ours, true) === asRead(excel, false);
 }
 
-/** A filter column as a condition (null for kinds not read yet: top 10, colours, dates). */
+/** Is a filter column the mark a substructure filter is given to Excel as (SUBSTRUCTURE_FILTER_MARK)? */
+function substructureMark(fc: Element): boolean {
+  const list = kids(kid(fc, 'customFilters'), 'customFilter');
+  return list.length === 1 && list[0].getAttribute('operator') === OPS['<>'] && list[0].getAttribute('val') === SUBSTRUCTURE_FILTER_MARK;
+}
+
+/**
+ * Excel's filter where our copy of it isn't taken as a whole (another column's filter changed in
+ * Excel, say): with our substructure test back on each column Excel still has its mark on.
+ */
+function withSubstructures(excel: Filter, ours: Filter | null | undefined, marked: ReadonlySet<number> | undefined): Filter {
+  if (!ours || !marked?.size) return excel;
+  const conditions = { ...excel.conditions };
+  for (const c of marked) {
+    const cond = ours.conditions[c];
+    if (cond?.kind === 'substructure' && inRange(excel.range, excel.range.r1, c)) conditions[c] = cond;
+  }
+  return { ...excel, conditions };
+}
+
+/**
+ * A filter column as a condition (null for kinds not read yet: top 10, colours, dates, and for the
+ * mark a substructure filter is given to Excel as, substructureMark).
+ */
 function readFilterColumn(fc: Element): Condition | null {
+  if (substructureMark(fc)) return null;
   const filters = kid(fc, 'filters');
   if (filters) {
     const allowed = kids(filters, 'filter').map((f) => f.getAttribute('val') ?? '');

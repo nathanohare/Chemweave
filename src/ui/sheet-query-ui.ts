@@ -20,13 +20,13 @@ import { formatValue } from '../sheet/numfmt';
 import { isError, type Value } from '../sheet/values';
 import {
   type Query, type QuerySource, type QueryStep, type QTable, type ColType, type FilterTest,
-  TYPE_NAMES, FILTER_NAMES, DELIMITERS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
+  TYPE_NAMES, FILTER_NAMES, DELIMITERS, FILE_ORIGINS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
   rawTable, firstSteps, runSteps, stepName, splitCount, sourceText,
 } from '../sheet/query';
 import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
 import { openBytesDialog, readPath, type FileType } from '../io/files';
 import { baseName, windowsPath } from '../io/path-name';
-import { decodeText } from '../io/sheet-files';
+import { decodeCsvText, decodeText, detectFileOrigin } from '../io/sheet-files';
 import { readXlsx } from '../io/xlsx';
 import { readXls, isXls } from '../io/xls';
 import { readOds, isOds } from '../io/ods';
@@ -170,7 +170,7 @@ interface Fetched { bytes: Uint8Array; book?: Workbook }
 /** The source read and turned into a table (throws a message to show when it can't be). */
 function sourceTable(src: QuerySource, got: Fetched): { table: QTable; headed: boolean } {
   switch (src.kind) {
-    case 'text': return { table: textTable(decodeText(got.bytes), src.delimiter), headed: false };
+    case 'text': return { table: textTable(decodeCsvText(got.bytes, src.encoding), src.delimiter), headed: false };
     case 'json': {
       const text = decodeText(got.bytes);
       try {
@@ -528,7 +528,18 @@ export class SheetQueries {
       if (src.kind === 'text') {
         const opts = DELIMITERS.slice();
         if (!opts.some(([v]) => v === src.delimiter)) opts.push([src.delimiter, `"${src.delimiter}"`]);
-        select('Delimiter', opts, src.delimiter, (v) => { q.source = { ...src, delimiter: v }; reparse(); render(); });
+        // (the first steps made for the file as first read, while they are still those alone, are
+        // made again for the file read the new way: its headers and types are other ones now)
+        const reread = (source: QuerySource) => {
+          const auto = !!raw && JSON.stringify(q.steps) === JSON.stringify(firstSteps(raw, false));
+          q.source = source;
+          reparse();
+          if (auto && raw) { q.steps = firstSteps(raw, false); at = q.steps.length - 1; }
+          render();
+        };
+        // (Excel's File Origin shows the code page it takes the file to be in until one is chosen)
+        select('File Origin', FILE_ORIGINS, src.encoding ?? (fetched ? detectFileOrigin(fetched.bytes) : 'utf-8'), (v) => reread({ ...src, encoding: v }));
+        select('Delimiter', opts, src.delimiter, (v) => reread({ ...src, delimiter: v }));
       } else if (src.kind === 'json' && fetched) {
         let paths: string[] = [];
         try { paths = jsonPaths(JSON.parse(decodeText(fetched.bytes))); } catch { /* shown as the problem */ }
