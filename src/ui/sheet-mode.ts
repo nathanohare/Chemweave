@@ -28,6 +28,7 @@ import { isError, CellError, ChemistryEngineError, Value, maxOf } from '../sheet
 import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
+import { hasWildcard } from '../chem/formula';
 import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, structurePrint } from '../sheet/structure-doc';
@@ -3166,7 +3167,7 @@ export class SheetMode {
       table.append(tr);
     };
     const num = (x: number, d: number) => x.toFixed(d);
-    if (m.unknownAtoms || m.smiles?.includes('*')) {
+    if (hasWildcard(m)) {
       // (the reason is in an "i", not a line of its own: UI rule 2)
       const tr = document.createElement('tr');
       const th = document.createElement('th');

@@ -246,7 +246,7 @@ import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
 import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
-import { withoutCharge } from './chem/formula';
+import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
@@ -3872,6 +3872,8 @@ interface StepSpecies {
   smiles?: string;
   /** Read by the engine, but too deeply nested for a SMILES to be written (no SMILES). */
   tooDeep?: boolean;
+  /** Read by the engine, with a wildcard atom (*): no one formula or weight, so none is given. */
+  wildcard?: boolean;
 }
 
 /**
@@ -3991,6 +3993,9 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   at.forEach((r, i) => {
     const one = res?.results[i];
     if (!one || one.error) return;
+    // (a wildcard atom, *, stands for any atom: its SMILES and molfile are copied, but it has no
+    // one formula or weight to count or show)
+    if (hasWildcard(one)) { Object.assign(rows[r], { charge: one.charge, smiles: one.smiles, wildcard: true }); return; }
     Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles, ...(one.tooDeep ? { tooDeep: true } : {}) });
     if (!rows[r].name) rows[r].name = one.formula;
   });
@@ -4355,7 +4360,7 @@ async function checkStepBalance(): Promise<void> {
   const rows = await stepSpecies(got);
   const read = (r: StepSpecies) => ({ formula: withoutCharge(r.formula!, r.charge ?? 0), charge: r.charge ?? 0 });
   const of = (role: StoichRole) => rows.filter((r) => r.role === role && r.formula).map(read);
-  const unread = rows.filter((r) => r.role !== 'Conditions' && !r.formula).map((r) => r.name || 'a structure');
+  const unread = rows.filter((r) => r.role !== 'Conditions' && !r.formula).map((r) => (r.wildcard ? `${r.name || 'a structure'} (it has a wildcard atom, *)` : r.name || 'a structure'));
   if (!of('Starting material').length && !of('Reagent').length) { flash('None of the starting materials could be read as a compound.', 6000); return; }
   if (!of('Product').length) { flash('None of the products could be read as a compound.', 6000); return; }
   await showBalance({ starting: of('Starting material'), reagents: of('Reagent'), products: of('Product'), unread });
@@ -4371,7 +4376,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   // be written safely is read all the same, and goes in as its molfile)
   const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.tooDeep) : [];
   if (deep.length) { flash(`Not copied: ${deep.map((r) => r.name || 'a structure').join(', ')} can't be written as SMILES (too deeply nested). Copy Reaction as RXN keeps ${deep.length === 1 ? 'it' : 'them'}.`, 8000); return; }
-  const bad = rows.filter((r) => r.role !== 'Conditions' && (as === 'rxn' ? r.formula === undefined : !r.smiles));
+  const bad = rows.filter((r) => r.role !== 'Conditions' && (as === 'rxn' ? r.formula === undefined && !r.wildcard : !r.smiles));
   if (bad.length) { flash(`Not copied: ${bad.map((r) => r.name || 'a structure').join(', ')} can't be read as a compound (check its valences).`, 8000); return; }
   const parts = <T,>(f: (r: StepSpecies) => T) => ({
     reactants: rows.filter((r) => r.role === 'Starting material').map(f),
@@ -8165,11 +8170,20 @@ const libraryRefs = libraryHolder(library, {
   flash,
 });
 
-/** SMILES, formula and weight for molfiles (null where the chemistry engine can't read one). */
+/**
+ * SMILES, formula and weight for molfiles (null where the chemistry engine can't read one). One
+ * with a wildcard atom (*) has its SMILES but no formula or weight (empty, 0: left blank in the
+ * Compound Library), as it stands for more than one compound.
+ */
+/** An engine answer with its formula and weights taken off when it has a wildcard atom (*). */
+function withoutMasses(r: FragmentResult): FragmentResult {
+  return hasWildcard(r) ? { ...r, formula: '', mw: 0, exact: 0 } : r;
+}
+
 async function weighMolfiles(mbs: string[]): Promise<(FragmentResult | null)[]> {
   if (!mbs.length) return [];
   const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch(() => null);
-  return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? r : null; });
+  return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
 }
 
 /** Structures of a drawing (each fragment's atoms, with its number) ready for the library. */
@@ -11035,7 +11049,9 @@ function loadSiMode(): Promise<SiMode> {
       analyze: async (mol) => {
         const got = await chem.analyze([{ molblock: engineMolfileOf(mol, siStyleNow()), map: [] }]);
         const f = got.results[0];
-        return f && !f.error ? { formula: f.formula, mw: f.mw, exact: f.exact, labeled: !!f.labeled } : null;
+        if (!f || f.error) return null;
+        // (a wildcard atom, *, stands for any atom: no one formula or mass)
+        return hasWildcard(f) ? { formula: '', mw: 0, exact: 0, labeled: false, wildcard: true } : { formula: f.formula, mw: f.mw, exact: f.exact, labeled: !!f.labeled };
       },
       smiles: (mol) => chem.molToSmiles(engineMolfileOf(mol, siStyleNow())),
       editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),

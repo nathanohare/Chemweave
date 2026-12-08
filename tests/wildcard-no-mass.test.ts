@@ -9,7 +9,12 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { molProps } from '../src/chem/props';
 import { DEFAULT_ANALYSIS } from '../src/chem/analysis-prefs';
-import { analysisHtml, analysisRuns, descriptorRuns, withLeftUnits } from '../src/ui/analysis-panel';
+import { analysisHtml, analysisRuns, descriptorRuns, withLeftUnits, polymerHtml } from '../src/ui/analysis-panel';
+import { hasWildcard } from '../src/chem/formula';
+import { repeatGroups, expandNumbered } from '../src/chem/polymer';
+import { bracketsAround } from '../src/objects';
+import { stoichRows } from '../src/chem/stoich-rows';
+import { rowMasses } from '../src/chem/rgroup';
 import { Doc } from '../src/model';
 import { SheetChem, type ChemEngine } from '../src/sheet/sheet-chem';
 import { Workbook } from '../src/sheet/workbook';
@@ -83,5 +88,90 @@ describe('FORMULA, MW, EXACTMASS and HRMS of a wildcard SMILES in a sheet', () =
     for (const x of v) expect(x instanceof CellError && x.code).toBe('#VALUE!');
     expect(v.map((x) => (x as CellError).detail)).toEqual(expect.arrayContaining([expect.stringContaining('wildcard or unknown atom (*)')]));
     expect(wb.sheet.value(0, 5)).toBe('C2H6O');
+  });
+});
+
+describe('one question for a wildcard atom', () => {
+  it('asks the engine\'s unknownAtoms, on its own or in props, and the SMILES', () => {
+    expect(hasWildcard({ unknownAtoms: true })).toBe(true);
+    expect(hasWildcard({ props: { unknownAtoms: true } })).toBe(true);
+    expect(hasWildcard({ smiles: '*CC' })).toBe(true);
+    expect(hasWildcard({ smiles: 'CCO' })).toBe(false);
+    expect(hasWildcard(null)).toBe(false);
+  });
+});
+
+/** *-[CH2CH2]label-CH3: a chain of four carbons with a * before it, the middle two in brackets labeled `label`. */
+function starChain(label: string): Doc {
+  const doc = new Doc();
+  doc.edit('d', () => {
+    const star = doc.addAtom(299.5, 92.8, 6, { label: '*' } as never);
+    const a = [0, 1, 2, 3].map((i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+    doc.addBond(star.id, a[0].id, 1);
+    for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+    const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
+    doc.addShape(l);
+    doc.addShape({ ...r, repeat: label });
+  });
+  return doc;
+}
+
+/** The Analysis panel's numbers for a drawing, as its analysisExport and withUnits (src/main.ts) make them. */
+async function panelNumbers(doc: Doc) {
+  const groups = repeatGroups(doc);
+  const ids = [...doc.atoms.keys()];
+  const x = expandNumbered(doc, ids, groups);
+  const raw = x ? toMolfile(x.doc, x.ids) : toMolfile(doc, ids);
+  const at = new Map(raw.map.map((id, k) => [id, k]));
+  const moved = new Map<number, [number, number]>();
+  for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+  const ex = { ...raw, map: x ? raw.map.map((id) => (x.copies.has(id) ? -1 : id)) : raw.map, moved, left: x ? x.left : groups };
+  const res = respond(RDKit, { type: 'analyze', id: 1, mols: [{ molblock: ex.molblock, map: ex.map }] });
+  if (res.type !== 'analyze') throw new Error('no answer');
+  return withLeftUnits(doc, groups, ex, res.results[0], async (molblock, cuts) => {
+    const f = respond(RDKit, { type: 'fragments', id: 2, molblock, cuts });
+    return f.type === 'fragments' ? f.results : null;
+  });
+}
+
+describe('the Analysis panel for a wildcard atom with repeat groups', () => {
+  it('gives a numbered group with a * no masses', async () => {
+    const w = await panelNumbers(starChain('5000'));
+    expect(w!.r.partial).toBe(true);
+    const text = descriptorRuns(w!.r, ['exact', 'mw'], '[M+H]+', structuredClone(DEFAULT_ANALYSIS)).map((x) => x.text).join('');
+    expect(text).not.toMatch(/\d\.\d/);
+  }, 30000);
+
+  it('gives a polymer with a * end its units\' masses but none for its ends', async () => {
+    const w = await panelNumbers(starChain('n'));
+    expect(w!.r.partial).toBe(true);
+    expect(w!.polymer!.wildEnds).toBe(true);
+    const html = polymerHtml(w!.polymer!);
+    // the CH2CH2 unit: C2H4, 2 × 12 + 4 × 1.007825 = 28.0313 (AME2020 atomic masses, Wang et al., Chin. Phys. C 2021, 45, 030003)
+    expect(html).toContain('28.0313');
+    expect(html).toContain('a wildcard atom (*)');
+    expect(html.match(/g\/mol/g)?.length).toBe(1);
+  }, 30000);
+});
+
+describe('the Stoichiometry Table and the R-Group Table for a wildcard atom', () => {
+  it('give a species with a * no formula or weight, as a generic structure', async () => {
+    const doc = new Doc();
+    const ids = doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0, 6), b = doc.addAtom(20, 0, 8);
+      doc.addBond(a.id, b.id, 1);
+      return [a.id, b.id];
+    });
+    // (a stand-in engine that says the structure has a * in it; its numbers are made up)
+    const rows = await stoichRows(doc, [{ role: 'Starting material', atoms: ids, species: [] }], async (mols) => ({ results: mols.map(() => ({ formula: 'CH3O', mw: 31, smiles: '*CO' })) }));
+    expect(rows[0].generic).toBe(true);
+    expect(rows[0].mw).toBeUndefined();
+    expect(rows[0].formula).toBeUndefined();
+  });
+
+  it('give an R-group row whose compound has a * a "?"', async () => {
+    const out = await rowMasses(['a', 'b'], [true, true], async () => ({ results: [{ formula: 'CH3O', mw: 31, exact: 31, props: { unknownAtoms: true } }, { formula: 'CH4O', mw: 32, exact: 32, smiles: 'CO' }] }));
+    expect(out[0]).toBeNull();
+    expect(out[1]).toMatchObject({ formula: 'CH4O' });
   });
 });

@@ -45,6 +45,7 @@ import type { WorkbookTheme } from './themes';
 import { type CompoundCard, fieldValue } from './compound';
 import type { Query } from './query';
 import type { HammettResult } from '../chem/hammett-match';
+import { hasWildcard } from '../chem/formula';
 import { notAfter } from '../regex-behind';
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'double' | 'dashed' | 'dotted';
@@ -2117,7 +2118,7 @@ export class Sheet {
       if (c?.structure) {
         const p = this.wb.chem?.structure(c.structure);
         // (a structure with a wildcard atom has no weight: it sorts with the empty cells)
-        return p && !isError(p) && !p.unknownAtoms ? p.mw : null;
+        return p && !isError(p) && !hasWildcard(p) ? p.mw : null;
       }
       return this.value(row, col);
     };
