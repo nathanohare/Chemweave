@@ -346,3 +346,42 @@ describe('ODT text boxes inside text boxes', () => {
     expect(warnings).toEqual(['Tables inside text boxes were left out.']);
   });
 });
+
+describe('Where ODT text boxes are anchored', () => {
+  const NSB = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"';
+  const odtOf = (body: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSB}><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+  const boxOf = (doc: DocText) => Object.values(doc.objects).find((o) => o.kind === 'textbox');
+
+  it('places a frame anchored to the page, with no style saying from where, from the page', () => {
+    const { doc } = readOdt(odtOf('<text:p>Text<draw:frame text:anchor-type="page" svg:x="1in" svg:y="2in" svg:width="2in"><draw:text-box><text:p>Boxed</text:p></draw:text-box></draw:frame></text:p>'));
+    expect(boxOf(doc)).toMatchObject({ float: { x: 72, y: 144, xFrom: 'page', yFrom: 'page' } });
+  });
+
+  it('keeps a text box in the line of text (as-char) in the line, and saves it so', async () => {
+    const { doc } = readOdt(odtOf('<text:p>Before <draw:frame text:anchor-type="as-char" svg:width="2in"><draw:text-box><text:p>Boxed</text:p></draw:text-box></draw:frame> after</text:p>'));
+    expect(boxOf(doc)).toMatchObject({ float: { inline: true, x: 0, y: 0 } });
+    const bytes = await writeOdt(doc);
+    const content = strFromU8(unzipSync(bytes)['content.xml']);
+    expect(content).toMatch(/<draw:frame [^>]*text:anchor-type="as-char"/);
+    expect(content).not.toMatch(/<draw:frame [^>]*text:anchor-type="as-char"[^>]*svg:x=/);
+    expect(boxOf(readOdt(bytes).doc)).toMatchObject({ float: { inline: true } });
+  });
+
+  it('opens a frame anchored to the page outside any paragraph, in the paragraph after it', () => {
+    const { doc, warnings } = readOdt(odtOf('<draw:frame text:anchor-type="page" text:anchor-page-number="1" svg:x="1in" svg:y="1in" svg:width="2in"><draw:text-box><text:p>On the page</text:p></draw:text-box></draw:frame><text:p>First</text:p><text:p>Second</text:p>'));
+    expect(warnings).toEqual([]);
+    expect(rt.plainText(doc.runs)).toBe('￼First\nSecond');
+    const box = boxOf(doc);
+    expect(box?.kind === 'textbox' && rt.plainText(box.runs)).toBe('On the page');
+    expect(box).toMatchObject({ float: { xFrom: 'page', yFrom: 'page' } });
+  });
+
+  it('opens one after the last paragraph in a paragraph of its own', () => {
+    const { doc } = readOdt(odtOf('<text:p>Only</text:p><draw:frame text:anchor-type="page" svg:width="2in"><draw:text-box><text:p>Late</text:p></draw:text-box></draw:frame>'));
+    expect(rt.plainText(doc.runs)).toBe('Only\n￼');
+    expect(boxOf(doc)).toBeDefined();
+  });
+});

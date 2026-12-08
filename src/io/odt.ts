@@ -183,6 +183,14 @@ class OdtReader {
     if (stylesDoc) this.readPage(stylesDoc);
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
     this.blocks(kids(body), { list: null });
+    // (frames anchored to the page after the last paragraph: in a paragraph of their own)
+    if (this.pageFrames.length) {
+      const runs: TextRun[] = [];
+      for (const f of this.pageFrames.splice(0)) this.frame(f, {}, runs, false);
+      for (const r of runs) this.b.object(this.pending.get(r.obj!)!, rt.styleOf(r));
+      this.pending.clear();
+      if (runs.length) this.b.endPara({});
+    }
     const page = { ...this.b.doc.page, ...this.page };
     return { doc: this.b.finish({ page, ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
   }
@@ -334,6 +342,9 @@ class OdtReader {
           break;
         }
         case 'numbered-paragraph': this.numberedParagraph(el, ctx, into); break;
+        // a frame anchored to the page, which LibreOffice writes outside any paragraph (ODF 1.3 Part 3, 10.4.2, and
+        // 19.874 text:anchor-type): put in the next paragraph, which is on its page, or one of its own at the end
+        case 'frame': if (!into) this.pageFrames.push(el); break;
         case 'table': {
           if (into) { this.warnings.add(into.holder === 'box' ? 'Tables inside text boxes were left out.' : into.holder === 'note' ? 'Tables inside notes were left out.' : 'Tables inside table cells were left out.'); break; }
           // (the paragraphs in the notes style just below it are its notes)
@@ -485,6 +496,7 @@ class OdtReader {
     counter.step(ps);
     const base = { ...(into?.bare ? {} : this.b.styleLook(ps)), ...cleanText(look.text) };
     const runs: TextRun[] = [];
+    if (!into) for (const f of this.pageFrames.splice(0)) this.frame(f, base, runs, false);
     this.inline(el, base, runs, undefined, !!into);
     // a line break (text:line-break) starts the paragraph's next line: a soft paragraph of its own
     const breaks = runs.filter((r) => r.text === '\n' && r.obj === undefined).length;
@@ -509,6 +521,9 @@ class OdtReader {
     this.pending.clear();
     this.b.endPara(cur);
   }
+
+  /** Frames anchored to the page met outside a paragraph, waiting for the next one. */
+  private pageFrames: Element[] = [];
 
   /** How many notes and text boxes the text being read is inside. */
   private nest = 0;
@@ -550,20 +565,7 @@ class OdtReader {
           this.holdObject(note, out, look, cell);
           break;
         }
-        case 'frame': {
-          const img = kid(c, 'image');
-          const href = attr(img, 'xlink', 'href');
-          const bytes = href ? this.files[href.replace(/^\.\//, '')] : undefined;
-          const w = points(attr(c, 'svg', 'width')), h = points(attr(c, 'svg', 'height'));
-          const mime = href ? pictureMime(href, bytes) : null;
-          if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell); break; }
-          if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); break; }
-          const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
-          const crop = this.clipOf(attr(c, 'draw', 'style-name'), bytes, mime);
-          const px = crop ? imageSize(bytes, mime) : null;
-          this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, out, look, cell);
-          break;
-        }
+        case 'frame': this.frame(c, look, out, cell); break;
         case 'page-number': case 'page-count': {
           // the page number and the number of pages (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7): live fields,
           // not the numbers they showed where they were saved. These show the text they had: a fixed one (text:fixed), the
@@ -586,6 +588,21 @@ class OdtReader {
     }
   }
 
+  /** A frame (draw:frame, ODF 1.3 Part 3, 10.4.2): a picture (draw:image) or a text box (draw:text-box). */
+  private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean): void {
+    const img = kid(c, 'image');
+    const href = attr(img, 'xlink', 'href');
+    const bytes = href ? this.files[href.replace(/^\.\//, '')] : undefined;
+    const w = points(attr(c, 'svg', 'width')), h = points(attr(c, 'svg', 'height'));
+    const mime = href ? pictureMime(href, bytes) : null;
+    if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell); return; }
+    if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }
+    const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
+    const crop = this.clipOf(attr(c, 'draw', 'style-name'), bytes, mime);
+    const px = crop ? imageSize(bytes, mime) : null;
+    this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, out, look, cell);
+  }
+
   /**
    * A text box (draw:frame holding draw:text-box, ODF 1.3 Part 3, 10.4.2 and 10.4.3): its paragraphs,
    * its width, its height (fo:min-height on the text box, else the frame's svg:height) and its place
@@ -600,7 +617,10 @@ class OdtReader {
     try { this.blocks(kids(box), { list: null }, inner); } finally { this.nest--; }
     const g = this.graphicProps(attr(frame, 'draw', 'style-name'));
     const get = (ns: keyof typeof NS, n: string) => { for (const e of g) { const v = attr(e, ns, n); if (v !== null) return v; } return null; };
-    const inLine = attr(frame, 'text', 'anchor-type') === 'as-char';
+    // (one in the line of text, as-char, stays in it; one anchored to the page is placed from the page
+    // unless its style says otherwise: ODF 1.3 Part 3, 19.874 text:anchor-type, 20.290 and 20.387)
+    const anchor = attr(frame, 'text', 'anchor-type');
+    const inLine = anchor === 'as-char', onPage = anchor === 'page';
     const hRel = get('style', 'horizontal-rel'), vRel = get('style', 'vertical-rel');
     const wrapAttr = get('style', 'wrap'), through = get('style', 'run-through');
     const wrap = wrapAttr === 'none' ? 'topBottom' : wrapAttr === 'run-through' ? (through === 'background' ? 'behind' : 'front') : 'square';
@@ -610,11 +630,11 @@ class OdtReader {
     const h0 = points(attr(box, 'fo', 'min-height')) ?? points(attr(frame, 'svg', 'height'));
     const h = h0 !== null && h0 > 0 ? boxLen(h0, 1, 0) : null;
     const float = inLine
-      ? { wrap: 'topBottom' as const, x: 0, y: 0, yFrom: 'para' as const }
+      ? { wrap: 'topBottom' as const, x: 0, y: 0, inline: true }
       : {
         wrap: wrap as 'square' | 'topBottom' | 'behind' | 'front', x: boxLen(points(attr(frame, 'svg', 'x')), -BOX_MAX, 0), y: boxLen(points(attr(frame, 'svg', 'y')), -BOX_MAX, 0),
-        xFrom: hRel === 'page' || hRel === 'page-start-margin' ? 'page' as const : 'margin' as const,
-        yFrom: vRel === 'page' ? 'page' as const : vRel === 'page-content' ? 'margin' as const : 'para' as const,
+        xFrom: hRel === 'page' || hRel === 'page-start-margin' || (hRel === null && onPage) ? 'page' as const : 'margin' as const,
+        yFrom: vRel === 'page' || (vRel === null && onPage) ? 'page' as const : vRel === 'page-content' ? 'margin' as const : 'para' as const,
       };
     const name = attr(frame, 'draw', 'name');
     const o: DocObject = {
@@ -1070,11 +1090,15 @@ class OdtWriter {
     // (its paragraphs start from a text box's own look: left, with no space round them, as rtf.ts's BOX_STYLE)
     const body = await this.paragraphs(paras, fitParas(o.paras ?? [], paras.length), (ps) => `text:style-name="${this.paraStyle({ align: 'left', spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, ...ps }, 'Standard')}"`);
     const f = o.float;
+    // (one read in the line of text and still where it was: in the line again, text:anchor-type as-char, its top on the line's baseline)
+    const inLine = !!f.inline && f.wrap === 'topBottom' && !f.x && !f.y && !f.xFrom && !f.yFrom && !f.align;
     const g: string[] = [
-      `style:wrap="${f.wrap === 'square' ? 'parallel' : f.wrap === 'topBottom' ? 'none' : 'run-through'}"`,
-      ...(f.wrap === 'behind' ? ['style:run-through="background"'] : f.wrap === 'front' ? ['style:run-through="foreground"'] : []),
-      'style:horizontal-pos="from-left"', `style:horizontal-rel="${f.xFrom === 'page' ? 'page' : 'page-content'}"`,
-      'style:vertical-pos="from-top"', `style:vertical-rel="${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'page-content' : 'paragraph'}"`,
+      ...(inLine ? ['style:vertical-pos="top" style:vertical-rel="baseline"'] : [
+        `style:wrap="${f.wrap === 'square' ? 'parallel' : f.wrap === 'topBottom' ? 'none' : 'run-through'}"`,
+        ...(f.wrap === 'behind' ? ['style:run-through="background"'] : f.wrap === 'front' ? ['style:run-through="foreground"'] : []),
+        'style:horizontal-pos="from-left"', `style:horizontal-rel="${f.xFrom === 'page' ? 'page' : 'page-content'}"`,
+        'style:vertical-pos="from-top"', `style:vertical-rel="${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'page-content' : 'paragraph'}"`,
+      ]),
       o.fill ? `draw:fill="solid" draw:fill-color="${esc(o.fill)}" fo:background-color="${esc(o.fill)}"` : 'draw:fill="none"',
       'draw:stroke="none" fo:border="none"',
       `fo:padding-left="${pt(BOX_PAD.x)}" fo:padding-right="${pt(BOX_PAD.x)}" fo:padding-top="${pt(BOX_PAD.y)}" fo:padding-bottom="${pt(BOX_PAD.y)}"`,
@@ -1085,7 +1109,7 @@ class OdtWriter {
     const n = ++this.frame;
     const name = f.name ? esc(f.name) : `Text Box ${++this.boxes}`;
     const h = o.h ? boxLen(o.h, 1, 0) : 0;
-    return `<draw:frame draw:style-name="${style}" draw:name="${name}" text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(f.y, -BOX_MAX, 0))}" svg:width="${pt(boxLen(o.w, 1, 144))}" draw:z-index="${n}"><draw:text-box${h ? ` fo:min-height="${pt(h)}"` : ''}>${body}</draw:text-box></draw:frame>`;
+    return `<draw:frame draw:style-name="${style}" draw:name="${name}" ${inLine ? 'text:anchor-type="as-char"' : `text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(f.y, -BOX_MAX, 0))}"`} svg:width="${pt(boxLen(o.w, 1, 144))}" draw:z-index="${n}"><draw:text-box${h ? ` fo:min-height="${pt(h)}"` : ''}>${body}</draw:text-box></draw:frame>`;
   }
 
   private image(bytes: Uint8Array, ext: string, w: number, h: number, alt?: string): string {
