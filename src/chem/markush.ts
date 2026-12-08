@@ -443,9 +443,22 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
           // (and it keeps its place against the atom as the group was moved and turned onto its ring atom: the bond
           // the atom had to the point that is gone points the way the bond it has now does)
           const [from, now] = [doc.atoms.get(rest.pin.ref[0]), doc.atoms.get(ref[0])];
-          const old = doc.atoms.get(rest.pin.ref[1]), nb = now && doc.neighbors(now.id).sort((p, q) => p.id - q.id)[0];
           if (from && now) {
-            const turn = old && nb ? Math.atan2(nb.y - now.y, nb.x - now.x) - Math.atan2(old.y - from.y, old.x - from.x) : 0;
+            // (the turn is read off one bond in both: a neighbour that has a copy bonded to the atom's
+            // copy (the N–CH3 of an N-methyl group), else the bond to the point that is gone, which
+            // is the bond to the ring atom in the copy: the one neighbour that is no copy of another)
+            const srcNbs = doc.neighbors(from.id).sort((p, q) => p.id - q.id);
+            let pair: [{ x: number; y: number }, { x: number; y: number }] | null = null;
+            for (const o of srcNbs) {
+              const c = ids.get(o.id), cc = c === undefined ? undefined : doc.atoms.get(c);
+              if (cc && doc.bondBetween(now.id, cc.id)) { pair = [o, cc]; break; }
+            }
+            if (!pair) {
+              const images = new Set(srcNbs.map((o) => ids.get(o.id)));
+              const old = doc.atoms.get(rest.pin.ref[1]), nb = doc.neighbors(now.id).filter((a) => !images.has(a.id)).sort((p, q) => p.id - q.id)[0];
+              if (old && nb) pair = [old, nb];
+            }
+            const turn = pair ? Math.atan2(pair[1].y - now.y, pair[1].x - now.x) - Math.atan2(pair[0].y - from.y, pair[0].x - from.x) : 0;
             const off = rot(s.x1 / 2 + s.x2 / 2 - from.x, s.y1 / 2 + s.y2 / 2 - from.y, turn);
             const at = { x: now.x + off.x, y: now.y + off.y }, ax = shapeAxis(s);
             const c = { x: (s.x1 + s.x2) / 2 + dx, y: (s.y1 + s.y2) / 2 + dy };
