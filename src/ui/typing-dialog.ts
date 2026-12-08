@@ -24,9 +24,9 @@ export interface TypingDialogOptions {
   extras?: TypingExtras;
 }
 
-const CHEM_CHECK_ITEMS: { key: IssueKind; label: string; example: string }[] = [
+const CHEM_CHECK_ITEMS: { key: IssueKind; label: string; example: string; info?: string }[] = [
   { key: 'formula', label: 'Unsubscripted formulas and ion charges', example: '<span class="ty-err-chem">PdCl2</span> → <b>PdCl<sub>2</sub></b> · <span class="ty-err-chem">SO42−</span> → <b>SO<sub>4</sub><sup>2−</sup></b>' },
-  { key: 'solvent', label: 'Unformatted deuterated NMR solvents', example: '<span class="ty-err-chem">DMSO-d6</span> → <b>DMSO-<i>d</i><sub>6</sub></b> · <span class="ty-err-chem">CDCl3</span> → <b>CDCl<sub>3</sub></b>' },
+  { key: 'solvent', label: 'Unformatted deuterated NMR solvents', info: 'The fix writes the d in italic with subscript digits.', example: '<span class="ty-err-chem">DMSO-d6</span> → <b>DMSO-<i>d</i><sub>6</sub></b> · <span class="ty-err-chem">CDCl3</span> → <b>CDCl<sub>3</sub></b>' },
   { key: 'nucleus', label: 'Unsuperscripted isotope numbers before NMR', example: '<span class="ty-err-chem">13C{1H} NMR</span> → <b><sup>13</sup>C{<sup>1</sup>H} NMR</b>' },
   { key: 'unit', label: 'Missing space between number and unit (ACS / IUPAC)', example: '<span class="ty-err-chem">5mL</span> → <b>5 mL</b> · <span class="ty-err-chem">25°C</span> → <b>25 °C</b>' },
   { key: 'range', label: 'Hyphen instead of en dash in number ranges', example: '<span class="ty-err-chem">7.36-7.29</span> → <b>7.36–7.29</b>' },
@@ -70,7 +70,7 @@ export class TypingDialog {
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="spell" /><span>Check spelling while typing (English, chemistry, lab, and named-reaction dictionaries)</span><span class="ty-ex" aria-hidden="true"><span class="ty-err-spell">recrystalized</span> → <b>recrystallized</b></span></label>
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="chemCheck" /><span>Check chemistry formatting while typing (blue underline — choose individual rules below)</span></label>
       <div class="ty-subrules" data-group="chemCheck">
-        ${CHEM_CHECK_ITEMS.map((it) => `<label class="hk-opt ty-row ty-sub"><input type="checkbox" data-crule="${it.key}" /><span>${it.label}</span><span class="ty-ex" aria-hidden="true">${it.example}</span></label>`).join('')}
+        ${CHEM_CHECK_ITEMS.map((it) => `<label class="hk-opt ty-row ty-sub"><input type="checkbox" data-crule="${it.key}" /><span${it.info ? ` data-info="${it.info}"` : ''}>${it.label}</span><span class="ty-ex" aria-hidden="true">${it.example}</span></label>`).join('')}
       </div>
 
       <h3 data-sec="autoformat" data-info="Applied automatically when a space or punctuation ends a word. Press Ctrl+Z immediately after to undo just that formatting.">Auto-format as you type</h3>
@@ -128,7 +128,7 @@ export class TypingDialog {
         const [before, after] = pair.split('→');
         return after === undefined || before.trim() !== after.trim();
       });
-      const text = shown.length ? `Example: ${shown.join(' · ')}` : '';
+      const text = shown.length ? `${shown.length > 1 ? 'Examples' : 'Example'}: ${shown.join(' · ')}` : '';
       label.dataset.info = [label.dataset.info, text].filter(Boolean).join(' ');
       example.remove();
     }

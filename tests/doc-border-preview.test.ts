@@ -23,6 +23,9 @@ describe('Borders and Shading preview', () => {
     const topEdge = dialog.querySelector<HTMLButtonElement>('.para-border-top')!;
     const betweenEdge = dialog.querySelector<HTMLButtonElement>('.para-border-between')!;
 
+    expect(topEdge.getAttribute('aria-label')).toBe('Top border');
+    expect(betweenEdge.getAttribute('aria-label')).toBe('Border between paragraphs');
+    expect(betweenEdge.title).toBe('Border between paragraphs');
     expect(fill.disabled).toBe(true);
     expect(topEdge.getAttribute('aria-pressed')).toBe('false');
     topEdge.click();

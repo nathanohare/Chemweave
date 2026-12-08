@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { POINTS } from '../src/editor/arrange';
+import { plainMeasure } from '../src/chem/reaction';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { bandPosition, mix, spotRows, spotSummary, spotText, newPlate, parseMarks, putPlate, plateFrameOf, plateFromBox, rfAtY, setMarkAt, tlcGeometry, tlcSpotAt } from '../src/design/plates';
@@ -84,6 +85,50 @@ describe('TLC plates and gels', () => {
     const { front } = tlcGeometry(d, { x: 0, y: 0 }, doc.style.bondLength);
     for (const box of boxes) expect(box.y1 < front && box.y2 > front).toBe(false);
     for (const box of boxes) expect(box.y1).toBeGreaterThanOrEqual(0);
+  });
+
+  it('keeps spot values on a narrow many-lane plate off the plate edge, the next lane and the solvent front', () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const L = doc.style.bondLength, M = plainMeasure(doc);
+    // six narrow lanes, the same spots in each; the last lane's top spot sits just under the front with a spot under it
+    const lanes = Array.from({ length: 6 }, (_, k) => ({ label: String(k + 1), marks: '0.50, 0.30' }));
+    lanes[5] = { label: '6', marks: '0.98, 0.90' };
+    const d = { ...newPlate('tlc', L), w: Math.round(4 * L), lanes };
+    let id = 0;
+    doc.edit('TLC', () => { id = putPlate(doc, M, d, { x: 0, y: 0 }); });
+    const frame = doc.shapes.get(id)!.frame!;
+    const spots = frame.shapes.map((s) => doc.shapes.get(s)!).filter((s) => s.kind === 'oval');
+    const values = frame.captions.map((c) => doc.captions.get(c)!).filter((c) => c.runs.map((r) => r.text).join('').match(/^0\.\d\d$/));
+    expect(values).toHaveLength(12);
+    const boxes = values.map((v) => M.captionBox(v));
+    const overlaps = (a: { x1: number; y1: number; x2: number; y2: number }, b: { x1: number; y1: number; x2: number; y2: number }) =>
+      a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+    const { front } = tlcGeometry(d, { x: 0, y: 0 }, L);
+    boxes.forEach((box, i) => {
+      expect(box.x1).toBeGreaterThanOrEqual(0);
+      expect(box.x2).toBeLessThanOrEqual(d.w);
+      expect(box.y1 < front && box.y2 > front).toBe(false);
+      for (const spot of spots) expect(overlaps(box, spot)).toBe(false);
+      boxes.forEach((other, j) => { if (j !== i) expect(overlaps(box, other)).toBe(false); });
+    });
+  });
+
+  it('places spot values for a lane with many spots without testing every pair', () => {
+    // (Rf values from 0 to 1 in even steps: crowded spots whose values cannot all be clear; the time to place
+    // four times as many should grow about four times, not sixteen times as testing every pair would)
+    const time = (count: number) => {
+      const doc = new Doc();
+      doc.style = { ...ACS_1996 };
+      const marks = Array.from({ length: count }, (_, i) => (i / count).toFixed(5)).join(', ');
+      const d = { ...newPlate('tlc', doc.style.bondLength), lanes: [{ label: 'A', marks }] }, M = plainMeasure(doc);
+      const t0 = performance.now();
+      doc.edit('TLC', () => { putPlate(doc, M, d, { x: 0, y: 0 }); });
+      return performance.now() - t0;
+    };
+    time(500);
+    const few = time(2000), many = time(8000);
+    expect(many).toBeLessThan(few * 10);
   });
 
   it('draws a gel with its marker sizes', () => {

@@ -93,15 +93,15 @@ export class DocParagraphUI {
     preview.setAttribute('role', 'group');
     preview.setAttribute('aria-label', 'Border preview');
     const edges = [
-      ['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left'], ['right', 'Right'], ['between', 'Between paragraphs'],
+      ['top', 'Top border'], ['bottom', 'Bottom border'], ['left', 'Left border'], ['right', 'Right border'], ['between', 'Border between paragraphs'],
     ] as const;
     for (const [key, label] of edges) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = `para-border-edge para-border-${key}`;
-      button.setAttribute('aria-label', `${label} border`);
+      button.setAttribute('aria-label', label);
       button.setAttribute('aria-pressed', String(!!cur[key]));
-      button.title = `${label} border`;
+      button.title = label;
       button.addEventListener('click', () => {
         preview.closest('form')?.querySelector<HTMLInputElement>(`[data-field="${key}"] input`)?.click();
       });
