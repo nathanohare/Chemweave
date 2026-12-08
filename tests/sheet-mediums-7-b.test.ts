@@ -231,10 +231,45 @@ describe('Excel files (coordinators #562)', () => {
       s.setRowHidden(2, true);
     });
     const f = await saved(wb);
-    // Excel's Clear Filter: its rows shown again, the filter part as it was given
-    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/ hidden="1"/g, ''));
+    // Excel's Clear Filter: its rows shown again, and the column's filter taken off (batch #809: the
+    // substructure column is given to Excel as a filter that keeps every row, which Clear takes off)
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/ hidden="1"/g, '').replace(/<filterColumn [^]*?<\/filterColumn>/, ''));
     const back = (await reopen(f)).book.sheet;
     expect(Object.keys(back.filter?.conditions ?? {})).toEqual([]);
+    expect(back.hiddenRows.has(2)).toBe(false);
+  });
+
+  // (batch #809: a filter that hid nothing gave no sign of being cleared, and rows shown again by hand
+  // in Excel, the filter left on, were taken for a cleared filter)
+  const substructureBook = (hide: boolean) => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => {
+      s.setInput(0, 0, 'Structure');
+      s.setCell(1, 0, { structure: makeStructure(readSdf(`${ETHANOL}\n$$$$\n`, 'x').book.sheet.cell(1, 0)!.structure!.contents) });
+      s.setInput(2, 0, 'none');
+    });
+    wb.edit('filter', () => {
+      s.setFilter({ range: { r1: 0, c1: 0, r2: 2, c2: 0 }, conditions: { 0: { kind: 'substructure', query: s.cell(1, 0)!.structure!.contents } } });
+      if (hide) s.setRowHidden(2, true);
+    });
+    return wb;
+  };
+  it('a substructure filter that hid no rows, cleared in Excel, stays cleared', async () => {
+    const f = await saved(substructureBook(false));
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/<filterColumn [^]*?<\/filterColumn>/, ''));
+    const back = (await reopen(f)).book.sheet;
+    expect(Object.keys(back.filter?.conditions ?? {})).toEqual([]);
+  });
+  it('a substructure filter that hid no rows, left alone in Excel, comes back', async () => {
+    const back = (await reopen(await saved(substructureBook(false)))).book.sheet;
+    expect(back.filter?.conditions[0]?.kind).toBe('substructure');
+  });
+  it('rows shown again by hand in Excel, the filter left on, keep the substructure filter', async () => {
+    const f = await saved(substructureBook(true));
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/ hidden="1"/g, ''));
+    const back = (await reopen(f)).book.sheet;
+    expect(back.filter?.conditions[0]?.kind).toBe('substructure');
     expect(back.hiddenRows.has(2)).toBe(false);
   });
 

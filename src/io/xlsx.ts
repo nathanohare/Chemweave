@@ -1510,6 +1510,14 @@ const absRef = (R: Range) => `$${colName(R.c1)}$${R.r1 + 1}:$${colName(R.c2)}$${
 const OPS: Record<CompareOp, string> = { '<': 'lessThan', '<=': 'lessThanOrEqual', '>': 'greaterThan', '>=': 'greaterThanOrEqual', '=': 'equal', '<>': 'notEqual' };
 
 /** A filter condition as Excel writes it (a substructure can't be: the rows it hid stay hidden). */
+/**
+ * What Excel is given for a substructure filter, which it can't test: "does not equal" this text,
+ * which keeps every row. Excel shows the column as filtered, and Clear Filter there takes it away,
+ * so a substructure filter cleared in Excel is known to be cleared even when it hid no rows, and
+ * rows shown again by hand there (the filter left on) are not taken for a cleared filter.
+ */
+export const SUBSTRUCTURE_FILTER_MARK = '(Chemweave substructure filter)';
+
 function filterColumnXml(colId: number, cond: Condition): string {
   const val = (v: number | string) => xml(String(v));
   switch (cond.kind) {
@@ -1525,6 +1533,8 @@ function filterColumnXml(colId: number, cond: Condition): string {
     case 'contains':
       // (* ? and ~ in the text are Excel's wildcards and escape: ~ before each makes it the character itself)
       return `<filterColumn colId="${colId}"><customFilters><customFilter val="*${val(cond.text.replace(/[*?~]/g, '~$&'))}*"/></customFilters></filterColumn>`;
+    case 'substructure':
+      return `<filterColumn colId="${colId}"><customFilters><customFilter operator="${OPS['<>']}" val="${val(SUBSTRUCTURE_FILTER_MARK)}"/></customFilters></filterColumn>`;
     default:
       return '';
   }
@@ -2954,8 +2964,9 @@ function hidesRows(s: Sheet, f: Filter): boolean {
 }
 
 /**
- * Was our filter, one Excel was given with no conditions (a substructure), cleared in Excel? Excel's
- * copy then says the same as the one it was given, but the rows ours hid are shown again.
+ * Was our filter, one Excel was given with no conditions (a substructure, in a file saved before
+ * SUBSTRUCTURE_FILTER_MARK), cleared in Excel? Excel's copy then says the same as the one it was
+ * given, but the rows ours hid are shown again.
  */
 function clearedInExcel(s: Sheet, ms: ModelSheet, ours: Filter, excel: Filter): boolean {
   return !!ms.filterHid && Object.keys(excel.conditions).length === 0 && Object.keys(ours.conditions).length > 0 && !hidesRows(s, ours);
