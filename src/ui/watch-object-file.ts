@@ -7,6 +7,12 @@
  */
 export const SAFE_OBJECT_FILE = /\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf|pdf|txt|csv|cdx|cdxml|mol|sdf|jdx|png|jpe?g|gif|bmp|tiff?|emf|wmf)$/i;
 
+/**
+ * Plain text files, which may be saved empty: any other kind of file that reads as empty is still
+ * being written (an empty document, sheet or picture is no file at all).
+ */
+export const TEXT_OBJECT_FILE = /\.(txt|csv|tsv|log|md)$/i;
+
 /** How often the file is looked at, and for how long (a working day). */
 export const WATCH_EVERY_MS = 1500;
 export const WATCH_FOR_MS = 10 * 3600e3;
@@ -22,6 +28,8 @@ export function watchObjectFile(o: {
   read: () => Promise<Uint8Array | null>;
   changed: (bytes: Uint8Array) => void;
   alive: () => boolean;
+  /** An empty file is a save too (a text file emptied in its editor). */
+  emptyOk?: boolean;
 }, seen: string): () => void {
   let pending = '';
   const until = Date.now() + WATCH_FOR_MS;
@@ -33,7 +41,7 @@ export function watchObjectFile(o: {
       // wait for one more look at the same stamp: the program may still be writing
       if (now !== pending) { pending = now; return; }
       const bytes = await o.read();
-      if (!bytes?.length) return;
+      if (!bytes || (!bytes.length && !o.emptyOk)) return;
       if (!o.alive()) { stop(); return; }
       seen = now;
       pending = '';
