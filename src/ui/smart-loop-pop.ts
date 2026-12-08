@@ -104,21 +104,22 @@ export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJo
   return popout(anchor, 'Add Loop', (_pop, row) => {
     const kind = document.createElement('select');
     kind.append(new Option('Shares a species', 'share'), new Option('Shares a stretch of species', 'fused'), new Option('Coupled with a step', 'mesh'), new Option('Beside the cycle', 'beside'));
-    if (!o.steps.length) kind.options[2].disabled = true;
+    const choice = (v: string) => [...kind.options].find((x) => x.value === v)!;
+    if (!o.steps.length) choice('mesh').disabled = true;
     kind.value = o.step !== undefined && o.steps.some((s) => s.k === o.step) ? 'mesh' : 'share';
     row(labelled('Join', 'How the new loop connects to the cycle', kind));
 
-    // (only a species on exactly one loop can be shared: not one off the loops, nor one two loops share already)
+    // (only a species on exactly one loop can be shared, alone or in a stretch: not one off the
+    // loops, nor one two loops share already, which a third loop can't go through)
+    const shareable = (k: number) => canShareSpecies(o.loops, k);
     const at = document.createElement('select');
-    for (const s of o.species) if (canShareSpecies(o.loops, s.k)) at.append(speciesOption(s));
-    if (!at.options.length) kind.options[0].disabled = true;
+    for (const s of o.species) if (shareable(s.k)) at.append(speciesOption(s));
+    if (!at.options.length) choice('share').disabled = true;
     if ([...at.options].some((x) => x.value === String(o.slot))) at.value = String(o.slot);
-    if (kind.value === 'share' && !at.options.length) kind.value = o.loops.length ? 'fused' : 'beside';
     const atRow = row(labelled('Species', 'The species both loops go through, drawn once between them', at));
 
     const from = document.createElement('select'), to = document.createElement('select');
-    for (const s of o.species) if (o.loops.some((lp) => lp.includes(s.k))) from.append(speciesOption(s));
-    from.value = String(o.loops.some((lp) => lp.includes(o.slot)) ? o.slot : o.loops[0]?.[0] ?? 0);
+    for (const s of o.species) if (shareable(s.k)) from.append(speciesOption(s));
     // the stretch runs on from its first species the way the arrows go, round one loop
     const fillTo = () => {
       const a = Number(from.value), was = to.value;
@@ -130,6 +131,8 @@ export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJo
         // (not all the way round: some of the loop is left for the loop already there, as stretch() says)
         for (let k = 1; k < Math.max(2, lp.length - 1); k++) {
           const b = lp[(i + k) % lp.length];
+          // (a stretch can't end on or go on past a species it can't share)
+          if (!shareable(b)) break;
           if (seen.has(b)) continue;
           seen.add(b);
           const s = o.species.find((x) => x.k === b);
@@ -139,8 +142,23 @@ export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJo
       if ([...to.options].some((x) => x.value === was)) to.value = was;
     };
     from.addEventListener('change', fillTo);
-    fillTo();
+    // starting from the species it was opened from, or else the first that has a stretch to share
+    const hasStretch = (v: string) => { from.value = v; fillTo(); return to.options.length > 0; };
+    const starts = [...from.options].map((x) => x.value);
+    const start = [String(o.slot), ...starts].find((v) => starts.includes(v) && hasStretch(v));
+    if (start === undefined) choice('fused').disabled = true;
+    else hasStretch(start);
     const stretchRow = row(labelled('From', 'The first species both loops go through', from, false), labelled('To', 'The last species both loops go through, the way the arrows go. The steps between are in both loops, drawn straight', to, false));
+    if (kind.value === 'share' && choice('share').disabled) kind.value = !choice('fused').disabled ? 'fused' : 'beside';
+
+    // the species it was opened from, when a new loop can't share it: said, rather than another picked silently
+    const here = o.species.find((x) => x.k === o.slot);
+    const onLoops = o.loops.filter((lp) => lp.includes(o.slot)).length;
+    const why = document.createElement('span');
+    why.className = 'sfp-field sfp-wide sfp-why';
+    why.setAttribute('role', 'note');
+    if (here && onLoops !== 1) why.textContent = `${o.slot + 1}  ${here.name}: ${onLoops ? 'two loops share it already, and a third can\'t' : 'it isn\'t on a loop'}. Pick another species to share.`;
+    const whyRow = row(why);
 
     const step = document.createElement('select');
     for (const s of o.steps) step.append(new Option(`${s.from + 1} → ${s.to + 1}${s.name ? `  ${s.name}` : ''}`, String(s.k)));
@@ -157,6 +175,7 @@ export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJo
     const show = () => {
       atRow.hidden = kind.value !== 'share';
       stretchRow.hidden = kind.value !== 'fused';
+      whyRow.hidden = !why.textContent || (kind.value !== 'share' && kind.value !== 'fused');
       stepRow.hidden = kind.value !== 'mesh';
       count.min = kind.value === 'mesh' || kind.value === 'beside' ? '2' : '1';
     };

@@ -1253,7 +1253,10 @@ export function addLoop(doc: Doc, m: Measure, frameId: number, join: LoopJoin, c
     first = last = read.slots[join.slot];
   } else if (join.kind === 'fused') {
     const path = stretch(read, join.from, join.to);
-    if (!path) return null;
+    // (each species of the stretch is on the new loop too: none may be on two loops already, or it
+    // would be on three, which readNet can't lay out)
+    const loops = loopsOf(read);
+    if (!path || !path.every((k) => canShareSpecies(loops, k))) return null;
     // the new loop runs on from the end of the stretch and comes back to its start
     first = read.slots[join.to]; last = read.slots[join.from];
   } else if (join.kind === 'mesh' && !read.links[join.link]) return null;
@@ -1913,6 +1916,21 @@ export function branchSpots(doc: Doc, m: Measure, frameId: number, slot: number)
   });
 }
 
+/**
+ * How far from `p` (a step's arrow's middle) along `dir` its + goes: `least`, or past the step's
+ * conditions where they are that way, so the + isn't on them.
+ */
+function clearOfConditions(p: Vec, dir: Vec, l: Pick<SmartLink, 'above' | 'below' | 'inside'>, L: number, least: number): number {
+  let t = least;
+  for (const it of [...l.above, ...l.below, ...l.inside]) {
+    const c = mid(it.box);
+    const along = (c.x - p.x) * dir.x + (c.y - p.y) * dir.y;
+    const half = Math.abs(dir.x) * (it.box.x2 - it.box.x1) / 2 + Math.abs(dir.y) * (it.box.y2 - it.box.y1) / 2;
+    if (along > -half) t = Math.max(t, along + half + 0.6 * L);
+  }
+  return t;
+}
+
 /** The dashed boxes and + buttons shown on a selected Smart Scheme. */
 export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | null {
   const read = readSmart(doc, m, frameId);
@@ -1945,7 +1963,10 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
       }
       const p = arrowMid(l.arrow), c = loopCentre(read, mine[0].slots);
       const len = Math.hypot(p.x - c.x, p.y - c.y) || 1;
-      adds.push({ at: { x: p.x + ((p.x - c.x) / len) * 0.8 * L, y: p.y + ((p.y - c.y) / len) * 0.8 * L }, after: l.from, link: li });
+      const dir = { x: (p.x - c.x) / len, y: (p.y - c.y) / len };
+      // (past the step's conditions when they are on the outside, as on a cycle of one loop)
+      const t = clearOfConditions(p, dir, l, L, 0.8 * L);
+      adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: l.from, link: li });
     });
     return { boxes, adds };
   }
@@ -1957,13 +1978,7 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     read.links.forEach((l, li) => {
       const p = arrowMid(l.arrow), f = arrowFrame(l.arrow);
       const dir = { x: -f.n.x, y: -f.n.y };
-      let t = 0.7 * L;
-      for (const it of [...l.above, ...l.below, ...l.inside]) {
-        const c = mid(it.box);
-        const along = (c.x - p.x) * dir.x + (c.y - p.y) * dir.y;
-        const half = Math.abs(dir.x) * (it.box.x2 - it.box.x1) / 2 + Math.abs(dir.y) * (it.box.y2 - it.box.y1) / 2;
-        if (along > -half) t = Math.max(t, along + half + 0.6 * L);
-      }
+      const t = clearOfConditions(p, dir, l, L, 0.7 * L);
       adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: l.from, link: li });
     });
     // (an end's + goes on from the way its step leads; where an arrow or a species is in the way, across the page or down it instead)
@@ -1994,19 +2009,12 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     const p = arrowMid(l.arrow);
     // past the step's conditions, away from the middle of a cycle, or beside the arrow (as the tree
     // has it: under an arrow across the page, beside one down it)
-    const its = [...l.above, ...l.below, ...l.inside];
     const f = arrowFrame(l.arrow);
     let dir = cycle ? { x: p.x - centre.x, y: p.y - centre.y } : { x: -f.n.x, y: -f.n.y };
     const len = Math.hypot(dir.x, dir.y) || 1;
     dir = { x: dir.x / len, y: dir.y / len };
     // (close to the arrow, unless its conditions are in the way: then past them, in a cycle too)
-    let t = 0.7 * L;
-    for (const it of its) {
-      const c = mid(it.box);
-      const along = (c.x - p.x) * dir.x + (c.y - p.y) * dir.y;
-      const half = Math.abs(dir.x) * (it.box.x2 - it.box.x1) / 2 + Math.abs(dir.y) * (it.box.y2 - it.box.y1) / 2;
-      if (along > -half) t = Math.max(t, along + half + 0.6 * L);
-    }
+    const t = clearOfConditions(p, dir, l, L, 0.7 * L);
     adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: k });
   });
   if (!read.closed && read.slots.length) {

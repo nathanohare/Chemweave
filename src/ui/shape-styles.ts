@@ -123,8 +123,18 @@ export function effectPatch(cmd: string, s: Shape): Partial<Shape> | null {
   return null;
 }
 
-/** The Shape Styles gallery open now: how to close it, and the button it opened from. */
-let openGallery: { close: () => void; opener: HTMLElement | null } | null = null;
+/** The Shape Styles gallery open now: how to close it, and whether it opened from a Shape Styles button. */
+let openGallery: { close: () => void; fromButton: boolean } | null = null;
+
+/** A Shape Styles button (a ribbon's, in whichever tab or group shows one). */
+const STYLES_BUTTON = '[data-cmd="shape-styles"]';
+
+/**
+ * The Shape Styles button `t` is on, if any. Only such a button opens and closes the gallery: what it
+ * is put under when no button shows (the ribbon's tabs) is not one, so a tab pressed still closes it,
+ * and a button the ribbon has made again since is still its button.
+ */
+const stylesButton = (t: unknown): HTMLElement | null => (t instanceof Element ? t.closest<HTMLElement>(STYLES_BUTTON) : null);
 
 /**
  * The Shape Styles gallery under a button: a swatch for each colour in each strength. `pick`
@@ -134,7 +144,8 @@ export function showStyleGallery(button: HTMLElement | { left: number; bottom: n
   // (one open at a time; its button pressed again closes it, as a drop-down's does)
   const was = openGallery;
   was?.close();
-  if (was && button instanceof HTMLElement && was.opener === button) return;
+  const opener = stylesButton(button);
+  if (was?.fromButton && opener) return;
   const pop = document.createElement('div');
   pop.className = 'shape-style-pop';
   pop.setAttribute('role', 'dialog');
@@ -163,7 +174,6 @@ export function showStyleGallery(button: HTMLElement | { left: number; bottom: n
   pop.style.left = `${Math.max(4, Math.min(r.left, innerWidth - pop.offsetWidth - 4))}px`;
   pop.style.top = `${r.bottom + 4}px`;
   pop.querySelector<HTMLButtonElement>('button')?.focus();
-  const opener = button instanceof HTMLElement ? button : null;
   const outside = (e: Event) => {
     if (e instanceof KeyboardEvent) {
       if (e.key !== 'Escape') return;
@@ -171,12 +181,14 @@ export function showStyleGallery(button: HTMLElement | { left: number; bottom: n
       e.preventDefault();
       e.stopPropagation();
       close();
-      if (opener?.isConnected) opener.focus();
+      // (back to its button, or the one the ribbon has made in its place)
+      const back = opener?.isConnected ? opener : opener ? [...document.querySelectorAll<HTMLElement>(STYLES_BUTTON)].find((x) => x.offsetParent) : null;
+      back?.focus();
       return;
     }
     const t = e.target as Node;
-    // (a press on its own button is left to that button's click, which closes it)
-    if (pop.contains(t) || opener?.contains(t)) return;
+    // (a press on a Shape Styles button is left to that button's click, which closes it)
+    if (pop.contains(t) || stylesButton(t)) return;
     close();
   };
   let armed: ReturnType<typeof setTimeout> | undefined = undefined;
@@ -187,6 +199,6 @@ export function showStyleGallery(button: HTMLElement | { left: number; bottom: n
     removeEventListener('keydown', outside, true);
     if (openGallery?.close === close) openGallery = null;
   };
-  openGallery = { close, opener };
+  openGallery = { close, fromButton: !!opener };
   armed = setTimeout(() => { addEventListener('pointerdown', outside, true); addEventListener('keydown', outside, true); });
 }

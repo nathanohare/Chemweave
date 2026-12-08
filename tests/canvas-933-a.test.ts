@@ -331,6 +331,7 @@ describe('Shape Styles gallery', () => {
   it('closes when its button is pressed again, rather than opening again', async () => {
     document.body.replaceChildren();
     const button = document.createElement('button');
+    button.dataset.cmd = 'shape-styles';
     document.body.append(button);
     // the ribbon button opens it on click
     button.addEventListener('click', () => showStyleGallery(button, colours, noop));

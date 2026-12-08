@@ -1,4 +1,4 @@
-// Torsional energy diagrams (in the Newman Projection window, Chart tab): the energy of a bond's
+// Torsional energy charts (in the Newman Projection window, Chart tab): the energy of a bond's
 // conformations against the torsion between two groups, from 0° to 360°, with a Newman
 // projection at each minimum and maximum, their names and the barriers between them, as in
 // textbook figures of butane. Drawn as ordinary lines, curves and text inside an invisible frame
