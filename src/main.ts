@@ -15778,8 +15778,10 @@ async function generalPreferences(): Promise<void> {
   const r = await ask('General', [
     { name: 'hStart', label: 'Startup and new files', type: 'heading', value: '', sec: 'startup',
       help: 'The template window opens over each new blank file; click outside it to start with a blank page.' },
-    { name: 'startView', label: 'Show the Start screen when Chemweave opens', type: 'checkbox', value: String(startView) },
-    ...(isTauri() ? [] : [{ name: 'welcome', label: 'Show the welcome card when Chemweave opens', type: 'checkbox' as const, value: String(!welcomeOff) }]),
+    { name: 'startView', label: 'Show the Start screen when Chemweave opens', type: 'checkbox', value: String(startView),
+      help: 'Opens the Start screen with recent files and blank file options (Canvas, Document, Presentation, Spreadsheet, Design).' },
+    ...(isTauri() ? [] : [{ name: 'welcome', label: 'Show the Welcome quick-start tips card when Chemweave opens', type: 'checkbox' as const, value: String(!welcomeOff),
+      help: 'Shows a floating card with basic drawing tips, keyboard shortcuts and a link to the user guide.' }]),
     { name: 'tplDocument', label: 'Show templates when creating new documents', type: 'checkbox', value: String(templatesOnNew.document) },
     { name: 'tplSheet', label: 'Show templates when creating new spreadsheets', type: 'checkbox', value: String(templatesOnNew.sheet) },
     { name: 'tplSlides', label: 'Show templates when creating new presentations', type: 'checkbox', value: String(templatesOnNew.slides) },
@@ -20063,7 +20065,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 1: General and Typing
   {
     id: 'general', group: 'General and Typing', title: 'General',
-    words: 'startup start screen welcome card new files templates show templates confirm ask whole page tracked changes reviewer user name updates update channel stable latest backup back up copy move settings file export import',
+    words: 'startup start screen welcome card quick-start tips new files templates show templates confirm ask whole page tracked changes reviewer user name updates update channel stable latest backup back up copy move settings file export import',
     open: generalPreferences,
     reset: () => resetSettingsKeys(['startView', 'welcomeOff', 'templatesOnNew', 'askWholeDrawing', 'reviewName', 'updateCheck', 'updateChannel']),
   },
@@ -20074,7 +20076,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     reset: () => resetSettingsKeys(['chemTyping', 'autoChemRules', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'chemCheck', 'chemCheckRules', 'replacements', 'dictionary', 'enterFinishesText', 'superscriptR', 'superscriptRText']),
   },
   {
-    id: 'hotkeys', group: 'General and Typing', title: 'Keyboard Shortcuts',
+    id: 'hotkeys', group: 'General and Typing', wide: true, title: 'Keyboard Shortcuts',
     words: 'keys keyboard shortcuts bindings import export reset hotspot sticky',
     open: () => hotkeysDialog.open(),
     reset: () => resetSettingsKeys(['hotkeys', 'keepHotspotOnBond', 'stickyHotspot']),

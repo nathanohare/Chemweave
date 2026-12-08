@@ -26,6 +26,8 @@ export interface SettingsPage {
   perFile?: boolean;
   /** Optional handler to restore all settings on this page to Chemweave defaults. */
   reset?: () => void | Promise<void>;
+  /** Wider layout for pages without a preview aside (such as Keyboard Shortcuts). */
+  wide?: boolean;
 }
 
 /** Redirects a retired or merged page ID to its consolidated page and optional `[data-sec]` section. */
@@ -122,8 +124,8 @@ export class SettingsWindow {
     this.search.value = '';
     this.fillList();
     void this.go(resolved.page, resolved.section);
-    // typing goes to the search box, not the page's first box (which a page focuses as it opens)
-    requestAnimationFrame(() => { if (this.d?.open) this.search.focus(); });
+    // keep initial focus on the window itself (not the search box or a page's first box) so opening Settings doesn't draw a heavy focus ring in the header
+    requestAnimationFrame(() => { if (this.d?.open) this.d.focus({ preventScroll: true }); });
   }
 
   private resolveTarget(id: string): { page: string; section?: string } {
@@ -137,10 +139,11 @@ export class SettingsWindow {
     const d = document.createElement('dialog');
     const title = this.opts.title ?? 'Settings';
     d.className = 'settings-window' + (this.opts.noDefault ? ' sw-no-default' : '');
+    d.tabIndex = -1;
     d.setAttribute('aria-label', title);
-    d.innerHTML = `<div class="sw-head"><h2>${title.replace(/[<&]/g, '')}</h2><span class="sw-scope-badge" hidden>Applies to active file</span><input type="search" class="sw-search" placeholder="Find a setting" aria-label="Find a setting"><button type="button" class="sw-close" title="Close (Esc)">×</button></div>`
+    d.innerHTML = `<div class="sw-head"><h2>${title.replace(/[<&]/g, '')}</h2><span class="sw-scope-badge" hidden>Applies to active file</span><div class="sw-search-wrap"><svg class="sw-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><input type="search" class="sw-search" placeholder="Find a setting" aria-label="Find a setting"></div><button type="button" class="sw-close" title="Close (Esc)">×</button></div>`
       + `<div class="sw-body"><nav class="sw-list" aria-label="Pages"></nav><div class="sw-pane"></div><div class="sw-aside" role="complementary" aria-label="Preview" hidden></div></div>`
-      + `<div class="sw-foot"><button type="button" class="sw-reset" title="Restore the settings on this page to Chemweave defaults" hidden>Reset Page</button><span class="sw-note muted"></span><button type="button" class="sw-default" title="Use these settings now and keep them: for next time, and for new files">Set as Default</button><button type="button" class="primary sw-apply" title="Use these settings now and keep them for next time">Apply</button></div>`;
+      + `<div class="sw-foot"><button type="button" class="sw-reset" title="Restore the settings on this page to Chemweave defaults" hidden>Reset Page</button><span class="sw-note muted"></span><button type="button" class="sw-close-btn" title="Close Settings (Esc)">Close</button><button type="button" class="sw-default" title="Use these settings now and keep them: for next time, and for new files">Set as Default</button><button type="button" class="primary sw-apply" title="Use these settings now and keep them for next time">Apply</button></div>`;
     this.list = d.querySelector('.sw-list')!;
     this.pane = d.querySelector('.sw-pane')!;
     this.aside = d.querySelector('.sw-aside')!;
@@ -151,6 +154,7 @@ export class SettingsWindow {
     this.scopeBadge = d.querySelector('.sw-scope-badge')!;
     this.search = d.querySelector('.sw-search')!;
     d.querySelector('.sw-close')!.addEventListener('click', () => void this.close());
+    d.querySelector('.sw-close-btn')!.addEventListener('click', () => void this.close());
     this.applyBtn.addEventListener('click', () => void this.commit('apply'));
     this.defaultBtn.addEventListener('click', () => void this.commit('default'));
     this.resetBtn.addEventListener('click', () => void this.resetPage());
@@ -416,6 +420,7 @@ export class SettingsWindow {
     this.aside.replaceChildren();
     this.aside.hidden = true;
     this.d!.classList.remove('with-preview');
+    this.d!.classList.toggle('sw-wide', !!p.wide);
     if (was) was.close();
     clearTimeout(this.reopen);
     hostNextDialog(this.pane);
