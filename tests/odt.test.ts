@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readOdt, writeOdt, isOdt, points, zipFiles, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
+import { readOdt, writeOdt, isOdt, points, zipFiles, ODT_CHANGES_NOTE, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
 import { blankRef } from '../src/document/references';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
@@ -171,6 +171,26 @@ describe('Tracked changes in ODT (#763)', () => {
     const { doc, warnings } = readOdt(zipFiles([['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false], ['content.xml', strToU8(content), true]]));
     expect(rt.plainText(doc.runs)).toBe('Stir overnight.');
     expect(warnings).toContain(TRACKED_DELETIONS_NOTE);
+  });
+
+  it('says so when tracked changes are accepted on saving, a note\'s too', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = {
+      ...d,
+      runs: [{ ...N, text: 'Stir overnight' }, { ...N, obj: 1, text: '￼' }],
+      paras: [paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'note', runs: [{ ...N, text: 'Dry' }, { ...N, rev: 'del|Researcher|2026-12-04T10:30:00Z', text: ' and degassed' }, { ...N, text: ' solvent.' }] } },
+    };
+    const warned: string[] = [];
+    const { doc } = readOdt(await writeOdt(t, { warn: (n) => warned.push(n) }));
+    expect(warned).toEqual([ODT_CHANGES_NOTE]);
+    const note = Object.values(doc.objects).find((o) => o.kind === 'note');
+    expect(note?.kind === 'note' && rt.plainText(note.runs)).toBe('Dry solvent.');
+    // (a document with no changes saves without a word)
+    const quiet: string[] = [];
+    await writeOdt({ ...t, objects: {} }, { warn: (n) => quiet.push(n) });
+    expect(quiet).toEqual([]);
   });
 });
 

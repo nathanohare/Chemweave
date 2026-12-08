@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readRtf, writeRtf, rtfText, isRtf, RTF_TABLES_NOTE } from '../src/io/rtf';
+import { readRtf, writeRtf, rtfText, isRtf, RTF_CHANGES_NOTE, RTF_TABLES_NOTE } from '../src/io/rtf';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -122,11 +122,38 @@ describe('Tracked changes in RTF (#763)', () => {
     expect(doc.runs.find((r) => r.text.startsWith('at room'))?.rev).toBeUndefined();
   });
 
-  it('saves the text as it will read, the deletion accepted', async () => {
-    const src = '{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard Stir{\\deleted  for 2 h} overnight.\\par}';
-    const { doc } = readRtf(bytes(src));
-    const again = readRtf(await writeRtf(doc)).doc;
-    expect(rt.plainText(again.runs)).toBe('Stir overnight.');
+  it('saves tracked deletions and insertions as RTF revision marks, which open again as they were', async () => {
+    const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Stir {\\deleted\\revauthdel1\\revdttmdel${dttm(2026, 12, 4, 10, 30)} for 2 h }{\\revised\\revauth1\\revdttm${dttm(2026, 12, 4, 10, 31)} overnight }at room temperature.\\par}`;
+    const warned: string[] = [];
+    const out = await writeRtf(readRtf(bytes(src)).doc, { warn: (n) => warned.push(n) });
+    const s = new TextDecoder().decode(out);
+    expect(s).toContain('{\\*\\revtbl {Unknown;}{Researcher;}}');
+    expect(s).toContain(`\\deleted\\revauthdel1\\revdttmdel${dttm(2026, 12, 4, 10, 30)} for 2 h }`);
+    expect(s).toContain(`\\revised\\revauth1\\revdttm${dttm(2026, 12, 4, 10, 31)} overnight }`);
+    expect(warned).toEqual([]);
+    const again = readRtf(out).doc;
+    expect(rt.plainText(again.runs)).toBe('Stir for 2 h overnight at room temperature.');
+    expect(again.runs.find((r) => r.text === 'for 2 h ')?.rev).toBe('del|Researcher|2026-12-04T10:30:00Z');
+    expect(again.runs.find((r) => r.text === 'overnight ')?.rev).toBe('ins|Researcher|2026-12-04T10:31:00Z');
+  });
+
+  it('accepts a changed paragraph mark or object and a formatting change, which RTF can\'t mark, and says so', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const del = 'del|Researcher|2026-12-04T10:30:00Z';
+    const t: DocText = {
+      ...d,
+      runs: [{ ...N, text: 'Stir' }, { ...N, rev: del, text: ' well\n' }, { ...N, text: 'overnight' }, { ...N, rev: del, obj: 1, text: '￼' }, { ...N, bold: true, fmt: 'Researcher|2026-12-04T10:30:00Z|{}', text: '.' }],
+      paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'picture', src: PNG, w: 10, h: 10 } },
+    };
+    const warned: string[] = [];
+    const again = readRtf(await writeRtf(t, { warn: (n) => warned.push(n) })).doc;
+    expect(warned).toEqual([RTF_CHANGES_NOTE]);
+    // the deleted text is kept as a deletion; its paragraph mark and the picture are taken away
+    expect(rt.plainText(again.runs)).toBe('Stir wellovernight.');
+    expect(again.runs.find((r) => r.text === ' well')?.rev).toBe(del);
+    expect(Object.keys(again.objects)).toEqual([]);
   });
 });
 

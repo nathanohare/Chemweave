@@ -7,7 +7,7 @@
 
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import * as rt from '../richtext';
-import { decideEverywhere } from '../document/revisions';
+import { countChanges, decideEverywhere } from '../document/revisions';
 import { CROP_PICTURE_NOTE, NO_CROP, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
 import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
 import { cropKeeps } from '../render/crop';
@@ -811,6 +811,8 @@ const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jp
 
 /** Said when a picture whose data can't be read is left out of a saved OpenDocument file. */
 export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left out.';
+/** Said when a document's tracked changes (in its text, notes, text boxes, table cells, headers or footers) are accepted in a saved OpenDocument file. */
+export const ODT_CHANGES_NOTE = 'Tracked changes were accepted in the OpenDocument file (the text is as it will read): save as .docx to keep them.';
 /** Said when a table of contents, table of figures, index or table of authorities is left out of a saved OpenDocument file (they aren't written as ODF's own indexes yet). */
 export const ODT_TABLES_NOTE = 'Tables of contents, tables of figures, indexes and tables of authorities were left out: save as .docx to keep them.';
 /** Said when anything else can't be put in a saved OpenDocument file (a drawing that couldn't be made a picture, a table inside a table cell...). */
@@ -1233,8 +1235,8 @@ function nsDecl(): string {
 
 /** The document as an OpenDocument text. */
 export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Array> {
-  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here)
-  t = decideEverywhere(t, true);
+  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here, and said so)
+  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); t = decideEverywhere(t, true); }
   const w = new OdtWriter(t, deps);
   const body = await w.body();
   const styles = w.stylesXml();

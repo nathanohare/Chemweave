@@ -5,7 +5,7 @@
 // What RTF can't hold of ours (live fields, citations, comments) is saved as the text it shows.
 
 import * as rt from '../richtext';
-import { decideEverywhere, revText } from '../document/revisions';
+import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { fieldTexts, styleOf, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
@@ -1067,11 +1067,14 @@ export function rtfText(t: string): string {
 
 /** The document as RTF. */
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
-  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here)
-  t = decideEverywhere(t, true);
+  // tracked insertions and deletions of text are written as RTF's revision marks (\\revised, \\deleted); a
+  // changed paragraph mark or object, and formatting changes, which aren't written, are accepted, and said so
+  const settled = acceptUnkept(t, (r, ch) => r.obj === undefined && ch !== '\n');
+  t = settled.t;
+  if (settled.accepted) deps.warn?.(RTF_CHANGES_NOTE);
   const w = new RtfWriter(t, deps);
   const body = await w.body();
-  const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}{\\*\\generator Chemweave;}\n` +
+  const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
     `${t.defaultTab !== undefined ? `\\deftab${defaultTabTwips(t.defaultTab)}` : ''}\\paperw${twip(t.page.w)}\\paperh${twip(t.page.h)}\\margl${twip(t.page.left)}\\margr${twip(t.page.right)}\\margt${twip(t.page.top)}\\margb${twip(t.page.bottom)}\n${body}}`;
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
@@ -1089,6 +1092,22 @@ export const RTF_TABLES_NOTE = 'Tables of contents, tables of figures, indexes a
 /** Said when anything else can't be put in a saved RTF file (a drawing that couldn't be made a picture...). */
 export const RTF_LEFT_OUT_NOTE = 'Some objects could not be saved in the RTF file and were left out: save as .docx to keep them.';
 
+/** Said when tracked changes RTF can't mark (formatting changes, and changes to a paragraph mark or an object) are accepted in a saved RTF file. */
+export const RTF_CHANGES_NOTE = 'Tracked formatting changes, and tracked changes to paragraph marks and objects, were accepted in the RTF file: save as .docx to keep them.';
+
+/**
+ * A tracked change's date and time as RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \\revdttmN;
+ * [MS-DOC] 2.9.75 DTTM), read from the stored date's own digits, as dttmDate reads one back; null when it
+ * has none, or its year is outside the DTTM's (1900 to 2411).
+ */
+export function dttmOf(date: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(date);
+  if (!m) return null;
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  if (y < 1900 || y > 2411 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return null;
+  return mi + (h << 6) + (d << 11) + (mo << 16) + (y - 1900) * (1 << 20);
+}
+
 /** Said when a note, a text box or a table is inside another one: RTF keeps one level. */
 export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a text box or a table cell were left out of the file: save as .docx to keep them.';
 
@@ -1102,6 +1121,8 @@ class RtfWriter {
   private nested = 0;
   /** Text boxes written so far (each shape's id). */
   private boxes = 0;
+  /** The tracked changes' authors, in the order met (\\revtbl). */
+  private authors: string[] = [];
 
   constructor(private t: DocText, private deps: RtfDeps) {
     this.fields = fieldTexts(t);
@@ -1124,6 +1145,21 @@ class RtfWriter {
   fontTable(): string {
     const kind = (f: string) => (/mono|courier/i.test(f) ? 'fmodern' : /serif|times|georgia|garamond|baskerville|merriweather|cambria|palatino/i.test(f) && !/sans/i.test(f) ? 'froman' : /symbol/i.test(f) ? 'ftech' : 'fswiss');
     return `{\\fonttbl${this.fonts.map((f, i) => `{\\f${i}\\${kind(f)}\\fcharset${/symbol/i.test(f) ? 2 : 0} ${rtfText(f)};}`).join('')}}`;
+  }
+
+  /** An author's place in the revision table (\\revtbl, RTF 1.9.1), from 1: the first, 0, is "Unknown", as Word writes it; 0 for no author. */
+  private author(name: string): number {
+    if (!name) return 0;
+    let i = this.authors.indexOf(name);
+    if (i < 0) { this.authors.push(name); i = this.authors.length - 1; }
+    return i + 1;
+  }
+
+  /** The revision table (RTF 1.9.1, Revision Marks: \\revtbl), the tracked changes' authors; '' when there are none. */
+  revTable(): string {
+    if (!this.authors.length) return '';
+    // (a semicolon ends a name in the table: one in a name is written as a comma)
+    return `{\\*\\revtbl {Unknown;}${this.authors.map((a) => `{${rtfText(a.replace(/;/g, ','))};}`).join('')}}\n`;
   }
 
   colorTable(): string {
@@ -1244,6 +1280,13 @@ class RtfWriter {
     if (r.allCaps) out.push('\\caps');
     if (r.color) out.push(`\\cf${this.color(r.color)}`);
     if (r.highlight) out.push(`\\chcbpat${this.color(r.highlight)}`);
+    // a tracked change: its kind, author (its place in \\revtbl) and date (RTF 1.9.1, Character Formatting Properties)
+    const rev = parseRev(r.rev);
+    if (rev) {
+      const del = rev.kind === 'del';
+      const a = this.author(rev.author), when = dttmOf(rev.date);
+      out.push(del ? '\\deleted' : '\\revised', ...(a ? [`\\revauth${del ? 'del' : ''}${a}`] : []), ...(when !== null ? [`\\revdttm${del ? 'del' : ''}${when}`] : []));
+    }
     return out.join('');
   }
 
