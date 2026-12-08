@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+//
 // Excel, ODS and XLS batch (4) (coordinators #869): a PivotTable's grid shows the same unique value
 // names the file saves ("Sum of Yield2" for a second "Sum of Yield"), as Excel's own grid does.
 import { describe, it, expect } from 'vitest';
@@ -74,5 +76,28 @@ describe('.xls text split by CONTINUE records (coordinators #869)', () => {
     expect(v.startsWith('A')).toBe(true);
     expect(v).toContain('C');
     expect(v).not.toMatch(/[\u0000-\u001f]/);
+  });
+});
+
+describe('Office chart caches in several levels (coordinators #869)', () => {
+  it('puts each level of a two-level category cache back in its own column', async () => {
+    const { zipSync, strToU8 } = await import('fflate');
+    const { PackageReader } = await import('../src/io/ooxml');
+    const { readChart } = await import('../src/io/office-chart');
+    const { boxBook } = await import('../src/sheet/chart-box');
+    const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    const pt = (i: number, v: string) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`;
+    // categories in A2:B5: column A the outer level (Pd for rows 2-3, Ni for 4-5), column B the inner one
+    const chart = `<?xml version="1.0" encoding="UTF-8"?><c:chartSpace xmlns:c="${C}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>` +
+      `<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Yield</c:v></c:tx>` +
+      `<c:cat><c:multiLvlStrRef><c:f>Sheet1!$A$2:$B$5</c:f><c:multiLvlStrCache><c:ptCount val="4"/>` +
+      `<c:lvl>${pt(0, 'THF')}${pt(1, '=Wet')}${pt(2, 'THF')}${pt(3, '12')}</c:lvl><c:lvl>${pt(0, 'Pd')}${pt(2, 'Ni')}</c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>` +
+      `<c:val><c:numRef><c:f>Sheet1!$C$2:$C$5</c:f><c:numCache><c:ptCount val="4"/>${pt(0, '1')}${pt(1, '2')}${pt(2, '3')}${pt(3, '4')}</c:numCache></c:numRef></c:val></c:ser>` +
+      `<c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart></c:chartSpace>`;
+    const got = readChart(new PackageReader(zipSync({ 'word/charts/chart1.xml': strToU8(chart) })), 'word/charts/chart1.xml', 400, 300);
+    const s = boxBook(got!.box).wb.sheets[0];
+    expect([1, 2, 3, 4].map((r) => [s.value(r, 0), s.value(r, 1), s.value(r, 2)])).toEqual([
+      ['Pd', 'THF', 1], [null, '=Wet', 2], ['Ni', 'THF', 3], [null, '12', 4],
+    ]);
   });
 });
