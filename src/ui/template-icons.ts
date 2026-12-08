@@ -61,9 +61,11 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   const counted = new Set<number>();
   if (aromatic.some((c) => c > 0)) {
     const d = new Doc();
-    t.atoms.forEach(([x, y, el, charge, text]) => d.addAtom(x, y, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null }));
-    const ids = [...d.atoms.keys()];
-    for (const [a, b, o, disp] of t.bonds) d.addBond(ids[a], ids[b], o, disp);
+    let ids: number[] = [];
+    d.bulk(() => {
+      ids = t.atoms.map(([x, y, el, charge, text]) => d.addAtom(x, y, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null }).id);
+      for (const [a, b, o, disp] of t.bonds) d.addBond(ids[a], ids[b], o, disp);
+    });
     aromatic.forEach((c, i) => { if (c > 0) { order[i] = d.valenceSum(ids[i]); counted.add(i); } });
   }
   const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o]): [number, number][] => (a === i ? [[b, o]] : b === i ? [[a, o]] : []));

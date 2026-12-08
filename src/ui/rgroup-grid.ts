@@ -36,12 +36,15 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   };
   const filled = (tr: HTMLTableRowElement) => [...tr.querySelectorAll<HTMLInputElement>('td.rg-val input')].some((x) => x.value.trim());
   const renumber = () => {
-    // a compound's number counts only the rows with a group filled in (read() leaves blank ones out)
+    // a compound's number counts only the rows with a group filled in (read() leaves blank ones out),
+    // and the blank rows after the last of them, which are the next compounds
+    const rows = [...body.rows];
+    const last = rows.map(filled).lastIndexOf(true);
     let before = 0;
-    [...body.rows].forEach((tr, i) => {
+    rows.forEach((tr, i) => {
       const no = tr.cells[0].querySelector('input')!;
       no.placeholder = numberHint(before);
-      if (filled(tr)) before++;
+      if (i > last || filled(tr)) before++;
       label(tr, no, i);
     });
   };
