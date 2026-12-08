@@ -402,15 +402,28 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
           const at = add(now, off);
           const { id: _id, pin: was0, ...rest } = structuredClone(s);
           const sh = out.addShape({ ...rest, x1: at.x + h1.x, y1: at.y + h1.y, x2: at.x + h2.x, y2: at.y + h2.y });
-          // still stuck to its atom (the atom keeps its id), made again where it now is
-          if (was0?.on === 'atom') {
-            const pin = makePin(out, 'atom', [was0.ref[0]], centre(sh), shapeAxis(sh));
+          // still stuck where it was (to its atom, or to a bond's or gap's two atoms: the atoms keep
+          // their ids), made again where it now is; stuck to its atom if those are no longer there
+          if (was0) {
+            const pin = makePin(out, was0.on, was0.on === 'atom' ? [was0.ref[0]] : was0.ref.slice(0, 2), centre(sh), shapeAxis(sh)) ?? symbolPin(out, sh);
             if (pin) out.updateShape(sh.id, { pin });
           }
         }
         continue;
       }
-      const pairLooks: ('LonePair' | 'LonePairBar')[] = list.filter(isLonePair).map((s) => s.symbol === 'LonePairBar' ? 'LonePairBar' : 'LonePair');
+      // the pairs left are those the arrows didn't start at, so they keep their own look (a bar or two
+      // dots): the pair nearest where an arrow from this atom starts is counted last, and goes first
+      const ownPairs = list.filter(isLonePair);
+      const used = new Set<number>();
+      for (const st of reading.steps) {
+        const tail = st.from.kind === 'atom' && st.from.id === id ? doc.arrows.get(st.arrow)?.tail : undefined;
+        if (!tail) continue;
+        let best: Shape | undefined, bestD = 0.5 * L;
+        for (const s of ownPairs) { const d = dist(centre(s), tail); if (!used.has(s.id) && d < bestD) { bestD = d; best = s; } }
+        if (best) used.add(best.id);
+      }
+      const pairLooks: ('LonePair' | 'LonePairBar')[] = [...ownPairs.filter((s) => !used.has(s.id)), ...ownPairs.filter((s) => used.has(s.id))]
+        .map((s) => s.symbol === 'LonePairBar' ? 'LonePairBar' : 'LonePair');
       const dnA = reading.dn.get(id) ?? 0;
       // count electrons, not pairs: the drawn pairs and dot, plus what the arrows brought or took,
       // less the dot it has after. A fishhook from a lone pair leaves one pair fewer and a dot;
@@ -441,11 +454,16 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   });
 
   // Four sigma bonds fill the valence shell of an octet-limited atom, leaving no orbital for the ring.
-  const aromaticError = 'An atom in this aromatic ring would have four or more neighbors. Draw the starting ring with single and double bonds.';
+  // Silicon is held to this too: silabenzene's Si has three σ bonds, and a nucleophile adding to it
+  // gives a four-coordinate Si outside the aromatic ring (Tokitoh, Acc. Chem. Res. 2004, 37, 86–94).
+  // Phosphorus and sulfur are not: a λ⁵-phosphinine's P has four σ bonds in a ring still drawn as
+  // aromatic (Mathey, ed., Phosphorus–Carbon Heterocyclic Chemistry, 2001, on phosphinines), as a
+  // thiabenzene's S has three; they may expand their octet.
+  const aromaticError = 'An atom in this aromatic ring would be bonded to four or more atoms, counting its hydrogens. Draw the starting ring with single and double bonds.';
   let blockedRing = false;
   for (const id of new Set(formed.flat())) {
     const a = doc.atoms.get(id)!;
-    if (!OCTET.has(a.z)) continue;
+    if (!OCTET.has(a.z) && a.z !== 14) continue;
     const bonds = (doc.adj.get(id) ?? []).filter((bid) => aromaticBondInRing(doc, bid));
     if (!bonds.length) continue;
     // (a σ bond to a metal counts; a dative, ionic or hydrogen bond doesn't)
@@ -457,7 +475,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     const fixed = a.label ? fromLabel : hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
     if (attached(doc) + fixed >= 4 || attached(out) + fixed < 4) continue;
     blockedRing = true;
-    if (reading.issues.some((i) => i.text === aromaticError && i.atoms.includes(id))) continue;
+    // (an atom already said to go past its octet has its one message: the ring is part of that problem)
+    if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) continue;
     const arrows = reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow);
     reading.issues.push({ level: 'error', text: aromaticError, arrows, atoms: [id], bonds });
   }

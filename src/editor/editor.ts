@@ -7222,7 +7222,7 @@ export class Editor {
     doc.edit('Contract Label', () => {
       // the signs the group's other atoms had (the ⊖ of a nitro group's O⁻, a radical's dot) go
       // with them: stuck to one, or nearest one of them (not a neighbour outside the group)
-      const SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus', 'RadicalCation', 'RadicalAnion', 'Electron', 'LonePair'];
+      const SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus', 'RadicalCation', 'RadicalAnion', 'Electron', 'LonePair', 'LonePairBar'];
       const gone = new Set<number>();
       for (const id of ids) { const a = doc.atoms.get(id); if (a) for (const s of ownSymbols(doc, a, SIGNS)) gone.add(s.id); }
       for (const id of gone) doc.removeShape(id);

@@ -13,6 +13,11 @@ import { typicalBondLength } from '../src/io/fit-drawing';
 import { rasterSize } from '../src/render/image-header';
 import { emptyTable, mergeDown } from '../src/table';
 import { kindOf } from '../src/morph/kind';
+import { plainMeasure } from '../src/chem/reaction';
+import { pushArrow, pushPins, symbolPin, type PushEnd } from '../src/chem/mechanism';
+import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { makePin, shapeAxis } from '../src/chem/pins';
+import { radicalSigns } from '../src/render/radical-dots';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -221,5 +226,160 @@ describe('Map Atoms reads a label for the bonds it has', () => {
     const co = { z: 6, label: 'CO', isotope: 0 };
     expect(kindOf(co, 2).key).not.toBe(kindOf(co, 3).key);
     expect(kindOf(co, 3).key).toBe(kindOf({ z: 6, label: 'COH', isotope: 0 }, 3).key);
+  });
+});
+
+/** An electron-pushing arrow from one thing to another, stuck to both (as the curved-arrow tool draws one). */
+function push(doc: Doc, from: PushEnd, to: PushEnd): void {
+  const p = pushArrow(doc, plainMeasure(doc), from, to)!;
+  expect(p).not.toBeNull();
+  doc.edit('Arrow', () => doc.addArrow({
+    tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p),
+    headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5,
+  }));
+}
+const reading = (doc: Doc) => readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+const BL = new Doc().style.bondLength;
+
+/** A six-membered ring drawn with aromatic (1.5) bonds, `z` at its first atom, and hydroxide beside it. */
+function ringAndHydroxide(z: number) {
+  const doc = new Doc();
+  const ids = doc.edit('Build', () => {
+    const ring = Array.from({ length: 6 }, (_, k) => doc.addAtom(100 + BL * Math.cos((Math.PI * k) / 3), 100 + BL * Math.sin((Math.PI * k) / 3), k ? 6 : z).id);
+    ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1.5));
+    return { at: ring[0], o: doc.addAtom(100 + 3 * BL, 100, 8, { charge: -1 }).id };
+  });
+  push(doc, { kind: 'atom', id: ids.o }, { kind: 'atom', id: ids.at });
+  return { doc, ...ids };
+}
+
+describe('Curved arrows onto an atom of a ring drawn with aromatic bonds', () => {
+  it('says once that a benzene carbon would go past its octet', () => {
+    // benzene's carbons each have two ring neighbors and one H (OpenStax Organic Chemistry,
+    // “Structure and Stability of Benzene”): a fourth bond from hydroxide gives five bonds
+    const { doc, at } = ringAndHydroxide(6);
+    const r = reading(doc);
+    expect(productDrawing(doc, r)).toBeNull();
+    const errors = r.issues.filter((i) => i.level === 'error' && i.atoms.includes(at));
+    expect(errors).toHaveLength(1);
+    expect(errors[0].text).toMatch(/more than an octet/);
+  });
+
+  it('stops at the silicon of silabenzene that would be bonded to four atoms', () => {
+    // silabenzene's Si has two ring neighbors and an H; a nucleophile adding to it gives a
+    // four-coordinate Si outside the aromatic ring (Tokitoh, Acc. Chem. Res. 2004, 37, 86–94)
+    const { doc, at } = ringAndHydroxide(14);
+    const r = reading(doc);
+    expect(productDrawing(doc, r)).toBeNull();
+    expect(r.issues).toEqual([expect.objectContaining({ level: 'error', atoms: [at], text: expect.stringContaining('counting its hydrogens') })]);
+  });
+
+  it('lets the phosphorus of phosphinine take a fourth bond', () => {
+    // a λ⁵-phosphinine's P has four σ bonds in a ring still drawn as aromatic (Mathey, ed.,
+    // Phosphorus–Carbon Heterocyclic Chemistry, 2001, on phosphinines)
+    const { doc } = ringAndHydroxide(15);
+    const r = reading(doc);
+    productDrawing(doc, r);
+    expect(r.issues.filter((i) => /aromatic ring/.test(i.text))).toEqual([]);
+  });
+});
+
+describe('Draw Next Intermediate with bar and dot lone pairs on one atom', () => {
+  it('keeps the pairs the arrows did not start at', () => {
+    // hydroxide's O has three lone pairs (OpenStax Chemistry 2e, “Lewis Symbols and Structures”);
+    // one goes into the new O–C bond of an SN2 step on bromomethane
+    const doc = new Doc();
+    const ids = doc.edit('Build', () => {
+      const o = doc.addAtom(100, 100, 8, { charge: -1 }).id;
+      const c = doc.addAtom(100 + 2 * BL, 100, 6).id;
+      const br = doc.addAtom(100 + 3 * BL, 100, 35).id;
+      doc.addBond(c, br, 1);
+      // a pair 4 pt off the O in direction (ux, uy), its two ends 1.12 pt either side across it
+      const pair = (symbol: 'LonePair' | 'LonePairBar', ux: number, uy: number) => {
+        const s = doc.addShape({ kind: 'symbol', symbol, x1: 100 + 4 * ux - 1.12 * uy, y1: 100 + 4 * uy + 1.12 * ux, x2: 100 + 4 * ux + 1.12 * uy, y2: 100 + 4 * uy - 1.12 * ux } as never);
+        const pin = symbolPin(doc, s);
+        if (pin) doc.updateShape(s.id, { pin });
+        return s.id;
+      };
+      const bar = pair('LonePairBar', 1, 0);
+      pair('LonePair', 0, -1);
+      pair('LonePair', 0, 1);
+      return { o, c, br, bar };
+    });
+    push(doc, { kind: 'pair', id: ids.bar }, { kind: 'atom', id: ids.c });
+    push(doc, { kind: 'bond', id: doc.bondBetween(ids.c, ids.br)!.id }, { kind: 'atom', id: ids.br });
+    const r = reading(doc);
+    const out = productDrawing(doc, r)!;
+    expect(r.issues.filter((i) => i.level === 'error')).toEqual([]);
+    const onO = [...out.shapes.values()].filter((s) => s.pin?.on === 'atom' && s.pin.ref[0] === ids.o).map((s) => s.symbol);
+    expect(onO.sort()).toEqual(['LonePair', 'LonePair']);
+  });
+});
+
+describe('Draw Next Intermediate with a lone pair stuck to a bond', () => {
+  it('keeps it stuck after its structure is turned to bond', () => {
+    // the hydroperoxide anion, HOO⁻, as the nucleophile of an SN2 step on 1-bromopropane (Clayden,
+    // Greeves and Warren, Organic Chemistry, 2nd ed., on the α-effect); its OH oxygen is unchanged,
+    // and HOO⁻, the smaller structure, is turned to come alongside
+    const doc = new Doc();
+    const ids = doc.edit('Build', () => {
+      const oh = doc.addAtom(100, 100 + BL, 8).id;
+      const o = doc.addAtom(100, 100, 8, { charge: -1 }).id;
+      doc.addBond(oh, o, 1);
+      const c = doc.addAtom(100 + 2 * BL, 100, 6).id;
+      const c2 = doc.addAtom(100 + 2.5 * BL, 100 + 0.87 * BL, 6).id;
+      const br = doc.addAtom(100 + 3 * BL, 100, 35).id;
+      doc.addBond(c, br, 1);
+      doc.addBond(c, c2, 1);
+      doc.addBond(c2, doc.addAtom(100 + 3.5 * BL, 100 + 0.87 * BL, 6).id, 1);
+      const s = doc.addShape({ kind: 'symbol', symbol: 'LonePairBar', x1: 94, y1: 100 + BL - 1.12, x2: 94, y2: 100 + BL + 1.12 } as never);
+      doc.updateShape(s.id, { pin: makePin(doc, 'bond', [oh, o], { x: 94, y: 100 + BL }, shapeAxis(s))! });
+      return { oh, o, c, br, bar: s.id };
+    });
+    push(doc, { kind: 'atom', id: ids.o }, { kind: 'atom', id: ids.c });
+    push(doc, { kind: 'bond', id: doc.bondBetween(ids.c, ids.br)!.id }, { kind: 'atom', id: ids.br });
+    const r = reading(doc);
+    const out = productDrawing(doc, r)!;
+    expect(r.issues.filter((i) => i.level === 'error')).toEqual([]);
+    // (the copy keeps its place by the OH oxygen; Br⁻ gets new pairs of its own, drawn as bars too)
+    const near = [...out.shapes.values()].filter((s) => s.symbol === 'LonePairBar' && Math.hypot((s.x1 + s.x2) / 2 - out.atoms.get(ids.oh)!.x, (s.y1 + s.y2) / 2 - out.atoms.get(ids.oh)!.y) < 0.5 * BL);
+    expect(near).toHaveLength(1);
+    expect(near[0].pin).toEqual(expect.objectContaining({ on: 'bond', ref: expect.arrayContaining([ids.oh, ids.o]) }));
+  });
+});
+
+describe('A singlet carbene with its lone pair drawn as a bar', () => {
+  it('shows the pair, so no dots are drawn for it as well', () => {
+    // a singlet carbene's two nonbonding electrons are paired in one orbital (Clayden, Greeves and
+    // Warren, Organic Chemistry, 2nd ed., on carbenes): drawn as a pair, as dots or as a bar
+    const doc = new Doc();
+    let c = 0, bar = 0;
+    doc.edit('Build', () => {
+      c = doc.addAtom(100, 100, 6, { radical: 'singlet' }).id;
+      doc.addBond(c, doc.addAtom(100 + BL, 100, 17).id, 1);
+      doc.addBond(c, doc.addAtom(100 - BL, 100, 17).id, 1);
+      bar = doc.addShape({ kind: 'symbol', symbol: 'LonePairBar', x1: 98.9, y1: 96, x2: 101.1, y2: 96 } as never).id;
+    });
+    expect(radicalSigns(doc, doc.atoms.get(c)!).map((s) => s.id)).toEqual([bar]);
+  });
+});
+
+describe('Contract Label with a lone pair drawn as a bar on an atom of the group', () => {
+  it('takes the bar away with the atom', () => {
+    // a methoxymethyl group, CH2–O–CH3, on a carbon: its O has two lone pairs (textbook ether oxygen)
+    const doc = new Doc();
+    let first = 0, rest: number[] = [];
+    doc.edit('Build', () => {
+      const c0 = doc.addAtom(0, 0).id, c1 = doc.addAtom(30, 0).id, o = doc.addAtom(60, 0, 8).id, c2 = doc.addAtom(90, 0).id;
+      doc.addBond(c0, c1, 1); doc.addBond(c1, o, 1); doc.addBond(o, c2, 1);
+      const s = doc.addShape({ kind: 'symbol', symbol: 'LonePairBar', x1: 58.9, y1: -4, x2: 61.1, y2: -4 } as never);
+      const pin = symbolPin(doc, s);
+      if (pin) doc.updateShape(s.id, { pin });
+      first = c1; rest = [o, c2];
+    });
+    const { ed } = setup(doc);
+    ed.sel.atoms = new Set([first, ...rest]);
+    expect(ed.contractLabel('Grp820')).toBeNull();
+    expect([...doc.shapes.values()].filter((s) => s.symbol === 'LonePairBar')).toEqual([]);
   });
 });
