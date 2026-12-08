@@ -76,7 +76,8 @@ export class SheetSparklines {
     const s = this.view.sheet, wb = this.view.wb;
     if (!s || !wb || s.dashboard) return;
     const R = this.view.sel.range;
-    const block = R.r1 === R.r2 && R.c1 === R.c2 ? null : (s.clip(R) ?? R);
+    // (a selection running past the cells in use as far as its last filled cell; nothing on a blank sheet)
+    const block = R.r1 === R.r2 && R.c1 === R.c2 ? null : s.chartableIn(R);
     const w = new ToolWindow(`Create ${KIND_NAMES[kind]} Sparklines`);
     w.home = s;
     w.bind(() => this.view.wb, wb, s);
