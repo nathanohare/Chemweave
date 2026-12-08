@@ -471,6 +471,12 @@ export interface Bond {
    * atoms, rather than one line to their middle.
    */
   spokes?: boolean;
+  /**
+   * A double bond to a group (a ring S=O's =O) that a chair or boat put axial or equatorial with no
+   * face given: its place there says nothing about the centre, so it is not read as a
+   * configuration (as a wavy bond would say, which a double bond can't be).
+   */
+  faceGuessed?: boolean;
   /** Show this double bond's E/Z label when it has one. */
   showStereo?: boolean;
   /** Where the E/Z label sits, relative to the middle of the bond. */

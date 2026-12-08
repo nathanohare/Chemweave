@@ -156,7 +156,7 @@ const bond = {
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length,
   circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true,
-  spokes: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
+  spokes: true, faceGuessed: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;
 const caption = {
   ...common, x: 0, y: 0, runs: [run], justify: oneOf('left', 'center', 'right', 'justify'), width: 0, lineHeight: 0, lineSpacing: 0, inkLines: true,

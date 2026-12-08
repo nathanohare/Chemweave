@@ -231,6 +231,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     endAttach: { v: 1, setup: (doc, i) => Object.assign(doc.atoms.get(i.a2)!, { label: 'NMe' }) },
     ignoreWarnings: { v: true },
     spokes: { v: true },
+    faceGuessed: { v: true, with: { order: 2 } },
     showStereo: { v: true, with: { order: 2 } },
     stereoLabel: { v: { ...STEREO, text: '(E)' }, with: { order: 2 } },
     highlight: { v: '#ffff00' },

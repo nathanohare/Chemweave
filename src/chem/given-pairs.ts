@@ -2,7 +2,7 @@
 // pair: the atom that gives it keeps the hydrogens it has as a free molecule. Used for text boxes
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
-import { hasImplicitH, implicitHydrogens, isMetal } from './elements';
+import { hasImplicitH, implicitHydrogens, isMetal, lowestValence } from './elements';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGraph } from './labels';
 
@@ -13,8 +13,10 @@ import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGr
  * molecule its name stands for, or by an atom whose bonds off the metal already leave it no H,
  * which the bond to the metal would give one by taking it to a higher valence (the P of PPh3,
  * P(OMe)3 or dppf, the S of SMe2).
+ * `ext`: the bond orders the label makes to the structure, all at its first atom (a C(O)Fe
+ * acyl's carbon has one, so it is not carbon monoxide).
  */
-export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean } = {}): MiniGraph | null {
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
@@ -22,6 +24,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean }
   const bonds = kekulize(g);
   const metal = (i: number) => isMetal(g.atoms[i].z);
   const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
+  // (the label's own bonds to the structure, on its first atom: off the metal)
+  const outward = (i: number) => (i === 0 ? Math.max(0, opts.ext ?? 0) : 0);
   const d: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
   let changed = false;
   const given = new Set<number>();
@@ -32,7 +36,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean }
     if (a.z !== 6 || a.dummy || a.charge || a.hCount !== undefined) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
     const off = mine.filter((b) => !metal(other(b, i)));
-    if (off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
+    if (outward(i) || off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
     const o = other(off[0], i);
     if (g.atoms[o].z !== 8 || g.atoms[o].charge || bonds.some((b) => (b.a === o || b.b === o) && b !== off[0])) return;
     carbonyl.add(i);
@@ -47,13 +51,12 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean }
     if (carbonyl.has(i) || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
     if (!mine.some((b) => metal(other(b, i)))) return;
-    const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), 0);
-    const all = mine.reduce((s, b) => s + b.order, 0);
-    // (NH3, H2O written with their hydrogens: whole molecules already, so the bond to the metal is
-    // their lone pair)
+    const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), outward(i));
+    const all = mine.reduce((s, b) => s + b.order, outward(i));
+    // (NH3, H2O, PH3, H2S written with their hydrogens: whole molecules already, at the element's
+    // lowest valence, so the bond to the metal is their lone pair; an NH2 amide's is not)
     if (a.hCount !== undefined) {
-      if (a.hCount > 0 && implicitHydrogens(a.z, own + a.hCount, a.charge) === 0 && implicitHydrogens(a.z, all + a.hCount, a.charge) === 0
-        && implicitHydrogens(a.z, own, a.charge) === a.hCount) { given.add(i); changed = true; }
+      if (a.hCount > 0 && own + a.hCount === lowestValence(a.z, a.charge) && implicitHydrogens(a.z, own, a.charge) === a.hCount) { given.add(i); changed = true; }
       return;
     }
     if (implicitHydrogens(a.z, own, a.charge) === 0 && implicitHydrogens(a.z, all, a.charge) > 0) {

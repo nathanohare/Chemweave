@@ -6,7 +6,7 @@ import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, outsideValence, radicalElectrons, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, valenceOfBonds } from './elements';
-import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelDonates, MiniGraph } from './labels';
+import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelDonates, labelGraph, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { flatStandIn } from './ring-views';
@@ -335,6 +335,19 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
  * hydrogens (Me, DCM's Cl… but not N, OH or NH2 on N, which read back as the element; review F1b-R02),
  * nor D or T.
  */
+/**
+ * A lone label's graph for a file with its neutral ligands' coordination bonds (Fe(CO)5,
+ * PdCl2(PPh3)2), or null when it has none or doesn't read as the same atoms as `engine`, the
+ * graph the chemistry engine gets.
+ */
+function ligandsAsFiled(label: string, engine: MiniGraph): MiniGraph | null {
+  const lg = labelGraph(label, 0);
+  const gp = lg && givenPairs(lg, label, { files: true, ext: 0 });
+  if (!gp || !gp.bonds.some((b) => b.order === 9)) return null;
+  const heavy = (g: MiniGraph) => g.atoms.filter((x) => x.z !== 1 || x.iso).map((x) => `${x.z}/${x.charge}/${x.iso ?? 0}`).sort().join(',');
+  return heavy(gp) === heavy(engine) ? gp : null;
+}
+
 function asGroup(g: MiniGraph, label: string, z: number | undefined): boolean {
   // (D and T are hydrogen with its mass, which every format holds: never a group; review F1c-R02)
   if (g.atoms.length === 1 && (label === 'D' || label === 'T') && g.atoms[0].z === 1) return false;
@@ -573,7 +586,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
    * `owner` (-1: none, every atom is one the drawing doesn't have).
    */
   const pushWritten = (g: MiniGraph, x0: number, y0: number, owner: number, map0?: number, label?: string): void => {
-    const kb = kekulize(g);
+    // (coordination bonds, from givenPairs for a file, take no valence: written as they are)
+    const coord = g.bonds.filter((b) => b.order === 9);
+    const kb = kekulize(coord.length ? { atoms: g.atoms, bonds: g.bonds.filter((b) => b.order !== 9) } : g);
     const base = atoms.length;
     const used = g.atoms.map(() => 0);
     for (const b of kb) { used[b.a] += b.order === 1.5 ? 1.5 : b.order; used[b.b] += b.order === 1.5 ? 1.5 : b.order; }
@@ -593,6 +608,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     });
     // (positions are made up, so double bonds are written as either cis or trans)
     for (const b of kb) bonds.push({ a: base + b.a, b: base + b.b, order: b.order === 1.5 ? 4 : b.order, stereo: b.order === 2 ? 3 : 0 });
+    for (const b of coord) bonds.push({ a: base + b.a, b: base + b.b, order: 9, stereo: 0 });
   };
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
@@ -606,7 +622,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const lone = a.label && !isGenericLabel(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && !doc.adj.get(id)?.length ? readSpecies(a.label, { fragments: true }) : null;
     if (lone && !lone.expected && !lone.graph.atoms.some((ga) => ga.dummy)) {
       attach.set(id, atoms.length);
-      pushWritten(lone.graph, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);
+      // (for a file, a metal with neutral ligands, Fe(CO)5, RhCl(COD), keeps them joined by
+      // coordination bonds, as a bonded label's are; the engine's reading leaves them out)
+      pushWritten((files && ligandsAsFiled(a.label!, lone.graph)) || lone.graph, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);
       continue;
     }
     // (the bonds the label makes to the rest, dative ones left out)
@@ -619,7 +637,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
       // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
       // drawn one is, and the giving atom keeps its own hydrogens)
-      if (g && !a.group && !carbonyl) g = givenPairs(g, a.label, { files }) ?? g;
+      if (g && !a.group && !carbonyl) g = givenPairs(g, a.label, { files, ext: own }) ?? g;
       if (!g) unknown.push(a.label);
     }
     // (for a file, a label standing for an undefined group, R1, Ar, X, is written as that label)

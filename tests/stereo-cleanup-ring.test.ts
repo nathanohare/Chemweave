@@ -28,6 +28,8 @@ import { Doc, type BondDisplay } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { addMolfile } from '../src/io/chem-formats';
 import { cleanUpOptions } from '../src/chem/cleanup';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { sheetTurn } from '../src/editor/perspective';
 import { layerByDepth } from '../src/chem/crossing';
@@ -431,6 +433,26 @@ describe('a configuration shown by a ring bond survives the ring shapes, undo an
         step(doc, ring, 'flat');
         expect(smilesOf(doc), `${smi} ${shape} then flat`).toBe(want);
       }
+    }
+  });
+
+  it('an S or P centre with no configuration given gets none from the chair after a recolor or a save (review of PR #1083)', () => {
+    // 3-methylthiane 1-oxide with S not given and racemic cyclophosphamide, as above
+    for (const [smi, z] of [['C[C@H]1CS(=O)CCC1', 16], ['O=P1(N(CCCl)CCCl)NCCCO1', 15]] as const) {
+      const want = canonical(smi);
+      const doc = drawn(smi);
+      const c = [...doc.atoms.values()].find((a) => a.z === z)!.id;
+      const ring = (() => { const v = viewRingOf(doc, [c]); if (!('ring' in v)) throw new Error(v.why); return v.ring.ring; })();
+      step(doc, ring, 'chair');
+      const oxo = [...doc.bonds.values()].find((b) => b.order === 2 && (b.a1 === c || b.a2 === c))!;
+      // a recolor makes a new bond object, as any change to the bond does
+      doc.edit('Color', () => doc.updateBond(oxo.id, { color: '#c00000' }));
+      expect(smilesOf(doc), `${smi} recolored`).toBe(want);
+      expect(doc.bonds.get(oxo.id)!.faceGuessed, `${smi} recolored`).toBe(true);
+      const back = readCdxml(writeCdxml(doc)).doc;
+      expect([...back.bonds.values()].some((b) => b.faceGuessed), `${smi} saved and reopened`).toBe(true);
+      step(doc, ring, 'flat');
+      expect(smilesOf(doc), `${smi} recolored then flat`).toBe(want);
     }
   });
 

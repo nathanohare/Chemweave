@@ -68,7 +68,7 @@ export function labelTip(label: string, ext: number[] = [1]): LabelTip | null {
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
-  const formula = groupFormula(givenPairs(g, text) ?? g, sum);
+  const formula = groupFormula(givenPairs(g, text, { ext: Math.round(sum) }) ?? g, sum);
   // the bonds to the structure, as * atoms on the label's first atom
   const withStar: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
   for (const o of ext.length ? ext : [1]) {

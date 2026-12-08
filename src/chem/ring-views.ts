@@ -313,7 +313,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
         out.set(here[1].first, faceOf(1 - k));
       }
       // a wavy bond from the ring atom: either face (the configuration is not given)
-      for (const x of here) if (unknownFrom(doc, doc.bonds.get(x.bond)!, vr.ring[i]) || shapeGuessed.has(doc.bonds.get(x.bond)!)) out.set(x.first, 0);
+      for (const x of here) { const b = doc.bonds.get(x.bond)!; if (unknownFrom(doc, b, vr.ring[i]) || (b.faceGuessed && b.order !== 1)) out.set(x.first, 0); }
     }
     return out;
   }
@@ -410,14 +410,6 @@ export interface RingLayout {
  */
 const shapeWavies = new WeakSet<Bond>();
 
-/**
- * The double bonds to a group (a thiane S-oxide's =O) that a chair or boat put axial or
- * equatorial with no face given, as it draws a single bond wavy: its place there says nothing about
- * the centre, so it is not read as a configuration (each bond object as the drawing holds it; one
- * changed or drawn since is read as drawn).
- */
-const shapeGuessed = new WeakSet<Bond>();
-
 const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
 
 /**
@@ -486,7 +478,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       // (not when the shape put the =O there with no face given, or a group beside it is wavy: the
       // configuration is not known)
       if (!real.has(id)) return;
-      const oxo = here.find((x) => { const b = doc.bonds.get(x.bond)!; return b.order !== 1 && !outsideValence(b) && !shapeGuessed.has(b) && (faces.get(x.first) ?? 0) !== 0; });
+      const oxo = here.find((x) => { const b = doc.bonds.get(x.bond)!; return b.order !== 1 && !outsideValence(b) && !b.faceGuessed && (faces.get(x.first) ?? 0) !== 0; });
       if (!oxo || here.some((x) => { const b = doc.bonds.get(x.bond)!; return b.order === 1 && !outsideValence(b) && ((faces.get(x.first) ?? 0) !== 0 || unknownFrom(doc, b, id)); })) return;
       const n = vr.ring.length;
       const ringBondTo = (j: number) => [...(doc.adj.get(id) ?? [])].map((bid) => doc.bonds.get(bid)!).find((b) => (b.a1 === vr.ring[j] || b.a2 === vr.ring[j]) && (b.a1 === id || b.a2 === id));
@@ -695,7 +687,8 @@ export function applyLayout(doc: Doc, lay: RingLayout): void {
     doc.updateBond(id, b);
     if (wavyFromShape) { const now = doc.bonds.get(id); if (now) shapeWavies.add(now); }
   }
-  for (const id of lay.guessed ?? []) { const b = doc.bonds.get(id); if (b) shapeGuessed.add(b); }
+  // (kept on the bond, so a recolor, undo, copy or save keeps it; review of PR #1083)
+  for (const id of lay.guessed ?? []) if (doc.bonds.get(id) && !doc.bonds.get(id)!.faceGuessed) doc.updateBond(id, { faceGuessed: true });
 }
 
 // ------------------------------------------------------------------ the steps

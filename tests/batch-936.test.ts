@@ -117,3 +117,69 @@ describe('a stereo signature tells like centres apart by where they sit (from #9
     expect(a.sig).toBe(descriptorSig(d, ids, POINTS, [], true));
   });
 });
+
+// The outside review of PR #1083. Phosphine PH3 (PubChem CID 24404) is a whole molecule, as
+// ammonia is; an acyl group's carbon, CH3C(O)–Mn(CO)5 (acetylpentacarbonylmanganese), is bonded to
+// the metal and to the structure, so it is not carbon monoxide.
+describe('neutral ligands on a metal label: the outside review of #1083', () => {
+  it('a lone metal label with neutral ligands is saved with its coordination bonds and read back as the label', async () => {
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    // (H counts: none for Fe(CO)5, 12 for RhCl(COD) as 1,5-cyclooctadiene C8H12, 30 for two PPh3)
+    for (const [label, h] of [['Fe(CO)5', 0], ['RhCl(COD)', 12], ['PdCl2(PPh3)2', 30]] as const) {
+      const d = new Doc();
+      d.bulk(() => { const a = d.addAtom(0, 0, 6); d.updateAtom(a.id, { label }); });
+      const block = toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock;
+      expect((block.match(/^M {2}V30 \d+ 9 /gm) ?? []).length, label).toBeGreaterThan(0);
+      const m = RD.get_mol(block);
+      expect(m, label).toBeTruthy();
+      try { expect((m.add_hs().match(/^M {2}V30 \d+ H /gm) ?? []).length + (m.add_hs().match(/^.{31}H /gm) ?? []).length, label).toBe(h); } finally { m.delete(); }
+      expect(readMolfile(block)?.atoms.map((a) => a.sym), label).toEqual([label]);
+    }
+  }, 30000);
+  it('an acyl label, C(O)Mn(CO)5 on a methyl, keeps its C=O and its carbon bonded to the metal', async () => {
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    const acyl = RD.get_qmol('[CH3][C+0](=O)[Mn]');
+    try {
+      for (const files of [false, true]) {
+        const d = new Doc();
+        d.bulk(() => { const me = d.addAtom(0, 0, 6), x = d.addAtom(30, 0, 6); d.updateAtom(x.id, { label: 'C(O)Mn(CO)5' }); d.addBond(me.id, x.id, 1); });
+        const m = RD.get_mol(toMolfile(d, new Set(d.atoms.keys()), '', { files }).molblock);
+        expect(m, `files ${files}`).toBeTruthy();
+        try { expect(m.get_substruct_match(acyl), `files ${files}`).not.toBe('{}'); } finally { m.delete(); }
+      }
+    } finally { acyl.delete(); }
+  }, 30000);
+  it('a file whose coordination bond leaves another atom than the label\'s donor is not read as the label', () => {
+    const d = new Doc();
+    d.bulk(() => { const a = d.addAtom(0, 0, 6), b = d.addAtom(30, 0, 6); d.updateAtom(b.id, { label: 'PdCl2(PPh3)2' }); d.addBond(a.id, b.id, 1); });
+    const block = toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock;
+    const sym = new Map([...block.matchAll(/^M {2}V30 (\d+) ([A-Z][a-z]?) /gm)].map((x) => [x[1], x[2]]));
+    const bonds = [...block.matchAll(/^M {2}V30 \d+ (\d+) (\d+) (\d+)/gm)].map((x) => ({ line: x[0], t: x[1], a: x[2], b: x[3] }));
+    const coord = bonds.find((x) => x.t === '9')!;
+    const donor = sym.get(coord.a) === 'P' ? coord.a : coord.b;
+    // (one of the P's phenyl carbons, which gives the bond instead)
+    const ring = bonds.find((x) => x.t === '1' && (x.a === donor || x.b === donor) && sym.get(x.a === donor ? x.b : x.a) === 'C')!;
+    const carbon = ring.a === donor ? ring.b : ring.a;
+    const parts = coord.line.split(' ');
+    parts[parts.length - (coord.a === donor ? 2 : 1)] = carbon;
+    const moved = block.replace(coord.line, parts.join(' '));
+    expect(moved).not.toBe(block);
+    expect(readMolfile(moved)?.atoms.map((a) => a.sym)).not.toEqual(['C', 'PdCl2(PPh3)2']);
+  });
+  it('PH3 on a metal gives it a lone pair, as NH3 does: no covalent bond to the engine, a coordination bond in a file', async () => {
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    for (const [label, sym] of [['PtCl(PH3)2', 'P'], ['PtCl(NH3)2', 'N']] as const) {
+      expect(labelTip(label, [1])?.formula, label).toBe(sym === 'P' ? 'ClH6P2Pt' : 'ClH6N2Pt');
+      const d = new Doc();
+      d.bulk(() => { const me = d.addAtom(0, 0, 6), x = d.addAtom(30, 0, 6); d.updateAtom(x.id, { label }); d.addBond(me.id, x.id, 1); });
+      const engine = toMolfile(d, new Set(d.atoms.keys()), '').molblock;
+      const m = RD.get_mol(engine);
+      expect(m, label).toBeTruthy();
+      // (each P or N with its three hydrogens and nothing else)
+      const q = RD.get_qmol(`[${sym}H3;X3]`);
+      try { expect(JSON.parse(m.get_substruct_matches(q)).length, label).toBe(2); } finally { q.delete(); m.delete(); }
+      const file = toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock;
+      expect((file.match(/^M {2}V30 \d+ 9 /gm) ?? []).length, `${label} in a file`).toBe(2);
+    }
+  }, 30000);
+});
