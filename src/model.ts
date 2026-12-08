@@ -61,7 +61,14 @@ export type DoublePos = 'auto' | 'left' | 'right' | 'center';
  * double-click in PowerPoint opens in ChemDraw. `prog` is the object's program name as PowerPoint
  * kept it (ChemDraw_x64.Document.6.0 for 64-bit ChemDraw).
  */
-export interface OleMark { id: number; prog: string }
+export interface OleMark {
+  id: number;
+  prog: string;
+  /** Hidden in PowerPoint's Selection Pane: not drawn here, and saved back hidden. The same on every part of the object. */
+  hidden?: boolean;
+  /** Its name in PowerPoint's Selection Pane, where it was given one (not one PowerPoint made up, "Object 3"). */
+  name?: string;
+}
 
 /** A label that is one element with or without its hydrogens (N, NH2, H2N, OH); the match is the element. */
 export const ELEMENT_WITH_H = /^(?:H\d*)?([A-Z][a-z]?)(?:H\d*)?$/;

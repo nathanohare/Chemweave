@@ -1695,11 +1695,13 @@ class Reader {
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
     }
-    const mark = { id: ++this.oleCount, prog };
+    const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
+    // (its name and Show/Hide in the Selection Pane stay with it, so they are kept when the structure is changed here)
+    const given = nv?.getAttribute('name')?.trim() ?? '';
+    const mark: OleMark = { id: ++this.oleCount, prog, ...(given && !PPT_NAME.test(given) ? { name: given } : {}), ...(isOn(nv?.getAttribute('hidden') ?? null) ? { hidden: true } : {}) };
     markOle(doc, from, mark);
     const preview = this.olePreview(s.path, el);
     if (preview && bin) {
-      const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
       this.oleKept.set(mark.id, {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',

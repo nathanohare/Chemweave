@@ -8,7 +8,7 @@
 // the slide's text boxes (which can be hidden and renamed too), structures and arrows, front
 // to back, with Show All and Hide All.
 
-import type { Caption, Doc, Shape } from '../model';
+import type { Caption, Doc, OleMark, Shape } from '../model';
 import { plainText } from '../richtext';
 import { shapeOrder } from '../objects';
 import { usesStacking } from '../editor/stacking';
@@ -183,11 +183,27 @@ export class LayersPanel {
     // structures, top to bottom as they sit on the slide
     const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length)
       .map((f) => ({ ids: f, y: Math.min(...f.map((id) => doc.atoms.get(id)!.y)) })).sort((a, b) => a.y - b.y);
-    frags.forEach((f, i) => rows.push(this.plainRow(`Structure ${i + 1}${f.ids.length > 1 ? '' : ' (one atom)'}`, picked('atoms', f.ids), false, (add) => this.pick({ atoms: f.ids }, add))));
+    frags.forEach((f, i) => {
+      // a ChemDraw object from PowerPoint can be hidden there, so it has the same Show and Hide here (every part of it, in one step)
+      const ole = f.ids.map((id) => doc.atoms.get(id)?.ole).find((o) => o);
+      const hidden = !!ole?.hidden;
+      const row = this.plainRow(ole?.name || `Structure ${i + 1}${f.ids.length > 1 ? '' : ' (one atom)'}`, picked('atoms', f.ids), hidden, (add) => this.pick({ atoms: f.ids }, add));
+      if (ole) row.append(this.toggle(hidden ? ICONS.hidden : ICONS.shown, hidden ? 'Show' : 'Hide', () => this.hooks.edit(hidden ? 'Show' : 'Hide', () => this.setOleHidden(doc, ole.id, !hidden))));
+      rows.push(row);
+    });
     let n = 0;
     // (by its name, where it has one: a PowerPoint line's or connector's)
     for (const r of doc.arrows.values()) { ++n; rows.push(this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), false, (add) => this.pick({ arrows: [r.id] }, add))); }
     return rows;
+  }
+
+  /** Hide or show every part of one ChemDraw object from PowerPoint (its atoms, text, arrows and shapes carry the same mark). */
+  private setOleHidden(doc: Doc, id: number, hide: boolean): void {
+    const mark = (o: OleMark): OleMark => { const { hidden: _h, ...rest } = o; return hide ? { ...rest, hidden: true } : rest; };
+    for (const a of [...doc.atoms.values()]) if (a.ole?.id === id) doc.updateAtom(a.id, { ole: mark(a.ole) });
+    for (const c of [...doc.captions.values()]) if (c.ole?.id === id) doc.updateCaption(c.id, { ole: mark(c.ole) });
+    for (const r of [...doc.arrows.values()]) if (r.ole?.id === id) doc.updateArrow(r.id, { ole: mark(r.ole) });
+    for (const s of [...doc.shapes.values()]) if (s.ole?.id === id) doc.updateShape(s.id, { ole: mark(s.ole) });
   }
 
   /** A row that is not a picture or shape: no grip (it can't move behind shapes) and no lock. */
