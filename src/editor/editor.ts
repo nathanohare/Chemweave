@@ -741,6 +741,7 @@ export class Editor {
       repaint: () => this.requestOverlay(),
       say: (msg) => this.say(msg),
       scale: () => this.r.view.scale,
+      locked: () => this.structuresLocked,
     });
     const el = r.overlay;
     // tablets: fingers pan and pinch, a long press opens the menu (before the editor's own listeners)
@@ -2048,7 +2049,8 @@ export class Editor {
     // inside a ring: the ring is picked (for Set as Focal Point and the ring's commands), or with
     // its structure already picked, the menu's focal point commands are for the ring
     this.contextRing = null;
-    if (!h) {
+    // (not through a lock: structures locked on a slide can't be picked, a ring's inside included)
+    if (!h && !this.structuresLocked) {
       const ring = ringAround(this.doc, p);
       if (ring) {
         this.contextRing = ring;
@@ -2948,7 +2950,8 @@ export class Editor {
    */
   private dragVariable(d: Drag, p: Vec): void {
     const doc = this.doc;
-    const ring = ringAround(doc, p);
+    // (not through a lock: a locked structure's ring takes no attachment)
+    const ring = this.structuresLocked ? null : ringAround(doc, p);
     if (!ring) return;
     const h = this.hitTest(d.start);
     let from = h?.kind === 'atom' ? doc.atoms.get(h.id) : undefined;
@@ -6151,7 +6154,8 @@ export class Editor {
     const h = this.hitTestNow(p);
     if (h?.kind === 'atom') return [h.id];
     if (h?.kind === 'bond') { const b = this.doc.bonds.get(h.id); return b ? [b.a1, b.a2] : null; }
-    return h ? null : ringAround(this.doc, p);
+    // (not through a lock, as the right-click menu: a locked structure's ring isn't picked)
+    return h || this.structuresLocked ? null : ringAround(this.doc, p);
   }
 
   private pickFocalAt(p: Vec): void {
@@ -8188,9 +8192,16 @@ export class Editor {
    * Set an atom's label from typed text: plain elements become automatic labels (OH ↔ HO). A
    * symbol that is also one of the program's group nicknames (Ac acetyl, Pr propyl, Np naphthyl,
    * Ts tosyl) is that group when typed on an atom with one bond at most; `asElement` (the periodic
-   * table's pick) makes it the element (actinium) instead.
+   * table's pick) makes it the element (actinium) instead. `keepText`: a label that would become
+   * automatic (Cl, OH) stays written as typed instead, as one with a look of its own must.
    */
-  applyLabel(id: number, text: string, asElement = false): void {
+  applyLabel(id: number, text: string, asElement = false, keepText = false): void {
+    this.labelByRule(id, text, asElement);
+    const a = this.doc.atoms.get(id);
+    if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
+  }
+
+  private labelByRule(id: number, text: string, asElement: boolean): void {
     const doc = this.doc;
     const t = text.trim();
     // a charge shown by a sign that is no longer there (deleted before signs took their charge
@@ -8235,6 +8246,22 @@ export class Editor {
     // (a group-like symbol alone is a group on a carbon, as a Newman projection writes it)
     const hz = head && head.kind === 'el' && !asGroup ? elementNumber(head.text) ?? 6 : 6;
     doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined });
+  }
+
+  /**
+   * A label typed in the label box, with the marks typed on its letters: styled in the alkyl look
+   * (tBu as t-Bu, an italic t), put on through applyLabel, marks and all. The one way the label box
+   * and Repeat Label both label an atom.
+   */
+  private applyTypedLabel(id: number, text: string, marks?: string): void {
+    const doc = this.doc;
+    const styled = styleLabel(text, marks);
+    const sm = styled.marks ?? '';
+    // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
+    this.applyLabel(id, styled.label, false, anyMarks(sm));
+    const now = doc.atoms.get(id)!;
+    const m = now.label !== null && anyMarks(sm) ? sm : undefined;
+    if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
   }
 
   /**
@@ -8388,25 +8415,14 @@ export class Editor {
       this.labelFinish = null;
       box.remove();
       hide(false);
+      const lead = text.length - text.trimStart().length;
+      const kept = marks.slice(lead, lead + text.trim().length);
       if (ok && doc.atoms.has(id) && (text !== was || marks !== wasMarks)) {
-        const lead = text.length - text.trimStart().length;
-        const kept = marks.slice(lead, lead + text.trim().length);
         // tBu, iPr… in the alkyl look chosen in Settings ▸ Preferences (t-Bu, an italic t)
-        const styled = styleLabel(text.trim(), kept);
-        doc.edit('Label', () => {
-          this.applyLabel(id, styled.label);
-          const now = doc.atoms.get(id)!;
-          const sm = styled.marks ?? '';
-          // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
-          if (now.label === null && anyMarks(sm) && styled.label) doc.updateAtom(id, { label: styled.label });
-          const m = doc.atoms.get(id)!.label !== null && anyMarks(sm) ? sm : undefined;
-          if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
-        });
+        doc.edit('Label', () => this.applyTypedLabel(id, text.trim(), kept));
         // remembered for Repeat Label on the right-click menu (clearing a label is not a label)
-        if (text.trim()) {
-          const m = doc.atoms.get(id)?.labelMarks;
-          this.lastLabel = { text: text.trim(), ...(m ? { marks: m } : {}) };
-        }
+        // (as typed, with the marks typed: Repeat Label styles it again, as the label box did)
+        if (text.trim()) this.lastLabel = { text: text.trim(), ...(anyMarks(kept) ? { marks: kept } : {}) };
         this.lastEdited = id;
         this.changed();
       }
@@ -8471,12 +8487,8 @@ export class Editor {
     const live = ids.filter((id) => doc.atoms.has(id));
     if (!last || !live.length) return false;
     doc.edit('Repeat Label', () => {
-      for (const id of live) {
-        this.applyLabel(id, last.text);
-        const now = doc.atoms.get(id)!;
-        const m = now.label !== null ? last.marks : undefined;
-        if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
-      }
+      // (the typed text and marks, the way the label box put them)
+      for (const id of live) this.applyTypedLabel(id, last.text, last.marks);
     });
     this.lastEdited = live[0];
     this.changed();
@@ -10282,8 +10294,8 @@ export class Editor {
       ctx.strokeRect(Math.min(d.start.x, d.last.x), Math.min(d.start.y, d.last.y), Math.abs(d.last.x - d.start.x), Math.abs(d.last.y - d.start.y));
       ctx.setLineDash([]);
     } else if (t.kind === 'bond' && t.variable) {
-      // the line from the group into the ring, with the ring's atoms outlined
-      const ring = ringAround(doc, d.last);
+      // the line from the group into the ring, with the ring's atoms outlined (none through a lock)
+      const ring = this.structuresLocked ? null : ringAround(doc, d.last);
       const from = startAtom ?? d.start;
       const at = ring ? doc.centreOf({ multi: ring })! : d.last;
       poly([from, at], false);

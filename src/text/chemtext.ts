@@ -5,6 +5,7 @@
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { chargeDigitEdits, chargeNote } from './charge-digits';
+import { descriptorLetters } from '../chem/stereo-descriptors';
 
 // Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
 // plus D and T for the hydrogen isotopes. Pr is also propyl and Ac also acetyl: both are in GROUPS,
@@ -374,8 +375,8 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
 
 // ------------------------------------------------------------------ compound numbers and stereodescriptors
 
-/** CIP and double-bond descriptors in parentheses in front of a name: (S)-, (R,R)-, (2E,4Z)-, (1R*,2S*)-. */
-const STEREO_PREFIX = /(?:^|[\s([{\[–—])\(((?:\d{0,3}[RSEZ]\*?)(?:,\s?\d{0,3}[RSEZ]\*?)*)\)$/;
+/** CIP and double-bond descriptors in parentheses in front of a name: (S)-, (R,R)-, (2E,4Z)-, (1R*,2S*)-, (1r,4r)-. */
+const STEREO_PREFIX = /(?:^|[\s([{\[–—])\(((?:\d{0,3}[RSEZrs]\*?)(?:,\s?\d{0,3}[RSEZrs]\*?)*)\)$/;
 /** A compound number in parentheses: (4), (4a), (12b), (4a,b), (4a–c), (3,4). Not years (2019) or amounts (5%). */
 const NUMBER_IN_BRACKETS = /(?:^|[\s[{–—])\((\d{1,3}[a-z]?(?:\s?[,–]\s?(?:\d{1,3}[a-z]?|[a-z]))*)$/;
 /** A compound number after "compound" or "compounds": compound 4, compounds 4a. */
@@ -394,7 +395,7 @@ export function nameFormats(text: string, end: number, opts: { stereo: boolean; 
     const m = STEREO_PREFIX.exec(upto);
     if (m) {
       const at = end - 1 - m[1].length;
-      for (let i = 0; i < m[1].length; i++) if (/[RSEZ]/.test(m[1][i])) out.push({ start: at + i, end: at + i + 1, italic: true });
+      for (const i of descriptorLetters(m[1])) out.push({ start: at + i, end: at + i + 1, italic: true });
     }
   }
   if (opts.numbers) {

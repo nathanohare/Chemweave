@@ -38,9 +38,11 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
     for (const id of order) {
       const a = doc.atoms.get(id)!;
       const { x, y, z, ...rest } = a;
-      const v = a.label && !a.multi ? values[a.label]?.trim() : undefined;
-      // (a group typed is read the way an atom label is: none of the R label's file reading or group)
-      const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined };
+      // (only the table's own groups: a label such as "toString" is no key of the object's prototype)
+      const v = a.label && !a.multi && Object.prototype.hasOwnProperty.call(values, a.label) ? values[a.label]?.trim() : undefined;
+      // (a group typed is read the way an atom label is: none of the R label's file reading, group,
+      // letter marks or raised digits)
+      const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined, labelMarks: undefined, supDigits: undefined };
       tmp.addAtom(x, y, v === 'H' ? 1 : v ? 6 : z, {
         ...rest,
         ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m)) } : {}),

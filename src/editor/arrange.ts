@@ -81,6 +81,9 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
       const a = stack.pop()!;
       atoms.push(a);
       for (const n of doc.neighbors(a)) if (sel.atoms.has(n.id) && !seen.has(n.id)) { seen.add(n.id); stack.push(n.id); }
+      // a hapto (η) ligand is joined to its metal through the point at its middle, which holds its
+      // atoms only by name, not by a bond: the point and its ring's atoms stay one structure
+      for (const n of [...(doc.atoms.get(a)?.multi ?? []), ...(doc.centresOf.get(a) ?? [])]) if (sel.atoms.has(n) && !seen.has(n) && doc.atoms.has(n)) { seen.add(n); stack.push(n); }
     }
     out.push(atomUnit(doc, atoms, atomsBox(doc, atoms, m)));
   }
