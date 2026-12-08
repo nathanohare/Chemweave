@@ -751,6 +751,13 @@ class OdtReader {
     }
     const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
     while (cols.length < n) cols.push(72);
+    // (a merged cell reaches no further than the table, table:number-columns-spanned and table:number-rows-spanned, ODF 1.3 Part 3: a damaged file can give any)
+    for (let r = 0; r < rows.length; r++) {
+      rows[r].forEach((c, k) => {
+        if (c.span !== undefined) { const a = Math.min(Math.floor(c.span), n - k); if (a > 1) c.span = a; else delete c.span; }
+        if (c.rowSpan !== undefined) { const d = Math.min(Math.floor(c.rowSpan), rows.length - r); if (d > 1) c.rowSpan = d; else delete c.rowSpan; }
+      });
+    }
     const table: TableData = { cols, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head, lines: 'grid', ...(title?.length ? { title } : {}), ...(notes?.length ? { notes } : {}) };
     this.b.table({ kind: 'table', table });
   }
@@ -1178,7 +1185,9 @@ class OdtWriter {
         const c = tb.rows[r][k] ?? { runs: [{ text: '' }] };
         const paras = splitParagraphs(c.runs);
         const inner = await this.paragraphs(paras, fitParas(c.paras, paras.length), (ps) => `text:style-name="${this.paraStyle(ps, 'Table_20_Contents')}"`);
-        out += `<table:table-cell table:style-name="Cell" office:value-type="string"${c.span && c.span > 1 ? ` table:number-columns-spanned="${c.span}"` : ''}${c.rowSpan && c.rowSpan > 1 ? ` table:number-rows-spanned="${c.rowSpan}"` : ''}>${inner}</table:table-cell>`;
+        // (a merge reaches no further than the table: ODF 1.3 Part 3, table:number-columns-spanned and table:number-rows-spanned)
+        const across = Math.min(Math.floor(c.span ?? 1), tb.cols.length - k), down = Math.min(Math.floor(c.rowSpan ?? 1), tb.rows.length - r);
+        out += `<table:table-cell table:style-name="Cell" office:value-type="string"${across > 1 ? ` table:number-columns-spanned="${across}"` : ''}${down > 1 ? ` table:number-rows-spanned="${down}"` : ''}>${inner}</table:table-cell>`;
       }
       out += '</table:table-row>';
       if (r === head - 1) out += '</table:table-header-rows>';

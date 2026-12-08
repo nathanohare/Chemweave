@@ -417,3 +417,28 @@ describe('How ODT text boxes look when saved', () => {
     expect(new Set(names).size).toBe(4);
   });
 });
+
+describe('Merged cells in ODT tables', () => {
+  const NST = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"';
+  const odtOf = (body: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NST}><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+
+  it('keeps a merge a damaged file gives past the table within it, and saves it so', async () => {
+    const cell = (t: string, extra = '') => `<table:table-cell${extra}><text:p>${t}</text:p></table:table-cell>`;
+    const { doc } = readOdt(odtOf(`<table:table><table:table-column table:number-columns-repeated="2"/><table:table-row>${cell('A', ' table:number-columns-spanned="1000000" table:number-rows-spanned="1e999"')}${cell('B')}</table:table-row><table:table-row>${cell('C')}${cell('D')}</table:table-row></table:table>`));
+    const tb = Object.values(doc.objects).find((o) => o.kind === 'table');
+    expect(tb?.kind === 'table' && tb.table.rows[0][0]).toMatchObject({ span: 2, rowSpan: 2 });
+    const content = strFromU8(unzipSync(await writeOdt(doc))['content.xml']);
+    expect(content).toContain('table:number-columns-spanned="2" table:number-rows-spanned="2"');
+  });
+
+  it('saves a merge past the table as far as the table', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: '￼' }], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'table', table: { cols: [72, 72], lines: 'grid', rows: [[{ runs: [{ text: 'A' }], span: 9, rowSpan: 9 }, { runs: [{ text: '' }] }], [{ runs: [{ text: '' }] }, { runs: [{ text: '' }] }]] } } } };
+    const content = strFromU8(unzipSync(await writeOdt(t))['content.xml']);
+    expect(content).toContain('table:number-columns-spanned="2" table:number-rows-spanned="2"');
+  });
+});
