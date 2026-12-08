@@ -36,7 +36,8 @@ function foldButton(g: HTMLElement): HTMLButtonElement {
   // a group picked a picture of its own on the icon redesign pages (icon-picks.ts) shows that one
   const own = GROUP_ICONS[name];
   const icon = `<span class="rb-icon">${own ? `<svg class="ci-ic" viewBox="0 0 24 24" aria-hidden="true">${own}</svg>` : !pic ? GENERIC_GROUP : pic.classList.contains('rb-icon') ? pic.innerHTML : pic.outerHTML}</span>`;
-  // The button carries the name beneath its picture, like a large ribbon command.
+  // The button carries the name beneath its picture, like a large ribbon command (two lines at most),
+  // except on the Canvas Simplified ribbon, where it sits beside the picture.
   b.innerHTML = `${icon}<span class="rb-fold-name"><span class="rb-fold-text">${name.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)} </span><span aria-hidden="true">▾</span></span>`;
   b.title = `${name}: show this group's buttons`;
   b.setAttribute('aria-label', name);
