@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
+import { mirrorRule, possibleStereocentres } from '../src/chem/stereo';
 
 describe('electron counting', () => {
   // The counts follow Green's covalent bond classification (J. Organomet. Chem. 1995, 500, 127):
@@ -74,5 +75,24 @@ describe('electron counting', () => {
       return m.id;
     });
     expect(countElectrons(doc, ti)[0].oxidation).toBe(3);
+  });
+});
+
+describe('stereo with labels', () => {
+  it('Flip keeping configuration turns over a bold ring bond at a stereocentre labelled CH', () => {
+    // 2-methylcyclohexanol with C2 typed as "CH": C2 holds H, CH3, C1(OH) and C3, four different
+    // groups, so it is a stereocentre (IUPAC Gold Book, "chirality centre") whether labelled or not
+    const doc = new Doc();
+    const { r, bs } = doc.edit('m', () => {
+      const r = Array.from({ length: 6 }, (_, k) => doc.addAtom(14 * Math.cos((k * Math.PI) / 3), 14 * Math.sin((k * Math.PI) / 3), 6, k === 0 ? { label: 'CH' } : {}).id);
+      const bs = r.map((id, k) => doc.addBond(id, r[(k + 1) % 6], 1).id);
+      doc.bonds.get(bs[5])!.display = 'bold';
+      doc.addBond(r[0], doc.addAtom(30, 0).id, 1);
+      doc.addBond(r[1], doc.addAtom(20, 20, 8).id, 1);
+      return { r, bs };
+    });
+    expect(possibleStereocentres(doc, doc.atoms.keys()).has(r[0])).toBe(true);
+    // kept bold, the mirror image would invert C2: it must be turned over
+    expect(mirrorRule(doc)(doc.bonds.get(bs[5])!)).toBe('hash');
   });
 });

@@ -11,7 +11,7 @@ import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { v2000Lines } from './engine-guard';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
-import { labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
+import { atomLabelGraph, labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
 import { doubleBondGap, wedgeWidth } from '../style';
 import { NumberPlace, numberSlots, numberBox, numberSize, isMapNumber, mapBox, mapPad } from '../render/atom-marks';
 
@@ -49,7 +49,8 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * system, so the two make cis and trans (IUPAC 2013 recommendations, P-93.5.1). Groups are told
  * apart by refining each atom's element, label, charge, isotope, bonds and hydrogens by its
  * neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107), so a methyl, the two branches of an
- * adamantane bridgehead or quinuclidine's three arms count as alike. Labelled atoms (abbreviations)
+ * adamantane bridgehead or quinuclidine's three arms count as alike. An atom labelled as one atom
+ * with its hydrogens (CH, N+) is read as that atom, as the molfile writer exports it; abbreviations
  * are never centres.
  */
 export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<number> {
@@ -64,13 +65,20 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
       if (j !== undefined) nb[i].push([j, b.order]);
     }
   });
-  const hs = ids.map((id) => {
+  // Each atom as the engine reads it: a label that is one atom with its hydrogens (CH, C, N+, SiH)
+  // is that atom, as the writer exports it; any other label (an abbreviation) is never a centre.
+  const read = ids.map((id, i) => {
     const a = doc.atoms.get(id)!;
     // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H)
-    return a.label ? -1 : implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0);
+    if (!a.label) return { z: a.z, charge: a.charge ?? 0, hs: implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0), label: '' };
+    const g = atomLabelGraph(a, nb[i].length);
+    const head = g?.atoms.length === 1 ? g.atoms[0] : undefined;
+    if (!head || head.dummy) return { z: a.z, charge: a.charge ?? 0, hs: -1, label: a.label };
+    return { z: head.z, charge: (head.charge ?? 0) + (a.charge ?? 0), hs: head.hCount ?? 0, label: '' };
   });
+  const hs = read.map((r) => r.hs);
   const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-  let cls = relabel(ids.map((id, i) => { const a = doc.atoms.get(id)!; return `${a.z}|${a.label ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${nb[i].length}|${hs[i]}`; }));
+  let cls = relabel(ids.map((id, i) => { const a = doc.atoms.get(id)!, r = read[i]; return `${r.z}|${r.label}|${r.charge}|${a.isotope ?? 0}|${nb[i].length}|${hs[i]}`; }));
   for (;;) {
     const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
     if (new Set(next).size === new Set(cls).size) break;
@@ -110,11 +118,11 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   // (its lone pair the fourth group), four (P⁺), or four with one =O or =S; sulfur or selenium with
   // three, one of them =O (a sulfoxide), or all single as S⁺ (a sulfonium).
   const tetrahedral = (i: number): boolean => {
-    const a = doc.atoms.get(ids[i])!;
-    const n = nb[i].length, ch = a.charge ?? 0;
+    const a = read[i];
+    const n = nb[i].length, ch = a.charge;
     const doubles = nb[i].filter(([, o]) => o !== 1);
-    const doubleTo = (zs: number[]) => doubles.length === 1 && doubles[0][1] === 2 && zs.includes(doc.atoms.get(ids[doubles[0][0]])!.z);
-    if (a.label || hs[i] < 0) return false;
+    const doubleTo = (zs: number[]) => doubles.length === 1 && doubles[0][1] === 2 && zs.includes(read[doubles[0][0]].z);
+    if (hs[i] < 0) return false;
     switch (a.z) {
       case 6: case 14: case 32: return ch === 0 && hs[i] <= 1 && n + hs[i] === 4 && !doubles.length;
       case 7: return ch === 1 && hs[i] === 0 && n === 4 && !doubles.length;
