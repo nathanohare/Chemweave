@@ -2557,8 +2557,9 @@ function fieldStart(rPr: string, instr: string, data?: string): string {
   const pr = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
   const begin = data ? `<w:fldChar w:fldCharType="begin"><w:fldData xml:space="preserve">${data}</w:fldData></w:fldChar>` : '<w:fldChar w:fldCharType="begin"/>';
   const inner = data ? `<w:r>${pr}${begin}</w:r><w:r>${pr}<w:instrText xml:space="preserve"> ADDIN EN.CITE.DATA </w:instrText></w:r><w:r>${pr}<w:fldChar w:fldCharType="end"/></w:r>` : '';
-  // a long instruction (a reference manager's) in pieces, as Word splits one (never inside an escape)
-  const pieces = instr.match(/(?:&[a-z#0-9]+;|[^&]){1,255}/gi) ?? [instr];
+  // a long instruction (a reference manager's) in pieces, as Word splits one (never inside an
+  // escape, nor inside a letter written as two UTF-16 units: the pattern counts code points)
+  const pieces = instr.match(/(?:&[a-z#0-9]+;|[^&]){1,255}/giu) ?? [instr];
   const text = pieces.map((p) => `<w:r>${pr}<w:instrText xml:space="preserve">${p}</w:instrText></w:r>`).join('');
   return `<w:r>${pr}${begin}</w:r>${text}${inner}<w:r>${pr}<w:fldChar w:fldCharType="separate"/></w:r>`;
 }

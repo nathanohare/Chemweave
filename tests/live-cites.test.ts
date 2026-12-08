@@ -166,6 +166,21 @@ describe('writing citations back for the reference manager', () => {
     expect(instr).toContain('Fulmer & Miller <i>Organometallics</i>');
   });
 
+  it('splits a long field code into pieces between letters, never inside one written as two UTF-16 units', async () => {
+    // a code past Word's 255 a piece, with letters outside the Basic Multilingual Plane (two units
+    // each) where a piece ends: once after an even count of units, once after an odd one
+    for (const pad of ['', 'a']) {
+      const bib = ` ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[["http://zotero.org/users/1/items/ABCD1234","${pad}${'\u{1D49C}'.repeat(300)}"]]} CSL_BIBLIOGRAPHY `;
+      const { doc } = await readDocx(zoteroDoc(bib));
+      const body = parts(await writeDocx(doc, deps))['word/document.xml'];
+      const x = new DOMParser().parseFromString(body, 'application/xml');
+      const pieces = Array.from(x.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'instrText')).map((e) => e.textContent ?? '');
+      expect(pieces.length).toBeGreaterThan(2);
+      expect(pieces.join('')).toContain(`${pad}${'\u{1D49C}'.repeat(300)}"]]}`);
+      expect(pieces.join('')).not.toContain('\uFFFD');
+    }
+  });
+
   it('puts changes made here over Zotero\'s item, and writes new references as embedded items', () => {
     const r = refFromCsl(FULMER, 'r-1');
     r.live = { app: 'zotero', id: '1234', item: FULMER };
