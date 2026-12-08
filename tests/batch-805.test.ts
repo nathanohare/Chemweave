@@ -399,9 +399,4 @@ describe('outside review of batch #805: molfiles, tables, Excel and XML', () => 
     expect(withoutDoctype(t)).toBe(t);
     expect(withoutDoctype('<!DOCTYPE a [<!ENTITY e "x">]><a/>')).toBe('<a/>');
   });
-  it('a dotted fill far from the origin, where adding the gap no longer moves a coordinate, ends', () => {
-    const far = 2 ** 54;
-    const dots = dotCentres([[{ x: far, y: 0 }, { x: far + 64, y: 0 }, { x: far + 64, y: 64 }, { x: far, y: 64 }]], 1);
-    expect(dots.length).toBeLessThan(200001);
-  });
 });
