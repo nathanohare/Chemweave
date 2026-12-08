@@ -268,4 +268,26 @@ describe('Bitmaps in RTF (\\dibitmap)', () => {
     expect([...got.subarray(0, 14)]).toEqual([0x42, 0x4d, 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0]);
     expect([...got.subarray(14)]).toEqual(dib);
   });
+
+  // a 40-byte BITMAPINFOHEADER ([MS-WMF] 2.2.2.3) for 1 × 1 pixels with `bits` a pixel and `compression` ([MS-WMF] 2.1.1.7:
+  // 4 BI_JPEG, 5 BI_PNG), then `body`
+  const le = (v: number, n: number) => Array.from({ length: n }, (_, i) => (v >>> (8 * i)) & 255);
+  const dibOf = (bits: number, compression: number, body: number[]) => [...le(40, 4), ...le(1, 4), ...le(1, 4), ...le(1, 2), ...le(bits, 2), ...le(compression, 4), ...le(body.length, 4), ...le(0, 16), ...body];
+  const rtfOf = (dib: number[]) => bytes(`{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard {\\pict\\dibitmap0\\picw1\\pich1\\picwgoal15\\pichgoal15\n${dib.map((b) => b.toString(16).padStart(2, '0')).join('')}}\\par}`);
+
+  it('opens a bitmap whose pixels are a PNG file (BI_PNG) as that PNG', () => {
+    const png = [...Uint8Array.from(atob(PNG.split(',')[1]), (c) => c.charCodeAt(0))];
+    const { doc, warnings } = readRtf(rtfOf(dibOf(0, 5, png)));
+    expect(warnings).toEqual([]);
+    const pic = Object.values(doc.objects).find((o) => o.kind === 'picture');
+    expect(pic?.kind === 'picture' && pic.src).toBe(PNG);
+  });
+
+  it('leaves out a bitmap whose JPEG pixels aren\'t a JPEG, or with 0 bits a pixel otherwise, and says so', () => {
+    for (const dib of [dibOf(0, 4, [1, 2, 3, 4]), dibOf(0, 0, [0, 0, 0, 0])]) {
+      const { doc, warnings } = readRtf(rtfOf(dib));
+      expect(Object.values(doc.objects).filter((o) => o.kind === 'picture')).toEqual([]);
+      expect(warnings).toEqual(['Pictures in RTF\'s older picture formats (metafiles, bitmaps) were left out.']);
+    }
+  });
 });
