@@ -38,7 +38,7 @@ export class SheetViews {
     if (!s || s.dashboard) return;
     const cur = s.viewOpts?.layout ?? 'normal';
     if (cur === which) return;
-    this.set(which === 'normal' ? 'Normal view' : which === 'pageLayout' ? 'Page Layout view' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
+    this.set(which === 'normal' ? 'Normal View' : which === 'pageLayout' ? 'Page Layout View' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
     if (which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes are not shown in Page Layout view; they return in Normal view.');
   }
 
@@ -76,7 +76,7 @@ export class SheetViews {
       if (!v) return;
       let to: Sheet | undefined;
       let active = new Map<Sheet, [number, number]>();
-      this.host.edit(`Show view: ${v.name}`, () => { ({ sheet: to, active } = applyView(wb, v)); });
+      this.host.edit(`Show View: ${v.name}`, () => { ({ sheet: to, active } = applyView(wb, v)); });
       w.close();
       if (to) this.view.goSheet(wb.sheets.indexOf(to));
       const a = active.get(this.view.sheet!);
@@ -89,7 +89,7 @@ export class SheetViews {
     const del = w.button('Delete', () => {
       const v = wb.customViews[list.selectedIndex];
       if (!v || !confirm(`Delete the view "${v.name}"?`)) return;
-      this.host.edit('Delete view', () => wb.setCustomViews(wb.customViews.filter((x) => x !== v)));
+      this.host.edit('Delete View', () => wb.setCustomViews(wb.customViews.filter((x) => x !== v)));
       fill();
     });
     w.button('Close', () => w.close());
@@ -117,7 +117,7 @@ export class SheetViews {
         // the active cell of the sheet showing (others keep theirs)
         active: (s) => (s === active ? [this.view.sel.active.r, this.view.sel.active.c] : undefined),
       }, was?.guid);
-      this.host.edit('Add view', () => wb.setCustomViews(was ? wb.customViews.map((x) => (x === was ? v : x)) : [...wb.customViews, v]));
+      this.host.edit('Add View', () => wb.setCustomViews(was ? wb.customViews.map((x) => (x === was ? v : x)) : [...wb.customViews, v]));
       this.host.flash(`Saved the view "${n}". View ▸ Custom Views shows it again.`);
       return undefined;
     });

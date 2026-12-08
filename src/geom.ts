@@ -63,6 +63,21 @@ export function distToSegment(p: Vec, a: Vec, b: Vec): number {
   return dist(p, { x: a.x + ab.x * t, y: a.y + ab.y * t });
 }
 
+/**
+ * A bond shorter than this part of the bond length a drawing is drawn at has its atoms (all but)
+ * on top of each other: it says nothing of the size the drawing is drawn at.
+ */
+export const TINY_BOND = 1e-3;
+
+/**
+ * The usual length among these bond lengths (the median), leaving out those of `floor` or less
+ * (bonds whose atoms are drawn on top of each other); null when none is left.
+ */
+export function typicalLength(ls: readonly number[], floor: number): number | null {
+  const kept = ls.filter((l) => l > floor).sort((a, b) => a - b);
+  return kept.length ? kept[kept.length >> 1] : null;
+}
+
 export interface Rect { x1: number; y1: number; x2: number; y2: number }
 
 export function rectContains(r: Rect, p: Vec): boolean {

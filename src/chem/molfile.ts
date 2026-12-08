@@ -14,7 +14,7 @@ import { readSpecies } from './species';
 import { chiralPrefs, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
-import { molProgramLine } from './molfile-header';
+import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
 import { labelHydrogens, labelWithoutCharge, ruleHydrogens } from './hydrogen-count';
 
 export { molProgramLine };
@@ -40,6 +40,9 @@ export interface MolExport {
   multicentreLeft?: number;
   /** Quadruple bonds written as single bonds: neither V2000 nor V3000 has a quadruple bond type. */
   quadrupleAsSingle?: number;
+  /** Ionic and partial bonds left out of a file (only with `files`), by kind: a molfile has no bond type for them. */
+  ionicLeft?: number;
+  partialLeft?: number;
 }
 
 export interface MolfileOptions {
@@ -157,12 +160,14 @@ export function needsV3000(atoms: MAtom[], bonds: MBond[]): string | null {
   return why.length ? why.join(' and ') : null;
 }
 
-/** Reasons to use V3000 for atom fields that have only three columns in V2000. */
+/** Reasons to use V3000 for atom fields that have only three columns in V2000, or coordinates wider than its ten. */
 function atomFieldsV3000(atoms: MAtom[]): string | null {
   const why: string[] = [];
   if (atoms.some((a) => (a.map ?? 0) > 999)) why.push('atom-atom map numbers over 999');
   if (atoms.some((a) => a.iso > 999)) why.push('isotope numbers over 999');
   if (atoms.some((a) => (a.rg ?? 0) > 999)) why.push('R-group numbers over 999');
+  // (V2000's coordinates have ten columns each, four decimals: fitsV2000)
+  if (atoms.some((a) => !fitsV2000(a.x) || !fitsV2000(a.y))) why.push('coordinates this far from the origin');
   return why.length ? why.join(' and ') : null;
 }
 
@@ -206,7 +211,7 @@ export function attachPoints(g: MSgroup, bonds: MBond[], byAtom = bondsByAtomInd
  * go on to the next with "-".
  */
 export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {}): string[] {
-  const n = (v: number) => (Math.abs(v) < 5e-5 ? 0 : v).toFixed(4);
+  const n = molCoord;
   // (a value with a space, quote, bracket or "=", or one ending in "-" (Cl-, AcO-), which would read
   // as going on to the next line, goes in double quotes, a quote in it doubled; review F1c-R01)
   const q = (t: string) => (/[\s"()=]|-$/.test(t) || t === '' ? `"${t.replace(/"/g, '""')}"` : t);
@@ -267,7 +272,6 @@ export function v3000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
   return [...head.map(oneLine), '  0  0  0     0  0            999 V3000', ...v3000Ctab(atoms, bonds, extra), 'M  END', ''].join('\n');
 }
 
-const f = (v: number, w: number, d = 4) => v.toFixed(d).padStart(w);
 const i3 = (v: number) => String(v).padStart(3);
 
 /**
@@ -283,7 +287,7 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
   for (const a of atoms) {
     // (after the symbol, the sixth number is the valence, 15 for none, and the tenth the atom-atom map number)
     const val = a.val === undefined ? 0 : a.val || 15;
-    lines.push(`${f(a.x, 10)}${f(a.y, 10)}${f(0, 10)} ${a.sym.padEnd(3)} 0  0  0  0  0${i3(val)}  0  0  0${i3(a.map ?? 0)}  0  0`);
+    lines.push(`${molCoord(a.x).padStart(10)}${molCoord(a.y).padStart(10)}${molCoord(0).padStart(10)} ${a.sym.padEnd(3)} 0  0  0  0  0${i3(val)}  0  0  0${i3(a.map ?? 0)}  0  0`);
   }
   for (const b of bonds) lines.push(`${i3(b.a + 1)}${i3(b.b + 1)}${i3(b.order)}${i3(b.stereo)}`);
   // (an alias on its own line that would read as a line of the file, $$$$ ending an SD record or
@@ -782,7 +786,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // (BIOVIA CTfile Formats, V3000 bond block: ENDPTS= with ATTACH=ALL or ANY), so ferrocene stays
   // one structure in the file. The chemistry engine leaves them out, as before.
   const star = new Map<number, number>();
-  let multicentreLeft = 0, quadruple = 0;
+  let multicentreLeft = 0, quadruple = 0, ionicLeft = 0, partialLeft = 0;
   if (files) for (const cid of [...centres].sort((p, r) => p - r)) {
     const c = doc.atoms.get(cid);
     if (!c?.multi || c.multi.length < 2 || !c.multi.every((m) => attach.has(m))) continue;
@@ -816,6 +820,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // hydrogen bond (a1 the H) as one, both V3000 types (BIOVIA CTfile: bond types 9 and 10).
       if (outsideValence(b)) {
         if (files && (b.display === 'dative' || b.display === 'hydrogen')) bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 });
+        // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say so)
+        else if (files && b.display === 'ionic') ionicLeft++;
+        else if (files) partialLeft++;
         continue;
       }
       if (dative.has(b.id)) {
@@ -983,7 +990,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   }
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
   const extra = files ? { sgroups, chiral } : {};
-  const out = { map, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}) };
+  const out = { map, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }

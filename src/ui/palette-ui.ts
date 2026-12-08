@@ -250,6 +250,8 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
       x.className = 'palette-x';
       x.textContent = '×';
       x.title = `Remove ${c.toUpperCase()}`;
+      // (named for a screen reader: '×' alone says nothing)
+      x.setAttribute('aria-label', x.title);
       x.addEventListener('click', () => {
         const cur = palettes[i] ?? p;
         const next = palettes.slice();

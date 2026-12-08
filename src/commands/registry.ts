@@ -57,7 +57,7 @@ export const INSERT_MENU: MenuEntry[] = [
     { id: 'keyframe-zone', label: 'Zone Color…', modes: 'slides', className: 'keyframes-only', title: 'Add a soft background tint around the selected keyframe to color-code part of the route' },
     { id: 'canvas-heading', label: 'Canvas Heading', modes: 'slides', className: 'keyframes-only', title: 'A large, faint label marking a part of the route, such as Fragment A or Endgame' },
     { id: 'keyframe-spotlight', label: 'Spotlight Selection', modes: 'slides', className: 'keyframes-only', title: 'In the show, keep the selection bright and dim the rest of the keyframe (with nothing selected, removes the spotlight)' },
-    { id: 'keyframe-detour', label: 'Mark as Detour', modes: 'slides', className: 'keyframes-only', title: 'Make the selected keyframe a detour (a side reaction or failed attempt): the show then returns to the main route. Click again to undo' },
+    { id: 'keyframe-detour', label: 'Mark as Detour', modes: 'slides', className: 'keyframes-only', title: 'Make the selected keyframe a detour (a side reaction or failed attempt): the show then returns to the main route. Choose it again (Restore to Route) to put the keyframe back on the main route' },
     '-',
     { id: 'canvas-show-options', label: 'Canvas Show Options…', modes: 'slides', className: 'keyframes-only', title: 'In the show: dim what is outside the keyframe, a mini-map of the whole canvas, compound numbers that fly back to where the compound was made' },
   ] },

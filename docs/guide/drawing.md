@@ -908,7 +908,7 @@ Every color button opens a palette: Automatic, the standard colors, the colors a
 Five more toolboxes stay hidden until you open them, and come out on their own while their kind of object is selected (and go away again after). One you open yourself stays open, and one you close stays closed until you select something else.
 
 - **Toolbox: Smart Schemes**: make, convert, ungroup and lay out (including Clean Up Cycle) Smart Schemes, with the stoichiometry table, Check Balance, Map Atoms and Animate.
-- **Toolbox: Diagrams**: energy, MO and torsional energy diagrams, orbitals, transition state brackets, and Newman projections. (Other diagrams are under **Insert ▸ Diagram** on the ribbon.)
+- **Toolbox: Diagrams**: energy and MO diagrams, torsional energy charts, orbitals, transition state brackets, and Newman projections. (Other diagrams are under **Insert ▸ Diagram** on the ribbon.)
 - **Toolbox: Tables and Charts**: tables, R-group and stoichiometry tables, charts, TLC plates and gels.
 - **Toolbox: Biopolymers**: Structure from Sequence and the amino acid, sugar and nucleic acid templates. (It has no object of its own, so it only opens from the menu.)
 - **Toolbox: Perspective and 3-D**: 3-D models, 3-D Rotation, Flatten, depth shading, chairs and ring flips, crystal structures, and the perspective, conformer and projection templates. It comes out for atoms with 3-D positions.

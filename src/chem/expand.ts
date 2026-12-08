@@ -6,7 +6,7 @@
 import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
@@ -113,6 +113,9 @@ export function labelSmiles(a: Atom, ext: number): string | null {
   return g && g.atoms.length && !g.atoms.some((x) => x.dummy) ? miniSmiles(g) : null;
 }
 
+/** The elements whose atoms inside a label get the hydrogens their valence asks for (miniSmiles): B, C, N, O, F, Si, P, S, Cl, Br, I. */
+const FILLED = new Set([5, 6, 7, 8, 9, 14, 15, 16, 17, 35, 53]);
+
 /**
  * SMILES for a label's atoms, from its first atom. A label in more than one piece (a salt written
  * as one label, KOtBu or LiAlH4: the metal cation and the anion) has each piece, joined by dots.
@@ -129,7 +132,19 @@ export function miniSmiles(g: MiniGraph): string {
     const sym = SYMBOLS[x.z] ?? '*';
     const s = x.aromatic ? sym.toLowerCase() : sym;
     if (x.hCount === undefined && !x.charge && !x.iso && /^(B|C|N|O|P|S|F|Cl|Br|I|b|c|n|o|p|s)$/.test(s)) return s;
-    const h = x.hCount ? (x.hCount > 1 ? `H${x.hCount}` : 'H') : '';
+    // (a bracket atom has the hydrogens it is given and no others, so an atom inside the label that it gives
+    // none of, a charged N bonded three times (CH2NMe2+) or a Si bonded three times (CH2SiMe2), gets the ones its
+    // valence asks for, as an unbracketed C, N or O gets from SMILES. Only where that reading is safe: an atom of
+    // the usual organic elements and Si (B, C, N, O, P, S, Si, halogens) with two or more bonds in the label, not a
+    // charged carbon (C+ and C- are written as the cation or anion they are), not bonded to a metal (whose bond may
+    // be ionic), and not aromatic (its hydrogens depend on its ring). The first atom of each piece is left as
+    // written: its free valence is where it joins the drawing (NMe2+ on one bond stays [N+](C)C), the maintainer
+    // can choose otherwise. Heavier atoms (Ge, Sn, Se, Te...) and a chain's last atom (CH2N+) keep the text's count.)
+    const nb = nbrs[i];
+    const hs = x.hCount ?? (!roots.includes(i) && FILLED.has(x.z) && !(x.z === 6 && x.charge) && !x.aromatic && nb.length >= 2
+      && !nb.some((n) => n.order === 1.5 || isMetal(g.atoms[n.to].z))
+      ? implicitHydrogens(x.z, nb.reduce((t, n) => t + n.order, 0), x.charge ?? 0) : 0);
+    const h = hs ? (hs > 1 ? `H${hs}` : 'H') : '';
     const c = x.charge ? (x.charge > 0 ? '+' : '-') + (Math.abs(x.charge) > 1 ? Math.abs(x.charge) : '') : '';
     return `[${x.iso || ''}${s}${h}${c}]`;
   };
@@ -226,21 +241,28 @@ function readMolblock(mb: string): RawMol {
   // (only the atom and bond lines the file has, however many its counts line claims)
   const table = v2000Lines(lines) ?? { atoms: [], bonds: [] };
   const atoms: RawMol['atoms'] = [];
+  const massDiff: RawMol['atoms'] = [];
   for (const l of table.atoms) {
     const sym = l.slice(31, 34).trim();
     // (D and T, which some molfiles write for deuterium and tritium, are hydrogen with a mass)
     // vvv, the valence the engine states (its hydrogens included; 15 is none): BIOVIA CTfile Formats
     const vvv = parseInt(l.slice(48, 51), 10);
-    atoms.push({ x: parseFloat(l.slice(0, 10)), y: -parseFloat(l.slice(10, 20)), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: 0, ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : {}), ...(vvv > 0 && vvv < 15 ? { val: vvv } : {}) });
+    // (and the atom line's mass difference, read as the file reader reads it: v2000LineMass)
+    const dm = v2000LineMass(l);
+    const a = { x: parseFloat(l.slice(0, 10)), y: -parseFloat(l.slice(10, 20)), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: 0, ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : dm ? { iso: dm } : {}), ...(vvv > 0 && vvv < 15 ? { val: vvv } : {}) };
+    atoms.push(a);
+    if (dm) massDiff.push(a);
   }
   const bonds: RawMol['bonds'] = [];
   for (const l of table.bonds) {
     bonds.push([parseInt(l.slice(0, 3), 10) - 1, parseInt(l.slice(3, 6), 10) - 1, parseInt(l.slice(6, 9), 10)]);
   }
-  // charges and isotopes (CTfile format: M  CHG and M  ISO, each a count then atom–value pairs)
+  // charges and isotopes (CTfile format: M  CHG and M  ISO, each a count then atom–value pairs; the first M  ISO line drops
+  // the atom block's mass differences, as the file reader does)
   for (const l of lines) {
     const chg = l.startsWith('M  CHG'), iso = l.startsWith('M  ISO');
     if (!chg && !iso) continue;
+    if (iso) for (const a of massDiff.splice(0)) delete a.iso;
     const n = parseInt(l.slice(6, 9), 10);
     for (let k = 0; k < n; k++) {
       const at = atoms[parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1];

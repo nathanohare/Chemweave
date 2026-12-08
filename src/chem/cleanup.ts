@@ -1226,7 +1226,7 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
     const d = dist(p, q);
     if (d < near && !g.nbr[ids[i]].includes(ids[j])) found.push({ i, j, add: near - d, pair: [ids[i], ids[j]] });
   };
-  if (!indexable) for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) tryAtoms(i, j);
+  if (!indexable) for (let i = 0; i < ids.length; i++) { const p = pos.get(ids[i])!; for (let j = i + 1; j < ids.length; j++) tryAtoms(i, j, p); }
   else ids.forEach((id, i) => {
     const [x, y] = cellOf(pos.get(id)!);
     const k = x + ',' + y;

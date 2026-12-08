@@ -9,6 +9,7 @@ import { Doc, type Atom, type Bond, type Contents } from './model';
 import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
+import { TINY_BOND, typicalLength } from './geom';
 
 export interface StylePreset {
   style: DocStyle;
@@ -192,10 +193,11 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
         const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
         lengths.push(Math.hypot(p.x - q.x, p.y - q.y));
       }
-      if (lengths.length) {
-        lengths.sort((x, y) => x - y);
-        const f = next.bondLength / lengths[lengths.length >> 1];
-        if (Math.abs(f - 1) > 1e-3) {
+      // (a bond between atoms drawn on top of each other, or all but, has no length to go by)
+      const typical = typicalLength(lengths, TINY_BOND * old.bondLength);
+      if (typical) {
+        const f = next.bondLength / typical;
+        if (Number.isFinite(f) && f > 0 && Math.abs(f - 1) > 1e-3) {
           let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
           for (const id of ids) { const a = doc.atoms.get(id)!; x1 = Math.min(x1, a.x); y1 = Math.min(y1, a.y); x2 = Math.max(x2, a.x); y2 = Math.max(y2, a.y); }
           const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
