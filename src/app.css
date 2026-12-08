@@ -4374,7 +4374,6 @@ dialog.plate-dialog { width: min(96vw, 560px); max-height: 92vh; }
 .plate-seg button:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
 .plate-seg button:last-child { border-radius: 0 3px 3px 0; }
 .plate-seg button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); position: relative; z-index: 1; }
-.plate-seg.dsplit-spin button[aria-checked='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; position: relative; z-index: 1; }
 .plate-swatches { display: flex; gap: 3px; }
 .plate-swatches button { width: 16px; height: 16px; padding: 0; border: 1px solid var(--line); border-radius: 2px; }
 .plate-swatches button.stain { background: linear-gradient(135deg, #fff 45%, #c33 45%, #c33 55%, #fff 55%); }
@@ -6784,6 +6783,8 @@ dialog.plate-dialog.dlg-hero { width: min(620px, calc(100vw - 24px)); }
 .dlg-hero .dlg-periph-bar :is(input:not([type='checkbox']):not([type='range']):not([type='color']), select, button) { min-height: 0; height: 22px; padding: 1px 5px; box-sizing: border-box; font: inherit; font-size: var(--fs-xs); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-control); transition: border-color var(--m-short), background-color var(--m-short), color var(--m-short); }
 .dlg-hero .dlg-periph-bar button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .dlg-hero .dlg-periph-bar button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+/* d-Orbital Splitting: the chosen spin, scoped here so it wins over the bar's plain buttons and their hover */
+.dlg-hero .dlg-periph-bar .plate-seg.dsplit-spin button[aria-checked='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; position: relative; z-index: 1; }
 .dlg-hero .dlg-periph-bar input[name='w'], .dlg-hero .dlg-periph-bar input[name='h'] { width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
 .dlg-hero .dlg-periph-bar select[name='size-unit'] { width: auto; padding: 1px 3px; }
 .dlg-hero .dlg-periph-bar input[name='ion'] { width: 68px; }
@@ -6829,6 +6830,7 @@ dialog.plate-dialog.dlg-hero { width: min(620px, calc(100vw - 24px)); }
 .dlg-hero .dlg-periph-opts > label:hover { border-color: var(--accent); }
 .dlg-hero .dlg-periph-opts > label:has(input[type='checkbox']:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .mo-dialog .dsplit-hero-body ~ .dlg-periph-opts > label { padding: 2px 0; border: 0; border-radius: 0; background: transparent; }
+.mo-dialog .dsplit-hero-body ~ .dlg-periph-opts > label:has(input[type='checkbox']:checked) { background: transparent; }
 .dlg-hero .dlg-periph-opts > label:has(input:disabled) { opacity: 0.55; cursor: default; }
 .dlg-hero .dlg-periph-opts select { min-height: 0; height: 20px; padding: 0 4px; font: inherit; font-size: var(--fs-xs); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); }
 .dlg-hero .dlg-periph-opts > details { font-size: var(--fs-xs); }
@@ -6883,10 +6885,12 @@ dialog.energy-dialog.dlg-hero.energy-studio { width: min(820px, calc(100vw - 24p
 .energy-studio .energy-canvas-wrap.is-span-mode .energy-level-handle { cursor: crosshair; }
 .energy-studio .energy-sel-pill { fill: transparent; stroke: transparent; stroke-width: 1.4; transition: fill var(--m-short), stroke var(--m-short); }
 .energy-studio .energy-level-handle:hover .energy-sel-pill,
+.energy-studio .energy-level-handle.is-selected .energy-sel-pill,
 .energy-studio .energy-level-handle:focus-visible .energy-sel-pill { fill: color-mix(in srgb, var(--path-col, #0f766e) 12%, transparent); stroke: var(--path-col, #0f766e); }
 .energy-studio .energy-level-handle.is-span-start .energy-sel-pill { fill: rgba(245, 158, 11, 0.2); stroke: #d97706; }
 .energy-studio .energy-drag-dot { fill: var(--path-col, #172026); stroke: #ffffff; stroke-width: 1.4; opacity: 0; transition: opacity var(--m-short); }
 .energy-studio .energy-level-handle:hover .energy-drag-dot,
+.energy-studio .energy-level-handle.is-selected .energy-drag-dot,
 .energy-studio .energy-level-handle:focus-visible .energy-drag-dot { opacity: 1; }
 .energy-studio .energy-gap-node { cursor: pointer; opacity: 0.72; transition: opacity var(--m-short); outline: none; }
 .energy-studio .energy-gap-node:hover,
@@ -6930,7 +6934,7 @@ dialog.energy-dialog.dlg-hero.energy-studio { width: min(820px, calc(100vw - 24p
 .energy-studio .energy-table-drawer .energy-table-wrap { max-height: 185px; overflow: auto; }
 
 /* 2. SmartArt Diagram Studio & DiagramPane Quick Actions */
-dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 24px)); }
+dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 24px)); max-width: min(920px, calc(100vw - 24px)); }
 .diagram-studio .dg-cats { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .diagram-studio .dg-cat-pill { height: 22px !important; padding: 0 8px !important; border-radius: 999px !important; cursor: pointer; }
 .diagram-studio .dg-cat-pill.on,

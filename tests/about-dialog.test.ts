@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { aboutBody } from '../src/ui/about';
+import { ask } from '../src/ui/ask';
+
+// jsdom has no showModal
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
 
 describe('About Chemweave', () => {
   it('keeps the notices in sections and opens references through the host', () => {
@@ -17,5 +22,14 @@ describe('About Chemweave', () => {
     const source = [...body.querySelectorAll('a')].find((a) => a.textContent === 'source on GitHub')!;
     source.click();
     expect(open).toHaveBeenCalledWith(source.href);
+  });
+
+  it('opens with Close focused, so Enter closes the window rather than opening a link', async () => {
+    const shown = ask('About Chemweave', [], { ok: 'Close', noCancel: true, body: aboutBody('web', vi.fn()) });
+    const d = document.querySelector('dialog.ask:last-of-type')!;
+    const close = [...d.querySelectorAll('button')].find((b) => b.textContent === 'Close')!;
+    expect(document.activeElement).toBe(close);
+    d.querySelector('form')!.requestSubmit();
+    expect(await shown).toEqual({});
   });
 });

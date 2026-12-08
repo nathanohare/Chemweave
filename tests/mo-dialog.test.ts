@@ -3,6 +3,8 @@
 // Setup and Edit dialogs for MO and d-orbital splitting diagrams (src/ui/mo-dialog.ts), plus
 // medium insert sizes in src/design/plates.ts. Expected chemistry values are cited from Miessler,
 // Fischer and Tarr, Inorganic Chemistry, 5th ed. (Pearson, 2014), chapters 5 and 10 ("MFT").
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { askDSplit, askMo, MO_DIATOMIC_PRESETS } from '../src/ui/mo-dialog';
 import { setSizeUnit } from '../src/ui/size-units';
@@ -239,5 +241,19 @@ describe('askMo dialog', () => {
     expect(moCounts(out!.mo!.levels)).toMatchObject({ moElectrons: 10, bondOrder: 3, unpaired: 0 });
     expect([out!.w, out!.h]).toEqual([288, 216]);
     setSizeUnit('in');
+  });
+});
+
+// The window's look, checked in the style sheet's text (jsdom does not work out which rule wins).
+describe('d-Orbital Splitting window styles', () => {
+  const css = readFileSync(resolve('src/app.css'), 'utf8');
+  it('shows the chosen spin in the accent color, after the plain button and hover rules of the bar', () => {
+    const chosen = css.indexOf(".dlg-hero .dlg-periph-bar .plate-seg.dsplit-spin button[aria-checked='true'] { background: var(--accent);");
+    expect(chosen).toBeGreaterThan(-1);
+    expect(chosen).toBeGreaterThan(css.indexOf('.dlg-hero .dlg-periph-bar :is(input:not('));
+    expect(chosen).toBeGreaterThan(css.indexOf('.dlg-hero .dlg-periph-bar button:hover:not(:disabled)'));
+  });
+  it('keeps checked options as flat as unchecked ones (no pill background)', () => {
+    expect(css).toContain(".mo-dialog .dsplit-hero-body ~ .dlg-periph-opts > label:has(input[type='checkbox']:checked) { background: transparent; }");
   });
 });
