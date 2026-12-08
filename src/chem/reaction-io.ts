@@ -257,9 +257,13 @@ export function reactionSmiles(parts: ReactionParts<string>, shared = false): st
 export const isRxn = (text: string): boolean => text.trimStart().startsWith('$RXN');
 
 const i3 = (n: number) => String(n).padStart(3, ' ');
+/** The most molecules the counts line of a V2000 RXN file can give for one part of a reaction. */
+const MAX_RXN_COUNT = 999;
 
 /** An RXN file (V2000) from molfiles; agents are counted on the counts line as many programs do. */
 export function rxnBlock(parts: ReactionParts<string>, name = ''): string {
+  // (the counts line has three columns for each number: a larger count would write over its neighbor and read back as another reaction)
+  if (Math.max(parts.reactants.length, parts.products.length, parts.agents.length) > MAX_RXN_COUNT) throw new Error(`An RXN file holds at most ${MAX_RXN_COUNT} molecules in each part of a reaction.`);
   const counts = `${i3(parts.reactants.length)}${i3(parts.products.length)}${parts.agents.length ? i3(parts.agents.length) : ''}`;
   const mol = (m: string) => `$MOL\n${m.endsWith('\n') ? m : m + '\n'}`;
   // (line 3: six columns of initials, then the program name in nine; BIOVIA CTfile Formats, RXN header)

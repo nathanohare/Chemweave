@@ -430,13 +430,13 @@ describe('molfile notes ▸ every path that gives molfile text', () => {
   it('Batch Convert says in its message, as sentences, what its molfiles left out and the labels kept as text, counting structures', async () => {
     const { batchSummary } = await later('io/batch-convert');
     const mols: unknown[] = [];
-    await writeBatchItem({ name: 'm', doc: quad() }, 'mol', 300, false, undefined, mols as never);
-    await writeBatchItem({ name: 'm2', doc: quad() }, 'mol', 300, false, undefined, mols as never);
-    await writeBatchItem({ name: 's', doc: salt() }, 'mol', 300, false, undefined, mols as never);
-    await writeBatchItem({ name: 'p', doc: partial() }, 'mol', 300, false, undefined, mols as never);
-    await writeBatchItem({ name: 'l', doc: labelled() }, 'mol', 300, false, undefined, mols as never);
+    await writeBatchItem({ name: 'm', doc: quad() }, 'mol', 300, false, undefined, undefined, mols as never);
+    await writeBatchItem({ name: 'm2', doc: quad() }, 'mol', 300, false, undefined, undefined, mols as never);
+    await writeBatchItem({ name: 's', doc: salt() }, 'mol', 300, false, undefined, undefined, mols as never);
+    await writeBatchItem({ name: 'p', doc: partial() }, 'mol', 300, false, undefined, undefined, mols as never);
+    await writeBatchItem({ name: 'l', doc: labelled() }, 'mol', 300, false, undefined, undefined, mols as never);
     expect(mols).toHaveLength(5);
-    const { text, notes } = batchSummary({ done: 5, where: 'converted.zip', format: 'mol', failed: 1, empty: 0, flatFailed: 0, missedPictures: 0, mols, query: {} });
+    const { text, notes } = batchSummary({ done: 5, where: 'converted.zip', format: 'mol', failed: 1, empty: 0, flatFailed: 0, missedPictures: 0, leftOut: 0, changed: new Map(), mols, query: {} });
     expect(notes).toBe(true);
     expect(text).toMatch(/^Converted 5 structures into converted\.zip \(1 could not be read\)\. /);
     expect(text).toContain('Quadruple bonds were written as single bonds in 2 structures, since molfiles have no quadruple bond.');

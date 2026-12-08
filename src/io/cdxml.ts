@@ -31,7 +31,7 @@ import { DEG } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
-import { kids, descendants, withoutDoctype } from './xml';
+import { kids, descendants, withoutDoctype, nestingDepth, MAX_NESTING, MAX_OBJECT_ID } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
@@ -157,6 +157,11 @@ export class DamagedCdxml extends Error {
   }
 }
 
+/** The most an object's id in a CDXML file may be: ids are 32-bit whole numbers (CDX gives each object a UINT32), as MAX_OBJECT_ID. */
+const MAX_FILE_ID = MAX_OBJECT_ID;
+/** Whether a file's id is one that can be kept as it is: a whole number from 1 to MAX_FILE_ID. A larger or non-finite one would stall the numbers new objects take (nextId past 2^53 stops counting). */
+const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && v <= MAX_FILE_ID;
+
 /**
  * A damaged file's start that can be read: the text up to a whole tag (the first thing that is not
  * XML, or a closing tag that doesn't match, ends it), with the elements still open closed. It is
@@ -251,6 +256,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const t1 = performance.now();
   const root = xml.documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('This does not look like a CDXML file.');
+  // (the drawing is read by walks that call themselves once per level: a file nested thousands deep is refused, not read until the stack overflows)
+  if (nestingDepth(root) > MAX_NESTING) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
   decodeTags(root);
   hoistOwnTags(root);
   const doc = new Doc();
@@ -262,7 +269,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const el = all[i];
     ordOf.set(el, i);
     const v = Number(el.getAttribute('id'));
-    if (v > maxId) maxId = v;
+    if (isFileId(v) && v > maxId) maxId = v;
   }
   const ord = new Map<string, number>();
   /** A structure in a table cell is read from a copy: each copied element's original, and what each read from one became. */
@@ -446,7 +453,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const usedIds = new Set<number>();
   const idFor = (el: Element): number => {
     const v = Number(el.getAttribute('id'));
-    if (Number.isInteger(v) && v > 0 && !usedIds.has(v)) { usedIds.add(v); return v; }
+    if (isFileId(v) && !usedIds.has(v)) { usedIds.add(v); return v; }
     const n = doc.newId();
     usedIds.add(n);
     return n;
@@ -2619,7 +2626,7 @@ export function lowerOwnTags(root: Element): void {
     const tags = STEP_TAGS.map((name) => ownTagOf(st, name)).filter((t): t is Element => !!t);
     if (!tags.length) continue;
     byId ??= idMap(root);
-    const arrow = stepArrows(st, byId).find((a) => a.nodeName === 'arrow' || (a.nodeName === 'graphic' && ok(a)));
+    const arrow = stepArrows(st, byId).find((a) => a.nodeName === 'arrow' || ((a.nodeName === 'graphic' || a.nodeName === 'curve') && ok(a)));
     if (arrow) for (const tag of tags) arrow.appendChild(tag);
   }
 }
