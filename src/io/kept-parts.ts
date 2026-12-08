@@ -310,12 +310,16 @@ export interface KeptWriteOptions {
   ownProps?: [string, string][];
   /** Custom XML parts to write in place of the kept ones (by index), such as Chem4Word's CML redrawn here. */
   replaceXml?: Map<number, string>;
+  /** Kept custom XML parts to leave out (by index), such as the CML of a Chem4Word structure deleted here: with their properties and relationships. */
+  dropXml?: Set<number>;
 }
 
 /** Write kept parts back into a package being saved. */
 export function writeKeptParts(pkg: Package, kept: KeptParts | undefined, opts: KeptWriteOptions): void {
+  let n = opts.firstItem - 1;
   kept?.xml?.forEach((x, i) => {
-    const n = opts.firstItem + i;
+    if (opts.dropXml?.has(i)) return;
+    n++;
     const path = `customXml/item${n}.xml`;
     pkg.add(path, opts.replaceXml?.get(i) ?? x.xml);
     pkg.relate(opts.main, KEPT_REL.customXml, relativeTarget(opts.main, path));

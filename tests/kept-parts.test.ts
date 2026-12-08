@@ -217,6 +217,26 @@ describe('other programs\u2019 data in Word files', () => {
     expect(back.map((o) => o.kind === 'drawing' && o.contents.bonds.map((b) => b.order))).toEqual([[1, 2, 1], [1, 2, 2]]);
   });
 
+  it('leaves out the CML of a Chem4Word structure deleted here, and keeps the rest (#759)', async () => {
+    const { doc } = await readDocx(wordFile(), readDeps);
+    // the structure deleted: its character taken out of the text (with its content control's run)
+    const id = Number(Object.entries(doc.objects).find(([, o]) => o.kind === 'drawing')![0]);
+    const at = doc.runs.findIndex((r) => r.obj === id);
+    doc.runs = doc.runs.filter((_, i) => i !== at);
+    const out = parts(await writeDocx(doc, deps, 't'));
+    const items = Object.keys(out).filter((k) => /^customXml\/item\d+\.xml$/.test(k)).sort();
+    // our own part and the document-management data, numbered without a gap, and no CML
+    expect(items).toEqual(['customXml/item1.xml', 'customXml/item2.xml']);
+    expect(out['customXml/item2.xml']).toBe(OTHER_XML);
+    expect(Object.values(out).some((x) => x.includes(GUID))).toBe(false);
+    expect(out['customXml/itemProps3.xml']).toBeUndefined();
+    expect(out['word/_rels/document.xml.rels']).not.toContain('item3.xml');
+    expect(out['[Content_Types].xml']).not.toContain('itemProps3.xml');
+    // (and while the structure is there, its CML stays)
+    const { doc: whole } = await readDocx(wordFile(), readDeps);
+    expect(parts(await writeDocx(whole, deps, 't'))['customXml/item3.xml']).toBe(CML);
+  });
+
   it('keeps content controls in table cells, text boxes and headers through a save (#758)', async () => {
     const inline = (tag: string, text: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="1"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>${text}</w:t></w:r></w:sdtContent></w:sdt>`;
     const block = (tag: string, text: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="2"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:sdtContent></w:sdt>`;

@@ -522,7 +522,7 @@ class DocxWriter {
     // (the file's own font table is written below, with the fonts embedded here added to it)
     const keptFonts = this.t.kept?.trees?.find((tr) => tr.type === DOCX_REL.fontTable && tr.from === 'main');
     const keptParts = keptFonts ? { ...this.t.kept, trees: this.t.kept!.trees!.filter((tr) => tr !== keptFonts) } : this.t.kept;
-    writeKeptParts(pkg, keptParts, { main, firstItem: 2, ownProps, replaceXml: changedCml(this.t, this.deps.warn) });
+    writeKeptParts(pkg, keptParts, { main, firstItem: 2, ownProps, replaceXml: changedCml(this.t, this.deps.warn), dropXml: orphanCml(this.t) });
     // the free fonts the document uses go inside it, so it looks the same where they aren't installed
     const embed = await facesToEmbed(pkg.xmlTexts(), this.deps.fonts);
     if (embed.length || keptFonts) {
@@ -3002,6 +3002,38 @@ function changedCml(t: DocText, warn?: (note: string) => void): Map<number, stri
     if (i === undefined || out.has(i) || sig === o.c4w.sig || sig !== keep.get(o.c4w.guid)) continue;
     out.set(i, writeCml(o.contents, o.c4w.guid, parts[i].xml, warn));
   }
+  return out;
+}
+
+/**
+ * Chem4Word's CML parts, by their place among the kept custom XML parts, that nothing in the
+ * document shows any more: no Chem4Word structure left (its last copy was deleted here) and no
+ * content control kept with its tag. Left out of the saved file, so a deleted structure's
+ * chemistry doesn't stay in it (#759). Other custom XML is always kept.
+ */
+function orphanCml(t: DocText): Set<number> {
+  const out = new Set<number>();
+  const parts = t.kept?.xml ?? [];
+  if (!parts.length) return out;
+  const shown = new Set<string>();
+  for (const o of Object.values(t.objects)) if (o?.kind === 'drawing' && o.c4w) shown.add(o.c4w.guid);
+  // (content controls still round text anywhere: the text, its tables' cells, text boxes, notes, headers and footers)
+  const used = new Set<string>();
+  const add = (runs: TextRun[] = [], paras: (ParaStyle | undefined)[] = []) => {
+    for (const r of runs) if (r.cc) used.add(r.cc);
+    for (const p of paras) if (p?.cc) used.add(p.cc);
+  };
+  add(t.runs, t.paras);
+  for (const o of Object.values(t.objects)) {
+    if (o?.kind === 'table') for (const row of o.table.rows) for (const c of row) add(c.runs, c.paras);
+    else if (o?.kind === 'textbox' || o?.kind === 'note') add(o.runs, o.paras);
+  }
+  for (const hf of [t.hf, ...t.paras.map((p) => p?.section?.hf)]) for (const b of Object.values(hf?.bodies ?? {})) if (b) add(b.runs, b.paras);
+  for (const id of used) {
+    const tag = /<w:tag w:val="([^"]*)"/.exec(t.controls?.[id]?.head ?? '')?.[1];
+    if (tag) shown.add(tag);
+  }
+  parts.forEach((x, i) => { const g = cmlGuid(x.xml); if (g && !shown.has(g)) out.add(i); });
   return out;
 }
 
