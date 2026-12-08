@@ -179,3 +179,19 @@ describe('a pairing read from a .mapping.json file', () => {
     expect(step.error).toBeUndefined();
   }));
 });
+
+// ---------------------------------------------------------------- Project Settings ▸ NMR Impurities
+
+describe('the × buttons that delete a row of NMR Impurities in Project Settings', () => {
+  it('count as a change, so a click outside the window asks before discarding, and are named for a screen reader', async () => {
+    const { siSettingsWindow } = await import('../src/ui/si-settings');
+    const { changingButton } = await import('../src/ui/outside-click');
+    const host = { save: async () => {}, chooseDrawingStyle: async () => null, dictionaryChanged: () => {} };
+    siSettingsWindow({ settings: {}, readOnly: false } as never, host, 'impurities');
+    await tick(10);
+    const del = [...document.querySelectorAll<HTMLButtonElement>('.si-imp-del')];
+    expect(del.length).toBeGreaterThan(0);
+    expect(del.every((b) => b.getAttribute('aria-label') === 'Remove this row')).toBe(true);
+    expect(del.every(changingButton)).toBe(true);
+  });
+});
