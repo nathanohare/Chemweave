@@ -142,8 +142,9 @@ const formulaLike = (k: string): boolean => {
   return /\d/.test(k) || rest !== k || parts.length < 5;
 };
 // (names kept whole only because D and T are not counted as elements, COD: read as D or T, they
-// are a formula, CH2COD a deuterated aldehyde. Inside a longer label such a name is the ligand only
-// in a metal's brackets or right after a metal, Rh(COD)Cl or NiCOD, as tokenize reads it)
+// are a formula, CH2COD a deuterated aldehyde. Inside a longer label such a name is split only right
+// after an organic atom, or after any other nonmetal in a label with no metal; anywhere else, Rh(COD)Cl,
+// RhCl(COD), (COD)PtCl2, NiBr2COD, M(COD), it is the ligand, as tokenize reads it)
 const DT_FORMULA = (k: string): boolean => {
   const rest = k.replace(NAMED_GROUPS, '');
   const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
@@ -255,12 +256,12 @@ export interface Token {
  * Split label text into tokens. Abbreviations win over elements, as in ChemDraw
  * (so "Ac" is acetyl and "Pr" is propyl).
  */
-/** Is the last token a metal, or a bracket opened right after one (Rh(, Ni[)? */
-function afterMetal(out: readonly Token[]): boolean {
+/** May a name such as COD (DT_FORMULA) be read as a formula here: right after C, H, O, N, S or B, or after another nonmetal in a label with no metal? */
+function splitsAsFormula(out: readonly Token[], label: string): boolean {
   const last = out[out.length - 1];
-  if (!last) return false;
-  const metal = (t: Token | undefined) => !!t && t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0);
-  return metal(last) || ((last.text === '(' || last.text === '[') && metal(out[out.length - 2]));
+  if (!last || last.kind !== 'el' || isMetal(elementNumber(last.text) ?? 0)) return false;
+  if (['C', 'H', 'O', 'N', 'S', 'B'].includes(last.text)) return true;
+  return !(label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0));
 }
 
 export function tokenize(label: string): Token[] {
@@ -277,7 +278,7 @@ export function tokenize(label: string): Token[] {
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
     const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
-      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || afterMetal(out)));
+      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, label)));
     if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;
@@ -1941,7 +1942,8 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
       // (only when that C has room for the bond: HPCH3, whose C has four already, joins by its P)
       const back = new LabelBuilder(ext);
       back.seq(rev);
-      if (back.finish() && !back.overValent().some((o) => o.atom === 0)) return rev;
+      // (a charged label, HSCH2+, keeps the C-joined reading it had)
+      if (rev.some((x) => 'tok' in x && !!x.tok.charge) || (back.finish() && !back.overValent().length)) return rev;
     }
     const fwd = new LabelBuilder(ext);
     fwd.seq(items);
