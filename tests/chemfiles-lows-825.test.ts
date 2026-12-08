@@ -138,7 +138,7 @@ describe('Disordered sites on one place in a CIF', () => {
   });
 
   it('still counts one atom once when two operations put it on one place', () => {
-    // an atom on the origin of a group with the inversion centre -x,-y,-z (P -1, number 2 of the International Tables) is its own image
+    // an atom on the origin of a group with the inversion center -x,-y,-z (P -1, number 2 of the International Tables) is its own image
     const lines = ['loop_', '_space_group_symop_operation_xyz', 'x,y,z', '-x,-y,-z'];
     const s = structureFromCif(readCif(cifOf(lines, ['C1 C 0.00 0.00 0.00 .']))[0]);
     expect(grow(s).atoms).toHaveLength(1);
