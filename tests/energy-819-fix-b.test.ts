@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// Review fixes for batch 819 (B) in the Diagram and Energy Diagram windows, and the desktop lock check. Tests marked
-// "(sibling)" fail on the code before batch 819; the others cover gaps in the batch's own fixes.
+// Review fixes for batch 819 (B) in the Diagram and Energy Diagram windows, and the desktop lock check. Some tests
+// fail on the code before batch 819 (paths it had not fixed); the others cover gaps in the batch's own fixes.
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));

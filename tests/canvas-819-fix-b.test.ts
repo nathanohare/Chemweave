@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// Review fixes for batch 819 (B). Tests marked "(sibling)" fail on the code before batch 819; the
-// others cover gaps in the batch's own fixes.
+// Review fixes for batch 819 (B). Some tests fail on the code before batch 819 (paths it had not
+// fixed); the others cover gaps in the batch's own fixes.
 import { describe, expect, it } from 'vitest';
 import type { NamerGraph } from '../src/chem/namer-graph';
 import { nmrListHtml, nmrRows } from '../src/ui/nmr-panel';
