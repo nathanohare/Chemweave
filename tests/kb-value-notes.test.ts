@@ -244,3 +244,26 @@ describe('a boiling point at a pressure the reading can\'t take (review of batch
     expect(tempCell('138 °C (at 0.05 mm Hg)', 'bp')?.value).toBeNull();
   });
 });
+
+describe('boiling point pressures (outside review of #1078)', () => {
+  it('reads mm of mercury and psia, and leaves a gauge pressure (psig) only behind the "i"', () => {
+    // (10 mmHg: estimated at 1 atm, as "at 10 mm Hg" is; 14.7 psi = 760 mmHg, NIST SP 811 appendix B.8)
+    expect(tempCell('120 °C at 10 mm of mercury', 'bp')).toMatchObject({ value: tempCell('120 °C at 10 mm Hg', 'bp')!.value, estimate: true });
+    expect(tempCell('100 °C at 14.7 psia', 'bp')?.value).toBe(100);
+    expect(tempCell('100 °C at 14.7 psig', 'bp')?.value).toBeNull();
+  });
+
+  it('gives each reading only its own pressure: a later one at a vacuum leaves an earlier one shown', () => {
+    expect(tempCell('260 °C, 186 °C at 0.05 mm Hg', 'bp')?.value).toBe(260);
+    expect(tempCell('180 C, 90 C at 0.5 mm Hg', 'bp')?.value).toBe(180);
+  });
+
+  it('reads a vacuum said before the reading', () => {
+    expect(tempCell('Sublimes in high vacuum between 140 and 170 °C', 'bp')?.value).toBeNull();
+  });
+
+  it('reads the pressure after a °C in brackets for the °F before it', () => {
+    expect(tempCell('212 °F (100 °C) at 760 mm Hg', 'bp')?.value).toBe(100);
+    expect(tempCell('212 F (100 C) at 760 mm Hg', 'bp')?.value).toBe(100);
+  });
+});
