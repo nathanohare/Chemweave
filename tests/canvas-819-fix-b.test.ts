@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+//
 // Review fixes for batch 819 (B). Tests marked "(sibling)" fail on the code before batch 819; the
 // others cover gaps in the batch's own fixes.
 import { describe, expect, it } from 'vitest';
@@ -9,6 +11,8 @@ import { snapshotOf, embedDrawingOf } from '../src/io/picture-embed';
 import { withoutHidden } from '../src/live/visible';
 import { Renderer } from '../src/render/renderer';
 import { VecPath } from '../src/render/vector';
+import { readCdxml } from '../src/io/cdxml';
+import { carbonCharge } from '../src/render/renderer';
 import { writeMolFile, writeSdfFile, writeKetFile, writeChemDoodleJson } from '../src/io/chem-formats';
 
 describe('13C NMR of carbons labeled with a mass number other than 13', () => {
@@ -172,5 +176,26 @@ describe('the note for ionic and partial bonds left out of a file', () => {
   it('Ketcher and ChemDoodle JSON files say so too', () => {
     expect(writeKetFile(draw(true, false)).notes?.join(' ')).toMatch(/ionic bonds left out/);
     expect(writeChemDoodleJson(draw(false, true)).notes?.join(' ')).toMatch(/partial bonds left out/);
+  });
+});
+
+describe('an atom or bond size of no size in a CDXML file', () => {
+  // (typed here in ChemDraw's CDXML layout; never a file ChemDraw made: CONTRIBUTING)
+  const file = (ls: string, lw: string) => '<?xml version="1.0" encoding="UTF-8" ?><CDXML LabelFont="3" LabelSize="10" LineWidth="0.6"><fonttable><font id="3" name="Arial"/></fonttable><page id="1"><fragment id="2">'
+    + `<n id="3" p="50 50" Charge="1" LabelSize="${ls}"/><n id="5" p="62 57"/><b id="6" B="3" E="5" LineWidth="${lw}"/></fragment></page></CDXML>`;
+  it('(sibling) a LabelSize or LineWidth of 0, negative or not a number is the document\'s size', () => {
+    for (const [ls, lw] of [['0', '0'], ['-10', '-0.6'], ['x', 'x']]) {
+      const d = readCdxml(file(ls, lw)).doc;
+      const a = [...d.atoms.values()].find((x) => x.charge === 1)!;
+      expect(a.s ?? 1).toBe(1);
+      expect([...d.bonds.values()][0].s ?? 1).toBe(1);
+      // (so its charge sign is drawn at a size, the right way up)
+      expect(carbonCharge(d, a).size).toBeGreaterThan(0);
+    }
+  });
+  it('a real size is still read', () => {
+    const d = readCdxml(file('20', '1.2')).doc;
+    expect([...d.atoms.values()].find((x) => x.charge === 1)!.s).toBe(2);
+    expect([...d.bonds.values()][0].s).toBe(2);
   });
 });
