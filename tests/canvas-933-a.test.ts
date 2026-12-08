@@ -18,6 +18,7 @@ import { Viewer3d, type ConformerTools } from '../src/ui/viewer3d';
 import { LayersPanel } from '../src/ui/layers-panel';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { shapeOrder } from '../src/objects';
+import { canvasWithLoupe } from '../src/ui/gap-loupe';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -284,5 +285,23 @@ describe('Layers: an energy diagram row carries its lines', () => {
     const order = shapeOrder([...doc.shapes.values()]).map((s) => s.id);
     // the rectangle is now behind the diagram and every one of its lines
     for (const l of [...lines, id]) expect(order.indexOf(l), `shape ${l}`).toBeGreaterThan(order.indexOf(rect));
+  });
+});
+
+describe('Settings preview magnifier beside a short drawing', () => {
+  it('keeps the preview its own height when the magnifier goes to the right', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let a = 0, b = 0;
+    doc.edit('Chain', () => {
+      const ids = [0, 1, 2, 3, 4, 5].map((i) => doc.addAtom(i * L * 0.87, (i % 2) * L * 0.5).id);
+      for (let i = 0; i < 5; i++) doc.addBond(ids[i], ids[i + 1], 1);
+      a = ids[0]; b = ids[1];
+    });
+    const p = (id: number) => ({ x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y });
+    // as Settings ▸ Schemes draws its preview: 350 wide and 77 high (350 × 0.22), magnifier on the right
+    const c = canvasWithLoupe(doc, 350, 77, 6, 3, { from: p(a), to: p(b), label: '1.0 pt' }, { band: 'right' });
+    expect(c.style.height).toBe('77px');
+    expect(parseFloat(c.style.width)).toBeGreaterThan(350);
   });
 });

@@ -24,6 +24,8 @@ export interface Span {
 }
 
 const TEAL = '#0e7c93';
+/** The smallest inset drawn beside a short preview (below that it goes under the drawing). */
+const MIN_R = 24;
 const dpr = () => (typeof window !== 'undefined' ? Math.min(3, window.devicePixelRatio || 1) : 1);
 
 /** Draw a source rectangle of `img` onto `ctx`, clamping to `[0, width] × [0, height]` when `sx`/`sy`/`sw`/`sh` extend outside `img`. */
@@ -53,7 +55,8 @@ export function canvasWithLoupe(doc: Doc, w: number, h: number, pad: number, max
   const frame = opts.view ?? pic?.box ?? { x1: 0, y1: 0, x2: 1, y2: 1 };
   const pw = frame.x2 - frame.x1, ph = frame.y2 - frame.y1;
   const fit = Math.min((w - 2 * pad) / pw, (h - 2 * pad) / ph, maxScale);
-  const R = 44;
+  // (beside a drawing too short for the full inset, a smaller one, so the height still stays put)
+  const R = band === 'right' && 2 * 44 + 6 > h && (h - 6) / 2 >= MIN_R ? Math.floor((h - 6) / 2) : 44;
   /** The drawing on white, with `ew` × `eh` CSS pixels more to the right and below (room for the inset). */
   const paint = (ew: number, eh: number) => {
     const canvas = document.createElement('canvas');
