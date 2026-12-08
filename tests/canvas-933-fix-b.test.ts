@@ -8,6 +8,7 @@ import { plainMeasure, schemeItems, rolesOf } from '../src/chem/reaction';
 import { stepMembers } from '../src/chem/species';
 import { planNumbers, nextNumber, pastedLabelClashes } from '../src/chem/compound-numbers';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
+import { pushEndAt } from '../src/chem/mechanism';
 
 const L = 14.4;
 
@@ -121,5 +122,41 @@ describe('Insert Catalytic Cycle round a structure selected with its caption', (
     });
     const made = buildCycle(doc, m, CYCLE_PRESETS[0].spec, { names: 'short', reagentArrows: true }, { x: 400, y: 400 }, [{ atoms }], new Set([held]));
     expect(made.captions).toContain(held);
+  });
+});
+
+describe('curved arrow ends on a long atom label', () => {
+  // (methyl ester groups written as CO2Me labels; no chemistry is read from them here)
+  it('goes to the nearer of two overlapping labelled atoms', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    let a = 0, b = 0;
+    doc.bulk(() => {
+      a = doc.addAtom(0, 0, 6, { label: 'CO2Me' }).id;
+      b = doc.addAtom(1.1 * L, 0.2 * L, 6, { label: 'CO2Me' }).id;
+    });
+    const p = { x: 0.8 * L, y: 0.1 * L };
+    // (the point is on both labels)
+    const on = (id: number) => m.atomBoxes(doc.atoms.get(id)!).some((x) => p.x >= x.x1 && p.x <= x.x2 && p.y >= x.y1 && p.y <= x.y2);
+    expect(on(a) && on(b)).toBe(true);
+    expect(pushEndAt(doc, m, p)).toEqual({ kind: 'atom', id: b });
+  });
+
+  it('goes to a bond whose middle is nearer than the labelled atom, though the point is on the label', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    let a = 0, c = 0, d = 0;
+    doc.bulk(() => {
+      a = doc.addAtom(0, 0, 6, { label: 'CO2Me' }).id;
+      c = doc.addAtom(1.2 * L, -0.6 * L, 6).id;
+      d = doc.addAtom(2.2 * L, -0.6 * L, 6).id;
+    });
+    let bond = 0;
+    doc.bulk(() => { bond = doc.addBond(c, d, 1).id; });
+    const p = { x: 1.7 * L, y: -0.31 * L };
+    expect(m.atomBoxes(doc.atoms.get(a)!).some((x) => p.x >= x.x1 && p.x <= x.x2 && p.y >= x.y1 && p.y <= x.y2)).toBe(true);
+    expect(pushEndAt(doc, m, p)).toEqual({ kind: 'bond', id: bond });
   });
 });
