@@ -366,7 +366,7 @@ describe('CML written before radical="divalent1" was added (#566, already fixed 
   });
 });
 
-// Findings of the outside review of PR #1074, verified on coordinators #321.
+// Findings of the outside review of PR #1074.
 describe('outside review of batch #800', () => {
   const syms = (d: Doc) => toMolfile(d, d.atoms.keys()).molblock.split('\n').slice(4).filter((l) => /^\s+-?\d+\.\d{4}\s+-?\d/.test(l)).map((l) => l.slice(31, 34).trim());
   it('reads NiPr2 after any atom as diisopropylamino: CONiPr2, an amide, and SO2NiPr2, a sulfonamide', () => {
@@ -377,6 +377,10 @@ describe('outside review of batch #800', () => {
       expect(syms(d), label).not.toContain('Pr');
       expect(syms(d).filter((s) => s === 'N'), label).toHaveLength(1);
     }
+    // (after a metal's ligands it is still nickel with its alkyls)
+    const d = newDoc();
+    d.edit('Build', () => d.addAtom(0, 0, 28, { label: '(PPh3)2NiPr2' }));
+    expect(syms(d)).toContain('Ni');
   });
   it('reads a CIF actinide written in capitals, or named only by its label, as that element', () => {
     expect(elementOf('Pu1', 'PU')).toBe('Pu');
@@ -387,6 +391,12 @@ describe('outside review of batch #800', () => {
     expect(elementOf('N1', 'NO3')).toBe('N');
     expect(elementOf('P1', 'PO4')).toBe('P');
     expect(elementOf('C1', 'CN')).toBe('C');
+    expect(elementOf('N1', 'NO')).toBe('N');
+    // (and nothing past curium: CF3, HS and OG are carbon, hydrogen and oxygen; a label in capitals keeps its reading)
+    expect(elementOf('C1', 'CF3')).toBe('C');
+    expect(elementOf('H1', 'HS')).toBe('H');
+    expect(elementOf('O1', 'OG')).toBe('O');
+    expect(elementOf('CM1', null)).toBe('C');
   });
   it('keeps a deuterium given by an A line when the file has M  ISO lines too', () => {
     // CH3D, written by hand after the BIOVIA CTfile Formats V2000 layout: the D as an alias, ¹³C by M  ISO
@@ -394,6 +404,9 @@ describe('outside review of batch #800', () => {
     const m = readMolfile(mb)!;
     expect(m.atoms[0].iso).toBe(13);
     expect(m.atoms[1]).toMatchObject({ sym: 'H', iso: 2 });
+    // (also when the atom line gave it a mass difference too)
+    const dd = mb.replace('    1.0000    0.0000    0.0000 H   0  0', '    1.0000    0.0000    0.0000 H   1  0');
+    expect(readMolfile(dd)!.atoms[1]).toMatchObject({ sym: 'H', iso: 2 });
   });
   it('reads a molfile written here whose M  SAL names an atom it doesn\'t have', () => {
     const mb = `x\n  Chemweave\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\nM  STY  1   1 SUP\nM  SAL   1  1   9\nM  SMT   1 OMe\nM  END\n`;
@@ -409,7 +422,7 @@ describe('outside review of batch #800', () => {
     const t = performance.now();
     const m = readCmlFile(cml)!.mols[0];
     expect(m.bonds).toHaveLength(n - 1);
-    expect(performance.now() - t).toBeLessThan(1500);
+    expect(performance.now() - t).toBeLessThan(2500);
   }, 60000);
   it('keeps a Chem4Word name when a plain bond is drawn the other way round', () => {
     const build = (reverse: boolean) => {

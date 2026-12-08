@@ -271,7 +271,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     if (l.startsWith('A  ')) {
       const n = parseInt(l.slice(3), 10) - 1;
       const alias = (lines[i + 1] ?? '').trim();
-      if (atoms[n] && alias) aliasAtom(atoms[n], alias);
+      if (atoms[n] && alias) { aliasAtom(atoms[n], alias); if (alias === 'D' || alias === 'T') fromDd.delete(atoms[n]); }
       i++;
       continue;
     }
@@ -343,6 +343,17 @@ function bondOf(a: number, b: number, order: number, stereo: number, v3000: bool
   // (a double bond's "cis or trans", V2000 stereo 3 and V3000 CFG=2: drawn crossed, E or Z not known)
   if (f.order === 2 && (v3000 ? stereo === 2 : stereo === 3)) f.stereo = 'wavy';
   return f;
+}
+
+/**
+ * The atomic number for a label atom with its own mass or radical (an ¹⁸O OMe): the label's first
+ * element, as it was drawn, so the next save writes them on that atom again; undefined otherwise, or
+ * when that first atom is a generic one (Ar, R) (review of PR #1074).
+ */
+function labelHeadZ(a: FAtom): number | undefined {
+  if (!a.label || !(a.iso || a.rad)) return undefined;
+  const z = labelGraph(a.sym)?.atoms[0]?.z;
+  return z && z > 0 ? z : undefined;
 }
 
 /** D and T as hydrogen isotopes. */
@@ -548,8 +559,8 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
       // (the head swapped for its bare copy and put back, not the whole atom list copied for each
       // group: linear, as bondsByAtom keeps the rest; review of PR #1074)
       mol.atoms[head] = bare;
-      const same = sameGroupAsLabel(reading, mol, g.atoms, ext, crossing.length ? head : undefined, near);
-      mol.atoms[head] = was;
+      let same = false;
+      try { same = sameGroupAsLabel(reading, mol, g.atoms, ext, crossing.length ? head : undefined, near); } finally { mol.atoms[head] = was; }
       if (!same) continue;
       carried = { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) };
     }
@@ -1591,7 +1602,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
         const radical = RADICAL_OF(a.rad);
         // (a label with its own mass or radical, an ¹⁸O OMe: the atom is the label's first element,
         // as it was drawn, so the next save writes them on that atom again; review of PR #1074)
-        const headZ = z === undefined && a.label && (a.iso || radical) ? labelGraph(a.sym)?.atoms[0]?.z : undefined;
+        const headZ = z === undefined ? labelHeadZ(a) : undefined;
         // (an element with the hydrogens the file states, where the valence rule gives another number: OH, CH)
         const label = z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z, sums);
         const atom = doc.addAtom(p.x, p.y, z ?? headZ ?? 6, {
@@ -1692,7 +1703,8 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
     if (centres.has(i)) { ids.push(doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, 0, { multi: [] }).id); continue; }
     const z = a.label ? undefined : elementNumber(a.sym);
     const radical = RADICAL_OF(a.rad);
-    const atom = doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, z ?? 6, {
+    // (pasted or inserted: a label with its own mass or radical on its first element, as when opened)
+    const atom = doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, z ?? labelHeadZ(a) ?? 6, {
       charge: a.charge ?? 0, label: z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z, sums), ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
       // a mapped reaction's atom-atom numbers are shown beside the atoms
       ...(a.map ? { mapNo: a.map, atomNumber: String(a.map), showNumber: true } : {}),

@@ -189,7 +189,8 @@ export function elementOf(label: string, typeSymbol: string | null | undefined):
     // (but a capital pair that is a group's formula, NO3, PO4, CN, is never No, Po or Cn)
     // (a label in capitals, CM1, keeps its old reading: only a type symbol is compared without case)
     const asWritten = (el: string) => source.startsWith(el) || (source === typeSymbol && el.length === 2 && !FORMULA_PAIRS.has(el.toUpperCase()));
-    const known = (el: string) => el in COVALENT || (isElement(el) && exact(el) && asWritten(el) && (source === typeSymbol || (el.length === 2 && /^\d/.test(rest) && !TWO_LETTER_UNLIKELY.has(el))));
+    // (and never one past curium, which no crystal structure here holds: CF3 stays C, HS H, OG O)
+    const known = (el: string) => el in COVALENT || (isElement(el) && (elementNumber(el) ?? 0) <= 96 && exact(el) && asWritten(el) && (source === typeSymbol || (el.length === 2 && /^\d/.test(rest) && !TWO_LETTER_UNLIKELY.has(el))));
     if (letters.length === 2 && known(two) && (source === typeSymbol || !TWO_LETTER_UNLIKELY.has(two))) return two;
     const one = letters[0].toUpperCase();
     if (known(one)) return one;

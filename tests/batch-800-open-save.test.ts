@@ -193,4 +193,42 @@ describe('Import Structures: a SMILES typed without Enter', () => {
     for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
     expect(placed).toEqual(['C']);
   });
+  it('lets a second Place go ahead with the other rows after a correction can\'t be read, and keeps an unticked row out (review of PR #1074)', async () => {
+    // (as the real check does: a typed SMILES it can't read comes back as null, and a reading comes back canonical)
+    const checked = (smiles: string | null): Checked => {
+      const doc = new Doc();
+      if (smiles) doc.edit('b', () => doc.addAtom(0, 0));
+      return { doc, smiles, problems: [], molblock: null } as Checked;
+    };
+    const canon = (t: string) => (t === 'OCC' ? 'CCO' : t === 'bad' ? null : t);
+    const placed: string[][] = [];
+    openReview({
+      title: 'Import Structures', note: '', tickDoubtful: true,
+      found: ['t1.png', 't2.png', 't3.png'].map((where) => ({ where, pixels: { width: 1, height: 1, data: new Uint8ClampedArray(4) } as never })),
+      read: async () => ({ kind: 'smiles', smiles: 'C', note: '', ms: 0 }),
+      check: async (r: ReadResult) => checked(r.kind === 'smiles' ? canon(r.smiles) : null),
+      typed: (smiles) => ({ kind: 'smiles', smiles, note: '', ms: 0 }),
+      place: (chosen) => { placed.push(chosen.map((c) => c.checked.smiles ?? '')); },
+    });
+    const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
+    await settle();
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('.import-smiles')].slice(-3);
+    const ticks = boxes.map((b) => b.closest('.import-row')!.querySelector<HTMLInputElement>('input[type=checkbox]')!);
+    // row 1: a correction the engine writes another way, then unticked; row 2: one it can't read
+    boxes[0].value = 'OCC';
+    boxes[0].dispatchEvent(new Event('change'));
+    boxes[1].value = 'bad';
+    boxes[1].dispatchEvent(new Event('change'));
+    await settle();
+    expect(boxes[1].value).toBe('bad');
+    ticks[0].checked = false;
+    ticks[0].dispatchEvent(new Event('change'));
+    const place = [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => /^Place/.test(b.textContent ?? '')).at(-1)!;
+    place.click();
+    await settle();
+    expect(placed).toEqual([]);
+    place.click();
+    await settle();
+    expect(placed).toEqual([['C']]);
+  });
 });

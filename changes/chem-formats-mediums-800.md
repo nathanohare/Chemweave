@@ -1,7 +1,7 @@
 Fixed: Files: molfiles that give an isotope only by the atom line's mass difference (older programs' files) open with the isotope; an M  ISO line still takes its place, but never removes a deuterium or tritium given by an alias line.
 Fixed: Files: CML files that list their bonds as arrays (atomRef1, atomRef2 and order lists) open with their bonds.
 Fixed: Files: a crossed double bond (cis or trans not known) in a ChemDoodle JSON file opens crossed instead of as a plain double bond.
-Fixed: Files: in a crystal structure (CIF), an element missing from the bond-radius table (Pu, Np and other actinides, also when written in capitals or named only by the atom's label) is no longer read as another element, and two species sharing one site (a mixed-occupancy site) are both shown.
+Fixed: Files: in a crystal structure (CIF), an element missing from the bond-radius table (Pu, Np and other actinides, also when written in capitals, or Pu named only by the atom's label) is no longer read as another element, and two species sharing one site (a mixed-occupancy site) are both shown.
 Fixed: Files: a label with its own isotope or radical, such as an ¹⁸O OMe, keeps the label and the isotope or radical when a molfile saved by Chemweave is opened again.
 Fixed: Files: a ChemDraw file's text label such as OMe, set here to run left, is saved as MeO so it opens the right way round in ChemDraw.
 Fixed: Files: a text box's Selection Pane name, Hidden, AutoFit height and text direction are kept when saved as CDXML and opened again.
@@ -12,7 +12,7 @@ Fixed: Import Structures: a SMILES typed as a correction is used when you click 
 Fixed: Canvas: Expand Label on LiAlH4 draws the four hydrogens on the aluminum.
 Fixed: Canvas: NiPr2 is saved and exported as the diisopropylamino group (nitrogen), not nickel, anywhere in a label (CONiPr2, an amide).
 Fixed: Canvas: Contract Label no longer folds away ring-fusion H-Dot or H-Dash marks (cis- and trans-decalin), or one ring of a biaryl whose stereo axis is shown by a wedge on the other ring.
-Fixed: Canvas: Contract Label accepts a pyridine bonded to a metal by a dative bond (and Expand Label draws it out again), and a terminal vinyl group with one hydrogen drawn as an atom.
+Fixed: Canvas: Contract Label accepts a pyridine bonded to a metal by a dative bond, and a terminal vinyl group with one hydrogen drawn as an atom.
 Fixed: Canvas: generic metal labels with ligands (MCl2, MX2, MH, MO, MCp2) count as metals again.
 Fixed: Canvas: template buttons show a template atom's saved isotope.
 Fixed: Canvas: axial (Ra/Sa) labels on very large branched structures no longer depend on the order the bonds were drawn in.

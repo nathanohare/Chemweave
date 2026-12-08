@@ -139,7 +139,7 @@ export function openReview(o: ReviewOptions): void {
     if (t === row.checked?.smiles) {
       // (the reading shown put back while a correction is still being checked: that check is
       // dropped, and the reading shown again, so Place never takes the correction given up)
-      if (row.typedText !== undefined && row.typedText !== t && row.result) {
+      if (row.pending && row.typedText !== undefined && row.typedText !== t && row.result) {
         row.typedText = undefined;
         row.failed = false;
         const back = ++row.gen;
@@ -156,7 +156,11 @@ export function openReview(o: ReviewOptions): void {
     const gen = ++row.gen;
     const p = show(row, o.typed(t), true, gen).then(() => {
       // (read as nothing: a failed correction too)
-      if (!closed && row.gen === gen && (!row.checked || row.checked.smiles === null)) row.failed = true;
+      if (!closed && row.gen === gen && (!row.checked || row.checked.smiles === null)) {
+        row.failed = true;
+        // (the box keeps what was typed, for the person to correct)
+        row.smiles.value = t;
+      }
     }, (e) => {
       if (!closed && row.gen === gen) {
         row.out.textContent = 'Not read';
@@ -236,7 +240,9 @@ export function openReview(o: ReviewOptions): void {
     // a correction that couldn't be read stays in front of the person instead of the old reading
     // going in, whether it was checked on leaving the box or here (the row keeps the failure, so a
     // check the box's change event started before this click counts too)
-    if (typing.some((r) => r.failed)) { count(); return; }
+    // (once: a second Place goes ahead with the rows still ticked, the failed one left out)
+    const failed = typing.filter((r) => r.failed);
+    if (failed.length) { for (const r of failed) r.failed = false; count(); return; }
     const chosen = ticked().filter((r) => r.result && r.checked).map((r) => ({ result: r.result!, checked: r.checked! }));
     close();
     if (chosen.length) o.place(chosen);
