@@ -19,7 +19,8 @@
 // matters). When those can't tell the two groups of an end apart, no label is given. Rules 3 to 5
 // (double-bond geometry and stereo descriptors inside the groups) are not applied.
 
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { mostCommonIsotope } from '../si/isotope-masses';
 import { v2000Lines } from './engine-guard';
 
 export type AxialLabel = 'Ra' | 'Sa';
@@ -110,31 +111,55 @@ function markAromatic(atoms: MAtom[], bonds: MBond[]): void {
 
 interface Node { z: number; mass: number; atom: number; from: number; path: number[]; dup: boolean }
 
+/**
+ * Standard atomic weights (IUPAC CIAAW, abridged to five figures) of elements met at stereo
+ * centres and axes. Rule 2 ranks an atom given no mass number by its element's atomic weight, so a
+ * lighter isotope (¹¹C, ¹H) ranks below the natural element and a heavier one (¹³C, ²H) above it
+ * (Hanson, Musacchio, Mayfield, Vainio, Yerin and Redkin, J. Chem. Inf. Model. 2018, 58, 1755).
+ */
+const ATOMIC_WEIGHT: Record<number, number> = {
+  1: 1.008, 3: 6.94, 5: 10.81, 6: 12.011, 7: 14.007, 8: 15.999, 9: 18.998, 11: 22.990, 12: 24.305,
+  13: 26.982, 14: 28.085, 15: 30.974, 16: 32.06, 17: 35.45, 19: 39.098, 32: 72.630, 33: 74.922,
+  34: 78.971, 35: 79.904, 50: 118.71, 51: 121.76, 52: 127.60, 53: 126.90,
+};
+
+/**
+ * An atom's mass for rule 2: its mass number when given, otherwise its element's atomic weight
+ * (for an element not in the list, the mass number of its most common isotope, which then only
+ * tells it from a heavier or lighter isotope of the same element).
+ */
+function massOf(z: number, iso: number): number {
+  if (iso) return iso;
+  return ATOMIC_WEIGHT[z] ?? mostCommonIsotope(SYMBOLS[z] ?? '')?.[0] ?? 0;
+}
+const H_MASS = ATOMIC_WEIGHT[1];
+
 /** Nodes looked at in one sphere at most; past this the groups count as the same. */
 const MAX_SPHERE = 4000;
 
 function children(m: Mol, n: Node): Node[] {
   if (n.dup || n.atom < 0) return [];
   const out: Node[] = [];
-  const dupOf = (atom: number): Node => ({ z: m.atoms[atom].z, mass: 0, atom, from: n.atom, path: n.path, dup: true });
-  let aromZ = 0, aromN = 0;
+  // (a duplicate atom ranks by its element's atomic weight, as an atom given no mass number does)
+  const dupOf = (atom: number): Node => ({ z: m.atoms[atom].z, mass: massOf(m.atoms[atom].z, 0), atom, from: n.atom, path: n.path, dup: true });
+  let aromZ = 0, aromN = 0, aromMass = 0;
   for (const nb of m.nbrs[n.atom]) {
-    if (nb.order === 4) { aromZ += m.atoms[nb.to].z; aromN++; }
+    if (nb.order === 4) { aromZ += m.atoms[nb.to].z; aromMass += massOf(m.atoms[nb.to].z, 0); aromN++; }
     const extra = nb.order === 2 ? 1 : nb.order === 3 ? 2 : 0;
     if (nb.to === n.from) {
       for (let k = 0; k < extra; k++) out.push(dupOf(nb.to));
       continue;
     }
     if (n.path.includes(nb.to)) out.push(dupOf(nb.to));
-    else out.push({ z: m.atoms[nb.to].z, mass: m.atoms[nb.to].iso, atom: nb.to, from: n.atom, path: [...n.path, nb.to], dup: false });
+    else out.push({ z: m.atoms[nb.to].z, mass: massOf(m.atoms[nb.to].z, m.atoms[nb.to].iso), atom: nb.to, from: n.atom, path: [...n.path, nb.to], dup: false });
     for (let k = 0; k < extra; k++) out.push(dupOf(nb.to));
   }
   // an aromatic atom with a double bond in every Kekulé structure: one duplicate, its atomic number averaged
   const a = m.atoms[n.atom];
   if (aromN >= 2 && (a.z === 6 || a.z === 5 || ((a.z === 7 || a.z === 15) && !a.h && a.charge >= 0))) {
-    out.push({ z: aromZ / aromN, mass: 0, atom: -1, from: n.atom, path: n.path, dup: true });
+    out.push({ z: aromZ / aromN, mass: aromMass / aromN, atom: -1, from: n.atom, path: n.path, dup: true });
   }
-  for (let k = 0; k < m.atoms[n.atom].h; k++) out.push({ z: 1, mass: 0, atom: -1, from: n.atom, path: n.path, dup: true });
+  for (let k = 0; k < m.atoms[n.atom].h; k++) out.push({ z: 1, mass: H_MASS, atom: -1, from: n.atom, path: n.path, dup: true });
   return out;
 }
 
@@ -209,8 +234,8 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
  */
 export function rankPair(m: Mol, root: number, s1: number, s2: number): number {
   const node = (s: number): Node => (s < 0
-    ? { z: 1, mass: 0, atom: -1, from: root, path: [root], dup: true }
-    : { z: m.atoms[s].z, mass: m.atoms[s].iso, atom: s, from: root, path: [root, s], dup: false });
+    ? { z: 1, mass: H_MASS, atom: -1, from: root, path: [root], dup: true }
+    : { z: m.atoms[s].z, mass: massOf(m.atoms[s].z, m.atoms[s].iso), atom: s, from: root, path: [root, s], dup: false });
   // a double bond from the root to the group: its duplicate sits on the root, not in the group
   const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0, depth: 0 };
   return compareBranch(m, node(s1), node(s2), 1, r) || compareBranch(m, node(s1), node(s2), 2, r);

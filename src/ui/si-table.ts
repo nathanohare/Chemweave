@@ -561,7 +561,8 @@ export class SiTableEditor {
     const text = d.getData('text/plain');
     const files = [...d.files].some((f) => f.type.startsWith('image/'));
     // (plain text, one cell's worth, is typed into the cell as usual)
-    const cells = /<table[\s>]/i.test(d.getData('text/html')) || /\t|\n.*\S/.test(text.trim());
+    // (a tab it starts with is an empty first cell, so it isn't trimmed off)
+    const cells = /<table[\s>]/i.test(d.getData('text/html')) || /\t|\n.*\S/.test(text.replace(/^[^\S\t]+/, '').replace(/\s+$/, ''));
     const drawing = /<CDXML|^\s*<\?xml/i.test(text);
     if (!files && !cells && !drawing) return;
     e.preventDefault();

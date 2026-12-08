@@ -23,7 +23,7 @@ import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, sha
 import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15 } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
-import { bondHapto, centreEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
+import { bondHapto, haptoEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
@@ -2746,8 +2746,8 @@ export class Editor {
   splitHaptoBonds(): string {
     const doc = this.doc;
     const ids = new Set<number>();
-    for (const bid of this.sel.bonds) { const b = doc.bonds.get(bid); if (b && centreEnd(doc, b)) ids.add(bid); }
-    for (const aid of this.sel.atoms) for (const bid of doc.adj.get(aid) ?? []) { const b = doc.bonds.get(bid)!; if (centreEnd(doc, b)) ids.add(bid); }
+    for (const bid of this.sel.bonds) { const b = doc.bonds.get(bid); if (b && haptoEnd(doc, b)) ids.add(bid); }
+    for (const aid of this.sel.atoms) for (const bid of doc.adj.get(aid) ?? []) { const b = doc.bonds.get(bid)!; if (haptoEnd(doc, b)) ids.add(bid); }
     if (!ids.size) return WHY.splitHapto;
     let n = 0;
     doc.edit('Split Hapto Bond', () => { for (const id of ids) n += splitHapto(doc, id).length; });
@@ -2763,8 +2763,8 @@ export class Editor {
   haptoCentresPicked(contextBond: number | null = null): number[] {
     const doc = this.doc;
     const out = new Set<number>();
-    const big = (c: Atom | undefined | null) => !!c?.multi && c.multi.length >= 3;
-    const fromBond = (bid: number) => { const b = doc.bonds.get(bid); const c = b && centreEnd(doc, b); if (big(c)) out.add(c!.id); };
+    const big = (c: Atom | undefined | null) => !!c?.multi && !c.variable && c.multi.length >= 3;
+    const fromBond = (bid: number) => { const b = doc.bonds.get(bid); const c = b && haptoEnd(doc, b); if (big(c)) out.add(c!.id); };
     for (const bid of this.sel.bonds) {
       fromBond(bid);
       const b = doc.bonds.get(bid);
@@ -2974,7 +2974,7 @@ export class Editor {
     const doc = this.doc;
     if (h?.kind === 'bond') {
       const b = doc.bonds.get(h.id)!;
-      if (centreEnd(doc, b)) {
+      if (haptoEnd(doc, b)) {
         doc.edit(b.spokes ? 'Hapto Bond to the Middle' : 'Hapto Bond to Each Atom', () => doc.updateBond(b.id, { spokes: b.spokes ? undefined : true }));
         this.changed();
         return;

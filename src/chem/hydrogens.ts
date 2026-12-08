@@ -105,6 +105,10 @@ export function methylState(doc: Doc, ids: Iterable<number>): 'none' | 'hidden' 
  */
 export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
   const out = new Set<number>();
+  // (an H in a multicentre point, an agostic C–H's, is part of the metal's bond: hiding it would
+  // take the point and its hapto bond with it)
+  const inPoint = new Set<number>();
+  for (const a of doc.atoms.values()) for (const m of a.multi ?? []) inPoint.add(m);
   for (const id of scope(doc, ids)) {
     const a = doc.atoms.get(id)!;
     // an H itself, or the H atoms on a selected atom
@@ -112,7 +116,7 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
     for (const h of hs) {
       const ha = doc.atoms.get(h)!;
       if (ha.label && ha.label !== 'H') continue;
-      if (ha.charge || ha.isotope || ha.color || ha.mapNo || doc.degree(h) !== 1) continue;
+      if (ha.charge || ha.isotope || ha.color || ha.mapNo || inPoint.has(h) || doc.degree(h) !== 1) continue;
       const bid = [...(doc.adj.get(h) ?? [])][0];
       const b = doc.bonds.get(bid)!;
       if (b.order !== 1 || b.display !== 'solid') continue;
@@ -131,7 +135,11 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     const a = doc.atoms.get(id);
     if (!a || a.z === 1 || a.attach || a.multi || a.label) continue;
     const n = implicitHydrogens(a.z, doc.valenceSum(id), a.charge);
-    for (let i = 0; i < n; i++) { sprout(doc, id, 1, 'solid', 1); added++; }
+    // (an H-Dot's or H-Dash's hydrogen, now drawn, takes its wedge or hashed wedge, pointing
+    // from the carbon: the dot is a hydrogen toward the viewer, the dash one away)
+    const look = a.hDot === 'dot' ? 'wedge' : a.hDot === 'dash' ? 'hashWedge' : 'solid';
+    for (let i = 0; i < n; i++) { sprout(doc, id, 1, i === 0 ? look : 'solid', 1); added++; }
+    if (n && a.hDot) doc.updateAtom(id, { hDot: undefined });
   }
   return added;
 }

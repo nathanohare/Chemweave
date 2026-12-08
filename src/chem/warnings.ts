@@ -9,7 +9,7 @@ import { isMetalAtom, outsideValence, PARTIAL, radicalElectrons, type Atom, type
 import { metalCarbonyl } from './hapto';
 import { aromaticBondInRing } from './aromatic';
 import { stereoDisagrees } from './stereo';
-import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, maxValence, minValence, valenceOfBonds } from './elements';
+import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, valenceOfBonds } from './elements';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelOverValent, tokenize } from './labels';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
@@ -125,7 +125,7 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
       }
     }
   } else {
-    const max = maxValence(a.z, a.charge);
+    const max = hypervalentAnionMax(a.z, a.charge) ?? maxValence(a.z, a.charge);
     const rad = radicalElectrons(a);
     // a carbonyl ligand's O (M–C≡O)
     const carbonyl = metalCarbonyl(doc, a) ? 1 : 0;
@@ -384,3 +384,4 @@ function sameList(x: string[] | undefined, y: string[] | undefined): boolean {
   if (!x || !y) return x === y;
   return x.length === y.length && x.every((s, i) => s === y[i]);
 }
+

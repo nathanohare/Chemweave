@@ -4,7 +4,8 @@
 
 import { SYMBOLS, hasImplicitH, implicitHydrogens } from './elements';
 import { hillFormula } from './formula';
-import { isGenericLabel, kekulize, labelGraph, type MiniGraph } from './labels';
+import { atomLabelGraph, isGenericLabel, kekulize, labelDonates, labelGraph, type MiniGraph } from './labels';
+import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmiles } from './group-smiles';
 import { ligandByAbbr } from './ligands';
 
@@ -52,12 +53,13 @@ export interface LabelTip {
  * The tooltip for a label, or null when there is nothing to show: a single atom (OH, Cl, NH2
  * still counts as one heavy atom), a group that stands for anything (R, Ar), or text that
  * can't be read as chemistry. `ext` lists the order of each bond the label makes to the
- * structure (all join at the label's first atom).
+ * structure (all join at the label's first atom), 0 for a dative bond to a metal.
  */
 export function labelTip(label: string, ext: number[] = [1]): LabelTip | null {
   const text = label.trim();
   if (!text || isGenericLabel(text)) return null;
-  const sum = ext.reduce((s, o) => s + o, 0) || 1;
+  // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
+  const sum = ext.length ? ext.reduce((s, o) => s + o, 0) : 1;
   const g = labelGraph(text, Math.round(sum));
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
@@ -67,7 +69,7 @@ export function labelTip(label: string, ext: number[] = [1]): LabelTip | null {
   const withStar: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
   for (const o of ext.length ? ext : [1]) {
     withStar.atoms.push({ z: 0, charge: 0, aromatic: false, dummy: true });
-    withStar.bonds.push({ a: 0, b: withStar.atoms.length - 1, order: o === 1.5 ? 1 : o });
+    withStar.bonds.push({ a: 0, b: withStar.atoms.length - 1, order: o === 1.5 || o === 0 ? 1 : o });
   }
   // start the SMILES at a * so the drawing shows where the group joins
   const star = withStar.atoms.length - 1;
@@ -110,4 +112,19 @@ export function starAtoms(smiles: string): number[] {
     i++;
   }
   return out;
+}
+
+/**
+ * The orders of a label's bonds for its tooltip (labelTip's `ext`): its bonds that count toward
+ * valence, a bond to a metal as 0 when the label gives the metal a lone pair (PPh3, NH3), as the
+ * valence check counts it, so PPh3 on Pd is still PPh3 while OAc or Ph on a metal is one bond.
+ * A label with none is a group on one bond.
+ */
+export function labelTipBonds(doc: Doc, a: Atom): number[] {
+  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
+  const toMetal = (b: Bond) => { const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1); return !!o && isMetalAtom(o); };
+  const others = bonds.filter((b) => !toMetal(b)).length;
+  const donor = !!a.label && bonds.some(toMetal) && labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+  const ext = bonds.map((b) => (donor && toMetal(b) ? 0 : b.order === 4 ? 1 : b.order));
+  return ext.length ? ext : [1];
 }
