@@ -8,7 +8,7 @@ import { readCmlFile, readMolfile, readMrv } from '../src/io/chem-formats';
 import { zipSync, strToU8 } from 'fflate';
 import { readOds } from '../src/io/ods';
 import { readOdt } from '../src/io/odt';
-import { hasMolfile, parseHtmlTable, parseTextTable } from '../src/io/table-clip';
+import { hasMolfile, parseHtmlTable, parseTextTable, rowsLeftOut, rowsLeftOutNote } from '../src/io/table-clip';
 import { parseNoDoctype, withoutDoctype } from '../src/io/xml';
 import { readXlsx } from '../src/io/xlsx';
 import { Package, REL } from '../src/io/ooxml';
@@ -405,6 +405,17 @@ describe('outside review of batch #805: molfiles, tables, Excel and XML', () => 
   it('a pasted table with one wide row late in it keeps the narrow rows before it', () => {
     const text = `${'a\tb\n'.repeat(99)}${Array(2000).fill('w').join('\t')}\n`;
     expect(parseTextTable(text)!.length).toBe(99);
+  });
+  it('a pasted table that loses rows to the cell limit says how many, from tab-separated text and from a web page', () => {
+    const text = `${'a\tb\n'.repeat(99)}${Array(2000).fill('w').join('\t')}\n`;
+    const fromText = parseTextTable(text)!;
+    expect(rowsLeftOut(fromText)).toBe(1);
+    expect(rowsLeftOutNote(fromText)).toMatch(/^1 row of the copied table was left out: a pasted table holds up to 100,000 cells\.$/);
+    const html = `<table>${'<tr><td>a</td><td>b</td></tr>'.repeat(99)}<tr>${'<td>w</td>'.repeat(2000)}</tr><tr><td>c</td><td>d</td></tr></table>`;
+    const fromHtml = parseHtmlTable(html)!;
+    expect(fromHtml.length).toBe(99);
+    expect(rowsLeftOut(fromHtml)).toBe(2);
+    expect(rowsLeftOut(parseTextTable('a\tb\nc\td\n')!)).toBe(0);
   });
   const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

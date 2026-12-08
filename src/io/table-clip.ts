@@ -24,6 +24,23 @@ const MAX_PASTE_CELLS = 100_000;
 /** Rows of pasted cells. */
 export type PastedRows = PastedCell[][];
 
+/** Rows of a pasted table left out to stay within the paste's limits, by the rows kept. */
+const leftOut = new WeakMap<PastedRows, number>();
+
+/**
+ * How many rows of the copied table were left out to keep the paste within its limits (100,000
+ * cells, 1,048,576 rows), so the paste can say so; 0 when none were (review of PR #1085).
+ */
+export function rowsLeftOut(rows: PastedRows): number {
+  return leftOut.get(rows) ?? 0;
+}
+
+/** A line saying how many rows of a pasted table were left out, or '' when none were. */
+export function rowsLeftOutNote(rows: PastedRows): string {
+  const n = rowsLeftOut(rows);
+  return n ? `${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} of the copied table ${n > 1 ? 'were' : 'was'} left out: a pasted table holds up to ${MAX_PASTE_CELLS.toLocaleString('en-US')} cells.` : '';
+}
+
 /** The cells of the first table in some HTML, or null when there is none. */
 export function parseHtmlTable(html: string): PastedRows | null {
   if (!/<table[\s>]/i.test(html)) return null;
@@ -31,7 +48,8 @@ export function parseHtmlTable(html: string): PastedRows | null {
   const table = dom.querySelector('table');
   if (!table) return null;
   const rows: PastedRows = [];
-  const trs = [...table.querySelectorAll('tr')].filter((tr) => tr.closest('table') === table).slice(0, MAX_PASTE_ROWS);
+  const allTrs = [...table.querySelectorAll('tr')].filter((tr) => tr.closest('table') === table);
+  const trs = allTrs.slice(0, MAX_PASTE_ROWS);
   // (counted among this table's own rows only, not a table's inside a cell; review F603)
   // cells a cell above reaches down into (rowspan), by row and column
   const below = new Map<string, true>();
@@ -84,12 +102,15 @@ export function parseHtmlTable(html: string): PastedRows | null {
     widest = Math.max(widest, row.length);
     if (rows.length * widest >= MAX_PASTE_CELLS) break;
   }
+  // (rows never read, past the limits, are said to have been left out)
+  const unread = allTrs.length - rows.length;
   // Excel ends some rows early; rows of nothing at the end are dropped
   while (rows.length && rows[rows.length - 1].every((x) => !x.runs.some((t) => t.text.trim()))) rows.pop();
   if (!rows.length) return null;
   // (a merge down ends at the last row kept, counted once the rows are held to the cell limit)
   const kept = withinCells(rows);
   kept.forEach((row, r) => row.forEach((x) => { if (x.rowSpan && x.rowSpan > kept.length - r) { if (kept.length - r > 1) x.rowSpan = kept.length - r; else delete x.rowSpan; } }));
+  if (unread + rows.length - kept.length > 0) leftOut.set(kept, unread + rows.length - kept.length);
   return kept;
 }
 
@@ -117,7 +138,9 @@ export function parseTextTable(text: string): PastedRows | null {
   const rows = parseDelimited(text.replace(/\r?\n$/, ''), '\t');
   if (!rows.length) return null;
   // (spaces round a cell are not part of it, as a spreadsheet's own paste drops them)
-  return withinCells(rows.map((r) => r.map((t) => ({ runs: t.trim() ? [{ text: t.trim() }] : [] }))));
+  const kept = withinCells(rows.map((r) => r.map((t) => ({ runs: t.trim() ? [{ text: t.trim() }] : [] }))));
+  if (kept.length < rows.length) leftOut.set(kept, rows.length - kept.length);
+  return kept;
 }
 
 /** Runs as a table cell keeps them: their bold, italic, sub- and superscripts and colour, but the table's own size and font. */

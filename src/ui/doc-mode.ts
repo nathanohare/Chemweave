@@ -26,7 +26,7 @@ import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
 import { checkedOwn, type OwnCopy } from '../document/own-clip';
-import { isStructureText, pastedTable, tableHtml, tableTsv } from '../io/table-clip';
+import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
@@ -2396,6 +2396,9 @@ export class DocumentMode {
         last = nextObjectId(f.t);
         this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false);
       });
+      // (rows left out to stay within the paste's limits are said; review of PR #1085)
+      const cut = grids.map((g) => rowsLeftOutNote(g!)).filter(Boolean);
+      if (cut.length) this.host.flash(cut.join(' '), 10000);
       return;
     }
     const rich = h ? htmlToRich(h) : null;
