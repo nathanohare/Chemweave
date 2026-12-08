@@ -399,6 +399,24 @@ describe('a configuration shown by a ring bond survives the ring shapes, undo an
     }
   });
 
+  it('a centre shown only by its =O drawn axial or equatorial on the chair keeps it, flat and as the engine reads the chair (coordinators #936)', () => {
+    // cis- and trans-4-methylthiane 1-oxide and cyclophosphamide, as above, turned to a chair and
+    // then with the ring bond made plain: only the chair's =O stub shows the S or P centre
+    for (const [smi, z] of [['C[C@H]1CC[S@](=O)CC1', 16], ['C[C@H]1CC[S@@](=O)CC1', 16], ['O=[P@]1(N(CCCl)CCCl)NCCCO1', 15]] as const) {
+      const want = canonical(smi);
+      for (const shape of ['chair', 'boat'] as RingStep[]) {
+        const doc = boldRing(smi, z);
+        const c = [...doc.atoms.values()].find((a) => a.z === z)!.id;
+        const ring = (() => { const v = viewRingOf(doc, [c]); if (!('ring' in v)) throw new Error(v.why); return v.ring.ring; })();
+        step(doc, ring, shape);
+        doc.bulk(() => { for (const b of doc.bonds.values()) if (b.display !== 'solid' && (b.a1 === c || b.a2 === c)) doc.updateBond(b.id, { display: 'solid' }); });
+        expect(smilesOf(doc), `${smi} ${shape}`).toBe(want);
+        step(doc, ring, 'flat');
+        expect(smilesOf(doc), `${smi} ${shape} then flat`).toBe(want);
+      }
+    }
+  });
+
   it('β-D-glucopyranose chair: chair, undo and redo', () => {
     const doc = template('b-glc-chair');
     step(doc, ringOf(doc), 'flat');

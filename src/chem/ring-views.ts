@@ -469,6 +469,35 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         if (wedgeFrom(doc, b, x.first)) { if (f !== 0) ownWedges.push({ x, ring: id, display }); return; }
         if (display !== b.display || (f !== 0 && b.a1 !== id)) bonds.set(x.bond, { display, a1: f !== 0 ? id : b.a1, a2: f !== 0 ? x.first : b.a2 });
       });
+      // a face only a group on a double bond carries (a thiane S-oxide's =O drawn axial or
+      // equatorial on the chair): that bond can't be a wedge, so one of the ring atom's ring bonds
+      // is, the way that gives the same configuration, unless a ring bond shows it already
+      if (!real.has(id)) return;
+      const oxo = here.find((x) => { const b = doc.bonds.get(x.bond)!; return b.order !== 1 && !outsideValence(b) && (faces.get(x.first) ?? 0) !== 0; });
+      if (!oxo || here.some((x) => { const b = doc.bonds.get(x.bond)!; return b.order === 1 && !outsideValence(b) && (faces.get(x.first) ?? 0) !== 0; })) return;
+      const n = vr.ring.length;
+      const ringBondTo = (j: number) => [...(doc.adj.get(id) ?? [])].map((bid) => doc.bonds.get(bid)!).find((b) => (b.a1 === vr.ring[j] || b.a2 === vr.ring[j]) && (b.a1 === id || b.a2 === id));
+      const shows = (b: Bond | undefined) => !!b && (bonds.get(b.id)?.display ?? b.display) !== 'solid' && (bonds.get(b.id)?.a1 ?? b.a1) === id;
+      if (shows(ringBondTo((i + 1) % n)) || shows(ringBondTo((i + n - 1) % n))) return;
+      const t = subTo.get(oxo.first)!;
+      const rel = (p: Vec) => ({ x: p.x - ringAt[i].x, y: p.y - ringAt[i].y });
+      const o = { x: t.dir.x * t.len * L, y: t.dir.y * t.len * L };
+      const cross2 = (p: Vec, q: Vec) => p.x * q.y - p.y * q.x;
+      for (const [j, k] of [[(i + 1) % n, (i + n - 1) % n], [(i + n - 1) % n, (i + 1) % n]]) {
+        const rb = ringBondTo(j);
+        // (a single bond whose far end shows no centre of its own with it)
+        if (!rb || rb.order !== 1 || outsideValence(rb) || bonds.has(rb.id) || wedgeFrom(doc, rb, vr.ring[j])) continue;
+        // the O toward the viewer (w = 1) or away, with the ring in the page, has the handedness
+        // of ring atom j toward the viewer (v = 1) or away with the O in the page when
+        // v · (B × O) = w · (A × B), A and B the two ring neighbours (all from the ring atom)
+        const w = (faces.get(oxo.first) ?? 0) * nz > 0 ? 1 : -1;
+        const A = rel(ringAt[j]), B = rel(ringAt[k]);
+        const ab = cross2(A, B), bo = cross2(B, o);
+        if (!ab || !bo) continue;
+        const v = w * Math.sign(ab) * Math.sign(bo);
+        bonds.set(rb.id, { display: v > 0 ? 'wedge' : 'hashWedge', a1: id, a2: vr.ring[j] });
+        break;
+      }
     });
   } else {
     const shape = shapeOf(shapeKey ?? view);
