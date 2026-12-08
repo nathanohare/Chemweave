@@ -110,7 +110,7 @@ export class ShiftTable {
     return { value: num / den, spread: mad0, radius: r0, n: n0 };
   }
 
-  /** 13C and 1H shifts for every atom of a structure (no 13C shift for a carbon labeled [12C]: see {@link hasC13Signal}). */
+  /** 13C and 1H shifts for every atom of a structure (no 13C shift for a carbon labeled [12C] or [14C]: see {@link hasC13Signal}). */
   predictAll(g: EnvGraph, solvent: string | null = 'CDCl3'): AtomShifts[] {
     const codes = envCodes(g);
     return g.atoms.map((a, i) => ({
@@ -123,14 +123,16 @@ export class ShiftTable {
 }
 
 /**
- * Whether an atom gives a 13C signal: a carbon, unless it is labeled 12C. Unlabeled carbon is
+ * Whether an atom gives a 13C signal: a carbon that is unlabeled or labeled 13C. Unlabeled carbon is
  * natural carbon (about 1.1% 13C: IUPAC, Isotopic compositions of the elements 2013, Pure Appl.
- * Chem. 2016, 88, 293), which a 13C spectrum shows; an atom written [12C] is that isotope alone,
- * which has no nuclear spin (IUPAC, NMR nomenclature: nuclear spin properties, Pure Appl. Chem.
- * 2001, 73, 1795), so it gives no 13C signal.
+ * Chem. 2016, 88, 293), which a 13C spectrum shows; an atom labeled with another mass number
+ * ([12C], [11C], [14C]) is that nuclide alone at that place, with no 13C to give a 13C signal (its
+ * own resonance, if it has a spin, is not a 13C one: IUPAC, NMR nomenclature: nuclear spin
+ * properties, Pure Appl. Chem. 2001, 73, 1795). The same rule as the 19F and 31P rows of the NMR
+ * panel and SI Assistant's 13C signal count.
  */
 export function hasC13Signal(a: { el: string; iso?: number }): boolean {
-  return a.el === 'C' && a.iso !== 12;
+  return a.el === 'C' && (!a.iso || a.iso === 13);
 }
 
 const key = (nuc: string, r: number, solvent: string | null) => `${nuc}|${r}|${solvent ?? ''}`;
