@@ -1004,17 +1004,26 @@ export function looksLikeChemistry(text: string): boolean {
 export function dibToBmp(dib: Uint8Array): Uint8Array {
   const v = new DataView(dib.buffer, dib.byteOffset, dib.byteLength);
   const headerSize = v.getUint32(0, true);
-  const bits = v.getUint16(14, true);
-  const compression = v.getUint32(16, true);
-  let colors = v.getUint32(32, true);
-  if (!colors && bits <= 8) colors = 1 << bits;
-  // three colour masks follow a plain header when the bits are packed by masks
-  const masks = headerSize === 40 && compression === 3 ? 12 : 0;
+  let palette: number;
+  if (headerSize === 12) {
+    // an OS/2 bitmap's BITMAPCOREHEADER: its bits a pixel at 10, and three bytes a color, as many
+    // as those bits allow up to 8 (as rtf.ts's bmpOfDib reads it)
+    const bits = v.getUint16(10, true);
+    palette = bits <= 8 ? 3 * (1 << bits) : 0;
+  } else {
+    const bits = v.getUint16(14, true);
+    const compression = v.getUint32(16, true);
+    let colors = v.getUint32(32, true);
+    if (!colors && bits <= 8) colors = 1 << bits;
+    // three color masks follow a plain header when the bits are packed by masks (four with alpha)
+    const masks = headerSize === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
+    palette = masks + colors * 4;
+  }
   const out = new Uint8Array(14 + dib.length);
   const o = new DataView(out.buffer);
   out[0] = 0x42; out[1] = 0x4d; // "BM"
   o.setUint32(2, out.length, true);
-  o.setUint32(10, 14 + headerSize + masks + colors * 4, true);
+  o.setUint32(10, 14 + headerSize + palette, true);
   out.set(dib, 14);
   return out;
 }

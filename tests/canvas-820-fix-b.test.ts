@@ -15,6 +15,7 @@ import { StructureChecks } from '../src/chem/warnings';
 import { applyStyle } from '../src/drawing-styles';
 import { typicalBondLength } from '../src/io/fit-drawing';
 import { medianBond } from '../src/morph/rotate';
+import { dibToBmp } from '../src/io/clipboard';
 import type { MScene } from '../src/morph/scene';
 
 window.requestAnimationFrame = () => 0;
@@ -140,5 +141,25 @@ describe('Bonds all but zero long', () => {
       bonds: new Map([['1', { b: 'a', e: 'b' }], ['2', { b: 'b', e: 'c' }], ['3', { b: 'c', e: 'd' }]]),
     } as unknown as MScene;
     expect(medianBond(sc)).toBe(10);
+  });
+});
+
+describe('An OS/2 bitmap (BITMAPCOREHEADER) on the clipboard', () => {
+  it('has its pixels found after a palette of three bytes a color', () => {
+    // a 12-byte BITMAPCOREHEADER: size, width and height (WORDs), planes, bits per pixel; its color
+    // table is RGBTRIPLEs, three bytes each (Microsoft, BITMAPCOREHEADER and BITMAPCOREINFO
+    // structures). 2 × 2 pixels at 1 bit: two colors, then two rows of 4 bytes
+    const dib = new Uint8Array(12 + 2 * 3 + 2 * 4);
+    const dv = new DataView(dib.buffer);
+    dv.setUint32(0, 12, true);
+    dv.setUint16(4, 2, true);
+    dv.setUint16(6, 2, true);
+    dv.setUint16(8, 1, true);
+    dv.setUint16(10, 1, true);
+    const bmp = dibToBmp(dib);
+    const o = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength);
+    // BITMAPFILEHEADER's bfOffBits: 14 + 12 + 6
+    expect(o.getUint32(10, true)).toBe(32);
+    expect(bmp.length).toBe(14 + dib.length);
   });
 });
