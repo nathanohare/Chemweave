@@ -8,7 +8,7 @@ import * as rt from '../richtext';
 import { decideEverywhere, revText } from '../document/revisions';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { fieldTexts, styleOf, type DocObject, type DocText, type Float } from '../document/document';
-import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
+import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
@@ -438,6 +438,8 @@ class RtfReader {
       this.note.runs.push({ ...this.look(), text: '\n' });
       // (a line break in a text box is its next line, as in the body)
       if (this.note.box) { this.note.paras.push(this.paraStyle()); this.soft = soft; }
+      // (in a footnote, each break's kind: the paragraph after a \line is the next line of the one before)
+      else this.note.paras.push(soft ? { soft: true } : {});
       return;
     }
     if (this.ps.intbl) { this.cell.runs.push({ ...this.look(), text: '\n' }); this.cell.paras.push(this.paraStyle()); this.soft = soft; this.marks = []; return; }
@@ -826,7 +828,10 @@ class RtfReader {
     runs = rt.sliceRuns(runs, lead, text.length);
     text = rt.plainText(runs);
     if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: fitParas([], paraCount(rt.plainText(runs))), ...(n.end ? { end: true } : {}) };
+    // (each paragraph after the first is after the break before it: the last breaks read, as those at the start and end are cut)
+    const count = paraCount(rt.plainText(runs));
+    const after = count > 1 ? n.paras.slice(0, n.paras.length - (text.length === rt.plainText(runs).length ? 0 : 1)).slice(-(count - 1)) : [];
+    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: fitParas([{}, ...after], count), ...(n.end ? { end: true } : {}) };
     this.place(o, { ...this.look(), sup: undefined });
   }
 
@@ -1242,7 +1247,12 @@ class RtfWriter {
       let inner = '';
       try {
         const paras = splitParagraphs(o.runs);
-        for (let k = 0; k < paras.length; k++) inner += (k ? '\\par ' : '') + await this.runs(paras[k]);
+        // (a line after a line break stays in its paragraph: \\line)
+        const groups = lineGroups(fitParas(o.paras, paras.length));
+        for (let k = 0; k < groups.length; k++) {
+          inner += (k ? '\\par ' : '') + await this.runs(paras[groups[k][0]]);
+          for (const q of groups[k].slice(1)) inner += '\\line ' + await this.runs(paras[q]);
+        }
       } finally { this.nested--; }
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
     }
@@ -1325,7 +1335,7 @@ class RtfWriter {
       const paras = splitParagraphs(runs);
       const ps = fitParas(o.paras ?? [], paras.length);
       const at = this.listing(ps);
-      for (let k = 0; k < paras.length; k++) body += await this.paragraph(ps[k], paras[k], at(k), false, true) + '\\par\n';
+      for (const g of lineGroups(ps)) body += await this.lines(g, paras, ps, at(g[0]), at, false, true) + '\\par\n';
     } finally { this.nested--; }
     const f = o.float;
     const x = twip(f.x), y = twip(f.y);
@@ -1406,7 +1416,8 @@ class RtfWriter {
         const paras = splitParagraphs(cell.runs);
         const ps = fitParas(cell.paras, paras.length);
         const at = this.listing(ps);
-        for (let i = 0; i < paras.length; i++) out += await this.paragraph(ps[i], paras[i], at(i), true) + (i < paras.length - 1 ? '\\par ' : '');
+        const groups = lineGroups(ps);
+        for (let k = 0; k < groups.length; k++) out += await this.lines(groups[k], paras, ps, at(groups[k][0]), at, true) + (k < groups.length - 1 ? '\\par ' : '');
         out += '\\cell ';
       }
       out += '\\row\n';
@@ -1419,20 +1430,41 @@ class RtfWriter {
   async body(): Promise<string> {
     const t = this.t;
     const runsOf = splitParagraphs(t.runs);
-    // a line after a line break (Shift+Enter) is a paragraph of its own here, with no space above it
-    const paras = laidParas(fitParas(t.paras, paraCount(rt.plainText(t.runs))));
+    const own = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
+    // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
+    const paras = laidParas(own);
     let out = '';
     // each item's list, and its number or bullet as shown here (levels, Start At, restarts, numbering schemes)
     const at = this.listing(paras);
-    for (let p = 0; p < paras.length; p++) {
-      const rs = runsOf[p] ?? [];
-      const ps = paras[p];
+    const tableAt = (p: number) => {
+      const only = (runsOf[p] ?? []).filter((r) => r.text);
+      const tb = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
+      return tb?.kind === 'table' ? tb : null;
+    };
+    for (const g of lineGroups(own, (p) => !!tableAt(p))) {
+      const p = g[0];
       const li = at(p);
       // a table is a paragraph of its own
-      const only = rs.filter((r) => r.text);
-      const tb = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
-      if (tb?.kind === 'table') { out += await this.table(tb.table); continue; }
-      out += `${await this.paragraph(ps, rs, li)}\\par\n`;
+      const tb = tableAt(p);
+      if (tb) { out += await this.table(tb.table); continue; }
+      out += `${await this.lines(g, runsOf, paras, li, at)}\\par\n`;
+    }
+    return out;
+  }
+
+  /**
+   * One paragraph with its lines (a group of lineGroups): the first paragraph's start and text, then
+   * each line after it after a line break (RTF 1.9.1, Special Characters: \\line), with its own
+   * bookmarks. The paragraph keeps the space below its last line. `at` is called for each line, in order.
+   */
+  private async lines(g: number[], runsOf: TextRun[][], paras: ParaStyle[], li: { no: number; marker: string | null }, at: (p: number) => unknown, inTable = false, box = false): Promise<string> {
+    const last = paras[g[g.length - 1]];
+    const ps = g.length > 1 ? { ...paras[g[0]], spaceAfter: last.spaceAfter } : paras[g[0]];
+    let out = await this.paragraph(ps, runsOf[g[0]] ?? [], li, inTable, box);
+    for (const q of g.slice(1)) {
+      at(q);
+      const named = (paras[q].marks ?? []).filter(Boolean);
+      out += '\\line ' + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
     }
     return out;
   }

@@ -11,7 +11,7 @@ import type { DocObject, DocText } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf } from './min-max';
-import { LIST_SCHEMES, ListCounter, ownSchemeId, type NumFormat } from '../text/paragraphs';
+import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
 
 export { isDoc } from './doc-sniff';
 
@@ -517,6 +517,8 @@ class DocReader {
       const at = this.u32(t, ref.fc + 4 * i);
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
       const runs: TextRun[] = [];
+      /** Each paragraph's end and line break in the note, in order: whether it is a line break. */
+      const breaks: boolean[] = [];
       // fields as in the text: their codes left out, what they show kept (a link's text links)
       const fields: { inCode: boolean; code: string; link?: string }[] = [];
       for (let cp = a; cp < b && cp < chars.length; cp++) {
@@ -530,8 +532,10 @@ class DocReader {
         const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
-        const text = code === 0x0d ? '\n' : code === 0x0b ? ' ' : code === 0x07 || code === 0x09 ? '\t' : code === 0x1e ? '‑' : code < 0x20 ? '' : ch;
+        // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
+        const text = code === 0x0d || code === 0x0b ? '\n' : code === 0x07 || code === 0x09 ? '\t' : code === 0x1e ? '‑' : code < 0x20 ? '' : ch;
         if (!text) continue;
+        if (text === '\n') breaks.push(code === 0x0b);
         const link = [...fields].reverse().find((f) => f.link)?.link;
         runs.push({ ...this.look(c), ...(link ? { link } : {}), text });
       }
@@ -540,7 +544,10 @@ class DocReader {
       const trimmed = text.replace(/^\s+/, '').replace(/\n+$/, '');
       const lead = text.length - text.replace(/^\s+/, '').length;
       r = rt.sliceRuns(r, lead, lead + trimmed.length);
-      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }] });
+      // (each paragraph after the first follows a break: those cut from its start are passed over)
+      const skipped = text.slice(0, lead).split('\n').length - 1;
+      const after = breaks.slice(skipped, skipped + paraCount(trimmed) - 1);
+      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(after.some(Boolean) ? { paras: [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))] } : {}) });
     }
     return out;
   }
@@ -612,13 +619,28 @@ class DocReader {
       rows = [];
       cols = [];
     };
+    /** Each paragraph end and line break in the cell being read, in order: whether it is a line break. */
+    let cellBreaks: boolean[] = [];
     const endCell = () => {
       let runs = rt.normalizeRuns(cell);
       const text = rt.plainText(runs);
       if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-      row.push({ runs: runs.length ? runs : [{ text: '' }] });
+      // (a paragraph after a line break is a soft line of the one before it)
+      const after = cellBreaks.slice(0, paraCount(rt.plainText(runs)) - 1);
+      row.push({ runs: runs.length ? runs : [{ text: '' }], ...(after.some(Boolean) ? { paras: [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))] } : {}) });
       cell = [];
+      cellBreaks = [];
     };
+    /** The paragraph whose lines are being read, after a line break (0x0B): the lines after it are soft lines of it. */
+    let lineOf: ParaStyle | null = null;
+    const softLine = (ps: ParaStyle): ParaStyle => {
+      const { pageBreak: _pb, startAt: _sa, restart: _rs, ...rest } = ps;
+      const out: ParaStyle = { ...rest, soft: true, ...(ps.list ? { cont: true } : {}) };
+      this.counter.step(out);
+      return out;
+    };
+    /** The style of the paragraph (or line) ending here, its properties `p`. */
+    const ending = (p: Pap): ParaStyle => (lineOf ? softLine(lineOf) : this.paraStyle(p));
     for (let cp = 0; cp < chars.length; cp++) {
       const { ch, fc } = chars[cp];
       const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
@@ -650,9 +672,10 @@ class DocReader {
         continue;
       }
       if (code === 0x0d && p) {
-        if (p.inTable) { cell.push({ ...look, text: '\n' }); continue; }
+        if (p.inTable) { cell.push({ ...look, text: '\n' }); cellBreaks.push(false); continue; }
         flushTable();
-        this.b.endPara(this.paraStyle(p));
+        this.b.endPara(ending(p));
+        lineOf = null;
         continue;
       }
       let text = ch;
@@ -666,8 +689,17 @@ class DocReader {
         }
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         if (code === 0x09) text = '\t';
-        else if (code === 0x0b) text = ' ';
-        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = this.paraStyle(at); this.b.endPara(done); this.cutList = at.list && done.list ? done : null; } this.b.pendingBreak = true; continue; }
+        // a line break (Shift+Enter, Word's text wrapping break): the paragraph's next line, a soft line of it
+        // ([MS-DOC] 2.4.1: 0x000B is a hard line break), as the Word files' w:br reads (docx-read.ts)
+        else if (code === 0x0b) {
+          if (lookup(pap, fc)?.inTable || cell.length) { cell.push({ ...look, text: '\n' }); cellBreaks.push(true); continue; }
+          flushTable();
+          const ps = ending(lookup(pap, fc) ?? {});
+          this.b.endPara(ps);
+          lineOf ??= ps;
+          continue;
+        }
+        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = at.list && done.list ? done : null; } lineOf = null; this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;

@@ -87,3 +87,31 @@ describe('.doc (Word 97-2003)', () => {
     expect(() => readDoc(writeCfb([['Workbook', new Uint8Array(600)]]))).toThrow(/Word 97-2003/);
   });
 });
+
+describe('Line breaks in .doc files (#765)', () => {
+  it('opens a line break (0x0B) as the next line of its paragraph, not a space', () => {
+    // [MS-DOC] 2.4.1: 0x000B is a line break in the text
+    const at = 'Synthesis of\x0bbenzoic acid\r'.length + 'Stir\x0bovernight.'.length;
+    const { doc } = readDoc(makeDoc([
+      { text: 'Synthesis of\x0bbenzoic acid\r', istd: 1 },
+      { text: 'Stir\x0bovernight.\x02\r' },
+    ], [{ at, text: 'Dry\x0bsolvent.' }]));
+    expect(rt.plainText(doc.runs)).toBe('Synthesis of\nbenzoic acid\nStir\novernight.￼');
+    expect(doc.paras.map((p) => [p.style ?? '', !!p.soft])).toEqual([['Heading1', false], ['Heading1', true], ['', false], ['', true]]);
+    const note = Object.values(doc.objects).find((o) => o.kind === 'note');
+    expect(note?.kind === 'note' && rt.plainText(note.runs)).toBe('Dry\nsolvent.');
+    expect(note?.kind === 'note' && note.paras?.[1]).toEqual({ soft: true });
+  });
+
+  it('keeps a line break in a table cell as a line of the cell', () => {
+    const inTable = sprm(0x2416, 1);
+    const rowEnd = [...sprm(0x2416, 1), ...sprm(0x2417, 1), ...sprm(0xd608, 8, 0, 2, 0, 0, 0x08, 0x07, 0x10, 0x0e)];
+    const { doc } = readDoc(makeDoc([
+      { text: 'Entry\x0bnumber\x07', pap: inTable }, { text: 'Yield\x07', pap: inTable }, { text: '\x07', pap: rowEnd },
+    ]));
+    const tb = Object.values(doc.objects).find((o) => o.kind === 'table');
+    const cell = tb?.kind === 'table' ? tb.table.rows[0][0] : undefined;
+    expect(cell && rt.plainText(cell.runs)).toBe('Entry\nnumber');
+    expect(cell?.paras?.[1]).toEqual({ soft: true });
+  });
+});

@@ -17,7 +17,7 @@ import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, fieldTexts, styleOf, type DocObject, type DocText, type PageNumFormat } from '../document/document';
-import { fitParas, formatNumber, laidParas, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
+import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
@@ -932,11 +932,7 @@ class OdtWriter {
     }
     if (o.kind === 'note') {
       const paras = splitParagraphs(o.runs);
-      const ps = fitParas(o.paras, paras.length);
-      const lists = new ListState(listInfo(ps));
-      let body = '';
-      for (let i = 0; i < paras.length; i++) body += `${lists.enter(ps[i], i)}<text:p text:style-name="${o.end ? 'Endnote' : 'Footnote'}">${await this.runs(paras[i])}</text:p>`;
-      body += lists.close();
+      const body = await this.paragraphs(paras, fitParas(o.paras, paras.length), () => `text:style-name="${o.end ? 'Endnote' : 'Footnote'}"`);
       return `<text:note text:id="ftn${r.obj}" text:note-class="${o.end ? 'endnote' : 'footnote'}"><text:note-citation/><text:note-body>${body}</text:note-body></text:note>`;
     }
     if (o.kind === 'picture') {
@@ -1005,12 +1001,8 @@ class OdtWriter {
    */
   private async textBox(o: Extract<DocObject, { kind: 'textbox' }>): Promise<string> {
     const paras = splitParagraphs(o.runs);
-    const ps = fitParas(o.paras ?? [], paras.length);
-    const lists = new ListState(listInfo(ps));
-    let body = '';
     // (its paragraphs start from a text box's own look: left, with no space round them, as rtf.ts's BOX_STYLE)
-    for (let i = 0; i < paras.length; i++) body += `${lists.enter(ps[i], i)}<text:p text:style-name="${this.paraStyle({ align: 'left', spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, ...ps[i] }, 'Standard')}">${await this.runs(paras[i])}</text:p>`;
-    body += lists.close();
+    const body = await this.paragraphs(paras, fitParas(o.paras ?? [], paras.length), (ps) => `text:style-name="${this.paraStyle({ align: 'left', spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, ...ps }, 'Standard')}"`);
     const f = o.float;
     const g: string[] = [
       `style:wrap="${f.wrap === 'square' ? 'parallel' : f.wrap === 'topBottom' ? 'none' : 'run-through'}"`,
@@ -1068,11 +1060,7 @@ class OdtWriter {
         if (isCovered(tb, r, k)) { out += '<table:covered-table-cell/>'; continue; }
         const c = tb.rows[r][k] ?? { runs: [{ text: '' }] };
         const paras = splitParagraphs(c.runs);
-        const ps = fitParas(c.paras, paras.length);
-        let inner = '';
-        const lists = new ListState(listInfo(ps));
-        for (let i = 0; i < paras.length; i++) inner += `${lists.enter(ps[i], i)}<text:p text:style-name="${this.paraStyle(ps[i], 'Table_20_Contents')}">${await this.runs(paras[i])}</text:p>`;
-        inner += lists.close();
+        const inner = await this.paragraphs(paras, fitParas(c.paras, paras.length), (ps) => `text:style-name="${this.paraStyle(ps, 'Table_20_Contents')}"`);
         out += `<table:table-cell table:style-name="Cell" office:value-type="string"${c.span && c.span > 1 ? ` table:number-columns-spanned="${c.span}"` : ''}${c.rowSpan && c.rowSpan > 1 ? ` table:number-rows-spanned="${c.rowSpan}"` : ''}>${inner}</table:table-cell>`;
       }
       out += '</table:table-row>';
@@ -1086,17 +1074,25 @@ class OdtWriter {
   async body(): Promise<string> {
     const t = this.t;
     const runsOf = splitParagraphs(t.runs);
-    // a line after a line break (Shift+Enter) is a paragraph of its own here, with no space above it
-    const paras = laidParas(fitParas(t.paras, paraCount(rt.plainText(t.runs))));
+    const own = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
+    // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
+    const paras = laidParas(own);
     let out = '';
     let tables = 0;
     const lists = new ListState(listInfo(paras));
-    for (let p = 0; p < paras.length; p++) {
+    const blockAt = (p: number) => {
+      const only = (runsOf[p] ?? []).filter((r) => r.text);
+      const o = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
+      return o?.kind === 'table' || o?.kind === 'bib' ? o : undefined;
+    };
+    for (const g of lineGroups(own, (p) => !!blockAt(p))) {
+      const p = g[0];
       const rs = runsOf[p] ?? [];
-      const ps = paras[p];
       const only = rs.filter((r) => r.text);
-      const tb = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
+      const tb = blockAt(p);
       if (tb?.kind === 'table') { out += lists.close(); out += await this.table(tb.table, ++tables); continue; }
+      // (a paragraph with lines after line breaks keeps the space below its last one)
+      const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
       out += lists.enter(ps, p);
       // a bibliography on its own: each entry a paragraph of its own, in the paragraph's look
       if (tb?.kind === 'bib') {
@@ -1107,10 +1103,25 @@ class OdtWriter {
       const h = /^Heading(\d)$/.exec(ps.style ?? '');
       const parent = h ? `Heading_20_${h[1]}` : ps.style === 'Title' ? 'Title' : ps.style === 'Caption' ? 'Caption' : 'Standard';
       const name = this.paraStyle(ps, parent);
-      const inner = await this.runs(rs);
+      const inner = await this.lines(g, runsOf);
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
+    return out + lists.close();
+  }
+
+  /** A paragraph's text with its lines (a group of lineGroups), each after a line break (text:line-break, ODF 1.3 Part 3, 6.1.5). */
+  private async lines(g: number[], runsOf: TextRun[][]): Promise<string> {
+    let out = '';
+    for (let k = 0; k < g.length; k++) out += (k ? '<text:line-break/>' : '') + await this.runs(runsOf[g[k]] ?? []);
+    return out;
+  }
+
+  /** Paragraphs of a note, table cell or text box, each with its lines, in their lists: `tag(ps)` opens each one. */
+  private async paragraphs(paras: TextRun[][], ps: ParaStyle[], tag: (ps: ParaStyle) => string): Promise<string> {
+    const lists = new ListState(listInfo(ps));
+    let out = '';
+    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${await this.lines(g, paras)}</text:p>`;
     return out + lists.close();
   }
 

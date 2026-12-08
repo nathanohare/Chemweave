@@ -212,3 +212,35 @@ describe('Cropped pictures in ODT (#764)', () => {
     expect(pic?.kind === 'picture' && pic.crop).toBeUndefined();
   });
 });
+
+describe('Line breaks (Shift+Enter) in ODT (#765)', () => {
+  function softDoc(): DocText {
+    const d = newDocument();
+    const H = runStyleOf(d.styles.Heading1), N = runStyleOf(d.styles.Normal);
+    return {
+      ...d,
+      runs: [{ ...H, text: 'Synthesis of\nbenzoic acid\n' }, { ...N, text: 'First line\nsecond line\nOxidize toluene\nwith permanganate' }],
+      paras: [
+        paraFromStyle(d.styles.Heading1, { style: 'Heading1' }), { ...paraFromStyle(d.styles.Heading1, { style: 'Heading1' }), soft: true },
+        paraFromStyle(d.styles.Normal, {}), { ...paraFromStyle(d.styles.Normal, {}), soft: true },
+        paraFromStyle(d.styles.Normal, { list: 'number' }), { ...paraFromStyle(d.styles.Normal, { list: 'number' }), soft: true, cont: true },
+      ],
+    };
+  }
+
+  it('writes a line break as text:line-break in its paragraph, not as a new paragraph', async () => {
+    const content = strFromU8(unzipSync(await writeOdt(softDoc()))['content.xml']);
+    const plain = content.replace(/<\/?text:span[^>]*>/g, '');
+    expect(plain).toContain('Synthesis of<text:line-break/>benzoic acid</text:h>');
+    expect(content.match(/<text:h /g)).toHaveLength(1);
+    expect(plain).toContain('First line<text:line-break/>second line</text:p>');
+    expect(plain).toContain('Oxidize toluene<text:line-break/>with permanganate</text:p>');
+  });
+
+  it('opens what it saves with the lines as lines of their paragraphs', async () => {
+    const { doc } = readOdt(await writeOdt(softDoc()));
+    expect(rt.plainText(doc.runs).split('\n')).toEqual(['Synthesis of', 'benzoic acid', 'First line', 'second line', 'Oxidize toluene', 'with permanganate']);
+    expect(doc.paras.map((p) => [p.style ?? '', !!p.soft])).toEqual([['Heading1', false], ['Heading1', true], ['', false], ['', true], ['', false], ['', true]]);
+    expect(doc.paras[5]).toMatchObject({ list: 'number', cont: true });
+  });
+});

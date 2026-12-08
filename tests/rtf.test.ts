@@ -150,3 +150,40 @@ describe('Cropped pictures in RTF (#764)', () => {
     expect(pic?.kind === 'picture' && pic.crop).toBeUndefined();
   });
 });
+
+describe('Line breaks (Shift+Enter) in RTF (#765)', () => {
+  function softDoc(): DocText {
+    const d = newDocument();
+    const H = runStyleOf(d.styles.Heading1), N = runStyleOf(d.styles.Normal);
+    return {
+      ...d,
+      runs: [{ ...H, text: 'Synthesis of\nbenzoic acid\n' }, { ...N, text: 'First line\nsecond line\nOxidize toluene\nwith permanganate\n' }, { ...N, obj: 1, text: '￼' }],
+      paras: [
+        paraFromStyle(d.styles.Heading1, { style: 'Heading1' }), { ...paraFromStyle(d.styles.Heading1, { style: 'Heading1' }), soft: true },
+        paraFromStyle(d.styles.Normal, {}), { ...paraFromStyle(d.styles.Normal, {}), soft: true },
+        paraFromStyle(d.styles.Normal, { list: 'number' }), { ...paraFromStyle(d.styles.Normal, { list: 'number' }), soft: true, cont: true },
+        paraFromStyle(d.styles.Normal, {}),
+      ],
+      objects: { 1: { kind: 'note', runs: [{ ...N, text: 'Note line\nnext line' }], paras: [{}, { soft: true }] } },
+    };
+  }
+
+  it('writes a line break as \\line in its paragraph, not as a new paragraph', async () => {
+    const s = new TextDecoder().decode(await writeRtf(softDoc()));
+    expect(s).toContain('Synthesis of}\\line {');
+    expect(s).toContain('First line}\\line {');
+    expect(s).toContain('Oxidize toluene}\\line {');
+    expect(s).toContain('Note line}\\line {');
+    // one heading paragraph, not two
+    expect(s.match(/\\pard\\plain\\s1\\outlinelevel0/g)).toHaveLength(1);
+  });
+
+  it('opens what it saves with the lines as lines of their paragraphs', async () => {
+    const { doc } = readRtf(await writeRtf(softDoc()));
+    expect(rt.plainText(doc.runs).split('\n').slice(0, 6)).toEqual(['Synthesis of', 'benzoic acid', 'First line', 'second line', 'Oxidize toluene', 'with permanganate']);
+    expect(doc.paras.slice(0, 6).map((p) => [p.style ?? '', !!p.soft])).toEqual([['Heading1', false], ['Heading1', true], ['', false], ['', true], ['', false], ['', true]]);
+    expect(doc.paras[5]).toMatchObject({ list: 'number', cont: true });
+    const note = Object.values(doc.objects).find((o) => o.kind === 'note');
+    expect(note?.kind === 'note' && note.paras?.[1]?.soft).toBe(true);
+  });
+});
