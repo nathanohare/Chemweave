@@ -139,7 +139,7 @@ function twoLoops() {
   return { doc, m, id, read, loops, shared };
 }
 
-describe('Insert > Symbol: degrees Celsius and Fahrenheit', () => {
+describe('Insert ▸ Symbol: degrees Celsius and Fahrenheit', () => {
   it('finds degree Celsius and degree Fahrenheit as the degree sign and the letter, which ChemDraw files keep', () => {
     for (const [word, want] of [['celsius', '°C'], ['fahrenheit', '°F']]) {
       const got = searchSymbols(word)[0]?.ch;
