@@ -549,7 +549,7 @@ export type DocObject =
    */
   | { kind: 'note'; end?: boolean; runs: TextRun[]; paras?: ParaStyle[]; /** From a Word file: what came between its number and its text, when not the one space Word puts there ('' for nothing, a tab). */ lead?: string }
   /** An equation, typed as LaTeX and shown laid out as maths (see math.ts); a Word equation in .docx files. */
-  | { kind: 'math'; tex: string }
+  | { kind: 'math'; tex: string; /** Changed with Track Changes by several people (or at several times): each of its math runs' own change, in the order its runs are written to Word (an empty one takes its run's), so each keeps its own author and time. */ revs?: string[] }
   /** A field: the date, a document property, the file's name, a page number, a bookmark's text or page (see fields.ts). */
   | FieldObj
   /**

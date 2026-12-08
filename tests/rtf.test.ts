@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readRtf, writeRtf, rtfText, isRtf, dttmOf, RTF_CHANGES_NOTE, RTF_TABLES_NOTE } from '../src/io/rtf';
+import { readRtf, writeRtf, rtfText, isRtf, dttmOf, RTF_CHANGES_NOTE } from '../src/io/rtf';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -98,14 +98,17 @@ describe('RTF', () => {
   });
 });
 
-describe('Objects left out of a saved RTF file (#761)', () => {
-  it('says so when a table of contents or index is left out', async () => {
+describe('Contents and indexes in a saved RTF file (#761)', () => {
+  // (written as Word's TOC and INDEX fields since #815, so nothing is left out or said)
+  it('writes a table of contents and an index as fields, with nothing left out', async () => {
     const d = newDocument();
     const N = runStyleOf(d.styles.Normal);
     const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: '￼' }, { ...N, text: '\n' }, { ...N, obj: 2, text: '￼' }], paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'toc', levels: 3 }, 2: { kind: 'index' } } };
     const warned: string[] = [];
-    await writeRtf(t, { warn: (n) => warned.push(n) });
-    expect([...new Set(warned)]).toEqual([RTF_TABLES_NOTE]);
+    const out = new TextDecoder('latin1').decode(await writeRtf(t, { warn: (n) => warned.push(n) }));
+    expect(warned).toEqual([]);
+    expect(out).toMatch(/\\fldinst\s*\{?\s*TOC /);
+    expect(out).toMatch(/\\fldinst\s*\{?\s*INDEX/);
   });
 });
 

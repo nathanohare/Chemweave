@@ -40,13 +40,13 @@ import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
-import { TOC_INDENT, tocEntries, tocMark, tofEntries } from '../document/toc';
+import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev } from '../document/revisions';
 import { officeTarget } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
-import { toOmml } from '../document/math';
+import { MATH_STRUCTURES, toOmml } from '../document/math';
 import { documentMeasure } from '../text/font-measure';
 import { arialWidth } from '../text-metrics';
 import { PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf, spanOf } from '../table';
@@ -995,8 +995,18 @@ class DocxWriter {
       if (o?.kind === 'math') {
         // an equation inserted or deleted with changes tracked: each of its math runs marked so,
         // as Word marks them (w:ins or w:del in the run's w:rPr; coordinators #224)
+        // (and each structure, a fraction or a root, in its m:ctrlPr, so one with no text, an empty
+        // fraction, keeps its change too; a run changed by someone else keeps its own author and time)
         const v = parseRev(r.rev);
-        const omml = v ? toOmml(o.tex).replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => `${all}<w:rPr><w:${v.kind} ${this.revAttrs(r.rev!)}/></w:rPr>`) : toOmml(o.tex);
+        const plain = toOmml(o.tex);
+        const runs = v && o.revs && o.revs.length === (plain.match(/<m:r>/g) ?? []).length ? o.revs : null;
+        let k = 0;
+        const revOf = () => { const own = runs?.[k++]; return own && parseRev(own)?.kind === v!.kind ? own : r.rev!; };
+        const omml = v ? plain
+          .replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => `${all}<w:rPr><w:${v.kind} ${this.revAttrs(revOf())}/></w:rPr>`)
+          // (an element's start, with its properties if it has them: each structure's marked)
+          .replace(/<m:([A-Za-z]+)>(?:<m:\1Pr>([\s\S]*?)<\/m:\1Pr>)?/g, (all, name: string, pr: string | undefined) => !STRUCTURES.has(name) ? all
+            : `<m:${name}><m:${name}Pr>${pr ?? ''}<m:ctrlPr><w:${v.kind} ${this.revAttrs(r.rev!)}><w:rPr/></w:${v.kind}></m:ctrlPr></m:${name}Pr>`) : plain;
         const m = `<m:oMath>${omml}</m:oMath>`;
         out.push(r === firstMath ? '<m:oMathPara>' : '', m, r === lastMath ? '</m:oMathPara>' : '', this.cmtAfter(r), ...moveEnds.splice(0));
         continue;
@@ -1131,7 +1141,7 @@ class DocxWriter {
     const pages = this.pages;
     const textW = Math.max(36, t.page.w - t.page.left - t.page.right);
     const dirty = pages ? '' : ' w:dirty="true"';
-    const instr = name ? ` TOC \\h \\z \\c "${xml(name)}" ` : ' TOC \\h \\z \\t "Caption,1" ';
+    const instr = name ? ` TOC \\h \\z \\c "${xml(captionSwitch(name))}" ` : ' TOC \\h \\z \\t "Caption,1" ';
     const begin = `<w:r><w:fldChar w:fldCharType="begin"${dirty}/></w:r><w:r><w:instrText xml:space="preserve">${instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>`;
     const end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
     const line = ps.line && ps.line !== 1 ? ` w:line="${Math.round(240 * ps.line)}" w:lineRule="auto"` : '';
@@ -3157,3 +3167,6 @@ export function keptFontTable(tree: KeptTree, drop: Set<string>): { tree: KeptTr
 export function framePrXml(f: NonNullable<ParaStyle['frame']>): string {
   return `<w:framePr w:w="${twips(f.w)}" w:hSpace="${twips(Math.max(0, f.gap))}" w:wrap="${f.wrap === 'square' ? 'around' : 'notBeside'}" w:vAnchor="text" w:hAnchor="margin" w:xAlign="${f.align}"/>`;
 }
+
+/** OMML's structures, as the reader counts them (MATH_STRUCTURES). */
+const STRUCTURES = new Set(MATH_STRUCTURES);

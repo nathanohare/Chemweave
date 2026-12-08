@@ -17,7 +17,8 @@ import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, Tex
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, SHADOWS, fieldTexts, styleOf, type DocObject, type DocText, type PageNumFormat } from '../document/document';
+import { BOX_PAD, SHADOWS, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfZones, type PageNumFormat } from '../document/document';
+import { bodyEmpty } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
@@ -861,6 +862,19 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 /** The media type (in the manifest) of each picture file extension written. */
 const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp', webp: 'image/webp' };
 
+/** Said when the headers, footers or page numbers are left out of an OpenDocument file. */
+export const ODT_HF_NOTE = 'Headers and footers were left out: save as .docx to keep them.';
+
+/**
+ * Whether a document has text in its headers or footers, or a header or footer of its own. (Page
+ * numbers alone, which every new document has, are not said: else every OpenDocument file saved would say so.)
+ */
+function hasHeaderFooter(hf: HeaderFooter): boolean {
+  const zones = (z?: HfZones) => !!z && [...z.header, ...z.footer].some((x) => x.trim());
+  return [...hf.header, ...hf.footer].some((x) => x.trim()) || (!!hf.firstPage && zones(hf.first)) || (!!hf.oddEven && zones(hf.even))
+    || Object.values(hf.bodies ?? {}).some((b) => !!b && !bodyEmpty(b));
+}
+
 /** Said when a picture whose data can't be read is left out of a saved OpenDocument file. */
 export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left out.';
 /** Said when a document's tracked changes (in its text, notes, text boxes, table cells, headers or footers) are accepted in a saved OpenDocument file. */
@@ -1320,6 +1334,8 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); t = decideEverywhere(t, true); }
   const w = new OdtWriter(t, deps);
   const body = await w.body();
+  // (headers and footers are not written here: said so when the document has any)
+  if (hasHeaderFooter(t.hf)) deps.warn?.(ODT_HF_NOTE);
   const styles = w.stylesXml();
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${nsDecl()} office:version="1.3"><office:font-face-decls>${w.fontFaces()}</office:font-face-decls><office:automatic-styles>${w.autoStyles()}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
   const pics = w.files;

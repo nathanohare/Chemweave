@@ -56,7 +56,7 @@ import { retypedDiagram } from '../design/diagrams';
 import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
 import { linkFromTarget } from '../links';
-import { mathText, ommlToTex } from '../document/math';
+import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, listIndent, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { readChart, rethemed, themeColorsOf } from './office-chart';
@@ -564,8 +564,10 @@ class DocxReader {
     const v = this.a(el, 'w') ?? '';
     const n = parseFloat(v);
     if (!Number.isFinite(n) || n <= 0) return undefined;
-    return this.textW * (v.trim().endsWith('%') ? n / 100 : n / 5000);
+    return (this.cellRoom ?? this.textW) * (v.trim().endsWith('%') ? n / 100 : n / 5000);
   }
+  /** The width of the table cell being read (a table inside it is measured by it), or null outside a table. */
+  private cellRoom: number | null = null;
 
   /** A measure in twentieths of a point, in points. */
   private tw(el: Element | null | undefined, name: string): number | undefined {
@@ -1614,12 +1616,14 @@ class DocxReader {
   private boxText(content: Element, styled = false, look: CellLook | null = null, cell = false): { runs: TextRun[]; paras: ParaStyle[]; nums: CellNum[]; cmtLeft: number[] } {
     // (a stray section break inside doesn't change the page the body after it is measured on)
     // (and comments on a point waiting for text stay where they are: in the body, or in here)
-    const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW, next = this.cmtNext;
+    // (a text box or a note in a table cell is not measured by the cell: only the cell's own text is)
+    const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW, next = this.cmtNext, room = this.cellRoom;
     this.out = [];
     this.cmtNext = [];
     this.cellLook = look;
+    if (!cell) this.cellRoom = null;
     let cmtLeft: number[] = [];
-    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; }
+    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; }
     const got = this.out;
     this.out = out;
     this.breakNext = brk;
@@ -2358,43 +2362,86 @@ class DocxReader {
   private math(el: Element, ctx: Ctx): void {
     if (this.swallowing()) return;
     // tracked changes inside the equation (Word marks each changed math run, m:r, with w:ins or
-    // w:del in its w:rPr): kept as the equation before them, deleted, and after them, inserted,
-    // so accepting or rejecting gives the one or the other (coordinators #224)
-    const marks = (kind: 'ins' | 'del') => Array.from(el.getElementsByTagNameNS(this.W, kind)).filter((m) => (m.parentNode as Element | null)?.localName === 'rPr');
-    const ins = marks('ins'), del = marks('del');
-    const without = (gone: Element[]): string => {
-      if (!gone.length) return ommlToTex(el);
-      const runs = new Set<Element>();
-      for (const m of gone) { const r = m.parentNode?.parentNode as Element | null; if (r && r.localName === 'r') runs.add(r); }
+    // w:del in its w:rPr, and a structure, a fraction or a root, in its m:ctrlPr): kept as the
+    // equation before them, deleted, and after them, inserted, so accepting or rejecting gives the
+    // one or the other (coordinators #224)
+    // (a structure marked so is there, or not, with all it holds; one Word marks inserted and
+    // then deleted, w:del inside the w:ins, is in neither, as a run marked both is)
+    const ins: Element[] = [], del: Element[] = [];
+    const gone = { ins: new Set<Element>(), del: new Set<Element>() };
+    for (const kind of ['ins', 'del'] as const) {
+      for (const m of Array.from(el.getElementsByTagNameNS(this.W, kind))) {
+        const pr = m.parentNode as Element | null, r = pr?.parentNode as Element | null;
+        const what = mathStructureOf(m) ?? (pr?.localName === 'rPr' && r?.localName === 'r' ? r : null);
+        if (!what) continue;
+        gone[kind].add(what);
+        (kind === 'ins' ? ins : del).push(m);
+      }
+    }
+    const without = (drop: Set<Element>): Element => {
+      if (!drop.size) return el;
       const copy = el.cloneNode(true) as Element;
-      const all = Array.from(el.getElementsByTagNameNS('*', 'r')), copies = Array.from(copy.getElementsByTagNameNS('*', 'r'));
-      all.forEach((r, k) => { if (runs.has(r)) copies[k].parentNode?.removeChild(copies[k]); });
+      // (each run and structure to go found in its copy in one walk of both, in the same order)
+      const all = elementsIn(el), copies = elementsIn(copy);
+      const going = copies.filter((_, k) => drop.has(all[k]));
+      for (const c of going) c.parentNode?.removeChild(c);
       // a fraction, script, root or other structure left with no text of its own goes too, so an
       // equation inserted whole has no empty "before" (innermost first: reverse document order)
-      for (const s of Array.from(copy.getElementsByTagNameNS('*', '*')).reverse()) {
-        if (MATH_STRUCTURES.has(s.localName) && !Array.from(s.getElementsByTagNameNS('*', 't')).some((t) => t.textContent)) s.parentNode?.removeChild(s);
+      for (const s of elementsIn(copy).reverse()) {
+        if (STRUCTURES.has(s.localName) && !Array.from(s.getElementsByTagNameNS('*', 't')).some((t) => t.textContent)) s.parentNode?.removeChild(s);
       }
-      return ommlToTex(copy);
+      return copy;
     };
-    const tex = without(del);
-    const was = ins.length || del.length ? without(ins) : tex;
+    const after = without(gone.del), afterTex = ommlToTex(after);
+    const before = ins.length || del.length ? without(gone.ins) : after;
+    const tex = afterTex, was = before === after ? afterTex : ommlToTex(before);
     if (!tex && !was) return;
     const revOf = (kind: 'ins' | 'del', m: Element | undefined) => revText({ kind, author: (m && this.a(m, 'author')) ?? '', date: (m && this.a(m, 'date')) ?? '' });
-    // the equation before the changes, deleted, then after them, inserted (inside an outer
-    // insertion or deletion, the one that is there)
-    const both = was !== tex && !this.rev;
-    const emit = (t: string) => {
-      if (ctx.cell) this.emitText(ctx, mathText(t), ctx.base);
-      else this.emitObject(ctx, { kind: 'math', tex: t }, ctx.base);
+    const emit = (t: string, from?: Element, kind?: 'ins' | 'del') => {
+      if (ctx.cell) { this.emitText(ctx, mathText(t), ctx.base); return; }
+      // (each changed run's own author and time, where changes by several people are in it)
+      const revs = from && kind ? this.mathRunRevs(from, t, kind) : undefined;
+      this.emitObject(ctx, { kind: 'math', tex: t, ...(revs ? { revs } : {}) }, ctx.base);
     };
     if (ctx.cell) this.warn('equations');
     else if (el.localName === 'oMathPara') this.displayMath = true;
-    if (!both) { emit(tex || was); return; }
-    const before = this.rev;
+    // inside an outer insertion, the equation after the changes in it (what was deleted in what
+    // was inserted is in neither view, as in Word); inside an outer deletion, the one before them
+    const outer = parseRev(this.rev);
+    if (outer) { const shown = outer.kind === 'del' ? was : tex; if (shown) emit(shown); return; }
+    if (was === tex) { emit(tex); return; }
+    // else the equation before the changes, deleted, then after them, inserted
+    const saved = this.rev;
     try {
-      if (was) { this.rev = revOf('del', del[0] ?? ins[0]); emit(was); }
-      if (tex) { this.rev = revOf('ins', ins[0] ?? del[0]); emit(tex); }
-    } finally { this.rev = before; }
+      if (was) { this.rev = revOf('del', del[0] ?? ins[0]); emit(was, before, 'del'); }
+      if (tex) { this.rev = revOf('ins', ins[0] ?? del[0]); emit(tex, after, 'ins'); }
+    } finally { this.rev = saved; }
+  }
+
+  /**
+   * The tracked change of each math run of an equation (`tex`, read from `from`), in the order
+   * the equation's runs are written ('' for one with none of its own), when the runs carry
+   * changes by different people or at different times; else undefined (the equation's own does).
+   */
+  private mathRunRevs(from: Element, tex: string, kind: 'ins' | 'del'): string[] | undefined {
+    // each character's change, as read
+    const chars: string[] = [];
+    for (const r of Array.from(from.getElementsByTagNameNS('*', 'r'))) {
+      const m = Array.from(r.getElementsByTagNameNS(this.W, kind)).find((x) => (x.parentNode as Element | null)?.localName === 'rPr');
+      const rev = m ? revText({ kind, author: this.a(m, 'author') ?? '', date: this.a(m, 'date') ?? '' }) : '';
+      const text = Array.from(r.childNodes).filter((k): k is Element => k.nodeType === 1 && (k as Element).localName === 't').map((t) => t.textContent ?? '').join('');
+      for (const _ of text) chars.push(rev);
+    }
+    if (new Set(chars.filter(Boolean)).size < 2) return undefined;
+    // each run as written, by the characters it takes
+    const out: string[] = [];
+    let i = 0;
+    for (const m of toOmml(tex).matchAll(/<m:r>[\s\S]*?<\/m:r>/g)) {
+      const text = (/<m:t[^>]*>([\s\S]*?)<\/m:t>/.exec(m[0])?.[1] ?? '').replace(/&(lt|gt|quot|apos|amp);/g, (_, k: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[k]!);
+      out.push(chars[i] ?? '');
+      i += [...text].length;
+    }
+    return i === chars.length ? out : undefined;
   }
 
   private run(el: Element, ctx: Ctx): void {
@@ -3216,7 +3263,9 @@ class DocxReader {
     if (mime === 'image/x-wmf') this.warn('wmf');
     // a picture pasted into Word from Chemweave: the drawing rides inside it
     const inside = mime === 'image/x-emf' && !more.embed ? drawingInEmf(bytes) : null;
-    if (inside && this.drawingAt(this.deps.cdxml?.(inside, this.drawingStyle) ?? null, shown, r, ctx, look, float)) return;
+    // (turned and flipped as Word shows the picture, as a picture pasted into PowerPoint is)
+    const turn = { ...(more.rot ? { rot: more.rot } : {}), ...(more.flipH ? { flipH: true } : {}), ...(more.flipV ? { flipV: true } : {}) };
+    if (inside && this.drawingAt(this.deps.cdxml?.(inside, this.drawingStyle) ?? null, shown, r, ctx, look, float, undefined, turn)) return;
     const px = imageSize(bytes, mime) ?? undefined;
     this.emitObject(ctx, { kind: 'picture', src: dataUrl(bytes, mime), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
@@ -3300,7 +3349,7 @@ class DocxReader {
   }
 
   /** A drawing in place of a picture, kept at the size the picture had (saved as a ChemDraw object with `ole`, its program name). False when there is none. */
-  private drawingAt(contents: Contents | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, ole?: string): boolean {
+  private drawingAt(contents: Contents | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, ole?: string, turn: { rot?: number; flipH?: boolean; flipV?: boolean } = {}): boolean {
     if (!contents) return false;
     const own = this.deps.drawingSize?.(contents, this.drawingStyle);
     let scale: number | undefined;
@@ -3308,7 +3357,7 @@ class DocxReader {
       const natural = shownSize(own, 1, this.textW);
       if (Math.abs(natural.w - shown.w) > 0.01 * shown.w) scale = round(shown.w / own.w, 1e4);
     }
-    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}) }, r) !== null || ctx.cell;
+    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}), ...turn }, r) !== null || ctx.cell;
   }
 
   // ---------------------------------------------------------------- tables
@@ -3595,7 +3644,15 @@ class DocxReader {
           // merged down a column: the first cell starts it, the ones under it carry it on
           const vmEl = kid(tcPr, 'vMerge');
           const vm = !vmEl ? null : this.a(vmEl) === 'restart' ? 'restart' : 'continue';
-          const cell: TableCell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook);
+          // (a table inside it takes a share of the cell's width, not the page's: its grid
+          // columns, else its own width, else what the table it is in had)
+          const at = row.reduce((n, c) => n + c.span, 0);
+          const grid = cols.length >= at + span ? cols.slice(at, at + span).reduce((x, y) => x + y, 0) : 0;
+          const room = grid > 0 ? grid : this.cellWidth(kid(tcPr, 'tcW'));
+          const outerRoom = this.cellRoom;
+          if (room && room > 0) this.cellRoom = room;
+          let cell: TableCell;
+          try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; }
           const fill = this.a(kid(tcPr, 'shd'), 'fill');
           if (fill && /^[0-9a-f]{6}$/i.test(fill) && fill.toLowerCase() !== 'ffffff') cell.fill = `#${fill.toLowerCase()}`;
           const va = this.a(kid(tcPr, 'vAlign'));
@@ -4669,8 +4726,28 @@ function runsText(el: Element | null, breaks = false): string {
   return Array.from(el.getElementsByTagNameNS('*', '*')).filter((e) => breaks || (e.localName !== 'tab' && e.localName !== 'br')).map(runChar).join('');
 }
 
-/** OMML's structures (ECMA-376 Part 1, 22.1.2): fraction, scripts, root, delimiter and the rest. */
-const MATH_STRUCTURES = new Set(['acc', 'bar', 'borderBox', 'box', 'd', 'eqArr', 'f', 'func', 'groupChr', 'limLow', 'limUpp', 'm', 'nary', 'phant', 'rad', 'sPre', 'sSub', 'sSubSup', 'sSup']);
+/** OMML's structures (ECMA-376 Part 1, 22.1.2), as the writer marks them. */
+const STRUCTURES = new Set(MATH_STRUCTURES);
+
+/** The elements inside one, in document order (a walk: jsdom's lists of every element are slow to read whole). */
+function elementsIn(root: Element): Element[] {
+  const out: Element[] = [];
+  const walk = (e: Element) => { for (let c = e.firstElementChild; c; c = c.nextElementSibling) { out.push(c); walk(c); } };
+  walk(root);
+  return out;
+}
+
+/**
+ * The structure (a fraction, a root) a tracked change in its properties' m:ctrlPr marks, or null
+ * (the change may sit inside the other kind there: inserted, then deleted).
+ */
+function mathStructureOf(mark: Element): Element | null {
+  let ctrl = mark.parentNode as Element | null;
+  if (ctrl && (ctrl.localName === 'ins' || ctrl.localName === 'del')) ctrl = ctrl.parentNode as Element | null;
+  const pr = ctrl?.localName === 'ctrlPr' ? ctrl.parentNode as Element | null : null;
+  const s = pr?.parentNode as Element | null;
+  return pr && s && STRUCTURES.has(s.localName) && pr.localName === `${s.localName}Pr` ? s : null;
+}
 
 /**
  * A paragraph's runs (or several, joined by line breaks) with the subscript or superscript of a
