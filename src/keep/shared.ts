@@ -42,8 +42,12 @@ export interface Holder {
   host: string;
   /** As written in the lock file. */
   since: string;
-  /** Which program: 'app' (another copy of this one), 'libreoffice' or 'office'. */
-  by: 'app' | 'libreoffice' | 'office';
+  /**
+   * Which program: 'app' (another copy of this one), 'libreoffice' or 'office'; 'unknown' for a
+   * lock file that is there but can't be read (no permission, or open in another program), which
+   * says that someone holds the file but not who.
+   */
+  by: 'app' | 'libreoffice' | 'office' | 'unknown';
   /** This app's session that wrote it. */
   session?: string;
 }
@@ -103,6 +107,7 @@ export function parseOfficeOwner(bytes: Uint8Array): Holder | null {
 
 /** Who has it open, in words: "Sam on LAB-PC (in LibreOffice)". */
 export function holderText(h: Holder): string {
+  if (h.by === 'unknown') return 'someone unknown (its lock file can\'t be read)';
   const where = h.host ? ` on ${h.host}` : '';
   const app = h.by === 'office' ? ' (in Word, Excel or PowerPoint)' : h.by === 'libreoffice' ? ' (in LibreOffice)' : ' (in Chemweave)';
   return `${h.user || 'someone'}${where}${app}${h.since ? `, since ${h.since}` : ''}`;
