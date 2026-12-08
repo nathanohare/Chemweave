@@ -3619,7 +3619,9 @@ async function saveSpectraToLibrary(molblock: string, entries: Omit<LibSpectrum,
   const t = ws.mainOf(ws.active);
   let id = '', kept = 0;
   lib.change((l0) => {
-    const l = addStructures(l0, [{ molfile: molblock, smiles: w.smiles, formula: w.formula, mw: w.mw }], t.ref.kind === 'path' ? t.ref.path : '', now).lib;
+    // (a generic structure, with a * for an R group or list, gets no formula or mass, as in structuresFor)
+    const generic = w.smiles.includes('*');
+    const l = addStructures(l0, [{ molfile: molblock, smiles: w.smiles, formula: generic ? '' : w.formula, mw: generic ? 0 : w.mw }], t.ref.kind === 'path' ? t.ref.path : '', now).lib;
     const c = compoundBySmiles(l, w.smiles);
     if (!c) return l0;
     id = c.id;

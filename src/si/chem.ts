@@ -902,10 +902,22 @@ export function genericAtoms(molblock: string): string[] {
   const alias = new Map<number, string>();
   lines.forEach((l, k) => { const m = /^A\s+(\d+)\s*$/.exec(l); if (m && lines[k + 1] !== undefined) alias.set(Number(m[1]), lines[k + 1].trim()); });
   const out = new Set<string>();
+  // (a list named once however it is spaced or ordered, [Cl,Br] and [Br, Cl], as genericNamesOf names it)
+  const listSeen = new Set<string>();
+  const named = (a: string): string | null => {
+    const m = /^\[(.*)\]$/.exec(a.trim());
+    const els = m ? m[1].split(',').map((x) => x.trim()) : null;
+    if (els && !els.every((x) => elementNumber(x) !== undefined)) return a;
+    if (!els) return a;
+    const k = [...els].sort().join(',');
+    if (listSeen.has(k)) return null;
+    listSeen.add(k);
+    return `[${els.join(', ')}]`;
+  };
   atomLines.forEach((l, i) => {
     const sym = l.slice(31, 34).trim();
     if (sym === 'R#') out.add(rgp.has(i + 1) ? `R${rgp.get(i + 1)}` : 'R');
-    else if (sym === 'R' || sym === '*') out.add(alias.get(i + 1) || 'R');
+    else if (sym === 'R' || sym === '*') { const n = named(alias.get(i + 1) || 'R'); if (n) out.add(n); }
     else if (['A', 'Q', 'X', 'M', 'L', 'AH', 'QH', 'XH', 'MH'].includes(sym)) out.add(sym);
   });
   return [...out].sort();

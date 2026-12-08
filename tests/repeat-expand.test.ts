@@ -125,4 +125,32 @@ describe('a numbered repeat group inside another (#734, coordinators #799)', () 
       expect(smilesOf(x.doc, x.ids)).toBe('CCCCCCCCCCCCCC');
     }
   });
+  /** A chain of `n` carbons with brackets (x1, x2, height top-bottom, label) round parts of it. */
+  function chain(n: number, boxes: [number, number, number, number, string][]): Doc {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const a = Array.from({ length: n }, (_, i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+      for (let i = 0; i + 1 < n; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+      for (const [x1, x2, y1, y2, label] of boxes) {
+        const [l, r] = bracketsAround({ x1, y1, x2, y2 }, 'square');
+        doc.addShape(l);
+        doc.addShape({ ...r, repeat: label });
+      }
+    });
+    return doc;
+  }
+  it('pairs brackets of the same height, one group inside the other, as a formula pairs them', () => {
+    // n-tetradecane again (PubChem CID 12389): outer 3 round inner 2, all four brackets one height
+    const doc = chain(5, [[318, 355, 82, 110, '3'], [331, 343, 82, 110, '2']]);
+    const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
+    expect(x.left).toEqual([]);
+    expect(smilesOf(x.doc, x.ids)).toBe('CCCCCCCCCCCCCC');
+  });
+  it('draws out two groups inside one: outer 2 round two inner 3 is twenty carbons, n-icosane', () => {
+    // n-icosane: PubChem CID 8222, SMILES of twenty C (2 ends + 2 × (CH2 + 3 CH2 + CH2 + 3 CH2 + CH2))
+    const doc = chain(7, [[318, 380, 82, 110, '2'], [331, 343, 87, 105, '3'], [356, 368, 87, 105, '3']]);
+    const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
+    expect(x.left).toEqual([]);
+    expect(smilesOf(x.doc, x.ids)).toBe('C'.repeat(20));
+  });
 });

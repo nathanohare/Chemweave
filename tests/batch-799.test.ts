@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { labelGraph } from '../src/chem/labels';
-import { labelGraphWithMass } from '../src/chem/labels';
+import { addNicknames, isElementList, labelGraphWithMass, removeNickname } from '../src/chem/labels';
 import { kindOf } from '../src/morph/kind';
 import { cleanUpWays } from '../src/chem/cleanup';
 import { axialTags } from '../src/chem/axial';
@@ -33,13 +33,16 @@ function benzeneWith(label: string): Doc {
 describe('generic structures: no masses for element lists and R groups (#642)', () => {
   it('the command line gives no formula or masses for a structure with an element list or an R group', async () => {
     const { structures } = await import('../src/cli/ops');
-    for (const label of ['[Cl, Br]', 'R1']) {
+    // (also a label the engine can't weigh, Alk, which genericNamesOf doesn't name)
+    for (const label of ['[Cl, Br]', 'R1', 'Alk']) {
       const [s] = await structures(benzeneWith(label));
       expect(s.mw, label).toBe(0);
       expect(s.formula, label).toBe('');
-      expect(s.error, label).toMatch(/no formula or masses/);
+      expect(s.note, label).toMatch(/no formula or masses/);
+      // (its SMILES, with * where the group is, is still given)
+      if (label !== 'Alk') expect(s.smiles, label).toContain('*');
     }
-  });
+  }, 30000);
   it('names [Cl,Br] and [Cl, Br] once', () => {
     const d = benzeneWith('[Cl,Br]');
     const e = benzeneWith('[Cl, Br]');
@@ -51,6 +54,18 @@ describe('generic structures: no masses for element lists and R groups (#642)', 
   });
   it('SI checks name an element list by its own text, not as R', () => {
     const d = benzeneWith('[Cl, Br]');
+    const ex = toMolfile(d, new Set(d.atoms.keys()), '', { files: true });
+    expect(genericAtoms(ex.molblock)).toEqual(['[Cl, Br]']);
+  });
+  it('names a list once in SI checks and on the command line however it is spaced or ordered', () => {
+    const d = benzeneWith('[Cl,Br]');
+    d.bulk(() => {
+      const a = d.addAtom(-L, 0).id;
+      d.addBond([...d.atoms.keys()][3], a);
+      d.updateAtom(a, { label: '[ Br, Cl ]' });
+    });
+    expect(isElementList('[ Br, Cl ]')).toBe(true);
+    expect(genericNamesOf(d, new Set(d.atoms.keys()))).toEqual(['[Cl, Br]']);
     const ex = toMolfile(d, new Set(d.atoms.keys()), '', { files: true });
     expect(genericAtoms(ex.molblock)).toEqual(['[Cl, Br]']);
   });
@@ -71,6 +86,26 @@ describe('Stoichiometry Table yield with a 0 or text weight (#674)', () => {
     }
     wb.edit('Molecular Weight', () => { sh.setInput(2, 3, '100'); });
     expect(Number(sh.value(y, 3))).toBeCloseTo(25);
+  });
+  it('leaves the volume blank for a density of 0 or text, not #DIV/0! or #VALUE!', async () => {
+    const { stoichiometryBook } = await import('../src/chem/stoichiometry');
+    const rows = [{ role: 'Starting material', name: 'A', generic: true }, { role: 'Product', name: 'B', generic: true }] as const;
+    const wb = stoichiometryBook(rows, 2);
+    const sh = wb.sheet;
+    wb.edit('Molecular Weight', () => { sh.setInput(1, 3, '100'); });
+    for (const density of ['0', 'n/a']) {
+      wb.edit('Density', () => { sh.setInput(1, 8, density); });
+      expect(sh.value(1, 10), density).toBe('');
+    }
+  });
+  it('the Reagent sheet template\'s yield stays blank for a text mass', async () => {
+    const { SHEET_TEMPLATES } = await import('../src/sheet/templates');
+    const wb = SHEET_TEMPLATES.find((t) => t.id === 'reagent-sheet')!.make();
+    const y = wb.sheets[1];
+    wb.edit('Isolated Mass', () => { y.setInput(5, 1, 'n/a'); y.setInput(4, 1, '10'); });
+    expect(y.value(6, 1)).toBe('');
+    wb.edit('Isolated Mass', () => { y.setInput(5, 1, '5'); });
+    expect(Number(y.value(6, 1))).toBeCloseTo(50);
   });
 });
 
@@ -127,6 +162,24 @@ describe('#799 labels read as chemists write them', () => {
     expect(zs('HSCH2')).toEqual([6, 16]);
     expect(zs('H2PCH2')).toEqual([6, 15]);
     expect(zs('HOCH2')[0]).toBe(6);
+  });
+  it('reads MeS(O)2 as MeSO2, and joins HSiCH2 by its C (review)', () => {
+    const g = labelGraph('MeS(O)2')!;
+    expect(g.atoms[0].z).toBe(16);
+    expect(g.bonds.some((b) => g.atoms[b.a].z === 8 && g.atoms[b.b].z === 8)).toBe(false);
+    expect(zs('HSiCH2')).toEqual([6, 14]);
+  });
+  it('keeps PtBu2 and NiPr2 after a halogen or a group as platinum and nickel (ClPtBu2, ClNiPr2, Me3PtBu)', () => {
+    expect(zs('ClPtBu2')).toContain(78);
+    expect(zs('ClNiPr2')).toContain(28);
+    expect(zs('Me3PtBu')).toContain(78);
+  });
+  it('still reads formulas written with three or four letters (NCO, COOH) as formulas, and a five-letter name whole', () => {
+    expect(zs('H2NCO')).toEqual([6, 8, 7]);
+    expect(zs('CH2COOH')).toEqual([6, 6, 8, 8]);
+    // (a user's nickname spelled in element letters, here for diphenylphosphino)
+    addNicknames({ BYPHOS: '*P(c1ccccc1)c1ccccc1' });
+    try { expect(zs('Pd(BYPHOS)Cl2')).toContain(15); expect(zs('Pd(BYPHOS)Cl2')).not.toContain(39); } finally { removeNickname('BYPHOS'); }
   });
   it('still reads HCO as a formyl joined by its C, and MeCO2 and MeSO3 by their O', () => {
     expect(zs('HCO')[0]).toBe(6);

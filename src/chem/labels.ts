@@ -128,15 +128,18 @@ const WHOLE_ONLY = new Set<string>();
 // (PPh3, PCy3, PtBu3) are P and their groups, so they read Ph₃P and Cy₃P on the right, as in ChemDraw.
 const PHOSPHINE = /^P(?:Ph|Cy|Me|Et|t-?Bu|n-?Bu|i-?Pr)\d$/;
 // (an entry is formula-like when it is only elements and counts, with the groups a formula writes
-// by name: CO2Me, NO2, SO2Ph, OTs. Ones that only look like that are names and stay whole: SEM,
-// COD, BPin, SIMes, and SIPr, BCP and NCN, which spell elements too; D and T are not elements here)
+// by name: CO2Me, NO2, SO2Ph, OTs, NCO, COOH. Ones that only look like that are names and stay
+// whole: SEM, COD, BPin, SIMes; SIPr, which spells elements too; and five or more element letters
+// with no count or group, as a user's own BYPHOS. D and T are not elements here. Ligand Library names
+// such as BCP or BISBI are whole-label only, WHOLE_ONLY below)
 const NAMED_GROUPS = /Me|Et|t?Bu|Bn|Ph|Ac|Piv|Tf|Ts|Bz|Cy|Xyl|Ar|Oct|R/g;
-const NAMES_NOT_FORMULAS = new Set(['SIPr', 'BCP', 'NCN']);
+const NAMES_NOT_FORMULAS = new Set(['SIPr']);
 const formulaLike = (k: string): boolean => {
   if (NAMES_NOT_FORMULAS.has(k)) return false;
   const rest = k.replace(NAMED_GROUPS, '');
   const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
-  return parts.join('') === rest && parts.every((x) => { const el = x.replace(/\d+$/, ''); return el !== 'D' && el !== 'T' && elementNumber(el) !== undefined; });
+  if (parts.join('') !== rest || !parts.every((x) => { const el = x.replace(/\d+$/, ''); return el !== 'D' && el !== 'T' && elementNumber(el) !== undefined; })) return false;
+  return /\d/.test(k) || rest !== k || parts.length < 5;
 };
 const nickNames = () => Object.keys(NICKNAMES)
   .filter((k) => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
@@ -266,11 +269,15 @@ export function tokenize(label: string): Token[] {
       const two = label.slice(i, i + 2);
       // (the P of a phosphine such as PtBu3 or PnBu3, not platinum or nobelium, with a charge after it too: PtBu3+)
       // (and inside a label, CH2PtBu2: a P with tert- or n-butyl groups, never platinum)
-      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (i > 0 && /^Pt-?Bu/.test(rest));
+      // (only after an atom that bonds as a group's does, C, Si, N, O or S, as in CH2PtBu2 and
+      // CH2NiPr2; after a halogen or a group, ClPtBu2 or Me3PtBu, it is the metal)
+      const before = [...out].reverse().find((x) => x.text !== 'H');
+      const afterMain = !!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text);
+      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (also after an alkali metal: LiNiPr2, lithium diisopropylamide)
       // (and inside a label, CH2NiPr2: never nickel with praseodymium)
-      const aminoN = /^N(?:iPr|iBu)/.test(rest);
+      const aminoN = /^N(?:iPr|iBu)/.test(rest) && (i === 0 || afterMain || /^(?:Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
       if (two.length === 2 && /[a-z]/.test(two[1]) && elementNumber(two) !== undefined && !phosphineP && !aminoN) {
         tok = { kind: 'el', text: two, count: 1, charge: '' };
         i += 2;
@@ -1793,7 +1800,13 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
   for (const u of found) {
     const prev = units[units.length - 1], o = u[0], at = prev?.[0];
     if (prev && u.length === 1 && at && 'tok' in at && at.tok.kind === 'el' && (at.tok.text === 'S' || at.tok.text === 'Se') && at.tok.count <= 1 && !at.tok.charge
-      && 'tok' in o && o.tok.kind === 'el' && o.tok.text === 'O' && o.tok.count === 2 && !o.tok.charge) { prev.push(o); continue; }
+      && (('tok' in o && o.tok.kind === 'el' && o.tok.text === 'O' && o.tok.count === 2 && !o.tok.charge)
+        // (or written S(O)2)
+        || ('group' in o && o.count === 2 && !o.charge && o.group.length === 1 && 'tok' in o.group[0] && o.group[0].tok.kind === 'el' && o.group[0].tok.text === 'O' && o.group[0].tok.count <= 1 && !o.group[0].tok.charge))) {
+      // (read as SO2, its two O on the S)
+      prev.push('tok' in o ? o : { tok: { kind: 'el', text: 'O', count: 2, charge: '' } });
+      continue;
+    }
     units.push([...u]);
   }
   if (units.length < 2) return null;
@@ -1848,12 +1861,12 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
   const text = rev.map(itemText).join('');
   if (NICKNAMES[text] || terminal(first)) return rev;
   if (isH(items[0])) {
-    // (HSCH2, H2PCH2: an S, Se or P with its hydrogens written first, then a C with its own: the
+    // (HSCH2, H2PCH2, HSiCH2: an S, Se, P, As, Si or Ge with its hydrogens written first, then a C with its own: the
     // C joins, as HOCH2 and H2NCH2 do, though S and P have room for the bond forwards. Not HCO, a
     // formyl, whose C comes first)
     const last = units[units.length - 1];
     const lastAt = last[0];
-    if ('tok' in first && first.tok.kind === 'el' && ['S', 'Se', 'P', 'As'].includes(first.tok.text) && !first.tok.charge
+    if ('tok' in first && first.tok.kind === 'el' && ['S', 'Se', 'P', 'As', 'Si', 'Ge'].includes(first.tok.text) && !first.tok.charge
       && last.length > 1 && 'tok' in lastAt && lastAt.tok.kind === 'el' && (lastAt.tok.text === 'C' || lastAt.tok.text === 'Si') && lastAt.tok.count <= 1) return rev;
     const fwd = new LabelBuilder(ext);
     fwd.seq(items);
@@ -1954,8 +1967,14 @@ const graphCache = new Map<string, { g: MiniGraph | null; over: OverValent[] }>(
 
 /** An element list such as [Cl, Br, I] (or [Rh]): any one of these, left out of the formula. */
 export function isElementList(label: string): boolean {
+  return elementListOf(label) !== null;
+}
+
+/** The elements of an element list ([Cl, Br], [ Cl,Br ]), spaces trimmed, or null when it is not one. */
+export function elementListOf(label: string): string[] | null {
   const m = /^\[(.*)\]$/.exec(label.trim());
-  return !!m && m[1].split(/\s*,\s*/).every((x) => elementNumber(x) !== undefined);
+  const els = m ? m[1].split(',').map((x) => x.trim()) : null;
+  return els && els.every((x) => elementNumber(x) !== undefined) ? els : null;
 }
 
 const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs']);

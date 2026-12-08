@@ -42,9 +42,11 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
     // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
     if (a) for (const t of anyGroupNames(a)) groups.add(t);
   }
-  // (one spelling for each list: [Cl,Br] and [Cl, Br] are the same choice, named once)
-  const lists = new Set(genericSites(doc, ids).flatMap((s) => (s.kind === 'list' ? [`[${s.elements.join(', ')}]`] : [])));
-  return [...[...groups].sort((p, q) => p.localeCompare(q, undefined, { numeric: true })), ...[...lists].sort()];
+  // (one spelling for each list: [Cl,Br], [Cl, Br] and [Br, Cl] are the same choice, named once,
+  // as first met)
+  const lists = new Map<string, string>();
+  for (const s of genericSites(doc, ids)) if (s.kind === 'list') { const k = [...s.elements].sort().join(','); if (!lists.has(k)) lists.set(k, `[${s.elements.join(', ')}]`); }
+  return [...[...groups].sort((p, q) => p.localeCompare(q, undefined, { numeric: true })), ...[...lists.values()].sort()];
 }
 
 /** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). */

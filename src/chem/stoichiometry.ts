@@ -150,7 +150,8 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       if (r.conc) sh.setInput(y, 9, String(r.conc));
       const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
-      const volume = `IF(${solution},1000*F${n}/J${n},IF(I${n}="","",G${n}/I${n}))`;
+      // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)
+      const volume = `IF(${solution},1000*F${n}/J${n},IF(NOT(AND(ISNUMBER(I${n}),ISNUMBER(G${n}))),"",IF(I${n}<=0,"",G${n}/I${n})))`;
       if (!r.mw) {
         // a species the engine couldn't read (Rh(acac)(CO)2, dioxane): its weight is typed in by
         // hand, and the row works out as the others do once it is (and its equivalents, if not written)

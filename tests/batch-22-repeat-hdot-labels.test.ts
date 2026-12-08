@@ -139,12 +139,13 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     const doc = butane('5000');
     doc.edit('r', () => { const c = [...doc.atoms.values()][2]; const r = doc.addAtom(c.x, c.y - 14, 6, { label: 'R' }); doc.addBond(c.id, r.id, 1); });
     const [s] = await structures(doc);
-    expect(s.error).toMatch(/no formula or masses/);
+    expect(s.note).toMatch(/no formula or masses/);
   }, 30000);
   it('gives the right formula for a numbered group inside one that is drawn out, whichever was drawn first', async () => {
     // CH3-[O-[CH2]2]3-CH3 is CH3-O-CH2CH2-O-CH2CH2-O-CH2CH2-CH3: C 1 + 3 × 2 + 1 = 8, H 3 + 3 × 4 + 3 = 18, O 3
-    // (worked by hand). The inner group is drawn out first, so each copy of the outer unit has its
-    // two CH2 (coordinators #799, item #734: before, one drawn out first gave no formula)
+    // (worked by hand). The inner group is drawn out first; the outer one, which shares a crossing
+    // bond with it, is counted unit by unit with the inner copies in its unit (coordinators #799,
+    // item #734: before, the outer drawn first gave no formula)
     for (const outerFirst of [true, false]) expect((await structures(nestedEther('3', '2', outerFirst)))[0].formula, String(outerFirst)).toBe('C8H18O3');
   }, 30000);
   it('gives no formula for two numbered groups one inside the other, both too big to draw out', async () => {

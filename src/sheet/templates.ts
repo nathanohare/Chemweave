@@ -93,7 +93,7 @@ function reagentSheet(): Workbook {
       ['Limiting reagent (mmol)', '=Reagents!E2', '0.00'],
       ['Theoretical yield (mg)', '=IF(OR(B3="",B4=""),"",B3*B4)', '0.0'],
       ['Isolated mass (mg)', ''],
-      ['Yield (%)', '=IF(OR(B6="",B5="",B5=0),"",100*B6/B5)', '0'],
+      ['Yield (%)', '=IF(NOT(AND(ISNUMBER(B6),ISNUMBER(B5))),"",IF(B5<=0,"",100*B6/B5))', '0'],
     ];
     rows.forEach(([label, input, fmt], r) => {
       y.setInput(r, 0, headingFor(label, place));

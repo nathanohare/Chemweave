@@ -703,13 +703,16 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // (a generic structure, with R groups or an element list such as [Cl, Br, I], stands for several
     // compounds: no formula or masses at all, as the Analysis panel gives none, coordinators #656)
     const names = genericNamesOf(doc, ids);
-    if (names.length) {
-      const lists = names.some((g) => isElementList(g)), every = names.every((g) => isElementList(g));
-      out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: `${names.join(', ')} could be ${lists && every ? 'more than one element' : 'anything'}, so this structure has no formula or masses. Expand it in the app (Chemistry ▸ Polymers and R-Groups) to weigh each compound.` });
-      continue;
-    }
     const [r0] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r0 || r0.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r0?.error ?? 'Could not read this structure.' }); continue; }
+    // (also an atom the engine can't weigh, a * or a label such as Alk or Hal, as the Analysis panel's "undefined")
+    if (names.length || r0.partial || ex.generic.length || (r0.smiles ?? '').includes('*')) {
+      const lists = names.some((g) => isElementList(g)), every = names.every((g) => isElementList(g));
+      const what = names.length ? `${names.join(', ')} could be ${lists && every ? 'more than one element' : 'anything'}` : 'Part of this structure is undefined';
+      // (its SMILES, with * for each such atom, is still given: only the numbers would be wrong)
+      out.push({ smiles: ex.unknownLabels.length ? null : r0.smiles || null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, note: `${what}, so this structure has no formula or masses. Expand it in the app (Chemistry ▸ Polymers and R-Groups) to weigh each compound.` });
+      continue;
+    }
     if (left.length) {
       // (a count too big, a group inside or across another that is repeated, or no element counts
       // from the engine would give a wrong formula: checked as the Analysis panel checks, src/chem/polymer.ts)

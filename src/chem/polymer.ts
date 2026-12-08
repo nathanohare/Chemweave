@@ -49,21 +49,33 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
   }
   const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   const lip = lipDirection(s);
-  let best: { other: Shape; d: number } | null = null;
+  // Brackets facing each other along this one's line, as candidates, and the others in that line
+  // that open or close a group between: the partner is the nearest facing bracket with as many
+  // opening as closing between it and this one, as brackets pair in a formula. In a group drawn
+  // inside another, the outer bracket faces the inner group's bracket first, and skips it
+  const span = Math.hypot(q.x - p.x, q.y - p.y) / 2;
+  const across = (m: Vec) => Math.abs((m.x - mid.x) * lip.y - (m.y - mid.y) * lip.x);
+  const inLine: { o: Shape; at: number; opens: boolean }[] = [];
+  const facing: { o: Shape; at: number }[] = [];
   for (const o of doc.shapes.values()) {
     if (o.kind !== 'bracket' || o.id === s.id) continue;
     const om = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
-    const v = sub(om, mid);
-    const ahead = v.x * lip.x + v.y * lip.y;
     const back = lipDirection(o);
-    if (ahead <= 0 || back.x * lip.x + back.y * lip.y > -0.7) continue;
-    // (nearest, but a bracket of another size counts as farther: in a group drawn inside another,
-    // the outer bracket faces the inner group's bracket first, and pairs with its own size)
-    const [op, oq] = spineOf(o);
-    const ratio = Math.hypot(oq.x - op.x, oq.y - op.y) / (Math.hypot(q.x - p.x, q.y - p.y) || 1);
-    const d = Math.hypot(v.x, v.y) * (1 + 2 * Math.abs(Math.log(ratio || 1)));
-    if (!best || d < best.d) best = { other: o, d };
+    const turn = back.x * lip.x + back.y * lip.y;
+    const at = (om.x - mid.x) * lip.x + (om.y - mid.y) * lip.y;
+    if (at > 0 && turn <= -0.7) facing.push({ o, at: Math.hypot(om.x - mid.x, om.y - mid.y) });
+    if (!o.pair && Math.abs(turn) >= 0.7 && across(om) <= span) inLine.push({ o, at, opens: turn < 0 });
   }
+  let best: { other: Shape; d: number } | null = null, near: { other: Shape; d: number } | null = null;
+  for (const c of facing) {
+    if (!near || c.at < near.d) near = { other: c.o, d: c.at };
+    const line = inLine.find((t) => t.o === c.o);
+    if (!line) continue;
+    const between = inLine.filter((t) => t !== line && t.at > 0 && t.at < line.at);
+    if (between.filter((t) => t.opens).length !== between.filter((t) => !t.opens).length) continue;
+    if (!best || c.at < best.d) best = { other: c.o, d: c.at };
+  }
+  best = best ?? near;
   return best ? { other: best.other, spine: spineOf(best.other) } : null;
 }
 
