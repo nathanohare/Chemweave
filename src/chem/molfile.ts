@@ -286,7 +286,9 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
     lines.push(`${f(a.x, 10)}${f(a.y, 10)}${f(0, 10)} ${a.sym.padEnd(3)} 0  0  0  0  0${i3(val)}  0  0  0${i3(a.map ?? 0)}  0  0`);
   }
   for (const b of bonds) lines.push(`${i3(b.a + 1)}${i3(b.b + 1)}${i3(b.order)}${i3(b.stereo)}`);
-  atoms.forEach((a, i) => { if (a.alias) lines.push(`A  ${i3(i + 1)}`, oneLine(a.alias)); });
+  // (an alias on its own line that would read as a line of the file, $$$$ ending an SD record or
+  // M  END, is written after a space: readers trim it off)
+  atoms.forEach((a, i) => { if (a.alias) lines.push(`A  ${i3(i + 1)}`, oneLine(a.alias).replace(/^(?=\$\$\$\$|M {2})/, ' ')); });
   const prop = (tag: string, vals: (readonly [number, number])[]) => {
     for (let k = 0; k < vals.length; k += 8) {
       const part = vals.slice(k, k + 8);

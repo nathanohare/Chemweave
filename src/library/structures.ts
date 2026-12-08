@@ -3,7 +3,7 @@
 // it has one. File > Find Structure in Files searches these, and the compound library notes the
 // files its compounds appear in from them.
 
-import { Doc, type Caption, type Contents } from '../model';
+import { Doc, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
@@ -12,7 +12,7 @@ import { groupedIonFragments, groupedIons, placeSpecies } from '../chem/species'
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml, isCdx } from '../io/cdx';
 import { extensionOf } from '../io/files';
-import { chemFormatOf, FOREIGN_EXTENSIONS, readScene, sceneToDoc } from '../io/chem-formats';
+import { chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, sceneToDoc } from '../io/chem-formats';
 import type { DocText } from '../document/document';
 import { usedObjects } from '../document/document';
 import type { Workbook } from '../sheet/workbook';
@@ -99,9 +99,14 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
   return out;
 }
 
-/** A structure's molfile, with the ions typed as text in its salt. */
-export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }): string {
-  return toMolfile(doc, s.atoms, '', { species: placeSpecies(doc, s.ions) }).molblock;
+/**
+ * A structure's molfile, with the ions typed as text in its salt: the chemistry engine's (for its
+ * formula and weight), or with `forFile` the one written for files and kept (molfileToKeep: labels
+ * as superatom groups, enhanced stereo and the chiral flag, as Save As MOL writes them, without atom maps).
+ */
+export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>): string {
+  const species = placeSpecies(doc, s.ions);
+  return forFile ? molfileToKeep(doc, s.atoms, species, flagOwners) : toMolfile(doc, s.atoms, '', { species }).molblock;
 }
 
 function foundIn(doc: Doc, spot: Spot): Found[] {

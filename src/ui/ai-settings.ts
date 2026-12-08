@@ -10,6 +10,13 @@ const NOTE = 'Optional. Link an AI model with your API key to use it where the a
   + (isTauri() ? 'It is kept on this computer only.'
     : 'In a browser, the key is forgotten when this tab closes unless you check Remember. Other github.io sites can read browser storage, so use a separate key with a spending limit.');
 
+/**
+ * The model link whose last test did not work (or was blocked), kept while the app runs: Save on AI and
+ * Online tests it again even with nothing changed, after the page was left or shown again.
+ */
+let untested: string | null = null;
+const connection = (p: AiPrefs) => JSON.stringify([p.provider, p.model, p.base, p.localOnly]);
+
 export interface AiOnlineExtras {
   pubchem: boolean;
   setPubchem: (on: boolean) => void;
@@ -23,6 +30,7 @@ export interface AiOnlineExtras {
 /** Show the settings; `save` keeps the new choice. */
 export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void, extras?: AiOnlineExtras): Promise<void> {
   let cur = now;
+  let saved = now;
   let pubchemCur = extras?.pubchem ?? true;
   let liveOnCur = extras?.live?.on ?? false;
   const liveShown = extras?.live ? [...extras.live.allowed] : [];
@@ -35,6 +43,14 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     const had = await hasAiKey(cur).catch(() => false);
     const models = [...new Set(Object.values(PROVIDERS).flatMap((p) => p.models))];
     const title = extras ? 'AI and Online' : 'AI Model';
+    // (marked as not yet applied, so Settings offers Apply for the test with nothing changed)
+    let retryNote: HTMLElement | undefined;
+    if (extras && cur.provider !== 'none' && untested === connection(cur)) {
+      retryNote = document.createElement('p');
+      retryNote.className = 'muted';
+      retryNote.dataset.unapplied = '';
+      retryNote.textContent = 'The last test of this AI model did not work. Save tests it again.';
+    }
     const r = await ask(title, [
       ...(extras ? [
         { name: 'hOnline', label: 'Online chemical lookup', value: '', type: 'heading' as const, sec: 'online' },
@@ -71,7 +87,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
         ...(liveShown.length ? [{ name: 'hAllowed', label: 'Always allowed (uncheck one to be asked again)', value: '', type: 'heading' as const }] : []),
         ...liveShown.map((who, i) => ({ name: `liveAllowed${i}`, label: who, type: 'checkbox' as const, value: String(liveKept[i]) })),
       ] : []),
-    ], { ok: extras ? 'Save' : 'Save and Test', ...(extras ? {} : { note: NOTE }) });
+    ], { ok: extras ? 'Save' : 'Save and Test', ...(extras ? {} : { note: NOTE }), ...(retryNote ? { body: retryNote } : {}) });
     if (!r) return;
     if (extras) {
       pubchemCur = r.pubchem === 'true';
@@ -86,16 +102,19 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     const next: AiPrefs = { provider, model: r.model.trim(), base: r.base.trim(), localOnly: r.localOnly === 'true', assistant: cur.assistant,
       ...(r.look === 'pane' || r.look === 'window' ? { assistantLook: r.look } : {}),
       ...(r.sendDocument === 'true' ? { sendDocument: true } : {}) };
+    const key = r.key.trim();
     // (taking a key away needs no address: it is removed for whatever address it was kept for)
     const forgetting = r.forget === 'true';
-    if (provider === 'compatible' && !/^https?:\/\//i.test(next.base) && !forgetting) {
+    const testConnection = !extras || untested === connection(next) || provider !== saved.provider || next.model !== saved.model
+      || (provider === 'compatible' && next.base !== saved.base) || next.localOnly !== saved.localOnly || !!key || forgetting;
+    if (testConnection && provider === 'compatible' && !/^https?:\/\//i.test(next.base) && !forgetting) {
       await ask('AI Model', [], { noCancel: true, note: 'For Other, type the service\'s address, starting with http:// or https://.' });
       cur = next;
       typed = { key: r.key, remember: r.remember === 'true' };
       continue;
     }
     // a key is sent only to the address it was saved for: after the address was changed here, the one saved is not sent
-    if (provider === 'compatible' && had && !r.key.trim() && r.forget !== 'true' && !(await hasAiKey(next).catch(() => true))) {
+    if (testConnection && provider === 'compatible' && had && !key && !forgetting && !(await hasAiKey(next).catch(() => true))) {
       const go = await ask('AI Model', [], { ok: 'Save Without Key', note: 'The key saved here was for another address, and a key is only sent to the address it was saved for, so none is sent to this one. Choose Cancel to paste a key for this address, or Save Without Key if this service needs none.' });
       if (!go) {
         cur = next;
@@ -105,14 +124,16 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     }
     try {
       if (forgetting) await setAiKey({ ...next, base: '' }, ''); // (for Other, whatever address it was kept for)
-      else if (r.key.trim()) await setAiKey(next, r.key.trim(), r.remember === 'true');
+      else if (key) await setAiKey(next, key, r.remember === 'true');
       else await rememberAiKey(next, r.remember === 'true');
     } catch (e) {
       await ask('AI Model', [], { noCancel: true, note: 'Could not save the key: ' + String(e) });
       return;
     }
     save(next);
-    if (provider === 'none') return;
+    saved = next;
+    if (provider === 'none') untested = null;
+    if (!testConnection || provider === 'none') return;
     if (forgetting && provider === 'compatible' && !/^https?:\/\//i.test(next.base)) {
       await ask('AI Model', [], { noCancel: true, note: 'The saved key was removed. For Other, type the service\'s address, starting with http:// or https://, to link a model.' });
       return;
@@ -120,11 +141,13 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     const blocked = localOnlyBlock(next);
     if (blocked) {
       const again = await ask('AI Model', [], { ok: 'Change', note: blocked });
+      untested = connection(next);
       if (!again) return;
       cur = next;
       continue;
     }
     const problem = await test(next);
+    untested = problem ? connection(next) : null;
     if (!problem) {
       await ask('AI Model', [], { noCancel: true, note: `Linked: ${aiName(next)}. The key works.` });
       return;

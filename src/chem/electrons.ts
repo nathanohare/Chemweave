@@ -225,6 +225,36 @@ function electronsOf(l: number, x: number): { neutral: number; ionic: number } {
 /** The ions a bare atom bonded only to metals is read as (IUPAC ionic approximation). */
 const BARE_ION: Record<number, string> = { 7: 'a nitride (N³⁻)', 8: 'an oxide (O²⁻)', 15: 'a phosphide (P³⁻)', 16: 'a sulfide (S²⁻)', 34: 'a selenide (Se²⁻)', 52: 'a telluride (Te²⁻)' };
 
+/** Halogens, as a halide written in a metal label. */
+const HALOGENS = new Set([9, 17, 35, 53, 85]);
+
+/**
+ * Whether the bare O, S, N, P, Se or Te written in a metal label (OsO₄, VOCl₃, TiO₂, MoS₂) is
+ * counted as an oxide, sulfide, nitride, phosphide, selenide or telluride (X₂ or X₃), as a drawn
+ * one is: only when they are all one element and every other ligand is a halide, so the label
+ * can't be an oxyanion or a group written out element by element (CuSO₄, AgNO₃, NaOMe, CuCN,
+ * NaOH), and only when that gives the metal no more than its highest oxidation state (not NaN₃,
+ * an azide, nor BaO₂, a peroxide), counting the charge set on the atom (MnO₄⁻ is Mn(VII), CrO₄²⁻
+ * Cr(VI)). A disulfide, diselenide or ditelluride of a group 7 to 10 metal (FeS₂, pyrite; CoS₂,
+ * NiS₂) holds an S₂²⁻ pair (Greenwood & Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch.
+ * 15, metal sulfides), so it isn't counted so either, except those of Tc, Re and Pt, which are
+ * layered with separate S²⁻, Se²⁻ or Te²⁻ (ReS₂ Re(IV), PtS₂ Pt(IV); ibid., ch. 24 and 27).
+ * Otherwise each is read as before, X₁; the type can be set by hand either way.
+ */
+function labelOxo(z: number, ligands: string[], charge = 0): boolean {
+  const g = groupNumber(z);
+  if (g === null) return false;
+  const bare = ligands.filter((l) => { const lz = elementNumber(l); return lz !== undefined && !!BARE_ION[lz]; });
+  if (!bare.length || new Set(bare).size > 1) return false;
+  const halides = ligands.length - bare.length;
+  // (every bare one is the same element, so each other ligand is checked against the first)
+  if (ligands.some((l) => l !== bare[0] && !HALOGENS.has(elementNumber(l) ?? 0))) return false;
+  const e = elementNumber(bare[0])!;
+  if (e !== 8 && e !== 7 && e !== 15 && bare.length === 2 && !halides && g >= 7 && g <= 10 && z !== 43 && z !== 75 && z !== 78) return false;
+  const highest = g <= 10 ? g : g === 11 ? 3 : g === 12 ? 2 : g - 10; // Cu(III)/Au(III); Zn, Cd, Hg(II)
+  return bare.length * lowestValence(e)! + halides + charge <= highest;
+}
+
 /**
  * Count the electrons of every metal in the structure containing `atomId`. Metals of the f-block,
  * and "M" or other labels that don't name one metal, are left out.
@@ -300,8 +330,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands.`);
       }
       metalZ.set(m, z);
+      const oxo = parts ? labelOxo(z, parts.ligands, a.charge) : false;
       for (const lig of parts?.ligands ?? []) {
-        const c = labelClass(lig, 1, 0);
+        const lz = elementNumber(lig);
+        const c = oxo && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined } : labelClass(lig, 1, 0);
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }

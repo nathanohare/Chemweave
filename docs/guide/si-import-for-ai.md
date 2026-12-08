@@ -59,7 +59,7 @@ Chemweave older than 0.1.257 (**Help ▸ About Chemweave**) keeps projects as fo
 With the project open in Chemweave and Live Link on, Chemweave's MCP server gives you these tools (the chemist allows you the first time). Their values are in the form the files keep them in, described in the rest of this guide.
 
 - `app_read_si`: sections, general procedures, each compound's internal id, printed ID, name and fields (key, label, kind, value, flag), and the Warnings page's warnings. Pass `compound` or `section` to read only one, or `brief`.
-- `app_set_si_field` (`compound`, `field`, `value`, `replace`, and optionally `tab`): one field, as in [Fields](#fields): a parts field as an object of its parts (strings; `hrms` also takes `species` and `formula`), a text field as its text in [markup](#text-markup) (mentions and citations must name something in the project), `procedure` as its text or `{text, gp, values}`, `nmr` as a list, `structure` as a V2000 molfile, a SMILES or a name. What `app_read_si` gives can be set back as it is. Files (spectra, additional files, HRMS reports, stored files) are added by the chemist.
+- `app_set_si_field` (`compound`, `field`, `value`, `replace`, and optionally `tab`): one field, as in [Fields](#fields): a parts field as an object of its parts (strings; `hrms` also takes `species` and `formula`), a text field as its text in [markup](#text-markup) (mentions and citations must name something in the project), `procedure` as its text or `{text, gp, values}`, `nmr` as a list, `structure` as a V2000 or V3000 molfile, a SMILES or a name. What `app_read_si` gives can be set back as it is. Files (spectra, additional files, HRMS reports, stored files) are added by the chemist.
 - `app_add_si_nmr` (`compound`, `nucleus`, `text`, or `reports` for many compounds at once; `replace`; `tab`): fills an empty report of that nucleus first, else adds one; with `replace`, replaces the report of that nucleus instead.
 - `app_flag_si_field` (`compound`, `field`, `comment`, or `resolve`; `replace` for a field flagged already; `tab`): the flag described in [Data integrity](#data-integrity), with your name as `by`. One flag holds every item of a field, so a replacing comment keeps what still applies. Resolve only your own flags, unless the chemist agreed (`replace`).
 
@@ -247,7 +247,7 @@ Text files, GP sentences and the values filled into them, NMR report texts, tabl
 | `# Heading`, `## Heading` | headings, at the start of a line |
 | `@{c-5e6f7a8b}` | a compound's printed ID; also `@{t-…}`, `@{f-…}`, `@{k-…}` for a table's, figure's or scheme's label (a scheme page prints `??` unless its **Label and caption** is on) |
 | `@cite{r-1a2b3c4d,r-5e6f7a8b}` | citations |
-| `!table{t-…} Caption` / `!figure{f-…} Caption` | puts a table or figure there (a line of its own). Chemweave moves the caption into the table's file or the figure's entry (`"caption"`) when the project opens, so writing it on the line is fine |
+| `!table{t-…} Caption` / `!figure{f-…} Caption` | puts a table or figure there (a line of its own). Chemweave moves the caption into the table's file or the figure's entry (`"caption"`) on import (or with the first change to the section's text), so writing it on the line is fine; a table or figure placed twice with different captions keeps each on its line |
 | `!align{center} text` | alignment (`left`, `center`, `right`, `justify`) |
 
 - Escape a literal `*`, `\`, `^{`, `_{`, a `}` inside a super- or subscript, or a `#` at the start of a line with `\`. Write `(R\*)` and `L\*`. A single `_` is fine; two in a row start underlining, so a file name with `__` needs `\_\_`, and a blank left as "\_\_\_\_" in a draft becomes a [MISSING] marker.
@@ -597,7 +597,7 @@ Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min
 
 ### Structures from ChemDraw
 
-- Chemweave needs a **V2000 molfile with 2D coordinates** in `structure.mol` (not a SMILES; write V2000, not V3000).
+- Chemweave needs a **V2000 molfile with 2D coordinates** in `structure.mol` (not a SMILES; write V2000, not V3000). A V3000 one that Chemweave wrote itself (for hapto or dative bonds, or enhanced stereo) is kept as it is.
 - Prefer the chemist's drawing over a generated layout. RDKit reads `.cdxml` (`Chem.MolsFromCDXMLFile`); `.cdx` is binary: ask for `.cdxml`. You can also have the chemist use **Paste Structure** on the page.
 - Any scale and position will do: drawings are fitted to the SI's style.
 - If a source gives only a SMILES or a name, say that the layout was generated, and flag the structure [CHECK].
@@ -858,6 +858,8 @@ def compound(c, j):
     if "structure" in keys:
         L = rd(os.path.join(c, "structure.mol")).split("\n")
         if len(L) < 2: N(f"{w}: no structure.mol")
+        elif len(L) >= 4 and "V3000" in L[3]:  # (one Chemweave kept as V3000: hapto or dative bonds, enhanced stereo)
+            if not any(l.startswith("M  V30 BEGIN ATOM") for l in L) or not any(l.startswith("M  END") for l in L): E(f"{w}: structure.mol (V3000) has no atom block or no M  END line")
         elif len(L) < 4 or "V2000" not in L[3] or not L[3][:3].strip().isdigit(): E(f"{w}: structure.mol is not V2000 (line 4 must be the counts line)")
         else:
             n = int(L[3][:3])

@@ -44,7 +44,7 @@ describe('descriptor signatures', () => {
 
   it('take a signature saved the older way as current while the structure is as it was', () => {
     const g = graph(6, ring(0, 6));
-    const old = descriptorSig(g.doc, g.atoms, undefined, undefined, false, false, false);
+    const old = descriptorSig(g.doc, g.atoms, undefined, undefined, false, false, false, false);
     const a = { sig: old, role: 'descriptor', show: ['formula'] } as unknown as Attachment;
     expect(descriptorSigNow(g.doc, a, g.atoms).current).toBe(true);
     expect(a.sig).toBe(sig(g));

@@ -4,7 +4,7 @@
 import { passParam, type Rect } from '../geom';
 import type { Atom, Doc } from '../model';
 import { doubleBondGap } from '../style';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, lowestValence, maxValence, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, hypervalentAnionMax, lowestValence, maxValence, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -298,6 +298,11 @@ export function tokenize(label: string): Token[] {
     if (tok.kind === 'generic' && /\d$/.test(tok.text) && (rDigits ??= new Set(rNumberDigits(label))).has(start + tok.text.length - 1)) tok.rNum = true;
     out.push(tok);
   }
+  // (an abbreviation kept out of the list above as it starts like a formula, BINAP, BINOL or
+  // SIMes, is one abbreviation when it is the whole label and its letters aren't all elements, as
+  // labelGraph reads it: not B, I, N, A, P, drawn backwards and read as an R group; CO2R's R is one)
+  // (only a name of letters alone: P(OMe)3 or H8BINAP keeps its brackets, counts and direction)
+  if (/^[A-Za-z]+$/.test(label) && label in NICKNAMES && !NICKNAMES[label].includes('*') && out.some((t) => t.kind === 'generic' || t.kind === 'other')) return [{ kind: 'nick', text: label, count: 1, charge: '', at: 0 }];
   return out;
 }
 
@@ -1426,7 +1431,9 @@ class LabelBuilder {
     const out: OverValent[] = [];
     this.g.atoms.forEach((a, i) => {
       if (a.dummy || this.body.has(i)) return;
-      const max = maxValence(a.z, a.charge + (i === 0 ? charge0 : 0));
+      const q = a.charge + (i === 0 ? charge0 : 0);
+      // (PF6 − and SbF6 −: a negative charge lets a heavier P or Si make six bonds)
+      const max = hypervalentAnionMax(a.z, q) ?? maxValence(a.z, q);
       const used = this.used(i);
       if (max !== undefined && used > max) out.push({ atom: i, z: a.z, used, max, h: a.hCount ?? 0 });
     });

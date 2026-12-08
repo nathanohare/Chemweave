@@ -69,7 +69,7 @@ import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, 
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
-import { CAPTION_KEY, captionPlain, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
+import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
@@ -1384,7 +1384,11 @@ export class SiMode {
         if (isPlain(next)) delete entry[EDIT_KEY];
         else entry[EDIT_KEY] = editRecord(next);
       }
-      await p.setFigureEntry(found.owner, id, entry);
+      await p.setFigureEntry(found.owner, id, (current) => {
+        if (current && Object.hasOwn(current, CAPTION_KEY)) entry[CAPTION_KEY] = current[CAPTION_KEY];
+        else delete entry[CAPTION_KEY];
+        return entry;
+      });
       // (an older project's copy, shown or kept from a Reset Picture for the next edit, is not needed now;
       // moved to the Trash only once the figure no longer points at it)
       if (was?.copy) await p.removeEditedCopy(found.owner, id, was.copy, original);
@@ -3361,28 +3365,36 @@ export class SiMode {
       // older one's still on its line, shown as if moved)
       const caps = new Map<string, string>();
       const tables = new Map<string, Json | null>();
-      for (const q of parseMarkup(text)) if (q.table && !tables.has(q.table)) tables.set(q.table, await p.readTable(s, q.table).catch(() => null));
+      for (const q of parseMarkup(text)) if (q.table && isCaptionTableId(q.table) && !tables.has(q.table)) tables.set(q.table, await p.readTable(s, q.table).catch(() => null));
       if (drawn !== this.drawn || this.project !== p) return;
       const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : {}) as Json;
-      const blockOf = (kind: 'figure' | 'table', id: string): unknown => (kind === 'figure' ? (Object.hasOwn(figs, id) ? figs[id] : null) : tables.get(id));
-      const old = liftCaptions(text, (kind, id) => {
-        const b = blockOf(kind, id);
-        return !b || typeof b !== 'object' ? 'missing' : storedCaption(b) === null ? 'none' : 'keeps';
-      });
+      const old = liftCaptions(text, (kind, id) => kind === 'figure' ? (Object.hasOwn(figs, id) ? figs[id] : null) : tables.get(id));
+      // (a caption typed in a figure's or table's editor: saved as the text's own saves are, after
+      // any older caption still on a line is moved, in one step of Undo)
+      const captionStep = (save: () => Promise<void>): Promise<void> => this.change(p, 'Edit', async () => { await p.liftSectionCaptions(s, old.inline); await save(); });
       // (keyed by kind and id: an older project's figure and table can share an id)
       const key = (kind: 'figure' | 'table', id: string): string => `${kind}:${id}`;
       for (const [id, b] of Object.entries(figs)) { const c = storedCaption(b); if (c !== null) caps.set(key('figure', id), c); }
       for (const [id, b] of tables) { const c = storedCaption(b); if (c !== null) caps.set(key('table', id), c); }
       for (const c of old.captions) caps.set(key(c.kind, c.id), c.caption);
       // An older project's captions, still on their lines, show as if moved (they are, with the first
-      // change to the text: liftSectionCaptions). A line whose figure or table is missing keeps its caption, to type in.
+      // change to the text: liftSectionCaptions). A line whose figure or table is missing, or one
+      // placed twice with different captions, keeps its caption, to type in.
+      // (the figures and tables in the text's order: a tag dragged to a new place draws the page
+      // again, so their editors and numbering follow it)
+      const order = (v: string): string => parseMarkup(v).flatMap((q) => (q.table ? [key('table', q.table)] : q.figure ? [key('figure', q.figure)] : [])).join('\n');
+      let shownOrder = order(old.text);
       const box = new SiRichBox(old.text, {
         label: this.label, mentionable: this.mentionable,
         objectTitle: (kind: 'figure' | 'table', id: string) => placeholderText(kind, captionPlain(caps.get(key(kind, id)) ?? '', this.label), this.objLabels.get(id) ?? this.objAutoLabels.get(id) ?? (kind === 'figure' ? 'Figure' : 'Table')),
         refused: (m: string) => this.host.flash(m),
         // (an older project's captions moved to their figures and tables first, in the same step of Undo)
-        changed: (v) => void this.act(async () => { await p.liftSectionCaptions(s); await p.writeSectionText(s, v); }, false, undefined, () => box),
-        pasteObject: (e, place) => void this.pasteFigure(s, e, place),
+        changed: (v) => {
+          // (the order taken as shown only once it is saved: a save that failed redraws on the next)
+          const now = order(v);
+          void this.act(async () => { await p.liftSectionCaptions(s, old.inline); await p.writeSectionText(s, v); shownOrder = now; }, now !== shownOrder, undefined, () => box);
+        },
+        pasteObject: (e, place) => void this.pasteFigure(s, e, place, old.inline),
         holdsObject: (e) => this.host.pasteHoldsDrawing?.(e) === true,
       }, true, 'Type the section’s text');
       this.boxes.push(box);
@@ -3396,9 +3408,16 @@ export class SiMode {
         const id = x.table ?? x.figure;
         if (!id || seen.has(id)) return [];
         seen.add(id);
-        // (its caption typed: kept by the figure or table, and its tag in the text says it)
+        // (its caption typed: kept by the figure or table, and its tag in the text says it; one
+        // placed twice with different captions on its lines keeps them there, typed in the text)
         const kind = x.table ? 'table' : 'figure';
-        const captioned = { caption: (cid: string) => caps.get(key(kind, cid)) ?? '', captionChanged: (cid: string, v: string) => { caps.set(key(kind, cid), v); box.refreshObjects(); }, goToText: (cid: string) => this.goToTag(box, cid), captionSrc: (cid: string) => captionSrc(s.id, kind, cid) };
+        const captioned = old.inline.has(key(kind, id)) ? {} : {
+          caption: (cid: string) => caps.get(key(kind, cid)) ?? '',
+          captionChanged: (cid: string, v: string) => { caps.set(key(kind, cid), v); box.refreshObjects(); },
+          captionStep,
+          goToText: (cid: string) => this.goToTag(box, cid),
+          captionSrc: (cid: string) => captionSrc(s.id, kind, cid),
+        };
         if (x.table) return [new SiTableEditor({ ...this.tableHost(s), ...captioned }, x.table, this.objLabels.get(x.table) ?? `Table ${++nt} of the section`)];
         if (x.figure) return [new SiFigureEditor({ ...this.figureHost(s), ...captioned }, x.figure, this.objLabels.get(x.figure) ?? `Figure ${++nf} of the section`)];
         return [];
@@ -3504,9 +3523,7 @@ export class SiMode {
     const id = newId('f');
     await this.act(async () => {
       const file = await pics.writePending();
-      const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
-      figs[id] = { file, [CAPTION_KEY]: caption };
-      await p.saveSection(s);
+      await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
       const text = (await p.readSectionText(s)).replace(/\s+$/, '');
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
     }, true, undefined, undefined, 'Insert Figure');
@@ -3519,7 +3536,7 @@ export class SiMode {
    * Ctrl+V of a drawing or picture in a Custom section's text: a new figure (as Insert ▸ Paste
    * Picture makes) on the caret's line, or after it.
    */
-  private async pasteFigure(s: SiSection, e: ClipboardEvent, place: (para: Paragraph) => string): Promise<void> {
+  private async pasteFigure(s: SiSection, e: ClipboardEvent, place: (para: Paragraph) => string, keepInline: ReadonlySet<string>): Promise<void> {
     const p = this.project;
     if (!p) return;
     // (read while the paste event lasts: its clipboard data is gone after it)
@@ -3541,12 +3558,10 @@ export class SiMode {
     // (the figure gets the focus when the page is drawn again with it)
     this.focusTable = id;
     await this.act(async () => {
-      const file = await pics.writePending();
-      const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
       // (the box's text shows an older project's captions as moved: they are moved first)
-      await p.liftSectionCaptions(s);
-      figs[id] = { file, [CAPTION_KEY]: 'Caption of the figure' };
-      await p.saveSection(s);
+      await p.liftSectionCaptions(s, keepInline);
+      const file = await pics.writePending();
+      await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
       await p.writeSectionText(s, text);
     });
   }

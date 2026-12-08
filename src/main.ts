@@ -97,7 +97,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
-import { addChiralFlag, chiralPrefs, structureFlag, type ChiralFlag } from './chem/chiral-flag';
+import { addChiralFlag, chiralPrefs, flagOwners, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
 import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats } from './io/clipboard';
@@ -230,7 +230,7 @@ import { installRibbonFlyouts } from './ui/ribbon-flyout';
 import { buildColourGalleries, buildSelectGalleries } from './ui/select-gallery';
 import { TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
 import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
-import { centreEnd, haptoLook } from './chem/hapto';
+import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs } from './chem/electrons';
 import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
@@ -339,7 +339,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, keptMolfileDoc, molfileToSave, readMolfile } from './io/chem-formats';
+import { addMolfile, engineMolfileOf, keptMolfileDoc, molfileToKeep, molfileToSave, readMolfile } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -347,7 +347,7 @@ import { StructurePictures } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
-import { starAtoms } from './chem/label-tip';
+import { labelTipBonds, starAtoms } from './chem/label-tip';
 import { structurePlace } from './sheet/layout';
 // sheet and document files' readers and writers load the first time one is opened or saved
 import type { SheetFileDeps } from './io/sheet-files';
@@ -1854,12 +1854,15 @@ async function energyDiagram(id: number | null): Promise<void> {
   finishTyping();
   const L = doc.style.bondLength;
   const now = id !== null ? doc.shapes.get(id)?.energy ?? null : null;
+  // (another slide or tab may come up while the window is open, as while a structure is drawn for
+  // it: the diagram is then neither changed nor added on the drawing showing, and the person is told)
+  const here = sameDrawing('The Energy Diagram', now ? 'changed' : 'added');
   const got = await askEnergy(now, { w: Math.round(18 * L), h: Math.round(12 * L) }, paintEnergyPreview, async (mb) => (await chem.layouts(mb))[0] ?? null, energyStructureHooks);
-  if (!got) return;
-  if (now) { editor.putEnergyDiagram(got, pasteCentre(), id!, deckNow()?.size); return; }
+  if (!got || here.left()) return;
+  if (now) { if (doc.shapes.get(id!)?.energy) editor.putEnergyDiagram(got, pasteCentre(), id!, deckNow()?.size); return; }
   const prev = editor.energyPreview(got);
   const at = await placeWithPointer(prev, 'energy diagram');
-  if (at) editor.putEnergyDiagram(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
+  if (at && !here.left()) editor.putEnergyDiagram(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
 }
 
 /** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read). */
@@ -2166,6 +2169,8 @@ async function smartDiagram(id: number | null): Promise<void> {
   const now = id !== null ? doc.shapes.get(id)?.diagram ?? null : null;
   const initialStructs = id !== null ? readDiagramStructures(doc, id, editor.fullMeasure()) : undefined;
   let savedStructs: Record<string, Contents> | undefined;
+  // (as for an Energy Diagram: a structure drawn for it may take the person to another slide or tab)
+  const here = sameDrawing('The diagram', now ? 'changed' : 'added');
   const got = await askDiagram(now, {
     drawing: doc,
     preview: diagramSvg,
@@ -2174,15 +2179,15 @@ async function smartDiagram(id: number | null): Promise<void> {
     structureHooks: energyStructureHooks,
     onSaveStructures: (s) => { savedStructs = s; },
   });
-  if (!got) return;
-  if (now) { editor.putDiagramAt(got, pasteCentre(), id!, deckNow()?.size, savedStructs); return; }
+  if (!got || here.left()) return;
+  if (now) { if (doc.shapes.get(id!)?.diagram) editor.putDiagramAt(got, pasteCentre(), id!, deckNow()?.size, savedStructs); return; }
   const tmp = renderDiagramDoc(got, savedStructs, doc.style);
   tmp.textStyles = doc.textStyles;
   const fid = [...tmp.shapes.values()].find((s) => s.diagram)?.id;
   if (fid === undefined) { editor.putDiagramAt(got, pasteCentre(), undefined, deckNow()?.size, savedStructs); return; }
   const box = shapeBox(tmp.shapes.get(fid)!);
   const at = await placeWithPointer({ doc: tmp, box }, 'diagram');
-  if (at) editor.putDiagramAt(got, centerForBox(at, got.w, got.h, box), undefined, deckNow()?.size, savedStructs);
+  if (at && !here.left()) editor.putDiagramAt(got, centerForBox(at, got.w, got.h, box), undefined, deckNow()?.size, savedStructs);
 }
 editor.onDiagram = (id) => void smartDiagram(id);
 
@@ -3351,7 +3356,7 @@ function paintDocBox(
 /** Settings ▸ Newman Projections. */
 async function newmanSettingsPage(): Promise<void> {
   finishTyping();
-  const chiralCentres: [NewmanCentre, NewmanCentre] = [{ z: 6, rs: 'R' }, { z: 6, rs: 'S' }];
+  const chiralCentres: [NewmanCentre, NewmanCentre] = [{ z: 6, rs: 'S' }, { z: 6, rs: 'S' }];
   // Non-120° raw angles (0/126/234 and 64/182/296) so Idealized Angles visibly snaps vs true conformer angles
   const baseFront: NewmanGroup[] = [
     { atom: 1, angle: 0, label: 'Ph', size: 2.8 },
@@ -3407,9 +3412,9 @@ async function newmanSettingsPage(): Promise<void> {
           kind: 'newman', turn: 0, conformer: 0, source: 'stable', look,
           front: ringFront, back: ringBack,
         };
-        paintDocBox(editor.newmanPreview(staggered, undefined, ['R', 'S']), cvs.staggered, 170, 156, 8, 1.55);
-        paintDocBox(editor.newmanPreview(sawhorse, prefs.mark ? prefs.markColor : undefined, ['R', 'S']), cvs.sawhorse, 170, 156, 8, 1.55);
-        paintDocBox(editor.newmanPreview(eclipsed, undefined, ['R', 'S']), cvs.eclipsed, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(staggered, undefined, linkRs(staggered)), cvs.staggered, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(sawhorse, prefs.mark ? prefs.markColor : undefined, linkRs(sawhorse)), cvs.sawhorse, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(eclipsed, undefined, linkRs(eclipsed)), cvs.eclipsed, 170, 156, 8, 1.55);
         paintDocBox(editor.newmanPreview(ringFused), cvs.ring, 170, 156, 8, 1.55);
       },
       chart: (prefs, cv) => {
@@ -3423,16 +3428,16 @@ async function newmanSettingsPage(): Promise<void> {
               { phi: 60, energy: 0.7, kind: 'min' },
               { phi: 120, energy: 3.4, kind: 'max' },
               { phi: 180, energy: 0, kind: 'min' },
-              { phi: 240, energy: 0.7, kind: 'min' },
-              { phi: 300, energy: 3.4, kind: 'max' },
+              { phi: 240, energy: 3.4, kind: 'max' },
+              { phi: 300, energy: 0.7, kind: 'min' },
             ]
           : [
               { phi: 0, energy: 4.9, kind: 'max' },
               { phi: 60, energy: 0.9, kind: 'min' },
               { phi: 120, energy: 3.6, kind: 'max' },
               { phi: 180, energy: 0, kind: 'min' },
-              { phi: 240, energy: 0.9, kind: 'min' },
-              { phi: 300, energy: 3.6, kind: 'max' },
+              { phi: 240, energy: 3.6, kind: 'max' },
+              { phi: 300, energy: 0.9, kind: 'min' },
             ];
         const td: TorsionData = {
           profile,
@@ -5509,7 +5514,7 @@ function reactionStep(dir: 'right' | 'left' | 'down' | 'up'): void {
 
 const OPTION_TEXT = {
   fixedLength: ['Fixed bond lengths on: new bonds are the standard length (hold Alt to drag any length).', 'Fixed bond lengths off: new bonds are as long as you drag them.'],
-  fixedAngles: ['Fixed angles on: new bonds point in 15° steps (hold Alt or Space for any angle).', 'Fixed angles off: new bonds point wherever you drag.'],
+  fixedAngles: ['Fixed angles on: new bonds point in 15° steps (hold Alt or Space for any angle).', 'Fixed angles off: hold Shift to snap dragged bonds to the selected angle increment.'],
 };
 function toggleOption(key: 'fixedLength' | 'fixedAngles'): void {
   editor.options[key] = !editor.options[key];
@@ -6127,7 +6132,9 @@ function enterTab(tab: Tab, opened: boolean): void {
   if (deck) {
     deck.onChange = () => deckChanged(deck);
     deck.onSwitch = () => slideSwitched(deck);
-    deck.onLeave = () => { editor.sketcher.flush(); closeChartPaneNow(); };
+    // a structure being drawn in a box over the slide (Energy Diagram's Draw…) is kept, as with Done, before its slide is put away:
+    // the app's document holds that structure, not the slide's drawing
+    deck.onLeave = () => { editor.sketcher.flush(); finishCellStructure(true); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
     slideList.show(design ? null : deck);
@@ -8167,18 +8174,24 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
   const parts = withSalts(d, given);
   const mbs = parts.map((p) => saltMolfile(d, p));
+  // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is
+  // only weighed. Which chiral flag goes with which structure is worked out once for the drawing.)
+  const owners = flagOwners(d);
+  const kept = parts.map((p) => saltMolfile(d, p, true, owners));
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   const drawn = parts.map((p) => {
     const atoms = new Set(p.atoms);
     const bonds = new Set([...d.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-    return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: new Set() }).contents();
+    // (with its chiral flag, which its molfile has, so the structure put back from the library has it too)
+    const flags = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
+    return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: flags }).contents();
   });
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
     const r = w[i];
     if (!r) return;
-    out.push({ molfile: mbs[i], smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
+    out.push({ molfile: kept[i], smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
   });
   return out;
 }
@@ -8734,7 +8747,7 @@ async function zoteroSlides(command: ZoteroCommand): Promise<void> {
     change: (refs, slides) => { d.setRefState(refs, slides, 'Zotero', join); join = true; },
     addRefsSlide: () => { const s = d.insertRefsSlide(d.slides.length, { which: 'shown' }); join = false; return s.id; },
     removeSlide: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0) d.remove([i]); join = false; },
-    goTo: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0 && deckNow() === d) d.go(i); },
+    goTo: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0 && deckNow() === d) { finishTyping(); d.go(i); } },
     choose: (text, labels) => chooseButtons('Zotero', text, labels, 0),
     activate: () => { void invoke('zotero_activate').catch(() => {}); },
   };
@@ -10978,6 +10991,12 @@ let siModeLoading: Promise<SiMode> | null = null;
  */
 const siStyleOf = (p: SiProjectT | null | undefined): DocStyle => (p ? siDrawingStyle(p.settings) : ACS_1996);
 const siStyleNow = (): DocStyle => siStyleOf(ws.active.si);
+/**
+ * What the engine is given for an SI structure.mol (one kept as written for files): its engine
+ * molfile, worked out from the drawing it shows (engineMolfileOf), so formulas, weights, SMILES and
+ * checks are the drawing's.
+ */
+const siEngineMols = (mols: string[], style = siStyleNow()): string[] => mols.map((m) => engineMolfileOf(m, style));
 
 function loadSiMode(): Promise<SiMode> {
   siModeLoading ??= import('./ui/si-mode').then(({ SiMode: Mode }) => {
@@ -10987,17 +11006,24 @@ function loadSiMode(): Promise<SiMode> {
       changed: () => { renderTabs(); updateTitle(); siChanged(ws.active.si?.key ?? null); },
       // (a kept molfile: crossed double bonds as drawn or as another program's file has them, not the engine's)
       contentsOf: (mol) => keptMolfileDoc(mol, siStyleNow())?.contents() ?? null,
-      molfileOf: (c) => structureMolfile(c, siStyleNow()),
+      // (what is kept as structure.mol and read back as the drawing: the molfile written for files, with
+      // labels as superatom groups, enhanced stereo and the chiral flag, which the engine's leaves out)
+      molfileOf: (c) => {
+        const m = structureMolfile(c, siStyleNow());
+        if (!m.molblock) return m;
+        const d = structureDoc(c, siStyleNow());
+        return { molblock: molfileToKeep(d, [...d.atoms.keys()]) };
+      },
       pictureOf: (mol) => {
         const d = keptMolfileDoc(mol, siStyleNow());
         return d ? drawingSvg(d, null) : null;
       },
       analyze: async (mol) => {
-        const got = await chem.analyze([{ molblock: mol, map: [] }]);
+        const got = await chem.analyze([{ molblock: engineMolfileOf(mol, siStyleNow()), map: [] }]);
         const f = got.results[0];
         return f && !f.error ? { formula: f.formula, mw: f.mw, exact: f.exact, labeled: !!f.labeled } : null;
       },
-      smiles: (mol) => chem.molToSmiles(mol),
+      smiles: (mol) => chem.molToSmiles(engineMolfileOf(mol, siStyleNow())),
       editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),
       chooseDrawingStyle: async (current, note) => {
         const got = await editDrawingStyle({
@@ -11019,7 +11045,8 @@ function loadSiMode(): Promise<SiMode> {
       openSymbols: () => symbolWindow.open(),
       copyRich: (text, html) => crystalOptions().copy(text, html),
       toStructure: (text, style) => textToStructure(text, style),
-      nameStructure: async (mol) => {
+      nameStructure: async (kept) => {
+        const mol = engineMolfileOf(kept, siStyleNow());
         if (!chem.ready) return { ok: false, message: 'The chemistry engine is still loading. Try again in a moment.' };
         const smiles = await chem.molToSmiles(mol);
         if (!smiles) return { ok: false, message: 'That structure can\'t be read (check valences).' };
@@ -11039,7 +11066,7 @@ function loadSiMode(): Promise<SiMode> {
       newSiProject: () => openSiProject(true),
       noSnapshotWhy: (p) => (siWebStates.has(p) ? SI_WEB_NO_SNAPSHOT : null),
       reloadFile: (p) => reloadSiFile(p),
-      siFacts: (mols) => chem.siFacts(mols),
+      siFacts: (mols) => chem.siFacts(siEngineMols(mols)),
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
       openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: async () => (await import('./io/docx-write')).writeDocx(t.document!.t, docFiles, t.name) })),
@@ -11087,7 +11114,7 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
     compileHost: (p) => ({
       contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
       sizeOf: (c) => figures.size(c, siStyleOf(p)),
-      facts: (mols) => chem.siFacts(mols),
+      facts: (mols) => chem.siFacts(siEngineMols(mols, siStyleOf(p))),
       pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
       contentBox: (src) => import('./render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('./render/pdf-page').then((m) => m.pictureInkMap(src)),
@@ -11935,6 +11962,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     return false;
   }
   while (st.saving) await st.saving.catch(() => false);
+  // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
+  if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
   if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
   const fresh = asked;
@@ -12102,6 +12131,9 @@ async function recoverSiWeb(): Promise<void> {
   }
 }
 
+/** The web SI projects (their states) a Reload Project is under way for. */
+const siWebReloading = new WeakSet<object>();
+
 /** Project ▸ Reload Project in the web version: the file read again through its handle (Chrome and Edge). */
 async function reloadSiWeb(p: SiProjectT): Promise<void> {
   const tab = siTabOf(p);
@@ -12109,25 +12141,39 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
   if (!tab || !st) return;
   while (st.saving) await st.saving.catch(() => false);
   if (st.ref.kind !== 'handle') { flash('This browser can’t read the file again: close the project and open the file again.', 8000); return; }
-  await siMode?.saved(p).catch(() => {});
-  if (st.counter.dirty) {
-    const pick = await askChoice('Reload Project', `Reload ${st.name} from the last saved version? Unsaved changes will be discarded.`, [
-      { value: 'reload', label: 'Reload' },
-      { value: 'cancel', label: 'Cancel', primary: true },
-    ], 'cancel');
-    if (pick !== 'reload') return;
+  // (Reload pressed again while the first is asking or reading: the first one goes on)
+  if (siWebReloading.has(st)) return;
+  siWebReloading.add(st);
+  // then no AutoSave starts (it would save the changes the person is asked about dropping), as in
+  // reloadSiFile; however Reload ends, even by an error, AutoSave goes back to what it was
+  const paused = st.autoPaused;
+  st.autoPaused = true;
+  try {
+    await siMode?.saved(p).catch(() => {});
+    if (st.counter.dirty) {
+      const pick = await askChoice('Reload Project', `Reload ${st.name} from the last saved version? Unsaved changes will be discarded.`, [
+        { value: 'reload', label: 'Reload' },
+        { value: 'cancel', label: 'Cancel', primary: true },
+      ], 'cancel');
+      if (pick !== 'reload') return;
+    }
+    // (and a save asked for some other way while the question was up)
+    await siSavesDone(st);
+    // the file is read first: if it can't be, the tab stays as it is
+    const ref = st.ref;
+    const bytes = await readRef(ref);
+    if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
+    const name = st.name;
+    const saved = st.counter.saved;
+    st.discarded = true;
+    st.counter.saved = st.counter.changes;
+    ws.noteChange(tab);
+    if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; ws.noteChange(tab); return; }
+    await openSiWeb(bytes, name, ref);
+  } finally {
+    st.autoPaused = paused;
+    siWebReloading.delete(st);
   }
-  // the file is read first: if it can't be, the tab stays as it is
-  const ref = st.ref;
-  const bytes = await readRef(ref);
-  if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
-  const name = st.name;
-  const saved = st.counter.saved;
-  st.discarded = true;
-  st.counter.saved = st.counter.changes;
-  ws.noteChange(tab);
-  if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; ws.noteChange(tab); return; }
-  await openSiWeb(bytes, name, ref);
 }
 
 // ---------------------------------------------------------------- manuscripts linked to their SI (phase 4)
@@ -12288,7 +12334,7 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
   const got = await compileSi(p, {
     contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
     sizeOf: (c) => figures.size(c, siStyleOf(p)),
-    facts: (mols) => chem.siFacts(mols),
+    facts: (mols) => chem.siFacts(siEngineMols(mols, siStyleOf(p))),
     pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPageStandIns(b, most)),
     editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
     cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
@@ -12642,7 +12688,7 @@ function goToIssue(p: IssuePlace): void {
   }
   if (p.kind !== 'drawing') return;
   const deck = deckNow();
-  if (deck && p.slide !== undefined) { closeMasterView(); deck.go(p.slide); }
+  if (deck && p.slide !== undefined) { finishTyping(); closeMasterView(); deck.go(p.slide); }
   // brought into view (zoomed in to it), then picked whole
   if (p.atoms?.length) editor.reveal('atom', p.atoms[0]);
   else if (p.captions?.length) editor.reveal('caption', p.captions[0]);
@@ -15730,6 +15776,8 @@ async function generalPreferences(): Promise<void> {
 /** Settings ▸ Documents, Sheets and Export: picture export defaults, Office file embedding, document pages, spreadsheets and SI Live Preview. */
 async function officeExportPreferences(): Promise<void> {
   const citeNow = preferredStyle().style;
+  // (File Types and Explorer Integration, opened from this page, can change it too: only a change made here is applied from here)
+  const figuresShown = offerFigures;
   const r = await ask('Documents, Sheets and Export', [
     { name: 'hExport', label: 'Picture and PDF export', type: 'heading', value: '', sec: 'export' },
     { name: 'exportDpi', label: 'Default export resolution (PNG, TIFF)', value: String(exportDpiPref), short: true, options: [
@@ -15797,7 +15845,7 @@ async function officeExportPreferences(): Promise<void> {
     xlsx: r.xlsxStructures === 'chemdraw' ? 'chemdraw' : 'pictures',
   };
   docRead.convertChemDraw = r.convertChemDraw === 'true';
-  offerFigures = r.offerFigures === 'true';
+  if ((r.offerFigures === 'true') !== figuresShown) offerFigures = r.offerFigures === 'true';
   if (r.citeStyle && r.citeStyle !== citeNow) setPreferredStyle(r.citeStyle, {});
   docPagePrefs.cropMarks = r.cropMarks === 'true';
   docPagePrefs.whiteSpace = r.whiteSpace === 'true';
@@ -16278,6 +16326,15 @@ async function exportSettings(say: (text: string) => void = flash): Promise<void
   );
 }
 
+/**
+ * The drawing open at start, or an empty one never saved, takes the default page: at start and after
+ * Import Settings, never when a Settings page is reset or restored, which would change an open
+ * drawing's page without an Undo step.
+ */
+function emptyDrawingTakesDefaultPage(): void {
+  if (!doc.page && !doc.source && !doc.atoms.size && !deckNow()) doc.page = defaultPage && { ...defaultPage };
+}
+
 /** Use the settings saved in a file with Export Settings (or the keys from a hotkeys file). */
 async function importSettingsFile(say: (text: string) => void = flash): Promise<void> {
   const got = await openFileDialog([SETTINGS_FILE]).catch((e) => { say(String(e)); return null; });
@@ -16285,6 +16342,7 @@ async function importSettingsFile(say: (text: string) => void = flash): Promise<
   const read = importSettings(got.text, currentSettings());
   if (!read) { say(`${got.name} isn't a Chemweave settings file (use one saved with Export Settings).`); return; }
   applySettings(read.settings);
+  emptyDrawingTakesDefaultPage();
   storeSettings();
   say(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
 }
@@ -16415,8 +16473,6 @@ function applySettings(s: Settings): void {
   defaultPage = s.page;
   welcomed = s.welcomed;
   welcomeOff = s.welcomeOff;
-  // the drawing open at start (empty and never saved) takes the default page
-  if (!doc.page && !doc.source && !doc.atoms.size && !deckNow()) doc.page = defaultPage && { ...defaultPage };
   placeTextBar(s.textBar);
   setAppTheme(s.appTheme);
   setDensity(s.density);
@@ -16576,6 +16632,7 @@ function applySettings(s: Settings): void {
 
 void loadSettings((msg) => flash(msg, 12000)).then((s) => {
   applySettings(s);
+  emptyDrawingTakesDefaultPage();
   settingsLoaded = true;
   // (after the tabs kept over an update are open again: the copies offered at start would otherwise be offered as they open)
   void startAfterReopen(tabsReopened.opened, (made) => keeper.start(made));
@@ -18169,7 +18226,7 @@ function metalMenu(): MenuItem[] {
   if (metal !== null) out.push({ label: 'Add Ligand', items: [...MENU_LIGANDS.map((id) => ({ cmd: `add-ligand:${id}`, label: templateById(id)?.name ?? id })), null, { cmd: 'ligand-library', label: 'More in the Ligand Library…' }] });
   const sel = [...editor.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && !a.multi);
   if (metal !== null && sel.length >= 3) out.push({ cmd: 'hapto-bond' });
-  const hapto = (bid: number) => { const b = doc.bonds.get(bid); return !!b && !!centreEnd(doc, b); };
+  const hapto = (bid: number) => { const b = doc.bonds.get(bid); return !!b && !!haptoEnd(doc, b); };
   if ((contextBond !== null && hapto(contextBond)) || [...editor.sel.atoms].some((id) => (doc.adj.get(id) ?? []).some(hapto))) out.push({ cmd: 'split-hapto' });
   if (editor.haptoCentresPicked(contextBond).length) out.push({ cmd: 'hapto-kekule' });
   if (editor.expandableLabels().length) out.push({ cmd: 'expand-label' }, { cmd: 'expand-label-full' });
@@ -18608,8 +18665,7 @@ function groupTipTarget(e: PointerEvent) {
   // only on the label's letters, so the tooltip goes as soon as the pointer is off them
   const pad = 2 / Math.max(1e-6, renderer.view.scale);
   if (!renderer.atomInfo(d, a).boxes.some((b) => p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad)) return null;
-  const ext = (d.adj.get(h.id) ?? []).map((bid) => d.bonds.get(bid)!).filter((b) => b && !outsideValence(b)).map((b) => (b.order === 4 ? 1 : b.order));
-  return { label: a.label, ext: ext.length ? ext : [1], x: e.clientX, y: e.clientY };
+  return { label: a.label, ext: labelTipBonds(d, a), x: e.clientX, y: e.clientY };
 }
 // the editor reads the pointer first (its listeners were added first), so its hover is up to date
 renderer.overlay.addEventListener('pointermove', (e) => labelTips.over(groupTipTarget(e)));
@@ -19937,11 +19993,19 @@ const guide = {
 watchRibbons((on) => { ribbonChosen = on; storeSettings(); });
 // the Canvas ribbon's arrow switches it between Classic and Simplified (Settings ▸ Toolboxes and Ribbon has both too)
 // (in the order of the list: the pages of a group together, under its heading)
-/** Restore specific keys of Settings to their built-in defaults (used by Reset Page in Settings). */
-function resetSettingsKeys(keys: readonly (keyof Settings)[]): void {
+/**
+ * Restore specific keys of Settings to their built-in defaults (used by Reset Page in Settings). `parts`
+ * restores only some fields of a key, for a page that shows only those: the rest are set elsewhere.
+ */
+function resetSettingsKeys(keys: readonly (keyof Settings)[], parts: { [K in keyof Settings]?: readonly (keyof Settings[K])[] } = {}): void {
   const cur = currentSettings();
   const patch: Record<string, unknown> = {};
   for (const k of keys) patch[k] = structuredClone(DEFAULT_SETTINGS[k]);
+  for (const [k, fields] of Object.entries(parts) as [keyof Settings, readonly string[]][]) {
+    const was = { ...(cur[k] as Record<string, unknown>) }, dflt = DEFAULT_SETTINGS[k] as Record<string, unknown>;
+    for (const f of fields) was[f] = structuredClone(dflt[f]);
+    patch[k] = was;
+  }
   applySettings({ ...cur, ...patch } as Settings);
   storeSettings();
 }
@@ -20004,7 +20068,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
     words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows reroute gap tail head intermediate check arrows',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'focal', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'depthShade', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap']),
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap'],
+      // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
+      { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
   {
     id: 'style', group: 'Chemistry and Drawing', perFile: true, title: 'Drawing Style',
@@ -20040,7 +20106,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'office', group: 'Documents, Export and AI', title: 'Documents, Sheets and Export',
     words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells si live preview dim unlinked',
     open: officeExportPreferences,
-    reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures', 'siPreview']),
+    reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures'],
+      // (SI Live Preview's ruler is switched from View ▸ Ruler, not on this page)
+      { siPreview: ['dim', 'link', 'custom', 'whiteSpace'] }),
   },
   {
     id: 'autosave', group: 'Documents, Export and AI', title: 'AutoSave and Recovery',
@@ -20052,7 +20120,8 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'ai', group: 'Documents, Export and AI', title: 'AI and Online',
     words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model assistant local only online pubchem cas rn lookup internet live link mcp server desktop allow',
     open: aiAndOnlineSettings,
-    reset: () => resetSettingsKeys(['pubchemNames', 'ai']),
+    // (the Assistant is switched on and off from Edit ▸ Assistant, not on this page)
+    reset: () => resetSettingsKeys(['pubchemNames', 'live'], { ai: ['provider', 'model', 'base', 'localOnly', 'assistantLook', 'sendDocument'] }),
   },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
@@ -20107,6 +20176,8 @@ editor.onScrollPast = (dir) => {
   if (!orientPrefs.slideScroll || !d || d.current?.canvas) return false;
   const i = d.index + dir;
   if (i < 0 || i >= d.slides.length) return false;
+  // (a label or text being typed is kept on its own slide first, as when a slide is picked in the list)
+  finishTyping();
   d.go(i);
   return true;
 };
@@ -20325,7 +20396,11 @@ async function canvasViewSettings(): Promise<void> {
   const px = (vs: number[], now: number) => [...new Set([...vs, now])].sort((a, b) => a - b).map((v) => ({ value: String(v), label: `${v} px` }));
   const shade = [{ value: 'off', label: 'None' }, { value: 'faint', label: 'Faint' }, { value: 'light', label: 'Light' }, { value: 'strong', label: 'Stronger' }];
   const strength = [{ value: 'faint', label: 'Faint' }, { value: 'light', label: 'Light' }, { value: 'strong', label: 'Stronger' }];
+  // a page set in File ▸ Page Setup with fixed edges or several pages shows as its own choice, so that
+  // picking its paper size here (even the same one) makes it a plain growing page again
+  const fixedPage = !!defaultPage && (!defaultPage.grow || (defaultPage.across ?? 1) > 1 || (defaultPage.down ?? 1) > 1 || !!defaultPage.walls || !!defaultPage.poster);
   const curPaper = !defaultPage ? 'none'
+    : fixedPage ? 'keep'
     : PAPER.find((x) => (Math.abs(x.w - defaultPage!.w) < 1 && Math.abs(x.h - defaultPage!.h) < 1))?.name
       ?? (PAPER.find((x) => (Math.abs(x.w - defaultPage!.h) < 1 && Math.abs(x.h - defaultPage!.w) < 1)) ? `${PAPER.find((x) => (Math.abs(x.w - defaultPage!.h) < 1 && Math.abs(x.h - defaultPage!.w) < 1))!.name}-wide` : 'keep');
   const paperOpts = [
@@ -20333,7 +20408,7 @@ async function canvasViewSettings(): Promise<void> {
       { value: x.name, label: `${x.label} (portrait)` },
       { value: `${x.name}-wide`, label: `${x.label} (landscape)` },
     ]),
-    ...(curPaper === 'keep' ? [{ value: 'keep', label: 'Custom size (set in File ▸ Page Setup)' }] : []),
+    ...(curPaper === 'keep' ? [{ value: 'keep', label: fixedPage ? 'As set in File ▸ Page Setup' : 'Custom size (set in File ▸ Page Setup)' }] : []),
     { value: 'none', label: 'No page (endless canvas)' },
   ];
 
@@ -20432,15 +20507,17 @@ async function canvasViewSettings(): Promise<void> {
       help: 'In Presentation mode, scrolling past the bottom or top of a slide advances to the next or previous slide.' },
   ], { ok: 'Save', preview: { title: 'Preview', draw: drawPreview } });
   if (!r) return;
-  if (r.defaultPaper === 'none') {
-    defaultPage = null;
-  } else if (r.defaultPaper !== 'keep') {
-    const wide = r.defaultPaper.endsWith('-wide');
-    const baseName = wide ? r.defaultPaper.slice(0, -5) : r.defaultPaper;
-    const pp = PAPER.find((x) => x.name === baseName);
-    if (pp) {
-      const [w, h] = wide ? [Math.max(pp.w, pp.h), Math.min(pp.w, pp.h)] : [Math.min(pp.w, pp.h), Math.max(pp.w, pp.h)];
-      defaultPage = { name: pp.name, w, h, grow: true };
+  if (r.defaultPaper !== curPaper && r.defaultPaper !== 'keep') {
+    if (r.defaultPaper === 'none') {
+      defaultPage = null;
+    } else {
+      const wide = r.defaultPaper.endsWith('-wide');
+      const baseName = wide ? r.defaultPaper.slice(0, -5) : r.defaultPaper;
+      const pp = PAPER.find((x) => x.name === baseName);
+      if (pp) {
+        const [w, h] = wide ? [Math.max(pp.w, pp.h), Math.min(pp.w, pp.h)] : [Math.min(pp.w, pp.h), Math.max(pp.w, pp.h)];
+        defaultPage = { name: pp.name, w, h, grow: true };
+      }
     }
   }
   rulerPrefs.units = r.rulerUnits === 'cm' ? 'cm' : 'in';
@@ -20909,8 +20986,11 @@ diagramPane = new DiagramPane({
   editDiagramStructure: (frameId, line) => {
     void (async () => {
       const cur = readDiagramStructures(editor.doc, frameId, editor.fullMeasure());
+      // (leaving the slide or tab while the structure is drawn keeps it, as Done does: it is then not
+      // put in a diagram of the drawing showing, whose frame may have the same id)
+      const here = sameDrawing('The diagram structure', 'changed');
       const got = await energyStructureHooks.edit(cur[String(line)] ?? null, `Structure for item ${line} (Diagram)`);
-      if (!got) return;
+      if (!got || here.left() || !editor.doc.shapes.get(frameId)?.diagram) return;
       const next = { ...cur };
       if (got.atoms.length) next[String(line)] = got;
       else delete next[String(line)];

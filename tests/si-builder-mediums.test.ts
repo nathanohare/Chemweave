@@ -270,6 +270,24 @@ describe('Manuscript Check: structures', () => {
     const r = await checkManuscript(p, [source], { facts, files: 1 });
     expect(r.findings.filter((x) => x.kind === 'structure').length).toBe(1);
   });
+  it('names a V2000 structure\'s R group by its number, read from the file without the engine', async () => {
+    const expected = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'manuscript', 'expected.json'), 'utf8'));
+    const f = new MemoryFolder('Made-up SI');
+    for (const [rel, text] of Object.entries(expected.si as Record<string, string>)) f.files.set(rel, new TextEncoder().encode(text));
+    const p = await SiProject.open(f);
+    const c = p.compounds.find((x) => /butan-1-ol/.test(x.folder))!;
+    const label = p.idReport().ids.get(c.id)!;
+    // a butyl group on R1, as Save As MOL writes it: R# with M  RGP (BIOVIA CTfile Formats 2020, V2000 properties block)
+    const atom = (x: number, sym: string) => `${x.toFixed(4).padStart(10)}    0.0000    0.0000 ${sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`;
+    await p.setStructure(c, ['', '  Chemweav          2D', '', '  5  4  0  0  0  0  0  0  0  0999 V2000', atom(0, 'C'), atom(1, 'C'), atom(2, 'C'), atom(3, 'C'), atom(4, 'R#'),
+      '  1  2  1  0', '  2  3  1  0', '  3  4  1  0', '  4  5  1  0', 'M  RGP  1   5   1', 'M  END', ''].join('\n'));
+    const asked: string[][] = [];
+    const counted = async (ms: string[]) => { asked.push(ms); return facts(ms); };
+    const source = { file: 's.cdxml', kind: 'cdxml', records: [{ id: label, smiles: 'CCCCO', where: 'Scheme 1', source: 'cdxml' }], names: [], mentioned: [], tokens: [], notes: [], error: '', figure_text: true, pages: 0, transient: false } as unknown as Source;
+    const r = await checkManuscript(p, [source], { facts: counted, files: 1 });
+    expect(r.findings.find((x) => x.kind === 'structure')?.message).toMatch(/generic atom \(R1\)/);
+    expect(asked.some((ms) => ms.some((m) => m.includes('R#')))).toBe(false);
+  });
 });
 
 describe('the project’s references', () => {

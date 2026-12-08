@@ -72,6 +72,18 @@ export function maxValence(z: number, charge = 0): number | undefined {
   return Math.max(0, max + adj);
 }
 
+/**
+ * The bonds a heavier group 14 or 15 atom with a negative charge may make: one more for each
+ * charge, up to six, as in hexafluorosilicate [SiF6]2−, hexafluorophosphate [PF6]− and
+ * hexafluoroantimonate [SbF6]− (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.,
+ * ch. 9 and 12). Undefined for any other atom.
+ */
+export function hypervalentAnionMax(z: number, charge: number): number | undefined {
+  if (charge >= 0 || ![14, 32, 50, 82, 15, 33, 51, 83].includes(z)) return undefined;
+  const max = maxValence(z, 0);
+  return max === undefined ? undefined : Math.min(6, max - charge);
+}
+
 const GROUP_13 = new Set([5, 13, 31, 49, 81]);
 
 /** Highest normal valence: the hydrogen-taking elements above, plus main-group metals. */

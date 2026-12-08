@@ -376,8 +376,9 @@ function v3Lines(lines: string[], from: number): { words: string[][]; end: numbe
     if (body.endsWith('-') && !(l.length < 79 && /(?:^|\s)[A-Za-z]+=[^\s"(=]+-$/.test(body) && /^M {2}V30 /.test(lines[i + 1] ?? '') && /^\d+\s|^END\b/.test(lines[i + 1].slice(7)))) { cur += body.slice(0, -1); continue; }
     cur += body;
     // a word runs to the next space outside quotes and brackets: ATOMS=(3 7 8) and LABEL="t Bu" are one
-    // word each; a quote inside a quoted value is written twice
-    words.push(cur.match(/(?:"(?:[^"]|"")*"|\([^)]*\)|[^\s"(])+/g)?.map((w) => {
+    // word each; a quote inside a quoted value is written twice (a bracket runs to the next ")" or
+    // "(", so a line of unclosed brackets is read in one pass, not once from each of them)
+    words.push(cur.match(/(?:"(?:[^"]|"")*"|\([^()]*\)|[^\s"(])+/g)?.map((w) => {
       const m = /^([^"]*?=)?"((?:[^"]|"")*)"$/.exec(w);
       return m ? (m[1] ?? '') + m[2].replace(/""/g, '"') : w;
     }) ?? []);
@@ -1361,8 +1362,24 @@ function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: bo
   let mol = m;
   const circles = new Set<FBond>();
   for (const c of centres.values()) {
-    if (c.variable || c.ends.length < 5 || c.ends.length % 2 === 0) continue;
+    if (c.variable || c.ends.length < 3 || c.ends.length % 2 === 0) continue;
     const ends = new Set(c.ends);
+    // an η³-allyl written CH2=CH–CH2 with its singly bonded end's valence, 3 (V3000 VAL=), as
+    // toMolfile writes it for files: that end is drawn a plain carbon again, as it was drawn, not
+    // "CH2", so the engine's molfile gives it as the allyl anion on the metal cation (C3H5⁻ Pd⁺)
+    if (c.ends.length === 3) {
+      const chain = mol.bonds.filter((b) => ends.has(b.a) && ends.has(b.b));
+      const stated = c.ends.filter((k) => mol.atoms[k].hCount !== undefined);
+      if (chain.length !== 2 || chain.some((b) => b.stereo) || [...chain.map((b) => b.order)].sort().join() !== '1,2' || stated.length !== 1) continue;
+      if (c.ends.some((k) => mol.atoms[k].sym !== 'C' || mol.atoms[k].charge)) continue;
+      const s0 = stated[0];
+      const own = chain.filter((b) => b.a === s0 || b.b === s0);
+      if (own.length !== 1 || own[0].order !== 1 || mol.atoms[s0].hCount! + Math.ceil(bondSum(mol.bonds, s0) - 1e-6) !== 3) continue;
+      if (mol === m) mol = { ...m, atoms: m.atoms.slice(), bonds: m.bonds.slice() };
+      const { hCount: _h, ...atom } = mol.atoms[s0];
+      mol.atoms[s0] = atom;
+      continue;
+    }
     const ring = mol.bonds.filter((b) => ends.has(b.a) && ends.has(b.b));
     const at = (k: number) => ring.filter((b) => b.a === k || b.b === k);
     const stated = c.ends.filter((k) => mol.atoms[k].hCount !== undefined);
@@ -1429,6 +1446,75 @@ export function engineMolfile(mol: string): boolean {
 export function keptMolfileDoc(mol: string, style: DocStyle): Doc | null {
   const scene = readScene('mol', mol);
   return scene ? sceneToDoc(scene, style, null, { fromFile: !engineMolfile(mol) }).doc : null;
+}
+
+/** Kept molfiles already written for the engine (engineMolfileOf), by their text. */
+const engineOfKept = new Map<string, string>();
+const ENGINE_OF_KEPT_MOST = 2000;
+
+/**
+ * The chemistry engine's molfile for a kept molfile (an SI compound's structure.mol): what every
+ * formula, weight, SMILES and check of it is worked out from. A kept molfile is the one written for
+ * files (molfileToKeep), which the engine misreads: a hapto ring is a "*" atom with a coordination
+ * bond, a metal carbonyl is not charge-split, a label is a superatom group, and it may be V3000. So
+ * it is read as its drawing, as it is shown, and written as the engine needs it (toMolfile), as a
+ * structure drawn here always was. Any other (keptHere: the engine's, another program's, one written
+ * for the engine here before), text that is not a molfile (a SMILES) and one that can't be read
+ * whole are given back as they are.
+ */
+export function engineMolfileOf(mol: string, style: DocStyle): string {
+  if (!mol.trim() || !keptHere(mol)) return mol;
+  const known = engineOfKept.get(mol);
+  if (known !== undefined) return known;
+  let out = mol;
+  try {
+    // (one that can't be read whole, a bond to an atom that isn't there say, goes to the engine as
+    // it is, which says it can't be read, rather than as the smaller structure that could be)
+    const whole = readMolfile(mol, { keepSup: true });
+    const d = whole && whole.bonds.length === declaredBonds(mol) ? keptMolfileDoc(mol, style) : null;
+    const m = d?.atoms.size ? toMolfile(d, d.atoms.keys(), '') : null;
+    if (m?.molblock && !m.unknownLabels.length) out = m.molblock;
+  } catch { out = mol; }
+  if (engineOfKept.size >= ENGINE_OF_KEPT_MOST) engineOfKept.delete(engineOfKept.keys().next().value!);
+  engineOfKept.set(mol, out);
+  return out;
+}
+
+/**
+ * Is this a molfile kept as written for files here (molfileToKeep), the only kind engineMolfileOf
+ * works out again? Not the engine's own (Structure from Name), not another program's (a library
+ * record imported from an SD file, whose 3-D coordinates or isotopes the drawing would not keep),
+ * and not one written for the engine here before structures were kept for files: V2000 with a
+ * dative bond, type 9, or a hydrogen bond, type 10, which only the engine's molfile writes in
+ * V2000 (for files they make it V3000). Text that is not a molfile (a SMILES) is not either.
+ */
+function keptHere(mol: string): boolean {
+  const lines = mol.replace(/\r\n?/g, '\n').split('\n');
+  if (!OUR_HEADER.test(lines[1] ?? '') || !lines.some((l) => l.startsWith('M  END'))) return false;
+  const counts = lines[3] ?? '';
+  if (/V3000/.test(counts)) return true;
+  const na = parseInt(counts.slice(0, 3), 10), nb = parseInt(counts.slice(3, 6), 10);
+  if (!(na >= 0) || !(nb >= 0)) return false;
+  return !lines.slice(4 + na, 4 + na + nb).some((l) => { const t = parseInt(l.slice(6, 9), 10); return t === 9 || t === 10; });
+}
+
+/** The bonds a molfile's counts line (V2000) or COUNTS line (V3000) says it has. */
+function declaredBonds(mol: string): number {
+  const lines = mol.replace(/\r\n?/g, '\n').split('\n');
+  const v30 = /^M {2}V30 COUNTS +\d+ +(\d+)/.exec(lines.find((l) => l.startsWith('M  V30 COUNTS')) ?? '');
+  return v30 ? Number(v30[1]) : parseInt((lines[3] ?? '').slice(3, 6), 10);
+}
+
+/**
+ * The molfile an SI compound's structure or a Compound Library entry keeps: the one written for
+ * files, as Save As MOL writes it (labels as superatom groups, hapto and dative bonds, enhanced
+ * stereo and the chiral flag; V3000 only when V2000 can't hold the drawing), but without atom-map
+ * numbers, which belong to a reaction drawing and not to a compound. The engine works from
+ * engineMolfileOf of it.
+ */
+export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['species'] = [], flagOwners?: MolfileOptions['flagOwners']): string {
+  const v3000 = ids.length > 999 || doc.bonds.size > 999;
+  return toMolfile(doc, ids, '', { species, v3000, files: true, ...(flagOwners ? { flagOwners } : {}) }).molblock;
 }
 
 /** What sceneToDoc says about the file it drew. */

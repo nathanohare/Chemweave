@@ -2,7 +2,7 @@
 // ChemDraw 25: what each key adds on an end atom, a middle atom and a branch point, and which
 // atom the highlight moves to afterwards).
 
-import type { Doc, Atom, BondDisplay } from '../model';
+import { outsideValence, type Doc, type Atom, type BondDisplay } from '../model';
 import { Vec, add, sub, mul, norm, dist, angleOf, fromAngle, DEG } from '../geom';
 import { sproutDir, sproutPair, sprout, bondTo, bondLength, ringOnAtom, ringDir, placeRing } from './chemgeom';
 import { templateById, fusePlacements, crowdingOf, placeTemplate } from './templates';
@@ -38,7 +38,8 @@ export function nextNumber(doc: Doc, id: number, numberOf: (a: Atom) => string |
 export function isAromaticAtom(doc: Doc, id: number): boolean {
   for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
-    if ((b.order === 2 || b.order === 1.5) && doc.ringThroughBond(bid, 6)?.length === 6) return true;
+    // (a ring closed by a hydrogen, dative or ionic bond is no ring of bonds: salicylaldehyde's C=O)
+    if ((b.order === 2 || b.order === 1.5) && !outsideValence(b) && doc.ringThroughBond(bid, 6, (e) => !outsideValence(e))?.length === 6) return true;
   }
   return false;
 }

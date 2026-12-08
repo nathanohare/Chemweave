@@ -52,7 +52,9 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         frags.push(f);
       }
     }
-    const charged = frags.some((f) => f.some((a) => doc.atoms.get(a)?.charge));
+    // (a fragment with a net charge is an ion; a nitro group's or an azide's N⁺ and O⁻ or N⁻ add up
+    // to none, so a neutral molecule drawn that way is still a molecule of its own)
+    const charged = frags.some((f) => f.reduce((q, a) => q + (doc.atoms.get(a)?.charge ?? 0), 0) !== 0);
     if (frags.length > 1 && !charged) {
       for (const f of frags) read({ role: w.role, name: '' }, toMolfile(doc, new Set(f), ''), f);
       continue;

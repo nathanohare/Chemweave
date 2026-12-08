@@ -438,6 +438,8 @@ export function readingPreview(p: DarkPalette, style: DocStyle): HTMLElement {
 /** Unified height (CSS px) and drawing scale for all inline choice swatches in Settings. */
 export const SWATCH_H = 30;
 export const SWATCH_W = 68;
+/** The widest the salt swatch grows to keep its text at SWATCH_SCALE. */
+export const SALT_SWATCH_MAX_W = 280;
 export const SWATCH_SCALE = 1.45;
 
 /** A short bond with its free ends as round as `round` says (Settings ▸ Structure Drawing), in the unified swatch card. */
@@ -525,8 +527,9 @@ export function saltSwatch(grouped: boolean, style?: DocStyle): HTMLElement {
   const pic = recordPicture(doc, 2);
   const pw = pic ? pic.box.x2 - pic.box.x1 : 60;
   const ph = pic ? pic.box.y2 - pic.box.y1 : 14;
-  // W grows so horizontal fit never shrinks the text below SWATCH_SCALE
-  const W = Math.max(124, Math.ceil(pw * SWATCH_SCALE + 2 * pad + 6));
+  // W grows so horizontal fit never shrinks the text below SWATCH_SCALE, up to a width that fits the
+  // page (a style with an implausibly long bond or large text is shrunk to fit instead)
+  const W = Math.min(SALT_SWATCH_MAX_W, Math.max(124, Math.ceil(pw * SWATCH_SCALE + 2 * pad + 6)));
   const out = sized(W, H);
   out.canvas.classList.add('ask-thumb');
   if (!pic || !out.ctx) return out.canvas;
