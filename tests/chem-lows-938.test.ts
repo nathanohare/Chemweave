@@ -18,8 +18,6 @@ import { foundIn } from '../src/library/structures';
 import { GLOSSARY } from '../src/kb/glossary';
 import { ligandTemplateFor } from '../src/chem/expand';
 import { labelTip } from '../src/chem/label-tip';
-import { nicknameFinder } from '../src/chem/nickname-names';
-import { withoutTrailingBlanks } from '../src/ui/paste-cells';
 
 vi.mock('../src/render/picture', () => ({ recordPicture: () => ({}), pictureSvg: () => '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
 
@@ -192,6 +190,9 @@ describe('Copy as SMILES', () => {
 });
 
 describe('Contract Label nicknames', () => {
+  // loaded when the tests run, so the file still loads on code that predates the module
+  let nicknameFinder!: typeof import('../src/chem/nickname-names').nicknameFinder;
+  beforeAll(async () => { ({ nicknameFinder } = await later('chem/nickname-names')); });
   it('asks the engine again after a call failed, and says it could not check', async () => {
     let failing = true;
     const find = nicknameFinder({
@@ -463,7 +464,8 @@ describe('R-group grid paste', () => {
     g.el.remove();
   });
 
-  it('leaves out the empty cells at the end of one row only', () => {
+  it('leaves out the empty cells at the end of one row only', async () => {
+    const { withoutTrailingBlanks } = await later('ui/paste-cells') as typeof import('../src/ui/paste-cells');
     const blank = (c: string) => c === '';
     expect(withoutTrailingBlanks([['Me', '', '']], blank)).toEqual([['Me']]);
     expect(withoutTrailingBlanks([['', '']], blank)).toEqual([]);
