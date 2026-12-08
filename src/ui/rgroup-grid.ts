@@ -34,12 +34,21 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     i.setAttribute('aria-label', label);
     return i;
   };
-  const renumber = () => [...body.rows].forEach((tr, i) => {
-    const no = tr.cells[0].querySelector('input')!;
-    no.placeholder = numberHint(i);
+  const filled = (tr: HTMLTableRowElement) => [...tr.querySelectorAll<HTMLInputElement>('td.rg-val input')].some((x) => x.value.trim());
+  const renumber = () => {
+    // a compound's number counts only the rows with a group filled in (read() leaves blank ones out)
+    let before = 0;
+    [...body.rows].forEach((tr, i) => {
+      const no = tr.cells[0].querySelector('input')!;
+      no.placeholder = numberHint(before);
+      if (filled(tr)) before++;
+      label(tr, no, i);
+    });
+  };
+  const label = (tr: HTMLTableRowElement, no: HTMLInputElement, i: number) => {
     no.setAttribute('aria-label', `Compound ${i + 1} number`);
     [...tr.querySelectorAll<HTMLInputElement>('td.rg-val input')].forEach((x, k) => x.setAttribute('aria-label', `Compound ${i + 1} ${labels[k]}`));
-  });
+  };
   const addRow = (r: RGroupRow = { values: [] }, at = body.rows.length): HTMLTableRowElement => {
     const tr = body.insertRow(at);
     tr.insertCell().append(cellInput(r.number ?? '', ''));
@@ -57,6 +66,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   for (const r of start) addRow(r);
   while (body.rows.length < 2) addRow();
   renumber();
+  table.addEventListener('input', renumber);
   // paste a block of cells: fill across and down from the cell pasted into, adding rows as needed
   table.addEventListener('paste', (e) => {
     const t = e.target as HTMLElement;
