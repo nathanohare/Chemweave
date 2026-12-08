@@ -9,14 +9,14 @@
 // Each compound's title paragraph carries a bookmark (si_<compound id>), so a manuscript can
 // point at the compound's block.
 
-import { captionRuns, storedCaption } from './object-captions';
+import { captionRuns, storedCaption, type LiftedCaption } from './object-captions';
 import { dictionaryWords } from './dictionary';
 import { DocBuilder, headingId } from '../io/doc-build';
 import { OBJECT_CHAR, paraFromStyle, styleOf, type DocObject, type DocText, type NamedStyle } from '../document/document';
 import { citeSuper, formatOf } from '../document/references';
 import type { Reference, RefType } from '../document/references';
 import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TableData, TextRun } from '../model';
-import type { RunStyle } from '../richtext';
+import { plainText, type RunStyle } from '../richtext';
 import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
@@ -47,7 +47,7 @@ import { coverGaps, textBlockName, tocListed, tocLists, type TocLists } from './
 import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlock, type SourceSpan } from './source-map';
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
-import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile } from './preview-format';
+import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile, rekeyPreviewFormats, type PreviewFormat } from './preview-format';
 import { columnWidthsCm, fitColumnWidths, PT_PER_CM, siTableData, tableFormat, type CellWidthRange } from './table-format';
 import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
@@ -284,7 +284,7 @@ class Compiler {
   /** Citations are raised, as the document's citation style (ACS) has them. */
   private readonly citeSup = citeSuper(formatOf({}));
 
-  constructor(readonly p: SiProject, readonly host: CompileHost, words: Set<string>, styleLooks: StyleLooks = {}) {
+  constructor(readonly p: SiProject, readonly host: CompileHost, words: Set<string>, styleLooks: StyleLooks = {}, private readonly lifting?: ReadonlySet<string>) {
     // Project Settings ▸ Page: the paper and margins
     this.b.doc.page = pageOf(p.settings, this.b.doc.page);
     // Layout ▸ Watermark and Hyphenation
@@ -652,9 +652,11 @@ class Compiler {
 
   /** A figure's or table's caption: its own (marked as its own for the Live Preview), else its line's in the text (`line`). */
   private ownCaption(owner: Owner, kind: 'figure' | 'table', id: string, block: unknown, line: Run[]): Run[] {
-    if (storedCaption(block) === null) return line;
-    const runs = captionRuns(block, line);
-    return owner.key === 'general' ? runs : tag(runs, captionSrc(owner.key, kind, id));
+    if (owner.key === 'general') return captionRuns(block, line);
+    const src = captionSrc(owner.key, kind, id);
+    // When migrating formats, mark the old line's printed ranges with their new source.
+    if (this.lifting?.has(src)) return line.map((r) => r.src ? { ...r, src } : r);
+    return storedCaption(block) === null ? line : tag(captionRuns(block, line), src);
   }
 
   private async figure(owner: Owner | null, p: Paragraph, label: string, where: string, align?: Justify, key = ''): Promise<void> {
@@ -1823,6 +1825,17 @@ export async function objectLabelSets(p: SiProject): Promise<{ labels: Map<strin
   const c = new Compiler(p, { contentsOf: () => null, sizeOf: () => null, facts: async (m) => m.map(() => null) }, new Set());
   await c.prepare();
   return { labels: c.labels.byId, auto: c.labels.autoById };
+}
+
+/** Re-anchor formats against the same printed text, with just the lifted captions given new sources. */
+export async function rekeyCaptionFormats(p: SiProject, s: SiSection, moved: readonly LiftedCaption[], items: PreviewFormat[]): Promise<PreviewFormat[]> {
+  const from = sectionSrc(s.id);
+  if (!items.some((f) => f.src === from)) return items;
+  const to = new Set(moved.map((c) => captionSrc(s.id, c.kind, c.id)));
+  const host: CompileHost = { contentsOf: () => null, sizeOf: () => null, facts: async (mols) => mols.map(() => null) };
+  const c = new Compiler(p, host, await leaveWords(p), {}, to);
+  const doc = await c.build({ kind: 'section', id: s.id });
+  return rekeyPreviewFormats(plainText(doc.runs), c.sources, items, from, to);
 }
 
 /** Compile an SI project into a document. */

@@ -167,7 +167,7 @@ import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureCanvas, canvasPng, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -221,7 +221,7 @@ import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
 import { BOX_DEFAULTS } from './ui/toolbox-defaults';
 import { StylePanel, tidyStyle } from './ui/style-panel';
 import { installCombos } from './ui/combo';
-import { installFontList, registerBundledFonts, registerEmbeddedFont, bundledFaces, pdfFonts, pdfFallbackFonts } from './fonts';
+import { installFontList, registerBundledFonts, registerEmbeddedFonts, bundledFaces, pdfFonts, pdfFallbackFonts } from './fonts';
 import { applyRibbonIcons } from './ui/ribbon-icons';
 import { iconSet, setIconSet } from './ui/icon-swap';
 import { applyIconSet } from './ui/icon-set';
@@ -356,7 +356,7 @@ import { objectPicture, type ObjectPicture } from './render/object-picture';
 import { ACS_1996, BOND_END_CHOICES, bondEndPrefs, DocStyle, docMapLook, MAP_LOOKS, mapLookPrefs, type MapBoxStyle, type MapLook } from './style';
 import { DEFAULT_DEPTH_SHADE, depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { emptyTable, tableFromCells } from './table';
-import type { ArrowKind, TableData } from './model';
+import type { ArrowKind, OleMark, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
 import { AccessibilityPane, askAltText } from './ui/accessibility-pane';
 import type { PreflightPane } from './ui/preflight-pane';
@@ -3356,7 +3356,7 @@ function paintDocBox(
 /** Settings ▸ Newman Projections. */
 async function newmanSettingsPage(): Promise<void> {
   finishTyping();
-  const chiralCentres: [NewmanCentre, NewmanCentre] = [{ z: 6, rs: 'R' }, { z: 6, rs: 'S' }];
+  const chiralCentres: [NewmanCentre, NewmanCentre] = [{ z: 6, rs: 'S' }, { z: 6, rs: 'S' }];
   // Non-120° raw angles (0/126/234 and 64/182/296) so Idealized Angles visibly snaps vs true conformer angles
   const baseFront: NewmanGroup[] = [
     { atom: 1, angle: 0, label: 'Ph', size: 2.8 },
@@ -3412,9 +3412,9 @@ async function newmanSettingsPage(): Promise<void> {
           kind: 'newman', turn: 0, conformer: 0, source: 'stable', look,
           front: ringFront, back: ringBack,
         };
-        paintDocBox(editor.newmanPreview(staggered, undefined, ['R', 'S']), cvs.staggered, 170, 156, 8, 1.55);
-        paintDocBox(editor.newmanPreview(sawhorse, prefs.mark ? prefs.markColor : undefined, ['R', 'S']), cvs.sawhorse, 170, 156, 8, 1.55);
-        paintDocBox(editor.newmanPreview(eclipsed, undefined, ['R', 'S']), cvs.eclipsed, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(staggered, undefined, linkRs(staggered)), cvs.staggered, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(sawhorse, prefs.mark ? prefs.markColor : undefined, linkRs(sawhorse)), cvs.sawhorse, 170, 156, 8, 1.55);
+        paintDocBox(editor.newmanPreview(eclipsed, undefined, linkRs(eclipsed)), cvs.eclipsed, 170, 156, 8, 1.55);
         paintDocBox(editor.newmanPreview(ringFused), cvs.ring, 170, 156, 8, 1.55);
       },
       chart: (prefs, cv) => {
@@ -3428,16 +3428,16 @@ async function newmanSettingsPage(): Promise<void> {
               { phi: 60, energy: 0.7, kind: 'min' },
               { phi: 120, energy: 3.4, kind: 'max' },
               { phi: 180, energy: 0, kind: 'min' },
-              { phi: 240, energy: 0.7, kind: 'min' },
-              { phi: 300, energy: 3.4, kind: 'max' },
+              { phi: 240, energy: 3.4, kind: 'max' },
+              { phi: 300, energy: 0.7, kind: 'min' },
             ]
           : [
               { phi: 0, energy: 4.9, kind: 'max' },
               { phi: 60, energy: 0.9, kind: 'min' },
               { phi: 120, energy: 3.6, kind: 'max' },
               { phi: 180, energy: 0, kind: 'min' },
-              { phi: 240, energy: 0.9, kind: 'min' },
-              { phi: 300, energy: 3.6, kind: 'max' },
+              { phi: 240, energy: 3.6, kind: 'max' },
+              { phi: 300, energy: 0.9, kind: 'min' },
             ];
         const td: TorsionData = {
           profile,
@@ -5514,7 +5514,7 @@ function reactionStep(dir: 'right' | 'left' | 'down' | 'up'): void {
 
 const OPTION_TEXT = {
   fixedLength: ['Fixed bond lengths on: new bonds are the standard length (hold Alt to drag any length).', 'Fixed bond lengths off: new bonds are as long as you drag them.'],
-  fixedAngles: ['Fixed angles on: new bonds point in 15° steps (hold Alt or Space for any angle).', 'Fixed angles off: new bonds point wherever you drag.'],
+  fixedAngles: ['Fixed angles on: new bonds point in 15° steps (hold Alt or Space for any angle).', 'Fixed angles off: hold Shift to snap dragged bonds to the selected angle increment.'],
 };
 function toggleOption(key: 'fixedLength' | 'fixedAngles'): void {
   editor.options[key] = !editor.options[key];
@@ -5807,12 +5807,13 @@ const sheetFiles: SheetFileDeps = {
   },
   rowHeights: (s) => sheetMode?.view.autoHeights(s) ?? new Map(),
   // structures as ChemDraw objects (Settings ▸ General): ChemDraw's data, and an EMF to show until opened
-  chemdraw: (s, style) => {
+  // (the EMF with any photos in it, as for Word and PowerPoint objects: coordinators #866)
+  chemdraw: async (s, style) => {
     const d = structureDoc(s.contents, style);
     const pic = recordPicture(d, FIGURE_MARGIN);
     if (!pic) return null;
     const cdx = cdxmlToCdx(writeCdxml(d, { name: 'Sheet structure.cdxml', textMeasure: measureText }));
-    return { cdx, emf: pictureEmf(pic), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1 };
+    return { cdx, emf: await pictureEmfWithPictures(pic).catch(() => pictureEmf(pic)), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1 };
   },
   readChemdraw: (cdx, style) => docRead.chemdraw!(cdx, style),
   get chemdrawObjects() { return officeStructures.xlsx === 'chemdraw'; },
@@ -5831,7 +5832,7 @@ const PICTURE_DRAWING_HELP = 'Pictures (PNG, SVG, EMF) and PDFs exported from th
 const docRead: DocxReadDeps = {
   convertChemDraw: false,
   // fonts embedded in a Word file show it where they aren't installed
-  embeddedFont: registerEmbeddedFont,
+  embeddedFont: registerEmbeddedFonts,
   chemdraw: (cdx, style) => docRead.cdxml!(cdxToCdxml(cdx), style),
   cdxml: (text, style) => {
     const d = readCdxml(text).doc;
@@ -5998,6 +5999,7 @@ function officePictures(kind: 'pptx' | 'docx'): OfficePictureDeps {
     smiles: drawingSmiles,
     fonts: bundledFaces,
     bakePicture: (p) => fxPng(p, 'baked'),
+    effectsPicture: (p) => fxPng(p),
     // (WebP for Word; GIF, BMP and WebP for RTF)
     pictureToPng: bitmapToPng,
     cropPicture: cropToPng,
@@ -6662,7 +6664,8 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
 layers = new LayersPanel($('#layers-section'), {
   select: (ids) => editor.selectShapes(ids),
   selected: () => editor.selectedShapes(),
-  edit: (label, f) => { finishTyping(); doc.edit(label, f); editor.changed(); },
+  // (what it hides leaves the selection, so Delete can't take out something not drawn)
+  edit: (label, f) => { finishTyping(); doc.edit(label, f); editor.dropHiddenFromSelection(); editor.changed(); },
   pick: (w) => { finishTyping(); editor.selectThese({ atoms: new Set(w.atoms), bonds: new Set(), captions: new Set(w.captions), arrows: new Set(w.arrows), shapes: new Set(w.shapes) }); },
   picked: () => ({ shapes: [...editor.sel.shapes], captions: [...editor.sel.captions], atoms: [...editor.sel.atoms], arrows: [...editor.sel.arrows] }),
   dragging: () => editor.dragging,
@@ -9984,7 +9987,8 @@ interface PdfWatch { hide(): void; show(): void; progress(done: number, total: n
 /** The pictures in a tab that may carry effects (its slides, master and layouts, a document's pictures and figures, or the drawing). */
 function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
   const out: FxPicture[] = [];
-  const add = (shapes: Iterable<Shape> | undefined) => { for (const s of shapes ?? []) if (s.kind === 'picture') out.push(s); };
+  // (a shape filled with a picture too: its picture is cut to the shape once loaded)
+  const add = (shapes: Iterable<Shape> | undefined) => { for (const s of shapes ?? []) { if (s.kind === 'picture') out.push(s); else if (s.picFill?.src) out.push({ src: s.picFill.src }); } };
   if (tab.document && tab.mode === 'document') {
     for (const o of Object.values(tab.document.t.objects)) {
       if (o?.kind === 'picture') out.push(o);
@@ -9992,9 +9996,18 @@ function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
     }
   } else if (tab.deck) {
     const deck = tab.deck;
-    for (const i of slides ?? deck.slides.map((_s, k) => k)) add(deck.docOf(i).shapes.values());
+    // (with the slides', master's and title slides' background pictures and the master's logo, which
+    // are drawn too: coordinators #866)
+    const bg = (b: { kind: string; src?: string } | undefined) => { if (b?.kind === 'picture' && b.src) out.push({ src: b.src }); };
+    for (const i of slides ?? deck.slides.map((_s, k) => k)) { add(deck.docOf(i).shapes.values()); bg(deck.slides[i]?.background); }
     add(deck.master.items?.shapes);
     for (const l of deck.master.layouts ?? []) add(l.items?.shapes);
+    bg(deck.master.fill);
+    // (pictures in a PowerPoint template's own artwork)
+    add(deck.master.art?.master?.contents?.shapes);
+    for (const l of Object.values(deck.master.art?.layouts ?? {})) add(l?.contents?.shapes);
+    bg(deck.master.titleSlide?.fill);
+    if (deck.master.logo?.src) out.push({ src: deck.master.logo.src });
   } else add(ws.docOf(tab).shapes.values());
   return out;
 }
@@ -11038,9 +11051,16 @@ function loadSiMode(): Promise<SiMode> {
       // a table cell's picture: the drawing as SVG, and as CDXML beside it to draw it again
       drawingFiles: (d, style) => {
         const drawing = d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow());
-        const svg = drawingSvg(drawing, null);
-        return svg ? { svg, cdxml: writeCdxml(drawing, { name: 'picture.cdxml', textMeasure: measureText }) } : null;
+        const files = (svg: string | null) => svg ? { svg, cdxml: writeCdxml(drawing, { name: 'picture.cdxml', textMeasure: measureText }) } : null;
+        // (the picture is a file given to someone, so a cropped picture in it is cut down to the part shown; the
+        // CDXML kept beside it to edit the drawing again keeps the whole drawing)
+        if (holdsCroppedPicture(drawing)) return drawingSvgToShare(drawing, null).then((got) => {
+          if (got?.missed) flash(`${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} omitted.`, 8000);
+          return files(got?.svg ?? null);
+        });
+        return files(drawingSvg(drawing, null));
       },
+      drawingSvgNow: (d, style) => drawingSvg(d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow()), null),
       contentsOfCdxml: (text) => { try { const d = readCdxml(text).doc; return { contents: d.contents(), style: { ...d.style } }; } catch { return null; } },
       openSymbols: () => symbolWindow.open(),
       copyRich: (text, html) => crystalOptions().copy(text, html),
@@ -15707,7 +15727,7 @@ function deckChemdrawObjects(deck: Deck): Set<number> {
   // (the slides, not the layout pages Slide Master view shows in their place)
   deck.outOfView(() => deck.slides.forEach((_, i) => {
     const d = deck.docOf(i);
-    for (const x of [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()]) if (x.ole) ids.add(x.ole.id);
+    for (const x of [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()]) if (x.ole && !x.ole.plain) ids.add(x.ole.id);
   }));
   return ids;
 }
@@ -15719,13 +15739,15 @@ function convertDeckChemdraw(deck: Deck): void {
 function convertSlidesChemdraw(deck: Deck): void {
   deck.slides.forEach((_, i) => {
     const d = deck.docOf(i);
-    const marked = (x: { ole?: unknown }) => !!x.ole;
+    const marked = (x: { ole?: OleMark }) => !!x.ole && !x.ole.plain;
     if (![...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()].some(marked)) return;
+    // (one hidden or named in PowerPoint's Selection Pane keeps both, as a plain structure's mark: OleMark.plain)
+    const plain = (o: OleMark | undefined): OleMark | undefined => (o && (o.hidden || o.name) ? { ...o, plain: true } : undefined);
     d.edit('Convert ChemDraw Objects to Pictures', () => {
-      for (const a of [...d.atoms.values()]) if (a.ole) d.updateAtom(a.id, { ole: undefined });
-      for (const c of [...d.captions.values()]) if (c.ole) d.updateCaption(c.id, { ole: undefined });
-      for (const r of [...d.arrows.values()]) if (r.ole) d.updateArrow(r.id, { ole: undefined });
-      for (const sh of [...d.shapes.values()]) if (sh.ole) d.updateShape(sh.id, { ole: undefined });
+      for (const a of [...d.atoms.values()]) if (marked(a)) d.updateAtom(a.id, { ole: plain(a.ole) });
+      for (const c of [...d.captions.values()]) if (marked(c)) d.updateCaption(c.id, { ole: plain(c.ole) });
+      for (const r of [...d.arrows.values()]) if (marked(r)) d.updateArrow(r.id, { ole: plain(r.ole) });
+      for (const sh of [...d.shapes.values()]) if (marked(sh)) d.updateShape(sh.id, { ole: plain(sh.ole) });
     });
   });
   deck.edits++;
@@ -15776,6 +15798,8 @@ async function generalPreferences(): Promise<void> {
 /** Settings ▸ Documents, Sheets and Export: picture export defaults, Office file embedding, document pages, spreadsheets and SI Live Preview. */
 async function officeExportPreferences(): Promise<void> {
   const citeNow = preferredStyle().style;
+  // (File Types and Explorer Integration, opened from this page, can change it too: only a change made here is applied from here)
+  const figuresShown = offerFigures;
   const r = await ask('Documents, Sheets and Export', [
     { name: 'hExport', label: 'Picture and PDF export', type: 'heading', value: '', sec: 'export' },
     { name: 'exportDpi', label: 'Default export resolution (PNG, TIFF)', value: String(exportDpiPref), short: true, options: [
@@ -15843,7 +15867,7 @@ async function officeExportPreferences(): Promise<void> {
     xlsx: r.xlsxStructures === 'chemdraw' ? 'chemdraw' : 'pictures',
   };
   docRead.convertChemDraw = r.convertChemDraw === 'true';
-  offerFigures = r.offerFigures === 'true';
+  if ((r.offerFigures === 'true') !== figuresShown) offerFigures = r.offerFigures === 'true';
   if (r.citeStyle && r.citeStyle !== citeNow) setPreferredStyle(r.citeStyle, {});
   docPagePrefs.cropMarks = r.cropMarks === 'true';
   docPagePrefs.whiteSpace = r.whiteSpace === 'true';
@@ -16324,6 +16348,15 @@ async function exportSettings(say: (text: string) => void = flash): Promise<void
   );
 }
 
+/**
+ * The drawing open at start, or an empty one never saved, takes the default page: at start and after
+ * Import Settings, never when a Settings page is reset or restored, which would change an open
+ * drawing's page without an Undo step.
+ */
+function emptyDrawingTakesDefaultPage(): void {
+  if (!doc.page && !doc.source && !doc.atoms.size && !deckNow()) doc.page = defaultPage && { ...defaultPage };
+}
+
 /** Use the settings saved in a file with Export Settings (or the keys from a hotkeys file). */
 async function importSettingsFile(say: (text: string) => void = flash): Promise<void> {
   const got = await openFileDialog([SETTINGS_FILE]).catch((e) => { say(String(e)); return null; });
@@ -16331,6 +16364,7 @@ async function importSettingsFile(say: (text: string) => void = flash): Promise<
   const read = importSettings(got.text, currentSettings());
   if (!read) { say(`${got.name} isn't a Chemweave settings file (use one saved with Export Settings).`); return; }
   applySettings(read.settings);
+  emptyDrawingTakesDefaultPage();
   storeSettings();
   say(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
 }
@@ -16461,8 +16495,6 @@ function applySettings(s: Settings): void {
   defaultPage = s.page;
   welcomed = s.welcomed;
   welcomeOff = s.welcomeOff;
-  // the drawing open at start (empty and never saved) takes the default page
-  if (!doc.page && !doc.source && !doc.atoms.size && !deckNow()) doc.page = defaultPage && { ...defaultPage };
   placeTextBar(s.textBar);
   setAppTheme(s.appTheme);
   setDensity(s.density);
@@ -16622,6 +16654,7 @@ function applySettings(s: Settings): void {
 
 void loadSettings((msg) => flash(msg, 12000)).then((s) => {
   applySettings(s);
+  emptyDrawingTakesDefaultPage();
   settingsLoaded = true;
   // (after the tabs kept over an update are open again: the copies offered at start would otherwise be offered as they open)
   void startAfterReopen(tabsReopened.opened, (made) => keeper.start(made));
@@ -19982,11 +20015,19 @@ const guide = {
 watchRibbons((on) => { ribbonChosen = on; storeSettings(); });
 // the Canvas ribbon's arrow switches it between Classic and Simplified (Settings ▸ Toolboxes and Ribbon has both too)
 // (in the order of the list: the pages of a group together, under its heading)
-/** Restore specific keys of Settings to their built-in defaults (used by Reset Page in Settings). */
-function resetSettingsKeys(keys: readonly (keyof Settings)[]): void {
+/**
+ * Restore specific keys of Settings to their built-in defaults (used by Reset Page in Settings). `parts`
+ * restores only some fields of a key, for a page that shows only those: the rest are set elsewhere.
+ */
+function resetSettingsKeys(keys: readonly (keyof Settings)[], parts: { [K in keyof Settings]?: readonly (keyof Settings[K])[] } = {}): void {
   const cur = currentSettings();
   const patch: Record<string, unknown> = {};
   for (const k of keys) patch[k] = structuredClone(DEFAULT_SETTINGS[k]);
+  for (const [k, fields] of Object.entries(parts) as [keyof Settings, readonly string[]][]) {
+    const was = { ...(cur[k] as Record<string, unknown>) }, dflt = DEFAULT_SETTINGS[k] as Record<string, unknown>;
+    for (const f of fields) was[f] = structuredClone(dflt[f]);
+    patch[k] = was;
+  }
   applySettings({ ...cur, ...patch } as Settings);
   storeSettings();
 }
@@ -20049,7 +20090,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
     words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows reroute gap tail head intermediate check arrows',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'focal', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'depthShade', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap']),
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap'],
+      // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
+      { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
   {
     id: 'style', group: 'Chemistry and Drawing', perFile: true, title: 'Drawing Style',
@@ -20085,7 +20128,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'office', group: 'Documents, Export and AI', title: 'Documents, Sheets and Export',
     words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells si live preview dim unlinked',
     open: officeExportPreferences,
-    reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures', 'siPreview']),
+    reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures'],
+      // (SI Live Preview's ruler is switched from View ▸ Ruler, not on this page)
+      { siPreview: ['dim', 'link', 'custom', 'whiteSpace'] }),
   },
   {
     id: 'autosave', group: 'Documents, Export and AI', title: 'AutoSave and Recovery',
@@ -20097,7 +20142,8 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'ai', group: 'Documents, Export and AI', title: 'AI and Online',
     words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model assistant local only online pubchem cas rn lookup internet live link mcp server desktop allow',
     open: aiAndOnlineSettings,
-    reset: () => resetSettingsKeys(['pubchemNames', 'ai']),
+    // (the Assistant is switched on and off from Edit ▸ Assistant, not on this page)
+    reset: () => resetSettingsKeys(['pubchemNames', 'live'], { ai: ['provider', 'model', 'base', 'localOnly', 'assistantLook', 'sendDocument'] }),
   },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
@@ -20372,7 +20418,11 @@ async function canvasViewSettings(): Promise<void> {
   const px = (vs: number[], now: number) => [...new Set([...vs, now])].sort((a, b) => a - b).map((v) => ({ value: String(v), label: `${v} px` }));
   const shade = [{ value: 'off', label: 'None' }, { value: 'faint', label: 'Faint' }, { value: 'light', label: 'Light' }, { value: 'strong', label: 'Stronger' }];
   const strength = [{ value: 'faint', label: 'Faint' }, { value: 'light', label: 'Light' }, { value: 'strong', label: 'Stronger' }];
+  // a page set in File ▸ Page Setup with fixed edges or several pages shows as its own choice, so that
+  // picking its paper size here (even the same one) makes it a plain growing page again
+  const fixedPage = !!defaultPage && (!defaultPage.grow || (defaultPage.across ?? 1) > 1 || (defaultPage.down ?? 1) > 1 || !!defaultPage.walls || !!defaultPage.poster);
   const curPaper = !defaultPage ? 'none'
+    : fixedPage ? 'keep'
     : PAPER.find((x) => (Math.abs(x.w - defaultPage!.w) < 1 && Math.abs(x.h - defaultPage!.h) < 1))?.name
       ?? (PAPER.find((x) => (Math.abs(x.w - defaultPage!.h) < 1 && Math.abs(x.h - defaultPage!.w) < 1)) ? `${PAPER.find((x) => (Math.abs(x.w - defaultPage!.h) < 1 && Math.abs(x.h - defaultPage!.w) < 1))!.name}-wide` : 'keep');
   const paperOpts = [
@@ -20380,7 +20430,7 @@ async function canvasViewSettings(): Promise<void> {
       { value: x.name, label: `${x.label} (portrait)` },
       { value: `${x.name}-wide`, label: `${x.label} (landscape)` },
     ]),
-    ...(curPaper === 'keep' ? [{ value: 'keep', label: 'Custom size (set in File ▸ Page Setup)' }] : []),
+    ...(curPaper === 'keep' ? [{ value: 'keep', label: fixedPage ? 'As set in File ▸ Page Setup' : 'Custom size (set in File ▸ Page Setup)' }] : []),
     { value: 'none', label: 'No page (endless canvas)' },
   ];
 
@@ -20479,15 +20529,17 @@ async function canvasViewSettings(): Promise<void> {
       help: 'In Presentation mode, scrolling past the bottom or top of a slide advances to the next or previous slide.' },
   ], { ok: 'Save', preview: { title: 'Preview', draw: drawPreview } });
   if (!r) return;
-  if (r.defaultPaper === 'none') {
-    defaultPage = null;
-  } else if (r.defaultPaper !== 'keep') {
-    const wide = r.defaultPaper.endsWith('-wide');
-    const baseName = wide ? r.defaultPaper.slice(0, -5) : r.defaultPaper;
-    const pp = PAPER.find((x) => x.name === baseName);
-    if (pp) {
-      const [w, h] = wide ? [Math.max(pp.w, pp.h), Math.min(pp.w, pp.h)] : [Math.min(pp.w, pp.h), Math.max(pp.w, pp.h)];
-      defaultPage = { name: pp.name, w, h, grow: true };
+  if (r.defaultPaper !== curPaper && r.defaultPaper !== 'keep') {
+    if (r.defaultPaper === 'none') {
+      defaultPage = null;
+    } else {
+      const wide = r.defaultPaper.endsWith('-wide');
+      const baseName = wide ? r.defaultPaper.slice(0, -5) : r.defaultPaper;
+      const pp = PAPER.find((x) => x.name === baseName);
+      if (pp) {
+        const [w, h] = wide ? [Math.max(pp.w, pp.h), Math.min(pp.w, pp.h)] : [Math.min(pp.w, pp.h), Math.max(pp.w, pp.h)];
+        defaultPage = { name: pp.name, w, h, grow: true };
+      }
     }
   }
   rulerPrefs.units = r.rulerUnits === 'cm' ? 'cm' : 'in';

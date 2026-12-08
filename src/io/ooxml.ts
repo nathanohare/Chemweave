@@ -91,12 +91,20 @@ const zipDate = (): Date => new Date(1980, 0, 1);
 /** A package being written: parts by path, and the relationships of each part. */
 export class Package {
   private parts = new Map<string, Uint8Array>();
+  /** Each part's path by its name as OPC compares names, without case (ECMA-376 part 2, 6.3.5). */
+  private byKey = new Map<string, string>();
+  /** The parts relationships were made from, by the same key (a part may be added after it is related from). */
+  private relFrom = new Map<string, string>();
   private types = new Map<string, string>();
   private defaults = new Map<string, string>([['rels', 'application/vnd.openxmlformats-package.relationships+xml'], ['xml', 'application/xml']]);
   private rels = new Map<string, { id: string; type: string; target: string; external?: boolean }[]>();
 
   /** Add a part. `type` is its content type (left out for pictures, which go by extension). */
   add(path: string, data: string | Uint8Array, type?: string): void {
+    // (a name that differs only in case is the same part: it is replaced, not added twice)
+    const key = partKey(path);
+    path = this.byKey.get(key) ?? this.relFrom.get(key) ?? path;
+    this.byKey.set(key, path);
     this.parts.set(path, typeof data === 'string' ? strToU8(data) : data);
     if (type) this.types.set(path, type);
   }
@@ -111,6 +119,9 @@ export class Package {
    * `keepId` is the id a part kept from a file read uses for it (its XML refers to it).
    */
   relate(from: string, type: string, target: string, external = false, keepId?: string): string {
+    // (one relationships part for a part however its name's case is written)
+    from = this.byKey.get(partKey(from)) ?? this.relFrom.get(partKey(from)) ?? from;
+    this.relFrom.set(partKey(from), from);
     const list = this.rels.get(from) ?? [];
     this.rels.set(from, list);
     // the same target and type share one relationship
@@ -123,7 +134,7 @@ export class Package {
   }
 
   has(path: string): boolean {
-    return this.parts.has(path);
+    return this.byKey.has(partKey(path));
   }
 
   /** The XML parts' text (for finding which fonts they use). */
@@ -274,11 +285,17 @@ export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
   }
 }
 
+/** A part name as OPC compares names: ASCII letters without case (ECMA-376 Part 2 §6.3.5). */
+export const asciiLower = (p: string): string => p.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
 /** A part name as compared with another: ECMA-376 Part 2 §6.2.2.3 makes part names equal when they
  * differ only in ASCII case, and a target may be written as an IRI (é) or a URI (%C3%A9). */
-function partKey(path: string): string {
-  try { path = decodeURIComponent(path); } catch { /* a stray % */ }
-  return path.toLowerCase();
+export function partKey(path: string): string {
+  // (an escaped / or \\ is not a segment break, §6.2.2.2: a%2Fb.png and a/b.png are two parts, so those stay escaped)
+  return path.split(/(%2f|%5c)/i).map((seg, i) => {
+    if (i % 2) return seg.toLowerCase();
+    try { return asciiLower(decodeURIComponent(seg)); } catch { return asciiLower(seg); }
+  }).join('');
 }
 
 /** A part's text: UTF-8, or UTF-16 when it starts with a byte order mark (Office reads both,

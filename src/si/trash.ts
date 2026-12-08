@@ -383,7 +383,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const lines = text.split('\n');
   const mark = (x: string): string => `!${kind}{${x}}`;
   const inText = !!id && lines.some((l) => l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark(id)));
-  const hasFile = kind === 'figure' ? isObj(s.data.figures) && id in s.data.figures : !!id && (await p.folder.exists(join(s.folder, 'tables', `${safeFilename(id)}.json`)));
+  const hasFile = kind === 'figure' ? isObj(s.data.figures) && Object.hasOwn(s.data.figures, id) : !!id && (await p.folder.exists(join(s.folder, 'tables', `${safeFilename(id)}.json`)));
   const refill = inText && !hasFile;
   if (!refill && (!id || used.has(id))) id = newId(kind === 'figure' ? 'f' : 't');
   if (kind === 'figure') {
@@ -406,9 +406,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
         editRec = { ...e.info.edited, original: opath, copy: path };
       }
     } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
-    const figs = isObj(s.data.figures) ? s.data.figures : (s.data.figures = {});
-    figs[id] = { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: str(e.info.caption) } : {}) };
-    await p.saveSection(s);
+    await p.setFigureEntry(s, id, { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: str(e.info.caption) } : {}) });
   } else {
     const table = await readTrashedJson(p, join(folder, item));
     table.id = id;

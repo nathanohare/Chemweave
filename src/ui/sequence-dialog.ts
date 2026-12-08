@@ -92,6 +92,7 @@ export class SequenceDialog {
       if (!input.value.trim()) { status.textContent = ''; return; }
       const { p, nTerm, cTerm } = read();
       if (p.problems.length) { status.textContent = p.problems.join(' '); status.classList.add('error'); return; }
+      if (!p.residues.length) { status.textContent = ''; return; }
       status.textContent = `${peptideName(p.residues, { nTerm, cTerm })} · ${p.residues.length} residue${p.residues.length === 1 ? '' : 's'}`;
     };
     const close = () => { if (d.open) d.close(); d.remove(); };

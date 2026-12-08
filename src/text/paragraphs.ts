@@ -45,6 +45,27 @@ export function laidParas(paras: ParaStyle[]): ParaStyle[] {
 export const samePara = (a: ParaStyle | undefined, b: ParaStyle | undefined): boolean =>
   JSON.stringify(cleanPara(a)) === JSON.stringify(cleanPara(b));
 
+/** What a paragraph looks like apart from what is only its own line's, or its item's number's (its line or page break above, bookmarks, index entries, Start At, Word's kept properties). */
+const lineless = (p: ParaStyle): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, startAt: undefined, restart: undefined, wpx: undefined });
+
+/**
+ * The paragraphs as one paragraph each with its lines, for a file whose paragraphs hold line breaks
+ * (RTF's \line, OpenDocument's text:line-break): a paragraph carrying on the one above after a line
+ * break (Shift+Enter, `soft`) that looks the same goes in that one's group, as docx-write.ts joins
+ * them into one Word paragraph. One after a page or column break, one starting a section, and any
+ * `alone` says can't join (a table's paragraph) start their own. Each group is its paragraphs' indexes.
+ */
+export function lineGroups(paras: ParaStyle[], alone: (p: number) => boolean = () => false): number[][] {
+  const out: number[][] = [];
+  for (let p = 0; p < paras.length; p++) {
+    const ps = paras[p], prev = paras[p - 1];
+    const joins = p > 0 && !!ps.soft && !ps.section && !ps.pageBreak && !ps.colBreak && !alone(p) && !alone(p - 1) && samePara(lineless(prev), lineless(ps));
+    if (joins) out[out.length - 1].push(p);
+    else out.push([p]);
+  }
+  return out;
+}
+
 /** Number of paragraphs in a text (one more than its line breaks). */
 export function paraCount(text: string): number {
   let n = 1;

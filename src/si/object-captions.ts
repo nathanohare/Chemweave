@@ -4,9 +4,10 @@
 // `!table{t-…}` line with nothing after it, shown in the text box as a tag that can be dragged.
 //
 // Older projects (and SI Assistant) kept the caption on that line instead ("!table{t-…} Caption").
-// Such a caption is moved to the object when its section's page is opened (liftCaptions); until
-// then, and for General Information's text, the line's caption is used when the SI is made.
+// Captions shared by all placements of an object can move to it when its section is edited.
+// Different captions for repeated placements stay on their lines, as in General Information.
 
+import { safeFilename } from './ids';
 import { markerLength, parseMarkup, type Run } from './markup';
 
 /** The key a figure's entry or a table's file keeps its caption under. */
@@ -48,36 +49,58 @@ export function placeholderText(kind: 'figure' | 'table', caption: string, label
 
 export interface LiftedCaption { kind: 'figure' | 'table'; id: string; caption: string }
 
+/** A table ID becomes a file name; a figure ID is only a key in section.json. */
+export const isCaptionTableId = (id: string): boolean => safeFilename(id) === id && id !== '__proto__';
+
 /**
- * An older text's captions taken off its figure and table lines. `has(kind, id)`: 'keeps' when the
- * object already keeps a caption of its own (its line's is then dropped, the object's printing),
- * 'none' when it keeps none yet, 'missing' when there is no such object (its line is left as it is).
- * Gives the text without them and, for each object that keeps none yet, the caption of its first
- * line that has one, to be stored with it. `changed` false: the text has no caption to move.
+ * An object line's caption as standalone markup, with a leading paragraph marker kept as text.
+ * Spaces around it are kept as the line printed them (trimmed, a short caption's saved Live
+ * Preview formatting would no longer find it, and "A\ " would end in a bare backslash); one
+ * of spaces alone is no caption.
  */
-export function liftCaptions(text: string, has: (kind: 'figure' | 'table', id: string) => 'keeps' | 'none' | 'missing'): { text: string; captions: LiftedCaption[]; changed: boolean } {
-  const captions: LiftedCaption[] = [];
-  const got = new Set<string>();
-  let changed = false;
-  const lines = text.split('\n').map((line) => {
+export function captionFromLine(line: string): string {
+  const caption = line.slice(markerLength(line)).replace(/\r$/, '');
+  if (!caption.trim()) return '';
+  return markerLength(caption) > 0 ? '\\' + caption : caption;
+}
+
+/** Plan caption migration, keeping missing objects and distinct captions for repeated placements inline. */
+export function liftCaptions(
+  text: string, blockOf: (kind: 'figure' | 'table', id: string) => unknown,
+  keepInline: ReadonlySet<string> = new Set(),
+): { text: string; captions: LiftedCaption[]; inline: Set<string>; changed: boolean } {
+  const lines = text.split('\n');
+  const placements = new Map<string, (LiftedCaption & { index: number; marker: number })[]>();
+  lines.forEach((line, index) => {
     const [p] = parseMarkup(line);
     const kind = p?.table ? 'table' : p?.figure ? 'figure' : null;
-    if (!kind || !p) return line;
+    if (!kind) return;
     const id = (p.table ?? p.figure)!;
-    const at = markerLength(line);
-    let caption = line.slice(at).trim();
-    // (a caption that starts as a heading or an object would ("# of runs"): kept as text)
-    if (markerLength(caption) > 0) caption = '\\' + caption;
-    if (!caption) return line;
-    const state = has(kind, id);
-    if (state === 'missing') return line;
-    changed = true;
     const key = `${kind}:${id}`;
-    if (!got.has(key)) {
-      got.add(key);
-      if (state === 'none') captions.push({ kind, id, caption });
-    }
-    return line.slice(0, at).trimEnd();
+    const placement = { kind, id, index, marker: markerLength(line), caption: captionFromLine(line) } as const;
+    const others = placements.get(key);
+    if (others) others.push(placement);
+    else placements.set(key, [placement]);
   });
-  return { text: lines.join('\n'), captions, changed };
+
+  const captions: LiftedCaption[] = [];
+  const inline = new Set(keepInline);
+  let changed = false;
+  for (const [key, group] of placements) {
+    const { kind, id, caption } = group[0];
+    const block = blockOf(kind, id);
+    if (!isObj(block) || inline.has(key)) continue;
+    const own = storedCaption(block);
+    // (captions told apart by their words, not by spaces around them; stored as the first printed it)
+    const shared = group.every((p) => p.caption.trim() === caption.trim());
+    // An empty caption at one placement is distinct from a caption at another.
+    if (own === null && !shared) { inline.add(key); continue; }
+    if (own === null && caption) captions.push({ kind, id, caption });
+    for (const p of group) {
+      if (!p.caption) continue;
+      lines[p.index] = lines[p.index].slice(0, p.marker).trimEnd();
+      changed = true;
+    }
+  }
+  return { text: lines.join('\n'), captions, inline, changed };
 }

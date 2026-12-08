@@ -48,6 +48,14 @@ export function slideDiagrams(doc: Doc): { diagrams: SlideDiagram[]; shapes: Set
   return { diagrams, shapes, arrows };
 }
 
+/** A ChemDraw object kept as one (not a plain structure marked only for its name and Hide, OleMark.plain). */
+const isObject = (ole: OleMark | undefined): boolean => !!ole && !ole.plain;
+/**
+ * Kept in a structure's picture, never PowerPoint text or a connector of its own: part of a ChemDraw object, or of a
+ * plain structure hidden in the Selection Pane (whose picture is what is hidden).
+ */
+const inPicture = (ole: OleMark | undefined): boolean => !!ole && (!ole.plain || !!ole.hidden);
+
 const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 
 /**
@@ -70,7 +78,7 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
     const pad = doc.style.labelSize * 0.6;
     const piece = pts.find((a) => a.piece !== undefined)?.piece;
     // a structure drawn onto one from a ChemDraw object (a bond added to it) is part of that object
-    const ole = pts.find((a) => a.ole)?.ole;
+    const ole = pts.find((a) => isObject(a.ole))?.ole ?? pts.find((a) => a.ole)?.ole;
     items.push({
       box: { x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad }, chem: true, ...(piece !== undefined ? { piece } : {}), ...(ole ? { ole } : {}),
       add: (s) => {
@@ -84,14 +92,15 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   const dia = slideDiagrams(doc);
   const connectors: Arrow[] = [];
   // (and lines drawn in PowerPoint stay PowerPoint lines, while they are ones PowerPoint can draw)
-  const own = (r: Arrow) => !r.ole && (!!(r.from || r.to || r.elbow) || pptLine(r));
+  // (a plain structure's arrows as any structure's, unless it is hidden: OleMark.plain)
+  const own = (r: Arrow) => !inPicture(r.ole) && (!!(r.from || r.to || r.elbow) || pptLine(r));
   for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && own(r)) connectors.push(r);
   for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(r.ole ? { ole: r.ole } : {}) });
   for (const sh of doc.shapes.values()) {
     if (sh.picture) continue; // a stand-in for a picture from a ChemDraw file
     if (dia.shapes.has(sh.id)) continue;
     // everything from a ChemDraw object goes back in it (its boxes, tables and pictures too)
-    if (sh.ole) { items.push({ box: shapeBox(sh), chem: true, add: (s) => s.shapes.add(sh.id), shape: sh, ole: sh.ole }); continue; }
+    if (isObject(sh.ole)) { items.push({ box: shapeBox(sh), chem: true, add: (s) => s.shapes.add(sh.id), shape: sh, ole: sh.ole }); continue; }
     if (sh.kind === 'picture') { pictures.push(sh); continue; }
     if (sh.kind === 'table') { if (sh.table) tables.push(sh); continue; }
     // a Smart Scheme's frame goes in its scheme's picture (in the scheme's ChemDraw data), so it finds its scheme again when read back
@@ -104,16 +113,17 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
     // ring, whose settings its picture's ChemDraw data keeps)
     const chem = sh.kind === 'bracket' || sh.kind === 'symbol' || sh.kind === 'ring' || (sh.kind === 'oval' && !!sh.orb);
     if (sh.hidden && !chem) { geos.push(sh); continue; }
-    items.push({ box: shapeBox(sh), chem, add: (s) => s.shapes.add(sh.id), shape: sh, ...(sh.piece !== undefined ? { piece: sh.piece } : {}) });
+    // (a hidden plain structure's shapes stay in its picture, which is what is hidden)
+    items.push({ box: shapeBox(sh), chem: chem || inPicture(sh.ole), add: (s) => s.shapes.add(sh.id), shape: sh, ...(sh.piece !== undefined ? { piece: sh.piece } : {}), ...(sh.ole ? { ole: sh.ole } : {}) });
   }
   for (const c of doc.captions.values()) {
     // titles, text placeholders and text boxes are always PowerPoint text
     // (and hidden text, kept hidden in PowerPoint rather than left out of a structure's picture;
     // and linked text, such as a compound number linking back to where it was first shown, whose
     // link would be lost in a picture even when it sits under its structure)
-    if (!c.ole && (c.ph || c.wrap !== undefined || c.hidden || c.runs.some((r) => r.link))) { texts.push(c); continue; }
+    if (!inPicture(c.ole) && (c.ph || c.wrap !== undefined || c.hidden || c.runs.some((r) => r.link))) { texts.push(c); continue; }
     const lay = layoutText({ ...c, single: PPT_SINGLE }, doc.style.captionSize, measure);
-    items.push({ box: { x1: c.x + lay.box.x1, y1: c.y + lay.box.y1, x2: c.x + lay.box.x2, y2: c.y + lay.box.y2 }, chem: !!c.ole, add: (s) => s.captions.add(c.id), text: c, ...(c.piece !== undefined ? { piece: c.piece } : {}), ...(c.ole ? { ole: c.ole } : {}) });
+    items.push({ box: { x1: c.x + lay.box.x1, y1: c.y + lay.box.y1, x2: c.x + lay.box.x2, y2: c.y + lay.box.y2 }, chem: inPicture(c.ole), add: (s) => s.captions.add(c.id), text: c, ...(c.piece !== undefined ? { piece: c.piece } : {}), ...(c.ole ? { ole: c.ole } : {}) });
   }
   // group things that touch (within the gap), by joining groups
   const parent = items.map((_, i) => i);
@@ -123,8 +133,11 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
       // so do ChemDraw objects: each is one object, and nothing else joins it
-      const oa = items[i].ole?.id, ob = items[j].ole?.id;
-      if (oa !== undefined || ob !== undefined) { if (oa === ob) parent[find(i)] = find(j); continue; }
+      const oi = items[i].ole, oj = items[j].ole;
+      if (isObject(oi) || isObject(oj)) { if (isObject(oi) && isObject(oj) && oi?.id === oj?.id) parent[find(i)] = find(j); continue; }
+      // (a plain structure groups as any structure does, whatever its mark's id: only one hidden in the Selection Pane
+      // stays apart from what is shown, so hiding its picture hides nothing else)
+      if (!!oi?.hidden !== !!oj?.hidden) continue;
       const a = items[i].piece, b = items[j].piece;
       if (a !== undefined || b !== undefined ? a === b : near(items[i].box, items[j].box)) parent[find(i)] = find(j);
     }
@@ -143,7 +156,8 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
       const s = emptySel();
       for (const it of g) it.add(s);
       drawings.push(s);
-      const ole = g.find((it) => it.ole)?.ole;
+      // (a plain mark only names or hides the picture: OleMark.plain)
+      const ole = g.find((it) => isObject(it.ole))?.ole ?? g.find((it) => it.ole)?.ole;
       if (ole) chemdraw.set(s, ole);
     } else {
       for (const it of g) {

@@ -55,7 +55,7 @@ function groupTokens(label: string): { name: string; at: number; end: number; n:
 function labelWithGroups(label: string, values: Record<string, string>): string | undefined {
   let out = '', at = 0, changed = false;
   for (const g of groupTokens(label)) {
-    const v = values[g.name]?.trim();
+    const v = Object.prototype.hasOwnProperty.call(values, g.name) ? values[g.name]?.trim() : undefined;
     if (!v) continue;
     const toks = tokenize(v);
     const plain = toks.length === 1 && toks[0].count <= 1 && !toks[0].charge && /^[A-Z][A-Za-z]*$/.test(v);
@@ -83,11 +83,13 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
       const a = doc.atoms.get(id)!;
       const { x, y, z, ...rest } = a;
       const whole = a.label && !a.multi && isGenericLabel(a.label);
-      const v = whole ? values[a.label!]?.trim() : undefined;
+      // (only the table's own groups: a label such as "toString" is no key of the object's prototype)
+      const v = whole && Object.prototype.hasOwnProperty.call(values, a.label!) ? values[a.label!]?.trim() : undefined;
       // (an R group inside a longer label, the R of OR: the label with the group written in)
       const inLabel = a.label && !whole && !a.multi && !a.group ? labelWithGroups(a.label, values) : undefined;
-      // (a group typed is read the way an atom label is: none of the R label's file reading or group)
-      const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined };
+      // (a group typed is read the way an atom label is: none of the R label's file reading, group,
+      // letter marks or raised digits)
+      const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined, labelMarks: undefined, supDigits: undefined };
       tmp.addAtom(x, y, v === 'H' ? 1 : v ? 6 : z, {
         ...rest,
         ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m)) } : {}),

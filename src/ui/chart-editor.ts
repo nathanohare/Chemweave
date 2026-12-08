@@ -48,12 +48,15 @@ function usedBlock(s: Sheet): Range {
   return { r1: 0, c1: 0, r2: Math.max(0, s.lastRow), c2: Math.max(0, s.lastCol) };
 }
 
+/** A series without its note that its name is text: the name is taken afresh from the cells. */
+const withoutNameText = (s: Chart['series'][number] | undefined): Partial<Chart['series'][number]> => { if (!s) return {}; const { nameText: _t, ...rest } = s; return rest; };
+
 /** The chart charting a block again, keeping its look and each series' own settings. */
 export function rechart(c: Chart, s: Sheet, r: Range): Chart {
   const fresh = chartFromRange(s, r, c.kind);
   return {
     ...c,
-    series: fresh.series.map((f, i) => ({ ...(c.series[i] ?? {}), name: f.name, x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) })),
+    series: fresh.series.map((f, i) => ({ ...withoutNameText(c.series[i]), name: f.name, x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) })),
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
 }

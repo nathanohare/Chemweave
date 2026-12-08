@@ -37,6 +37,7 @@ import { fitPasted, typicalBondLength } from './fit-drawing';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
 import { dataUrl, imageSize } from '../render/images';
+import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
 import { readPictureFx } from './picture-xml';
@@ -165,6 +166,8 @@ const apply = (t: Xf, x: number, y: number): Vec => ({ x: t.tx + t.sx * x, y: t.
 
 /** An xsd:boolean attribute's value: on for "1" and "true". */
 const isOn = (v: string | null): boolean => v === '1' || v === 'true';
+/** Points of spacing from hundredths of a point (a:spcPts, 0 to 1584 points, ECMA-376 part 1, 20.1.10.77); 0 for a damaged value. */
+const spacingPt = (v: string): number => { const n = Number(v) / 100; return Number.isFinite(n) ? Math.min(1584, Math.max(0, n)) : 0; };
 
 /** A shape's flips (PowerPoint's flipH and flipV on its a:xfrm), as Shape.flipH and flipV. */
 const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | 'flipV'> => ({ ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
@@ -718,7 +721,7 @@ class Reader {
       titleFont: this.font(kid(tR, 'latin')?.getAttribute('typeface') ?? null, true),
       bodyFont: this.font(kid(bR, 'latin')?.getAttribute('typeface') ?? null, false),
       titleSize: size(tR), bodySize: size(bR),
-      titleBold: tR?.getAttribute('b') === '1',
+      titleBold: isOn(tR?.getAttribute('b') ?? null),
       titleColor: this.color(kid(tR, 'solidFill')) ?? undefined,
       textColor: this.color(kid(bR, 'solidFill')) ?? undefined,
       background: bg ? backgroundColour(bg).toLowerCase() : undefined,
@@ -1627,7 +1630,7 @@ class Reader {
     const rel = this.r.rels(from).get(rAttr(ole, 'id') ?? '');
     const bytes = rel?.target ? this.r.bytes(rel.target) : null;
     if (!rel?.target || !bytes) return null;
-    return readEmbedded(ole.getAttribute('progId') ?? '', bytes, rel.target, rel.type ?? '', ole.getAttribute('showAsIcon') === '1');
+    return readEmbedded(ole.getAttribute('progId') ?? '', bytes, rel.target, rel.type ?? '', isOn(ole.getAttribute('showAsIcon')));
   }
 
   /**
@@ -1674,10 +1677,16 @@ class Reader {
     const prog = isChemDraw(ole.getAttribute('progId') ?? '') ? ole.getAttribute('progId')! : CHEMDRAW_PROG;
     const from = doc.idMark;
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
+    const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
+    // (its name and Show/Hide in the Selection Pane stay with it, so they are kept when the structure is changed here)
+    const pane = paneOf(nv);
     if (tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx)) {
       if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) return false;
-      // one of ours saved as a ChemDraw object by the setting: a plain structure again
-      if (tags[TAG.oleOwn] === '1') return true;
+      // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
+      if (tags[TAG.oleOwn] === '1') {
+        if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
+        return true;
+      }
     } else {
       let text: string, src: Doc;
       try {
@@ -1693,11 +1702,10 @@ class Reader {
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
     }
-    const mark = { id: ++this.oleCount, prog };
+    const mark: OleMark = { id: ++this.oleCount, prog, ...pane };
     markOle(doc, from, mark);
     const preview = this.olePreview(s.path, el);
     if (preview && bin) {
-      const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
       this.oleKept.set(mark.id, {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
@@ -1712,6 +1720,15 @@ class Reader {
   /** Relative stereo centers by imported drawing, for each slide or artwork layer being read. */
   private independentStereo = new WeakMap<Doc, number[][]>();
   private oleCount = 0;
+  /**
+   * A structure's picture named or hidden in PowerPoint's Selection Pane (a structure saved as a picture keeps its
+   * ChemDraw object's name and Hide there, pptx-write.ts): its parts from `from` on get a plain mark holding both
+   * (OleMark.plain), so they are kept when it is saved again.
+   */
+  private paneMark(doc: Doc, from: number, nv: Element | null): void {
+    const pane = paneOf(nv);
+    if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog: CHEMDRAW_PROG, plain: true, ...pane });
+  }
   private oleKept = new Map<number, KeptOle>();
   private picKept = new Map<string, KeptPicture>();
   /** Prints that more than one different picture was saved with (picKept holds none of them). */
@@ -1802,7 +1819,9 @@ class Reader {
     const inset = src && across > 0 && down > 0 && ['l', 't', 'r', 'b'].some((k) => v(k) < 0)
       ? { l: Math.max(0, -v('l')) / across, t: Math.max(0, -v('t')) / down, r: Math.max(0, -v('r')) / across, b: Math.max(0, -v('b')) / down }
       : undefined;
-    return { src: dataUrl(bytes, mime), px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop: crop && (crop.l || crop.t || crop.r || crop.b) ? crop : null, mime, ...(inset ? { inset } : {}) };
+    // (a crop that keeps next to nothing, as only a damaged file has, is read as none, as docx-read.ts and rtf.ts read one)
+    const keeps = crop && (crop.l || crop.t || crop.r || crop.b) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b);
+    return { src: dataUrl(bytes, mime), px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop: keeps ? crop : null, mime, ...(inset ? { inset } : {}) };
   }
 
   /** The drawing inside a picture (a metafile) copied from Chemweave, with the area it covered. */
@@ -1855,6 +1874,7 @@ class Reader {
         const mark = doc.idMark;
         if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) {
           poseNew(doc, mark, box);
+          this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
           if (pictureStyled(el)) this.warnings.add('Cropping, recoloring, borders and effects PowerPoint put on structures were left off: they came in as structures.');
           else this.keepPicture(s.path, el, doc, mark, box);
           return;
@@ -1867,6 +1887,7 @@ class Reader {
       const mark = doc.idMark;
       if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg')) {
         poseNew(doc, mark, box);
+        this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
         this.recovered++;
         if (!pictureStyled(el)) this.keepPicture(s.path, el, doc, mark, box);
         return;
@@ -3269,8 +3290,9 @@ class Reader {
       {
         const ls = inheritEl(pPr, chain, lvl, ['lnSpc']);
         const pct = kid(ls, 'spcPct')?.getAttribute('val'), fixed = kid(ls, 'spcPts')?.getAttribute('val');
-        const red = shrinks ? 0 : dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('lnSpcReduction'), 0);
-        const own = fixed ? { pt: Number(fixed) / 100 } : { pct: dmlFraction(pct, 1) * (1 - red) };
+        const red = shrinks ? 0 : Math.min(1, Math.max(0, dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('lnSpcReduction'), 0)));
+        // (within the schema's ranges, ECMA-376 part 1, 20.1.10.74 and 20.1.10.77: a damaged file's negative spacing isn't drawn)
+        const own = fixed ? { pt: spacingPt(fixed) } : { pct: Math.min(132, Math.max(0, dmlFraction(pct, 1))) * (1 - red) };
         if (pi === 0) {
           if (own.pt !== undefined) lineHeight = own.pt;
           else if (own.pct !== 1) lineSpacing = own.pct;
@@ -3302,7 +3324,7 @@ class Reader {
       const pts = (names: string[]) => {
         const el = inheritEl(pPr, chain, lvl, names);
         const v = kid(el, 'spcPts')?.getAttribute('val'), pct = kid(el, 'spcPct')?.getAttribute('val');
-        return v ? Number(v) / 100 : pct ? Math.round(dmlFraction(pct, 0) * firstSize * 1.2 * 100) / 100 : null;
+        return v ? spacingPt(v) : pct ? Math.round(Math.min(132, Math.max(0, dmlFraction(pct, 0))) * firstSize * 1.2 * 100) / 100 : null;
       };
       const before = pts(['spcBef']), after = pts(['spcAft']);
       if (before) para.spaceBefore = before;
@@ -3561,6 +3583,12 @@ function oleItems(doc: Doc, id: number): Selection {
 }
 
 /** Mark everything added to `doc` since id `from` as part of one ChemDraw object. */
+/** A frame's own name (not one PowerPoint made up, "Picture 3") and Hide in the Selection Pane, from its cNvPr. */
+function paneOf(nv: Element | null | undefined): { name?: string; hidden?: true } {
+  const given = nv?.getAttribute('name')?.trim() ?? '';
+  return { ...(given && !PPT_NAME.test(given) ? { name: given } : {}), ...(isOn(nv?.getAttribute('hidden') ?? null) ? { hidden: true as const } : {}) };
+}
+
 function markOle(doc: Doc, from: number, ole: OleMark): void {
   const to = doc.idMark;
   const mine = (id: number) => id >= from && id < to;

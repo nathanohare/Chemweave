@@ -271,6 +271,44 @@ export function docRanges(text: string, spans: readonly SourceSpan[], src: strin
   return out;
 }
 
+/** Move saved looks with the printed ranges whose source changed when their captions were lifted. */
+export function rekeyPreviewFormats(
+  text: string, spans: readonly SourceSpan[], items: PreviewFormat[],
+  from: string, to: ReadonlySet<string>,
+): PreviewFormat[] {
+  const after = spans.filter((s) => s.src === from || to.has(s.src));
+  if (!after.some((s) => s.src !== from)) return items;
+  const before = after.map((s) => ({ ...s, src: from }));
+  const old = printedOf(text, before, from).printed;
+  const projections = new Map<string, ReturnType<typeof printedOf>>();
+  let moved = false;
+  const out = items.flatMap((f) => {
+    if (f.src !== from) return [f];
+    const range = locateFormat(old, f);
+    if (!range) return [f];
+    const pieces = docRanges(text, before, from, ...range).map(([a, b], i) => {
+      const { src } = after.find((s) => a >= s.start && b <= s.end)!;
+      let projection = projections.get(src);
+      if (!projection) {
+        projection = printedOf(text, after, src);
+        projections.set(src, projection);
+      }
+      const piece = { ...f, ...pieceAt(src, projection.printed, projection.at(a), projection.at(b), f.look, i ? undefined : f.id) };
+      // Identical repeated captions can have identical context. Their new offsets are known here.
+      if (locateFormat(projection.printed, piece)?.[0] !== piece.start) {
+        delete piece.before;
+        delete piece.after;
+      }
+      return piece;
+    });
+    // (only formatting on a moved caption changes: the rest stays as saved, whatever the compile here printed)
+    if (!pieces.some((x) => x.src !== from)) return [f];
+    moved = true;
+    return pieces;
+  });
+  return moved ? out : items;
+}
+
 /** A look as a run style patch (sub and superscript take each other off). */
 function patchOf(look: FormatLook): Partial<TextRun> {
   const p: Record<string, unknown> = {};

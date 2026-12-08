@@ -7,6 +7,9 @@ import { elementNumber } from './elements';
 /** How many groups an atom written before R groups carries besides its bond to the structure (N and P may carry three: an amine or phosphine on a metal, or an onium ion). */
 const R_ROOM: Record<string, number> = { C: 3, Si: 3, Ge: 3, Sn: 3, N: 3, P: 3, As: 3, B: 2, Al: 2, Ga: 2, O: 1, S: 1, Se: 1 };
 
+/** Text ending in a carbonyl, thiocarbonyl or sulfonyl written as a formula: CO, CS, C(O), C(=O), SO2, SO₂, S(O)2. */
+const AFTER_ACYL = /(?:C[OS]|C\(=?[OS]\)|S(?:O[2₂]|\(=?O\)[2₂]))$/;
+
 export const rNumberPrefs = {
   /** Raise R numbers in atom labels and in text in formula style. */
   superscriptR: true,
@@ -30,8 +33,19 @@ export function rNumberDigits(text: string): number[] {
       const atoms = /^(?:[A-Z][a-z]?)+$/.test(letters) ? letters.match(/[A-Z][a-z]?/g)! : null;
       // (a word, not atoms: left alone)
       if (!atoms || atoms.some((a) => elementNumber(a) === undefined)) continue;
-      const heavy = [...atoms].reverse().find((a) => a !== 'H');
-      const free = (heavy === undefined ? 0 : R_ROOM[heavy] ?? 0) - atoms.filter((a) => a === 'H').length;
+      // the atom the R groups hang on, and the hydrogens written on it: those after it (CHR2), or
+      // before it when nothing else is (HNR2), not every H in the word (NHCHR2 is CH with R2)
+      let k = atoms.length - 1;
+      while (k >= 0 && atoms[k] === 'H') k--;
+      const heavy = k >= 0 ? atoms[k] : undefined;
+      const before = atoms.slice(0, Math.max(0, k));
+      const hs = atoms.length - 1 - k + (before.every((a) => a === 'H') ? before.length : 0);
+      // (the N of an amide or sulfonamide, written right after its C=O, C=S or SO2 (CONHR2, CSNHR2,
+      // C(O)NHR2, SO2NHR2), is bonded to it: room for two groups, not the three of an amine on a
+      // metal or an onium; an N or P after a metal or an O (AuPR3, CuNR3, OPR3) keeps its three)
+      const amide = heavy === 'N' && AFTER_ACYL.test(text.slice(0, at - letters.length) + atoms.slice(0, k).join(''));
+      const room = heavy === undefined ? 0 : amide ? 2 : R_ROOM[heavy] ?? 0;
+      const free = room - hs;
       // a count of R groups on that atom (NR2, PR3, SiR3, CHR2), not R²
       const n = Number(m[1]);
       if (n >= 2 && n <= free) continue;
