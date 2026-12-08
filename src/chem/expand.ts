@@ -3,7 +3,7 @@
 // template (so a chelate's donors both bond to the metal); anything else is laid out by the
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
-import type { Doc, Atom, Bond } from '../model';
+import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
@@ -208,7 +208,7 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
   return put(base);
 }
 
-interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number; val?: number }[]; bonds: [number, number, number][] }
+interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number; val?: number }[]; bonds: [number, number, number, number?][] }
 
 function readMolblock(mb: string): RawMol {
   const lines = mb.split(/\r?\n/);
@@ -224,7 +224,9 @@ function readMolblock(mb: string): RawMol {
   }
   const bonds: RawMol['bonds'] = [];
   for (const l of table.bonds) {
-    bonds.push([parseInt(l.slice(0, 3), 10) - 1, parseInt(l.slice(3, 6), 10) - 1, parseInt(l.slice(6, 9), 10)]);
+    // (and its stereo, 1 a wedge and 6 a hashed wedge from its first atom: CTfile Formats)
+    const st = parseInt(l.slice(9, 12), 10);
+    bonds.push([parseInt(l.slice(0, 3), 10) - 1, parseInt(l.slice(3, 6), 10) - 1, parseInt(l.slice(6, 9), 10), st === 1 || st === 6 ? st : 0]);
   }
   // charges and isotopes (CTfile format: M  CHG and M  ISO, each a count then atom–value pairs)
   for (const l of lines) {
@@ -310,7 +312,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     return c;
   };
   const opts = [placeAt(false), placeAt(true)];
-  const pts = crowd(opts[1]) < crowd(opts[0]) - 1e-6 ? opts[1] : opts[0];
+  const mirrored = crowd(opts[1]) < crowd(opts[0]) - 1e-6;
+  const pts = mirrored ? opts[1] : opts[0];
   const extra = a.s && a.s !== 1 ? { s: a.s } : {};
   const ids: number[] = [];
   // the label's own charge (kept apart from its text: PPh3 with a +) goes on its first atom, or a
@@ -322,10 +325,15 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     const charge = p.chg + (i === site.at ? a.charge ?? 0 : 0);
     ids.push(doc.addAtom(pts[i].x, pts[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...(a.color ? { color: a.color } : {}) }).id);
   });
-  for (const [i, j, o] of raw.bonds) {
+  // (a wedge or hashed wedge as the engine drew it, from its first atom, swapped when the group
+  // is placed mirrored so each centre keeps its configuration (@ or / marks in a nickname's SMILES)
+  const look = (st: number | undefined, mirror: boolean): BondDisplay => !st ? 'solid' : (st === 1) !== mirror ? 'wedge' : 'hashWedge';
+  for (const [i, j, o, st] of raw.bonds) {
     if (i === dummy || j === dummy || ids[i] < 0 || ids[j] < 0) continue;
-    doc.addBond(ids[i], ids[j], o === 4 ? 1.5 : o, 'solid', extra);
+    doc.addBond(ids[i], ids[j], o === 4 ? 1.5 : o, look(st, mirrored), extra);
   }
+  // (a wedge from the first atom to the *, the bond the label hangs from, goes on that bond)
+  const toStar = first && first[0] === f && first[3] ? look(first[3], mirrored) : null;
   // An element with no rule for its hydrogens here (Al of LiAlH4's AlH4−) gets the ones the engine
   // states (its valence less its bonds) drawn as atoms, so none are lost
   const hIds: number[] = [];
@@ -350,7 +358,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     const { id: _id, a1, a2, ...rest } = old;
     void _id;
     doc.removeAtom(a.id);
-    doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
+    if (toStar && rest.order === 1 && rest.display === 'solid') doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...rest, display: toStar });
+    else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
   } else {
     doc.removeAtom(a.id);
   }
@@ -446,7 +455,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   const angles = Array.from({ length: 360 / step }, (_, d) => d * step * DEG);
   // per group and angle: where its atoms go (the less crowded flip) and how crowded that is
   const options = groups.map((g) => angles.map((ang) => {
-    let best: Vec[] = [], crowd = Infinity;
+    let best: Vec[] = [], crowd = Infinity, flipped = false;
     for (const mirror of [false, true]) {
       const turn = ang - (mirror ? -g.dir : g.dir);
       const c = Math.cos(turn), s = Math.sin(turn);
@@ -458,9 +467,9 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
       // (a labelled atom, Cl or another group's label, takes up more room)
       for (const p of at) for (const q of doc.atomsNear(p, crowdR)) if (q.id !== a.id) sc += ((crowdR - dist(q, p)) / L) ** 2 * (q.label || q.z !== 6 ? 2 : 1);
       for (const t of taken) sc += Math.max(0, (ideal - gap(ang, t)) / ideal) ** 2 * 10;
-      if (sc < crowd) { crowd = sc; best = at; }
+      if (sc < crowd) { crowd = sc; best = at; flipped = mirror; }
     }
-    return { at: best, crowd };
+    return { at: best, crowd, flipped };
   }));
   const between = (p: Vec[], q: Vec[]) => { let c = 0; for (const u of p) for (const v of q) { const r = dist(u, v); if (r < crowdR) c += ((crowdR - r) / L) ** 2; } return c; };
   let pick: number[] = groups.map(() => 0), pickScore = Infinity;
@@ -498,6 +507,16 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
     const charge = p.chg + (i === site.at ? a.charge ?? 0 : 0);
     ids.push(doc.addAtom(best[i].x, best[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...colour }).id);
   });
-  for (const [i, j, ord] of raw.bonds) if (ids[i] >= 0 && ids[j] >= 0) doc.addBond(ids[i], ids[j], ord === 4 ? 1.5 : ord, 'solid', extra);
+  // (a wedge inside a group as the engine drew it, swapped when that group is placed mirrored; one
+  // from the head atom is dropped, as the head's other bonds are the drawing's, not the engine's)
+  const groupOf = new Map<number, number>();
+  groups.forEach((g, gi) => g.atoms.forEach((i) => groupOf.set(i, gi)));
+  for (const [i, j, ord, st] of raw.bonds) {
+    if (ids[i] < 0 || ids[j] < 0) continue;
+    const gi = groupOf.get(i);
+    const mirror = gi !== undefined && options[gi][pick[gi]].flipped;
+    const display: BondDisplay = i === 0 || !st ? 'solid' : (st === 1) !== mirror ? 'wedge' : 'hashWedge';
+    doc.addBond(ids[i], ids[j], ord === 4 ? 1.5 : ord, display, extra);
+  }
   return ids;
 }

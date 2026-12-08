@@ -4,7 +4,9 @@ import { addExplicitHydrogens } from '../src/chem/hydrogens';
 // Coordinators batch #799 (structure chemistry, 2 of 5). Drawings are built here in code, with
 // textbook structures (chlorobenzene and bromobenzene as the element list [Cl, Br] on benzene).
 // Molfile alias lines follow BIOVIA CTfile Formats (2020): "A  nnn" and the alias text on the next line.
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { expandWithMolblock } from '../src/chem/expand';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { genericNamesOf } from '../src/chem/markush';
@@ -143,4 +145,30 @@ describe('#799 Explicit Hydrogens on a radical (#738)', () => {
     });
     expect(n).toBe(5);
   });
+});
+
+// L-alanine is (S)-2-aminopropanoic acid, isomeric SMILES C[C@@H](C(=O)O)N (PubChem CID 5950).
+describe('#799 Expand Label keeps a nickname\'s stereochemistry (#737)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let RD: any;
+  beforeAll(async () => { RD = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+  const canon = (mb: string) => { const m = RD.get_mol(mb); const s = m.get_smiles(); m.delete(); return s; };
+  for (const crowded of [false, true]) {
+    it(`draws CH3–X, X = *[C@@H](C(=O)O)N, as L-alanine${crowded ? ' when the group is placed mirrored' : ''}`, () => {
+      const m = RD.get_mol('*[C@@H](C(=O)O)N');
+      m.set_new_coords();
+      const mb = m.get_molblock();
+      m.delete();
+      const d = new Doc();
+      d.bulk(() => {
+        const me = d.addAtom(0, 0).id, x = d.addAtom(L, 0, 6, { label: 'Xaa' }).id;
+        d.addBond(me, x, 1);
+        // (atoms crowding one side make the other placement, the mirrored one, the roomier)
+        if (crowded) for (const [dx, dy] of [[1.5, 0.9], [2.2, 0.6], [1.6, -0.9], [2.3, -0.5]]) d.addAtom(L * dx, L * dy, 8);
+        expandWithMolblock(d, x, mb);
+      });
+      const keep = [...d.atoms.values()].filter((a) => !(crowded && a.z === 8 && d.degree(a.id) === 0)).map((a) => a.id);
+      expect(canon(toMolfile(d, keep).molblock)).toBe(canon('C[C@@H](C(=O)O)N'));
+    });
+  }
 });
