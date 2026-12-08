@@ -60,7 +60,8 @@ export function imgPropsXml(fx: PictureFx | undefined, layerId: string, crop?: {
 /** The picture's geometry: the shape it is cut to, else `fallback` (a rectangle, or its rounded corners). */
 export function pictureGeomXml(fx: PictureFx | undefined, fallback: string): string {
   const s = tidyFx(fx)?.shape;
-  return s ? `<a:prstGeom prst="${s}"><a:avLst/></a:prstGeom>` : fallback;
+  // (only a shape this program knows: a name from a damaged or crafted file is not written into the XML)
+  return s && knownShape(s) && s !== 'rect' ? `<a:prstGeom prst="${s}"><a:avLst/></a:prstGeom>` : fallback;
 }
 
 // ---------------------------------------------------------------- reading

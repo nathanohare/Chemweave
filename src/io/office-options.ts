@@ -48,6 +48,7 @@ export interface OfficePictureDeps {
   bakePicture?: PptxOptions['bakePicture'];
   pictureToPng?: DocxDeps['pictureToPng'];
   cropPicture?: DocxDeps['cropPicture'];
+  effectsPicture?: DocxDeps['effectsPicture'];
   /** Structures as ChemDraw objects (Settings ▸ General ▸ Structures in Office Files), read when saving. */
   chemdraw(): boolean;
 }
@@ -88,6 +89,7 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'])
     svgToPng: deps.svgToPng,
     ...(deps.pictureToPng ? { pictureToPng: deps.pictureToPng } : {}),
     ...(deps.cropPicture ? { cropPicture: deps.cropPicture } : {}),
+    ...(deps.effectsPicture ? { effectsPicture: deps.effectsPicture } : {}),
     ...(deps.bakePicture ? { bakePicture: deps.bakePicture } : {}),
     ...(deps.fonts ? { fonts: deps.fonts } : {}),
     ...(deps.smiles ? { smiles: (contents: Contents, style: DocStyle) => deps.smiles!(structureDoc(contents, style)) } : {}),

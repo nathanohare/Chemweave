@@ -19,6 +19,7 @@ import { DEFAULT_MARGINS, hasLines, resolveTable, strokeOf, type TableStyleDef }
 import { docMeasure } from './doc-file';
 import { fontKind, publishedAdvances } from '../text/font-measure';
 import { drawMath } from './math';
+import { paintChartBox } from '../render/chart-box-paint';
 import { fxSrc, hasFx, traceShape } from '../render/picture-fx';
 import { drawParaBorders, drawParaShading } from './para-borders';
 import { hfKeyFor, numbersFor, zonesFor } from './hf-bodies';
@@ -409,6 +410,9 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       } else if (obj?.kind === 'math') {
         const m = lay.maths.get(o.id);
         if (m) drawMath(c, m, o.x, o.y + m.ascent, m.family, m.color);
+      } else if (obj?.kind === 'picture' && obj.chart && !obj.rot) {
+        // a chart drawn from its data at its size now, as on screen (its saved picture is only made again in its dialog)
+        paintChartBox(c as unknown as CanvasRenderingContext2D, obj.chart, o.x, o.y, o.w, o.h);
       } else if (obj?.kind === 'picture') ctx.items.push({ kind: 'image', src: fxSrc(obj) ?? obj.src, x: o.x, y: o.y, w: o.w, h: o.h, px: obj.px, ...(obj.crop ? { crop: obj.crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
       else if (obj?.kind === 'drawing') {
         const drawn = drawing(obj.contents, t.drawingStyle);

@@ -236,6 +236,11 @@ class DocReader {
     const lw = 34 + csw * 2 + 2;
     const cslw = this.u16(wd, lw - 2);
     const ccpText = this.u32(wd, lw + 12), ccpFtn = this.u32(wd, lw + 16);
+    // comments and endnotes ([MS-DOC] 2.5.4 FibRgLw97: ccpAtn at 28, ccpEdn at 32) aren't read: said, not dropped unsaid
+    // (only where the FIB's list of counts reaches them: cslw is 22 in Word 97 and later)
+    const ccpAtn = cslw >= 9 ? this.u32(wd, lw + 28) : 0, ccpEdn = cslw >= 9 ? this.u32(wd, lw + 32) : 0;
+    if (ccpEdn > 0) this.warnings.add('Endnotes were left out: open the file in Word and save it as .docx to keep them.');
+    if (ccpAtn > 0) this.warnings.add('Comments were left out: open the file in Word and save it as .docx to keep them.');
     const fcl = lw + cslw * 4 + 2;
     const fcLcb = (k: number) => ({ fc: this.u32(wd, fcl + 8 * k), lcb: this.u32(wd, fcl + 8 * k + 4) });
     this.readFonts(fcLcb(15));

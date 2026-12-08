@@ -15,6 +15,7 @@
 // Both are saved in the PowerPoint file as PowerPoint's own transitions and animations, so they
 // play there too, and they are read back from PowerPoint files (other kinds come in as Fade).
 
+import { dmlFraction } from '../io/dml-color';
 import type { Doc, Media } from '../model';
 
 /** A video or sound on a slide, for the slide's timing: its PowerPoint shape and how it plays. */
@@ -917,7 +918,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             const e = readEmphasis(tn, preset, (s) => warns.push(s));
             if (sameByPara(e.effect)) { paras.add(para!); continue; }
             for (const w of warns) warn(w);
-            const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (c.getAttribute('autoRev') === '1' ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
+            const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (['1', 'true'].includes(c.getAttribute('autoRev') ?? '') ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
             if (prev && node === 'withEffect' && prev.target.kind === target.kind && prev.target.id === target.id && prev.effect === e.effect) continue;
             out.push({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra });
             paras = new Set(para !== undefined ? [para] : []);
@@ -967,9 +968,12 @@ function readEmphasis(tn: Element, preset: number, warn: (s: string) => void): P
   }
   if (preset === 6) {
     const by = first('by');
-    const x = Number(by?.getAttribute('x')), y = Number(by?.getAttribute('y'));
+    // (thousandths of a percent, or "150%" as Strict files write them, [MS-OI29500] 2.1.1239)
+    const x = dmlFraction(by?.getAttribute('x'), NaN), y = dmlFraction(by?.getAttribute('y'), NaN);
     const k = Number.isFinite(x) && x ? (Number.isFinite(y) && y ? (x + y) / 2 : x) : NaN;
-    return { effect: 'grow', scale: Number.isFinite(k) ? +(k / 100000).toFixed(3) : EMPH_DEFAULTS.scale };
+    // (within 1% and 100 times: a damaged size neither hides the object nor overflows when saved)
+    const scale = Number.isFinite(k) ? +Math.min(100, Math.max(0.01, k)).toFixed(3) : NaN;
+    return { effect: 'grow', scale: Number.isFinite(scale) && k > 0 ? scale : EMPH_DEFAULTS.scale };
   }
   if (preset !== 26) warn('Emphasis effects other than Pulse, Grow/Shrink, Spin, Transparency and color changes were imported as Pulse.');
   return { effect: 'pulse' };
