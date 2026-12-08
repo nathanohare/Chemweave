@@ -370,8 +370,22 @@ export function restoreSheet(
         const big = typeof x.spillHashes === 'string' ? new Map<number, number>() : null;
         if (big) for (const h of spillHashesOf(x.spillHashes!)) if (h) big.set(h, (big.get(h) ?? 0) + 1);
         // down and across to where the block's last cell is now (rows put in among them move it)
-        const r2 = Math.max(p.r + x.spill[0] - x.r, m.row(x.spill[0]) ?? 0), c2 = Math.max(p.c + x.spill[1] - x.c, m.col(x.spill[1]) ?? 0);
-        for (let r = p.r; r <= r2; r++) for (let c = p.c; c <= c2; c++) {
+        // (no further than the sheet goes, and through the sheet's cells there rather than every
+        // place where those are fewer, so a damaged or made-up block can't hold the opening up)
+        const spill = Array.isArray(x.spill) ? x.spill.map(Number) : [];
+        const r2 = Math.min(MAX_ROWS - 1, Math.max(p.r + spill[0] - x.r, m.row(spill[0]) ?? 0));
+        const c2 = Math.min(MAX_COLS - 1, Math.max(p.c + spill[1] - x.c, m.col(spill[1]) ?? 0));
+        const places: number[] = [];
+        // (none for a block that can't be read)
+        if (!(r2 >= p.r && c2 >= p.c)) places.length = 0;
+        else if ((r2 - p.r + 1) * (c2 - p.c + 1) <= s.cells.size) {
+          for (let r = p.r; r <= r2; r++) for (let c = p.c; c <= c2; c++) places.push(keyOf(r, c));
+        } else {
+          for (const k of s.cells.keys()) { const r = rowOf(k), c = colOf(k); if (r >= p.r && r <= r2 && c >= p.c && c <= c2) places.push(k); }
+          places.sort((a, b) => a - b);
+        }
+        for (const k of places) {
+          const r = rowOf(k), c = colOf(k);
           const y = s.cell(r, c);
           if ((r === p.r && c === p.c) || !y?.input || y.input.startsWith('=')) continue;
           // (a file saved before the values were noted has no list: those cells are cleared, as they were)

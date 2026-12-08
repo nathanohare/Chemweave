@@ -165,3 +165,26 @@ describe('a data bar with Solid Fill', () => {
     expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ gradient: false });
   });
 });
+
+describe('a chemistry formula\'s spilled block in this program\'s copy of the workbook', () => {
+  /** The file with this program's own copy of the workbook changed by `fn`. */
+  const withModel = (f: Files, fn: (m: { sheets: { cells: { spill?: unknown }[] }[] }) => void) => edit(f, 'customXml/item1.xml', (t) => {
+    const m = /^([^]*?<chemIllustrator[^>]*>)([^]*)(<\/chemIllustrator>[^]*)$/.exec(t)!;
+    const unxml = (x: string) => x.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const model = JSON.parse(unxml(m[2]));
+    fn(model);
+    return m[1] + JSON.stringify(model).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + m[3];
+  });
+  it('reaching to the sheet\'s last cell (a damaged file) opens without going through every place', async () => {
+    const wb = new Workbook(['Sheet1']);
+    wb.build(() => { wb.sheet.setInput(0, 0, '=IF(TRUE,SEQUENCE(3),SIGMA("NO2"))'); wb.sheet.setInput(5, 3, 'kept'); });
+    wb.recalc();
+    const f = await saved(wb);
+    withModel(f, (m) => { for (const c of m.sheets[0].cells) if (c.spill) c.spill = [1048575, 16383]; });
+    const t0 = Date.now();
+    const back = (await reopen(f)).book.sheet;
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(back.cell(0, 0)?.input).toBe('=IF(TRUE,SEQUENCE(3),SIGMA("NO2"))');
+    expect(back.cell(5, 3)?.input).toBe('kept');
+  }, 20000);
+});

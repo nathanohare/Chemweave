@@ -1052,7 +1052,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const drawingPath = `xl/drawings/drawing${drawingNo + 1}.xml`;
     const rowXml: string[] = [];
     // the cells a chemistry formula spilled into, each with the formula's entry and its place in that entry's list of their values
-    const spillSlots = new Map<number, { entry: ModelCell; i: number; hashes?: Uint32Array }>();
+    // (by the formula's cell: a spilled cell's place in the list is worked out from where it is in the block)
+    const spillSlots = new Map<number, { entry: ModelCell; sp: Range; hashes?: Uint32Array }>();
     // (an array of more than 100,000 cells: a number for each value, put in its entry once the rows are written)
     const bigSpills: { entry: ModelCell; hashes: Uint32Array }[] = [];
     for (const r of [...byRow.keys()].sort((a, b) => a - b)) {
@@ -1097,14 +1098,12 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           entry = { r, c, wrote: null, fix, formula: input, ...(sp ? { spill: [sp.r2, sp.c2] as [number, number] } : {}) };
           // (the values of the spilled cells are noted as each is written, below)
           if (sp && (sp.r2 - sp.r1 + 1) * (sp.c2 - sp.c1 + 1) <= 100000) {
-            const width = sp.c2 - sp.c1 + 1;
-            entry.spillWrote = Array.from({ length: (sp.r2 - sp.r1 + 1) * width - 1 }, () => null);
-            for (let i = 0; i < entry.spillWrote.length; i++) spillSlots.set(keyOf(sp.r1 + Math.floor((i + 1) / width), sp.c1 + ((i + 1) % width)), { entry, i });
+            entry.spillWrote = Array.from({ length: (sp.r2 - sp.r1 + 1) * (sp.c2 - sp.c1 + 1) - 1 }, () => null);
+            spillSlots.set(k, { entry, sp });
           } else if (sp) {
-            const width = sp.c2 - sp.c1 + 1;
-            const hashes = new Uint32Array((sp.r2 - sp.r1 + 1) * width - 1);
+            const hashes = new Uint32Array((sp.r2 - sp.r1 + 1) * (sp.c2 - sp.c1 + 1) - 1);
             bigSpills.push({ entry, hashes });
-            for (let i = 0; i < hashes.length; i++) spillSlots.set(keyOf(sp.r1 + Math.floor((i + 1) / width), sp.c1 + ((i + 1) % width)), { entry, i, hashes });
+            spillSlots.set(k, { entry, sp, hashes });
           }
         } else if (input?.startsWith('=') && header === undefined) {
           const sp = s.spills.get(k);
@@ -1164,9 +1163,11 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
             : `<c r="${ref}"${sAttr} t="s"><v>${strings.index(wrote, chem, wrote === v ? runsOf(cell) : undefined, style)}</v></c>`;
         }
         if (entry) entry.wrote = wrote;
-        const slot = spillSlots.get(k);
-        if (slot?.hashes) slot.hashes[slot.i] = spillHash(wrote);
-        else if (slot) slot.entry.spillWrote![slot.i] = wrote;
+        const owner = s.spillOwner.get(k);
+        const slot = owner !== undefined && owner !== k ? spillSlots.get(owner) : undefined;
+        // (its place after the formula's own cell, row by row)
+        const i = slot ? (r - slot.sp.r1) * (slot.sp.c2 - slot.sp.c1 + 1) + (c - slot.sp.c1) - 1 : -1;
+        if (slot && i >= 0) { if (slot.hashes) slot.hashes[i] = spillHash(wrote); else slot.entry.spillWrote![i] = wrote; }
         if (standWrote) standWrote.push([k, wrote]);
         // (a rich value's cell holds the error Excel shows where it can't show the value)
         if (vm !== undefined && !f && typeof v === 'string' && FILE_ERRORS.includes(v)) body = `<c r="${ref}"${sAttr} t="e"><v>${v}</v></c>`;
