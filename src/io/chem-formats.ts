@@ -1270,9 +1270,9 @@ export function readChemDoodleJson(text: string): FScene | null {
       const o = typeof b.o === 'number' ? b.o : 1;
       const f: FBond = { a: p, b: q, order: o === 2 ? 2 : o === 3 ? 3 : o === 1.5 ? 1.5 : o === 0.5 ? 0.5 : 1 };
       if (o === 0) f.dative = true;
-      if (f.order === 1) f.stereo = b.s === 'protruding' ? 'wedge' : b.s === 'recessed' ? 'hash' : b.s === 'ambiguous' ? 'wavy' : undefined;
-      // (a crossed double bond, as the writer below marks it: 'ambiguous' on an order of 2, the double bond with either stereo)
-      else if (f.order === 2 && b.s === 'ambiguous') f.stereo = 'wavy';
+      // (on any order, as the writer below marks it: 'ambiguous' on a double bond is a crossed one, the double bond with either stereo, and a
+      // wedge or hash kept on a double bond comes back as it went out)
+      f.stereo = b.s === 'protruding' ? 'wedge' : b.s === 'recessed' ? 'hash' : b.s === 'ambiguous' ? 'wavy' : undefined;
       if (!f.stereo) delete f.stereo;
       bonds.push(f);
     }

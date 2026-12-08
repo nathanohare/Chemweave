@@ -139,6 +139,16 @@ describe('A crossed double bond in ChemDoodle JSON', () => {
   });
 });
 
+describe('A wedge mark on a ChemDoodle double bond', () => {
+  it('is read back as the writer wrote it', () => {
+    // the ChemDoodle JSON format's bond "s" values: protruding and recessed (a wedge and a hash)
+    for (const [s, stereo] of [['protruding', 'wedge'], ['recessed', 'hash']] as const) {
+      const text = JSON.stringify({ m: [{ a: [{ x: 0, y: 0 }, { x: 20, y: 0 }], b: [{ b: 0, e: 1, o: 2, s }] }] });
+      expect(readScene('cdjson', text)!.mols[0].bonds[0].stereo).toBe(stereo);
+    }
+  });
+});
+
 // ---------------------------------------------------------------- CIF
 
 /** A CIF with a 10 Å cubic cell (the cell tags are the CIF core dictionary's), the given lines, then these atom rows (label, type symbol, x, y, z, disorder group). */
