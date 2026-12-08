@@ -3,7 +3,7 @@
 // whether it comes in, goes out, or is in equilibrium) and, for a scheme in a line, Add Branch
 // (where, and whether it leads away or in). They share the Scheme Format popout's look.
 
-import type { LoopJoin } from '../chem/smart-scheme';
+import { canShareSpecies, type LoopJoin } from '../chem/smart-scheme';
 
 interface Species { k: number; name: string }
 interface Step { k: number; from: number; to: number; name: string }
@@ -108,9 +108,12 @@ export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJo
     kind.value = o.step !== undefined && o.steps.some((s) => s.k === o.step) ? 'mesh' : 'share';
     row(labelled('Join', 'How the new loop connects to the cycle', kind));
 
+    // (only a species on exactly one loop can be shared: not one off the loops, nor one two loops share already)
     const at = document.createElement('select');
-    for (const s of o.species) at.append(speciesOption(s));
-    at.value = String(o.slot);
+    for (const s of o.species) if (canShareSpecies(o.loops, s.k)) at.append(speciesOption(s));
+    if (!at.options.length) kind.options[0].disabled = true;
+    if ([...at.options].some((x) => x.value === String(o.slot))) at.value = String(o.slot);
+    if (kind.value === 'share' && !at.options.length) kind.value = o.loops.length ? 'fused' : 'beside';
     const atRow = row(labelled('Species', 'The species both loops go through, drawn once between them', at));
 
     const from = document.createElement('select'), to = document.createElement('select');
@@ -161,7 +164,7 @@ export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJo
     show();
     return () => {
       const n = Math.max(Number(count.min), Math.min(12, Math.round(Number(count.value) || 3)));
-      const join: LoopJoin | null = kind.value === 'share' ? { kind: 'share', slot: Number(at.value) }
+      const join: LoopJoin | null = kind.value === 'share' ? (at.value ? { kind: 'share', slot: Number(at.value) } : null)
         : kind.value === 'fused' ? (to.value ? { kind: 'fused', from: Number(from.value), to: Number(to.value) } : null)
           : kind.value === 'mesh' ? (step.value ? { kind: 'mesh', link: Number(step.value) } : null)
             : { kind: 'beside' };
