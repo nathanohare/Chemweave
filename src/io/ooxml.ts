@@ -291,8 +291,11 @@ export const asciiLower = (p: string): string => p.replace(/[A-Z]/g, (c) => c.to
 /** A part name as compared with another: ECMA-376 Part 2 §6.2.2.3 makes part names equal when they
  * differ only in ASCII case, and a target may be written as an IRI (é) or a URI (%C3%A9). */
 export function partKey(path: string): string {
-  try { path = decodeURIComponent(path); } catch { /* a stray % */ }
-  return asciiLower(path);
+  // (an escaped / or \\ is not a segment break, §6.2.2.2: a%2Fb.png and a/b.png are two parts, so those stay escaped)
+  return path.split(/(%2f|%5c)/i).map((seg, i) => {
+    if (i % 2) return seg.toLowerCase();
+    try { return asciiLower(decodeURIComponent(seg)); } catch { return asciiLower(seg); }
+  }).join('');
 }
 
 /** A part's text: UTF-8, or UTF-16 when it starts with a byte order mark (Office reads both,
