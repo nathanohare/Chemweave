@@ -1,0 +1,3 @@
+Fixed: Canvas: a ring S=O or P=O drawn as an axial or equatorial stub on a chair or boat keeps its stereochemistry when the ring is drawn flat, read by the chemistry engine or saved to a molfile.
+Fixed: Canvas: metal labels with neutral ligands (PdCl2(dppe), PtCl2(en), PdCl2(PPh3)2, Pd(PPh3)4, Ni(COD)2) give the right formula and hydrogens in the label's tooltip, to the chemistry engine and in saved files, with each PPh3 bonded to the metal.
+Fixed: Canvas: a name attached to a ring with several like stereocenters (such as 1,2,3,4,5,6-hexachlorocyclohexane) is marked out of date when the wedges are redrawn in a different pattern with the same number up and down.

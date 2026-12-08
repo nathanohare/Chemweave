@@ -1,6 +1,9 @@
 // Coordinators batch #936 (structure chemistry mediums): metal labels with neutral ligands, a
 // formula with COD in capitals, and a stereo signature for like centres.
 import { describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { toMolfile } from '../src/chem/molfile';
+import { readMolfile } from '../src/io/chem-formats';
 import { Doc } from '../src/model';
 import { labelTip } from '../src/chem/label-tip';
 import { readSpecies } from '../src/chem/species';
@@ -20,6 +23,30 @@ describe('a drawn metal label with neutral ligands keeps the ligands\' hydrogens
   });
   it('puts each PPh3 of PdCl2(PPh3)2 on the Pd, not one P on the other', () => {
     expect(labelTip('Pd(PPh3)Cl', [1])?.formula).toBe('C18H15ClPPd');
+  });
+  it('gives the chemistry engine and files the free ligands\' hydrogens', async () => {
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    const want: [string, number][] = [['PtCl2(en)', 8], ['PdCl2(PPh3)2', 30], ['PdCl2(dppe)', 24], ['Ni(COD)2', 24]];
+    for (const [label, h] of want) {
+      for (const files of [false, true]) {
+        const d = new Doc();
+        d.bulk(() => { const a = d.addAtom(0, 0, 6); d.updateAtom(a.id, { label }); });
+        const m = RD.get_mol(toMolfile(d, new Set(d.atoms.keys()), '', { files }).molblock);
+        expect(m, label).toBeTruthy();
+        try {
+          // (a V2000 atom line has its symbol in columns 32-34)
+          expect((m.add_hs().match(/^.{31}H /gm) ?? []).length, `${label}${files ? ' in a file' : ''}`).toBe(h);
+        } finally { m.delete(); }
+      }
+    }
+  }, 30000);
+  it('reads such a label back from a file as the label (round trip)', () => {
+    for (const label of ['PtCl2(en)', 'PdCl2(PPh3)2', 'CH2PdCl2(dppe)']) {
+      const d = new Doc();
+      d.bulk(() => { const a = d.addAtom(0, 0, 6), b = d.addAtom(30, 0, 6); d.updateAtom(b.id, { label }); d.addBond(a.id, b.id, 1); });
+      const back = readMolfile(toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock);
+      expect(back?.atoms.map((a) => a.sym), label).toEqual(['C', label]);
+    }
   });
 });
 

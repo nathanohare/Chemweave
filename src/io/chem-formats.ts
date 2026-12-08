@@ -536,14 +536,14 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     // (a label written here with the drawn atom's own isotope or radical, a ¹⁸O OMe, has them on its
     // first atom, which the label's text doesn't say: matched without them, and given back below)
     let carried: Pick<FAtom, 'iso' | 'rad'> = {};
-    if (reading && !sameGroupAsLabel(reading, mol, g.atoms, ext, crossing.length ? head : undefined, near)) {
+    if (reading && !sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near)) {
       if (!ours || !(was.iso || was.rad) || reading.atoms[0]?.iso) continue;
       const bare: FAtom = { ...was };
       delete bare.iso;
       delete bare.rad;
       const atoms = mol.atoms.slice();
       atoms[head] = bare;
-      if (!sameGroupAsLabel(reading, { ...mol, atoms }, g.atoms, ext, crossing.length ? head : undefined, near)) continue;
+      if (!sameAsLabel(g.label, reading, { ...mol, atoms }, g.atoms, ext, crossing.length ? head : undefined, near)) continue;
       carried = { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) };
     }
     // the group's charge less what the label's text says (PPh3 with +, CO2 with −; review F1d-R02)
@@ -567,9 +567,18 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[]): MiniGraph
   if (isCarbonylLabel(label) && outside.some((a) => a && !a.label && isMetal(elementNumber(a.sym) ?? 0))) return CARBONYL_AS_DRAWN;
   let g: MiniGraph | null = null;
   if (!ext) { const sp = readSpecies(label, { fragments: true }); if (sp && !sp.expected && !sp.graph.atoms.some((a) => a.dummy)) g = sp.graph; }
-  const read = g ?? labelGraph(label, ext) ?? (ext ? null : labelGraph(label, 1));
-  // (a neutral ligand in it, PdCl2(dppe), gives its metal a lone pair, as the molfile writer has it)
-  return read && read !== g ? givenPairs(read, label) ?? read : read;
+  return g ?? labelGraph(label, ext) ?? (ext ? null : labelGraph(label, 1));
+}
+
+/**
+ * Whether a group in a file is the label read as `g`: as written there with a bond from each
+ * neutral ligand to its metal (older files, other programs), or as the molfile writer writes it
+ * now, with those bonds dative and left out (PdCl2(dppe), PtCl2(en)).
+ */
+function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
+  if (sameGroupAsLabel(g, mol, ids, ext, head, near)) return true;
+  const given = givenPairs(g, label);
+  return !!given && sameGroupAsLabel(given, mol, ids, ext, head, near);
 }
 
 /**
@@ -927,7 +936,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const ext = crossing.reduce((t, b) => t + Math.round(b.order), 0);
     const outside = crossing.map((b) => atoms[b.a === i ? b.b : b.a]);
     const reading = labelAsWritten(placeholder.sym, ext, outside);
-    if (reading && !child.leftOut && sameGroupAsLabel(reading, child, child.atoms.map((_, k) => k), ext, crossing.length ? head : undefined, child.bonds)) {
+    if (reading && !child.leftOut && sameAsLabel(placeholder.sym, reading, child, child.atoms.map((_, k) => k), ext, crossing.length ? head : undefined, child.bonds)) {
       // The label keeps the group's charge, less the charge already in its text.
       const net = child.atoms.reduce((t, a) => t + (a.charge ?? 0), 0);
       const own = reading.atoms.reduce((t, a) => t + a.charge, 0);
