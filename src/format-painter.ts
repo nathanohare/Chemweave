@@ -237,12 +237,6 @@ export function cellPaintTarget(block: { rows: number; cols: number; colStyles?:
   return target;
 }
 
-/** The first n columns of whole columns copied. */
-function columnsOf(block: CellBlock, n: number): CellBlock {
-  const blocks = block.blocks?.filter((b) => b.range.c1 < n).map((b) => ({ ...b, range: { ...b.range, c2: Math.min(b.range.c2, n - 1) } }));
-  return { rows: block.rows, cols: n, cells: block.cells.map((line) => line.slice(0, n)), origin: null, colStyles: block.colStyles?.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
-}
-
 /** Cells painted one by one at most (the sheet's SMALL_BLOCK, not imported: the sheet's code loads only with Spreadsheet mode). */
 const SMALL_BLOCK = 50_000;
 /** Cells a block of several looks is painted over in full at most; past it, only as far as the cells in use. */
@@ -293,13 +287,16 @@ function paintOver(sheet: Sheet, block: CellBlock, to: Range): Range {
   // same row, to the end of the sheet; the rows above stay as they were (only the rows in use are
   // visited)
   if (block.colStyles && to.r1 > 0) {
-    for (let c = to.c1; c <= to.c2; c += block.cols) sheet.pasteColumnsFrom(to.r1, c, columnsOf(block, Math.min(block.cols, to.c2 - c + 1)));
+    // (one batch over every column of the target, the block repeated across it)
+    sheet.pasteColumnsFrom(to.r1, to.c1, block, to.c2);
     return to;
   }
   // whole columns over more columns: the block once for each group of its columns, so each column
   // takes the picked column's own formatting and only the rows in use are visited
   if (block.colStyles && to.r1 === 0 && rows === block.rows) {
-    for (let c = to.c1; c <= to.c2; c += block.cols) sheet.paste({ row: 0, col: c }, columnsOf(block, Math.min(block.cols, to.c2 - c + 1)), 'formats');
+    // (one batch over every column of the target, the block repeated across it: a paste for each
+    // group searched the sheet's cells once per column, which grew as the square of the columns)
+    sheet.pasteColumnsFrom(0, to.c1, block, to.c2);
     return to;
   }
   // whole rows over more rows: the block once for each group of its rows, each row taking the picked row's own formatting
