@@ -233,6 +233,10 @@ describe('the Arrange in a Grid window', () => {
     expect(column.map((r) => [r.getAttribute('x'), r.getAttribute('y')])).toEqual([['0', '0'], ['0', '40']]);
     const widerGap = render([{ x: 0, y: 0 }, { x: 0, y: 0 }]);
     expect(widerGap[1].getAttribute('x')).toBe('50');
+    // each box keeps a thin outline however far the preview is scaled (vector-effect is not inherited),
+    // and is filled gray so it shows on the white preview pane
+    expect(row.every((r) => r.getAttribute('vector-effect') === 'non-scaling-stroke')).toBe(true);
+    expect(row[0].closest('g')!.getAttribute('fill')).not.toMatch(/^#fff(fff)?$|^white$/i);
   });
 
   it('says how many are picked, keeps rows and columns in step, and redraws the preview as numbers change', async () => {

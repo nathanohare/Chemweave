@@ -99,6 +99,8 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
         chosen = null;
       }
       manual.i.disabled = kiosk;
+      // the From and To boxes count only with From picked (they keep their numbers while off)
+      from.disabled = to.disabled = !range.i.checked;
     };
     form.addEventListener('change', sync);
     sync();

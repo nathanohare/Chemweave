@@ -20,7 +20,14 @@ describe('slide dialog dependencies', () => {
     const custom = field<HTMLInputElement>(d, 'custom', 'input');
     expect(custom.disabled).toBe(true);
     expect(custom.value).toBe('7.2');
-    expect([...spacing.options].filter((o) => o.value !== 'custom').every((o) => o.textContent!.endsWith(' pt'))).toBe(true);
+    // PowerPoint's names for the spacings, smallest first, with the points in brackets
+    const named = [...spacing.options].filter((o) => o.value !== 'custom');
+    expect(named.map((o) => o.textContent)).toContain('1/8" (9 pt)');
+    expect(named.map((o) => o.textContent)).toContain('1 mm (2.83 pt)');
+    expect(named.map((o) => o.textContent)).toContain('1 cm (28.35 pt)');
+    const pts = named.map((o) => Number(o.value));
+    expect(pts).toEqual([...pts].sort((a, b) => a - b));
+    expect(spacing.options[spacing.options.length - 1].textContent).toBe('Custom');
     spacing.value = 'custom';
     spacing.dispatchEvent(new Event('change', { bubbles: true }));
     expect(custom.disabled).toBe(false);
@@ -33,6 +40,14 @@ describe('slide dialog dependencies', () => {
     expect(custom.value).toBe('8.25');
     d.querySelector('form')!.requestSubmit();
     expect((await result)!.view.grid).toBe(8.25);
+  });
+  it('fills the Custom spacing box with the grid spacing rounded', async () => {
+    const view = { ...defaultView(WIDE), grid: 72 / 2.54 / 10 };
+    const result = gridAndGuides(view, { grid: false, smart: true }, { units: 'in', from: 'centre' }, WIDE);
+    const d = dialog();
+    expect(field<HTMLInputElement>(d, 'custom', 'input').value).toBe('2.835');
+    d.querySelector<HTMLButtonElement>('.ask-buttons button:not(.primary)')!.click();
+    expect(await result).toBeNull();
   });
   it('opens an existing custom grid spacing for editing', async () => {
     const view = { ...defaultView(WIDE), grid: 8.25 };

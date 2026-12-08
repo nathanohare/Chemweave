@@ -4536,8 +4536,9 @@ async function arrangeInGrid(): Promise<void> {
   const start = { cols: defaultColumns(n), rowGap: lastGridGaps?.rowGap ?? gridGap(), colGap: lastGridGaps?.colGap ?? gridGap() };
   const preview = (p: GridPick) => {
     const { units: us, offsets } = editor.gridPlan({ kind: 'grid', cols: p.cols, gap: p.colGap, rowGap: p.rowGap, colGap: p.colGap });
-    // Empty slide placeholders and picture placeholders do not appear in an exported drawing.
-    // Show all planned bounds together when any of them would otherwise be missing.
+    // Empty slide placeholders (with no text) and the stand-ins for pictures in a ChemDraw file
+    // (`shapes.picture`) do not show in the preview drawing, so when any item is one of those,
+    // every planned bound is shown as a box instead.
     if (us.some((u) =>
       u.captions.some((id) => { const c = doc.captions.get(id); return !!c?.ph && isEmptyText(c); }) ||
       u.shapes.some((id) => !!doc.shapes.get(id)?.picture)
@@ -7134,14 +7135,15 @@ function pickedSection(d: Deck): number | null {
   return d.current?.section ?? null;
 }
 
-async function renameSection(id?: number): Promise<void> {
+/** Rename a section; `adding` names one Add Section has just made (the window then says Add Section). */
+async function renameSection(id?: number, adding = false): Promise<void> {
   const d = deckNow();
   if (!d || ws.active.mode !== 'slides') return;
   finishTyping();
   const sid = id ?? pickedSection(d);
   const sec = d.sections.find((x) => x.id === sid);
   if (!sec) { flash('This deck has no sections yet: use Add Section.'); return; }
-  const got = await ask('Rename Section', [{ name: 'name', label: 'Section name', value: sec.name }], { ok: 'Rename' });
+  const got = await ask(adding ? 'Add Section' : 'Rename Section', [{ name: 'name', label: 'Section name', value: sec.name }], { ok: adding ? 'Add' : 'Rename' });
   if (got && deckNow() === d) d.renameSection(sec.id, got.name);
 }
 
@@ -7153,7 +7155,7 @@ function sectionCommand(cmd: string): void {
   if (cmd === 'add-section') {
     const first = (sorterOn ? sorterList : slideList).pickedList()[0] ?? d.index;
     const id = d.addSection(first);
-    void renameSection(id);
+    void renameSection(id, true);
     return;
   }
   if (cmd === 'collapse-sections' || cmd === 'expand-sections') { d.foldAll(cmd === 'collapse-sections'); return; }

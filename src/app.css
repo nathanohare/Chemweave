@@ -1026,9 +1026,9 @@ button.link { border: 0; background: none; padding: 0 2px; color: var(--accent);
 
 /* small question windows (Rotate…, Scale…) */
 dialog.ask { min-width: min(92vw, 340px); }
-/* A message without fields does not need the width of a settings window. */
-dialog.ask:not(.library-location):has(> .ask-form > p.muted + .ask-buttons:last-child) { width: min(92vw, 480px); }
-dialog.ask:has(> .ask-form > p.muted + .ask-buttons:last-child) .ask-form > p.muted { margin: 4px 0; }
+/* Slide Show > Record: the microphone warning is a message, so it does not need the width of a settings window. */
+dialog.ask.record-warning { width: min(92vw, 480px); }
+dialog.ask.record-warning .ask-form > p.muted { margin: 4px 0; }
 /* SI Compile's progress window */
 dialog.si-progress { width: min(92vw, 400px); }
 .si-progress-text { margin: 0 0 6px; }
@@ -3560,7 +3560,10 @@ dialog.theme-editor form { margin: 0; }
 .tg-card-wrap { position: relative; display: flex; }
 .tg-card-wrap > .tg-card { flex: 1 1 auto; }
 .tg-mine { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 2px; opacity: 0; transition: opacity var(--m-short); }
-.tg-card-wrap:hover .tg-mine, .tg-card-wrap:focus-within .tg-mine { opacity: 1; }
+/* every card shows its actions (Copy, or Edit and Delete) the same way: on hover, or with the keyboard focus
+   in it (not the focus the window gives its first card when opened with a click, which showed them on that card only) */
+.tg-card-wrap:hover .tg-mine { opacity: 1; }
+.tg-card-wrap:has(:focus-visible) .tg-mine { opacity: 1; }
 .tg-mine button { padding: 0 6px; font-size: var(--fs-xs); line-height: 18px; }
 .st-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 /* Sheet mode's data tools: Find and Replace, Go To Special, Series, Paste Special, Text to Columns, Remove Duplicates, Sort, Advanced Filter */

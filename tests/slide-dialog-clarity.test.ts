@@ -7,6 +7,7 @@ import { citeFormat } from '../src/document/cite-styles';
 import { blankRef } from '../src/document/references';
 import { editHandoutMaster, editNotesMaster } from '../src/ui/notes-page-view';
 import { editSlideRefs } from '../src/ui/slide-refs-dialog';
+import { setUpShow } from '../src/ui/show-setup-dialog';
 
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -52,7 +53,7 @@ describe('slide dialog controls', () => {
     expect((await second)!.notesPage?.font).toBe('Example Font');
   });
 
-  it('replaces the empty state with the reference list after managing references', async () => {
+  it('replaces the empty state with the reference list after managing references, and turns Apply on only with references', async () => {
     const refs = [blankRef('article', 'example')];
     let available = false;
     const result = editSlideRefs({
@@ -65,11 +66,37 @@ describe('slide dialog controls', () => {
     const dialog = document.querySelector<HTMLDialogElement>('dialog')!;
     expect(dialog.querySelector<HTMLElement>('.slide-refs-list')!.hidden).toBe(true);
     expect(dialog.querySelector<HTMLElement>('.slide-refs-preview')!.hidden).toBe(true);
+    const button = (name: string) => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === name)!;
+    expect(button('Apply').disabled).toBe(true);
+    expect(button('Apply to All').disabled).toBe(true);
+    expect(button('Manage References…').disabled).toBe(false);
     dialog.querySelector<HTMLButtonElement>('.slide-refs-manage button')!.click();
     await Promise.resolve();
     expect(dialog.querySelector<HTMLElement>('.slide-refs-list')!.hidden).toBe(false);
     expect(dialog.querySelector<HTMLElement>('.slide-refs-preview')!.hidden).toBe(false);
+    expect(button('Apply').disabled).toBe(false);
+    expect(button('Apply to All').disabled).toBe(false);
     dialog.querySelector<HTMLButtonElement>('.ask-buttons button')!.click();
     expect(await result).toBeNull();
+  });
+
+  it('turns the Set Up Show From and To boxes on only when From is picked, keeping their numbers', async () => {
+    const result = setUpShow(undefined, [], 6);
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.show-setup')!;
+    const [all, range] = [...dialog.querySelectorAll<HTMLInputElement>('input[name="ss-which"]')];
+    const [from, to] = [...dialog.querySelectorAll<HTMLInputElement>('input[type="number"]')];
+    expect(all.checked).toBe(true);
+    expect(from.disabled && to.disabled).toBe(true);
+    range.click();
+    expect(from.disabled || to.disabled).toBe(false);
+    from.value = '2';
+    to.value = '4';
+    all.click();
+    expect(from.disabled && to.disabled).toBe(true);
+    expect([from.value, to.value]).toEqual(['2', '4']);
+    range.click();
+    dialog.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    const got = (await result)!;
+    expect([got.from, got.to]).toEqual([2, 4]);
   });
 });

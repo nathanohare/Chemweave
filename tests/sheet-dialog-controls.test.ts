@@ -75,4 +75,24 @@ describe('spreadsheet dialog dependencies', () => {
       w.close();
     });
   }
+
+  it('keeps the focus on the PivotTable destination options, so the arrow keys still move between them', () => {
+    const { host } = setup();
+    new SheetPivots(host as never).insertWindow();
+    const w = ToolWindow.open!;
+    const [source, location] = [...w.d.querySelectorAll<HTMLInputElement>('input.ref-box')];
+    const radios = [...w.d.querySelectorAll<HTMLInputElement>('input[name="pivot-where"]')];
+    radios[1].focus();
+    radios[1].click();
+    expect(document.activeElement).toBe(radios[1]);
+    w.picked({ r1: 3, c1: 0, r2: 3, c2: 0 }, null);
+    expect(location.value).toBe('$A$4');
+    radios[0].focus();
+    radios[0].click();
+    expect(document.activeElement).toBe(radios[0]);
+    w.picked({ r1: 0, c1: 0, r2: 1, c2: 1 }, null);
+    expect(source.value).toBe('$A$1:$B$2');
+    expect(location.value).toBe('$A$4');
+    w.close();
+  });
 });

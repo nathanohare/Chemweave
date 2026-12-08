@@ -24,8 +24,10 @@ export function gridBoundsPreview(
   }));
   const x1 = Math.min(...boxes.map((b) => b.x)), y1 = Math.min(...boxes.map((b) => b.y));
   const x2 = Math.max(...boxes.map((b) => b.x + b.w)), y2 = Math.max(...boxes.map((b) => b.y + b.h));
-  const rects = boxes.map((b) => `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}"/>`).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x1 - 6} ${y1 - 6} ${x2 - x1 + 12} ${y2 - y1 + 12}"><g fill="#fff" stroke="#596579" stroke-width="1" vector-effect="non-scaling-stroke">${rects}</g></svg>`;
+  // (vector-effect is not inherited, so each box has its own; the preview pane is always white,
+  // in a dark theme too, so the boxes are filled light gray to stand out from it)
+  const rects = boxes.map((b) => `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" vector-effect="non-scaling-stroke"/>`).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x1 - 6} ${y1 - 6} ${x2 - x1 + 12} ${y2 - y1 + 12}"><g fill="#e3e7ed" stroke="#596579" stroke-width="1">${rects}</g></svg>`;
 }
 
 /**

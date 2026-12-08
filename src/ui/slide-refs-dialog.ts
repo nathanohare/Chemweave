@@ -146,6 +146,8 @@ export function editSlideRefs(input: SlideRefsInput): Promise<SlideRefsResult | 
       empty.hidden = !!refs.length;
       previewHeading.hidden = !refs.length;
       preview.hidden = !refs.length;
+      // nothing to put on a slide without references (Manage References stays on, to add some)
+      apply.disabled = all.disabled = !refs.length;
       showPreview();
     };
 

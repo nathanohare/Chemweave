@@ -30,7 +30,7 @@ export async function askStructureFromName(o: {
   ms?: number;
 }): Promise<{ contents: Contents; notes: string[] } | null> {
   const got = await ask(STRUCTURE_FROM_NAME, [{ name: 'text', label: 'Name, SMILES, or CAS Registry Number', value: '' }], {
-    ok: o.ok, note: `A systematic or common name (ethyl acetate, 4-bromoanisole), a SMILES string or a CAS RN (50-78-2). ${o.where}`,
+    ok: o.ok, note: `A systematic or common name (ethyl acetate, 4-bromoanisole), a SMILES string, or a CAS Registry Number (50-78-2). ${o.where}`,
   });
   if (o.closed && !o.closed()) return null;
   const text = got?.text.trim();
