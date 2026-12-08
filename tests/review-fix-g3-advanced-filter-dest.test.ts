@@ -4,6 +4,8 @@
 // before the list is read, so a place in the list's columns above the list (not only in it) would
 // erase the list and copy blanks. Such a place is refused; places clear of the list still copy.
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { copyMeetsList, SheetData } from '../src/ui/sheet-data-ui';
 import { Workbook } from '../src/sheet/workbook';
@@ -13,6 +15,14 @@ import { applyAdvancedFilter } from '../src/sheet/data-tools';
 const list = { r1: 4, c1: 0, r2: 19, c2: 2 };
 
 describe('Advanced Filter, Copy to', () => {
+  it('dims the Copy to label with its box (a row whose label is a bare span)', () => {
+    const css = readFileSync(resolve('src/app.css'), 'utf8');
+    expect(css).toContain('.ask-row.ask-off > span:first-child { opacity: 0.55; }');
+    const row = document.createElement('label');
+    row.className = 'ask-row ask-off';
+    row.append(document.createElement('span'), document.createElement('input'));
+    expect(row.matches('.ask-row.ask-off') && row.firstElementChild!.matches('.ask-row.ask-off > span:first-child')).toBe(true);
+  });
   it('enables the destination only when copying and keeps its value when switched back', () => {
     const wb = new Workbook();
     const view = { sheet: wb.sheet, commitEdit() {} };

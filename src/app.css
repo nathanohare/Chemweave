@@ -1047,6 +1047,8 @@ dialog.si-progress { width: min(92vw, 400px); }
 .ask-row[hidden], .ask-form > .ask-row[hidden] { display: none; }
 .ask-row input, .ask-row select, .ask-row textarea { min-width: 0; font: inherit; padding: 3px 6px; }
 .ask-row.ask-off > :is(.ask-name, input, select, textarea) { opacity: 0.55; cursor: default; }
+/* (a row built without the ask-name class, as the spreadsheet tool windows build theirs: its label dims too) */
+.ask-row.ask-off > span:first-child { opacity: 0.55; }
 .ask-row.ask-check { grid-template-columns: auto 1fr; max-width: 30em; }
 .ask-row.ask-check input { padding: 0; }
 .ask-row.ask-check.ask-has-beside { grid-template-columns: auto auto auto 1fr; }
