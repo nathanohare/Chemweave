@@ -188,10 +188,10 @@ export function elementOf(label: string, typeSymbol: string | null | undefined):
     if (known(one)) return one;
     if (known(two)) return two;
   }
-  // (a label alone naming an element with no radius here, Th1 or Am2, whose first letter is no element)
+  // (a label naming an element with no radius here, written as its symbol and a number, Th1 or Am2,
+  // whose first letter is no element; not THR or ACE, a residue's name)
   for (const source of [typeSymbol, label]) {
-    const m = source ? /^([A-Za-z]{2})/.exec(source) : null;
-    const two = m ? m[1][0].toUpperCase() + m[1][1].toLowerCase() : '';
+    const two = source ? /^([A-Z][a-z])(?=\d|$)/.exec(source)?.[1] : undefined;
     if (two && isElement(two) && !isElement(two[0])) return two;
   }
   return 'C';

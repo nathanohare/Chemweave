@@ -752,7 +752,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const justify = j === 'Center' ? 'center' : j === 'Right' ? 'right' : j === 'Full' ? 'justify' : 'left';
     const ww = Number(t.getAttribute('WordWrapWidth'));
     const wrap = ww > 0 ? ww : undefined;
-    let x = px, width: number | undefined;
+    let x = px, width: number | undefined, measureTurned = false;
     if (wrap !== undefined) {
       // a text box: its lines wrap to its width, and p is on the side the lines are lined up on
       if (justify === 'center') x = px - wrap / 2;
@@ -765,14 +765,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       } else {
         // A turned text's box is the turned text's bounds: its width W and height H, turned by θ,
         // span W|cos θ| + H|sin θ| across and W|sin θ| + H|cos θ| down, which give W back (not
-        // near 45°, where the two say the same); the text then runs from p as its justification says.
+        // near 45°, where the two say the same: there the lines are measured, below); the text then
+        // runs from p as its justification says.
         const a = (turned * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
         const bw = Math.abs(bb[2] - bb[0]), bh = Math.abs(bb[3] - bb[1]), det = c * c - s * s;
         const w = Math.abs(det) > 0.2 ? (c * bw - s * bh) / det : NaN;
         if (Number.isFinite(w) && w > 0) {
           width = w;
           x = justify === 'center' ? px - w / 2 : justify === 'right' ? px - w : px;
-        } else { x = Math.min(bb[0], bb[2]); width = bw; }
+        } else measureTurned = true;
       }
     }
     for (const r of runs) if (r.size === undefined) r.size = st.captionSize;
@@ -785,6 +786,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const r of runs) {
       if (isSymbolFont(r.font)) { r.text = fromSymbolFont(r.text); delete r.font; if (symbolOnlyByChoice(r.text)) r.symbolFont = true; }
       else if (plainByChoice(r.text)) r.symbolFont = false;
+    }
+    // (a turned text near 45°: its width is its longest line's, measured in Arial)
+    if (measureTurned) {
+      const lines = [0];
+      for (const r of runs) r.text.split('\n').forEach((part, i) => { if (i) lines.push(0); lines[lines.length - 1] += arialWidth(part, r.size ?? st.captionSize, !!r.bold); });
+      const w = Math.max(...lines);
+      if (w > 0) { width = w; x = justify === 'center' ? px - w / 2 : justify === 'right' ? px - w : px; }
     }
     const lh = t.getAttribute('LineHeight') ?? t.getAttribute('CaptionLineHeight');
     let lineHeight = lh && /^[\d.]+$/.test(lh) ? Number(lh) : undefined;
@@ -1695,7 +1703,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       }
     }
     if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
-    if (highOrders) (stats.notes ??= []).push(`${highOrders === 1 ? 'A bond' : `${highOrders} bonds`} in this file ${highOrders === 1 ? 'has an order' : 'have orders'} this program has no bond for (2.5 to 6): ${highOrders === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as the file had ${highOrders === 1 ? 'it' : 'them'} while unchanged.`);
+    if (highOrders) (stats.notes ??= []).push(`${highOrders === 1 ? 'A bond' : `${highOrders} bonds`} in this file ${highOrders === 1 ? 'has an order' : 'have orders'} Chemweave has no bond for (2.5 to 6): ${highOrders === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as the file had ${highOrders === 1 ? 'it' : 'them'} while unchanged.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)

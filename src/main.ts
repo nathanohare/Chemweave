@@ -5789,8 +5789,9 @@ function picturesFor(style: DocStyle): StructurePictures {
 /** Twice the screen's pixels, so pictures stay sharp when Excel is zoomed in. */
 const FILE_PICTURE_SCALE = 2;
 
-/** Says how far laying out a big SD file's 3-D records has got (flattenProgressNote). */
+/** The progress note sdProgress last showed, while reading goes on ('' when none). */
 let sdNote = '';
+/** Says how far laying out a big SD file's 3-D records has got (flattenProgressNote). */
 function sdProgress(done: number, total: number): void {
   const note = flattenProgressNote(done, total);
   if (!note) return;

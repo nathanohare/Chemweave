@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { readCml, writeCml } from '../src/io/cml';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { adoptSaved } from '../src/io/document-file';
 import { elementOf } from '../src/chem/crystal';
 import { gridOf, type ReadCell } from '../src/io/cdxml-table';
 import { sdLabelAndName } from '../src/ui/compound-library';
@@ -35,6 +36,9 @@ describe('CIF: an element with no radius named by its label alone (#739)', () =>
   it('Th1 is thorium, not carbon', () => {
     expect(elementOf('Th1', null)).toBe('Th');
     expect(elementOf('C12A', null)).toBe('C');
+    expect(elementOf('Am2', null)).toBe('Am');
+    // (a residue's name in capitals is not an element: THR is not thorium)
+    expect(elementOf('THR', null)).toBe('C');
   });
 });
 
@@ -95,13 +99,13 @@ describe('CDXML tables: gridOf on a tall table (#793)', () => {
 describe('CDXML: a turned centered or right-aligned caption (#782)', () => {
   it('comes back at its own place and width, not its turned box\'s', async () => {
     const { Doc } = await import('../src/model');
-    for (const justify of ['center', 'right'] as const) for (const rot of [90, 30]) {
+    const level = (() => { const d = new Doc(); d.bulk(() => d.addCaption({ x: 100, y: 100, runs: [{ text: 'Example caption' }], justify: 'center' })); return [...readCdxml(writeCdxml(d)).doc.captions.values()][0].width!; })();
+    for (const justify of ['center', 'right'] as const) for (const rot of [90, 30, 45, 135]) {
       const d = new Doc();
       d.bulk(() => d.addCaption({ x: 100, y: 100, runs: [{ text: 'Example caption' }], justify, rot }));
       const back = [...readCdxml(writeCdxml(d)).doc.captions.values()][0];
-      const w = back.width!;
       expect(back.x, `${justify} ${rot}`).toBeCloseTo(100, 0);
-      expect(w, `${justify} ${rot}`).toBeGreaterThan(40);
+      expect(back.width!, `${justify} ${rot}`).toBeCloseTo(level, 0);
     }
   });
 });
@@ -116,6 +120,10 @@ describe('CDXML saved in place: ChemDraw objects pasted since it was opened (#78
     doc.edit('Paste', () => doc.addKept([{ xml: '<bracketedgroup id="7" BracketedObjectIDs="5"/>', refs: { 5: `a${a1}` } }]));
     const out = writeCdxml(doc);
     expect(out.match(/<bracketedgroup/g)).toHaveLength(2);
+    // (and a paste after that save, the file as saved now being the one in place)
+    adoptSaved(doc, out);
+    doc.edit('Paste', () => doc.addKept([{ xml: '<bracketedgroup id="8" BracketedObjectIDs="5"/>', refs: { 5: `a${a1}` } }]));
+    expect(writeCdxml(doc).match(/<bracketedgroup/g)).toHaveLength(3);
   });
 });
 
@@ -131,5 +139,20 @@ describe('CDXML: a ChemDraw table edited here keeps what its cells held that isn
     table.rows[0][0].runs = [{ text: 'run' }];
     doc.edit('Edit Table', () => doc.updateShape(s.id, { table }));
     expect(writeCdxml(doc)).toMatch(/<embeddedobject id="77"/);
+    // (moved with its cell when the table moves)
+    doc.edit('Move', () => doc.updateShape(s.id, { x1: s.x1 + 40, x2: s.x2 + 40 }));
+    expect(writeCdxml(doc)).toMatch(/<embeddedobject id="77" BoundingBox="195(\.00)? 102(\.00)? 205(\.00)? 112(\.00)?"/);
+  });
+});
+
+describe('CML: kept Chem4Word names stay on an unchanged molecule (#787)', () => {
+  it('benzene with a hydrogenCount on each carbon, and an iron chloride, keep their names when saved unchanged', () => {
+    const head = '<?xml version="1.0"?><cml:cml xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"><c4w:customXmlPartGuid>g</c4w:customXmlPartGuid>';
+    const ring = Array.from({ length: 6 }, (_, i) => `<cml:atom id="a${i + 1}" elementType="C" x2="${(20 * Math.cos(i * Math.PI / 3)).toFixed(2)}" y2="${(20 * Math.sin(i * Math.PI / 3)).toFixed(2)}" hydrogenCount="1"/>`).join('');
+    const bonds = Array.from({ length: 6 }, (_, i) => `<cml:bond id="b${i + 1}" atomRefs2="a${i + 1} a${(i + 1) % 6 + 1}" order="A"/>`).join('');
+    const benzene = `${head}<cml:molecule id="m1"><cml:name>benzene</cml:name><cml:atomArray>${ring}</cml:atomArray><cml:bondArray>${bonds}</cml:bondArray></cml:molecule></cml:cml>`;
+    expect(writeCml(readCml(benzene)!, 'g', benzene)).toMatch(/benzene/);
+    const fe = `${head}<cml:molecule id="m1"><cml:name>iron chloride</cml:name><cml:atomArray><cml:atom id="a1" elementType="Fe" x2="0" y2="0" hydrogenCount="0"/><cml:atom id="a2" elementType="Cl" x2="20" y2="0" hydrogenCount="0"/></cml:atomArray><cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule></cml:cml>`;
+    expect(writeCml(readCml(fe)!, 'g', fe)).toMatch(/iron chloride/);
   });
 });

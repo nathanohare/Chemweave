@@ -2391,7 +2391,15 @@ class CdxmlWriter {
       // what else the cell held that this program doesn't read (a picture, a graphic) stays in it,
       // as such things stay where they are elsewhere in a file saved in place
       const made = new Set(kids(page).map((k) => k.nodeName));
-      for (const k of kids(old)) if (!CELL_OWN.has(k.nodeName) && !made.has(k.nodeName)) page.appendChild(k.cloneNode(true));
+      // (moved with its cell, where the table or its rows and columns have moved)
+      const [ox, oy] = nums(old.getAttribute('BoundingBox')), [nx, ny] = nums(page.getAttribute('BoundingBox'));
+      const dx = Number.isFinite(nx - ox) ? nx - ox : 0, dy = Number.isFinite(ny - oy) ? ny - oy : 0;
+      for (const k of kids(old)) {
+        if (CELL_OWN.has(k.nodeName) || made.has(k.nodeName)) continue;
+        const copy = k.cloneNode(true) as Element;
+        if (dx || dy) moveCdObject(copy, (x, y) => [x + dx, y + dy]);
+        page.appendChild(copy);
+      }
       const ta = kids(old).filter((k) => k.nodeName === 't'), tb = kids(page).filter((k) => k.nodeName === 't');
       tb.forEach((t, j) => { keepId(t, ta[j]); if (same && ta[j]) fill(t, ta[j]); });
       for (const bd of kids(page).filter((k) => k.nodeName === 'border')) {

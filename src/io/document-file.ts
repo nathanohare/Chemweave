@@ -34,6 +34,8 @@ export function adoptSaved(doc: Doc, text: string): void {
   doc.source = {
     text, ord: src.ord, orig, maxId: src.maxId, loaded,
     page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]),
+    // (Doc.kept as just written: a later paste's are the ones after these)
+    kept: doc.kept.length,
   };
   doc.reserveIds(src.maxId); // ids the file uses inside abbreviations stay taken
 }

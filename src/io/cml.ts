@@ -441,12 +441,16 @@ function copyEl(el: Element, d: Document): Element {
 /** The namespaces the written CML document's root declares (prefix, URI). */
 const ROOT_NS: [string, string][] = [['conventions', 'http://www.xml-cml.org/convention/'], ['cml', CML_NS], ['cmlDict', 'http://www.xml-cml.org/dictionary/cml/'], ['nameDict', 'http://www.xml-cml.org/dictionary/cml/name/'], ['c4w', C4W_NS]];
 
-/** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels), by the molecule's chemistry. */
 /** A doublet's or triplet's spinMultiplicity, for a molecule's signature (chemSig). */
 const SIG_SPIN: Record<string, string> = { 2: 'd', 3: 't' };
 /** Before the signature of a kept molecule whose file left out some atoms' hydrogenCount. */
 const NO_H = 'noH:';
+/** Whether a molecule's signature compares an atom's hydrogenCount: an element with implicit hydrogens, not H, not aromatic (whose count the writer leaves to the ring). */
+const hCounted = (type: string, aromatic: boolean): boolean => { const z = elementNumber(type); return z !== undefined && z !== 1 && hasImplicitH(z) && !aromatic; };
+/** A hydrogenCount as a number's text ("04" is 4), or '' when there is none. */
+const sigH = (v: string): string => (/^\s*\d+\s*$/.test(v) ? String(Number(v)) : '');
 
+/** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels), by the molecule's chemistry. */
 function keptNames(text: string | undefined): Map<string, string[][]> {
   const out = new Map<string, string[][]>();
   const root = text ? parse(text) : null;
@@ -475,7 +479,10 @@ function keptNames(text: string | undefined): Map<string, string[][]> {
     // (each molecule's own: two of the same chemistry keep theirs, in order)
     // (with each atom's hydrogenCount where the file gives every heavy atom's, so a changed count is a
     // changed structure; a file that leaves some out, as Chem4Word's own do, is matched without them)
-    const everyH = atoms.every((a) => a.h || a.type === 'H');
+    // (only where the writer gives a count too: not on hydrogens, metals or aromatic atoms, hCounted)
+    const arom = new Set(bonds.filter((b) => b.order === 'A').flatMap((b) => [b.a, b.b]));
+    for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) ? sigH(a.h) : '';
+    const everyH = atoms.every((a) => a.h || !hCounted(a.type, arom.has(a.key)));
     const sig = !names.length ? '' : everyH ? chemSig(atoms, bonds) : NO_H + chemSig(atoms.map((a) => ({ ...a, h: '' })), bonds);
     if (names.length) { const list = out.get(sig); if (list) list.push(names); else out.set(sig, [names]); }
   }
@@ -535,7 +542,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(b.a1)} ${atomId.get(b.a2)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
     // (worked out only when the earlier CML kept names to give back)
-    const sigAtoms = (withH: boolean) => atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0, spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', h: withH ? String(hydrogenCount(a, stats) ?? '') : '', x: a.x, y: a.y }));
+    const sigAtoms = (withH: boolean) => atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0, spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', h: withH && hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y }));
     const sigBonds = () => bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '' }));
     // (matched with the hydrogens as written, or without them for a file that left some out)
     const sig = names.size ? chemSig(sigAtoms(true), sigBonds()) : '';

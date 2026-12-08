@@ -2003,7 +2003,7 @@ export function labelGraph(label: string, ext = 1): MiniGraph | null {
  * caller keeps the label's first atom.
  */
 export function labelAtomAt(label: string, ext: number, at: number): number | null {
-  if (NICKNAMES[label] || isGenericLabel(label)) return null;
+  if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
   const toks = tokenize(label);
   if (toks.some((t) => t.kind !== 'el' && !(t.kind === 'other' && t.text in BOND_SIGNS))) return null;
   const heavy: { tok: Token; h: number }[] = [];

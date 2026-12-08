@@ -17,9 +17,9 @@ describe('command line: a 3-D structure the engine can\'t lay out flat (#644)', 
     const { readDrawings } = await import('../src/cli/ops');
     const mol = ethanol3D('M  STY  1   1 SUP\nM  SAL   1  1   3\nM  SMT   1 OH');
     const { notes } = await readDrawings('e.mol', bytes(mol));
-    expect((notes ?? []).join(' ')).toMatch(/1 3-D structure could not be laid out flat/);
+    expect((notes ?? []).join(' ')).toMatch(/1 3-D structure couldn't be laid out flat/);
     const sd = await readDrawings('e.sdf', bytes(mol + '$$$$\n'));
-    expect((sd.notes ?? []).join(' ')).toMatch(/1 3-D structure could not be laid out flat/);
+    expect((sd.notes ?? []).join(' ')).toMatch(/1 3-D structure couldn't be laid out flat/);
   }, 30000);
 });
 

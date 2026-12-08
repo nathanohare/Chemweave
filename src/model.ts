@@ -2613,6 +2613,8 @@ export class Doc {
     if (!b) return;
     this.touch('b', id);
     const next: Bond = { ...b, ...patch, id };
+    // (a ChemDraw order kept from the file goes once the bond is given another order)
+    if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);
@@ -3092,6 +3094,6 @@ function unchanged(tx: UndoEntry): boolean {
 
 /** The order this program draws for a ChemDraw order it has no bond for (fileOrder): 2.5 as 2, 3.5 as 3, 4.5 to 6 as 4. Null for any other. */
 export function fileOrderShown(order: string): number | null {
-  const n = /^(2\.5|3\.5|4\.5|5|5\.5|6)$/.test(order) ? Number(order) : NaN;
-  return Number.isNaN(n) ? null : Math.min(4, Math.floor(n));
+  const n = /^\s*\d+(\.\d+)?\s*$/.test(order) ? Number(order) : NaN;
+  return [2.5, 3.5, 4.5, 5, 5.5, 6].includes(n) ? Math.min(4, Math.floor(n)) : null;
 }

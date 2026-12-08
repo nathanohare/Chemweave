@@ -140,7 +140,7 @@ export function compoundSdf(c: LibCompound): string {
  */
 export function sdLabelAndName(title: string, item: (...keys: string[]) => string): { label: string; name: string } {
   const named = item('name', 'iupac name', 'common name');
-  const label = item('id', 'compound', 'compound id', 'number', 'no') || (title.length <= 12 && title.trim() !== named ? title : '');
+  const label = item('id', 'compound', 'compound id', 'number', 'no') || (title.length <= 12 && title.trim().toLowerCase() !== named.toLowerCase() ? title : '');
   return { label, name: named || (title.length > 12 ? title : '') };
 }
 

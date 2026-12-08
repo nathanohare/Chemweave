@@ -55,3 +55,32 @@ describe('Copy as SMILES: a Rac chiral flag (#683)', () => {
     try { expect(m.get_cxsmiles()).toMatch(/&1:/); } finally { m.delete(); }
   });
 });
+
+describe('molfile: a CH=CH label between two atoms (#683)', () => {
+  it('F-CH=CH-Cl with the Cl on the second carbon is written "either", with no E or Z made up', () => {
+    const d = new Doc();
+    d.bulk(() => {
+      const f = d.addAtom(0, 0, 9), c = d.addAtom(L, 0, 6), cl = d.addAtom(2 * L, 0, 17);
+      d.updateAtom(c.id, { label: 'CH=CH' });
+      d.addBond(f.id, c.id);
+      d.addBond(c.id, cl.id, 1, 'solid', { beginAttach: 3 });
+    });
+    const mb = toMolfile(d, new Set(d.atoms.keys())).molblock;
+    expect(canon(mb)).toBe(canon('FC=CCl'));
+  });
+  it('an azide or isocyanate label gets no "either" bond, and a bond index past the label\'s end is its first atom', () => {
+    for (const label of ['N3', 'NCO']) {
+      const d = new Doc();
+      d.bulk(() => { const a = d.addAtom(0, 0, 6), b = d.addAtom(L, 0, 7); d.updateAtom(b.id, { label }); d.addBond(a.id, b.id); });
+      expect(toMolfile(d, new Set(d.atoms.keys())).molblock, label).not.toMatch(/^ +\d+ +\d+ +2 +3$/m);
+    }
+    const d = new Doc();
+    d.bulk(() => {
+      const f = d.addAtom(0, 0, 9), c = d.addAtom(L, 0, 6), cl = d.addAtom(2 * L, 0, 17);
+      d.updateAtom(c.id, { label: 'CH2CH2' });
+      d.addBond(f.id, c.id);
+      d.addBond(c.id, cl.id, 1, 'solid', { beginAttach: 50 });
+    });
+    expect(canon(toMolfile(d, new Set(d.atoms.keys())).molblock)).toBe(canon('CC(F)Cl'));
+  });
+});

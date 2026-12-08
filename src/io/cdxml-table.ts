@@ -243,7 +243,6 @@ export interface ReadCell { x1: number; y1: number; x2: number; y2: number; cell
 const MAX_TABLE_SLOTS = 250_000;
 
 /** Cells read from the pages of a ChemDraw table, put in their rows and columns by their places. */
-
 export function gridOf(cells: ReadCell[]): { rows: ReadCell[][]; cols: number[] } | null {
   if (!cells.length) return null;
   // Rows and columns: the cells' tops and lefts, sorted, each place starting a new one half a point

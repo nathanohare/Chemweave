@@ -6,7 +6,7 @@ import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, valenceOfBonds } from './elements';
-import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelAtomAt, labelDonates, labelGraph, MiniGraph } from './labels';
+import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelAtomAt, labelDonates, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { flatStandIn } from './ring-views';
@@ -645,7 +645,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const base = atoms.length;
     attach.set(id, base);
     // (a label read from its text: a bond that meets another of its characters goes to that atom)
-    if (a.label && !a.group && g.atoms.length > 1 && g === labelGraph(a.label, own)) labelAt.set(id, { base, label: a.label, ext: own, n: g.atoms.length });
+    if (a.label && !a.group && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: own, n: g.atoms.length });
     // For a file, the group's atoms laid out at bond length, away from the atoms it is bonded to, and
     // marked as a superatom S-group with the label, so other programs (and this one) show the label.
     let laid: { x: number; y: number }[] | null = null;
@@ -710,18 +710,31 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a chain double bond inside the label, the CH=CH of CH=CHCH3, is "cis or trans", 3, as a
     // written group's is: its atoms are placed by the layout, not drawn, so their coordinates must
     // not give it an E or Z it hasn't got. Not a C=O or =CH2 end, nor a ring's, which have none.)
-    // (heavy neighbours of each atom: the structure's bonds count for the first)
-    const deg = g.atoms.map((_, k) => (k === 0 ? own : 0));
-    for (const gb of g.bonds) { deg[gb.a]++; deg[gb.b]++; }
-    const ends = (k: number) => deg[k] >= 2 && (g!.atoms[k].hCount ?? 0) <= 1;
+    // (heavy neighbours of each atom: each of the structure's bonds on the atom it meets, endOf)
+    const deg = g.atoms.map(() => 0);
+    for (const bid of doc.adj.get(id) ?? []) {
+      const xb = doc.bonds.get(bid)!;
+      if (!inSet.has(xb.a1 === id ? xb.a2 : xb.a1)) continue;
+      const k = endOf(id, xb) - base;
+      deg[k >= 0 && k < g.atoms.length ? k : 0]++;
+    }
+    const doubles = g.atoms.map(() => 0);
+    for (const gb of g.bonds) { deg[gb.a]++; deg[gb.b]++; if (gb.order === 2) { doubles[gb.a]++; doubles[gb.b]++; } }
+    // (a C=C, C=N or N=N with something besides hydrogen on each end; not cumulated, N=C=O or N3)
+    const ends = (k: number) => deg[k] >= 2 && (g!.atoms[k].hCount ?? 0) <= 1 && doubles[k] === 1 && (g!.atoms[k].z === 6 || g!.atoms[k].z === 7);
+    // (a ring only where the group has one: fewer bonds than atoms is a tree)
+    const adjG = g.atoms.map(() => [] as number[]);
+    g.bonds.forEach((gb, i) => { adjG[gb.a].push(i); adjG[gb.b].push(i); });
     const inRing = (gb: { a: number; b: number }) => {
+      if (g!.bonds.length < g!.atoms.length) return false;
       const seen = new Set([gb.a]), todo = [gb.a];
       while (todo.length) {
         const x = todo.pop()!;
-        for (const o of g!.bonds) {
+        for (const i of adjG[x]) {
+          const o = g!.bonds[i];
           if (o === gb) continue;
-          const y = o.a === x ? o.b : o.b === x ? o.a : -1;
-          if (y >= 0 && !seen.has(y)) { if (y === gb.b) return true; seen.add(y); todo.push(y); }
+          const y = o.a === x ? o.b : o.a;
+          if (!seen.has(y)) { if (y === gb.b) return true; seen.add(y); todo.push(y); }
         }
       }
       return false;
