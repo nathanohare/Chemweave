@@ -2030,6 +2030,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   // (PivotTables and data tables made or changed in Excel: their ids too, once every saved one is known)
   const foreignPivots: PivotTable[] = [];
   const foreignDataTables: DataTable[] = [];
+  // (and, as for tables, a PivotTable or data table id our copy gives once only: a second saved
+  // with an id already taken, on another sheet say, keeps what our copy says of it with a new id)
+  const ourPivotIds = new Set<number>(), ourDataTableIds = new Set<number>();
   const foreignCharts: Chart[] = [];
   /** Cells added or changed in Excel on dashboards' stand-ins, by dashboard. */
   const excelCells: { after: Sheet; cells: [number, Cell][]; changed: number }[] = [];
@@ -2422,7 +2425,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (!mine) { foreignDataTables.push(t); return t; }
           // (Excel's copy says all a data table is, its input cells too, which can be changed
           // there: kept with our id, which charts point at)
+          if (ourDataTableIds.has(mine.id)) { foreignDataTables.push(t); return t; }
           seenDataTableId(mine.id);
+          ourDataTableIds.add(mine.id);
           return { ...t, id: mine.id };
         }));
       }
@@ -2435,7 +2440,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const got = td ? readPivot(td, cacheDoc, s.name) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const mine = ms?.pivots?.find((p) => p.name === got.name);
-        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc))) { seenPivotId(mine.id); pivots.push({ ...mine, last: mine.last ?? got.last }); } else { pivots.push(got); foreignPivots.push(got); }
+        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc))) {
+          const kept = { ...mine, last: mine.last ?? got.last };
+          if (ourPivotIds.has(mine.id)) foreignPivots.push(kept);
+          else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }
+          pivots.push(kept);
+        } else { pivots.push(got); foreignPivots.push(got); }
       }
       if (pivots.length) s.setPivots(pivots);
 
