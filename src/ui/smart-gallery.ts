@@ -135,7 +135,8 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
     const studioTip = some
       ? `The ${o.selected} selected structures become the scheme's species in reading order, or stand in for the first stations of a catalytic cycle.`
       : 'Start from a blank topology, wrap a scheme already drawn on the page, or customize a ready-made catalytic cycle before inserting it.';
-    titleWrap.append(title, infoIcon(studioTip, 'sg-info'));
+    const topologyTip = SMART_LAYOUTS.map((l) => `${l.id === 'cycle' ? 'Catalytic Cycle' : l.name}: ${LAYOUT_DESC[l.id]}.`).join(' ');
+    titleWrap.append(title, infoIcon(`${studioTip} ${topologyTip}`, 'sg-info'));
 
     const tabBar = document.createElement('div');
     tabBar.className = 'sg-tabs';
@@ -223,10 +224,7 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
       const name = document.createElement('span');
       name.className = 'sg-tile-name';
       name.textContent = l.id === 'cycle' ? 'Catalytic Cycle' : l.name;
-      const desc = document.createElement('span');
-      desc.className = 'sg-tile-desc';
-      desc.textContent = LAYOUT_DESC[l.id];
-      b.append(name, desc);
+      b.append(name);
       b.addEventListener('click', () => done({ layout: l.id }));
       tiles.append(b);
     }

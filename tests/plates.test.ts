@@ -48,6 +48,23 @@ describe('TLC plates and gels', () => {
     expect(doc.shapes.size).toBeLessThan(before);
   });
 
+  it('keeps the default TLC spot values above their spots and inside their lanes', () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const d = newPlate('tlc', doc.style.bondLength);
+    let id = 0;
+    doc.edit('TLC', () => { id = putPlate(doc, POINTS, d, { x: 0, y: 0 }); });
+    const frame = doc.shapes.get(id)!.frame!;
+    const spots = frame.shapes.map((s) => doc.shapes.get(s)!).filter((s) => s.kind === 'oval');
+    const values = frame.captions.map((c) => doc.captions.get(c)!).filter((c) => c.runs.map((r) => r.text).join('').match(/^0\.\d\d$/));
+    expect(values).toHaveLength(spots.length);
+    values.forEach((value, i) => {
+      const box = POINTS.captionBox(value), spot = spots[i];
+      expect((box.x1 + box.x2) / 2).toBeCloseTo((spot.x1 + spot.x2) / 2);
+      expect(box.y2).toBeLessThan(spot.y1);
+    });
+  });
+
   it('draws a gel with its marker sizes', () => {
     const doc = new Doc();
     doc.style = { ...ACS_1996 };

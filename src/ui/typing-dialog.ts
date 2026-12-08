@@ -1,5 +1,5 @@
 // Settings ▸ Typing and Proofing: granular spelling and chemistry formatting checks (each rule
-// shown with a visual Before → After example and an independent checkbox), auto-formatting as
+// has an independent checkbox and an example in its info tip), auto-formatting as
 // words finish, text-tool behavior, symbol replacements, and the personal dictionary.
 
 import { askChoice } from './ask';
@@ -112,6 +112,20 @@ export class TypingDialog {
         <span class="muted small">Saved in <code class="ty-where"></code></span>
         <span class="hk-buttons"><button type="button" data-act="close" class="primary">Close</button></span>
       </div>`;
+    // Info tips contain text, so preserve the examples' subscript and superscript notation
+    // as Unicode before moving them into the corresponding label's tip.
+    const sub: Record<string, string> = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉' };
+    const sup: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '−': '⁻' };
+    for (const example of d.querySelectorAll<HTMLElement>('.ty-ex')) {
+      for (const part of example.querySelectorAll('sub, sup')) {
+        const digits = part.tagName === 'SUB' ? sub : sup;
+        part.textContent = [...(part.textContent ?? '')].map((c) => digits[c] ?? c).join('');
+      }
+      const label = example.previousElementSibling as HTMLElement;
+      const text = `Example: ${example.textContent?.trim() ?? ''}`;
+      label.dataset.info = [label.dataset.info, text].filter(Boolean).join(' ');
+      example.remove();
+    }
     infoFromAttrs(d);
     this.rows = d.querySelector('tbody')!;
     this.words = d.querySelector('.ty-words')!;

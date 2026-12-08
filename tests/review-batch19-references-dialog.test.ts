@@ -45,6 +45,29 @@ function open(holders: RefHolder[], extra: Partial<ConstructorParameters<typeof 
   return { w, d, rows };
 }
 
+describe('reference actions', () => {
+  it('enables selection actions only while a reference is selected', () => {
+    const h = holder('1', 'A.docx', [ref('a', 'One')]);
+    const { d, rows, w } = open([h]);
+    const button = (label: string) => [...d.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label)!;
+    expect(button('Edit…').disabled).toBe(true);
+    expect(button('Delete…').disabled).toBe(true);
+    rows()[0].click();
+    expect(button('Edit…').disabled).toBe(false);
+    expect(button('Delete…').disabled).toBe(false);
+    h.list = [];
+    w.fill();
+    expect(button('Edit…').disabled).toBe(true);
+    expect(button('Delete…').disabled).toBe(true);
+    expect(d.querySelector('tbody')!.textContent).toContain('No references.');
+  });
+  it('keeps canvas guidance in the title information tip', () => {
+    const { d } = open([holder('1', 'Library', [])], { current: () => null, currentKind: () => 'Canvas' });
+    expect(d.querySelector<HTMLElement>('.refs-head .info-icon')!.dataset.tip).toContain('Canvas keeps no reference list');
+    expect(d.querySelector('.refs-hint')).toBeNull();
+  });
+});
+
 describe('F173 and F776: picking rows does not make the list again', () => {
   it('marks the rows in place, with no recount of uses', () => {
     const counts = { uses: 0 };

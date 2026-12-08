@@ -311,8 +311,8 @@ export function drawPlate(doc: Doc, m: Measure, d: PlateData, at: Vec): PlatePar
           shape({ kind: 'oval', x1: cx - rx, y1: top, x2: cx + rx, y2: bottom, filled: true, fillColor: mix(look.plate, ink, s.strength), color: mix(look.plate, ink, s.strength), lineWidth: 0 });
         }
         if (d.rf) {
-          // (beside the spot, in its lane: lanes are wide enough for "0.45" at 80 % size)
-          caption(rfText(s.at), { x: cx + rx + gap * 0.4, y: yOf(s.at) }, 'right', { runs: [{ text: rfText(s.at), ...small }] });
+          // Center the value over its spot so it does not run into the next lane.
+          caption(rfText(s.at), { x: cx, y: top - gap * 0.4 }, 'above', { runs: [{ text: rfText(s.at), ...small }] });
         }
       }
     });
