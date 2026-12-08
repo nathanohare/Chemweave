@@ -4,7 +4,7 @@
 // bars, star icons, our own table colours) is also kept in this program's part of the file.
 
 import { xml, hex6, kid, kids } from './ooxml';
-import { mainXml, keptWithDxfs, withDxfs } from './xlsx-view';
+import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
 import { newCondFormat } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
@@ -30,11 +30,33 @@ const cfvo = (v: CfValue | undefined, fallback: 'min' | 'max'): string => {
 const formulaValue = (v: number | string): string => (typeof v === 'number' ? String(v) : `"${String(v).replace(/"/g, '""')}"`);
 const quoteText = (t: string) => `"${t.replace(/"/g, '""')}"`;
 
+/** The worksheet extension holding Excel 2010's own copies of conditional formatting rules ([MS-XLSX], the x14 conditionalFormattings extension). */
+const CF_EXT = '{78C0D931-6437-407d-A8EE-F0AAD7539E65}';
+/** The rule extension naming a rule's Excel 2010 copy by its id ([MS-XLSX], the x14:id extension). */
+const CF_ID_EXT = '{B025F937-C7B1-47D3-B67F-A62EFF666E3E}';
+
+/** A data bar's limit as Excel 2010's copy of the rule gives it (x14:cfvo, [MS-XLSX]): Automatic where none is set. */
+const x14Cfvo = (v: CfValue | undefined, auto: 'autoMin' | 'autoMax'): string => {
+  const t = !v || v.type === 'auto' ? auto : v.type;
+  return t === 'min' || t === 'max' || t === auto ? `<x14:cfvo type="${t}"/>` : `<x14:cfvo type="${t}"><xm:f>${v?.value ?? 0}</xm:f></x14:cfvo>`;
+};
+
+/**
+ * The worksheet's extension (an ext of its extLst) with the rules' Excel 2010 copies that
+ * condFormatsXml put in `x14` ('' for none): a data bar's Solid Fill can be said only there.
+ */
+export function condFormatsExt(x14: readonly string[]): string {
+  return x14.length ? `<ext uri="${CF_EXT}" xmlns:x14="${X14_NS}"><x14:conditionalFormattings>${x14.join('')}</x14:conditionalFormattings></ext>` : '';
+}
+
 /**
  * The conditionalFormatting elements of a sheet. `dxf` gives a look's number in the styles part;
- * `fn` spells a formula rule's formula (without its =) as Excel saves it (_xlfn., _xlpm.).
+ * `fn` spells a formula rule's formula (without its =) as Excel saves it (_xlfn., _xlpm.). A data
+ * bar with Solid Fill is also given to Excel as Excel 2010 and later save it ([MS-XLSX] 2.6.21
+ * x14:dataBar gradient="0"), named by an id from the rule's own extLst; those copies go in `x14`,
+ * for the worksheet's extLst (condFormatsExt).
  */
-export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, fn: (f: string) => string = (f) => f): string {
+export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, fn: (f: string) => string = (f) => f, x14: string[] = []): string {
   let priority = 0;
   return rules.map((cf) => {
     if (!cf.ranges.length) return '';
@@ -52,9 +74,18 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
       case 'scale':
         rule = `<cfRule type="colorScale" priority="${priority}"><colorScale>${r.stops.map((s, i) => cfvo(s.at, i === 0 ? 'min' : 'max')).join('')}${r.stops.map((s) => `<color rgb="FF${hex6(s.color)}"/>`).join('')}</colorScale></cfRule>`;
         break;
-      case 'bar':
-        rule = `<cfRule type="dataBar" priority="${priority}"><dataBar${r.barOnly ? ' showValue="0"' : ''}>${cfvo(r.min, 'min')}${cfvo(r.max, 'max')}<color rgb="FF${hex6(r.color)}"/></dataBar></cfRule>`;
+      case 'bar': {
+        // (an id of the rule's own in the sheet, as a GUID)
+        const id = `{6C1B0D5E-0000-4000-8000-${priority.toString(16).toUpperCase().padStart(12, '0')}}`;
+        const solid = r.gradient === false;
+        if (solid) {
+          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="dataBar" id="${id}"><x14:dataBar gradient="0">${x14Cfvo(r.min, 'autoMin')}${x14Cfvo(r.max, 'autoMax')}` +
+            `<x14:negativeFillColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule><xm:sqref>${sqref}</xm:sqref></x14:conditionalFormatting>`);
+        }
+        const ext = solid ? `<extLst><ext uri="${CF_ID_EXT}" xmlns:x14="${X14_NS}"><x14:id>${id}</x14:id></ext></extLst>` : '';
+        rule = `<cfRule type="dataBar" priority="${priority}"><dataBar${r.barOnly ? ' showValue="0"' : ''}>${cfvo(r.min, 'min')}${cfvo(r.max, 'max')}<color rgb="FF${hex6(r.color)}"/></dataBar>${ext}</cfRule>`;
         break;
+      }
       case 'icons': {
         const [a, b] = r.limits ?? [{ type: 'percent', value: 33 }, { type: 'percent', value: 67 }];
         rule = `<cfRule type="iconSet" priority="${priority}"><iconSet iconSet="${ICON_NAMES[r.set]}"${r.reverse ? ' reverse="1"' : ''}${r.iconOnly ? ' showValue="0"' : ''}>` +
@@ -207,7 +238,9 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
   for (const ext of kids(kid(ws, 'extLst'), 'ext')) {
     for (const cfs of kids(ext, 'conditionalFormattings')) for (const x of kids(cfs, 'conditionalFormatting')) for (const r of kids(x, 'cfRule')) {
       const id = r.getAttribute('id');
-      if (id && r.getAttribute('type') === 'dataBar' && kid(r, 'dataBar')?.getAttribute('gradient') === '0') solidBars.add(id.toUpperCase());
+      // (an xsd:boolean: "0" or "false")
+      const g = kid(r, 'dataBar')?.getAttribute('gradient');
+      if (id && r.getAttribute('type') === 'dataBar' && (g === '0' || g === 'false')) solidBars.add(id.toUpperCase());
     }
   }
   const x14Id = (c: Element): string | undefined => {
@@ -360,8 +393,10 @@ function ruleKey(cf: CondFormat): string {
 function asWritten(rules: CondFormat[]): CondFormat[] {
   const looks: CfLook[] = [];
   // (formulas spelled as the writer spells them: @ left out, as Excel works these out anyway)
-  const body = condFormatsXml(rules, (l) => looks.push(l) - 1, (f) => fileFormula(f, false));
-  const doc = new DOMParser().parseFromString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${body}</worksheet>`, 'application/xml');
+  const x14: string[] = [];
+  const body = condFormatsXml(rules, (l) => looks.push(l) - 1, (f) => fileFormula(f, false), x14);
+  const ext = condFormatsExt(x14);
+  const doc = new DOMParser().parseFromString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${body}${ext ? `<extLst>${ext}</extLst>` : ''}</worksheet>`, 'application/xml');
   const colour = (el: Element | null) => { const rgb = el?.getAttribute('rgb'); return rgb && /^[0-9a-f]{6,8}$/i.test(rgb) ? '#' + rgb.slice(-6).toLowerCase() : undefined; };
   return readCondFormats(doc.documentElement, looks, colour).rules;
 }

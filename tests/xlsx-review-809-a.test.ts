@@ -11,6 +11,8 @@ import { chartFromRange } from '../src/sheet/chart';
 import { makeStructure } from '../src/sheet/workbook';
 import { readSdf } from '../src/io/sheet-files';
 import { newTable } from '../src/sheet/table-styles';
+import { newCondFormat } from '../src/sheet/conditional';
+import { makeSparklines, type SparklineGroup } from '../src/sheet/sparklines';
 
 const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 type Files = Record<string, Uint8Array>;
@@ -119,5 +121,47 @@ describe('a substructure filter given to Excel as a mark', () => {
   it('comes back whole when nothing was changed in Excel', async () => {
     const back = (await reopen(await saved(book(true)))).book.sheet;
     expect(back.filter?.conditions[0]?.kind).toBe('substructure');
+  });
+});
+
+describe('a data bar with Solid Fill', () => {
+  const book = (sparks: boolean) => {
+    const wb = squares();
+    wb.edit('cf', () => {
+      wb.sheet.setCondFormats([newCondFormat([{ r1: 1, c1: 1, r2: 4, c2: 1 }], { kind: 'bar', color: '#638ec6', gradient: false, min: { type: 'num', value: 2 } })]);
+      if (sparks) wb.sheet.setSparklines([makeSparklines('line', { r1: 1, c1: 0, r2: 1, c2: 1 }, { r1: 1, c1: 2, r2: 1, c2: 2 }) as SparklineGroup]);
+    });
+    return wb;
+  };
+  it('is given to Excel as Excel saves one ([MS-XLSX] x14:dataBar gradient="0"), and Excel\'s copy reads back solid', async () => {
+    const f = await saved(book(false));
+    const ws = text(f, 'xl/worksheets/sheet1.xml');
+    const id = /<x14:id>([^<]+)<\/x14:id>/.exec(ws)?.[1];
+    expect(id).toBeTruthy();
+    expect(ws).toContain(`<x14:cfRule type="dataBar" id="${id}"><x14:dataBar gradient="0"><x14:cfvo type="num"><xm:f>2</xm:f></x14:cfvo><x14:cfvo type="autoMax"/>`);
+    expect(ws).toContain('<xm:sqref>B2:B5</xm:sqref>');
+    // (as Excel's file says it: this program's own copy gone)
+    delete f['customXml/item1.xml'];
+    expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'bar', gradient: false });
+  });
+  it('comes back from this program\'s copy, and a gradient bar stays one', async () => {
+    expect((await reopen(await saved(book(false)))).book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'bar', gradient: false, min: { type: 'num', value: 2 } });
+    const wb = squares();
+    wb.edit('cf', () => wb.sheet.setCondFormats([newCondFormat([{ r1: 1, c1: 1, r2: 4, c2: 1 }], { kind: 'bar', color: '#638ec6' })]));
+    const f = await saved(wb);
+    expect(text(f, 'xl/worksheets/sheet1.xml')).not.toContain('x14:dataBar');
+    expect((await reopen(f)).book.sheets[0].condFormats[0].rule).not.toMatchObject({ gradient: false });
+  });
+  it('goes in the sheet\'s extLst before its sparklines, as Excel writes them', async () => {
+    const ws = text(await saved(book(true)), 'xl/worksheets/sheet1.xml');
+    expect(ws.match(/<extLst>/g)?.length).toBe(2);
+    expect(ws.indexOf('x14:conditionalFormattings')).toBeLessThan(ws.indexOf('x14:sparklineGroups'));
+    expect(ws.indexOf('x14:conditionalFormattings')).toBeGreaterThan(ws.indexOf('</conditionalFormatting>'));
+  });
+  it('reads gradient="false" as solid as well as gradient="0"', async () => {
+    const f = await saved(book(false));
+    delete f['customXml/item1.xml'];
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace('gradient="0"', 'gradient="false"'));
+    expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ gradient: false });
   });
 });

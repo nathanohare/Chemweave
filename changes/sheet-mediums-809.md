@@ -13,7 +13,7 @@ Fixed: Spreadsheet: a workbook saved with two data tables or two PivotTables sha
 Fixed: Spreadsheet and Chart Pane: text pasted from another program is split into cells at tabs only, as Excel does, so a column copied from Excel with commas in its cells ("Run 1, repeat") stays one column. Use Text to Columns to split text at commas.
 Fixed: Chart Pane: a change goes onto the page a moment later even while a cell is being typed in, and an Undo made on the page meanwhile is taken in rather than undone again by the pane.
 Fixed: Spreadsheet: a substructure filter saved to Excel shows there as a filter on its column, so clearing it in Excel clears it here too, even when it hid no rows, and rows shown again by hand in Excel no longer count as the filter being cleared.
-Fixed: Spreadsheet: a data bar set to Solid Fill in Excel opens as a solid bar instead of a gradient one.
+Fixed: Spreadsheet: a data bar set to Solid Fill in Excel opens as a solid bar instead of a gradient one, and one set to Solid Fill here shows as solid in Excel.
 Fixed: Spreadsheet: a chart's title made bold, italic or another size in Excel, and its axis titles changed or deleted there, are kept when the file opens here again.
 Fixed: Canvas: when the chemistry engine has failed for good, commands that need it (Import Structures, Paste, the Analysis panel's commands and others) say why it failed and what to do, instead of that it is still loading.
 Fixed: Canvas: a structure with a wildcard atom (*) gets no exact mass, molecular weight, m/z or elemental analysis in the Analysis panel or in descriptors attached under it, as the spreadsheet's FORMULA, MW and ISOMZ already refuse it: a * stands for any atom, so there is no one mass.
