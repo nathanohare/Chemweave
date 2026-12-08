@@ -362,7 +362,7 @@ function tokenPieces(t: Token, supDigits?: boolean, marks?: LabelMarks): Piece[]
   const rUp = up || (!!t.rNum && supDigits !== false && rNumberPrefs.superscriptR);
   const p: Piece[] = m ? [{ text: m[1], at }, { text: m[2], sub: !rUp, sup: rUp, at: at === undefined ? undefined : at + m[1].length }] : [{ text: t.text, at }];
   if (t.count > 1 || t.explicit) p.push({ text: String(t.count), sub: !up, sup: up, at: t.countAt });
-  if (t.charge) p.push({ text: t.charge.replace('-', '−'), sup: true, at: t.chargeAt });
+  if (t.charge) p.push({ text: t.charge.replace(/-/g, '−'), sup: true, at: t.chargeAt });
   return marks ? markPieces(p, marks) : p;
 }
 
@@ -820,7 +820,8 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
     const lastTok = tail[tail.length - 1];
     let endCharge: Piece[] = [];
     let units = bracketUnits(tail) ?? tail.map((t) => [t]);
-    if (lastTok?.charge && lastTok.kind !== 'other') {
+    // (a charge on the closing bracket of a group, (HO)3B−, moves to the end too, as one on an atom does)
+    if (lastTok?.charge && (lastTok.kind !== 'other' || /^[)\]]$/.test(lastTok.text))) {
       const bare = { ...lastTok, charge: '' };
       const full = tokenPieces(lastTok, sd, mk);
       endCharge = lastTok.chargeAt !== undefined ? full.filter((p) => p.at !== undefined && p.at >= lastTok.chargeAt!) : full.slice(tokenPieces(bare, sd, mk).length);
@@ -1814,6 +1815,8 @@ const itemText = (it: Item): string => isBond(it) ? (it.bond === 2 ? '=' : '#') 
  */
 function reversedItems(items: Item[], ext: number): Item[] | null {
   if (items.some(isBond)) return null;
+  const hFirst = hydrogensFirst(items, ext);
+  if (hFirst) return hFirst;
   // (a group in what is read backwards is joined by the end written next to the atom)
   const flip = (its: Item[]): Item[] => its.map((it) => ('group' in it && !it.hang ? { ...it, rev: true } : it));
   const mirror = (): Item[][] | null => {
@@ -1923,6 +1926,27 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     if (fwd.finish() && fwd.overValent().some((o) => o.atom === 0)) return rev;
   }
   return null;
+}
+
+/**
+ * A formula written with the hydrogens before the element that holds them, the element with a count
+ * (H5C2, H7C3, H5C6, H5C6O, H5C6CH2 on a structure; H6C2, H4N2 on their own): the items with those two
+ * swapped, read as C2H5 (ethyl), C3H7 (propyl), C6H5 (phenyl), C6H5O (phenoxy), C6H5CH2 (benzyl),
+ * C2H6 (ethane) and N2H4 (hydrazine) are, and on a structure from the end that joins it. Only when
+ * read as written the hydrogens would all go on the first atom, over its valence, and swapped they
+ * don't; else null (H3C2 reads as written).
+ */
+function hydrogensFirst(items: Item[], ext: number): Item[] | null {
+  const el = items[1];
+  if (items.length < 2 || !isH(items[0]) || items.some(isBond) || !el || !('tok' in el) || el.tok.kind !== 'el' || isH(el) || el.tok.count < 2) return null;
+  const over = (its: Item[]) => { const b = new LabelBuilder(ext); b.seq(its); return !b.finish() || b.overValent().length > 0; };
+  if (!over(items)) return null;
+  // (read again from its text, so C6H5 is the phenyl group it is when typed that way; it starts with
+  // the element now, so reversedItems doesn't come back here)
+  const swapped = groupItems(formulaGroups(tokenize([items[1], items[0], ...items.slice(2)].map(itemText).join(''))));
+  if (!swapped || (swapped[0] && isH(swapped[0]))) return null;
+  const read = (ext > 0 ? reversedItems(swapped, ext) : null) ?? swapped;
+  return over(read) ? null : read;
 }
 
 /**
@@ -2075,7 +2099,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): { g: M
       const t = rev.map(itemText).join('');
       if (NICKNAMES[t]) nick = t;
       else items = rev;
-    } else if (items && ext === 0) items = leadingGroupsFirst(items) ?? items;
+    } else if (items && ext === 0) items = hydrogensFirst(items, 0) ?? leadingGroupsFirst(items) ?? items;
   }
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];

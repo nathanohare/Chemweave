@@ -7,6 +7,7 @@
 import type { Contents } from '../model';
 import type { ChemistryInputError } from '../chem/client';
 import { CellError, ChemistryEngineError, ERR } from './values';
+import { engineDownText } from '../chem/engine-down';
 import type { MolProps } from './properties';
 import type { HammettResult } from '../chem/hammett-match';
 import type { ChemHost, Structure } from './workbook';
@@ -26,6 +27,9 @@ type Answer = MolProps | CellError;
 
 /** How long building inputs may hold the window before letting it paint and take input, in ms. */
 const SLICE_MS = 40;
+/** How soon settled() first looks whether a loading engine has come up or failed, in ms (then less often, to ENGINE_LOOK_MAX_MS). */
+const ENGINE_LOOK_MS = 100;
+const ENGINE_LOOK_MAX_MS = 1000;
 /**
  * Answers kept at most (the least recently used go first; they're worked out again if needed).
  * An answer read since the last answers arrived is never dropped, however many there are: the
@@ -121,7 +125,8 @@ export class SheetChem implements ChemHost {
     const key = `${ref}\n${id}`;
     const got = this.got(this.hammetts, key);
     if (got) return got;
-    if (!this.engine.hammett) return ERR.na('Hammett constants need the chemistry engine');
+    // (an engine that failed says why, as commands that need it do)
+    if (!this.engine.hammett) return ERR.na(this.failure() ? engineDownText(this.engine) : 'Hammett constants need the chemistry engine');
     let want = this.wantHammett.get(ref);
     if (!want) { want = new Map(); this.wantHammett.set(ref, want); }
     if (!want.has(id)) {
@@ -141,10 +146,53 @@ export class SheetChem implements ChemHost {
     return qid ? this.matchErrors.get(qid) : undefined;
   }
 
-  /** Waits until every question asked so far has its answer (an error, once the engine has failed for good). */
+  /**
+   * Waits until every question asked so far has its answer (an error, once the engine has failed for
+   * good). While the engine is loading it waits for it, and looks at the engine itself now and then,
+   * so an engine that comes up, or fails, without flush() being called (a stand-in) is seen too.
+   */
   settled(): Promise<void> {
-    if (!this.busy) return Promise.resolve();
-    return new Promise((resolve) => this.waiters.push(resolve));
+    if (!this.busy || this.disposed) return Promise.resolve();
+    const p = new Promise<void>((resolve) => this.waiters.push(resolve));
+    this.watchEngine();
+    return p;
+  }
+
+  /** The next look at the engine for settled() (see watchEngine), or null when none is due. */
+  private watchTimer: ReturnType<typeof setTimeout> | null = null;
+  /** How long until that look: from ENGINE_LOOK_MS, twice as long each time nothing changed, to ENGINE_LOOK_MAX_MS. */
+  private watchDelay = ENGINE_LOOK_MS;
+  private disposed = false;
+
+  /**
+   * While someone waits in settled(): sends the questions held back for a loading engine once it
+   * comes up or fails. It looks for as long as someone waits, less often as time goes on, and stops
+   * when no one waits (or on dispose); it starts again when questions are held back again, by an
+   * engine restarted after a flush say.
+   */
+  private watchEngine(): void {
+    if (this.watchTimer || this.disposed || !this.waiters.length) return;
+    this.watchTimer = setTimeout(this.look, this.watchDelay);
+  }
+
+  private look = (): void => {
+    this.watchTimer = null;
+    if (this.disposed || !this.waiters.length || !this.busy) { this.watchDelay = ENGINE_LOOK_MS; return; }
+    // (questions held back while the engine loaded: it is up, or has failed for good, so they go now)
+    const held = !this.scheduled && this.inFlight === 0;
+    if (held && (this.engine.ready || this.engine.error)) { this.watchDelay = ENGINE_LOOK_MS; this.flush(); }
+    else this.watchDelay = Math.min(this.watchDelay * 2, ENGINE_LOOK_MAX_MS);
+    this.watchEngine();
+  };
+
+  /** Stop looking at the engine, and let anyone waiting in settled() go (nothing more is answered). */
+  dispose(): void {
+    this.disposed = true;
+    if (this.watchTimer) clearTimeout(this.watchTimer);
+    this.watchTimer = null;
+    const w = this.waiters;
+    this.waiters = [];
+    for (const f of w) f();
   }
 
   /** Why the chemistry engine cannot answer (it failed to load, or stopped for good), or undefined while it works or is still loading. */
@@ -159,8 +207,9 @@ export class SheetChem implements ChemHost {
   /** Send what's waiting (call when the engine has just become ready). */
   flush(): void {
     this.scheduled = false;
-    // (an engine that has failed for good answers every question with its error, so nothing waits for ever)
-    if (!this.engine.ready && !this.engine.error) return;
+    // (an engine that has failed for good answers every question with its error, so nothing waits for
+    // ever; one still loading holds them, and settled() looks at it until it is up or has failed)
+    if (!this.engine.ready && !this.engine.error) { this.watchEngine(); return; }
     if (!this.engine.ready) this.answeredFailure = true;
     else if (this.answeredFailure) {
       // the engine came up after answering with its failure (a load error, then ready): those answers are asked again

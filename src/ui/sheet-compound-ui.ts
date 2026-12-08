@@ -6,6 +6,7 @@
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
+import { hasWildcard } from '../chem/formula';
 import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
 import { isError } from '../sheet/values';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
@@ -29,6 +30,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 
 export class SheetCompounds {
   private busy = false;
+  /** Structures with a wildcard atom (*) the last `targets` left out. */
+  private wildcards = 0;
 
   constructor(private host: CompoundUiHost) {}
 
@@ -58,8 +61,11 @@ export class SheetCompounds {
   /** The cells picked that can be looked up: text, or a drawn structure (by its SMILES). */
   private targets(onlyCards: boolean): { r: number; c: number; q: { name: string } | { smiles: string } | { cid: number }; shown: string; was: unknown; sid?: number }[] {
     const v = this.view, s = v.sheet!;
-    const R = s.clip(v.sel.range) ?? v.sel.range;
     const out: ReturnType<SheetCompounds['targets']> = [];
+    this.wildcards = 0;
+    // (a selection running past the cells in use as far as its last filled cell; nothing on a blank sheet)
+    const R = s.chartableIn(v.sel.range);
+    if (!R) return out;
     for (const k of this.cellsIn({ ...R, r2: Math.min(R.r2, s.lastRow), c2: Math.min(R.c2, s.lastCol) })) {
       const r = rowOf(k), c = colOf(k);
       const cell = s.cell(r, c);
@@ -70,7 +76,10 @@ export class SheetCompounds {
       }
       if (cell?.structure) {
         const m = s.wb.chem?.structure(cell.structure);
-        if (m && !isError(m)) out.push({ r, c, q: { smiles: m.smiles }, shown: s.shownText(r, c) || m.formula, was: undefined, sid: cell.structure.id });
+        // (a wildcard atom, *, stands for any atom: such a structure is more than one compound, and
+        // isn't sent to PubChem)
+        if (m && !isError(m) && hasWildcard(m)) this.wildcards++;
+        else if (m && !isError(m)) out.push({ r, c, q: { smiles: m.smiles }, shown: s.shownText(r, c) || m.formula, was: undefined, sid: cell.structure.id });
         continue;
       }
       const val = s.values.get(keyOf(r, c));
@@ -104,6 +113,8 @@ export class SheetCompounds {
     const s = this.view.sheet;
     if (!s || s.dashboard) return;
     const list = this.targets(onlyCards);
+    const wildNote = this.wildcards ? ` ${this.wildcards === 1 ? 'A structure with a wildcard atom (*) was' : `${this.wildcards} structures with a wildcard atom (*) were`} not looked up: a * stands for any atom, so it is not one compound.` : '';
+    if (!list.length && wildNote) { this.host.flash(wildNote.trim(), 8000); return; }
     if (!list.length) { this.host.flash(onlyCards ? 'Select cells holding compounds first.' : 'Select cells with names (Aspirin, DMAP, THF), CAS numbers or drawn structures first.', 6000); return; }
     this.busy = true;
     const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown; sid?: number }[] = [];
@@ -129,7 +140,7 @@ export class SheetCompounds {
       this.busy = false;
     }
     if (!found.length) {
-      this.host.flash(`PubChem found no match for ${missed.length === 1 ? missed[0] : `any of these: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`}.`, 8000);
+      this.host.flash(`PubChem found no match for ${missed.length === 1 ? missed[0] : `any of these: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`}.${wildNote}`, 8000);
       return;
     }
     // into the sheet looked up from, even when another tab or sheet shows by now
@@ -150,7 +161,7 @@ export class SheetCompounds {
     if (!wrote) return;
     if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.', 6000); return; }
     const header = missed.length === 1 && list[0].shown === missed[0];
-    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.`, missed.length && !header ? 9000 : 5000);
+    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}`, (missed.length && !header) || wildNote ? 9000 : 5000);
   }
 
   refreshCards(): Promise<void> {

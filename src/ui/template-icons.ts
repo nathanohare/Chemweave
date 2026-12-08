@@ -82,6 +82,12 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     order[i] += room === undefined ? toMetal[i] : Math.min(toMetal[i], room);
   });
 
+  // a variable attachment's group is bonded to the middle of its ring (where the drawing puts the
+  // attachment point): one bond more for its label, toward that middle
+  const middle = (ring: number[]) => ({ x: ring.reduce((s, i) => s + t.atoms[i][0], 0) / ring.length, y: ring.reduce((s, i) => s + t.atoms[i][1], 0) / ring.length });
+  const toMiddle: { x: number; y: number }[][] = t.atoms.map(() => []);
+  for (const [from, , ring] of t.variable ?? []) { toMiddle[from].push(middle(ring)); order[from] += 1; }
+
   // Labels in bond-length units, relative to their atom.
   const stub = new Set(t.stubs ?? []);
   const layouts: (LabelLayout | null)[] = t.atoms.map(([x, y, el, charge, text, more], i) => {
@@ -89,10 +95,10 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     const z = elementNumber(el) ?? 6;
     // (its own mass number and radical, as placing the template gives the atom: a ¹³C, a CH radical)
     const iso = typeof more?.iso === 'number' && more.iso > 0 ? more.iso : 0;
-    const spec = labelSpec(z, text ?? null, charge ?? 0, iso, order[i] + radOf(i), nbrs[i].length);
+    const spec = labelSpec(z, text ?? null, charge ?? 0, iso, order[i] + radOf(i), nbrs[i].length + toMiddle[i].length);
     if (!spec) return null;
-    const dirs = nbrs[i].map((j) => {
-      const dx = t.atoms[j][0] - x, dy = t.atoms[j][1] - y, d = Math.hypot(dx, dy) || 1;
+    const dirs = [...nbrs[i].map((j) => ({ x: t.atoms[j][0], y: t.atoms[j][1] })), ...toMiddle[i]].map((o) => {
+      const dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy) || 1;
       return { x: dx / d, y: dy / d };
     });
     return layoutLabel(spec, dirs, FONT, (s, sz) => arialWidth(s, sz));
@@ -251,6 +257,13 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     let u = 0;
     for (const r of clear[m]) u = Math.max(u, exitParam(p, c, r));
     line({ x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, c, 1, disp === 'dash');
+  }
+  // variable attachments: from the group (clear of its label) to the middle of its ring
+  for (const [from, , ring, disp] of t.variable ?? []) {
+    const m = middle(ring), c = { x: m.x * k + ox, y: m.y * k + oy }, p = P(from);
+    let u = 0;
+    for (const r of clear[from]) u = Math.max(u, exitParam(p, c, r));
+    line({ x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, c, 1, disp === 'dash' || disp === 'hash');
   }
   // a Newman projection's circle and back bonds
   for (const [kind, ax, ay, bx, by] of t.shapes ?? []) {

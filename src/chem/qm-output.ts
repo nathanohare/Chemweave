@@ -110,7 +110,7 @@ const POST_SCF: { route: RegExp; name: string; key: string; re: RegExp }[] = [
   { route: /\b[ru]?o?mp2\b/i, name: 'MP2', key: 'EUMP2 =', re: line('EUMP2 =') },
   // a double hybrid's SCF energy leaves out its MP2-like part: "E2(B2PLYP) = … E(B2PLYP) = …"
   // (also with R, U or RO in front: RB2PLYP, UB2PLYP, ROB2PLYP)
-  { route: /\b(?:r|u|ro)?(b2plyp|mpw2plyp|b2gpplyp|dsdpbep86|pbe0dh|pbeqidh)/i, name: 'double hybrid', key: 'E2(', re: new RegExp(`E2\\([^)]*\\)\\s*=\\s*${NUM}\\s+E\\([^)]*\\)\\s*=\\s*${E}`) },
+  { route: /\b(?:r|u|ro)?(b2plyp|mpw2plyp|b2gpplyp|dsdpbep86|pbe0dh|pbeqidh)/i, name: 'double hybrid', key: 'E2(', re: new RegExp(`E2\\([^)\\n]*\\)\\s*=\\s*${NUM}\\s+E\\([^)\\n]*\\)\\s*=\\s*${E}`) },
 ];
 /**
  * Methods whose energy is not the SCF energy and which are not read here (CISD, Brueckner doubles,
@@ -119,7 +119,30 @@ const POST_SCF: { route: RegExp; name: string; key: string; re: RegExp }[] = [
  * (HF reference) energy off as the answer.
  */
 const OTHER_CORR = /\b(cisd|cid|bd|eom-?\w*|sac-ci|mp5|ccd|lccd|cepa\w*|dlpno\w*|lpno\w*|cbs-\w+|g[1-4]\w*|w1\w*|casmp2|caspt2|mrci)\b/i;
-const CORR_LINE = /E\(CORR\)=|E2\([^)]*\)\s*=|EUMP2 =|EUMP3=|UMP4\(|CCSD\(T\)=|QCISD\(T\)=|ONIOM: extrapolated/i;
+// (a method's name in E2(…) is short: looking no further than 40 characters for its ")" keeps a line of
+// thousands of "E2(" with none from taking time that grows with the square of its length)
+const CORR_LINE = /E\(CORR\)=|E2\([^)\n]{0,40}\)[ \t]*=|EUMP2 =|EUMP3=|UMP4\(|CCSD\(T\)=|QCISD\(T\)=|ONIOM: extrapolated/i;
+/** A double hybrid's energy record from its start: "E2(B2PLYP) = -0.33D+00 E(B2PLYP) = -0.23D+03" (the E2 name, the E name, the energy; its numbers as NUM). */
+const E2_RECORD = /^E2\(([^)\n]{1,40})\)[ \t]*=[ \t]*-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?[ \t]+E\(([^)\n]{1,40})\)[ \t]*=[ \t]*(-?(?:\d+\.\d+|\.\d+)(?:[DdEe][+-]?\d+)?)/;
+
+/**
+ * The last double hybrid energy record of a log, "E2(NAME) = … E(NAME) = …" at the start of a line
+ * (after spaces), with E2 of `want` (upper case, no R, U or RO in front) when given: the method's
+ * name in its E(…) and the energy as written, or null. The name in a title or the archive block,
+ * "compare E2(B2PLYP) with MP2", is no record. Each "E2(" is looked at once, from the end, so the
+ * time grows with the log's length, a line of thousands of them included.
+ */
+function lastE2Record(text: string, want?: string): { name: string; energy: string } | null {
+  for (let i = text.lastIndexOf('E2('); i >= 0; i = i > 0 ? text.lastIndexOf('E2(', i - 1) : -1) {
+    // (only spaces between it and the line's start: the spaces before one "E2(" are none of another's)
+    let j = i - 1;
+    while (j >= 0 && (text[j] === ' ' || text[j] === '\t')) j--;
+    if (j >= 0 && text[j] !== '\n' && text[j] !== '\r') continue;
+    const m = E2_RECORD.exec(text.slice(i, i + 200));
+    if (m && (!want || m[1].toUpperCase().replace(/^(?:RO|R|U)(?=[A-Z])/, '') === want)) return { name: m[2], energy: m[3] };
+  }
+  return null;
+}
 /**
  * Composite methods: "CBS-QB3 (0 K)=", "G4(0 K)=", and their own "Enthalpy=" and "Free Energy="
  * (the CBS-4M, CBS-Q, CBS-QB3 and CBS-APNO keywords: Gaussian 16 User's Reference, CBS Methods).
@@ -127,15 +150,11 @@ const CORR_LINE = /E\(CORR\)=|E2\([^)]*\)\s*=|EUMP2 =|EUMP3=|UMP4\(|CCSD\(T\)=|Q
 const COMPOSITE = /^((?:ro)?cbs-qb3|cbs-q|cbs-4m|cbs-4o|cbs-lq|cbs-apno|g4mp2|g4|g3mp2b3|g3mp2|g3b3|g3|g2mp2|g2|g1|w1u|w1bd|w1ro)(?=$|[=(/])/i;
 /**
  * Whether a log has the "E2(METHOD) =" line of a double hybrid named `method` (any R, U or RO in
- * front left off). Looks at each "E2(" in turn rather than copying the whole log to compare
+ * front left off); the name alone, in a title or a comment, is not that line. Looks at each "E2(" in turn rather than copying the whole log to compare
  * without case: logs run to tens of megabytes.
  */
 function hasE2Line(text: string, method: string): boolean {
-  const want = `${method.replace(/^(?:ro|r|u)(?=[a-z])/i, '').toUpperCase()})`;
-  for (let i = text.indexOf('E2('); i >= 0; i = text.indexOf('E2(', i + 3)) {
-    if (text.slice(i + 3, i + 3 + want.length).toUpperCase() === want) return true;
-  }
-  return false;
+  return lastE2Record(text, method.replace(/^(?:ro|r|u)(?=[a-z])/i, '').toUpperCase()) !== null;
 }
 // (a number too big for a double, -1.0E+309, would be read as -Infinity: no energy then)
 const fortran = (m: RegExpExecArray | null): number | null => {
@@ -383,8 +402,10 @@ function readGaussianJob(text: string, name: string): QmResult {
     const p = POST_SCF.find((x) => x.route.test(routeLine));
     excited = p ? null : excitedState(route) ?? excitedState(spaced);
     if (p) {
-      const e = fortran(lastAt(text, p.key, p.re));
-      if (e !== null) { scf = e; energyFrom = p.name === 'double hybrid' ? (/E\(([^)]*)\)\s*=/.exec(text.slice(text.lastIndexOf('E2(')))?.[1] ?? p.name) : p.name; }
+      // (a double hybrid's: its last energy record, not the last "E2(" anywhere, as in a title echoed in the archive block)
+      const e2 = p.name === 'double hybrid' ? lastE2Record(text) : null;
+      const e = p.name === 'double hybrid' ? (e2 ? Number(e2.energy.replace(/D/i, 'E')) : null) : fortran(lastAt(text, p.key, p.re));
+      if (e !== null) { scf = e; energyFrom = e2 ? e2.name : p.name; }
       else missing = p.name;
     } else if (excited === 'CIS(D)') {
       missing = excited;
