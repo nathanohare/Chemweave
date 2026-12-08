@@ -64,3 +64,32 @@ describe('Ring-fusion H', () => {
     expect(rowNames(panel(doc, [c4a]).body)).toContain('Ring-fusion H');
   });
 });
+
+describe('Order on a dative bond', () => {
+  const pick = (body: HTMLElement, name: string, value: string) => {
+    const s = [...body.querySelectorAll('.style-row')].find((r) => r.firstElementChild?.firstChild?.textContent === name)!.querySelector('select')!;
+    s.value = value;
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  it('makes it an ordinary bond of the order chosen, in one step of Undo', () => {
+    const doc = new Doc();
+    const { a, b, bond } = doc.edit('make', () => {
+      const a = doc.addAtom(0, 0, 6), b = doc.addAtom(30, 0, 6);
+      return { a: a.id, b: b.id, bond: doc.addBond(a.id, b.id, 1, 'dative').id };
+    });
+    const { body } = panel(doc, [], [bond]);
+    pick(body, 'Order', '2');
+    expect(doc.bonds.get(bond)).toMatchObject({ order: 2, display: 'solid' });
+    // now a C=C double bond: two hydrogens on each carbon, as ethene, C2H4 (Clayden, ch. 4)
+    expect(doc.valenceSum(a)).toBe(2);
+    expect(doc.valenceSum(b)).toBe(2);
+    doc.undo();
+    expect(doc.bonds.get(bond)).toMatchObject({ order: 1, display: 'dative' });
+  });
+  it('keeps the dashes of a partial bond as they are', () => {
+    const doc = new Doc();
+    const bond = doc.edit('make', () => doc.addBond(doc.addAtom(0, 0, 6).id, doc.addAtom(30, 0, 6).id, 1, 'dative').id);
+    pick(panel(doc, [], [bond]).body, 'Order', '0.5');
+    expect(doc.bonds.get(bond)).toMatchObject({ order: 0.5, display: 'dative' });
+  });
+});

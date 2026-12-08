@@ -3,3 +3,4 @@ Fixed: Canvas: the Smart Scheme pane has a row for the extra step of a route tha
 Fixed: Canvas: the Smart Scheme gallery opened near the bottom of the window moves up and keeps its full height instead of shrinking to a sliver.
 Fixed: Canvas: opening a TLC plate or gel to edit it no longer rounds its width and height to whole points.
 Fixed: Canvas: the Style panel offers Ring-fusion H only on a ring-fusion carbon that has a hydrogen, not on one with a double bond (such as naphthalene's).
+Fixed: Canvas: choosing Double, Triple, Aromatic or Quadruple under Order in the Style panel for a dative, hydrogen or ionic bond makes it an ordinary bond of that order, as the bond tools do, instead of leaving the arrow or dots unchanged.

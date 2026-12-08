@@ -1561,9 +1561,13 @@ export class StylePanel {
       return;
     }
     this.heading('Bond');
-    // a partial bond is drawn dashed (until another style is chosen)
+    // a partial bond is drawn dashed (until another style is chosen); a dative, hydrogen or ionic
+    // bond made double, triple, aromatic or quadruple becomes an ordinary bond of that order (as
+    // ChemDraw's bond types are), so what is drawn, the formula and the files all follow the order chosen
     this.select('Order', BOND_ORDERS, String(b.order), (v) => this.edit('Bond order', () => {
-      this.doc.updateBond(b.id, { order: Number(v), ...(Number(v) === 0.5 && b.display === 'solid' ? { display: 'dash' as const } : {}) });
+      const n = Number(v);
+      const plain = n !== 1 && n !== 0.5 && (b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic');
+      this.doc.updateBond(b.id, { order: n, ...(n === 0.5 && b.display === 'solid' ? { display: 'dash' as const } : plain ? { display: 'solid' as const } : {}) });
       straightenAt(this.doc, b.id);
     }));
     const styles = b.order === 2 ? DOUBLE_STYLES : b.order === 1 || b.order === 0.5 ? BOND_STYLES : BOND_STYLES.filter(([v]) => !['hollowWedge', 'wavyWedge', 'hydrogen', 'ionic', 'dative'].includes(v));
