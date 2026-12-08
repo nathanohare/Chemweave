@@ -245,9 +245,46 @@ export function countChanges(t: WithObjects): number {
 
 /** Accept (or reject) every change in the document, in text boxes, notes, table cells, headers and footers too. */
 export function decideEverywhere<T extends WithObjects>(t: T, accept: boolean): T {
+  return everywhere(t, (x) => decide(x, accept));
+}
+
+/**
+ * Accept the changes a file can't mark, everywhere (as decideEverywhere), and keep the rest as they
+ * are: every formatting change, and each inserted or deleted character that `kept(run, character)`
+ * says can't be written (RTF marks text as inserted or deleted, but not a paragraph mark or an object).
+ * `accepted` says whether any was.
+ */
+export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch: string) => boolean): { t: T; accepted: boolean } {
+  let accepted = false;
+  const out = everywhere(t, (x) => {
+    let y = x;
+    if (y.runs.some((r) => r.fmt)) { y = { ...y, runs: decideFormatting(y.runs, true) }; accepted = true; }
+    // the places that can't be written, as ranges; decided from the end back, so those before stay where they are
+    const ranges: [number, number][] = [];
+    let at = 0;
+    for (const r of y.runs) {
+      if (r.rev) {
+        for (let k = 0; k < r.text.length; k++) {
+          if (kept(r, r.text[k])) continue;
+          const last = ranges[ranges.length - 1];
+          if (last && last[1] === at + k) last[1]++;
+          else ranges.push([at + k, at + k + 1]);
+        }
+      }
+      at += r.text.length;
+    }
+    for (let i = ranges.length - 1; i >= 0; i--) y = decide(y, true, ranges[i][0], ranges[i][1]);
+    if (ranges.length) accepted = true;
+    return y;
+  });
+  return { t: out, accepted };
+}
+
+/** The document with `f` made of each of its texts that has changes (its text boxes', notes', table cells', headers' and footers'), and of its own text. */
+function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable): T {
   const inner = <X extends InnerText>(x: X): X => {
     if (!changesIn(x.runs).length) return x;
-    const d = decide({ runs: x.runs, paras: x.paras ?? [] }, accept);
+    const d = f({ runs: x.runs, paras: x.paras ?? [] });
     return { ...x, runs: d.runs, ...(x.paras ? { paras: d.paras } : {}) };
   };
   const objects: WithObjects['objects'] = {};
@@ -277,7 +314,7 @@ export function decideEverywhere<T extends WithObjects>(t: T, accept: boolean): 
       return nh === h || !sec ? p : { ...p, section: { ...sec, hf: nh as typeof sec.hf } };
     })
     : t.paras;
-  return decide({ ...t, objects, ...(t.hf ? { hf } : {}), paras }, accept);
+  return f({ ...t, objects, ...(t.hf ? { hf } : {}), paras }) as T;
 }
 
 /** The text with every change accepted (as it will read). */

@@ -17,6 +17,8 @@ import { readPptx } from '../src/io/pptx-read';
 import { defaultMaster, WIDE } from '../src/deck/deck';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook } from '../src/sheet/workbook';
+import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
+import type { TableData } from '../src/model';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
 const deps: DocxDeps = {
@@ -217,10 +219,161 @@ describe('other programs\u2019 data in Word files', () => {
     expect(back.map((o) => o.kind === 'drawing' && o.contents.bonds.map((b) => b.order))).toEqual([[1, 2, 1], [1, 2, 2]]);
   });
 
+  it('leaves out the CML of a Chem4Word structure deleted here, and keeps the rest (#759)', async () => {
+    const { doc } = await readDocx(wordFile(), readDeps);
+    // the structure deleted: its character taken out of the text (with its content control's run)
+    const id = Number(Object.entries(doc.objects).find(([, o]) => o.kind === 'drawing')![0]);
+    const at = doc.runs.findIndex((r) => r.obj === id);
+    doc.runs = doc.runs.filter((_, i) => i !== at);
+    const out = parts(await writeDocx(doc, deps, 't'));
+    const items = Object.keys(out).filter((k) => /^customXml\/item\d+\.xml$/.test(k)).sort();
+    // our own part and the document-management data, numbered without a gap, and no CML
+    expect(items).toEqual(['customXml/item1.xml', 'customXml/item2.xml']);
+    expect(out['customXml/item2.xml']).toBe(OTHER_XML);
+    expect(Object.values(out).some((x) => x.includes(GUID))).toBe(false);
+    expect(out['customXml/itemProps3.xml']).toBeUndefined();
+    expect(out['word/_rels/document.xml.rels']).not.toContain('item3.xml');
+    expect(out['[Content_Types].xml']).not.toContain('itemProps3.xml');
+    // (and while the structure is there, its CML stays)
+    const { doc: whole } = await readDocx(wordFile(), readDeps);
+    expect(parts(await writeDocx(whole, deps, 't'))['customXml/item3.xml']).toBe(CML);
+  });
+
+  /** The file read, with its Chem4Word structure deleted (its character taken out of the text). */
+  const withoutStructure = async (files = unzipSync(wordFile())) => {
+    const { doc } = await readDocx(zipSync(files), readDeps);
+    const id = Number(Object.entries(doc.objects).find(([, o]) => o.kind === 'drawing')![0]);
+    doc.runs = doc.runs.filter((r) => r.obj !== id);
+    return doc;
+  };
+  const savedCml = async (doc: Awaited<ReturnType<typeof withoutStructure>>) => Object.values(parts(await writeDocx(doc, deps, 't'))).some((x) => x === CML);
+
+  it('keeps the CML of a deleted structure while a Chem4Word label control ("prefix:id") still names it', async () => {
+    // Chem4Word's labels (a formula, a name) are content controls tagged with a prefix, a colon and the structure's id
+    const files = unzipSync(wordFile());
+    files['word/document.xml'] = u8(strFromU8(files['word/document.xml']).replace('<w:p><w:r><w:t>After</w:t></w:r></w:p>',
+      `<w:p><w:sdt><w:sdtPr><w:tag w:val="2m1.f1:${GUID}"/><w:id w:val="12"/></w:sdtPr><w:sdtContent><w:r><w:t>Label</w:t></w:r></w:sdtContent></w:sdt></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>`));
+    expect(await savedCml(await withoutStructure(files))).toBe(true);
+  });
+
+  it('reads a content control\'s tag whatever the order of its attributes', async () => {
+    const doc = await withoutStructure();
+    // the whole-paragraph control, its tag now the structure's id, written with another attribute first
+    const block = Object.entries(doc.controls ?? {}).find(([, c]) => c.head.includes('whole-block'))![0];
+    doc.controls![block] = { ...doc.controls![block], head: `<w:tag xmlns:x="urn:example" x:note="1"  w:val='${GUID}' />` };
+    expect(await savedCml(doc)).toBe(true);
+  });
+
+  it('keeps the CML of a deleted structure that a part kept as Word wrote it still names (building blocks)', async () => {
+    const doc = await withoutStructure();
+    const glossary = `<?xml version="1.0"?><w:glossaryDocument ${W}><w:docParts><w:docPart><w:docPartBody><w:sdt><w:sdtPr><w:tag w:val="${GUID}"/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt></w:docPartBody></w:docPart></w:docParts></w:glossaryDocument>`;
+    doc.kept = { ...doc.kept, trees: [...(doc.kept?.trees ?? []), { from: 'main', type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument', path: 'word/glossary/document.xml', parts: [{ path: 'word/glossary/document.xml', xml: glossary, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.glossary+xml' }], rels: [] }] };
+    expect(await savedCml(doc)).toBe(true);
+  });
+
+  it('keeps content controls in table cells, text boxes and headers through a save (#758)', async () => {
+    const inline = (tag: string, text: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="1"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>${text}</w:t></w:r></w:sdtContent></w:sdt>`;
+    const block = (tag: string, text: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="2"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:sdtContent></w:sdt>`;
+    const cellP = `<w:p><w:r><w:t xml:space="preserve">Yield: </w:t></w:r>${inline('cell-inline', '85%')}</w:p>`;
+    const table = '<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>'
+      + `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${cellP}</w:tc><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${block('cell-block', 'Checked by')}<w:p/></w:tc></w:tr></w:tbl>`;
+    const box = '<w:p><w:r><w:drawing><wp:anchor behindDoc="0" distT="0" distB="0" distL="0" distR="0" simplePos="0" locked="0" layoutInCell="1" allowOverlap="1" relativeHeight="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+      + '<wp:extent cx="1270000" cy="635000"/><wp:wrapTopAndBottom/><wp:docPr id="3" name="Text Box 3"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>'
+      + `<wps:txbx><w:txbxContent>${block('box-block', 'Boxed')}<w:p>${inline('box-inline', 'Sample A')}</w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>`;
+    const header = `<?xml version="1.0"?><w:hdr ${W}>${block('head-block', 'Example Lab')}<w:p><w:r><w:t xml:space="preserve">Notebook </w:t></w:r>${inline('head-inline', 'AB-1')}</w:p></w:hdr>`;
+    const WPS = 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
+    const files: Record<string, string> = {
+      '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>',
+      '_rels/.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/_rels/document.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}header" Target="header1.xml"/></Relationships>`,
+      'word/document.xml': `<?xml version="1.0"?><w:document ${W} ${DML} ${WPS}><w:body><w:p><w:r><w:t>Before</w:t></w:r></w:p>${table}${box}<w:p><w:r><w:t>After</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
+      'word/header1.xml': header,
+    };
+    const { doc } = await readDocx(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, u8(v)]))), readDeps);
+    const tags = (c: Record<string, { head: string }> | undefined) => Object.values(c ?? {}).map((x) => /w:val="([^"]*)"/.exec(x.head)?.[1]).sort();
+    const ALL = ['box-block', 'box-inline', 'cell-block', 'cell-inline', 'head-block', 'head-inline'];
+    expect(tags(doc.controls)).toEqual(ALL);
+    const out = parts(await writeDocx(doc, deps, 't'));
+    const body = out['word/document.xml'];
+    const head = Object.entries(out).find(([k]) => /^word\/header\d*\.xml$/.test(k))?.[1] ?? '';
+    // each control round what it was round: a cell's text and paragraph, a box's, the header's
+    expect(body).toMatch(/<w:tc>(?:(?!<\/w:tc>).)*<w:tag w:val="cell-inline"\/>(?:(?!<\/w:sdtContent>).)*85%(?:(?!<\/w:tc>).)*<\/w:tc>/s);
+    expect(body).toMatch(/<w:tc>(?:(?!<\/w:tc>).)*<w:sdt><w:sdtPr><w:tag w:val="cell-block"\/><w:id w:val="\d+"\/><\/w:sdtPr><w:sdtContent><w:p>(?:(?!<\/w:sdtContent>).)*Checked by(?:(?!<\/w:sdtContent>).)*<\/w:sdtContent><\/w:sdt>/s);
+    expect(body).toMatch(/<w:txbxContent><w:sdt><w:sdtPr><w:tag w:val="box-block"\/>(?:(?!<\/w:sdtContent>).)*Boxed/s);
+    expect(body).toMatch(/<w:txbxContent>(?:(?!<\/w:txbxContent>).)*<w:tag w:val="box-inline"\/>(?:(?!<\/w:sdtContent>).)*Sample A/s);
+    expect(head).toMatch(/<w:sdt><w:sdtPr><w:tag w:val="head-block"\/>(?:(?!<\/w:sdtContent>).)*Example Lab/s);
+    expect(head).toMatch(/<w:tag w:val="head-inline"\/>(?:(?!<\/w:sdtContent>).)*AB-1/s);
+    for (const x of [body, head]) expect(new DOMParser().parseFromString(x, 'application/xml').getElementsByTagName('parsererror')).toHaveLength(0);
+    // and opens with all of them again
+    const { doc: again } = await readDocx(await writeDocx(doc, deps, 't'), readDeps);
+    expect(tags(again.controls)).toEqual(ALL);
+  });
+
   it('works out relationship targets between parts', () => {
     expect(relativeTarget('word/document.xml', 'customXml/item2.xml')).toBe('../customXml/item2.xml');
     expect(relativeTarget('customXml/item2.xml', 'customXml/itemProps2.xml')).toBe('itemProps2.xml');
     expect(relativeTarget('word/webextensions/taskpanes.xml', 'word/webextensions/webextension1.xml')).toBe('webextension1.xml');
+  });
+});
+
+describe('content controls in drawn tables, notes and round table rows (#758)', () => {
+  const CONTROLS = {
+    1: { head: '<w:tag w:val="cell-inline"/>', rest: '<w:text/>' },
+    2: { head: '<w:tag w:val="cell-block"/>', rest: '' },
+  };
+  const tags = (c: Record<string, { head: string }> | undefined) => Object.values(c ?? {}).map((x) => /w:val="([^"]*)"/.exec(x.head)?.[1]).sort();
+  const wellFormed = (x: string) => expect(new DOMParser().parseFromString(x, 'application/xml').getElementsByTagName('parsererror')).toHaveLength(0);
+
+  it('keeps content controls round a drawn table\'s cell text and paragraphs', async () => {
+    // a table drawn here (an ACS table), its first cell's paragraph in a control and a word of it in another
+    const table: TableData = {
+      cols: [80, 80], head: 1, lines: 'acs',
+      rows: [[{ runs: [{ text: 'Yield ' }, { text: '85%', cc: '1' }], paras: [{ cc: '2' }] }, { runs: [{ text: 'Entry' }] }], [{ runs: [{ text: 'A' }] }, { runs: [{ text: 'B' }] }]],
+    };
+    const d = newDocument();
+    const contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: 160, y2: 40, table }] } as never;
+    const doc: DocText = { ...d, runs: [objectRun(1, runStyleOf(d.styles.Normal))], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents } }, controls: CONTROLS };
+    const saved = await writeDocx(doc, deps, 't');
+    const body = parts(saved)['word/document.xml'];
+    wellFormed(body);
+    expect(body).toMatch(/<w:tc>(?:(?!<\/w:tc>).)*<w:sdt><w:sdtPr><w:tag w:val="cell-block"\/>(?:(?!<\/w:tc>).)*<w:tag w:val="cell-inline"\/>(?:(?!<\/w:sdtContent>).)*85%/s);
+    // read back: still the drawn table (its mark found inside the control), with both controls
+    const { doc: back } = await readDocx(saved, readDeps);
+    expect(tags(back.controls)).toEqual(['cell-block', 'cell-inline']);
+    const drawn = Object.values(back.objects).find((o) => o.kind === 'drawing');
+    const cell = drawn?.kind === 'drawing' ? drawn.contents.shapes[0]?.table?.rows[0][0] : undefined;
+    expect(cell?.runs.find((r) => r.text.includes('85%'))?.cc).toBeDefined();
+    expect(cell?.paras?.[0]?.cc).toBeDefined();
+    expect(parts(await writeDocx(back, deps, 't'))['word/document.xml']).toMatch(/<w:tag w:val="cell-block"\/>(?:(?!<\/w:tc>).)*<w:tag w:val="cell-inline"\/>/s);
+  });
+
+  it('keeps content controls round a footnote\'s paragraphs and text', async () => {
+    const d = newDocument();
+    const note = { kind: 'note' as const, runs: [{ text: 'See ' }, { text: 'Example Lab', cc: '1' }, { text: '\n' }, { text: 'Second line' }], paras: [{}, { cc: '2' }] };
+    const doc: DocText = { ...d, runs: [{ text: 'Body' }, objectRun(1, runStyleOf(d.styles.Normal))], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: note }, controls: CONTROLS };
+    const saved = await writeDocx(doc, deps, 't');
+    const notes = parts(saved)['word/footnotes.xml'];
+    wellFormed(notes);
+    expect(notes).toMatch(/<w:tag w:val="cell-inline"\/>(?:(?!<\/w:sdtContent>).)*Example Lab/s);
+    expect(notes).toMatch(/<w:sdt><w:sdtPr><w:tag w:val="cell-block"\/>(?:(?!<\/w:sdtContent>).)*<w:p>(?:(?!<\/w:sdtContent>).)*Second line/s);
+    const { doc: back } = await readDocx(saved, readDeps);
+    expect(tags(back.controls)).toEqual(['cell-block', 'cell-inline']);
+  });
+
+  it('reads the rows and cells inside content controls round table rows and cells, and says the controls were left out', async () => {
+    const tc = (t: string) => `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`;
+    const sdt = (tag: string, inner: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="5"/></w:sdtPr><w:sdtContent>${inner}</w:sdtContent></w:sdt>`;
+    const table = '<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>'
+      + `<w:tr>${tc('A1')}${sdt('cell', tc('B1'))}</w:tr>${sdt('row', `<w:tr>${tc('A2')}${tc('B2')}</w:tr>`)}</w:tbl>`;
+    const files: Record<string, string> = {
+      '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>',
+      '_rels/.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/document.xml': `<?xml version="1.0"?><w:document ${W}><w:body>${table}<w:p/><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
+    };
+    const { doc, warnings } = await readDocx(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, u8(v)]))), readDeps);
+    const t = Object.values(doc.objects).find((o) => o.kind === 'table');
+    expect(t?.kind === 'table' && t.table.rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))).toEqual([['A1', 'B1'], ['A2', 'B2']]);
+    expect(warnings.join(' ')).toMatch(/Content controls around whole table rows or cells were left out/);
   });
 });
 
