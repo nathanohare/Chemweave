@@ -2043,7 +2043,7 @@ export class Editor {
     }
     if (!d.moved) this.click(d, p);
     else if (d.mode === 'draw') {
-      if (this.liveMods()) { d.alt = e.altKey; d.shift = e.shiftKey; }
+      if (this.liveMods(d)) { d.alt = e.altKey; d.shift = e.shiftKey; }
       if (this.freeAngleTool(d)) d.alt = e.altKey || this.spaceHeld;
       this.drawFrom = d.hit?.kind === 'atom' ? d.hit.id : undefined;
       try { this.finishDraw(d, p); } finally { this.drawFrom = undefined; }
@@ -9662,9 +9662,10 @@ export class Editor {
   // ------------------------------------------------------------------ overlay
 
   /** Tools whose drag reads Alt and Shift as they are held now (the others read them at the press). */
-  private liveMods(): boolean {
+  private liveMods(d = this.drag): boolean {
     const k = this.tool.kind;
-    return k === 'symbol' || k === 'bond' || k === 'shape' || (k === 'arrow' && !this.drag?.shift);
+    // (an arrow pressed with Shift branches, however the keys are when it is let go)
+    return k === 'symbol' || k === 'bond' || k === 'shape' || (k === 'arrow' && !d?.shift);
   }
 
   /** Note the modifier keys held (from a key or pointer event); the hints beside the pointer redraw when they change. */

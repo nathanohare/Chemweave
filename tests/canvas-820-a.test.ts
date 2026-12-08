@@ -440,3 +440,21 @@ describe('Text typed beside an arrow in a drawing whose captions have a font of 
     expect(c.runs.map((r) => r.font)).toEqual(['Courier New']);
   });
 });
+
+describe('Shift+drag from an arrow with the Arrow tool', () => {
+  it('branches from the arrow when Shift is let go before the mouse button', () => {
+    const doc = new Doc();
+    const first = doc.edit('Arrow', () => doc.addArrow({ tail: { x: 100, y: 100 }, head: { x: 200, y: 100 }, sweep: 0, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 } as never).id);
+    const { ed, ev } = setup(doc);
+    ed.setTool('arrow');
+    // pressed with Shift just short of the first arrow's head, let go after Shift was released
+    ev('pointerdown', { x: 197, y: 100 }, { shiftKey: true, button: 0, buttons: 1 });
+    ev('pointermove', { x: 230, y: 140 }, { shiftKey: true, buttons: 1 });
+    ev('pointermove', { x: 260, y: 180 }, { shiftKey: false, buttons: 1 });
+    ev('pointerup', { x: 260, y: 180 }, { shiftKey: false, button: 0 });
+    const made = [...doc.arrows.values()].filter((r) => r.id !== first);
+    expect(made).toHaveLength(1);
+    // (a branch starts exactly at the first arrow's head)
+    expect(made[0].tail).toEqual({ x: 200, y: 100 });
+  });
+});
