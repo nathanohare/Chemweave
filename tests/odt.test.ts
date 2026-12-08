@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readOdt, writeOdt, isOdt, points, zipFiles, ODT_TABLES_NOTE } from '../src/io/odt';
+import { readOdt, writeOdt, isOdt, points, zipFiles, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
 import { blankRef } from '../src/document/references';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
@@ -161,5 +161,15 @@ describe('Saving bibliographies, text boxes and contents (#761)', () => {
     const warned: string[] = [];
     await writeOdt(t, { warn: (n) => warned.push(n) });
     expect(warned).toEqual([ODT_TABLES_NOTE]);
+  });
+});
+
+describe('Tracked changes in ODT (#763)', () => {
+  it('says so when tracked deletions are left out', () => {
+    const ns = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"';
+    const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${ns}><office:body><office:text><text:tracked-changes><text:changed-region text:id="ct1"><text:deletion><office:change-info><dc:creator>Researcher</dc:creator><dc:date>2026-12-04T10:30:00</dc:date></office:change-info><text:p>for 2 h </text:p></text:deletion></text:changed-region></text:tracked-changes><text:p>Stir <text:change text:change-id="ct1"/>overnight.</text:p></office:text></office:body></office:document-content>`;
+    const { doc, warnings } = readOdt(zipFiles([['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false], ['content.xml', strToU8(content), true]]));
+    expect(rt.plainText(doc.runs)).toBe('Stir overnight.');
+    expect(warnings).toContain(TRACKED_DELETIONS_NOTE);
   });
 });

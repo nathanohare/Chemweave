@@ -108,3 +108,24 @@ describe('Objects left out of a saved RTF file (#761)', () => {
     expect([...new Set(warned)]).toEqual([RTF_TABLES_NOTE]);
   });
 });
+
+describe('Tracked changes in RTF (#763)', () => {
+  // a DTTM as RTF 1.9.1 and [MS-DOC] 2.9.75 lay it out: minutes in bits 0-5, hour 6-10, day 11-15, month 16-19, year less 1900 20-28
+  const dttm = (y: number, mo: number, d: number, h: number, mi: number) => mi | (h << 6) | (d << 11) | (mo << 16) | ((y - 1900) << 20);
+
+  it('opens deleted text as a tracked deletion, not as plain text', () => {
+    const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Stir {\\deleted\\revauthdel1\\revdttmdel${dttm(2026, 12, 4, 10, 30)} for 2 h }{\\revised\\revauth1\\revdttm${dttm(2026, 12, 4, 10, 31)} overnight }at room temperature.\\par}`;
+    const { doc } = readRtf(bytes(src));
+    expect(rt.plainText(doc.runs)).toBe('Stir for 2 h overnight at room temperature.');
+    expect(doc.runs.find((r) => r.text === 'for 2 h ')?.rev).toBe('del|Researcher|2026-12-04T10:30:00Z');
+    expect(doc.runs.find((r) => r.text === 'overnight ')?.rev).toBe('ins|Researcher|2026-12-04T10:31:00Z');
+    expect(doc.runs.find((r) => r.text.startsWith('at room'))?.rev).toBeUndefined();
+  });
+
+  it('saves the text as it will read, the deletion accepted', async () => {
+    const src = '{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard Stir{\\deleted  for 2 h} overnight.\\par}';
+    const { doc } = readRtf(bytes(src));
+    const again = readRtf(await writeRtf(doc)).doc;
+    expect(rt.plainText(again.runs)).toBe('Stir overnight.');
+  });
+});

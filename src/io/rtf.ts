@@ -5,7 +5,7 @@
 // What RTF can't hold of ours (live fields, citations, comments) is saved as the text it shows.
 
 import * as rt from '../richtext';
-import { decideEverywhere } from '../document/revisions';
+import { decideEverywhere, revText } from '../document/revisions';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { fieldTexts, styleOf, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, paraCount, splitParagraphs } from '../text/paragraphs';
@@ -32,10 +32,16 @@ const twip = (pt: number) => Math.round(pt * TWIP);
 interface CharState {
   bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; sub?: boolean; sup?: boolean;
   font?: number; size?: number; color?: number; highlight?: number; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean;
+  /**
+   * A tracked change (RTF 1.9.1, Character Formatting Properties, and the Revision Table, \revtbl):
+   * \deleted and \revised text, by its author (\revauthdelN, \revauthN: their place in \revtbl) and
+   * when (\revdttmdelN, \revdttmN: a DTTM).
+   */
+  deleted?: boolean; revised?: boolean; authDel?: number; auth?: number; dttmDel?: number; dttm?: number;
   /** \ucN: how many characters after a \uN stand in for it. */
   uc: number;
   /** What the group's text goes to. */
-  dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody';
+  dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl';
 }
 
 interface ParaState {
@@ -46,7 +52,7 @@ interface ParaState {
 }
 
 /** Destinations whose text isn't the document's. */
-const SKIP = new Set(['info', 'header', 'footer', 'headerl', 'headerr', 'headerf', 'footerl', 'footerr', 'footerf', 'xmlnstbl', 'sp', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'mmathPr', 'pgdsctbl', 'revtbl', 'filetbl', 'object', 'nonshppict', 'bkmkstart', 'bkmkend', 'annotation', 'atnid', 'atnauthor', 'pntext', 'pntxta', 'pntxtb', 'listtext', 'wgrffmtfilter', 'docvar', 'userprops', 'fchars', 'lchars', 'falt', 'panose', 'template', 'operator']);
+const SKIP = new Set(['info', 'header', 'footer', 'headerl', 'headerr', 'headerf', 'footerl', 'footerr', 'footerf', 'xmlnstbl', 'sp', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'mmathPr', 'pgdsctbl', 'filetbl', 'object', 'nonshppict', 'bkmkstart', 'bkmkend', 'annotation', 'atnid', 'atnauthor', 'pntext', 'pntxta', 'pntxtb', 'listtext', 'wgrffmtfilter', 'docvar', 'userprops', 'fchars', 'lchars', 'falt', 'panose', 'template', 'operator']);
 
 /** The Windows code page of each font character set (\\fcharsetN, RTF 1.9.1's font table). */
 // (0, ANSI, is left out: it means the file's own \\ansicpgN, not always 1252)
@@ -107,6 +113,20 @@ interface Field { inst: string; depth: number; link?: string; outer: Field | nul
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
 interface LevelDef { nfc: number; start: number; text: string }
 
+/**
+ * A tracked change's date and time from RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \revdttmN; the DTTM
+ * structure, [MS-DOC] 2.9.75): minutes in bits 0 to 5, the hour in 6 to 10, the day of the month in
+ * 11 to 15, the month in 16 to 19 and the year less 1900 in 20 to 28; '' when not given or not a date.
+ */
+function dttmDate(n: number | undefined): string {
+  if (n === undefined || !Number.isFinite(n) || n === 0) return '';
+  const v = n >>> 0;
+  const min = v & 0x3f, hr = (v >>> 6) & 0x1f, day = (v >>> 11) & 0x1f, mon = (v >>> 16) & 0xf, yr = 1900 + ((v >>> 20) & 0x1ff);
+  if (!day || !mon || mon > 12 || hr > 23 || min > 59) return '';
+  const two = (k: number) => String(k).padStart(2, '0');
+  return `${yr}-${two(mon)}-${two(day)}T${two(hr)}:${two(min)}:00Z`;
+}
+
 /** RTF's \levelnfc numbering formats as ours (RTF 1.9.1, List Table: 0 Arabic, 1 and 2 upper and lower Roman, 3 and 4 upper and lower letters). */
 const NFC_FORMAT: Record<number, NumFormat> = { 0: 'decimal', 1: 'upperRoman', 2: 'lowerRoman', 3: 'upperLetter', 4: 'lowerLetter', 22: 'decimal' };
 const FORMAT_NFC: Record<NumFormat, number> = { decimal: 0, upperRoman: 1, lowerRoman: 2, upperLetter: 3, lowerLetter: 4 };
@@ -161,6 +181,9 @@ class RtfReader {
   private cp = 1252;
   /** The paragraph being read began after a line break (\line): a soft line of the one before. */
   private soft = false;
+  /** The authors of tracked changes (\revtbl), and the one being read. */
+  private authors: string[] = [];
+  private revName = '';
   /** A section break (\sect) was just read: its kind (\sbknone, no new page) may follow. */
   private sectJust = false;
   private colors: (string | undefined)[] = [];
@@ -264,7 +287,7 @@ class RtfReader {
       // a shape with no text of its own is a picture: its result (\shprslt) is the picture; with text, the result is another drawing of the same
       if (word === 'shprslt' && this.shape && !this.shape.hadText) { this.st.dest = 'text'; return; }
       // a shape's own group (RTF 1.9.1, Drawing Object Properties: \shpinst) holds its place and its text
-      if (word === 'shpinst' || word === 'listtable' || word === 'listoverridetable') return;
+      if (word === 'shpinst' || word === 'listtable' || word === 'listoverridetable' || word === 'revtbl') return;
       if (word === 'shppict' || word === 'blipuid') { if (word === 'blipuid') this.st.dest = 'skip'; return; }
       this.st.dest = 'skip';
     }
@@ -338,6 +361,11 @@ class RtfReader {
       return;
     }
     if (d === 'pict') { if (this.pict) this.pict.hex += t.replace(/[^0-9a-fA-F]/g, ''); return; }
+    // the authors of tracked changes (\revtbl), each ending at a semicolon, in order: \revauthN is the Nth, from 0
+    if (d === 'revtbl') {
+      for (const ch of t) if (ch === ';') { this.authors.push(this.revName.trim()); this.revName = ''; } else this.revName += ch;
+      return;
+    }
     if (d === 'fldinst') { if (this.field) this.field.inst += t; return; }
     if (this.st.hidden) return;
     this.sectJust = false;
@@ -354,6 +382,9 @@ class RtfReader {
     return rt.cleanStyle({
       bold: s.bold, italic: s.italic, underline: s.underline, strike: s.strike, sub: s.sub, sup: s.sup, smallCaps: s.smallCaps, allCaps: s.allCaps,
       font: font || 'Times New Roman', size: s.size ?? 12, color: s.color ? this.colors[s.color] : undefined, highlight: s.highlight ? this.colors[s.highlight] : undefined, link: this.field?.link,
+      // text deleted or inserted while changes were tracked: kept as the tracked change it is, as Word's own files are read (docx-read.ts, w:del and w:ins)
+      rev: s.deleted ? revText({ kind: 'del', author: this.authors[s.authDel ?? 0] ?? '', date: dttmDate(s.dttmDel) })
+        : s.revised ? revText({ kind: 'ins', author: this.authors[s.auth ?? 0] ?? '', date: dttmDate(s.dttm) }) : undefined,
     });
   }
 
@@ -481,10 +512,17 @@ class RtfReader {
       case 'scaps': st.smallCaps = on || undefined; return;
       case 'caps': st.allCaps = on || undefined; return;
       case 'v': st.hidden = on || undefined; return;
+      case 'revtbl': st.dest = 'revtbl'; this.revName = ''; return;
+      case 'deleted': st.deleted = on || undefined; return;
+      case 'revised': st.revised = on || undefined; return;
+      case 'revauthdel': st.authDel = n ?? 0; return;
+      case 'revauth': st.auth = n ?? 0; return;
+      case 'revdttmdel': st.dttmDel = n ?? undefined; return;
+      case 'revdttm': st.dttm = n ?? undefined; return;
       case 'fs': st.size = (n ?? 24) / 2; return;
       case 'cf': st.color = n ?? 0; return;
       case 'highlight': case 'cb': case 'chcbpat': st.highlight = n || undefined; return;
-      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, strike: undefined, sub: undefined, sup: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined }); return;
+      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, strike: undefined, sub: undefined, sup: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined, deleted: undefined, revised: undefined, authDel: undefined, auth: undefined, dttmDel: undefined, dttm: undefined }); return;
       case 'uc': st.uc = n ?? 1; return;
       case 'u': {
         const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0;

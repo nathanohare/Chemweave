@@ -61,6 +61,8 @@ interface Into { runs: TextRun[]; paras: ParaStyle[]; counter?: ListCounter; /**
 /** The largest number a list is started at (Word's own limit): a damaged file can give any, and a number past it is not written in digits. */
 const MAX_START = 32767;
 
+/** Said when tracked deletions in an OpenDocument file are left out (the text opens as it will read). */
+export const TRACKED_DELETIONS_NOTE = 'Tracked deletions were left out (the text is as it will read).';
 /** Said when something in a table's title or notes can't be kept (only text and page numbers are). */
 export const ODT_CAPTION_NOTE = 'Pictures, notes and other objects in table titles and notes were left out.';
 
@@ -325,7 +327,10 @@ class OdtReader {
         }
         case 'section': case 'index-body': case 'table-of-content': case 'alphabetical-index': case 'illustration-index': case 'bibliography': this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into); break;
         case 'index-title': this.blocks(kids(el), ctx, into); break;
-        case 'soft-page-break': case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'tracked-changes': case 'forms': break;
+        // (tracked changes, ODF 1.3 Part 3, 5.5: the text reads as if they were accepted; deleted text, kept only in
+        // text:deletion here, is left out, and said so, as .doc files' are)
+        case 'tracked-changes': if (el.getElementsByTagNameNS(NS.text, 'deletion').length) this.warnings.add(TRACKED_DELETIONS_NOTE); break;
+        case 'soft-page-break': case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'forms': break;
         default: break;
       }
     }
