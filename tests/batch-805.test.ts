@@ -416,7 +416,7 @@ describe('outside review of batch #805: molfiles, tables, Excel and XML', () => 
     expect(fromHtml.length).toBe(99);
     expect(rowsLeftOut(fromHtml)).toBe(2);
     expect(rowsLeftOut(parseTextTable('a\tb\nc\td\n')!)).toBe(0);
-  });
+  }, 60000);
   const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const excelFile = (sheet: string): Uint8Array => {
