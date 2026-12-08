@@ -36,7 +36,7 @@ import { fxCanvas, fxSideFor, fxSrc, shapeDef, traceShape } from './picture-fx';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
-import { paintChartBox } from './chart-box-paint';
+import { paintChartBox, chartPictureNow } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
 
@@ -2056,7 +2056,7 @@ export class Renderer {
       }
       if (live && s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
       else if (live && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
-      else (ctx as unknown as PictureSink).picture({ ...s, src: fxSrc(s) }, r);
+      else (ctx as unknown as PictureSink).picture({ ...s, src: s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrc(s) }, r);
       edge();
       return;
     }

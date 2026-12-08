@@ -47,7 +47,12 @@ function canvasAvailable(): boolean {
  * chart itself is still saved with its data); only where there is no canvas at all is it a blank pixel.
  */
 export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): string {
-  if (!canvasAvailable()) return BLANK_PNG;
+  return chartPngOrNull(b, w, h, scale) ?? warningPng(Math.max(1, Math.round(w * PX_PER_PT)), Math.max(1, Math.round(h * PX_PER_PT))) ?? BLANK_PNG;
+}
+
+/** chartBoxPng, or null where the chart could not be drawn (or there is no canvas). */
+function chartPngOrNull(b: ChartBox, w: number, h: number, scale = 3): string | null {
+  if (!canvasAvailable()) return null;
   const cw = Math.max(1, Math.round(w * PX_PER_PT)), ch = Math.max(1, Math.round(h * PX_PER_PT));
   let failure: unknown = null;
   for (const k of scale > 1 ? [scale, 1] : [scale]) {
@@ -60,7 +65,7 @@ export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): strin
     }
   }
   console.error('Chart picture not drawn:', failure);
-  return warningPng(cw, ch) ?? BLANK_PNG;
+  return null;
 }
 
 /**
@@ -69,7 +74,32 @@ export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): strin
  * or look was changed another way. Where nothing can be drawn (no canvas), `stored` is what there is.
  */
 export function chartPictureNow(b: ChartBox, w: number, h: number, stored: string): string {
-  return canvasAvailable() ? chartBoxPng(b, w, h) : stored;
+  // (boxes are never changed in place, so a picture drawn once at a size is kept: a painted page asks again at every repaint)
+  const key = `${Math.round(w * 100)}x${Math.round(h * 100)}`;
+  let per = drawn.get(b);
+  const hit = per?.get(key);
+  if (hit) return hit;
+  // (a chart that can't be drawn keeps the picture stored with it, a better stand-in than a grey box)
+  const url = chartPngOrNull(b, w, h) ?? stored;
+  if (!per) drawn.set(b, per = new Map());
+  if (per.size > 8) per.clear();
+  per.set(key, url);
+  return url;
+}
+
+const drawn = new WeakMap<ChartBox, Map<string, string>>();
+
+/** A PNG data URL's size in pixels, from its header (null when it is not a PNG). */
+export function pngDataUrlPixels(url: string): { w: number; h: number } | null {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/]{32})/.exec(url);
+  if (!m) return null;
+  try {
+    const t = atob(m[1]);
+    const u = (at: number) => ((t.charCodeAt(at) << 24) | (t.charCodeAt(at + 1) << 16) | (t.charCodeAt(at + 2) << 8) | t.charCodeAt(at + 3)) >>> 0;
+    return t.slice(1, 4) === 'PNG' ? { w: u(16), h: u(20) } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A plain grey box saying the chart's picture couldn't be made, shaped as the chart, for other programs to show in its place. */
