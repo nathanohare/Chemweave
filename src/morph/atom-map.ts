@@ -144,7 +144,7 @@ const kindsOf = (doc: Doc) => {
   return (k: string): AtomKind | undefined => {
     if (seen.has(k)) return seen.get(k);
     const a = doc.atoms.get(Number(k));
-    const kind = a ? kindOf(a) : undefined;
+    const kind = a ? kindOf(a, doc.degree(a.id)) : undefined;
     seen.set(k, kind);
     return kind;
   };

@@ -12,6 +12,7 @@ import { applyStyle } from '../src/drawing-styles';
 import { typicalBondLength } from '../src/io/fit-drawing';
 import { rasterSize } from '../src/render/image-header';
 import { emptyTable, mergeDown } from '../src/table';
+import { kindOf } from '../src/morph/kind';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -210,5 +211,15 @@ describe('Editing part of a long structure with a gradient highlight', () => {
     r.invalidate(doc);
     expect(spy).toHaveBeenCalled();
     expect(reach).toBeGreaterThanOrEqual(40 * 14.4);
+  });
+});
+
+describe('Map Atoms reads a label for the bonds it has', () => {
+  // (a CO label with two bonds is a ketone's C=O; with three, a carbon with an OH, C–OH: the
+  // reading Expand Label gives it, which goes by the number of bonds)
+  it('tells a two-bond CO label from a three-bond one', () => {
+    const co = { z: 6, label: 'CO', isotope: 0 };
+    expect(kindOf(co, 2).key).not.toBe(kindOf(co, 3).key);
+    expect(kindOf(co, 3).key).toBe(kindOf({ z: 6, label: 'COH', isotope: 0 }, 3).key);
   });
 });

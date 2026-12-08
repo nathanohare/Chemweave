@@ -312,7 +312,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const w = r.measure(text, size);
     charge = { value: a.charge, glyph: { text, dx: away.x * size * 0.8 - w / 2, dy: away.y * size * 0.8 + size * 0.35, size }, color };
   }
-  const kind = kindOf(a);
+  const kind = kindOf(a, doc.degree(a.id));
   const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key };
   if (kind.attach) out.at = kind.attach;
   if (a.xyz) out.xyz = a.xyz;
