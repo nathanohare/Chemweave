@@ -12,7 +12,6 @@ Fixed: Files: Saving a ChemDraw file keeps the piece tag of a ring fill that Che
 Fixed: Files: Saving a ChemDraw file keeps the settings of a reaction step whose arrow is a curved arrow.
 Fixed: Files: Opening a ChemDraw file with a damaged table settings tag opens the table, with what the tag still holds, instead of failing.
 Fixed: Files: Opening a ChemDraw file whose objects have a very large or non-numeric id no longer makes new objects share one id.
-Fixed: Files: A single atom with a charge or an isotope in a ChemDraw table cell is read as a structure, not as text.
 Fixed: Files: Saving a ChemDraw file with a structure in a table cell no longer fails when the structure's id has a quote in it.
 Fixed: Files: Turning off Show Carbon on an atom of a ChemDraw file keeps it off after the file is saved and opened again.
 Fixed: Files: Saving a drawing as CDX more than 32,767 points from the origin stops those positions at the edge and says so, instead of moving them to the other side of the page.

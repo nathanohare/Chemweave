@@ -1035,11 +1035,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const labelText = (frag: Element): Element | null => {
     const nodes = kids(frag).filter((k) => k.nodeName === 'n');
     if (nodes.length !== 1 || kids(frag).some((k) => k.nodeName === 'b')) return null;
-    // (only text ChemDraw read as chemistry is a label: an atom with a charge, an isotope or a radical of its own, or with a graphic on it, is a structure)
-    const [atom] = nodes;
-    if (['Charge', 'Isotope', 'Radical'].some((k) => { const v = atom.getAttribute(k); return v !== null && v !== '' && v !== '0' && v !== 'None'; })) return null;
-    if (kids(atom).some((k) => k.nodeName === 'graphic' || k.nodeName === 'curve')) return null;
-    return kids(atom).find((k) => k.nodeName === 't') ?? null;
+    return kids(nodes[0]).find((k) => k.nodeName === 't') ?? null;
   };
 
   const headOf = (v: string | null): Arrow['headStyle'] => (v === 'Full' ? 'full' : v === 'HalfLeft' ? 'halfLeft' : v === 'HalfRight' ? 'halfRight' : 'none');

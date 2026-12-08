@@ -338,43 +338,6 @@ describe('Huge or non-finite ids in a CDXML file', () => {
   });
 });
 
-describe('An atom a ChemDraw table cell holds', () => {
-  /** The table cell's structure of ChemDraw's text-to-structure: one atom with a label, as ChemDraw 25 writes one for "Na+" (here with a charge of its own). */
-  function cellWith(atom: string, child = ''): string {
-    const { doc } = tableDoc();
-    const xml = parseXml(writeCdxml(doc, { name: 'a.cdxml' }).replace(/<!DOCTYPE[^>]*>/i, ''));
-    const frag = xml.getElementsByTagName('fragment')[0];
-    for (const k of Array.from(frag.children)) frag.removeChild(k);
-    const n = xml.createElement('n');
-    n.setAttribute('id', '40'); n.setAttribute('p', '22.8 7.75'); n.setAttribute('Element', '11');
-    for (const [k, v] of Object.entries(JSON.parse(atom) as Record<string, string>)) n.setAttribute(k, v);
-    const t = xml.createElement('t');
-    t.setAttribute('id', '41'); t.setAttribute('p', '20 10');
-    const s = xml.createElement('s');
-    s.setAttribute('font', '3'); s.setAttribute('size', '10'); s.setAttribute('color', '0');
-    s.textContent = 'Na+';
-    t.appendChild(s); n.appendChild(t);
-    if (child) { const g = xml.createElement(child); g.setAttribute('id', '42'); n.appendChild(g); }
-    frag.appendChild(n);
-    return new XMLSerializer().serializeToString(xml);
-  }
-
-  it('stays a structure when it has a charge of its own', () => {
-    const doc = readCdxml(cellWith('{"Charge":"1"}')).doc;
-    expect([...doc.atoms.values()].map((a) => [a.z, a.charge])).toEqual([[11, 1]]);
-  });
-
-  it('stays a structure when it has a symbol drawn on it', () => {
-    const doc = readCdxml(cellWith('{}', 'graphic')).doc;
-    expect(doc.atoms.size).toBe(1);
-  });
-
-  it('is still the cell\'s text when it has nothing of its own', () => {
-    const doc = readCdxml(cellWith('{}')).doc;
-    expect(doc.atoms.size).toBe(0);
-  });
-});
-
 describe('A table cell structure whose id was reused', () => {
   /** The table drawing as a file whose cell structure has this id. */
   function fileWithFragmentId(id: string): string {
