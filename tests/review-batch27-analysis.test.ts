@@ -300,7 +300,7 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     button(results, 'Cancel').click();
     expect(wb.sheets[0].value(0, 0)).toBe(1);
     // the model is kept (one step); nothing else
-    expect(wb.undoLabel).toBe('Solver model');
+    expect(wb.undoLabel).toBe('Solver Model');
     wb.undo();
     expect(wb.canUndo()).toBe(false);
   });

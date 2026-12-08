@@ -220,6 +220,7 @@ import { printPages } from './ui/print';
 import { SHEETS } from './io/cdxml-print';
 import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
+import { dropSecondLine } from './editor/bond-styles';
 import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
 import { BOX_DEFAULTS } from './ui/toolbox-defaults';
 import { StylePanel, tidyStyle } from './ui/style-panel';
@@ -703,9 +704,9 @@ const WEDGES: PaletteDef = {
   palette: 'wedges',
   title: 'Wedges and Stereo Bonds',
   items: [
-    { name: 'bond-wedge', title: 'Wedge. Click again to reverse' },
-    { name: 'bond-hashWedge', title: 'Hashed wedge. Click again to reverse' },
-    { name: 'bond-wavyWedge', title: 'Wavy wedge: the wave widens away from the stereocenter. Click again to reverse' },
+    { name: 'bond-wedge', title: 'Wedge. Used on a wedge, it reverses the wedge' },
+    { name: 'bond-hashWedge', title: 'Hashed wedge. Used on a hashed wedge, it reverses the wedge' },
+    { name: 'bond-wavyWedge', title: 'Wavy wedge: the wave widens away from the stereocenter. Used on a wavy wedge, it reverses the wedge' },
     { name: 'bond-hash', title: 'Hashed bond' },
     { name: 'bond-bold', title: 'Bold bond' },
     { name: 'bond-wavy', title: 'Wavy bond' },
@@ -718,9 +719,9 @@ const MULTIPLE_BONDS: PaletteDef = {
   palette: 'multiple',
   title: 'Double and Multiple Bonds',
   items: [
-    { name: 'bond-double', title: 'Double bond. Click again to move the second line' },
-    { name: 'bond-double-dash', title: 'Double bond with a dashed second line (a partial double bond, as in a resonance form). Click again to move the dashed line' },
-    { name: 'bond-double-bold', title: 'Double bond with a bold second line. Click again to move the bold line' },
+    { name: 'bond-double', title: 'Double bond. Used on a double bond, it moves the second line' },
+    { name: 'bond-double-dash', title: 'Double bond with a dashed second line (a partial double bond, as in a resonance form). Used on one, it moves the dashed line' },
+    { name: 'bond-double-bold', title: 'Double bond with a bold second line. Used on one, it moves the bold line' },
     { name: 'bond-triple', title: 'Triple bond' },
     { name: 'bond-quadruple', title: 'Quadruple bond (metal–metal)' },
   ],
@@ -737,7 +738,7 @@ const DASHES: PaletteDef = {
     { name: 'bond-ionic', title: 'Ionic bond (dashed): drag from the positive end. Hydrogen counts don\'t change' },
     { name: 'bond-partial', title: 'Partial bond: one forming or breaking in a transition state, drawn dashed. It leaves both atoms\' hydrogens as they were (shortcut: P over a bond)' },
     { name: 'bond-wavy', title: 'Wavy bond' },
-    { name: 'bond-dative', title: 'Dative bond: draw from the donor atom to the acceptor. Click again to reverse' },
+    { name: 'bond-dative', title: 'Dative bond: draw from the donor atom to the acceptor. Used on a dative bond, it reverses the bond' },
     { name: 'bond-hapto', title: 'Hapto (η) bond: drag from a metal to a ring or π-bond (η⁵-Cp, η⁶-arene, η²-alkene), or click a ring or bond to add a new metal. Click a hapto bond to draw it to each atom' },
     { name: 'bond-variable', title: 'Variable attachment: drag from a group into a ring to put it on one of the ring\'s atoms, then click ring atoms to add or remove them' },
   ],
@@ -822,7 +823,7 @@ const TOOL_GROUPS: ToolbarItem[][] = [
 
 /** Tools kept off the bar, still reached by their keys, Search and the menus (Chemistry > Periodic Table). */
 const OFF_BAR: ToolbarItem[] = [
-  { name: 'bond-hollowWedge', title: 'Hollow wedge. Click again to reverse' },
+  { name: 'bond-hollowWedge', title: 'Hollow wedge. Used on a hollow wedge, it reverses the wedge' },
   { name: 'element', title: 'Periodic table: choose an element, then click atoms to change them' },
 ];
 
@@ -8705,7 +8706,7 @@ const refsBox = new RefsBox({
   library: () => libraryRefs.refs(),
   tick: (ref, on) => { const d = deckNow(); if (d?.current) d.tickRef(d.index, ref, on); },
   cite: (ref) => citeHere(ref),
-  setStyle: (style) => { const d = deckNow(); if (d) { const cur = d.settings.refs ?? { list: [] }; const { options: _o, ...rest } = cur; void _o; d.setRefs({ ...rest, style }, 'Citation style'); } },
+  setStyle: (style) => { const d = deckNow(); if (d) { const cur = d.settings.refs ?? { list: [] }; const { options: _o, ...rest } = cur; void _o; d.setRefs({ ...rest, style }, 'Citation Style'); } },
   addFromLibrary: () => void referencesWindow.open(),
   addWithZotero: () => void zoteroSlides('addEditCitation'),
   look: () => void slideReferences(),
@@ -8862,7 +8863,7 @@ async function insertReference(): Promise<void> {
   const area = slideContentArea();
   const w = area ? (area.x2 - area.x1) * 0.8 : doc.style.bondLength * 24;
   let id = -1;
-  doc.edit(got.refs.length === 1 ? 'Insert reference' : 'Insert references', () => {
+  doc.edit(got.refs.length === 1 ? 'Insert Reference' : 'Insert References', () => {
     id = doc.addCaption({ x: c.x - w / 2, y: c.y, runs: runs.map((r) => ({ ...r, ...(r.text === '\n' ? {} : { size }) })), justify: 'left', wrap: w }).id;
   });
   editor.changed();
@@ -8942,7 +8943,7 @@ function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: numbe
   const w = px.w * k, h = px.h * k;
   const c = at ?? pasteCentre();
   let made: Shape | null = null;
-  doc.edit('Insert picture', () => {
+  doc.edit('Insert Picture', () => {
     made = doc.addShape({ kind: 'picture', x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2, src: dataUrl(bytes, mime), px });
   });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([made!.id]) };
@@ -9118,7 +9119,7 @@ async function formatPicture(): Promise<void> {
   const here = sameDrawing('The picture format', 'applied');
   const got = await pictureFormat({ src: p.src!, fx: p.fx, crop: p.crop, w: Math.abs(p.x2 - p.x1), h: Math.abs(p.y2 - p.y1), count: pics.length });
   if (!got || here.left()) return;
-  doc.edit('Picture format', () => {
+  doc.edit('Picture Format', () => {
     for (const x of pics) doc.updateShape(x.id, { fx: got.fx && structuredClone(got.fx) });
     if (got.crop) {
       const c = got.crop;
@@ -9163,7 +9164,7 @@ async function removeWhite(ids: number[]): Promise<void> {
     }
   }
   if (!done.length || here.left()) return;
-  doc.edit('Remove white', () => { for (const d of done) doc.updateShape(d.id, { src: d.src }); });
+  doc.edit('Remove White Background', () => { for (const d of done) doc.updateShape(d.id, { src: d.src }); });
   editor.changed();
 }
 
@@ -9252,7 +9253,7 @@ async function drawingStyleDialog(): Promise<void> {
     file.ed.update(changed, 'Drawing Style');
     docMode?.fontsChanged();
   } else {
-    doc.edit(`Drawing style: ${next.name}`, () => applyStyle(doc, next, got.how));
+    doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, next, got.how));
     editor.changed();
   }
   flash(`Structures are now drawn in ${next.name}${got.forNew ? `, and new ${STYLE_KINDS[mode].plural} will start in it` : ''}.`, 4000);
@@ -12788,7 +12789,7 @@ async function drawingAltText(): Promise<boolean> {
     const here = sameDrawing('The alt text', 'saved');
     const got = await askAltText(p.chart ? 'chart' : p.math ? 'equation' : p.video ? (p.video.audio ? 'sound' : 'video') : 'picture', p.alt);
     if (got === null || here.left() || !doc.shapes.has(p.id)) return false;
-    doc.edit('Alt text', () => doc.updateShape(p.id, { alt: got || undefined }));
+    doc.edit('Alt Text', () => doc.updateShape(p.id, { alt: got || undefined }));
     editor.changed();
     return true;
   }
@@ -12871,7 +12872,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
         return fig ? preflight(fig.items, fig.box, r.journal, r.size.id, r.how) : null;
       };
       // all the steps are one undo
-      const label = { fit: 'Make it fit', text: 'Enlarge small text', lines: 'Thicken thin lines', fonts: 'Change fonts to Arial', style: 'Drawing style' }[issue.fix ?? 'style'];
+      const label = { fit: 'Make It Fit', text: 'Enlarge Small Text', lines: 'Thicken Thin Lines', fonts: 'Change Fonts to Arial', style: 'Drawing Style' }[issue.fix ?? 'style'];
       const done = doc.edit(label, () => fixUntilDone(issue, apply, again));
       if (done && issue.fix === 'fit') flash(`Scaled to ${Math.round(scaled * 100)} % to fit ${r.size.name.replace(/ \(.*/, '').toLowerCase()}. Text in captions keeps its size.`, 6000);
       if (done) editor.changed();
@@ -12885,7 +12886,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       finishTyping();
       const deck = deckNow();
       if (deck) deck.setDrawingStyle({ ...next }, 'restyle');
-      else { doc.edit(`Drawing style: ${next.name}`, () => applyStyle(doc, { ...next }, 'restyle')); editor.changed(); }
+      else { doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, { ...next }, 'restyle')); editor.changed(); }
       flash(`Structures are now drawn in ${next.name}.`, 4000);
     },
     exportFor: (r) => {
@@ -13141,7 +13142,7 @@ function shapeStyles(at?: { left: number; bottom: number }): void {
     const shapes = pickedGeo();
     finishTyping();
     const { textColor, ...patch } = stylePatch(look, c);
-    doc.edit('Shape style', () => {
+    doc.edit('Shape Style', () => {
       for (const s of shapes) {
         const text = s.text && { ...s.text, runs: s.text.runs.map((r) => ({ ...r, color: textColor })) };
         doc.updateShape(s.id, { ...patch, ...(text ? { text } : {}) });
@@ -13194,7 +13195,7 @@ async function shapePictureFill(): Promise<void> {
   if (!/^image\/(png|jpeg|gif)$/.test(p.mime)) { flash('A shape can be filled with a PNG, JPEG or GIF picture.'); return; }
   finishTyping();
   const picFill = { src: dataUrl(p.bytes, p.mime), px: imageSize(p.bytes, p.mime) ?? { w: 100, h: 100 } };
-  doc.edit('Picture fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill, filled: true }); });
+  doc.edit('Picture Fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill, filled: true }); });
   editor.changed();
 }
 
@@ -13202,7 +13203,7 @@ async function shapePictureFill(): Promise<void> {
 function shapeNoPictureFill(): void {
   const shapes = pickedGeo().filter((s) => s.picFill);
   if (!shapes.length) { flash('None of the selected shapes has a picture fill.'); return; }
-  doc.edit('Picture fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill: undefined }); });
+  doc.edit('Picture Fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill: undefined }); });
   editor.changed();
 }
 
@@ -13211,7 +13212,7 @@ function setPictureStyle(look: PictureLook | undefined): boolean {
   const pics = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'picture');
   if (!pics.length) { flash(WHY.picture); return false; }
   finishTyping();
-  doc.edit('Picture style', () => { for (const p of pics) doc.updateShape(p.id, { look: look && { ...look } }); });
+  doc.edit('Picture Style', () => { for (const p of pics) doc.updateShape(p.id, { look: look && { ...look } }); });
   // drawn again and marked unsaved, as every other change is (review F027)
   editor.changed();
   return true;
@@ -13486,7 +13487,7 @@ const COMMANDS: Record<string, () => unknown> = {
     const d = deckNow();
     if (!d) return;
     const s = d.settings.show ?? defaultShow();
-    d.setSettings({ ...d.settings, show: { ...s, noNarration: s.noNarration ? undefined : true } }, s.noNarration ? 'Play Narrations' : 'Show without Narration');
+    d.setSettings({ ...d.settings, show: { ...s, noNarration: s.noNarration ? undefined : true } }, s.noNarration ? 'Play Narrations' : 'Show Without Narration');
     showSlideState();
   },
   'header-footer': () => void headerFooter(),
@@ -14837,8 +14838,8 @@ splitInsert.addEventListener('click', async () => {
     const pick = await askStereoGroups(doc, part, 'inserted').catch(() => 'renumber' as const);
     if (pick === 'cancel' || here.left()) return;
     const keep = pick === 'keep';
-    doc.edit('Insert structure', () => {
-      editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert structure', keep);
+    doc.edit('Insert Structure', () => {
+      editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert Structure', keep);
       editor.placeClear(placingPage());
     });
     editor.changed();
@@ -16892,7 +16893,7 @@ function stressTest(n: number): void {
   const t0 = performance.now();
   const L = doc.style.bondLength;
   const cols = Math.ceil(Math.sqrt(n));
-  doc.edit('Stress test', () => {
+  doc.edit('Stress Test', () => {
     for (let i = 0; i < n; i++) {
       const cx = (i % cols) * L * 9, cy = Math.floor(i / cols) * L * 7;
       const ring = placeRing(doc, freeRing({ x: cx, y: cy }, 6, L), { aromatic: true });
@@ -16957,7 +16958,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const all = [...frag].map((id) => doc.atoms.get(id)!);
   const box = { x1: Math.min(...all.map((a) => a.x)) - size * 0.5, y1: Math.min(...all.map((a) => a.y)) - size * 0.5, x2: Math.max(...all.map((a) => a.x)) + size * 0.5, y2: Math.max(...all.map((a) => a.y)) + size * 0.5 };
   const places = captionPlaces(p, q, pieces.map((x) => x.c), pieces.map((x) => x.w), size, box);
-  doc.edit('Mass fragmentation', () => {
+  doc.edit('Mass Fragmentation', () => {
     doc.addShape({ kind: 'line', dashed: true, x1: p.x, y1: p.y, x2: q.x, y2: q.y });
     pieces.forEach((x, i) => doc.addCaption({ x: places[i].x, y: places[i].y, runs: x.runs, justify: 'left' }));
   });
@@ -17244,7 +17245,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   const atoms = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a);
   if (!atoms.length) return;
   const x = Math.min(...atoms.map((a) => a.x)), y = Math.max(...atoms.map((a) => a.y)) + doc.style.bondLength * 1.2;
-  doc.edit(kind === 'formula' ? 'Analysis caption' : kind === 'hrms' ? 'HRMS text' : 'Elemental analysis text', () => {
+  doc.edit(kind === 'formula' ? 'Analysis Caption' : kind === 'hrms' ? 'HRMS Text' : 'Elemental Analysis Text', () => {
     // long lines wrap to the structure's width (or about 15 bond lengths, if wider)
     const w = Math.max(Math.max(...atoms.map((a) => a.x)) - x, doc.style.bondLength * 15);
     doc.addCaption({ x, y, runs, justify: 'left', ...(kind === 'formula' ? {} : { wrap: w }) });
@@ -17632,7 +17633,7 @@ async function setRepeatGroup(): Promise<void> {
   });
   if (!got || here.left()) return;
   const text = got.text.trim();
-  doc.edit('Repeat brackets', () => {
+  doc.edit('Repeat Brackets', () => {
     for (const s of br) if (s.repeat && s.id !== closing.id) doc.updateShape(s.id, { repeat: undefined });
     doc.updateShape(closing.id, { repeat: text || undefined });
   });
@@ -17876,7 +17877,7 @@ function toggleStereoLabels(): void {
     return;
   }
   const show = ![...labelled, ...labelledB].every((x) => x.showStereo || x.stereoLabel);
-  doc.edit(show ? 'Show stereo labels' : 'Hide stereo labels', () => setStereoShown(doc, atoms, bonds, show));
+  doc.edit(show ? 'Show Stereo Labels' : 'Hide Stereo Labels', () => setStereoShown(doc, atoms, bonds, show));
   editor.changed();
   const n = labelled.length + labelledB.length;
   flash(show ? `Showing ${n} stereo label${n === 1 ? '' : 's'}.` : `Hid ${n} stereo label${n === 1 ? '' : 's'}.`);
@@ -17998,7 +17999,7 @@ function updateWarnings(): void {
   for (const b of document.querySelectorAll<HTMLButtonElement>('#warnings-body .w-ignore')) {
     b.addEventListener('click', () => {
       const g = shown[Number(b.dataset.i)];
-      doc.edit(g.items.length > 1 ? 'Ignore warnings' : 'Ignore warning', () => {
+      doc.edit(g.items.length > 1 ? 'Ignore Warnings' : 'Ignore Warning', () => {
         for (const w of g.items) {
           if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: true });
           else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: true });
@@ -18009,7 +18010,7 @@ function updateWarnings(): void {
     });
   }
   $('#w-unignore')?.addEventListener('click', () => {
-    doc.edit('Show ignored warnings', () => {
+    doc.edit('Show Ignored Warnings', () => {
       for (const id of checks.atoms.keys()) if (doc.atoms.get(id)?.ignoreWarnings) doc.updateAtom(id, { ignoreWarnings: false });
       for (const id of checks.bonds.keys()) if (doc.bonds.get(id)?.ignoreWarnings) doc.updateBond(id, { ignoreWarnings: false });
       for (const c of doc.captions.values()) if (c.ignoreWarnings) doc.updateCaption(c.id, { ignoreWarnings: undefined });
@@ -18221,7 +18222,7 @@ stylePanel.onEditMedia = (id) => void editMediaShape(id);
 stylePanel.pickShape = (anchor, pick) => shapeMenu.show(anchor, 'Click a shape: the one selected changes to it, keeping its size, colors and text.', pick);
 stylePanel.onEditEquation = (id) => void editEquationShape(id);
 stylePanel.onEquationColour = (ids, color) => {
-  doc.edit('Equation color', () => {
+  doc.edit('Equation Color', () => {
     for (const id of ids) {
       const s = doc.shapes.get(id);
       if (!s?.math) continue;
@@ -18245,7 +18246,7 @@ stylePanel.bracketPartner = { state: () => editor.bracketPartnerState(), toggle:
 function tieCaptions(ids: number[], to: Set<number> | null = null): void {
   const m = editor.measure();
   let n = 0;
-  doc.edit('Link text to structure', () => {
+  doc.edit('Link Text to Structure', () => {
     for (const id of ids) {
       const c = doc.captions.get(id);
       if (!c) continue;
@@ -18280,7 +18281,7 @@ function unlinkText(): boolean {
   const ids = new Set([...editor.sel.captions].filter((id) => doc.captions.get(id)?.attach));
   for (const c of doc.captions.values()) if (c.attach?.atoms.some((a) => editor.sel.atoms.has(a))) ids.add(c.id);
   if (!ids.size) return false;
-  doc.edit('Unlink text', () => { for (const id of ids) doc.updateCaption(id, { attach: undefined }); });
+  doc.edit('Unlink Text', () => { for (const id of ids) doc.updateCaption(id, { attach: undefined }); });
   editor.changed();
   return true;
 }
@@ -18435,13 +18436,14 @@ function bondFromMenu(name: string): boolean {
   const bonds = menuBonds();
   if (!bonds.length) return false;
   const [kind, a, b2] = name.split(':');
-  doc.edit('Bond type', () => {
+  doc.edit('Bond Type', () => {
     for (const b of bonds) {
       if (kind === 'bond-line2') doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] });
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });
       else {
         const order = Number(a), display = b2 as BondDisplay;
-        doc.updateBond(b.id, { order, display, ...(order !== 2 ? { line2: undefined } : {}), ...(order !== b.order ? { dpos: 'auto' as const } : {}) });
+        doc.updateBond(b.id, { order, display, ...(order !== b.order ? { dpos: 'auto' as const } : {}) });
+        dropSecondLine(doc, b.id);
         straightenAt(doc, b.id);
       }
     }
@@ -18496,7 +18498,7 @@ function arrowFromMenu(name: string): boolean {
     : kind === 'head' ? { headType: v as Arrow['headType'] }
     : kind === 'nogo' ? (on((a) => a.noGo && (a.noGoKind ?? 'cross') === v) ? { noGo: false, noGoKind: undefined } : { noGo: true, noGoKind: v === 'hash' ? 'hash' : undefined })
     : { dipole: on((a) => !!a.dipole) ? undefined : true };
-  doc.edit(kind === 'nogo' ? 'No-go arrow' : kind === 'dipole' ? 'Dipole arrow' : kind === 'head' ? 'Arrowhead shape' : 'Arrow line', () => {
+  doc.edit(kind === 'nogo' ? 'No-Go Arrow' : kind === 'dipole' ? 'Dipole Arrow' : kind === 'head' ? 'Arrowhead Shape' : 'Arrow Line', () => {
     for (const a of arrows) doc.updateArrow(a.id, patch);
   });
   editor.changed();
@@ -19237,7 +19239,7 @@ const compareBtn = document.createElement('button');
 compareBtn.type = 'button';
 compareBtn.className = 'structure-more compare-original-btn';
 compareBtn.innerHTML = `${commandIcon('compare-original') ?? ''}<span>Compare<br>Original</span>`;
-compareBtn.title = 'Compare with Original: the picture this structure was made from and the structure, side by side (click again to close). Right-click the structure to revert to the picture';
+compareBtn.title = 'Compare with Original: the picture this structure was made from and the structure, side by side (choose it again to close). Right-click the structure to revert to the picture';
 compareBtn.setAttribute('aria-label', 'Compare with Original');
 compareBtn.addEventListener('click', () => { if (ws.active.mode === 'document') docMode?.run('compare-original'); });
 $('#dock-left').prepend(makeEditableBtn, convertBtn, compareBtn, structureStart, ...structureRail, railFold);
@@ -21092,7 +21094,7 @@ diagramPane = new DiagramPane({
       // (leaving the slide or tab while the structure is drawn keeps it, as Done does: it is then not
       // put in a diagram of the drawing showing, whose frame may have the same id)
       const here = sameDrawing('The diagram structure', 'changed');
-      const got = await energyStructureHooks.edit(cur[String(line)] ?? null, `Structure for item ${line} (Diagram)`);
+      const got = await energyStructureHooks.edit(cur[String(line)] ?? null, `Structure for Item ${line} (Diagram)`);
       if (!got || here.left() || !editor.doc.shapes.get(frameId)?.diagram) return;
       const next = { ...cur };
       if (got.atoms.length) next[String(line)] = got;

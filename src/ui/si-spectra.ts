@@ -616,6 +616,7 @@ export class SiSpectraPage {
         const x = el('button', 'si-spectra-reset', '×');
         x.type = 'button';
         x.title = manual ? 'Place: reset the box to its automatic position' : `${s.label}: inherit from the Spectra section`;
+        x.setAttribute('aria-label', manual ? 'Reset the place' : `${s.label}: inherit`);
         x.addEventListener('click', (ev) => { ev.preventDefault(); void (manual ? this.undrag() : this.reset(s.key)); });
         cell.append(x);
       }

@@ -17,7 +17,7 @@ import { planSwaps, paintFrame, framesBox, type Swaps } from './paint';
 import { turnPlan, kekuleShift, kekuleTime, reflectionAxis } from './turn';
 import { matchBonds } from './match';
 import { MIN_POSE_ATOMS, count3d, setupTurn, guideAt, ringOpenness, type TurnNote } from './rotate';
-import { sourceAttr } from './numbers';
+import { sourceAttr, atomNumbers } from './numbers';
 
 /** The structures an animation runs through, and the arrow (if any) behind each step between them. */
 export interface Plan {
@@ -326,6 +326,33 @@ export function configOf(m: MorphStep | undefined, A: MScene, B: MScene): StepCo
   return cfg;
 }
 
+/**
+ * What configOf leaves out of a saved pairing because it names an atom of the drawing in the wrong
+ * structure (a shift or slide naming an atom of the product, as a mapping file can), in words;
+ * undefined when nothing is. Atoms not in the drawing at all (deleted since) are not counted.
+ */
+export function leftOut(m: MorphStep | undefined, A: MScene, B: MScene, inDrawing: (id: number) => boolean): string | undefined {
+  if (!m) return undefined;
+  const n = (sc: MScene, id: number) => sc.nameOf(String(id));
+  const stray = (ids: number[], sc: MScene) => ids.find((id) => !sc.nodes.has(String(id)) && inDrawing(id));
+  for (const [a, b] of m.pairs ?? []) {
+    if (!inDrawing(a) || !inDrawing(b)) continue;
+    const x = stray([a], A);
+    if (x !== undefined) return `Pair ${n(A, a)}–${n(B, b)}: atom ${n(A, x)} is not in the starting structure, so the pair is left out.`;
+    const y = stray([b], B);
+    if (y !== undefined) return `Pair ${n(A, a)}–${n(B, b)}: atom ${n(B, y)} is not in the product, so the pair is left out.`;
+  }
+  for (const s of m.shifts ?? []) {
+    const x = stray(s, A);
+    if (x !== undefined) return `Shift ${n(A, s[0])}–${n(A, s[1])} → ${n(A, s[2])}: atom ${n(A, x)} is not in the starting structure, so the shift is left out.`;
+  }
+  for (const [s, t] of m.slides ?? []) {
+    const x = stray([...s, ...t], A);
+    if (x !== undefined) return `Slide ${n(A, s[0])}–${n(A, s[1])} → ${n(A, t[0])}–${n(A, t[1])}: atom ${n(A, x)} is not in the starting structure, so the slide is left out.`;
+  }
+  return undefined;
+}
+
 export interface Timing {
   /** Seconds of movement over the whole clip (shared between the steps). */
   duration: number;
@@ -382,7 +409,27 @@ export interface Step {
   kind: StepKind;
   /** A turn measured in 3-D: by how much, and how it was paired. */
   turn?: TurnNote;
+  /** For a turn measured in 3-D, what it was measured from, so a new pairing can measure it again. */
+  solid?: SolidFrom;
   error?: string;
+}
+
+/** The second drawing of a turn step as drawn (before it is laid over the first), and the 3-D poses above the two, if any. */
+export interface SolidFrom { Bdrawn: MScene; SA: MScene | null; SB: MScene | null }
+
+/**
+ * A turn measured in 3-D with the pairs given (or, with none, paired from the poses): the second
+ * structure laid over the first, the pairing, and the guide that places the atoms along the way.
+ * Throws when the turn can't be measured.
+ */
+export function solidTurn(A: MScene, from: SolidFrom, cfg: StepConfig): { B: MScene; map: Mapping; opt: FrameOptions; turn: TurnNote } {
+  const { Bdrawn, SA, SB } = from;
+  const given = cfg.pairs?.length ? resolve(cfg, A, Bdrawn, true).nmap : undefined;
+  const { setup, B } = setupTurn(A, Bdrawn, SA && SB ? SA : null, SA && SB ? SB : null, given);
+  const map: Mapping = { nmap: setup.pairs, bmap: matchBonds(A, B, setup.pairs), shifts: new Map(), slides: [] };
+  const G = setup.guide;
+  const opt: FrameOptions = { place: (t) => guideAt(G, t), openness: ringOpenness(A, B, setup.pairs) };
+  return { B, map, opt, turn: setup.note };
 }
 
 /** Each structure laid over the one before it, by the centre of the atoms they pair. */
@@ -424,8 +471,10 @@ export function savedMorph(doc: Doc, plan: Plan, i: number): MorphStep | undefin
 /** Pairings for the structures of a plan, with the settings saved on each step's arrow (or those given). */
 export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphStep | undefined)[], probe = 25): Step[] {
   const anums = plan.poses.some((p) => p) || plan.kinds.includes('turn') ? sourceAttr(doc, 'AtomNumber') : undefined;
-  const scenes = plan.groups.map((g) => sceneOf(doc, g, r, undefined, anums));
-  const poses = plan.poses.map((g) => (g ? sceneOf(doc, g, r, undefined, anums) : null));
+  // (the atom numbers the person sees, so a message about the pairing names atoms by them)
+  const nums = atomNumbers(doc);
+  const scenes = plan.groups.map((g) => sceneOf(doc, g, r, nums, anums));
+  const poses = plan.poses.map((g) => (g ? sceneOf(doc, g, r, nums, anums) : null));
   const out: Step[] = [];
   let prev = scenes[0];
   const ts = Array.from({ length: probe }, (_, k) => k / (probe - 1));
@@ -433,8 +482,10 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     const A = prev, Bdrawn = scenes[i + 1];
     const arrow = plan.arrows[i];
     const kind = plan.kinds[i] ?? 'morph';
-    const cfg = configOf(morphs ? morphs[i] : savedMorph(doc, plan, i), A, Bdrawn);
-    let error: string | undefined;
+    const morph = morphs ? morphs[i] : savedMorph(doc, plan, i);
+    const cfg = configOf(morph, A, Bdrawn);
+    // (an atom deleted since is left out quietly; one of the drawing in the wrong structure is said)
+    let error = leftOut(morph, A, Bdrawn, (id) => doc.atoms.has(id));
     if (kind === 'turn') {
       // the same molecule redrawn: turned in 3-D when poses say how (or the drawings carry their own
       // coordinates), else carried atom for atom from one drawing to the other
@@ -442,12 +493,9 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       const solid = (SA && SB) || (count3d(A) >= MIN_POSE_ATOMS && count3d(Bdrawn) >= MIN_POSE_ATOMS);
       if (solid) {
         try {
-          const given = cfg.pairs?.length ? resolve(cfg, A, Bdrawn, true).nmap : undefined;
-          const { setup, B } = setupTurn(A, Bdrawn, SA && SB ? SA : null, SA && SB ? SB : null, given);
-          const map: Mapping = { nmap: setup.pairs, bmap: matchBonds(A, B, setup.pairs), shifts: new Map(), slides: [] };
-          const G = setup.guide;
-          const opt: FrameOptions = { place: (t) => guideAt(G, t), openness: ringOpenness(A, B, setup.pairs) };
-          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn: setup.note });
+          const from: SolidFrom = { Bdrawn, SA, SB };
+          const { B, map, opt, turn } = solidTurn(A, from, cfg);
+          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}) });
           prev = B;
           continue;
         } catch (e) {
