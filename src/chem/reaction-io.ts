@@ -46,8 +46,9 @@ export function cxSmilesLeftOut(extras: string): string[] {
  * The species of a reaction SMILES. A CXSMILES block after the reaction (|…|) has its enhanced
  * stereo (a:, &n:, on:, with atom indices counted across the reaction in the order written:
  * reactants, agents, products) given back to each species, which then reads as its own CXSMILES
- * (C[C@H](N)C(=O)O |&1:1|): the inverse of reactionSmiles. Each species' and/or groups are
- * numbered from 1. Fields with no place in one species (fragment groups f:, coordinates, labels…)
+ * (C[C@H](N)C(=O)O |&1:1|): the inverse of reactionSmiles. Each and/or group keeps the name it has
+ * in the reaction, so a group spanning two species (|&1:1,7|) is still one group when the species
+ * are pasted together (pasteReaction numbers them as one; outside review of #976). Fields with no place in one species (fragment groups f:, coordinates, labels…)
  * are left out, and named in `leftOut` when it is given.
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
@@ -64,18 +65,11 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
   const speciesOf = (i: number) => { let k = -1; while (k + 1 < starts.length && starts[k + 1] <= i) k++; return k; };
   // each species' fields, in the order first met: its own group names and local atom indices
   const own: { name: string; ids: number[] }[][] = all.map(() => []);
-  const names = all.map(() => new Map<string, string>());
-  const next = all.map(() => ({ '&': 0, o: 0 }));
   const unmapped = new Set<string>();
   const add = (name: string, i: number) => {
     const k = speciesOf(i);
     if (k < 0 || i >= total) { unmapped.add(name === 'a' ? 'a' : name[0]); return; }
-    let local = 'a';
-    if (name !== 'a') {
-      const kind = name[0] as '&' | 'o';
-      if (!names[k].has(name)) names[k].set(name, `${kind}${++next[k][kind]}`);
-      local = names[k].get(name)!;
-    }
+    const local = name;
     let f = own[k].find((x) => x.name === local);
     if (!f) own[k].push(f = { name: local, ids: [] });
     f.ids.push(i - starts[k]);

@@ -145,6 +145,18 @@ describe('Functions over ranges cut to the cells in use (#382)', () => {
     expect(calc({ A1: 'a' }, '=LEN(TEXTJOIN(",",FALSE,A1:XFD1))', 'A2')).toBe(16384);
   });
 
+  it('TEXTJOIN with many empty separators over whole columns joins without a part for every cell (outside review of #976)', () => {
+    // B:Z is 25 x 1,048,576 = 26,214,400 cells (Excel specifications and limits); the separators
+    // D1:D1000 are one comma then 999 empty ones (D1000 is ="", so all 1000 are read), so the
+    // 26,214,399 gaps hold ceil(26,214,399 / 1000) = 26,215 commas; D1's own comma is a cell of B:Z too
+    const t0 = performance.now();
+    expect(calc({ B1: 'a', D1: ',', D1000: '=""' }, '=LEN(TEXTJOIN(D1:D1000,FALSE,B:Z))', 'A1')).toBe(1 + 26215 + 1);
+    // (joined a part per cell, this took seconds and hundreds of MB)
+    expect(performance.now() - t0).toBeLessThan(500);
+    // and the separators still go round in order between kept empty cells
+    expect(calc({ A1: 'a', B1: '-', C1: '+' }, '=TEXTJOIN(B1:C1,FALSE,A1:A6)', 'D1')).toBe('a-+-+-');
+  });
+
   it('SUMPRODUCT matches whole columns on sheets in use to different rows', () => {
     const wb = book({ A1: '1', A2: '2', A3: '3' });
     wb.edit('Add', () => wb.addSheet('Sheet2'));
@@ -160,7 +172,8 @@ describe('Functions over ranges cut to the cells in use (#382)', () => {
     const t0 = performance.now();
     const got = calc(cells, '=CORREL(A1:XFD2000,A1:XFD2000)', 'A2001');
     expect(got as number).toBeCloseTo(1, 12);
-    expect(performance.now() - t0).toBeLessThan(3000);
+    // (joined a part per cell, this took seconds and hundreds of MB)
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 
   it('SLOPE pairs a range with one on a sheet in use to fewer rows', () => {

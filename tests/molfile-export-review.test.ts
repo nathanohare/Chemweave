@@ -51,15 +51,17 @@ describe('a reaction SMILES with a racemic species', () => {
     // (racemic alanine, its stereocentre in an AND group: ChemAxon Extended SMILES, "Enhanced stereo")
     const parts = { reactants: ['C[C@H](N)C(=O)O |&1:1|', 'CO'], agents: [], products: ['C[C@H](N)C(=O)OC |&1:1|'] };
     const leftOut: string[] = [];
-    expect(splitReactionSmiles(reactionSmiles(parts), leftOut)).toEqual(parts);
+    // (each group keeps the name it has in the reaction: the ester's is &2 there)
+    expect(splitReactionSmiles(reactionSmiles(parts), leftOut)).toEqual({ ...parts, products: ['C[C@H](N)C(=O)OC |&2:1|'] });
     expect(leftOut).toEqual([]);
     const more = { reactants: ['ClC[C@H](Br)[NH3+] |o1:2|'], agents: ['[Na+] |a:0|', '[Cl-]'], products: ['[C@@H](F)(Cl)Br |&1:0|'] };
-    expect(splitReactionSmiles(reactionSmiles(more))).toEqual(more);
+    expect(splitReactionSmiles(reactionSmiles(more))).toEqual({ ...more, products: ['[C@@H](F)(Cl)Br |&1:0|'] });
     // the racemic reactant reads as racemic again (V3000 MDLV30/STERAC1, BIOVIA CTfile Formats 2020)
     const mb = smilesMolblock(RDKit, splitReactionSmiles(reactionSmiles(parts)).reactants[0])!;
     expect(mb).toMatch(/MDLV30\/STERAC1 ATOMS=\(1 2\)/);
-    // two of another program's species in one group: each keeps its own
-    expect(splitReactionSmiles('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&1:1,7|').reactants).toEqual(['C[C@H](N)C(=O)O |&1:1|', 'C[C@H](O)CC |&1:1|']);
+    // two of another program's species in one group: both keep the group's one name, so the paste
+    // numbers them as one group (outside review of #976)
+    expect(splitReactionSmiles('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&1:1,7,o2:9|').reactants).toEqual(['C[C@H](N)C(=O)O |&1:1|', 'C[C@H](O)CC |&1:1,o2:3|']);
   });
 
   it('names what it can\'t give back to a species, rather than dropping it unsaid', () => {

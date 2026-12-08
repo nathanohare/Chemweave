@@ -198,3 +198,27 @@ describe('Gaussian excited-state energies', () => {
     expect(pickEnergy([r])).toEqual({ kind: 'free', quantity: 'ΔG' });
   });
 });
+
+describe('Gaussian excited states across Link1 jobs (outside review of #976)', () => {
+  it('never pairs one root\'s free energy with another root\'s energy', () => {
+    // Gaussian 16 User's Reference, TD: Root= picks the state the job's energy and frequencies are
+    // on. A frequency job on Root=1, then a single point on Root=2: the energies are synthetic.
+    const job = (route: string, body: string[], first: boolean) => [
+      ...(first ? [' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.'] : []),
+      ' ----------------------------------------------------------------------', ` ${route}`,
+      ' ----------------------------------------------------------------------',
+      ...body, ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.'].join('\n');
+    const r = readQmOutput([
+      job('#p opt freq td(root=1) b3lyp/6-31g(d)', [
+        ' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after   12 cycles',
+        ...states('-114.350000000'),
+        ' Sum of electronic and thermal Enthalpies=          -114.320000',
+        ' Sum of electronic and thermal Free Energies=       -114.345000',
+      ], true),
+      job('#p td=(nstates=6,root=2) b3lyp/def2tzvp geom=check guess=read', [' SCF Done:  E(RB3LYP) =  -114.550000000     A.U. after    1 cycles', ...states('-114.300000000')], false),
+    ].join('\n'), 's2.log')!;
+    expect(r.scf).toBeCloseTo(-114.3, 9);
+    expect(r.free).toBeNull();
+    expect(r.enthalpy).toBeNull();
+  });
+});

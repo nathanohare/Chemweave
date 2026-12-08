@@ -799,7 +799,8 @@ class Strings {
 // ---------------------------------------------------------------- writing
 
 /** Rows and columns as pixel positions, for placing pictures. */
-class Axis {
+/** Exported for its tests. */
+export class Axis {
   private starts: number[] = [0];
   /** `last`: the sheet's last row or column (an anchor never goes past it: Excel refuses one that does). */
   constructor(private size: (i: number) => number, private last: number) {}
@@ -826,6 +827,10 @@ class Axis {
     const span = Math.max(0, Number.isFinite(len) ? len : 0);
     // (an offset past its own row or column's edge, or in a hidden one: counted on into the next)
     let from = this.at(pos, home);
+    const to = this.at(pos + span, from.i);
+    // (one ending before the last row or column fits: the sheet's end, a million rows down, is
+    // worked out only for one that reaches it, not on every save of a sheet with a chart)
+    if (to.i < this.last) return { from, to, pos };
     const end = this.start(this.last) + this.size(this.last);
     if (pos + span > end) {
       pos = Math.max(0, end - span);

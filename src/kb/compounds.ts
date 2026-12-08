@@ -79,8 +79,11 @@ const TEMP = /((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|TO|
 const DENSITY = /((?:[-−] ?)?\d+(?:\.\d+)?)(?:\s*(?:to|TO|–|—|-)\s*((?:[-−] ?)?\d+(?:\.\d+)?))?\s*(g\s*\/\s*(?:cu\s*cm|cm3|cm³|cc|mL|ml)(?![A-Za-z0-9])|kg\s*\/\s*(?:L|l|dm3|dm³)(?![A-Za-z0-9])|kg\s*\/\s*(?:cu\s*m|m3|m³)(?![A-Za-z0-9])|g\s*\/\s*(?:L|l)(?![A-Za-z0-9])|mg\s*\/\s*(?:L|l|mL|ml)(?![A-Za-z0-9])|lbs?\s*\/|lb(?![A-Za-z]))?/gi;
 /** A pressure right after a number: "260 mm Hg" is not a temperature. */
 const PRESSURE_AFTER = /^\s*(?:mm|torr|kpa|pa\b|atm|bar|psi)/i;
-/** The pressure a boiling point was measured at, right after it ("at 10 mm Hg", "@760 [mm Hg]", "AT 1 ATM"). */
-const PRESSURE = /^\s*(?:at|@|\/)\s*(\d+(?:\.\d+)?)(?:\s*-\s*\d+(?:\.\d+)?)?\s*\[?\s*(mm\s*hg|mmhg|mm|torr|kpa|pa\b|atm|bar)\]?/i;
+/**
+ * The pressure a boiling point was measured at, right after it ("at 10 mm Hg", "@760 [mm Hg]", "AT 1 ATM",
+ * "@ 0.013 mbar", "(0.05 mm Hg)"): a pressure missed here would show a vacuum boiling point as a normal one.
+ */
+const PRESSURE = /^\s*(?:at|@|\/|\()\s*(\d*\.?\d+)(?:\s*-\s*\d*\.?\d+)?\s*\[?\s*(mm\s*hg|mmhg|mm|torr|mbar|hpa|kpa|pa\b|atm|bar|psi)\]?/i;
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
 const TOLERANCE = /\s*(?:±|\+\s*\/?\s*[-−]|\+\s*or\s*[-−]|plus or minus)\s*\d+(?:\.\d+)?/gi;
 /** Any temperature, for telling whether another one in the text is the same value in another unit. */
@@ -91,7 +94,9 @@ function pressureAfter(rest: string): { mmHg: number; length: number } | null {
   const m = PRESSURE.exec(rest);
   if (!m) return null;
   const u = m[2].toLowerCase().replace(/\s/g, '');
-  const f = u.startsWith('mm') || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062 : u === 'atm' ? 760 : 750.062;
+  // (mmHg per unit: 1 kPa = 7.50062 mmHg, 1 mbar = 1 hPa = 100 Pa, 1 psi = 51.7149 mmHg; NIST SP 811, appendix B.8)
+  const f = u.startsWith('mm') || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062
+    : u === 'mbar' || u === 'hpa' ? 0.750062 : u === 'psi' ? 51.7149 : u === 'atm' ? 760 : 750.062;
   return { mmHg: Number(m[1]) * f, length: m[0].length };
 }
 /** Near enough to normal pressure (700 to 800 mmHg) to list as the boiling point. */

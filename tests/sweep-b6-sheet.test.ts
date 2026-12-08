@@ -685,3 +685,22 @@ describe('Repeating a paste over a very large selection (18)', () => {
     expect(flashes.some((f) => /too many cells to paste/.test(f))).toBe(true);
   });
 });
+
+describe('Data validation of what typing stores (outside review of #976)', () => {
+  it('checks the percent or converted value the cell would hold, not the raw typing', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheets[0];
+    // A1 shows a percentage: typing 95 stores 0.95 (Excel's automatic percent entry); B1 is in mL:
+    // typing 500 µL stores 0.5 (1 mL = 1000 µL)
+    wb.edit('Format', () => { s.patchStyle(R(0, 0, 0, 0), { numFmt: '0%' }); s.patchStyle(R(0, 1, 0, 1), { numFmt: '0.0" mL"' }); });
+    const pct = newValidation([R(0, 0, 0, 0)], { kind: 'decimal', op: 'between', value1: '0', value2: '1' });
+    const vol = newValidation([R(0, 1, 0, 1)], { kind: 'decimal', op: 'lessThanOrEqual', value1: '1' });
+    wb.edit('rule', () => s.setValidations([pct, vol]));
+    const view = priv(mode.view);
+    expect(view.typedPasses(s, pct, 0, 0, '95')).toBe(true);
+    expect(view.typedPasses(s, pct, 0, 0, '150')).toBe(false);
+    expect(view.typedPasses(s, vol, 0, 1, '500 µL')).toBe(true);
+    expect(view.typedPasses(s, vol, 0, 1, '5 mL')).toBe(false);
+    expect(s.cell(0, 0)?.input).toBeUndefined();
+  });
+});

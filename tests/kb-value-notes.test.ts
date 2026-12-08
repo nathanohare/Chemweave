@@ -220,3 +220,15 @@ describe('the Physical Constants table', () => {
     }
   });
 });
+
+describe('a boiling point measured at a pressure in mbar, or in brackets (outside review of #976)', () => {
+  it('is not shown as a normal boiling point', () => {
+    // (1 mbar = 100 Pa = 0.750062 mmHg, NIST SP 811 appendix B.8: both pressures are under 1 mmHg,
+    // so no estimate at 1 atm is given, only the measurement behind the "i")
+    expect(tempCell('97 °C @ 0.013 mbar', 'bp')).toMatchObject({ value: null });
+    expect(tempCell('138-140 °C (0.05 mm Hg)', 'bp')).toMatchObject({ value: null });
+    // (20 hPa = 15 mmHg: estimated at 1 atm, like "at 15 mm Hg")
+    expect(tempCell('120 °C at 20 hPa', 'bp')?.value).toBe(tempCell('120 °C at 15.00124 mm Hg', 'bp')?.value);
+    expect(tempCell('120 °C at 20 hPa', 'bp')?.estimate).toBe(true);
+  });
+});

@@ -2984,8 +2984,10 @@ export class SheetView {
       const own = text.startsWith("'") ? text.slice(1) : text;
       return passes(rule, own === '' ? null : own, own, s, this.wb!.validationHost(s), r, c);
     }
-    const shown = formatValue(typed.value, s.styleAt(r, c)?.numFmt ?? typed.format).text;
-    return passes(rule, typed.value, shown, s, this.wb!.validationHost(s), r, c);
+    // what the cell would hold, not the raw typing: percent entry (95 in a percent cell is 0.95) and a
+    // unit converted to the cell's (outside review of #976)
+    const host = this.wb!.validationHost(s);
+    return this.wb!.trial(() => s.typeInput(r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
   }
 
   /** Typing into a property column puts back its own formula when the typing is that formula, or nothing at all. */

@@ -31,6 +31,8 @@ export interface QmResult {
   unfinished: boolean;
   /** Where `scf` came from when it isn't the SCF energy (MP2, CCSD(T), CBS-QB3 (0 K), ONIOM extrapolated, TD-DFT excited-state). */
   energyFrom?: string;
+  /** An excited-state job's state of interest (Gaussian Root=, 1 when not given). */
+  excitedRoot?: number;
   /** The route asks for a post-HF, double-hybrid, composite, ONIOM or excited-state energy that the output doesn't give, so `scf` is the SCF energy only. */
   missing?: string;
   /**
@@ -158,6 +160,16 @@ function excitedState(route: string): string | null {
   if (cis) return /^[ru]?cis\s*(?:=\s*d(?:$|\/)|=?\s*\((?:[^)]*,)?\s*d\s*(?:,[^)]*)?\))/i.test(cis) ? 'CIS(D)' : 'CIS';
   if (!words.some((w) => /^tda?(?:$|[=(])/i.test(w))) return null;
   return words.some((w) => /^(?:r|u|ro)?hf(?:$|\/)/i.test(w)) ? 'TD-HF' : 'TD-DFT';
+}
+
+/**
+ * An excited-state route's state of interest: Root=N in its TD, TDA or CIS keyword (td=(nstates=6,root=2),
+ * td(root=2)), the first excited state when not given (Gaussian 16 User's Reference, the TD keyword).
+ */
+function excitedRootOf(route: string): number {
+  const w = excitedWords(route).find((x) => /^(?:tda?|[ru]?cis)(?:$|[=(])/i.test(x));
+  const m = w ? /root\s*=\s*(\d+)/i.exec(w) : null;
+  return m ? +m[1] : 1;
 }
 
 /**
@@ -301,7 +313,8 @@ function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
   // the thermal values: the last frequency job's on the same kind of state as the energy (a ground
   // state's enthalpy and free energy never go with an excited state's energy, nor the other way)
   const thermal = (p: QmResult) => p.free !== null || p.enthalpy !== null;
-  const tAt = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e)).lastIndexOf(true);
+  // (and on the same excited state: Root=1's free energy never goes with Root=2's energy)
+  const tAt = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && p.excitedRoot === e.excitedRoot).lastIndexOf(true);
   // (an excited-state energy with only a ground state's frequencies: those are left out, and said so)
   const groundLeft = isExcitedEnergy(e) && tAt < 0 ? parts.map((p) => thermal(p) && !isExcitedEnergy(p)).lastIndexOf(true) : -1;
   const out: QmResult = { ...e, unfinished };
@@ -361,6 +374,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   const spaced = gaussianRoute(text, ' ').replace(ROUTE_HASH, '');
   let energyFrom: string | undefined, missing: string | undefined, note: string | undefined;
   let excited: string | null = null;
+  let root = 1;
   // only the route's method is looked at, so a word elsewhere in the route (a G1, a W1, a BD) sets nothing off
   const route = routeLine.replace(ROUTE_HASH, '');
   const method = routeMethod(route);
@@ -382,6 +396,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   } else {
     const p = POST_SCF.find((x) => x.route.test(routeLine));
     excited = p ? null : excitedState(route) ?? excitedState(spaced);
+    if (excited) root = excitedRootOf(excitedState(route) ? route : spaced);
     if (p) {
       const e = fortran(lastAt(text, p.key, p.re));
       if (e !== null) { scf = e; energyFrom = p.name === 'double hybrid' ? (/E\(([^)]*)\)\s*=/.exec(text.slice(text.lastIndexOf('E2(')))?.[1] ?? p.name) : p.name; }
@@ -428,6 +443,7 @@ function readGaussianJob(text: string, name: string): QmResult {
     program: 'Gaussian', name, scf, enthalpy, free, imaginary,
     theory, atoms, unfinished: !/Normal termination of Gaussian/.test(text.slice(-4000)),
     ...(energyFrom ? { energyFrom } : {}), ...(missing ? { missing } : {}), ...(note ? { note } : {}),
+    ...(excited && energyFrom?.endsWith('excited-state') ? { excitedRoot: root } : {}),
   };
 }
 
