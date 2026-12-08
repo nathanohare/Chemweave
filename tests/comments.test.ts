@@ -263,6 +263,29 @@ describe('comments on slides', () => {
     expect([...out.slides[0]!.matchAll(/authorId="(\d+)"/g)].map((m) => m[1])).toEqual(['0', '1', '2', '0']);
   });
 
+  it('keeps two people of one name as two, and two decks\' people with one id as two, when the presentation is saved and opened again', async () => {
+    // (slides from two decks: each had two people named alike, numbered 0 and 1 in its own file)
+    const host = new Doc();
+    const d = Deck.blank(host);
+    d.attach();
+    d.addSlide('blank');
+    const two = (name: string) => [
+      pinned({ id: 0, author: name, pptAuthor: '0', text: `${name} first` }),
+      pinned({ id: 1, author: name, pptAuthor: '1', text: `${name} second` }),
+    ];
+    const lists = [two('Researcher'), two('Example')];
+    const save = (comments: (PinnedComment[] | undefined)[]) => writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ layout: s.layout, doc: d.docOf(i), notes: s.notes, comments: comments[i] })) }, opts);
+    const people = (bytes: Uint8Array) => [...strFromU8(unzipSync(bytes)['ppt/commentAuthors.xml']).matchAll(/<p:cmAuthor id="(\d+)" name="([^"]*)"/g)].map((m) => m[2]);
+    const first = await save(lists);
+    expect(people(first)).toEqual(['Researcher', 'Researcher', 'Example', 'Example']);
+    const back = readPptx(first);
+    const got = back.slides.map((s) => s.comments!);
+    expect(got.map((l) => l.map((c) => c.author))).toEqual([['Researcher', 'Researcher'], ['Example', 'Example']]);
+    expect(new Set(got.flat().map((c) => c.pptAuthor)).size).toBe(4);
+    // (and a second save keeps them four)
+    expect(people(await save(got))).toEqual(['Researcher', 'Researcher', 'Example', 'Example']);
+  });
+
   it('reads PowerPoint 365\'s newer comments', () => {
     const P188 = 'http://schemas.microsoft.com/office/powerpoint/2018/8/main';
     const parse = (x: string) => new DOMParser().parseFromString(x, 'application/xml');
