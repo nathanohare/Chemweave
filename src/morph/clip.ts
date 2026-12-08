@@ -17,7 +17,7 @@ import { planSwaps, paintFrame, framesBox, type Swaps } from './paint';
 import { turnPlan, kekuleShift, kekuleTime, reflectionAxis } from './turn';
 import { matchBonds } from './match';
 import { MIN_POSE_ATOMS, count3d, setupTurn, guideAt, ringOpenness, type TurnNote } from './rotate';
-import { sourceAttr } from './numbers';
+import { sourceAttr, atomNumbers } from './numbers';
 
 /** The structures an animation runs through, and the arrow (if any) behind each step between them. */
 export interface Plan {
@@ -382,7 +382,27 @@ export interface Step {
   kind: StepKind;
   /** A turn measured in 3-D: by how much, and how it was paired. */
   turn?: TurnNote;
+  /** For a turn measured in 3-D, what it was measured from, so a new pairing can measure it again. */
+  solid?: SolidFrom;
   error?: string;
+}
+
+/** The second drawing of a turn step as drawn (before it is laid over the first), and the 3-D poses above the two, if any. */
+export interface SolidFrom { Bdrawn: MScene; SA: MScene | null; SB: MScene | null }
+
+/**
+ * A turn measured in 3-D with the pairs given (or, with none, paired from the poses): the second
+ * structure laid over the first, the pairing, and the guide that places the atoms along the way.
+ * Throws when the turn can't be measured.
+ */
+export function solidTurn(A: MScene, from: SolidFrom, cfg: StepConfig): { B: MScene; map: Mapping; opt: FrameOptions; turn: TurnNote } {
+  const { Bdrawn, SA, SB } = from;
+  const given = cfg.pairs?.length ? resolve(cfg, A, Bdrawn, true).nmap : undefined;
+  const { setup, B } = setupTurn(A, Bdrawn, SA && SB ? SA : null, SA && SB ? SB : null, given);
+  const map: Mapping = { nmap: setup.pairs, bmap: matchBonds(A, B, setup.pairs), shifts: new Map(), slides: [] };
+  const G = setup.guide;
+  const opt: FrameOptions = { place: (t) => guideAt(G, t), openness: ringOpenness(A, B, setup.pairs) };
+  return { B, map, opt, turn: setup.note };
 }
 
 /** Each structure laid over the one before it, by the centre of the atoms they pair. */
@@ -424,8 +444,10 @@ export function savedMorph(doc: Doc, plan: Plan, i: number): MorphStep | undefin
 /** Pairings for the structures of a plan, with the settings saved on each step's arrow (or those given). */
 export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphStep | undefined)[], probe = 25): Step[] {
   const anums = plan.poses.some((p) => p) || plan.kinds.includes('turn') ? sourceAttr(doc, 'AtomNumber') : undefined;
-  const scenes = plan.groups.map((g) => sceneOf(doc, g, r, undefined, anums));
-  const poses = plan.poses.map((g) => (g ? sceneOf(doc, g, r, undefined, anums) : null));
+  // (the atom numbers the person sees, so a message about the pairing names atoms by them)
+  const nums = atomNumbers(doc);
+  const scenes = plan.groups.map((g) => sceneOf(doc, g, r, nums, anums));
+  const poses = plan.poses.map((g) => (g ? sceneOf(doc, g, r, nums, anums) : null));
   const out: Step[] = [];
   let prev = scenes[0];
   const ts = Array.from({ length: probe }, (_, k) => k / (probe - 1));
@@ -442,12 +464,9 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       const solid = (SA && SB) || (count3d(A) >= MIN_POSE_ATOMS && count3d(Bdrawn) >= MIN_POSE_ATOMS);
       if (solid) {
         try {
-          const given = cfg.pairs?.length ? resolve(cfg, A, Bdrawn, true).nmap : undefined;
-          const { setup, B } = setupTurn(A, Bdrawn, SA && SB ? SA : null, SA && SB ? SB : null, given);
-          const map: Mapping = { nmap: setup.pairs, bmap: matchBonds(A, B, setup.pairs), shifts: new Map(), slides: [] };
-          const G = setup.guide;
-          const opt: FrameOptions = { place: (t) => guideAt(G, t), openness: ringOpenness(A, B, setup.pairs) };
-          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn: setup.note });
+          const from: SolidFrom = { Bdrawn, SA, SB };
+          const { B, map, opt, turn } = solidTurn(A, from, cfg);
+          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from });
           prev = B;
           continue;
         } catch (e) {

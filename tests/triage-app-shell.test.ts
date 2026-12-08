@@ -257,7 +257,7 @@ describe('Expand Generic Structure treats Ar, Het, OAr and OR as generic', () =>
 
 describe('Picture Format, Remove White and Alt Text mark the drawing as changed', () => {
   it('each calls editor.changed() after its edit', () => {
-    for (const [name, start, edit] of [['formatPicture', 'async function formatPicture(', "doc.edit('Picture format'"], ['removeWhite', 'async function removeWhite(', "doc.edit('Remove white'"]] as const) {
+    for (const [name, start, edit] of [['formatPicture', 'async function formatPicture(', "doc.edit('Picture Format'"], ['removeWhite', 'async function removeWhite(', "doc.edit('Remove White Background'"]] as const) {
       const b = body(name, start);
       expect(b.indexOf('editor.changed();'), name).toBeGreaterThan(b.indexOf(edit));
     }

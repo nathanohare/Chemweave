@@ -89,7 +89,7 @@ export class SheetViews {
     const del = w.button('Delete', () => {
       const v = wb.customViews[list.selectedIndex];
       if (!v || !confirm(`Delete the view "${v.name}"?`)) return;
-      this.host.edit('Delete view', () => wb.setCustomViews(wb.customViews.filter((x) => x !== v)));
+      this.host.edit('Delete View', () => wb.setCustomViews(wb.customViews.filter((x) => x !== v)));
       fill();
     });
     w.button('Close', () => w.close());
@@ -117,7 +117,7 @@ export class SheetViews {
         // the active cell of the sheet showing (others keep theirs)
         active: (s) => (s === active ? [this.view.sel.active.r, this.view.sel.active.c] : undefined),
       }, was?.guid);
-      this.host.edit('Add view', () => wb.setCustomViews(was ? wb.customViews.map((x) => (x === was ? v : x)) : [...wb.customViews, v]));
+      this.host.edit('Add View', () => wb.setCustomViews(was ? wb.customViews.map((x) => (x === was ? v : x)) : [...wb.customViews, v]));
       this.host.flash(`Saved the view "${n}". View ▸ Custom Views shows it again.`);
       return undefined;
     });

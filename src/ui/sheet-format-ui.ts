@@ -219,7 +219,7 @@ export class SheetFormatting {
 
   private clear(where: 'selection' | 'sheet'): void {
     const R = this.host.view.sel.range;
-    this.host.edit('Clear rules', (s) => {
+    this.host.edit('Clear Rules', (s) => {
       if (where === 'sheet') { s.setCondFormats([]); return; }
       const keep: CondFormat[] = [];
       for (const cf of s.condFormats) {
@@ -454,7 +454,7 @@ export class SheetFormatting {
       const all = this.sheet.condFormats.filter((x) => x.id !== picked);
       const j = all.findIndex((x) => x.id === beside.id);
       all.splice(step < 0 ? j : j + 1, 0, this.sheet.condFormats.find((x) => x.id === picked)!);
-      this.host.edit('Reorder rules', (s) => s.setCondFormats(all));
+      this.host.edit('Reorder Rules', (s) => s.setCondFormats(all));
       render();
     };
     const change = async () => {
@@ -467,7 +467,7 @@ export class SheetFormatting {
     const remove = () => {
       if (picked === null) return;
       const id = picked;
-      this.host.edit('Delete rule', (s) => s.setCondFormats(s.condFormats.filter((x) => x.id !== id)));
+      this.host.edit('Delete Rule', (s) => s.setCondFormats(s.condFormats.filter((x) => x.id !== id)));
       picked = null;
       render();
     };
@@ -564,7 +564,7 @@ export class SheetFormatting {
     const t = { ...t0, name: `Table${k}` };
     // (a header row goes in above: not when that pushes cells off the sheet)
     if (!header && (range.r2 + 1 >= MAX_ROWS || s.insertLosesData('row', range.r1, 1))) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    this.host.edit('Format as table', (sh) => {
+    this.host.edit('Format as Table', (sh) => {
       let tr = range;
       if (!header) {
         // a header row goes in above, named as Excel names them
@@ -644,7 +644,7 @@ export class SheetFormatting {
 
   /** Make the table plain cells again, keeping its look as ordinary formatting (Excel's Convert to Range). */
   convertToRange(t: TableDef): void {
-    this.host.edit('Convert to range', (s) => {
+    this.host.edit('Convert to Range', (s) => {
       for (let row = t.range.r1; row <= t.range.r2; row++) {
         for (let col = t.range.c1; col <= t.range.c2; col++) {
           const look = tableCellLook(t, row, col);

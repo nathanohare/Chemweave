@@ -14,7 +14,7 @@
 // guideline leaves out are left out here too, and that check is not made.
 
 import type { Item, Seg } from './render/vector';
-import type { Rect } from './geom';
+import { turnedCorners, type Rect } from './geom';
 import { cropFraction } from './render/crop';
 
 const MM = 72 / 25.4;
@@ -264,9 +264,19 @@ export function longestPiece(segs: Seg[]): number {
 /** Where an item is drawn. */
 export function itemBox(it: Item): Rect | null {
   if (it.kind === 'path') return segBox(it.segs, it.stroke ? it.stroke.width / 2 : 0);
-  if (it.kind === 'image') return { x1: it.x, y1: it.y, x2: it.x + it.w, y2: it.y + it.h };
+  // a turned picture or turned text: the box that holds it as turned (as itemBounds in vector.ts)
+  const around = (r: Rect, c: { x: number; y: number }, deg: number): Rect => {
+    const ps = turnedCorners(r, c, deg);
+    return { x1: Math.min(...ps.map((p) => p.x)), y1: Math.min(...ps.map((p) => p.y)), x2: Math.max(...ps.map((p) => p.x)), y2: Math.max(...ps.map((p) => p.y)) };
+  };
+  if (it.kind === 'image') {
+    const r = { x1: it.x, y1: it.y, x2: it.x + it.w, y2: it.y + it.h };
+    return it.rot ? around(r, { x: it.x + it.w / 2, y: it.y + it.h / 2 }, it.rot) : r;
+  }
   const w = it.widths.reduce((n, x) => n + x, 0);
-  return { x1: it.x, y1: it.y - it.size * 0.8, x2: it.x + w, y2: it.y + it.size * 0.25 };
+  const r = { x1: it.x, y1: it.y - it.size * 0.8, x2: it.x + w, y2: it.y + it.size * 0.25 };
+  // (text's angle is anticlockwise, about where it starts)
+  return it.angle ? around(r, { x: it.x, y: it.y }, -it.angle) : r;
 }
 
 /** "#rrggbb", "#rgb" or "rgb(…)/rgba(…)" as 0–255 channels and alpha; null for anything else. */

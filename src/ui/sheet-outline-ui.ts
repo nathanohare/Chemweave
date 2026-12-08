@@ -188,7 +188,7 @@ export class SheetOutline {
       const away = stillHere();
       if (away) { w.error(away); return; }
       let out = R;
-      this.host.edit('Remove subtotals', (sh) => { out = removeSubtotals(sh, R); }, () => out);
+      this.host.edit('Remove Subtotals', (sh) => { out = removeSubtotals(sh, R); }, () => out);
       w.close();
     }]]);
     w.show();

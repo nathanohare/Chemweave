@@ -319,7 +319,7 @@ describe('F247: Data > Clear after an in-place Advanced Filter on a sheet with a
     view.selectCell(0, 0);
     data.clearFilter();
     expect(s.hiddenRows.size).toBe(0);
-    expect(wb.undoLabel).toBe('Clear filter');
+    expect(wb.undoLabel).toBe('Clear Filter');
     // it says the rows are shown, not that none were hidden
     expect(String(flash.mock.calls.at(-1)?.[0])).toBe('2 hidden rows show again.');
     wb.undo();

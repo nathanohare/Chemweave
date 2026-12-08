@@ -97,7 +97,7 @@ export class SheetSparklines {
       if (typeof g === 'string') return g;
       // on the sheet the window was opened on, whichever sheet is showing now (cells can be picked on another)
       this.view.commitEdit();
-      wb.edit('Insert sparklines', () => {
+      wb.edit('Insert Sparklines', () => {
         const taken = new Set(g.items.map((it) => `${it.row},${it.col}`));
         // a cell holds one sparkline: the new one replaces any there
         const kept = home.sparklines.map((x) => ({ ...x, items: x.items.filter((it) => !taken.has(`${it.row},${it.col}`)) })).filter((x) => x.items.length);
@@ -270,7 +270,7 @@ export class SheetSparklines {
       if (!wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
       this.view.commitEdit();
       // on the sheet the group is on, whichever sheet is showing now
-      wb.edit('Edit sparklines', () => {
+      wb.edit('Edit Sparklines', () => {
         // a cell holds one sparkline: the cells the group now has are taken from any other group
         const taken = new Set(made.items.map((it) => `${it.row},${it.col}`));
         s.setSparklines(s.sparklines
@@ -293,6 +293,6 @@ export class SheetSparklines {
     const d = readRef(wb, got.d, s);
     if (!d) { this.host.flash('That isn\'t a block of cells.'); return; }
     const text = (d.sheet !== s ? `${quoteSheet(d.sheet.name)}!` : '') + absText(d.range, null).replace(/\$/g, '');
-    this.host.edit('Edit sparkline data', (sh) => sh.setSparklines(sh.sparklines.map((g) => (g.id === h.group.id ? { ...g, items: g.items.map((x) => (x === it ? { ...x, data: text } : x)) } : g))));
+    this.host.edit('Edit Sparkline Data', (sh) => sh.setSparklines(sh.sparklines.map((g) => (g.id === h.group.id ? { ...g, items: g.items.map((x) => (x === it ? { ...x, data: text } : x)) } : g))));
   }
 }

@@ -920,7 +920,7 @@ export class SheetQueries {
         const ok = await ask('Delete query?', [], { ok: 'Delete', note: `The query ${q.name} will be deleted; its table data will remain as values.` });
         if (!ok) return;
         if (this.wb !== wb) { this.host.flash(`${q.name} was not deleted: another workbook is showing now.`, 6000); return; }
-        wb.edit('Delete query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
+        wb.edit('Delete Query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
         this.queriesPane();
       });
       item.append(row);

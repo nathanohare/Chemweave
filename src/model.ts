@@ -1834,7 +1834,7 @@ export function keepOnPage(doc: Doc): boolean {
   if (b.x2 - b.x1 > W || b.y2 - b.y1 > H) return false;
   const dx = b.x1 < 0 ? -b.x1 : b.x2 > W ? W - b.x2 : 0, dy = b.y1 < 0 ? -b.y1 : b.y2 > H ? H - b.y2 : 0;
   if (!dx && !dy) return true;
-  doc.edit('Keep on page', () => shiftDrawing(doc, dx, dy));
+  doc.edit('Keep on Page', () => shiftDrawing(doc, dx, dy));
   return true;
 }
 

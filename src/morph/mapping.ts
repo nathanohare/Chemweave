@@ -132,7 +132,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     const ab = A.bondBetween(u, v);
     const label = `Shift ${name(A, u)}–${name(A, v)} → ${name(A, dest)}`;
     if (ab === undefined) throw new MappingError(`${label}: ${name(A, u)}–${name(A, v)} is not a bond.`);
-    if (bmap.has(ab)) throw new MappingError(`${label}: that bond is already carried over by the pairing, so it has nowhere to shift to. Unpair one of its atoms or drop the shift.`);
+    if (bmap.has(ab)) throw new MappingError(`${label}: the pairing keeps that bond in the product, so it has nowhere to shift to. Drop the shift, or pair its atoms differently so the bond breaks.`);
     const movers = [u, v].filter((x) => A.nbr.get(x)!.includes(dest));
     if (movers.length !== 1) throw new MappingError(`${label}: exactly one end of the bond must be bonded to ${name(A, dest)}.`);
     const mover = movers[0];

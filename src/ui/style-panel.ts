@@ -1356,7 +1356,7 @@ export class StylePanel {
     const size = t.size ?? this.doc.style.captionSize;
     this.number('Text size (pt)', round(size, 10), 0.5, 1, 200, (v) => set('Table text size', resizeTableText(t, v)),
       'Changes all the table’s text; the footnotes are set a little smaller. Double-click a cell to change part of it.');
-    this.color('Line color', s.color, (v) => this.edit('Table line color', () => this.doc.updateShape(s.id, { color: v })));
+    this.color('Line color', s.color, (v) => this.edit('Table Line Color', () => this.doc.updateShape(s.id, { color: v })));
     buttons([
       [t.title ? 'Edit Title' : 'Add Title', 'The title above the table, such as “Table 1. Optimization of the Reaction Conditions”', () => hooks.edit(s.id, 'title')],
       [t.notes ? 'Edit Footnotes' : 'Add Footnotes', 'Notes under the table, such as “a Isolated yield.”', () => hooks.edit(s.id, 'notes')],
@@ -1436,7 +1436,7 @@ export class StylePanel {
         for (const x of tied) this.doc.updateCaption(x.id, { attach: { ...x.attach!, role: v } });
       }));
     }
-    this.select<AttachSide>('Sits', SIDES, a.side, (v) => this.edit('Caption side', () => {
+    this.select<AttachSide>('Sits', SIDES, a.side, (v) => this.edit('Caption Side', () => {
       for (const x of tied) {
         const at: Attachment = { ...x.attach!, side: v, shift: 0 };
         if (v === 'left' || v === 'right') delete at.align;
@@ -1509,7 +1509,7 @@ export class StylePanel {
     this.highlightControls([a], []);
     if (a.label || a.z !== 6 || a.showCarbon) this.labelFontControls([a]);
     if (a.label || a.z !== 6 || a.showCarbon) {
-      this.select('Label alignment', LABEL_ALIGNS, labelAlignment(a), (v) => this.edit('Label alignment', () => this.doc.updateAtom(a.id, labelAlignPatch(this.doc, a, v))));
+      this.select('Label alignment', LABEL_ALIGNS, labelAlignment(a), (v) => this.edit('Label Alignment', () => this.doc.updateAtom(a.id, labelAlignPatch(this.doc, a, v))));
     } else if (a.z === 6 && this.doc.degree(a.id) === 3 && (this.doc.adj.get(a.id) ?? []).every((bid) => ringsThroughBond(this.doc, bid).length > 0)
       && (a.hDot || implicitHydrogens(a.z, this.doc.valenceSum(a.id), a.charge) > 0)) {
       // a ring-fusion carbon with a hydrogen (not one with a double bond, as naphthalene's C4a): its H shown as a
@@ -1553,7 +1553,7 @@ export class StylePanel {
       split.type = 'button';
       split.textContent = 'Split into Single Bonds';
       split.title = 'Replace the hapto bond with an ordinary bond from the metal to each atom (σ bonds, or a κ chelate)';
-      split.addEventListener('click', () => this.edit('Split hapto bond', () => { splitHapto(this.doc, b.id); }));
+      split.addEventListener('click', () => this.edit('Split Hapto Bond', () => { splitHapto(this.doc, b.id); }));
       row.append(split);
       this.body.appendChild(row);
       return;
@@ -1563,7 +1563,7 @@ export class StylePanel {
     // order doesn't offer (a dative, hydrogen or ionic bond made double, triple, aromatic or
     // quadruple, a hollow wedge or hashed bond made double…) becomes a plain bond of that order (as
     // ChemDraw's bond types are), so what is drawn, the formula and the files all follow the order chosen
-    this.select('Order', BOND_ORDERS, String(b.order), (v) => this.edit('Bond order', () => {
+    this.select('Order', BOND_ORDERS, String(b.order), (v) => this.edit('Bond Order', () => {
       const n = Number(v);
       const display = displayForOrder(n, b.display);
       this.doc.updateBond(b.id, { order: n, ...(display !== b.display ? { display } : {}) });
@@ -1796,7 +1796,7 @@ export class StylePanel {
     font.placeholder = look.mixedFont ? 'Mixed' : this.doc.style.labelFont || 'Arial';
     font.setAttribute('aria-label', 'Label font');
     font.setAttribute('list', 'ci-fonts');
-    font.addEventListener('change', () => this.edit('Label font', () => setLabelFont(this.doc, atoms, font.value)));
+    font.addEventListener('change', () => this.edit('Label Font', () => setLabelFont(this.doc, atoms, font.value)));
     font.addEventListener('keydown', (e) => { if (e.key === 'Enter') font.blur(); e.stopPropagation(); });
     const row = document.createElement('label');
     row.className = 'style-row';
@@ -1812,7 +1812,7 @@ export class StylePanel {
     size.max = '400';
     size.value = look.size !== undefined ? String(look.size) : '';
     size.placeholder = look.size === undefined ? 'Mixed' : '';
-    size.addEventListener('change', () => { const v = Number(size.value); if (size.value.trim() && v > 0) this.edit('Label size', () => setLabelSize(this.doc, atoms, Math.min(400, v))); });
+    size.addEventListener('change', () => { const v = Number(size.value); if (size.value.trim() && v > 0) this.edit('Label Size', () => setLabelSize(this.doc, atoms, Math.min(400, v))); });
     size.addEventListener('keydown', (e) => { if (e.key === 'Enter') size.blur(); e.stopPropagation(); });
     this.row('Label size (pt)', size);
   }
@@ -2055,7 +2055,7 @@ export class StylePanel {
       const a = centres[0], b = dbls[0];
       const l = a ? a.stereoLabel : b.stereoLabel;
       const auto = a ? info?.atom(a.id) : info?.bond(b.id);
-      this.text('Label text', l?.manual ? l.text : '', auto ? `(${auto}), calculated` : 'calculated', (v) => this.edit('Stereo label text', () => setStereoText(this.doc, a ? 'a' : 'b', a ? a.id : b.id, v, arialWidth)),
+      this.text('Label text', l?.manual ? l.text : '', auto ? `(${auto}), calculated` : 'calculated', (v) => this.edit('Stereo Label Text', () => setStereoText(this.doc, a ? 'a' : 'b', a ? a.id : b.id, v, arialWidth)),
         'Type a custom label (for example (R*) or rel-(S)); leave empty to show the calculated one.');
     }
   }
