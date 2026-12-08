@@ -958,10 +958,15 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     if (!a || a.label || a.charge || a.rad || (!some && !hTotal.has(i))) continue;
     const z = elementNumber(a.sym);
     const sum = sums.get(i) ?? 0;
-    const own = sum - (final.get(i) ?? []).reduce((t, k) => { const b = bonds[k]; const o = atoms[b.a === i ? b.b : b.a]; return t + (o && isMetal(elementNumber(o.sym) ?? 0) ? b.order : 0); }, 0);
+    // (its double bonds to metals left out, a Fischer carbene's, of those bondSums counts: never a
+    // dative or partial one, which it doesn't, and never a single one, which a saturated carbon on
+    // two tin atoms has; outside review of #1078)
+    const own = sum - (final.get(i) ?? []).reduce((t, k) => { const b = bonds[k]; const o = atoms[b.a === i ? b.b : b.a]; return t + (o && !b.hbond && !b.dative && b.order >= 2 && isMetal(elementNumber(o.sym) ?? 0) ? b.order : 0); }, 0);
     const used = sum + (a.hCount ?? 0);
-    if (spinOneIsSinglet(z, used, some ? own + (a.hCount ?? 0) : used, some)
-      || (a.sym === 'C' && a.hCount === 0 && (final.get(i) ?? []).some((k) => bonds[k].order === 1.5) && Math.abs(sum - 3) < 1e-6)) a.rad = 1;
+    const stated = hTotal.has(i);
+    if (spinOneIsSinglet(z, used, some ? own + (a.hCount ?? 0) : used, some, stated)
+      // (an N-heterocyclic carbene's aromatic carbon, with no hydrogen stated or none left over)
+      || (a.sym === 'C' && (stated ? a.hCount === 0 : some) && (final.get(i) ?? []).some((k) => bonds[k].order === 1.5) && Math.abs(sum - 3) < 1e-6)) a.rad = 1;
   }
   hFromValence(atoms, bonds, new Map([...vals].filter(([i]) => !hTotal.has(i))));
   const mol: FMol = { atoms, bonds, ...(m.getAttribute('title') ? { name: m.getAttribute('title')! } : {}), ...(placeless ? { leftOut: placeless } : {}) };

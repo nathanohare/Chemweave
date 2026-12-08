@@ -95,3 +95,44 @@ describe('spin marks that say nothing about singlets (review of batch #801)', ()
     expect(readCml(two)!.atoms.slice(0, 2).map((a) => a.radical)).toEqual([undefined, undefined]);
   });
 });
+
+describe('marked atoms that are not singlets, and an aromatic carbene (outside review of #1078)', () => {
+  // the two readers: Chem4Word's (readCml) and the CML file reader (readScene), for one file
+  const both = (body: string) => {
+    const c4w = doc(body);
+    const plain = c4w.replace(/cml:/g, '').replace(/<\?xml[^>]*>/, '').replace(/ xmlns:c4w="[^"]*"/, '').replace('xmlns:cml=', 'xmlns=').replace(/<c4w:customXmlPartGuid>g1<\/c4w:customXmlPartGuid>/, '');
+    return { c4w: readCml(c4w)!.atoms.map((a) => a.radical === 'singlet'), cml: readScene('cml', plain)!.mols[0].atoms.map((a) => a.rad === 1) };
+  };
+  const at = (id: string, el: string, x: number, more = '') => `<cml:atom id="${id}" elementType="${el}" x2="${x}" y2="0"${more}/>`;
+  const bd = (a: string, b: string, o = 'S') => `<cml:bond atomRefs2="${a} ${b}" order="${o}"/>`;
+  const mol = (atoms: string[], bonds: string[]) => `<cml:molecule id="m1"><cml:atomArray>${atoms.join('')}</cml:atomArray><cml:bondArray>${bonds.join('')}</cml:bondArray></cml:molecule>`;
+
+  it('does not read a marked one-bond carbon with no hydrogenCount as CH3–CH: (ethane stays ethane)', () => {
+    // ethane, its first carbon marked, its second not: neither states hydrogens
+    const r = both(mol([at('a1', 'C', 0, ' spinMultiplicity="1"'), at('a2', 'C', 20)], [bd('a1', 'a2')]));
+    expect(r).toEqual({ c4w: [false, false], cml: [false, false] });
+  });
+
+  it('does not read a saturated carbon between two tin atoms as a carbene', () => {
+    // (Me3Sn)2CH2 shown as its central CH2 between two Sn atoms, hydrogens stated, the carbon marked
+    const r = both(mol([at('a1', 'Sn', 0), at('a2', 'C', 20, ' spinMultiplicity="1" hydrogenCount="2"'), at('a3', 'Sn', 40), at('a4', 'C', 60)], [bd('a1', 'a2'), bd('a2', 'a3'), bd('a3', 'a4')]));
+    expect(r.c4w[1]).toBe(false);
+    expect(r.cml[1]).toBe(false);
+  });
+
+  it('does not take a dative bond to a metal off a carbon\'s bonds (CML file reader)', () => {
+    // a carbon with three single bonds and a dative one to Fe, hydrogens stated: CH(R)3-like, not a carbene
+    const r = both(mol([at('a1', 'Fe', 0), at('a2', 'C', 20, ' spinMultiplicity="1" hydrogenCount="0"'), at('a3', 'C', 40), at('a4', 'C', 60), at('a5', 'O', 80)],
+      ['<cml:bond atomRefs2="a1 a2" order="1" convention="cxn:coord"/>', bd('a2', 'a3', 'D'), bd('a2', 'a4'), bd('a4', 'a5')]));
+    expect(r.cml[1]).toBe(false);
+  });
+
+  it('reads an N-heterocyclic carbene drawn with aromatic bonds as a singlet with no hydrogenCount, where only it is marked', () => {
+    // imidazol-2-ylidene: C2 between the two nitrogens, the ring's bonds aromatic, no hydrogenCount anywhere
+    const ring = mol([at('a1', 'C', 0, ' spinMultiplicity="1"'), at('a2', 'N', 20), at('a3', 'C', 30), at('a4', 'C', 10), at('a5', 'N', -10), at('a6', 'C', 50)],
+      [bd('a1', 'a2', 'A'), bd('a2', 'a3', 'A'), bd('a3', 'a4', 'A'), bd('a4', 'a5', 'A'), bd('a5', 'a1', 'A'), bd('a3', 'a6')]);
+    const r = both(ring);
+    expect(r.c4w[0]).toBe(true);
+    expect(r.cml[0]).toBe(true);
+  });
+});
