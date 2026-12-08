@@ -1072,7 +1072,8 @@ class DocxWriter {
     if (app && app !== 'mendeley-cite') {
       // a reference manager's bibliography field round the entries (worked out again here when opened)
       const o = t.objects[id];
-      paras[0] = fieldStart('', bibInstr(app, o?.kind === 'bib' ? o.live : undefined).instr) + paras[0];
+      // (its code escaped, as fieldStart wants it: a kept Zotero code may hold & or <, #756)
+      paras[0] = fieldStart('', xml(bibInstr(app, o?.kind === 'bib' ? o.live : undefined).instr)) + paras[0];
       paras[paras.length - 1] += '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
     } else if (!app) {
       paras[0] = `<w:bookmarkStart w:id="${mark}" w:name="${name}"/>${paras[0]}`;
