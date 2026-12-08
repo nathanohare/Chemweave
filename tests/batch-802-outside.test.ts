@@ -4,6 +4,8 @@
 // - Expected molecules from their names (IUPAC 2013 recommendations): 1-chloro-2-fluoroethane FCCCl;
 //   2-methylbut-2-ene CC=C(C)C, whose double bond has no E or Z (two methyls on one end).
 // - CDX SDK, Bond_Order: ChemDraw's orders include 2.5.
+// - CML's hydrogenCount (xml-cml.org schema) is the atom's total hydrogens. Ethane, C2H6: CH3 on each
+//   carbon; a singlet carbene carbon (CH3-CH:) has one H (IUPAC Gold Book, "carbenes").
 // Drawings and files are made up here in code; molfiles are read with RDKit (an independent reader).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
@@ -12,6 +14,7 @@ import { toMolfile } from '../src/chem/molfile';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { adoptSaved } from '../src/io/document-file';
+import { readCml, writeCml } from '../src/io/cml';
 
 let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
@@ -125,5 +128,32 @@ describe('molfile: a double bond inside a label with two of the same group on on
     const d = new Doc();
     d.bulk(() => { const a = d.addAtom(0, 0, 6), b = d.addAtom(L, 0, 6); d.updateAtom(b.id, { label: 'CH=C(R1)R2' }); d.addBond(a.id, b.id); });
     expect(toMolfile(d, new Set(d.atoms.keys())).molblock).toMatch(/^ +\d+ +\d+ +2 +3$/m);
+  });
+});
+
+describe('CML: a Chem4Word file that leaves out one atom\'s hydrogenCount', () => {
+  it('drops the old name when only the hydrogens of an atom it gave a count for change', () => {
+    const old = '<?xml version="1.0"?><cml:cml xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"><c4w:customXmlPartGuid>g</c4w:customXmlPartGuid>'
+      + '<cml:molecule id="m1"><cml:formula concise="C 2 H 6"/><cml:name>ethane</cml:name><cml:atomArray>'
+      + '<cml:atom id="a1" elementType="C" x2="0" y2="0" hydrogenCount="3"/><cml:atom id="a2" elementType="C" x2="20" y2="0"/>'
+      + '</cml:atomArray><cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule></cml:cml>';
+    const read = readCml(old)!;
+    // (unchanged: it keeps its name, matched without the missing count)
+    expect(writeCml(read, 'g', old)).toMatch(/ethane/);
+    // (the carbon the file counted made a singlet carbene, one H: no longer ethane)
+    const [first] = read.atoms;
+    const carbene = { ...read, atoms: read.atoms.map((a) => (a.id === first.id ? { ...a, radical: 'singlet' as const } : a)) };
+    expect(writeCml(carbene, 'g', old)).not.toMatch(/ethane/);
+  });
+});
+
+describe('CML: a Chem4Word file that leaves out a count on a carbon with a hydrogen drawn as an atom', () => {
+  it('keeps its name when saved unchanged', () => {
+    // (methane with one of its four hydrogens drawn: CH4 all the same)
+    const old = '<?xml version="1.0"?><cml:cml xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"><c4w:customXmlPartGuid>g</c4w:customXmlPartGuid>'
+      + '<cml:molecule id="m1"><cml:name>methane</cml:name><cml:atomArray>'
+      + '<cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="H" x2="20" y2="0"/>'
+      + '</cml:atomArray><cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule></cml:cml>';
+    expect(writeCml(readCml(old)!, 'g', old)).toMatch(/methane/);
   });
 });

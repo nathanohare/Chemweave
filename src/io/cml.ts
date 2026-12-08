@@ -27,7 +27,7 @@
 
 import type { Atom, Bond, Contents } from '../model';
 import { isMetalAtom, outsideValence, PARTIAL } from '../model';
-import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, metalBondRoom, saturatedOnium, spinOneIsSinglet, SYMBOLS } from '../chem/elements';
+import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, metalBondRoom, saturatedOnium, spinOneIsSinglet, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, withoutDoctype } from './xml';
@@ -466,9 +466,33 @@ const hCounted = (type: string, aromatic: boolean): boolean => { const z = eleme
 /** A hydrogenCount as a number's text ("04" is 4), or '' when there is none. */
 const sigH = (v: string): string => (/^\s*\d+\s*$/.test(v) ? String(Number(v)) : '');
 
+/**
+ * A kept molecule's names, formulae and labels, and for one matched without hydrogens (its file left
+ * some atoms' hydrogenCount out) the counts it did give: each as its atom's place in the structure
+ * (refinedTypes, without hydrogens) and the count.
+ */
+interface KeptMolecule { names: string[]; stated?: [string, string][] }
+
+/**
+ * Whether a molecule's atoms (signature atoms with their hydrogens) have the hydrogens a kept one's
+ * file gave: each stated count on an atom at the same place, counted as often as it is stated.
+ */
+function holdsStated(stated: [string, string][], atoms: SigAtom[], bonds: { a: string; b: string; order: string; stereo: string }[]): boolean {
+  if (!stated.length) return true;
+  const types = refinedTypes(atoms.map((a) => ({ ...a, h: '' })), bonds);
+  const have = new Map<string, number>();
+  for (const a of atoms) { const k = `${types.get(a.key)}|${a.h}`; have.set(k, (have.get(k) ?? 0) + 1); }
+  for (const [type, h] of stated) {
+    const k = `${type}|${h}`, n = have.get(k) ?? 0;
+    if (!n) return false;
+    have.set(k, n - 1);
+  }
+  return true;
+}
+
 /** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels), by the molecule's chemistry. */
-function keptNames(text: string | undefined): Map<string, string[][]> {
-  const out = new Map<string, string[][]>();
+function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
+  const out = new Map<string, KeptMolecule[]>();
   const root = text ? parse(text) : null;
   if (!root || !isCml(root)) return out;
   const ser = new XMLSerializer();
@@ -498,9 +522,35 @@ function keptNames(text: string | undefined): Map<string, string[][]> {
     // (only where the writer gives a count too: not on hydrogens, metals or aromatic atoms, hCounted)
     const arom = new Set(bonds.filter((b) => b.order === 'A').flatMap((b) => [b.a, b.b]));
     for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) ? sigH(a.h) : '';
+    // (a count left out is the valence rule's, as CML and Chem4Word read it: worked out where the
+    // atom's bonds are plain single, double or triple ones to non-metals and it has no spin, so a
+    // change to the hydrogens of any atom is still a changed structure)
+    const byKey = new Map(atoms.map((a) => [a.key, a]));
+    const ORD: Record<string, number> = { S: 1, D: 2, T: 3 };
+    for (const a of atoms) {
+      if (a.h || a.spin || !hCounted(a.type, arom.has(a.key))) continue;
+      // (with the hydrogens drawn as atoms on it too: hydrogenCount is all of the atom's, as the writer counts)
+      let sum = 0, plain = true, drawnH = 0;
+      for (const b of bonds) {
+        if (b.a !== a.key && b.b !== a.key) continue;
+        const other = byKey.get(b.a === a.key ? b.b : b.a);
+        const z = other ? elementNumber(other.type) : undefined;
+        if (!ORD[b.order] || z === undefined || isMetal(z)) { plain = false; break; }
+        sum += ORD[b.order];
+        if (z === 1) drawnH++;
+      }
+      if (plain) a.h = String(implicitHydrogens(elementNumber(a.type)!, sum, a.charge) + drawnH);
+    }
     const everyH = atoms.every((a) => a.h || !hCounted(a.type, arom.has(a.key)));
     const sig = !names.length ? '' : everyH ? chemSig(atoms, bonds) : NO_H + chemSig(atoms.map((a) => ({ ...a, h: '' })), bonds);
-    if (names.length) { const list = out.get(sig); if (list) list.push(names); else out.set(sig, [names]); }
+    // (matched without hydrogens, the counts the file did give are still compared, atom by atom's place)
+    let stated: [string, string][] | undefined;
+    if (names.length && !everyH) {
+      const types = refinedTypes(atoms.map((a) => ({ ...a, h: '' })), bonds);
+      stated = atoms.filter((a) => a.h).map((a) => [types.get(a.key)!, a.h]);
+    }
+    const kept: KeptMolecule = { names, ...(stated ? { stated } : {}) };
+    if (names.length) { const list = out.get(sig); if (list) list.push(kept); else out.set(sig, [kept]); }
   }
   return out;
 }
@@ -562,7 +612,13 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     const sigBonds = () => bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '' }));
     // (matched with the hydrogens as written, or without them for a file that left some out)
     const sig = names.size ? chemSig(sigAtoms(true), sigBonds()) : '';
-    const own = (sig && names.get(sig)?.shift()) || (names.size && names.get(NO_H + chemSig(sigAtoms(false), sigBonds()))?.shift()) || [];
+    const loose = (): string[] | undefined => {
+      const list = names.get(NO_H + chemSig(sigAtoms(false), sigBonds()));
+      // (the first whose file's own counts this molecule still has: a count changed is a changed structure)
+      const i = list ? list.findIndex((k) => holdsStated(k.stated ?? [], sigAtoms(true), sigBonds())) : -1;
+      return i >= 0 ? list!.splice(i, 1)[0].names : undefined;
+    };
+    const own = (sig && names.get(sig)?.shift()?.names) || (names.size && loose()) || [];
     out.push(`<cml:molecule id="m${m}">${own.join('')}<cml:atomArray>${atomXml.join('')}</cml:atomArray>${bondXml.length ? `<cml:bondArray>${bondXml.join('')}</cml:bondArray>` : ''}</cml:molecule>`);
   }
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;

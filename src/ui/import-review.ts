@@ -158,8 +158,8 @@ export function openReview(o: ReviewOptions): void {
       // (read as nothing: a failed correction too)
       if (!closed && row.gen === gen && (!row.checked || row.checked.smiles === null)) {
         row.failed = true;
-        // (the box keeps what was typed, for the person to correct)
-        row.smiles.value = t;
+        // (the box keeps what was typed, for the person to correct, or what they typed after it)
+        if (row.smiles.value === '') row.smiles.value = t;
       }
     }, (e) => {
       if (!closed && row.gen === gen) {
@@ -186,6 +186,8 @@ export function openReview(o: ReviewOptions): void {
 
   async function show(row: Row, result: ReadResult, tickIt: boolean, gen: number): Promise<void> {
     row.out.textContent = 'Checking…';
+    // (what the box said when the check began: typing more meanwhile is kept, not overwritten)
+    const boxThen = row.smiles.value;
     const checked = await o.check(result);
     if (closed || row.gen !== gen) return;
     row.result = result;
@@ -194,7 +196,7 @@ export function openReview(o: ReviewOptions): void {
     const pic = checked.doc.atoms.size ? recordPicture(checked.doc, 4) : null;
     if (pic) row.out.append(el('img', { className: 'import-structure', alt: checked.smiles ?? 'Structure read', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(pictureSvg(pic)) }));
     else row.out.textContent = 'Nothing read';
-    row.smiles.value = checked.smiles ?? '';
+    if (row.smiles.value === boxThen) row.smiles.value = checked.smiles ?? '';
     row.notes.textContent = '';
     for (const p of checked.problems) row.notes.append(el('div', { className: 'import-problem', textContent: '⚠ ' + p }));
     row.el.classList.toggle('doubtful', checked.problems.length > 0);
