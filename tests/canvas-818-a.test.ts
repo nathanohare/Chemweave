@@ -10,6 +10,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { qmBonds } from '../src/chem/qm-bonds';
 import { openTurn3d } from '../src/ui/turn3d-dialog';
+import { Toolboxes } from '../src/ui/toolboxes';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -176,5 +177,29 @@ describe('3-D Rotation window (batch #818)', () => {
     expect(slider.value).toBe('105');
     expect(box.value).toBe('105');
     document.querySelector('dialog')?.remove();
+  });
+});
+
+describe('side panel edge (batch #818)', () => {
+  it('saves no height when the browser calls the drag off', () => {
+    let saved: { stripHeight?: number } = { stripHeight: 300 };
+    const f = document.createElement('div'), body = document.createElement('div');
+    f.dataset.dock = 'bottom';
+    f.append(body);
+    document.body.append(f);
+    body.getBoundingClientRect = () => ({ height: 300 }) as DOMRect;
+    priv(Toolboxes.prototype).stripEdge.call({ hooks: { get: () => saved, set: (s: typeof saved) => { saved = s; } } }, f, body);
+    const edge = f.querySelector<HTMLElement>('.tb-strip-edge')!;
+    edge.setPointerCapture = () => {};
+    const ev = (type: string, y: number) => new PointerEvent(type, { clientY: y, button: 0, pointerId: 1 });
+    edge.dispatchEvent(ev('pointerdown', 500));
+    edge.dispatchEvent(ev('pointermove', 400));
+    edge.dispatchEvent(ev('pointercancel', 400));
+    expect(saved.stripHeight).toBe(300);
+    expect(f.style.getPropertyValue('--strip-h')).toBe('300px');
+    // a drag that ends with the button let go is kept
+    edge.dispatchEvent(ev('pointerdown', 500));
+    edge.dispatchEvent(ev('pointerup', 450));
+    expect(saved.stripHeight).toBe(350);
   });
 });

@@ -91,6 +91,8 @@ export class SymbolWindow {
     });
     // moved by its title, as the other tool windows are
     h.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click on the title doesn't carry the window along)
+      if (e.button !== 0) return;
       const r = this.d.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       const move = (m: PointerEvent) => { this.d.style.left = `${Math.max(0, m.clientX - dx)}px`; this.d.style.top = `${Math.max(0, m.clientY - dy)}px`; this.d.style.right = 'auto'; };
