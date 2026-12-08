@@ -153,6 +153,28 @@ export function focalTarget(doc: Doc, sel: { atoms: Set<number>; bonds: Set<numb
 }
 
 /**
+ * The atoms of the shortest path from `a` to `b` through focal atoms (the rest of a focal ring one
+ * of whose bonds was taken out), ends included; just the two ends when there is none.
+ */
+function focalPath(doc: Doc, a: number, b: number): number[] {
+  const prev = new Map<number, number>([[a, -1]]);
+  let front = [a];
+  while (front.length && !prev.has(b)) {
+    const next: number[] = [];
+    for (const x of front) for (const n of doc.neighbors(x)) {
+      if (prev.has(n.id) || !doc.atoms.get(n.id)?.focal) continue;
+      prev.set(n.id, x);
+      next.push(n.id);
+    }
+    front = next;
+  }
+  if (!prev.has(b)) return [a, b];
+  const out: number[] = [];
+  for (let x = b; x !== -1; x = prev.get(x)!) out.push(x);
+  return out;
+}
+
+/**
  * Keep focal points sound as a change finishes (Doc.beforeCommit): a focal point whose atom, bond
  * or ring was broken up goes back to the default, and when joining brings two structures' focal
  * points together only one stays: the structure drawn from (`from`, an atom of it), else the
@@ -176,10 +198,11 @@ export function tidyFocal(doc: Doc, before: ReadonlyMap<string, unknown>, from?:
       if (!old && now) created.add(id);
       if (old && !now) goneBonds.push(old);
       for (const b of [old, now]) if (b) { touched.add(b.a1); touched.add(b.a2); }
-      // a bond that was a focal point taken out: its ends let go too
+      // a bond of a focal point taken out (the bond's own, or one round a focal ring): the whole
+      // focal point lets go, the rest of its ring with its two ends (the shortest way round from one
+      // end to the other through focal atoms), and no other focal atom bonded to it
       if (old && !now && doc.atoms.get(old.a1)?.focal && doc.atoms.get(old.a2)?.focal) {
-        doc.updateAtom(old.a1, { focal: undefined });
-        doc.updateAtom(old.a2, { focal: undefined });
+        for (const x of focalPath(doc, old.a1, old.a2)) doc.updateAtom(x, { focal: undefined });
         lost++;
       }
     }

@@ -452,8 +452,9 @@ export function styleLabel(label: string, marks?: LabelMarks, look: AlkylLook = 
 
 /**
  * A label's group as text that doesn't depend on the order its atoms were read in, nor on whether a
- * ring was written aromatic or with alternating bonds (Ph, C1=CC=CC=C1): each atom by element,
- * charge, written hydrogens, mass, bonds and π bonds, each bond by its two atoms.
+ * ring was written aromatic or with alternating bonds (Ph, C1=CC=CC=C1): the atom that joins the
+ * structure, then each atom by element, charge, written hydrogens, mass, bonds and π bonds, each
+ * bond by its two atoms.
  */
 function readingKey(g: MiniGraph): string {
   const deg = g.atoms.map(() => 0), pi = g.atoms.map(() => 0);
@@ -461,7 +462,8 @@ function readingKey(g: MiniGraph): string {
   const atom = (i: number) => { const a = g.atoms[i]; return `${a.z}${a.dummy ? '*' : ''}${a.charge}h${a.hCount ?? '?'}i${a.iso ?? 0}d${deg[i]}p${Math.round(pi[i])}`; };
   const atoms = g.atoms.map((_, i) => atom(i)).sort();
   const bonds = g.bonds.map((b) => [atom(b.a), atom(b.b)].sort().join('-')).sort();
-  return atoms.join(',') + '|' + bonds.join(',');
+  // (with the atom that joins the structure: the same atoms joined by another one are another group)
+  return (g.atoms.length ? atom(0) : '') + '@' + atoms.join(',') + '|' + bonds.join(',');
 }
 
 /**
@@ -536,12 +538,25 @@ export interface LabelSpec {
   stackedLoose?: boolean;
   /** A mass number drawn raised before the element's symbol (¹³C, ¹⁸OH), on an automatic label. */
   isotope?: number;
+  /**
+   * Which of `tokens` the mass number goes before, on a typed label: the attaching atom's (the C of
+   * H2C, the O of MeO). 0 or not set: the first token, where the atom sits.
+   */
+  isoAt?: number;
 }
 
 /** Tokens to show for an atom: its custom label, or element + hydrogens. Null = no label (plain carbon). */
 export function labelSpec(z: number, label: string | null, charge: number, isotope: number, bondOrderSum: number, degree: number, showCharge = true, showCarbon = false): LabelSpec | null {
   const shown = showCharge ? charge : 0;
-  if (label) return { tokens: tokenize(label), hCount: 0, charge: shown };
+  if (label) {
+    // the atom's own mass number (a ¹³C typed CH2) is drawn when the atom that joins the label to
+    // the structure is the atom's element and the label doesn't give a mass of its own, as the
+    // molfile writer writes it on that atom (not on OMe on a carbon, which joins by its O)
+    const head = isotope > 0 ? labelGraph(label)?.atoms[0] : undefined;
+    const own = !!head && !head.dummy && !head.iso && head.z === z;
+    const tokens = tokenize(label);
+    return { tokens, hCount: 0, charge: shown, ...(own ? { isotope, isoAt: isotopeToken(tokens, z) } : {}) };
+  }
   if (z === 6 && degree > 0 && isotope === 0 && !showCarbon) return null;
   const h = hasImplicitH(z) ? implicitHydrogens(z, bondOrderSum, charge) : 0;
   // (deuterium and tritium by their own symbols, D and T)
@@ -549,6 +564,22 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
   const sym = dt ? (isotope === 2 ? 'D' : 'T') : SYMBOLS[z] ?? '?';
   // any other mass number is written raised before the symbol (IUPAC Red Book, 2005: ¹³C, ¹⁸O)
   return { tokens: [{ kind: 'el', text: sym, count: 1, charge: '' }], hCount: h, charge: shown, ...(isotope > 0 && !dt ? { isotope } : {}) };
+}
+
+/**
+ * The token of a typed label that stands for the atom joining it to the structure, which a mass
+ * number goes just before (IUPAC Red Book, 2005, IR-3.2: the mass number as the left upper index
+ * of the nuclide's symbol): the element's first token when only hydrogens come before it (CH2,
+ * H2C, HN), else its last (NC, MeO, BocHN, MeO2C, all written to end at the joining atom). A label
+ * with no token for the element (Me, Ph on a ¹³C: the maintainer's choice) has its mass number
+ * before the whole label, ¹³Me, as the molfile writer puts it on the group's first atom.
+ */
+function isotopeToken(tokens: Token[], z: number): number {
+  const sym = SYMBOLS[z];
+  const at = tokens.map((t, i) => (t.kind === 'el' && t.text === sym ? i : -1)).filter((i) => i >= 0);
+  if (!at.length) return 0;
+  if (tokens.slice(0, at[0]).every((t) => t.kind === 'el' && t.text === 'H')) return at[0];
+  return at[at.length - 1];
 }
 
 /**
@@ -724,6 +755,11 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
 
   // Head token: its first character is centred on the atom.
   const sd = spec.supDigits, mk = spec.marks;
+  // a mass number goes before the head's symbol (headIso), or raised before another token's
+  // (isoTok: the C of H2C on a ¹³C)
+  const headIso = spec.isotope && !spec.isoAt ? spec.isotope : 0;
+  let isoTok: Token | undefined = spec.isotope && spec.isoAt ? spec.tokens[spec.isoAt] : undefined;
+  const piecesOf = (t: Token): Piece[] => (t === isoTok ? [{ text: String(spec.isotope), sup: true }, ...tokenPieces(t, sd, mk)] : tokenPieces(t, sd, mk));
   const headPieces = tokenPieces(head, sd, mk);
   const firstCharW = measure(head.text[0] ?? '', size); // (an atom with no symbol: an empty label)
   const headX = -firstCharW / 2;
@@ -741,13 +777,13 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
       let line = 0;
       for (const t of hTok ? [hTok, ...tail] : tail) {
         const start = runs.length;
-        pushPieces(tokenPieces(t, sd, mk), headX);
+        pushPieces(piecesOf(t), headX);
         const yOff = (dir === 'up' ? -1 : 1) * size * (spec.stackedLoose ? 1.15 : 1) * ++line;
         for (let i = start; i < runs.length; i++) runs[i].dy += yOff;
         for (let i = start; i < boxes.length; i++) { boxes[i].y1 += yOff; boxes[i].y2 += yOff; }
       }
     } else {
-      for (const t of tail) x = pushPieces(tokenPieces(t, sd, mk), x);
+      for (const t of tail) x = pushPieces(piecesOf(t), x);
       if (chargeText) pushCharge(x);
       if (hTok && dir !== 'right') {
         // stacked H above or below the atom (e.g. the NH of a ring)
@@ -763,7 +799,7 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
     // Text that is not a formula ("(3,4)-MDP", "Aryl") is never reversed: ChemDraw keeps its
     // reading order and puts the last letter or digit on the atom.
     const pieces: Piece[] = [];
-    for (const t of spec.tokens) pieces.push(...tokenPieces(t, sd, mk));
+    for (const t of spec.tokens) pieces.push(...piecesOf(t));
     let x = 0, anchor = 0;
     for (const p of pieces) {
       const i = p.sub || p.sup ? -1 : p.text.search(/[A-Za-z0-9](?![\s\S]*[A-Za-z0-9])/);
@@ -786,11 +822,12 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
       const full = tokenPieces(lastTok, sd, mk);
       endCharge = lastTok.chargeAt !== undefined ? full.filter((p) => p.at !== undefined && p.at >= lastTok.chargeAt!) : full.slice(tokenPieces(bare, sd, mk).length);
       units = units.map((u) => u.map((t) => (t === lastTok ? bare : t)));
+      if (isoTok === lastTok) isoTok = bare;
     }
     const leftTokens: Token[] = units.reverse()
       .flatMap((u) => (u.length > 3 ? [u[0], ...u.slice(1, -1).reverse(), u[u.length - 1]] : u));
     const leftPieces: Piece[] = [];
-    for (const t of leftTokens) leftPieces.push(...tokenPieces(t, sd, mk));
+    for (const t of leftTokens) leftPieces.push(...piecesOf(t));
     if (hTok) leftPieces.push(...tokenPieces(hTok));
     let w = 0;
     for (const p of leftPieces) w += pieceWidth(p);
@@ -805,15 +842,15 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
       headStart = measure(last, size) / 2 - (hw - small);
     }
     // (a mass number goes between the hydrogens and the symbol: H₃¹³C)
-    const iso = spec.isotope ? measure(String(spec.isotope), subSize) : 0;
+    const iso = headIso ? measure(String(headIso), subSize) : 0;
     pushPieces(leftPieces, headStart - w - iso);
     headAt = headStart;
     const x = pushPieces(endCharge, pushPieces(headPieces, headStart));
     if (chargeText) pushCharge(x);
   }
-  if (spec.isotope && headAt !== undefined) {
+  if (headIso && headAt !== undefined) {
     // the mass number raised before the symbol, as a superscript is
-    const text = String(spec.isotope), w = measure(text, subSize), dy = baseline - size * 0.42;
+    const text = String(headIso), w = measure(text, subSize), dy = baseline - size * 0.42;
     runs.push({ text, dx: headAt - w, dy, size: subSize });
     boxes.push({ x1: headAt - w, y1: dy - CAP * subSize, x2: headAt, y2: dy });
   }
@@ -924,7 +961,15 @@ export interface MiniAtom {
 export interface MiniBond { a: number; b: number; order: number }
 export interface MiniGraph { atoms: MiniAtom[]; bonds: MiniBond[] }
 
-/** A small SMILES reader, enough for the abbreviation table. The first atom is the attachment. */
+/**
+ * Whether a group's SMILES has stereo marks (@ at an atom, / or \\ on a bond), which parseSmiles
+ * does not keep: such a group is read without its R/S and E/Z.
+ */
+export function smilesHasStereo(smi: string): boolean {
+  return /[@/\\]/.test(smi);
+}
+
+/** A small SMILES reader, enough for the abbreviation table. The first atom is the attachment. Stereo marks are left out (smilesHasStereo). */
 export function parseSmiles(smi: string): MiniGraph {
   const atoms: MiniAtom[] = [];
   const bonds: MiniBond[] = [];

@@ -116,6 +116,22 @@ export function pinPoint(doc: Doc, pin: Pin): Vec | null {
   return f && placed(f, pin);
 }
 
+/**
+ * A shape moved (and turned, when it points a way) to where its pin holds it in the atoms as they
+ * are now, for a copy of a structure whose atoms are placed differently from the source's (a
+ * Markush variant with a group moved to another ring atom). The pin is brought up to date too.
+ */
+export function repinned(doc: Doc, s: Shape): Partial<Shape> {
+  const pin = s.pin;
+  const f = pin && frameOf(doc, pin.ref);
+  if (!pin || !f) return {};
+  const at = placed(f, pin);
+  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+  const patch: Partial<Shape> = { x1: s.x1 + at.x - c.x, y1: s.y1 + at.y - c.y, x2: s.x2 + at.x - c.x, y2: s.y2 + at.y - c.y, pin: { ...pin, was: { x: at.x, y: at.y } } };
+  if (pin.dir && shapeAxis(s)) Object.assign(patch, pointShape({ ...s, ...patch }, add(mul(f.u, pin.dir.x), mul(f.v, pin.dir.y))));
+  return patch;
+}
+
 /** The middle of what a pin is on: its atom, or the middle of its bond or gap. */
 function pinCentre(doc: Doc, pin: Pin): Vec | null {
   const a = doc.atoms.get(pin.ref[0]);
@@ -166,15 +182,32 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
 }
 
 /** Symbols that sit on an atom and go with it. */
-const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
+const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 
-/** A lone pair, radical dot or circled charge, pinned to the atom it sits on (the nearest, within most of a bond length). */
+/**
+ * The atom a symbol not stuck to any sits on: the nearest within most of a bond length (not a
+ * multicentre point or a point of attachment), except that a radical ion's dot and sign belong to
+ * the radical atom whose charge it shows, though a neighbour is nearer. The one rule for which
+ * atom's a symbol is, for pinning it and for the editor's charge and radical commands.
+ */
+export function symbolOwner(doc: Doc, s: Shape): number | null {
+  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+  const reach = 0.8 * doc.style.bondLength;
+  const sign = s.symbol === 'RadicalCation' ? 1 : s.symbol === 'RadicalAnion' ? -1 : 0;
+  const shows = (a: { hideCharge?: boolean; radical?: unknown; charge: number }) => !!sign && !!a.hideCharge && !!a.radical && Math.sign(a.charge) === sign;
+  for (const own of sign ? [true, false] : [false]) {
+    let best: number | null = null, bestD = reach;
+    for (const a of doc.atomsNear(c, reach)) { const d = dist(a, c); if (d < bestD && !a.multi && !a.attach && (!own || shows(a))) { bestD = d; best = a.id; } }
+    if (best !== null) return best;
+  }
+  return null;
+}
+
+/** A lone pair, radical dot or circled charge, pinned to the atom it sits on (see symbolOwner). */
 export function pinSymbol(doc: Doc, s: Shape): Pin | undefined {
   if (s.kind !== 'symbol' || !ON_ATOM.has(s.symbol ?? '')) return undefined;
-  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  let best: number | null = null, bestD = 0.7 * doc.style.bondLength;
-  for (const a of doc.atomsNear(c, bestD)) { const d = dist(a, c); if (d < bestD && !a.multi && !a.attach) { bestD = d; best = a.id; } }
-  return best === null ? undefined : makePin(doc, 'atom', [best], c, shapeAxis(s)) ?? undefined;
+  const best = symbolOwner(doc, s);
+  return best === null ? undefined : makePin(doc, 'atom', [best], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, shapeAxis(s)) ?? undefined;
 }
 
 /** An orbital's sphere or ring (saved as a plain oval) stuck again to the atom at its middle. */
