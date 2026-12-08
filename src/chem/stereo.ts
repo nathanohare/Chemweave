@@ -241,7 +241,8 @@ export function mayHaveStereo(doc: Doc, atoms: Iterable<number>): boolean {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
       if (b.a1 !== id) continue;
-      if (stereoSense(b)) return true;
+      // (a wedge on a 1½ bond counts too: one in no ring is written single, wedge and all, as toMolfile does)
+      if (stereoSense(b.order === 1.5 ? { ...b, order: 1 } : b)) return true;
       if (b.order === 2 && doc.degree(b.a1) >= 2 && doc.degree(b.a2) >= 2) return true;
     }
   }

@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
-import { mirrorRule, possibleStereocentres } from '../src/chem/stereo';
+import { mayHaveStereo, mirrorRule, possibleStereocentres } from '../src/chem/stereo';
+import { toMolfile } from '../src/chem/molfile';
 import { GROUP_TAG, readCdxml } from '../src/io/cdxml';
 import { circleRings } from '../src/chem/aromatic';
 import { addNicknames, labelSpec, layoutLabel, removeNickname, styleLabel } from '../src/chem/labels';
@@ -82,6 +83,21 @@ describe('electron counting', () => {
 });
 
 describe('stereo with labels', () => {
+  it('a wedge on a 1½ bond in no ring gets a live R/S label, as the molfile writer reads it', () => {
+    // butan-2-ol (PubChem CID 6568) with the C2–O bond a wedge but kept as a 1½ bond from an old file
+    const doc = new Doc();
+    const wedge = doc.edit('m', () => {
+      const c1 = doc.addAtom(0, 0), c2 = doc.addAtom(14, 8), c3 = doc.addAtom(28, 0), c4 = doc.addAtom(42, 8), o = doc.addAtom(14, 24, 8);
+      doc.addBond(c1.id, c2.id, 1); doc.addBond(c2.id, c3.id, 1); doc.addBond(c3.id, c4.id, 1);
+      return doc.addBond(c2.id, o.id, 1.5, 'wedge').id;
+    });
+    // the writer reads it as a single wedge bond (V2000 stereo 1)
+    const line = toMolfile(doc, doc.atoms.keys(), '', { stereo: true }).molblock.split('\n').find((l) => /^\s*\d+\s+\d+\s+1\s+1\b/.test(l));
+    expect(line).toBeTruthy();
+    expect(doc.bonds.get(wedge)!.order).toBe(1.5);
+    expect(mayHaveStereo(doc, doc.atoms.keys())).toBe(true);
+  });
+
   it('a file\'s abbreviation whose group has stereo marks gets a note that they are not kept', () => {
     // (R)- and (S)-1-hydroxyethyl groups, *[C@H](C)O and *[C@@H](C)O: textbook enantiomers
     const open = (smiles: string) => {
