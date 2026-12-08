@@ -1,7 +1,7 @@
 // Settings ▸ Newman Projections: defaults, substituent label typography and steric-rank colors,
 // Newman circle/dot/eclipsed/ring-arc geometry, sawhorse stereochemistry and eye viewing symbol,
-// and torsional energy diagram defaults — with live staggered, sawhorse, eclipsed and ring-fused
-// previews on the right and a full-width torsional energy diagram preview at the bottom.
+// and torsional energy chart defaults — with live staggered, sawhorse, eclipsed and ring
+// previews on the right and a full-width torsional energy chart preview at the bottom.
 
 import { previewSlot, showDialog } from './dialog-host';
 import { infoFromAttrs } from './info-tip';
@@ -27,9 +27,9 @@ export interface NewmanPreviewCanvases {
 }
 
 export interface NewmanSettingsPreviews {
-  /** Paint the four projection cards (staggered Newman, sawhorse, eclipsed Newman, ring-fused Newman). */
+  /** Paint the four projection cards (staggered Newman, sawhorse, eclipsed Newman, ring Newman). */
   projections(prefs: NewmanPrefs, canvases: NewmanPreviewCanvases): void;
-  /** Paint the full-width torsional energy diagram preview at the bottom of the settings pane. */
+  /** Paint the full-width torsional energy chart preview at the bottom of the settings pane. */
   chart(prefs: NewmanPrefs, canvas: HTMLCanvasElement): void;
 }
 
@@ -191,7 +191,7 @@ export function newmanSettings(
 
       <div class="ns-rank-card">
         <div class="ns-rank-head">
-          <span class="ns-sublbl" data-info="On both the front and back atoms, substituents are ranked from largest to smallest steric bulk (cyclohexane axial–equatorial A-value). Identical groups share a rank; ring-fusion bonds are styled under Ring-fused bond arc below.">Formatting by substituent steric rank</span>
+          <span class="ns-sublbl" data-info="On both the front and back atoms, substituents are ranked from largest to smallest steric bulk (cyclohexane axial–equatorial A-value). Identical groups share a rank; ring bonds are styled under Ring bond arc below.">Formatting by substituent steric rank</span>
           <span class="ns-presets" role="group" aria-label="Color presets">
             <span class="muted">Color preset:</span>
             <button type="button" data-preset="red">Largest Red</button>
@@ -226,7 +226,7 @@ export function newmanSettings(
         <span class="ns-ctl ns-dot-size ns-num-group" data-step-for="dotSize"><span class="muted">Dot size:</span><input name="dotSize" type="number" step="0.2" min="0.5" max="5" aria-label="Front-atom dot size" /><span class="muted">× line width</span></span>
       </div>
       <div class="ns-row">
-        <span class="ns-lbl" data-info="When looking down a bond inside a ring (such as cyclohexane), a curved arc connects the two ring bonds to represent the remainder of the ring.">Ring-fused bond arc</span>
+        <span class="ns-lbl" data-info="When looking down a bond inside a ring (such as cyclohexane), a curved arc connects the two ring bonds to represent the remainder of the ring.">Ring bond arc</span>
         <span class="ns-ctl">
           <select name="arcLine" aria-label="Ring arc line style"><option value="dashed">Dashed arc</option><option value="solid">Solid arc</option></select>
           <input name="arcColor" type="color" aria-label="Ring arc color" title="Ring arc color" />
@@ -247,7 +247,7 @@ export function newmanSettings(
         </span>
       </div>
 
-      <h3 data-sec="chart">Torsional energy diagram</h3>
+      <h3 data-sec="chart">Torsional energy chart</h3>
       <div class="ns-two-col">
         <div class="ns-row">
           <span class="ns-lbl">Energy units</span>
@@ -272,8 +272,8 @@ export function newmanSettings(
       </div>
 
       <div class="ns-chart-preview-wrap">
-        <div class="ns-chart-preview-hd">Torsional energy diagram preview (<i>n</i>-butane C2–C3 rotation)</div>
-        <canvas class="ns-chart-canvas" role="img" aria-label="Torsional energy diagram preview"></canvas>
+        <div class="ns-chart-preview-hd">Torsional energy chart preview (<i>n</i>-butane C2–C3 rotation)</div>
+        <canvas class="ns-chart-canvas" role="img" aria-label="Torsional energy chart preview"></canvas>
       </div>
 
       ${count ? `<label class="ns-check ns-restyle"><input name="restyle" type="checkbox" /><span>Apply this style to the ${count === 1 ? 'projection' : `${count} projections`} already in this drawing</span></label>` : ''}
@@ -301,7 +301,7 @@ export function newmanSettings(
     const cStag = makeCard('staggered', 'Staggered Newman');
     const cSaw = makeCard('sawhorse', 'Sawhorse');
     const cEcl = makeCard('eclipsed', 'Eclipsed Newman');
-    const cRing = makeCard('ring', 'Ring-Fused Newman');
+    const cRing = makeCard('ring', 'Ring Newman');
     const projCanvases: NewmanPreviewCanvases = {
       staggered: cStag.canvas,
       sawhorse: cSaw.canvas,

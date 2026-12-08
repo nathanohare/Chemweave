@@ -1469,7 +1469,7 @@ export interface Shape {
   energy?: EnergyData;
   /** A Newman or sawhorse projection's groups, look and the bond it shows, kept on the invisible frame round it (design/newman.ts). */
   newman?: NewmanData;
-  /** A torsional energy diagram's curve, look and the bond it shows, kept on the invisible frame round it (design/torsion.ts). */
+  /** A torsional energy chart's curve, look and the bond it shows, kept on the invisible frame round it (design/torsion.ts). */
   torsion?: TorsionData;
   /** A TLC plate's or gel's lanes and look, kept on the invisible frame round its drawing (design/plates.ts). */
   plate?: PlateData;

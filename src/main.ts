@@ -255,7 +255,7 @@ import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNot
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
-import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
+import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
@@ -3380,7 +3380,7 @@ async function newmanSettingsPage(): Promise<void> {
     { atom: 5, angle: 182, label: 'CH3', size: 1.74 },
     { atom: 6, angle: 296, label: 'H', size: 0 },
   ];
-  // Substituted chair cyclohexane C1–C2 bond for the ring-fused Newman preview
+  // Substituted chair cyclohexane C1–C2 bond for the ring bond Newman preview
   const ringFront: NewmanGroup[] = [
     { atom: 1, angle: 60, label: 'C', size: 1.7, ring: 1 },
     { atom: 2, angle: 300, label: 'OH', size: 0.87 },
@@ -4944,7 +4944,7 @@ async function checkLabels(): Promise<void> {
   const version = doc.version;
   refreshChemMarks();
   const items = schemeItems(doc, editor.measure());
-  const labels = labelsOf(items, new Set(), doc, doc.style.bondLength);
+  const labels = compoundLabels(items, doc, doc.style.bondLength);
   let found = new Map<number, string>();
   if (labels.size > 1) {
     // (no structure can be told from another before the engine is ready: looked at again then, not taken as all clear)

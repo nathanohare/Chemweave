@@ -12,7 +12,7 @@ import { chemRuns } from '../text/chemtext';
 import { selectionBox, type Measure } from '../editor/arrange';
 import { applyArrange, planArrange, type Scope } from './scheme-arrange';
 import { schemeItems } from './reaction';
-import { labelsOf } from './scheme-layout';
+import { arrowTextRefs, labelsOf } from './scheme-layout';
 import { partsRuns, type TextPart } from './smart-scheme';
 
 /** One step, from a species to the next: its name, short and in full, and what comes in and goes out. */
@@ -233,9 +233,11 @@ export function joinsOf(spec: CycleSpec): CycleLink[] {
 
 /**
  * Draw the cycle with its middle at `at`. Selected structures (or captions) in `stations`
- * stand for the first loop's species, in order, instead of new text. One undoable step.
+ * stand for the first loop's species, in order, instead of new text. `picked`: the captions
+ * selected with them, each structure's number among them going with it even where an arrow
+ * elsewhere reads it as its text. One undoable step.
  */
-export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLook, at: Vec, stations: { atoms: number[]; caption?: number }[] = []): BuiltCycle {
+export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLook, at: Vec, stations: { atoms: number[]; caption?: number }[] = [], picked: ReadonlySet<number> = new Set()): BuiltCycle {
   const L = doc.style.bondLength;
   const made: BuiltCycle = { captions: [], arrows: [], box: null };
   doc.edit('Catalytic Cycle', () => {
@@ -248,6 +250,10 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
       headLength: doc.style.lineWidth * 10, headWidth: doc.style.lineWidth * 2.5,
     });
     const scope: Scope = { atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() };
+    // short captions another arrow already holds or reads as its text (a yield, a condition):
+    // never a selected structure's number, so they stay with their arrow (as Arrange Scheme and
+    // Convert to Smart Scheme have it); read before the cycle's own arrows are made
+    const away = stations.some((s) => s.atoms.length) ? arrowTextRefs(schemeItems(doc, m), doc, L) : new Set<string>();
     const joins = joinsOf(spec).filter((j) => j.loop > 0 && j.loop < spec.loops.length && j.to >= 0 && j.to < j.loop);
     const joinOf = (li: number) => joins.find((j) => j.loop === li);
     const refs: string[][] = [];
@@ -341,7 +347,8 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
     if (scope.atoms.size) {
       for (const [s, ls] of labelsOf(schemeItems(doc, m), new Set(), doc, L)) {
         if (!s.atoms.some((a) => scope.atoms.has(a))) continue;
-        for (const l of ls) if (l.caption !== undefined && !scope.captions.has(l.caption)) numbers.add(l.caption);
+        // (one the person selected with the structure goes with it, whatever an arrow reads it as)
+        for (const l of ls) if (l.caption !== undefined && !scope.captions.has(l.caption) && (!away.has(l.ref) || picked.has(l.caption))) numbers.add(l.caption);
       }
     }
     const plan = planArrange(doc, m, scope, { kind: 'cycle', anticlockwise: !!look.anticlockwise, reagentArrows: look.reagentArrows, start: refs[0][0], startAngle, meshes });
