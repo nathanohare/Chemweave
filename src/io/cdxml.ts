@@ -123,6 +123,22 @@ export function readableStart(text: string, reads?: (candidate: string) => boole
   return at(lo);
 }
 
+/** Bond displays that say a bond points toward or away from the viewer (CDXML Bond_Display). */
+const STEREO_DISPLAYS = new Set(['WedgeBegin', 'WedgeEnd', 'WedgedHashBegin', 'WedgedHashEnd', 'HollowWedgeBegin', 'HollowWedgeEnd']);
+
+/**
+ * Whether a label's inner fragment (a ChemDraw Nickname or Fragment node's group) has
+ * stereochemistry: a wedged or hashed bond (Display), or an atom or bond with an R/S or E/Z
+ * descriptor (AS, BS: CDX SDK, Atom_CIPStereochemistry and Bond_CIPStereochemistry).
+ */
+function innerHasStereo(inner: Element): boolean {
+  for (const k of Array.from(inner.getElementsByTagName('*'))) {
+    if (k.nodeName === 'b' && (STEREO_DISPLAYS.has(k.getAttribute('Display') ?? '') || ['E', 'Z'].includes(k.getAttribute('BS') ?? ''))) return true;
+    if (k.nodeName === 'n' && ['R', 'S', 'r', 's'].includes(k.getAttribute('AS') ?? '')) return true;
+  }
+  return false;
+}
+
 /**
  * Reads a CDXML file. `fileIds` says what each element id in the file became (so things a file
  * names by those ids, such as a slide's own references kept beside its drawings, find them again).
@@ -369,7 +385,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     return l;
   };
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string }
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -576,7 +592,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         else if (la === 'Left') atom.just = 'right';
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
-        pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}) });
+        pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -1626,7 +1642,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     /** Abbreviations of the person's own that the file's groups of the same name differ from. */
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
-    for (const { atom, text, hShown, groupName } of pendingLabels) {
+    for (const { atom, text, hShown, groupName, innerStereo } of pendingLabels) {
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
       const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown);
@@ -1657,7 +1673,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // own atoms only, with a note when the two differ)
         if (atom.group) for (const k of addFileNicknames({ [groupName ?? atom.label ?? text]: atom.group }).kept) keptNicknames.add(k);
         // (a group's stereo marks aren't kept: its label is read as the group without R/S or E/Z)
-        if (atom.group && smilesHasStereo(atom.group)) stereoNicknames.add(groupName ?? atom.label ?? text);
+        // (a ChemDraw abbreviation, a Nickname or Fragment node, holds its group as an inner fragment;
+        // its wedges and R/S are lost the same way, as the label is read by its name)
+        if ((atom.group && smilesHasStereo(atom.group)) || (!atom.group && innerStereo)) stereoNicknames.add(groupName ?? atom.label ?? text);
         if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
           atom.label = null;

@@ -13,7 +13,7 @@
 // elements with none in nature (Tc, Pm…) from isotope-masses.ts (NIST SRD 144, as SI Assistant
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
-import { ISOTOPES } from '../chem/analysis';
+import { ISOTOPES, hydrogenLabelKey } from '../chem/analysis';
 import { ELECTRON, MAX_ADDUCT_LENGTH } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
@@ -119,11 +119,8 @@ export function chargeText(charge: number): string {
 }
 export const speciesLabel = (info: MolInfo): string => info.formula + chargeText(info.charge);
 
-/** A count's key with hydrogen's labels as D and T: [2H] typed in a formula is D. */
-function dtKey(k: string): string {
-  const [s, i] = splitKey(k);
-  return s === 'H' && (i === 2 || i === 3) ? (i === 2 ? 'D' : 'T') : k;
-}
+/** A count's key with hydrogen's labels as D and T: [2H] typed in a formula is D (the same rule as the Analysis panel's and the sheet's ions). */
+const dtKey = (k: string): string => hydrogenLabelKey(k, 'T');
 
 /** Two compositions alike, D the same as [2H] (a typed "[2H]" is not a different M). */
 export function sameFormula(a: Counts, b: Counts): boolean {

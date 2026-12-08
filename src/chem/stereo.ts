@@ -17,9 +17,15 @@ import { NumberPlace, numberSlots, numberBox, numberSize, isMapNumber, mapBox, m
 
 export type StereoSense = 'up' | 'down' | 'either';
 
-/** What a bond says about stereochemistry: towards you (up), away (down), unknown (wavy), or nothing. */
+/**
+ * What a bond says about stereochemistry: towards you (up), away (down), unknown (wavy), or nothing.
+ * A wedge on a 1½ bond counts as on a single one: the molfile writer writes such a bond single,
+ * wedge and all, where it can only be single (in no ring of 1½ bonds, or one with no Kekulé
+ * structure; aromaticAsSingle), so the live R/S label, Flip Keeping Configuration and Clean Up
+ * read it as the saved file does.
+ */
 export function stereoSense(b: Bond): StereoSense | null {
-  if (b.order !== 1) return null;
+  if (b.order !== 1 && b.order !== 1.5) return null;
   switch (b.display) {
     // (a hollow wedge is read as a wedge: toward you)
     case 'wedge': case 'hollowWedge': case 'bold': return 'up';
@@ -65,20 +71,29 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
       if (j !== undefined) nb[i].push([j, b.order]);
     }
   });
-  // Each atom as the engine reads it: a label that is one atom with its hydrogens (CH, C, N+, SiH)
-  // is that atom, as the writer exports it; any other label (an abbreviation) is never a centre.
+  // Each atom as the engine reads it: a label that is one atom with its hydrogens (CH, C, N+, SiH,
+  // CHD, CD) is that atom, as the writer exports it, its hydrogens kept with their mass numbers (H,
+  // D and T are different groups) and the atom's own mass number (a D label is ²H, a ¹³C set on a CH
+  // label is ¹³C); any other label (an abbreviation) is never a centre.
   const read = ids.map((id, i) => {
     const a = doc.atoms.get(id)!;
     // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H)
-    if (!a.label) return { z: a.z, charge: a.charge ?? 0, hs: implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0), label: '' };
+    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: Array<number>(Math.max(0, implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0))).fill(0), label: '' };
     const g = atomLabelGraph(a, nb[i].length);
-    const head = g?.atoms.length === 1 ? g.atoms[0] : undefined;
-    if (!head || head.dummy) return { z: a.z, charge: a.charge ?? 0, hs: -1, label: a.label };
-    return { z: head.z, charge: (head.charge ?? 0) + (a.charge ?? 0), hs: head.hCount ?? 0, label: '' };
+    const head = g?.atoms[0];
+    const hydrogens = g ? g.atoms.slice(1) : [];
+    // (one atom and the hydrogens bonded to it, nothing else: CHD, not CH2OH)
+    const oneAtom = !!head && !head.dummy && hydrogens.every((h) => h.z === 1 && !h.dummy && !h.charge)
+      && g!.bonds.length === hydrogens.length && g!.bonds.every((b) => b.order === 1 && (b.a === 0 || b.b === 0));
+    if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: null, label: a.label };
+    const charge = (head!.charge ?? 0) + (a.charge ?? 0);
+    const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge));
+    return { z: head!.z, charge, iso: a.isotope || head!.iso || 0, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
   });
-  const hs = read.map((r) => r.hs);
+  // (the hydrogens of each atom as one count, -1 for an abbreviation)
+  const hs = read.map((r) => r.hIso?.length ?? -1);
   const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-  let cls = relabel(ids.map((id, i) => { const a = doc.atoms.get(id)!, r = read[i]; return `${r.z}|${r.label}|${r.charge}|${a.isotope ?? 0}|${nb[i].length}|${hs[i]}`; }));
+  let cls = relabel(ids.map((_, i) => { const r = read[i]; return `${r.z}|${r.label}|${r.charge}|${r.iso}|${nb[i].length}|${r.hIso?.join(',') ?? -1}`; }));
   for (;;) {
     const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
     if (new Set(next).size === new Set(cls).size) break;
@@ -124,7 +139,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     const doubleTo = (zs: number[]) => doubles.length === 1 && doubles[0][1] === 2 && zs.includes(read[doubles[0][0]].z);
     if (hs[i] < 0) return false;
     switch (a.z) {
-      case 6: case 14: case 32: return ch === 0 && hs[i] <= 1 && n + hs[i] === 4 && !doubles.length;
+      // (two hydrogens only when they differ: CHD)
+      case 6: case 14: case 32: return ch === 0 && new Set(a.hIso!).size === hs[i] && n + hs[i] === 4 && !doubles.length;
       case 7: return ch === 1 && hs[i] === 0 && n === 4 && !doubles.length;
       case 15: case 33: return hs[i] === 0 && ((ch === 0 && n === 3 && !doubles.length) || (ch === 1 && n === 4 && !doubles.length) || (ch === 0 && n === 4 && doubleTo([8, 16, 34])));
       case 16: case 34: return hs[i] === 0 && n === 3 && ((ch === 0 && doubleTo([8])) || (ch === 1 && !doubles.length));
@@ -134,12 +150,16 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   const full = new Set<number>(), ring = new Set<number>();
   ids.forEach((_, i) => {
     if (!tetrahedral(i)) return;
-    const byClass = new Map<number, number[]>();
-    for (const [j] of nb[i]) byClass.set(cls[j], [...(byClass.get(cls[j]) ?? []), j]);
-    if (byClass.size === nb[i].length) { full.add(i); return; }
+    // (a drawn H, D or T on its own is the same group as one in the label: CH with a drawn D is CHD)
+    const groupKey = (j: number) => read[j].z === 1 && nb[j].length === 1 && hs[j] === 0 && !read[j].charge ? `h${read[j].iso}` : `c${cls[j]}`;
+    const byClass = new Map<string, number[]>();
+    for (const [j] of nb[i]) byClass.set(groupKey(j), [...(byClass.get(groupKey(j)) ?? []), j]);
+    const hKeys = (read[i].hIso ?? []).map((m) => `h${m}`);
+    const groups = new Set([...byClass.keys(), ...hKeys]);
+    if (groups.size === nb[i].length + hKeys.length) { full.add(i); return; }
     // one pair alike, both ring branches, and the rest different (a hydrogen or lone pair is one of the rest)
     const pairs = [...byClass.values()].filter((l) => l.length > 1);
-    if (pairs.length === 1 && pairs[0].length === 2 && byClass.size === nb[i].length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
+    if (pairs.length === 1 && pairs[0].length === 2 && groups.size === nb[i].length + hKeys.length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
   });
   const out = new Set<number>([...full].map((i) => ids[i]));
   for (const i of ring) {
@@ -241,8 +261,8 @@ export function mayHaveStereo(doc: Doc, atoms: Iterable<number>): boolean {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
       if (b.a1 !== id) continue;
-      // (a wedge on a 1½ bond counts too: one in no ring is written single, wedge and all, as toMolfile does)
-      if (stereoSense(b.order === 1.5 ? { ...b, order: 1 } : b)) return true;
+      // (a wedge on a 1½ bond counts too, stereoSense)
+      if (stereoSense(b)) return true;
       if (b.order === 2 && doc.degree(b.a1) >= 2 && doc.degree(b.a2) >= 2) return true;
     }
   }

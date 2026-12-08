@@ -38,6 +38,32 @@ export function formulaCounts(formula: string): Map<string, number> | null {
 const LABEL_ONLY: Record<string, number> = { '[3H]': 3.0160492779 };
 
 /**
+ * The radionuclides labeled compounds are made with (tracer and PET work), by their mass (u), from
+ * the same table (AME2020, as NIST lists them). Weighed only in the elemental analysis: they have
+ * no isotope pattern of their own here, so an ion that loses atoms of their element gets no m/z.
+ */
+const RADIONUCLIDES: Record<string, number> = {
+  '[11C]': 11.0114336, '[14C]': 14.0032419884, '[13N]': 13.00573861, '[15O]': 15.00306562, '[18F]': 18.00093733,
+  '[32P]': 31.973907643, '[33P]': 32.9717257, '[35S]': 34.96903231, '[123I]': 122.9055885, '[124I]': 123.906209,
+  '[125I]': 124.9046294, '[131I]': 130.9061263,
+};
+
+/** The mass (u) of a labeled atom's nuclide ([13C], [3H], [14C]), or undefined when it isn't known. */
+export function nuclideMass(label: string): number | undefined {
+  return isotopesOf(label)?.[0][0] ?? RADIONUCLIDES[label];
+}
+
+/**
+ * A counts key with hydrogen's labels written one way: ²H as D, whether typed D, [2H] (this
+ * module's keys) or 2H (the SI Project's), and ³H as `tritium` ([3H] here, T in the SI Project), so
+ * an adduct that loses D finds the D of a formula typed with [2H]. Any other key as it is.
+ */
+export function hydrogenLabelKey(k: string, tritium: 'T' | '[3H]' = '[3H]'): string {
+  const mass = k === 'D' ? 2 : k === 'T' ? 3 : k === '[2H]' || k === '2H' ? 2 : k === '[3H]' || k === '3H' ? 3 : 0;
+  return mass === 2 ? 'D' : mass === 3 ? tritium : k;
+}
+
+/**
  * The isotopes of an element, or of a labeled one such as [13C] (the one isotope with that mass
  * number, all of it). Undefined for an element not in the table or a mass number it has no isotope of
  * (tritium, in LABEL_ONLY, is the one radioactive label weighed).
@@ -72,9 +98,12 @@ function adductChange(adduct: Adduct): Map<string, number> | null {
  *  has no other atoms.) */
 export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string, number> | null {
   const out = new Map<string, number>();
-  for (const [el, n] of mol) out.set(el, n * adduct.n);
-  const net = adductChange(adduct);
-  if (!net) return null;
+  // (D and [2H] as one key, in the molecule and the adduct alike: [M−D]⁻ of [2H]2O finds its D)
+  for (const [k, n] of mol) { const el = hydrogenLabelKey(k); out.set(el, (out.get(el) ?? 0) + n * adduct.n); }
+  const change = adductChange(adduct);
+  if (!change) return null;
+  const net = new Map<string, number>();
+  for (const [k, n] of change) { const el = hydrogenLabelKey(k); net.set(el, (net.get(el) ?? 0) + n); }
   for (const [el, n] of net) {
     let d = n;
     if (d < 0) {
@@ -304,8 +333,9 @@ const patterns = new Map<string, IsotopePeak[] | null>();
 /**
  * Atoms labeled with a mass number in a SMILES ([13CH3], [18O-]) moved from their element's count to
  * a count of their own ([13C]): a formula (C2H6O) can't say which atoms they are, SMILES can. Null when
- * an isotope is labeled that the table doesn't have, such as 14C, so no pattern is given rather than a
- * wrong one; tritium ([3H]) is weighed at its own mass. (An H labeled 2 is D in the formula already.)
+ * an isotope is labeled that `known` doesn't take (by default one the table doesn't have, such as 14C), so
+ * no pattern is given rather than a wrong one; tritium ([3H]) is weighed at its own mass (the
+ * elemental analysis takes the radionuclides too, nuclideMass). (An H labeled 2 is D in the formula already, or made D here when the counts have it as H.)
  */
 /** An atom with a mass number in a SMILES: [13CH3], [18O-], aromatic [130te]. */
 const LABEL_IN_SMILES = /\[(\d+)(as|se|te|[A-Z][a-z]?|[bcnops])/g;
@@ -321,34 +351,41 @@ export function labeledElements(smiles: string): Set<string> {
   return out;
 }
 
-export function labeledCounts(counts: Map<string, number>, smiles: string): Map<string, number> | null {
+export function labeledCounts(counts: Map<string, number>, smiles: string, known: (label: string) => boolean = (l) => !!isotopesOf(l)): Map<string, number> | null {
   const out = new Map(counts);
+  let deuterium = 0;
   for (const m of smiles.matchAll(LABEL_IN_SMILES)) {
     const el = m[2][0].toUpperCase() + m[2].slice(1);
-    if (el === 'H' && m[1] === '2') continue;
+    if (el === 'H' && m[1] === '2') { deuterium++; continue; }
     const label = `[${m[1]}${el}]`;
-    if (!isotopesOf(label)) return null;
+    if (!known(label)) return null;
     const have = out.get(el) ?? 0;
     if (have < 1) continue;
     if (have === 1) out.delete(el); else out.set(el, have - 1);
     out.set(label, (out.get(label) ?? 0) + 1);
+  }
+  // (a [2H] the counts don't have as D yet, counts read from a formula written H2O, is D too)
+  const unplaced = Math.min(deuterium - (out.get('D') ?? 0), out.get('H') ?? 0);
+  if (unplaced > 0) {
+    if (out.get('H') === unplaced) out.delete('H'); else out.set('H', out.get('H')! - unplaced);
+    out.set('D', (out.get('D') ?? 0) + unplaced);
   }
   return out;
 }
 
 /**
  * Elemental analysis of a structure with its isotope labels placed (labeledCounts: [13C] apart from
- * C), each element's share by mass with its labeled atoms at their nuclide's mass (¹³C 13.00335 u,
- * AME2020, as ISOTOPES lists it) rather than the standard atomic weight. `weights`: the standard
- * atomic weights of the unlabeled elements (and D). Null when a weight or nuclide mass is missing.
+ * C), each element's share by mass with its labeled atoms (D, [13C], [14C], [3H]) at their
+ * nuclide's mass (²H 2.01410 u, ¹³C 13.00335 u, ¹⁴C 14.00324 u; AME2020, nuclideMass) rather than the standard atomic weight, and counted under their element, as
+ * a combustion analysis finds them (D and ³H as H). `weights`: the standard atomic weights of the
+ * unlabeled elements (and D). Null when a weight or nuclide mass is missing.
  */
 export function labeledElementalAnalysis(counts: Map<string, number>, weights: Record<string, number>): { el: string; pct: number }[] | null {
   const mass: Record<string, number> = {};
   for (const [k, n] of counts) {
-    const label = k.startsWith('[');
-    const el = label ? labelElement(k) : k;
-    const w = label ? isotopesOf(k)?.[0][0] : weights[k];
-    if (!el || w === undefined) return null;
+    const el = labelElement(k) ?? k;
+    const w = k === 'D' ? weights.D ?? ISOTOPES.D[0][0] : k.startsWith('[') ? nuclideMass(k) : weights[k];
+    if (w === undefined) return null;
     mass[el] = (mass[el] ?? 0) + n * w;
   }
   return elementalAnalysis(new Map(Object.keys(mass).map((el) => [el, 1])), mass);
@@ -359,8 +396,8 @@ const SUP_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /**
  * A Hill-order formula from counts with isotope labels apart ([13C] beside C, as labeledCounts
  * gives them), each labeled nuclide written after its element with its mass number raised before
- * the symbol (C₅¹³CH₁₂O₆; IUPAC Red Book, 2005, IR-3.3.1, nuclide symbols). Counts with no labels
- * give the same as hillFormula.
+ * the symbol (C₅¹³CH₁₂O₆; IUPAC Red Book, 2005, IR-3.2: the mass number as the left upper
+ * index). D stays D (IR-3.3.2). Counts with no labels give the same as hillFormula.
  */
 export function labeledHill(counts: Map<string, number>, charge = 0): string {
   const plain: Record<string, number> = {};
