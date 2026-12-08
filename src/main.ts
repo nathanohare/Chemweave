@@ -16843,7 +16843,9 @@ function openText(text: string, name: string): ReadStats | null {
     lastStats = stats;
     lastOpen = `${name}: opened and drawn in ${total.toFixed(0)} ms (read ${stats.parseMs.toFixed(0)} ms, build ${stats.buildMs.toFixed(0)} ms, first paint ${renderer.lastSceneMs.toFixed(0)} ms)`;
     const sk = skippedText(stats.skipped);
-    flash(`Opened ${name}: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows${sk ? `. Not shown yet: ${sk}` : ''}`);
+    // (with the reading's notes, as opening the file from File ▸ Open says them: a variable attachment moved, say)
+    const notes = (stats.notes ?? []).map((n) => ` ${n}`).join('');
+    flash(`Opened ${name}: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows${sk ? `. Not shown yet: ${sk}` : ''}.${notes}`, notes ? 9000 : undefined);
     (window as any).__lastOpenMs = total;
     updatePanels();
     return stats;

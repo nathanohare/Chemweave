@@ -87,13 +87,39 @@ const SKIPPED_WORDS: Record<string, [string, string]> = {
   altgroup: ['alternative group', 'alternative groups'],
   sequence: ['sequence', 'sequences'],
   table: ['table', 'tables'],
+  bioshape: ['biological shape', 'biological shapes'],
+  chemicalproperty: ['chemical property', 'chemical properties'],
+  annotation: ['annotation', 'annotations'],
+  border: ['border', 'borders'],
+  tlclane: ['TLC lane', 'TLC lanes'],
+  tlcspot: ['TLC spot', 'TLC spots'],
+  gepplate: ['gel electrophoresis plate', 'gel electrophoresis plates'],
+  geplane: ['gel electrophoresis lane', 'gel electrophoresis lanes'],
+  gepband: ['gel electrophoresis band', 'gel electrophoresis bands'],
+  plasmidmarker: ['plasmid marker', 'plasmid markers'],
+  plasmidregion: ['plasmid region', 'plasmid regions'],
+  namedalternativegroup: ['named alternative group', 'named alternative groups'],
+  templategrid: ['template grid', 'template grids'],
+  regnum: ['registration number', 'registration numbers'],
+  rlogic: ['R-group logic block', 'R-group logic blocks'],
+  rlogicitem: ['R-group logic entry', 'R-group logic entries'],
+  crossreference: ['cross-reference', 'cross-references'],
+  dockingpoint: ['docking point', 'docking points'],
+  objecttag: ['object tag', 'object tags'],
+  marker: ['marker', 'markers'],
+  bracketedgroup: ['bracketed group', 'bracketed groups'],
+  crossingbond: ['crossing bond', 'crossing bonds'],
+  scheme: ['reaction scheme', 'reaction schemes'],
+  step: ['reaction step', 'reaction steps'],
 };
 const OTHER_OBJECT: [string, string] = ['other ChemDraw object', 'other ChemDraw objects'];
 
 /**
  * What a ChemDraw file had that is not shown yet (ReadStats.skipped), in plain words with plurals:
  * "2 link nodes, 1 TLC plate". Names the reader counts by ChemDraw's own element names say what
- * they are, or "other ChemDraw objects" for one it has no word for; "" when nothing is left out.
+ * they are (every element of ChemDraw's CDXML format this reader can meet and has a name for, in
+ * SKIPPED_WORDS); only an element it has never heard of is one of the "other ChemDraw objects"
+ * (its raw name, from the file, says nothing to people and could be anything). "" when nothing is left out.
  */
 export function skippedText(skipped: Record<string, number>): string {
   const total = new Map<string, number>();

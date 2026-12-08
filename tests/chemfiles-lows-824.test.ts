@@ -54,6 +54,18 @@ afterEach(() => { vi.restoreAllMocks(); for (const d of document.querySelectorAl
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await tick(10); };
 
+/** A top-level function of main.ts made runnable, with what it uses from the rest of the app passed in (as tests/shell-mediums.test.ts does). */
+async function mainFunction<T>(name: string, deps: Record<string, unknown>): Promise<T> {
+  const { readFileSync } = await import('node:fs');
+  const ts = (await import('typescript')).default;
+  const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n');
+  const plain = main.indexOf(`\nfunction ${name}(`), awaiting = main.indexOf(`\nasync function ${name}(`);
+  const at = (plain >= 0 ? plain : awaiting) + 1;
+  expect(at, name).toBeGreaterThan(0);
+  const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
+}
+
 /** A V3000 molfile of a carbon chain with these atom types (x = 1 Å apart), joined in order by these bond lines (type, then optional keys). */
 function v3000(types: string[], bonds: string[] = types.slice(1).map(() => '1'), extra: string[] = []): string {
   return [
@@ -173,6 +185,26 @@ describe('Atom lists and query bonds read from molfiles and KET files', () => {
   it('reads a KET atom list whose elements are not a list without stopping', () => {
     const ket = JSON.stringify({ root: { nodes: [{ $ref: 'mol0' }] }, mol0: { type: 'molecule', atoms: [{ type: 'atom-list', elements: 'NO', location: [0, 0, 0] }], bonds: [] } });
     expect(readScene('ket', ket)!.mols[0].atoms[0].sym).toBe('A');
+  });
+
+  it('says a pasted SD file\'s skipped record and its atom list in one message, neither replacing the other', async () => {
+    // (pasteChemistry in main.ts, run with what it uses passed in: two records, one unreadable, one with an atom list)
+    const sd = await import('../src/io/sd-paste');
+    const chemFormats = await import('../src/io/chem-formats');
+    const flashes: string[] = [];
+    const doc = new Doc();
+    const pasteChemistry = await mainFunction<(t: string) => Promise<boolean>>('pasteChemistry', {
+      chem: { ready: true }, engineDownText: () => '', pastePoint: () => ({ x: 0, y: 0 }), isRxn: () => false, isReactionSmiles: () => false,
+      pasteReaction: async () => true, sameDrawing: () => ({ left: () => false }), pastedRecords: sd.pastedRecords, pastedRecordsNote: sd.pastedRecordsNote,
+      is3D: () => false, flatten3D: async () => ({}), flattenNote: () => '', cxSmiles: () => null, cxSmilesLeftOut: () => [], Doc, addMolfile,
+      askStereoGroups: async () => 'renumber', addMolfileRow: sd.addMolfileRow, doc, editor: { placeClear: () => {} }, selectNewAtoms: () => {},
+      queryNotes, molfileQueryNotes: chemFormats.molfileQueryNotes, keepPasteInside: async () => {}, placingPage: () => undefined,
+      flash: (m: string) => flashes.push(m),
+    });
+    await pasteChemistry(`${v3000(['C', '[N,O]'])}\n$$$$\n\n  made for a test\n\n  not a counts line\nM  END\n$$$$\n`);
+    expect(doc.atoms.size).toBe(2);
+    expect(flashes, flashes.join(" / ")).toHaveLength(1);
+    expect(flashes[0]).toMatch(/1 record could not be read as a structure.*1 atom list was read as its first element/);
   });
 
   it('says it when Batch Convert reads a molfile, and when an SD file opens as a sheet', async () => {
@@ -703,6 +735,22 @@ describe('The list of what a ChemDraw file has that is not shown yet', () => {
     expect(skippedText({ 'LinkNode node': 3, tlcplate: 2, spectrum: 2 })).toBe('3 link nodes, 2 TLC plates, 2 spectra');
     expect(skippedText({ 'ring fill': 2, 'table cell': 1, 'arrow without ends': 1 })).toBe('2 ring fills, 1 table cell, 1 arrow without ends');
     expect(skippedText({ 'graphic Orbital': 2 })).toBe('2 orbital graphics');
+  });
+
+  it('keeps a readable name for the ChemDraw objects it knows, and counts only ones it has never heard of together', () => {
+    expect(skippedText({ bioshape: 2, chemicalproperty: 1, tlclane: 1 })).toBe('2 biological shapes, 1 chemical property, 1 TLC lane');
+  });
+
+  it('says the reading\'s notes when a ChemDraw file\'s text is opened for the speed tests too', async () => {
+    // (openText in main.ts, run with what it uses passed in: a reading with one note and nothing left out)
+    const flashes: string[] = [];
+    const stats = { atoms: 2, bonds: 1, captions: 0, arrows: 0, shapes: 0, skipped: {}, parseMs: 0, buildMs: 0, notes: ['A variable attachment is shown at the middle of its atoms.'] };
+    const openText = await mainFunction<(t: string, n: string) => unknown>('openText', {
+      performance, readCdxml: () => ({ doc: {}, stats }), doc: { loadFrom: () => {} }, editor: { clearSelection: () => {}, fit: () => {}, frame: () => {} },
+      renderer: { lastSceneMs: 0 }, skippedText, flash: (m: string) => flashes.push(m), updatePanels: () => {}, window: {}, lastStats: null, lastOpen: '',
+    });
+    openText('', 'test.cdxml');
+    expect(flashes.join(' ')).toContain('A variable attachment is shown at the middle of its atoms.');
   });
 
   it('says no raw element name, and counts objects it has no word for together', () => {
