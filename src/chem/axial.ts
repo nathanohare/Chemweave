@@ -418,6 +418,11 @@ export function axialTags(molblock: string, skip: readonly number[] = []): Axial
       for (const [ringAtom, outer] of [[b.a, b.b], [b.b, b.a]]) {
         const across = acrossRing(m, ringAtom, rings);
         if (across === null || skipped.has(across)) continue;
+        // (only when the ring's two halves from the ring atom tie: a ring with a substituent on
+        // one side, as 2-methyl, makes the double bond E or Z instead, and the atom across a
+        // centre of its own; P-93.5.1.1)
+        const sides = m.nbrs[ringAtom].filter((n) => rings.has(n.bond)).map((n) => n.to);
+        if (sides.length !== 2 || rankPair(m, ringAtom, sides[0], sides[1]) !== 0) continue;
         const ga = twoGroups(m, outer, [ringAtom]);
         const ringNbrs = m.nbrs[across].filter((n) => rings.has(n.bond)).map((n) => n.to);
         if (ringNbrs.length !== 2) continue;

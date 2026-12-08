@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { labelGraph } from '../src/chem/labels';
+import { addExplicitHydrogens } from '../src/chem/hydrogens';
 // Coordinators batch #799 (structure chemistry, 2 of 5). Drawings are built here in code, with
 // textbook structures (chlorobenzene and bromobenzene as the element list [Cl, Br] on benzene).
 // Molfile alias lines follow BIOVIA CTfile Formats (2020): "A  nnn" and the alias text on the next line.
@@ -125,5 +126,21 @@ describe('#799 labels read as chemists write them', () => {
     expect(zs('HCO')[0]).toBe(6);
     expect(zs('MeCO2')[0]).toBe(8);
     expect(zs('MeSO3')[0]).toBe(8);
+  });
+});
+
+// (#738 was already right: Doc.valenceSum counts a radical's electrons, so implicitHydrogens
+// needs no fourth argument there. This keeps it so.)
+describe('#799 Explicit Hydrogens on a radical (#738)', () => {
+  it('gives the ethyl radical CH3–CH2•, five hydrogens in all, not six', () => {
+    // (ethyl radical, C2H5•: IUPAC Gold Book, "radical")
+    const d = new Doc();
+    let n = 0;
+    d.bulk(() => {
+      const c1 = d.addAtom(0, 0).id, c2 = d.addAtom(30, 0, 6, { radical: 'doublet' }).id;
+      d.addBond(c1, c2, 1);
+      n = addExplicitHydrogens(d, [c1, c2]);
+    });
+    expect(n).toBe(5);
   });
 });
