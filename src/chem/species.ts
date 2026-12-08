@@ -806,9 +806,11 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
   const out: StepMember[] = [];
   for (const w of wanted) {
     const it = find(w.ref);
-    // (a Results line, yield or ee, under the arrow is no reagent nor its conditions)
-    if (!it || it.plus || it.results) continue;
+    if (!it || it.plus) continue;
     const cap = it.caption !== undefined ? doc.captions.get(it.caption) : undefined;
+    // (a Results line under the arrow, a yield or ee, is never read as a compound: it comes back
+    // as text with the conditions, as the Reaction Table and Copy As show it)
+    if (it.results) { if (cap) out.push({ role: 'Conditions', atoms: [], cap, species: [] }); continue; }
     const species = cap ? placeSpecies(doc, [cap], m, w.role === 'Reagent') : [];
     if (!it.atoms.length && !species.length) { if (cap) out.push({ role: 'Conditions', atoms: [], cap, species }); continue; }
     out.push({ role: w.role, atoms: it.atoms, ...(cap ? { cap } : {}), species });

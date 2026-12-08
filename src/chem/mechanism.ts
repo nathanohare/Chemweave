@@ -688,10 +688,14 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec): PushEnd {
   for (const a of doc.atoms.values()) {
     const boxes = m.atomBoxes(a);
     // a labelled atom is hit on or near its label's boxes (not in a circle as wide as the label,
-    // which would cover the gaps beside a long label such as CO2Me), how far from them it is
-    const d = boxes.length ? Math.min(dist(a, p), ...boxes.map((b) => Math.hypot(Math.max(b.x1 - p.x, 0, p.x - b.x2), Math.max(b.y1 - p.y, 0, p.y - b.y2)))) : dist(a, p);
+    // which would cover the gaps beside a long label such as CO2Me); the atoms hit are then
+    // ranked, against each other and against a bond's middle, by how far the atom itself is, so
+    // a point inside a label is not taken as nearer than a bond's middle it is closer to, and two
+    // overlapping labels go to the atom nearer the point
+    const onLabel = boxes.length ? Math.min(dist(a, p), ...boxes.map((b) => Math.hypot(Math.max(b.x1 - p.x, 0, p.x - b.x2), Math.max(b.y1 - p.y, 0, p.y - b.y2)))) : dist(a, p);
     const reach = (boxes.length ? 0.35 : 0.3) * L;
-    if (d < reach && d < bestD) { bestD = d; best = { kind: 'atom', id: a.id }; }
+    const d = dist(a, p);
+    if (onLabel < reach && d < bestD) { bestD = d; best = { kind: 'atom', id: a.id }; }
   }
   // a point near the middle of a bond is on the bond, even when an end atom is also near
   for (const b of doc.bonds.values()) {

@@ -709,21 +709,34 @@ function hasDoubleIn(doc: Doc, id: number, ring: number[]): boolean {
 }
 
 /**
- * A plain end atom (an unlabelled carbon on one single bond), as on a chair's axial and
- * equatorial bonds. An exocyclic =CH2 is not one: taken into the new ring it would bring its
- * double bond with it.
+ * Whether the template's ring can be laid over the drawn atoms and bonds it lands on, which keep
+ * their element and order (placeTemplate leaves them alone). A template carbon stands for any
+ * ring atom, so a chair fuses onto a drawn piperidine or oxane chair; a template heteroatom
+ * needs that element drawn. A template bond may land on a drawn bond of its order or higher (a
+ * single bond onto a drawn C=C), and a double bond onto a drawn aromatic one (a Kekulé double
+ * bond of the ring), but not onto a lower one: that would draw another ring than the one picked.
  */
-/** Whether each drawn atom a template atom lands on has its element, and each drawn bond between two of them its order. */
 function keepsRing(doc: Doc, t: Template, existing: Map<number, number>): boolean {
-  for (const [i, id] of existing) if (doc.atoms.get(id)?.z !== (elementNumber(t.atoms[i][2]) ?? 6)) return false;
+  for (const [i, id] of existing) {
+    const want = elementNumber(t.atoms[i][2]) ?? 6;
+    if (want !== 6 && doc.atoms.get(id)?.z !== want) return false;
+  }
   for (const [i, j, order] of t.bonds) {
     const a = existing.get(i), c = existing.get(j);
     if (a === undefined || c === undefined) continue;
     const drawn = doc.bondBetween(a, c);
-    if (drawn && Math.abs(drawn.order - order) > 1e-6) return false;
+    if (!drawn) continue;
+    const have = Math.abs(drawn.order - 1.5) < 1e-6 ? 2 : drawn.order;
+    if (order > have + 1e-6) return false;
   }
   return true;
 }
+
+/**
+ * A plain end atom (an unlabelled carbon on one single bond), as on a chair's axial and
+ * equatorial bonds. An exocyclic =CH2 is not one: taken into the new ring it would bring its
+ * double bond with it.
+ */
 
 function isStub(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);

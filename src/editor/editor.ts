@@ -7061,7 +7061,7 @@ export class Editor {
     const stations = this.selectedStructures();
     let smart: number | null = null;
     this.doc.edit('Catalytic Cycle', () => {
-      const made = buildCycle(this.doc, this.fullMeasure(), spec, look, at, stations);
+      const made = buildCycle(this.doc, this.fullMeasure(), spec, look, at, stations, this.sel.captions);
       // drawn round selected structures it stays put; otherwise it goes beside what is there
       smart = this.cycleSmart(made, stations.flatMap((st) => st.atoms), look, [], [], stations.length || exact ? undefined : () => this.moveClear(page));
     });
