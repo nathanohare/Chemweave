@@ -188,7 +188,7 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     if (deep(m.core)) return { type: 'hammett', id: m.id, results: m.mols.map(() => ({ error: TOO_DEEP })) };
     return { type: 'hammett', id: m.id, results: mapBeating(m.mols, (x) => (deep(x) ? { error: TOO_DEEP } : hammettSites(RDKit, x, m.core))) };
   } else if (m.type === 'fragments') {
-    return { type: 'fragments', id: m.id, results: deep(m.molblock) ? { error: TOO_DEEP } : massFragments(RDKit, m.molblock, m.cuts) };
+    return { type: 'fragments', id: m.id, results: deep(m.molblock) ? { error: TOO_DEEP } : massFragments(RDKit, m.molblock, m.cuts, m.joins ?? []) };
   } else if (m.type === 'siFacts') {
     // (no structure: null; one RDKit can't read: facts that say so, shown where its formula would be;
     // molFacts keeps a run of atoms too long for SMILES away from the SMILES calls itself)

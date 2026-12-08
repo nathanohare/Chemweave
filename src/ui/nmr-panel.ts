@@ -304,6 +304,13 @@ interface Item { molblock: string; map: number[] }
  */
 export interface CheckEntry { list: MeasuredList; res: CheckResult; pred: PredictedRow[]; rowIdx: number[]; basis: readonly unknown[]; note?: string }
 
+/** The H matched to each measured peak (each row counted on the peak holding most of it), for drawing peaks listed without an integral. */
+export function matchedH(res: CheckResult, pred: PredictedRow[], peaks: number): number[] {
+  const out = new Array<number>(peaks).fill(0);
+  for (const m of res.rows) if (m.peak !== null && pred[m.row]) out[m.peak] += pred[m.row].n;
+  return out;
+}
+
 /** The measured list drawn against the prediction in the Spectrum window. */
 export function measuredOverlay(r: CheckEntry, nuc: CheckNucleus, sf: number): MeasuredOverlay {
   const { list, res, pred } = r;
@@ -317,7 +324,7 @@ export function measuredOverlay(r: CheckEntry, nuc: CheckNucleus, sf: number): M
     ...res.rows.filter((m) => m.pattern && m.status !== 'off' && m.peak !== null).map((m) => ({ ppm: list.peaks[m.peak!].value, text: `${list.peaks[m.peak!].mult} vs ${pred[m.row]?.mult ?? '?'}`, sev: 'info' as const })),
   ];
   return nuc === '1H'
-    ? { spec: { sf, lines: measuredLines(list, sf), groups: [] }, links, marks }
+    ? { spec: { sf, lines: measuredLines(list, sf, undefined, matchedH(res, pred, list.peaks.length)), groups: [] }, links, marks }
     : { sticks: list.peaks.map((p) => ({ shift: p.value, n: p.n ?? 1 })), links, marks };
 }
 

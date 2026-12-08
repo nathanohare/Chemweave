@@ -265,9 +265,10 @@ export interface MassFragment {
  * Mass fragmentation: the pieces a structure falls into when the given bonds (pairs of molfile
  * atoms) are broken, each with its formula and masses. Every atom keeps the hydrogens it has in the
  * whole molecule, so the pieces are the radicals a bond's breaking leaves, as in ChemDraw's tool.
- * Only pieces next to a broken bond are returned.
+ * Only pieces next to a broken bond are returned. `joins` are pairs held together though the
+ * molfile has no bond between them (a hapto ring and its metal: molfile.ts haptoJoins).
  */
-export function massFragments(RDKit: any, molblock: string, cuts: [number, number][]): MassFragment[] | { error: string } {
+export function massFragments(RDKit: any, molblock: string, cuts: [number, number][], joins: [number, number][] = []): MassFragment[] | { error: string } {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) { mol?.delete?.(); return { error: 'Could not read this structure (check valences).' }; }
   let j: any;
@@ -284,6 +285,12 @@ export function massFragments(RDKit: any, molblock: string, cuts: [number, numbe
   for (const b of j.molecules[0].bonds) {
     const [p, q] = b.atoms as [number, number];
     if (cut.has(p < q ? `${p},${q}` : `${q},${p}`)) continue;
+    adj[p].push(q);
+    adj[q].push(p);
+  }
+  // (what the molfile leaves out but holds the pieces together: a hapto ring and its metal)
+  for (const [p, q] of joins) {
+    if (p >= n || q >= n) continue;
     adj[p].push(q);
     adj[q].push(p);
   }

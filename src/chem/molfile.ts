@@ -400,6 +400,31 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
   return toMolfile(doc, atomIds, '', { ...(species?.length ? { species } : {}), maps: true, enhanced: true });
 }
 
+/**
+ * What holds a hapto complex together, which the engine's molfile leaves out (η⁵-Cp, η³-allyl: its
+ * bonds to a ring's middle aren't written, the ring and the metal being ions to the engine): each
+ * metal joined to every member of each ring it is bonded to through the ring's middle, as pairs of
+ * molfile atom indexes, so mass fragments keep a ring with its metal. (A hapto bond isn't broken
+ * there: the pieces would carry the engine's ionic form's charges, Cp⁻ and CpFe⁺, which aren't drawn.)
+ */
+export function haptoJoins(doc: Doc, ex: Pick<MolExport, 'map'>): [number, number][] {
+  const index = new Map<number, number>();
+  ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
+  const joins: [number, number][] = [];
+  for (const c of doc.atoms.values()) {
+    if (!c.multi || c.variable) continue;
+    const members = c.multi.map((m) => index.get(m)).filter((i): i is number => i !== undefined);
+    if (members.length !== c.multi.length) continue;
+    for (const bid of doc.adj.get(c.id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      const metal = index.get(b.a1 === c.id ? b.a2 : b.a1);
+      if (metal === undefined) continue;
+      for (const m of members) joins.push([metal, m]);
+    }
+  }
+  return joins;
+}
+
 /** Group 13 elements (B, Al, Ga, In, Tl), which the chemistry engine gives no fourth bond as a dative one. */
 const ATE = new Set([5, 13, 31, 49, 81]);
 

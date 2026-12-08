@@ -85,7 +85,7 @@ import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
 import { engineDownText as engineDownTextOf } from './chem/engine-down';
-import { smilesMolfile, speciesMolfiles, toMolfile, type MolExport } from './chem/molfile';
+import { smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
 import { nicknameFinder } from './chem/nickname-names';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
@@ -16940,8 +16940,11 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
   const cuts = bonds.map((b) => [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined])
     .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
+  // (a line across only bonds to a ring's middle, η⁵, or a variable attachment's, which aren't broken here, draws nothing)
+  if (!cuts.length) { flash('Bonds to the middle of a ring (η⁵) and variable attachments aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
   const here = sameDrawing('The fragments');
-  const res = await chem.fragments(ex.molblock, cuts).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+  // (a hapto complex stays whole: its rings with their metal)
+  const res = await chem.fragments(ex.molblock, cuts, haptoJoins(doc, ex)).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
   if (here.left()) return;
   if ('error' in res) { flash(res.error, 8000); return; }
   // (the structure may have been edited while the engine worked: its atoms and bonds are the ones the pieces were worked out for)

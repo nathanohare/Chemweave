@@ -241,10 +241,13 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   const peaks = list.peaks;
   const hasN = nuc === '1H' ? peaks.some((p) => p.n !== undefined) : false;
   // capacity of each peak, in units (H for 1H; atom sets for 13C, one per listed peak unless "(2C)");
-  // a 1H peak listed without an integral, where others have one, takes what fits, as in a list with none
+  // a 1H peak listed without an integral takes what fits, as in a list with none; where other peaks
+  // have one, no more than one set of H does (the most H of any row), so a peak without an integral,
+  // perhaps an impurity's, can't take the H of several rows and hide that the integrals fall short
   const counted = (p: MeasuredPeak) => hasN && p.n !== undefined;
-  const cap = peaks.map((p) => (nuc === '1H' ? (counted(p) ? Math.round(p.n!) : 1e6) : Math.max(1, p.n ?? 1)));
   const units = rows.map((r) => (nuc === '1H' ? Math.max(1, Math.round(r.n)) : 1));
+  const oneSet = Math.max(1, ...units);
+  const cap = peaks.map((p) => (nuc === '1H' ? (counted(p) ? Math.round(p.n!) : hasN ? oneSet : 1e6) : Math.max(1, p.n ?? 1)));
   const sig = (r: PredictedRow) => Math.max(r.spread, tol.shift / 2);
   // peaks on the solvent's own residual or water shift: a compound peak can hide there, but
   // only when nothing else fits
@@ -257,7 +260,10 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
     if (solventPeak[pi]) c += 2;
     return c;
   };
-  const flow = minCostAssign(units, cap, rows.map((r) => peaks.map((p, pi) => cost(r, p, pi))), (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), nuc === '1H' ? (hasN ? 2.5 : 0) : 1.5);
+  // (beyond its capacity a peak with an integral takes more at a cost, the integral being rarely
+  // exact; one without, in a list with integrals, none: it has no integral to be off)
+  const overflow = nuc === '1H' ? (hasN ? (pi: number) => (counted(peaks[pi]) ? 2.5 : Infinity) : 0) : 1.5;
+  const flow = minCostAssign(units, cap, rows.map((r) => peaks.map((p, pi) => cost(r, p, pi))), (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), overflow);
   const out: RowMatch[] = rows.map((r, k) => {
     // the peak holding most of the row's units
     let best: number | null = null, most = 0;
@@ -326,6 +332,9 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     else if (x.status === 'missing' && r.exchangeable) out.push({ severity: 'info', row: k, text: `${r.label} not listed: it exchanges, so it is often broad or not seen.` });
   });
   m.forEach((x, k) => { if (x.pattern) out.push({ severity: 'info', row: k, peak: x.peak ?? undefined, text: `${peakName(list.peaks[x.peak!], nuc)}: ${x.pattern}.` }); });
+  // (peaks without an integral in a list with integrals: their H are counted as what was matched to them, so say so)
+  const bare = nuc === '1H' && listTotal !== null ? list.peaks.filter((p) => p.n === undefined).length : 0;
+  if (bare) out.push({ severity: 'info', text: `${bare} ${bare === 1 ? 'peak has' : 'peaks have'} no integral: the total counts the H matched to ${bare === 1 ? 'it' : 'them'}.` });
   if (listTotal !== null && Math.abs(listTotal - structureTotal) >= 1 && nuc === '1H') {
     const exch = rows.filter((r, k) => r.exchangeable && m[k].peak === null).reduce((t, r) => t + r.n, 0);
     if (Math.abs(listTotal + exch - structureTotal) >= 1) out.push({ severity: 'warn', text: `The integrals add up to ${+listTotal.toFixed(1)}H; the structure has ${structureTotal}H.` });
@@ -337,10 +346,12 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
 /**
  * Min-cost assignment of row units to peak capacity (successive shortest paths; the problem is
  * small). Each row's units can also go unmatched at unmatchedCost(row) per unit, and a peak can
- * take units beyond its capacity at overflow per unit (integrals are rarely exact).
+ * take units beyond its capacity at overflow per unit (integrals are rarely exact; a function gives
+ * each peak its own).
  * Returns flow[row][peak] in units.
  */
-function minCostAssign(units: number[], cap: number[], cost: number[][], unmatchedCost: (row: number) => number, overflow: number): number[][] {
+function minCostAssign(units: number[], cap: number[], cost: number[][], unmatchedCost: (row: number) => number, overflow: number | ((peak: number) => number)): number[][] {
+  const over = typeof overflow === 'number' ? () => overflow : overflow;
   const R = units.length, P = cap.length;
   const flow = units.map(() => new Array(P).fill(0));
   const load = new Array(P).fill(0);
@@ -363,7 +374,7 @@ function minCostAssign(units: number[], cap: number[], cost: number[][], unmatch
           if (flow[r][p] > 0) relax(1 + R + p, 1 + r, -cost[r][p], 2); // undo
         }
       }
-      for (let p = 0; p < P; p++) relax(1 + R + p, T, load[p] < cap[p] ? 0 : overflow, 3);
+      for (let p = 0; p < P; p++) relax(1 + R + p, T, load[p] < cap[p] ? 0 : over(p), 3);
       if (!changed) break;
     }
     if (dist[T] === Infinity) break;
@@ -391,10 +402,11 @@ const SPLIT: Record<string, number> = { s: 0, d: 1, t: 2, q: 3, p: 4, sext: 5, s
 
 /** Line positions for a measured 1H list as written (first order: each letter of the multiplicity
  *  splits by its J), Hz from 0 ppm at sf MHz; ranges and m become an even spread of lines. */
-export function measuredLines(list: MeasuredList, sf: number, width = 0.9): { hz: Float64Array; intensity: Float64Array; width: Float64Array; sf: number } {
+export function measuredLines(list: MeasuredList, sf: number, width = 0.9, matched: number[] = []): { hz: Float64Array; intensity: Float64Array; width: Float64Array; sf: number } {
   const HZ: number[] = [], I: number[] = [], W: number[] = [];
-  for (const p of list.peaks) {
-    const n = p.n ?? 1;
+  for (const [pi, p] of list.peaks.entries()) {
+    // (a peak listed without an integral is drawn as the H matched to it, else as 1H)
+    const n = p.n ?? (matched[pi] || 1);
     const w = (p.mult ?? '').replace(/^(br|app)\s*/, '');
     const broad = /^br/.test(p.mult ?? '');
     if (p.hi > p.lo || w === 'm' || !w && p.mult) {
