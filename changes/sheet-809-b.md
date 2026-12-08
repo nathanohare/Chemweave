@@ -3,3 +3,4 @@ Fixed: Chart Pane: a series name typed in stays when a row or column is added to
 Fixed: Spreadsheet: the Format Painter with whole columns picked up no longer freezes when applied to a whole row or to every column; it takes a moment and undoes in one step.
 Fixed: Spreadsheet: with everything selected, Create PivotTable, Create Sparklines and the Data Analysis tools offer only the cells with something in them as their range, and nothing on a blank sheet.
 Fixed: Spreadsheet: a workbook saved with two data tables or two PivotTables sharing one internal id opens with each kept apart.
+Fixed: Spreadsheet and Chart Pane: text pasted from another program is split into cells at tabs only, as Excel does, so a column copied from Excel with commas in its cells ("Run 1, repeat") stays one column. Use Text to Columns to split text at commas.

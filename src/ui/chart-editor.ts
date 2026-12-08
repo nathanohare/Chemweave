@@ -14,7 +14,7 @@ import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
 import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData, nameIsRef } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
-import { parsePasted, rememberTabCopy } from '../sheet/csv';
+import { parsePasted } from '../sheet/csv';
 import type { Range } from '../sheet/refs';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
@@ -573,7 +573,6 @@ class ChartPane {
       }
       // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
       const text = rows.length ? rows.join('\n') + '\n' : '';
-      rememberTabCopy(text);
       void navigator.clipboard?.writeText(text).catch(() => {});
       if (k === 'x') wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
       return true;
@@ -585,8 +584,7 @@ class ChartPane {
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
-    // (text with no tab may be split at commas or semicolons, pasted from a CSV file say; but text
-    // a Copy here wrote is split at tabs only, so a cell with a comma pastes back as one)
+    // (split at tabs only, as Excel's Paste does: a cell with a comma pastes as one)
     const rows = parsePasted(text);
     if (!rows.length) return;
     let width = 0;

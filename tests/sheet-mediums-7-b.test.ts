@@ -20,7 +20,7 @@ import { SheetCharts } from '../src/ui/sheet-chart-ui';
 import { ToolWindow } from '../src/ui/tool-window';
 import { cellPaintTarget } from '../src/format-painter';
 import { readSdf, sdfText, parseSdf } from '../src/io/sheet-files';
-import { parsePasted, rememberTabCopy } from '../src/sheet/csv';
+import { parsePasted } from '../src/sheet/csv';
 import { writeXlsx, readXlsx, chemistryTest, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook, makeStructure } from '../src/sheet/workbook';
 import { newValidation } from '../src/sheet/validation';
@@ -338,10 +338,10 @@ describe('the fixes above, as the reviews of them tried them', () => {
     expect(list.slice(0, 3)).toEqual(['123456789012', '1234567', 'Reagent number 3']);
   });
 
-  it('a cell with a comma copied in the Chart Pane pastes on a sheet as one cell; the same text from elsewhere still splits', () => {
-    rememberTabCopy('Run 1, repeat\n');
+  // (batch #809: text from elsewhere is split at tabs only too, as Excel's Paste does; it was split at commas before)
+  it('a cell with a comma copied in the Chart Pane pastes on a sheet as one cell, and so does the same text from elsewhere', () => {
     expect(parsePasted('Run 1, repeat\r\n')).toEqual([['Run 1, repeat']]);
-    expect(parsePasted('a, b\n')[0]).toHaveLength(2);
+    expect(parsePasted('a, b\n')).toEqual([['a, b']]);
   });
 
   it('a tool window whose sheet was deleted reads no sheet, not one given its name later', () => {
