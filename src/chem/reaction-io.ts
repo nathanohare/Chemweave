@@ -29,6 +29,55 @@ export function cxSmiles(text: string): { smiles: string; extras: string } | nul
 }
 
 /**
+ * For each species of a reaction CXSMILES split by splitReactionSmiles, its and/or groups as its
+ * molfile numbers them (`atoms`: the molfile's atoms in order, each with its element and its
+ * group; the engine numbers each molecule's groups from 1) to the group's number in the reaction
+ * ("and1" → 2 for |&2:…|), so the species of one paste share a group only where the reaction does.
+ * The CXSMILES counts every atom written, an explicit [H] too, but the engine drops most explicit
+ * hydrogens from its molfile, so atoms are matched by their place among the atoms other than
+ * hydrogen (a hydrogen is never a stereocentre); outside review of #1078. Every group the molfile
+ * has gets a number: one the reaction doesn't name is given a number of its own, after all the
+ * reaction's, never its local number, which may be another group's in the reaction.
+ */
+export function reactionGroupNames(species: readonly string[], atoms: readonly (readonly ({ sym?: string; enh?: { type: string; group?: number } } | undefined)[])[]): Map<string, number>[] {
+  const top = { and: 0, or: 0 };
+  const maps = species.map((t, k) => {
+    const local = new Map<string, number>();
+    const cx = cxSmiles(t);
+    if (!cx) return local;
+    // the molfile's atoms other than hydrogen, in order, and which of the SMILES atoms are hydrogens
+    const heavy = (atoms[k] ?? []).filter((a) => a?.sym !== 'H');
+    const rank: number[] = [];
+    let n = 0;
+    for (const tok of smilesAtoms(cx.smiles)) rank.push(/^\[\d*H(?![a-z])/.test(tok) ? -1 : n++);
+    let cur: { type: 'and' | 'or'; n: number } | null = null;
+    for (const tok of cx.extras.split(',')) {
+      const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
+      let at: number;
+      if (f) { cur = f[1] === 'a' ? null : { type: f[1][0] === '&' ? 'and' : 'or', n: +f[1].slice(1) }; at = +f[2]; }
+      else if (/^\d+$/.test(tok)) at = +tok;
+      else { cur = null; continue; }
+      if (!cur) continue;
+      top[cur.type] = Math.max(top[cur.type], cur.n);
+      const r = rank[at];
+      const e = r === undefined || r < 0 ? undefined : heavy[r]?.enh;
+      if (e && e.type === cur.type) local.set(cur.type + (e.group ?? 1), cur.n);
+    }
+    return local;
+  });
+  // (a group of the molfile's that no atom of the reaction's groups led to)
+  maps.forEach((local, k) => {
+    for (const a of atoms[k] ?? []) {
+      const e = a?.enh;
+      if (!e || (e.type !== 'and' && e.type !== 'or')) continue;
+      const key = e.type + (e.group ?? 1);
+      if (!local.has(key)) local.set(key, ++top[e.type]);
+    }
+  });
+  return maps;
+}
+
+/**
  * The CXSMILES extras a drawing has no place for, by name: polymer and other S-groups (Sg, SgD,
  * SgH), link nodes (LN), and atom values and lists that are query features (LO, $_AV:). Enhanced
  * stereo, coordinates, atom labels (R1, aliases), radicals and coordination bonds are kept.
@@ -46,9 +95,11 @@ export function cxSmilesLeftOut(extras: string): string[] {
  * The species of a reaction SMILES. A CXSMILES block after the reaction (|…|) has its enhanced
  * stereo (a:, &n:, on:, with atom indices counted across the reaction in the order written:
  * reactants, agents, products) given back to each species, which then reads as its own CXSMILES
- * (C[C@H](N)C(=O)O |&1:1|): the inverse of reactionSmiles. Each species' and/or groups are
- * numbered from 1. Fields with no place in one species (fragment groups f:, coordinates, labels…)
- * are left out, and named in `leftOut` when it is given.
+ * (C[C@H](N)C(=O)O |&1:1|): the inverse of reactionSmiles. Each and/or group keeps the name it has
+ * in the reaction, so a group spanning two species (|&1:1,7|) is still one group when the species
+ * are pasted together (reactionGroupNames; outside review of #976). Fields with no place in one
+ * species (fragment groups f:, coordinates, labels…) are left out, and named in `leftOut` when it
+ * is given.
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
   const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
@@ -62,22 +113,14 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
   let total = 0;
   for (const x of all) { starts.push(total); total += smilesAtomCount(x); }
   const speciesOf = (i: number) => { let k = -1; while (k + 1 < starts.length && starts[k + 1] <= i) k++; return k; };
-  // each species' fields, in the order first met: its own group names and local atom indices
+  // each species' fields, in the order first met: the group names of the reaction and local atom indices
   const own: { name: string; ids: number[] }[][] = all.map(() => []);
-  const names = all.map(() => new Map<string, string>());
-  const next = all.map(() => ({ '&': 0, o: 0 }));
   const unmapped = new Set<string>();
   const add = (name: string, i: number) => {
     const k = speciesOf(i);
     if (k < 0 || i >= total) { unmapped.add(name === 'a' ? 'a' : name[0]); return; }
-    let local = 'a';
-    if (name !== 'a') {
-      const kind = name[0] as '&' | 'o';
-      if (!names[k].has(name)) names[k].set(name, `${kind}${++next[k][kind]}`);
-      local = names[k].get(name)!;
-    }
-    let f = own[k].find((x) => x.name === local);
-    if (!f) own[k].push(f = { name: local, ids: [] });
+    let f = own[k].find((x) => x.name === name);
+    if (!f) own[k].push(f = { name, ids: [] });
     f.ids.push(i - starts[k]);
   };
   // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
@@ -96,8 +139,70 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
 }
 
 /** The atoms of a SMILES, in the order they are written: bracket atoms, the organic subset and *. */
+function smilesAtoms(smiles: string): string[] {
+  return smiles.match(/\[[^\]]*\]|Br|Cl|[BCNOPSFI]|[bcnops]|\*/g) ?? [];
+}
+
 function smilesAtomCount(smiles: string): number {
-  return (smiles.match(/\[[^\]]*\]|Br|Cl|[BCNOPSFI]|[bcnops]|\*/g) ?? []).length;
+  return smilesAtoms(smiles).length;
+}
+
+/**
+ * A CXSMILES the engine wrote for a molfile, with its and/or groups named as the molfile names them
+ * (MDLV30/STERAC3 → &3) rather than numbered from 1 in the order the SMILES meets them, so that
+ * species written one at a time keep the drawing's groups (a group spanning two species is one
+ * group in their reaction; outside review of #1078). `withCoords` is the same CXSMILES with its
+ * coordinates, (x,y,z;…), which say which of the molfile's atoms each SMILES atom is. The CXSMILES
+ * as it was when it has no and/or groups; null when a group's atom can't be matched (two atoms at one
+ * place), so the caller numbers the reaction's groups species by species instead, never mixing the
+ * two ways of naming them (review of #1078).
+ */
+export function groupsAsInMolblock(cx: string, withCoords: string, molblock: string): string | null {
+  const plain = cxSmiles(cx), coords = cxSmiles(withCoords);
+  if (!plain || !/(^|,)[&o]\d+:/.test(plain.extras)) return cx;
+  if (!coords || plain.smiles !== coords.smiles) return null;
+  const c = /^\(([^)]*)\)/.exec(coords.extras);
+  if (!c) return null;
+  const at = c[1].split(';').map((t) => t.split(',').map((v) => parseFloat(v) || 0));
+  // the molfile's V3000 atoms and its and/or collections (a line ending in "-" goes on to the next)
+  const v30 = molblock.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.startsWith('M  V30 ')).map((l) => l.slice(7))
+    .reduce<string[]>((out, l) => { if (out.length && out[out.length - 1].endsWith('-')) out[out.length - 1] = out[out.length - 1].slice(0, -1) + l; else out.push(l); return out; }, []);
+  const xy: [number, number][] = [];
+  const name = new Map<number, string>();
+  let inAtoms = false;
+  for (const l of v30) {
+    if (l === 'BEGIN ATOM') { inAtoms = true; continue; }
+    if (l === 'END ATOM') { inAtoms = false; continue; }
+    if (inAtoms) { const f = l.trim().split(/\s+/); xy[+f[0] - 1] = [parseFloat(f[2]) || 0, parseFloat(f[3]) || 0]; continue; }
+    const g = /^MDLV30\/STE(RAC|REL)(\d+) ATOMS=\(\d+((?: \d+)*)\)/.exec(l);
+    if (g) for (const k of g[3].trim().split(/\s+/)) name.set(+k - 1, (g[1] === 'RAC' ? '&' : 'o') + g[2]);
+  }
+  // each SMILES atom's molfile atom: the nearest one, nearer than a quarter of the closest two of
+  // the molfile's atoms are to each other, so the match is the only one; the engine writes fewer
+  // decimals far from the origin (two at about 1,400), which this allows (review of #1078)
+  const pts = xy.filter(Boolean);
+  let gap = Infinity;
+  for (let k = 0; k < pts.length; k++) for (let j = k + 1; j < pts.length; j++) gap = Math.min(gap, Math.hypot(pts[k][0] - pts[j][0], pts[k][1] - pts[j][1]));
+  const within = gap === Infinity ? 0.5 : gap / 4;
+  const molAtom = (i: number): number => {
+    const p = at[i];
+    if (!p || !(within > 0)) return -1;
+    let best = -1, d = within;
+    xy.forEach((q, k) => { if (!q) return; const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e < d) { d = e; best = k; } });
+    return best;
+  };
+  const renamed = new Map<string, string>();
+  let field: string | null = null;
+  for (const tok of plain.extras.split(',')) {
+    const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
+    let i: number;
+    if (f) { field = f[1]; i = +f[2]; } else if (field && /^\d+$/.test(tok)) i = +tok; else { field = null; continue; }
+    if (field === 'a' || renamed.has(field)) continue;
+    const n = name.get(molAtom(i));
+    if (!n || n[0] !== field[0]) return null;
+    renamed.set(field, n);
+  }
+  return `${plain.smiles} |${plain.extras.replace(/(^|,)(&\d+|o\d+):/g, (_m, lead: string, g: string) => `${lead}${renamed.get(g) ?? g}:`)}|`;
 }
 
 /**
@@ -105,12 +210,16 @@ function smilesAtomCount(smiles: string): number {
  * (C[C@H](N)C(=O)O |&1:1|, as the engine writes one with an and/or group) has its extras moved
  * into one |…| block after the whole reaction, as ChemAxon's CXSMILES has it for reactions: atom
  * indices counted across the reaction in the order written (reactants, agents, products), and each
- * species' and/or groups numbered on, so two species' &1 don't become one group. Extras of any
- * other kind are left out (the engine writes only enhanced stereo here).
+ * species' and/or groups numbered on, so two species' &1 don't become one group (with `shared`,
+ * the same name in two species is one group). Extras of any other kind are left out (the engine
+ * writes only enhanced stereo here).
  */
-export function reactionSmiles(parts: ReactionParts<string>): string {
+export function reactionSmiles(parts: ReactionParts<string>, shared = false): string {
   let offset = 0;
   const next = { '&': 0, o: 0 };
+  // (`shared`: the species' groups are named across the reaction already, as the drawing names
+  // them (groupsAsInMolblock), so the same name in two species is one group, numbered once)
+  const across = new Map<string, string>();
   // (the fields in the order first met; one a: field for every absolute centre)
   const fields: { name: string; ids: number[] }[] = [];
   const side = (list: string[]) => list.map((t) => {
@@ -118,7 +227,7 @@ export function reactionSmiles(parts: ReactionParts<string>): string {
     const smiles = cx ? cx.smiles : t.trim();
     if (cx) {
       // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
-      const own = new Map<string, string>();
+      const own = shared ? across : new Map<string, string>();
       let cur: number[] | null = null;
       for (const tok of cx.extras.split(',')) {
         const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
