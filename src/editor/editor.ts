@@ -48,6 +48,7 @@ import {
   sproutDir, sprout, bondTo, bondLength, straightenAt, linearDir, atomAt, freeRing, fusedRing, fuseSide, ringOnAtom, ringDir,
   placeRing, ringAtomsAt, ringDoubles, chainPoints, chainFrom, MERGE_FRACTION,
 } from '../chem/chemgeom';
+import { dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
@@ -2571,6 +2572,8 @@ export class Editor {
       const same = b.display === t.display && b.order === t.order;
       doc.updateBond(id, same ? { order: 1, display: 'solid' } : { order: t.order, display: t.display });
     }
+    // (a dashed or bold second line goes with the double bond: clicked round to double again, it is plain)
+    dropSecondLine(doc, id);
     // a bond made triple (or a second double bond on an allene carbon) straightens its ends
     straightenAt(doc, id);
   }
@@ -8202,7 +8205,7 @@ export class Editor {
     const SET: Record<string, Partial<Bond>> = {
       single: { order: 1, display: 'solid' }, double: { order: 2, display: 'solid', line2: undefined }, triple: { order: 3, display: 'solid' },
       dashed: { order: 1, display: 'dash' }, partial: { order: PARTIAL, display: 'dash' }, 'dashed-double': { order: 1.5, display: 'solid' }, bold: { order: 1, display: 'bold' },
-      'bold-double': { order: 2, display: 'bold' }, wavy: { order: 1, display: 'wavy' }, hashed: { order: 1, display: 'hash' },
+      'bold-double': { order: 2, display: 'bold', line2: undefined }, wavy: { order: 1, display: 'wavy' }, hashed: { order: 1, display: 'hash' },
       left: { dpos: 'left' }, center: { dpos: 'center' }, right: { dpos: 'right' },
     };
     if (act === 'select') { this.selectOnly({ kind: 'bond', id }); return true; }
@@ -8214,11 +8217,14 @@ export class Editor {
         // pressing it again turns the wedge round
         if (b.display === disp) doc.updateBond(id, { a1: b.a2, a2: b.a1 });
         else doc.updateBond(id, { order: 1, display: disp });
+        dropSecondLine(doc, id);
         return;
       }
       const patch = { ...SET[act] };
       if (patch.dpos && b.order !== 2) patch.order = 2;
       doc.updateBond(id, patch);
+      // (a dashed or bold second line goes with the double bond: it doesn't come back with a later Double key)
+      dropSecondLine(doc, id);
       straightenAt(doc, id);
     });
     if (!(act in SET) && act !== 'delete' && act !== 'wedge' && act !== 'hash-wedge') return false;

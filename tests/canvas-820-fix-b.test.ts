@@ -163,3 +163,35 @@ describe('An OS/2 bitmap (BITMAPCOREHEADER) on the clipboard', () => {
     expect(bmp.length).toBe(14 + dib.length);
   });
 });
+
+describe('A double bond with a dashed second line given another order', () => {
+  const dashed = () => {
+    const doc = new Doc();
+    const id = doc.edit('Bond', () => doc.addBond(doc.addAtom(100, 100).id, doc.addAtom(114.4, 100).id, 2, 'solid', { line2: 'dash' }).id);
+    return { doc, id, ...setup(doc) };
+  };
+
+  it('loses the line with the Triple Bond key, undone in one step', () => {
+    const { doc, id, ed } = dashed();
+    expect(ed.bondKey(id, 'triple')).toBe(true);
+    expect(doc.bonds.get(id)!.line2).toBeUndefined();
+    doc.undo();
+    expect(doc.bonds.get(id)!).toEqual(expect.objectContaining({ order: 2, line2: 'dash' }));
+  });
+
+  it('is a plain bold double bond with the Bold Double Bond key', () => {
+    const { doc, id, ed } = dashed();
+    expect(ed.bondKey(id, 'bold-double')).toBe(true);
+    expect(doc.bonds.get(id)!.line2).toBeUndefined();
+  });
+
+  it('is a plain double bond when clicked round to double again with the Bond tool', () => {
+    const { doc, id, ed } = dashed();
+    const click = (ed as unknown as { clickBond(id: number, t: unknown, p: { x: number; y: number }): void }).clickBond.bind(ed);
+    const tool = { kind: 'bond', order: 1, display: 'solid' };
+    // double → triple → single → double
+    for (let k = 0; k < 3; k++) doc.edit('Click', () => click(id, tool, { x: 107, y: 100 }));
+    expect(doc.bonds.get(id)!.order).toBe(2);
+    expect(doc.bonds.get(id)!.line2).toBeUndefined();
+  });
+});

@@ -41,7 +41,7 @@ import { labelAlignment, labelAlignPatch, type LabelAlign } from '../chem/label-
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize } from '../editor/label-font';
 import { ringsThroughBond } from '../chem/aromatic';
 import { implicitHydrogens } from '../chem/elements';
-import { BOND_STYLES, bondStylesFor, displayForOrder } from '../editor/bond-styles';
+import { BOND_STYLES, bondStylesFor, displayForOrder, dropSecondLine } from '../editor/bond-styles';
 import { clearFocal, focalKind } from '../chem/focal';
 import { canMerge, deleteColumn, deleteRow, fitColumns, insertColumn, insertRow, mergeDown, mergeRight, rowSpanOf, setColumnAlign, setColumnWidth, setRowSpan, setSpan, spanOf, splitCell, type TablePart } from '../table';
 import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle } from '../deck/table-styles';
@@ -1567,6 +1567,7 @@ export class StylePanel {
       const n = Number(v);
       const display = displayForOrder(n, b.display);
       this.doc.updateBond(b.id, { order: n, ...(display !== b.display ? { display } : {}) });
+      dropSecondLine(this.doc, b.id);
       straightenAt(this.doc, b.id);
     }));
     const styles = bondStylesFor(b.order);
