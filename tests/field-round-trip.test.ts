@@ -535,6 +535,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
  * leaves a field out, for these reasons:
  */
 const NOT_WALKED: Record<string, Record<string, string>> = {
+  Pin: { turn: "not written: worked out again from the pin's atoms on reading (pinSymbols in src/chem/pins.ts), as where they are then is where it was last put; tested in tests/canvas-819-a.test.ts" },
   Glue: { shape: "the id of the shape a connector is stuck to, renumbered on reading: connectors' round trips are in tests/cdxml-own-tags-kept.test.ts" },
   StepRoles: Object.fromEntries(['reactants', 'products', 'above', 'below', 'inside', 'plusses'].map((k) => [k, "ids of the step's species, renumbered on reading: steps' round trips are in tests/cdxml-own-tags-kept.test.ts and tests/auto-steps.test.ts"])),
   Atom: { id: 'renumbered on reading', x: 'checked as positions relative to the other atoms', y: 'checked as positions relative to the other atoms' },
