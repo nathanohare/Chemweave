@@ -19,6 +19,9 @@ import { LayersPanel } from '../src/ui/layers-panel';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { shapeOrder } from '../src/objects';
 import { canvasWithLoupe } from '../src/ui/gap-loupe';
+import { showStyleGallery } from '../src/ui/shape-styles';
+import { SYMBOLS } from '../src/ui/symbol-list';
+import { savableChar } from '../src/richtext';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -303,5 +306,65 @@ describe('Settings preview magnifier beside a short drawing', () => {
     const c = canvasWithLoupe(doc, 350, 77, 6, 3, { from: p(a), to: p(b), label: '1.0 pt' }, { band: 'right' });
     expect(c.style.height).toBe('77px');
     expect(parseFloat(c.style.width)).toBeGreaterThan(350);
+  });
+});
+
+describe('Shape Styles gallery', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const colours = ['#333333', '#2f6fb0'];
+
+  it('closes on Esc without the Esc going on to clear the selection', async () => {
+    document.body.replaceChildren();
+    const button = document.createElement('button');
+    document.body.append(button);
+    showStyleGallery(button, colours, noop);
+    await tick();
+    let reached = 0;
+    const page = (e: KeyboardEvent) => { if (e.key === 'Escape') reached++; };
+    document.addEventListener('keydown', page);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.removeEventListener('keydown', page);
+    expect(document.querySelector('.shape-style-pop')).toBeNull();
+    expect(reached).toBe(0);
+  });
+
+  it('closes when its button is pressed again, rather than opening again', async () => {
+    document.body.replaceChildren();
+    const button = document.createElement('button');
+    document.body.append(button);
+    // the ribbon button opens it on click
+    button.addEventListener('click', () => showStyleGallery(button, colours, noop));
+    button.click();
+    await tick();
+    expect(document.querySelector('.shape-style-pop')).not.toBeNull();
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    button.click();
+    expect(document.querySelector('.shape-style-pop')).toBeNull();
+    button.click();
+    expect(document.querySelector('.shape-style-pop')).not.toBeNull();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+
+  it('takes away the old gallery\'s listeners when another is opened over it', async () => {
+    document.body.replaceChildren();
+    showStyleGallery({ left: 10, bottom: 10 }, colours, noop);
+    await tick();
+    const off = vi.spyOn(window, 'removeEventListener');
+    showStyleGallery({ left: 20, bottom: 20 }, colours, noop);
+    expect(off.mock.calls.map((c) => c[0]).sort()).toEqual(['keydown', 'pointerdown']);
+    off.mockRestore();
+    await tick();
+    expect(document.querySelectorAll('.shape-style-pop')).toHaveLength(1);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.querySelectorAll('.shape-style-pop')).toHaveLength(0);
+  });
+});
+
+describe('Symbol list: degrees Celsius', () => {
+  it('inserts °C (degree sign and C), which ChemDraw files keep, not the one-character ℃', () => {
+    const c = SYMBOLS.find(([, name]) => name === 'degrees Celsius');
+    expect(c?.[0]).toBe('°C');
+    expect([...c![0]].every(savableChar)).toBe(true);
+    expect(SYMBOLS.some(([s]) => s.includes('℃'))).toBe(false);
   });
 });
