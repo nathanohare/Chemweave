@@ -292,7 +292,8 @@ export function captionMoreIn(c: Caption, v: Record<string, unknown>, at: string
   if (v.fit === 'shrink' || v.fit === 'fixed') c.fit = v.fit;
   if (typeof v.name === 'string') c.name = v.name;
   if (v.hidden === true) c.hidden = true;
-  if (num(v.boxH) && v.boxH > 0) c.boxH = v.boxH;
+  // (no taller than a drawing can be: a damaged height would make the page grid millions of pages)
+  if (num(v.boxH) && v.boxH > 0) c.boxH = Math.min(v.boxH, 100000);
   if (v.dir === 'vert' || v.dir === 'vert270') c.dir = v.dir;
 }
 

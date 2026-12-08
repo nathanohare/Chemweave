@@ -165,6 +165,8 @@ export function parseSymop(text: string): [M3, V3] {
   return [rot, trans];
 }
 
+/** Capital letter pairs that are a group's formula in a type symbol or label (NO3, PO4, CN), not an element. */
+const FORMULA_PAIRS = new Set(['NO', 'PO', 'CN', 'CO', 'SO', 'OH', 'NH', 'CH', 'BO', 'HO', 'ON', 'OC', 'NC', 'CS', 'SC', 'BH', 'HN', 'HC', 'BF', 'PF', 'SF']);
 const TWO_LETTER_UNLIKELY = new Set(['Cs', 'Ca', 'Co', 'Cu', 'Cd', 'Ce', 'Hf', 'Os', 'Np', 'Nb', 'Sc', 'Sn', 'In', 'Ho', 'Pb']);
 /** Whether a symbol is an element's (any, also one with no radius in COVALENT: Pu, Np, Th…). */
 const isElement = (sym: string): boolean => sym === 'D' || (sym !== 'T' && elementNumber(sym) !== undefined);
@@ -181,8 +183,14 @@ export function elementOf(label: string, typeSymbol: string | null | undefined):
     // with nothing but a number or charge after it, so "NO3", "PO4" and "CN" stay N, P and C; a
     // label's letters only an element with a radius here, as before)
     const rest = source.slice(letters.length);
-    const exact = (el: string) => source.startsWith(el) && (el.length === letters.length ? /^[\d.+\-]*$/.test(rest) : true);
-    const known = (el: string) => el in COVALENT || (source === typeSymbol && isElement(el) && exact(el));
+    // (a type symbol compared without case, PU or pu as Pu; and a label that is an element's
+    // letters as written and a number, Pu1 with no type symbol, names that element too; review of PR #1074)
+    const exact = (el: string) => source.toLowerCase().startsWith(el.toLowerCase()) && (el.length === letters.length ? /^[\d.+\-]*$/.test(rest) : true);
+    // (but a capital pair that is a group's formula, NO3, PO4, CN, is never No, Po or Cn)
+    // (a label in capitals, CM1, keeps its old reading: only a type symbol is compared without case)
+    const asWritten = (el: string) => source.startsWith(el) || (source === typeSymbol && el.length === 2 && !FORMULA_PAIRS.has(el.toUpperCase()));
+    // (and never one past curium, which no crystal structure here holds: CF3 stays C, HS H, OG O)
+    const known = (el: string) => el in COVALENT || (isElement(el) && (elementNumber(el) ?? 0) <= 96 && exact(el) && asWritten(el) && (source === typeSymbol || (el.length === 2 && /^\d/.test(rest) && !TWO_LETTER_UNLIKELY.has(el))));
     if (letters.length === 2 && known(two) && (source === typeSymbol || !TWO_LETTER_UNLIKELY.has(two))) return two;
     const one = letters[0].toUpperCase();
     if (known(one)) return one;
