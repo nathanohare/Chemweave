@@ -231,6 +231,12 @@ export function drawnGraphSig(doc: Doc, atoms: Set<number>): string {
 }
 
 /**
+ * How many bonds away like stereocentres are told apart (stereoSig): far enough for a ring of 16
+ * (a centre's opposite is 8 bonds away), not so far that a long wedged chain is slow.
+ */
+const FAR_CENTRES = 8;
+
+/**
  * A structure's drawn stereochemistry, for a descriptor that shows its name ((R) or (S), (E) or
  * (Z)): structureSig leaves out wedges and positions, so a centre inverted (a wedge made a hash,
  * a structure flipped) would keep the old name. Atoms are told apart by their element, label,
@@ -315,14 +321,18 @@ export function stereoSig(doc: Doc, atoms: Set<number>, older: boolean | 'v2' = 
   }
   // Like centres with like parts (the six of a hexachlorocyclohexane) are told apart only by where
   // they sit, so three up then three down is not alternating, and the α isomer is not its mirror
-  // image. Only where parts repeat (coordinators #936)
+  // image. Only where like centres repeat: centres alike but for their own face, as the middle two
+  // of 1,2,3,6,7,8-hexachlorocyclodecane (coordinators #936; review of PR #1083)
   if (older === false) {
+    const kind = (c: typeof centres[number]) => `${rank.get(c.id)}>${rank.get(c.far)}`;
     const count = new Map<string, number>();
-    for (const c of centres) count.set(c.part, (count.get(c.part) ?? 0) + 1);
+    for (const c of centres) count.set(kind(c), (count.get(kind(c)) ?? 0) + 1);
     // (one centre with two stereo bonds has no one wedge to measure from: left out)
     const seen = new Map<number, number>();
     for (const c of centres) seen.set(c.id, (seen.get(c.id) ?? 0) + 1);
-    const like = new Map(centres.filter((c) => count.get(c.part)! > 1 && seen.get(c.id) === 1).map((c) => [c.id, c]));
+    const like = new Map(centres.filter((c) => count.get(kind(c))! > 1 && seen.get(c.id) === 1).map((c) => [c.id, c]));
+    // (each like centre's walk notes every centre with one stereo bond, like or not, by its rank)
+    const marked = new Map(centres.filter((c) => seen.get(c.id) === 1).map((c) => [c.id, c]));
     const side = (p: typeof centres[number], q: number): number => {
       const o = at(p.id), f = at(p.far), t = at(q);
       const turn = Math.sign((f.x - o.x) * (t.y - o.y) - (f.y - o.y) * (t.x - o.x));
@@ -333,27 +343,30 @@ export function stereoSig(doc: Doc, atoms: Set<number>, older: boolean | 'v2' = 
     // flipped reads the same) and whether their wedges give the same face: one part for the centre,
     // as the whole of it. Every distance counts, so 1,4,7,10-tetrachlorocyclododecane's centres three
     // bonds apart tell ++−− from +−+− (review of PR #1083); a breadth-first walk from each centre,
-    // linear in the structure for each
+    // up to FAR_CENTRES bonds and only until every like centre is found, so a long wedged chain
+    // or polymer stays quick
     for (const p of like.values()) {
       const seenAt: string[] = [];
       // (the sides of the first bonds the shortest paths to each atom leave by)
       const via = new Map<number, Set<number>>([[p.id, new Set()]]);
       const dist = new Map<number, number>([[p.id, 0]]);
       let layer = [p.id];
-      for (let d = 1; layer.length; d++) {
+      let left = marked.size - 1;
+      for (let d = 1; layer.length && d <= FAR_CENTRES && left > 0; d++) {
         const next: number[] = [];
         for (const u of layer) {
           for (const x of nbrs(u)) {
             const sides = u === p.id ? new Set([side(p, x.n)]) : via.get(u)!;
-            if (!dist.has(x.n)) { dist.set(x.n, d); via.set(x.n, new Set(sides)); next.push(x.n); }
+            if (!dist.has(x.n)) { dist.set(x.n, d); via.set(x.n, new Set(sides)); next.push(x.n); if (marked.has(x.n)) left--; }
             else if (dist.get(x.n) === d) for (const t of sides) via.get(x.n)!.add(t);
           }
         }
         layer = next;
       }
       for (const [q, d] of dist) {
-        const lq = q !== p.id ? like.get(q) : undefined;
-        if (lq) seenAt.push(`${[...via.get(q)!].sort().join('/')}:${d}:${p.sense === lq.sense ? 'same' : 'other'}`);
+        const lq = q !== p.id ? marked.get(q) : undefined;
+        // (with the centre seen's own rank: two kinds of like centres are not one)
+        if (lq) seenAt.push(`${rank.get(q)}:${[...via.get(q)!].sort().join('/')}:${d}:${p.sense === lq.sense ? 'same' : 'other'}`);
       }
       if (seenAt.length) parts.push(`n:${rank.get(p.id)}:${seenAt.sort().join(',')}`);
     }

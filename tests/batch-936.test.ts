@@ -94,10 +94,10 @@ describe('a stereo signature tells like centres apart by where they sit (from #9
     expect(sig(ring(alpha))).not.toBe(sig(ring(alpha.map((f) => -f))));
     expect(sig(ring(alpha))).toBe(sig(ring(alpha.map((f) => -f), true)));
   });
-  it('no two stereoisomers of a polychlorocycloalkane share a signature, rings of 4 to 7', async () => {
+  it('no two stereoisomers of a polychlorocycloalkane share a signature, rings of 4 to 8', async () => {
     // the isomers told apart by the chemistry engine (RDKit), each drawing as written
     const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
-    for (let n = 4; n <= 7; n++) {
+    for (let n = 4; n <= 8; n++) {
       const isomerOf = new Map<string, string>();
       for (let m = 0; m < 1 << n; m++) for (const turned of [false, true]) {
         const d = ring(Array.from({ length: n }, (_, i) => ((m >> i) & 1 ? 1 : -1)), turned);
@@ -126,6 +126,29 @@ describe('a stereo signature tells like centres apart by where they sit (from #9
       isomerOf.set(s, smiles);
     }
   }, 30000);
+  it('tells apart two kinds of like centres: 1,2,3,6,7,8-hexachlorocyclodecane (review)', async () => {
+    // (two drawings of different isomers, as RDKit tells them apart, that once shared a signature)
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    const a = ring([-1, -1, -1, 0, 0, 1, 1, -1, 0, 0]), b = ring([-1, -1, 0, 0, -1, 1, -1, 0, 0, 1]);
+    const smi = (d: Doc) => { const m = RD.get_mol(toMolfile(d, new Set(d.atoms.keys())).molblock); try { return m.get_smiles(); } finally { m.delete(); } };
+    expect(smi(a)).not.toBe(smi(b));
+    expect(sig(a)).not.toBe(sig(b));
+  });
+  it('stays quick on a long chain with a wedge on every other carbon (review)', () => {
+    const d = new Doc();
+    d.bulk(() => {
+      let prev = -1;
+      for (let i = 0; i < 1500; i++) {
+        const c = d.addAtom(i * 26, i % 2 ? 15 : 0).id;
+        if (prev >= 0) d.addBond(prev, c, 1);
+        if (i % 2 === 0) d.addBond(c, d.addAtom(i * 26, -30, 17).id, 1, i % 4 ? 'wedge' : 'hashWedge');
+        prev = c;
+      }
+    });
+    const t = performance.now();
+    sig(d);
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
   it('takes up a name saved before like centres were told apart, while the drawing is as it was', () => {
     const d = ring([1, 1, 1, -1, -1, -1]);
     const ids = new Set(d.atoms.keys());
@@ -236,7 +259,8 @@ describe('chelating ligands and the label tooltip\'s picture: the outside review
   it('a chelating ligand gets a coordination bond from each donor atom in a file, and reads back as the label', async () => {
     const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
     // (ethylenediamine C2H8N2 and dppe C26H24P2, PubChem, keep all their hydrogens: 8 and 24, plus the methyl's 3)
-    for (const [label, coord, h] of [['PtCl2(en)', 2, 8], ['PdCl2(dppe)', 2, 24], ['Pt(en)2', 4, 16]] as const) {
+    // (Xantphos C39H32OP2, PubChem CID 636044; 4,4′-di-tert-butyl-2,2′-bipyridine C18H24N2, CID 2734659)
+    for (const [label, coord, h] of [['PtCl2(en)', 2, 8], ['PdCl2(dppe)', 2, 24], ['Pt(en)2', 4, 16], ['PdCl2(Xantphos)', 2, 32], ['PdCl2(dtbbpy)', 2, 24]] as const) {
       const d = new Doc();
       d.bulk(() => { const me = d.addAtom(0, 0, 6), x = d.addAtom(30, 0, 6); d.updateAtom(x.id, { label }); d.addBond(me.id, x.id, 1); });
       const block = toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock;
@@ -263,4 +287,12 @@ describe('chelating ligands and the label tooltip\'s picture: the outside review
       } finally { m.delete(); }
     }
   }, 30000);
+});
+
+describe('the SMILES guard reads a dative bond as a bond (review of PR #1083)', () => {
+  it('N->[Pt] is one piece, and a ring closed by one is a ring', async () => {
+    const { smilesGraph } = await import('../src/chem/engine-guard');
+    expect(smilesGraph('*N->[Pt]Cl').edges.length).toBe(3);
+    expect(smilesGraph('N1CCN->[Pt]<-1').edges.length).toBe(5);
+  });
 });

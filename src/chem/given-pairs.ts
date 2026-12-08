@@ -71,14 +71,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
       return;
     }
     // (its atoms off the metal, as a molecule of their own, with this one's bonds to the metal left out)
-    const part = [i];
-    for (let k = 0; k < part.length; k++) {
-      for (const b of bonds) {
-        if (b.a !== part[k] && b.b !== part[k]) continue;
-        const n = other(b, part[k]);
-        if (!metal(n) && !part.includes(n)) part.push(n);
-      }
-    }
+    const part = ligandPart(i);
     const at = new Map(part.map((x, k) => [x, k]));
     const sub: MiniGraph = {
       atoms: part.map((x) => (x === i ? { ...g.atoms[x], hCount: implicitHydrogens(a.z, own, a.charge) } : { ...g.atoms[x] })),
@@ -103,7 +96,9 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     // a chelating ligand (en, dppe, bpy, dme) gives its metal a lone pair from each end, where the
     // label joins it once: the file gets a coordination bond from its other donor atom too (no
     // hydrogens change: a lone pair given takes none); review of PR #1083
-    const chelates = new Set(names.filter((n) => CHELATES.has(n)).map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
+    // (any listed ligand with two or more atoms of the giving atom's element: en, dppe, bpy, dme,
+    // Xantphos's two P, dtbbpy; the element as in the free molecule, from the ligand's SMILES)
+    const chelates = new Set(names.filter((n) => { const z = new Map<number, number>(); for (const a of parseSmiles(NICKNAMES[n]).atoms) if (LONE_PAIR.has(a.z)) z.set(a.z, (z.get(a.z) ?? 0) + 1); return [...z.values()].some((k) => k > 1); }).map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
     if (chelates.size) {
       for (const i of [...given]) {
         const m = bonds.map((b) => (b.a === i || b.b === i ? other(b, i) : -1)).find((n) => n >= 0 && metal(n));
@@ -137,12 +132,6 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   }
 }
 
-/**
- * Neutral ligands that give their metal two lone pairs, one from each end (Crabtree, The
- * Organometallic Chemistry of the Transition Metals: ethylenediamine, the bis(diphenylphosphino)-
- * alkanes, bipyridine, phenanthroline, TMEDA, DME). COD gives π-bonds, not atoms' lone pairs: left out.
- */
-const CHELATES = new Set(['en', 'dppe', 'dppp', 'dppb', 'BINAP', 'bpy', 'bipy', 'phen', 'tmeda', 'TMEDA', 'dme', 'DME']);
 
 /**
  * The written part (an element or an abbreviation) whose first atom each atom of a formula's graph is, when

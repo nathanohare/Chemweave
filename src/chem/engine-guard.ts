@@ -277,6 +277,8 @@ export function smilesGraph(text: string): Graph {
     else if ('BCNOPSFIbcnops*'.includes(c)) atom();
     else if (c === '(') stack.push(prev);
     else if (c === ')') prev = stack.pop() ?? prev;
+    // (a dative bond, N->[Pt] or [Pt]<-N, is a bond: its arrow is not a reaction's)
+    else if ((c === '-' && s[i + 1] === '>') || (c === '<' && s[i + 1] === '-')) i++;
     else if (c === '.' || c === '>') prev = -1;
     else if (c === '%' || (c >= '0' && c <= '9')) {
       const label = c === '%' ? s.slice(i + 1, i + 3) : c;
