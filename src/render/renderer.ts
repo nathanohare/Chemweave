@@ -1836,7 +1836,7 @@ export class Renderer {
     ctx.strokeStyle = s.color ?? '#000';
     ctx.fillStyle = s.color ?? '#000';
     const dw = own ?? lw;
-    ctx.setLineDash(s.dotted ? [0.01, dw * 2.6] : s.dashed ? (s.hashSpacing ? [s.hashSpacing, s.hashSpacing] : [dw * 3, dw * 3]) : []);
+    ctx.setLineDash(s.dotted ? [0.01, dw * 2.6] : s.dashed ? (s.hashSpacing ? hashDash(s.hashSpacing) : [dw * 3, dw * 3]) : []);
     if (s.dotted) ctx.lineCap = 'round';
     ctx.beginPath();
     switch (s.kind) {
@@ -2121,7 +2121,7 @@ export class Renderer {
       const into = (style: Arrow['headStyle']) => style === 'none' ? 0 : shaftInto(hl, r.headType, ctx.lineWidth, isHalf(style) ? r.headWidth : undefined, r.headCenter);
       const back = into(headStyle);
       const tback = into(tailStyle);
-      ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? [r.hashSpacing, r.hashSpacing] : [lw * 4, lw * 3]) : []);
+      ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
       ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
       ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
@@ -2194,7 +2194,7 @@ export class Renderer {
     const lastLen = len(sub(pts[n - 1], pts[n - 2])), firstLen = len(sub(pts[1], pts[0]));
     const e = r.headStyle === 'none' ? pts[n - 1] : sub(pts[n - 1], mul(dirEnd, Math.min(hl * 0.7, lastLen * 0.6)));
     const s0 = r.tailStyle === 'none' ? pts[0] : sub(pts[0], mul(dirStart, Math.min(hl * 0.7, firstLen * 0.6)));
-    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? [r.hashSpacing, r.hashSpacing] : [lw * 4, lw * 3]) : []);
+    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
     ctx.lineJoin = 'miter';
     ctx.beginPath();
     ctx.moveTo(s0.x, s0.y);
@@ -2219,7 +2219,7 @@ export class Renderer {
     const hw = h + r.headWidth;
     const stop = sub(r.head, mul(dir, (hl * h) / hw));
     const base = sub(r.head, mul(dir, hl));
-    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? [r.hashSpacing, r.hashSpacing] : [lw * 4, lw * 3]) : []);
+    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
     ctx.beginPath();
     for (const k of [h, -h]) {
       ctx.moveTo(r.tail.x + n.x * k, r.tail.y + n.y * k);
@@ -3166,6 +3166,12 @@ const MAX_TILES = 600;
 const TILE_BYTES = 160 * 1024 * 1024;
 /** Most hashes or waves drawn on one bond (a hash spacing near 0 would otherwise draw for ever). */
 const MAX_HASHES = 400;
+/**
+ * A shape's or arrow's dash from its hash spacing, never under 0.1 pt (as a CDXML file's is read):
+ * a damaged 1e-13 from a native file, the clipboard or a .pptx would dash a line into billions of
+ * pieces on screen (coordinators #805).
+ */
+const hashDash = (g: number): number[] => { const d = Math.max(0.1, g); return [d, d]; };
 
 interface Tile {
   canvas: OffscreenCanvas | HTMLCanvasElement;

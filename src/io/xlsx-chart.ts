@@ -3,6 +3,7 @@
 // axes and legend, and reading charts made in Excel back in. Each series keeps its cell
 // references and a copy of its numbers (for programs that don't work them out).
 
+import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
 import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
@@ -759,7 +760,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
  */
 export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean) => (number | string | null)[] | null): string {
   let doc: Document;
-  try { doc = new DOMParser().parseFromString(text, 'application/xml'); } catch { return text; }
+  try { doc = parseNoDoctype(text); } catch { return text; }
   if (doc.getElementsByTagName('parsererror').length) return text;
   let changed = false;
   for (const tag of ['numRef', 'strRef']) {

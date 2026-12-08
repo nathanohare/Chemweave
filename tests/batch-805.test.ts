@@ -50,6 +50,14 @@ describe('a compound file with a damaged sector size (#523, #726)', () => {
     const data = new TextEncoder().encode('x'.repeat(5000));
     expect([...cfbStreams(writeCfb([['CONTENTS', data]])).get('CONTENTS')!]).toEqual([...data]);
   });
+  it('a FAT sector past the end leaves the later FAT sectors\' entries at their own sectors', () => {
+    const a = new Uint8Array(70_000).fill(0x41), b = new Uint8Array(140_000).map((_, i) => i % 251);
+    const file = writeCfb([['AAA', a], ['BBB', b]]);
+    // (the header's first DIFAT entry, at 0x4C, now names a sector far past the file's end)
+    new DataView(file.buffer, file.byteOffset).setUint32(0x4c, 0x00ffff00, true);
+    const got = cfbStreams(file).get('BBB');
+    expect(got && [...got]).toEqual([...b]);
+  });
 });
 
 describe('a V2000 counts line whose bond count is damaged reads the same in every reader (#671)', () => {
@@ -137,6 +145,9 @@ describe('damaged or hostile OpenDocument spreadsheets (#769, #864)', () => {
     // (the spaces stop at 32,767 characters; the b after them is the file's own text)
     expect(s.cell(0, 0)!.input!.length).toBe(32768);
     expect(s.cell(1, 0)?.input).toBe('a b');
+    // (the room is the cell's, shared by its paragraphs and spans)
+    const many = '<table:table-row><table:table-cell office:value-type="string">' + '<text:p><text:span><text:s text:c="32767"/></text:span><text:s text:c="32767"/></text:p>'.repeat(50) + '</table:table-cell></table:table-row>';
+    expect(readOds(ods([many])).book.sheets[0].cell(0, 0)!.input!.replace(/\n/g, '').length).toBeLessThanOrEqual(32767);
   });
   it('values repeated across 16,384 columns in rows not repeated count against the repeat budget', () => {
     const row = '<table:table-row><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/></table:table-row>';
@@ -146,13 +157,27 @@ describe('damaged or hostile OpenDocument spreadsheets (#769, #864)', () => {
     expect(s.cell(199, 16383)).toBeUndefined();
     expect(got.warnings.join(' ')).toMatch(/repeated cells of values were left out/);
   });
+  it('and in rows the file repeats, however few times', () => {
+    const row = '<table:table-row table:number-rows-repeated="2"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/></table:table-row>';
+    const s = readOds(ods([row.repeat(130)])).book.sheets[0];
+    expect(s.cell(0, 16383)?.input).toBe('1');
+    expect(s.cell(259, 16383)).toBeUndefined();
+  }, 60000);
+  it('and cells with a look alone, repeated across the columns', () => {
+    const auto = '<style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>';
+    const cells = '<table:table-cell table:style-name="ce1" table:number-columns-repeated="256"/>'.repeat(16);
+    const s = readOds(ods([`<table:table-row>${cells}</table:table-row>`.repeat(600)], auto)).book.sheets[0];
+    expect(s.cell(0, 4095)?.style).toBeDefined();
+    expect(s.cell(599, 4095)).toBeUndefined();
+  }, 60000);
   it('heights on runs of empty rows in sheet after sheet count against it too', () => {
-    const auto = '<style:style style:name="ro2" style:family="table-row"><style:table-row-properties style:row-height="40pt"/></style:style>';
+    const auto = '<style:style style:name="ro2" style:family="table-row"><style:table-row-properties style:row-height="40pt" style:use-optimal-row-height="false"/></style:style>';
     const sheet = '<table:table-row table:style-name="ro2" table:number-rows-repeated="1000000"><table:table-cell/></table:table-row>' + text('end');
     const book = readOds(ods([sheet, sheet, sheet], auto)).book;
     const set = book.sheets.reduce((n, s) => n + s.rowHeights.size, 0);
     expect(set).toBeLessThanOrEqual(2_000_010);
-  }, 60000);
+    expect(readOds(ods([sheet, sheet, sheet], auto)).warnings.join(' ')).toMatch(/Heights or hiding on [\d,]+ empty rows were left out/);
+  }, 120000);
   it('one whose content declares entities is refused (#762)', () => {
     expect(() => readOds(ods([text('&e;')], '', '<!DOCTYPE office:document-content [<!ENTITY e "x">]>'))).toThrow();
   });
@@ -204,6 +229,16 @@ describe('damaged or hostile Excel files (#777, #778)', () => {
     expect(s.cell(0, 0)?.link).toBe('#Data!A1');
     expect(s.cell(1999, 499)?.link).toBeUndefined();
   }, 60000);
+  it('a sheet part declaring entities is never read with them expanded', async () => {
+    const pkg = new Package();
+    pkg.relate('', REL.officeDocument, 'xl/workbook.xml');
+    pkg.add('xl/workbook.xml', `<workbook xmlns="${MAIN}" xmlns:r="${RNS}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml');
+    pkg.relate('xl/workbook.xml', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet', 'worksheets/sheet1.xml');
+    pkg.add('xl/worksheets/sheet1.xml', `<!DOCTYPE worksheet [<!ENTITY e "EXPANDED">]><worksheet xmlns="${MAIN}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>&e;</t></is></c></row></sheetData></worksheet>`);
+    const a1 = await readXlsx(pkg.build()).then((g) => g.book.sheets[0]?.cell(0, 0)?.input ?? '', () => 'refused');
+    expect(a1).not.toContain('EXPANDED');
+  });
   it('a row numbered past the end of the sheet on a sheet of hidden rows is left out', async () => {
     const got = await readXlsx(excelFile('<sheetFormatPr defaultRowHeight="15" zeroHeight="1"/><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2000000"><c r="A2000000"><v>2</v></c></row></sheetData>'));
     const s = got.book.sheets[0];
@@ -221,7 +256,7 @@ describe('XML that declares entities, inside a drawing or an SI import (#850)', 
     expect(writeCdxml(d)).not.toContain('EXPANDED');
   });
   it('the SI importer reads a CDXML file holding it as no drawing', () => {
-    const file = `<?xml version="1.0"?><!DOCTYPE CDXML [<!ENTITY e "EXPANDED">]><!-- <!DOCTYPE x> --><CDXML><page><t><s>&e;</s></t></page></CDXML>`;
+    const file = `<?xml version="1.0"?><!-- <!DOCTYPE x> --><!DOCTYPE CDXML [<!ENTITY e "EXPANDED">]><CDXML><page><t><s>&e;</s></t></page></CDXML>`;
     expect(drawingLabels(file).join(' ')).not.toContain('EXPANDED');
   });
 });
@@ -259,5 +294,13 @@ describe('a damaged .doc table (#854)', () => {
     expect(tb?.kind === 'table' && tb.table.cols.length).toBe(63);
     expect(tb?.kind === 'table' && tb.table.cols.every((w) => Number.isFinite(w))).toBe(true);
     expect(got.warnings.join(' ')).toMatch(/63 columns/);
+  });
+  it('a damaged cell count on a table definition followed by other sprms reads none of theirs as cell edges', () => {
+    const inTable = sprm(0x2416, 1);
+    // 200 cells said, the edges of 2 given (0, 1800 and 3600 twips), then sprmPOutLvl and sprmPIlvl
+    const rowEnd = [...sprm(0x2416, 1), ...sprm(0x2417, 1), ...sprm(0xd608, 8, 0, 200, 0, 0, 0x08, 0x07, 0x10, 0x0e), ...sprm(0x2640, 0x7f), ...sprm(0x260a, 0x7f)];
+    const got = readDoc(makeDoc([{ text: 'a\x07', pap: inTable }, { text: 'b\x07', pap: inTable }, { text: '\x07', pap: rowEnd }]));
+    const tb = Object.values(got.doc.objects).find((o) => o.kind === 'table');
+    expect(tb?.kind === 'table' && tb.table.cols.length).toBe(2);
   });
 });

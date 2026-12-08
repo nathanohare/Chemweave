@@ -64,10 +64,10 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class'): Map<string, Uin
   fatSectors.length = Math.min(fatSectors.length, sectors);
   const fat: number[] = [];
   for (const s of fatSectors) {
-    // (a FAT sector past the file's end holds nothing: it adds no entries)
+    // (a FAT sector past the file's end holds nothing: its entries end their chains, keeping the
+    // later FAT sectors' entries at their own sector numbers)
     const at = sectorAt(s);
-    if (at >= b.length) continue;
-    for (let i = 0; i < size / 4; i++) fat.push(u32(at + 4 * i));
+    for (let i = 0; i < size / 4; i++) fat.push(at + 4 * i + 4 <= b.length ? u32(at + 4 * i) : END);
   }
 
   /** A chain of sectors joined up (stopping at a loop or the file's end). */

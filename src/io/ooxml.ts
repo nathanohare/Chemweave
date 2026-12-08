@@ -3,6 +3,7 @@
 
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbStreams, isCfb } from './cfb';
+import { withoutDoctype } from './xml';
 
 /** Points to English Metric Units, Office's measure (12,700 to the point). */
 export const EMU = 12700;
@@ -364,7 +365,9 @@ export class PackageReader {
   xml(path: string): Document | null {
     const t = this.text(path);
     if (t === null) return null;
-    const doc = new DOMParser().parseFromString(t, 'application/xml');
+    // (its DOCTYPE cut out, as for OpenDocument parts: entities it declares are never expanded;
+    // coordinators #805)
+    const doc = new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
     if (doc.getElementsByTagName('parsererror').length) throw new Error(`${path} is not readable XML`);
     return doc;
   }

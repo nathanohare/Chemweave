@@ -10,6 +10,7 @@
 // The slide master's fonts, colours, background, logo, slide numbers and footer become the
 // file's slide master and theme, so PowerPoint's own placeholders follow them too.
 
+import { parseNoDoctype } from './xml';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_CT, COMMENT_REL, writeSlideComments } from './pptx-comments';
 import { Doc, Caption, Shape, flipsFreely, TextRun, type Contents, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
@@ -720,7 +721,7 @@ class Writer {
     if (had) return had;
     if (!this.themeSlots) {
       this.themeSlots = {};
-      const doc = new DOMParser().parseFromString(art.theme.xml, 'application/xml');
+      const doc = parseNoDoctype(art.theme.xml);
       const scheme = doc.getElementsByTagName('parsererror').length ? null : doc.getElementsByTagNameNS(NS.a, 'clrScheme')[0];
       for (const slot of Array.from(scheme?.children ?? [])) {
         const v = slot.firstElementChild;
@@ -1085,7 +1086,7 @@ class Writer {
   /** The template's theme, with the master's fonts (changed here, perhaps) as its title and body fonts. */
   private keptTheme(m: Master): string | null {
     const t = m.art!.theme!;
-    const doc = new DOMParser().parseFromString(t.xml, 'application/xml');
+    const doc = parseNoDoctype(t.xml);
     if (doc.getElementsByTagName('parsererror').length) return null;
     const fonts = Array.from(doc.getElementsByTagNameNS(NS.a, 'fontScheme'))[0];
     for (const [which, face] of [['majorFont', m.titleFont], ['minorFont', m.bodyFont]] as const) {

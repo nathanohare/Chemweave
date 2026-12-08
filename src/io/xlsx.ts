@@ -2130,7 +2130,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const at = row.hasAttribute('r') ? Number(row.getAttribute('r')) - 1 : rowNo + 1;
         // (a row number past the sheet's last row, 1,048,576, or not a whole number is a damaged
         // row, left out: hiding every row up to a 1e400th would never end)
-        if (!Number.isInteger(at) || at < 0 || at >= MAX_ROWS) { notKept.add('rows numbered past the end of the sheet'); continue; }
+        if (!Number.isInteger(at) || at < 0 || at >= MAX_ROWS) { notKept.add(Number.isInteger(at) && at >= MAX_ROWS ? 'rows numbered past the end of the sheet' : 'rows with a damaged row number'); continue; }
         rowNo = at;
         const r = rowNo;
         if (row.hasAttribute('ht')) {

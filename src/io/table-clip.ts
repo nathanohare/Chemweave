@@ -86,9 +86,11 @@ export function parseHtmlTable(html: string): PastedRows | null {
   }
   // Excel ends some rows early; rows of nothing at the end are dropped
   while (rows.length && rows[rows.length - 1].every((x) => !x.runs.some((t) => t.text.trim()))) rows.pop();
-  // (a merge down ends at the last row kept)
-  rows.forEach((row, r) => row.forEach((x) => { if (x.rowSpan && x.rowSpan > rows.length - r) { if (rows.length - r > 1) x.rowSpan = rows.length - r; else delete x.rowSpan; } }));
-  return rows.length ? withinCells(rows) : null;
+  if (!rows.length) return null;
+  // (a merge down ends at the last row kept, counted once the rows are held to the cell limit)
+  const kept = withinCells(rows);
+  kept.forEach((row, r) => row.forEach((x) => { if (x.rowSpan && x.rowSpan > kept.length - r) { if (kept.length - r > 1) x.rowSpan = kept.length - r; else delete x.rowSpan; } }));
+  return kept;
 }
 
 /**

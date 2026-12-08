@@ -134,9 +134,11 @@ function readPap(b: Uint8Array, from: number, to: number): Pap {
       case 0x260a: p.level = b[at]; break;
       case 0xd608: {
         // the table's cell edges (twips), with this row's end
-        // (itcMac, the number of cells, held to the edges the sprm has room for: a damaged count
-        // would read past it into the next sprm or the file's end)
-        const n = Math.max(0, Math.min(b[at + 2] ?? 0, Math.floor((to - (at + 3)) / 2) - 1));
+        // (itcMac, the number of cells, held to the edges the sprm's own length (cb, [MS-DOC]
+        // 2.9.312 TDefTableOperand) has room for: a damaged count would read past it into the next
+        // sprm or the file's end)
+        const end = Math.min(to, at + 2 + (b[at] | (b[at + 1] << 8)) - 1);
+        const n = Math.max(0, Math.min(b[at + 2] ?? 0, Math.floor((end - (at + 3)) / 2) - 1));
         const xs: number[] = [];
         for (let k = 0; k <= n; k++) xs.push(i16(at + 3 + 2 * k));
         p.cols = xs.slice(1).map((x, k) => Math.max(12, tw(x - xs[k])));

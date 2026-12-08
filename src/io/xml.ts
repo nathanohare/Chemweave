@@ -66,8 +66,20 @@ export function withoutDoctype(text: string): string {
 }
 
 /**
- * A package part (content.xml) read as XML, its DOCTYPE cut out (withoutDoctype: one declaring
- * entities throws), or null when the part is missing or isn't XML.
+ * Text parsed as XML with its DOCTYPE cut out, so entities it declares are never expanded (a use of
+ * one is then a parser error); a DOCTYPE left unclosed or a stray ENTITY gives a parser error too,
+ * so callers that check for one need no other check.
+ */
+export function parseNoDoctype(text: string, type: DOMParserSupportedType = 'application/xml'): Document {
+  let cut: string;
+  try { cut = withoutDoctype(text); } catch { cut = '<parsererror/>'; }
+  return new DOMParser().parseFromString(cut, type);
+}
+
+/**
+ * A package part (content.xml) read as XML, its DOCTYPE cut out (withoutDoctype: entities it
+ * declares are never expanded, a use of one making it unreadable; an unclosed DOCTYPE throws), or
+ * null when the part is missing or isn't XML.
  */
 export function xmlPart(bytes: Uint8Array | undefined): Document | null {
   if (!bytes) return null;
