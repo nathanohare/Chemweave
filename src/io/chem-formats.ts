@@ -1145,9 +1145,12 @@ export function readCmlFile(text: string): FScene | null {
     const mol = cmlMolecule(m, false);
     // a molecule made of molecules (Chem4Word's way): its parts
     if (!mol.atoms.length) {
-      // (atoms with no coordinates left out of a molecule that then holds none are still counted, for the whole file)
-      if (mol.leftOut) scene.leftOut = (scene.leftOut ?? 0) + mol.leftOut;
-      for (const part of kids(m, 'molecule')) scene.mols.push(cmlMolecule(part, false));
+      const parts = kids(m, 'molecule').map((part) => cmlMolecule(part, false));
+      // (atoms with no coordinates left out of a molecule that then holds none are still counted, for the whole file: the molecule's
+      // count holds its parts' too, and each part carries its own, so only the rest, the molecule's own atoms, is added here)
+      const own = (mol.leftOut ?? 0) - parts.reduce((t, p) => t + (p.leftOut ?? 0), 0);
+      if (own > 0) scene.leftOut = (scene.leftOut ?? 0) + own;
+      scene.mols.push(...parts);
       continue;
     }
     scene.mols.push(mol);

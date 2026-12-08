@@ -38,6 +38,27 @@ describe('CML molecules with no coordinates', () => {
     const scene = readScene('cml', text);
     expect(scene?.leftOut).toBe(3);
   });
+
+  /** A molecule made of two molecules (Chem4Word's way), each one atom with no x2 and y2: sodium chloride's two ions. */
+  const twoParts = '<?xml version="1.0"?><cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1">'
+    + '<molecule id="m2"><atomArray><atom id="a1" elementType="Na" formalCharge="1"/></atomArray></molecule>'
+    + '<molecule id="m3"><atomArray><atom id="a2" elementType="Cl" formalCharge="-1"/></atomArray></molecule></molecule></cml>';
+
+  it('counts each left-out atom of a molecule made of molecules once', () => {
+    expect(readScene('cml', twoParts)?.leftOut).toBe(2);
+  });
+
+  it('says how many atoms were left out on the command line when no atom had a place', async () => {
+    const { readDrawings } = await import('../src/cli/ops');
+    const got = await readDrawings('salt.cml', new TextEncoder().encode(twoParts));
+    expect(got.unread.partial?.join(' ')).toContain('2 atoms with no place');
+  });
+
+  it('says how many atoms were left out in Batch Convert', async () => {
+    const { readBatchFile } = await import('../src/io/batch-convert');
+    const got = await readBatchFile('salt.cml', new TextEncoder().encode(twoParts), { style: ACS_1996, smilesToMol: async () => null, molToSmiles: async () => null });
+    expect((got as { leftOut?: number }).leftOut).toBe(2);
+  });
 });
 
 describe('Chem4Word names kept for identical molecules', () => {
