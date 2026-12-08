@@ -177,6 +177,23 @@ describe('the picture of a chart written to a file', () => {
     expect(chartPictureNow(newChartBox('column', 300, 200), 300, 200, staleUrl)).toBe(staleUrl);
   });
 
+  it('keeps no stored picture it fell back to: the next ask draws the chart, and another picture gets its own stored one', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const box = newChartBox('column', 300, 200);
+    const other = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAgMBApH3oiYAAAAASUVORK5CYII=';
+    // (drawing fails for a moment)
+    const ctx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => new Proxy({}, { get: () => () => ({ width: 0 }) }) as unknown as CanvasRenderingContext2D);
+    const url = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => { throw new Error('tainted'); });
+    expect(chartPictureNow(box, 300, 200, staleUrl)).toBe(staleUrl);
+    // a second picture sharing the chart, with its own stored picture
+    expect(chartPictureNow(box, 300, 200, other)).toBe(other);
+    ctx.mockRestore();
+    url.mockRestore();
+    // drawing works again: the chart is drawn, not the stored picture kept from before
+    freshCanvas();
+    expect(chartPictureNow(box, 300, 200, staleUrl)).toBe(`data:image/png;base64,${b64(FRESH)}`);
+  });
+
   it('reads the size of a PNG data URL', () => {
     expect(pngDataUrlPixels(staleUrl)).toEqual({ w: 2, h: 1 });
   });

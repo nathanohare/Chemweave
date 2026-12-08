@@ -2579,7 +2579,8 @@ function splitStacked(doc: Doc, parts: SlideParts, rank: StackRanks): { sel: Sel
   parts.drawings.forEach((sel, k) => {
     const members = rank.items.map((it, i) => ({ it, i })).filter((x) => mine.get(x.it) === k);
     if (!members.length) { out.push({ sel, rank: Infinity }); return; }
-    if (parts.chemdraw.has(sel)) { out.push({ sel, rank: members[0].i }); return; }
+    const mark = parts.chemdraw.get(sel);
+    if (mark && !mark.plain) { out.push({ sel, rank: members[0].i }); return; }
     let all: Rect | null = null;
     for (const m of members) { const b = box(m.it); if (b) all = all ? { x1: Math.min(all.x1, b.x1), y1: Math.min(all.y1, b.y1), x2: Math.max(all.x2, b.x2), y2: Math.max(all.y2, b.y2) } : b; }
     // runs of its parts with nothing of anything else's over it stacked in between
@@ -2593,6 +2594,8 @@ function splitStacked(doc: Doc, parts: SlideParts, rank: StackRanks): { sel: Sel
         else if (it.kind === 'arrow') s.arrows.add(it.ids[0]);
         else s.shapes.add(it.ids[0]);
       }
+      // (a plain structure split up keeps its name and Hide on each piece: OleMark.plain)
+      if (mark && run.length !== members.length) parts.chemdraw.set(s, mark);
       out.push({ sel: run.length === members.length ? sel : s, rank: run[0].i });
       run = [];
     };

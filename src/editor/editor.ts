@@ -4039,7 +4039,7 @@ export class Editor {
     const doc = this.doc;
     const pad = this.tol(2);
     for (const a of doc.atomsNear(p, doc.style.bondLength)) {
-      const b = a.charge && Math.abs(a.charge) === 1 && !a.hideCharge ? this.r.chargeBox(doc, a) : null;
+      const b = a.charge && Math.abs(a.charge) === 1 && !a.hideCharge && !oleHidden(a) ? this.r.chargeBox(doc, a) : null;
       if (b && p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad) return a.id;
     }
     return null;
@@ -5662,20 +5662,23 @@ export class Editor {
     const doc = this.doc;
     const overlaps = (b: Rect) => rects.some((r) => b.x1 <= r.x2 && b.x2 >= r.x1 && b.y1 <= r.y2 && b.y2 >= r.y1);
     const near = (x: number, y: number) => rects.some((r) => x >= r.x1 - 1 && x <= r.x2 + 1 && y >= r.y1 - 1 && y <= r.y2 + 1);
-    for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) sel.atoms.add(at.id);
+    // (nothing hidden in PowerPoint's Selection Pane, which isn't drawn: OleMark.hidden)
+    for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) if (!oleHidden(at)) sel.atoms.add(at.id);
     // a bond whose middle is in a place takes both its atoms
     for (const b of doc.bonds.values()) {
+      if (bondOleHidden(doc, b)) continue;
       const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
       if (p && q && near((p.x + q.x) / 2, (p.y + q.y) / 2)) { sel.atoms.add(b.a1); sel.atoms.add(b.a2); }
     }
-    for (const c of doc.captions.values()) if (!c.hidden && overlaps(this.r.captionBox(c))) sel.captions.add(c.id);
+    for (const c of doc.captions.values()) if (!c.hidden && !oleHidden(c) && overlaps(this.r.captionBox(c))) sel.captions.add(c.id);
     for (const ar of doc.arrows.values()) {
+      if (oleHidden(ar)) continue;
       const pts = arrowPoints(ar);
       const b = { x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) };
       if (overlaps({ x1: b.x1 - 2, y1: b.y1 - 2, x2: b.x2 + 2, y2: b.y2 + 2 })) sel.arrows.add(ar.id);
     }
     for (const s of doc.shapes.values()) {
-      if (s.hidden || s.locked) continue;
+      if (s.hidden || oleHidden(s) || s.locked) continue;
       const b = s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s);
       if (overlaps(b)) sel.shapes.add(s.id);
     }
@@ -9091,6 +9094,25 @@ export class Editor {
     this.closeCaption();
     this.sel = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
     for (const b of this.doc.bonds.values()) if (this.sel.atoms.has(b.a1) && this.sel.atoms.has(b.a2)) this.sel.bonds.add(b.id);
+    this.requestOverlay();
+    this.onChange();
+  }
+
+  /**
+   * Take what is hidden (in the Selection Pane: a shape's or text's Hide, or a ChemDraw object's, OleMark.hidden)
+   * out of the selection, so Delete, Cut and the arrow keys can't change something that isn't drawn. Called after
+   * the Selection Pane hides something.
+   */
+  dropHiddenFromSelection(): void {
+    const d = this.doc, s = this.sel;
+    const gone = (ids: Set<number>, hidden: (id: number) => boolean) => { let n = 0; for (const id of [...ids]) if (hidden(id)) { ids.delete(id); n++; } return n; };
+    const dropped = gone(s.atoms, (id) => { const a = d.atoms.get(id); return !!a && oleHidden(a); })
+      + gone(s.bonds, (id) => { const b = d.bonds.get(id); return !!b && bondOleHidden(d, b); })
+      + gone(s.captions, (id) => { const c = d.captions.get(id); return !!c && (!!c.hidden || oleHidden(c)); })
+      + gone(s.arrows, (id) => { const r = d.arrows.get(id); return !!r && oleHidden(r); })
+      + gone(s.shapes, (id) => { const x = d.shapes.get(id); return !!x && (!!x.hidden || oleHidden(x)); });
+    if (!dropped) return;
+    this.activeHandle = null;
     this.requestOverlay();
     this.onChange();
   }

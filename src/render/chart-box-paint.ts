@@ -79,8 +79,10 @@ export function chartPictureNow(b: ChartBox, w: number, h: number, stored: strin
   let per = drawn.get(b);
   const hit = per?.get(key);
   if (hit) return hit;
-  // (a chart that can't be drawn keeps the picture stored with it, a better stand-in than a grey box)
-  const url = chartPngOrNull(b, w, h) ?? stored;
+  const url = chartPngOrNull(b, w, h);
+  // (a chart that can't be drawn keeps the picture stored with it, a better stand-in than a grey box; that is not
+  // kept here, so the next ask tries drawing again, and each picture of the chart gets its own stored one)
+  if (!url) return stored;
   if (!per) drawn.set(b, per = new Map());
   if (per.size > 8) per.clear();
   per.set(key, url);

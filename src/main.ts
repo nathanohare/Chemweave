@@ -6664,7 +6664,8 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
 layers = new LayersPanel($('#layers-section'), {
   select: (ids) => editor.selectShapes(ids),
   selected: () => editor.selectedShapes(),
-  edit: (label, f) => { finishTyping(); doc.edit(label, f); editor.changed(); },
+  // (what it hides leaves the selection, so Delete can't take out something not drawn)
+  edit: (label, f) => { finishTyping(); doc.edit(label, f); editor.dropHiddenFromSelection(); editor.changed(); },
   pick: (w) => { finishTyping(); editor.selectThese({ atoms: new Set(w.atoms), bonds: new Set(), captions: new Set(w.captions), arrows: new Set(w.arrows), shapes: new Set(w.shapes) }); },
   picked: () => ({ shapes: [...editor.sel.shapes], captions: [...editor.sel.captions], atoms: [...editor.sel.atoms], arrows: [...editor.sel.arrows] }),
   dragging: () => editor.dragging,

@@ -17,6 +17,7 @@ import { embedDrawingOf } from '../src/io/picture-embed';
 import { drawingInSvg } from '../src/io/ole-kept';
 import { Editor } from '../src/editor/editor';
 import { LayersPanel } from '../src/ui/layers-panel';
+import { splitSlide } from '../src/deck/split-slide';
 
 (globalThis as { Path2D?: unknown }).Path2D ??= class { addPath() {} moveTo() {} lineTo() {} closePath() {} rect() {} arc() {} };
 window.requestAnimationFrame = () => 0;
@@ -299,5 +300,138 @@ describe('the Selection Pane shows and hides a ChemDraw object whatever it is ma
     row.querySelector<HTMLButtonElement>('button')!.click();
     expect(edits).toEqual(['Show']);
     expect([...doc.captions.values(), ...doc.arrows.values()].some((x) => x.ole?.hidden)).toBe(false);
+  });
+});
+
+describe('a plain structure saved as a picture and opened again (coordinators #952)', () => {
+  it('keeps its Selection Pane name and Hide on its atoms, and is saved hidden again', async () => {
+    const doc = new Doc();
+    const mark: OleMark = { id: 1, prog: PROG, plain: true, name: 'Reactant', hidden: true };
+    doc.edit('Draw', () => { const a = doc.addAtom(300, 300, 6, { ole: mark }), b = doc.addAtom(300 + doc.style.bondLength, 300, 6, { ole: mark }); doc.addBond(a.id, b.id); });
+    const opts = { ...drawing, chemdrawObjects: false };
+    const bytes = await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] }, opts);
+    expect(frames(strFromU8(unzipSync(bytes)['ppt/slides/slide1.xml']))[0]).toMatch(/<p:cNvPr [^>]*name="Reactant"[^>]*hidden="1"/);
+    const { deck, doc: back } = reopen(bytes);
+    expect(back.atoms.size).toBe(2);
+    expect([...back.atoms.values()].every((a) => a.ole?.plain === true && a.ole.hidden === true && a.ole.name === 'Reactant')).toBe(true);
+    // saved again (changed, so drawn again): still named and hidden
+    back.edit('Move', () => { const a = [...back.atoms.values()][0]; back.updateAtom(a.id, { x: a.x + 10 }); });
+    const again = await writePptx({ size: deck.size, master: defaultMaster(), slides: [{ layout: 'blank', doc: back, notes: '' }], picKept: deck.picKept }, opts);
+    const got = frames(strFromU8(unzipSync(again)['ppt/slides/slide1.xml']));
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatch(/<p:cNvPr [^>]*name="Reactant"[^>]*hidden="1"/);
+  });
+
+  it('leaves a picture with a name PowerPoint made up unmarked', async () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => { const a = doc.addAtom(300, 300), b = doc.addAtom(300 + doc.style.bondLength, 300); doc.addBond(a.id, b.id); });
+    const bytes = await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] }, { ...drawing, chemdrawObjects: false });
+    expect([...reopen(bytes).doc.atoms.values()].some((a) => a.ole)).toBe(false);
+  });
+});
+
+describe('a plain structure is split up for PowerPoint as any structure is (coordinators #952)', () => {
+  const plain = (id: number, more: Partial<OleMark> = {}): OleMark => ({ id, prog: PROG, plain: true, name: 'Reactant', ...more });
+  const chain = (doc: Doc, x: number, y: number, ole?: OleMark) => {
+    const a = doc.addAtom(x, y, 6, ole ? { ole } : {}), b = doc.addAtom(x + doc.style.bondLength, y, 6, ole ? { ole } : {});
+    doc.addBond(a.id, b.id);
+    return [a, b];
+  };
+
+  it('groups with the text beside it, and copies sharing its mark are pictures of their own', () => {
+    const doc = new Doc();
+    const m = plain(1);
+    doc.bulk(() => {
+      chain(doc, 100, 100, m);
+      doc.addCaption({ x: 100, y: 100 + doc.style.bondLength * 0.6, runs: [{ text: '1' }], justify: 'left' });
+      chain(doc, 600, 400, m);
+    });
+    const parts = splitSlide(doc);
+    expect(parts.drawings).toHaveLength(2);
+    expect(parts.drawings.find((s) => s.atoms.size && s.captions.size)).toBeTruthy();
+    // (each keeps the name for its own picture)
+    expect(parts.drawings.every((s) => parts.chemdraw.get(s)?.name === 'Reactant')).toBe(true);
+  });
+
+  it('leaves its pictures, tables and joined arrows to PowerPoint', () => {
+    const doc = new Doc();
+    const m = plain(1);
+    doc.bulk(() => {
+      const [a, b] = chain(doc, 100, 100, m);
+      doc.addShape({ kind: 'picture', x1: 120, y1: 120, x2: 160, y2: 160, src: 'data:image/png;base64,AA==', ole: m } as never);
+      doc.addArrow({ tail: { x: 100, y: 200 }, head: { x: 200, y: 200 }, from: { kind: 'atom', id: a.id }, to: { kind: 'atom', id: b.id }, ole: m } as never);
+    });
+    const parts = splitSlide(doc);
+    expect(parts.pictures).toHaveLength(1);
+    expect(parts.connectors).toHaveLength(1);
+    expect(parts.drawings).toHaveLength(1);
+    expect(parts.drawings[0].shapes.size + parts.drawings[0].arrows.size).toBe(0);
+  });
+
+  it('hidden, stays apart from what is shown beside it, so hiding its picture hides nothing else', () => {
+    const doc = new Doc();
+    doc.bulk(() => {
+      chain(doc, 100, 100, plain(1, { hidden: true }));
+      chain(doc, 100, 100 + doc.style.bondLength * 0.8);
+    });
+    const parts = splitSlide(doc);
+    expect(parts.drawings).toHaveLength(2);
+    expect(parts.drawings.filter((s) => parts.chemdraw.get(s)?.hidden)).toHaveLength(1);
+  });
+});
+
+describe('hidden ChemDraw objects and the selection (coordinators #952)', () => {
+  function setup(doc: Doc) {
+    document.body.innerHTML = '';
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas');
+    const host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    lastEditor = ed;
+    ed.setTool('select');
+    return ed;
+  }
+
+  it('a hidden object is not among what touches a place (the figure preflight) and its charge sign is not under the pointer', () => {
+    const doc = hiddenParts();
+    const a = [...doc.atoms.values()][0];
+    doc.edit('Charge', () => doc.updateAtom(a.id, { charge: 1 }));
+    const ed = setup(doc);
+    const t = ed.touching([{ x1: 0, y1: 0, x2: 800, y2: 600 }]);
+    expect([...t.atoms, ...t.arrows]).toEqual([]);
+    expect([...t.captions].map((id) => doc.captions.get(id)!.ole)).toEqual([undefined]);
+    const box = ed.r.chargeBox(doc, doc.atoms.get(a.id)!)!;
+    const at = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
+    const sign = (ed as unknown as { chargeSignAt(p: { x: number; y: number }): number | null }).chargeSignAt.bind(ed);
+    expect(sign(at)).toBeNull();
+    doc.edit('Show', () => { for (const x of [...doc.atoms.values()]) doc.updateAtom(x.id, { ole: { id: 1, prog: PROG } }); });
+    expect(sign(at)).toBe(a.id);
+  });
+
+  it('hiding it from the Selection Pane takes it out of the selection, so Delete leaves it', () => {
+    const doc = hiddenParts();
+    doc.edit('Show', () => {
+      for (const x of [...doc.atoms.values()]) doc.updateAtom(x.id, { ole: { id: 1, prog: PROG } });
+      for (const x of [...doc.captions.values()]) if (x.ole) doc.updateCaption(x.id, { ole: { id: 1, prog: PROG } });
+      for (const x of [...doc.arrows.values()]) doc.updateArrow(x.id, { ole: { id: 1, prog: PROG } });
+    });
+    const ed = setup(doc);
+    ed.selectAll();
+    expect(ed.sel.atoms.size).toBe(2);
+    const section = document.createElement('section');
+    document.body.append(section);
+    // (the hooks as the app gives them: main.ts)
+    const panel = new LayersPanel(section, {
+      select: () => {}, selected: () => [], edit: (label, f) => { doc.edit(label, f); ed.dropHiddenFromSelection(); ed.changed(); },
+      pick: () => {}, picked: () => ({ shapes: [], captions: [], atoms: [], arrows: [] }),
+    });
+    panel.show(doc, true);
+    panel.refresh();
+    [...section.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Hide All')!.click();
+    expect([...ed.sel.atoms, ...ed.sel.bonds, ...ed.sel.arrows, ...ed.sel.captions]).toEqual([]);
+    ed.deleteSelection();
+    expect(doc.atoms.size).toBe(2);
+    expect(doc.arrows.size).toBe(1);
   });
 });

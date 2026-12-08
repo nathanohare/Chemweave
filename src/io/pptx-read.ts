@@ -1678,8 +1678,7 @@ class Reader {
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
     const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
     // (its name and Show/Hide in the Selection Pane stay with it, so they are kept when the structure is changed here)
-    const given = nv?.getAttribute('name')?.trim() ?? '';
-    const pane = { ...(given && !PPT_NAME.test(given) ? { name: given } : {}), ...(isOn(nv?.getAttribute('hidden') ?? null) ? { hidden: true } : {}) };
+    const pane = paneOf(nv);
     if (tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx)) {
       if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) return false;
       // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
@@ -1720,6 +1719,15 @@ class Reader {
   /** Relative stereo centers by imported drawing, for each slide or artwork layer being read. */
   private independentStereo = new WeakMap<Doc, number[][]>();
   private oleCount = 0;
+  /**
+   * A structure's picture named or hidden in PowerPoint's Selection Pane (a structure saved as a picture keeps its
+   * ChemDraw object's name and Hide there, pptx-write.ts): its parts from `from` on get a plain mark holding both
+   * (OleMark.plain), so they are kept when it is saved again.
+   */
+  private paneMark(doc: Doc, from: number, nv: Element | null): void {
+    const pane = paneOf(nv);
+    if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog: CHEMDRAW_PROG, plain: true, ...pane });
+  }
   private oleKept = new Map<number, KeptOle>();
   private picKept = new Map<string, KeptPicture>();
   /** Prints that more than one different picture was saved with (picKept holds none of them). */
@@ -1863,6 +1871,7 @@ class Reader {
         const mark = doc.idMark;
         if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) {
           poseNew(doc, mark, box);
+          this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
           if (pictureStyled(el)) this.warnings.add('Cropping, recoloring, borders and effects PowerPoint put on structures were left off: they came in as structures.');
           else this.keepPicture(s.path, el, doc, mark, box);
           return;
@@ -1875,6 +1884,7 @@ class Reader {
       const mark = doc.idMark;
       if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg')) {
         poseNew(doc, mark, box);
+        this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
         this.recovered++;
         if (!pictureStyled(el)) this.keepPicture(s.path, el, doc, mark, box);
         return;
@@ -3570,6 +3580,12 @@ function oleItems(doc: Doc, id: number): Selection {
 }
 
 /** Mark everything added to `doc` since id `from` as part of one ChemDraw object. */
+/** A frame's own name (not one PowerPoint made up, "Picture 3") and Hide in the Selection Pane, from its cNvPr. */
+function paneOf(nv: Element | null | undefined): { name?: string; hidden?: true } {
+  const given = nv?.getAttribute('name')?.trim() ?? '';
+  return { ...(given && !PPT_NAME.test(given) ? { name: given } : {}), ...(isOn(nv?.getAttribute('hidden') ?? null) ? { hidden: true as const } : {}) };
+}
+
 function markOle(doc: Doc, from: number, ole: OleMark): void {
   const to = doc.idMark;
   const mine = (id: number) => id >= from && id < to;
