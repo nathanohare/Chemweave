@@ -6,7 +6,7 @@ import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, valenceOfBonds } from './elements';
-import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelAtomAt, labelDonates, MiniGraph } from './labels';
+import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelAtomAt, labelDonates, labelGraph, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { flatStandIn } from './ring-views';
@@ -645,7 +645,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const base = atoms.length;
     attach.set(id, base);
     // (a label read from its text: a bond that meets another of its characters goes to that atom)
-    if (a.label && !a.group && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: own, n: g.atoms.length });
+    // (also one with its group kept from the file, where that group is the label read as written,
+    // atom for atom: then its atoms are the label's in the same order)
+    const asWritten = (): boolean => {
+      const w = labelGraph(a.label!, own);
+      return !!w && w.atoms.length === g!.atoms.length && w.bonds.length === g!.bonds.length
+        && w.atoms.every((wa, k) => wa.z === g!.atoms[k].z && (g!.atoms[k].hCount === undefined || (wa.hCount ?? 0) === g!.atoms[k].hCount) && !!wa.dummy === !!g!.atoms[k].dummy)
+        && w.bonds.every((wb, k) => wb.a === g!.bonds[k].a && wb.b === g!.bonds[k].b && wb.order === g!.bonds[k].order);
+    };
+    if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: own, n: g.atoms.length });
     // For a file, the group's atoms laid out at bond length, away from the atoms it is bonded to, and
     // marked as a superatom S-group with the label, so other programs (and this one) show the label.
     let laid: { x: number; y: number }[] | null = null;
@@ -739,8 +747,16 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       }
       return false;
     };
+    // (and not where one end holds two of the same end group, the CMe2 of CH=CMe2, two terminal
+    // atoms of one element with the same hydrogens: there is no cis or trans to it)
+    const twin = (k: number, other: number): boolean => {
+      const subs = adjG[k].map((i) => g!.bonds[i]).filter((o) => o.a !== other && o.b !== other).map((o) => (o.a === k ? o.b : o.a));
+      if (subs.length !== 2) return false;
+      const [p, r] = subs.map((n) => g!.atoms[n]);
+      return deg[subs[0]] === 1 && deg[subs[1]] === 1 && p.z === r.z && (p.hCount ?? 0) === (r.hCount ?? 0) && (p.charge ?? 0) === (r.charge ?? 0) && (p.iso ?? 0) === (r.iso ?? 0);
+    };
     for (const gb of g.bonds) {
-      const either = gb.order === 2 && ends(gb.a) && ends(gb.b) && !inRing(gb);
+      const either = gb.order === 2 && ends(gb.a) && ends(gb.b) && !inRing(gb) && !twin(gb.a, gb.b) && !twin(gb.b, gb.a);
       bonds.push({ a: base + gb.a, b: base + gb.b, order: gb.order === 1.5 ? 4 : gb.order, stereo: either ? 3 : 0 });
     }
   }

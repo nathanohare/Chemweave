@@ -17,7 +17,7 @@ import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
-import { Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
+import { Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
@@ -1777,7 +1777,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const loaded = new WeakSet<Entity>();
   const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, copyOf(e)); loaded.add(e); } } };
   keep('a', doc.atoms); keep('b', doc.bonds); keep('c', doc.captions); keep('r', doc.arrows); keep('s', doc.shapes);
-  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]), kept: doc.kept.length };
+  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]), kept: doc.kept.map(keptKey) };
   doc.allDirty = true;
   stats.buildMs = performance.now() - t1;
   return { doc, stats, fileIds: byFileId };

@@ -1817,6 +1817,8 @@ type DocGuides = import('./editor/guides').CanvasGuides | null;
 const KEPT_ENTRY = 3;
 type KeptObject = { xml: string; refs: Record<string, string> };
 const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
+/** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept). */
+export const keptKey = (k: KeptObject): string => `${k.xml}\u0000${JSON.stringify(Object.entries(k.refs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
 const copyGuides = (g: DocGuides): DocGuides => g && { ...g, list: g.list.map((x) => ({ ...x })) };
 
 /**
@@ -1842,8 +1844,12 @@ export interface CdxmlSource {
   page?: string;
   /** The document style and background as read (JSON), to tell whether they have been changed since. */
   style?: string;
-  /** How many of Doc.kept the file itself holds: the ones after them were added since (pasted), and a save in place writes those. */
-  kept?: number;
+  /**
+   * Which of Doc.kept the file itself holds, by keptKey (one entry for each copy): the others were
+   * added since (pasted), and a save in place writes those. (The objects, not a count: Undo puts
+   * back an earlier list, and a paste after it can bring the count back to where it was.)
+   */
+  kept?: string[];
 }
 
 /**

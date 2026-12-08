@@ -8,7 +8,7 @@
 
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
+import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
 import { interpretArrow, isStepArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
@@ -41,7 +41,7 @@ import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
 import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
-import { TABLE_TAG, TABLE_PART_TAG, isTableGroup, savedBorders, type TableTag } from './cdxml-table';
+import { TABLE_TAG, TABLE_PART_TAG, gridOf, isTableGroup, savedBorders, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
@@ -209,7 +209,7 @@ class CdxmlWriter {
     this.raiseSymbols();
     this.writeRepeatGroups();
     // (saved in place, the file's own are where they were: only those added since, a paste's, are written)
-    this.writeKept(src ? src.kept ?? doc.kept.length : 0);
+    this.writeKept(src ? src.kept ?? doc.kept.map(keptKey) : []);
     this.writeSteps();
     this.writeGroups();
     this.writePieces();
@@ -1666,7 +1666,9 @@ class CdxmlWriter {
     this.bondAttach(e, b, fileB);
     // a bond read from a file whose order and look haven't changed keeps ChemDraw's own words for
     // them (orders such as 2.5), which we don't draw
-    if (!o || o.order !== b.order || o.display !== b.display || !o.plain !== !b.plain || !o.circle !== !b.circle || o.line2 !== b.line2) {
+    // (and one whose ChemDraw order was let go, though changed back to the order it was drawn as: 2.5 made
+    // triple, then double again, is a double bond now)
+    if (!o || o.order !== b.order || o.display !== b.display || !o.plain !== !b.plain || !o.circle !== !b.circle || o.line2 !== b.line2 || o.fileOrder !== b.fileOrder) {
       // ChemDraw draws Order="1.5" alone as one line, and with a dashed second line (Display2 Dash)
       // as its dashed aromatic bond, as it saves one; one-line and ring-circle aromatic bonds are 1.5 alone
       const dashed = b.order === 1.5 && !b.circle && !b.plain && b.display !== 'dative';
@@ -2377,7 +2379,9 @@ class CdxmlWriter {
     const tableIn = (e: Element) => (e.nodeName === 'table' ? e : descendants(e).find((k) => k.nodeName === 'table'));
     const a = tableIn(was), b = tableIn(now);
     if (!a || !b) return;
-    const pa = kids(a).filter((k) => k.nodeName === 'page'), pb = kids(b).filter((k) => k.nodeName === 'page');
+    // (each matched by its place in the grid, as the table was read: a file may list its cells in
+    // any order)
+    const pa = pagesInGridOrder(kids(a).filter((k) => k.nodeName === 'page')), pb = pagesInGridOrder(kids(b).filter((k) => k.nodeName === 'page'));
     if (pa.length !== pb.length) return;
     pb.forEach((page, i) => {
       const old = pa[i];
@@ -3066,8 +3070,16 @@ class CdxmlWriter {
    * things written now. A name whose thing is gone is dropped, and the object too when nothing
    * it names is left. (A file saved in place still holds them where they were.)
    */
-  private writeKept(from: number): void {
-    if (this.doc.kept.length <= from) return;
+  private writeKept(held: readonly string[]): void {
+    // (the ones the file holds already, each copy once: the rest are written)
+    const inFile = new Map<string, number>();
+    for (const k of held) inFile.set(k, (inFile.get(k) ?? 0) + 1);
+    const added = this.doc.kept.filter((k) => {
+      const key = keptKey(k), n = inFile.get(key) ?? 0;
+      if (n) inFile.set(key, n - 1);
+      return !n;
+    });
+    if (!added.length) return;
     const ided = this.idedFinder();
     const idOf = (key: string): string | null => {
       const frag = key.startsWith('frag:');
@@ -3082,7 +3094,7 @@ class CdxmlWriter {
       const e = this.elementOf(kind, id, ided);
       return e && this.page.contains(e) ? e.getAttribute('id') : null;
     };
-    for (const k of this.doc.kept.slice(from)) {
+    for (const k of added) {
       let el: Element;
       try {
         const x = new DOMParser().parseFromString(k.xml, 'application/xml');
@@ -3461,6 +3473,22 @@ function readMarks(marks: string | undefined, n: number): ReturnType<typeof read
 
 function faceOf(r: TextRun): number | null {
   return faceFromStyle(r);
+}
+
+/**
+ * A ChemDraw table's cell pages in the order of their places, row by row, as gridOf puts them when
+ * the table is read; as they were when two share a place or they don't make a grid.
+ */
+function pagesInGridOrder(pages: Element[]): Element[] {
+  const of = new Map<ReadCell, Element>();
+  for (const p of pages) {
+    const [x1, y1, x2, y2] = nums(p.getAttribute('BoundingBox'));
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return pages;
+    of.set({ x1, y1, x2, y2, cell: { runs: [] }, borders: { left: 0, top: 0, bottom: 0, right: 0 } }, p);
+  }
+  const grid = gridOf([...of.keys()]);
+  const out = grid ? grid.rows.flat().map((c) => of.get(c)).filter((p): p is Element => !!p) : [];
+  return out.length === pages.length ? out : pages;
 }
 
 function nums(v: string | null): number[] {

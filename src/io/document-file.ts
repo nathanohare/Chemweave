@@ -1,7 +1,7 @@
 // After a drawing is saved, the saved file becomes what later saves are compared with, so
 // saving again writes only what changed (see cdxml-write.ts).
 
-import { Doc, Entity, Kind } from '../model';
+import { Doc, Entity, Kind, keptKey } from '../model';
 import { readCdxml } from './cdxml';
 
 /**
@@ -35,7 +35,7 @@ export function adoptSaved(doc: Doc, text: string): void {
     text, ord: src.ord, orig, maxId: src.maxId, loaded,
     page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]),
     // (Doc.kept as just written: a later paste's are the ones after these)
-    kept: doc.kept.length,
+    kept: doc.kept.map(keptKey),
   };
   doc.reserveIds(src.maxId); // ids the file uses inside abbreviations stay taken
 }
