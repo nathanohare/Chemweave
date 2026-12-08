@@ -113,6 +113,8 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
   const copyAtom = (k: number) => {
     const a = out.addAtom(c.getAtomicNo(k));
     out.setAtomCharge(a, c.getAtomCharge(k));
+    // (and its isotope label, which a QM input asks for)
+    out.setAtomMass(a, c.getAtomMass(k));
     out.setAtomX(a, c.getAtomX(k)); out.setAtomY(a, c.getAtomY(k)); out.setAtomZ(a, c.getAtomZ(k));
     at[k] = a;
   };
@@ -151,6 +153,7 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
     placed.push(spot);
     const a = out.addAtom(mol.getAtomicNo(i));
     out.setAtomCharge(a, q);
+    out.setAtomMass(a, mol.getAtomMass(i));
     out.setAtomX(a, spot[0]); out.setAtomY(a, spot[1]); out.setAtomZ(a, spot[2]);
   }
   for (let k = coreHeavy; k < n; k++) copyAtom(k);

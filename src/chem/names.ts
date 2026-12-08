@@ -122,12 +122,15 @@ export class NameReader {
       };
       // (after it has started too: names waiting on it come back failed with the reason, and the next
       // one starts it afresh)
-      this.worker.onerror = (e) => {
+      // (only this worker's: a late error from one already ended doesn't touch the one in its place)
+      const w = this.worker;
+      w.onerror = (e) => {
+        if (this.worker !== w) return;
         const message = 'The name reader failed: ' + (e.message || 'unknown error');
         reject(new Error(message));
         for (const [, cb] of this.pending) cb({ ok: false, smiles: '', warnings: [], message });
         this.pending.clear();
-        if (this.started === started) { this.worker?.terminate(); this.worker = null; this.started = null; }
+        if (this.started === started) { w.terminate(); this.worker = null; this.started = null; }
       };
       this.send({ type: 'init', data: this.dataUrl });
     });

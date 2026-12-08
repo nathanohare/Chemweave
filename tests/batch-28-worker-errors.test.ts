@@ -72,4 +72,33 @@ describe('a worker that fails after it has started', () => {
     await sent(made[1] ?? made[0], 'init');
     expect(made).toHaveLength(2);
   });
+
+  it('a late error from a worker already ended leaves the new worker and its request alone', async () => {
+    stubWorkers();
+    const b = new Model3dBuilder('res/');
+    const first = b.build('molblock');
+    await sent(made[0], 'build');
+    made[0].onerror!({ message: 'first' });
+    await expect(first).rejects.toThrow('first');
+    let settled = false;
+    void b.build('molblock').then(() => { settled = true; }, () => { settled = true; });
+    await sent(made[1], 'build');
+    made[0].onerror!({ message: 'late' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(settled).toBe(false);
+    expect(made[1].terminated).toBe(false);
+
+    const r = new NameReader('data/');
+    const n0 = made.length;
+    const a = r.read('ethanol');
+    await sent(made[n0], 'parse');
+    made[n0].onerror!({ message: 'first' });
+    await a;
+    let done = false;
+    void r.read('methanol').then(() => { done = true; });
+    await sent(made[n0 + 1], 'parse');
+    made[n0].onerror!({ message: 'late' });
+    await new Promise((res) => setTimeout(res, 0));
+    expect(done).toBe(false);
+  });
 });

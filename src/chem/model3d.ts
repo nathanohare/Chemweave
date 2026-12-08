@@ -54,7 +54,9 @@ export class Model3dBuilder {
         }
       };
       // (after it has started too: the calls waiting on it get the reason, and the next one starts it afresh)
-      this.worker.onerror = (e) => this.halt('The 3-D model builder failed: ' + (e.message || 'unknown error'));
+      // (only this worker's: a late error from one already ended doesn't end the one in its place)
+      const w = this.worker;
+      w.onerror = (e) => { if (this.worker === w) this.halt('The 3-D model builder failed: ' + (e.message || 'unknown error')); };
       this.send({ type: 'init', resources: this.resourcesUrl });
     });
     // let a later call try again after a failure

@@ -62,7 +62,7 @@ export function chargeAndMultiplicity(m: Model3d): { charge: number; multiplicit
  * The conformer's atoms as "El  x  y  z" lines (Å), in a right-handed frame (OpenChemLib's y and z
  * turned back). An atom labeled with an isotope is written the way each program takes it: Gaussian's
  * "C(Iso=13)" (Gaussian 16 manual, Molecule Specification, Iso), ORCA's "M = 13.0033548" after the
- * coordinates, the nuclide's mass in u (ORCA manual, Isotopes in the coordinate block); a plain XYZ
+ * coordinates, the nuclide's mass in u (ORCA 6.1 manual, 2.2.3 Special definitions); a plain XYZ
  * file has no way to say it, so its lines are plain.
  */
 export function cartesianLines(m: Model3d, conf: number, program: 'gaussian' | 'orca' | 'xyz' = 'xyz'): string[] {
@@ -70,8 +70,9 @@ export function cartesianLines(m: Model3d, conf: number, program: 'gaussian' | '
   const f = (v: number) => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6).padStart(12);
   return m.atoms.map((a, i) => {
     const el = SYMBOLS[a.z] || 'X';
+    // (a nuclide whose mass isn't known here is written plain for both programs, so the two files agree)
     const u = a.mass ? nuclideMass(`[${a.mass}${el}]`) : undefined;
-    const name = program === 'gaussian' && a.mass ? `${el}(Iso=${a.mass})` : el;
+    const name = program === 'gaussian' && u !== undefined ? `${el}(Iso=${a.mass})` : el;
     const line = `${name.padEnd(2)} ${f(xyz[3 * i])} ${f(-xyz[3 * i + 1])} ${f(-xyz[3 * i + 2])}`;
     return program === 'orca' && u !== undefined ? `${line} M = ${u}` : line;
   });

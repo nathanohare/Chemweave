@@ -43,12 +43,15 @@ export class StructureNamer {
       };
       // (after it has started too: names waiting on it are refused with the reason, and the next one
       // starts it afresh)
-      this.worker.onerror = (e) => {
+      // (only this worker's: a late error from one already ended doesn't touch the one in its place)
+      const w = this.worker;
+      w.onerror = (e) => {
+        if (this.worker !== w) return;
         const err = new Error('The namer failed: ' + (e.message || 'unknown error'));
         reject(err);
         for (const [, cb] of this.pending) cb.reject(err);
         this.pending.clear();
-        if (this.started === started) { this.worker?.terminate(); this.worker = null; this.started = null; this.ready = false; }
+        if (this.started === started) { w.terminate(); this.worker = null; this.started = null; this.ready = false; }
       };
       this.send({ type: 'init', pyodide: this.pyodideUrl, wheel: this.wheelUrl });
     });

@@ -5,13 +5,15 @@
 // Sources: nuclide masses ¹³C 13.00335483507 u and ²H 2.01410177812 u (AME2020, Chinese Physics C
 // 2021, 45, 030003, as NIST "Atomic Weights and Isotopic Compositions" lists them). Input syntax:
 // Gaussian's Iso= option on an atom (Gaussian 16 manual, Molecule Specification) and ORCA's
-// "M = mass" after an atom's coordinates (ORCA manual, coordinate input, isotopes).
+// "M = mass" after an atom's coordinates (ORCA 6.1 manual, 2.2.3 Special definitions).
+// The V2000 molfile M  ISO line (BIOVIA, CTfile Formats, 2020, properties block).
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Resources } from 'openchemlib';
 import { buildModel } from '../src/chem/model3d-build';
 import { gaussianInput, orcaInput, xyzFile, type QmOptions } from '../src/chem/qm-input';
+import { molfile3d } from '../src/ui/viewer3d';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -40,5 +42,23 @@ describe('QM input files of isotope-labeled structures', () => {
     const d = orcaInput(model, 0, opts('orca')).split('\n').filter((l) => /M = /.test(l));
     expect(d).toHaveLength(1);
     expect(Number(/M = ([\d.]+)/.exec(d[0])![1])).toBeCloseTo(2.01410177812, 8);
+  });
+
+  it('keeps the label in a salt, whose lone ion is placed apart (13C acetate with sodium)', () => {
+    const model = buildModel(molblock('[13CH3]C(=O)[O-].[Na+]'), 1, 1)!;
+    expect(gaussianInput(model, 0, opts('gaussian')).match(/^C\(Iso=13\)\s/gm)).toHaveLength(1);
+  });
+
+  it('writes a nuclide whose mass is not known plain in both programs, so the two files agree', () => {
+    const model = buildModel(molblock('[99Tc]C'), 1, 1);
+    if (!model) return;
+    expect(gaussianInput(model, 0, opts('gaussian'))).not.toMatch(/Iso=99/);
+    expect(orcaInput(model, 0, opts('orca'))).not.toMatch(/M = /);
+  });
+
+  it('writes the labels into a 3-D molfile as an M  ISO line', () => {
+    const model = buildModel(molblock('[13CH3]O'), 1, 1)!;
+    const i = model.atoms.findIndex((a) => a.mass === 13) + 1;
+    expect(molfile3d(model, 0)).toContain(`M  ISO  1 ${String(i).padStart(3)}  13`);
   });
 });
