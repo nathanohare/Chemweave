@@ -8191,13 +8191,15 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
     const flags = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
     return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: flags }).contents();
   });
+  // (a generic structure, R groups or an element list, stands for several compounds: no formula or
+  // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
+  const named = parts.map((p) => genericNamesOf(d, p.atoms).length > 0);
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
     const r = w[i];
     if (!r) return;
-    // (a generic structure, R groups or an element list, stands for several compounds: no formula or weight, coordinators #656)
-    const generic = genericNamesOf(d, p.atoms).length > 0 || r.smiles.includes('*');
+    const generic = named[i] || r.smiles.includes('*');
     out.push({ molfile: kept[i], smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
   });
   return out;

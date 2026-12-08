@@ -249,6 +249,8 @@ export interface Token {
  */
 export function tokenize(label: string): Token[] {
   const out: Token[] = [];
+  // (the last token that is not an H, kept as tokens are added: a rescan per token would be quadratic)
+  let lastNotH: Token | undefined;
   let rDigits: Set<number> | undefined;
   let i = 0;
   while (i < label.length) {
@@ -271,7 +273,7 @@ export function tokenize(label: string): Token[] {
       // (and inside a label, CH2PtBu2: a P with tert- or n-butyl groups, never platinum)
       // (only after an atom that bonds as a group's does, C, Si, N, O or S, as in CH2PtBu2 and
       // CH2NiPr2; after a halogen or a group, ClPtBu2 or Me3PtBu, it is the metal)
-      const before = [...out].reverse().find((x) => x.text !== 'H');
+      const before = lastNotH;
       const afterMain = !!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text);
       const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
@@ -324,6 +326,7 @@ export function tokenize(label: string): Token[] {
     tok.at = start;
     if (tok.kind === 'generic' && /\d$/.test(tok.text) && (rDigits ??= new Set(rNumberDigits(label))).has(start + tok.text.length - 1)) tok.rNum = true;
     out.push(tok);
+    if (tok.text !== 'H') lastNotH = tok;
   }
   // (an abbreviation kept out of the list above as it starts like a formula, BINAP, BINOL or
   // SIMes, is one abbreviation when it is the whole label and its letters aren't all elements, as

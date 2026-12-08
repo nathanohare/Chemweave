@@ -154,3 +154,25 @@ describe('a numbered repeat group inside another (#734, coordinators #799)', () 
     expect(smilesOf(x.doc, x.ids)).toBe('C'.repeat(20));
   });
 });
+
+describe('many repeat brackets in one line (outside review of PR #1080, GPT 6.2 Astra High and GPT 6.2 Sol High)', () => {
+  it('pairs them without a pass over every bracket for each candidate', () => {
+    // 1000 groups side by side along one line, [C]2 [C]2 …: each opening bracket faces every closing one ahead
+    const doc = new Doc();
+    const n = 1000;
+    doc.edit('d', () => {
+      for (let i = 0; i < n; i++) {
+        doc.addAtom(312 + i * 40 + 12, 96);
+        const [l, r] = bracketsAround({ x1: 312 + i * 40, y1: 84, x2: 312 + i * 40 + 25, y2: 108 }, 'square');
+        doc.addShape(l);
+        doc.addShape({ ...r, repeat: '2' });
+      }
+    });
+    const t0 = performance.now();
+    const g = repeatGroups(doc);
+    const ms = performance.now() - t0;
+    expect(g.length).toBe(n);
+    expect(g.every((x) => x.inner.length === 1)).toBe(true);
+    expect(ms).toBeLessThan(3000);
+  });
+});

@@ -6,6 +6,7 @@
 import { Doc, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
+import { readSpecies } from './species';
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
@@ -39,7 +40,9 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
   for (const id of ids) {
     const a = doc.atoms.get(id);
     // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
-    if (a) for (const t of anyGroupNames(a)) groups.add(t);
+    // (but not a whole label that is a known reagent or formula, LDA, TEA, NaHMDS, TBAF: its letters
+    // L, A, E and M are not R groups there, as the label reads as one species)
+    if (a && !(a.label && !a.group && readSpecies(a.label))) for (const t of anyGroupNames(a)) groups.add(t);
   }
   // (one spelling for each list: [Cl,Br], [Cl, Br] and [Br, Cl] are the same choice, named once,
   // as first met)

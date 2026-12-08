@@ -903,15 +903,20 @@ export function genericAtoms(molblock: string): string[] {
   // (the atom lines the file has, however many atoms its counts line claims)
   const atomLines = v2000Lines(lines)?.atoms;
   if (!atomLines) return [];
+  // (properties only: from after the counts line to M  END, never the three header lines, whose
+  // title may read "A  1" or "M  RGP")
+  let end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
+  if (end < 0) end = lines.length;
+  const body = lines.slice(4, end);
   const rgp = new Map<number, number>();
-  for (const l of lines) {
+  for (const l of body) {
     if (!l.startsWith('M  RGP')) continue;
     const f = l.slice(6).trim().split(/\s+/).map(Number);
     for (let k = 1; k + 1 < f.length; k += 2) rgp.set(f[k], f[k + 1]);
   }
   // (an atom's alias, the line after "A  n": a "*" written for an element list is named by it, [Cl, Br])
   const alias = new Map<number, string>();
-  lines.forEach((l, k) => { const m = /^A\s+(\d+)\s*$/.exec(l); if (m && lines[k + 1] !== undefined) alias.set(Number(m[1]), lines[k + 1].trim()); });
+  body.forEach((l, k) => { const m = /^A\s+(\d+)\s*$/.exec(l); if (m && body[k + 1] !== undefined) alias.set(Number(m[1]), body[k + 1].trim()); });
   const out = new Set<string>();
   // (a list named once however it is spaced or ordered, [Cl,Br] and [Br, Cl], as genericNamesOf names it)
   const listSeen = new Set<string>();

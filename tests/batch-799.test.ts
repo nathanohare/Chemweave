@@ -285,3 +285,63 @@ describe('#799 Clean Up Structure keeps a biaryl\'s axis (#911)', () => {
     }
   });
 });
+
+describe('#799 outside-review fixes (GPT 6.2 Astra High, GPT 6.2 Sol High, Gemini 4 Hydrogen High)', () => {
+  it('names no R group in a whole label that is a known reagent: LDA, TEA, NaHMDS, TBAF', () => {
+    // (lithium diisopropylamide, triethylamine, sodium bis(trimethylsilyl)amide and
+    // tetrabutylammonium fluoride: their letters L, A, E and M are not generic atoms there)
+    for (const label of ['LDA', 'TEA', 'NaHMDS', 'TBAF']) {
+      const d = new Doc();
+      d.bulk(() => { d.updateAtom(d.addAtom(0, 0).id, { label }); });
+      expect(genericNamesOf(d, d.atoms.keys()), label).toEqual([]);
+    }
+    // (an R group written in a label is still one: OR1)
+    expect(genericNamesOf(benzeneWith('OR1'), benzeneWith('OR1').atoms.keys())).toEqual(['R1']);
+  });
+  it('the command line gives a generic structure\'s charge, and no SMILES when a numbered group is left undrawn', async () => {
+    const { structures } = await import('../src/cli/ops');
+    const { bracketsAround } = await import('../src/objects');
+    const { REPEAT_ATOM_CAP } = await import('../src/chem/polymer');
+    // R-N+(CH3)3, a tetraalkylammonium ion with an R group: charge +1
+    const q = new Doc();
+    q.bulk(() => {
+      const n = q.addAtom(0, 0);
+      q.updateAtom(n.id, { z: 7, charge: 1 });
+      for (const [x, y] of [[L, 0], [0, L], [0, -L]]) q.addBond(n.id, q.addAtom(x, y).id);
+      const r = q.addAtom(-L, 0);
+      q.updateAtom(r.id, { label: 'R' });
+      q.addBond(n.id, r.id);
+    });
+    const [s] = await structures(q);
+    expect(s.formula).toBe('');
+    expect(s.charge).toBe(1);
+    // R–CH2–[CH2–CH2]big–CH3: the numbered group too big to draw out, so the SMILES would be of one unit
+    const p = new Doc();
+    p.edit('d', () => {
+      const a = [0, 1, 2, 3].map((i) => p.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+      for (let i = 0; i < 3; i++) p.addBond(a[i].id, a[i + 1].id, 1);
+      p.updateAtom(a[0].id, { label: 'R' });
+      const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
+      p.addShape(l);
+      p.addShape({ ...r, repeat: String(REPEAT_ATOM_CAP) });
+    });
+    const [g] = await structures(p);
+    expect(g.formula).toBe('');
+    expect(g.smiles).toBeNull();
+  });
+  it('SI checks read an atom alias only after the counts line, never a title that reads "A  1"', () => {
+    // a * atom with no alias in a molfile whose title line is "A  1": the next header line is no alias
+    const mb = ['A  1', '  Example Program', '', '  1  0  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 *   0  0  0  0  0  0  0  0  0  0  0  0', 'M  END'].join('\n');
+    expect(genericAtoms(mb)).toEqual(['R']);
+  });
+  it('reads a very long label in linear time', async () => {
+    const { tokenize } = await import('../src/chem/labels');
+    const label = 'CH2'.repeat(30000);
+    const t0 = performance.now();
+    const toks = tokenize(label);
+    expect(toks.length).toBe(60000);
+    // (a rescan of the tokens so far for each one took many seconds here)
+    expect(performance.now() - t0).toBeLessThan(1500);
+  });
+});

@@ -275,3 +275,23 @@ describe('the key view of an animated structure stays with its own drawing', () 
     expect(b).toContain('if (same.left()) return null;');
   });
 });
+
+describe('a library entry is called generic by the drawing as it was taken (outside review of PR #1080)', () => {
+  it('reads R groups before waiting for the weights, not from whatever the document shows after', async () => {
+    const src = body('structuresFor', 'async function structuresFor(');
+    const bonds = new Map<number, { id: number; a1: number; a2: number }>([[1, { id: 1, a1: 1, a2: 2 }]]);
+    // the drawing has an R group when taken; while the weights come back it is changed to have none
+    const d = { bonds, hasR: true };
+    const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ formula: string; mw: number }[]>>(src, 'structuresFor', {
+      weighMolfiles: async (mbs: string[]) => { d.hasR = false; return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
+      extractDrawing: () => ({ contents: () => ({}) }),
+      withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
+      saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
+      flagOwners: () => new Map(),
+      genericNamesOf: (doc: { hasR: boolean }) => (doc.hasR ? ['R'] : []),
+    });
+    const [got] = await structuresFor(d, [{ atoms: [1, 2] }]);
+    expect(got.formula).toBe('');
+    expect(got.mw).toBe(0);
+  });
+});

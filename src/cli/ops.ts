@@ -709,8 +709,10 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     if (names.length || r0.partial || ex.generic.length || (r0.smiles ?? '').includes('*')) {
       const lists = names.some((g) => isElementList(g)), every = names.every((g) => isElementList(g));
       const what = names.length ? `${names.join(', ')} could be ${lists && every ? 'more than one element' : 'anything'}` : 'Part of this structure is undefined';
-      // (its SMILES, with * for each such atom, is still given: only the numbers would be wrong)
-      out.push({ smiles: ex.unknownLabels.length ? null : r0.smiles || null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, note: `${what}, so this structure has no formula or masses. Expand it in the app (Chemistry ▸ Polymers and R-Groups) to weigh each compound.` });
+      // (its SMILES, with * for each such atom, is still given: only the numbers would be wrong; but
+      // not when a numbered group is left undrawn, whose SMILES would be of one unit, as below)
+      // (and its charge, which the SMILES shows, R-N+(CH3)3: the generic atoms carry none)
+      out.push({ smiles: ex.unknownLabels.length || left.length ? null : r0.smiles || null, formula: '', mw: 0, exactMass: 0, charge: r0.charge ?? 0, inchi: null, inchiKey: null, ...base, note: `${what}, so this structure has no formula or masses. Expand it in the app (Chemistry ▸ Polymers and R-Groups) to weigh each compound.` });
       continue;
     }
     if (left.length) {
