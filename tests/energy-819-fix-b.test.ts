@@ -8,6 +8,8 @@ vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 import { Doc, type Contents } from '../src/model';
 import { newDiagram } from '../src/design/diagrams';
 import { askDiagram } from '../src/ui/diagram-dialog';
+import { askEnergy, energyNumber, splitPasteLine } from '../src/ui/energy-dialog';
+import type { EnergyData } from '../src/design/energy';
 
 beforeAll(() => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
@@ -16,6 +18,7 @@ beforeAll(() => {
   dlg.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
   dlg.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
   window.requestAnimationFrame = () => 0;
+  HTMLCanvasElement.prototype.getContext = (() => new Proxy<Record<string, unknown>>({}, { get: (t, k: string) => (k in t ? t[k] : () => ({ width: 0 })), set: (t, k: string, v) => { t[k] = v; return true; } })) as never;
 });
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -72,5 +75,78 @@ describe('a structure pasted for a Diagram item while the items change', () => {
     const r = await pasteWhile('Reactant\nProduct', 1, (d) => add(d));
     expect(r.has).toEqual([false, true, false]);
     expect(r.saved).toEqual(['2']);
+  });
+});
+
+describe('energy text typed or pasted in the Energy Diagram window', () => {
+  it('(sibling) commas that are not thousands in threes make no number', () => {
+    for (const t of ['1,5,3', '12,34,5', '1,5,3.2', '1.23.4,5']) expect(energyNumber(t)).toBeNull();
+    expect(energyNumber('1,234,567')).toBe(1234567);
+    expect(energyNumber('1,234.5')).toBe(1234.5);
+    expect(energyNumber('1.234,5')).toBe(1234.5);
+  });
+  it('a unit the window offers, and a footnote mark, may follow the number', () => {
+    expect(energyNumber('12.5 kcal/mol')).toBe(12.5);
+    expect(energyNumber('−3.1 kJ mol−1')).toBe(-3.1);
+    expect(energyNumber('52 kJ mol⁻¹')).toBe(52);
+    expect(energyNumber('0.42 eV')).toBe(0.42);
+    expect(energyNumber('12.5*')).toBe(12.5);
+    expect(energyNumber('3.2 ‡')).toBe(3.2);
+    expect(energyNumber('12.5 kcal/mol†')).toBe(12.5);
+  });
+  it('a unit other than the diagram\'s, or with no number, is no number; other extra text still is none', () => {
+    expect(energyNumber('12.5 kJ/mol', 'kcal/mol')).toBeNull();
+    expect(energyNumber('12.5 kcal/mol', 'kcal/mol')).toBe(12.5);
+    for (const t of ['kcal/mol', '*', '12abc', '1.2.3', '12.5 kcal', '12.5 abc*']) expect(energyNumber(t)).toBeNull();
+  });
+  it('a pasted line of a name and an energy with its unit is two cells', () => {
+    expect(splitPasteLine('TS1, 12.5 kcal/mol')).toEqual(['TS1', '12.5 kcal/mol']);
+  });
+});
+
+describe('a structure pasted for a species that is gone by then', () => {
+  const tick2 = async () => { for (let i = 0; i < 5; i++) await tick(); };
+  const open = () => [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].pop()!;
+  const three = (): EnergyData => ({
+    quantity: 'ΔG', unit: 'kcal/mol', style: 'levels', values: true, digits: 1, axis: true, barrier: false, w: 300, h: 180,
+    paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 10, geom: [{ el: 'O', x: 0, y: 0, z: 0 }] }, { label: 'P', g: -5 }] }],
+  });
+  const drawn = { atoms: [{ id: 1 }], bonds: [] } as never;
+  const run = async (between: (d: HTMLDialogElement) => Promise<void> | void) => {
+    let answer: (v: unknown) => void = () => {};
+    const structure = { edit: async () => null, paste: () => new Promise((r) => { answer = r; }), fromText: async () => ({ error: 'none' }), thumb: () => {} };
+    const got = askEnergy(three(), { w: 300, h: 180 }, undefined, undefined, structure as never);
+    await tick();
+    const d = open();
+    d.querySelector<HTMLButtonElement>('[aria-label="Structure for TS"]')!.click();
+    [...document.querySelectorAll<HTMLElement>('.popup-menu [role=menuitem]')].find((i) => i.textContent === 'Paste Structure')!.click();
+    await tick();
+    await between(d);
+    answer(drawn);
+    await tick();
+    const note = d.querySelector('.energy-import-note')!.textContent ?? '';
+    submit(d);
+    return { pts: (await got)!.paths[0].points, note };
+  };
+  it('says the structure was not added when the species was removed', async () => {
+    const { pts, note } = await run((d) => {
+      [...d.querySelectorAll<HTMLButtonElement>('.energy-table tbody button')].filter((b) => b.textContent === '×')[1].click();
+    });
+    expect(pts.every((p) => !p.drawn)).toBe(true);
+    expect(note).toMatch(/not added: its species was removed/);
+  });
+  it('is not put on a species read from files over it meanwhile', async () => {
+    // (made-up Gaussian log; the energy is a placeholder, not a chemistry claim)
+    const log = (scf: number) => [' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.', ' #p b3lyp/6-31g(d)',
+      ` SCF Done:  E(RB3LYP) =  ${scf.toFixed(7)}     A.U. after    9 cycles`, ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.'].join('\n');
+    const file = (name: string, text: string) => { const f = new File([text], name); Object.defineProperty(f, 'text', { value: () => Promise.resolve(text) }); return f; };
+    const { pts } = await run(async (d) => {
+      const input = d.querySelector<HTMLInputElement>('input[name=qm]')!;
+      Object.defineProperty(input, 'files', { configurable: true, value: [file('1_a.log', log(-76.5)), file('2_b.log', log(-76.49)), file('3_c.log', log(-76.48))] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await tick2();
+    });
+    expect(pts.map((p) => p.label)).not.toContain('TS');
+    expect(pts.every((p) => !p.drawn)).toBe(true);
   });
 });
