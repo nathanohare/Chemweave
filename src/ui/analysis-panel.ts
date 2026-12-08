@@ -4,7 +4,7 @@
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
-import { ionCounts, isotopePattern, elementalAnalysis, labeledIon, type IsotopePeak, type JobackResult } from '../chem/analysis';
+import { elementalAnalysis, ionCounts, isotopePattern, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
 import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
@@ -77,7 +77,6 @@ function makeIon(r: FragmentResult, adductText: string): IonInfo | null {
   const base = r.props ? new Map(Object.entries(r.props.counts)) : null;
   const counts = base ? ionCounts(base, adduct) : null;
   if (!counts) return null;
-  const formula = hillFormula(Object.fromEntries(counts));
   // the pattern from the atoms as labeled ([13C], [18O]), as the m/z already is: element counts
   // alone would start the pattern at the unlabeled mass; a label that can't be placed (no SMILES,
   // for a run of atoms too long for it or a numbered repeat group) or that the table doesn't know
@@ -86,6 +85,8 @@ function makeIon(r: FragmentResult, adductText: string): IonInfo | null {
   const lab = labeledIon(base!, adduct, r.smiles, r.labeled);
   if (!lab || lab.loss === null) return null;
   const ionLabeled = lab.counts;
+  // (with its labels, ¹³C apart from C, when they can be placed)
+  const formula = ionLabeled ? labeledHill(ionLabeled) : hillFormula(Object.fromEntries(counts));
   // m/z from the same masses the rest of the panel uses, less what a loss takes from labeled atoms
   // beyond the unlabeled masses it is worked out with (C[18OH] losing water loses 18O)
   // (RDKit's exact mass of a charged structure already has its electrons added or taken away)
@@ -93,10 +94,35 @@ function makeIon(r: FragmentResult, adductText: string): IonInfo | null {
   return { adduct, formula, mz, pattern: ionLabeled ? isotopePattern(ionLabeled, adduct.z) : null };
 }
 
-/** Elemental analysis numbers for a structure, Hill order. */
-export function analysisPercents(r: FragmentResult): { el: string; pct: number }[] | null {
+/**
+ * A structure's element counts with its isotope labels placed ([13C] or [14C] apart from C), from its
+ * SMILES, for the elemental analysis; null when it has labels that can't be placed (no SMILES, or a
+ * mass number with no known nuclide mass).
+ */
+function labeledBase(r: FragmentResult): Map<string, number> | null {
+  if (!r.props) return null;
+  const base = new Map(Object.entries(r.props.counts));
+  return r.smiles ? labeledCounts(base, r.smiles, (l) => nuclideMass(l) !== undefined) : r.labeled ? null : base;
+}
+
+/**
+ * Elemental analysis numbers for a structure, Hill order, with labeled atoms at their nuclide's
+ * mass (a ¹³C as 13.00335 u, not carbon's 12.011; D as 2.01410 u, counted as H) and the formula
+ * they are for (C¹³CH₄O₂). When its labels can't be placed (no SMILES, or a mass number with no
+ * known nuclide) the labeled atoms are weighed as their element, as the formula is written.
+ */
+function analysisOf(r: FragmentResult): { ea: { el: string; pct: number }[]; formula: string } | null {
   if (!r.props || hasWildcard(r)) return null;
-  return elementalAnalysis(new Map(Object.entries(r.props.counts)), r.props.weights);
+  const placed = labeledBase(r);
+  const ea = placed ? labeledElementalAnalysis(placed, r.props.weights) : null;
+  if (ea) return { ea, formula: labeledHill(placed!) };
+  const plain = elementalAnalysis(new Map(Object.entries(r.props.counts)), r.props.weights);
+  return plain ? { ea: plain, formula: withoutCharge(r.formula, r.charge) } : null;
+}
+
+/** Elemental analysis numbers for a structure, Hill order (analysisOf). */
+export function analysisPercents(r: FragmentResult): { el: string; pct: number }[] | null {
+  return analysisOf(r)?.ea ?? null;
 }
 
 /** Elements an elemental analysis reports: C, H and N, and S or a halogen when present. */
@@ -588,11 +614,11 @@ export function analysisRuns(kind: 'formula' | 'hrms' | 'ea', r: FragmentResult,
       { text: ' Calcd for ' }, f(ion.formula), { text: ` ${ion.mz.toFixed(4)}; Found ${ion.mz.toFixed(4).replace(/\d/g, '0')}.` },
     ];
   }
-  const ea = analysisPercents(r);
-  if (!ea) return null;
-  const rep = reported(ea);
+  const an = analysisOf(r);
+  if (!an) return null;
+  const rep = reported(an.ea);
   return [
-    { text: 'Anal. Calcd for ' }, f(withoutCharge(r.formula, r.charge)), { text: `: ${rep.map((x) => `${x.el}, ${x.pct.toFixed(2)}`).join('; ')}. Found: ${rep.map((x) => `${x.el}, 00.00`).join('; ')}.` },
+    { text: 'Anal. Calcd for ' }, f(an.formula), { text: `: ${rep.map((x) => `${x.el}, ${x.pct.toFixed(2)}`).join('; ')}. Found: ${rep.map((x) => `${x.el}, 00.00`).join('; ')}.` },
   ];
 }
 

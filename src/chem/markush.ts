@@ -10,7 +10,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
-import { makePin, shapeAxis } from './pins';
+import { makePin, pointShape, repinned, shapeAxis } from './pins';
 
 /** A variable part of a generic structure, and what it can be. */
 export type GenericSite =
@@ -430,6 +430,7 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
     const ids = maps[k];
     for (const s of stuck) {
       const { id: _id, ...rest } = structuredClone(s);
+      let moved: { x: number; y: number; turn: number } | null = null;
       if (rest.pin) {
         const ref = rest.pin.ref.map((a) => ids.get(a));
         // a lone pair or charge whose atom is in the copy keeps its place against it, even when the atoms that gave it a direction aren't there
@@ -437,7 +438,35 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
         const was = { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy };
         // (when only the atoms that turned it are missing, it is stuck again to its atom in the
         // copy, at the same place, so it still follows that atom)
-        rest.pin = ref.every((a) => a !== undefined) ? { ...rest.pin, ref: ref as number[], was } : makePin(doc, 'atom', [ref[0]], was, shapeAxis(s)) ?? undefined;
+        if (ref.every((a) => a !== undefined)) rest.pin = { ...rest.pin, ref: ref as number[], was };
+        else {
+          // (and it keeps its place against the atom as the group was moved and turned onto its ring atom: the bond
+          // the atom had to the point that is gone points the way the bond it has now does)
+          const [from, now] = [doc.atoms.get(rest.pin.ref[0]), doc.atoms.get(ref[0])];
+          if (from && now) {
+            // (the turn is read off one bond in both: a neighbour that has a copy bonded to the atom's
+            // copy (the N–CH3 of an N-methyl group), else the bond to the point that is gone, which
+            // is the bond to the ring atom in the copy: the one neighbour that is no copy of another)
+            const srcNbs = doc.neighbors(from.id).sort((p, q) => p.id - q.id);
+            let pair: [{ x: number; y: number }, { x: number; y: number }] | null = null;
+            for (const o of srcNbs) {
+              const c = ids.get(o.id), cc = c === undefined ? undefined : doc.atoms.get(c);
+              if (cc && doc.bondBetween(now.id, cc.id)) { pair = [o, cc]; break; }
+            }
+            if (!pair) {
+              const images = new Set(srcNbs.map((o) => ids.get(o.id)));
+              const old = doc.atoms.get(rest.pin.ref[1]), nb = doc.neighbors(now.id).filter((a) => !images.has(a.id)).sort((p, q) => p.id - q.id)[0];
+              if (old && nb) pair = [old, nb];
+            }
+            const turn = pair ? Math.atan2(pair[1].y - now.y, pair[1].x - now.x) - Math.atan2(pair[0].y - from.y, pair[0].x - from.x) : 0;
+            const off = rot(s.x1 / 2 + s.x2 / 2 - from.x, s.y1 / 2 + s.y2 / 2 - from.y, turn);
+            const at = { x: now.x + off.x, y: now.y + off.y }, ax = shapeAxis(s);
+            const c = { x: (s.x1 + s.x2) / 2 + dx, y: (s.y1 + s.y2) / 2 + dy };
+            // (the shape itself is moved below, from where its box is now)
+            moved = { x: at.x - c.x, y: at.y - c.y, turn };
+            rest.pin = makePin(doc, 'atom', [ref[0]], at, ax ? rot(ax.x, ax.y, turn) : null) ?? undefined;
+          } else rest.pin = undefined;
+        }
       } else if (rest.ring) {
         const ring = rest.ring.map((a) => ids.get(a));
         if (ring.some((a) => a === undefined)) continue;
@@ -446,7 +475,11 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
       }
       // (the copy's group is its own: not the source's)
       for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'stack'] as const) delete (rest as Record<string, unknown>)[f];
-      doc.addShape({ ...rest, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      const m = moved ?? { x: 0, y: 0, turn: 0 };
+      const copy = doc.addShape({ ...rest, x1: s.x1 + dx + m.x, y1: s.y1 + dy + m.y, x2: s.x2 + dx + m.x, y2: s.y2 + dy + m.y });
+      if (moved && moved.turn) { const ax = shapeAxis(s); if (ax) doc.updateShape(copy.id, pointShape(copy, rot(ax.x, ax.y, moved.turn))); }
+      // (stuck to atoms the variant moved, as a group turned onto another ring atom: it goes where they are)
+      if (copy.pin) doc.updateShape(copy.id, repinned(doc, copy));
     }
     if (flag && flag.symbol) addChiralFlag(doc, atoms, flag.symbol as ChiralFlag, flagWidth);
   });
