@@ -388,6 +388,32 @@ describe('A hand-damaged tag on a table', () => {
     const back = applyTableTag(t, tag, { lines: 'acs', head: 1 });
     expect(back.rows).toHaveLength(2);
   });
+
+  /** The table a 2 by 2 table becomes with this tag (its other fields sound). */
+  const applied = (fields: Record<string, unknown>) => applyTableTag({ ...emptyTable(2, 2, 10) }, parseTableTag(JSON.stringify({ v: 1, head: 1, lines: 'acs', ...fields }).replace('"HUGE"', '1e999')), { lines: 'acs', head: 1 });
+
+  it('never takes a row or column named by text such as "constructor"', () => {
+    expect(() => applied({ cellAlign: [['constructor', 'length', 'left']] })).not.toThrow();
+    expect(applied({ cellAlign: [['constructor', 'length', 'left']] }).rows.flat().every((c) => !c.align)).toBe(true);
+  });
+
+  it('leaves out sizes that are not finite or are absurd', () => {
+    // (1e999 is read by JSON.parse as Infinity)
+    const t = applied({ figs: [[0, 0, 'HUGE', 10]], size: 1e300 });
+    expect(t.rows.flat().every((c) => !c.fig || (Number.isFinite(c.fig.w) && Number.isFinite(c.fig.h)))).toBe(true);
+    expect(t.size).not.toBe(1e300);
+  });
+
+  it('takes only whole numbers of 2 or more as spans, and only alignments as text', () => {
+    expect(applied({ spans: [[0, 0, '2']] }).rows[0][0].span).not.toBe('2');
+    expect(applied({ spans: [[0, 0, 1.5]] }).rows[0][0].span).not.toBe(1.5);
+    expect(applied({ rowSpans: [[0, 0, 1.5]] }).rows[0][0].rowSpan).not.toBe(1.5);
+    expect(applied({ align: [5, {}] }).align).not.toEqual([5, {}]);
+  });
+
+  it('takes a negative number of heading rows as none', () => {
+    expect(parseTableTag(JSON.stringify({ v: 1, head: -3, lines: 'acs' }))?.head).toBe(0);
+  });
 });
 
 describe('Huge or non-finite ids in a CDXML file', () => {

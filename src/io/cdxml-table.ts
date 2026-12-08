@@ -226,13 +226,45 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
   return out;
 }
 
-/** The lists of a tag with only their entries that are lists, and a field that isn't a list left out (a hand-damaged tag, whose entries would stop the table being read). */
+/** The most rows, columns or cells joined a tag may name (far more than any table has). */
+const MAX_INDEX = 100_000;
+/** A whole number from `lo` to MAX_INDEX, as a tag's row, column or span must be. */
+const whole = (v: unknown, lo: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= MAX_INDEX;
+/** A finite number above 0 and at most `hi`, as a size, a width or a height must be. */
+const size = (v: unknown, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= hi;
+const JUSTIFY: readonly string[] = ['left', 'center', 'right', 'justify'];
+const LOOK_KEYS: readonly (keyof NonNullable<TableData['look']>)[] = ['header', 'total', 'bandRows', 'firstCol', 'lastCol', 'bandCols'];
+
+/**
+ * A tag as it can be applied: each field of the type it must be, the lists with only their sound
+ * entries (rows and columns whole numbers, never a name such as "constructor"; spans whole numbers
+ * of 2 or more; sizes finite and bounded; alignments and colors text), and a field that is none of
+ * these left out (a hand-damaged tag, whose entries would stop the table being read or drawn).
+ */
 function soundTag(v: TableTag): TableTag {
-  const out: TableTag = { ...v };
-  for (const k of ['spans', 'cellAlign', 'figs', 'rowSpans', 'fills'] as const) {
-    if (v[k] === undefined) continue;
-    if (Array.isArray(v[k])) (out as unknown as Record<string, unknown>)[k] = (v[k] as unknown[]).filter((e) => Array.isArray(e) && e.length >= 3);
-    else delete out[k];
+  const o = v as unknown as Record<string, unknown>;
+  const out: TableTag = { v: 1, head: whole(o.head, 0) ? o.head : 0, lines: v.lines };
+  const list = (k: string, ok: (e: unknown[]) => boolean) => (Array.isArray(o[k]) ? (o[k] as unknown[]).filter((e): e is unknown[] => Array.isArray(e) && ok(e)) : undefined);
+  const at = (e: unknown[]) => whole(e[0], 0) && whole(e[1], 0);
+  const spans = list('spans', (e) => at(e) && whole(e[2], 2));
+  if (spans) out.spans = spans as [number, number, number][];
+  const rowSpans = list('rowSpans', (e) => at(e) && whole(e[2], 2));
+  if (rowSpans) out.rowSpans = rowSpans as [number, number, number][];
+  const cellAlign = list('cellAlign', (e) => at(e) && typeof e[2] === 'string' && JUSTIFY.includes(e[2]));
+  if (cellAlign) out.cellAlign = cellAlign as [number, number, string][];
+  const figs = list('figs', (e) => at(e) && size(e[2], 10_000) && size(e[3], 10_000));
+  if (figs) out.figs = figs as [number, number, number, number][];
+  const fills = list('fills', (e) => at(e) && typeof e[2] === 'string' && e[2].length > 0 && e[2].length <= 64);
+  if (fills) out.fills = fills as [number, number, string][];
+  if (Array.isArray(o.align) && o.align.every((a) => typeof a === 'string' && JUSTIFY.includes(a))) out.align = o.align as Justify[];
+  if (size(o.size, 1000)) out.size = o.size;
+  if (size(o.lineW, 20)) out.lineW = o.lineW;
+  if (typeof o.style === 'string' && o.style.length <= 200) out.style = o.style;
+  if (o.look && typeof o.look === 'object' && !Array.isArray(o.look)) {
+    // (only the look's own names, read with hasOwn: never a name the file chose put on an object)
+    const look: NonNullable<TableData['look']> = {};
+    for (const k of LOOK_KEYS) { const x = Object.hasOwn(o.look, k) ? (o.look as Record<string, unknown>)[k] : undefined; if (typeof x === 'boolean') look[k] = x; }
+    out.look = look;
   }
   return out;
 }
