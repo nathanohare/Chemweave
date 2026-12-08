@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 //
-// Canvas fixes (batch #820, part A): each test fails on the code before its fix. Restyling a
-// drawing with atoms drawn on top of each other, hit tests in the middle of very long bonds, OS/2
-// bitmaps' sizes, Alt+click on locked structures that ends without the button being let go.
+// Canvas fixes (batch #820, part A): each test fails on the code before its fix (the phosphinine
+// test, a guard that P is not held to the four-neighbor rule, passes on both). Restyling a drawing
+// with atoms drawn on top of each other, hit tests in the middle of very long bonds, OS/2 bitmaps'
+// sizes, Alt+click on locked structures, links under shapes, tables, labels being typed, effects
+// highlights, Map Atoms' reading of labels, curved arrows and lone pairs, bond keys, arrow bends,
+// arrow text fonts and branching arrows.
 
 import { describe, it, expect, vi } from 'vitest';
 import { Doc } from '../src/model';
