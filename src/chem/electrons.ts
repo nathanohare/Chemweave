@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { Doc, isMetalAtom, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
-import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
 import { atomLabelGraph, labelDonates } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
@@ -196,16 +196,6 @@ function metalLabelParts(label: string): { z: number; ligands: string[] } | null
   return { z, ligands };
 }
 
-/**
- * The metal a label starts with, read as isMetalLabel reads it (past "[", "L" or "Ln"): its atomic
- * number, or null when it starts with no metal (a generic M, a group).
- */
-function labelMetal(label: string): number | null {
-  const sym = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)/.exec(label.trim())?.[1];
-  const z = sym === undefined ? undefined : elementNumber(sym);
-  return z !== undefined && isMetal(z) ? z : null;
-}
-
 /** The class of a ligand written as a label, bonded to the metal by one bond of `order`. */
 function labelClass(label: string, order: number, others: number): { l: number; x: number; hapto?: number } {
   const known = LABEL_CLASS[label];
@@ -324,7 +314,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       else {
         // a label that can't be read for its ligands but starts with a metal ([Pd], Pd-X) is counted
         // from its drawn bonds, with a note saying so; one that names no metal (M, [M], MLn) is left out
-        const lead = labelMetal(a.label);
+        const lead = leadingMetal(a.label);
         if (lead === null) continue;
         z = lead;
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands.`);

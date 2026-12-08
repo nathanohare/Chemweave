@@ -89,8 +89,9 @@ const DASH = String.raw`\s*[-–—−]\s*`;
 // A shift starts outside a label or other number.
 const NON_SHIFT_PREFIX = /[\p{L}\p{N}_]/u;
 // A peak's brackets, with one level of brackets inside them (a coupling written J(C,F) = 245 Hz or
-// ¹J(C,P)), so the coupling's value isn't read as a shift of its own.
-const PAREN = String.raw`\(((?:[^()]|\([^()]*\))*)\)`;
+// ¹J(C,P)), so the coupling's value isn't read as a shift of its own. When the brackets inside don't
+// pair up, as in "(d, J(H,H = 8.5 Hz, 2H)", the peak's brackets end at the first close, as before.
+const PAREN = String.raw`\(((?:[^()]|\([^()]*\))*|[^)]*)\)`;
 
 /** Whether the number at `at` belongs to a label or another number (C1, H₁₂), so is not a shift. A δ
  *  (or δH, δC) right before it starts a shift, as in "δ7.30 (d, 2H), δ6.85 (d, 2H)". */

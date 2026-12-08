@@ -32,15 +32,9 @@ function isPnictogenOrChalcogen(z: number): boolean {
   return [7, 8, 15, 16, 33, 34, 51, 52].includes(z);
 }
 
-/** Fluorine, chlorine, bromine and iodine (the halogens that take hydrogens). */
-const HALOGEN = new Set([9, 17, 35, 53]);
-
 /**
  * Implicit hydrogen count for an atom with the given total bond order and charge,
- * following the usual rules (e.g. N+ takes 4 bonds, C+ and C− take 3, O− takes 1). A halide
- * (X−) takes none; a positive halogen gains a bond for each charge, as the isoelectronic
- * chalcogen has: a halonium ion R2X+ is divalent (IUPAC Gold Book, "halonium ions"), so MeClH+
- * keeps its H and Me2Cl+ needs none.
+ * following the usual rules (e.g. N+ takes 4 bonds, C+ and C− take 3, O− takes 1).
  */
 export function implicitHydrogens(z: number, bondOrderSum: number, charge: number, radical = 0): number {
   const vals = VALENCES[z];
@@ -49,7 +43,7 @@ export function implicitHydrogens(z: number, bondOrderSum: number, charge: numbe
   if (charge !== 0) {
     if (z === 6 || z === 14) adj = -Math.abs(charge);
     else if (z === 5) adj = -charge; // B− takes 4
-    else if (isPnictogenOrChalcogen(z) || HALOGEN.has(z)) adj = charge;
+    else if (isPnictogenOrChalcogen(z)) adj = charge;
     else adj = -Math.abs(charge);
   }
   const used = Math.ceil(bondOrderSum - 1e-6) + radical;
@@ -68,9 +62,9 @@ export function implicitHydrogens(z: number, bondOrderSum: number, charge: numbe
 export function maxValence(z: number, charge = 0): number | undefined {
   const max = MAX_VALENCE[z];
   if (max === undefined) return undefined;
-  // a positive halogen makes the bonds of the element before it, with as many electrons: a
-  // halonium R2X+ is divalent (IUPAC Gold Book, "halonium ions"), F+ as O, Cl+ as S (up to six)
-  if (HALOGEN.has(z) && charge > 0 && MAX_VALENCE[z - charge] !== undefined) return MAX_VALENCE[z - charge];
+  // a fluoronium ion R2F+ has two bonds to its F (IUPAC Gold Book, "halonium ions"); the heavier
+  // halogens' cations already have room for two under the rule below
+  if (z === 9 && charge === 1) return 2;
   let adj = 0;
   if (charge !== 0) {
     if (z === 6 || z === 14) adj = -Math.abs(charge);
@@ -174,6 +168,13 @@ export function isMetal(z: number): boolean {
 export const GROUP_LIKE: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np', 'Am', 'Cm', 'Pm', 'Es', 'No', 'Bk', 'Ts']);
 
 /**
+ * The element symbol a label starts with, past "[", "L" or "Ln" (Lₙ, L_n, L₂): letters that run on
+ * past a symbol make a word, not that element (Ala, Alloc are not aluminum). Shared by every reader
+ * of a metal label (isMetalLabel, leadingMetal and through it the electron count).
+ */
+const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/;
+
+/**
  * Does label text stand for a metal (with or without its ligands): Pd, PdCl2, Pd(PPh3)4, LnPd,
  * [M], M, MLn? The first element written decides, after any L or Ln before it (Lₙ, L_n and L₂ too); letters that run
  * on past a symbol make a word, not that element (Ala, Alloc are not aluminum).
@@ -181,7 +182,7 @@ export const GROUP_LIKE: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np', 'Am', 
 export function isMetalLabel(label: string): boolean {
   const t = label.trim();
   if (startsAsGroup(t)) return false;
-  const m = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/.exec(t);
+  const m = LEADING_SYMBOL.exec(t);
   const sym = m?.[1];
   if (!sym) return false;
   // a generic metal M, MLn, [M]; not the M of a group written on (MOMO, MEM)
@@ -204,7 +205,7 @@ export function startsAsGroup(label: string): boolean {
 export function leadingMetal(label: string): number | null {
   const t = label.trim();
   if (startsAsGroup(t)) return null;
-  const sym = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/.exec(t)?.[1];
+  const sym = LEADING_SYMBOL.exec(t)?.[1];
   if (!sym || GROUP_LIKE.has(sym)) return null;
   const z = elementNumber(sym);
   return z !== undefined && isMetal(z) ? z : null;

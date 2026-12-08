@@ -185,7 +185,7 @@ function segDist(p: { x: number; y: number }, a: { x: number; y: number }, b: { 
   return { d: Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy), t };
 }
 
-/** The most atoms of a structure looked at again after an edit (nearest the edit first). */
+/** The most atoms of a structure looked at again after an edit beyond those one bond from it (nearest the edit first). */
 const FRAGMENT_LIMIT = 250;
 
 /** All warnings in a drawing, kept up to date as it changes. */
@@ -252,18 +252,29 @@ export class StructureChecks {
       }
     }
     // What a warning depends on can be bonds away (a ring that was opened, an onium next door that
-    // is no longer saturated, a metal a carbonyl hangs on), so the structure the edit is in is looked
-    // at again, nearest atoms first and up to FRAGMENT_LIMIT of them, so a drag in a huge drawing stays quick.
+    // is no longer saturated, a metal a carbonyl hangs on, a Cp ring's metal through its multicenter
+    // point), so the structure the edit is in is looked at again, nearest atoms first: every atom one
+    // bond away, however many were edited, then on up to FRAGMENT_LIMIT more, so a drag in a huge
+    // drawing stays quick.
+    const linked = (id: number): number[] => {
+      const out = doc.neighbors(id).map((n) => n.id);
+      // (a multicenter point and the atoms it stands for are joined too, both ways)
+      for (const c of doc.centresOf.get(id) ?? []) out.push(c);
+      for (const m of doc.atoms.get(id)?.multi ?? []) out.push(m);
+      return out;
+    };
     const seen = new Set<number>();
     let front: number[] = [];
     for (let k = 0; k < dirty; k++) if (doc.atoms.has(queue[k]) && !seen.has(queue[k])) { seen.add(queue[k]); front.push(queue[k]); }
-    while (front.length && seen.size < FRAGMENT_LIMIT) {
+    let budget = FRAGMENT_LIMIT;
+    for (let depth = 0; front.length && (depth === 0 || budget > 0); depth++) {
       const next: number[] = [];
-      for (const id of front) for (const n of doc.neighbors(id)) {
-        if (seen.has(n.id) || seen.size >= FRAGMENT_LIMIT) continue;
-        seen.add(n.id);
-        add(n.id);
-        next.push(n.id);
+      for (const id of front) for (const n of linked(id)) {
+        if (seen.has(n) || !doc.atoms.has(n) || (depth > 0 && budget <= 0)) continue;
+        seen.add(n);
+        add(n);
+        next.push(n);
+        if (depth > 0) budget--;
       }
       front = next;
     }

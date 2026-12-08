@@ -8,11 +8,15 @@ import type { ReadGraph } from '../src/recognise/molscribe';
 import { kekulize, parseSymbol, readBonds, readPlaced } from '../src/recognise/to-drawing';
 import { checkData, parsePeakLists, type PredictedRow } from '../src/chem/nmr/check';
 import { substituted } from '../src/chem/rgroup';
-import { implicitHydrogens, isMetalLabel, maxValence } from '../src/chem/elements';
+import { implicitHydrogens, isMetalLabel, leadingMetal, lowestValence } from '../src/chem/elements';
+import { labelGraph } from '../src/chem/labels';
+import { atomWarnings } from '../src/chem/warnings';
 import { focalAtoms, setFocal, tidyFocal } from '../src/chem/focal';
 import { buildVariant, freeHydrogens, genericSites } from '../src/chem/markush';
 import { rNumberDigits } from '../src/chem/r-numbers';
 import { nameRuns } from '../src/chem/namer';
+import { italicSpans } from '../src/si/chem-names';
+import { nameFormats } from '../src/text/chemtext';
 
 const L = 14;
 
@@ -61,6 +65,23 @@ describe('Check Data', () => {
     expect(list.peaks[0].j).toEqual([245.3]);
   });
 
+  it('a coupling written between named nuclei, J(13C,19F), is no count of carbons', () => {
+    // (fluorobenzene's C1 at 162.8 ppm, ¹J(C,F) 245 Hz, Pretsch et al., as above)
+    for (const j of ['J(13C,19F)', '¹J(¹³C,¹⁹F)']) {
+      const [list] = parsePeakLists(`13C NMR (101 MHz, CDCl3) δ 162.8 (d, ${j} = 245.3 Hz), 130.0.`);
+      expect(list.peaks.map((p) => p.value), j).toEqual([162.8, 130.0]);
+      expect(list.peaks[0].n, j).toBeUndefined();
+      expect(list.peaks[0].j, j).toEqual([245.3]);
+    }
+  });
+
+  it('a peak whose inner bracket is left open is still read, to the first close', () => {
+    // (benzene's residual CHCl3 at 7.26, Fulmer et al., Organometallics 2010, 29, 2176; text only)
+    const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.26 (d, J(H,H = 8.5 Hz, 2H), 6.85 (d, J = 8.5 Hz, 2H).');
+    expect(list.peaks.map((p) => p.value)).toEqual([7.26, 6.85]);
+    expect(list.peaks[0].n).toBe(2);
+  });
+
   it('a 1H peak with no integral, where the others have one, still takes its hydrogens', () => {
     // ethyl acetate in CDCl3: 4.12 (q, 2H), 2.05 (s, 3H), 1.26 (t, 3H) (Fulmer et al.,
     // Organometallics 2010, 29, 2176, Table 1); the singlet is listed here without its integral
@@ -96,21 +117,36 @@ describe('metal labels', () => {
   it('reads a metal after Lₙ, L_n or L₂', () => {
     for (const l of ['LₙPd', 'L_nPd', 'L₂Pd', 'LnPd']) expect(isMetalLabel(l), l).toBe(true);
   });
+
+  it('every reader of a metal label (the electron count too) leaves a word that starts like a metal alone', () => {
+    for (const l of ['Ala', 'Alloc']) {
+      expect(isMetalLabel(l), l).toBe(false);
+      expect(leadingMetal(l), l).toBeNull();
+    }
+    expect(leadingMetal('LₙPd')).toBe(46);
+  });
 });
 
 describe('halonium ions', () => {
-  it('a positive halogen is divalent, as its isoelectronic chalcogen', () => {
-    // a halonium ion R2X+ has two bonds to its halogen (IUPAC Gold Book, "halonium ions"):
-    // CH3ClH+ keeps one H on its Cl+, (CH3)2Cl+ and Ph2I+ need none
-    expect(implicitHydrogens(17, 1, 1)).toBe(1);
-    expect(implicitHydrogens(35, 1, 1)).toBe(1);
-    expect(implicitHydrogens(17, 2, 1)).toBe(0);
-    expect(implicitHydrogens(53, 2, 1)).toBe(0);
-    // a halide takes none
-    expect(implicitHydrogens(17, 0, -1)).toBe(0);
-    // R2F+ is a fluoronium ion, with two bonds to F (Gold Book, as above)
-    expect(maxValence(9, 1)).toBeGreaterThanOrEqual(2);
-    expect(maxValence(17, 1)).toBeGreaterThanOrEqual(2);
+  it('R2X+ has no valence warning and no H; a bare Br+ or I+ has no H', () => {
+    // a halonium ion R2X+ has two bonds to its halogen (IUPAC Gold Book, "halonium ions")
+    for (const z of [9, 17, 35, 53]) {
+      const doc = new Doc();
+      const x = doc.edit('build', () => {
+        const c1 = doc.addAtom(0, 0), h = doc.addAtom(L, 0, z, { charge: 1 }), c2 = doc.addAtom(2 * L, 0);
+        doc.addBond(c1.id, h.id);
+        doc.addBond(h.id, c2.id);
+        return h.id;
+      });
+      expect(atomWarnings(doc, doc.atoms.get(x)!), String(z)).toEqual([]);
+      expect(implicitHydrogens(z, doc.valenceSum(x), 1), String(z)).toBe(0);
+    }
+    // a label Br+ or I+ on its own stays a bare cation, with no hydrogens put on it
+    for (const label of ['Br+', 'I+', 'Cl+']) {
+      const head = labelGraph(label, 0)!.atoms[0];
+      expect(implicitHydrogens(head.z, 0, head.charge), label).toBe(0);
+      expect(lowestValence(head.z, head.charge), label).toBe(0);
+    }
   });
 });
 
@@ -129,10 +165,26 @@ describe('focal points', () => {
     expect(lost).toBe(1);
     expect(focalAtoms(doc, ring)).toEqual([]);
   });
+
+  it('lets go of only that ring, not a separate focal atom bonded to it', () => {
+    const doc = new Doc();
+    const { ring, out } = doc.edit('build', () => {
+      const r = Array.from({ length: 6 }, (_, i) => doc.addAtom(L * Math.cos((i * Math.PI) / 3), L * Math.sin((i * Math.PI) / 3)).id);
+      r.forEach((a, i) => doc.addBond(a, r[(i + 1) % 6]));
+      const o = doc.addAtom(-2 * L, 0).id;
+      doc.addBond(r[3], o);
+      return { ring: r, out: o };
+    });
+    doc.edit('focal', () => { setFocal(doc, ring); doc.updateAtom(out, { focal: true }); });
+    doc.beforeCommit = (before) => { tidyFocal(doc, before); };
+    doc.edit('Delete', () => doc.removeBond(doc.bondBetween(ring[0], ring[1])!.id));
+    expect(ring.some((id) => doc.atoms.get(id)!.focal)).toBe(false);
+    expect(doc.atoms.get(out)!.focal).toBe(true);
+  });
 });
 
 describe('Expand Generic Structure', () => {
-  /** Cyclohexane (all CH2) centred on the origin. */
+  /** Cyclohexane (all CH2) centered on the origin. */
   const cyclohexane = (doc: Doc) => {
     const r = Array.from({ length: 6 }, (_, i) => doc.addAtom(L * Math.cos((i * Math.PI) / 3), L * Math.sin((i * Math.PI) / 3)).id);
     r.forEach((a, i) => doc.addBond(a, r[(i + 1) % 6]));
@@ -205,6 +257,21 @@ describe('Expand Generic Structure', () => {
     expect(a.hByRule).toBeUndefined();
   });
 
+  it('a group typed for an R group drops the R label\'s letter marks and raised digits', () => {
+    const doc = new Doc();
+    const r1 = doc.edit('d', () => {
+      const c = doc.addAtom(0, 0);
+      const r1 = doc.addAtom(L, 0, 6, { label: 'R1', labelMarks: ' ^', supDigits: true });
+      doc.addBond(c.id, r1.id);
+      return r1.id;
+    });
+    const v = buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), ['OMe']);
+    const a = v.atoms.get(r1)!;
+    expect(a.label).toBe('OMe');
+    expect(a.labelMarks).toBeUndefined();
+    expect(a.supDigits).toBeUndefined();
+  });
+
   it('a pyrrole NH drawn with aromatic bonds has its H to give up', () => {
     // pyrrole, C4H5N, has one H on its N (PubChem CID 8027)
     const doc = new Doc();
@@ -231,6 +298,17 @@ describe('raised R numbers', () => {
     expect(rNumberDigits('NR2')).toEqual([]);
     expect(rNumberDigits('OR2')).toEqual([2]);
   });
+
+  it('the N of a thioamide or sulfonamide is R² too, written any of the usual ways', () => {
+    expect(rNumberDigits('CSNHR2')).toEqual([5]);
+    expect(rNumberDigits('SO2NHR2')).toEqual([6]);
+    expect(rNumberDigits('C(O)NHR2')).toEqual([7]);
+  });
+
+  it('a phosphine or amine after a metal or an O keeps its count of R groups', () => {
+    // PR3 and NR3 on a metal, and the phosphine oxide OPR3 and amine oxide ONR3, carry three R groups
+    for (const t of ['AuPR3', 'PdPR3', 'ClAuPR3', 'CuNR3', 'OPR3', 'ONR3']) expect(rNumberDigits(t), t).toEqual([]);
+  });
 });
 
 describe('names', () => {
@@ -241,5 +319,16 @@ describe('names', () => {
     expect(runs.filter((r) => r.italic).map((r) => r.text)).toEqual(['r', 'r']);
     // a locant's letter stays upright: (3aS)
     expect(nameRuns('(3aS)-x').filter((r) => r.italic).map((r) => r.text)).toEqual(['S']);
+  });
+
+  it('SI titles and typed text put r and s after a locant in italics too, not a state symbol (s)', () => {
+    // (the same name and reference as above)
+    const name = '(1r,4r)-4-methylcyclohexan-1-ol';
+    expect(italicSpans(name).map(([a, b]) => name.slice(a, b))).toEqual(['r', 'r']);
+    expect(italicSpans('NaCl(s)')).toEqual([]);
+    const typed = '(1r,4r)-';
+    const edits = nameFormats(typed, typed.length - 1, { stereo: true, numbers: false });
+    expect(edits.filter((e) => e.italic).map((e) => [e.start, e.end])).toEqual([[2, 3], [5, 6]]);
+    expect(nameFormats('(s)-', 3, { stereo: true, numbers: false }).filter((e) => e.italic)).toEqual([]);
   });
 });

@@ -62,17 +62,23 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
       // my pairs' the pairing is just those pairs, checked as on a small step)
       hint = A.nodes.size * B.nodes.size > HINT_LIMIT && !(cfg.exact && cfg.pairs) ? handPairs(A, B, cfg.pairs) : resolve(cfg, A, B).nmap;
     } catch (e) {
-      // pairs saved in Animate Reaction that no longer fit: map without them
       out.errors.push((e as Error).message);
-      if (A.nodes.size * B.nodes.size > HINT_LIMIT) {
-        // (on a big step the animation's pairing is not worked out either: the saved pairs that
-        // still fit are kept, and the rest is the matcher's to find, bounded as for any big step)
-        const fit = handPairs(A, B, cfg.pairs);
-        cfg = { pairs: [...fit] };
-        hint = fit;
-      } else {
-        cfg = {};
-        hint = resolve({}, A, B).nmap;
+      // pairs saved in Animate Reaction that no longer fit: the ones that still fit are kept (with
+      // 'Use only my pairs' still on), and the rest is the matcher's to find; on a big step the
+      // animation's pairing is not worked out either, bounded as for any big step
+      const fit = handPairs(A, B, cfg.pairs);
+      const exact = !!cfg.exact && fit.size > 0;
+      const { pairs: _p, exact: _e, ...rest } = cfg;
+      cfg = { ...rest, ...(fit.size ? { pairs: [...fit] } : {}), ...(exact ? { exact } : {}) };
+      if (A.nodes.size * B.nodes.size > HINT_LIMIT && !exact) hint = fit;
+      else {
+        try {
+          hint = resolve(cfg, A, B).nmap;
+        } catch {
+          // (still refused: only the pairs that fit, with 'Use only my pairs' as it was)
+          cfg = { ...(fit.size ? { pairs: [...fit] } : {}), ...(exact ? { exact } : {}) };
+          hint = exact ? fit : resolve(cfg, A, B).nmap;
+        }
       }
     }
     out.steps++;

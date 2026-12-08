@@ -63,7 +63,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     const d = new Doc();
     let ids: number[] = [];
     d.bulk(() => {
-      ids = t.atoms.map(([x, y, el, charge, text]) => d.addAtom(x, y, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null }).id);
+      // (with its radical, whose electron takes the place of an H)
+      ids = t.atoms.map(([x, y, el, charge, text, more]) => d.addAtom(x, y, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null, radical: more?.rad }).id);
       for (const [a, b, o, disp] of t.bonds) d.addBond(ids[a], ids[b], o, disp);
     });
     aromatic.forEach((c, i) => { if (c > 0) { order[i] = d.valenceSum(ids[i]); counted.add(i); } });
@@ -162,7 +163,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     return null;
   };
   const wedge = Math.max(1.6, 0.12 * k);
-  // a highlighted bond's lines go in a group of their own color
+  // a highlighted bond's lines go in a group of their own color (its fill is for the solid wedge: a
+  // shape left open says fill="none" itself)
   const hl = t.highlight;
   const hlBonds = new Set(hl?.bonds ?? []);
   t.bonds.forEach((bd, bi) => {
@@ -180,7 +182,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       return;
     }
     if (disp === 'hollowWedge') {
-      parts.push(`<polygon points="${f(p.x)},${f(p.y)} ${f(q.x + nx * wedge)},${f(q.y + ny * wedge)} ${f(q.x - nx * wedge)},${f(q.y - ny * wedge)}" stroke-width="1"/>`);
+      parts.push(`<polygon points="${f(p.x)},${f(p.y)} ${f(q.x + nx * wedge)},${f(q.y + ny * wedge)} ${f(q.x - nx * wedge)},${f(q.y - ny * wedge)}" fill="none" stroke-width="1"/>`);
       return;
     }
     if (disp === 'wavy' || disp === 'wavyWedge') {
@@ -191,7 +193,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
         const u = s / steps, w = (disp === 'wavyWedge' ? wedge * u : wedge * 0.5) * Math.sin(u * waves * 2 * Math.PI);
         path += `${s ? 'L' : 'M'}${f(p.x + dx * u + nx * w)} ${f(p.y + dy * u + ny * w)}`;
       }
-      parts.push(`<path d="${path}" stroke-width="1"/>`);
+      parts.push(`<path d="${path}" fill="none" stroke-width="1"/>`);
       return;
     }
     if (disp === 'bold') { line(p, q, Math.max(2.4, 0.14 * k)); return; }
@@ -236,7 +238,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       const u = -half + (2 * half * s) / 16, w = amp * Math.sin((s / 16) * 4 * Math.PI);
       path += `${s ? 'L' : 'M'}${f(p.x - uy * u + ux * w)} ${f(p.y + ux * u + uy * w)}`;
     }
-    parts.push(`<path d="${path}" stroke-width="1"/>`);
+    parts.push(`<path d="${path}" fill="none" stroke-width="1"/>`);
   }
   // hapto bonds: from the metal (clear of its label) to the middle of the ring or π-bond
   for (const [m, members, disp] of t.hapto ?? []) {

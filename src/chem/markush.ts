@@ -82,10 +82,10 @@ export function freeValence(doc: Doc, id: number): boolean {
 }
 
 /**
- * How many hydrogens an unlabelled atom has that groups could take the place of (0 for a labelled
- * atom or a multicentre point): the hydrogens the drawing gives it, worked out as the drawing does
+ * How many hydrogens an unlabeled atom has that groups could take the place of (0 for a labeled
+ * atom or a multicenter point): the hydrogens the drawing gives it, worked out as the drawing does
  * (Doc.valenceSum: a ring NH between aromatic bonds, as pyrrole's, keeps its H), less no bond to a
- * multicentre point.
+ * multicenter point.
  */
 export function freeHydrogens(doc: Doc, id: number): number {
   const a = doc.atoms.get(id);
@@ -214,8 +214,9 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     }
     const L = ownBondLength(src, ids);
     // typed as an atom label is read (Cl, Me, Ac, Ts…), as the R-Group Table reads it: Ac is acetyl, not actinium
-    // (none of the file's reading of the label it replaces: its stated-H mark, its group, its inner atoms)
-    const fresh = { fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined };
+    // (none of the file's reading of the label it replaces: its stated-H mark, its group, its inner
+    // atoms, its letter marks or raised digits)
+    const fresh = { fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined, labelMarks: undefined, supDigits: undefined };
     const relabel = (id: number, t: string) => tmp.updateAtom(id, { z: 6, isotope: 0, label: t, ...fresh });
     // how many groups go on each ring atom, and how many of them are placed so far, so that two on
     // one ring CH2 are drawn side by side, not on top of each other

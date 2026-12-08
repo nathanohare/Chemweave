@@ -7,6 +7,7 @@ import type { NamerRequest, NamerResponse } from '../worker/namer-worker';
 import type { NamerGraph } from './namer-graph';
 import type { TextRun } from '../model';
 import { guardedAt, notAfter } from '../regex-behind';
+import { descriptorLetters } from './stereo-descriptors';
 
 export class StructureNamer {
   private worker: Worker | null = null;
@@ -131,10 +132,8 @@ export function nameRuns(name: string): TextRun[] {
   const sets = /\(((?:\d+[a-z]?[′″']*)?[RSEZrs](?:,(?:\d+[a-z]?[′″']*)?[RSEZrs])*)\)/g;
   while ((m = sets.exec(name))) {
     const start = m.index + 1;
-    // the descriptor is the last letter of each locant-and-descriptor (a letter before it is part of
-    // the locant, as the a of 3aS), so a pseudoasymmetric r or s after its locant, as in (1r,4r), is
-    // italic like R and S (IUPAC 2013 Recommendations, P-91.2.1.1: CIP stereodescriptors are written in italics)
-    for (let i = 0; i < m[1].length; i++) if (/[RSEZrs]/.test(m[1][i]) && (i + 1 === m[1].length || m[1][i + 1] === ',')) mark(start + i, start + i + 1);
+    // (the last letter of each item, r and s too: descriptorLetters)
+    for (const i of descriptorLetters(m[1], true)) mark(start + i, start + i + 1);
   }
   const words = notAfter(/(cis|trans|rel|tert|sec)(?=-)/g, /[A-Za-z]/);
   while ((m = words.exec(name))) mark(m.index, m.index + m[1].length);
