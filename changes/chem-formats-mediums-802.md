@@ -20,5 +20,5 @@ Fixed: Files: a ChemDraw bond of order 2.5 changed to triple and then back to do
 Fixed: Files: editing a ChemDraw table whose cells the file lists out of row order keeps each picture in its own cell.
 Fixed: Files: a ChemDraw label that keeps its group from the file, with bonds to two of its atoms (F–CH2CH2–Cl), is saved in molfiles with each bond on the atom it meets.
 Fixed: Files: a double bond inside a label whose end holds two of the same group (CH=CMe2) is saved in molfiles as a plain double bond, not as either E or Z.
-Fixed: Files: a Chem4Word structure from a file that leaves out some atoms' hydrogen counts now drops its old formula and name when only the hydrogens of one of its atoms change.
-Fixed: Import Structures: typing more in a SMILES box while an earlier correction is still being checked keeps the newer text, and Place uses it.
+Fixed: Files: a Chem4Word structure from a file that leaves out some atoms' hydrogen counts now drops its old formula and name when only the hydrogens of an ordinary atom change (one not next to a metal, not on a dative bond and not a carbene).
+Fixed: Files: in Import Structures, what you type in a SMILES box while the picture is read or an earlier correction is checked stays in the box, and Place uses it.

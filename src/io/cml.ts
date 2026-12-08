@@ -508,12 +508,17 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0, iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || 0,
       spin: SIG_SPIN[a.getAttribute('spinMultiplicity')?.trim() ?? ''] ?? '', h: a.getAttribute('hydrogenCount')?.trim() ?? '',
       x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
+      // (a count left out, rather than one given in a form not read; and a spin or radical of any kind, a singlet's too)
+      noH: !a.hasAttribute('hydrogenCount'), marked: a.hasAttribute('spinMultiplicity') || a.hasAttribute('radical'),
     }));
     const bondArr = kids(m).find((k) => k.localName === 'bondArray');
     const bonds = bondArr ? kids(bondArr).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
       const o = cmlOrder(b);
-      return { a, b: z, order: ({ '1': 'S', '2': 'D', '3': 'T' } as Record<string, string>)[o] ?? o, stereo: all(b, 'bondStereo')[0]?.textContent?.trim() ?? '' };
+      // (a look of Chem4Word's own that isn't a wedge's or a plain line's: a dative, hydrogen, ionic or dashed bond, which the valence doesn't count as a bond)
+      const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
+      const looks = !own || own === 'solid' || own in STEREO_OUT;
+      return { a, b: z, order: ({ '1': 'S', '2': 'D', '3': 'T' } as Record<string, string>)[o] ?? o, stereo: all(b, 'bondStereo')[0]?.textContent?.trim() ?? '', looks };
     }) : [];
     const names = kids(m).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
     // (each molecule's own: two of the same chemistry keep theirs, in order)
@@ -523,19 +528,22 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     const arom = new Set(bonds.filter((b) => b.order === 'A').flatMap((b) => [b.a, b.b]));
     for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) ? sigH(a.h) : '';
     // (a count left out is the valence rule's, as CML and Chem4Word read it: worked out where the
-    // atom's bonds are plain single, double or triple ones to non-metals and it has no spin, so a
-    // change to the hydrogens of any atom is still a changed structure)
+    // atom's bonds are plain single, double or triple ones to non-metals and it has no spin or
+    // radical marked, so a change to the hydrogens of such an atom is a changed structure. Others,
+    // next to a metal, with a dative or partial bond, or a carbene's, are left unknown: only the
+    // counts the file gave are compared for them)
     const byKey = new Map(atoms.map((a) => [a.key, a]));
+    const bondsOf = new Map<string, typeof bonds>();
+    for (const b of bonds) for (const k of [b.a, b.b]) { const l = bondsOf.get(k); if (l) l.push(b); else bondsOf.set(k, [b]); }
     const ORD: Record<string, number> = { S: 1, D: 2, T: 3 };
     for (const a of atoms) {
-      if (a.h || a.spin || !hCounted(a.type, arom.has(a.key))) continue;
+      if (a.h || !a.noH || a.marked || !hCounted(a.type, arom.has(a.key))) continue;
       // (with the hydrogens drawn as atoms on it too: hydrogenCount is all of the atom's, as the writer counts)
       let sum = 0, plain = true, drawnH = 0;
-      for (const b of bonds) {
-        if (b.a !== a.key && b.b !== a.key) continue;
+      for (const b of bondsOf.get(a.key) ?? []) {
         const other = byKey.get(b.a === a.key ? b.b : b.a);
         const z = other ? elementNumber(other.type) : undefined;
-        if (!ORD[b.order] || z === undefined || isMetal(z)) { plain = false; break; }
+        if (!ORD[b.order] || !b.looks || b.a === b.b || z === undefined || isMetal(z)) { plain = false; break; }
         sum += ORD[b.order];
         if (z === 1) drawnH++;
       }
@@ -614,8 +622,10 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     const sig = names.size ? chemSig(sigAtoms(true), sigBonds()) : '';
     const loose = (): string[] | undefined => {
       const list = names.get(NO_H + chemSig(sigAtoms(false), sigBonds()));
+      if (!list) return undefined;
       // (the first whose file's own counts this molecule still has: a count changed is a changed structure)
-      const i = list ? list.findIndex((k) => holdsStated(k.stated ?? [], sigAtoms(true), sigBonds())) : -1;
+      const withH = sigAtoms(true), sb = sigBonds();
+      const i = list.findIndex((k) => holdsStated(k.stated ?? [], withH, sb));
       return i >= 0 ? list!.splice(i, 1)[0].names : undefined;
     };
     const own = (sig && names.get(sig)?.shift()?.names) || (names.size && loose()) || [];

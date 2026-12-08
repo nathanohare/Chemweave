@@ -5,7 +5,9 @@
 //   2-methylbut-2-ene CC=C(C)C, whose double bond has no E or Z (two methyls on one end).
 // - CDX SDK, Bond_Order: ChemDraw's orders include 2.5.
 // - CML's hydrogenCount (xml-cml.org schema) is the atom's total hydrogens. Ethane, C2H6: CH3 on each
-//   carbon; a singlet carbene carbon (CH3-CH:) has one H (IUPAC Gold Book, "carbenes").
+//   carbon; a singlet carbene carbon (CH3-CH:) has one H (IUPAC Gold Book, "carbenes"); methane CH4;
+//   dimethylcarbene (CH3)2C: has none on its carbene carbon; ammonia borane H3N-BH3, a dative N-B bond
+//   with three H on each end (IUPAC Gold Book, "dative bond").
 // Drawings and files are made up here in code; molfiles are read with RDKit (an independent reader).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
@@ -155,5 +157,21 @@ describe('CML: a Chem4Word file that leaves out a count on a carbon with a hydro
       + '<cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="H" x2="20" y2="0"/>'
       + '</cml:atomArray><cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule></cml:cml>';
     expect(writeCml(readCml(old)!, 'g', old)).toMatch(/methane/);
+  });
+});
+
+describe('CML: unchanged Chem4Word structures whose file leaves the counts out keep their names', () => {
+  const head = '<?xml version="1.0"?><cml:cml xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"><c4w:customXmlPartGuid>g</c4w:customXmlPartGuid>';
+  it('a singlet carbene, as Chem4Word saves one (spinMultiplicity 1, no count)', () => {
+    const old = `${head}<cml:molecule id="m1"><cml:name>dimethylcarbene</cml:name><cml:atomArray>`
+      + '<cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="C" x2="20" y2="0" spinMultiplicity="1"/><cml:atom id="a3" elementType="C" x2="40" y2="0"/>'
+      + '</cml:atomArray><cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S"/><cml:bond id="b2" atomRefs2="a2 a3" order="S"/></cml:bondArray></cml:molecule></cml:cml>';
+    expect(writeCml(readCml(old)!, 'g', old)).toMatch(/dimethylcarbene/);
+  });
+  it('a dative bond, which the valence doesn\'t count', () => {
+    const old = `${head}<cml:molecule id="m1"><cml:name>ammonia borane</cml:name><cml:atomArray>`
+      + '<cml:atom id="a1" elementType="N" x2="0" y2="0"/><cml:atom id="a2" elementType="B" x2="20" y2="0"/>'
+      + '</cml:atomArray><cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S" c4w:display="dative"/></cml:bondArray></cml:molecule></cml:cml>';
+    expect(writeCml(readCml(old)!, 'g', old)).toMatch(/ammonia borane/);
   });
 });
