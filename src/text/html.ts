@@ -7,7 +7,7 @@ import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cssFamily } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
-import { fitParas, formatNumber, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
+import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
 
 /** The attribute that carries our own copy of the text. */
 const OWN_ATTR = 'data-chem-illustrator-text';
@@ -119,13 +119,13 @@ export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSiz
   const paras = fitParas(text.paras, n);
   const infos = listInfo(paras);
   const look: RunHtmlOpts = { defaultSize, font: opts.font ?? 'Arial' };
-  const paraHtml = (runs: TextRun[]): string => runsHtml(runs, look) || '&nbsp;';
+  const lineHtml = (runs: TextRun[]): string => runsHtml(runs, look) || '&nbsp;';
   // an object in the text that goes as a block of its own (a document's table): the paragraph is
   // split round it
   const objectBlocks = (runs: TextRun[], style: string): string | null => {
     if (!opts.objectHtml || !runs.some((r) => r.obj !== undefined)) return null;
     let html = '', part: TextRun[] = [], any = false;
-    const flush = () => { if (part.some((r) => r.text)) html += `<p style="${style}">${paraHtml(part)}</p>`; part = []; };
+    const flush = () => { if (part.some((r) => r.text)) html += `<p style="${style}">${lineHtml(part)}</p>`; part = []; };
     for (const r of runs) {
       const block = r.obj !== undefined ? opts.objectHtml(r) : null;
       if (block === null) { part.push(r); continue; }
@@ -136,13 +136,20 @@ export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSiz
     flush();
     return any ? html : null;
   };
-  const blocks = splitParagraphs(text.runs);
+  const lines = splitParagraphs(text.runs);
+  // a line after a line break (Shift+Enter, `soft`) goes in the paragraph above it, after a <br>
+  // (not one beside an object written as a block of its own)
+  const isBlock = (i: number) => !!opts.objectHtml && lines[i].some((r) => r.obj !== undefined && opts.objectHtml!(r) !== null);
+  const groups = lineGroups(paras, isBlock);
   let html = '';
   // open lists, innermost last: [kind, level]
   const open: ['ul' | 'ol', number][] = [];
   const closeTo = (level: number) => { while (open.length && open[open.length - 1][1] >= level) html += `</li></${open.pop()![0]}>`; };
-  blocks.forEach((runs, i) => {
+  groups.forEach((group) => {
+    const i = group[0];
     const p = paras[i];
+    const runs = lines[i];
+    const paraHtml = (first: TextRun[]): string => [first, ...group.slice(1).map((k) => lines[k])].map(lineHtml).join('<br>');
     const align = p.align ?? opts.justify ?? 'left';
     const style = [`margin:0`, ...(align !== 'left' ? [`text-align:${align}`] : []),
       ...(p.spaceBefore ? [`margin-top:${fmt(p.spaceBefore)}pt`] : []), ...(p.spaceAfter ? [`margin-bottom:${fmt(p.spaceAfter)}pt`] : []),
@@ -287,12 +294,16 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     runs.push(r);
   };
 
-  /** A new paragraph that carries on the one above (a <br>, a line of preformatted text). */
-  const lineBreak = () => {
+  /**
+   * A new paragraph that carries on the one above (a <br>, a line of preformatted text). A <br>'s
+   * is a line break in that paragraph (Shift+Enter, `soft`), as Word reads one, so it is saved
+   * back as one and copied out again as a <br>.
+   */
+  const lineBreak = (soft = false) => {
     const prev = started ? paras[paras.length - 1] : {};
     ensurePara();
     runs.push({ text: '\n' });
-    paras.push(cleanList({ ...prev, cont: prev.list ? true : undefined }));
+    paras.push(cleanList({ ...prev, cont: prev.list ? true : undefined, soft: soft || undefined }));
     justBroke = true;
   };
 
@@ -397,7 +408,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       if (/mso-list\s*:\s*ignore/i.test(el.getAttribute('style') ?? '')) continue;
       if (tag === 'BR') {
         if (!textAfter(el)) continue;
-        lineBreak();
+        lineBreak(true);
         continue;
       }
       // a tab as Word writes it (the spaces inside it are only for programs that don't know it)

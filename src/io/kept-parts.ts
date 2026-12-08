@@ -21,7 +21,7 @@
 
 import { REL, partKey, kids, xml, type Package, type PackageReader } from './ooxml';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { CUSTOM_PROPS_FMTID } from './docx-base';
+import { CUSTOM_PROPS_FMTID, W_NS } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
 import type { KeptSettings } from './docx-settings';
 
@@ -47,6 +47,22 @@ export interface ContentControl {
   head: string;
   rest: string;
   end?: string;
+}
+
+/**
+ * A content control's tag (w:tag's w:val, ECMA-376 part 1, 17.5.2.42), read from its kept
+ * properties as XML (whatever the order or spacing of the attributes), or null.
+ */
+export function controlTag(c: ContentControl | undefined): string | null {
+  if (!c?.head.includes('tag')) return null;
+  try {
+    const doc = new DOMParser().parseFromString(`<x xmlns:w="${W_NS}">${c.head}</x>`, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) return null;
+    const tag = doc.getElementsByTagNameNS(W_NS, 'tag')[0];
+    return tag?.getAttributeNS(W_NS, 'val') ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** A custom XML part: its XML, and its properties part (the item's id, which data bindings point at, and its schemas). */
@@ -310,12 +326,16 @@ export interface KeptWriteOptions {
   ownProps?: [string, string][];
   /** Custom XML parts to write in place of the kept ones (by index), such as Chem4Word's CML redrawn here. */
   replaceXml?: Map<number, string>;
+  /** Kept custom XML parts to leave out (by index), such as the CML of a Chem4Word structure deleted here: with their properties and relationships. */
+  dropXml?: Set<number>;
 }
 
 /** Write kept parts back into a package being saved. */
 export function writeKeptParts(pkg: Package, kept: KeptParts | undefined, opts: KeptWriteOptions): void {
+  let n = opts.firstItem - 1;
   kept?.xml?.forEach((x, i) => {
-    const n = opts.firstItem + i;
+    if (opts.dropXml?.has(i)) return;
+    n++;
     const path = `customXml/item${n}.xml`;
     pkg.add(path, opts.replaceXml?.get(i) ?? x.xml);
     pkg.relate(opts.main, KEPT_REL.customXml, relativeTarget(opts.main, path));

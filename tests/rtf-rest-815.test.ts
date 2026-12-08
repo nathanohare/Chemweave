@@ -352,14 +352,14 @@ describe('RTF bibliography', () => {
 
 describe('ODT: what it leaves out, said', () => {
   it('says when a table of contents, figures, index or authorities, or a header or footer, is left out', async () => {
-    const { writeOdt, ODT_LIST_NOTE, ODT_HF_NOTE } = await import('../src/io/odt');
+    const { writeOdt, ODT_TABLES_NOTE, ODT_HF_NOTE } = await import('../src/io/odt');
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal);
     const t = doc({ runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'toc', levels: 3 } } });
     t.hf = { ...t.hf, header: ['', 'Example Lab', ''] };
     const warned: string[] = [];
     await writeOdt(t, { warn: (w) => warned.push(w) });
-    expect(warned).toContain(ODT_LIST_NOTE);
+    expect(warned).toContain(ODT_TABLES_NOTE);
     expect(warned).toContain(ODT_HF_NOTE);
     // (a document with neither: not said)
     const plainDoc = doc();
