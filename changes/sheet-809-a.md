@@ -1,0 +1,1 @@
+Fixed: Spreadsheet: an SD file opened in a sheet keeps its record titles and field names as the text they are (a title such as 00123 stays 00123, and a field named 2024 or 1/2 is not read as a number or a date), and saving back as SD writes them unchanged.

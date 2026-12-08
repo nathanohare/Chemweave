@@ -319,7 +319,9 @@ export function readSdf(
     // (a sheet ends at column XFD: items past it are left out, and said so)
     if (fields.length + (named ? 2 : 1) > MAX_COLS) { wide = fields.length + (named ? 2 : 1) - MAX_COLS; fields.length = MAX_COLS - (named ? 2 : 1); }
     const head = ['Structure', ...(named ? ['Name'] : []), ...fields];
-    head.forEach((h, c) => { s.setInput(0, c, h); });
+    // (the headers and titles are names, kept as literal text: a field named 2024 or 1/2, or a
+    // title 00123, is not read as a number, a date or a formula)
+    head.forEach((h, c) => { s.setInput(0, c, textInput(h)); });
     s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: head.length - 1 }, { bold: true, borders: { bottom: { style: 'thin' } } });
     s.setColWidth(0, 160);
     recs.forEach((rec, i) => {
@@ -337,7 +339,7 @@ export function readSdf(
       if (!contents) failed++;
       else if (more.flatFailed?.[i]) flatLost++;
       let c = 1;
-      if (named) { if (rec.title) s.setInput(r, c, rec.title); c++; }
+      if (named) { if (rec.title) s.setInput(r, c, textInput(rec.title)); c++; }
       // (each item in the next of its header's columns, in the order the record gives them)
       const left = new Map<string, string[]>();
       for (const [k, v] of rec.data) { const l = left.get(k); if (l) l.push(v); else left.set(k, [v]); }
@@ -370,6 +372,12 @@ function sdfInput(v: string): string {
   if (t.formula === undefined && t.value === v && v[0] !== "'") return v;
   if (typeof t.value === 'number' && SD_NUMBER.test(v)) return v;
   return `'${v}`;
+}
+
+/** Text as a cell's typing that keeps it as that very text (an apostrophe before it when the sheet would read it as anything else). */
+function textInput(v: string): string {
+  const t = readTyped(v);
+  return t.formula === undefined && t.value === v && v[0] !== "'" ? v : `'${v}`;
 }
 
 /** A number in an SD data item that stays a number: no leading zeros (00123 is a code), or a plain percentage. */
