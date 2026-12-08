@@ -268,6 +268,32 @@ function oneLook(block: CellBlock): { style: CellStyle | undefined } | null {
   return { style };
 }
 
+/**
+ * Whole rows copied, repeated down to `n` rows as one block: the copied lines and rows' own
+ * formatting shared, not copied, and its blocks repeated, each joined with the one above it when
+ * they meet with the same look (a block the height of the copied rows is one block all the way down).
+ */
+function rowsRepeated(block: CellBlock, n: number): CellBlock {
+  const rows = block.rows;
+  const cells = Array.from({ length: n }, (_, i) => block.cells[i % rows] ?? []);
+  const rowStyles = Array.from({ length: n }, (_, i) => block.rowStyles?.[i % rows]);
+  const blocks: NonNullable<CellBlock['blocks']> = [];
+  // (the last block laid for each copied block, to join the next repeat onto)
+  const lastOf = new Map<number, NonNullable<CellBlock['blocks']>[number]>();
+  for (let top = 0; top < n; top += rows) {
+    (block.blocks ?? []).forEach((b, k) => {
+      if (top + b.range.r1 >= n) return;
+      const r1 = top + b.range.r1, r2 = Math.min(top + b.range.r2, n - 1);
+      const prev = lastOf.get(k);
+      if (prev && prev.range.r2 + 1 === r1) { prev.range = { ...prev.range, r2 }; return; }
+      const laid = { ...b, range: { ...b.range, r1, r2 } };
+      blocks.push(laid);
+      lastOf.set(k, laid);
+    });
+  }
+  return { rows: n, cols: block.cols, cells, origin: null, rowStyles, ...(blocks.length ? { blocks } : {}) };
+}
+
 /** Give a range the formats of a copied block, repeating the block across it (call inside an undo step). */
 export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range {
   const to = cellPaintTarget(block, target);
@@ -316,12 +342,9 @@ function paintOver(sheet: Sheet, block: CellBlock, to: Range): Range {
       const one = oneRowLook(block);
       if (one && end < to.r2) sheet.setRangeStyle({ r1: end + 1, c1: 0, r2: to.r2, c2: MAX_COLS - 1 }, one.style);
     }
-    for (let r = to.r1; r <= end; r += block.rows) {
-      const n = Math.min(block.rows, end - r + 1);
-      const blocks = block.blocks?.filter((b) => b.range.r1 < n).map((b) => ({ ...b, range: { ...b.range, r2: Math.min(b.range.r2, n - 1) } }));
-      const part: CellBlock = { rows: n, cols: block.cols, cells: block.cells.slice(0, n), origin: null, rowStyles: block.rowStyles.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
-      sheet.paste({ row: r, col: 0 }, part, 'formats');
-    }
+    // (one paste of the block repeated down to there, not one for each group of its rows: each
+    // paste searched the sheet's cells and its kept blocks again)
+    if (end >= to.r1) sheet.paste({ row: to.r1, col: 0 }, rowsRepeated(block, end - to.r1 + 1), 'formats');
     return to;
   }
   // a large target (whole columns, whole rows, the whole sheet, or a great many cells): only the

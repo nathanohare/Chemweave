@@ -7,7 +7,7 @@ Fixed: Slides: comments from two people with the same name in a PowerPoint file 
 Fixed: Spreadsheet: a value typed in Excel among the results of a chemistry formula that fills more than 100,000 cells is kept when the workbook is opened again here, as it already was for smaller ones.
 Fixed: Charts: bubble charts and scatter charts with sticks on a logarithmic axis keep their points below 1 instead of cutting them off.
 Fixed: Chart Pane: a series name typed in stays when a row or column is added to the chart's data.
-Fixed: Spreadsheet: the Format Painter with whole columns picked up no longer freezes when applied to a whole row or to every column; it takes a moment and undoes in one step.
+Fixed: Spreadsheet: the Format Painter with whole columns or whole rows picked up no longer freezes when applied to a whole row, to every column or to every row, even when the cells picked up have their own borders or the columns alternate in look; it takes a moment and undoes in one step.
 Fixed: Spreadsheet: with everything selected, Create PivotTable, Create Sparklines and the Data Analysis tools offer only the cells with something in them as their range, and nothing on a blank sheet.
 Fixed: Spreadsheet: a workbook saved with two data tables or two PivotTables sharing one internal id opens with each kept apart.
 Fixed: Spreadsheet and Chart Pane: text pasted from another program is split into cells at tabs only, as Excel does, so a column copied from Excel with commas in its cells ("Run 1, repeat") stays one column. Use Text to Columns to split text at commas.
