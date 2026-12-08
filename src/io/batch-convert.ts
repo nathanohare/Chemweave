@@ -2,7 +2,7 @@
 // once (CDXML, CDX, molfile, SVG, PNG or a SMILES list), saved in a zip or a folder. Each record of
 // an SD file and each line of a SMILES file becomes a file of its own.
 
-import { flatten3D } from './molfile-3d';
+import { flatten3D, flattenEach } from './molfile-3d';
 import { Doc } from '../model';
 import type { DocStyle } from '../style';
 import { readCdxml } from './cdxml';
@@ -40,6 +40,8 @@ export interface BatchDeps {
   molToSmiles(molblock: string): Promise<string | null>;
   /** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts); left out where there is no engine. */
   flatten3D?(molblock: string): Promise<string | null>;
+  /** How far laying out an SD file's 3-D records has got (flattenProgressNote says when to show it). */
+  progress?(done: number, total: number): void;
 }
 
 /**
@@ -165,12 +167,14 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
     // (a record that can't be read is said once, as unreadable, not also as not laid out flat)
     if (d) { items.push({ name: stem, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
   } else if (ext === 'sdf' || ext === 'sd') {
-    let i = 0;
-    for (const r of splitSdf(text())) {
-      i++;
-      const f = await flat(r.molblock, deps);
+    // (the 3-D records go to the engine one at a time: how far it has got is said, as opening the file says it)
+    const records = splitSdf(text());
+    const flats = deps.flatten3D ? await flattenEach(records.map((r) => r.molblock), (mb) => flatten3D(mb, { flatten3D: deps.flatten3D! }), deps.progress)
+      : records.map((r) => ({ molblock: r.molblock, failed: false }));
+    for (const [k, r] of records.entries()) {
+      const f = flats[k];
       const d = molDoc(f.molblock, deps.style, true);
-      if (d) { items.push({ name: r.name || `${stem}_${i}`, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
+      if (d) { items.push({ name: r.name || `${stem}_${k + 1}`, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
     }
   } else if (ext === 'smi' || ext === 'smiles') {
     let i = 0;

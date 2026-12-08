@@ -5790,9 +5790,19 @@ function picturesFor(style: DocStyle): StructurePictures {
 const FILE_PICTURE_SCALE = 2;
 
 /** Says how far laying out a big SD file's 3-D records has got (flattenProgressNote). */
+let sdNote = '';
 function sdProgress(done: number, total: number): void {
   const note = flattenProgressNote(done, total);
-  if (note) flash(note, done === total ? 3000 : 20000);
+  if (!note) return;
+  flash(note, done === total ? 3000 : 20000);
+  sdNote = done === total ? '' : $('#flash').textContent ?? '';
+}
+/** Takes down a "Laying out 3-D structures: N of M…" note still showing when reading stopped
+ * early (a failure), so it doesn't stay up for its 20 s; a later message is left alone. */
+function endSdProgress(): void {
+  const el = $('#flash');
+  if (sdNote && el.textContent === sdNote) { el.classList.remove('show'); clearTimeout(flashTimer); }
+  sdNote = '';
 }
 
 const sheetFiles: SheetFileDeps = {
@@ -5923,7 +5933,9 @@ const ws: Workspace = new Workspace(doc, {
   measure: measureText,
   sheets: {
     // (progress only for a file being opened: Find in Files and other readers in the background stay quiet)
-    read: async (bytes, name) => (await import('./io/sheet-files')).readSheetFile(bytes, name, { ...sheetFiles, progress: sdProgress }),
+    read: async (bytes, name) => {
+      try { return await (await import('./io/sheet-files')).readSheetFile(bytes, name, { ...sheetFiles, progress: sdProgress }); } finally { endSdProgress(); }
+    },
     write: async (book, name) => {
       book.chem ??= sheetChem;
       return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles);
@@ -8370,7 +8382,7 @@ const compoundHost = {
     // (a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it, one at a time; the record itself is what is kept)
     // (only the records the engine could read: the others are skipped, so not laid out or counted)
-    const flat = await flattenEach(mbs, (mb) => flatten3D(mb, chem), sdProgress, (i) => !!w[i]);
+    const flat = await flattenEach(mbs, (mb) => flatten3D(mb, chem), sdProgress, (i) => !!w[i]).finally(endSdProgress);
     const drawn = flat.map((f) => f.molblock);
     const made = mbs.map((mb, i) => {
       const r = w[i];
@@ -9846,7 +9858,7 @@ async function batchConvert(): Promise<void> {
   Object.assign(batchChoices, v);
   const format = v.format as BatchFormat;
   if (format === 'smi' && !chem.ready) { flash('The chemistry engine is still loading.'); return; }
-  const deps: BatchDeps = { style: { ...doc.style }, smilesToMol: (smi) => chem.smilesToMol(smi), molToSmiles: (mb) => chem.molToSmiles(mb), flatten3D: (mb) => chem.flatten3D(mb) };
+  const deps: BatchDeps = { style: { ...doc.style }, smilesToMol: (smi) => chem.smilesToMol(smi), molToSmiles: (mb) => chem.molToSmiles(mb), flatten3D: (mb) => chem.flatten3D(mb), progress: sdProgress };
   const needsChem = files.some((f) => /\.(smi|smiles)$/i.test(f.name));
   if (needsChem && !chem.ready) { flash('The chemistry engine is still loading; try again in a moment.'); return; }
   const toFolder = desktopApp && v.to === 'folder';
@@ -9869,7 +9881,7 @@ async function batchConvert(): Promise<void> {
   flash('Converting…');
   for (const f of files) {
     let got: Awaited<ReturnType<typeof readBatchFile>>;
-    try { got = await readBatchFile(f.name, f.bytes, deps); } catch { failed++; continue; }
+    try { got = await readBatchFile(f.name, f.bytes, deps); } catch { endSdProgress(); failed++; continue; }
     failed += got.failed;
     flatFailed += got.flatFailed;
     for (const it of got.items) {
