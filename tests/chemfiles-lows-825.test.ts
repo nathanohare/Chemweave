@@ -544,9 +544,34 @@ describe('A bitmap on the Windows clipboard', () => {
 
   it('with the old core header has its three-byte palette counted', () => {
     // BITMAPCOREHEADER (12 bytes: size, width, height, planes, bit count at 10) and an RGBTRIPLE palette of 3 bytes an entry (Microsoft's bitmap storage documentation)
-    const { b, v } = view(12 + 256 * 3 + 4);
+    // (two rows of two 8-bit pixels, each row padded to 4 bytes)
+    const { b, v } = view(12 + 256 * 3 + 8);
     v.setUint32(0, 12, true); v.setUint16(4, 2, true); v.setUint16(6, 2, true); v.setUint16(8, 1, true); v.setUint16(10, 8, true);
     expect(new DataView(dibToBmp(b).buffer).getUint32(10, true)).toBe(14 + 12 + 256 * 3);
+  });
+
+  it('whose pixels are cut short is refused, so the paste takes the text instead', () => {
+    // BITMAPINFOHEADER, 4 by 4 pixels of 24 bits: each row 12 bytes (a whole number of 4-byte words), 48 bytes of pixels
+    const { b, v } = view(40 + 20);
+    v.setUint32(0, 40, true); v.setInt32(4, 4, true); v.setInt32(8, 4, true); v.setUint16(12, 1, true); v.setUint16(14, 24, true);
+    expect(() => dibToBmp(b)).toThrow(/cut short/);
+    const whole = view(40 + 48);
+    whole.b.set(b.subarray(0, 40));
+    expect(() => dibToBmp(whole.b)).not.toThrow();
+  });
+
+  it('with an OS/2 2.x header is refused for that reason', () => {
+    // an OS/2 2.x bitmap header can be 16 to 64 bytes long; one of 16 is shorter than BITMAPINFOHEADER's 40
+    const { b, v } = view(16 + 64);
+    v.setUint32(0, 16, true); v.setUint32(4, 2, true); v.setUint32(8, 2, true); v.setUint16(12, 1, true); v.setUint16(14, 24, true);
+    expect(() => dibToBmp(b)).toThrow(/OS\/2/);
+  });
+
+  it('holding a PNG (bit count 0) has no palette before its pixels', () => {
+    // biBitCount 0 with BI_PNG (5): the pixels are a PNG file and there is no color table (Microsoft's BITMAPINFOHEADER documentation)
+    const { b, v } = view(40 + 30);
+    v.setUint32(0, 40, true); v.setInt32(4, 1, true); v.setInt32(8, 1, true); v.setUint16(12, 1, true); v.setUint16(14, 0, true); v.setUint32(16, 5, true);
+    expect(new DataView(dibToBmp(b).buffer).getUint32(10, true)).toBe(14 + 40);
   });
 
   it('packed by four masks (BI_ALPHABITFIELDS) has them counted', () => {
@@ -572,6 +597,32 @@ describe('HTML Format clipboard data', () => {
 
   it('ends before the NUL padding after it', () => {
     expect(fromCfHtml(data('\0\0\0'))).toBe(html);
+  });
+
+  it('runs to the end of </html> when EndHTML counts characters, not bytes, in text that is not ASCII', () => {
+    // "é" is two bytes in UTF-8, so an EndHTML counted in characters is one byte short of the end
+    const body = '<html><body><!--StartFragment-->é<!--EndFragment--></body></html>';
+    const head = (s: number, e: number) => `Version:0.9\r\nStartHTML:${String(s).padStart(10, '0')}\r\nEndHTML:${String(e).padStart(10, '0')}\r\n`;
+    const start = head(0, 0).length;
+    expect(fromCfHtml(new TextEncoder().encode(head(start, start + body.length) + body))).toBe(body);
+  });
+
+  it('reads its offsets from the header only, not from the HTML', () => {
+    const head = `Version:0.9\r\nStartHTML:${String(35).padStart(10, '0')}\r\n`;
+    expect(head.length).toBe(35);
+    // (an EndHTML in the HTML's own text, pointing into the middle of it, is not the header's)
+    const body = `<html><body>EndHTML:${String(head.length + 14).padStart(10, '0')} written in the text</body></html>`;
+    const text = head + body;
+    expect(fromCfHtml(new TextEncoder().encode(text))).toBe(body);
+  });
+
+  it('gives the fragment when StartHTML is -1', () => {
+    // StartHTML and EndHTML may be -1 when there is no HTML context (Microsoft's HTML Clipboard Format documentation)
+    const frag = '<b>bold</b>';
+    const head = (s: number, e: number) => `Version:1.0\r\nStartHTML:-1\r\nEndHTML:-1\r\nStartFragment:${String(s).padStart(10, '0')}\r\nEndFragment:${String(e).padStart(10, '0')}\r\n`;
+    const start = head(0, 0).length + '<!--StartFragment-->'.length;
+    const text = head(start, start + frag.length) + '<!--StartFragment-->' + frag + '<!--EndFragment-->';
+    expect(fromCfHtml(new TextEncoder().encode(text))).toBe(frag);
   });
 
   it('with no markup at all is nothing, not its last character', () => {
