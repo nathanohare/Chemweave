@@ -16940,8 +16940,8 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
   const cuts = bonds.map((b) => [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined])
     .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
-  // (a line across only bonds to a ring's middle, η⁵, or a variable attachment's, which aren't broken here, draws nothing)
-  if (!cuts.length) { flash('Bonds to the middle of a ring (η⁵) and variable attachments aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
+  // (a line across only hapto bonds, to a ring's or allyl's middle, or a variable attachment's, which aren't broken here, draws nothing)
+  if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) and variable attachments aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
   const here = sameDrawing('The fragments');
   // (a hapto complex stays whole: its rings with their metal)
   const res = await chem.fragments(ex.molblock, cuts, haptoJoins(doc, ex)).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
@@ -17324,7 +17324,8 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
 async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boolean = () => false): Promise<ReturnType<typeof withRepeats> | null> {
   if (ex.names.length) r = { ...r, partial: true };
   // (counted, and checked, as the command line counts: src/cli/ops.ts `structures`)
-  return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts) => chem.fragments(mb, cuts), stale);
+  // (a hapto complex in a unit weighed whole, its rings with their metal, as Mass Fragmentation does)
+  return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts) => chem.fragments(mb, cuts, haptoJoins(doc, ex)), stale);
 }
 
 /** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */

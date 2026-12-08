@@ -13,7 +13,7 @@ import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, queryNotes, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
-import { smilesMolfile } from '../chem/molfile';
+import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
@@ -712,7 +712,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
       // from the engine would give a wrong formula: checked as the Analysis panel checks, src/chem/polymer.ts)
       const problem = leftUnitsProblem(groups, x ? x.left : groups, ids, !!r0.props);
       if (problem) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: problem }); continue; }
-      const units = await weighLeftUnits(doc, { ...ex, moved }, left, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts })).results);
+      const units = await weighLeftUnits(doc, { ...ex, moved }, left, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: haptoJoins(doc, ex) })).results);
       if (!units || units.some((u) => !u)) {
         out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });
         continue;

@@ -1,10 +1,10 @@
 // Mass fragments of hapto complexes, and Check NMR Data's peaks without an integral (coordination
-// batch 939): a ferrocene stays whole, its rings
-// with the iron, when a bond to a substituent is broken, and a line across a hapto bond separates
-// the ring from the metal stays whole (its bonds to a ring's middle aren't broken there).
+// batch 939): a ferrocene stays whole, its rings with the iron, when a bond to a substituent or a
+// ring bond is broken.
 //
-// Formulas by counting atoms: ferrocene is Fe(C5H5)2 (C10H10Fe); methylferrocene Fe(C5H5)(C5H4CH3)
-// (C11H12Fe) breaks at the ring–CH3 bond into CH3 and Fe(C5H5)(C5H4), C10H9Fe.
+// Ferrocene is Fe(C5H5)2, C10H10Fe (G. Wilkinson, M. Rosenblum, M. C. Whiting and R. B. Woodward,
+// J. Am. Chem. Soc. 1952, 74, 2125). The other formulas count its atoms: methylferrocene
+// Fe(C5H5)(C5H4CH3) breaks at the ring–CH3 bond into CH3 and Fe(C5H5)(C5H4), C10H9Fe.
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
@@ -30,7 +30,7 @@ function pieces(doc: Doc, bondIds: number[]) {
   const ex = molfile.toMolfile(doc, doc.atoms.keys());
   const index = new Map<number, number>();
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
-  const joins = (molfile as unknown as { haptoJoins?: typeof molfile.haptoJoins }).haptoJoins?.(doc, ex) ?? [];
+  const joins = molfile.haptoJoins(doc, ex);
   const cuts = bondIds.map((id) => doc.bonds.get(id)!).map((b) => [index.get(b.a1), index.get(b.a2)])
     .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
   const f = massFragments(RDKit, ex.molblock, cuts, joins);
@@ -73,5 +73,26 @@ describe('Check NMR Data, a peak listed without an integral', () => {
     expect(r.found).toBe(2);
     expect(r.findings.some((f) => /no integral/.test(f.text))).toBe(true);
     expect(r.findings.some((f) => /integrals add up to 5H; the structure has 8H/.test(f.text))).toBe(true);
+  });
+});
+
+describe('Check NMR Data, a range or multiplet listed without an integral (review guard)', () => {
+  // Inputs for the matcher only: three aromatic rows (2H, 2H, 1H) inside the range, and an
+  // ethyl group's 2H and 3H; only the counting of H is checked.
+  const rows = [
+    { shift: 7.29, spread: 0.1, n: 2, mult: 't', label: 'H3' },
+    { shift: 7.20, spread: 0.1, n: 2, mult: 'd', label: 'H2' },
+    { shift: 7.18, spread: 0.1, n: 1, mult: 't', label: 'H4' },
+    { shift: 2.65, spread: 0.1, n: 2, mult: 'q', label: 'CH2' },
+    { shift: 1.24, spread: 0.1, n: 3, mult: 't', label: 'CH3' },
+  ];
+
+  it('still takes every row it covers', async () => {
+    const { parsePeakLists, checkData } = await import('../src/chem/nmr/check');
+    const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.40–7.10 (m), 2.65 (q, J = 7.6 Hz, 2H), 1.24 (t, J = 7.6 Hz, 3H).');
+    const r = checkData(list, rows);
+    expect(r.found).toBe(5);
+    expect(r.measuredTotal).toBe(10);
+    expect(r.matched?.[0]).toBe(5);
   });
 });
