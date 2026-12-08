@@ -193,7 +193,7 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
     if (!n || n[0] !== field[0]) return cx;
     renamed.set(field, n);
   }
-  return `${plain.smiles} |${plain.extras.replace(/(^|,)(&\d+|o\d+):/g, (m, lead: string, g: string) => `${lead}${renamed.get(g) ?? g}:`)}|`;
+  return `${plain.smiles} |${plain.extras.replace(/(^|,)(&\d+|o\d+):/g, (_m, lead: string, g: string) => `${lead}${renamed.get(g) ?? g}:`)}|`;
 }
 
 /**
