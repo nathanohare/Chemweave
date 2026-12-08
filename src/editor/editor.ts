@@ -6631,6 +6631,8 @@ export class Editor {
       did = this.applyCleanUp(options[0]);
       did = this.tidyLayout() || did;
     });
+    // (the panels are told again once the step is finished: frames and pins are refitted by then)
+    if (did) this.changed();
     if (!did) {
       // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;

@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+//
+// Canvas fixes (batch #933, part A): each test fails on the code before its fix.
+
+import { describe, it, expect, beforeAll } from 'vitest';
+import { Doc } from '../src/model';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+import { Sketcher, type SketchHost } from '../src/editor/sketch';
+import { plainMeasure } from '../src/chem/reaction';
+import { arrangeSmart, makeSmart, setSlotText } from '../src/chem/smart-scheme';
+import { SmartPane, type SmartPaneHooks } from '../src/ui/smart-pane';
+import type { Selection } from '../src/editor/arrange';
+
+window.requestAnimationFrame = () => 0;
+// (no canvas in the test page: text is measured as five points a character)
+const noop = () => undefined;
+const ctx: unknown = new Proxy({}, {
+  get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+    : k === 'getTransform' ? () => new DOMMatrix()
+    : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
+    : noop),
+  set: () => true,
+});
+(HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
+(globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
+
+beforeAll(() => {
+  if (document.createElement('div').isContentEditable === undefined) {
+    Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { configurable: true, get(this: HTMLElement) { return this.contentEditable === 'true'; } });
+  }
+});
+
+function setup(doc = new Doc()) {
+  document.body.innerHTML = '';
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  const r = new Renderer(scene, overlay);
+  overlay.setPointerCapture = () => {};
+  const ed = new Editor(doc, r, host);
+  ed.setTool('select');
+  return { doc, ed, r, overlay };
+}
+
+const sel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+
+/** Three species in a line joined by two arrows, made a Smart Scheme. */
+function smartLine() {
+  const doc = new Doc();
+  const m = plainMeasure(doc);
+  const s = sel();
+  let id = 0;
+  doc.edit('make', () => {
+    const caps = ['A', 'B', 'C'].map((t, i) => doc.addCaption({ x: i * 120, y: 0, runs: [{ text: t }], justify: 'center' }));
+    for (const c of caps) s.captions.add(c.id);
+    for (let i = 0; i < 2; i++) {
+      s.arrows.add(doc.addArrow({
+        headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5,
+        tail: { x: i * 120 + 35, y: 0 }, head: { x: i * 120 + 85, y: 0 },
+        step: { reactants: ['c' + caps[i].id], products: ['c' + caps[i + 1].id], above: [], below: [], manual: true },
+      }).id);
+    }
+    id = makeSmart(doc, m, s)!;
+  });
+  return { doc, m, id };
+}
+
+function pane(doc: Doc, id: number): SmartPane {
+  const m = plainMeasure(doc);
+  const hooks = {
+    doc: () => doc, measure: () => m, selected: () => id,
+    screenRect: (r: unknown) => r, area: () => ({ x1: 0, y1: 0, x2: 1000, y2: 800 }), work: () => new DOMRect(0, 0, 1000, 800),
+    add: noop, dock: noop, slotRuns: noop, remove: noop, move: noop, picked: () => undefined, hot: noop,
+    stepRuns: noop, toStructure: noop, toText: noop, stepToStructure: noop, stepToText: noop, selectHolder: noop, arrange: noop, format: noop, ungroup: noop,
+    addLoop: noop, removeLoop: noop, addBranch: noop, removeBranch: noop, reverseStep: noop, loopMiddle: noop, stepNames: noop, cleanUpCycle: noop,
+  } as unknown as SmartPaneHooks;
+  const p = new SmartPane(hooks);
+  p.setOutlineOpen(true);
+  p.refresh();
+  return p;
+}
+
+describe('Clean Up tells the panels once the step is finished', () => {
+  it('calls the change hook after the step is committed, not only inside it', () => {
+    const { doc, ed } = setup();
+    const L = doc.style.bondLength;
+    // a crooked chain of four carbons that Clean Up straightens
+    doc.edit('Chain', () => {
+      const ids = [[0, 0], [0.9, 0.2], [1.3, 1.1], [2.4, 0.9]].map(([x, y]) => doc.addAtom(100 + x * L, 100 + y * L).id);
+      for (let i = 0; i < 3; i++) doc.addBond(ids[i], ids[i + 1], 1);
+    });
+    const during: boolean[] = [];
+    ed.onChange = () => { during.push(doc.editing); };
+    const undoBefore = doc.undoStack.length;
+    expect(ed.cleanUp()).not.toBe(false);
+    expect(doc.undoStack.length).toBe(undoBefore + 1);
+    expect(during.length).toBeGreaterThan(0);
+    // the last word the panels get comes after the frames and pins have been refitted
+    expect(during[during.length - 1]).toBe(false);
+  });
+});
+
+describe('Sketch letters that are not clear', () => {
+  it('lists B among the letters it reads', () => {
+    const doc = new Doc();
+    const said: string[] = [];
+    const h: SketchHost = { doc, label: noop, atomKey: noop, setHot: noop, done: noop, repaint: noop, say: (m) => said.push(m) };
+    const sk = new Sketcher(h);
+    // a small zig-zag scrawl that is no letter
+    (sk as unknown as { letters(s: { x: number; y: number }[][]): void }).letters([[{ x: 0, y: 0 }, { x: 3, y: 9 }, { x: 1, y: 2 }, { x: 8, y: 1 }, { x: 2, y: 7 }]]);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/\bB\b/);
+  });
+});
+
+describe('Smart pane with a tick box or number box focused', () => {
+  it('draws the rows again while a tick box keeps the focus', () => {
+    document.body.replaceChildren();
+    const { doc, m, id } = smartLine();
+    doc.edit('c', () => arrangeSmart(doc, m, id, { layout: 'cycle' }));
+    const p = pane(doc, id);
+    const row = () => document.querySelector('.sp-rich[data-key="s0"]')?.textContent;
+    expect(row()).toBe('A');
+    const box = document.querySelector<HTMLInputElement>('.smart-pane input[type=checkbox]')!;
+    expect(box).not.toBeNull();
+    box.focus();
+    expect(document.activeElement).toBe(box);
+    doc.edit('t', () => setSlotText(doc, m, id, 0, 'Renamed'));
+    p.refresh();
+    expect(row()).toBe('Renamed');
+  });
+
+  it('draws the rows again once a number box it left alone loses the focus', async () => {
+    document.body.replaceChildren();
+    const { doc, m, id } = smartLine();
+    doc.edit('c', () => arrangeSmart(doc, m, id, { layout: 'rows' }));
+    const p = pane(doc, id);
+    const row = () => document.querySelector('.sp-rich[data-key="s0"]')?.textContent;
+    const num = document.querySelector<HTMLInputElement>('.smart-pane input[type=number]')!;
+    num.focus();
+    expect(document.activeElement).toBe(num);
+    doc.edit('t', () => setSlotText(doc, m, id, 0, 'Renamed'));
+    p.refresh();
+    // (left alone while it is typed in)
+    expect(row()).toBe('A');
+    num.blur();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(row()).toBe('Renamed');
+  });
+});

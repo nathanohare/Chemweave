@@ -154,6 +154,10 @@ const HEXAGON = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="tr
 const GEAR_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M3.5 12.5l1.3-1.3M11.2 4.8l1.3-1.3" stroke-linecap="round"/><circle cx="8" cy="8" r="4.6"/></svg>';
 const TIDY_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M8 1.8l1.4 3.4L12.8 6.6 9.4 8 8 11.4 6.6 8 3.2 6.6 6.6 5.2Z" stroke-linejoin="round"/><path d="M12.6 10.6l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6Z" stroke-linejoin="round"/></svg>';
 
+/** An input that is typed in (a number or text box), not a tick box or other button-like input. */
+const typedIn = (e: HTMLElement): boolean =>
+  e instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(e.type);
+
 export class SmartPane {
   private el: HTMLDivElement;
   private shown: number | null = null;
@@ -256,6 +260,11 @@ export class SmartPane {
     // keys typed here are the pane's, not the drawing's shortcuts
     this.el.addEventListener('keydown', (e) => e.stopPropagation());
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    // a number typed in (Steps in each row, Size) and finished: the rows left as they were while it
+    // was typed in are drawn again now (the rich rows do this themselves)
+    this.el.addEventListener('focusout', (e) => {
+      if (e.target instanceof HTMLElement && typedIn(e.target)) setTimeout(() => this.refresh(), 0);
+    });
     document.body.append(this.el);
   }
 
@@ -311,7 +320,8 @@ export class SmartPane {
     const key = `${id} ${doc.version} ${this.folded} ${tucked} ${this.expandedSlot}:${this.settingsOpen}`;
     // a row being typed in is left alone until it is finished
     const typing = document.activeElement as HTMLElement | null;
-    if (this.shown === id && typing && this.el.contains(typing) && (typing.tagName === 'INPUT' || typing.isContentEditable)) {
+    // (a tick box or other button-like input isn't typed in: the rows are drawn again under it)
+    if (this.shown === id && typing && this.el.contains(typing) && (typedIn(typing) || typing.isContentEditable)) {
       if (this.shapeOf(id) !== this.drawnShape && key !== this.drawnFor) this.redrawTyping(id);
       this.markPicked();
       this.place();
