@@ -384,7 +384,8 @@ class OdtReader {
     const own = attr(el, 'text', 'style-name');
     const fromPara = this.resolved(attr(p, 'text', 'style-name'), 'paragraph').list;
     const named = own ?? (fromPara && this.listKinds.has(fromPara) ? fromPara : undefined) ?? ctx.list?.style;
-    const kind = (named ? this.kindAt(named, level) : undefined) ?? 'bullet';
+    // (numbered, as its name says, unless its list style says it is bulleted)
+    const kind = (named ? this.kindAt(named, level) : undefined) ?? 'number';
     // the numbered paragraphs of one list (text:list-id) count together; one without an id counts on its own
     const id = attr(el, 'text', 'list-id');
     const runs = into ? (into.numbered ??= new Map()) : this.numbered;

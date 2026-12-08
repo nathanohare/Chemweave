@@ -290,6 +290,11 @@ describe('ODT lists: each level\'s kind, and numbered paragraphs', () => {
     // the second goes on from the first, as its list id says, past the paragraph between them
     expect(doc.paras[2].startAt).toBe(2);
   });
+
+  it('opens a numbered paragraph with no list style it can find as numbered', () => {
+    const { doc } = readOdt(odtOf('<text:numbered-paragraph text:list-id="b" text:style-name="Missing"><text:p>First</text:p></text:numbered-paragraph><text:numbered-paragraph text:list-id="b"><text:p>Second</text:p></text:numbered-paragraph>'));
+    expect(doc.paras.map((p) => p.list)).toEqual(['number', 'number']);
+  });
 });
 
 describe('ODT text boxes with sizes and places a damaged file gives', () => {
