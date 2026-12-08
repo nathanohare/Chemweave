@@ -3767,7 +3767,8 @@ export class Editor {
     const doc = this.doc;
     const arrows = [...this.sel.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isCurved(r) && !r.elbow);
     if (!arrows.length) return 0;
-    doc.edit('Flip Arrow Bend', () => { for (const r of arrows) doc.updateArrow(r.id, mirrorBend(r)); });
+    // (one stuck to atoms keeps the bend it was given, as one bent by hand does: rerouting leaves it be)
+    doc.edit('Flip Arrow Bend', () => { for (const r of arrows) doc.updateArrow(r.id, { ...mirrorBend(r), ...(r.pin ? { bent: true } : {}) }); });
     this.changed();
     return arrows.length;
   }
@@ -8202,7 +8203,7 @@ export class Editor {
     const b = doc.bonds.get(id);
     if (!b) return false;
     const SET: Record<string, Partial<Bond>> = {
-      single: { order: 1, display: 'solid' }, double: { order: 2, display: 'solid' }, triple: { order: 3, display: 'solid' },
+      single: { order: 1, display: 'solid' }, double: { order: 2, display: 'solid', line2: undefined }, triple: { order: 3, display: 'solid' },
       dashed: { order: 1, display: 'dash' }, partial: { order: PARTIAL, display: 'dash' }, 'dashed-double': { order: 1.5, display: 'solid' }, bold: { order: 1, display: 'bold' },
       'bold-double': { order: 2, display: 'bold' }, wavy: { order: 1, display: 'wavy' }, hashed: { order: 1, display: 'hash' },
       left: { dpos: 'left' }, center: { dpos: 'center' }, right: { dpos: 'right' },

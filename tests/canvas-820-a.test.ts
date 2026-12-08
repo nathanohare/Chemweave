@@ -18,6 +18,7 @@ import { pushArrow, pushPins, symbolPin, type PushEnd } from '../src/chem/mechan
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { makePin, shapeAxis } from '../src/chem/pins';
 import { radicalSigns } from '../src/render/radical-dots';
+import { arrowPoints } from '../src/objects';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -381,5 +382,46 @@ describe('Contract Label with a lone pair drawn as a bar on an atom of the group
     ed.sel.atoms = new Set([first, ...rest]);
     expect(ed.contractLabel('Grp820')).toBeNull();
     expect([...doc.shapes.values()].filter((s) => s.symbol === 'LonePairBar')).toEqual([]);
+  });
+});
+
+describe('The Double Bond key on a double bond with a dashed second line', () => {
+  it('makes it a plain double bond, undone in one step', () => {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Bond', () => { id = doc.addBond(doc.addAtom(100, 100).id, doc.addAtom(114.4, 100).id, 2, 'solid', { line2: 'dash' }).id; });
+    const { ed } = setup(doc);
+    expect(ed.bondKey(id, 'double')).toBe(true);
+    expect(doc.bonds.get(id)!.line2).toBeUndefined();
+    doc.undo();
+    expect(doc.bonds.get(id)!.line2).toBe('dash');
+  });
+});
+
+describe('Flip Arrow Bend on a curved arrow stuck to atoms', () => {
+  it('keeps the flipped bend when the drawing changes after', () => {
+    const doc = new Doc();
+    const ids = doc.edit('Build', () => {
+      const o = doc.addAtom(100, 100, 8, { charge: -1 }).id;
+      const c = doc.addAtom(100 + 2 * BL, 100, 6).id;
+      const br = doc.addAtom(100 + 3 * BL, 100, 35).id;
+      doc.addBond(c, br, 1);
+      return { o, c, br };
+    });
+    push(doc, { kind: 'atom', id: ids.o }, { kind: 'atom', id: ids.c });
+    const { ed } = setup(doc);
+    const arrow = [...doc.arrows.values()][0];
+    ed.sel.arrows = new Set([arrow.id]);
+    expect(ed.flipArrowBend()).toBe(1);
+    const flipped = doc.arrows.get(arrow.id)!.sweep;
+    expect(Math.sign(flipped)).toBe(-Math.sign(arrow.sweep));
+    // (a change to the atoms it is stuck to reroutes arrows that were not bent by hand: a sodium ion
+    // put where the flipped arrow runs makes the other way round the clearer one)
+    const pts = arrowPoints(doc.arrows.get(arrow.id)!);
+    const mid = pts[pts.length >> 1];
+    doc.edit('Move', () => { doc.addAtom(mid.x, mid.y, 11, { charge: 1 }); doc.updateAtom(ids.c, { x: 100 + 2 * BL + 1 }); });
+    ed.changed();
+    expect(doc.arrows.get(arrow.id)!.sweep).toBe(flipped);
+    expect(doc.arrows.get(arrow.id)!.bent).toBe(true);
   });
 });
