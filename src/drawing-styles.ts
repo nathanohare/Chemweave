@@ -288,6 +288,45 @@ export function styleNamed(name: string, own: DocStyle[]): DocStyle | undefined 
   return st ? { ...st } : undefined;
 }
 
+export type StyleNumKey = 'bondLength' | 'lineWidth' | 'boldWidth' | 'marginWidth' | 'hashSpacing' | 'bondSpacing' | 'labelSize' | 'captionSize';
+/** The range each number of a drawing style may take (what is typed outside it is brought back to the nearest end). */
+export const STYLE_LIMITS: Record<StyleNumKey, [number, number]> = {
+  bondLength: [4, 72], lineWidth: [0.1, 5], boldWidth: [0.5, 10], marginWidth: [0, 10], hashSpacing: [0.5, 10],
+  bondSpacing: [5, 50], labelSize: [4, 72], captionSize: [4, 72],
+};
+/** And the reaction arrows' own sizes. */
+export const STYLE_ARROW_LIMITS = { arrowWidth: [0.1, 5], arrowHeadLength: [0.5, 30], arrowHeadWidth: [0.25, 15] } as const;
+export const withinRange = ([lo, hi]: readonly [number, number], v: number) => Math.min(hi, Math.max(lo, v));
+
+/** A style scaled with its bond length, every number brought into its range (so what the boxes show is what Apply keeps). */
+export function withinFields(st: DocStyle): DocStyle {
+  const within = withinRange;
+  const out: DocStyle = { ...st };
+  for (const k of Object.keys(STYLE_LIMITS) as StyleNumKey[]) out[k] = within(STYLE_LIMITS[k], out[k]);
+  for (const k of Object.keys(STYLE_ARROW_LIMITS) as (keyof typeof STYLE_ARROW_LIMITS)[]) if (out[k] !== undefined) out[k] = within(STYLE_ARROW_LIMITS[k], out[k]!);
+  if (out.arrowTextSize !== undefined) out.arrowTextSize = within(STYLE_LIMITS.captionSize, out.arrowTextSize);
+  if (out.resultsTextSize !== undefined) out.resultsTextSize = within(STYLE_LIMITS.captionSize, out.resultsTextSize);
+  if (out.scheme) {
+    const sc: StyleScheme = { ...out.scheme };
+    for (const k of Object.keys(SCHEME_LIMITS) as SchemeDistance[]) if (sc[k] !== undefined) sc[k] = clampSchemeDistance(k, sc[k]);
+    out.scheme = sc;
+  }
+  const look = (l: TiedLook | undefined): TiedLook | undefined => l && {
+    ...l, ...(l.size !== undefined ? { size: within(STYLE_LIMITS.captionSize, l.size) } : {}), ...(l.gap !== undefined ? { gap: Math.min(100, Math.max(0, l.gap)) } : {}),
+  };
+  if (out.idLook) out.idLook = look(out.idLook);
+  if (out.tiedLook) out.tiedLook = look(out.tiedLook);
+  return out;
+}
+
+/** A style scaled so its bond length becomes `to` (brought into the bond-length range first), every number kept in range. */
+export function scaleStyleTo(st: DocStyle, to: number): DocStyle {
+  const len = withinRange(STYLE_LIMITS.bondLength, to);
+  const out = withinFields(scaleStyle(st, len / st.bondLength));
+  out.bondLength = len;
+  return out;
+}
+
 /** A style made bigger or smaller as a whole (bond length, widths and font sizes together). */
 export function scaleStyle(st: DocStyle, k: number): DocStyle {
   const r = (v: number) => Math.round(v * k * 1000) / 1000;
