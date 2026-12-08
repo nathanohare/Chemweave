@@ -41,7 +41,7 @@ export function parseHtmlTable(html: string): PastedRows | null {
   // Living Standard, attributes common to td and th elements), to the rows of its own group
   // (thead, tbody or tfoot; rowspan="0" reaches to the group's last), to the width of a sheet,
   // and to a budget of cells: a cell's attributes can't make a huge table out of nothing
-  let cells = 0, coverLeft = MAX_PASTE_CELLS;
+  let widest = 0, coverLeft = MAX_PASTE_CELLS;
   // (read as HTML reads a non-negative integer: a missing or unreadable value is 1)
   const num = (v: string | null) => { const n = v === null ? NaN : parseInt(v.trim(), 10); return Number.isFinite(n) && n >= 0 ? n : 1; };
   // (the last row of each row's group, thead, tbody or tfoot: a span ends there, as HTML's does)
@@ -79,13 +79,26 @@ export function parseHtmlTable(html: string): PastedRows | null {
     const reach = coveredTo.get(r) ?? -1;
     while (c <= reach && c < MAX_PASTE_COLS) { row.push(below.has(`${r},${c}`) ? { runs: [], covered: true } : { runs: [] }); c++; }
     rows.push(row);
-    if ((cells += row.length) >= MAX_PASTE_CELLS) break;
+    // (counted as the table will be, every row as wide as the widest: one wide row and many short
+    // ones make a grid far past the limit; review #747)
+    widest = Math.max(widest, row.length);
+    if (rows.length * widest >= MAX_PASTE_CELLS) break;
   }
   // Excel ends some rows early; rows of nothing at the end are dropped
   while (rows.length && rows[rows.length - 1].every((x) => !x.runs.some((t) => t.text.trim()))) rows.pop();
   // (a merge down ends at the last row kept)
   rows.forEach((row, r) => row.forEach((x) => { if (x.rowSpan && x.rowSpan > rows.length - r) { if (rows.length - r > 1) x.rowSpan = rows.length - r; else delete x.rowSpan; } }));
-  return rows.length ? rows : null;
+  return rows.length ? withinCells(rows) : null;
+}
+
+/**
+ * Rows held to MAX_PASTE_COLS columns and to MAX_PASTE_CELLS cells once every row is as wide as
+ * the widest (as a table makes them), the rows past that left out.
+ */
+function withinCells(rows: PastedRows): PastedRows {
+  const cut = rows.map((r) => (r.length > MAX_PASTE_COLS ? r.slice(0, MAX_PASTE_COLS) : r));
+  const widest = cut.reduce((n, r) => Math.max(n, r.length), 1);
+  return cut.slice(0, Math.max(1, Math.floor(MAX_PASTE_CELLS / widest)));
 }
 
 /** Tab-separated text (as Excel copies cells) as rows of cells, or null for text without tabs. */
@@ -93,7 +106,7 @@ export function parseTextTable(text: string): PastedRows | null {
   if (!text.includes('\t')) return null;
   const rows = parseDelimited(text.replace(/\r?\n$/, ''), '\t');
   if (!rows.length) return null;
-  return rows.map((r) => r.map((t) => ({ runs: t ? [{ text: t }] : [] })));
+  return withinCells(rows.map((r) => r.map((t) => ({ runs: t ? [{ text: t }] : [] }))));
 }
 
 /** Runs as a table cell keeps them: their bold, italic, sub- and superscripts and colour, but the table's own size and font. */

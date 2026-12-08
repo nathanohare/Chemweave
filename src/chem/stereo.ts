@@ -9,7 +9,7 @@
 import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
-import { v2000Lines } from './engine-guard';
+import { v2000Counts, v2000Lines } from './engine-guard';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
 import { labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
 import { doubleBondGap, wedgeWidth } from '../style';
@@ -341,9 +341,10 @@ export function readCtab(molblock: string): Ctab | null {
   const lines = molblock.split(/\r?\n/);
   if (lines[3]?.includes('V3000')) return readV3000(lines);
   // (the atom and bond lines the file has; one that has fewer than its counts line says is unreadable)
-  const table = v2000Lines(lines);
+  // (a damaged bond count reads the bond lines there are, as the file readers do: v2000Counts)
+  const table = v2000Lines(lines), c = v2000Counts(lines[3] ?? '');
   const na = table?.atoms.length ?? 0, nb = table?.bonds.length ?? 0;
-  if (!table || !(na > 0) || na !== Number(lines[3].slice(0, 3)) || nb !== Number(lines[3].slice(3, 6))) return null;
+  if (!table || !c || !(na > 0) || na !== c.atoms || (c.bonds !== null ? nb !== c.bonds : table.skipped > 0)) return null;
   const atoms = lines.slice(4, 4 + na).map((l) => ({ sym: l.slice(31, 34).trim(), x: parseFloat(l.slice(0, 10)), y: parseFloat(l.slice(10, 20)) }));
   const bonds = lines.slice(4 + na, 4 + na + nb).map((l) => ({ a: parseInt(l.slice(0, 3), 10) - 1, b: parseInt(l.slice(3, 6), 10) - 1, order: ctabOrder(parseInt(l.slice(6, 9), 10)) }));
   if (bonds.some((b) => !(b.a >= 0 && b.a < na) || !(b.b >= 0 && b.b < na))) return null;

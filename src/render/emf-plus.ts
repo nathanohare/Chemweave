@@ -38,7 +38,7 @@ export interface EmfPlusOut {
 }
 
 /** One picture held by an Object record. */
-type Img = { href: string; w: number; h: number };
+type Img = { href: string; w: number; h: number; ref?: string };
 
 /** The record type numbers played ([MS-EMFPLUS] 2.1.1.1 RecordType). */
 const R = {
@@ -68,6 +68,9 @@ function fileMime(b: Uint8Array): string | null {
 export function emfPlusPixels(fmt: number, w: number, h: number, stride: number, data: Uint8Array, palette: number[]): Uint8Array | null {
   const bpp = (fmt >>> 8) & 0xff;
   if (!(w > 0 && h > 0) || w * h > 50e6) return null;
+  // (only the depths a pixel format has, [MS-EMFPLUS] 2.1.1.25: 1, 4 and 8 indexed, 16, 24 and 32
+  // not; a damaged 0 makes every row 0 bytes long, so a huge picture would be made of nothing)
+  if (((fmt & 0x00010000) !== 0 ? ![1, 4, 8].includes(bpp) : ![16, 24, 32].includes(bpp))) return null;
   const rowBytes = Math.ceil((w * bpp) / 8);
   const step = Math.abs(stride) || ((rowBytes + 3) & ~3);
   if (step < rowBytes || step * (h - 1) + rowBytes > data.length) return null;
@@ -112,7 +115,7 @@ export function emfPlusPixels(fmt: number, w: number, h: number, stride: number,
  */
 export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number, number], help: EmfPlusHelpers, clipIdStart = 0): EmfPlusOut {
   const body: string[] = [], defs: string[] = [];
-  let images = 0, clipIds = clipIdStart;
+  let images = 0, clipIds = clipIdStart, imageIds = 0;
   let dpi = 96;
   let world: M = IDENTITY;
   let unit = 2, scale = 1;
@@ -192,7 +195,13 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
       defs.push(`<clipPath id="${cid}"><rect x="${num(sx)}" y="${num(sy)}" width="${num(sw)}" height="${num(sh)}"/></clipPath>`);
       crop = ` clip-path="url(#${cid})"`;
     }
-    const el = `<g transform="matrix(${m.map(num).join(' ')})"${crop}><image width="${num(img.w)}" height="${num(img.h)}" preserveAspectRatio="none" href="${img.href}"/></g>`;
+    // (each picture's data once, in the defs, and each drawing of it a reference to that: a small
+    // file drawing one big picture thousands of times would otherwise copy it thousands of times)
+    if (!img.ref) {
+      img.ref = `emfpimg${clipIdStart}_${++imageIds}`;
+      defs.push(`<image id="${img.ref}" width="${num(img.w)}" height="${num(img.h)}" preserveAspectRatio="none" href="${img.href}"/>`);
+    }
+    const el = `<g transform="matrix(${m.map(num).join(' ')})"${crop}><use href="#${img.ref}"/></g>`;
     body.push(clip ? `<g clip-path="url(#${clip})">${el}</g>` : el);
     images++;
   };

@@ -40,14 +40,6 @@ export function doctypeEnd(text: string, at: number): number {
   return -1;
 }
 
-/** `text` without its first DOCTYPE, internal subset included (as far as it is closed; left as it is otherwise). */
-export function withoutFirstDoctype(text: string): string {
-  const at = text.search(/<!DOCTYPE/i);
-  if (at < 0) return text;
-  const end = doctypeEnd(text, at);
-  return end < 0 ? text : text.slice(0, at) + text.slice(end);
-}
-
 /** Where the root element starts in XML text: after whitespace, declarations, comments and a DOCTYPE (by index, so nothing can backtrack); -1 when a prolog part isn't closed. */
 export function xmlRootAt(text: string): number {
   let at = 0;

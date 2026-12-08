@@ -11,6 +11,7 @@ import type { DocObject, DocText } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf } from './min-max';
+import { tableColumnLimit, wideTableNote } from '../table';
 import { LIST_SCHEMES, ListCounter, ownSchemeId, type NumFormat } from '../text/paragraphs';
 
 export { isDoc } from './doc-sniff';
@@ -133,7 +134,9 @@ function readPap(b: Uint8Array, from: number, to: number): Pap {
       case 0x260a: p.level = b[at]; break;
       case 0xd608: {
         // the table's cell edges (twips), with this row's end
-        const n = b[at + 2];
+        // (itcMac, the number of cells, held to the edges the sprm has room for: a damaged count
+        // would read past it into the next sprm or the file's end)
+        const n = Math.max(0, Math.min(b[at + 2] ?? 0, Math.floor((to - (at + 3)) / 2) - 1));
         const xs: number[] = [];
         for (let k = 0; k <= n; k++) xs.push(i16(at + 3 + 2 * k));
         p.cols = xs.slice(1).map((x, k) => Math.max(12, tw(x - xs[k])));
@@ -603,7 +606,12 @@ class DocReader {
     const flushTable = () => {
       flushText();
       if (!rows.length) return;
-      const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
+      // (no wider than Word's 63 columns, as the other readers: every row is filled out to the
+      // widest, so one damaged row can't make every row huge)
+      const widest = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
+      const most = tableColumnLimit(false, 0);
+      if (widest > most) this.warnings.add(wideTableNote(most));
+      const n = Math.min(widest, most);
       const widths = Array.from({ length: n }, (_, i) => cols[i] ?? 72);
       const table: TableData = { cols: widths, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head: 0, lines: 'grid' };
       this.b.table({ kind: 'table', table });

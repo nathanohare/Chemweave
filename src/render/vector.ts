@@ -467,10 +467,20 @@ export function flatten(segs: Seg[], tol = 0.05): { pts: { x: number; y: number 
 
 /** Cut a path into dashes, as separate line pieces. */
 export function dashed(segs: Seg[], pattern: number[]): Seg[] {
-  const total = pattern.reduce((a, b) => a + b, 0);
-  if (total <= 0) return [...segs];
+  let total = pattern.reduce((a, b) => a + b, 0);
+  if (!(total > 0)) return [...segs];
+  const paths = flatten(segs);
+  // (at most about 100,000 dashes: a damaged spacing of 1e-13 would cut a line into 1e13 of them,
+  // so a very fine pattern is drawn coarser, as the dots of a fill are)
+  let length = 0;
+  for (const { pts } of paths) for (let i = 1; i < pts.length; i++) length += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  if (length / total > 100000) {
+    const k = length / total / 100000;
+    pattern = pattern.map((x) => x * k);
+    total *= k;
+  }
   const out: Seg[] = [];
-  for (const { pts } of flatten(segs)) {
+  for (const { pts } of paths) {
     let idx = 0, left = pattern[0], on = true, penDown = false;
     for (let i = 1; i < pts.length; i++) {
       let a = pts[i - 1];

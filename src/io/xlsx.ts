@@ -2127,7 +2127,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       let rowNo = -1;
       let maxCol = -1;
       for (const row of kids(kid(ws, 'sheetData'), 'row')) {
-        rowNo = row.hasAttribute('r') ? Number(row.getAttribute('r')) - 1 : rowNo + 1;
+        const at = row.hasAttribute('r') ? Number(row.getAttribute('r')) - 1 : rowNo + 1;
+        // (a row number past the sheet's last row, 1,048,576, or not a whole number is a damaged
+        // row, left out: hiding every row up to a 1e400th would never end)
+        if (!Number.isInteger(at) || at < 0 || at >= MAX_ROWS) { notKept.add('rows numbered past the end of the sheet'); continue; }
+        rowNo = at;
         const r = rowNo;
         if (row.hasAttribute('ht')) {
           const ht = Number(row.getAttribute('ht'));
@@ -2606,6 +2610,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (ps) s.setPageSetup(ps);
       // links: Excel's own (a cell range takes its link on each of its cells)
       const linkRels = pkg.rels(path!);
+      // (no more than 250,000 linked cells in a sheet, all its links together: one cell in use near
+      // XFD1048576 makes the "last cell in use" the whole sheet, and a whole-sheet link 17 billion cells)
+      let linksLeft = 250000;
       for (const h of kids(kid(ws, 'hyperlinks'), 'hyperlink')) {
         const R = parseRange(h.getAttribute('ref') ?? '');
         const rel = linkRels.get(rAttr(h, 'id') ?? '');
@@ -2614,8 +2621,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (!R || !link) continue;
         // (every cell of it; one on a very big block, such as whole columns, stops past the last cell in use, and is said)
         const all = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) <= 250000;
-        const r2 = all ? R.r2 : Math.min(R.r2, Math.max(R.r1 + 999, s.lastRow)), c2 = all ? R.c2 : Math.min(R.c2, Math.max(R.c1 + 99, s.lastCol));
+        let r2 = all ? R.r2 : Math.min(R.r2, Math.max(R.r1 + 999, s.lastRow)), c2 = all ? R.c2 : Math.min(R.c2, Math.max(R.c1 + 99, s.lastCol));
         if (r2 < R.r2 || c2 < R.c2) notKept.add('links on cells past the last one in use');
+        const width = Math.min(c2 - R.c1 + 1, linksLeft);
+        const rows = Math.min(r2 - R.r1 + 1, width > 0 ? Math.floor(linksLeft / width) : 0);
+        if (rows < r2 - R.r1 + 1 || width < c2 - R.c1 + 1) notKept.add('links past the first 250,000 linked cells of a sheet');
+        if (rows <= 0) continue;
+        r2 = R.r1 + rows - 1;
+        c2 = R.c1 + width - 1;
+        linksLeft -= rows * width;
         for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) s.setLink(r, c, link);
       }
     });

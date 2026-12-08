@@ -6,6 +6,7 @@
 // styles.xml. The page number and page count stay live fields; what ODT can't hold of ours (other fields, citations) is saved as the text it shows.
 
 import { strFromU8, strToU8, zipSync } from 'fflate';
+import { xmlPart } from './xml';
 import * as rt from '../richtext';
 import { decideEverywhere } from '../document/revisions';
 import { CROP_PICTURE_NOTE, NO_CROP, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
@@ -162,7 +163,9 @@ class OdtReader {
   }
 
   read(): { doc: DocText; warnings: string[] } {
-    const parse = (name: string) => (this.files[name] ? new DOMParser().parseFromString(strFromU8(this.files[name]), 'application/xml') : null);
+    // (its DOCTYPE cut out and one declaring entities refused, as the other XML readers do: an
+    // entity swelling into a huge text would hang the app; a part that isn't XML is left out)
+    const parse = (name: string) => xmlPart(this.files[name]);
     const content = parse('content.xml');
     const body = content?.getElementsByTagNameNS(NS.office, 'text')[0];
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');

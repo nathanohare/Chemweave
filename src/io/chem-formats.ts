@@ -33,6 +33,8 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, 
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts } from '../chem/reaction-io';
 import { placeSpecies, readSpecies } from '../chem/species';
+import { v2000Counts, v2000Lines } from '../chem/engine-guard';
+import { withoutDoctype } from './xml';
 import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
@@ -221,8 +223,12 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   // written here (the header's program field): every abbreviation group in it is a label drawn here
   const ours = OUR_HEADER.test(lines[start + 1] ?? '');
   if (/V3000/.test(counts)) return v3000At(lines, start + 4, lines[start]?.trim(), keepSup, ours);
-  const na = parseInt(counts.slice(0, 3), 10), nb = parseInt(counts.slice(3, 6), 10);
-  if (!Number.isFinite(na) || !Number.isFinite(nb) || na < 0) return null;
+  // (counts read as every reader reads them, v2000Counts: a bond count that isn't a whole number
+  // reads the bond lines there are, as the engine's guard does)
+  const c = v2000Counts(counts);
+  if (!c) return null;
+  const na = c.atoms;
+  const nb = c.bonds ?? v2000Lines(lines, start)?.bonds.length ?? 0;
   const atoms: FAtom[] = [];
   const vals = new Map<number, number>();
   for (let i = 0; i < na; i++) {
@@ -725,7 +731,9 @@ export function readRxnFile(text: string): FScene | null {
 
 function parseXml(text: string): Document | null {
   try {
-    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    // (its DOCTYPE cut out, and one declaring entities refused, as the other XML readers do: an
+    // entity swelling into a huge text would hang the app)
+    const doc = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml');
     if (doc.getElementsByTagName('parsererror').length) return null;
     return doc;
   } catch {

@@ -5,6 +5,7 @@
 // saving writes .xlsx.
 
 import { strFromU8 } from 'fflate';
+import { xmlPart } from './xml';
 import { Workbook, CellStyle } from '../sheet/workbook';
 import { quoteSheets, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
@@ -134,6 +135,9 @@ function timeValue(v: string): number | null {
   return v.startsWith('-') ? -n : n;
 }
 
+/** The most characters a cell holds (as in Excel). */
+const CELL_CHARS = 32767;
+
 /** A cell's text: its paragraphs on lines of their own, spaces and tabs as written. */
 function cellText(cell: Element): string {
   return kids(cell, 'p').map(paraText).join('\n');
@@ -145,7 +149,12 @@ function paraText(el: Element): string {
     if (n.nodeType === 3) s += n.nodeValue ?? '';
     else if (n.nodeType === 1) {
       const e = n as Element;
-      if (e.localName === 's') s += ' '.repeat(Number(e.getAttributeNS(e.namespaceURI, 'c') ?? e.getAttribute('text:c') ?? 1) || 1);
+      // (text:c, the number of spaces: at least 1, and never past the 32,767 characters a cell
+      // holds, so a damaged 5e8 or −1 neither fills the memory nor stops the file opening)
+      if (e.localName === 's') {
+        const c = Math.floor(Number(e.getAttributeNS(e.namespaceURI, 'c') ?? e.getAttribute('text:c') ?? 1)) || 1;
+        s += ' '.repeat(Math.max(0, Math.min(Math.max(1, c), CELL_CHARS - s.length)));
+      }
       else if (e.localName === 'tab') s += '\t';
       else if (e.localName === 'line-break') s += '\n';
       else if (e.localName !== 'annotation') s += paraText(e);
@@ -262,7 +271,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (files['META-INF/manifest.xml'] && /encryption-data/.test(strFromU8(files['META-INF/manifest.xml']))) {
     throw new Error('This spreadsheet is protected with a password. Open it in LibreOffice, take the password off, and save it again.');
   }
-  const parse = (name: string) => (files[name] ? new DOMParser().parseFromString(strFromU8(files[name]), 'application/xml') : null);
+  // (its DOCTYPE cut out and one declaring entities refused, as the other XML readers do: an
+  // entity swelling into a huge text would hang the app; a part that isn't XML is left out)
+  const parse = (name: string) => xmlPart(files[name]);
   const content = parse('content.xml');
   const sheet = content?.getElementsByTagNameNS(OFFICE, 'spreadsheet')[0];
   if (!content || !sheet) throw new Error('This is not an OpenDocument spreadsheet.');
@@ -278,7 +289,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
   const warnings: string[] = [];
-  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, repeatBudget = REPEATED_CELLS;
+  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, repeatBudget = REPEATED_CELLS;
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -335,6 +346,16 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // out, and said); a look on cells that hold nothing in the first 1000
         const holds = read.some((x) => x.input !== undefined);
         const looks = read.some((x) => x.shown && x.input === undefined && x.cn <= 256);
+        // (a cell of a row the file doesn't repeat, repeated across the columns, counts against the
+        // same budget: a small file of 16,384-column rows would make billions of cells)
+        if (holds && rn === 1) {
+          for (const x of read) {
+            if (x.input === undefined || x.cn <= 1) continue;
+            const keep = Math.min(x.cn, 1 + repeatBudget);
+            repeatBudget -= keep - 1;
+            if (keep < x.cn) { cutCols += x.cn - keep; x.cn = keep; }
+          }
+        }
         const perRow = read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0);
         let copies = holds ? rn : looks ? Math.min(rn, 1000) : 0;
         if (holds && rn > 1) {
@@ -349,7 +370,10 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (h !== undefined || hidden) {
           const tail = !holds && rn > 1000 && (r + rn >= MAX_ROWS || row === rowEls[rowEls.length - 1]);
           if (tail && hidden) s.fileRowHeight = { pt: 15, zero: true };
-          const n = holds ? copies : tail ? Math.min(rn, 1000) : rn;
+          // (empty rows' heights and hiding count against the budget too, a row each: run after
+          // run of them in a small file would each set a million rows)
+          let n = holds ? copies : tail ? Math.min(rn, 1000) : rn;
+          if (!holds && n > 1) { n = Math.min(n, Math.max(1, repeatBudget)); repeatBudget = Math.max(0, repeatBudget - n); }
           for (let k = 0; k < n; k++) {
             if (h !== undefined) s.setRowHeight(r + k, h);
             if (hidden && !tail) s.setRowHidden(r + k, true);
@@ -396,6 +420,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
   if (pictures) warnings.push(`${pictures} picture${pictures > 1 ? 's' : ''}, chart${pictures > 1 ? 's' : ''} or shape${pictures > 1 ? 's were' : ' was'} left out.`);
   if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cells) ${cutRows > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
+  if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: cells the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} in all.`);
   warnings.push('.ods files open here but save as .xlsx.');
   return { book, warnings };
 }

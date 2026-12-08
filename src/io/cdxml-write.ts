@@ -1244,7 +1244,9 @@ class CdxmlWriter {
     if (!k || k.label !== a.label) return false;
     let f: Element;
     try {
-      const d = new DOMParser().parseFromString(k.xml, 'application/xml');
+      // (its DOCTYPE cut out, and one declaring entities refused, as for a whole file: these strings come
+      // from pasted drawings too)
+      const d = new DOMParser().parseFromString(withoutDoctype(k.xml), 'application/xml');
       if (d.getElementsByTagName('parsererror').length || d.documentElement.nodeName !== 'fragment') return false;
       f = this.x.importNode(d.documentElement, true) as Element;
     } catch {
@@ -2127,7 +2129,8 @@ class CdxmlWriter {
     }
     let el: Element;
     try {
-      const parsed = new DOMParser().parseFromString(cd.xml, 'application/xml').documentElement;
+      // (as above: withoutDoctype)
+      const parsed = new DOMParser().parseFromString(withoutDoctype(cd.xml), 'application/xml').documentElement;
       if (!CD_OBJECTS.includes(parsed.nodeName) || parsed.getElementsByTagName('parsererror').length) return;
       el = this.x.importNode(parsed, true) as Element;
     } catch {
@@ -3065,7 +3068,8 @@ class CdxmlWriter {
     for (const k of this.doc.kept) {
       let el: Element;
       try {
-        const x = new DOMParser().parseFromString(k.xml, 'application/xml');
+        // (as above: withoutDoctype)
+        const x = new DOMParser().parseFromString(withoutDoctype(k.xml), 'application/xml');
         if (x.getElementsByTagName('parsererror').length) continue;
         el = this.x.importNode(x.documentElement, true) as Element;
       } catch {

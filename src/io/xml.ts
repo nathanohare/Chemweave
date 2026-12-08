@@ -64,3 +64,13 @@ export function withoutDoctype(text: string): string {
   if (/<!(?:DOCTYPE|ENTITY)/i.test(out)) throw refuse();
   return out;
 }
+
+/**
+ * A package part (content.xml) read as XML, its DOCTYPE cut out (withoutDoctype: one declaring
+ * entities throws), or null when the part is missing or isn't XML.
+ */
+export function xmlPart(bytes: Uint8Array | undefined): Document | null {
+  if (!bytes) return null;
+  const doc = new DOMParser().parseFromString(withoutDoctype(new TextDecoder().decode(bytes)), 'application/xml');
+  return doc.getElementsByTagName('parsererror').length ? null : doc;
+}

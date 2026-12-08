@@ -17,6 +17,7 @@ import { parseNumber, type SiWarning } from './checks';
 import { displayId, normalizeId, type IdReport } from './compound-ids';
 import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, nucleusLabel, partText, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
 import { readMolfile } from '../io/chem-formats';
+import { v2000Counts } from '../chem/engine-guard';
 import { elementNumber } from '../chem/elements';
 import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import type { ProjectWarning } from './project-warnings';
@@ -430,7 +431,11 @@ export function molfileProblems(text: string): string[] {
   const v30 = v3000 ? /^M {2}V30 COUNTS +(\d+) +(\d+)/.exec(lines.find((l) => l.startsWith('M  V30 COUNTS')) ?? '') : null;
   if (v3000 ? !v30 : !/V2000/.test(counts) || !/^\s*\d+/.test(counts.slice(0, 3))) return ['Structure: give a V2000 or V3000 molfile with 2D coordinates (line 4 must be its counts line).'];
   if (!lines.some((l) => l.startsWith('M  END'))) return ['Structure: the molfile has no "M  END" line.'];
-  const n = v30 ? Number(v30[1]) : Number(counts.slice(0, 3));
+  // (a V2000 count that isn't a whole number, 1.5 or 2e1 or 3x, is read differently by each
+  // program: said, rather than guessed at)
+  const c = v30 ? null : v2000Counts(counts);
+  if (!v30 && (!c || c.bonds === null)) return ['Structure: the molfile\'s counts line (line 4) has an atom or bond count that isn\'t a whole number.'];
+  const n = v30 ? Number(v30[1]) : c!.atoms;
   if (!n) return ['Structure: the molfile has no atoms.'];
   if (!v3000 && new Set(lines.slice(4, 4 + n).map((l) => l.slice(0, 20))).size < n) return [SAME_SPOT];
   // an atom list ([C,N], NOT [C,N]) is a query, not a compound: the reader would take its first element
@@ -444,7 +449,7 @@ export function molfileProblems(text: string): string[] {
   if (v3000 && new Set(mol.atoms.map((a) => `${a.x.toFixed(4)} ${a.y.toFixed(4)}`)).size < mol.atoms.length) return [SAME_SPOT];
   // (the reader takes what it can: a bond to an atom that isn't there is dropped, so the counts tell)
   const atoms = mol.atoms, bonds = mol.bonds.length;
-  const nb = v30 ? Number(v30[2]) : Number(counts.slice(3, 6)) || 0;
+  const nb = v30 ? Number(v30[2]) : c!.bonds!;
   if (atoms.length !== n || bonds !== nb) return [`Structure: the molfile can't be read whole: its counts line says ${n} atoms and ${nb} bonds, and ${atoms.length} atoms and ${bonds} bonds could be read.`];
   const odd = [...new Set(atoms.map((x) => x.sym).filter((sym) => !elementNumber(sym) && !GENERIC_ATOM.test(sym)))];
   if (odd.length) return [`Structure: ${listed(odd.map((x) => `"${x}"`))} ${odd.length === 1 ? 'is not an element' : 'are not elements'} or a generic atom (R, X…).`];

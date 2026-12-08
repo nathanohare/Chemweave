@@ -1001,7 +1001,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     // ChemDraw draws a bold shaft at the BoldWidth and dashes it at the HashSpacing, the arrow's or the drawing's
     if (arrow.line === 'bold') arrow.boldWidth = num(a, 'BoldWidth', st.boldWidth);
-    if (arrow.line === 'dashed') arrow.hashSpacing = num(a, 'HashSpacing', st.hashSpacing);
+    // (no finer than 0.1 pt, as the drawing's own: a damaged 1e-13 would dash a line into 1e13 pieces)
+    if (arrow.line === 'dashed') arrow.hashSpacing = Math.max(0.1, num(a, 'HashSpacing', st.hashSpacing));
     // two shafts with a full head: a retrosynthetic arrow (spacing in hundredths of the line width)
     const spacing = a.getAttribute('ArrowShaftSpacing');
     if (spacing !== null && !arrow.equilibrium && Number(spacing) > 0) arrow.shaftSpacing = (Number(spacing) / 100) * lw;
@@ -1199,7 +1200,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const ownW = g.getAttribute(s.bold ? 'BoldWidth' : 'LineWidth');
       if (s.kind !== 'picture' && ownW !== null && Number(ownW) > 0 && Math.abs(Number(ownW) - (s.bold ? st.boldWidth : st.lineWidth)) > 0.005) s.lineWidth = Number(ownW);
       // ChemDraw dashes an outline at the HashSpacing, the graphic's or the drawing's
-      if (s.dashed) s.hashSpacing = num(g, 'HashSpacing', st.hashSpacing);
+      if (s.dashed) s.hashSpacing = Math.max(0.1, num(g, 'HashSpacing', st.hashSpacing));
       doc.addShape(s); from('s', s.id, g); stats.shapes++;
     };
     switch (type) {
@@ -2225,7 +2226,7 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
   const patterns = ['hatch', 'backhatch', 'crosshatch', 'horizontal', 'vertical', 'grid', 'dots', 'dense-dots'];
   if (typeof v.pattern === 'string' && patterns.includes(v.pattern)) out.pattern = v.pattern;
   if (hex(v.patternColor)) out.patternColor = hex(v.patternColor);
-  if (typeof v.patternSize === 'number' && v.patternSize > 0 && v.patternSize < 100) out.patternSize = v.patternSize;
+  if (typeof v.patternSize === 'number' && v.patternSize >= 0.1 && v.patternSize < 100) out.patternSize = v.patternSize;
   if (v.patternClear === true) out.patternClear = true;
   if (typeof v.patternTransparency === 'number' && v.patternTransparency > 0 && v.patternTransparency <= 1) out.patternTransparency = v.patternTransparency;
   return out;
