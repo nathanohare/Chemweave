@@ -178,17 +178,19 @@ describe('things stuck to a structure through Rotate, Flip, Scale and a slide re
     const host = new Doc();
     const d = Deck.blank(host);
     d.attach();
-    const { a, s } = host.edit('Build', () => {
+    const { a, b, s } = host.edit('Build', () => {
       const a = host.addAtom(480, 270).id, b = host.addAtom(480 + L, 270).id;
       host.addBond(a, b);
       const s = host.addShape({ kind: 'symbol', symbol: 'Plus', x1: 478, y1: 268 + 2.2 * L, x2: 482, y2: 272 + 2.2 * L } as Omit<Shape, 'id'>);
       host.updateShape(s.id, { pin: makePin(host, 'atom', [a], centre(s))! });
-      return { a, s: s.id };
+      return { a, b, s: s.id };
     });
     d.setSize(STANDARD);
-    // (the next change puts what is stuck back in place)
-    host.edit('Move', () => host.moveAtoms([a], 0, 0.5));
+    // (the next change puts what is stuck back in place: it goes with its atom, not taken as moved by hand)
+    const before = centre(host.shapes.get(s)!);
+    host.edit('Move', () => host.moveAtoms([a, b], 0, 0.5));
     const sh = host.shapes.get(s)!;
+    expect(centre(sh).y - before.y).toBeCloseTo(0.5, 3);
     expect(sh.pin).toBeDefined();
     const p = pinPoint(host, sh.pin!)!;
     expect(Math.hypot(p.x - centre(sh).x, p.y - centre(sh).y)).toBeLessThan(1e-3);
