@@ -114,7 +114,7 @@ export interface WorkspaceHooks {
   /** Reading and writing sheet files (.xlsx, .csv, .sdf). */
   sheets: {
     read(bytes: Uint8Array, name: string): Promise<{ book: Workbook; warnings: string[] }>;
-    /** `notes`, when given, is told what the file couldn't keep (an SD file's structures). */
+    /** `notes`, when given, is told in sentences what the file couldn't keep (an SD file's structures). */
     write(book: Workbook, name: string, notes?: string[]): Promise<Uint8Array | string>;
   };
   /** Reading and writing Word files. */
@@ -1133,7 +1133,7 @@ export class Workspace {
       // CSV and SD files keep only the values of the sheet showing: said, not stopped (as Excel does)
       const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}values only: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
-      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: note + (told.length ? ` (${told.join('; ')})` : '') };
+      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: note + (told.length ? `. ${told.join(' ')}` : '') };
     }
     if (tab.mode === 'document') {
       // the contents' page numbers come from the printed pages, whatever view shows

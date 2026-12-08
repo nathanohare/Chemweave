@@ -253,7 +253,7 @@ import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
-import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
+import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
 import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
@@ -343,7 +343,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, engineMolfileOf, keptMolfileDoc, molExportNotes, molfileToKeep, molfileToSave, queryNotes, readMolfile, type QueryCounts } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToKeep, molfileToSave, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -5462,13 +5462,6 @@ async function saveAiGuide(): Promise<void> {
   }
 }
 
-/** " (written as V3000, since …)" after a molfile copied or saved as V3000 although V2000 is usual; "" otherwise. */
-/** What a molfile holds differently from the drawing, for the message after a copy or save: written as V3000, quadruple bonds written single, ionic and partial bonds left out. */
-function molfileNote(ex: Parameters<typeof molExportNotes>[0]): string {
-  const notes = molExportNotes(ex);
-  return notes.length ? ` (${notes.join('; ')})` : '';
-}
-
 function copyText(text: string, done: string): Promise<void> {
   return navigator.clipboard.writeText(text).then(() => flash(done), () => flash('Could not use the clipboard.'));
 }
@@ -5480,7 +5473,7 @@ function copyMolfile(): Promise<void> {
   if (!atoms.length) { flash(WHY.copy); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
   const ex = molfileToSave(doc, atoms);
-  return copyText(ex.molblock, `Copied as molfile text${molfileNote(ex)}.`);
+  return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
 /** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
@@ -8430,11 +8423,11 @@ const compoundHost = {
   findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label }) : undefined,
   pickSdf: async () => { const f = await openBytesDialog('SD file', [SDF], ['sd']); return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null; },
   // (a dialog or a write that fails rejects: the Compound Library window says so, with the reason)
-  saveSdf: async (name, text) => {
+  saveSdf: async (name, text, notes = []) => {
     const target = await saveFileDialog(name, SDF);
     if (!target) return;
     await writeFile(target.ref, target.name, text, SDF);
-    flash(`Saved ${target.name}.`);
+    flash([`Saved ${target.name}.`, ...notes].join(' '), notes.length ? 8000 : 3500);
   },
   fileName: () => { const t = ws.mainOf(ws.active); return t.ref.kind === 'path' ? t.ref.path : ''; },
   location: () => libraryLocation(),
@@ -9893,8 +9886,8 @@ async function batchConvert(): Promise<void> {
   const out: { stem: string; bytes: Uint8Array }[] = [];
   const lines: string[] = [];
   let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, smiName = 'converted.smi';
-  // (what had to change for a format to hold a drawing, each said once with how many files it happened to)
-  const changed = new Map<string, number>();
+  // (each molfile written, so what it holds differently from its drawing can be said)
+  const mols: MolNoteSource[] = [];
   // (the files' atom lists and query bonds, said as opening them says them)
   const query: QueryCounts = {};
   const enc = new TextEncoder();
@@ -9912,9 +9905,7 @@ async function batchConvert(): Promise<void> {
         continue;
       }
       let data: Uint8Array | string | null;
-      const told: string[] = [];
-      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }, told); } catch { failed++; continue; }
-      for (const t of told) changed.set(t, (changed.get(t) ?? 0) + 1);
+      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }, mols); } catch { failed++; continue; }
       if (data === null) { empty++; continue; }
       const bytes = typeof data === 'string' ? enc.encode(data) : data;
       if (folder) {
@@ -9925,9 +9916,8 @@ async function batchConvert(): Promise<void> {
       done++;
     }
   }
-  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : '', ...[...changed].map(([t, n]) => (n > 1 ? `${t} (in ${n} files)` : t)), ...queryNotes(query)].filter(Boolean).join('; ');
-  // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
-  if (!done) { flash(`Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, 8000); return; }
+  const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, mols, query };
+  if (!done) { flash(batchSummary(tally).text, 8000); return; }
   try {
     if (format === 'smi') {
       const text = lines.join('\n') + '\n';
@@ -9943,7 +9933,8 @@ async function batchConvert(): Promise<void> {
     return;
   }
   const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
-  flash(`Converted ${done} structure${done === 1 ? '' : 's'} into ${where}${notes ? ` (${notes})` : ''}.`, notes ? 8000 : 4000);
+  const said = batchSummary({ ...tally, where });
+  flash(said.text, said.notes ? 8000 : 4000);
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
 
@@ -10003,7 +9994,7 @@ async function exportMolfile(): Promise<void> {
   if (!ids.length && !species.length) { flash('There is no structure to export.'); return; }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
   const ex = molfileToSave(doc, ids, '', { species });
-  const { molblock, unknownLabels } = ex;
+  const { molblock } = ex;
   const target = await saveFileDialog(withExtension(ws.active.name, MOL.extension), MOL).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   try {
@@ -10012,8 +10003,8 @@ async function exportMolfile(): Promise<void> {
     await showError(`Could not save ${target.name}: ${String(e)}`);
     return;
   }
-  const left = unknownLabels.length ? ` (kept as text, not read as chemistry: ${unknownLabels.join(', ')})` : '';
-  flash(`Saved ${target.name}${left}${molfileNote(ex)}`);
+  const said = molfileNote(`Saved ${target.name}`, ex);
+  flash(said, said === `Saved ${target.name}.` ? 3500 : 8000);
 }
 
 /**
@@ -10907,7 +10898,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     const d = activeStructureDoc();
     if (!d) { flash('Select a cell with a structure in it.'); return; }
     const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: allSpecies(d) });
-    return copyText(ex.molblock, `Copied as molfile text${molfileNote(ex)}.`);
+    return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
   },
   'copy-cdxml': () => {
     const d = activeStructureDoc();
@@ -12701,7 +12692,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first, then Copy as Molfile Text.'); return; }
     const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: allSpecies(d) });
-    return copyText(ex.molblock, `Copied as molfile text${molfileNote(ex)}.`);
+    return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
   },
   'copy-cdxml': () => {
     const d = pickedFigureDoc();

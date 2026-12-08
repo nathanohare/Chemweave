@@ -2122,6 +2122,44 @@ export function molExportNotes(ex: Pick<MolExport, 'v3000Because' | 'quadrupleAs
   return [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex)];
 }
 
+/** What molNoteSentences reads from each molfile written. */
+export type MolNoteSource = Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft'> & { unknownLabels?: string[] };
+
+/**
+ * The same as molExportNotes, with the labels kept as text, as whole sentences for the message after molfile text is
+ * copied or saved (Copy as Molfile Text, Export Molfile, Batch Convert, a sheet saved as an SD file): each said once,
+ * with how many of the structures it happened to when there were several. Worded for a file or the clipboard alike.
+ */
+export function molNoteSentences(exs: readonly MolNoteSource[]): string[] {
+  const all = exs.length;
+  const of = (n: number) => (all > 1 ? ` in ${n} structure${n === 1 ? '' : 's'}` : '');
+  const out: string[] = [];
+  const unknown = [...new Set(exs.flatMap((e) => e.unknownLabels ?? []))];
+  if (unknown.length) out.push(`Kept as text, not read as chemistry: ${unknown.join(', ')}.`);
+  const because = new Map<string, number>();
+  for (const e of exs) if (e.v3000Because) because.set(e.v3000Because, (because.get(e.v3000Because) ?? 0) + 1);
+  for (const [b, n] of because) out.push(all > 1 ? `${n} structure${n === 1 ? ' was' : 's were'} written as V3000, since V2000 can't hold ${b}.` : `Written as V3000, since V2000 can't hold ${b}.`);
+  const quad = exs.filter((e) => e.quadrupleAsSingle).length;
+  if (quad) out.push(`Quadruple bonds were written as single bonds${of(quad)}, since molfiles have no quadruple bond.`);
+  const ionic = exs.some((e) => e.ionicLeft), partial = exs.some((e) => e.partialLeft);
+  const left = exs.filter((e) => e.ionicLeft || e.partialLeft).length;
+  if (left) {
+    const kinds = [ionic ? 'ionic' : '', partial ? 'partial' : ''].filter(Boolean);
+    const what = kinds.join(' and ');
+    out.push(`${what[0].toUpperCase()}${what.slice(1)} bonds were left out${of(left)}, since molfiles have no ${kinds.join(' or ')} bond.`);
+  }
+  return out;
+}
+
+/**
+ * The message after molfile text is copied or saved (Copy as Molfile Text, Export Molfile): `done` ("Copied as molfile
+ * text", "Saved x.mol"), then what the molfile holds differently from the drawing, as sentences of their own.
+ */
+export function molfileNote(done: string, ex: MolNoteSource): string {
+  const said = molNoteSentences([ex]);
+  return said.length ? `${done}. ${said.join(' ')}` : `${done}.`;
+}
+
 /** A drawing as a molfile: all its structures (and text read as chemistry) in one. */
 export function writeMolFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
   const ex = molfileToSave(doc, [...doc.atoms.keys()], name, o);

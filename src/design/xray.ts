@@ -64,6 +64,11 @@ export interface XAtom {
   u: [number, number, number, number, number, number];
   aniso?: boolean;
   part?: string;
+  /**
+   * Its site's occupancy, kept when it is below 1 or the atom is in a disorder group (so a figure made before it was
+   * kept, whose disordered atoms have none, can be told apart from a fully occupied one).
+   */
+  occ?: number;
   mol: number;
   own?: boolean;
 }
@@ -837,11 +842,12 @@ export function drawCrystal(doc: Doc, _m: Measure, c: CrystalSpec, at: Vec, w: n
 }
 
 /** A grown crystal structure as a figure's atoms (rounded, so the figure stays small when saved). */
-export function specAtoms(atoms: { label: string; element: string; xyz: V3; u: M3; anisotropic: boolean; part: string; molecule: number; own: boolean }[]): XAtom[] {
+export function specAtoms(atoms: { label: string; element: string; xyz: V3; u: M3; anisotropic: boolean; part: string; occupancy?: number; molecule: number; own: boolean }[]): XAtom[] {
   const r = (x: number, d: number) => Math.round(x * 10 ** d) / 10 ** d;
   return atoms.map((a) => ({
     label: a.label, el: a.element, xyz: a.xyz.map((x) => r(x, 4)) as V3,
     u: [a.u[0][0], a.u[1][1], a.u[2][2], a.u[0][1], a.u[0][2], a.u[1][2]].map((x) => r(x, 5)) as XAtom['u'],
-    ...(a.anisotropic ? { aniso: true } : {}), ...(a.part ? { part: a.part } : {}), mol: a.molecule, ...(a.own ? { own: true } : {}),
+    ...(a.anisotropic ? { aniso: true } : {}), ...(a.part ? { part: a.part } : {}),
+    ...(a.occupancy !== undefined && Number.isFinite(a.occupancy) && (a.part || a.occupancy !== 1) ? { occ: r(a.occupancy, 4) } : {}), mol: a.molecule, ...(a.own ? { own: true } : {}),
   }));
 }

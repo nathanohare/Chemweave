@@ -53,8 +53,8 @@ export function numberSlots(a: Atom, labelSize: number, w: number, labelBox?: Re
 
 /** Atom-map colours (Chemistry ▸ Map Atoms), one for each number in turn. */
 export const MAP_COLOURS = ['#ffd27a', '#9fd3ff', '#b8e6a0', '#f7a8c4', '#c9b6f2', '#ffb48a', '#8fe0d4', '#e6e08a', '#a8b8ff', '#f2b6e6', '#c4e3b0', '#ffc2a8'];
-// (a safe modulo: a number of 0, below 0 or with a fraction still gives a colour, never undefined)
-export const mapColour = (n: number): string => MAP_COLOURS[(((Math.trunc(n) || 0) - 1) % MAP_COLOURS.length + MAP_COLOURS.length) % MAP_COLOURS.length];
+// (a safe modulo: a number of 0, below 0, with a fraction, or not finite at all still gives a colour, never undefined)
+export const mapColour = (n: number): string => MAP_COLOURS[(((Number.isFinite(n) ? Math.trunc(n) : 0) - 1) % MAP_COLOURS.length + MAP_COLOURS.length) % MAP_COLOURS.length];
 /** ChemDraw's grey for a map number and its box. */
 export const MAP_GREY = '#808080';
 
