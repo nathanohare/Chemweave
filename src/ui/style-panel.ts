@@ -41,7 +41,7 @@ import { labelAlignment, labelAlignPatch, type LabelAlign } from '../chem/label-
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize } from '../editor/label-font';
 import { ringsThroughBond } from '../chem/aromatic';
 import { implicitHydrogens } from '../chem/elements';
-import { BOND_STYLES, bondStylesFor, displayForOrder } from '../editor/bond-styles';
+import { BOND_STYLES, bondStylesFor, displayForOrder, dropSecondLine } from '../editor/bond-styles';
 import { clearFocal, focalKind } from '../chem/focal';
 import { canMerge, deleteColumn, deleteRow, fitColumns, insertColumn, insertRow, mergeDown, mergeRight, rowSpanOf, setColumnAlign, setColumnWidth, setRowSpan, setSpan, spanOf, splitCell, type TablePart } from '../table';
 import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle } from '../deck/table-styles';
@@ -331,6 +331,8 @@ export class StylePanel {
     const r = arrows[0];
     const lw = this.doc.style.lineWidth;
     const set = (label: string, patch: (a: Arrow) => Partial<Arrow>) => this.edit(label, () => { for (const a of arrows) this.doc.updateArrow(a.id, patch(a)); });
+    // a bend given here to an arrow stuck to atoms is kept, as one bent by hand is: rerouting leaves it be
+    const byHand = (a: Arrow, patch: Partial<Arrow>): Partial<Arrow> => (a.pin ? { ...patch, bent: true } : patch);
     this.heading(arrows.length > 1 ? `${arrows.length} arrows` : 'Arrow');
     // what the arrow is for: a reaction step (its starting materials and products worked out), a
     // mechanism's electron movement, or plain (resonance, retrosynthetic: lines up only)
@@ -391,7 +393,7 @@ export class StylePanel {
           const side = firstBend(a);
           const patch: Partial<Arrow> = v === 'single' ? { bez: undefined, sweep: -side * 120 * DEG } : { sweep: 0, bez: shapeBez(v as 's' | 'u' | 'loop', side) };
           if (headBend(a) !== headBend({ ...a, ...patch })) Object.assign(patch, { headStyle: swapHalf(a.headStyle), tailStyle: swapHalf(a.tailStyle) });
-          return patch;
+          return byHand(a, patch);
         });
       });
     }
@@ -401,11 +403,11 @@ export class StylePanel {
       this.number('Width/Height (%)', Math.round(ratio(ef) * 100), 5, 10, 1000, (v) => set('Reshape Arc', (a) => {
         const f = arrowEllipseFrame(a);
         if (!f || !(v > 0)) return {};
-        return ellipseArrow(f.c, mul(f.u, v / 100 / ratio(f)), f.v, f.t0, f.sweep);
+        return byHand(a, ellipseArrow(f.c, mul(f.u, v / 100 / ratio(f)), f.v, f.t0, f.sweep));
       }), 'How wide the curve’s ellipse is for its height: 100 is a circle. Drag the diamonds on the selected arrow to reshape it.');
     }
     if (!r.equilibrium && !r.shaftSpacing && !r.elbow && !r.bez?.length) {
-      this.number('Curve (°)', round(r.sweep / DEG, 1), 5, -330, 330, (v) => set('Bend Arrow', () => ({ sweep: v * DEG })),
+      this.number('Curve (°)', round(r.sweep / DEG, 1), 5, -330, 330, (v) => set('Bend Arrow', (a) => byHand(a, { sweep: v * DEG })),
         'Positive bends to the left of the arrow’s direction, negative to the right; 0 is straight.');
     }
     this.number('Head length (pt)', round(r.headLength), 0.5, 0, 100, (v) => set('Arrowhead Size', () => ({ headLength: v })));
@@ -1567,6 +1569,7 @@ export class StylePanel {
       const n = Number(v);
       const display = displayForOrder(n, b.display);
       this.doc.updateBond(b.id, { order: n, ...(display !== b.display ? { display } : {}) });
+      dropSecondLine(this.doc, b.id);
       straightenAt(this.doc, b.id);
     }));
     const styles = bondStylesFor(b.order);

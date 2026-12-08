@@ -2,7 +2,7 @@
 // behind it gets a small gap either side, as in ChemDraw. Which is in front is the bond's layer:
 // its own number when it has been brought forward or sent back, else the order it was drawn in.
 
-import type { AtomWatch, Bond, Doc } from '../model';
+import { LONG_BOND, type AtomWatch, type Bond, type Doc } from '../model';
 import type { Vec } from '../geom';
 
 /** Drawing order of a bond: higher is in front. */
@@ -63,17 +63,30 @@ export function crossingBonds(doc: Doc, b: Bond): Bond[] {
   const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   const out: Bond[] = [];
   // the bonds doc.bondsNear finds, without its lists (this runs for every bond on a first paint)
-  const reach = Math.min(doc.maxBondLength, 200) / 2 + Math.hypot(q.x - p.x, q.y - p.y) / 2, r2 = reach * reach;
+  const reach = Math.min(doc.maxBondLength, LONG_BOND) / 2 + Math.hypot(q.x - p.x, q.y - p.y) / 2, r2 = reach * reach;
   const x1 = Math.min(p.x, q.x), x2 = Math.max(p.x, q.x), y1 = Math.min(p.y, q.y), y2 = Math.max(p.y, q.y);
+  const check = (o: Bond): boolean => {
+    if (o.id === b.id || o.a1 === b.a1 || o.a1 === b.a2 || o.a2 === b.a1 || o.a2 === b.a2) return false;
+    const r = doc.atoms.get(o.a1)!, s = doc.atoms.get(o.a2)!;
+    if (Math.max(r.x, s.x) < x1 || Math.min(r.x, s.x) > x2 || Math.max(r.y, s.y) < y1 || Math.min(r.y, s.y) > y2) return false;
+    return !!crossAt(p, q, r, s);
+  };
   for (const a of doc.atomsNear(mid, reach)) {
     for (const bid of doc.adj.get(a.id) ?? []) {
       const o = doc.bonds.get(bid)!;
-      if (o.id === b.id || o.a1 === b.a1 || o.a1 === b.a2 || o.a2 === b.a1 || o.a2 === b.a2) continue;
-      const r = doc.atoms.get(o.a1)!, s = doc.atoms.get(o.a2)!;
+      const r = doc.atoms.get(o.a1)!;
       // each bond once: through its first atom, or its second when the first is out of reach
       if (r !== a && (r.x - mid.x) ** 2 + (r.y - mid.y) ** 2 <= r2) continue;
-      if (Math.max(r.x, s.x) < x1 || Math.min(r.x, s.x) > x2 || Math.max(r.y, s.y) < y1 || Math.min(r.y, s.y) > y2) continue;
-      if (crossAt(p, q, r, s)) out.push(o);
+      if (check(o)) out.push(o);
+    }
+  }
+  // a bond longer than the search reaches can cross this one with both its atoms out of reach
+  // (the list Doc.bondsNear uses too); one with an atom in reach was looked at above
+  if (doc.maxBondLength > LONG_BOND) {
+    for (const o of doc.longBonds()) {
+      const r = doc.atoms.get(o.a1)!, s = doc.atoms.get(o.a2)!;
+      if ((r.x - mid.x) ** 2 + (r.y - mid.y) ** 2 <= r2 || (s.x - mid.x) ** 2 + (s.y - mid.y) ** 2 <= r2) continue;
+      if (check(o)) out.push(o);
     }
   }
   return out;
@@ -168,9 +181,20 @@ function freshCache(doc: Doc): GapCache {
     // looked at again, which is cheap, there are few; between changes, as in every repaint, what was found is kept)
     for (const id of c.spokes) c.bonds.delete(id);
     c.spokes.clear();
-    const reach = Math.min(doc.maxBondLength, 200);
+    const reach = Math.min(doc.maxBondLength, LONG_BOND);
     for (const id of w.ids) {
-      for (const bid of doc.adj.get(id) ?? []) c.bonds.delete(bid);
+      for (const bid of doc.adj.get(id) ?? []) {
+        c.bonds.delete(bid);
+        // a long bond at this atom may now cross bonds farther from it than the search below
+        // reaches: every bond whose box meets its box is looked at again
+        const b = doc.bonds.get(bid)!, u = doc.atoms.get(b.a1), v = doc.atoms.get(b.a2);
+        if (!u || !v || Math.hypot(u.x - v.x, u.y - v.y) <= LONG_BOND) continue;
+        const x1 = Math.min(u.x, v.x), x2 = Math.max(u.x, v.x), y1 = Math.min(u.y, v.y), y2 = Math.max(u.y, v.y);
+        for (const o of doc.bonds.values()) {
+          const r = doc.atoms.get(o.a1), s = doc.atoms.get(o.a2);
+          if (r && s && Math.max(r.x, s.x) >= x1 && Math.min(r.x, s.x) <= x2 && Math.max(r.y, s.y) >= y1 && Math.min(r.y, s.y) <= y2) c.bonds.delete(o.id);
+        }
+      }
       for (const bid of c.users.get(id) ?? []) c.bonds.delete(bid);
       c.users.delete(id);
       // bonds that a bond at this atom may now cross

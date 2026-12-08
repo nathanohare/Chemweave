@@ -245,12 +245,16 @@ function push(doc: Doc, from: PushEnd, to: PushEnd): void {
 const reading = (doc: Doc) => readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
 const BL = new Doc().style.bondLength;
 
-/** A six-membered ring drawn with aromatic (1.5) bonds, `z` at its first atom, and hydroxide beside it. */
-function ringAndHydroxide(z: number) {
+/**
+ * A six-membered ring drawn with aromatic (1.5) bonds, `z` at its first atom, and hydroxide beside
+ * it; with `methyl`, a methyl group on that atom too, which is then a cation (an onium).
+ */
+function ringAndHydroxide(z: number, methyl = false) {
   const doc = new Doc();
   const ids = doc.edit('Build', () => {
     const ring = Array.from({ length: 6 }, (_, k) => doc.addAtom(100 + BL * Math.cos((Math.PI * k) / 3), 100 + BL * Math.sin((Math.PI * k) / 3), k ? 6 : z).id);
     ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1.5));
+    if (methyl) { doc.addBond(ring[0], doc.addAtom(100 + BL, 100 - BL, 6).id, 1); doc.updateAtom(ring[0], { charge: 1 }); }
     return { at: ring[0], o: doc.addAtom(100 + 3 * BL, 100, 8, { charge: -1 }).id };
   });
   push(doc, { kind: 'atom', id: ids.o }, { kind: 'atom', id: ids.at });
@@ -280,10 +284,12 @@ describe('Curved arrows onto an atom of a ring drawn with aromatic bonds', () =>
 
   it('lets the phosphorus of phosphinine take a fourth bond', () => {
     // a λ⁵-phosphinine's P has four σ bonds in a ring still drawn as aromatic (Mathey, ed.,
-    // Phosphorus–Carbon Heterocyclic Chemistry, 2001, on phosphinines)
-    const { doc } = ringAndHydroxide(15);
+    // Phosphorus–Carbon Heterocyclic Chemistry, 2001, on phosphinines): the P of a
+    // 1-methylphosphininium ion, with its two ring bonds and a methyl, takes hydroxide as its fourth
+    const { doc, at } = ringAndHydroxide(15, true);
     const r = reading(doc);
     productDrawing(doc, r);
+    expect(doc.adj.get(at)).toHaveLength(3);
     expect(r.issues.filter((i) => /aromatic ring/.test(i.text))).toEqual([]);
   });
 });

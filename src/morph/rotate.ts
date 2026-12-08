@@ -10,7 +10,7 @@
 // turn misses (a drawing is not a faithful projection) is closed over the same interval, so both
 // ends are exactly the drawings as drawn. Nothing here interprets chemistry.
 
-import type { Vec } from '../geom';
+import { TINY_BOND, type Vec } from '../geom';
 import { median, procrustes, mean } from './assign';
 import { matchNodes, matchConnectivity, matchBonds, type NodeMap } from './match';
 import { ringsOf } from './turn';
@@ -203,7 +203,11 @@ export function medianBond(sc: MScene): number {
     const p = sc.nodes.get(b.b)?.p, q = sc.nodes.get(b.e)?.p;
     if (p && q) L.push(Math.hypot(q.x - p.x, q.y - p.y));
   }
-  return L.length ? median(L) : 1;
+  // (a bond whose atoms are on top of each other, or all but, says nothing of the scale: one
+  // under TINY_BOND of the median of the others is left out)
+  const some = L.filter((l) => l > 0);
+  const kept = some.length ? some.filter((l) => l > TINY_BOND * median(some)) : [];
+  return kept.length ? median(kept) : 1;
 }
 
 /** (drawn bonds that land on bonds of the pose, drawn bonds tested, atoms paired). */
