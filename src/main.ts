@@ -78,7 +78,7 @@ import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analy
 import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
-import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
+import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
@@ -17602,11 +17602,9 @@ async function rGroupTable(): Promise<void> {
   const cols = { formula: got.cols !== 'none', mw: got.cols !== 'none', exact: got.cols === 'formula-mw-exact', extra: got.extra.split(',').map((e) => e.trim()).filter((e) => e) };
   let masses: RowMass[] = rows.map(() => null);
   if (cols.formula) {
-    const mols = rows.map((r) => substituted(doc, ids, Object.fromEntries(labels.map((l, k) => [l, r.values[k]]))));
-    // (a compound with a label left that could be anything, R, Ar, OAr, has no one formula or mass, #366;
-    // a plain attachment point, with no label, is no such group)
-    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length && !mols[i].generic.some(([, l]) => l));
-    masses = await rowMasses(mols, ok, (sent) => chem.analyze(sent.map((m) => ({ molblock: m.molblock, map: m.map }))));
+    // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
+    const mols = rowMolfiles(doc, ids, labels, rows);
+    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))));
     if (here.left()) return;
   }
   if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }
