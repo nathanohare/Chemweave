@@ -113,7 +113,11 @@ interface NoteState {
 }
 interface ShapeState { depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean }
 
-interface Field { inst: string; depth: number; link?: string; outer: Field | null }
+interface Field {
+  inst: string; depth: number; link?: string; outer: Field | null;
+  /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
+  page?: { code: 'page' | 'numpages'; placed: boolean };
+}
 
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
 interface LevelDef { nfc: number; start: number; text: string }
@@ -304,7 +308,11 @@ class RtfReader {
     }
     if (d === 'pict' && parent !== 'pict') this.endPicture();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
-    if (this.field && this.stack.length === this.field.depth) this.field = this.field.outer;
+    if (this.field && this.stack.length === this.field.depth) {
+      // (a page number field with no result text: in the look round it)
+      if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
+      this.field = this.field.outer;
+    }
     if (this.shape && this.stack.length === this.shape.depth) this.shapes.pop();
   }
 
@@ -359,6 +367,8 @@ class RtfReader {
     if (d === 'pict') { if (this.pict) this.pict.hex += t.replace(/[^0-9a-fA-F]/g, ''); return; }
     if (d === 'fldinst') { if (this.field) this.field.inst += t; return; }
     if (this.st.hidden) return;
+    const pg = this.field?.page;
+    if (pg) { if (!pg.placed && t.trim()) { pg.placed = true; this.pageField(pg.code); } return; }
     this.sectJust = false;
     const look = this.look();
     if (this.note) { this.note.runs.push({ ...look, text: t }); return; }
@@ -473,7 +483,7 @@ class RtfReader {
         st.dest = 'text';
         // a page number (PAGE) or the number of pages (NUMPAGES) in a header or footer: the field, not the number it showed when saved
         const pg = this.note?.hf && this.field ? /^\s*(PAGE|NUMPAGES)\b/i.exec(this.field.inst) : null;
-        if (pg) { this.pageField(pg[1].toUpperCase() === 'PAGE' ? 'page' : 'numpages'); st.dest = 'skip'; return; }
+        if (pg) { this.field!.page = { code: pg[1].toUpperCase() === 'PAGE' ? 'page' : 'numpages', placed: false }; return; }
         if (this.field) this.field.link = hyperlinkOf(this.field.inst) ?? this.field.outer?.link;
         return;
       }
@@ -1663,7 +1673,8 @@ class RtfWriter {
     this.nested++;
     try {
       const runsOf = splitParagraphs(b.runs);
-      const paras = fitParas(b.paras ?? [], runsOf.length);
+      // (as they are: a plain one's no space after is its own, not Normal's)
+      const paras = Array.from({ length: runsOf.length }, (_, i): ParaStyle => b.paras?.[i] ?? {});
       const at = this.listing(paras);
       let out = '';
       for (let p = 0; p < runsOf.length; p++) {
