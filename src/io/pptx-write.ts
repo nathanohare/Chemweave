@@ -10,6 +10,7 @@
 // The slide master's fonts, colours, background, logo, slide numbers and footer become the
 // file's slide master and theme, so PowerPoint's own placeholders follow them too.
 
+import { chartPictureNow } from '../render/chart-box-paint';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_CT, COMMENT_REL, writeSlideComments } from './pptx-comments';
 import { Doc, Caption, Shape, flipsFreely, TextRun, type Contents, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
@@ -1205,7 +1206,7 @@ class Writer {
         return;
       }
       const box = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
-      if (p.chart) { out.push(await this.chart(path, p.chart, box, id++, p.src, p.alt, p.name, p.hidden)); return; }
+      if (p.chart) { out.push(await this.chart(path, p.chart, box, id++, p.src ? chartPictureNow(p.chart, box.x2 - box.x1, box.y2 - box.y1, p.src) : p.src, p.alt, p.name, p.hidden)); return; }
       if (p.math) { out.push(await this.equation(path, p, box, id++)); return; }
       if (p.zoom && p.link) { const z = this.zoomXml(path, p, box, id); if (z) { out.push(z); id++; return; } }
       const v = p.video ? this.video(path, p.video, p.src!, box, id, p) : '';

@@ -63,6 +63,15 @@ export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): strin
   return warningPng(cw, ch) ?? BLANK_PNG;
 }
 
+/**
+ * The picture of a chart to write into a file for other programs: drawn from the chart's data now, at `w` × `h`
+ * points, since the picture kept with the chart is only made again in its dialog and is old after the chart's data
+ * or look was changed another way. Where nothing can be drawn (no canvas), `stored` is what there is.
+ */
+export function chartPictureNow(b: ChartBox, w: number, h: number, stored: string): string {
+  return canvasAvailable() ? chartBoxPng(b, w, h) : stored;
+}
+
 /** A plain grey box saying the chart's picture couldn't be made, shaped as the chart, for other programs to show in its place. */
 function warningPng(cw: number, ch: number): string | null {
   try {

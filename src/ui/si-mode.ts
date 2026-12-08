@@ -144,7 +144,7 @@ export interface SiModeHost {
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's); null when empty. */
-  drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null;
+  drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null | Promise<{ svg: string; cdxml: string } | null>;
   /** A CDXML drawing as a drawing, with the file's own style (null when it can't be read). */
   contentsOfCdxml(text: string): { contents: Contents; style: DocStyle } | null;
   /** What is on the clipboard: from a paste event, or read (a Paste button). */
@@ -1619,7 +1619,7 @@ export class SiMode {
       contentsOf: (m) => this.host.contentsOf(m),
       molfileOf: (c) => this.host.molfileOf(c),
       pictureOf: (m) => this.host.pictureOf(m),
-      drawingSvg: (c) => this.host.drawingFiles(c)?.svg ?? null,
+      drawingSvg: (c) => { const f = this.host.drawingFiles(c); return f && !(f instanceof Promise) ? f.svg : null; },
       editStructure: (c, t, done) => this.host.editStructure(c, t, done),
       readClipboard: () => this.host.readClipboard(),
       idOf: (c) => this.idOf(c),
@@ -7648,7 +7648,7 @@ export class SiMode {
         main = { ext: ext || 'png', bytes };
       }
     } else if (got.kind === 'drawing') {
-      const files = this.host.drawingFiles(got.doc);
+      const files = await this.host.drawingFiles(got.doc);
       if (files) { main = { ext: 'svg', bytes: new TextEncoder().encode(files.svg) }; how = 'svg'; }
     }
     if (!main) { this.host.flash('The clipboard has no spectrum. Copy the spectrum in Mnova (or a PDF or picture) first, then paste.', 6000); return; }

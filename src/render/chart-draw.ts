@@ -474,6 +474,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);
     }
+    // (a first piece that is an exact power of ten would sit on the axis's lowest tick and have no height: the axis
+    // starts a power of ten lower, as Excel's does for a bar that starts at the minimum, so the piece shows)
+    const lowest = lim.l[0];
+    if (logSide.l && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) growY(lowest / 10);
   } else if (boxes) {
     for (const row of boxes.stats) for (const b of row) if (b) { growY(b.lo); growY(b.hi); b.outliers.forEach(growY); growY(b.mean); }
   } else {
