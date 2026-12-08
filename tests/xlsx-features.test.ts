@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { writeXlsx, readXlsx, XlsxPictures } from '../src/io/xlsx';
 import { Package, REL } from '../src/io/ooxml';
+import { newTable } from '../src/sheet/table-styles';
 
 const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 const part = (bytes: Uint8Array, name: string) => strFromU8(unzipSync(bytes)[name]);
@@ -101,6 +102,59 @@ describe('values of formulas this program can\'t work out (X17)', () => {
     book.recalc();
     xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
     expect(cellXml(xml, 'B2')).toBe('<c r="B2" t="e"><v>#NAME?</v></c>');
+  });
+
+  it('keeps a legacy array formula it can\'t read as one over its block, with its other cells\' values', async () => {
+    // (a structured reference to a table: Microsoft's "Using structured references with Excel
+    // tables"; this program can't read the formula, so it works out no array for it)
+    const bytes = excelBook([['Data', '<sheetData><row r="1"><c r="B1"><f t="array" ref="B1:B3">Sales[Amount]*2</f><v>10</v></c></row>' +
+      '<row r="2"><c r="B2"><v>20</v></c></row><row r="3"><c r="B3"><v>30</v></c></row></sheetData>']]);
+    const { book } = await readXlsx(bytes);
+    expect(book.sheet.value(0, 1)).toMatchObject({ code: '#NAME?' });
+    let xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
+    expect(cellXml(xml, 'B1')).toBe('<c r="B1"><f t="array" ref="B1:B3">Sales[Amount]*2</f><v>10</v></c>');
+    expect(cellXml(xml, 'B2')).toBe('<c r="B2"><v>20</v></c>');
+    expect(cellXml(xml, 'B3')).toBe('<c r="B3"><v>30</v></c>');
+    // a value typed into the block: the formula goes back as one cell's, not over what was typed
+    book.edit('type', () => book.sheet.setInput(2, 1, '7'));
+    book.recalc();
+    xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
+    expect(cellXml(xml, 'B1')).not.toContain('ref="B1:B3"');
+    expect(cellXml(xml, 'B3')).toBe('<c r="B3"><v>7</v></c>');
+  });
+});
+
+describe('a legacy array formula this program can\'t read, kept over its block (batch #809 review)', () => {
+  // (structured references to a table: Microsoft's "Using structured references with Excel tables")
+  const block = '<row r="1"><c r="B1"><f t="array" ref="B1:B3">Sales[Amount]*2</f><v>10</v></c></row>' +
+    '<row r="2"><c r="B2"><v>20</v></c></row><row r="3"><c r="B3"><v>30</v></c></row>';
+  it('goes back as one cell\'s where another such formula\'s block overlaps it', async () => {
+    // (A2:C2 overlaps B1:B3 at B2, and neither formula's cell is in the other's block)
+    const bytes = excelBook([['Data', `<sheetData>${block.replace('<row r="2"><c r="B2"><v>20</v></c></row>', '<row r="2"><c r="A2"><f t="array" ref="A2:C2">Sales[Cost]*2</f><v>1</v></c><c r="B2"><v>20</v></c></row>')}</sheetData>`]]);
+    const { book } = await readXlsx(bytes);
+    const xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
+    expect(cellXml(xml, 'B1')).not.toContain('ref="B1:B3"');
+    expect(cellXml(xml, 'A2')).not.toContain('ref="A2:C2"');
+  });
+  it('goes back as one cell\'s where a table now covers its block', async () => {
+    const { book } = await readXlsx(excelBook([['Data', `<sheetData>${block}</sheetData>`]]));
+    book.edit('table', () => book.sheet.setTables([{ ...newTable({ r1: 1, c1: 1, r2: 4, c2: 2 }, []), name: 'Later' }]));
+    const xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
+    expect(cellXml(xml, 'B1')).not.toContain('ref="B1:B3"');
+  });
+});
+
+describe('a dynamic array blocked in Excel', () => {
+  it('keeps the values typed in the way of a dynamic array Excel shows #SPILL! for', async () => {
+    // =SEQUENCE(3) (Microsoft's SEQUENCE function) with 99 typed in A2 in Excel: the formula
+    // shows #SPILL! and fills none of its block, so A2 and A3 hold what was typed there
+    const bytes = excelBook([['Data', '<sheetData><row r="1"><c r="A1" cm="1" t="e"><f t="array" ref="A1:A3">_xlfn.SEQUENCE(3)</f><v>#SPILL!</v></c></row>' +
+      '<row r="2"><c r="A2"><v>99</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData>']]);
+    const { book } = await readXlsx(bytes);
+    book.recalc();
+    expect(book.sheet.cell(1, 0)?.input).toBe('99');
+    expect(book.sheet.cell(2, 0)?.input).toBe('3');
+    expect(book.sheet.value(0, 0)).toMatchObject({ code: '#SPILL!' });
   });
 });
 

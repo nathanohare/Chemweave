@@ -556,16 +556,25 @@ export class Keeper {
   /** Someone else holding the file: a lock file (ours or LibreOffice's) or an Office owner file. */
   private async holder(path: string): Promise<Holder | null> {
     await this.whoAmI();
-    try {
-      const h = parseLock(new TextDecoder().decode(await readPath(lockPath(path))));
+    const lock = lockPath(path);
+    let read: Uint8Array | null = null;
+    try { read = await readPath(lock); } catch {
+      // (no lock file is no one; one that is there but can't be read, no permission or open in
+      // another program, is someone's, as the desktop shell takes it too: someone unknown. This
+      // app's own lock is known without reading it)
+      // (a file that can't be opened can still be seen to be there, as the shell's own check does)
+      if (!this.hasLock(lock) && (await pathExists(lock).catch(() => false))) return { user: '', host: '', since: '', by: 'unknown' };
+    }
+    if (read) {
+      const h = parseLock(new TextDecoder().decode(read));
       if (h) {
         const mine = h.by === 'app' && h.session === this.recovery.session;
         // left behind by a copy of this app on this computer that has stopped: it goes
         const stale = h.by === 'app' && h.user === this.me.user && h.host === this.me.host && !!h.session && !(await this.recovery.running(h.session));
-        if (stale && !this.hasLock(lockPath(path))) await invoke('remove_lock_file', { path: lockPath(path) }).catch(() => {});
+        if (stale && !this.hasLock(lock)) await invoke('remove_lock_file', { path: lock }).catch(() => {});
         if (!mine && !stale) return h;
       }
-    } catch { /* no lock file */ }
+    }
     const owners = officeOwnerPaths(path);
     for (const p of owners) {
       try { const h = parseOfficeOwner(await readPath(p)); if (h) return h; } catch { /* none */ }

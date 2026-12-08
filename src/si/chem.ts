@@ -249,7 +249,11 @@ const EXPLICIT_CHARGE = [
 // brackets must be one pair, so [C5H5][Fe]2+ is not taken for one: see outerPair)
 // (read as typed, spaces kept, and a run of plain digits never joined with raised ones: in
 // "[(C5H5)2Fe]2 2+" and "[(C5H5)2Fe]2²⁺" the first 2 is a count, not part of a charge of 22)
-const BRACKETED_ION = new RegExp(`^\\[(?<f>[A-Z([].*)\\][${RADICAL}]?(?<n>[0-9]*|[${SUPER}]*)(?<signs>[${SIGNS}]+)(?<n2>[0-9]*|[${SUPER}]*)$`);
+// (a space just inside the "[" is read past, [ Fe(CN)6]3-; one between the number and the sign
+// (sp) makes the number the charge only when it is one digit, 1 to 9, and one sign follows with no
+// number: [Fe(C5H5)2]2 + is 2+, as a chemist typing a lone "2 +" after the bracket means it, while
+// [Fe(C5H5)2]2 ++ (two units, 2+), [Fe(C5H5)2]12 + (twelve units, 1+) and [M]2 2+ keep it a count)
+const BRACKETED_ION = new RegExp(`^\\[\\s*(?<f>[A-Z([].*)\\][${RADICAL}]?(?<n>[0-9]*|[${SUPER}]*)(?<sp>\\s*)(?<signs>[${SIGNS}]+)(?<n2>[0-9]*|[${SUPER}]*)$`);
 /** Does the "[" that starts `t` close at its last "]"? */
 const outerPair = (t: string): boolean => {
   let depth = 0;
@@ -279,7 +283,10 @@ const stripEnd = (t: string, chars: string): string => { let e = t.length; while
 export function parseMFormulaAndCharge(text: string): [Counts, number] {
   let cleaned = stripEnd(subToPlain(text ?? '').trim(), RADICAL + ' \t');
   let charge = 0;
-  const b = BRACKETED_ION.exec(cleaned);
+  const bi = BRACKETED_ION.exec(cleaned);
+  const bg = bi?.groups;
+  // (a number spaced off from its sign that can't be the charge is the count, read below as typed)
+  const b = bg && bg.sp && bg.n && !(/^[1-9]$/.test(superToPlain(bg.n)) && bg.signs.length === 1 && !bg.n2) ? null : bi;
   // (brackets that aren't one pair round the ion, as in [C5H5]Fe[C5H5]+, are read as groups; with a
   // number before the charge, as in [C5H5][Fe]2+, that number could be the last group's count or
   // the charge, so it is asked about)
@@ -903,15 +910,23 @@ export function genericAtoms(molblock: string): string[] {
   // (the atom lines the file has, however many atoms its counts line claims)
   const atomLines = v2000Lines(lines)?.atoms;
   if (!atomLines) return [];
+  // (properties only: from after the counts line to M  END, never the three header lines, whose
+  // title may read "A  1" or "M  RGP")
+  let end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
+  if (end < 0) end = lines.length;
+  const body = lines.slice(4, end);
   const rgp = new Map<number, number>();
-  for (const l of lines) {
+  // (an atom's alias, the line after "A  n": a "*" written for an element list is named by it, [Cl, Br];
+  // that line is the alias's text, never read as a property itself, even one that reads "M  RGP" or "A  2")
+  const alias = new Map<number, string>();
+  for (let k = 0; k < body.length; k++) {
+    const l = body[k];
+    const m = /^A\s+(\d+)\s*$/.exec(l);
+    if (m) { if (body[k + 1] !== undefined) alias.set(Number(m[1]), body[k + 1].trim()); k++; continue; }
     if (!l.startsWith('M  RGP')) continue;
     const f = l.slice(6).trim().split(/\s+/).map(Number);
-    for (let k = 1; k + 1 < f.length; k += 2) rgp.set(f[k], f[k + 1]);
+    for (let j = 1; j + 1 < f.length; j += 2) rgp.set(f[j], f[j + 1]);
   }
-  // (an atom's alias, the line after "A  n": a "*" written for an element list is named by it, [Cl, Br])
-  const alias = new Map<number, string>();
-  lines.forEach((l, k) => { const m = /^A\s+(\d+)\s*$/.exec(l); if (m && lines[k + 1] !== undefined) alias.set(Number(m[1]), lines[k + 1].trim()); });
   const out = new Set<string>();
   // (a list named once however it is spaced or ordered, [Cl,Br] and [Br, Cl], as genericNamesOf names it)
   const listSeen = new Set<string>();

@@ -4,7 +4,7 @@
 
 import { groupFormula } from './group-formula';
 import { givenPairs } from './given-pairs';
-import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, type MiniGraph } from './labels';
+import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
 import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmiles } from './group-smiles';
 
@@ -56,14 +56,17 @@ export interface LabelTip {
  * The tooltip for a label, or null when there is nothing to show: a single atom (OH, Cl, NH2
  * still counts as one heavy atom), a group that stands for anything (R, Ar), or text that
  * can't be read as chemistry. `ext` lists the order of each bond the label makes to the
- * structure (all join at the label's first atom), 0 for a dative bond to a metal.
+ * structure (all join at the label's first atom), 0 for a dative bond to a metal. `group` is the
+ * SMILES a contracted label keeps: when the label's name stands for another group (Ind over a
+ * propyl group), the tip shows the group, not the name's entry.
  */
-export function labelTip(label: string, ext: number[] = [1]): LabelTip | null {
+export function labelTip(label: string, ext: number[] = [1], group?: string): LabelTip | null {
   const text = label.trim();
   if (!text || isGenericLabel(text)) return null;
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
   const sum = ext.length ? ext.reduce((s, o) => s + o, 0) : 1;
-  const g = labelGraph(text, Math.round(sum));
+  const own = !!group && !nameStandsForGroup({ label: text, group });
+  const g = own ? atomLabelGraph({ label: text, group }, 0) : labelGraph(text, Math.round(sum));
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;
@@ -83,8 +86,8 @@ export function labelTip(label: string, ext: number[] = [1]): LabelTip | null {
     atoms: order.map((i) => withStar.atoms[i]),
     bonds: withStar.bonds.map((b) => ({ a: at.get(b.a)!, b: at.get(b.b)!, order: b.order })),
   };
-  const lig = ligandByAbbr(text);
-  return { smiles: graphSmiles(reordered), formula, name: GROUP_NAMES[text] ?? lig?.name, ...(lig ? { ligand: lig.tpl } : {}) };
+  const lig = own ? undefined : ligandByAbbr(text);
+  return { smiles: graphSmiles(reordered), formula, name: own ? undefined : GROUP_NAMES[text] ?? lig?.name, ...(lig ? { ligand: lig.tpl } : {}) };
 }
 
 /** Positions (in SMILES atom order, which the molfile keeps) of the * atoms in a SMILES string. */

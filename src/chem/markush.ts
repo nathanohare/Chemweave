@@ -6,6 +6,7 @@
 import { Doc, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
+import { readSpecies } from './species';
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
@@ -39,7 +40,13 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
   for (const id of ids) {
     const a = doc.atoms.get(id);
     // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
-    if (a) for (const t of anyGroupNames(a)) groups.add(t);
+    // (but not a lone label, bonded to nothing, that is a known reagent or formula, LDA, TEA, NaHMDS,
+    // TBAF: its letters L, A, E and M are not R groups there, as the label reads as one species;
+    // bonded, C–TEA, it is read as letters and still named)
+    if (!a) continue;
+    const names = anyGroupNames(a);
+    if (names.length && a.label && !a.group && !(doc.adj.get(id)?.length) && readSpecies(a.label)) continue;
+    for (const t of names) groups.add(t);
   }
   // (one spelling for each list: [Cl,Br], [Cl, Br] and [Br, Cl] are the same choice, named once,
   // as first met)
@@ -301,6 +308,7 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       const earlier = placedOn.get(ring) ?? [];
       let ux = 0, uy = 0;
       const others: number[] = [];
+      const otherIds: number[] = [];
       for (const bid of tmp.adj.get(ring) ?? []) {
         const bb = tmp.bonds.get(bid)!;
         const o = tmp.atoms.get(bb.a1 === ring ? bb.a2 : bb.a1);
@@ -308,16 +316,72 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         const d = Math.hypot(o.x - R.x, o.y - R.y) || 1;
         ux -= (o.x - R.x) / d; uy -= (o.y - R.y) / d;
         others.push(Math.atan2(o.y - R.y, o.x - R.x));
+        otherIds.push(o.id);
       }
-      if (Math.hypot(ux, uy) < 1e-6) { ux = R.x - P.x; uy = R.y - P.y; }
+      // the open side: the gap between the ring's two bonds, outside the ring; with a substituent
+      // already drawn on the atom, or at a ring fusion (three bonds at about 120°, which cancel), the
+      // gap outside every ring: not the inside of this ring, nor of the ring the other bond belongs to
+      // (two bonds that close a ring with the atom hold that ring's middle between them). Of two
+      // gaps as wide as each other the one whose place is farther from the atoms drawn there is taken,
+      // not the one at the lower angle.
+      let open = (2 * Math.PI) / 3;
+      let sideOpen = false;
+      if (others.length >= 3) {
+        const TAU = 2 * Math.PI;
+        const inward = Math.atan2(P.y - R.y, P.x - R.x);
+        const closesRing = (from: number, to: number): boolean => {
+          // (a short way from one neighbour to the other that doesn't go through the atom)
+          let level = [from];
+          const seenAt = new Set<number>([ring, from]);
+          for (let step = 0; step < 6 && level.length; step++) {
+            const next: number[] = [];
+            for (const at of level) for (const bid of tmp.adj.get(at) ?? []) {
+              const bb = tmp.bonds.get(bid)!;
+              const o = bb.a1 === at ? bb.a2 : bb.a1;
+              if (seenAt.has(o)) continue;
+              if (o === to) return true;
+              seenAt.add(o);
+              if (!tmp.atoms.get(o)?.multi) next.push(o);
+            }
+            level = next;
+          }
+          return false;
+        };
+        const order = others.map((_, i) => i).sort((p, q) => others[p] - others[q]);
+        const free = (at: number, size: number): number => {
+          // how far the new group's place is from the nearest atom drawn there
+          const mid = at + size / 2;
+          const px = R.x + Math.cos(mid) * L, py = R.y + Math.sin(mid) * L;
+          let near = Infinity;
+          for (const o of tmp.atoms.values()) if (o.id !== ring && !o.multi && !side.has(o.id)) near = Math.min(near, Math.hypot(o.x - px, o.y - py));
+          return near;
+        };
+        let best: { at: number; size: number; room: number } | null = null;
+        order.forEach((i, k) => {
+          const j = order[(k + 1) % order.length];
+          const at = others[i];
+          const size = (k + 1 < order.length ? others[j] : others[j] + TAU) - at;
+          const into = (((inward - at) % TAU) + TAU) % TAU;
+          if (into < size || closesRing(otherIds[i], otherIds[j])) return;
+          const room = free(at, size);
+          if (!best || size > best.size + 0.1 || (Math.abs(size - best.size) <= 0.1 && room > best.room + 1e-9)) best = { at, size, room };
+        });
+        if (best) {
+          const g = best as { at: number; size: number };
+          const mid = g.at + g.size / 2;
+          ux = Math.cos(mid); uy = Math.sin(mid);
+          open = g.size;
+          sideOpen = true;
+        }
+      }
+      if (!sideOpen && Math.hypot(ux, uy) < 1e-6) { ux = R.x - P.x; uy = R.y - P.y; }
       const ul = Math.hypot(ux, uy) || 1;
       ux /= ul; uy /= ul;
       // two or more groups on one ring atom share out the open side evenly (the gap between the
       // ring's two bonds, outside the ring), the first one placed turned one way, the next the other
       const many = onAtom.get(ring) ?? 1;
       if (many > 1) {
-        let open = (2 * Math.PI) / 3;
-        if (others.length === 2) {
+        if (!sideOpen && others.length === 2) {
           let inner = Math.abs(others[0] - others[1]);
           if (inner > Math.PI) inner = 2 * Math.PI - inner;
           open = 2 * Math.PI - inner;

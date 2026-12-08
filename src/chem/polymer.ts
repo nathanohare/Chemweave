@@ -66,13 +66,27 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
     if (at > 0 && turn <= -0.7) facing.push({ o, at: Math.hypot(om.x - mid.x, om.y - mid.y) });
     if (!o.pair && Math.abs(turn) >= 0.7 && across(om) <= span) inLine.push({ o, at, opens: turn < 0 });
   }
+  // (the in-line brackets ahead, in order, with a running count of those that open: how many open
+  // and close between this one and a candidate is then one search, not a pass over them all, so
+  // a drawing with many brackets in one line isn't cubic)
+  const lineOf = new Map(inLine.map((t) => [t.o, t]));
+  const ahead = inLine.filter((t) => t.at > 0).sort((u, v) => u.at - v.at);
+  const opensBefore = [0];
+  for (const t of ahead) opensBefore.push(opensBefore[opensBefore.length - 1] + (t.opens ? 1 : 0));
+  /** How many of `ahead` lie strictly nearer than `at`. */
+  const nearer = (at: number): number => {
+    let lo = 0, hi = ahead.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (ahead[m].at < at) lo = m + 1; else hi = m; }
+    return lo;
+  };
   let best: { other: Shape; d: number } | null = null, near: { other: Shape; d: number } | null = null;
   for (const c of facing) {
     if (!near || c.at < near.d) near = { other: c.o, d: c.at };
-    const line = inLine.find((t) => t.o === c.o);
+    const line = lineOf.get(c.o);
     if (!line) continue;
-    const between = inLine.filter((t) => t !== line && t.at > 0 && t.at < line.at);
-    if (between.filter((t) => t.opens).length !== between.filter((t) => !t.opens).length) continue;
+    // (the brackets between: ahead of this one and nearer than the candidate, the candidate itself not)
+    const k = line.at > 0 ? nearer(line.at) : 0;
+    if (opensBefore[k] !== k - opensBefore[k]) continue;
     if (!best || c.at < best.d) best = { other: c.o, d: c.at };
   }
   best = best ?? near;
@@ -184,7 +198,10 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   let size = ids.size;
   // Innermost first (fewest atoms), so a group inside another is drawn out before the outer one
   // copies it: outer ×3 round inner ×2 gives six inner units, not four
-  const within = (p: RepeatGroup, q: RepeatGroup) => p !== q && p.inner.every((id) => q.inner.includes(id));
+  // (each group's atoms as a set, made once: a test of every atom against a list would be quadratic)
+  const innerSets = new Map<RepeatGroup, Set<number>>();
+  const innerOf = (q: RepeatGroup) => { let s = innerSets.get(q); if (!s) innerSets.set(q, (s = new Set(q.inner))); return s; };
+  const within = (p: RepeatGroup, q: RepeatGroup) => p !== q && p.inner.every((id) => innerOf(q).has(id));
   for (const g of mine.filter((x) => x.count !== null).sort((p, q) => p.inner.length - q.inner.length)) {
     // (a count of 1 is the structure as drawn)
     if (g.count === 1) continue;

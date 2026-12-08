@@ -86,9 +86,10 @@ export class SheetOutline {
     const s = this.view.sheet;
     if (!s) return;
     const R = this.view.sel.range;
-    const block = R.r1 === R.r2 && R.c1 === R.c2 ? s.currentRegion(R.r1, R.c1) : (s.clip(R) ?? R);
+    // (a selection running past the cells in use as far as its last filled cell; nothing on a blank sheet)
+    const block = R.r1 === R.r2 && R.c1 === R.c2 ? s.currentRegion(R.r1, R.c1) : s.chartableIn(R);
     let n = 0;
-    this.host.edit('Auto Outline', (sh) => { n = autoOutline(sh, block); });
+    if (block) this.host.edit('Auto Outline', (sh) => { n = autoOutline(sh, block); });
     if (!n) this.host.flash('No totals to outline: Auto Outline groups the rows (or columns) a SUM or SUBTOTAL just after them adds up.');
   }
 

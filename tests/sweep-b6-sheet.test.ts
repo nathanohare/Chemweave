@@ -660,8 +660,8 @@ describe('A single very large block pasted (18)', () => {
     const { mode, wb, flashes } = rig(['Sheet1'], { writeCells: host.writeCells, readCells: async () => board });
     const s = wb.sheets[0];
     const spy = vi.spyOn(s, 'paste').mockImplementation(() => R(0, 0, 0, 0));
-    // 2,100 lines of 1,000 fields: 2.1 million cells, pasted once
-    board = { text: Array.from({ length: 2100 }, () => ',' .repeat(999) + 'x').join('\n') };
+    // 2,100 lines of 1,000 fields: 2.1 million cells, pasted once (fields split at tabs, as Excel's Paste splits them)
+    board = { text: Array.from({ length: 2100 }, () => '\t'.repeat(999) + 'x').join('\n') };
     mode.view.select(R(0, 0, 0, 0), { r: 0, c: 0 });
     await mode.paste(null);
     expect(spy).not.toHaveBeenCalled();

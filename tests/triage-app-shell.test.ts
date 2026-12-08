@@ -82,10 +82,19 @@ describe('Contract Label compares only the nicknames with the same heavy atoms',
     const boc = plain.filter(([, smi]) => atomSignature(smi) === atomSignature('C(=O)OC(C)(C)C')).map(([n]) => n);
     expect(boc).toContain('Boc');
   });
-  it('builtInNamesFor lays out only those', () => {
-    const b = body('builtInNamesFor', 'async function builtInNamesFor(');
-    expect(b).toContain('atomSignature(smi) !== sig');
-    expect(main).not.toContain('let nicknameKeys: Promise');
+  it('the finder of names lays out only those', async () => {
+    // (the logic moved from main.ts into nicknameFinder, which is tested through its engine calls)
+    const { nicknameFinder } = await import('../src/chem/nickname-names');
+    const asked: string[] = [];
+    const find = nicknameFinder({
+      ready: () => true,
+      signature: atomSignature,
+      nicknames: () => [['Ph', 'c1ccccc1'], ['Me', 'C'], ['Et', 'CC'], ['Boc', 'C(=O)OC(C)(C)C']],
+      key: async (smiles) => { asked.push(smiles); return smiles; },
+    });
+    expect(await find('c1ccccc1')).toEqual(['Ph']);
+    // only the nickname with the same heavy atoms was laid out, besides the group itself
+    expect(asked).toEqual(['c1ccccc1', 'c1ccccc1']);
   });
 });
 
@@ -273,5 +282,25 @@ describe('the key view of an animated structure stays with its own drawing', () 
     expect(b).not.toContain('doc === here');
     expect(b).toContain("sameDrawing('The key view', 'set')");
     expect(b).toContain('if (same.left()) return null;');
+  });
+});
+
+describe('a library entry is called generic by the drawing as it was taken (outside review of PR #1080)', () => {
+  it('reads R groups before waiting for the weights, not from whatever the document shows after', async () => {
+    const src = body('structuresFor', 'async function structuresFor(');
+    const bonds = new Map<number, { id: number; a1: number; a2: number }>([[1, { id: 1, a1: 1, a2: 2 }]]);
+    // the drawing has an R group when taken; while the weights come back it is changed to have none
+    const d = { bonds, hasR: true };
+    const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ formula: string; mw: number }[]>>(src, 'structuresFor', {
+      weighMolfiles: async (mbs: string[]) => { d.hasR = false; return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
+      extractDrawing: () => ({ contents: () => ({}) }),
+      withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
+      saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
+      flagOwners: () => new Map(),
+      genericNamesOf: (doc: { hasR: boolean }) => (doc.hasR ? ['R'] : []),
+    });
+    const [got] = await structuresFor(d, [{ atoms: [1, 2] }]);
+    expect(got.formula).toBe('');
+    expect(got.mw).toBe(0);
   });
 });

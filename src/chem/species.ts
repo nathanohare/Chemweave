@@ -236,10 +236,21 @@ function readFormula(body: string, written: number): Species | null {
   const label = body + (written > 0 ? '+' : written < 0 ? '-' : '');
   let g = labelGraph(label, 0);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
-  if (labelOverValent(label, 0).length) {
-    // a nitro group inside a formula (CH3NO2, PhNO2) is N⁺(=O)O⁻
-    g = chargedNitro(g);
-    if (!g) return null;
+  const over = labelOverValent(label, 0);
+  let dative: MiniGraph | null = null;
+  if (over.length) {
+    // a neutral ligand's lone pair given to a metal (the N of MeCN or py, the O of THF or DME, the S
+    // or O of DMSO) is no bond that over-fills it: the atoms are over-valent only until the pairs
+    // are given, as the metal's bonds to them are
+    // (only for a ligand written in brackets after the metal salt, PdCl2(MeCN)2: PdMeCN may as well be
+    // methylpalladium cyanide, so it is left unread)
+    const given = bareDonor(body) ? null : givenPairs(g, body);
+    if (given && !stillOverValent(g, given, over)) { g = given; dative = given; }
+    else {
+      // a nitro group inside a formula (CH3NO2, PhNO2) is N⁺(=O)O⁻
+      g = chargedNitro(g);
+      if (!g) return null;
+    }
   } else if (openValence(g)) {
     // hydrogens written atom by atom leave the multiple bonds to be worked out (CH2CH2, HCCH)
     g = unsaturated(g);
@@ -247,11 +258,31 @@ function readFormula(body: string, written: number): Species | null {
   }
   // a neutral ligand on a metal (PdCl2(dppe), PtCl2(en)) gives it a lone pair: the bond takes
   // no H off the atom that gives it, which keeps the H it has as a free molecule
-  const dative = givenPairs(g, body);
-  if (dative) g = dative;
+  if (!dative) {
+    dative = givenPairs(g, body);
+    if (dative) g = dative;
+  }
   const h = writtenH(body, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
   return { body, written, charge: netCharge(g), graph: g, kind: 'formula' };
+}
+
+/** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2). */
+function bareDonor(body: string): boolean {
+  let depth = 0;
+  for (const t of tokenize(body)) {
+    if (t.kind === 'other' && t.text === '(') depth++;
+    else if (t.kind === 'other' && t.text === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && t.kind === 'nick' && L_LIGAND_NAMES.has(t.text)) return true;
+  }
+  return false;
+}
+
+/** Whether any of the over-valent atoms (as read from the label) still has too many bonds once the bonds to the metals given lone pairs are left out. */
+function stillOverValent(g: MiniGraph, given: MiniGraph, over: readonly { atom: number; used: number; max: number }[]): boolean {
+  const kept = new Set(given.bonds.map((b) => `${b.a}-${b.b}`));
+  const gone = g.bonds.filter((b) => !kept.has(`${b.a}-${b.b}`));
+  return over.some((o) => o.used - gone.reduce((n, b) => n + (b.a === o.atom || b.b === o.atom ? b.order : 0), 0) > o.max);
 }
 
 /** A copy of a graph to change (the label reader keeps the ones it makes). */
@@ -573,7 +604,7 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
   if (sp?.expected !== undefined) {
     const what = sp.name ? sp.name[0].toUpperCase() + sp.name.slice(1) : sp.body;
     const has = sp.written ? `is written ${chargeSign(sp.written)}` : 'has no charge written';
-    return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Settings ▸ Preferences ▸ Counterions Typed as Text ▸ Add their charges.`;
+    return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`;
   }
   if (sp?.caution) return `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}${sp.caution}.`;
   if (!r.species && r.why === 'unread') {

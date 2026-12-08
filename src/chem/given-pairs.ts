@@ -24,6 +24,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
   const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
+  const starts = tokenStarts(g, body);
   const bonds = kekulize(g);
   const metal = (i: number) => isMetal(g.atoms[i].z);
   const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
@@ -84,6 +85,10 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
       bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })),
     };
     if (!free.has(groupFormula(sub, 0))) return;
+    // (an abbreviation that is not an L ligand but reads as the same molecule once it gets an H is bonded
+    // to the metal by a bond of its own: the mesityl of RuCl(Mes)(mes) is not the mesitylene beside it)
+    const here = starts?.get(i);
+    if (here && here.kind === 'nick' && !L_LIGAND_NAMES.has(here.text)) return;
     d.atoms[i].hCount = sub.atoms[0].hCount;
     given.add(i);
     changed = true;
@@ -98,3 +103,37 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   return changed ? d : null;
 }
 
+/**
+ * The written part (an element or an abbreviation) whose first atom each atom of a formula's graph is, when
+ * the graph is the label read from left to right (every part's atoms one after another, a group
+ * repeated as often as its count); null when the atoms don't add up to that.
+ */
+function tokenStarts(g: MiniGraph, body: string): Map<number, { text: string; kind: string }> | null {
+  const stack: { text: string; kind: string; atoms: number }[][] = [[]];
+  for (const t of tokenize(body)) {
+    if (t.kind === 'other' && t.text === '(') { stack.push([]); continue; }
+    if (t.kind === 'other' && t.text === ')') {
+      const inner = stack.pop();
+      if (!inner || !stack.length) return null;
+      const times = t.explicit ? t.count : 1;
+      for (let k = 0; k < times; k++) {
+        if (stack[stack.length - 1].length + inner.length > g.atoms.length) return null;
+        stack[stack.length - 1].push(...inner);
+      }
+      continue;
+    }
+    if (t.kind !== 'el' && t.kind !== 'nick') return null;
+    const atoms = t.kind === 'el' ? (t.text === 'H' ? 0 : 1) : NICKNAMES[t.text] ? parseSmiles(NICKNAMES[t.text]).atoms.length : -1;
+    if (atoms < 0) return null;
+    for (let k = 0; k < Math.max(1, t.count); k++) {
+      if (stack[stack.length - 1].length >= g.atoms.length) return null;
+      stack[stack.length - 1].push({ text: t.text, kind: t.kind, atoms });
+    }
+  }
+  const leaves = stack[0];
+  if (stack.length !== 1 || leaves.reduce((n, x) => n + x.atoms, 0) !== g.atoms.length) return null;
+  const out = new Map<number, { text: string; kind: string }>();
+  let at = 0;
+  for (const x of leaves) { if (x.atoms) out.set(at, { text: x.text, kind: x.kind }); at += x.atoms; }
+  return out;
+}

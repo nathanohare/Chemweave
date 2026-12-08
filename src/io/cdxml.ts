@@ -3,7 +3,7 @@
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
 import { MOST_UNPACKED_IN_ALL, inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
-import { labelHydrogens, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
+import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
@@ -476,7 +476,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const ls = n.getAttribute('LabelSize');
       const mw = Number(n.getAttribute('MarginWidth') ?? frag.getAttribute('MarginWidth'));
       if (mw > 0 && Math.abs(mw - st.marginWidth) > 1e-3) extra.marginWidth = mw;
-      if (ls !== null) extra.s = Number(ls) / st.labelSize;
+      // (a size that is no size, 0, negative or not a number, is the document's: an atom drawn at it
+      // would vanish or turn inside out)
+      if (ls !== null && Number(ls) > 0 && isFinite(Number(ls))) extra.s = Number(ls) / st.labelSize;
       let t: Element | null = null;
       for (const ch of kids(n)) {
         if (ch.nodeName === 't') t = ch;
@@ -574,7 +576,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         if (look.marks) atom.labelMarks = look.marks;
         // (ChemDraw draws the text's size, whatever the node's LabelSize says)
         const size = runs[0]?.size;
-        if (size) atom.s = size / st.labelSize;
+        if (size && size > 0 && isFinite(size)) atom.s = size / st.labelSize;
         const lj = t.getAttribute('LabelJustification');
         const la = t.getAttribute('LabelAlignment');
         const ld = n.getAttribute('LabelDisplay');
@@ -682,7 +684,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       // the bond's own widths, else its structure's (ChemDraw keeps them on either)
       const own = (name: string) => b.getAttribute(name) ?? frag.getAttribute(name);
       const lw = own('LineWidth');
-      if (lw !== null) extra.s = Number(lw) / st.lineWidth;
+      if (lw !== null && Number(lw) > 0 && isFinite(Number(lw))) extra.s = Number(lw) / st.lineWidth;
       const widths = { BoldWidth: 'boldWidth', HashSpacing: 'hashSpacing', MarginWidth: 'marginWidth', BondLength: 'bondLength' } as const;
       for (const [attr, key] of Object.entries(widths)) {
         const v = Number(own(attr));
@@ -690,6 +692,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // a bond with a line width of its own keeps the drawing's other widths (they would scale with it)
         else if (extra.s !== undefined && Math.abs(extra.s - 1) > 1e-3) extra[key] = own(attr) !== null && v > 0 ? v : st[key];
       }
+      // the double bond's spacing (a percentage of the bond length), where the bond's own isn't the drawing's
+      const spacing = Number(own('BondSpacing'));
+      if (own('BondSpacing') !== null && spacing > 0 && Math.abs(spacing - st.bondSpacing) > 1e-3) extra.bondSpacing = spacing;
       const c = color(b);
       if (c) extra.color = c;
       const hlB = kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HIGHLIGHT_TAG)?.getAttribute('Value');
@@ -1659,7 +1664,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // the valence requirements for the atom." Carbon too, as the SDK makes no exception: a "CH"
         // from a writer that leaves NumHydrogens out is CH3 on one bond, as ChemDraw reads it;
         // ChemDraw itself always writes NumHydrogens on such labels.)
-        if (hShown === null && labelHydrogens(text, atom.z) !== null) atom.hByRule = true;
+        // (a charge written in the label, N+ or NH2+, is read off first: the label is still the element
+        // with its hydrogens, NH2 with a plus)
+        if (hShown === null && labelHydrogens(labelWithoutCharge(text, atom.z), atom.z) !== null) atom.hByRule = true;
         // told to run left, ChemDraw draws the text as written (MeO, the O on the atom); this program
         // keeps a label from the atom out (OMe) and turns it to draw it
         if (atom.fixedDir && atom.just === 'left' && !atom.labelMarks) {
@@ -1878,14 +1885,14 @@ function readPinTags(tags: [number, string][], refOf: Map<Element, string>, doc:
     const r = doc.arrows.get(id);
     if (!r) continue;
     try {
-      const v = JSON.parse(json) as Record<'tail' | 'head', { on: Pin['on']; ref: string[]; at: [number, number]; hand: number; len?: number; dir?: [number, number] } | undefined>;
+      const v = JSON.parse(json) as Record<'tail' | 'head', { on: Pin['on']; ref: string[]; at: [number, number]; hand: number; len?: number; dir?: [number, number]; turn?: [number, number] } | undefined>;
       const pin: Arrow['pin'] = {};
       for (const end of ['tail', 'head'] as const) {
         const p = v[end];
         if (!p || !Array.isArray(p.ref) || !Array.isArray(p.at) || !p.at.slice(0, 2).every((n) => typeof n === 'number' && Number.isFinite(n))) continue;
         const ref = p.ref.map((k) => atomOf.get(String(k)));
         if (ref.some((x) => x === undefined) || !['atom', 'bond', 'gap'].includes(p.on)) continue;
-        pin[end] = { on: p.on, ref: ref as number[], at: { x: p.at[0], y: p.at[1] }, hand: p.hand < 0 ? -1 : 1, was: { ...r[end] }, ...(p.on === 'atom' && typeof p.len === 'number' && p.len > 0 ? { len: p.len } : {}), ...(Array.isArray(p.dir) && p.dir.length === 2 && p.dir.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { dir: { x: p.dir[0], y: p.dir[1] } } : {}) };
+        pin[end] = { on: p.on, ref: ref as number[], at: { x: p.at[0], y: p.at[1] }, hand: p.hand < 0 ? -1 : 1, was: { ...r[end] }, ...(p.on === 'atom' && typeof p.len === 'number' && p.len > 0 ? { len: p.len } : {}), ...(Array.isArray(p.dir) && p.dir.length === 2 && p.dir.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { dir: { x: p.dir[0], y: p.dir[1] } } : {}), ...(Array.isArray(p.turn) && p.turn.length === 2 && p.turn.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { turn: { x: p.turn[0], y: p.turn[1] } } : {}) };
       }
       if (pin.tail || pin.head) r.pin = pin;
     } catch { /* not a pin */ }

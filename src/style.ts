@@ -82,10 +82,10 @@ export interface StyleScheme {
   /** Between the arrow and the text below it (absent: as above). */
   textGapBelow?: number;
   textAlign?: 'left' | 'center' | 'right';
-  /** How the lines of text below the arrow line up (absent: as above). */
-  textAlignBelow?: 'left' | 'center' | 'right';
-  /** How the Results line under the text below lines up (absent: as below), and its gap to that text. */
-  textAlignResults?: 'left' | 'center' | 'right';
+  /** How the lines of text below the arrow line up (absent: as Settings has it; null: as above, whatever Settings has). */
+  textAlignBelow?: 'left' | 'center' | 'right' | null;
+  /** How the Results line under the text below lines up (absent: as Settings has it; null: as below, whatever Settings has), and its gap to that text. */
+  textAlignResults?: 'left' | 'center' | 'right' | null;
   resultsGap?: number;
   /** The least distance between the arrow and the Results line (absent: one line of the text below). */
   resultsMin?: number;
@@ -131,7 +131,7 @@ export function labelBold(s: DocStyle, a: { face?: number }): boolean {
 }
 
 /** A bond's own widths, in points: its structure's settings where it has them, else the document's scaled by its `s`. */
-export function bondWidths(ds: DocStyle, b: { s?: number; boldWidth?: number; hashSpacing?: number; marginWidth?: number; bondLength?: number }): { lineWidth: number; boldWidth: number; hashSpacing: number; marginWidth: number; bondLength: number } {
+export function bondWidths(ds: DocStyle, b: { s?: number; boldWidth?: number; hashSpacing?: number; marginWidth?: number; bondLength?: number; bondSpacing?: number }): { lineWidth: number; boldWidth: number; hashSpacing: number; marginWidth: number; bondLength: number; bondSpacing: number } {
   const k = b.s ?? 1;
   return {
     lineWidth: ds.lineWidth * k,
@@ -139,6 +139,8 @@ export function bondWidths(ds: DocStyle, b: { s?: number; boldWidth?: number; ha
     hashSpacing: b.hashSpacing ?? ds.hashSpacing * k,
     marginWidth: b.marginWidth ?? ds.marginWidth * k,
     bondLength: b.bondLength ?? ds.bondLength * k,
+    // (a percentage of the bond length, so not scaled with it)
+    bondSpacing: b.bondSpacing ?? ds.bondSpacing,
   };
 }
 

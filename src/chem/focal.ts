@@ -273,6 +273,40 @@ function markGroups(doc: Doc, frag: Set<number>): number[][] {
   return out;
 }
 
+/**
+ * Whether these atoms can be a structure's focal point as they are: one atom, two atoms bonded to
+ * each other, or exactly the atoms of one ring (tidyFocal strips anything else when the structure
+ * is next changed), all in one structure.
+ */
+export function validFocalSpot(doc: Doc, ids: readonly number[]): boolean {
+  if (!ids.length || new Set(ids).size !== ids.length) return false;
+  if (!ids.every((id) => doc.atoms.has(id))) return false;
+  const frag = doc.fragmentOf(ids[0]);
+  if (!ids.every((id) => frag.has(id))) return false;
+  if (ids.length === 1) return true;
+  if (ids.length === 2) return !!doc.bondBetween(ids[0], ids[1]);
+  return soundSpot(doc, [...ids]);
+}
+
+/**
+ * The structure whose focal point the others take: of the structures given, the leftmost of the top
+ * row (those starting no more than two bond lengths below the highest), as a scheme is read. It
+ * doesn't depend on the order they are given in; one starting at the same place as another goes
+ * by its lowest atom number.
+ */
+export function focalReference(doc: Doc, frags: readonly Set<number>[]): Set<number> | null {
+  if (!frags.length) return null;
+  const at = (f: Set<number>) => {
+    let x = Infinity, y = Infinity, low = Infinity;
+    for (const id of f) { const a = doc.atoms.get(id); if (a) { x = Math.min(x, a.x); y = Math.min(y, a.y); low = Math.min(low, id); } }
+    return { x, y, low };
+  };
+  const spots = frags.map((f) => ({ f, ...at(f) }));
+  const top = Math.min(...spots.map((s) => s.y));
+  const row = spots.filter((s) => s.y <= top + doc.style.bondLength * 2);
+  return row.reduce((p, q) => (q.x < p.x || (q.x === p.x && q.low < p.low) ? q : p)).f;
+}
+
 /** One atom, two bonded atoms, or exactly the atoms of one ring. */
 function soundSpot(doc: Doc, ids: number[]): boolean {
   if (ids.length <= 2) return true;

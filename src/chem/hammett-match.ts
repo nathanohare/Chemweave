@@ -14,6 +14,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { HAMMETT } from '../kb/hammett';
 import { attachCodesFor, attachName } from './attach-codes';
+import { joinV3000 } from './engine-guard';
 
 export type RingPlace = 'ipso' | 'ortho' | 'meta' | 'para';
 
@@ -52,9 +53,17 @@ function graphOf(mol: any): Graph {
 
 const zOf = (g: Graph, a: number): number => g.atoms[a].z ?? g.defaults.atom.z ?? 6;
 
-/** Atom map numbers of a molecule (from its molfile's atom-atom mapping column). */
+/**
+ * Atom map numbers of a molecule, from its molfile (BIOVIA CTfile Formats): V2000's atom-atom
+ * mapping column, or past 999 atoms, where the engine writes V3000, each atom line's aamap field.
+ */
 function atomMaps(mol: any): number[] {
   const lines: string[] = mol.get_molblock().split(/\r?\n/);
+  if (lines[3]?.includes('V3000')) {
+    const body = joinV3000(lines).filter((l) => l.startsWith('M  V30 ')).map((l) => l.slice(7).trim());
+    const a0 = body.indexOf('BEGIN ATOM'), a1 = body.indexOf('END ATOM');
+    return a0 < 0 || a1 < a0 ? [] : body.slice(a0 + 1, a1).map((t) => parseInt(t.split(/\s+/)[5], 10) || 0);
+  }
   const n = parseInt(lines[3].slice(0, 3), 10);
   return Array.from({ length: n }, (_, i) => parseInt(lines[4 + i].slice(60, 63), 10) || 0);
 }

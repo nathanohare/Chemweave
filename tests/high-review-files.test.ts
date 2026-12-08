@@ -251,3 +251,21 @@ describe('a CDXML file saved twice', () => {
     expect(back.background.toLowerCase()).toBe('#ffff00');
   });
 });
+
+describe('SD titles and field names opened in a sheet', () => {
+  it('keeps titles and field names as the text they are, and saves 00123 back as 00123', () => {
+    const rec = `00123\n  test\n\n  1  0  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+M  END`;
+    const fields: [string, string][] = [['2024', 'a'], ['1/2', 'b'], ['=A1', 'c'], ['TRUE', 'd']];
+    const text = `${rec}\n${fields.map(([k, v]) => `> <${k}>\n${v}\n`).join('\n')}\n$$$$\n`;
+    const { book } = readSdf(text, 'Compounds');
+    const s = book.sheet;
+    book.recalc();
+    expect([0, 1, 2, 3, 4, 5].map((c) => s.values.get(c))).toEqual(['Structure', 'Name', '2024', '1/2', '=A1', 'TRUE']);
+    expect(s.values.get(1 * 16384 + 1)).toBe('00123');
+    const back = parseSdf(sdfText(s, book.drawingStyle));
+    expect(back[0].title).toBe('00123');
+    expect(back[0].data).toEqual(fields);
+  });
+});
