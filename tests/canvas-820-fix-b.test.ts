@@ -195,3 +195,24 @@ describe('A double bond with a dashed second line given another order', () => {
     expect(doc.bonds.get(id)!.line2).toBeUndefined();
   });
 });
+
+describe('A link in text covered by a locked shape put in front of it', () => {
+  const linked = (front: boolean) => {
+    const doc = new Doc();
+    doc.edit('Text', () => {
+      const c = doc.addCaption({ x: 100, y: 100, runs: [{ text: 'Example', link: 'https://example.org/' }], justify: 'left' } as never).id;
+      const s = doc.addShape({ kind: 'rect', filled: true, locked: true, x1: 60, y1: 60, x2: 260, y2: 160 } as never).id;
+      doc.updateCaption(c, { stack: front ? 1 : 0 });
+      doc.updateShape(s, { stack: front ? 0 : 1 });
+    });
+    return setup(doc).ed;
+  };
+
+  it('does not open from under the shape', () => {
+    expect(linked(false).captionLinkAt({ x: 101.5, y: 97 })).toBeNull();
+  });
+
+  it('opens when the text is in front', () => {
+    expect(linked(true).captionLinkAt({ x: 101.5, y: 97 })).toBe('https://example.org/');
+  });
+});

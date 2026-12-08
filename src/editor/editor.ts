@@ -938,16 +938,34 @@ export class Editor {
   /** The link under a point of a caption (not one being typed), if any. */
   captionLinkAt(p: Vec): string | null {
     // (with objects in an order of their own, a link under a shape or text put in front of it is covered: issue #406's rule)
-    let front: Hit | undefined;
+    const rank = this.stackRank();
+    let front: Hit | undefined, cover: number | undefined;
     for (const c of this.doc.captions.values()) {
       if (c.hidden || oleHidden(c) || !c.runs.some((r) => r.link)) continue;
-      if (front === undefined) front = this.stackRank() ? this.stackedHit(p) : null;
-      if (front && !(front.kind === 'caption' && front.id === c.id)) continue;
+      if (rank) {
+        // (the hit test a pointer move has just made, kept)
+        if (front === undefined) front = this.hitTest(p);
+        if (front && !(front.kind === 'caption' && front.id === c.id)) continue;
+        // a locked filled shape or picture can't be picked (so the hit test passes over it), but it still covers the link
+        cover ??= this.lockedCoverAt(p, rank);
+        if ((rank.get('c' + c.id) ?? -1) < cover) continue;
+      }
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
       const span = linkAtPoint(this.r.captionLayout(c), c.runs, q.x - c.x, q.y - c.y);
       if (span) return span.link;
     }
     return null;
+  }
+
+  /** The place in the drawing order of the frontmost locked filled shape or picture under a point (−1 when none is). */
+  private lockedCoverAt(p: Vec, rank: Map<string, number>): number {
+    let top = -1;
+    for (const s of this.doc.shapes.values()) {
+      if (!s.locked || s.hidden || oleHidden(s) || !(s.kind === 'picture' || s.filled || s.picture)) continue;
+      const k = rank.get('s' + s.id) ?? -1;
+      if (k > top && shapeHit(s, p, 0)) top = k;
+    }
+    return top;
   }
 
   /** Where the link under the pointer goes, as the drawing's tooltip. */
