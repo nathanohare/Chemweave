@@ -165,7 +165,7 @@ const KINDS: Record<string, Spec> = {
   bib: obj({ kind: oneOf('bib') }, 'kind'),
   toc: obj({ kind: oneOf('toc'), levels: int(1, 9), look: list({ orNull: obj({ font: 'str', size: num(0.5, 4000), bold: 'bool', italic: 'bool' }) }, 9), noLinks: 'bool' }, 'kind', 'levels'),
   tof: obj({ kind: oneOf('tof'), name: 'str' }, 'kind', 'name'),
-  math: obj({ kind: oneOf('math'), tex: 'str' }, 'kind', 'tex'),
+  math: obj({ kind: oneOf('math'), tex: 'str', revs: { list: 'str', max: 100_000 } }, 'kind', 'tex'),
   field: obj({ kind: oneOf('field'), code: oneOf('date', 'time', 'createdate', 'savedate', 'printdate', 'author', 'title', 'subject', 'keywords', 'company', 'filename', 'page', 'numpages', 'ref', 'pageref', 'abovebelow', 'word', 'hidden'), format: 'str', target: 'str', instr: 'str', text: 'str' }, 'kind', 'code'),
   index: obj({ kind: oneOf('index'), cols: int(1, 4), right: 'bool', letters: 'bool' }, 'kind'),
   toa: obj({ kind: oneOf('toa'), cat: int(0, 1000), passim: 'bool' }, 'kind', 'cat'),

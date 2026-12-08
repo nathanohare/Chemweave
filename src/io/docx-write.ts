@@ -1002,8 +1002,17 @@ class DocxWriter {
       if (o?.kind === 'math') {
         // an equation inserted or deleted with changes tracked: each of its math runs marked so,
         // as Word marks them (w:ins or w:del in the run's w:rPr; coordinators #224)
+        // (and each structure, a fraction or a root, in its m:ctrlPr, so one with no text, an empty
+        // fraction, keeps its change too; a run changed by someone else keeps its own author and time)
         const v = parseRev(r.rev);
-        const omml = v ? toOmml(o.tex).replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => `${all}<w:rPr><w:${v.kind} ${this.revAttrs(r.rev!)}/></w:rPr>`) : toOmml(o.tex);
+        const plain = toOmml(o.tex);
+        const runs = v && o.revs && o.revs.length === (plain.match(/<m:r>/g) ?? []).length ? o.revs : null;
+        let k = 0;
+        const revOf = () => { const own = runs?.[k++]; return own && parseRev(own)?.kind === v!.kind ? own : r.rev!; };
+        const omml = v ? plain
+          .replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => `${all}<w:rPr><w:${v.kind} ${this.revAttrs(revOf())}/></w:rPr>`)
+          .replace(/<m:(acc|bar|d|f|func|groupChr|limLow|limUpp|m|nary|rad|sSub|sSubSup|sSup)>(?:<m:\1Pr>([\s\S]*?)<\/m:\1Pr>)?/g, (_all, name: string, pr: string | undefined) =>
+            `<m:${name}><m:${name}Pr>${pr ?? ''}<m:ctrlPr><w:${v.kind} ${this.revAttrs(r.rev!)}><w:rPr/></w:${v.kind}></m:ctrlPr></m:${name}Pr>`) : plain;
         const m = `<m:oMath>${omml}</m:oMath>`;
         out.push(r === firstMath ? '<m:oMathPara>' : '', m, r === lastMath ? '</m:oMathPara>' : '', this.cmtAfter(r), ...moveEnds.splice(0));
         continue;
