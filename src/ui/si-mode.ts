@@ -139,7 +139,8 @@ export interface SiModeHost {
   /** A picture (SVG markup) of a molfile's structure, drawn in the house style. */
   pictureOf(molfile: string): string | null;
   /** Formula and masses, with a flag for isotope labels omitted from the formula. */
-  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean } | null>;
+  /** `wildcard`: the structure has a wildcard atom (*), so no formula or masses (empty and 0). */
+  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean; wildcard?: boolean } | null>;
   smiles(molfile: string): Promise<string | null>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
@@ -3944,7 +3945,8 @@ export class SiMode {
     // (no answer from the engine, as while it loads or restarts, is not kept: the page is drawn again when it is ready)
     if (!this.analyzed.has(key)) { const got = await this.host.analyze(mol).then((r) => r, () => undefined); if (got !== undefined) this.analyzed.set(key, got); }
     const a = this.analyzed.get(key);
-    if (a) {
+    if (a?.wildcard) facts.textContent = 'It has a wildcard atom (*), which stands for any atom, so it has no one formula or mass.';
+    else if (a) {
       facts.replaceChildren();
       facts.append(formulaNode(a.formula), document.createTextNode(` · MW ${a.mw.toFixed(2)} · Exact mass ${a.exact.toFixed(4)}`));
     }
@@ -4156,7 +4158,7 @@ export class SiMode {
     const k = this.kept(p);
     let got = k.thumbs.get(path);
     if (!got) {
-      got = (async () => {
+      const made = (async () => {
         const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
         const mime = PICTURE_MIME[ext];
         if (ext !== 'pdf' && !mime) return null;
@@ -4171,6 +4173,8 @@ export class SiMode {
         const { pdfFirstPage } = await import('../render/pdf-page');
         return (await pdfFirstPage(bytes))?.src ?? null;
       })();
+      // (one that failed, a PDF page that couldn't be made or its code that didn't load, is not kept: it is tried again next time)
+      got = made.catch(() => { if (k.thumbs.get(path) === got) k.thumbs.delete(path); return null; });
       k.thumbs.set(path, got);
     }
     return got;

@@ -108,17 +108,12 @@ export function toDelimited(rows: string[][], sep: ',' | '\t' | ';' = ',', alway
   return rows.map((r) => r.map(quote).join(sep)).join('\r\n') + (rows.length ? '\r\n' : '');
 }
 
-// (text a Copy of this program's wrote split at tabs only, with no comma quoted, as Excel's copy is:
-// pasted back here it is split at tabs only, so a cell holding a comma stays one cell)
-let tabCopy: string | null = null;
-const eol = (t: string) => t.replace(/\r\n?/g, '\n');
-
-/** Remember text a Copy here put on the clipboard as tab-separated cells. */
-export function rememberTabCopy(text: string): void {
-  tabCopy = eol(text);
-}
-
-/** Pasted text split into cells: at tabs when a Copy here wrote it, else as parseDelimited 'auto' finds. */
+/**
+ * Pasted text split into cells: at tabs only, as Excel's Paste does (a column copied from Excel, or
+ * from here, comes as lines with no tabs, and a cell holding a comma, "Run 1, repeat", stays one
+ * cell). Text with commas or semicolons between its fields is split with Text to Columns, or opened
+ * as a CSV file, as in Excel.
+ */
 export function parsePasted(text: string): string[][] {
-  return parseDelimited(text, tabCopy !== null && eol(text) === tabCopy ? '\t' : 'auto');
+  return parseDelimited(text, '\t');
 }

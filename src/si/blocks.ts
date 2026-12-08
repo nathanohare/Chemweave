@@ -17,7 +17,7 @@ import { ChemError, parseAdduct, type MolFacts } from './chem';
 import { nameRuns } from './chem-names';
 import { R, but, chargeRuns, formatChemistry, formatNmr, formulaRuns, ionFormulaRuns, plain, type Leave } from './format';
 import { DEFAULT_GP_SENTENCE, autoValues, fillSentence, purificationSentence, usesPurification } from './procedures';
-import { compoundSrc, tag } from './source-map';
+import { compoundSrc, pathKey, tag } from './source-map';
 import { after } from '../regex-behind';
 
 export const SI_TEXT_KEY = 'si_text';
@@ -230,7 +230,7 @@ export function gpSentence(p: SiProject, c: SiCompound, problems?: string[]): Ru
   const gp = p.compoundGp(c);
   if (!gp) return [];
   const choice = valueOf(c, 'procedure');
-  const runs = fillSentence(partText(gp.sentence) || DEFAULT_GP_SENTENCE, dict(choice.values), autoValues(c, gp), problems, (k) => compoundSrc(c.id, 'procedure', `values.${k}`));
+  const runs = fillSentence(partText(gp.sentence) || DEFAULT_GP_SENTENCE, dict(choice.values), autoValues(c, gp), problems, (k) => compoundSrc(c.id, 'procedure', `values.${pathKey(k)}`));
   return runs.length ? endSentence(runs) : [];
 }
 

@@ -11,15 +11,21 @@ import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
-import { labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
+import { atomLabelGraph, labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
 import { doubleBondGap, wedgeWidth } from '../style';
 import { NumberPlace, numberSlots, numberBox, numberSize, isMapNumber, mapBox, mapPad } from '../render/atom-marks';
 
 export type StereoSense = 'up' | 'down' | 'either';
 
-/** What a bond says about stereochemistry: towards you (up), away (down), unknown (wavy), or nothing. */
+/**
+ * What a bond says about stereochemistry: towards you (up), away (down), unknown (wavy), or nothing.
+ * A wedge on a 1½ bond counts as on a single one: the molfile writer writes such a bond single,
+ * wedge and all, where it can only be single (in no ring of 1½ bonds, or one with no Kekulé
+ * structure; aromaticAsSingle), so the live R/S label, Flip Keeping Configuration and Clean Up
+ * read it as the saved file does.
+ */
 export function stereoSense(b: Bond): StereoSense | null {
-  if (b.order !== 1) return null;
+  if (b.order !== 1 && b.order !== 1.5) return null;
   switch (b.display) {
     // (a hollow wedge is read as a wedge: toward you)
     case 'wedge': case 'hollowWedge': case 'bold': return 'up';
@@ -49,7 +55,8 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * system, so the two make cis and trans (IUPAC 2013 recommendations, P-93.5.1). Groups are told
  * apart by refining each atom's element, label, charge, isotope, bonds and hydrogens by its
  * neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107), so a methyl, the two branches of an
- * adamantane bridgehead or quinuclidine's three arms count as alike. Labelled atoms (abbreviations)
+ * adamantane bridgehead or quinuclidine's three arms count as alike. An atom labelled as one atom
+ * with its hydrogens (CH, N+) is read as that atom, as the molfile writer exports it; abbreviations
  * are never centres.
  */
 export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<number> {
@@ -64,13 +71,29 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
       if (j !== undefined) nb[i].push([j, b.order]);
     }
   });
-  const hs = ids.map((id) => {
+  // Each atom as the engine reads it: a label that is one atom with its hydrogens (CH, C, N+, SiH,
+  // CHD, CD) is that atom, as the writer exports it, its hydrogens kept with their mass numbers (H,
+  // D and T are different groups) and the atom's own mass number (a D label is ²H, a ¹³C set on a CH
+  // label is ¹³C); any other label (an abbreviation) is never a centre.
+  const read = ids.map((id, i) => {
     const a = doc.atoms.get(id)!;
     // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H)
-    return a.label ? -1 : implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0);
+    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: Array<number>(Math.max(0, implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0))).fill(0), label: '' };
+    const g = atomLabelGraph(a, nb[i].length);
+    const head = g?.atoms[0];
+    const hydrogens = g ? g.atoms.slice(1) : [];
+    // (one atom and the hydrogens bonded to it, nothing else: CHD, not CH2OH)
+    const oneAtom = !!head && !head.dummy && hydrogens.every((h) => h.z === 1 && !h.dummy && !h.charge)
+      && g!.bonds.length === hydrogens.length && g!.bonds.every((b) => b.order === 1 && (b.a === 0 || b.b === 0));
+    if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: null, label: a.label };
+    const charge = (head!.charge ?? 0) + (a.charge ?? 0);
+    const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge));
+    return { z: head!.z, charge, iso: a.isotope || head!.iso || 0, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
   });
+  // (the hydrogens of each atom as one count, -1 for an abbreviation)
+  const hs = read.map((r) => r.hIso?.length ?? -1);
   const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-  let cls = relabel(ids.map((id, i) => { const a = doc.atoms.get(id)!; return `${a.z}|${a.label ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${nb[i].length}|${hs[i]}`; }));
+  let cls = relabel(ids.map((_, i) => { const r = read[i]; return `${r.z}|${r.label}|${r.charge}|${r.iso}|${nb[i].length}|${r.hIso?.join(',') ?? -1}`; }));
   for (;;) {
     const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
     if (new Set(next).size === new Set(cls).size) break;
@@ -110,13 +133,14 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   // (its lone pair the fourth group), four (P⁺), or four with one =O or =S; sulfur or selenium with
   // three, one of them =O (a sulfoxide), or all single as S⁺ (a sulfonium).
   const tetrahedral = (i: number): boolean => {
-    const a = doc.atoms.get(ids[i])!;
-    const n = nb[i].length, ch = a.charge ?? 0;
+    const a = read[i];
+    const n = nb[i].length, ch = a.charge;
     const doubles = nb[i].filter(([, o]) => o !== 1);
-    const doubleTo = (zs: number[]) => doubles.length === 1 && doubles[0][1] === 2 && zs.includes(doc.atoms.get(ids[doubles[0][0]])!.z);
-    if (a.label || hs[i] < 0) return false;
+    const doubleTo = (zs: number[]) => doubles.length === 1 && doubles[0][1] === 2 && zs.includes(read[doubles[0][0]].z);
+    if (hs[i] < 0) return false;
     switch (a.z) {
-      case 6: case 14: case 32: return ch === 0 && hs[i] <= 1 && n + hs[i] === 4 && !doubles.length;
+      // (two hydrogens only when they differ: CHD)
+      case 6: case 14: case 32: return ch === 0 && new Set(a.hIso!).size === hs[i] && n + hs[i] === 4 && !doubles.length;
       case 7: return ch === 1 && hs[i] === 0 && n === 4 && !doubles.length;
       case 15: case 33: return hs[i] === 0 && ((ch === 0 && n === 3 && !doubles.length) || (ch === 1 && n === 4 && !doubles.length) || (ch === 0 && n === 4 && doubleTo([8, 16, 34])));
       case 16: case 34: return hs[i] === 0 && n === 3 && ((ch === 0 && doubleTo([8])) || (ch === 1 && !doubles.length));
@@ -126,12 +150,16 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   const full = new Set<number>(), ring = new Set<number>();
   ids.forEach((_, i) => {
     if (!tetrahedral(i)) return;
-    const byClass = new Map<number, number[]>();
-    for (const [j] of nb[i]) byClass.set(cls[j], [...(byClass.get(cls[j]) ?? []), j]);
-    if (byClass.size === nb[i].length) { full.add(i); return; }
+    // (a drawn H, D or T on its own is the same group as one in the label: CH with a drawn D is CHD)
+    const groupKey = (j: number) => read[j].z === 1 && nb[j].length === 1 && hs[j] === 0 && !read[j].charge ? `h${read[j].iso}` : `c${cls[j]}`;
+    const byClass = new Map<string, number[]>();
+    for (const [j] of nb[i]) byClass.set(groupKey(j), [...(byClass.get(groupKey(j)) ?? []), j]);
+    const hKeys = (read[i].hIso ?? []).map((m) => `h${m}`);
+    const groups = new Set([...byClass.keys(), ...hKeys]);
+    if (groups.size === nb[i].length + hKeys.length) { full.add(i); return; }
     // one pair alike, both ring branches, and the rest different (a hydrogen or lone pair is one of the rest)
     const pairs = [...byClass.values()].filter((l) => l.length > 1);
-    if (pairs.length === 1 && pairs[0].length === 2 && byClass.size === nb[i].length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
+    if (pairs.length === 1 && pairs[0].length === 2 && groups.size === nb[i].length + hKeys.length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
   });
   const out = new Set<number>([...full].map((i) => ids[i]));
   for (const i of ring) {
@@ -233,6 +261,7 @@ export function mayHaveStereo(doc: Doc, atoms: Iterable<number>): boolean {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
       if (b.a1 !== id) continue;
+      // (a wedge on a 1½ bond counts too, stereoSense)
       if (stereoSense(b)) return true;
       if (b.order === 2 && doc.degree(b.a1) >= 2 && doc.degree(b.a2) >= 2) return true;
     }
@@ -282,7 +311,28 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
   if (generic === 'highest' || !high.ok) return high;
   const table = readCtab(molblock);
   if (!table || !table.atoms.some((a) => a.sym === 'Og')) return high;
-  const runs = [high, ...probeBlocks(table, groups).map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
+  let blocks: string[];
+  try {
+    blocks = probeBlocks(table, groups);
+  } catch (e) {
+    if (!(e instanceof V2000Overflow)) throw e;
+    // (probes that can't be written can't show that a label holds whatever the group is: a label in a
+    // structure (a connected part of the drawing) with an undefined group is undecided; one in a
+    // structure without any keeps its label, which no group can change)
+    const part = table.atoms.map((_, k) => k);
+    const top = (k: number): number => { while (part[k] !== k) k = part[k] = part[part[k]]; return k; };
+    for (const b of table.bonds) part[top(b.a)] = top(b.b);
+    const withGroup = new Set(table.atoms.flatMap((a, k) => (a.sym === 'Og' ? [top(k)] : [])));
+    const free = (i: number) => i >= 0 && i < part.length && !withGroup.has(top(i));
+    return {
+      ok: true,
+      atoms: high.atoms.filter(([i]) => free(i)),
+      bonds: high.bonds.filter(([i]) => free(i)),
+      undecided: high.atoms.filter(([i]) => !free(i)).map(([i]) => i),
+      undecidedBonds: high.bonds.filter(([i]) => !free(i)).map(([i, j]) => [i, j] as [number, number]),
+    };
+  }
+  const runs = [high, ...blocks.map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
   const atomLabels = new Map<number, Set<string>>();
   const bondLabels = new Map<string, Set<string>>();
   const key = (i: number, j: number) => (i < j ? `${i},${j}` : `${j},${i}`);
@@ -336,8 +386,19 @@ export interface Ctab {
 /** A bond type's order for counting valence (BIOVIA CTfile Formats: 4 aromatic; 5 to 8 queries, 9 coordination and 10 hydrogen take none). */
 const ctabOrder = (t: number) => (t >= 1 && t <= 3 ? t : t === 4 ? 1.5 : 0);
 
-/** Read a molfile's connection table, V2000 or V3000 (BIOVIA CTfile Formats); null when it can't be read. */
-export function readCtab(molblock: string): Ctab | null {
+/** Most atoms or bonds a V2000 molfile's three-column counts can hold (BIOVIA CTfile Formats). */
+const V2000_MAX = 999;
+
+/** Thrown by `Ctab.write` when the molfile it was asked for would be a V2000 one with a count past 999 and no way to write it as V3000 was given. */
+export class V2000Overflow extends Error {}
+
+/**
+ * Read a molfile's connection table, V2000 or V3000 (BIOVIA CTfile Formats); null when it can't be
+ * read. A V2000 table with atoms or bonds added past 999 can't keep its three-column counts: it is
+ * written as V3000 then, by `toV3000` (default: v2000AsV3000, which keeps every wedge and hash),
+ * and `write` throws V2000Overflow when that can't be done.
+ */
+export function readCtab(molblock: string, toV3000: (v2000: string) => string | null = v2000AsV3000): Ctab | null {
   const lines = molblock.split(/\r?\n/);
   if (lines[3]?.includes('V3000')) return readV3000(lines);
   // (the atom and bond lines the file has; one that has fewer than its counts line says is unreadable)
@@ -348,6 +409,8 @@ export function readCtab(molblock: string): Ctab | null {
   const atoms = lines.slice(4, 4 + na).map((l) => ({ sym: l.slice(31, 34).trim(), x: parseFloat(l.slice(0, 10)), y: parseFloat(l.slice(10, 20)) }));
   const bonds = lines.slice(4 + na, 4 + na + nb).map((l) => ({ a: parseInt(l.slice(0, 3), 10) - 1, b: parseInt(l.slice(3, 6), 10) - 1, order: ctabOrder(parseInt(l.slice(6, 9), 10)) }));
   if (bonds.some((b) => !(b.a >= 0 && b.a < na) || !(b.b >= 0 && b.b < na))) return null;
+  // (the same table as V3000, made when first needed)
+  let widened: Ctab | null | undefined;
   return {
     atoms, bonds,
     write(sym, added) {
@@ -356,6 +419,16 @@ export function readCtab(molblock: string): Ctab | null {
       for (const p of added) {
         atomLines.push(`${p.x.toFixed(4).padStart(10)}${p.y.toFixed(4).padStart(10)}${'0.0000'.padStart(10)} ${p.sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
         bondLines.push(`${String(p.to + 1).padStart(3)}${String(atomLines.length).padStart(3)}  1  0`);
+      }
+      if (atomLines.length > V2000_MAX || bondLines.length > V2000_MAX) {
+        // (the counts would run into each other: written as V3000, whose counts have room)
+        if (widened === undefined) {
+          const wide = toV3000(molblock);
+          const table = wide ? readCtab(wide) : null;
+          widened = table && table.atoms.length === na && table.bonds.length === nb ? table : null;
+        }
+        if (!widened) throw new V2000Overflow('too many atoms or bonds for a V2000 molfile');
+        return widened.write(sym, added);
       }
       const counts = String(atomLines.length).padStart(3) + String(bondLines.length).padStart(3) + lines[3].slice(6);
       return [...lines.slice(0, 3), counts, ...atomLines, ...bondLines, ...lines.slice(4 + na + nb)].join('\n');
@@ -490,6 +563,69 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): string[]
     }
   }
   return [...new Set(out)].filter((b) => b !== same);
+}
+
+/** Properties block lines of a V2000 molfile that say nothing about the stereo labels: superatom (abbreviation) S-groups. */
+const SGROUP_LINE = /^M {2}(SAL|SBL|SAP|SMT|SDS|SPA|SNC|SCN|SDI)\b/;
+
+/**
+ * A V2000 molfile written as V3000 (BIOVIA CTfile Formats, both sections) with its atoms and bonds in
+ * the same order: elements, places, charges, isotopes, radicals, valences, R-group numbers, map
+ * numbers and every bond's wedge, hash or wavy stereo (CFG=), whether or not a stereocenter needs
+ * it (an allene's or a biaryl's wedge, which the chemistry engine's own V3000 writer leaves out).
+ * Superatom S-groups are left out (an abbreviation's name doesn't change a label). Null for any
+ * other atom field, bond field or property the stereo labels might depend on and this doesn't write.
+ */
+export function v2000AsV3000(molblock: string): string | null {
+  const lines = molblock.split(/\r?\n/);
+  const table = v2000Lines(lines);
+  if (!table || table.skipped || table.short) return null;
+  const num = (t: string) => (/^ *-?\d* *$/.test(t) ? parseInt(t, 10) || 0 : NaN);
+  const atoms: { sym: string; x: string; y: string; z: string; map: number; val: number; chg: number; iso: number; rad: number; rg: number }[] = [];
+  for (const l of table.atoms) {
+    const xyz = [l.slice(0, 10), l.slice(10, 20), l.slice(20, 30)].map((t) => parseFloat(t));
+    const sym = l.slice(31, 34).trim();
+    // dd (mass difference), ccc (charge), sss, hhh, bbb, vvv, HHH, then mmm (map number) at 60 to 63
+    const f = [34, 36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66].map((c, k, all) => num(l.slice(c, k + 1 < all.length ? all[k + 1] : c + 3)));
+    if (!sym || xyz.some((v) => !Number.isFinite(v)) || f.some((v) => Number.isNaN(v))) return null;
+    const [dd, ccc, , hhh, , vvv, , , , mmm] = f;
+    if (dd || hhh) return null;
+    // ccc: 1, 2, 3 are +3, +2, +1; 4 a doublet radical; 5, 6, 7 are −1, −2, −3 (until an M  CHG or M  RAD line replaces them)
+    const chg = ccc >= 1 && ccc <= 3 ? 4 - ccc : ccc >= 5 && ccc <= 7 ? 4 - ccc : 0;
+    atoms.push({ sym, x: xyz[0].toFixed(4), y: xyz[1].toFixed(4), z: xyz[2].toFixed(4), map: mmm, val: vvv, chg, iso: 0, rad: ccc === 4 ? 2 : 0, rg: 0 });
+  }
+  const bonds: string[] = [];
+  for (const [k, l] of table.bonds.entries()) {
+    const [a, b, order, stereo, ...rest] = [0, 3, 6, 9, 12, 15, 18].map((c) => num(l.slice(c, c + 3)));
+    if ([a, b, order, stereo].some((v) => Number.isNaN(v)) || rest.some((v) => v)) return null;
+    // V2000 stereo 1 up, 6 down, 4 either (single) and 3 cis or trans either (double): V3000 CFG 1, 3, 2
+    const cfg = stereo === 1 ? 1 : stereo === 6 ? 3 : stereo === 4 || stereo === 3 ? 2 : 0;
+    if (stereo && !cfg) return null;
+    bonds.push(`${k + 1} ${order} ${a} ${b}${cfg ? ` CFG=${cfg}` : ''}`);
+  }
+  let chargeLines = false;
+  for (let i = 4 + table.atoms.length + table.bonds.length; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.startsWith('M  END')) break;
+    if (l.startsWith('A  ')) { i++; continue; }
+    if (!l.trim() || l.startsWith('V  ') || SGROUP_LINE.test(l) || (l.startsWith('M  STY') && /^(?: +\d+ +SUP)+ *$/.test(l.slice(9)))) continue;
+    const m = /^M {2}(CHG|ISO|RAD|RGP)/.exec(l);
+    if (!m) return null;
+    const n = num(l.slice(6, 9));
+    if (!(n > 0)) return null;
+    if ((m[1] === 'CHG' || m[1] === 'RAD') && !chargeLines) { chargeLines = true; for (const at of atoms) { at.chg = 0; at.rad = 0; } }
+    for (let k = 0; k < n; k++) {
+      const at = atoms[num(l.slice(9 + 8 * k, 13 + 8 * k)) - 1], v = num(l.slice(13 + 8 * k, 17 + 8 * k));
+      if (!at || Number.isNaN(v)) return null;
+      if (m[1] === 'CHG') at.chg = v; else if (m[1] === 'ISO') at.iso = v; else if (m[1] === 'RAD') at.rad = v; else at.rg = v;
+    }
+  }
+  const chiral = num(lines[3].slice(12, 15)) === 1 ? 1 : 0;
+  const body = ['BEGIN CTAB', `COUNTS ${atoms.length} ${bonds.length} 0 0 ${chiral}`, 'BEGIN ATOM',
+    ...atoms.map((a, k) => [k + 1, a.sym, a.x, a.y, a.z, a.map, ...(a.chg ? [`CHG=${a.chg}`] : []), ...(a.rad ? [`RAD=${a.rad}`] : []),
+      ...(a.val ? [`VAL=${a.val === 15 ? -1 : a.val}`] : []), ...(a.iso ? [`MASS=${a.iso}`] : []), ...(a.rg ? [`RGROUPS=(1 ${a.rg})`] : [])].join(' ')),
+    'END ATOM', ...(bonds.length ? ['BEGIN BOND', ...bonds, 'END BOND'] : []), 'END CTAB'];
+  return [...lines.slice(0, 3), '  0  0  0     0  0            999 V3000', ...body.map((t) => `M  V30 ${t}`), 'M  END', ''].join('\n');
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

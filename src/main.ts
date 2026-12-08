@@ -78,13 +78,16 @@ import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analy
 import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
-import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
+import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
+import { engineDownText as engineDownTextOf } from './chem/engine-down';
 import { smilesMolfile, speciesMolfiles, toMolfile, type MolExport } from './chem/molfile';
+import { smilesToCopy } from './chem/copy-smiles';
+import { nicknameFinder } from './chem/nickname-names';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
@@ -245,7 +248,7 @@ import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
 import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
-import { withoutCharge } from './chem/formula';
+import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
@@ -375,7 +378,7 @@ import { DeckStore, type DeckZoteroHost } from './deck/zotero-deck';
 import { DEFAULT_KEEP, type KeepPrefs } from './keep/prefs';
 import { Brush, paintObjects, pickObjectLook, type ObjectLook, type TextLook } from './format-painter';
 import { popupMenu } from './ui/popup-menu';
-import { DEFAULT_FOCAL_PREFS, focalAtoms, parseFocalPrefs, setFocal, setFocalDefault, type FocalPrefs } from './chem/focal';
+import { DEFAULT_FOCAL_PREFS, focalAtoms, focalReference, parseFocalPrefs, setFocal, setFocalDefault, validFocalSpot, type FocalPrefs } from './chem/focal';
 import { FOCAL_LOOKS, drawFocalMark } from './editor/focal-marks';
 import { favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
 import type { FavoriteLook } from './favorites';
@@ -402,7 +405,7 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
-import { saltMolfile, structuresIn, withSalts, foundInContents, foundInDocument, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
+import { saltMolfile, structuresIn, withSalts, foundIn, foundInContents, foundInDocument, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
 import { parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
@@ -490,7 +493,7 @@ function applyModeColours(mode: Parameters<typeof applyModeColoursOnly>[0], c: M
 }
 const chem = new ChemClient(document.baseURI);
 /** What to say when the engine can't answer: why it failed when it has (restart Chemweave), else that it is still loading. */
-const engineDownText = (retry = ' try again in a moment'): string => (chem.error && !chem.ready ? chem.error : `The chemistry engine is still loading${retry ? `;${retry}` : ''}.`);
+const engineDownText = (retry?: string): string => engineDownTextOf(chem, retry);
 // a copy carries its structures' SMILES as text too, once the chemistry engine is there
 setSmilesMaker((molblock) => (chem.ready ? chem.molToSmiles(molblock).catch(() => null) : Promise.resolve(null)));
 // (the engine stopped on a structure or hung, and was restarted: say so where the user looks)
@@ -1654,7 +1657,7 @@ function pastePoint(): { x: number; y: number } {
 
 /** Paste a SMILES string or a molfile as a structure. With `quiet`, text that isn't one is left (false) without a message. */
 async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
-  if (!chem.ready) { flash('The chemistry engine is still loading.'); return true; }
+  if (!chem.ready) { flash(engineDownText('')); return true; }
   const c = pastePoint();
   if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c);
   let mb: string | null = text.includes('M  END') ? text : null;
@@ -1733,8 +1736,8 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
     if (chem.ready) { if (await pasteChemistry(text, true)) return; }
     // (while the engine loads, a molfile or reaction waits to be pasted again; a word that might be
     // SMILES becomes a text box at once, and the user is told how to get the structure)
-    else if (text.includes('M  END') || isRxn(text) || isReactionSmiles(text)) { flash('The chemistry engine is still loading. Paste again in a moment.'); return; }
-    else flash('Pasted as text: the chemistry engine is still loading. Paste again in a moment to get a structure.', 6000);
+    else if (text.includes('M  END') || isRxn(text) || isReactionSmiles(text)) { flash(engineDownText(' paste again in a moment')); return; }
+    else flash(`Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000);
   }
   if (here.left()) return;
   const rich = html ? htmlToRich(html) : null;
@@ -3692,7 +3695,7 @@ async function nameForPanel(smiles: string, molblock: string): Promise<void> {
 async function structureToName(): Promise<void> {
   const frags = chosenStructures();
   if (!frags.length) { flash(WHY.name); return; }
-  if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
+  if (!chem.ready) { flash(engineDownText()); return; }
   const todo: { frag: Set<number>; smiles: string; molblock: string; sig: string }[] = [];
   let unreadable = '';
   const here = sameDrawing('The name');
@@ -3871,6 +3874,8 @@ interface StepSpecies {
   smiles?: string;
   /** Read by the engine, but too deeply nested for a SMILES to be written (no SMILES). */
   tooDeep?: boolean;
+  /** Read by the engine, with a wildcard atom (*): no one formula or weight, so none is given. */
+  wildcard?: boolean;
 }
 
 /**
@@ -3990,6 +3995,9 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   at.forEach((r, i) => {
     const one = res?.results[i];
     if (!one || one.error) return;
+    // (a wildcard atom, *, stands for any atom: its SMILES and molfile are copied, but it has no
+    // one formula or weight to count or show)
+    if (hasWildcard(one)) { Object.assign(rows[r], { charge: one.charge, smiles: one.smiles, wildcard: true }); return; }
     Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles, ...(one.tooDeep ? { tooDeep: true } : {}) });
     if (!rows[r].name) rows[r].name = one.formula;
   });
@@ -4095,7 +4103,7 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
     if (doc.topStep === before) return 'The text was not added. Try again.';
     return 'Added the text as a text box.';
   }
-  if (!chem.ready) return 'The chemistry engine is still loading. Try again in a moment.';
+  if (!chem.ready) return engineDownText();
   const here = sameDrawing('The structure');
   const mb = await chem.smilesToMol(a.smiles).catch(() => null);
   if (here.left()) return 'Another drawing is showing now, so the structure was not drawn.';
@@ -4333,7 +4341,7 @@ function markAssistantStep(n: number): boolean {
  * new sheet. The step is the selected arrow's, or the only one in the drawing.
  */
 async function stoichiometryTable(): Promise<void> {
-  if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
+  if (!chem.ready) { flash(engineDownText()); return; }
   const got = pickedStep('make the table for');
   if (!got) return;
   const rows = await stoichRows(doc, stepMembers(doc, got.step.roles, got.items, got.m), (mols) => chem.analyze(mols));
@@ -4348,13 +4356,13 @@ async function stoichiometryTable(): Promise<void> {
 
 /** Chemistry > Reactions and Schemes > Check Balance: the atoms on each side of the step's arrow. */
 async function checkStepBalance(): Promise<void> {
-  if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
+  if (!chem.ready) { flash(engineDownText()); return; }
   const got = pickedStep('check');
   if (!got) return;
   const rows = await stepSpecies(got);
   const read = (r: StepSpecies) => ({ formula: withoutCharge(r.formula!, r.charge ?? 0), charge: r.charge ?? 0 });
   const of = (role: StoichRole) => rows.filter((r) => r.role === role && r.formula).map(read);
-  const unread = rows.filter((r) => r.role !== 'Conditions' && !r.formula).map((r) => r.name || 'a structure');
+  const unread = rows.filter((r) => r.role !== 'Conditions' && !r.formula).map((r) => (r.wildcard ? `${r.name || 'a structure'} (it has a wildcard atom, *)` : r.name || 'a structure'));
   if (!of('Starting material').length && !of('Reagent').length) { flash('None of the starting materials could be read as a compound.', 6000); return; }
   if (!of('Product').length) { flash('None of the products could be read as a compound.', 6000); return; }
   await showBalance({ starting: of('Starting material'), reagents: of('Reagent'), products: of('Product'), unread });
@@ -4362,7 +4370,7 @@ async function checkStepBalance(): Promise<void> {
 
 /** Edit > Copy As > Reaction SMILES or RXN: the step of the selected arrow (or the only one). */
 async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
-  if (!chem.ready) { flash('The chemistry engine is still loading.'); return; }
+  if (!chem.ready) { flash(engineDownText('')); return; }
   const got = pickedStep('copy');
   if (!got) return;
   const rows = await stepSpecies(got, true, as === 'smiles');
@@ -4370,7 +4378,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   // be written safely is read all the same, and goes in as its molfile)
   const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.tooDeep) : [];
   if (deep.length) { flash(`Not copied: ${deep.map((r) => r.name || 'a structure').join(', ')} can't be written as SMILES (too deeply nested). Copy Reaction as RXN keeps ${deep.length === 1 ? 'it' : 'them'}.`, 8000); return; }
-  const bad = rows.filter((r) => r.role !== 'Conditions' && (as === 'rxn' ? r.formula === undefined : !r.smiles));
+  const bad = rows.filter((r) => r.role !== 'Conditions' && (as === 'rxn' ? r.formula === undefined && !r.wildcard : !r.smiles));
   if (bad.length) { flash(`Not copied: ${bad.map((r) => r.name || 'a structure').join(', ')} can't be read as a compound (check its valences).`, 8000); return; }
   const parts = <T,>(f: (r: StepSpecies) => T) => ({
     reactants: rows.filter((r) => r.role === 'Starting material').map(f),
@@ -4786,7 +4794,7 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
 
 // ---------------------------------------------------------------- text boxes read as chemistry
 
-/** Settings ▸ Preferences: what happens to an ion typed as text. */
+/** Settings ▸ Structure Drawing: what happens to an ion typed as text. */
 const chemText = { ionCharges: false, saltGroups: false };
 
 /** The selected text boxes that are read as chemistry. */
@@ -4846,7 +4854,7 @@ function captionTyped(id: number): void {
     editor.changed();
     sp = captionSpecies(doc, doc.captions.get(id)!, m);
     if (!sp) return;
-    flash(`Added the ${sign} charge of ${sp.name ?? sp.body}. Undo (Ctrl+Z) to remove it, or turn this off in Settings ▸ Preferences.`, 6000);
+    flash(`Added the ${sign} charge of ${sp.name ?? sp.body}. Undo (Ctrl+Z) to remove it, or turn this off in Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`, 6000);
   }
   if (chemText.saltGroups && sp.charge) groupCounterion(id, sp.charge);
 }
@@ -4882,7 +4890,7 @@ function groupCounterion(id: number, charge: number): void {
   const sel = { atoms: new Set(best.atoms), bonds: new Set<number>(), captions: new Set([id, ...(best.caption !== undefined ? [best.caption] : [])]), arrows: new Set<number>(), shapes: new Set<number>() };
   doc.edit('Group Salt', () => groupSelection(doc, sel));
   editor.changed();
-  flash('Grouped the counterion with its partner as one salt. Undo (Ctrl+Z) to keep them apart, or turn this off in Settings ▸ Preferences.', 6000);
+  flash('Grouped the counterion with its partner as one salt. Undo (Ctrl+Z) to keep them apart, or turn this off in Settings ▸ Structure Drawing ▸ Group counterions with adjacent oppositely charged species as one salt.', 6000);
 }
 editor.onCaptionDone = captionTyped;
 
@@ -5105,42 +5113,20 @@ async function expandText(caps: Caption[], full = false): Promise<number[]> {
     editor.selectThese({ atoms: new Set(made), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
     editor.changed();
   }
-  if (failed.length) flash(chem.ready ? `Not expanded (not read as chemistry): ${failed.map((f) => `“${f}”`).join(', ')}` : 'The chemistry engine is still loading.', 6000);
+  if (failed.length) flash(chem.ready ? `Not expanded (not read as chemistry): ${failed.map((f) => `“${f}”`).join(', ')}` : engineDownText(''), 6000);
   return made;
 }
 
-/** Canonical SMILES of the built-in nicknames with one set of heavy atoms, with their join point (worked out once for each set). */
-const nicknameKeys = new Map<string, Promise<Map<string, string[]>>>();
-
-async function groupKey(smiles: string): Promise<string | null> {
-  const mb = await chem.smilesToMol('*' + smiles);
-  return mb ? chem.molToSmiles(mb) : null;
-}
-
-/**
- * The built-in nicknames that mean exactly this group (SMILES from where it joins). Only the nicknames
- * with the same heavy atoms are laid out and compared: all of them, one after another, kept the first
- * Contract Label waiting for hundreds of engine calls.
- */
-async function builtInNamesFor(smiles: string): Promise<string[]> {
-  if (!chem.ready) return [];
-  const sig = atomSignature(smiles);
-  let keys = nicknameKeys.get(sig);
-  if (!keys) {
-    keys = (async () => {
-      const m = new Map<string, string[]>();
-      for (const [name, smi] of builtInNicknames()) {
-        if (smi.includes('*') || atomSignature(smi) !== sig) continue;
-        const k = await groupKey(smi);
-        if (k) m.set(k, [...(m.get(k) ?? []), name]);
-      }
-      return m;
-    })();
-    nicknameKeys.set(sig, keys);
-  }
-  const k = await groupKey(smiles);
-  return (k && (await keys).get(k)) || [];
-}
+/** The built-in nicknames that mean exactly this group (SMILES from where it joins), found once for each set of heavy atoms. */
+const builtInNamesFor = nicknameFinder({
+  ready: () => chem.ready,
+  signature: atomSignature,
+  nicknames: builtInNicknames,
+  key: async (smiles) => {
+    const mb = await chem.smilesToMol('*' + smiles);
+    return mb ? chem.molToSmiles(mb) : null;
+  },
+});
 
 async function contractLabel(): Promise<void> {
   const g = selectedGroup(doc, editor.sel.atoms);
@@ -5149,12 +5135,14 @@ async function contractLabel(): Promise<void> {
   if (lost) { flash(lost, 6000); return; }
   const here = sameDrawing('Contracting the label', 'done');
   // when the selection is a group the program already has a name for (Ph, TBS, Boc), offer that name
-  const same = await builtInNamesFor(g.smiles);
+  const found = await builtInNamesFor(g.smiles);
   if (here.left()) return; // (review F319)
+  // (null: the names couldn't be checked, the engine being down or failing; none are offered, and a built-in name typed is not refused as another group's)
+  const same = found ?? [];
   const got = await ask('Contract Label', [{ name: 'name', label: 'Label', value: same[0] ?? '' }],
     { ok: 'Contract', note: `The selected group becomes one label with this name.${same.length > 1 ? ` It is also known as ${same.slice(1).join(', ')}.` : ''} The formula and mass still count the whole group, and ChemDraw sees the group inside the label.` });
   if (!got) return;
-  const err = editor.contractLabel(got.name, same);
+  const err = editor.contractLabel(got.name, same, found !== null);
   if (err) flash(err, 6000);
 }
 
@@ -5374,25 +5362,44 @@ async function nameToStructure(): Promise<void> {
   else if (notes.length) flash('Note: ' + notes.join(' '), 9000);
 }
 
+/**
+ * The SMILES to copy for a molfile, or null after saying why there is none (the engine refused the
+ * structure, an atom has too many bonds and the person said no to copying it as drawn, another
+ * drawing came up while it waited). Canvas and Document mode share it.
+ */
+async function smilesForCopy(molblock: string, o: { problem: () => string[] | null; left: () => boolean; whyNot: string; shown: string }): Promise<string | null> {
+  const got = await smilesToCopy(molblock, {
+    toSmiles: (mb, loose) => chem.molToSmiles(mb, loose),
+    problem: o.problem,
+    confirmLoose: (problem) => ask('Copy as SMILES', [], { ok: 'Copy Anyway', note: `The structure can't be read as drawn (${o.shown}). ${problem} Copy the SMILES anyway? Other programs may refuse it.` }).then(Boolean),
+    left: o.left,
+    whyNot: o.whyNot,
+  });
+  if (!got) return null;
+  if ('say' in got) { flash(got.say, got.ms); return null; }
+  return got.smiles;
+}
+
 /** Copy the selected structures (or everything) as SMILES text. */
 async function copySmiles(): Promise<void> {
-  if (!chem.ready) { flash('The chemistry engine is still loading.'); return; }
+  if (!chem.ready) { flash(engineDownText('')); return; }
   const { atoms, species } = chemistryInSelection();
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)
   const { molblock } = smilesMolfile(doc, atoms, species);
-  let smiles = await chem.molToSmiles(molblock);
-  if (!smiles) {
-    // most often an atom with too many bonds: say which, and offer the SMILES as drawn
-    const ids = new Set(atoms);
-    const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id));
-    if (!bad) { flash(WHY.copySmiles); return; }
-    editor.reveal('atom', bad.id);
-    const loose = await chem.molToSmiles(molblock, true);
-    if (!loose) { flash(`Not copied: ${bad.text.join(' ')}`, 8000); return; }
-    const go = await ask('Copy as SMILES', [], { ok: 'Copy Anyway', note: `The structure can't be read as drawn (the atom with the problem is now selected). ${bad.text.join(' ')} Copy the SMILES anyway? Other programs may refuse it.` });
-    if (!go) return;
-    smiles = loose;
-  }
+  const here = sameDrawing('The SMILES', 'copied');
+  const smiles = await smilesForCopy(molblock, {
+    problem: () => {
+      const ids = new Set(atoms);
+      const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id));
+      if (!bad) return null;
+      editor.reveal('atom', bad.id);
+      return bad.text;
+    },
+    left: () => here.left(),
+    whyNot: WHY.copySmiles,
+    shown: 'the atom with the problem is now selected',
+  });
+  if (smiles === null) return;
   await navigator.clipboard.writeText(smiles).then(() => flash('Copied SMILES: ' + smiles), () => flash('Could not use the clipboard.'));
 }
 
@@ -7364,20 +7371,13 @@ type OrientMove = { atoms: Set<number>; f: (p: Vec) => Vec; mirror: boolean };
  * when another drawing came up while they were compared.
  */
 async function orientLikeFirst(scheme = false): Promise<OrientMove[] | null | 'failed' | 'left'> {
-  if (!chem.ready) { flash('The chemistry engine is still loading; try again in a moment.'); return 'failed'; }
+  if (!chem.ready) { flash(engineDownText()); return 'failed'; }
   const picked = editor.sel.atoms;
   const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (scheme || !picked.size ? true : [...f].some((id) => picked.has(id))));
   if (!scheme && !picked.size) return null;
   if (frags.length < 2) return null;
-  const box = (f: Set<number>) => {
-    let x1 = Infinity, y1 = Infinity;
-    for (const id of f) { const a = doc.atoms.get(id)!; x1 = Math.min(x1, a.x); y1 = Math.min(y1, a.y); }
-    return { x1, y1 };
-  };
-  // the first structure in reading order: the top row, then the leftmost in it
-  const top = Math.min(...frags.map((f) => box(f).y1));
-  const row = frags.filter((f) => box(f).y1 <= top + doc.style.bondLength * 2);
-  const ref = row.reduce((p, q) => (box(q).x1 < box(p).x1 ? q : p));
+  // the first structure in reading order: the top row, then the leftmost in it (whatever order they were drawn in)
+  const ref = focalReference(doc, frags)!;
   const others = frags.filter((f) => f !== ref);
   const refEx = toMolfile(doc, ref);
   const exs = others.map((f) => toMolfile(doc, f));
@@ -7416,20 +7416,21 @@ async function orientLikeFirst(scheme = false): Promise<OrientMove[] | null | 'f
  * the same atom, bond or ring of the part they share with it (largest common substructure).
  */
 async function matchFocalPoints(): Promise<void> {
-  if (!chem.ready) { flash('The chemistry engine is still loading; try again in a moment.'); return; }
+  if (!chem.ready) { flash(engineDownText()); return; }
   const picked = editor.sel.atoms;
   const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
   const own = frags.filter((f) => focalAtoms(doc, f).length);
   if (frags.length < 2 || !own.length) { flash(WHY.focalMatch, 6000); return; }
-  const top = (f: Set<number>) => Math.min(...[...f].map((id) => doc.atoms.get(id)!.y));
-  const left = (f: Set<number>) => Math.min(...[...f].map((id) => doc.atoms.get(id)!.x));
-  const ref = own.reduce((p, q) => (top(q) < top(p) - doc.style.bondLength * 2 || (Math.abs(top(q) - top(p)) <= doc.style.bondLength * 2 && left(q) < left(p)) ? q : p));
+  const ref = focalReference(doc, own)!;
   const others = frags.filter((f) => f !== ref);
   const refEx = toMolfile(doc, ref);
   const exs = others.map((f) => toMolfile(doc, f));
   const here = sameDrawing('Matching the focal points', 'done');
+  const version = doc.version;
   const pairs = await chem.common(refEx.molblock, exs.map((e) => e.molblock)).catch(() => null);
   if (here.left()) return;
+  // (an edit of this drawing while the structures were compared: its atoms may be gone or bonded otherwise)
+  if (doc.version !== version) { flash('The focal points were not matched: the drawing was changed while the structures were compared. Try again.', 6000); return; }
   if (!pairs) { flash('Could not compare the structures.'); return; }
   const refIndex = new Map<number, number>();
   refEx.map.forEach((id, i) => { if (id !== undefined) refIndex.set(id, i); });
@@ -7439,7 +7440,8 @@ async function matchFocalPoints(): Promise<void> {
   exs.forEach((ex, i) => {
     const m = new Map(pairs[i] ?? []);
     const to = spot.map((r) => (r === undefined ? undefined : ex.map[m.get(r) ?? -1]));
-    if (to.every((id): id is number => id !== undefined && doc.atoms.has(id))) sets.push(to);
+    // (the part found must be a spot a focal point can be: bonded atoms or a whole ring, not atoms the common part leaves apart)
+    if (to.every((id): id is number => id !== undefined) && validFocalSpot(doc, to)) sets.push(to);
     else missed++;
   });
   if (sets.length) {
@@ -8164,11 +8166,20 @@ const libraryRefs = libraryHolder(library, {
   flash,
 });
 
-/** SMILES, formula and weight for molfiles (null where the chemistry engine can't read one). */
+/**
+ * SMILES, formula and weight for molfiles (null where the chemistry engine can't read one). One
+ * with a wildcard atom (*) has its SMILES but no formula or weight (empty, 0: left blank in the
+ * Compound Library), as it stands for more than one compound.
+ */
+/** An engine answer with its formula and weights taken off when it has a wildcard atom (*). */
+function withoutMasses(r: FragmentResult): FragmentResult {
+  return hasWildcard(r) ? { ...r, formula: '', mw: 0, exact: 0 } : r;
+}
+
 async function weighMolfiles(mbs: string[]): Promise<(FragmentResult | null)[]> {
   if (!mbs.length) return [];
   const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch(() => null);
-  return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? r : null; });
+  return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
 }
 
 /** Structures of a drawing (each fragment's atoms, with its number) ready for the library. */
@@ -8220,7 +8231,7 @@ function pickedDrawing(): Doc | null {
 
 /** The structures selected in the tab showing; a string says why there are none. */
 async function selectedForLibrary(): Promise<StructureIn[] | string> {
-  if (!chem.ready) return 'The chemistry engine is still loading; try again in a moment.';
+  if (!chem.ready) return engineDownText();
   if (docActive() || sheetActive()) {
     const d = pickedDrawing();
     if (!d?.atoms.size) return docActive() ? 'Click a structure in the document first.' : 'Click a cell with a structure in it first.';
@@ -8236,7 +8247,7 @@ async function selectedForLibrary(): Promise<StructureIn[] | string> {
 
 /** Every structure with a compound number in the tab showing. */
 async function numberedForLibrary(): Promise<StructureIn[] | string> {
-  if (!chem.ready) return 'The chemistry engine is still loading; try again in a moment.';
+  if (!chem.ready) return engineDownText();
   const t = ws.mainOf(ws.active);
   const out: StructureIn[] = [];
   const docs: Doc[] = [];
@@ -8317,8 +8328,8 @@ function foundInTab(t: Tab): Found[] {
   if (t.deck) return t.deck.slides.flatMap((_, i) => foundInContents(t.deck!.docOf(i).contents(), { kind: 'slide', slide: i }, t.deck!.docOf(i).style));
   if (t.document) return foundInDocument(t.document.t);
   if (t.book) return foundInWorkbook(t.book);
-  const d = ws.docOf(t);
-  return structuresIn(d).map((s) => ({ spot: { kind: 'drawing' as const }, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: toMolfile(d, s.atoms).molblock }));
+  // (a charged structure with its counterions, as the other kinds of file and the library's saved structures have it)
+  return foundIn(ws.docOf(t), { kind: 'drawing' });
 }
 
 /** A file was saved or opened: the library's compounds in it remember it. */
@@ -8388,8 +8399,9 @@ const compoundHost = {
   },
   findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label }) : undefined,
   pickSdf: async () => { const f = await openBytesDialog('SD file', [SDF], ['sd']); return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null; },
+  // (a dialog or a write that fails rejects: the Compound Library window says so, with the reason)
   saveSdf: async (name, text) => {
-    const target = await saveFileDialog(name, SDF).catch(() => null);
+    const target = await saveFileDialog(name, SDF);
     if (!target) return;
     await writeFile(target.ref, target.name, text, SDF);
     flash(`Saved ${target.name}.`);
@@ -8480,7 +8492,7 @@ const knowledgeBaseHost = {
     current: () => (editor.toolName === 'element' ? editor.element : editor.toolName),
     selection: () => selectionContents(),
     smiles: async (c, on) => {
-      if (!chem.ready) return 'The chemistry engine is still loading; try again in a moment.';
+      if (!chem.ready) return engineDownText();
       const d = structureDoc(c, sheetStyle());
       const points = [...d.atoms.values()].filter((a) => a.attach).length;
       if (on && points > 1) return `Draw the group out from one attachment point (this drawing has ${points}).`;
@@ -8584,7 +8596,7 @@ async function openFindWindow(start?: Parameters<FindInFilesWindow['open']>[0]):
 function findStructureInFiles(): void {
   finishTyping();
   if (!desktopFolders) { flash('Find Structure in Files looks through a folder, which the desktop app (Windows, Mac or Linux) can do and a browser can\'t.', 7000); return; }
-  if (!chem.ready) { flash('The chemistry engine is still loading; try again in a moment.'); return; }
+  if (!chem.ready) { flash(engineDownText()); return; }
   void openFindWindow().catch((e) => flash(String(e)));
 }
 
@@ -9831,10 +9843,10 @@ async function batchConvert(): Promise<void> {
   if (!v) return;
   Object.assign(batchChoices, v);
   const format = v.format as BatchFormat;
-  if (format === 'smi' && !chem.ready) { flash('The chemistry engine is still loading.'); return; }
+  if (format === 'smi' && !chem.ready) { flash(engineDownText('')); return; }
   const deps: BatchDeps = { style: { ...doc.style }, smilesToMol: (smi) => chem.smilesToMol(smi), molToSmiles: (mb) => chem.molToSmiles(mb), flatten3D: (mb) => chem.flatten3D(mb) };
   const needsChem = files.some((f) => /\.(smi|smiles)$/i.test(f.name));
-  if (needsChem && !chem.ready) { flash('The chemistry engine is still loading; try again in a moment.'); return; }
+  if (needsChem && !chem.ready) { flash(engineDownText()); return; }
   const toFolder = desktopApp && v.to === 'folder';
   const folder = toFolder ? await pickFolder() : null;
   if (toFolder && !folder) return;
@@ -10833,8 +10845,8 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'copy-smiles': async () => {
     if (!chem.ready) { flash(engineDownText('')); return; }
     const smiles = await sheetMode.copySmiles();
-    // (copySmiles has said why when the engine failed)
-    if (!smiles) { if (!chem.error) flash('Select cells with structures in them to copy their SMILES.'); return; }
+    // (copySmiles has said why when there is nothing to copy: no structure in the cells, or why one was refused)
+    if (!smiles) return;
     const n = smiles.split('\n').length;
     await copyText(smiles, n > 1 ? `Copied ${n} SMILES, one per line.` : 'Copied SMILES: ' + smiles);
   },
@@ -11034,7 +11046,9 @@ function loadSiMode(): Promise<SiMode> {
       analyze: async (mol) => {
         const got = await chem.analyze([{ molblock: engineMolfileOf(mol, siStyleNow()), map: [] }]);
         const f = got.results[0];
-        return f && !f.error ? { formula: f.formula, mw: f.mw, exact: f.exact, labeled: !!f.labeled } : null;
+        if (!f || f.error) return null;
+        // (a wildcard atom, *, stands for any atom: no one formula or mass)
+        return hasWildcard(f) ? { formula: '', mw: 0, exact: 0, labeled: false, wildcard: true } : { formula: f.formula, mw: f.mw, exact: f.exact, labeled: !!f.labeled };
       },
       smiles: (mol) => chem.molToSmiles(engineMolfileOf(mol, siStyleNow())),
       editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),
@@ -11067,7 +11081,7 @@ function loadSiMode(): Promise<SiMode> {
       toStructure: (text, style) => textToStructure(text, style),
       nameStructure: async (kept) => {
         const mol = engineMolfileOf(kept, siStyleNow());
-        if (!chem.ready) return { ok: false, message: 'The chemistry engine is still loading. Try again in a moment.' };
+        if (!chem.ready) return { ok: false, message: engineDownText() };
         const smiles = await chem.molToSmiles(mol);
         if (!smiles) return { ok: false, message: 'That structure can\'t be read (check valences).' };
         if (!namer.ready) flash('Loading the namer (first time only)…', 15000);
@@ -12619,11 +12633,26 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'copy-smiles': async () => {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first (it gets a blue frame), then Copy as SMILES.'); return; }
-    if (!chem.ready) { flash('The chemistry engine is still loading.'); return; }
+    if (!chem.ready) { flash(engineDownText('')); return; }
     const { molblock } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
-    const smiles = await chem.molToSmiles(molblock).catch(() => '');
-    if (!smiles) { flash('Could not make SMILES for this drawing.'); return; }
-    await copyText(smiles, 'Copied SMILES: ' + smiles);
+    // (the same tab and the same structure picked after every wait: not another one's SMILES)
+    const tab = ws.active, picked = docMode?.pickedObject();
+    let told = false;
+    const smiles = await smilesForCopy(molblock, {
+      problem: () => {
+        const c = new StructureChecks(d);
+        c.update();
+        return c.list().find((w) => w.kind === 'atom')?.text ?? null;
+      },
+      left: () => {
+        if (ws.active === tab && docMode?.pickedObject() === picked) return false;
+        if (!told) { told = true; flash('The SMILES was not copied: another structure is selected now. Select the structure again and try again.', 6000); }
+        return true;
+      },
+      whyNot: 'Could not make SMILES for this drawing.',
+      shown: 'the selected structure',
+    });
+    if (smiles !== null) await copyText(smiles, 'Copied SMILES: ' + smiles);
   },
   'copy-mol': () => {
     const d = pickedFigureDoc();
@@ -16846,7 +16875,7 @@ editor.onFragment = (p, q, bondIds) => { void fragmentAt(p, q, bondIds); };
 /** The fragmentation tool's line: break the bonds it crosses and label each piece with its formula and mass. */
 async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number }, bondIds: number[]): Promise<void> {
   if (!bondIds.length) { flash('Draw the line across one or more bonds to break them.'); return; }
-  if (!chem.ready) { flash('The chemistry engine is still loading.'); return; }
+  if (!chem.ready) { flash(engineDownText('')); return; }
   // one structure at a time: the one the first crossed bond belongs to
   const first = doc.bonds.get(bondIds[0])!;
   const frag = doc.fragmentOf(first.a1);
@@ -17256,7 +17285,7 @@ async function descriptorName(ex: AnalysisExport | undefined, r: FragmentResult 
  */
 async function attachDescriptors(frags = chosenStructures()): Promise<void> {
   if (!frags.length) { flash(WHY.structure); return; }
-  if (!chem.ready) { flash('The chemistry engine is still loading. Try again in a moment.'); return; }
+  if (!chem.ready) { flash(engineDownText()); return; }
   const made: number[] = [];
   const here = sameDrawing('The formula and masses');
   const groups = repeatGroups(doc);
@@ -17601,11 +17630,9 @@ async function rGroupTable(): Promise<void> {
   const cols = { formula: got.cols !== 'none', mw: got.cols !== 'none', exact: got.cols === 'formula-mw-exact', extra: got.extra.split(',').map((e) => e.trim()).filter((e) => e) };
   let masses: RowMass[] = rows.map(() => null);
   if (cols.formula) {
-    const mols = rows.map((r) => substituted(doc, ids, Object.fromEntries(labels.map((l, k) => [l, r.values[k]]))));
-    // (a compound with a label left that could be anything, R, Ar, OAr, has no one formula or mass, #366;
-    // a plain attachment point, with no label, is no such group)
-    const ok = rows.map((r, i) => r.values.every((v) => v) && !mols[i].unknownLabels.length && !mols[i].generic.some(([, l]) => l));
-    masses = await rowMasses(mols, ok, (sent) => chem.analyze(sent.map((m) => ({ molblock: m.molblock, map: m.map }))));
+    // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
+    const mols = rowMolfiles(doc, ids, labels, rows);
+    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))));
     if (here.left()) return;
   }
   if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }
@@ -17791,7 +17818,7 @@ function toggleStereoLabels(): void {
   const labelled = [...atoms].filter((id) => live.atom(id)).map((id) => doc.atoms.get(id)!);
   const labelledB = [...bonds].filter((id) => live.bond(id)).map((id) => doc.bonds.get(id)!);
   if (!labelled.length && !labelledB.length) {
-    flash(chem.ready ? WHY.stereo : 'The chemistry engine is still loading.');
+    flash(chem.ready ? WHY.stereo : engineDownText(''));
     return;
   }
   const show = ![...labelled, ...labelledB].every((x) => x.showStereo || x.stereoLabel);
@@ -18687,7 +18714,7 @@ function groupTipTarget(e: PointerEvent) {
   // only on the label's letters, so the tooltip goes as soon as the pointer is off them
   const pad = 2 / Math.max(1e-6, renderer.view.scale);
   if (!renderer.atomInfo(d, a).boxes.some((b) => p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad)) return null;
-  return { label: a.label, ext: labelTipBonds(d, a), x: e.clientX, y: e.clientY };
+  return { label: a.label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), x: e.clientX, y: e.clientY };
 }
 // the editor reads the pointer first (its listeners were added first), so its hover is up to date
 renderer.overlay.addEventListener('pointermove', (e) => labelTips.over(groupTipTarget(e)));

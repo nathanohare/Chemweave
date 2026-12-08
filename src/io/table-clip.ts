@@ -116,7 +116,8 @@ export function parseTextTable(text: string): PastedRows | null {
   if (!text.includes('\t')) return null;
   const rows = parseDelimited(text.replace(/\r?\n$/, ''), '\t');
   if (!rows.length) return null;
-  return withinCells(rows.map((r) => r.map((t) => ({ runs: t ? [{ text: t }] : [] }))));
+  // (spaces round a cell are not part of it, as a spreadsheet's own paste drops them)
+  return withinCells(rows.map((r) => r.map((t) => ({ runs: t.trim() ? [{ text: t.trim() }] : [] }))));
 }
 
 /** Runs as a table cell keeps them: their bold, italic, sub- and superscripts and colour, but the table's own size and font. */

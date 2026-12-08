@@ -9,7 +9,7 @@
 // rings such as norbornane) keep their drawn shape, resized.
 
 import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
-import { Doc, isWedge, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, isWedge, outsideValence, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
 import { hasAttachDiamond } from '../render/atom-marks';
 import { fullStyle } from '../render/highlight';
 import { bondWidths, labelBold } from '../style';
@@ -482,9 +482,17 @@ function sameLook(a: { kind: string; p: Vec }[], b: { kind: string; p: Vec }[], 
  * bonds whose wedges turn over, or null when a double bond in a ring of eight or more atoms (which
  * can be cis or trans) would turn the other way round.
  */
-function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = []): [number, BondDisplay][] | null {
+export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = []): [number, BondDisplay][] | null {
   const index = new Map(ids.map((id, i) => [id, i]));
+  // every bond, a dative one too, joins the drawing: a chelate ring closed by N→M or O→M is a ring
   const nbr = ids.map((id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined));
+  // the neighbours a centre's wedges are read against: all of them, unless a dative, hydrogen or
+  // partial bond takes it past the four a stereocentre has (a pentacoordinate silicon with N→Si),
+  // when those are left out (a coordinated amine's N→M is one of its four)
+  const around = ids.map((id, i) => {
+    if (nbr[i].length <= 4) return nbr[i];
+    return (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return outsideValence(b) ? undefined : index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined);
+  });
   const sideOf = (from: number, to: number) => {
     const seen = new Set([from, to]);
     const out = [to];
@@ -557,7 +565,7 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots:
     const c = index.get(id)!;
     const wedges = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => index.has(b.a1 === id ? b.a2 : b.a1) && wedgeZ(doc, b, id) !== 0);
     if (!wedges.length) continue;
-    const was = handedness(doc, id, c, nbr[c], ids, before), now = handedness(doc, id, c, nbr[c], ids, after);
+    const was = handedness(doc, id, c, around[c], ids, before), now = handedness(doc, id, c, around[c], ids, after);
     if (!was || !now || was === now) continue;
     // (every bond counted for its handedness is turned, a ring's plain bold or hashed one too)
     for (const b of wedges) out.push([b.id, turnedDisplay(b.display)]);

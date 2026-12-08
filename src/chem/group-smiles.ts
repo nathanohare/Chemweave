@@ -203,9 +203,6 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   return { start, smiles: graphSmiles(g, ext0), outside: out[0]?.outside ?? null };
 }
 
-/** A bond's stereo sense, an aromatic (1.5) bond with a wedge read as a single one, as the molfile writer reads it. */
-const senseOf = (b: Bond) => stereoSense(b.order === 1.5 ? { ...b, order: 1 } : b);
-
 /**
  * Why Contract Label (or Define Abbreviation) can't fold these atoms into a label without losing
  * their stereochemistry, or null: a wedged or hashed bond at a stereocentre in the group (the
@@ -294,9 +291,9 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
   for (const id of set) {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
-      const sense = senseOf(b);
+      const sense = stereoSense(b);
       if (sense === 'up' || sense === 'down') {
-        const at = stereoAnchor(doc, b.order === 1.5 ? { ...b, order: 1 } : b);
+        const at = stereoAnchor(doc, b);
         if (at !== null && set.has(at)) return 'The group has wedged or hashed bonds, and a label can\'t keep its stereochemistry. Contracting it would lose them: keep the group drawn out.';
       }
       if (b.order === 2 && b.display !== 'wavy' && !checked.has(b.id)) {

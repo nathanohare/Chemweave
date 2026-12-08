@@ -71,7 +71,7 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
-import { followPins, hasPins, makePin, mirrorBend } from '../chem/pins';
+import { followPins, hasPins, makePin, mirrorBend, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
@@ -92,7 +92,7 @@ import { frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsIns
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
-import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arrowEllipseFrame, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
@@ -741,6 +741,7 @@ export class Editor {
       repaint: () => this.requestOverlay(),
       say: (msg) => this.say(msg),
       scale: () => this.r.view.scale,
+      locked: () => this.structuresLocked,
     });
     const el = r.overlay;
     // tablets: fingers pan and pinch, a long press opens the menu (before the editor's own listeners)
@@ -2048,7 +2049,8 @@ export class Editor {
     // inside a ring: the ring is picked (for Set as Focal Point and the ring's commands), or with
     // its structure already picked, the menu's focal point commands are for the ring
     this.contextRing = null;
-    if (!h) {
+    // (not through a lock: structures locked on a slide can't be picked, a ring's inside included)
+    if (!h && !this.structuresLocked) {
       const ring = ringAround(this.doc, p);
       if (ring) {
         this.contextRing = ring;
@@ -2824,8 +2826,9 @@ export class Editor {
   /** What Tab, Shift+Tab, [, ] and \\ do to the selected ring now, or null when they don't act on a ring. */
   private ringKey(chord: string): RingStep | null {
     if (!['Tab', 'Shift+Tab', '[', ']', '\\'].includes(chord) || !this.sel.atoms.size) return null;
-    // a structure picked with Tab: Tab goes on to the next structure
-    if (this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
+    // a structure picked with Tab: Tab and Shift+Tab go on to the next or previous structure
+    // (Select the Previous Structure); [, ] and \ still act on its ring
+    if ((chord === 'Tab' || chord === 'Shift+Tab') && this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
     const got = viewRingOf(this.doc, this.sel.atoms);
     if (!('ring' in got)) return null;
     const view = viewNow(this.doc, got.ring).view;
@@ -2849,7 +2852,7 @@ export class Editor {
       const a = doc.atoms.get(id);
       if (!a?.label) continue;
       const deg = doc.degree(id);
-      if (ligandTemplateFor(doc, a) || (!deg && freeLigandFor(a.label))) out.push({ id, template: true, smiles: null });
+      if (ligandTemplateFor(doc, a) || (!deg && nameStandsForGroup(a) && freeLigandFor(a.label))) out.push({ id, template: true, smiles: null });
       else if (deg <= 1) out.push({ id, template: false, smiles: labelSmiles(a, deg) });
       else { const smiles = inPlaceSmiles(doc, a); if (smiles) out.push({ id, template: false, smiles }); }
     }
@@ -2948,7 +2951,8 @@ export class Editor {
    */
   private dragVariable(d: Drag, p: Vec): void {
     const doc = this.doc;
-    const ring = ringAround(doc, p);
+    // (not through a lock: a locked structure's ring takes no attachment)
+    const ring = this.structuresLocked ? null : ringAround(doc, p);
     if (!ring) return;
     const h = this.hitTest(d.start);
     let from = h?.kind === 'atom' ? doc.atoms.get(h.id) : undefined;
@@ -6151,7 +6155,8 @@ export class Editor {
     const h = this.hitTestNow(p);
     if (h?.kind === 'atom') return [h.id];
     if (h?.kind === 'bond') { const b = this.doc.bonds.get(h.id); return b ? [b.a1, b.a2] : null; }
-    return h ? null : ringAround(this.doc, p);
+    // (not through a lock, as the right-click menu: a locked structure's ring isn't picked)
+    return h || this.structuresLocked ? null : ringAround(this.doc, p);
   }
 
   private pickFocalAt(p: Vec): void {
@@ -7081,9 +7086,11 @@ export class Editor {
    */
   /**
    * Fold the selected group into one label with this name (it keeps its chemistry: the name
-   * becomes a nickname for the group). Returns a problem to tell the person, or null.
+   * becomes a nickname for the group). `builtIn` is the built-in names that mean this group, and
+   * `checked` whether they were found (false when the engine couldn't say). Returns a problem to tell
+   * the person, or null.
    */
-  contractLabel(name: string, builtIn: string[] = []): string | null {
+  contractLabel(name: string, builtIn: string[] = [], checked = true): string | null {
     const doc = this.doc;
     const g = selectedGroup(doc, this.sel.atoms);
     if ('error' in g) return g.error;
@@ -7094,6 +7101,8 @@ export class Editor {
     if (!label) return 'Type a name for the label.';
     // a built-in nickname is fine when the selection is that group (Ph, TBS, Boc), not otherwise
     const same = builtIn.includes(label);
+    // (when the names couldn't be checked, a built-in name is neither accepted nor called another group's)
+    if (isBuiltInNickname(label) && !same && !checked) return `Could not check whether “${label}” is the name of this group (the chemistry engine did not answer). Try again, or choose another name.`;
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
     if (!same) addNicknames({ [label]: g.smiles });
     const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));
@@ -8048,9 +8057,9 @@ export class Editor {
       case 'clear':
         doc.edit('Delete', () => {
           // the radical dot, radical-ion symbol or circled charge drawn beside it goes with what it showed:
-          // only one that shows this atom's radical or charge (stuck to it, or with no atom nearer it: a
-          // radical cation's sign sits on its own atom, within reach of its neighbours)
-          const owns = (sh: Shape, has: (x: Atom) => boolean) => has(a) && (sh.pin ? sh.pin.on === 'atom' && sh.pin.ref[0] === a.id : nearestTo(doc, sh) === a.id);
+          // only one that shows this atom's radical or charge (stuck to it, or the atom it would be
+          // stuck to, symbolOwner: a radical cation's sign is its radical atom's, within reach of its neighbours)
+          const owns = (sh: Shape, has: (x: Atom) => boolean) => has(a) && (sh.pin ? sh.pin.on === 'atom' && sh.pin.ref[0] === a.id : symbolOwner(doc, sh) === a.id);
           const signs = [
             ...radicalDotsOf(doc, a).filter((sh) => owns(sh, (x) => !!x.radical)),
             ...radicalIonsOf(doc, a).filter((sh) => owns(sh, (x) => !!x.radical && !!x.hideCharge && !!x.charge)),
@@ -8188,9 +8197,16 @@ export class Editor {
    * Set an atom's label from typed text: plain elements become automatic labels (OH ↔ HO). A
    * symbol that is also one of the program's group nicknames (Ac acetyl, Pr propyl, Np naphthyl,
    * Ts tosyl) is that group when typed on an atom with one bond at most; `asElement` (the periodic
-   * table's pick) makes it the element (actinium) instead.
+   * table's pick) makes it the element (actinium) instead. `keepText`: a label that would become
+   * automatic (Cl, OH) stays written as typed instead, as one with a look of its own must.
    */
-  applyLabel(id: number, text: string, asElement = false): void {
+  applyLabel(id: number, text: string, asElement = false, keepText = false): void {
+    this.labelByRule(id, text, asElement);
+    const a = this.doc.atoms.get(id);
+    if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
+  }
+
+  private labelByRule(id: number, text: string, asElement: boolean): void {
     const doc = this.doc;
     const t = text.trim();
     // a charge shown by a sign that is no longer there (deleted before signs took their charge
@@ -8235,6 +8251,22 @@ export class Editor {
     // (a group-like symbol alone is a group on a carbon, as a Newman projection writes it)
     const hz = head && head.kind === 'el' && !asGroup ? elementNumber(head.text) ?? 6 : 6;
     doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined });
+  }
+
+  /**
+   * A label typed in the label box, with the marks typed on its letters: styled in the alkyl look
+   * (tBu as t-Bu, an italic t), put on through applyLabel, marks and all. The one way the label box
+   * and Repeat Label both label an atom.
+   */
+  private applyTypedLabel(id: number, text: string, marks?: string): void {
+    const doc = this.doc;
+    const styled = styleLabel(text, marks);
+    const sm = styled.marks ?? '';
+    // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
+    this.applyLabel(id, styled.label, false, anyMarks(sm));
+    const now = doc.atoms.get(id)!;
+    const m = now.label !== null && anyMarks(sm) ? sm : undefined;
+    if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
   }
 
   /**
@@ -8388,25 +8420,14 @@ export class Editor {
       this.labelFinish = null;
       box.remove();
       hide(false);
+      const lead = text.length - text.trimStart().length;
+      const kept = marks.slice(lead, lead + text.trim().length);
       if (ok && doc.atoms.has(id) && (text !== was || marks !== wasMarks)) {
-        const lead = text.length - text.trimStart().length;
-        const kept = marks.slice(lead, lead + text.trim().length);
         // tBu, iPr… in the alkyl look chosen in Settings ▸ Preferences (t-Bu, an italic t)
-        const styled = styleLabel(text.trim(), kept);
-        doc.edit('Label', () => {
-          this.applyLabel(id, styled.label);
-          const now = doc.atoms.get(id)!;
-          const sm = styled.marks ?? '';
-          // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
-          if (now.label === null && anyMarks(sm) && styled.label) doc.updateAtom(id, { label: styled.label });
-          const m = doc.atoms.get(id)!.label !== null && anyMarks(sm) ? sm : undefined;
-          if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
-        });
+        doc.edit('Label', () => this.applyTypedLabel(id, text.trim(), kept));
         // remembered for Repeat Label on the right-click menu (clearing a label is not a label)
-        if (text.trim()) {
-          const m = doc.atoms.get(id)?.labelMarks;
-          this.lastLabel = { text: text.trim(), ...(m ? { marks: m } : {}) };
-        }
+        // (as typed, with the marks typed: Repeat Label styles it again, as the label box did)
+        if (text.trim()) this.lastLabel = { text: text.trim(), ...(anyMarks(kept) ? { marks: kept } : {}) };
         this.lastEdited = id;
         this.changed();
       }
@@ -8471,12 +8492,8 @@ export class Editor {
     const live = ids.filter((id) => doc.atoms.has(id));
     if (!last || !live.length) return false;
     doc.edit('Repeat Label', () => {
-      for (const id of live) {
-        this.applyLabel(id, last.text);
-        const now = doc.atoms.get(id)!;
-        const m = now.label !== null ? last.marks : undefined;
-        if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
-      }
+      // (the typed text and marks, the way the label box put them)
+      for (const id of live) this.applyTypedLabel(id, last.text, last.marks);
     });
     this.lastEdited = live[0];
     this.changed();
@@ -10282,8 +10299,8 @@ export class Editor {
       ctx.strokeRect(Math.min(d.start.x, d.last.x), Math.min(d.start.y, d.last.y), Math.abs(d.last.x - d.start.x), Math.abs(d.last.y - d.start.y));
       ctx.setLineDash([]);
     } else if (t.kind === 'bond' && t.variable) {
-      // the line from the group into the ring, with the ring's atoms outlined
-      const ring = ringAround(doc, d.last);
+      // the line from the group into the ring, with the ring's atoms outlined (none through a lock)
+      const ring = this.structuresLocked ? null : ringAround(doc, d.last);
       const from = startAtom ?? d.start;
       const at = ring ? doc.centreOf({ multi: ring })! : d.last;
       poly([from, at], false);
@@ -10727,26 +10744,19 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined, ...(dots ? { radical: undefined } : {}) });
 }
 
-/** Symbols of a kind beside an atom: stuck to it, or (not stuck to any) within most of a bond length of it. */
+/**
+ * Symbols of a kind that are an atom's own: stuck to it, or (stuck to none) the ones it would be
+ * stuck to (symbolOwner, the rule pinning uses: the nearest atom, so a sign beside a neighbour
+ * isn't taken for it, and a radical ion's sign for the radical atom whose charge it shows).
+ */
 function symbolsBeside(doc: Doc, a: Atom, kinds: string[]): Shape[] {
-  const L = doc.style.bondLength;
   return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && kinds.includes(s.symbol ?? '')
-    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L));
+    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : symbolOwner(doc, s) === a.id));
 }
 
-/**
- * Symbols of a kind that are an atom's own: stuck to it, or (stuck to none) within most of a bond
- * length of it and nearer it than any other atom, so a sign beside a neighbour isn't taken for it.
- */
+/** Symbols of a kind that are an atom's own (see symbolsBeside). */
 export function ownSymbols(doc: Doc, a: Atom, kinds: string[]): Shape[] {
-  const L = doc.style.bondLength;
-  return symbolsBeside(doc, a, kinds).filter((s) => {
-    if (s.pin) return true;
-    const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-    const mine = dist(c, a);
-    // (a multicentre point or a point of attachment is not an atom, so a sign beside it is still this one's)
-    return ![...doc.atomsNear(c, 0.8 * L)].some((o) => o.id !== a.id && !o.multi && !o.attach && dist(c, o) < mine);
-  });
+  return symbolsBeside(doc, a, kinds);
 }
 
 /** The radical cation and anion symbols beside an atom. */
@@ -10769,18 +10779,9 @@ export function typedGroup(text: string): boolean {
   return GROUP_LIKE.has(t) && isBuiltInNickname(t);
 }
 
-/** The atom nearest a shape's middle, within most of a bond length of it, or undefined. */
-function nearestTo(doc: Doc, s: Shape): number | undefined {
-  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  return [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c))[0]?.id;
-}
-
-/** The charge signs (⊕, ⊖, or + and − moved off a label) beside an atom: within most of a bond length of it, and nearer it than any other atom. */
+/** The charge signs (⊕, ⊖, or + and − moved off a label) that are an atom's own (see symbolsBeside). */
 export function circledChargesOf(doc: Doc, a: Atom): Shape[] {
-  const L = doc.style.bondLength;
-  // stuck to this atom, or (not stuck to any) beside it and nearest it
-  return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'].includes(s.symbol ?? '')
-    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L && nearestTo(doc, s) === a.id));
+  return symbolsBeside(doc, a, ['CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 }
 
 /** Is (x, y) inside the loop (closed from its last point back to its first)? Even-odd rule. */
