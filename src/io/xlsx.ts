@@ -68,7 +68,7 @@ import type { CustomView } from '../sheet/views';
 import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
 import { type Query, seenQueryId, newQueryId } from '../sheet/query';
-import { keepFileValues, fileValues, keptBlockCells, freeBlock, type FileValue } from './xlsx-cached';
+import { keepFileValues, fileValues, keptBlockCells, blockFinder, type FileValue } from './xlsx-cached';
 import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds, pruneRichValues } from './xlsx-rich';
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
@@ -916,7 +916,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // (threaded comments' ids, each used once in the workbook)
   const usedIds = new Set<string>();
   // Excel's own values for formulas this program can't work out, while they still hold
-  const saved = fileValues(book);
+  // (the blocks of legacy array formulas that fill none here, each worked out once)
+  const freeBlock = blockFinder();
+  const saved = fileValues(book, freeBlock);
   pkg.defaultType('png', 'image/png');
   // drop-down lists too long for Excel to hold typed: their items on a hidden sheet, as Excel does itself
   const lists: { ref: string; text: string; items: string[] }[] = [];
@@ -1020,8 +1022,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys()]);
     // (and the other cells of a legacy array formula's block that holds no array here, with the
     // file's values kept for them)
-    for (const [k, c] of s.cells) {
-      if (!c.array || c.array.rows * c.array.cols === 1 || s.spills.has(k) || !c.input?.startsWith('=') || !freeBlock(s, k, c.array)) continue;
+    for (const k of s.cells.keys()) {
+      if (!freeBlock(s, k)) continue;
       for (const x of keptBlockCells(s, k)) if (saved(s, x) !== undefined) keys.add(x);
     }
     const byRow = new Map<number, number[]>();
@@ -1109,7 +1111,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // a legacy array formula (Ctrl+Shift+Enter) goes back as one, over its block, unless something here is in its way
           // (one this program can't work out, such as a structured reference it can't read, fills no
           // block here, and goes back over its block while nothing has been typed there)
-          const block = cell?.array && !sp && cell.array.rows * cell.array.cols > 1 ? freeBlock(s, k, cell.array) : null;
+          const block = cell?.array && !sp ? freeBlock(s, k) : null;
           const legacy = cell?.array && (cell.array.rows * cell.array.cols === 1 || sp || block) ? (sp ? rangeName(sp) : block ? rangeName(block) : ref) : null;
           const dynamic = !legacy && (!!sp || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames));
           formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), book.excelPrefixes);

@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { writeXlsx, readXlsx, XlsxPictures } from '../src/io/xlsx';
 import { Package, REL } from '../src/io/ooxml';
+import { newTable } from '../src/sheet/table-styles';
 
 const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 const part = (bytes: Uint8Array, name: string) => strFromU8(unzipSync(bytes)[name]);
@@ -120,6 +121,26 @@ describe('values of formulas this program can\'t work out (X17)', () => {
     xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
     expect(cellXml(xml, 'B1')).not.toContain('ref="B1:B3"');
     expect(cellXml(xml, 'B3')).toBe('<c r="B3"><v>7</v></c>');
+  });
+});
+
+describe('a legacy array formula this program can\'t read, kept over its block (batch #809 review)', () => {
+  // (structured references to a table: Microsoft's "Using structured references with Excel tables")
+  const block = '<row r="1"><c r="B1"><f t="array" ref="B1:B3">Sales[Amount]*2</f><v>10</v></c></row>' +
+    '<row r="2"><c r="B2"><v>20</v></c></row><row r="3"><c r="B3"><v>30</v></c></row>';
+  it('goes back as one cell\'s where another such formula\'s block overlaps it', async () => {
+    // (A2:C2 overlaps B1:B3 at B2, and neither formula's cell is in the other's block)
+    const bytes = excelBook([['Data', `<sheetData>${block.replace('<row r="2"><c r="B2"><v>20</v></c></row>', '<row r="2"><c r="A2"><f t="array" ref="A2:C2">Sales[Cost]*2</f><v>1</v></c><c r="B2"><v>20</v></c></row>')}</sheetData>`]]);
+    const { book } = await readXlsx(bytes);
+    const xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
+    expect(cellXml(xml, 'B1')).not.toContain('ref="B1:B3"');
+    expect(cellXml(xml, 'A2')).not.toContain('ref="A2:C2"');
+  });
+  it('goes back as one cell\'s where a table now covers its block', async () => {
+    const { book } = await readXlsx(excelBook([['Data', `<sheetData>${block}</sheetData>`]]));
+    book.edit('table', () => book.sheet.setTables([{ ...newTable({ r1: 1, c1: 1, r2: 4, c2: 2 }, []), name: 'Later' }]));
+    const xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
+    expect(cellXml(xml, 'B1')).not.toContain('ref="B1:B3"');
   });
 });
 
