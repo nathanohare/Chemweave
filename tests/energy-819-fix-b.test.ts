@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Review fixes for batch 819 (B) in the Diagram and Energy Diagram windows. Tests marked
+// Review fixes for batch 819 (B) in the Diagram and Energy Diagram windows, and the desktop lock check. Tests marked
 // "(sibling)" fail on the code before batch 819; the others cover gaps in the batch's own fixes.
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 
@@ -148,5 +148,40 @@ describe('a structure pasted for a species that is gone by then', () => {
     });
     expect(pts.map((p) => p.label)).not.toContain('TS');
     expect(pts.every((p) => !p.drawn)).toBe(true);
+  });
+});
+
+describe('a lock file that is there but cannot be read (desktop)', () => {
+  // (the keeper loaded afresh against a made-up desktop shell: a lock file there that can't be read,
+  // as with no permission or one open in another program, and none beside another file)
+  const keeperWith = async () => {
+    vi.resetModules();
+    const there = new Set(['/w/.~lock.a.cdxml#']);
+    vi.doMock('@tauri-apps/api/core', () => ({
+      isTauri: () => true,
+      invoke: async (cmd: string, args: Record<string, string>) => {
+        if (cmd === 'read_binary_file') throw new Error(there.has(args.path) ? `Could not read ${args.path}: Permission denied (os error 13)` : `Could not read ${args.path}: No such file or directory (os error 2)`);
+        if (cmd === 'path_exists') return there.has(args.path);
+        if (cmd === 'file_held') return false;
+        throw new Error('unexpected ' + cmd);
+      },
+    }));
+    const { Keeper } = await import('../src/keep/keeper');
+    const { memoryStore } = await import('../src/keep/store');
+    const { DEFAULT_KEEP } = await import('../src/keep/prefs');
+    const { holderText, lockPath } = await import('../src/keep/shared');
+    expect(lockPath('/w/a.cdxml')).toBe('/w/.~lock.a.cdxml#');
+    const ws = { tabs: [], fileTabs: [] } as never;
+    const keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP }), setPrefs: () => {}, flash: () => {}, refresh: () => {} } as never, memoryStore());
+    return { keeper, holderText };
+  };
+  it('(sibling) is someone\'s lock, of someone unknown, not no lock', async () => {
+    const { keeper, holderText } = await keeperWith();
+    const h = await keeper.heldBy('/w/a.cdxml');
+    expect(h).not.toBeNull();
+    expect(holderText(h!)).toBe('someone unknown (its lock file can\'t be read)');
+    // (a file with no lock file beside it is held by no one)
+    expect(await keeper.heldBy('/w/b.cdxml')).toBeNull();
+    vi.doUnmock('@tauri-apps/api/core');
   });
 });
