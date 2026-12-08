@@ -108,6 +108,25 @@ describe('spilled cells of a chemistry formula edited in Excel (batch 9, fix 2)'
   });
 });
 
+describe('spilled cells of a chemistry formula of more than 100,000 cells edited in Excel', () => {
+  it('keeps a value typed in one of its spill cells, and still clears the cells left as saved', async () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    // as above, but spilling 100,001 numbers: past the size whose values are listed one by one
+    wb.build(() => s.setInput(0, 0, '=IF(TRUE,SEQUENCE(100001),SIGMA("NO2"))'));
+    wb.recalc();
+    expect(s.value(100000, 0)).toBe(100001);
+    const bytes = await writeXlsx(wb, pictures);
+    // Excel's user types 0.5 (none of the values saved) over the second value
+    const edited = patchSheet(bytes, (xml) => xml.replace(/(<c r="A2"[^>]*>)<v>2<\/v>/, '$1<v>0.5</v>'));
+    const back = (await readXlsx(edited)).book.sheet;
+    expect(back.cell(0, 0)?.input).toBe('=IF(TRUE,SEQUENCE(100001),SIGMA("NO2"))');
+    expect(back.cell(1, 0)?.input).toBe('0.5');
+    expect(back.cell(2, 0)?.input).toBeUndefined();
+    expect(back.cell(100000, 0)?.input).toBeUndefined();
+  }, 120000);
+});
+
 describe('scatter series with their own x values in a dashboard saved for Excel (batch 9, fix 3)', () => {
   it('gives each series its own x column when the x values differ', () => {
     const wb = new Workbook(['Screen']);

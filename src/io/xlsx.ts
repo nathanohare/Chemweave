@@ -20,7 +20,7 @@ import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, Pack
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
-import { GRID_NAME, gridOf, gridNameXml, readGridName, restoreSheet, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
+import { GRID_NAME, gridOf, gridNameXml, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
@@ -460,6 +460,8 @@ export interface ModelCell {
   spill?: [number, number];
   /** The values saved in those other cells, row by row (its own cell left out), to tell on opening which ones Excel changed. */
   spillWrote?: Wrote[];
+  /** For an array of more than 100,000 cells, in place of spillWrote: a number for each of those values (spillHash), as base64 text. */
+  spillHashes?: string;
   /** Worked out by its property column. */
   computed?: true;
   /** Data > Data Types > Compound: the cell's card (Excel is given the compound's name). */
@@ -1023,7 +1025,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const drawingPath = `xl/drawings/drawing${drawingNo + 1}.xml`;
     const rowXml: string[] = [];
     // the cells a chemistry formula spilled into, each with the formula's entry and its place in that entry's list of their values
-    const spillSlots = new Map<number, { entry: ModelCell; i: number }>();
+    const spillSlots = new Map<number, { entry: ModelCell; i: number; hashes?: Uint32Array }>();
+    // (an array of more than 100,000 cells: a number for each value, put in its entry once the rows are written)
+    const bigSpills: { entry: ModelCell; hashes: Uint32Array }[] = [];
     for (const r of [...byRow.keys()].sort((a, b) => a - b)) {
       const cells: string[] = [];
       // the row's empty cells a formatted block formats, put in among the others in column order
@@ -1069,6 +1073,11 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
             const width = sp.c2 - sp.c1 + 1;
             entry.spillWrote = Array.from({ length: (sp.r2 - sp.r1 + 1) * width - 1 }, () => null);
             for (let i = 0; i < entry.spillWrote.length; i++) spillSlots.set(keyOf(sp.r1 + Math.floor((i + 1) / width), sp.c1 + ((i + 1) % width)), { entry, i });
+          } else if (sp) {
+            const width = sp.c2 - sp.c1 + 1;
+            const hashes = new Uint32Array((sp.r2 - sp.r1 + 1) * width - 1);
+            bigSpills.push({ entry, hashes });
+            for (let i = 0; i < hashes.length; i++) spillSlots.set(keyOf(sp.r1 + Math.floor((i + 1) / width), sp.c1 + ((i + 1) % width)), { entry, i, hashes });
           }
         } else if (input?.startsWith('=') && header === undefined) {
           const sp = s.spills.get(k);
@@ -1129,7 +1138,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         }
         if (entry) entry.wrote = wrote;
         const slot = spillSlots.get(k);
-        if (slot) slot.entry.spillWrote![slot.i] = wrote;
+        if (slot?.hashes) slot.hashes[slot.i] = spillHash(wrote);
+        else if (slot) slot.entry.spillWrote![slot.i] = wrote;
         if (standWrote) standWrote.push([k, wrote]);
         // (a rich value's cell holds the error Excel shows where it can't show the value)
         if (vm !== undefined && !f && typeof v === 'string' && FILE_ERRORS.includes(v)) body = `<c r="${ref}"${sAttr} t="e"><v>${v}</v></c>`;
@@ -1214,6 +1224,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const attrs = `${rx !== null ? ` s="${rx}" customFormat="1"` : ''}${custom !== undefined ? ` ht="${own.excel?.rowPts?.get(custom) ?? ptFromPx(custom)}"${fixed ? ' customHeight="1"' : ''}` : zero && !s.hiddenRows.has(r) ? ` ht="${own.fileRowHeight!.pt}"` : ''}${s.hiddenRows.has(r) ? ' hidden="1"' : ''}${outlineAttrs(s.rowLevels, s.hiddenRows, s.rowFolded, r, !!s.outline?.summaryAbove)}`;
       if (cells.length || attrs || zero) rowXml.push(`<row r="${r + 1}"${attrs}>${cells.join('')}</row>`);
     }
+    for (const { entry, hashes } of bigSpills) entry.spillHashes = spillHashText(hashes);
 
     // columns: widths, hidden, and whole-column formatting
     // (columns pushed past the sheet's last by inserting ones are gone, as in Excel)

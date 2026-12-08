@@ -187,6 +187,38 @@ export function moveFilter(f: Filter, m: Mover): Filter | null {
 /** A value as a key for finding cells holding it (numbers to 12 significant figures, as files round them). */
 const valueKey = (v: Wrote): string => (typeof v === 'number' ? 'n' + Number(v.toPrecision(12)) : typeof v + ':' + String(v));
 
+/**
+ * A value a spill cell was saved with, as a number (FNV-1a of its key; 0 for an empty cell): an
+ * array of more than 100,000 cells notes these rather than the values themselves, to keep the
+ * file small, so a value typed over one of them in Excel is still told from those saved.
+ */
+export function spillHash(v: Wrote): number {
+  if (v === null || v === '') return 0;
+  const t = valueKey(v);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193);
+  return (h >>> 0) || 1;
+}
+
+/** Spill hashes as text for the file (base64 of their bytes, little-endian). */
+export function spillHashText(hashes: Uint32Array): string {
+  const bytes = new Uint8Array(hashes.length * 4);
+  const dv = new DataView(bytes.buffer);
+  hashes.forEach((h, i) => dv.setUint32(i * 4, h, true));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** Spill hashes read back from their text (none when it can't be read). */
+function spillHashesOf(text: string): number[] {
+  let bin: string;
+  try { bin = atob(text); } catch { return []; }
+  const out: number[] = [];
+  for (let i = 0; i + 3 < bin.length; i += 4) out.push((bin.charCodeAt(i) | (bin.charCodeAt(i + 1) << 8) | (bin.charCodeAt(i + 2) << 16) | (bin.charCodeAt(i + 3) << 24)) >>> 0);
+  return out;
+}
+
 /** What restoring a sheet's part did. */
 export interface Restored {
   structures: number;
@@ -334,13 +366,21 @@ export function restoreSheet(
       if (x.spill) {
         const left = new Map<string, number>();
         for (const w of x.spillWrote ?? []) if (w !== null && w !== '') left.set(valueKey(w), (left.get(valueKey(w)) ?? 0) + 1);
+        // (a big array's: the values' numbers)
+        const big = typeof x.spillHashes === 'string' ? new Map<number, number>() : null;
+        if (big) for (const h of spillHashesOf(x.spillHashes!)) if (h) big.set(h, (big.get(h) ?? 0) + 1);
         // down and across to where the block's last cell is now (rows put in among them move it)
         const r2 = Math.max(p.r + x.spill[0] - x.r, m.row(x.spill[0]) ?? 0), c2 = Math.max(p.c + x.spill[1] - x.c, m.col(x.spill[1]) ?? 0);
         for (let r = p.r; r <= r2; r++) for (let c = p.c; c <= c2; c++) {
           const y = s.cell(r, c);
           if ((r === p.r && c === p.c) || !y?.input || y.input.startsWith('=')) continue;
           // (a file saved before the values were noted has no list: those cells are cleared, as they were)
-          if (x.spillWrote) {
+          if (big) {
+            const h = spillHash(raw.get(keyOf(r, c)) ?? null);
+            const n = big.get(h) ?? 0;
+            if (!n) continue;
+            big.set(h, n - 1);
+          } else if (x.spillWrote) {
             const v = raw.get(keyOf(r, c)) ?? null;
             const key = v === null || v === '' ? '' : valueKey(v);
             const n = left.get(key) ?? 0;
