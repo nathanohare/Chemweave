@@ -4,9 +4,10 @@
 
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
-import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readOdt, writeOdt, isOdt, points, zipFiles, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
+import { newDocument, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
+import { readOdt, writeOdt, isOdt, points, zipFiles, NESTED_NOTE, ODT_BOX_NOTE, ODT_CHANGES_NOTE, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
 import { blankRef } from '../src/document/references';
+import { writeRtf } from '../src/io/rtf';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -172,6 +173,26 @@ describe('Tracked changes in ODT (#763)', () => {
     expect(rt.plainText(doc.runs)).toBe('Stir overnight.');
     expect(warnings).toContain(TRACKED_DELETIONS_NOTE);
   });
+
+  it('says so when tracked changes are accepted on saving, a note\'s too', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = {
+      ...d,
+      runs: [{ ...N, text: 'Stir overnight' }, { ...N, obj: 1, text: '￼' }],
+      paras: [paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'note', runs: [{ ...N, text: 'Dry' }, { ...N, rev: 'del|Researcher|2026-12-04T10:30:00Z', text: ' and degassed' }, { ...N, text: ' solvent.' }] } },
+    };
+    const warned: string[] = [];
+    const { doc } = readOdt(await writeOdt(t, { warn: (n) => warned.push(n) }));
+    expect(warned).toEqual([ODT_CHANGES_NOTE]);
+    const note = Object.values(doc.objects).find((o) => o.kind === 'note');
+    expect(note?.kind === 'note' && rt.plainText(note.runs)).toBe('Dry solvent.');
+    // (a document with no changes saves without a word)
+    const quiet: string[] = [];
+    await writeOdt({ ...t, objects: {} }, { warn: (n) => quiet.push(n) });
+    expect(quiet).toEqual([]);
+  });
 });
 
 describe('Cropped pictures in ODT (#764)', () => {
@@ -268,5 +289,161 @@ describe('ODT lists: each level\'s kind, and numbered paragraphs', () => {
     expect(doc.paras.map((p) => [p.list ?? '', p.level ?? 0])).toEqual([['number', 0], ['', 0], ['number', 0], ['bullet', 1]]);
     // the second goes on from the first, as its list id says, past the paragraph between them
     expect(doc.paras[2].startAt).toBe(2);
+  });
+
+  it('opens a numbered paragraph with no list style it can find as numbered', () => {
+    const { doc } = readOdt(odtOf('<text:numbered-paragraph text:list-id="b" text:style-name="Missing"><text:p>First</text:p></text:numbered-paragraph><text:numbered-paragraph text:list-id="b"><text:p>Second</text:p></text:numbered-paragraph>'));
+    expect(doc.paras.map((p) => p.list)).toEqual(['number', 'number']);
+  });
+});
+
+describe('ODT text boxes with sizes and places a damaged file gives', () => {
+  const NSB = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"';
+  const odtOf = (body: string, styles = '') => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSB}><office:automatic-styles>${styles}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+
+  it('reads a length that isn\'t a number as none', () => {
+    expect(points('1.2.3cm')).toBeNull();
+    expect(points(`${'9'.repeat(400)}cm`)).toBeNull();
+  });
+
+  it('keeps a text box\'s size and place within a page\'s, and saves numbers', async () => {
+    const huge = '9'.repeat(400);
+    const { doc } = readOdt(odtOf(`<text:p><draw:frame text:anchor-type="paragraph" svg:x="-50000pt" svg:y="${huge}in" svg:width="1.2.3cm" svg:height="5000cm"><draw:text-box><text:p>Boxed</text:p></draw:text-box></draw:frame></text:p>`));
+    const box = Object.values(doc.objects).find((o) => o.kind === 'textbox');
+    // (a length that isn't a number is none: the width 2 in, as with none, the place 0)
+    expect(box).toMatchObject({ w: 144, h: 1584, float: { x: -1584, y: 0 } });
+    const content = strFromU8(unzipSync(await writeOdt(doc))['content.xml']);
+    expect(content).not.toMatch(/NaN|Infinity/);
+  });
+
+  it('saves a text box whose size and place aren\'t numbers with numbers', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: '￼' }], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'textbox', runs: [{ ...N, text: 'Boxed' }], w: NaN, h: Infinity, float: { wrap: 'square', x: NaN, y: -Infinity } } } };
+    const content = strFromU8(unzipSync(await writeOdt(t))['content.xml']);
+    expect(content).not.toMatch(/NaN|Infinity/);
+    const rtf = new TextDecoder().decode(await writeRtf(t));
+    expect(rtf).toMatch(/\\shpleft0\\shptop0\\shpright2880\\shpbottom1440/);
+  });
+});
+
+describe('ODT text boxes inside text boxes', () => {
+  const NSB = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"';
+  const odtOf = (body: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSB}><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+
+  // (300 deep: the XML parser's own time grows with the square of the depth; without a limit, about 2,000 overflowed the stack)
+  it('opens text boxes nested hundreds deep, leaving out those past 8, and says so', () => {
+    const open = '<text:p>In<draw:frame text:anchor-type="paragraph" svg:width="2in"><draw:text-box>', close = '</draw:text-box></draw:frame></text:p>';
+    const { doc, warnings } = readOdt(odtOf(open.repeat(300) + '<text:p>Deepest</text:p>' + close.repeat(300)));
+    expect(Object.values(doc.objects).filter((o) => o.kind === 'textbox')).toHaveLength(8);
+    expect(warnings).toContain(NESTED_NOTE);
+    expect(rt.plainText(doc.runs).replace(/￼/g, '')).toBe('In');
+  });
+
+  it('says a table in a text box was left out of a text box, not a table cell', () => {
+    const { warnings } = readOdt(odtOf('<text:p><draw:frame text:anchor-type="paragraph" svg:width="2in"><draw:text-box><table:table><table:table-column/><table:table-row><table:table-cell><text:p>1</text:p></table:table-cell></table:table-row></table:table></draw:text-box></draw:frame></text:p>'));
+    expect(warnings).toEqual(['Tables inside text boxes were left out.']);
+  });
+});
+
+describe('Where ODT text boxes are anchored', () => {
+  const NSB = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"';
+  const odtOf = (body: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSB}><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+  const boxOf = (doc: DocText) => Object.values(doc.objects).find((o) => o.kind === 'textbox');
+
+  it('places a frame anchored to the page, with no style saying from where, from the page', () => {
+    const { doc } = readOdt(odtOf('<text:p>Text<draw:frame text:anchor-type="page" svg:x="1in" svg:y="2in" svg:width="2in"><draw:text-box><text:p>Boxed</text:p></draw:text-box></draw:frame></text:p>'));
+    expect(boxOf(doc)).toMatchObject({ float: { x: 72, y: 144, xFrom: 'page', yFrom: 'page' } });
+  });
+
+  it('keeps a text box in the line of text (as-char) in the line, and saves it so', async () => {
+    const { doc } = readOdt(odtOf('<text:p>Before <draw:frame text:anchor-type="as-char" svg:width="2in"><draw:text-box><text:p>Boxed</text:p></draw:text-box></draw:frame> after</text:p>'));
+    expect(boxOf(doc)).toMatchObject({ float: { inline: true, x: 0, y: 0 } });
+    const bytes = await writeOdt(doc);
+    const content = strFromU8(unzipSync(bytes)['content.xml']);
+    expect(content).toMatch(/<draw:frame [^>]*text:anchor-type="as-char"/);
+    expect(content).not.toMatch(/<draw:frame [^>]*text:anchor-type="as-char"[^>]*svg:x=/);
+    expect(boxOf(readOdt(bytes).doc)).toMatchObject({ float: { inline: true } });
+  });
+
+  it('opens a frame anchored to the page outside any paragraph, in the paragraph after it', () => {
+    const { doc, warnings } = readOdt(odtOf('<draw:frame text:anchor-type="page" text:anchor-page-number="1" svg:x="1in" svg:y="1in" svg:width="2in"><draw:text-box><text:p>On the page</text:p></draw:text-box></draw:frame><text:p>First</text:p><text:p>Second</text:p>'));
+    expect(warnings).toEqual([]);
+    expect(rt.plainText(doc.runs)).toBe('￼First\nSecond');
+    const box = boxOf(doc);
+    expect(box?.kind === 'textbox' && rt.plainText(box.runs)).toBe('On the page');
+    expect(box).toMatchObject({ float: { xFrom: 'page', yFrom: 'page' } });
+  });
+
+  it('opens one after the last paragraph in a paragraph of its own', () => {
+    const { doc } = readOdt(odtOf('<text:p>Only</text:p><draw:frame text:anchor-type="page" svg:width="2in"><draw:text-box><text:p>Late</text:p></draw:text-box></draw:frame>'));
+    expect(rt.plainText(doc.runs)).toBe('Only\n￼');
+    expect(boxOf(doc)).toBeDefined();
+  });
+});
+
+describe('How ODT text boxes look when saved', () => {
+  const boxDoc = (boxes: Record<number, Extract<DocObject, { kind: 'textbox' }>>): DocText => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const ids = Object.keys(boxes).map(Number);
+    return { ...d, runs: ids.map((id) => ({ ...N, obj: id, text: '￼' })), paras: [paraFromStyle(d.styles.Normal, {})], objects: boxes };
+  };
+  const box = (extra: Partial<Extract<DocObject, { kind: 'textbox' }>> = {}): Extract<DocObject, { kind: 'textbox' }> => ({ kind: 'textbox', runs: [{ text: 'Boxed' }], w: 144, float: { wrap: 'square', x: 0, y: 0 }, ...extra });
+
+  it('saves a text box\'s line as the frame\'s border, which opens again', async () => {
+    const bytes = await writeOdt(boxDoc({ 1: box({ look: { frame: 2, frameColor: '#c00000' } }) }));
+    const content = strFromU8(unzipSync(bytes)['content.xml']);
+    expect(content).toContain('fo:border="2pt solid #c00000"');
+    const again = Object.values(readOdt(bytes).doc.objects).find((o) => o.kind === 'textbox');
+    expect(again).toMatchObject({ look: { frame: 2, frameColor: '#c00000' } });
+  });
+
+  it('says so when a shape or a gradient fill is saved as a plain box', async () => {
+    const warned: string[] = [];
+    await writeOdt(boxDoc({ 1: box({ geo: 'ellipse' }), 2: box({ fill: '#ffff00', wfill: '<a:gradFill/>' }) }), { warn: (n) => warned.push(n) });
+    expect([...new Set(warned)]).toEqual([ODT_BOX_NOTE]);
+  });
+
+  it('gives each frame a name of its own', async () => {
+    const named = (name: string) => box({ float: { wrap: 'square', x: 0, y: 0, name } });
+    const content = strFromU8(unzipSync(await writeOdt(boxDoc({ 1: named('Notes'), 2: named('Notes'), 3: named('Text Box 1'), 4: box() })))['content.xml']);
+    const names = [...content.matchAll(/draw:name="([^"]*)"/g)].map((m) => m[1]);
+    expect(names).toHaveLength(4);
+    expect(new Set(names).size).toBe(4);
+  });
+});
+
+describe('Merged cells in ODT tables', () => {
+  const NST = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"';
+  const odtOf = (body: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NST}><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+
+  it('keeps a merge a damaged file gives past the table within it, and saves it so', async () => {
+    const cell = (t: string, extra = '') => `<table:table-cell${extra}><text:p>${t}</text:p></table:table-cell>`;
+    const { doc } = readOdt(odtOf(`<table:table><table:table-column table:number-columns-repeated="2"/><table:table-row>${cell('A', ' table:number-columns-spanned="1000000" table:number-rows-spanned="1e999"')}${cell('B')}</table:table-row><table:table-row>${cell('C')}${cell('D')}</table:table-row></table:table>`));
+    const tb = Object.values(doc.objects).find((o) => o.kind === 'table');
+    expect(tb?.kind === 'table' && tb.table.rows[0][0]).toMatchObject({ span: 2, rowSpan: 2 });
+    const content = strFromU8(unzipSync(await writeOdt(doc))['content.xml']);
+    expect(content).toContain('table:number-columns-spanned="2" table:number-rows-spanned="2"');
+  });
+
+  it('saves a merge past the table as far as the table', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: '￼' }], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'table', table: { cols: [72, 72], lines: 'grid', rows: [[{ runs: [{ text: 'A' }], span: 9, rowSpan: 9 }, { runs: [{ text: '' }] }], [{ runs: [{ text: '' }] }, { runs: [{ text: '' }] }]] } } } };
+    const content = strFromU8(unzipSync(await writeOdt(t))['content.xml']);
+    expect(content).toContain('table:number-columns-spanned="2" table:number-rows-spanned="2"');
   });
 });

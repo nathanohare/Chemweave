@@ -37,6 +37,7 @@ import { fitPasted, typicalBondLength } from './fit-drawing';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
 import { dataUrl, imageSize } from '../render/images';
+import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
 import { readPictureFx } from './picture-xml';
@@ -1804,7 +1805,9 @@ class Reader {
     const inset = src && across > 0 && down > 0 && ['l', 't', 'r', 'b'].some((k) => v(k) < 0)
       ? { l: Math.max(0, -v('l')) / across, t: Math.max(0, -v('t')) / down, r: Math.max(0, -v('r')) / across, b: Math.max(0, -v('b')) / down }
       : undefined;
-    return { src: dataUrl(bytes, mime), px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop: crop && (crop.l || crop.t || crop.r || crop.b) ? crop : null, mime, ...(inset ? { inset } : {}) };
+    // (a crop that keeps next to nothing, as only a damaged file has, is read as none, as docx-read.ts and rtf.ts read one)
+    const keeps = crop && (crop.l || crop.t || crop.r || crop.b) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b);
+    return { src: dataUrl(bytes, mime), px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop: keeps ? crop : null, mime, ...(inset ? { inset } : {}) };
   }
 
   /** The drawing inside a picture (a metafile) copied from Chemweave, with the area it covered. */
