@@ -6630,7 +6630,7 @@ body.one-row .rb-tabs > button.cr-warnings, body.one-row .rb-tabs > .cr-tab-end 
 html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head { flex-wrap: nowrap; justify-content: space-between; height: 24px; padding: 0 2px; column-gap: 1px; }
 html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > .tb-grip { display: none; }
 /* (the title stays, cut short, as the handle the toolbox is dragged by) */
-html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > .tb-title { order: 0; flex: 1 1 0; flex-basis: 0; min-width: 0; }
+html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > .tb-title { order: 0; flex: 1 1 0; flex-basis: 0; min-width: 2.5em; }
 html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > :is(.tb-lock, .tb-fold, .tb-close) { width: 19px; height: 20px; }
 html:not(.touch-ui) .toolbox.floating.upright:not(.collapsed) > .tb-head > .tb-grip { display: none; }
 

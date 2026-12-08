@@ -600,7 +600,7 @@ export class Toolboxes {
       if (!place?.shown) { f?.remove(); continue; }
       if (!f) { f = this.frame(def); this.frames.set(def.id, f); }
       // (renamed in Customize Toolboxes)
-      f.querySelector('.tb-title')!.textContent = def.title;
+      { const t = f.querySelector<HTMLElement>('.tb-title')!; t.textContent = def.title; t.title = def.title; }
       f.setAttribute('aria-label', def.title);
       const head = f.querySelector<HTMLElement>(':scope > .tb-head');
       if (head) head.title = `${def.title} — Drag to move: to an edge of the drawing to dock it, anywhere else to float. Hold Ctrl to float it at an edge. Right-click for more.`;
@@ -738,6 +738,7 @@ export class Toolboxes {
     const name = document.createElement('span');
     name.className = 'tb-title';
     name.textContent = def.title;
+    name.title = def.title; // the full name when a narrow header cuts it short
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'tb-close';
