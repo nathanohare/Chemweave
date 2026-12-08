@@ -1,5 +1,5 @@
 Fixed: Canvas: when the chemistry engine has failed for good, commands that need it (Import Structures, Paste, the Analysis panel's commands and others) say why it failed and what to do, instead of that it is still loading.
 Fixed: Canvas: a structure with a wildcard atom (*) gets no exact mass, molecular weight, m/z or elemental analysis in the Analysis panel or in descriptors attached under it, as the spreadsheet's FORMULA, MW and ISOMZ already refuse it: a * stands for any atom, so there is no one mass.
-Fixed: Canvas: Chemistry ▸ Polymers and R-Groups ▸ R-Group Table no longer builds the structures of rows that get no formula (a group left empty), so large tables are made faster.
+Under the hood: Canvas: Chemistry ▸ Polymers and R-Groups ▸ R-Group Table no longer builds the structures of rows that get no formula (a group left empty).
 Fixed: Spreadsheet: a copy of an Isotope Pattern table reads its own Compound and Ion cells, so changing them in the copy changes its peaks, as copied Excel formulas do; a compound in a cell outside the table is still followed.
 Under the hood: Spreadsheet: waiting for the chemistry engine's answers notices by itself when a loading engine comes up or fails, so it never waits for ever on one that changes without telling the sheet.
