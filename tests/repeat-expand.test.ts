@@ -96,3 +96,33 @@ describe('numbered repeat groups drawn out', () => {
     expect(smilesOf(x.doc, x.ids)).toBe('CCCCCCCC');
   });
 });
+
+describe('a numbered repeat group inside another (#734, coordinators #799)', () => {
+  /** CH3–[CH2–[CH2]inner–CH2]outer–CH3: brackets round the middle three carbons, and round the centre one. */
+  function nested(outer: string, inner: string, innerFirst = false): Doc {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const a = [0, 1, 2, 3, 4].map((i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+      for (let i = 0; i < 4; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+      const put = (box: { x1: number; y1: number; x2: number; y2: number }, label: string) => {
+        const [l, r] = bracketsAround(box, 'square');
+        doc.addShape(l);
+        doc.addShape({ ...r, repeat: label });
+      };
+      const o = () => put({ x1: 318, y1: 82, x2: 355, y2: 110 }, outer), n = () => put({ x1: 331, y1: 87, x2: 343, y2: 105 }, inner);
+      if (innerFirst) { n(); o(); } else { o(); n(); }
+    });
+    return doc;
+  }
+  it('copies the inner group drawn out: outer 3 round inner 2 is fourteen carbons, n-tetradecane', () => {
+    // n-tetradecane: PubChem CID 12389, SMILES CCCCCCCCCCCCCC (2 ends + 3 × (CH2 + 2 CH2 + CH2))
+    for (const innerFirst of [false, true]) {
+      const doc = nested('3', '2', innerFirst);
+      const groups = repeatGroups(doc);
+      expect(groups.length).toBe(2);
+      const x = expandNumbered(doc, doc.atoms.keys(), groups)!;
+      expect(x.left).toEqual([]);
+      expect(smilesOf(x.doc, x.ids)).toBe('CCCCCCCCCCCCCC');
+    }
+  });
+});

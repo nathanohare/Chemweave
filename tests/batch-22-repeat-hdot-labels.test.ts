@@ -141,16 +141,11 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     const [s] = await structures(doc);
     expect(s.error).toMatch(/no formula or masses/);
   }, 30000);
-  it('gives no formula for a numbered group inside one that is drawn out, rather than a wrong one', async () => {
+  it('gives the right formula for a numbered group inside one that is drawn out, whichever was drawn first', async () => {
     // CH3-[O-[CH2]2]3-CH3 is CH3-O-CH2CH2-O-CH2CH2-O-CH2CH2-CH3: C 1 + 3 × 2 + 1 = 8, H 3 + 3 × 4 + 3 = 18, O 3
-    // (worked by hand). With the outer group drawn out first, the inner one would be weighed once
-    // for all three copies (C6H14O3); with the inner one drawn out first the outer unit is weighed
-    // whole, its two CH2 in it, and the formula is right.
-    const nested = (outerFirst: boolean) => nestedEther('3', '2', outerFirst);
-    const [a] = await structures(nested(true));
-    expect(a.formula).toBe('');
-    expect(a.error).toMatch(/inside or overlapping another/);
-    expect((await structures(nested(false)))[0].formula).toBe('C8H18O3');
+    // (worked by hand). The inner group is drawn out first, so each copy of the outer unit has its
+    // two CH2 (coordinators #799, item #734: before, one drawn out first gave no formula)
+    for (const outerFirst of [true, false]) expect((await structures(nestedEther('3', '2', outerFirst)))[0].formula, String(outerFirst)).toBe('C8H18O3');
   }, 30000);
   it('gives no formula for two numbered groups one inside the other, both too big to draw out', async () => {
     // CH3-[O-[CH2]3000]5000-CH3 has 5000 × 3000 CH2 (worked by hand); counting each group's unit
@@ -218,14 +213,14 @@ describe('the Analysis panel with a numbered repeat group it can\'t draw out, as
     }
   }, 30000);
   it('gives no formula for a group inside another that is repeated, rather than a wrong one', async () => {
-    // (CH3-[O-[CH2]2]3-CH3 with the outer group drawn out first, and both groups too big to draw out)
-    for (const doc of [nestedEther('3', '2', true), nestedEther('5000', '3000', true), nestedEther('5000', '3000', false)]) {
+    // (CH3-[O-[CH2]3000]5000-CH3: both groups too big to draw out)
+    for (const doc of [nestedEther('5000', '3000', true), nestedEther('5000', '3000', false)]) {
       const w = await panelNumbers(doc);
       expect(w!.r.formula).toBe('');
       expect(w!.r.error).toMatch(/inside or overlapping another/);
     }
-    // CH3-[O-[CH2]2]3-CH3 with the inner one drawn out first: C 1 + 3 × 2 + 1 = 8, H 18, O 3 (worked by hand)
-    expect((await panelNumbers(nestedEther('3', '2', false)))!.r.formula).toBe('C8H18O3');
+    // CH3-[O-[CH2]2]3-CH3, whichever group was drawn first: C 1 + 3 × 2 + 1 = 8, H 18, O 3 (worked by hand)
+    for (const outerFirst of [true, false]) expect((await panelNumbers(nestedEther('3', '2', outerFirst)))!.r.formula).toBe('C8H18O3');
   }, 30000);
   it('gives no formula when the engine gives no element counts, rather than one unit\'s', async () => {
     const w = await panelNumbers(butane('5000'), false);
