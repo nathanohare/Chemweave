@@ -360,6 +360,20 @@ describe('#799 fixes from the outside review of PR #1080', () => {
       'M  RGP  1   2   1', 'A    1', 'M  RGP  1   2   9', 'M  END'].join('\n');
     expect(genericAtoms(two)).toEqual(['M  RGP  1   2   9', 'R1']);
   });
+  it('reads COD after a carbon as C, O and D (a deuterated aldehyde, CH2COD), and as the diene only by a metal', async () => {
+    // (CH2C(=O)D: acetaldehyde-1-d's CDO group; 1,5-cyclooctadiene is C8H12, eight C)
+    const { labelGraph: lg } = await import('../src/chem/labels');
+    const carbons = (t: string) => lg(t)!.atoms.filter((a) => a.z === 6).length;
+    expect(carbons('CH2COD')).toBe(2);
+    expect(carbons('Rh(COD)Cl')).toBe(8);
+    expect(carbons('NiCOD')).toBe(8);
+  });
+  it('joins HPCH3 by its P: the C, with three H, has no room for the bond', async () => {
+    const { labelGraph: lg } = await import('../src/chem/labels');
+    expect(lg('HPCH3')!.atoms[0].z).toBe(15);
+    // (H2PCH2 still joins by its C, which has room)
+    expect(lg('H2PCH2')!.atoms[0].z).toBe(6);
+  });
   it('Expand Label reads charges after the counts line only, never a title that reads "M  CHG"', () => {
     // a hydroxy group (*–O) whose molfile title happens to read as a charge on its O
     const mb = ['M  CHG  1   2   1', '  Example Program', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',

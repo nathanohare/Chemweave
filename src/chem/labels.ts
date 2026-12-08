@@ -4,7 +4,7 @@
 import { passParam, type Rect } from '../geom';
 import type { Atom, Doc } from '../model';
 import { doubleBondGap } from '../style';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, hypervalentAnionMax, lowestValence, maxValence, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, hypervalentAnionMax, lowestValence, maxValence, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -141,6 +141,14 @@ const formulaLike = (k: string): boolean => {
   if (parts.join('') !== rest || !parts.every((x) => { const el = x.replace(/\d+$/, ''); return el !== 'D' && el !== 'T' && elementNumber(el) !== undefined; })) return false;
   return /\d/.test(k) || rest !== k || parts.length < 5;
 };
+// (names kept whole only because D and T are not counted as elements, COD: read as D or T, they
+// are a formula, CH2COD a deuterated aldehyde. Inside a longer label such a name is the ligand only
+// in a metal's brackets or right after a metal, Rh(COD)Cl or NiCOD, as tokenize reads it)
+const DT_FORMULA = (k: string): boolean => {
+  const rest = k.replace(NAMED_GROUPS, '');
+  const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
+  return /[DT]/.test(rest) && parts.join('') === rest && parts.every((x) => { const e = x.replace(/\d+$/, ''); return e === 'D' || e === 'T' || elementNumber(e) !== undefined; });
+};
 const nickNames = () => Object.keys(NICKNAMES)
   .filter((k) => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
   .sort((a, b) => b.length - a.length);
@@ -247,6 +255,14 @@ export interface Token {
  * Split label text into tokens. Abbreviations win over elements, as in ChemDraw
  * (so "Ac" is acetyl and "Pr" is propyl).
  */
+/** Is the last token a metal, or a bracket opened right after one (Rh(, Ni[)? */
+function afterMetal(out: readonly Token[]): boolean {
+  const last = out[out.length - 1];
+  if (!last) return false;
+  const metal = (t: Token | undefined) => !!t && t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0);
+  return metal(last) || ((last.text === '(' || last.text === '[') && metal(out[out.length - 2]));
+}
+
 export function tokenize(label: string): Token[] {
   const out: Token[] = [];
   // (the last token that is not an H, kept as tokens are added: a rescan per token would be quadratic)
@@ -260,7 +276,8 @@ export function tokenize(label: string): Token[] {
     let g = [...GENERIC].filter((x) => rest.startsWith(x) && !/[a-z]/.test(rest[x.length] ?? '')).sort((a, b) => b.length - a.length)[0];
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
-    const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? ''));
+    const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
+      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || afterMetal(out)));
     if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;
@@ -1920,7 +1937,12 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     const last = units[units.length - 1];
     const lastAt = last[0];
     if ('tok' in first && first.tok.kind === 'el' && ['S', 'Se', 'P', 'As', 'Si', 'Ge'].includes(first.tok.text) && !first.tok.charge
-      && last.length > 1 && 'tok' in lastAt && lastAt.tok.kind === 'el' && (lastAt.tok.text === 'C' || lastAt.tok.text === 'Si') && lastAt.tok.count <= 1) return rev;
+      && last.length > 1 && 'tok' in lastAt && lastAt.tok.kind === 'el' && (lastAt.tok.text === 'C' || lastAt.tok.text === 'Si') && lastAt.tok.count <= 1) {
+      // (only when that C has room for the bond: HPCH3, whose C has four already, joins by its P)
+      const back = new LabelBuilder(ext);
+      back.seq(rev);
+      if (back.finish() && !back.overValent().some((o) => o.atom === 0)) return rev;
+    }
     const fwd = new LabelBuilder(ext);
     fwd.seq(items);
     if (fwd.finish() && fwd.overValent().some((o) => o.atom === 0)) return rev;
