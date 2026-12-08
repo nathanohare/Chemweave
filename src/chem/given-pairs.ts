@@ -1,0 +1,93 @@
+// Neutral ligands written in a formula or a label (PPh3, dppe, en, cod) give their metal a lone
+// pair: the atom that gives it keeps the hydrogens it has as a free molecule. Used for text boxes
+// read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
+
+import { hasImplicitH, implicitHydrogens, isMetal } from './elements';
+import { groupFormula } from './group-formula';
+import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGraph } from './labels';
+
+/**
+ * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
+ * metal as a lone pair, not a shared bond, so the atom giving it has the H it has as a free
+ * molecule; null when there is none. A ligand is told by its atoms off the metal making up the
+ * molecule its name stands for, or by an atom whose bonds off the metal already leave it no H,
+ * which the bond to the metal would give one by taking it to a higher valence (the P of PPh3,
+ * P(OMe)3 or dppf, the S of SMe2).
+ */
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean } = {}): MiniGraph | null {
+  // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
+  if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
+  const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
+  const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
+  const bonds = kekulize(g);
+  const metal = (i: number) => isMetal(g.atoms[i].z);
+  const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
+  const d: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
+  let changed = false;
+  const given = new Set<number>();
+  // carbon monoxide, Fe(CO)5: M←C⁻≡O⁺, as a lone CO label on a metal is to the engine (a file gets
+  // the same, with a coordination bond, which any reader takes: M–C≡O with a neutral O is refused)
+  const carbonyl = new Set<number>();
+  g.atoms.forEach((a, i) => {
+    if (a.z !== 6 || a.dummy || a.charge || a.hCount !== undefined) return;
+    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    const off = mine.filter((b) => !metal(other(b, i)));
+    if (off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
+    const o = other(off[0], i);
+    if (g.atoms[o].z !== 8 || g.atoms[o].charge || bonds.some((b) => (b.a === o || b.b === o) && b !== off[0])) return;
+    carbonyl.add(i);
+    d.atoms[i].hCount = 0;
+    d.atoms[i].charge = -1;
+    d.atoms[o].charge = 1;
+    for (const b of d.bonds) if ((b.a === i && b.b === o) || (b.a === o && b.b === i)) b.order = 3;
+    given.add(i);
+    changed = true;
+  });
+  g.atoms.forEach((a, i) => {
+    if (carbonyl.has(i) || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
+    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    if (!mine.some((b) => metal(other(b, i)))) return;
+    const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), 0);
+    const all = mine.reduce((s, b) => s + b.order, 0);
+    // (NH3, H2O written with their hydrogens: whole molecules already, so the bond to the metal is
+    // their lone pair)
+    if (a.hCount !== undefined) {
+      if (a.hCount > 0 && implicitHydrogens(a.z, own + a.hCount, a.charge) === 0 && implicitHydrogens(a.z, all + a.hCount, a.charge) === 0
+        && implicitHydrogens(a.z, own, a.charge) === a.hCount) { given.add(i); changed = true; }
+      return;
+    }
+    if (implicitHydrogens(a.z, own, a.charge) === 0 && implicitHydrogens(a.z, all, a.charge) > 0) {
+      d.atoms[i].hCount = 0;
+      given.add(i);
+      changed = true;
+      return;
+    }
+    // (its atoms off the metal, as a molecule of their own, with this one's bonds to the metal left out)
+    const part = [i];
+    for (let k = 0; k < part.length; k++) {
+      for (const b of bonds) {
+        if (b.a !== part[k] && b.b !== part[k]) continue;
+        const n = other(b, part[k]);
+        if (!metal(n) && !part.includes(n)) part.push(n);
+      }
+    }
+    const at = new Map(part.map((x, k) => [x, k]));
+    const sub: MiniGraph = {
+      atoms: part.map((x) => (x === i ? { ...g.atoms[x], hCount: implicitHydrogens(a.z, own, a.charge) } : { ...g.atoms[x] })),
+      bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })),
+    };
+    if (!free.has(groupFormula(sub, 0))) return;
+    d.atoms[i].hCount = sub.atoms[0].hCount;
+    given.add(i);
+    changed = true;
+  });
+  // the lone pair's bond to the metal is dative, which has no valence of its own: the engine gets
+  // none (as for a drawn dative bond; kept, it would give the en's N four bonds and the COD's
+  // carbon five, which the engine refuses), and a file a coordination bond from the atom giving it
+  // (BIOVIA CTfile Formats, V3000 bond type 9), as a drawn dative bond is written
+  const dative = (b: { a: number; b: number }) => (given.has(b.a) && metal(b.b)) || (given.has(b.b) && metal(b.a));
+  if (opts.files) d.bonds = d.bonds.map((b) => (dative(b) ? { a: given.has(b.a) ? b.a : b.b, b: given.has(b.a) ? b.b : b.a, order: 9 } : b));
+  else d.bonds = d.bonds.filter((b) => !dative(b));
+  return changed ? d : null;
+}
+

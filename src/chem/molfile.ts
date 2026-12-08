@@ -11,6 +11,7 @@ import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { flatStandIn } from './ring-views';
 import { readSpecies } from './species';
+import { givenPairs } from './given-pairs';
 import { chiralPrefs, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
@@ -615,6 +616,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (a CO on a metal: carbon monoxide to the engine, and in a file M–C≡O as drawn, not a formyl group)
       const carbonyl = !a.group && isCarbonylLabel(a.label) && toMetal(id);
       g = carbonyl && files ? CARBONYL_AS_DRAWN : carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own);
+      // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
+      // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
+      // drawn one is, and the giving atom keeps its own hydrogens)
+      if (g && !a.group && !carbonyl) g = givenPairs(g, a.label, { files }) ?? g;
       if (!g) unknown.push(a.label);
     }
     // (for a file, a label standing for an undefined group, R1, Ar, X, is written as that label)

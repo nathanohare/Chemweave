@@ -2,12 +2,15 @@
 // out as SMILES (with * where it joins the structure), its formula and, for the common
 // abbreviations, its full name.
 
-import { SYMBOLS, hasImplicitH, implicitHydrogens } from './elements';
-import { hillFormula } from './formula';
-import { atomLabelGraph, isGenericLabel, kekulize, labelDonates, labelGraph, type MiniGraph } from './labels';
+import { groupFormula } from './group-formula';
+import { givenPairs } from './given-pairs';
+import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, type MiniGraph } from './labels';
 import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmiles } from './group-smiles';
+
 import { ligandByAbbr } from './ligands';
+
+export { groupFormula };
 
 /** Full names of the common abbreviations (IUPAC substituent names where there is one). */
 export const GROUP_NAMES: Record<string, string> = {
@@ -64,7 +67,8 @@ export function labelTip(label: string, ext: number[] = [1]): LabelTip | null {
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;
-  const formula = groupFormula(g, sum);
+  // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
+  const formula = groupFormula(givenPairs(g, text) ?? g, sum);
   // the bonds to the structure, as * atoms on the label's first atom
   const withStar: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
   for (const o of ext.length ? ext : [1]) {
@@ -81,26 +85,6 @@ export function labelTip(label: string, ext: number[] = [1]): LabelTip | null {
   };
   const lig = ligandByAbbr(text);
   return { smiles: graphSmiles(reordered), formula, name: GROUP_NAMES[text] ?? lig?.name, ...(lig ? { ligand: lig.tpl } : {}) };
-}
-
-/** Formula of the group's own atoms, with hydrogens worked out as for a drawn atom. */
-export function groupFormula(g: MiniGraph, ext = 1): string {
-  const bonds = kekulize(g);
-  const used = g.atoms.map(() => 0);
-  for (const b of bonds) { used[b.a] += b.order; used[b.b] += b.order; }
-  used[0] += ext;
-  const counts: Record<string, number> = {};
-  let charge = 0;
-  g.atoms.forEach((a, i) => {
-    if (a.dummy) return;
-    const sym = a.iso === 2 && a.z === 1 ? 'D' : SYMBOLS[a.z];
-    if (!sym) return;
-    counts[sym] = (counts[sym] ?? 0) + 1;
-    charge += a.charge;
-    const h = a.hCount ?? (hasImplicitH(a.z) ? implicitHydrogens(a.z, used[i], a.charge) : 0);
-    if (h) counts.H = (counts.H ?? 0) + h;
-  });
-  return hillFormula(counts, charge);
 }
 
 /** Positions (in SMILES atom order, which the molfile keeps) of the * atoms in a SMILES string. */
