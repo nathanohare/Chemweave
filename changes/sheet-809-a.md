@@ -1,7 +1,0 @@
-Fixed: Spreadsheet: an SD file opened in a sheet keeps its record titles and field names as the text they are (a title such as 00123 stays 00123, and a field named 2024 or 1/2 is not read as a number or a date), and saving back as SD writes them unchanged.
-Fixed: Spreadsheet: an Excel array formula entered with Ctrl+Shift+Enter over several cells that Chemweave can't work out (such as one using a table reference) is saved back as an array formula over all its cells, with the values Excel showed in them, rather than as a formula in its first cell only.
-Fixed: Spreadsheet: a CSV or text file saved in Windows' Cyrillic code page opens as Cyrillic rather than as accented Latin letters, and Data ▸ Get Data ▸ From Text/CSV has a File Origin list to choose the file's encoding by hand.
-Fixed: Spreadsheet: values typed in Excel in the way of a formula's spilled results (so that Excel shows #SPILL!) are kept when the workbook is opened again.
-Fixed: Spreadsheet: in an OpenDocument spreadsheet, a formula whose result is a time or an amount of money shows it as a time or an amount, as a typed one does, rather than as a plain number.
-Fixed: Slides: comments from two people with the same name in a PowerPoint file stay two people's comments when the presentation is saved again.
-Fixed: Spreadsheet: a value typed in Excel among the results of a chemistry formula that fills more than 100,000 cells is kept when the workbook is opened again here, as it already was for smaller ones.
