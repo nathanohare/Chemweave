@@ -9,6 +9,7 @@ import type { Vec } from '../src/geom';
 import { plainMeasure, schemeItems, rolesOf } from '../src/chem/reaction';
 import { captionReading, stepMembers } from '../src/chem/species';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
+import { applyArrange, planArrange } from '../src/chem/scheme-arrange';
 import { depthCentres, viewRingOf } from '../src/chem/ring-views';
 import { pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
@@ -242,3 +243,27 @@ function pushTo(doc: Doc, from: PushEnd, to: PushEnd): void {
     headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5,
   }));
 }
+
+describe('Arrange Scheme in a line with a cycle step name under an arrow', () => {
+  it('makes the arrow long enough for the step name', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    let name = 0;
+    doc.edit('build', () => {
+      const a = doc.addCaption({ x: 0, y: 0, runs: [{ text: 'A' }] }).id;
+      const b = doc.addCaption({ x: 6 * L, y: 0, runs: [{ text: 'B' }] }).id;
+      // a step name much wider than the arrow (a catalytic cycle's step, written inside the loop)
+      name = doc.addCaption({ x: 2 * L, y: 2 * L, runs: [{ text: 'Oxidative addition of the aryl halide' }] }).id;
+      doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5,
+        tail: { x: 1.5 * L, y: 0 }, head: { x: 4.5 * L, y: 0 }, step: { reactants: ['c' + a], products: ['c' + b], above: [], below: [], inside: ['c' + name] } });
+    });
+    const all = { atoms: new Set<number>(), captions: new Set<number>(), shapes: new Set<number>(), arrows: new Set<number>() };
+    const plan = planArrange(doc, m, all, { kind: 'line' })!;
+    expect(plan).not.toBeNull();
+    doc.edit('arrange', () => { applyArrange(doc, m, plan, 'Arrange'); });
+    const r = [...doc.arrows.values()][0];
+    const w = m.captionBox(doc.captions.get(name)!);
+    expect(Math.abs(r.head.x - r.tail.x)).toBeGreaterThan(w.x2 - w.x1);
+  });
+});
