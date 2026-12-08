@@ -1205,9 +1205,22 @@ export type LoopJoin =
   | { kind: 'mesh'; link: number }
   | { kind: 'beside' };
 
+/** The species of each loop of a cycle, in arrow order (none when it isn't one). */
+function loopsOf(read: SmartRead): number[][] {
+  return read.net ? read.net.loops.map((lp) => lp.slots) : read.closed && read.chain ? [read.slots.map((_, i) => i)] : [];
+}
+
+/**
+ * Whether a new loop can share species `k`: it is on exactly one loop. One off the loops (a
+ * precatalyst) or already shared by two can't take a third, which readNet can't lay out.
+ */
+export function canShareSpecies(loops: readonly (readonly number[])[], k: number): boolean {
+  return loops.filter((lp) => lp.includes(k)).length === 1;
+}
+
 /** The species from slot `from` on to slot `to` along the steps of one loop (both included), or null when no loop runs that way. */
 export function stretch(read: SmartRead, from: number, to: number): number[] | null {
-  const loops = read.net ? read.net.loops.map((lp) => lp.slots) : read.closed && read.chain ? [read.slots.map((_, i) => i)] : [];
+  const loops = loopsOf(read);
   for (const lp of loops) {
     const a = lp.indexOf(from), b = lp.indexOf(to);
     if (a < 0 || b < 0 || a === b) continue;
@@ -1236,7 +1249,7 @@ export function addLoop(doc: Doc, m: Measure, frameId: number, join: LoopJoin, c
   const n = Math.max(least, Math.min(12, Math.round(count)));
   let first: Slot, last: Slot;
   if (join.kind === 'share') {
-    if (!read.slots[join.slot]) return null;
+    if (!read.slots[join.slot] || !canShareSpecies(loopsOf(read), join.slot)) return null;
     first = last = read.slots[join.slot];
   } else if (join.kind === 'fused') {
     const path = stretch(read, join.from, join.to);

@@ -8,7 +8,8 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { Sketcher, type SketchHost } from '../src/editor/sketch';
 import { plainMeasure } from '../src/chem/reaction';
-import { arrangeSmart, makeSmart, setSlotText } from '../src/chem/smart-scheme';
+import { addLoop, arrangeSmart, makeSmart, readSmart, setSlotText } from '../src/chem/smart-scheme';
+import { askLoop, closeLoopPop } from '../src/ui/smart-loop-pop';
 import { SmartPane, type SmartPaneHooks } from '../src/ui/smart-pane';
 import type { Selection } from '../src/editor/arrange';
 
@@ -147,5 +148,47 @@ describe('Smart pane with a tick box or number box focused', () => {
     num.blur();
     await new Promise((r) => setTimeout(r, 5));
     expect(row()).toBe('Renamed');
+  });
+});
+
+describe('Add Loop: Shares a species', () => {
+  /** A cycle of three species with a second loop that shares its first species. */
+  function twoLoops() {
+    const { doc, m, id } = smartLine();
+    doc.edit('c', () => arrangeSmart(doc, m, id, { layout: 'cycle' }));
+    expect(doc.edit('Add Loop', () => addLoop(doc, m, id, { kind: 'share', slot: 0 }))).not.toBeNull();
+    const read = readSmart(doc, m, id)!;
+    const loops = read.net!.loops.map((lp) => lp.slots);
+    return { doc, m, id, read, loops };
+  }
+
+  it('refuses a species two loops already share', () => {
+    const { doc, m, id, read, loops } = twoLoops();
+    expect(loops).toHaveLength(2);
+    const shared = read.slots.map((_, k) => k).filter((k) => loops.every((lp) => lp.includes(k)));
+    expect(shared.length).toBeGreaterThan(0);
+    const before = doc.shapes.get(id)!.frame!.captions.length;
+    const got = doc.edit('Add Loop', () => addLoop(doc, m, id, { kind: 'share', slot: shared[0] }));
+    expect(got).toBeNull();
+    expect(doc.shapes.get(id)!.frame!.captions.length).toBe(before);
+    // one on a single loop still can be shared
+    const single = read.slots.map((_, k) => k).find((k) => loops.filter((lp) => lp.includes(k)).length === 1)!;
+    expect(doc.edit('Add Loop', () => addLoop(doc, m, id, { kind: 'share', slot: single }))).not.toBeNull();
+  });
+
+  it('offers only species on exactly one loop', () => {
+    document.body.replaceChildren();
+    const { read, loops } = twoLoops();
+    const anchor = document.createElement('button');
+    document.body.append(anchor);
+    const species = read.slots.map((_, k) => ({ k, name: `S${k}` }));
+    // a species off the loops too (a precatalyst)
+    species.push({ k: species.length, name: 'Off' });
+    void askLoop(anchor, { species, steps: [], loops, slot: 0 });
+    const at = document.querySelectorAll<HTMLSelectElement>('.smart-loop-pop select')[1];
+    const offered = [...at.options].map((o) => Number(o.value));
+    const want = species.map((s) => s.k).filter((k) => loops.filter((lp) => lp.includes(k)).length === 1);
+    expect(offered).toEqual(want);
+    closeLoopPop();
   });
 });
