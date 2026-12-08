@@ -51,11 +51,11 @@ describe('KET atom map numbers', () => {
     expect(MAP_COLOURS).toContain(mapColour(n));
   });
 
-  it('mapColour gives a colour for a number that is not finite', () => {
+  it('mapColour gives a color for a number that is not finite', () => {
     for (const n of [Infinity, -Infinity, NaN]) expect(MAP_COLOURS).toContain(mapColour(n));
   });
 
-  it('still reads a positive whole number, and mapColour goes round the colours', () => {
+  it('still reads a positive whole number, and mapColour goes round the colors', () => {
     expect(readKet(ket(3))!.mols[0].atoms[0].map).toBe(3);
     const doc = sceneToDoc(readKet(ket(3))!, ACS_1996).doc;
     expect([...doc.atoms.values()][0].mapNo).toBe(3);
@@ -65,7 +65,7 @@ describe('KET atom map numbers', () => {
 });
 
 describe('CDXML shape glow', () => {
-  it('drops a glow whose colour is missing, so the shape draws', () => {
+  it('drops a glow whose color is missing, so the shape draws', () => {
     const d = new Doc();
     d.style = { ...ACS_1996 };
     d.edit('s', () => { d.addShape({ kind: 'geo', geo: 'star5', x1: 0, y1: 0, x2: 50, y2: 50, glow: { color: '#ff0000', size: 4, transparency: 0.5 } } as never); });
@@ -85,7 +85,7 @@ describe('CDXML shape glow', () => {
     expect(() => shapeFx(shape, square, '#000000')).not.toThrow();
   });
 
-  it('drops a colour that is not #rrggbb and a field of the wrong kind, keeping the rest of the shape', () => {
+  it('drops a color that is not #rrggbb and a field of the wrong kind, keeping the rest of the shape', () => {
     const d = new Doc();
     d.style = { ...ACS_1996 };
     d.edit('s', () => { d.addShape({ kind: 'geo', geo: 'star5', x1: 0, y1: 0, x2: 50, y2: 50, fill2: '#00ff00', shadowOpacity: 0.5, glow: { color: '#ff0000', size: 4, transparency: 0.5 } } as never); });
