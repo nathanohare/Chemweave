@@ -476,7 +476,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const ls = n.getAttribute('LabelSize');
       const mw = Number(n.getAttribute('MarginWidth') ?? frag.getAttribute('MarginWidth'));
       if (mw > 0 && Math.abs(mw - st.marginWidth) > 1e-3) extra.marginWidth = mw;
-      if (ls !== null) extra.s = Number(ls) / st.labelSize;
+      // (a size that is no size, 0, negative or not a number, is the document's: an atom drawn at it
+      // would vanish or turn inside out)
+      if (ls !== null && Number(ls) > 0 && isFinite(Number(ls))) extra.s = Number(ls) / st.labelSize;
       let t: Element | null = null;
       for (const ch of kids(n)) {
         if (ch.nodeName === 't') t = ch;
@@ -574,7 +576,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         if (look.marks) atom.labelMarks = look.marks;
         // (ChemDraw draws the text's size, whatever the node's LabelSize says)
         const size = runs[0]?.size;
-        if (size) atom.s = size / st.labelSize;
+        if (size && size > 0 && isFinite(size)) atom.s = size / st.labelSize;
         const lj = t.getAttribute('LabelJustification');
         const la = t.getAttribute('LabelAlignment');
         const ld = n.getAttribute('LabelDisplay');
@@ -682,7 +684,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       // the bond's own widths, else its structure's (ChemDraw keeps them on either)
       const own = (name: string) => b.getAttribute(name) ?? frag.getAttribute(name);
       const lw = own('LineWidth');
-      if (lw !== null) extra.s = Number(lw) / st.lineWidth;
+      if (lw !== null && Number(lw) > 0 && isFinite(Number(lw))) extra.s = Number(lw) / st.lineWidth;
       const widths = { BoldWidth: 'boldWidth', HashSpacing: 'hashSpacing', MarginWidth: 'marginWidth', BondLength: 'bondLength' } as const;
       for (const [attr, key] of Object.entries(widths)) {
         const v = Number(own(attr));

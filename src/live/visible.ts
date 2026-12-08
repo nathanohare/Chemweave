@@ -2,7 +2,7 @@
 // A text box or shape hidden in the Selection Pane or the Layers panel is not drawn or printed, so
 // it is not sent either; the file keeps it, but the person hid it.
 
-import { Doc } from '../model';
+import { Doc, frozenStereo } from '../model';
 
 /** Hidden in the Selection Pane or Layers panel: its own Hide, or the ChemDraw object from PowerPoint it is part of (OleMark). */
 export const isHidden = (x: { hidden?: boolean; ole?: { hidden?: boolean } }): boolean => !!x.hidden || !!x.ole?.hidden;
@@ -33,6 +33,6 @@ export function withoutHidden(d: Doc): Doc {
   // (the stereo labels the chemistry engine worked out, and whether only highlights are drawn, as
   // the drawing has them: a picture made from the copy shows what the drawing shows)
   out.onlyHighlights = d.onlyHighlights;
-  out.stereo = d.stereo;
+  out.stereo = frozenStereo(d.stereo, d.atoms.keys(), d.bonds.keys());
   return out;
 }

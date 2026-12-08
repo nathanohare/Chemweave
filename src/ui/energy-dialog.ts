@@ -88,17 +88,48 @@ export function splitPasteLine(ln: string): string[] {
   return [clean];
 }
 
+/** The energy units the window offers, as they may be written after a number ("12.5 kcal/mol", "52 kJ mol⁻¹"). */
+const UNIT_TEXT: Record<string, RegExp> = {
+  'kcal/mol': /kcal\s*(\/\s*mol|mol\s*(\^?[-−–]1|⁻¹))$/i,
+  'kJ/mol': /kJ\s*(\/\s*mol|mol\s*(\^?[-−–]1|⁻¹))$/i,
+  eV: /eV$/,
+};
+
+/**
+ * The number part of a value as typed: without a footnote mark after it (*, ‡, †) or one of the
+ * window's units, which is given too. Null for a unit with no number before it.
+ */
+export function numberText(t: string): { text: string; unit?: string } | null {
+  const marks = /\s*[*‡†]+$/;
+  const s = t.trim().replace(marks, '');
+  const unit = Object.keys(UNIT_TEXT).find((u) => UNIT_TEXT[u].test(s));
+  if (!unit) return { text: s };
+  const text = s.replace(UNIT_TEXT[unit], '').replace(marks, '').trim();
+  // (a unit needs a number before it: "12.5 eV", "12.5eV")
+  return /\d$/.test(text) ? { text, unit } : null;
+}
+
 /**
  * A number as typed in the window, or null: a minus written − or – counts, a decimal comma
  * ("1,5" is 1.5), and thousands written with commas or spaces beside a decimal point ("1,234.5",
- * "1 234.5"; and "1.234,5" or "1 234,5" with a decimal comma).
+ * "1 234.5"; and "1.234,5" or "1 234,5" with a decimal comma). A footnote mark after it (*, ‡, †)
+ * and the unit after it ("12.5 kcal/mol", as a table copied from a paper has them) are left out;
+ * with `unit` given, a unit written must be that one (a value in kJ/mol is not one in kcal/mol).
  */
-export function energyNumber(t: string): number | null {
-  let s = t.trim().replace(/[−–]/g, '-').replace(/(\d)[ \u00a0\u202f](?=\d{3}(?!\d))/g, '$1');
+export function energyNumber(t: string, unit?: string): number | null {
+  const bare = numberText(t);
+  if (!bare || (unit && bare.unit && bare.unit !== unit)) return null;
+  let s = bare.text.replace(/[−–]/g, '-').replace(/(\d)[ \u00a0\u202f](?=\d{3}(?!\d))/g, '$1');
   const comma = s.lastIndexOf(','), point = s.lastIndexOf('.');
-  if (comma >= 0 && point >= 0) s = point > comma ? s.replace(/,/g, '') : s.replace(/\./g, '').replace(',', '.');
-  else if ((s.match(/,/g) ?? []).length > 1) s = s.replace(/,/g, '');
-  else s = s.replace(',', '.');
+  // (thousands separators only in threes before the decimal mark: "1,5,3" or "1.23.4,5" is no number)
+  if (comma >= 0 && point >= 0) {
+    const ok = point > comma ? /^[+-]?\d{1,3}(,\d{3})+\.\d*(e[+-]?\d+)?$/i : /^[+-]?\d{1,3}(\.\d{3})+,\d*(e[+-]?\d+)?$/i;
+    if (!ok.test(s)) return null;
+    s = point > comma ? s.replace(/,/g, '') : s.replace(/\./g, '').replace(',', '.');
+  } else if ((s.match(/,/g) ?? []).length > 1) {
+    if (!/^[+-]?\d{1,3}(,\d{3})+$/.test(s)) return null;
+    s = s.replace(/,/g, '');
+  } else s = s.replace(',', '.');
   // (the whole text must be the number, so "12abc" or "1.2.3" is no number rather than 12 or 1.2:
   // a sign, digits with a decimal point, and an exponent, 1.5e-3, which may also be written with −)
   if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return null;
@@ -339,7 +370,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-look]')) b.addEventListener('click', () => { typing()?.toggleLook(b.dataset.look as 'bold' | 'italic' | 'underline'); showState(); changed(); });
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-fmt]')) b.addEventListener('click', () => { typing()?.toggle(b.dataset.fmt as 'sub' | 'sup'); showState(); changed(); });
 
-    const num = energyNumber;
+    // (a unit typed after a number must be the diagram's: see energyNumber)
+    const num = (t: string): number | null => energyNumber(t, form.querySelector<HTMLSelectElement>('select[name=unit]')?.value);
     let brackets: EnergyBracket[] = editing?.brackets ? editing.brackets.map((b) => ({ ...b })) : [];
     let barrierX: number | undefined = editing?.barrierX;
     let overallX: number | undefined = editing?.overallX;
@@ -541,7 +573,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         // (the species this was asked for, wherever it is now: dropped when it has gone, as after
         // a slow lookup during which the species was removed or the table rearranged)
         const cell = key === null ? undefined : rows.flat().find((c) => c?.key === key);
-        if (!cell) return;
+        if (!cell) {
+          if (drawn?.atoms.length) note('The structure was not added: its species was removed while it was being read.');
+          return;
+        }
         if (drawn && drawn.atoms.length) cell.drawn = drawn; else delete cell.drawn;
         draw();
         redraw();
@@ -1700,7 +1735,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         rows.push(paths.map(() => ({ label: '', g: '' })));
         xs.push('');
       }
-      const isNumericCell = (s: string) => s === '' || (num(s) !== null && looksNumeric(s));
+      const isNumericCell = (s: string) => s === '' || (num(s) !== null && looksNumeric(numberText(s)?.text ?? s));
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {

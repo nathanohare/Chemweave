@@ -422,6 +422,32 @@ export interface StereoInfo {
   readonly version?: number;
 }
 
+/**
+ * The labels `info` has now for the given atoms and bonds, kept apart from it: a copy of part of a
+ * drawing shows them as the drawing did, and does not change with the drawing (whose labels are
+ * live, and are swapped for another tab's when one comes to the front). Null for null.
+ */
+export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>): StereoInfo | null {
+  if (!info) return null;
+  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
+  const keep = (kind: 'a' | 'b', id: number): Kept => ({
+    label: kind === 'a' ? info.atom(id) : info.bond(id),
+    ...(info.undecided ? { undecided: info.undecided(kind, id) } : {}),
+    ...(info.asFirst ? { asFirst: info.asFirst(kind, id) } : {}),
+  });
+  const a = new Map<number, Kept>(), b = new Map<number, Kept>();
+  for (const id of atoms) a.set(id, keep('a', id));
+  for (const id of bonds) b.set(id, keep('b', id));
+  const of = (kind: 'a' | 'b', id: number) => (kind === 'a' ? a : b).get(id);
+  return {
+    atom: (id) => a.get(id)?.label,
+    bond: (id) => b.get(id)?.label,
+    ...(info.undecided ? { undecided: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.undecided } : {}),
+    ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
+    version: info.version ?? 0,
+  };
+}
+
 export interface Bond {
   id: number;
   a1: number;
