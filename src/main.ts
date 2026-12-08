@@ -5886,9 +5886,7 @@ const ws: Workspace = new Workspace(doc, {
     closeTemplateWindow();
     // the chart pane's last change goes into this tab's drawing (or document) before it is put away
     closeChartPaneNow();
-    // letters still being written with the pen, and a freeform being drawn, go into this tab's drawing
-    editor.sketcher.flush();
-    editor.finishUnfinished();
+    // (letters still being written with the pen, and a freeform being drawn, go into this tab's drawing: finishTab)
     finishTab();
     // a split-screen tab: its side shows it as it is now while the other side is worked on
     if (ws.besideOf(tab)) keepSplitPicture(tab);
@@ -5904,6 +5902,8 @@ const ws: Workspace = new Workspace(doc, {
   besideKeys: () => setSplitSide(true),
   // every way of closing a tab (×, middle-click, Delete, Ctrl+W) finishes a figure or cell structure first
   closing: () => finishTab(),
+  // (the drawing beside a document or sheet goes out of the editor: a freeform or pen letters still being drawn end in it)
+  paneLeave: () => { editor.sketcher.flush(); editor.finishUnfinished(); },
   changed: () => { renderTabs(); updateTitle(); layoutSplit(); tickAutoSave(); },
   flash,
   pptx: pptxOptions(),
@@ -6047,6 +6047,10 @@ function finishTyping(): void {
  * finishTyping: they work on the structure being drawn and leave it open.
  */
 function finishTab(): void {
+  // letters still being written with the pen, and a freeform being drawn, go into this drawing
+  // (closing it, New, Open, Save and Print all come here)
+  editor.sketcher.flush();
+  editor.finishUnfinished();
   // a comment still being typed in the comments pane is kept first: its box takes the text when it loses the focus
   const typing = document.activeElement;
   if (typing instanceof HTMLElement && typing.closest('#cmt-section')) typing.blur();
@@ -6138,7 +6142,9 @@ function enterTab(tab: Tab, opened: boolean): void {
     deck.onSwitch = () => slideSwitched(deck);
     // a structure being drawn in a box over the slide (Energy Diagram's Draw…) is kept, as with Done, before its slide is put away:
     // the app's document holds that structure, not the slide's drawing
-    deck.onLeave = () => { editor.sketcher.flush(); editor.finishUnfinished(); finishCellStructure(true); closeChartPaneNow(); };
+    // (a freeform half drawn when Undo or Redo goes to another slide is dropped, as Esc drops it: finished, it would be a
+    // new step in the middle of the Undo or Redo; otherwise it ends where it got to, on its own slide)
+    deck.onLeave = () => { editor.sketcher.flush(); if (deck.inHistory) editor.dropUnfinished(); else editor.finishUnfinished(); finishCellStructure(true); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
     slideList.show(design ? null : deck);

@@ -1286,7 +1286,14 @@ export class Editor {
   hotspot(): Hit {
     const k = this.keyHot;
     if (k && (k.kind === 'atom' ? this.doc.atoms.has(k.id) : k.kind === 'bond' && this.doc.bonds.has(k.id))) return k;
-    // (the hover is set by the last pointer move: what it names may since have been deleted)
+    return this.liveHover();
+  }
+
+  /**
+   * What the pointer is over, if it is still there: the hover is set by the last pointer move, and
+   * what it names may since have been deleted (by a key, Undo, or another window).
+   */
+  private liveHover(): Hit {
     const h = this.hover;
     if (!h) return null;
     const there = h.kind === 'atom' ? this.doc.atoms : h.kind === 'bond' ? this.doc.bonds : h.kind === 'caption' ? this.doc.captions
@@ -2809,7 +2816,8 @@ export class Editor {
    */
   ringStep(step: RingStep): string {
     const doc = this.doc;
-    const got = viewRingOf(doc, this.sel.atoms.size ? this.sel.atoms : this.hover?.kind === 'atom' ? [this.hover.id] : []);
+    const hov = this.liveHover();
+    const got = viewRingOf(doc, this.sel.atoms.size ? this.sel.atoms : hov?.kind === 'atom' ? [hov.id] : []);
     if (!('ring' in got)) return got.why;
     const vr = got.ring;
     const walking = step === 'cw' || step === 'ccw';
@@ -3527,6 +3535,19 @@ export class Editor {
   finishUnfinished(): void {
     this.finishPen(false);
     if (this.route) { this.route = null; this.onHint(''); this.requestOverlay(); }
+  }
+
+  /**
+   * Drop a freeform or a curved arrow half drawn through points, with no shape and no step (as
+   * Esc does): Undo or Redo is taking the drawing away to another slide, and a step made now
+   * would come between it and what Redo can do again.
+   */
+  dropUnfinished(): void {
+    if (!this.pen && !this.route) return;
+    this.pen = null;
+    this.route = null;
+    this.onHint('');
+    this.requestOverlay();
   }
 
   /** Freeform keys: Enter ends it open, Backspace takes back a point, Esc stops without a shape. */
@@ -7810,7 +7831,7 @@ export class Editor {
         return;
       }
     }
-    if (chord === 'Enter' && !this.keyHot && !this.hover && this.sel.atoms.size) {
+    if (chord === 'Enter' && !this.keyHot && !this.liveHover() && this.sel.atoms.size) {
       e.preventDefault();
       const back = this.lastEdited !== null && this.sel.atoms.has(this.lastEdited) ? this.lastEdited : [...this.sel.atoms][0];
       this.clearSelection();
@@ -8021,7 +8042,7 @@ export class Editor {
       const kind = act as SproutKind;
       // the highlight is "under the mouse" when it is the mouse's own, or a keyboard one on the
       // atom the mouse is on (after a first 1 there), as ChemDraw counts it
-      const fromMouse = this.keyHot === null || sameHit(this.keyHot, this.hover);
+      const fromMouse = this.keyHot === null || sameHit(this.keyHot, this.liveHover());
       let next: number | null = null;
       doc.edit(kind === 'bond' || kind === 'ring-bond' || kind === 'wedge' || kind === 'hash-wedge' ? 'Add Bond' : 'Add Group', () => { next = sproutGroup(doc, id, kind); });
       this.lastEdited = next ?? id;
@@ -9672,7 +9693,7 @@ export class Editor {
     const drag: HintState['drag'] = d?.mode === 'pan' ? 'pan' : !d || d.button !== 0 ? 'none'
       : d.mode === 'draw' || (d.mode === 'none' && !d.moved) ? 'draw'
       : d.mode === 'move' || d.mode === 'rotate' || d.mode === 'handle' || d.mode === 'marquee' ? d.mode : 'other';
-    const over = (d ? d.hit : this.hover)?.kind;
+    const over = (d ? d.hit : this.liveHover())?.kind;
     const h = d?.mode === 'handle' ? d.handle : undefined;
     return {
       tool: t.kind,

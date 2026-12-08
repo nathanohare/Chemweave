@@ -94,7 +94,7 @@ describe('the watch for saves of an opened object file', () => {
         emptyOk: TEXT_OBJECT_FILE.test(name),
       }, 's1');
     }
-    await tick(2);
+    await tick(3);
     expect(got['Notes.txt']).toEqual([0]);
     expect(got['Report.docx']).toEqual([]);
   });

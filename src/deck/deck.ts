@@ -1622,18 +1622,36 @@ export class Deck {
     return redo ? d.redoLabel : d.undoLabel;
   }
 
+  /**
+   * Undo or Redo is under way (it may go to another slide): what is half drawn on the slide left
+   * is dropped rather than finished, since finishing it would be a new step in the middle of
+   * Undo or Redo (and would end what Redo can do again).
+   */
+  get inHistory(): boolean { return this.historyDepth > 0; }
+  private historyDepth = 0;
+
   /** Undo the last change, going to the slide it was on. */
   undo(): boolean {
+    this.historyDepth++;
+    try { return this.undoStep(); } finally { this.historyDepth--; }
+  }
+
+  redo(): boolean {
+    this.historyDepth++;
+    try { return this.redoStep(); } finally { this.historyDepth--; }
+  }
+
+  private undoStep(): boolean {
     const e = this.undoList.pop();
     if (!e) return false;
     if (e.kind === 'slide') {
       const i = this.slides.indexOf(e.slide);
-      if (i < 0) return this.undo(); // the slide has gone (should not happen: its removal is undone first)
+      if (i < 0) return this.undoStep(); // the slide has gone (should not happen: its removal is undone first)
       this.go(i);
       // the drawing turns it down while a step is still being made (a drag): the step stays
       if (!this.host.undo()) {
         // a slide keeps fewer steps of its own than the deck lists (500 against 2000): one the slide has let go is dropped, so Undo goes on to the older steps (F853)
-        if (!this.host.inStep && !this.host.canUndo()) return this.undo();
+        if (!this.host.inStep && !this.host.canUndo()) return this.undoStep();
         this.undoList.push(e);
         return false;
       }
@@ -1648,12 +1666,12 @@ export class Deck {
     return true;
   }
 
-  redo(): boolean {
+  private redoStep(): boolean {
     const e = this.redoList.pop();
     if (!e) return false;
     if (e.kind === 'slide') {
       const i = this.slides.indexOf(e.slide);
-      if (i < 0) return this.redo();
+      if (i < 0) return this.redoStep();
       this.go(i);
       if (!this.host.redo()) { this.redoList.push(e); return false; }
     } else {
