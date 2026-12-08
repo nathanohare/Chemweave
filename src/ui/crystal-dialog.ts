@@ -37,7 +37,7 @@ export function crystalFromBlock(block: CifBlock): CrystalSpec {
     axes: s.orth.map((row) => row.map(r)) as M3,
     ...(g.complete ? {} : { partial: true }),
     ...(s.atoms.length > MAX_ATOMS ? { unitAtoms: s.atoms.length } : {}),
-    ...(s.noSymmetry ? { noSymmetry: s.noSymmetry } : {}),
+    ...(s.noSymmetry ? { noSymmetry: s.noSymmetry } : {}), ...(s.unreadOps ? { unreadOps: s.unreadOps } : {}),
   };
 }
 

@@ -162,6 +162,49 @@ describe('A CIF with no symmetry operations for its space group', () => {
     expect(structureFromCif(readCif(cifOf([], rows))[0]).noSymmetry).toBeUndefined();
   });
 
+  /** The structure of a CIF with these lines. */
+  const of = (lines: string[]) => structureFromCif(readCif(cifOf(lines, rows))[0]);
+  const ops = (...list: string[]) => ['loop_', '_space_group_symop_operation_xyz', ...list];
+
+  it('says only the asymmetric unit is shown when the operations listed are only x,y,z', () => {
+    expect(of(["_space_group_name_H-M_alt 'P 21/c'", ...ops('x,y,z')]).noSymmetry).toBe('P 21/c');
+  });
+
+  it('counts operations that cannot be read, rather than taking them as nothing', () => {
+    const s = of(["_space_group_name_H-M_alt 'P -1'", ...ops('x,y,z', 'foo,bar,baz')]);
+    expect(s.symops).toHaveLength(1);
+    expect(s.unreadOps).toBe(1);
+    expect(crystalPartialNote({ unreadOps: s.unreadOps })).toContain('could not be read');
+  });
+
+  it('finds the name in the full Hermann-Mauguin symbol or a DDLm dotted tag', () => {
+    expect(of(["_space_group_name_H-M_full 'P 1 21/c 1'"]).noSymmetry).toBe('P 1 21/c 1');
+    expect(of(["_space_group.name_H-M_alt 'P 21/c'"]).noSymmetry).toBe('P 21/c');
+  });
+
+  it('reads the operations of a DDLm dotted tag', () => {
+    const s = of(["_space_group.name_H-M_alt 'P -1'", 'loop_', '_space_group_symop.operation_xyz', 'x,y,z', '-x,-y,-z']);
+    expect(s.symops).toHaveLength(2);
+    expect(s.noSymmetry).toBeUndefined();
+  });
+
+  it('takes P 1 written in full or with its number as P 1, and an empty name as none', () => {
+    // P 1 is number 1 of the International Tables, Vol. A; its full symbol is P 1 1 1
+    expect(of(["_space_group_name_H-M_alt 'P 1 1 1'"]).noSymmetry).toBeUndefined();
+    expect(of(["_space_group_name_H-M_alt 'P1 (1)'"]).noSymmetry).toBeUndefined();
+    expect(of(["_space_group_name_H-M_alt ''"]).noSymmetry).toBeUndefined();
+  });
+
+  it('is said among an SI project\'s warnings', async () => {
+    const mod = await import(/* @vite-ignore */ '../src/' + 'si/project-warnings') as Record<string, unknown>;
+    const xrayNote = mod.xrayNote as ((p: unknown, s: unknown) => Promise<string>) | undefined;
+    expect(typeof xrayNote).toBe('function');
+    const cif = cifOf(["_space_group_name_H-M_alt 'P 21/c'"], rows);
+    const p = { folder: { where: 'memory-825', readText: async () => cif } };
+    const sec = { id: 's-x', type: 'xray', name: 'X', folder: 'sections/s-x', data: { file: 'crystal.cif' }, items: [], children: [], parentId: null };
+    expect(await xrayNote!(p, sec)).toContain('only the asymmetric unit is shown');
+  });
+
   it('says nothing when the operations are listed', () => {
     const lines = ["_space_group_name_H-M_alt 'P -1'", 'loop_', '_space_group_symop_operation_xyz', 'x,y,z', '-x,-y,-z'];
     expect(structureFromCif(readCif(cifOf(lines, rows))[0]).noSymmetry).toBeUndefined();
@@ -201,9 +244,29 @@ describe('The observed-reflection criterion in the crystal data table', () => {
     expect(label(['_reflns_threshold_expression F>4sigma(F)'])).toBe('Final *R* indexes [*F* > 4σ(*F*)]');
   });
 
-  it('keeps the usual criterion when the CIF gives none, or one that is not of this form', () => {
+  it('reads the other ways the free text writes it', () => {
+    // the CIF core dictionary (DDLm version 3) gives the example 'I>2u(I)', u the standard uncertainty
+    expect(label(["_reflns_threshold_expression 'I>2u(I)'"])).toBe('Final *R* indexes [*I* > 2*u*(*I*)]');
+    expect(label(["_reflns_threshold_expression 'I>3u(I)'"])).toBe('Final *R* indexes [*I* > 3*u*(*I*)]');
+    expect(label(["_reflns_threshold_expression 'F>4.0sig(F)'"])).toBe('Final *R* indexes [*F* > 4.0σ(*F*)]');
+    // ^2^ is CIF's superscript markup (CIF 1.1 text conventions), \s its sigma
+    expect(label(["_reflns_threshold_expression 'F^2^>2\\s(F^2^)'"])).toBe('Final *R* indexes [*F*^{2} > 2σ(*F*^{2})]');
+    expect(label(["_reflns_threshold_expression 'Fo>4sig(Fo)'"])).toBe('Final *R* indexes [*F*_{o} > 4σ(*F*_{o})]');
+  });
+
+  it('shows text of another form as the CIF gives it, never a made-up criterion', () => {
+    expect(label(['_reflns_threshold_expression none'])).toBe('Final *R* indexes [none]');
+    expect(label(["_reflns_threshold_expression 'I>2\\s(I) and F>0'"])).toBe('Final *R* indexes [I>2σ(I) and F>0]');
+  });
+
+  it('reads the older _reflns_observed_criterion', () => {
+    // the CIF core dictionary 2.x: _reflns_observed_criterion, replaced by _reflns_threshold_expression
+    expect(label(["_reflns_observed_criterion 'I>3\\s(I)'"])).toBe('Final *R* indexes [*I* > 3σ(*I*)]');
+  });
+
+  it('keeps the usual criterion when the CIF gives none', () => {
     expect(label([])).toBe('Final *R* indexes [*I* ≥ 2σ(*I*)]');
-    expect(label(['_reflns_threshold_expression none'])).toBe('Final *R* indexes [*I* ≥ 2σ(*I*)]');
+    expect(label(['_reflns_threshold_expression ?'])).toBe('Final *R* indexes [*I* ≥ 2σ(*I*)]');
   });
 });
 
