@@ -71,7 +71,7 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
-import { followPins, hasPins, makePin, mirrorBend } from '../chem/pins';
+import { followPins, hasPins, makePin, mirrorBend, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
@@ -2826,8 +2826,9 @@ export class Editor {
   /** What Tab, Shift+Tab, [, ] and \\ do to the selected ring now, or null when they don't act on a ring. */
   private ringKey(chord: string): RingStep | null {
     if (!['Tab', 'Shift+Tab', '[', ']', '\\'].includes(chord) || !this.sel.atoms.size) return null;
-    // a structure picked with Tab: Tab goes on to the next structure (the other ring keys still act on it)
-    if (chord === 'Tab' && this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
+    // a structure picked with Tab: Tab and Shift+Tab go on to the next or previous structure
+    // (Select the Previous Structure); [, ] and \ still act on its ring
+    if ((chord === 'Tab' || chord === 'Shift+Tab') && this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
     const got = viewRingOf(this.doc, this.sel.atoms);
     if (!('ring' in got)) return null;
     const view = viewNow(this.doc, got.ring).view;
@@ -8052,9 +8053,9 @@ export class Editor {
       case 'clear':
         doc.edit('Delete', () => {
           // the radical dot, radical-ion symbol or circled charge drawn beside it goes with what it showed:
-          // only one that shows this atom's radical or charge (stuck to it, or with no atom nearer it: a
-          // radical cation's sign sits on its own atom, within reach of its neighbours)
-          const owns = (sh: Shape, has: (x: Atom) => boolean) => has(a) && (sh.pin ? sh.pin.on === 'atom' && sh.pin.ref[0] === a.id : nearestTo(doc, sh) === a.id);
+          // only one that shows this atom's radical or charge (stuck to it, or the atom it would be
+          // stuck to, symbolOwner: a radical cation's sign is its radical atom's, within reach of its neighbours)
+          const owns = (sh: Shape, has: (x: Atom) => boolean) => has(a) && (sh.pin ? sh.pin.on === 'atom' && sh.pin.ref[0] === a.id : symbolOwner(doc, sh) === a.id);
           const signs = [
             ...radicalDotsOf(doc, a).filter((sh) => owns(sh, (x) => !!x.radical)),
             ...radicalIonsOf(doc, a).filter((sh) => owns(sh, (x) => !!x.radical && !!x.hideCharge && !!x.charge)),
@@ -10739,26 +10740,19 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined, ...(dots ? { radical: undefined } : {}) });
 }
 
-/** Symbols of a kind beside an atom: stuck to it, or (not stuck to any) within most of a bond length of it. */
+/**
+ * Symbols of a kind that are an atom's own: stuck to it, or (stuck to none) the ones it would be
+ * stuck to (symbolOwner, the rule pinning uses: the nearest atom, so a sign beside a neighbour
+ * isn't taken for it, and a radical ion's sign for the radical atom whose charge it shows).
+ */
 function symbolsBeside(doc: Doc, a: Atom, kinds: string[]): Shape[] {
-  const L = doc.style.bondLength;
   return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && kinds.includes(s.symbol ?? '')
-    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L));
+    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : symbolOwner(doc, s) === a.id));
 }
 
-/**
- * Symbols of a kind that are an atom's own: stuck to it, or (stuck to none) within most of a bond
- * length of it and nearer it than any other atom, so a sign beside a neighbour isn't taken for it.
- */
+/** Symbols of a kind that are an atom's own (see symbolsBeside). */
 export function ownSymbols(doc: Doc, a: Atom, kinds: string[]): Shape[] {
-  const L = doc.style.bondLength;
-  return symbolsBeside(doc, a, kinds).filter((s) => {
-    if (s.pin) return true;
-    const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-    const mine = dist(c, a);
-    // (a multicentre point or a point of attachment is not an atom, so a sign beside it is still this one's)
-    return ![...doc.atomsNear(c, 0.8 * L)].some((o) => o.id !== a.id && !o.multi && !o.attach && dist(c, o) < mine);
-  });
+  return symbolsBeside(doc, a, kinds);
 }
 
 /** The radical cation and anion symbols beside an atom. */
@@ -10781,18 +10775,9 @@ export function typedGroup(text: string): boolean {
   return GROUP_LIKE.has(t) && isBuiltInNickname(t);
 }
 
-/** The atom nearest a shape's middle, within most of a bond length of it, or undefined. */
-function nearestTo(doc: Doc, s: Shape): number | undefined {
-  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  return [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c))[0]?.id;
-}
-
-/** The charge signs (⊕, ⊖, or + and − moved off a label) beside an atom: within most of a bond length of it, and nearer it than any other atom. */
+/** The charge signs (⊕, ⊖, or + and − moved off a label) that are an atom's own (see symbolsBeside). */
 export function circledChargesOf(doc: Doc, a: Atom): Shape[] {
-  const L = doc.style.bondLength;
-  // stuck to this atom, or (not stuck to any) beside it and nearest it
-  return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'].includes(s.symbol ?? '')
-    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L && nearestTo(doc, s) === a.id));
+  return symbolsBeside(doc, a, ['CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 }
 
 /** Is (x, y) inside the loop (closed from its last point back to its first)? Even-odd rule. */
