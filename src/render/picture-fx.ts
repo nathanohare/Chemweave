@@ -5,7 +5,7 @@
 // functions on RGBA pixels (top row first), so it can be tested without a browser.
 
 import type { BackgroundRemoval, PictureFx, Recolor } from '../model';
-import { geoDef, moveSteps, traceSteps } from '../design/geo';
+import { geoDef, GEO_BY_PRST, moveSteps, traceSteps } from '../design/geo';
 import { dataUrl, imageFor, loadImage, paintTurn, picturesDecoded } from './images';
 
 type Px = Uint8ClampedArray | Uint8Array;
@@ -298,7 +298,8 @@ export const PICTURE_SHAPES: { prst: string; name: string }[] = [
 /** The library's shape for one of PowerPoint's preset names (null for a rectangle, or one we don't draw). */
 export function shapeDef(prst: string | undefined): ReturnType<typeof geoDef> | null {
   if (!prst || prst === 'rect') return null;
-  const def = geoDef(prst);
+  // (by the preset name, which for flowchart shapes and action buttons isn't the library's id: coordinators #874)
+  const def = GEO_BY_PRST.get(prst) ?? geoDef(prst);
   return def.prst === prst ? def : null;
 }
 

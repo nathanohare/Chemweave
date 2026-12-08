@@ -1,0 +1,45 @@
+// @vitest-environment jsdom
+//
+// PDF, EMF, SVG and picture export batch (4) (coordinators #870): a picture cropped to a flowchart
+// shape or an action button keeps its shape (PowerPoint's preset names aren't the library's ids),
+// and a stacked chart on a log axis draws its first series. The numbers are made-up data for the
+// drawing, not chemistry.
+
+import { describe, it, expect } from 'vitest';
+import { shapeDef, knownShape } from '../src/render/picture-fx';
+import { Workbook } from '../src/sheet/workbook';
+import { chartFromRange, chartData } from '../src/sheet/chart';
+import { drawChart } from '../src/render/chart-draw';
+import { VectorContext, type Item } from '../src/render/vector';
+
+describe('pictures cropped to a PowerPoint preset shape', () => {
+  it('knows flowchart shapes and action buttons by their preset names', () => {
+    // (ECMA-376 part 1, 20.1.10.56 ST_ShapeType)
+    for (const prst of ['flowChartTerminator', 'actionButtonForwardNext']) {
+      expect(shapeDef(prst)?.prst).toBe(prst);
+      expect(knownShape(prst)).toBe(true);
+    }
+    expect(shapeDef('notAShape')).toBeNull();
+  });
+});
+
+describe('stacked charts on a log axis', () => {
+  const paths = (items: Item[]) => items.filter((i): i is Extract<Item, { kind: 'path' }> => i.kind === 'path');
+  for (const kind of ['column', 'bar'] as const) {
+    it(`draws the first series of a stacked ${kind} chart`, () => {
+      const wb = new Workbook();
+      const rows = [['', 'A', 'B'], ['x', 5, 95]];
+      wb.edit('fill', () => rows.forEach((row, i) => row.forEach((v, j) => wb.sheet.setInput(i, j, String(v)))));
+      const c = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 1, c2: 2 }, kind);
+      c.stacked = true;
+      c.legend = 'none';
+      if (kind === 'bar') c.x = { ...(c.x ?? {}), log: true };
+      else c.y = { ...(c.y ?? {}), log: true };
+      const data = chartData(wb, wb.sheet, c);
+      const v = new VectorContext();
+      drawChart(v, c, data, 360, 240);
+      expect(paths(v.items).some((p) => p.fill === data[0].color)).toBe(true);
+      expect(paths(v.items).some((p) => p.fill === data[1].color)).toBe(true);
+    });
+  }
+});
