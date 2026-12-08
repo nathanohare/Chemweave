@@ -704,3 +704,24 @@ describe('Data validation of what typing stores (outside review of #976)', () =>
     expect(s.cell(0, 0)?.input).toBeUndefined();
   });
 });
+
+describe('Data validation of typing without a trial where none is needed (outside review of #1078)', () => {
+  it('compares a plain number with a plain rule directly, and tries it in the cell only where it would be stored otherwise', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheets[0];
+    wb.edit('Format', () => s.patchStyle(R(0, 1, 0, 1), { numFmt: '0%' }));
+    const plain = newValidation([R(0, 0, 0, 0)], { kind: 'decimal', op: 'between', value1: '0', value2: '10' });
+    const pct = newValidation([R(0, 1, 0, 1)], { kind: 'decimal', op: 'between', value1: '0', value2: '1' });
+    wb.edit('rule', () => s.setValidations([plain, pct]));
+    const view = priv(mode.view);
+    let trials = 0;
+    const real = wb.trial.bind(wb);
+    (wb as unknown as { trial: typeof wb.trial }).trial = ((...a: Parameters<typeof wb.trial>) => { trials++; return real(...a); }) as typeof wb.trial;
+    expect(view.typedPasses(s, plain, 0, 0, '5')).toBe(true);
+    expect(view.typedPasses(s, plain, 0, 0, '50')).toBe(false);
+    expect(trials).toBe(0);
+    // (95 in a percent cell is 0.95: tried in the cell)
+    expect(view.typedPasses(s, pct, 0, 1, '95')).toBe(true);
+    expect(trials).toBe(1);
+  });
+});

@@ -4,7 +4,7 @@
 // made here is the same as one saved from the app.
 
 import { sdTitle } from '../io/sd-text';
-import { Doc, type Atom } from '../model';
+import { Doc, type Atom, type Contents } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
@@ -297,11 +297,13 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       if (d && r.fields && hasDataFields(r.fields) && d.atoms.size > 0) {
         const count = molfileAtomCount(r.molblock);
         // (the drawing as read, for matching its atoms to the record's later: an edit made before
-        // the SD file is written doesn't change which atom is which)
-        const copy = d.contents(), style = { ...d.style };
-        const asRead = { readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(d) };
-        if (!is3D(r.molblock)) { if (d.atoms.size === count) numbered = { doc: d, ...asRead, flat: true }; }
-        else {
+        // the SD file is written doesn't change which atom is which; one copy, taken once, for the stamps and for the 3-D numbering both, and none for a 2-D
+        // record whose atoms don't match, which is not numbered; outside review of #1078)
+        const flat = !is3D(r.molblock);
+        const snap = !flat || d.atoms.size === count ? { contents: d.contents(), style: { ...d.style } } : null;
+        const asRead = snap ? { readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(snap) } : null;
+        if (snap && asRead && flat) numbered = { doc: d, ...asRead, flat: true };
+        else if (snap && asRead) {
           // (a 3-D record's atoms with its hydrogens are flattened again only when an SD file is
           // written (withNumbering), not for every output; only a flatten that worked keeps the
           // hydrogens: one that failed leaves the 3-D record as it is, with no numbering to keep)
@@ -310,10 +312,7 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
             let again: Doc | null;
             try { const f = await flatten3DWith(molblock, { flatten3D: flattenMol }, true); again = f.flattened ? sceneDoc('mol', f.molblock) : null; } catch { again = null; }
             if (!again || again.atoms.size !== count) return undefined;
-            const drawn = new Doc();
-            drawn.style = style;
-            drawn.restoreContents(copy);
-            const at = atomsIn(drawn, again);
+            const at = atomsIn(fromSnapshot(snap), again);
             return { doc: again, ...asRead, flat: false, ...(at ? { at } : {}) };
           };
         }
@@ -384,11 +383,21 @@ function chemStamp(doc: Doc): string { return hashOf(writeMolFile(doc, '', { kee
 /** A drawing's bonds, all they hold, as a stamp. */
 function bondStamp(doc: Doc): string { return hashOf(JSON.stringify([...doc.bonds.values()])); }
 
-/** A drawing's chemStamp and bondStamp as it is now, worked out from a copy of it only when first asked for (each once). */
-function readStamps(doc: Doc): { stamp: () => string; bondStamp: () => string } {
-  const copy = doc.contents(), style = { ...doc.style };
+/** A drawing as it was when copied: its contents and its style. */
+interface Snapshot { contents: Contents; style: Doc['style'] }
+
+/** A new drawing from a snapshot. */
+function fromSnapshot(snap: Snapshot): Doc {
+  const made = new Doc();
+  made.style = snap.style;
+  made.restoreContents(snap.contents);
+  return made;
+}
+
+/** A drawing's chemStamp and bondStamp as it was when copied (`snap`), worked out only when first asked for (each once). */
+function readStamps(snap: Snapshot): { stamp: () => string; bondStamp: () => string } {
   let made: Doc | null = null, stamp: string | null = null, bonds: string | null = null;
-  const asRead = () => { if (!made) { made = new Doc(); made.style = style; made.restoreContents(copy); } return made; };
+  const asRead = () => (made ??= fromSnapshot(snap));
   return { stamp: () => (stamp ??= chemStamp(asRead())), bondStamp: () => (bonds ??= bondStamp(asRead())) };
 }
 

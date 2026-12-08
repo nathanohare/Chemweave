@@ -22,7 +22,7 @@ export type ChemRequest =
   | { type: 'smilesToMol'; id: number; smiles: string }
   | { type: 'layouts'; id: number; molblock: string }
   | { type: 'flatten3D'; id: number; molblock: string; keepHs?: boolean }
-  | { type: 'molToSmiles'; id: number; molblock: string; loose?: boolean }
+  | { type: 'molToSmiles'; id: number; molblock: string; loose?: boolean; asDrawn?: boolean }
   /** Sheet properties of molecules, each given as a molfile or a SMILES string. */
   | { type: 'props'; id: number; mols: string[] }
   /** Which molecules (molfiles or SMILES) contain the query (a molfile): its atoms and bonds, with anything else attached. */
@@ -53,6 +53,10 @@ export interface FragmentResult {
   partial?: boolean;
   charge: number;
   smiles: string;
+  /** A CXSMILES's and/or groups named as the drawing names them (&3), not from 1: for a reaction written a species at a time. */
+  smilesAsDrawn?: string;
+  /** Its and/or groups couldn't be named as the drawing names them: a reaction numbers its species' groups one species at a time. */
+  asDrawnFailed?: boolean;
   /** Some atom has a mass number (other than 2H): the isotope pattern needs the SMILES to place it. */
   labeled?: boolean;
   /** No SMILES was written: the structure has a run of atoms too long for it (engine-guard.ts, tooDeep). */

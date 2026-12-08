@@ -222,4 +222,32 @@ describe('Gaussian excited states across Link1 jobs (outside review of #976)', (
     expect(r.enthalpy).toBeNull();
     expect(r.note).toMatch(/job 1 are on excited state 1, so they are not used with the energy of excited state 2/);
   });
+
+  it('never pairs the triplets\' Root=1 with the singlets\' Root=1 (outside review of #1078)', () => {
+    // Gaussian 16 User's Reference, TD: Singlets (the default), Triplets or 50-50 say which states
+    // are solved for, and Root= counts among them. Energies synthetic.
+    const job = (route: string, body: string[], first: boolean) => [
+      ...(first ? [' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.'] : []),
+      ' ----------------------------------------------------------------------', ` ${route}`,
+      ' ----------------------------------------------------------------------',
+      ...body, ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.'].join('\n');
+    const log = (freqRoute: string, energyRoute: string) => readQmOutput([
+      job(freqRoute, [
+        ' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after   12 cycles',
+        ...states('-114.350000000'),
+        ' Sum of electronic and thermal Enthalpies=          -114.320000',
+        ' Sum of electronic and thermal Free Energies=       -114.345000',
+      ], true),
+      job(energyRoute, [' SCF Done:  E(RB3LYP) =  -114.550000000     A.U. after    1 cycles', ...states('-114.300000000')], false),
+    ].join('\n'), 't1.log')!;
+    const r = log('#p opt freq td=(triplets,root=1) b3lyp/6-31g(d)', '#p td=(nstates=6,root=1) b3lyp/def2tzvp geom=check guess=read');
+    expect(r.free).toBeNull();
+    expect(r.enthalpy).toBeNull();
+    expect(r.note).toMatch(/job 1 are on excited state 1 \(triplets\), so they are not used with the energy of excited state 1 in job/);
+    // the same states (Singlets written out, or left to the default) still pair
+    const same = log('#p opt freq td=(singlets,root=1) b3lyp/6-31g(d)', '#p td(root=1) b3lyp/def2tzvp geom=check guess=read');
+    expect(same.free).toBeCloseTo(-114.345, 9);
+    // an option shortened (Triplet, Trip) is the same option
+    for (const t of ['td=(triplet,root=1)', 'td(trip)']) expect(log(`#p opt freq ${t} b3lyp/6-31g(d)`, '#p td(root=1) b3lyp/def2tzvp geom=check guess=read').free, t).toBeNull();
+  });
 });

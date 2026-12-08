@@ -33,6 +33,8 @@ export interface QmResult {
   energyFrom?: string;
   /** An excited-state job's state of interest (Gaussian Root=, 1 when not given). */
   excitedRoot?: number;
+  /** Which excited states it asked for: Gaussian's Singlets (the default), Triplets or 50-50. Root=1 of the triplets is not Root=1 of the singlets. */
+  excitedSpin?: 'singlets' | 'triplets' | '50-50';
   /** The route asks for a post-HF, double-hybrid, composite, ONIOM or excited-state energy that the output doesn't give, so `scf` is the SCF energy only. */
   missing?: string;
   /**
@@ -164,13 +166,24 @@ function excitedState(route: string): string | null {
 
 /**
  * An excited-state route's state of interest: Root=N in its TD, TDA or CIS keyword (td=(nstates=6,root=2),
- * td(root=2)), the first excited state when not given (Gaussian 16 User's Reference, the TD keyword).
+ * td(root=2)), the first excited state when not given, and which states it asks for: Singlets (the
+ * default), Triplets or 50-50 (Gaussian 16 User's Reference, the TD and CIS keywords). The root is
+ * counted among those states, so Root=1 of the triplets is another state from Root=1 of the singlets
+ * (outside review of #1078).
  */
-function excitedRootOf(route: string): number {
+function excitedRootOf(route: string): { root: number; spin: 'singlets' | 'triplets' | '50-50' } {
   const w = excitedWords(route).find((x) => /^(?:tda?|[ru]?cis)(?:$|[=(])/i.test(x));
   const m = w ? /root\s*=\s*(\d+)/i.exec(w) : null;
-  return m ? +m[1] : 1;
+  // (an option may be shortened, as Gaussian reads options: Triplet, Trip)
+  const spin = w && /(?:^|[=(,\s])50-50(?:$|[),\s])/i.test(w) ? '50-50' : w && /(?:^|[=(,\s])trip[a-z]*(?:$|[),\s])/i.test(w) ? 'triplets' : 'singlets';
+  return { root: m ? +m[1] : 1, spin };
 }
+
+/** The same excited state of two jobs: the same root among the same kind of states. */
+const sameRoot = (p: QmResult, e: QmResult) => p.excitedRoot === e.excitedRoot && p.excitedSpin === e.excitedSpin;
+
+/** An excited state as a note names it: 2, or 1 (triplets). */
+const stateName = (p: QmResult) => `${p.excitedRoot}${p.excitedSpin && p.excitedSpin !== 'singlets' ? ` (${p.excitedSpin})` : ''}`;
 
 /**
  * A route's words as excitedState looks at them: split at spaces and commas outside brackets
@@ -314,11 +327,11 @@ function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
   // state's enthalpy and free energy never go with an excited state's energy, nor the other way)
   const thermal = (p: QmResult) => p.free !== null || p.enthalpy !== null;
   // (and on the same excited state: Root=1's free energy never goes with Root=2's energy)
-  const tAt = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && p.excitedRoot === e.excitedRoot).lastIndexOf(true);
+  const tAt = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e)).lastIndexOf(true);
   // (an excited-state energy with only a ground state's frequencies: those are left out, and said so)
   const groundLeft = isExcitedEnergy(e) && tAt < 0 ? parts.map((p) => thermal(p) && !isExcitedEnergy(p)).lastIndexOf(true) : -1;
   // (one on another excited state: left out too, and said so)
-  const rootLeft = isExcitedEnergy(e) && tAt < 0 && groundLeft < 0 ? parts.map((p) => thermal(p) && isExcitedEnergy(p) && p.excitedRoot !== e.excitedRoot).lastIndexOf(true) : -1;
+  const rootLeft = isExcitedEnergy(e) && tAt < 0 && groundLeft < 0 ? parts.map((p) => thermal(p) && isExcitedEnergy(p) && !sameRoot(p, e)).lastIndexOf(true) : -1;
   const out: QmResult = { ...e, unfinished };
   if (!out.atoms.length) out.atoms = [...parts].reverse().find((p) => p.atoms.length)?.atoms ?? [];
   if (tAt >= 0 && tAt !== eAt) {
@@ -337,7 +350,7 @@ function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
   const later = top === 1 && lastE > eAt && !(tAt >= 0 && tAt !== eAt && parts[tAt].theory !== e.theory)
     ? [`The ${e.energyFrom} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}), not from the last job (${parts[lastE].theory || 'its route'}).`] : [];
   const ground = groundLeft >= 0 ? [`The enthalpy and free energy of job ${no(groundLeft)} (${parts[groundLeft].theory || 'its route'}) are the ground state's, so they are not used with the ${e.energyFrom} energy of job ${no(eIdx)}: the free energy needs a frequency job on the excited state.`] : [];
-  const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${parts[rootLeft].excitedRoot}, so they are not used with the energy of excited state ${e.excitedRoot} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
+  const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${stateName(parts[rootLeft])}, so they are not used with the energy of excited state ${stateName(e)} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
   const notes = [out.note, ...later, ...unused, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
@@ -377,7 +390,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   const spaced = gaussianRoute(text, ' ').replace(ROUTE_HASH, '');
   let energyFrom: string | undefined, missing: string | undefined, note: string | undefined;
   let excited: string | null = null;
-  let root = 1;
+  let root: ReturnType<typeof excitedRootOf> = { root: 1, spin: 'singlets' };
   // only the route's method is looked at, so a word elsewhere in the route (a G1, a W1, a BD) sets nothing off
   const route = routeLine.replace(ROUTE_HASH, '');
   const method = routeMethod(route);
@@ -446,7 +459,7 @@ function readGaussianJob(text: string, name: string): QmResult {
     program: 'Gaussian', name, scf, enthalpy, free, imaginary,
     theory, atoms, unfinished: !/Normal termination of Gaussian/.test(text.slice(-4000)),
     ...(energyFrom ? { energyFrom } : {}), ...(missing ? { missing } : {}), ...(note ? { note } : {}),
-    ...(excited && energyFrom?.endsWith('excited-state') ? { excitedRoot: root } : {}),
+    ...(excited && energyFrom?.endsWith('excited-state') ? { excitedRoot: root.root, excitedSpin: root.spin } : {}),
   };
 }
 

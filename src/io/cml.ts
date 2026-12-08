@@ -189,9 +189,14 @@ export function readCml(text: string): Contents | null {
     const used = sum + (n ?? drawn) - drawn, ownUsed = own + (n ?? drawn) - drawn;
     if (a.charge || a.radical || a.label) continue;
     // (a file that gives spinMultiplicity on some atoms only marks its singlets: hydrogens it doesn't
-    // state, as Chem4Word re-saves a carbene, are then worked out for the singlet)
+    // state, as Chem4Word re-saves a carbene, are then worked out for the singlet, where its bonds
+    // alone leave the singlet's valence; outside review of #1078)
     const some = spinless.has(keyOf(molOf.get(id) ?? null, a.z));
-    if ((some || n !== undefined) && (spinOneIsSinglet(a.z, used, some ? ownUsed : used, some) || (a.z === 6 && aromatic && n === drawn && Math.abs(used - 3) < 1e-6))) a.radical = 'singlet';
+    // (an N-heterocyclic carbene's aromatic carbon: no hydrogen left over, or none stated where the
+    // file marks only what it means and the carbon sits between two N, O or S atoms, as an NHC's
+    // does, so a marked benzene CH is not one; review of the #1078 fixes)
+    const noH = n === drawn || (some && n === undefined && heteroBetween(id, bonds, byId));
+    if ((some || n !== undefined) && (spinOneIsSinglet(a.z, used, some ? ownUsed : used, some, n !== undefined) || (a.z === 6 && aromatic && noH && Math.abs(used - 3) < 1e-6))) a.radical = 'singlet';
   }
   for (const [id, n] of hTotal) {
     const a = byId.get(id)!;
@@ -202,7 +207,18 @@ export function readCml(text: string): Contents | null {
   return { atoms, bonds, captions: [], arrows: [], shapes: [] };
 }
 
-interface BondStat { sum: number; drawn: number; aromatic: boolean; /** The bonds that count, those to metals left out. */ own: number }
+/** Two of an atom's neighbours by aromatic bonds are N, O or S (an N-heterocyclic carbene's carbon). */
+function heteroBetween(id: number, bonds: Bond[], byId: Map<number, Atom>): boolean {
+  let n = 0;
+  for (const b of bonds) {
+    if (b.order !== 1.5 || (b.a1 !== id && b.a2 !== id)) continue;
+    const z = byId.get(b.a1 === id ? b.a2 : b.a1)?.z;
+    if (z === 7 || z === 8 || z === 16) n++;
+  }
+  return n >= 2;
+}
+
+interface BondStat { sum: number; drawn: number; aromatic: boolean; /** The bonds that count for a singlet: double bonds to metals (a Fischer carbene's) left out, single ones kept. */ own: number }
 const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false, own: 0 };
 
 /**
@@ -213,8 +229,8 @@ const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false, own: 0 };
  */
 function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   const at = new Map(atoms.map((a) => [a.id, a]));
-  const acc = new Map<number, { own: number; toMetal: number; drawn: number; aromatic: boolean; arom: number }>();
-  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, drawn: 0, aromatic: false, arom: 0 }); return s; };
+  const acc = new Map<number, { own: number; toMetal: number; metalOne: number; drawn: number; aromatic: boolean; arom: number }>();
+  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, metalOne: 0, drawn: 0, aromatic: false, arom: 0 }); return s; };
   for (const b of bonds) {
     for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
       const s = get(id), other = at.get(otherId);
@@ -222,7 +238,7 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
       // (a hydrogen or ionic bond to a drawn H isn't that atom's H: only bonds that count do)
       if (outsideValence(b)) continue;
       if (other?.z === 1 && !other.label) s.drawn++;
-      if (isMetalAtom(other)) s.toMetal += b.order;
+      if (isMetalAtom(other)) { s.toMetal += b.order; if (b.order < 2) s.metalOne += b.order; }
       else { s.own += b.order; if (b.order === 1.5) s.arom++; }
     }
   }
@@ -248,7 +264,7 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
       if (room !== undefined) toMetal = Math.min(toMetal, room);
       if (a.charge < 0 && givesPairToMetal(a.z, a.charge, (counted.get(id) ?? []).filter((b) => isMetalAtom(b.other)).map((b) => b.order), nextToOnium(id))) toMetal = 0;
     }
-    out.set(id, { sum: s.own + toMetal, drawn: s.drawn, aromatic: s.aromatic, own: s.own });
+    out.set(id, { sum: s.own + toMetal, drawn: s.drawn, aromatic: s.aromatic, own: s.own + s.metalOne });
   }
   return out;
 }
