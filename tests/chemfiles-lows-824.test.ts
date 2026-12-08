@@ -414,7 +414,7 @@ C3 C 0.331 0.233 0.100
 
 describe('Enhanced stereo groups of several structures in one file', () => {
   // two records of an SD file, each a pair of carbons whose first is in an AND group numbered 1 (BIOVIA CTfile
-  // Formats, 2020, V3000 collections: MDLV30/STERAC1); centres with one number are one group whatever structure they are in,
+  // Formats, 2020, V3000 collections: MDLV30/STERAC1); centers with one number are one group whatever structure they are in,
   // so the second structure's group takes a number of its own when the file is drawn
   const record = v3000(['C', 'C'], ['1'], ['M  V30 BEGIN COLLECTION', 'M  V30 MDLV30/STERAC1 ATOMS=(1 1)', 'M  V30 END COLLECTION']);
   const sdf = `${record}\n$$$$\n${record}\n$$$$\n`;
