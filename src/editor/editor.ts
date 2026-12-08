@@ -2048,7 +2048,8 @@ export class Editor {
     // inside a ring: the ring is picked (for Set as Focal Point and the ring's commands), or with
     // its structure already picked, the menu's focal point commands are for the ring
     this.contextRing = null;
-    if (!h) {
+    // (not through a lock: structures locked on a slide can't be picked, a ring's inside included)
+    if (!h && !this.structuresLocked) {
       const ring = ringAround(this.doc, p);
       if (ring) {
         this.contextRing = ring;
@@ -8388,9 +8389,9 @@ export class Editor {
       this.labelFinish = null;
       box.remove();
       hide(false);
+      const lead = text.length - text.trimStart().length;
+      const kept = marks.slice(lead, lead + text.trim().length);
       if (ok && doc.atoms.has(id) && (text !== was || marks !== wasMarks)) {
-        const lead = text.length - text.trimStart().length;
-        const kept = marks.slice(lead, lead + text.trim().length);
         // tBu, iPr… in the alkyl look chosen in Settings ▸ Preferences (t-Bu, an italic t)
         const styled = styleLabel(text.trim(), kept);
         doc.edit('Label', () => {
@@ -8403,10 +8404,8 @@ export class Editor {
           if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
         });
         // remembered for Repeat Label on the right-click menu (clearing a label is not a label)
-        if (text.trim()) {
-          const m = doc.atoms.get(id)?.labelMarks;
-          this.lastLabel = { text: text.trim(), ...(m ? { marks: m } : {}) };
-        }
+        // (as typed, with the marks typed: Repeat Label styles it again, as the label box did)
+        if (text.trim()) this.lastLabel = { text: text.trim(), ...(anyMarks(kept) ? { marks: kept } : {}) };
         this.lastEdited = id;
         this.changed();
       }
@@ -8471,10 +8470,14 @@ export class Editor {
     const live = ids.filter((id) => doc.atoms.has(id));
     if (!last || !live.length) return false;
     doc.edit('Repeat Label', () => {
+      // the typed text and marks go through the alkyl look as they did in the label box
+      const styled = styleLabel(last.text, last.marks);
+      const sm = styled.marks ?? '';
       for (const id of live) {
-        this.applyLabel(id, last.text);
-        const now = doc.atoms.get(id)!;
-        const m = now.label !== null ? last.marks : undefined;
+        this.applyLabel(id, styled.label);
+        let now = doc.atoms.get(id)!;
+        if (now.label === null && anyMarks(sm) && styled.label) { doc.updateAtom(id, { label: styled.label }); now = doc.atoms.get(id)!; }
+        const m = now.label !== null && anyMarks(sm) ? sm : undefined;
         if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
       }
     });

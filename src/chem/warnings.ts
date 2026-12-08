@@ -185,6 +185,9 @@ function segDist(p: { x: number; y: number }, a: { x: number; y: number }, b: { 
   return { d: Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy), t };
 }
 
+/** The most atoms of a structure looked at again after an edit (nearest the edit first). */
+const FRAGMENT_LIMIT = 250;
+
 /** All warnings in a drawing, kept up to date as it changes. */
 export class StructureChecks {
   /** Warnings by atom id and by bond id (only entries with at least one warning). */
@@ -247,6 +250,22 @@ export class StructureChecks {
         const mid = { x: (a.x + n.x) / 2, y: (a.y + n.y) / 2 };
         for (const o of doc.atomsNear(mid, Math.hypot(a.x - n.x, a.y - n.y) / 2 + r)) add(o.id);
       }
+    }
+    // What a warning depends on can be bonds away (a ring that was opened, an onium next door that
+    // is no longer saturated, a metal a carbonyl hangs on), so the structure the edit is in is looked
+    // at again, nearest atoms first and up to FRAGMENT_LIMIT of them, so a drag in a huge drawing stays quick.
+    const seen = new Set<number>();
+    let front: number[] = [];
+    for (let k = 0; k < dirty; k++) if (doc.atoms.has(queue[k]) && !seen.has(queue[k])) { seen.add(queue[k]); front.push(queue[k]); }
+    while (front.length && seen.size < FRAGMENT_LIMIT) {
+      const next: number[] = [];
+      for (const id of front) for (const n of doc.neighbors(id)) {
+        if (seen.has(n.id) || seen.size >= FRAGMENT_LIMIT) continue;
+        seen.add(n.id);
+        add(n.id);
+        next.push(n.id);
+      }
+      front = next;
     }
     // A distant bond or donor can change the valence at a ring atom. Follow 1½ bonds
     // from the edited atoms and their neighbors even if an edit has opened the ring.

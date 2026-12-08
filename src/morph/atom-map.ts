@@ -64,8 +64,16 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     } catch (e) {
       // pairs saved in Animate Reaction that no longer fit: map without them
       out.errors.push((e as Error).message);
-      cfg = {};
-      hint = resolve({}, A, B).nmap;
+      if (A.nodes.size * B.nodes.size > HINT_LIMIT) {
+        // (on a big step the animation's pairing is not worked out either: the saved pairs that
+        // still fit are kept, and the rest is the matcher's to find, bounded as for any big step)
+        const fit = handPairs(A, B, cfg.pairs);
+        cfg = { pairs: [...fit] };
+        hint = fit;
+      } else {
+        cfg = {};
+        hint = resolve({}, A, B).nmap;
+      }
     }
     out.steps++;
     const nmap = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
