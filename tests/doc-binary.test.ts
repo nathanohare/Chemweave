@@ -115,3 +115,32 @@ describe('Line breaks in .doc files (#765)', () => {
     expect(cell?.paras?.[1]).toEqual({ soft: true });
   });
 });
+
+describe('.doc lists from a paragraph style, and in table cells', () => {
+  // [MS-DOC] 2.6.2: sprmPIlfo (0x460B) names the list override, sprmPIlvl (0x260A) the level; in a
+  // paragraph style's UpxPapx they put the style's paragraphs in that list (List Number, a numbered heading)
+  const styles: TestStyle[] = [{ sti: 0 }, { sti: 1, base: 0, papx: sprm(0x460b, 1, 0) }, { sti: 49, base: 0, papx: sprm(0x460b, 1, 0) }];
+
+  it('numbers the paragraphs of a style that is in a list (numbered headings, List Number)', () => {
+    const { doc } = readDoc(makeDoc([
+      { text: 'Introduction\r', istd: 1 },
+      { text: 'Text.\r', istd: 0 },
+      { text: 'Methods\r', istd: 1 },
+      { text: 'Plain\r', istd: 2, pap: sprm(0x460b, 0, 0) },
+    ], [], styles, {}, [{ nfc: 0 }]));
+    expect(doc.paras.map((p) => [p.style ?? '', p.list ?? ''])).toEqual([['Heading1', 'number'], ['', ''], ['Heading1', 'number'], ['', '']]);
+  });
+
+  it('numbers list paragraphs in table cells', () => {
+    const inTable = [...sprm(0x2416, 1), ...sprm(0x460b, 1, 0)];
+    const rowEnd = [...sprm(0x2416, 1), ...sprm(0x2417, 1), ...sprm(0xd608, 8, 0, 2, 0, 0, 0x08, 0x07, 0x10, 0x0e)];
+    const { doc } = readDoc(makeDoc([
+      { text: 'Dry\r', pap: inTable }, { text: 'Filter\x07', pap: inTable }, { text: 'Yield\x07', pap: sprm(0x2416, 1) }, { text: '\x07', pap: rowEnd },
+    ], [], undefined, {}, [{ nfc: 0 }]));
+    const tb = Object.values(doc.objects).find((o) => o.kind === 'table');
+    const cell = tb?.kind === 'table' ? tb.table.rows[0][0] : undefined;
+    expect(cell && rt.plainText(cell.runs)).toBe('Dry\nFilter');
+    expect(cell?.paras?.map((p) => p.list)).toEqual(['number', 'number']);
+    expect(tb?.kind === 'table' && tb.table.rows[0][1].paras?.[0]?.list).toBeUndefined();
+  });
+});

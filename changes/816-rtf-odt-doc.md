@@ -3,3 +3,4 @@ Fixed: Document: an RTF file with tracked changes opens with its deleted text as
 Fixed: Document: pictures cropped in an RTF file (Word's picture cropping) or an OpenDocument file (LibreOffice's Crop) open cropped, at the size they were shown, instead of whole. Fixes #764.
 Fixed: Document: a line break (Shift+Enter) is saved in its paragraph in RTF and OpenDocument files, as in Word files, instead of starting a new paragraph (a heading with a line break was saved as two headings), and a line break in a Word 97-2003 (.doc) file opens as a line break instead of a space. Fixes #765.
 Fixed: Document: a bitmap picture in an RTF file (a device-independent bitmap) opens as a picture instead of being left out.
+Fixed: Document: in a Word 97-2003 (.doc) file, paragraphs numbered by their style (List Number, numbered headings) open with their numbers, and numbered and bulleted paragraphs in table cells open as lists.

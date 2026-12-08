@@ -202,7 +202,7 @@ class DocReader {
   /** Each style's built-in identifier (sti: 1 to 9 the headings), by its index. */
   private sti: number[] = [];
   /** Each style's own character formatting and the style it is based on, by its index. */
-  private styleChp: { base: number; chp: Chp }[] = [];
+  private styleChp: { base: number; chp: Chp; list?: { ilfo?: number; level?: number; off?: boolean } }[] = [];
   /** Character formatting each style gives its text, worked out through the styles it is based on. */
   private resolved = new Map<number, Chp>();
   /** The font text has when nothing says otherwise (the stylesheet's default). */
@@ -395,7 +395,7 @@ class DocReader {
   }
 
   /** A style's own character formatting (its UpxChpx), and the style it is based on. */
-  private styleFormatting(at: number, cb: number, cbBase: number): { base: number; chp: Chp } {
+  private styleFormatting(at: number, cb: number, cbBase: number): { base: number; chp: Chp; list?: { ilfo?: number; level?: number; off?: boolean } } {
     const t = this.tbl, end = at + cb;
     const stk = this.u16(t, at + 2) & 0x000f;
     const base = this.u16(t, at + 2) >> 4;
@@ -406,12 +406,37 @@ class DocReader {
     p += 2 + 2 * this.u16(t, p) + 2;
     // paragraph styles: the paragraph's then the characters' formatting; character styles: the characters'
     const chpx = stk === 1 ? 1 : stk === 2 ? 0 : -1;
+    let list: { ilfo?: number; level?: number; off?: boolean } | undefined;
     for (let k = 0; k < cupx && p + 2 <= end; k++) {
       const n = this.u16(t, p);
-      if (k === chpx) return { base, chp: readChp(t, p + 2, Math.min(end, p + 2 + n)) };
+      // a paragraph style's list ([MS-DOC] 2.9.325 UpxPapx: its istd, then its sprms; sprmPIlfo and sprmPIlvl):
+      // a List Number or numbered heading style numbers the paragraphs in it that name no list of their own
+      if (stk === 1 && k === 0 && n >= 2) {
+        const pap = readPap(t, p + 2, Math.min(end, p + 2 + n));
+        if (pap.ilfo !== undefined || pap.level !== undefined || pap.list === false) list = { ...(pap.ilfo !== undefined ? { ilfo: pap.ilfo } : {}), ...(pap.level !== undefined ? { level: pap.level } : {}), ...(pap.list === false ? { off: true } : {}) };
+      }
+      if (k === chpx) return { base, chp: readChp(t, p + 2, Math.min(end, p + 2 + n)), ...(list ? { list } : {}) };
       p += 2 + n + (n % 2);
     }
-    return { base, chp: {} };
+    return { base, chp: {}, ...(list ? { list } : {}) };
+  }
+
+  /** The list a paragraph style (and the styles it is based on) puts its paragraphs in, if any: its list override (ilfo) and level. */
+  private styleList(istd: number | undefined, depth = 0): { ilfo?: number; level?: number } | null {
+    if (istd === undefined || istd >= this.styleChp.length || depth > 10) return null;
+    const s = this.styleChp[istd];
+    if (s.list?.off) return null;
+    const up = s.base !== 0x0fff && s.base !== istd ? this.styleList(s.base, depth + 1) : null;
+    if (!s.list && !up) return null;
+    return { ...up, ...s.list };
+  }
+
+  /** A paragraph's properties with its style's list, when it names none of its own (nor takes numbering off). */
+  private withStyleList(p: Pap): Pap {
+    if (p.list !== undefined) return p;
+    const l = this.styleList(p.istd);
+    if (!l?.ilfo) return p;
+    return { ...p, list: true, ilfo: l.ilfo, ...(p.level === undefined && l.level !== undefined ? { level: l.level } : {}) };
   }
 
   /** The character formatting a style gives (with what the styles it is based on give). */
@@ -570,6 +595,7 @@ class DocReader {
   }
 
   private paraStyle(p: Pap): ParaStyle {
+    p = this.withStyleList(p);
     const sti = p.istd !== undefined ? this.sti[p.istd] : undefined;
     const style = sti !== undefined && sti >= 1 && sti <= 9 ? headingId(sti) : sti === 62 ? 'Title' : sti === 34 ? 'Caption' : p.outline !== undefined && p.outline < 9 ? headingId(p.outline + 1) : undefined;
     const ps: ParaStyle = {
@@ -619,18 +645,6 @@ class DocReader {
       rows = [];
       cols = [];
     };
-    /** Each paragraph end and line break in the cell being read, in order: whether it is a line break. */
-    let cellBreaks: boolean[] = [];
-    const endCell = () => {
-      let runs = rt.normalizeRuns(cell);
-      const text = rt.plainText(runs);
-      if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-      // (a paragraph after a line break is a soft line of the one before it)
-      const after = cellBreaks.slice(0, paraCount(rt.plainText(runs)) - 1);
-      row.push({ runs: runs.length ? runs : [{ text: '' }], ...(after.some(Boolean) ? { paras: [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))] } : {}) });
-      cell = [];
-      cellBreaks = [];
-    };
     /** The paragraph whose lines are being read, after a line break (0x0B): the lines after it are soft lines of it. */
     let lineOf: ParaStyle | null = null;
     const softLine = (ps: ParaStyle): ParaStyle => {
@@ -641,6 +655,28 @@ class DocReader {
     };
     /** The style of the paragraph (or line) ending here, its properties `p`. */
     const ending = (p: Pap): ParaStyle => (lineOf ? softLine(lineOf) : this.paraStyle(p));
+    // the cell being read: each of its paragraphs' styles so far (lists numbered as in the cell, which counts its own
+    // items here, Word's numbers kept where they differ), and the paragraph whose lines are being read
+    let cellParas: ParaStyle[] = [];
+    let cellLine: ParaStyle | null = null;
+    let cellCounter = new ListCounter();
+    const cellEnding = (p: Pap): ParaStyle => {
+      const was = this.counter;
+      this.counter = cellCounter;
+      try { return cellLine ? softLine(cellLine) : this.paraStyle(p); } finally { this.counter = was; }
+    };
+    const endCell = (last?: ParaStyle) => {
+      let runs = rt.normalizeRuns(cell);
+      const text = rt.plainText(runs);
+      if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
+      // (a cell's paragraphs take no named style here, as rtf.ts's cells)
+      const paras = [...cellParas, ...(last ? [last] : [])].slice(0, paraCount(rt.plainText(runs))).map(({ style: _s, ...ps }) => ps);
+      row.push({ runs: runs.length ? runs : [{ text: '' }], ...(paras.some((ps) => Object.values(ps).some((v) => v !== undefined)) ? { paras } : {}) });
+      cell = [];
+      cellParas = [];
+      cellLine = null;
+      cellCounter = new ListCounter();
+    };
     for (let cp = 0; cp < chars.length; cp++) {
       const { ch, fc } = chars[cp];
       const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
@@ -668,11 +704,11 @@ class DocReader {
           if (p.cols && p.cols.length > cols.length) cols = p.cols;
           rows.push(row);
           row = [];
-        } else endCell();
+        } else endCell(cellEnding(p));
         continue;
       }
       if (code === 0x0d && p) {
-        if (p.inTable) { cell.push({ ...look, text: '\n' }); cellBreaks.push(false); continue; }
+        if (p.inTable) { cell.push({ ...look, text: '\n' }); cellParas.push(cellEnding(p)); cellLine = null; continue; }
         flushTable();
         this.b.endPara(ending(p));
         lineOf = null;
@@ -692,14 +728,14 @@ class DocReader {
         // a line break (Shift+Enter, Word's text wrapping break): the paragraph's next line, a soft line of it
         // ([MS-DOC] 2.4.1: 0x000B is a hard line break), as the Word files' w:br reads (docx-read.ts)
         else if (code === 0x0b) {
-          if (lookup(pap, fc)?.inTable || cell.length) { cell.push({ ...look, text: '\n' }); cellBreaks.push(true); continue; }
+          if (lookup(pap, fc)?.inTable || cell.length) { cell.push({ ...look, text: '\n' }); const ps = cellEnding(lookup(pap, fc) ?? {}); cellParas.push(ps); cellLine ??= ps; continue; }
           flushTable();
           const ps = ending(lookup(pap, fc) ?? {});
           this.b.endPara(ps);
           lineOf ??= ps;
           continue;
         }
-        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = at.list && done.list ? done : null; } lineOf = null; this.b.pendingBreak = true; continue; }
+        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = this.withStyleList(at).list && done.list ? done : null; } lineOf = null; this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;
