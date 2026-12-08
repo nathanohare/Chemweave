@@ -9,6 +9,12 @@ import { Workbook } from '../src/sheet/workbook';
 import { newDataTableId } from '../src/sheet/what-if';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { writePivot } from '../src/sheet/pivot-sheet';
+import { chartFromRange } from '../src/sheet/chart';
+import { newDashboard } from '../src/sheet/dashboard';
+import { newCondFormat } from '../src/sheet/conditional';
+import { newValidation } from '../src/sheet/validation';
+import type { Query } from '../src/sheet/query';
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 
 const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 
@@ -55,5 +61,61 @@ describe('ids repeated in a saved file', () => {
     // (the first keeps the saved id)
     expect(back.sheets[1].dataTables[0].id).toBe(wb.sheets[1].dataTables[0].id);
     expect(back.sheets[1].pivots[0].id).toBe(wb.sheets[1].pivots[0].id);
+  });
+});
+
+describe('other ids repeated in a saved file (batch #809 review)', () => {
+  const filled = (names: string[]) => {
+    const wb = new Workbook(names);
+    wb.edit('data', () => { for (const s of wb.sheets) for (let r = 0; r < 4; r++) { s.setInput(r, 0, String(r + 1)); s.setInput(r, 1, String((r + 1) * 2)); } });
+    return wb;
+  };
+
+  it('charts on two sheets with one id each get an id of their own, whether or not their data changed', async () => {
+    const wb = filled(['One', 'Two', 'Three']);
+    wb.edit('charts', () => wb.sheets.forEach((s) => { const c = chartFromRange(s, { r1: 0, c1: 0, r2: 3, c2: 1 }, 'scatter'); c.id = 7; s.setCharts([c]); }));
+    // (the third sheet's chart charts other cells in Excel's copy now: our copy is matched by name only)
+    const f = unzipSync(await writeXlsx(wb, pictures));
+    const third = Object.keys(f).filter((n) => /^xl\/charts\/chart\d+\.xml$/.test(n)).sort()[2];
+    const was = strFromU8(f[third]);
+    expect(was).toMatch(/\$B\$1:\$B\$4/);
+    f[third] = strToU8(was.replace(/\$B\$1:\$B\$4/g, '$B$1:$B$3'));
+    const { book: back } = await readXlsx(zipSync(f));
+    const ids = back.sheets.map((s) => s.charts[0]?.id);
+    expect(ids.every((x) => typeof x === 'number')).toBe(true);
+    expect(new Set(ids).size).toBe(3);
+    expect(ids[0]).toBe(7);
+  });
+
+  it('queries with one id get an id each', async () => {
+    const wb = filled(['Data']);
+    const q = (name: string): Query => ({ id: 3, name, source: { kind: 'text', file: `${name}.csv`, delimiter: 'auto' }, steps: [], table: null });
+    wb.edit('q', () => wb.setQueries([q('First'), q('Second')]));
+    const { book: back } = await readXlsx(await writeXlsx(wb, pictures));
+    expect(back.queries.map((x) => x.name)).toEqual(['First', 'Second']);
+    expect(back.queries[0].id).toBe(3);
+    expect(new Set(back.queries.map((x) => x.id)).size).toBe(2);
+  });
+
+  it('dashboards\' tiles with one id get an id each', async () => {
+    const wb = filled(['Data']);
+    wb.edit('d', () => {
+      for (const name of ['Dash 1', 'Dash 2']) wb.addSheet(name).setDashboard({ ...newDashboard(), tiles: [{ id: 5, kind: 'text', text: name, x: 0, y: 0, w: 4, h: 2 }] });
+    });
+    const { book: back } = await readXlsx(await writeXlsx(wb, pictures));
+    const tiles = back.sheets.flatMap((s) => s.dashboard?.tiles ?? []);
+    expect(tiles.map((t) => (t.kind === 'text' ? t.text : ''))).toEqual(['Dash 1', 'Dash 2']);
+    expect(new Set(tiles.map((t) => t.id)).size).toBe(2);
+  });
+
+  it('conditional formats and validations with one id on two sheets get an id each', async () => {
+    const wb = filled(['One', 'Two']);
+    wb.edit('rules', () => wb.sheets.forEach((s) => {
+      s.setCondFormats([{ ...newCondFormat([{ r1: 0, c1: 0, r2: 3, c2: 0 }], { kind: 'bar', color: '#638ec6' }), id: 9 }]);
+      s.setValidations([{ ...newValidation([{ r1: 0, c1: 1, r2: 3, c2: 1 }], { kind: 'whole', op: 'greaterThan', value1: '0' }), id: 9 }]);
+    }));
+    const { book: back } = await readXlsx(await writeXlsx(wb, pictures));
+    expect(new Set(back.sheets.map((s) => s.condFormats[0].id)).size).toBe(2);
+    expect(new Set(back.sheets.map((s) => s.validations[0].id)).size).toBe(2);
   });
 });

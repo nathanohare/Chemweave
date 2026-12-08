@@ -46,7 +46,7 @@ import { applyTint } from '../colours';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
 import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
-import { Dashboard, seenTileId } from '../sheet/dashboard';
+import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
 import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
@@ -67,7 +67,7 @@ import { themeOf } from '../sheet/themes';
 import type { CustomView } from '../sheet/views';
 import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
-import { type Query, seenQueryId } from '../sheet/query';
+import { type Query, seenQueryId, newQueryId } from '../sheet/query';
 import { keepFileValues, fileValues, keptBlockCells, freeBlock, type FileValue } from './xlsx-cached';
 import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds, pruneRichValues } from './xlsx-rich';
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
@@ -2097,6 +2097,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   // with an id already taken, on another sheet say, keeps what our copy says of it with a new id)
   const ourPivotIds = new Set<number>(), ourDataTableIds = new Set<number>();
   const foreignCharts: Chart[] = [];
+  // (the same for charts, and for dashboards' tiles: a second with an id already taken gets a new one)
+  const ourChartIds = new Set<number>(), ourTileIds = new Set<number>();
+  const foreignTiles: Tile[] = [];
   /** Cells added or changed in Excel on dashboards' stand-ins, by dashboard. */
   const excelCells: { after: Sheet; cells: [number, Cell][]; changed: number }[] = [];
   const sheetDocs: { name: string; ws: Element | null; sheetId?: number }[] = [];
@@ -2581,16 +2584,21 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const withFile = (c: Chart): Chart => (tree ? { ...c, file: { print: keptChartPrint(c), path: target!, ...tree } } : c);
           // (where it is and its size as the file has them: moved or resized in Excel)
           for (const l of got.lost ?? []) notKept.add(l);
+          // (our copy's id, once in the workbook)
+          const dupId = !!mine && ourChartIds.has(mine.id);
+          if (mine) ourChartIds.add(mine.id);
           if (mine && sameChartData(mine, got.chart, excelFitKind)) {
             seenChartId(mine.id);
             const { alt: _was, placement: _had, ...kept } = mine;
-            charts.push(withFile({ ...withExcelEdits(kept, got.chart), at, w: got.chart.w, h: got.chart.h, ...placement, ...alt }));
+            const chart = withFile({ ...withExcelEdits(kept, got.chart), at, w: got.chart.w, h: got.chart.h, ...placement, ...alt });
+            charts.push(chart);
+            if (dupId) foreignCharts.push(chart);
             continue;
           }
           if (got.partial) notKept.add('parts of combined charts');
           const made = withFile({ ...got.chart, ...alt, ...placement });
           charts.push(made);
-          if (!mine) foreignCharts.push(made);
+          if (!mine || dupId) foreignCharts.push(made);
         }
         if (charts.length) s.setCharts(charts);
       }
@@ -2613,7 +2621,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         }
         if (s.lastRow >= 0) s.clear({ r1: 0, c1: 0, r2: Math.max(0, s.lastRow), c2: Math.max(0, s.lastCol) }, 'all');
         s.setCharts([]);
-        for (const t of ms.dashboard.tiles) { seenTileId(t.id); if (t.kind === 'chart') seenTileId(t.chart.id); }
+        for (const t of ms.dashboard.tiles) {
+          seenTileId(t.id);
+          if (t.kind === 'chart') seenTileId(t.chart.id);
+          if (ourTileIds.has(t.id)) foreignTiles.push(t); else ourTileIds.add(t.id);
+        }
         s.setDashboard(ms.dashboard);
       }
       // notes and comments, and data validation
@@ -2731,6 +2743,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     if (Array.isArray(model?.queries)) {
       const qs = model.queries.filter((q) => q && typeof q.id === 'number' && typeof q.name === 'string' && q.source && Array.isArray(q.steps));
       for (const q of qs) seenQueryId(q.id);
+      // (each id once: a second query with an id already taken gets a new one)
+      const queryIds = new Set<number>();
+      for (let i = 0; i < qs.length; i++) { if (queryIds.has(qs[i].id)) qs[i] = { ...qs[i], id: newQueryId() }; queryIds.add(qs[i].id); }
       // (a query whose table is no longer in the file loads nowhere: a connection only, not a new sheet on its next edit)
       const have = new Set(book.sheets.flatMap((sh) => sh.tables.map((t) => t.name.toLowerCase())));
       for (let i = 0; i < qs.length; i++) if (qs[i].table && !have.has(qs[i].table!.toLowerCase())) qs[i] = { ...qs[i], table: null };
@@ -2759,6 +2774,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   for (const p of foreignPivots) p.id = newPivotId();
   for (const t of foreignDataTables) t.id = newDataTableId();
   for (const c of foreignCharts) c.id = newChartId();
+  for (const t of foreignTiles) t.id = newTileId();
   // the sheet the file had active (found before sheets are put in below, which would shift it)
   const activeSheet = book.sheets[Math.min(Math.max(0, activeTab), book.sheets.length - 1)];
   // cells added or changed in Excel on a dashboard's stand-in: the sheet as Excel saved it, on a
