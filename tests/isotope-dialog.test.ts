@@ -145,7 +145,7 @@ describe('a typed compound', () => {
     await insert(r.mode, 'C2H6O');
     const s = r.wb.sheets[0];
     expect(s.cell(0, 3)?.input).toBe('C2H6O');
-    expect(s.cell(4, 3)?.input).toBe('=ISOMZ(D1,D2,0)');
+    expect(s.cell(4, 3)?.input).toBe('=ISOMZ($D$1,$D$2,0)');
     // [C2H7O]+: 2 x 12 + 7 x 1.007825 + 15.994915 - 0.000549 (electron) = 47.0491 (AME2020 atomic masses)
     expect(s.value(4, 3)).toBeCloseTo(47.0491, 3);
     r.wb.edit('Type', () => s.setInput(0, 3, 'C2H6'));

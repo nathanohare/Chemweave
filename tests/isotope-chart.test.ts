@@ -41,7 +41,7 @@ describe('the isotope pattern table', () => {
     expect([0, 1, 2, 3, 4, 5, 6].map((c) => s.value(3, 1 + c))).toEqual(['Peak', 'Calc. m/z', 'Calc. (%)', 'Found m/z', 'Found (%)', 'Error (ppm)', 'Calc. (drawn down)']);
     expect(s.value(4, 1)).toBe('M');
     expect(s.value(6, 1)).toBe('M+2');
-    expect(s.cell(4, 2)?.input).toBe('=ISOMZ("C9H8O4",C2,0)');
+    expect(s.cell(4, 2)?.input).toBe('=ISOMZ("C9H8O4",$C$2,0)');
     expect(s.value(4, 2) as number).toBeCloseTo(181.0495, 4);
     expect(s.value(4, 3) as number).toBeCloseTo(100, 6);
     expect(s.value(4, 7) as number).toBeCloseTo(-100, 6);
@@ -66,19 +66,24 @@ describe('the isotope pattern table', () => {
   });
 });
 
-describe('a copied isotope pattern table', () => {
-  it('reads its own Compound and Ion cells, as a copied block of Excel formulas with relative references does', () => {
-    const wb = new Workbook();
-    const s = wb.sheet;
-    const t = isotopeTable({ sheet: s.name, at: { row: 0, col: 1 }, source: '', compound: 'C2H6O', ion: '[M+H]+', peaks: [0, 1], found: false, chart: 'none' });
-    wb.edit('table', () => { for (const x of t.cells) if (x.input) s.setInput(x.row, x.col, x.input); });
-    expect(s.cell(4, 2)?.input).toBe('=ISOMZ(C1,C2,0)');
-    wb.edit('paste', () => s.paste({ row: 10, col: 1 }, s.copy({ r1: 0, c1: 1, r2: t.rows - 1, c2: t.cols })));
-    wb.edit('Type', () => s.setInput(10, 2, 'C2H6'));
-    // [C2H7O]+: 2 x 12 + 7 x 1.007825 + 15.994915 - 0.000549 (electron) = 47.0491; [C2H7]+:
-    // 24 + 7.054775 - 0.000549 = 31.0542 (AME2020 atomic masses, Wang et al., Chin. Phys. C 2021, 45, 030003)
-    expect(s.value(14, 2)).toBeCloseTo(31.0542, 3);
-    expect(s.value(4, 2)).toBeCloseTo(47.0491, 3);
+describe('the isotope pattern table, sorted or filled', () => {
+  // The table's formulas read its Compound and Ion cells by absolute references ($C$2), as Excel's
+  // absolute references stay fixed when rows are sorted or filled down (Microsoft Support, "Switch
+  // between relative, absolute, and mixed references"); a relative C2 would move with the row.
+  it('keeps each peak reading the Ion cell when the peak rows are sorted', () => {
+    const { wb, s } = aspirin('mirror');
+    const before = [4, 5, 6].map((r) => s.value(r, 2) as number);
+    wb.edit('Sort', () => s.sort({ r1: 4, c1: 1, r2: 6, c2: 7 }, [{ col: 2, descending: true }]));
+    const after = [4, 5, 6].map((r) => s.value(r, 2));
+    expect(after.every((v) => typeof v === 'number')).toBe(true);
+    expect((after as number[]).sort()).toEqual([...before].sort());
+    expect([4, 5, 6].every((r) => /\$C\$2/.test(s.cell(r, 2)?.input ?? ''))).toBe(true);
+  });
+
+  it('keeps a filled-down peak reading the Ion cell', () => {
+    const { wb, s } = aspirin('mirror');
+    wb.edit('Fill', () => s.paste({ row: 7, col: 2 }, s.copy({ r1: 6, c1: 2, r2: 6, c2: 2 })));
+    expect(s.cell(7, 2)?.input).toBe('=ISOMZ("C9H8O4",$C$2,2)');
   });
 });
 
@@ -128,7 +133,7 @@ describe('the isotope pattern chart', () => {
     // our own copy comes back as it was
     const back = (await readXlsx(bytes)).book.sheet;
     expect(back.charts[0].series[0]).toMatchObject({ sticks: true, labelX: true, labelFmt: '0.0000' });
-    expect(back.cell(4, 2)?.input).toBe('=ISOMZ("C9H8O4",C2,0)');
+    expect(back.cell(4, 2)?.input).toBe('=ISOMZ("C9H8O4",$C$2,0)');
     // Excel's chart read on its own gives the same sticks
     delete f['customXml/item1.xml'];
     const fromExcel = (await readXlsx(zipSync(f))).book.sheet.charts[0];
