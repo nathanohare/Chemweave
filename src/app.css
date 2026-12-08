@@ -7230,6 +7230,8 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel { --combo-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1h6L4 4.5z' fill='%23363d4b'/%3E%3C/svg%3E"); }
 :root[data-gray] dialog { --combo-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1h6L4 4.5z' fill='%234f5768'/%3E%3C/svg%3E"); }
 input.combo, .ribbon input.rb-text.combo { padding-right: 18px; background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
+/* the Style panel's Label font box: its own padding rule would otherwise cover the arrow */
+.style-row input.style-font.combo { padding-right: 18px; }
 input.combo:hover:not(:disabled) { border-color: var(--accent); }
 /* (a number box with a list, such as Line spacing: the list's arrow stands in for the spin buttons, which sat on it; the arrow keys still step) */
 input.combo[type='number'] { -moz-appearance: textfield; appearance: textfield; }
