@@ -1393,6 +1393,22 @@ export class SmartPane {
         h.put(h.slotCard(k, outStep, false, run.slots.length > 1));
       });
     });
+    // steps between two species already on a route (a route that converges): a row each, so their text can be typed too
+    for (const k of tree.extra) {
+      const l = read.links[k];
+      if (!l) continue;
+      const li = document.createElement('li');
+      li.className = 'sp-loop';
+      const name = document.createElement('span');
+      name.className = 'sp-loop-name';
+      name.textContent = 'Converging Step';
+      const tag = document.createElement('span');
+      tag.className = 'sp-loop-how';
+      tag.textContent = l.arrow.equilibrium ? `${l.from + 1} ⇌ ${l.to + 1}` : `${l.from + 1} → ${l.to + 1}`;
+      tag.title = l.arrow.equilibrium ? `Species ${l.from + 1} in equilibrium with species ${l.to + 1}` : `From species ${l.from + 1} to species ${l.to + 1}`;
+      li.append(name, tag);
+      h.put(li, h.stepOnlyRow(k, false));
+    }
   }
 
   /** The key of the Text Pane row last typed in, when that row is still one of the rows shown (else ''). */

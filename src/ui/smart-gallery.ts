@@ -655,8 +655,10 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
     const left = (o.work.left + o.work.right - w) / 2;
     const top = a ? Math.max(8, a.bottom + 4) : o.work.top + 16;
     el.style.left = `${Math.round(Math.max(8, Math.min(innerWidth - w - 8, left)))}px`;
-    el.style.top = `${Math.round(Math.max(8, Math.min(innerHeight - Math.min(h, innerHeight - 16) - 8, top)))}px`;
-    el.style.maxHeight = `${Math.round(innerHeight - Math.max(8, top) - 8)}px`;
+    // (moved up to fit when opened near the bottom of the window: its height is what room is left under where it ends up)
+    const at = Math.max(8, Math.min(innerHeight - Math.min(h, innerHeight - 16) - 8, top));
+    el.style.top = `${Math.round(at)}px`;
+    el.style.maxHeight = `${Math.round(innerHeight - at - 8)}px`;
 
     // Render preset thumbnails asynchronously one at a time so the Studio opens immediately
     const show = (host: HTMLElement, url: string) => {

@@ -5,8 +5,8 @@
 // converted to points (1 cm = 28.35 pt). Where a guideline leaves a value out, it is scaled
 // from ACS 1996 in proportion to the bond length, and the note says so.
 
-import { Doc, type Contents } from './model';
-import { ACS_1996, clampSchemeDistance, DocStyle, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
+import { Doc, type Atom, type Bond, type Contents } from './model';
+import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 
 export interface StylePreset {
@@ -114,6 +114,8 @@ export function cleanScheme(raw: unknown): StyleScheme | undefined {
   const out: StyleScheme = {};
   for (const k of SCHEME_DISTANCES) { const raw = r[k]; const v = typeof raw === 'number' && raw >= 0 ? clampSchemeDistance(k, raw) : undefined; if (v !== undefined) out[k] = v; }
   for (const k of ['textAlign', 'textAlignBelow', 'textAlignResults'] as const) { const v = r[k]; if (v === 'left' || v === 'center' || v === 'right') out[k] = v; }
+  // ("Same as above" or "Same as below" chosen over an alignment Settings sets)
+  for (const k of ['textAlignBelow', 'textAlignResults'] as const) if (r[k] === null) out[k] = null;
   if (typeof r.listLeft === 'boolean') out.listLeft = r.listLeft;
   if (typeof r.fit === 'boolean') out.fit = r.fit;
   return Object.keys(out).length ? out : undefined;
@@ -216,8 +218,25 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
   } else {
     // keep today's look: sizes that came from the old style become each item's own
     const kLabel = old.labelSize / next.labelSize, kLine = old.lineWidth / next.lineWidth;
-    for (const a of [...doc.atoms.values()]) if (Math.abs(kLabel - 1) > 1e-6) doc.updateAtom(a.id, { s: (a.s ?? 1) * kLabel });
-    for (const b of [...doc.bonds.values()]) if (Math.abs(kLine - 1) > 1e-6) doc.updateBond(b.id, { s: (b.s ?? 1) * kLine });
+    const differs = (x: number, y: number) => Math.abs(x - y) > 1e-6 * Math.max(1, Math.abs(x));
+    const oldFont = old.labelFont || 'Arial', newFont = next.labelFont || 'Arial';
+    for (const a of [...doc.atoms.values()]) {
+      const s = Math.abs(kLabel - 1) > 1e-6 ? (a.s ?? 1) * kLabel : a.s;
+      const patch: Partial<Atom> = s !== a.s ? { s } : {};
+      // the label's font and its gap to the bonds, where they came from the old style and the new one's differ
+      if (!a.font?.trim() && oldFont.trim().toLowerCase() !== newFont.trim().toLowerCase()) patch.font = oldFont;
+      if (a.marginWidth === undefined && differs(old.marginWidth * (a.s ?? 1), next.marginWidth * (s ?? 1))) patch.marginWidth = old.marginWidth * (a.s ?? 1);
+      if (Object.keys(patch).length) doc.updateAtom(a.id, patch);
+    }
+    for (const b of [...doc.bonds.values()]) {
+      const s = Math.abs(kLine - 1) > 1e-6 ? (b.s ?? 1) * kLine : b.s;
+      const patch: Partial<Bond> = s !== b.s ? { s } : {};
+      // a wedge's width, the hashes' spacing, the gap at a label and the length the double bond's spacing goes by,
+      // where they came from the old style and the line width's scale doesn't keep them
+      const was = bondWidths(old, b), now = bondWidths(next, { ...b, s });
+      for (const k of ['boldWidth', 'hashSpacing', 'marginWidth', 'bondLength'] as const) if (b[k] === undefined && differs(was[k], now[k])) patch[k] = was[k];
+      if (Object.keys(patch).length) doc.updateBond(b.id, patch);
+    }
     for (const c of [...doc.captions.values()]) {
       if (c.ph) continue;
       if (!c.runs.some((r) => r.size === undefined || r.font === undefined)) continue;

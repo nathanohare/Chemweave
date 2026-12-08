@@ -82,10 +82,10 @@ export interface StyleScheme {
   /** Between the arrow and the text below it (absent: as above). */
   textGapBelow?: number;
   textAlign?: 'left' | 'center' | 'right';
-  /** How the lines of text below the arrow line up (absent: as above). */
-  textAlignBelow?: 'left' | 'center' | 'right';
-  /** How the Results line under the text below lines up (absent: as below), and its gap to that text. */
-  textAlignResults?: 'left' | 'center' | 'right';
+  /** How the lines of text below the arrow line up (absent: as Settings has it; null: as above, whatever Settings has). */
+  textAlignBelow?: 'left' | 'center' | 'right' | null;
+  /** How the Results line under the text below lines up (absent: as Settings has it; null: as below, whatever Settings has), and its gap to that text. */
+  textAlignResults?: 'left' | 'center' | 'right' | null;
   resultsGap?: number;
   /** The least distance between the arrow and the Results line (absent: one line of the text below). */
   resultsMin?: number;

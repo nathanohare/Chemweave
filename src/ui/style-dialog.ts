@@ -63,6 +63,26 @@ const RATIO_LIMITS = [0.2, 3] as const;
 const within = ([lo, hi]: readonly [number, number], v: number) => Math.min(hi, Math.max(lo, v));
 const fmtFont = (v: number) => String(+v.toFixed(1));
 
+/** A style scaled with its bond length, every number brought into its box's range (so what the boxes show is what Apply keeps). */
+function withinFields(st: DocStyle): DocStyle {
+  const out: DocStyle = { ...st };
+  for (const k of Object.keys(LIMITS) as NumKey[]) out[k] = within(LIMITS[k], out[k]);
+  for (const k of Object.keys(ARROW_LIMITS) as (keyof typeof ARROW_LIMITS)[]) if (out[k] !== undefined) out[k] = within(ARROW_LIMITS[k], out[k]!);
+  if (out.arrowTextSize !== undefined) out.arrowTextSize = within(LIMITS.captionSize, out.arrowTextSize);
+  if (out.resultsTextSize !== undefined) out.resultsTextSize = within(LIMITS.captionSize, out.resultsTextSize);
+  if (out.scheme) {
+    const sc: StyleScheme = { ...out.scheme };
+    for (const k of Object.keys(SCHEME_LIMITS) as SchemeDistance[]) if (sc[k] !== undefined) sc[k] = clampSchemeDistance(k, sc[k]);
+    out.scheme = sc;
+  }
+  const look = (l: TiedLook | undefined): TiedLook | undefined => l && {
+    ...l, ...(l.size !== undefined ? { size: within(LIMITS.captionSize, l.size) } : {}), ...(l.gap !== undefined ? { gap: Math.min(100, Math.max(0, l.gap)) } : {}),
+  };
+  if (out.idLook) out.idLook = look(out.idLook);
+  if (out.tiedLook) out.tiedLook = look(out.tiedLook);
+  return out;
+}
+
 const NUMS: [NumKey, string, string, number][] = [
   ['bondLength', 'Bond length', 'pt', 0.2],
   ['lineWidth', 'Line width', 'pt', 0.05],
@@ -474,8 +494,9 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       const sc = st.scheme ?? {};
       if (Object.keys(sc).length > 0 || st.resultsTextFont !== undefined || st.resultsTextSize !== undefined) schemeDetails.open = true;
       align.value = sc.textAlign ?? schemePrefs.textAlign;
-      alignBelow.value = sc.textAlignBelow ?? schemePrefs.textAlignBelow ?? '';
-      alignResults.value = sc.textAlignResults ?? schemePrefs.textAlignResults ?? '';
+      // (null: "Same as above" or "Same as below" chosen over the alignment Settings sets)
+      alignBelow.value = sc.textAlignBelow === null ? '' : sc.textAlignBelow ?? schemePrefs.textAlignBelow ?? '';
+      alignResults.value = sc.textAlignResults === null ? '' : sc.textAlignResults ?? schemePrefs.textAlignResults ?? '';
       resultsGap.value = pt(sc.resultsGap);
       resultsMin.value = pt(sc.resultsMin);
       listLeft.checked = sc.listLeft ?? schemePrefs.listLeft ?? true;
@@ -540,9 +561,9 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       }
       if (align.value !== schemePrefs.textAlign && (align.value === 'left' || align.value === 'center' || align.value === 'right')) sc.textAlign = align.value;
       const below = alignBelow.value;
-      if (below !== (schemePrefs.textAlignBelow ?? '') && (below === 'left' || below === 'center' || below === 'right')) sc.textAlignBelow = below;
+      if (below !== (schemePrefs.textAlignBelow ?? '')) { if (below === 'left' || below === 'center' || below === 'right') sc.textAlignBelow = below; else if (below === '') sc.textAlignBelow = null; }
       const res = alignResults.value;
-      if (res !== (schemePrefs.textAlignResults ?? '') && (res === 'left' || res === 'center' || res === 'right')) sc.textAlignResults = res;
+      if (res !== (schemePrefs.textAlignResults ?? '')) { if (res === 'left' || res === 'center' || res === 'right') sc.textAlignResults = res; else if (res === '') sc.textAlignResults = null; }
       if (listLeft.checked !== (schemePrefs.listLeft ?? true)) sc.listLeft = listLeft.checked;
       if (fit.checked !== schemePrefs.fit) sc.fit = fit.checked;
       if (Object.keys(sc).length) st.scheme = sc; else delete st.scheme;
@@ -595,8 +616,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     bondIn.addEventListener('change', () => {
       const v = parseFloat(bondIn.value);
       if (keepWhole.checked && Number.isFinite(v) && v > 0 && lastBond > 0 && Math.abs(v - lastBond) > 1e-9) {
-        const scaled = scaleStyle(read(), v / lastBond);
-        scaled.bondLength = v;
+        const scaled = withinFields(scaleStyle(read(), v / lastBond));
+        scaled.bondLength = within(LIMITS.bondLength, v);
         const keepName = name.value;
         fill(scaled);
         name.value = keepName;
