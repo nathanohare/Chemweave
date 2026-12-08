@@ -1715,26 +1715,54 @@ export class Renderer {
       return;
     }
     // One line of a centered wedged or hashed double or aromatic bond (a perspective ring's bond), from
-    // a (at a1) to c, drawn as the single bond would be: a wedge narrow at a1, hashes widening
-    // toward a2, or even hashes. False when the bond is neither.
+    // a (at a1) to c, drawn as the single bond would be: a wedge (filled or hollow) narrow at a1,
+    // hashes widening toward a2, or even hashes; in pieces where a bond crosses in front, and the hashes a hash
+    // spacing short at an atom with other bonds and no label, as a single bond's are. False when
+    // the bond is neither (or its hash spacing is no length: two plain lines then).
     const centredStereoLine = (a: Vec, c: Vec): boolean => {
       const dv = sub(c, a), lv = len(dv);
-      if (lv < 1e-6 || (b.display !== 'wedge' && b.display !== 'hashWedge' && b.display !== 'hash')) return false;
+      if (lv < 1e-6 || (b.display !== 'wedge' && b.display !== 'hashWedge' && b.display !== 'hash' && b.display !== 'hollowWedge')) return false;
       const lw = st.lineWidth, wide = wedgeWidth(st) / 2;
-      if (b.display === 'wedge') {
-        fills.moveTo(a.x + nrm.x * lw / 2, a.y + nrm.y * lw / 2);
-        fills.lineTo(c.x + nrm.x * wide, c.y + nrm.y * wide);
-        fills.lineTo(c.x - nrm.x * wide, c.y - nrm.y * wide);
-        fills.lineTo(a.x - nrm.x * lw / 2, a.y - nrm.y * lw / 2);
-        fills.closePath();
+      if (b.display === 'hollowWedge') {
+        // (its outline, as the single bond's is stroked)
+        thin.moveTo(a.x + nrm.x * lw / 2, a.y + nrm.y * lw / 2);
+        thin.lineTo(c.x + nrm.x * wide, c.y + nrm.y * wide);
+        thin.lineTo(c.x - nrm.x * wide, c.y - nrm.y * wide);
+        thin.lineTo(a.x - nrm.x * lw / 2, a.y - nrm.y * lw / 2);
+        thin.closePath();
         return true;
       }
-      const run = Math.max(0, lv - lw);
+      if (b.display === 'wedge') {
+        // (the stretches of the line clear of the bonds crossing in front of it, as line() cuts them)
+        const fa = along(a), fc = along(c);
+        const spans: [number, number][] = [];
+        let from = 0;
+        if (Math.abs(fc - fa) > 1e-9) {
+          for (const [g0, g1] of gaps.map(([x, y]) => [(x - fa) / (fc - fa), (y - fa) / (fc - fa)].sort((u, v) => u - v)).sort((u, v) => u[0] - v[0])) {
+            if (g1 <= from || g0 >= 1) continue;
+            if (g0 > from) spans.push([from, g0]);
+            from = Math.max(from, g1);
+          }
+        }
+        if (from < 1) spans.push([from, 1]);
+        const at = (t: number, side: number) => add(add(a, mul(dv, t)), mul(nrm, side * (lw / 2 + (wide - lw / 2) * t)));
+        for (const [t0, t1] of spans) {
+          if (t1 - t0 < 1e-3) continue;
+          const u = at(t0, 1), v = at(t1, 1), w2 = at(t1, -1), x = at(t0, -1);
+          fills.moveTo(u.x, u.y); fills.lineTo(v.x, v.y); fills.lineTo(w2.x, w2.y); fills.lineTo(x.x, x.y); fills.closePath();
+        }
+        return true;
+      }
+      if (!(st.hashSpacing > 0)) return false;
+      const short = (at: Atom, end: Vec) => doc.degree(at.id) > 1 && len(sub(end, at)) < 1e-6 ? st.hashSpacing : 0;
+      const h0 = Math.min(short(p, s), lv / 3), h1 = Math.min(short(q, e), lv / 3);
+      const run = Math.max(0, lv - h0 - h1 - lw);
       const n = Math.min(MAX_HASHES, Math.max(2, Math.floor(run / st.hashSpacing) + 1));
       for (let i = 0; i < n; i++) {
-        const t = (lw / 2 + (run * i) / (n - 1)) / lv;
+        const t = (h0 + lw / 2 + (run * i) / (n - 1)) / lv;
         const m = add(a, mul(dv, t));
         const hw = b.display === 'hash' ? st.boldWidth / 2 : lw / 2 + (wide - lw / 2) * t;
+        // (a hash across the line: line() leaves it out where a bond crosses in front)
         line(thin, add(m, mul(nrm, hw)), sub(m, mul(nrm, hw)));
       }
       return true;

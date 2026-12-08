@@ -7,6 +7,8 @@ import { Doc, type StereoInfo } from '../src/model';
 import { extractDrawing } from '../src/io/extract-drawing';
 import { snapshotOf, embedDrawingOf } from '../src/io/picture-embed';
 import { withoutHidden } from '../src/live/visible';
+import { Renderer } from '../src/render/renderer';
+import { VecPath } from '../src/render/vector';
 
 describe('13C NMR of carbons labeled with a mass number other than 13', () => {
   // Natural carbon is about 1.1% 13C (IUPAC, Isotopic compositions of the elements 2013, Pure Appl.
@@ -108,5 +110,43 @@ describe('copies of a drawing keep its stereo labels, as they were when copied',
     d.bulk(() => { d.addAtom(0, 0, 6); });
     expect(extractDrawing(d, null).stereo).toBeNull();
     expect(snapshotOf(d).stereo).toBeNull();
+  });
+});
+
+describe('centered wedged or hashed double bonds, drawn as the single bond is', () => {
+  const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+  // A centered double bond C1=C2 30 pt long, with `more` extra bonds on C1 (a ring atom, say).
+  const paths = (display: string, opts: { more?: number; hashSpacing?: number } = {}) => {
+    const d = new Doc();
+    let id = 0;
+    d.edit('build', () => {
+      const a = d.addAtom(0, 0, 6).id, b = d.addAtom(30, 0, 6).id;
+      id = d.addBond(a, b, 2, display as never, { dpos: 'center', ...(opts.hashSpacing !== undefined ? { hashSpacing: opts.hashSpacing } : {}) }).id;
+      for (let k = 0; k < (opts.more ?? 0); k++) d.addBond(a, d.addAtom(-15, 26 * (k ? -1 : 1), 6).id, 1);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    r.makePath = () => new VecPath() as unknown as Path2D;
+    const bb = { thin: new VecPath(), bold: new VecPath(), dashed: new VecPath(), fills: new VecPath(), tips: new VecPath() };
+    const bond = d.bonds.get(id)!;
+    (r as unknown as { bondPaths: (...a: unknown[]) => void }).bondPaths(d, bond, d.atoms.get(bond.a1), d.atoms.get(bond.a2), bb);
+    const segs = bb.thin.segs as { k: string; x: number; y: number }[];
+    const moves = segs.filter((x) => x.k === 'M');
+    // (the hashes: strokes straight across the bond, which runs along x)
+    const hashes = segs.flatMap((m, i) => (m.k === 'M' && segs[i + 1]?.k === 'L' && Math.abs(segs[i + 1].x - m.x) < 1e-6 ? [m.x] : []));
+    return { thin: segs.length, moves: moves.length, firstX: Math.min(...hashes) };
+  };
+  it('a hash spacing that is no length draws the two lines, not nothing or a hash per point', () => {
+    for (const hs of [0, NaN]) {
+      expect(paths('hash', { hashSpacing: hs }).moves).toBe(2);
+      expect(paths('hashWedge', { hashSpacing: hs }).moves).toBe(2);
+    }
+  });
+  it('the hashes stop a hash spacing short at an atom with other bonds, as a single hashed bond\'s do', () => {
+    // (ChemDraw 25's hashed bond, as the single-bond path of the renderer draws it)
+    const free = paths('hash'), joined = paths('hash', { more: 2 });
+    expect(joined.firstX).toBeGreaterThan(free.firstX + 1);
+  });
+  it('(sibling) a centered hollow wedged double bond keeps its outline', () => {
+    expect(paths('hollowWedge').thin).toBeGreaterThan(paths('solid').thin + 2);
   });
 });
