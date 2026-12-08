@@ -52,19 +52,37 @@ export function registerBundledFonts(changed: () => void): void {
   document.fonts.addEventListener('loadingdone', () => changed());
 }
 
-const embeddedFaces = new Set<string>();
+/** Faces loaded so far, by alias|bold|italic: a hash of each one's bytes. */
+const embeddedFaces = new Map<string, string>();
+
+/** A short hash of a font's bytes (FNV-1a and the length), to tell two documents' subsets apart. */
+function bytesHash(data: Uint8Array): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < data.length; i++) h = Math.imul(h ^ data[i], 0x01000193);
+  return `${(h >>> 0).toString(16)}:${data.length}`;
+}
 
 /**
  * A font embedded in a Word document, for showing it on a computer without that font: loaded
  * under a name of its own ("Calibri (embedded)"), which comes after the font itself, so an
  * installed copy is still used first. Fonts that forbid it never get here (embeddable()).
+ * Word embeds only the letters a document uses, so another document's copy of the same font
+ * (another subset) is loaded under a name of its own ("Calibri (embedded 2)") rather than
+ * skipped: every copy is in the font list, and each letter comes from a copy that has it (#741).
  */
 export function registerEmbeddedFont(family: string, bold: boolean, italic: boolean, data: Uint8Array): void {
   if (typeof FontFace === 'undefined' || typeof document === 'undefined') return;
-  const alias = `${family.trim()} (embedded)`;
-  const k = `${alias}|${bold}|${italic}`;
-  if (embeddedFaces.has(k)) return;
-  embeddedFaces.add(k);
+  const base = `${family.trim()} (embedded)`;
+  const hash = bytesHash(data);
+  // the first name whose face of this weight and style is free or already these very bytes
+  let alias = base;
+  for (let n = 2; ; n++) {
+    const had = embeddedFaces.get(`${alias}|${bold}|${italic}`);
+    if (had === hash) return;
+    if (had === undefined) break;
+    alias = `${family.trim()} (embedded ${n})`;
+  }
+  embeddedFaces.set(`${alias}|${bold}|${italic}`, hash);
   try {
     const face = new FontFace(alias, data.slice().buffer, { weight: bold ? '700' : '400', style: italic ? 'italic' : 'normal' });
     document.fonts.add(face);

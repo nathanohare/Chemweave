@@ -12,7 +12,7 @@
 // - a style based on a heading but set to body text (TOC Heading) isn't in the contents, and the
 //   contents show the headings' numbers, in the file's own TOC 1 style.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'fs';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { woffToSfnt, obfuscate } from '../src/io/font-embed';
@@ -24,11 +24,11 @@ import { emfToSvg } from '../src/render/emf-read';
 import { emfPlusPixels } from '../src/render/emf-plus';
 import { listInfo } from '../src/text/paragraphs';
 import { tocEntries, tocLevelStyle, tocLines } from '../src/document/toc';
-import { pdfStandIn } from '../src/fonts';
+import { pdfStandIn, registerEmbeddedFont } from '../src/fonts';
 import { newDocument, numberStyle, paraFromStyle, styleOf, type DocText } from '../src/document/document';
 import { DocLayouter } from '../src/document/doc-layout';
 import { DESCENT, FONT_STACK, layoutText, withStack, SQUEEZE } from '../src/text/layout';
-import { lineFactor } from '../src/text/font-standins';
+import { lineFactor, fallbackFonts } from '../src/text/font-standins';
 import type { TextRun } from '../src/model';
 
 // ---------------------------------------------------------------- EMF+ only pictures
@@ -524,6 +524,31 @@ describe('fonts embedded in a Word file', () => {
     expect(got).toHaveLength(1);
     expect(got[0].slice(0, 3)).toEqual(['Lab Font', false, false]);
     expect(got[0][3]).toEqual(inter);
+  });
+
+  it('shows each of two documents with its own subset of the same embedded font (#741)', () => {
+    // Word embeds only the letters a document uses: two documents' copies of one font differ
+    const added: { family: string; bytes: number[] }[] = [];
+    class FakeFace {
+      constructor(public family: string, src: ArrayBuffer) { added.push({ family, bytes: Array.from(new Uint8Array(src)) }); }
+      load() { return Promise.resolve(this); }
+    }
+    vi.stubGlobal('FontFace', FakeFace);
+    const fonts = (document as unknown as { fonts?: unknown }).fonts;
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { add: () => undefined } });
+    try {
+      registerEmbeddedFont('Subset Font', false, false, new Uint8Array([1, 2, 3]));
+      registerEmbeddedFont('Subset Font', false, false, new Uint8Array([4, 5, 6]));
+      // the same copy opened again is loaded once
+      registerEmbeddedFont('Subset Font', false, false, new Uint8Array([1, 2, 3]));
+      expect(added.map((a) => a.family)).toEqual(['Subset Font (embedded)', 'Subset Font (embedded 2)']);
+      expect(added[1].bytes).toEqual([4, 5, 6]);
+      // both copies are in the font list, so each document's letters come from the copy that has them
+      expect(fallbackFonts('Subset Font')).toEqual(expect.arrayContaining(['Subset Font (embedded)', 'Subset Font (embedded 2)']));
+    } finally {
+      vi.unstubAllGlobals();
+      Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    }
   });
 });
 
