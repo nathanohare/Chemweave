@@ -866,7 +866,10 @@ export const wavyFromShape = (b: Bond): boolean => b.display === 'wavy' && shape
  */
 function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null): Map<number, { display: BondDisplay; a1: number; a2: number }> {
   const out = new Map<number, { display: BondDisplay; a1: number; a2: number }>();
-  const at = (id: number) => lay?.moves.get(id) ?? doc.atoms.get(id)!;
+  // (an atom the stand-in redraws flat has no depth: it is in the page's plane, which is depth 0
+  // for the branch moved with it, its depths kept relative to its first atom; so a ring-fusion
+  // atom next to a flattened chair keeps its wedge)
+  const at = (id: number) => { const p = lay?.moves.get(id); return p ? { ...p, depth: p.depth ?? 0 } : doc.atoms.get(id)!; };
   // (only atoms the engine can read a configuration for: a wedge on an adamantane bridgehead or
   // quinuclidine's would be saved as a wedge that means nothing)
   const real = new Set<number>(), seen = new Set<number>();

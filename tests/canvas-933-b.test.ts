@@ -8,6 +8,7 @@ import { layoutNet, readNet, type NetLink } from '../src/chem/cycle-net';
 import type { Vec } from '../src/geom';
 import { plainMeasure } from '../src/chem/reaction';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
+import { depthCentres } from '../src/chem/ring-views';
 
 const L = 14.4;
 
@@ -83,5 +84,34 @@ describe('Insert Catalytic Cycle round selected structures', () => {
     expect(doc.captions.get(held)!.y).toBeCloseTo(before.y, 6);
     // the structure's own number still goes with it
     expect(made.captions).toContain(num);
+  });
+});
+
+describe('flat stand-in of a chair bonded to a fused 3-D ring system', () => {
+  it('keeps the depth wedges of the fused system next to where the chair is joined', () => {
+    const build = (withChair: boolean) => {
+      const doc = new Doc();
+      doc.bulk(() => {
+        const dec = placeTemplate(doc, templateById('trans-decalin')!, freePlacement({ x: 100, y: 100 }, L));
+        if (!withChair) return;
+        // the chair joined by a bond to a decalin atom next to a ring-fusion atom
+        const head = dec.find((id) => doc.degree(id) === 3)!;
+        const c1 = (doc.adj.get(head) ?? []).map((b) => { const x = doc.bonds.get(b)!; return x.a1 === head ? x.a2 : x.a1; }).find((id) => doc.degree(id) === 2)!;
+        const ch = placeTemplate(doc, templateById('chair')!, freePlacement({ x: 100, y: 100 + 5 * L }, L));
+        const c = doc.atoms.get(c1)!;
+        const near = [...ch].sort((a, b) => Math.hypot(doc.atoms.get(a)!.x - c.x, doc.atoms.get(a)!.y - c.y) - Math.hypot(doc.atoms.get(b)!.x - c.x, doc.atoms.get(b)!.y - c.y))[0];
+        doc.addBond(c1, near, 1);
+      });
+      return doc;
+    };
+    // (no chemistry value here: the ring-fusion atoms the decalin's depths show on their own are
+    // still shown with a chair joined next to one of them)
+    const alone = build(false);
+    const heads = [...alone.atoms.keys()].filter((id) => alone.degree(id) === 3);
+    expect(heads).toHaveLength(2);
+    const shown = (doc: Doc) => depthCentres(doc, new Set(doc.atoms.keys()));
+    for (const h of heads) expect(shown(alone).has(h), `atom ${h} alone`).toBe(true);
+    const joined = build(true);
+    for (const h of heads) expect(shown(joined).has(h), `atom ${h} with the chair`).toBe(true);
   });
 });
