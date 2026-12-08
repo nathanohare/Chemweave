@@ -141,8 +141,9 @@ export const SHIFT_TOLERANCE = { '1H': 0.05, '13C': 0.5 } as const;
 
 /** A number typed alone in the search box ("2.17", "2.17 ppm", "δ 77.2"), or null. */
 export function searchedShift(q: string): number | null {
-  const m = /^\s*(?:δ|delta)?\s*(-?\d+(?:\.\d+)?)\s*(?:ppm)?\s*$/i.exec(q);
-  return m ? Number(m[1]) : null;
+  // (a minus sign as a hyphen or the true minus, U+2212)
+  const m = /^\s*(?:δ|delta)?\s*([-−]?\d+(?:\.\d+)?)\s*(?:ppm)?\s*$/i.exec(q);
+  return m ? Number(m[1].replace('−', '-')) : null;
 }
 
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */

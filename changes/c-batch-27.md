@@ -6,3 +6,5 @@ Fixed: Analysis panel: a very large molecule, such as a long polyyne, no longer 
 Fixed: Analysis panel: the estimated boiling point of a ring with a C=O that counts as aromatic, such as 2-pyridone, coumarin or caffeine, now counts the C=O as a ring carbonyl, as for other rings.
 Fixed: Lab Calculator: a drawn polymer with a repeat group lettered n is no longer filled in with the mass of its end groups as the molecular weight.
 Fixed: Energy diagrams: a Gaussian log of a double-hybrid method written with options, such as upbe2dhx(maxcyc=100), now says its energy can't be read, as without options, instead of quietly using the SCF energy.
+Fixed: Knowledge Base: a compound's vapor pressure written with a caret in the exponent, such as "1.5 x 10^-3 mPa", is now read whole instead of as 3 mPa.
+Fixed: Knowledge Base: a shift typed in the search box with a true minus sign, such as −0.05, now searches for the negative shift.

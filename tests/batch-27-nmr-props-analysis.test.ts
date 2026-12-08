@@ -141,3 +141,64 @@ describe('Gaussian double hybrids written with options', () => {
     expect(readQmOutput(log('#p upbe2dhx(maxcyc=100)/6-31g(d)'), 'a.log')!.missing).toBe('UPBE2DHX');
   });
 });
+
+describe('peak lists after the first review', () => {
+  const check = (text: string) => parsePeakLists(text).map((l) => l.peaks.map((p) => p.value));
+  const si = (text: string) => peaks(text).map((p) => p.shift);
+
+  it('Check NMR Data: a repeated δC before a label with its shift in brackets reads the shift, not the label', () => {
+    expect(check('δC1 (170.5), δC2 (141.2)')).toEqual([[170.5, 141.2]]);
+  });
+
+  it('SI reader: labels glued to δ, with primes or two letters, are not read as shifts', () => {
+    expect(si('13C NMR δC-1 170.5, C-2 77.2')).toEqual([170.5, 77.2]);
+    expect(si('1H NMR δH-2 7.26 (d, J = 8 Hz, 1H), 3.8 (s, 3H)')).toEqual([7.26, 3.8]);
+    expect(si("13C NMR δC1' (128.4), 77.2")).toEqual([128.4, 77.2]);
+    expect(si("13C NMR δC-1' (128.4), 77.2")).toEqual([128.4, 77.2]);
+    expect(si('13C NMR δ 170.5, Cq-4 128.4')).toEqual([170.5, 128.4]);
+  });
+
+  it('SI reader: δH glued to each shift of the list reads every shift, as Check NMR Data does', () => {
+    expect(si('1H NMR δH7.26 (s, 1H), δH7.30 (d, 1H)')).toEqual([7.26, 7.3]);
+    expect(check('δH7.26 (s, 1H), δH7.30 (d, 1H)')).toEqual([[7.26, 7.3]]);
+  });
+});
+
+describe('the same fixes on the other paths that read these values', () => {
+  it('Knowledge Base compounds: a PubChem vapor pressure with a caret exponent is read whole', async () => {
+    const kb = await import('../src/kb/compounds');
+    // 1.5 × 10⁻³ mPa = 1.5 × 10⁻⁶ Pa; 1 Pa = 0.00750062 mmHg (760 mmHg = 101325 Pa, BIPM SI Brochure)
+    expect(kb.vpMmHg('1.5 x 10^-3 mPa at 25 °C')).toBeCloseTo(1.5e-6 * 0.00750062, 15);
+    expect(kb.vpMmHg('1.5 x 10^+3 Pa')).toBeCloseTo(1500 * 0.00750062, 6);
+  });
+
+  it('Knowledge Base search: a shift typed with a true minus sign is negative', async () => {
+    const t = await import('../src/kb/tables');
+    expect(t.searchedShift('−0.05')).toBe(-0.05);
+  });
+});
+
+describe('peak lists after the second review', () => {
+  const check = (text: string) => parsePeakLists(text).map((l) => [l.solvent ?? '', l.peaks.map((p) => p.value)]);
+  const si = (text: string) => peaks(text);
+
+  it('Check NMR Data: a second compound or solvent written with δH still starts a list of its own', () => {
+    expect(check('Compound 1: δH 7.26 (s, 1H), 2.10 (s, 3H). Compound 2: δH 7.30 (d, 2H), 3.50 (s, 3H).').map((l) => l[1])).toEqual([[7.26, 2.1], [7.3, 3.5]]);
+    expect(check('δH (400 MHz, CDCl3) 7.26 (s, 1H). δH (500 MHz, DMSO-d6) 7.40 (s, 1H)').map((l) => l[1])).toEqual([[7.26], [7.4]]);
+  });
+
+  it('Check NMR Data: a heading in brackets keeps its first shift when δH is written again', () => {
+    expect(check('δH (400 MHz, CDCl3) 7.26 (s, 1H), δH 2.10 (s, 3H)').map((l) => l[1])).toEqual([[7.26, 2.1]]);
+  });
+
+  it('Check NMR Data: a glued whole-number first shift with brackets of counts is still read', () => {
+    expect(check('13C NMR (101 MHz, CDCl3) δC170 (2C), 128.5, 77.2').map((l) => l[1])).toEqual([[170, 128.5, 77.2]]);
+  });
+
+  it('SI reader: labels in a peak\'s details, or numbers in the text after the list, stay as written', () => {
+    expect(si('1H NMR δ 7.26 (d, J = 7.2 Hz, 2H, H-2 and H-6)')[0].details).toBe('d, J = 7.2 Hz, 2H, H-2 and H-6');
+    expect(si('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H); HRMS calcd for C12 (144.0000) found').map((p) => p.shift)).toEqual([7.26]);
+    expect(si('1H NMR δ 7.26 (s, 1H), referenced to D2 (4.79)').map((p) => p.shift)).toEqual([7.26]);
+    expect(si('C13 NMR: 170.5, 77.2').map((p) => p.shift)).toEqual([170.5, 77.2]);
+  });
+});

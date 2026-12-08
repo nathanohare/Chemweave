@@ -17553,7 +17553,8 @@ async function runAnalysis(force: boolean): Promise<void> {
     simple: boxRow(prefs.ribbon.simple),
   } : null);
   if (labCalcPane) {
-    const usable = first && !first.partial && first.mw > 0;
+    // (not a polymer, whose mw is its end groups' only)
+    const usable = first && !polymers[firstAt] && !first.partial && first.mw > 0;
     const pic = usable ? fragmentPicture(frags[firstAt], exports[firstAt]?.molblock) : undefined;
     labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}) } : null);
   }

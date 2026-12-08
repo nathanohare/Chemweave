@@ -122,21 +122,27 @@ export function dataPart(text: string): string {
   const d = text.indexOf('δ');
   const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
   const data = d >= 0 ? text.slice(d + 1) : m ? text.slice(m[0].length) : text;
-  return unlabelled(data);
+  return unlabelled(data, d >= 0);
 }
 
 /**
  * The peak list without the headings and atom labels Check NMR Data reads past too (chem/nmr/check.ts
  * parseBlock): a δH or δC heading, glued to the first shift or not ("δH7.26", "δC 170.5"; though not
- * the C of a label, "δC1 (170.5)"); an atom label with its shift in brackets ("C1 (170.5)", "C-2
- * (77.2)"), read as the shift; a hyphenated label before a shift ("C-1 170.5", "H-2 7.26"); and
- * "ppm" between a shift and its brackets ("7.26 ppm (s, 1H)").
+ * the C of a label, "δC1 (170.5)", "δH-2 7.26"), and written again before later shifts; an atom label
+ * with its shift in brackets ("C1 (170.5)", "C-2 (77.2)"), read as the shift; a hyphenated label
+ * before a shift ("C-1 170.5", "H-2 7.26", "Cq-4 128.4"); and "ppm" between a shift and its brackets
+ * ("7.26 ppm (s, 1H)"). Labels are taken only where a peak starts (at the start, after a comma or
+ * semicolon, or after a δ) and outside any brackets, so "H-2 and H-6" in a peak's details and "C12
+ * (144.0000)" in an HRMS line after the list stay as written.
  */
-function unlabelled(data: string): string {
+function unlabelled(data: string, afterDelta: boolean): string {
+  const outside = (text: string, at: number) => { const b = text.slice(0, at); return b.split('(').length === b.split(')').length; };
+  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*\s)/, '');
   return data
-    .replace(/^[HC](?=[−-]?\d)(?![−-]?\d+\s*\(\s*[−-]?\d)/, '')
-    .replace(/(^|[^\w.])[A-Z][a-z]?-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d+)?)\s*\)/g, '$1$2')
-    .replace(/(^|[^\w.])[A-Z]-\d+[a-z']*(?=\s)/g, '$1')
+    .replace(/δ\s*[HC]?(?=\s*[−-]?\d+\.\d)/g, ' ')
+    .replace(/δ\s*(?=[HC]-?\d)/g, ', ')
+    .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d+)?)\s*\)/g, (w, pre: string, v: string, at: number, all: string) => (outside(all, at) ? pre + v : w))
+    .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
 

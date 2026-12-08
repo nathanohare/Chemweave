@@ -137,8 +137,11 @@ export function parsePeakLists(text: string): MeasuredList[] {
     const end = Math.min(k + 1 < marks.length ? marks[k + 1].at : t.length, stops.find((x) => x > m.at) ?? t.length);
     const last = blocks[blocks.length - 1];
     // (and a δH or δC written again before each shift of the same list, "δH 7.26 (…), δH 0.00 (…)",
-    // goes on the list rather than starting another, which would go unchecked)
-    if (last && last.nuc === m.nuc && (m.head || !/\d+\.\d+/.test(last.text.replace(/\([^)]*MHz[^)]*\)/g, '')))) last.text += t.slice(m.at, end);
+    // goes on the list rather than starting another, which would go unchecked; only straight after a
+    // comma, with no heading of its own in brackets, so a second compound's or solvent's list, "…
+    // 2.10 (s, 3H). Compound 2: δH 7.30 …", "δH (DMSO-d6) …", stays a list of its own)
+    const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at));
+    if (last && last.nuc === m.nuc && (more || !/\d+\.\d+/.test(last.text.replace(/\([^)]*MHz[^)]*\)/g, '')))) last.text += t.slice(m.at, end);
     else blocks.push({ nuc: m.nuc, text: t.slice(m.at, end) });
   });
   return blocks.map((b) => parseBlock(b.text, b.nuc)).filter((l) => l.peaks.length);
@@ -163,9 +166,13 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   const delta = body.search(/δ/);
   // Accept compact δH and δC headings while keeping leading atom labels intact.
   // (not the C or H of a label with its shift in brackets, as in "δC1 (170.5)")
-  if (delta >= 0) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d+\s*\(\s*[-−]?\d)/, '');
+  // (the δ of the heading only, before any shift: a later one is another δH of the same list)
+  if (delta >= 0 && !/\d\.\d/.test(body.slice(0, delta))) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d{1,3}[a-z']*\s*\(\s*[-−]?\d+\.\d)/, '');
   // ("ppm" between a shift and its brackets, as in "7.26 ppm (s, 1H)")
   body = body.replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
+  // (a δC or δH written again later in the list before a label with its shift in brackets, "δC1
+  // (170.5), δC2 (141.2)": the label's number isn't a shift)
+  body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d)/g, ' ');
   body = body.replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   if (nuc === '1H') {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*${PAREN}`, 'g');

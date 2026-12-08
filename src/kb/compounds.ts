@@ -29,14 +29,14 @@ export const COMPOUND_RECORDS = (data as unknown as { compounds: CompoundRecord[
 
 /**
  * Vapour pressure in mmHg from texts like "0.677 mm Hg at 25 °C", "65 Pa", "1.2 kPa", "1 atm" or
- * "4.5 mPa" (millipascals, told from megapascals, "MPa", by their case); a tolerance after the value
+ * "4.5 mPa" (millipascals, told from megapascals, "MPa", by their case) or "1.5 x 10^-3 mPa"; a tolerance after the value
  * ("20.8 +/- 1 mm Hg") is not read as it.
  */
 export function vpMmHg(text: string): number | null {
-  const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*[-+−]?\d+|e[-+]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(text.replace(TOLERANCE, ''));
+  const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(text.replace(TOLERANCE, ''));
   if (!m) return null;
   const s = m[1].replace(/,/g, '').replace(/\s/g, '');
-  const sci = /^([\d.]+)[xX×]10([-+−]?\d+)$/.exec(s);
+  const sci = /^([\d.]+)[xX×]10\^?([-+−]?\d+)$/.exec(s);
   const v = sci ? Number(sci[1]) * 10 ** Number(sci[2].replace('−', '-')) : Number(s);
   const u = m[2].toLowerCase().replace(/\s/g, '');
   const f = u === 'mmhg' || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062 : u === 'mpa' ? (m[2] === 'mPa' ? 0.00000750062 : 7500.62) : u === 'atm' ? 760 : u === 'bar' ? 750.062 : 51.7149;
