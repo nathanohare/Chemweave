@@ -4514,7 +4514,9 @@ dialog.crystal-dialog { width: min(96vw, 1060px); max-width: min(96vw, 1060px); 
 /* the text box's direction, columns and AutoFit sit beside the alignment buttons, kept narrow */
 .ribbon select[data-tx='dir'], .ribbon select[data-tx='cols'], .ribbon select[data-tx='fit'] { max-width: 88px; }
 .ribbon select[data-tx='line'] { max-width: 60px; }
-#doc-ribbon #doc-line, #si-ribbon select[data-si-para='line'] { width: 74px; }
+#doc-ribbon #doc-line { width: 74px; }
+/* (the SI one rests on its name, Line Spacing, not a number) */
+#si-ribbon select[data-si-para='line'] { width: 100px; }
 /* side panel: pattern swatches, dot density and the shape picker */
 .swatch-grid { display: flex; flex-wrap: wrap; gap: 3px; }
 .swatch-btn { width: 28px; height: 28px; padding: 2px; display: inline-flex; align-items: center; justify-content: center; color: var(--text); border: 1px solid transparent; background: transparent; border-radius: var(--r-control); }
@@ -7229,11 +7231,13 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 :root[data-gray] dialog { --combo-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1h6L4 4.5z' fill='%234f5768'/%3E%3C/svg%3E"); }
 input.combo, .ribbon input.rb-text.combo { padding-right: 18px; background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
 input.combo:hover:not(:disabled) { border-color: var(--accent); }
+/* (a number box with a list, such as Line spacing: the list's arrow stands in for the spin buttons, which sat on it; the arrow keys still step) */
+input.combo[type='number'] { -moz-appearance: textfield; appearance: textfield; }
+input.combo[type='number']::-webkit-inner-spin-button, input.combo[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: none; appearance: none; padding: 2px 18px 2px 5px; background-color: var(--panel); background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
 .ribbon select:not(.rb-drop):not(.rb-mini):hover:not(:disabled) { border-color: var(--accent); }
 @media (forced-colors: active) {
   .ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: auto; appearance: auto; background-image: none; padding-right: 4px; }
-  input.combo, .ribbon input.rb-text.combo { background-image: none; padding-right: 4px; }
 }
 @media (max-width: 760px) {
   .ty-bottom-cols,
