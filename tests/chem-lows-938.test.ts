@@ -192,8 +192,8 @@ describe('Copy as SMILES', () => {
 describe('Contract Label nicknames', () => {
   // loaded when the tests run, so the file still loads on code that predates the module
   let nicknameFinder!: typeof import('../src/chem/nickname-names').nicknameFinder;
-  beforeAll(async () => { ({ nicknameFinder } = await later('chem/nickname-names')); });
   it('asks the engine again after a call failed, and says it could not check', async () => {
+    ({ nicknameFinder } = await later('chem/nickname-names'));
     let failing = true;
     const find = nicknameFinder({
       ready: () => true,
@@ -208,11 +208,13 @@ describe('Contract Label nicknames', () => {
   });
 
   it('says nothing could be checked while the engine is not ready', async () => {
+    ({ nicknameFinder } = await later('chem/nickname-names'));
     const find = nicknameFinder({ ready: () => false, signature: () => 'C2', nicknames: () => [['Et', 'CC']], key: async (s) => s });
     expect(await find('CC')).toBeNull();
   });
 
   it('keeps the names of the other nicknames when one fails every time, asking again only about it', async () => {
+    ({ nicknameFinder } = await later('chem/nickname-names'));
     const calls: string[] = [];
     const find = nicknameFinder({
       ready: () => true,
