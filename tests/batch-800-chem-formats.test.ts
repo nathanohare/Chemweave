@@ -356,19 +356,30 @@ describe('a CDXML text label turned to run the other way', () => {
     expect(t.textContent).toBe('MeO');
     expect([...readCdxml(out).doc.atoms.values()].find((x) => x.label !== null)?.label).toBe('OMe');
   });
-  it('keeps the text and each run\'s color and font when the runs differ (outside review of PR #1080)', async () => {
+  it('turns a label whose runs differ, each run keeping its color and font (outside review of PR #1080)', async () => {
     const { readCdxml } = await import('../src/io/cdxml');
     const { writeCdxml } = await import('../src/io/cdxml-write');
-    // the O in red (color 3) and Me in black (color 0), as two runs
-    const two = ome.replace('<color r="0" g="0" b="0"/>', '<color r="0" g="0" b="0"/><color r="1" g="0" b="0"/>')
-      .replace('<s font="3" size="10" color="0" face="96">OMe</s>', '<s font="3" size="10" color="4" face="96">O</s><s font="3" size="10" color="0" face="96">Me</s>');
-    const d = readCdxml(two).doc;
-    const a = [...d.atoms.values()].find((x) => x.label === 'OMe')!;
-    d.bulk(() => d.updateAtom(a.id, { just: 'left' }));
-    const out = writeCdxml(d, { name: 't.cdxml' });
-    const t = new DOMParser().parseFromString(out.replace(/<!DOCTYPE[^>]*>/, ''), 'application/xml').getElementsByTagName('n')[2].getElementsByTagName('t')[0];
-    const runs = [...t.getElementsByTagName('s')].map((s) => [s.textContent, s.getAttribute('color')]);
-    expect(runs).toEqual([['O', '4'], ['Me', '0']]);
+    // the O in red (color 4: the table's third color, as CDXML counts the table from 2) in Arial, and Me in
+    // black in Times New Roman (font 4), as two runs
+    const two = ome.replace('<color r="0" g="0" b="0"/></colortable>', '<color r="0" g="0" b="0"/><color r="1" g="0" b="0"/></colortable>')
+      .replace('</fonttable>', '<font id="4" charset="iso-8859-1" name="Times New Roman"/></fonttable>')
+      .replace('<s font="3" size="10" color="0" face="96">OMe</s>', '<s font="3" size="10" color="4" face="96">O</s><s font="4" size="10" color="0" face="96">Me</s>');
+    const turn = (xml: string) => {
+      const d = readCdxml(xml).doc;
+      const a = [...d.atoms.values()].find((x) => x.label === 'OMe')!;
+      d.bulk(() => d.updateAtom(a.id, { just: 'left' }));
+      const out = writeCdxml(d, { name: 't.cdxml' });
+      const t = new DOMParser().parseFromString(out.replace(/<!DOCTYPE[^>]*>/, ''), 'application/xml').getElementsByTagName('n')[2].getElementsByTagName('t')[0];
+      return { out, runs: [...t.getElementsByTagName('s')].map((r) => [r.textContent, r.getAttribute('color'), r.getAttribute('font')]) };
+    };
+    const { out, runs } = turn(two);
+    expect(runs).toEqual([['Me', '0', '4'], ['O', '4', '3']]);
+    // it still reads back as the methoxy group, OMe, not MeO
+    expect([...readCdxml(out).doc.atoms.values()].find((x) => x.label !== null)?.label).toBe('OMe');
+    // a label all in red, as one run, stays red when it is turned
+    const red = turn(two.replace('<s font="3" size="10" color="4" face="96">O</s><s font="4" size="10" color="0" face="96">Me</s>', '<s font="3" size="10" color="4" face="96">OMe</s>'));
+    expect(red.runs.map((r) => r[0]).join('')).toBe('MeO');
+    expect(red.runs.every((r) => r[1] === '4')).toBe(true);
   });
 });
 

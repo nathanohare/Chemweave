@@ -959,13 +959,22 @@ class CdxmlWriter {
       // written again only when it is the same characters the other way round and has no marks)
       const want = t ? this.autoText(a).text : '';
       const sorted = (x: string) => [...x].sort().join('');
-      // (and only when its runs all look alike: one written with an O in red or a Me in another font
-      // keeps its text and its runs, rather than lose their colors and fonts to one rebuilt look)
-      const runs = t ? [...t.childNodes].filter((c): c is Element => c.nodeName === 's') : [];
-      const look = (e: Element) => ['font', 'size', 'color', 'face'].map((k) => e.getAttribute(k) ?? '').join('|');
-      const alike = runs.every((e) => look(e) === look(runs[0]));
-      const turned = !!t && !a.labelMarks && alike && t.textContent !== want && sorted(t.textContent ?? '') === sorted(want);
-      if (t && turned) this.nodeLabel(n, a, false);
+      const turned = !!t && !a.labelMarks && t.textContent !== want && sorted(t.textContent ?? '') === sorted(want);
+      // (its runs, in another color or font each, O in red and Me in black: put in the other order
+      // when they split where the reading turns, OMe as O + Me written Me + O, each with its own look;
+      // else the label is written again in one look, as its chemistry comes first)
+      const runs = t ? [...t.childNodes].filter((c): c is Element => c.nodeName === 's' && !!c.textContent) : [];
+      if (t && turned && runs.length > 1 && runs.map((r) => r.textContent).reverse().join('') === want) {
+        for (const r of runs) t.removeChild(r);
+        for (const r of runs.reverse()) t.appendChild(r);
+        this.placeLabel(t, a);
+      } else if (t && turned) {
+        // (one look for all its runs: a color they all had, with none set on the atom, is kept)
+        const colors = new Set(runs.map((r) => r.getAttribute('color') ?? '0'));
+        const shared = colors.size === 1 && a.color == null ? [...colors][0] : null;
+        this.nodeLabel(n, a, false);
+        if (shared && shared !== '0') for (const r of [...(this.child(n, 't')?.getElementsByTagName('s') ?? [])]) r.setAttribute('color', shared);
+      }
       else if (t) this.placeLabel(t, a);
       // (its bonds may have changed: one left on its own must not read back as text)
       if (this.doc.degree(a.id) === 0) n.removeAttribute('NeedsClean');
