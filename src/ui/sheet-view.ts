@@ -11,7 +11,8 @@ import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, generalFitting } from '../sheet/numfmt';
-import { readTyped, isError, CellError } from '../sheet/values';
+import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
+import { unitEntry } from '../sheet/units';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { RichInput } from './rich-input';
@@ -2987,8 +2988,14 @@ export class SheetView {
     // what the cell would hold, not the raw typing: percent entry (95 in a percent cell is 0.95) and a
     // unit converted to the cell's (outside review of #976)
     const host = this.wb!.validationHost(s);
-    // (as the commit itself types it: typeInto)
-    return this.wb!.trial(() => this.typeInto(s, r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
+    // (tried in the cell, as the commit itself types it (typeInto), only where the cell would hold
+    // something else than the typing reads as: a trial recalculates what depends on the cell twice;
+    // outside review of #1078)
+    const fmt = s.styleAt(r, c)?.numFmt;
+    if (s.colDefs.has(c) || percentEntry(text, fmt) !== text || unitEntry(text, fmt).input !== text) {
+      return this.wb!.trial(() => this.typeInto(s, r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
+    }
+    return passes(rule, typed.value, formatValue(typed.value, fmt ?? typed.format).text, s, host, r, c);
   }
 
   /** Typing into a property column puts back its own formula when the typing is that formula, or nothing at all. */

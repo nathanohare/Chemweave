@@ -72,3 +72,20 @@ describe('command line: an SD record with data fields, no needless work', () => 
     expect(count.owners).toBeLessThanOrEqual(2);
   }, 30000);
 });
+
+describe('command line: an SD record with data fields, copied once (outside review of #1078)', () => {
+  it('takes one copy of each record\'s drawing as read, 2-D or 3-D', async () => {
+    const { readDrawings } = await import('../src/cli/ops');
+    const { Doc } = await import('../src/model');
+    // the same ethanol laid flat (every z 0, a 2D header line), and as it is, in 3-D
+    const flat = ethanols(1).replace('  test              3D', '  test              2D').replace(/^(\s*-?\d+\.\d{4}\s*-?\d+\.\d{4})\s*-?\d+\.\d{4}/gm, (_m, xy: string) => `${xy}${'0.0000'.padStart(10)}`);
+    for (const text of [flat, ethanols(1)]) {
+      const spy = vi.spyOn(Doc.prototype, 'contents');
+      try {
+        const { drawings } = await readDrawings('e.sdf', bytes(text));
+        expect(drawings[0].numbered ?? drawings[0].numbering).toBeTruthy();
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally { spy.mockRestore(); }
+    }
+  }, 30000);
+});

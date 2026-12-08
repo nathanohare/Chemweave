@@ -1,6 +1,7 @@
-Fixed: Copy and paste: a reaction pasted as CXSMILES keeps a racemic (AND) or OR stereo group that spans two of its species as one group, instead of splitting it into one group per species.
-Fixed: Canvas: a Gaussian log whose free energy comes from a TD-DFT job on one excited state and whose energy comes from a job on another (Root=1 and Root=2) no longer pairs the two in the energy diagram.
-Fixed: Knowledge Base: a boiling point measured at a pressure in mbar or hPa, with the pressure in brackets, or at a pressure written in a way that can't be read (1X10-3 mm Hg), is no longer shown as a boiling point at normal pressure.
+Fixed: Copy and paste: a reaction pasted as CXSMILES keeps a racemic (AND) or OR stereo group that spans two of its species as one group, instead of splitting it into one group per species, also when a species is written with an explicit hydrogen ([H]).
+Fixed: Copy and paste: Copy Reaction as SMILES, and the reaction SMILES put on the clipboard with a copied scheme, keep a stereo group that spans two species as one group.
+Fixed: Canvas: a Gaussian log whose free energy comes from a TD-DFT job on one excited state and whose energy comes from a job on another (Root=1 and Root=2, or the first triplet and the first singlet) no longer pairs the two in the energy diagram.
+Fixed: Knowledge Base: a boiling point measured at a pressure in mbar, hPa or mm of mercury, with the pressure in parentheses, under a vacuum, or at a pressure written in a way that can't be read (1X10-3 mm Hg, a gauge pressure in psig), is no longer shown as a boiling point at normal pressure, and a later reading's pressure no longer hides an earlier boiling point.
 Fixed: Document: References ▸ Linked SI asks before reading the SI project a document brought with it, as Update from SI does, and shows where that project is.
 Fixed: Spreadsheet: data validation checks what typing will store: 95 typed into a percentage cell is checked as 95%, and 500 µL typed into a cell in mL as 0.5 mL.
 Fixed: Spreadsheet: saving an Excel file with a chart or picture no longer works through all 1,048,576 rows of its sheet.
