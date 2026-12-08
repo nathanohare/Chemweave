@@ -172,6 +172,16 @@ describe('objects embedded in an Excel sheet (G2-01)', () => {
       expect(drawing ? strFromU8(drawing[1]) : '').not.toContain('name="Structure B2"');
     });
 
+    it('waits for an EMF made asynchronously (photos read through the browser; coordinators #866)', async () => {
+      const wb = new Workbook();
+      wb.sheets[0].setCell(1, 1, { structure: makeStructure(mol('CCO')) });
+      const later: XlsxPictures = { ...asObjects, chemdraw: async () => ({ cdx: cdxOf(1), emf: EMF, w: 30, h: 20 }) };
+      const out = unzipSync(await writeXlsx(wb, later));
+      expect(strFromU8(out['xl/worksheets/sheet1.xml'])).toMatch(/<oleObject [^>]*progId="ChemDraw/);
+      const emf = Object.entries(out).find(([n]) => /^xl\/media\/.*\.emf$/.test(n));
+      expect(emf?.[1]).toEqual(EMF);
+    });
+
     it('opens as the cell\'s structure again, the object not kept twice', async () => {
       const { book: wb, warnings } = await readXlsx(zipSync(await saved()), { readChemdraw: () => mol('X') });
       const sh = wb.sheets[0];
