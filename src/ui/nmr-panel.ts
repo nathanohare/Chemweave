@@ -5,7 +5,7 @@
 import type { NamerGraph } from '../chem/namer-graph';
 import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners } from '../chem/nmr/coupling';
 import { envCodes, groupKeys } from '../chem/nmr/env';
-import { ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
+import { hasC13Signal, ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
 import { netInBackground } from '../chem/nmr/net-client';
@@ -59,6 +59,9 @@ export interface NmrRow {
    *  upfield one; which proton is which is not predicted. lo: the upfield shift, on the 'hi' row. */
   pair?: 'hi' | 'lo';
   lo?: number;
+  /** The carbons behind δC when not all of the row's atoms give a 13C signal (a [12C] grouped with
+   *  natural carbons it is equivalent to); missing: all of them. See {@link c13Atoms}. */
+  c13Atoms?: number[];
   /** F and P atoms: the 19F or 31P shift. */
   x?: ShiftHit | null;
   xNuc?: XNucleus;
@@ -184,16 +187,27 @@ export function nmrRows(g: NamerGraph, shifts: AtomShifts[]): NmrRow[] {
     // (an 18F or 32P with no hydrogens has nothing to predict: no row, so a structure of only those says so)
     if ((a.el === 'F' || a.el === 'P') && !xNuc && !(a.h > 0)) continue;
     const numbers = atoms.map((i) => cnum.get(i) ?? null);
+    // (a carbon labeled [12C] has no 13C signal but groups with its natural twins, whose hydrogens it
+    // shares: the row's δC is theirs, and counts and lists only them)
+    const live = a.el === 'C' ? atoms.filter((i) => hasC13Signal(g.atoms[i])) : atoms;
     rows.push({
       atoms, numbers,
       label: a.el === 'C' ? numbers.join(', ') : a.el === 'F' || a.el === 'P' ? atoms.map((i) => `${a.el}${xnum.get(i)}`).join(', ') : `${a.el}H${a.h > 1 ? a.h : ''}`,
-      c13: s.c13, h1: s.h1, hCount: a.h * atoms.length,
+      c13: live.map((i) => shifts[i].c13).find((c) => c) ?? null, h1: s.h1, hCount: a.h * atoms.length,
+      ...(live.length < atoms.length ? { c13Atoms: live } : {}),
       ...(xNuc ? { xNuc, x: null } : {}),
     });
   }
   // carbons in number order, heteroatom hydrogens last
   const first = (r: NmrRow) => r.numbers[0] ?? (r.xNuc ? 2e9 : 1e9);
   return rows.sort((p, q) => first(p) - first(q));
+}
+
+/** The atoms of a row that its δC stands for: all of them, less any carbon with no 13C signal. */
+export function c13Atoms(r: NmrRow): number[] { return r.c13Atoms ?? r.atoms; }
+/** The Atoms column of a row's 13C line: the numbers of the carbons its δC stands for. */
+export function c13Label(r: NmrRow): string {
+  return r.c13Atoms ? r.c13Atoms.map((a) => r.numbers[r.atoms.indexOf(a)]).join(', ') : r.label;
 }
 
 /** The row's source chip: how many measured atoms back it, or ~ for a loose match. */
@@ -227,7 +241,7 @@ export function nmrListHtml(rows: NmrRow[], nuc: Nucleus): string {
   const tip = left.length ? ` <span class="info-icon" tabindex="0" role="img" aria-label="About ${left.join(', ')}" title="${esc(`${left.join(', ')} shifts are not predicted: they move with concentration, water and temperature, and the peak is often broad or not seen.`)}">i</span>` : '';
   const m = !c && list.some((x) => x.r.mult);
   const multCell = (r: NmrRow) => (m ? `<td class="nmr-mult">${esc(r.mult ?? '')}${r.j?.length && r.mult !== 'm' ? ` ${r.j.map((x) => x.toFixed(1)).join(', ')}` : ''}</td>` : '');
-  const body = list.map(({ r, k, h }) => `<tr data-row="${k}"><td>${h!.value.toFixed(c ? 1 : 2)} ${pm(h!, c ? 3 : 0.3)}</td><td>${c ? (r.atoms.length > 1 ? `${r.atoms.length}C` : '') : `${r.hCount}H`}</td>${multCell(r)}<td>${esc(r.label)}</td><td>${chip(h, c ? 3 : 0.3)}</td></tr>`).join('');
+  const body = list.map(({ r, k, h }) => `<tr data-row="${k}"><td>${h!.value.toFixed(c ? 1 : 2)} ${pm(h!, c ? 3 : 0.3)}</td><td>${c ? (c13Atoms(r).length > 1 ? `${c13Atoms(r).length}C` : '') : `${r.hCount}H`}</td>${multCell(r)}<td>${esc(c ? c13Label(r) : r.label)}</td><td>${chip(h, c ? 3 : 0.3)}</td></tr>`).join('');
   return `<table class="nmr-table${m ? ' with-mult' : ''}"><thead><tr><th>δ (ppm)${tip}</th><th></th>${m ? '<th class="nmr-mult">Mult., <i>J</i> (Hz)</th>' : ''}<th>Atoms</th><th></th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
@@ -753,7 +767,7 @@ export class NmrPanel {
         const a = s.graph.atoms[r.atoms[0]];
         const name = a.el === 'C' ? r.numbers.map((x) => `C${x}`).join(', ') : r.label;
         if (list.nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, mult: r.mult, j: r.j, exchangeable: a.el !== 'C', range: r.exch && !r.exch.gone ? [r.exch.lo, r.exch.hi] : undefined, label: name }); }
-        if (list.nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: r.atoms.length, label: name }); }
+        if (list.nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', ') }); }
       });
       const solvent = list.solvent ?? this.solvent;
       const known = await knownPeaks(solvent, list.nuc, await this.host.importedTables?.().catch(() => null) ?? null);
@@ -789,7 +803,7 @@ export class NmrPanel {
     if (!s) return null;
     this.useRows(i, s);
     const rowLabels = s.rows.map((r) => r.label);
-    if (nuc === '13C') return { nuc, sticks: s.rows.flatMap((r, k) => (r.c13 ? [{ shift: r.c13.value, n: r.atoms.length, row: k }] : [])), measured: this.overlayFor(i, nuc, sf), rowLabels };
+    if (nuc === '13C') return { nuc, sticks: s.rows.flatMap((r, k) => (r.c13 ? [{ shift: r.c13.value, n: c13Atoms(r).length, row: k }] : [])), measured: this.overlayFor(i, nuc, sf), rowLabels: s.rows.map(c13Label) };
     if (nuc === '19F' || nuc === '31P') return { nuc, sticks: s.rows.flatMap((r, k) => (r.xNuc === nuc && r.x ? [{ shift: r.x.value, n: r.atoms.length, row: k }] : [])), rowLabels };
     const key = `${sf}|${quality}`;
     let spec = s.specs.get(key);
@@ -1045,10 +1059,12 @@ export class NmrPanel {
           const p = id !== null ? atom(id) : undefined;
           if (id === null || !p) return;
           const hot = this.hot.includes(id);
+          // (no δC by a carbon with no 13C signal, such as a [12C], even in a row with natural twins)
+          const c13 = row.c13 && c13Atoms(row).includes(a) ? row.c13 : null;
           if (mode === 'confidence') {
-            const h = row.c13 ?? row.h1 ?? row.x ?? null;
+            const h = c13 ?? row.h1 ?? row.x ?? null;
             if (!h) return;
-            ctx.fillStyle = confidenceColour(h, row.c13 ? 3 : row.x ? 5 : 0.3);
+            ctx.fillStyle = confidenceColour(h, c13 ? 3 : row.x ? 5 : 0.3);
             if (hot) { ctx.strokeStyle = accent; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(p.x, p.y, 7.5 * px, 0, Math.PI * 2); ctx.stroke(); }
             ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1 * px;
             ctx.beginPath(); ctx.arc(p.x, p.y, 4.5 * px, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1069,7 +1085,7 @@ export class NmrPanel {
           }
           // shifts: δC by the atom, δH beyond it (stacked under δC when the label points sideways)
           const labels: { text: string; colour: string; bold: boolean }[] = [];
-          if (row.c13) labels.push({ text: row.c13.value.toFixed(1), colour: '#555555', bold: false });
+          if (c13) labels.push({ text: c13.value.toFixed(1), colour: '#555555', bold: false });
           if (row.x) labels.push({ text: row.x.value.toFixed(1), colour: '#555555', bold: false });
           if (row.h1 && row.hCount && !row.exch) labels.push({ text: row.h1.value.toFixed(2) + (row.pair === 'hi' && row.lo !== undefined ? `/${row.lo.toFixed(2)}` : ''), colour: accent, bold: true });
           if (!labels.length) return;

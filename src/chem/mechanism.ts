@@ -8,7 +8,7 @@
 // the arrow goes with the structure when it is moved.
 
 import type { Arrow, Bond, Doc, Pin, Shape } from '../model';
-import { doubleBondGap } from '../style';
+import { bondWidths, doubleBondGap } from '../style';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, arcCenter, DEG, dist, distToSegment, dot, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -168,7 +168,7 @@ export function bondMiddle(doc: Doc, m: Measure, id: number): Vec {
   const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   if (!drawnDouble(b)) return mid;
   const side = m.bondSide ? m.bondSide(b) : sideOf(doc, b);
-  return add(mid, mul(perp(norm(sub(q, p))), (side * doubleBondGap(doc.style) * (b.s ?? 1)) / 2));
+  return add(mid, mul(perp(norm(sub(q, p))), (side * doubleBondGap({ ...doc.style, ...bondWidths(doc.style, b) })) / 2));
 }
 
 /** Is this end a bond with a π bond in it (an arrow from or to it goes from or to its middle as drawn)? */

@@ -513,11 +513,18 @@ export class CompoundLibraryWindow {
     // what is selected: a search may hide some of them)
     const ids = new Set(got ? [...got.added, ...got.known].map((c) => c.id) : []);
     const now = Date.now();
-    this.lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => {
-      const x = extra.get(c.smiles);
-      if (!x || !ids.has(c.id)) return c;
-      return fillDetails(c, x, now);
-    }) }));
+    // (the library as it was when nothing is filled in, so an import that adds nothing new is no change: nothing saved, nothing marked modified)
+    this.lib.change((l) => {
+      let changed = false;
+      const compounds = l.compounds.map((c) => {
+        const x = extra.get(c.smiles);
+        if (!x || !ids.has(c.id)) return c;
+        const filled = fillDetails(c, x, now);
+        if (filled !== c) changed = true;
+        return filled;
+      });
+      return changed ? { ...l, compounds } : l;
+    });
   }
 
   private async exportSdf(): Promise<void> {

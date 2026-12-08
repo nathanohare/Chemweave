@@ -2,14 +2,15 @@
 // A text box or shape hidden in the Selection Pane or the Layers panel is not drawn or printed, so
 // it is not sent either; the file keeps it, but the person hid it.
 
-import { Doc } from '../model';
+import { Doc, frozenStereo } from '../model';
 
 /** Hidden in the Selection Pane or Layers panel: its own Hide, or the ChemDraw object from PowerPoint it is part of (OleMark). */
 export const isHidden = (x: { hidden?: boolean; ole?: { hidden?: boolean } }): boolean => !!x.hidden || !!x.ole?.hidden;
 
 /**
  * The drawing without its hidden text boxes, shapes and ChemDraw objects: `d` itself when nothing is
- * hidden, else a copy (the drawing in the window is not touched). An arrow glued to a hidden shape is
+ * hidden, else a copy (the drawing in the window is not touched) with its stereo labels and
+ * highlights-only setting. An arrow glued to a hidden shape is
  * let go of it.
  */
 export function withoutHidden(d: Doc): Doc {
@@ -29,5 +30,9 @@ export function withoutHidden(d: Doc): Doc {
       ? { ...r, ...(gone.has(r.from?.shape ?? -1) ? { from: undefined } : {}), ...(gone.has(r.to?.shape ?? -1) ? { to: undefined } : {}) } : r)),
     shapes: c.shapes.filter((s) => !isHidden(s)),
   });
+  // (the stereo labels the chemistry engine worked out, and whether only highlights are drawn, as
+  // the drawing has them: a picture made from the copy shows what the drawing shows)
+  out.onlyHighlights = d.onlyHighlights;
+  out.stereo = frozenStereo(d.stereo, d.atoms.keys(), d.bonds.keys());
   return out;
 }

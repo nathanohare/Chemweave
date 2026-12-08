@@ -307,7 +307,7 @@ export class DocPanel {
       const f = this.host.file();
       if (!f) return;
       const cur = styleOf(f.t, f.ed.currentPara());
-      this.change('Change style', (t) => modifyStyle(t, { ...cur, ...patch }));
+      this.change('Change Style', (t) => modifyStyle(t, { ...cur, ...patch }));
     };
     this.row(s, 'Font', this.input('s-font', (v) => { if (v.trim()) set({ font: v.trim() }); }, { list: 'ci-fonts' }));
     this.row(s, 'Size (pt)', this.input('s-size', (v) => { const n = Number(v); if (n > 0 && n <= 1638) set({ size: n }); }));
@@ -332,7 +332,7 @@ export class DocPanel {
         if (!f) return;
         const cur = styleOf(f.t, f.ed.currentPara());
         const orig = defaultStyles()[cur.id];
-        if (orig) this.change('Reset style', (t) => modifyStyle(t, orig));
+        if (orig) this.change('Reset Style', (t) => modifyStyle(t, orig));
       }],
     ]);
   }
@@ -360,7 +360,7 @@ export class DocPanel {
       firstLine: p.firstLine ?? 0,
       keepNext: !!p.keepNext,
     };
-    this.change('Change style', (t) => modifyStyle(t, next));
+    this.change('Change Style', (t) => modifyStyle(t, next));
   }
 
   /** The section the caret is in (sections have their own page setup, header and footer). */
@@ -399,7 +399,7 @@ export class DocPanel {
     this.secNote(s);
     this.row(s, 'Apply to', this.select('pg-apply', [['section', 'This section'], ['all', 'Whole document']], () => {}), 'With section breaks, each section has its own paper, margins and columns');
     const all = () => (this.fields.get('pg-apply') as HTMLSelectElement | undefined)?.value === 'all';
-    const page = (patch: Partial<PageSetup>) => this.changeSec('Page setup', (x) => ({ page: { ...x.page, ...patch } }), all());
+    const page = (patch: Partial<PageSetup>) => this.changeSec('Page Setup', (x) => ({ page: { ...x.page, ...patch } }), all());
     this.row(s, 'Paper', this.select('pg-size', [['letter', 'Letter (8.5 × 11 in)'], ['a4', 'A4 (21 × 29.7 cm)'], ['custom', 'Other size']], (v) => {
       const f = this.host.file();
       if (!f) return;
@@ -412,7 +412,7 @@ export class DocPanel {
       const f = this.host.file();
       if (!f) return;
       // (each section turned its own way, when applied to them all)
-      if (all()) { this.changeSec('Page setup', (x) => ((v === 'landscape') !== (x.page.w > x.page.h) ? { page: { ...x.page, w: x.page.h, h: x.page.w } } : {}), true); return; }
+      if (all()) { this.changeSec('Page Setup', (x) => ((v === 'landscape') !== (x.page.w > x.page.h) ? { page: { ...x.page, w: x.page.h, h: x.page.w } } : {}), true); return; }
       const { w, h } = this.section(f.t).page;
       if ((v === 'landscape') !== (w > h)) page({ w: h, h: w });
     }));
@@ -435,19 +435,19 @@ export class DocPanel {
   private buildHeaderFooter(): void {
     const s = this.sections.hf;
     this.secNote(s);
-    const hf = (f: (h: HeaderFooter) => HeaderFooter) => this.changeSec('Header and footer', (x) => ({ hf: f(x.hf) }));
-    this.check(s, 'hf-link', 'Same as previous section', (v) => this.changeSec('Header and footer', () => ({ linked: v })),
+    const hf = (f: (h: HeaderFooter) => HeaderFooter) => this.changeSec('Header and Footer', (x) => ({ hf: f(x.hf) }));
+    this.check(s, 'hf-link', 'Same as previous section', (v) => this.changeSec('Header and Footer', () => ({ linked: v })),
       'Word\'s Link to Previous: this section shows the header and footer of the one before. Turn it off to give this section its own');
     this.row(s, 'Page numbers', this.select('hf-numbers', PLACES, (v) => hf((h) => ({ ...h, numbers: v as NumberPlace }))));
     this.row(s, 'Before the number', this.input('hf-prefix', (v) => hf((h) => ({ ...h, prefix: v })), { placeholder: 'S for S1, S2…' }), 'Supporting Information pages are numbered S1, S2…: type S here');
     const FORMATS = ['decimal', 'lowerRoman', 'upperRoman', 'lowerLetter', 'upperLetter'] as const;
-    this.row(s, 'Number format', this.select('hf-format', FORMATS.map((v) => [v, [1, 2, 3].map((n) => pageNumText(n, v)).join(', ')]), (v) => this.changeSec('Page numbers', () => ({ format: v as Section['format'] }))),
+    this.row(s, 'Number format', this.select('hf-format', FORMATS.map((v) => [v, [1, 2, 3].map((n) => pageNumText(n, v)).join(', ')]), (v) => this.changeSec('Page Numbers', () => ({ format: v as Section['format'] }))),
       'Front matter is often numbered i, ii, iii, and the text after a section break 1, 2, 3');
-    this.check(s, 'hf-continue', 'Continue from previous section', (v) => this.changeSec('Page numbers', (x) => ({ restart: v ? undefined : x.restart ?? 1 })));
+    this.check(s, 'hf-continue', 'Continue from previous section', (v) => this.changeSec('Page Numbers', (x) => ({ restart: v ? undefined : x.restart ?? 1 })));
     this.row(s, 'First page number', this.input('hf-start', (v) => {
       // (0 is allowed, as in Word: the page after a cover is then 1; a box cleared or not a number goes back to what the section has)
       const n = Math.round(Number(v));
-      if (v.trim() !== '' && Number.isFinite(n) && n >= 0) this.changeSec('Page numbers', () => ({ restart: n }));
+      if (v.trim() !== '' && Number.isFinite(n) && n >= 0) this.changeSec('Page Numbers', () => ({ restart: n }));
       else this.update();
     }));
     this.check(s, 'hf-first', 'Number the first page', (v) => hf((h) => ({ ...h, onFirst: v })), 'Leave off for a title page');

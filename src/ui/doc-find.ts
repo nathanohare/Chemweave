@@ -293,7 +293,7 @@ export class DocFind {
     const who = keep ? null : f.ed.track?.();
     const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults), this.hits, keep) } as DocText);
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
-    f.ed.update(next, 'Replace all', at, at);
+    f.ed.update(next, 'Replace All', at, at);
     this.refresh();
     const what = n === 1 ? 'one place' : `${n} places`;
     this.host.flash(keep ? `Changed the style of ${what}. Ctrl+Z restores it.` : with_ ? `Replaced ${what}. Ctrl+Z restores them.` : `Deleted ${what}. Ctrl+Z restores them.`);

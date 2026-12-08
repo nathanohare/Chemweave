@@ -189,6 +189,16 @@ fn read_text(p: &Path) -> String {
     std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
+/// Whether a lock file read as `read` names no one, so it may be debris. A file that can't be
+/// read (no permission, another program holding it open on Windows) may well be someone's lock:
+/// it counts as naming its holder, so it is never removed. Only a file that is gone names no one.
+fn names_no_one(read: std::io::Result<Vec<u8>>) -> bool {
+    match read {
+        Ok(b) => !names_a_holder(&String::from_utf8_lossy(&b)),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// `debris_after`: how old a lock file that names no one must be to be replaced.
 ///
 /// Replacing debris must not delete a lock someone else has just made: two openers that both
@@ -242,7 +252,7 @@ fn new_lock_file_after(p: &Path, contents: &str, debris_after: std::time::Durati
         Ok(f) => write(f),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             // a lock file that names no one and has sat there a while is debris
-            let debris = || !names_a_holder(&read_text(p)) && older_than(p, debris_after);
+            let debris = || names_no_one(std::fs::read(p)) && older_than(p, debris_after);
             if !debris() {
                 return held();
             }
@@ -286,7 +296,7 @@ pub fn remove_lock_file(path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_lock_file, names_a_holder, new_lock_file, new_lock_file_after};
+    use super::{is_lock_file, names_a_holder, names_no_one, new_lock_file, new_lock_file_after};
     use std::path::Path;
 
     #[test]
@@ -330,6 +340,18 @@ mod tests {
         assert_eq!(e, format!("held:{mine}"));
         assert_eq!(std::fs::read_to_string(&lock).unwrap(), mine);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_lock_file_that_cannot_be_read_is_held_not_debris() {
+        use std::io::{Error, ErrorKind};
+        // (a read error such as no permission says nothing of who holds it: never removed)
+        assert!(!names_no_one(Err(Error::from(ErrorKind::PermissionDenied))));
+        assert!(!names_no_one(Err(Error::other("sharing violation"))));
+        // (a file gone since names no one; empty or holder-less text is debris as before)
+        assert!(names_no_one(Err(Error::from(ErrorKind::NotFound))));
+        assert!(names_no_one(Ok(Vec::new())));
+        assert!(!names_no_one(Ok(b"Researcher,Researcher,Example Lab,30.11.2026 10:00,x;".to_vec())));
     }
 
     // The same cases are in tests/native-fixes-xtb-lock.test.ts, against parseLock.

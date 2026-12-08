@@ -63,6 +63,82 @@ export interface ReadStats {
   buildMs: number;
 }
 
+/** How the "Not shown yet" list says one kind of thing, in the singular and the plural (the key is what the reader counted it under). */
+const SKIPPED_WORDS: Record<string, [string, string]> = {
+  'LinkNode node': ['link node', 'link nodes'],
+  'multicenter attachment without its atoms': ['multicenter attachment without its atoms', 'multicenter attachments without their atoms'],
+  'ring fill': ['ring fill', 'ring fills'],
+  'table cell': ['table cell', 'table cells'],
+  'empty table': ['empty table', 'empty tables'],
+  'arrow without ends': ['arrow without ends', 'arrows without ends'],
+  curve: ['curve', 'curves'],
+  'closed curve': ['closed curve', 'closed curves'],
+  picture: ['picture', 'pictures'],
+  graphic: ['graphic', 'graphics'],
+  // ChemDraw's own element names, as people know the objects
+  tlcplate: ['TLC plate', 'TLC plates'],
+  spectrum: ['spectrum', 'spectra'],
+  embeddedobject: ['embedded object', 'embedded objects'],
+  geometry: ['geometric constraint', 'geometric constraints'],
+  constraint: ['constraint', 'constraints'],
+  stoichiometrygrid: ['stoichiometry grid', 'stoichiometry grids'],
+  plasmidmap: ['plasmid map', 'plasmid maps'],
+  splitter: ['splitter', 'splitters'],
+  altgroup: ['alternative group', 'alternative groups'],
+  sequence: ['sequence', 'sequences'],
+  table: ['table', 'tables'],
+  bioshape: ['biological shape', 'biological shapes'],
+  chemicalproperty: ['chemical property', 'chemical properties'],
+  annotation: ['annotation', 'annotations'],
+  border: ['border', 'borders'],
+  tlclane: ['TLC lane', 'TLC lanes'],
+  tlcspot: ['TLC spot', 'TLC spots'],
+  gepplate: ['gel electrophoresis plate', 'gel electrophoresis plates'],
+  geplane: ['gel electrophoresis lane', 'gel electrophoresis lanes'],
+  gepband: ['gel electrophoresis band', 'gel electrophoresis bands'],
+  plasmidmarker: ['plasmid marker', 'plasmid markers'],
+  plasmidregion: ['plasmid region', 'plasmid regions'],
+  namedalternativegroup: ['named alternative group', 'named alternative groups'],
+  templategrid: ['template grid', 'template grids'],
+  regnum: ['registration number', 'registration numbers'],
+  rlogic: ['R-group logic block', 'R-group logic blocks'],
+  rlogicitem: ['R-group logic entry', 'R-group logic entries'],
+  crossreference: ['cross-reference', 'cross-references'],
+  dockingpoint: ['docking point', 'docking points'],
+  objecttag: ['object tag', 'object tags'],
+  marker: ['marker', 'markers'],
+  bracketedgroup: ['bracketed group', 'bracketed groups'],
+  crossingbond: ['crossing bond', 'crossing bonds'],
+  scheme: ['reaction scheme', 'reaction schemes'],
+  step: ['reaction step', 'reaction steps'],
+};
+const OTHER_OBJECT: [string, string] = ['other ChemDraw object', 'other ChemDraw objects'];
+
+/**
+ * What a ChemDraw file had that is not shown yet (ReadStats.skipped), in plain words with plurals:
+ * "2 link nodes, 1 TLC plate". Names the reader counts by ChemDraw's own element names say what
+ * they are (every element of ChemDraw's CDXML format this reader can meet and has a name for, in
+ * SKIPPED_WORDS); only an element it has never heard of is one of the "other ChemDraw objects"
+ * (its raw name, from the file, says nothing to people and could be anything). "" when nothing is left out.
+ */
+export function skippedText(skipped: Record<string, number>): string {
+  const total = new Map<string, number>();
+  const kinds = new Map<string, [string, string]>();
+  const add = (key: string, words: [string, string], n: number) => { total.set(key, (total.get(key) ?? 0) + n); kinds.set(key, words); };
+  for (const [k, n] of Object.entries(skipped)) {
+    if (!(n > 0)) continue;
+    const inCell = k.endsWith(' in a table cell') ? k.slice(0, -' in a table cell'.length) : null;
+    const name = inCell ?? k;
+    const graphic = /^graphic (.+)$/.exec(name);
+    const words: [string, string] = Object.hasOwn(SKIPPED_WORDS, name) ? SKIPPED_WORDS[name]
+      : graphic ? [`${graphic[1].toLowerCase()} graphic`, `${graphic[1].toLowerCase()} graphics`]
+      : OTHER_OBJECT;
+    const said: [string, string] = inCell !== null ? [`${words[0]} in a table cell`, `${words[1]} in a table cell`] : words;
+    add(said[0], said, n);
+  }
+  return [...total].map(([key, n]) => `${n} ${n === 1 ? kinds.get(key)![0] : kinds.get(key)![1]}`).join(', ');
+}
+
 const num = (el: Element, name: string, def = 0): number => {
   const v = el.getAttribute(name);
   if (v === null) return def;
@@ -230,6 +306,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   };
   const stats: ReadStats = { atoms: 0, bonds: 0, captions: 0, arrows: 0, shapes: 0, skipped: {}, parseMs: t1 - t0, buildMs: 0, ...(damaged ? { damaged: true } : {}) };
   const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
+  /** Variable attachments the file has somewhere else than the middle of their atoms: shown, at the middle (said in the notes, not as not shown). */
+  let movedVariable = 0;
   /** What the file's compressed pictures may unpack to in all. */
   const pictureBudget = unpackBudget();
   /** Frames' drawings with the texts they drew as written (see takeFrameTexts). */
@@ -476,7 +554,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const ls = n.getAttribute('LabelSize');
       const mw = Number(n.getAttribute('MarginWidth') ?? frag.getAttribute('MarginWidth'));
       if (mw > 0 && Math.abs(mw - st.marginWidth) > 1e-3) extra.marginWidth = mw;
-      if (ls !== null) extra.s = Number(ls) / st.labelSize;
+      // (a size that is no size, 0, negative or not a number, is the document's: an atom drawn at it
+      // would vanish or turn inside out)
+      if (ls !== null && Number(ls) > 0 && isFinite(Number(ls))) extra.s = Number(ls) / st.labelSize;
       let t: Element | null = null;
       for (const ch of kids(n)) {
         if (ch.nodeName === 't') t = ch;
@@ -574,7 +654,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         if (look.marks) atom.labelMarks = look.marks;
         // (ChemDraw draws the text's size, whatever the node's LabelSize says)
         const size = runs[0]?.size;
-        if (size) atom.s = size / st.labelSize;
+        if (size && size > 0 && isFinite(size)) atom.s = size / st.labelSize;
         const lj = t.getAttribute('LabelJustification');
         const la = t.getAttribute('LabelAlignment');
         const ld = n.getAttribute('LabelDisplay');
@@ -682,7 +762,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       // the bond's own widths, else its structure's (ChemDraw keeps them on either)
       const own = (name: string) => b.getAttribute(name) ?? frag.getAttribute(name);
       const lw = own('LineWidth');
-      if (lw !== null) extra.s = Number(lw) / st.lineWidth;
+      if (lw !== null && Number(lw) > 0 && isFinite(Number(lw))) extra.s = Number(lw) / st.lineWidth;
       const widths = { BoldWidth: 'boldWidth', HashSpacing: 'hashSpacing', MarginWidth: 'marginWidth', BondLength: 'bondLength' } as const;
       for (const [attr, key] of Object.entries(widths)) {
         const v = Number(own(attr));
@@ -690,6 +770,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // a bond with a line width of its own keeps the drawing's other widths (they would scale with it)
         else if (extra.s !== undefined && Math.abs(extra.s - 1) > 1e-3) extra[key] = own(attr) !== null && v > 0 ? v : st[key];
       }
+      // the double bond's spacing (a percentage of the bond length), where the bond's own isn't the drawing's
+      const spacing = Number(own('BondSpacing'));
+      if (own('BondSpacing') !== null && spacing > 0 && Math.abs(spacing - st.bondSpacing) > 1e-3) extra.bondSpacing = spacing;
       const c = color(b);
       if (c) extra.color = c;
       const hlB = kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HIGHLIGHT_TAG)?.getAttribute('Value');
@@ -718,7 +801,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (near(doc.centreOf({ multi: a.multi }))) { const whole = smallestRing(a.multi!); if (whole && whole.length === a.multi!.length) doc.updateAtom(v.id, { ringOf: whole }); continue; }
       const ring = smallestRing(a.multi!);
       if (ring) doc.updateAtom(v.id, { ringOf: ring });
-      if (!near(doc.centreOf(doc.atoms.get(v.id)!))) skip('variable attachment moved to the middle of its atoms');
+      if (!near(doc.centreOf(doc.atoms.get(v.id)!))) movedVariable++;
     }
     // a carbon left on its own with no label (a stray atom): ChemDraw draws nothing there
     for (const n of kids(frag)) {
@@ -1319,7 +1402,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         return;
       }
       default:
-        skip(`graphic ${type}`);
+        // (a graphic with no GraphicType is just a graphic, never "graphic null")
+        skip(type ? `graphic ${type}` : 'graphic');
     }
   };
 
@@ -1697,6 +1781,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         }
       }
     }
+    if (movedVariable) (stats.notes ??= []).push(`${movedVariable === 1 ? 'A variable attachment is' : `${movedVariable} variable attachments are`} shown at the middle of ${movedVariable === 1 ? 'its atoms' : 'their atoms'}, which is where this program keeps ${movedVariable === 1 ? 'it' : 'them'}; the file has ${movedVariable === 1 ? 'it' : 'them'} somewhere else.`);
     if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
     for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
@@ -1880,14 +1965,14 @@ function readPinTags(tags: [number, string][], refOf: Map<Element, string>, doc:
     const r = doc.arrows.get(id);
     if (!r) continue;
     try {
-      const v = JSON.parse(json) as Record<'tail' | 'head', { on: Pin['on']; ref: string[]; at: [number, number]; hand: number; len?: number; dir?: [number, number] } | undefined>;
+      const v = JSON.parse(json) as Record<'tail' | 'head', { on: Pin['on']; ref: string[]; at: [number, number]; hand: number; len?: number; dir?: [number, number]; turn?: [number, number] } | undefined>;
       const pin: Arrow['pin'] = {};
       for (const end of ['tail', 'head'] as const) {
         const p = v[end];
         if (!p || !Array.isArray(p.ref) || !Array.isArray(p.at) || !p.at.slice(0, 2).every((n) => typeof n === 'number' && Number.isFinite(n))) continue;
         const ref = p.ref.map((k) => atomOf.get(String(k)));
         if (ref.some((x) => x === undefined) || !['atom', 'bond', 'gap'].includes(p.on)) continue;
-        pin[end] = { on: p.on, ref: ref as number[], at: { x: p.at[0], y: p.at[1] }, hand: p.hand < 0 ? -1 : 1, was: { ...r[end] }, ...(p.on === 'atom' && typeof p.len === 'number' && p.len > 0 ? { len: p.len } : {}), ...(Array.isArray(p.dir) && p.dir.length === 2 && p.dir.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { dir: { x: p.dir[0], y: p.dir[1] } } : {}) };
+        pin[end] = { on: p.on, ref: ref as number[], at: { x: p.at[0], y: p.at[1] }, hand: p.hand < 0 ? -1 : 1, was: { ...r[end] }, ...(p.on === 'atom' && typeof p.len === 'number' && p.len > 0 ? { len: p.len } : {}), ...(Array.isArray(p.dir) && p.dir.length === 2 && p.dir.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { dir: { x: p.dir[0], y: p.dir[1] } } : {}), ...(Array.isArray(p.turn) && p.turn.length === 2 && p.turn.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { turn: { x: p.turn[0], y: p.turn[1] } } : {}) };
       }
       if (pin.tail || pin.head) r.pin = pin;
     } catch { /* not a pin */ }

@@ -166,7 +166,7 @@ export class SheetLook {
 
   /** Increase or Decrease Indent (Excel's limit is 250; a level is about three characters). */
   indent(by: 1 | -1): void {
-    this.style(by > 0 ? 'Increase indent' : 'Decrease indent', (st) => {
+    this.style(by > 0 ? 'Increase Indent' : 'Decrease Indent', (st) => {
       const n = Math.max(0, Math.min(250, (st.indent ?? 0) + by));
       // indenting a cell that lines up by its type puts it on the left, as Excel does
       return { indent: n || undefined, ...(by > 0 && !st.align ? { align: 'left' as const } : {}) };
@@ -215,7 +215,7 @@ export class SheetLook {
     const patch = cellStylePatch(name, theme);
     const borders = cellStyleBorders(name, theme);
     const numberOnly = cellStyleNamed(name)?.group === 'Number Format';
-    this.host.edit(`Cell style: ${name}`, (s) => {
+    this.host.edit(`Cell Style: ${name}`, (s) => {
       for (const a of v.areas()) {
         const R = growToMerges(s, a);
         s.patchStyle(R, patch);

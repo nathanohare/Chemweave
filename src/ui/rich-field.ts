@@ -58,6 +58,8 @@ export class RichField {
   private pendingLook: number | null = null;
   private caretAt = -1;
   private undo: Ch[][] = [];
+  /** What Ctrl+Z took back in the field, for Ctrl+Y to put back (emptied by the next change). */
+  private redo: Ch[][] = [];
   private composing = false;
 
   constructor(parts: TextPart[], private o: RichFieldOptions) {
@@ -81,7 +83,8 @@ export class RichField {
     el.addEventListener('compositionend', () => { this.composing = false; this.resync(); });
     el.addEventListener('keydown', (e) => this.onKey(e));
     el.addEventListener('focus', () => { document.addEventListener('selectionchange', this.onSel); this.onSel(); });
-    el.addEventListener('blur', () => { document.removeEventListener('selectionchange', this.onSel); this.pending = null; this.commit(); });
+    // (what the bar or the keys set for the next characters is for here and now: not for when the field is next clicked in)
+    el.addEventListener('blur', () => { document.removeEventListener('selectionchange', this.onSel); this.forgetNext(); this.commit(); });
     // (the app's file keys, Ctrl+S, finish what is typed first)
     el.addEventListener('change', () => this.commit());
     // pasted text comes in as plain text (through beforeinput)
@@ -236,7 +239,11 @@ export class RichField {
 
   // ---------------------------------------------------------------- changes
 
+  /** Forget what the bar or the keys set for the next characters typed. */
+  private forgetNext(): void { this.pending = null; this.pendingLook = null; this.caretAt = -1; }
+
   private remember(): void {
+    this.redo = [];
     this.undo.push(this.chars.map((c) => ({ ...c })));
     if (this.undo.length > 100) this.undo.shift();
   }
@@ -322,14 +329,32 @@ export class RichField {
   /** Ctrl+Z or Ctrl+Y: the field's own typing first, then the drawing's. */
   private undoKey(redo: boolean): void {
     if (!redo && this.undo.length) { this.back(); return; }
-    // (typed and not finished: the field has no Redo of its own, and the drawing's would lose it)
-    if (!this.unfinished()) this.o.history?.(redo);
+    if (redo && this.redo.length) { this.forward(); return; }
+    // (typed and not finished: the drawing's Undo or Redo would lose it)
+    if (this.unfinished()) return;
+    // the drawing's history moves on: what the field took back is no longer there to put back,
+    // and what the bar set for the next characters was for the text as it was
+    this.redo = [];
+    this.forgetNext();
+    this.o.history?.(redo);
   }
 
   private back(): void {
     const prev = this.undo.pop();
     if (!prev) return;
+    this.redo.push(this.chars);
     this.chars = prev;
+    this.forgetNext();
+    this.render([this.chars.length, this.chars.length]);
+  }
+
+  /** Ctrl+Y: put back what Ctrl+Z took back in the field. */
+  private forward(): void {
+    const next = this.redo.pop();
+    if (!next) return;
+    this.undo.push(this.chars);
+    this.chars = next;
+    this.forgetNext();
     this.render([this.chars.length, this.chars.length]);
   }
 
@@ -360,7 +385,7 @@ export class RichField {
     const mod = e.ctrlKey || e.metaKey;
     if (this.o.keys?.(e, this)) { e.preventDefault(); return; }
     if (e.key === 'Enter') { e.preventDefault(); this.el.blur(); return; }
-    if (e.key === 'Escape') { e.preventDefault(); this.undo = []; this.load(this.wasParts); this.render(null); this.el.blur(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); this.undo = []; this.redo = []; this.load(this.wasParts); this.render(null); this.el.blur(); return; }
     if (mod && !e.altKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); this.toggle(e.shiftKey || e.key === '+' ? 'sup' : 'sub'); return; }
     if (mod && !e.altKey && (e.key.toLowerCase() === 'z' || (!e.shiftKey && e.key.toLowerCase() === 'y'))) { e.preventDefault(); this.undoKey(e.shiftKey || e.key.toLowerCase() === 'y'); return; }
     // Ctrl+B, Ctrl+I, Ctrl+U on the selected characters, or on what is typed next
@@ -378,6 +403,7 @@ export class RichField {
     this.load(parts);
     this.render(null);
     this.undo = [];
+    this.redo = [];
     this.was = this.key();
     this.wasParts = this.parts();
   }
@@ -391,11 +417,14 @@ export class RichField {
   /** Finished: the text goes to the drawing if it changed. */
   commit(): void {
     const k = this.key();
-    if (k === this.was) return;
+    // (unchanged, as it was finished: what Ctrl+Z took back and forth here is over with all the same,
+    // or a Ctrl+Y after the field is clicked in again would bring back text taken back before)
+    if (k === this.was) { this.undo = []; this.redo = []; return; }
     this.was = k;
     this.wasParts = this.parts();
     // finished: it is the drawing's now, and Ctrl+Z takes it back there
     this.undo = [];
+    this.redo = [];
     this.o.done(this.parts());
   }
 

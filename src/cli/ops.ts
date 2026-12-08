@@ -11,7 +11,7 @@ import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
-import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
+import { addMolfile, chemFormatOf, queryNotes, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
@@ -111,11 +111,16 @@ function sceneDoc(format: ChemFormat, text: string): Doc | null {
   // (a file's text: opened, or an SD file's record)
   const d = sceneToDoc(scene, style(), null, { fromFile: true }).doc;
   if (scene.leftOut) leftOutOf.set(d, scene.leftOut);
+  const narrowed = queryNotes(scene);
+  if (narrowed.length) narrowedOf.set(d, narrowed);
   return d.atoms.size || d.arrows.size ? d : null;
 }
 
 /** How many atoms of a file had no place in it (no coordinates) and were left out of the drawing read from it. */
 const leftOutOf = new WeakMap<Doc, number>();
+
+/** What a file's atom lists and query bonds became in the drawing read from it (a drawing has neither), as notes. */
+const narrowedOf = new WeakMap<Doc, string[]>();
 
 /** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts), through this engine. */
 // (keepHs: an SD record with data fields is read once more with its hydrogen atoms, so its atom numbers hold)
@@ -292,6 +297,7 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
           numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(d), flat, ...(at ? { at } : {}) };
         }
       }
+      if (d) partial.push(...(narrowedOf.get(d) ?? []).map((n) => `record ${i + 1}: ${n}`));
       if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
@@ -321,6 +327,7 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       drawings.push({ name: stem, doc: d, record: fmt === 'mol', index: 0 });
       const lost = leftOutOf.get(d);
       if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
+      partial.push(...(narrowedOf.get(d) ?? []));
     } else which.push('its structure');
   }
   return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total, ...(empty.length ? { empty } : {}), ...(notes.length ? { notes } : {}) };

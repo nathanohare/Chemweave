@@ -6022,7 +6022,8 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-scheme-head { display: flex; align-items: center; gap: 10px; }
 .si-scheme-head .si-sub { margin: 0; }
 .si-scheme-name { flex: 1 1 auto; max-width: 420px; font-weight: 600; }
-.si-scheme-preview { margin-top: 6px; overflow-x: auto; }
+/* (a wide page, as a landscape section's, scrolls in its pane rather than widening it) */
+.si-scheme-preview { margin-top: 6px; overflow-x: auto; min-width: 0; max-width: 100%; }
 .si-scheme-paper { background: #fff; color: #000; border: 1px solid var(--line); padding: 10px 0; display: flex; justify-content: center; box-sizing: content-box; }
 .si-scheme-paper svg { display: block; }
 .si-scheme-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 4px 2px 8px; }

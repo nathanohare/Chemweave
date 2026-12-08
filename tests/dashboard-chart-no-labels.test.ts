@@ -84,14 +84,14 @@ describe('clicking a bar of a dashboard chart', () => {
 
   it('takes off a filter the chart kept from before its labels went, in one step, with no message', () => {
     const got = clickBar({ ...tiles(workbook()).plain, pick: [{ level: 0, value: 'dppf' }] }, '2');
-    expect(got.changes).toEqual(['Clear chart filter']);
+    expect(got.changes).toEqual(['Clear Chart Filter']);
     expect((got.after[0].tiles[0] as ChartTile).pick).toBeUndefined();
     expect(got.flashes).toEqual([]);
   });
 
   it('filters by a chart with a label column, with no message', () => {
     const got = clickBar(tiles(workbook()).labelled, 'dppf');
-    expect(got.changes).toEqual(['Filter by chart']);
+    expect(got.changes).toEqual(['Filter by Chart']);
     expect(got.flashes).toEqual([]);
   });
 });

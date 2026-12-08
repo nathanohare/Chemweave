@@ -134,7 +134,7 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
   const conditions = given.filter((r) => r.role === 'Conditions').map((r) => r.name.trim()).filter(Boolean).join(', ');
   const wb = new Workbook(['Stoichiometry']);
   const sh = wb.sheets[0];
-  wb.edit('Stoichiometry table', () => {
+  wb.edit('Stoichiometry Table', () => {
     STOICH_HEADINGS.forEach((h, c) => sh.setInput(0, c, h));
     sh.patchStyle({ r1: 0, c1: 0, r2: 0, c2: STOICH_HEADINGS.length - 1 }, { bold: true });
     // the reference row (sheet row index): the first starting material with a weight or drawn with an
