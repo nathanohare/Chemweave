@@ -6,7 +6,7 @@ import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
-import { followPins } from './chem/pins';
+import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { SYMBOLS } from './chem/elements';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -422,6 +422,32 @@ export interface StereoInfo {
   readonly version?: number;
 }
 
+/**
+ * The labels `info` has now for the given atoms and bonds, kept apart from it: a copy of part of a
+ * drawing shows them as the drawing did, and does not change with the drawing (whose labels are
+ * live, and are swapped for another tab's when one comes to the front). Null for null.
+ */
+export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>): StereoInfo | null {
+  if (!info) return null;
+  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
+  const keep = (kind: 'a' | 'b', id: number): Kept => ({
+    label: kind === 'a' ? info.atom(id) : info.bond(id),
+    ...(info.undecided ? { undecided: info.undecided(kind, id) } : {}),
+    ...(info.asFirst ? { asFirst: info.asFirst(kind, id) } : {}),
+  });
+  const a = new Map<number, Kept>(), b = new Map<number, Kept>();
+  for (const id of atoms) a.set(id, keep('a', id));
+  for (const id of bonds) b.set(id, keep('b', id));
+  const of = (kind: 'a' | 'b', id: number) => (kind === 'a' ? a : b).get(id);
+  return {
+    atom: (id) => a.get(id)?.label,
+    bond: (id) => b.get(id)?.label,
+    ...(info.undecided ? { undecided: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.undecided } : {}),
+    ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
+    version: info.version ?? 0,
+  };
+}
+
 export interface Bond {
   id: number;
   a1: number;
@@ -444,6 +470,11 @@ export interface Bond {
   hashSpacing?: number;
   marginWidth?: number;
   bondLength?: number;
+  /**
+   * The gap between a double bond's lines as a percentage of its bond length, where it isn't the
+   * document's (ChemDraw's BondSpacing): kept when a drawing takes a new style for new work only.
+   */
+  bondSpacing?: number;
   /** An aromatic bond (order 1.5) in a ring drawn with a circle rather than a dashed second line. */
   circle?: boolean;
   /** An aromatic bond (order 1.5) drawn as one line, as ChemDraw draws its Order="1.5" with no second line (its dashed aromatic bond is Order 2 with Display2 Dash). */
@@ -1121,6 +1152,12 @@ export interface Pin {
    * it turns with its atoms as well as going with them. Not set for things that point no way.
    */
   dir?: Vec;
+  /**
+   * With `dir`: which way the line from the first atom to the second ran on the page when it was
+   * last put in place, so a turn of its atoms about it (a dz² ring's neighbours turning round its
+   * middle, where it stays put) is told from a turn of the thing itself by hand.
+   */
+  turn?: Vec;
 }
 
 /**
@@ -1804,9 +1841,11 @@ export function keepOnPage(doc: Doc): boolean {
 /** Move the whole drawing. Call inside an edit. */
 export function shiftDrawing(doc: Doc, dx: number, dy: number): void {
   doc.moveAtoms(new Set(doc.atoms.keys()), dx, dy);
+  // (what is stuck to a structure moves with it, where it was put too, so it isn't taken as moved by hand)
+  const d = { x: dx, y: dy };
   for (const c of [...doc.captions.values()]) doc.updateCaption(c.id, { x: c.x + dx, y: c.y + dy });
-  for (const r of [...doc.arrows.values()]) doc.updateArrow(r.id, { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy } });
-  for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}) });
+  for (const r of [...doc.arrows.values()]) doc.updateArrow(r.id, { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy }, ...(r.pin ? { pin: shiftArrowPins(r.pin, d) } : {}) });
+  for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d) } : {}) });
 }
 
 export type Entity = Atom | Bond | Caption | Arrow | Shape;
@@ -2577,7 +2616,8 @@ export class Doc {
   moveAtoms(ids: Iterable<number>, dx: number, dy: number): void {
     for (const id of ids) {
       const a = this.atoms.get(id);
-      if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy });
+      // (a 3-D place kept with it, in the page's frame, moves with it: see Atom.xyz)
+      if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy, ...(a.xyz ? { xyz: [a.xyz[0] + dx, a.xyz[1] + dy, a.xyz[2]] as [number, number, number] } : {}) });
     }
   }
 

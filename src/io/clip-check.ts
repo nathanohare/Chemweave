@@ -113,7 +113,7 @@ const para = { list: oneOf('bullet', 'number'), level: 0, cont: true, soft: true
   keepLines: true, clear: true, frame: { w: 0, align: oneOf('left', 'center', 'right'), wrap: oneOf('square', 'topBottom'), gap: 0 }, noWidow: true, rtl: true, indentRight: 0, linePt: 0, lineRule: oneOf('exact', 'atLeast'), section: null, noLineNumbers: true,
   noHyphen: true, numLook: { bold: true, italic: true }, marks: [''], tabs: [null], scheme: '', bullet: '', numType: '', startAt: 0, restart: true,
   border: null, shade: '', xe: [null], ta: [null], cc: '' } satisfies Record<keyof ParaStyle, Spec>;
-const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt } satisfies Record<keyof Pin, Spec>;
+const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt, turn: pt } satisfies Record<keyof Pin, Spec>;
 const frame = { atoms: ids, captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true } satisfies Record<keyof Frame, Spec>;
 const stereoLabel = { text: '', dx: 0, dy: 0, size: length, italic: true, manual: true, offset: true, fromFile: true, typedOver: { text: '', fromFile: true } } satisfies Record<keyof StereoLabel, Spec>;
 const numberLabel = { dx: 0, dy: 0, size: length, color: '', face: 0 } satisfies Record<keyof NonNullable<Atom['numberLabel']>, Spec>;
@@ -154,7 +154,7 @@ const atom = {
 const bond = {
   id: 0, a1: 0, a2: 0, order: 0,
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
-  dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length,
+  dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
   circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true,
   spokes: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;

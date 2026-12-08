@@ -40,6 +40,8 @@ import { lookPatch } from '../editor/tied-look';
 import { labelAlignment, labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize } from '../editor/label-font';
 import { ringsThroughBond } from '../chem/aromatic';
+import { implicitHydrogens } from '../chem/elements';
+import { BOND_STYLES, bondStylesFor, displayForOrder } from '../editor/bond-styles';
 import { clearFocal, focalKind } from '../chem/focal';
 import { canMerge, deleteColumn, deleteRow, fitColumns, insertColumn, insertRow, mergeDown, mergeRight, rowSpanOf, setColumnAlign, setColumnWidth, setRowSpan, setSpan, spanOf, splitCell, type TablePart } from '../table';
 import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle } from '../deck/table-styles';
@@ -123,9 +125,6 @@ const PATTERN_OPTS: Opt<string>[] = [['none', 'None'], ...PATTERNS];
 const PATTERN_PICKS: Opt<string>[] = [['none', 'None'], ...PATTERN_CHOICES];
 
 const BOND_ORDERS: Opt<string>[] = [['1', 'Single'], ['2', 'Double'], ['3', 'Triple'], ['1.5', 'Aromatic'], ['4', 'Quadruple'], ['0.5', 'Partial (transition state)']];
-const BOND_STYLES: Opt<Bond['display']>[] = [['solid', 'Plain'], ['wedge', 'Wedge'], ['hashWedge', 'Hashed wedge'], ['hollowWedge', 'Hollow wedge'], ['wavyWedge', 'Wavy wedge'], ['hash', 'Hashed'], ['bold', 'Bold'], ['dash', 'Dashed'], ['wavy', 'Wavy'], ['dative', 'Dative (arrow to the acceptor)'], ['hydrogen', 'Hydrogen bond (dotted, from the H)'], ['ionic', 'Ionic (dashed, from the + end)']];
-/** A double bond's styles: wavy is the crossed (either E or Z) double bond. */
-const DOUBLE_STYLES: Opt<Bond['display']>[] = [['solid', 'Plain'], ['bold', 'Bold'], ['dash', 'Dashed'], ['wavy', 'Crossed (E or Z)'], ['wedge', 'Wedge'], ['hashWedge', 'Hashed wedge']];
 const SECOND_LINES: Opt<string>[] = [['', 'Plain'], ['dash', 'Dashed'], ['bold', 'Bold'], ['hash', 'Hashed']];
 const DOUBLE_POS: Opt<Bond['dpos']>[] = [['auto', 'Automatic'], ['left', 'Left'], ['center', 'Centered'], ['right', 'Right']];
 
@@ -1511,8 +1510,10 @@ export class StylePanel {
     if (a.label || a.z !== 6 || a.showCarbon) this.labelFontControls([a]);
     if (a.label || a.z !== 6 || a.showCarbon) {
       this.select('Label alignment', LABEL_ALIGNS, labelAlignment(a), (v) => this.edit('Label alignment', () => this.doc.updateAtom(a.id, labelAlignPatch(this.doc, a, v))));
-    } else if (a.z === 6 && this.doc.degree(a.id) === 3 && (this.doc.adj.get(a.id) ?? []).every((bid) => ringsThroughBond(this.doc, bid).length > 0)) {
-      // a ring-fusion carbon: its H shown as a dot (toward the viewer) or a hashed dot (away)
+    } else if (a.z === 6 && this.doc.degree(a.id) === 3 && (this.doc.adj.get(a.id) ?? []).every((bid) => ringsThroughBond(this.doc, bid).length > 0)
+      && (a.hDot || implicitHydrogens(a.z, this.doc.valenceSum(a.id), a.charge) > 0)) {
+      // a ring-fusion carbon with a hydrogen (not one with a double bond, as naphthalene's C4a): its H shown as a
+      // dot (toward the viewer) or a hashed dot (away); one already shown can still be set back to None
       this.select<'' | 'dot' | 'dash'>('Ring-fusion H', [['', 'None'], ['dot', 'H-Dot (toward viewer)'], ['dash', 'H-Dash (away from viewer)']], a.hDot ?? '',
         (v) => set(v ? 'Ring-fusion H' : 'No ring-fusion H', { hDot: v || undefined }));
     }
@@ -1558,12 +1559,17 @@ export class StylePanel {
       return;
     }
     this.heading('Bond');
-    // a partial bond is drawn dashed (until another style is chosen)
+    // a partial bond is drawn dashed (until another style is chosen); a bond whose style the new
+    // order doesn't offer (a dative, hydrogen or ionic bond made double, triple, aromatic or
+    // quadruple, a hollow wedge or hashed bond made double…) becomes a plain bond of that order (as
+    // ChemDraw's bond types are), so what is drawn, the formula and the files all follow the order chosen
     this.select('Order', BOND_ORDERS, String(b.order), (v) => this.edit('Bond order', () => {
-      this.doc.updateBond(b.id, { order: Number(v), ...(Number(v) === 0.5 && b.display === 'solid' ? { display: 'dash' as const } : {}) });
+      const n = Number(v);
+      const display = displayForOrder(n, b.display);
+      this.doc.updateBond(b.id, { order: n, ...(display !== b.display ? { display } : {}) });
       straightenAt(this.doc, b.id);
     }));
-    const styles = b.order === 2 ? DOUBLE_STYLES : b.order === 1 || b.order === 0.5 ? BOND_STYLES : BOND_STYLES.filter(([v]) => !['hollowWedge', 'wavyWedge', 'hydrogen', 'ionic', 'dative'].includes(v));
+    const styles = bondStylesFor(b.order);
     this.select('Style', styles.some(([v]) => v === b.display) ? styles : [...styles, ...BOND_STYLES.filter(([v]) => v === b.display)], b.display, (v) => set('Bond style', { display: v }));
     if (b.order === 2 && b.display !== 'wavy') {
       this.select('Second line', DOUBLE_POS, b.dpos, (v) => set('Double bond position', { dpos: v }));
