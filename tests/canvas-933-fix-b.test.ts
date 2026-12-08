@@ -10,6 +10,7 @@ import { planNumbers, nextNumber, pastedLabelClashes } from '../src/chem/compoun
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 import { pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { layoutNet, readNet, type NetLink } from '../src/chem/cycle-net';
 
 const L = 14.4;
 
@@ -235,5 +236,34 @@ describe('Draw Next Intermediate bringing a partner alongside with two new bonds
       expect(d(a, b)).toBeLessThan(1.25 * L);
     }
     for (const y of c) expect(d(me, y)).toBeGreaterThan(0.9 * L);
+  });
+});
+
+describe('catalytic cycles of two loops', () => {
+  it("keeps the middle species of a stretch shared across a loop clear of the text in each loop's middle", () => {
+    // a four-species loop and a second loop sharing the stretch 0 -> 1 -> 2, from one side of the
+    // first loop to the other, with a catalyst's name in the middle of each loop
+    const links: NetLink[] = [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 2, to: 3 }, { from: 3, to: 0 }, { from: 2, to: 4 }, { from: 4, to: 0 }];
+    const net = readNet(5, links)!;
+    expect(net.joins[0]).toMatchObject({ kind: 'fused', path: [0, 1, 2] });
+    const middle = [30, 30], w = 40, h = 14;
+    const p = layoutNet(net, links, { boxes: Array.from({ length: 5 }, () => ({ w, h })), need: links.map(() => 40), middle }, { bond: 14.4, gap: 5 });
+    // (the species' box, half its diagonal out from its middle, stays outside each middle's circle)
+    for (const li of [0, 1]) {
+      const d = Math.hypot(p.at[1].x - p.rings[li].c.x, p.at[1].y - p.rings[li].c.y);
+      expect(d, `loop ${li}`).toBeGreaterThan(middle[li] + Math.min(w, h) / 2);
+    }
+  });
+
+  it('puts a loop with nothing in common with the first a full gap clear of its circle', () => {
+    // two three-species loops with no species in common: the second goes beside the first; small
+    // species on a large circle, so the circle bows out well past the first loop's species
+    const links: NetLink[] = [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 2, to: 0 }, { from: 3, to: 4 }, { from: 4, to: 5 }, { from: 5, to: 3 }];
+    const net = readNet(6, links)!;
+    expect(net.joins[0]).toMatchObject({ kind: 'beside' });
+    const bond = 14.4;
+    const p = layoutNet(net, links, { boxes: Array.from({ length: 6 }, () => ({ w: 4, h: 4 })), need: links.map(() => 20) }, { bond, gap: 5 });
+    const [a, b] = p.rings;
+    expect((b.c.x - b.R) - (a.c.x + a.R)).toBeGreaterThanOrEqual(3 * bond - 1e-9);
   });
 });
