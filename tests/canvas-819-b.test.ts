@@ -1,6 +1,6 @@
 // Fixes for batch 819 (B): each test fails on the code before its fix.
 import { describe, expect, it } from 'vitest';
-import { Renderer } from '../src/render/renderer';
+import { Renderer, carbonCharge } from '../src/render/renderer';
 import { VecPath } from '../src/render/vector';
 import { Doc } from '../src/model';
 import { withoutHidden } from '../src/live/visible';
@@ -133,5 +133,20 @@ describe('centered wedged or hashed double bonds', () => {
     expect(paths('solid').thinMoves).toBe(2);
     expect(paths('hashWedge').thinMoves).toBeGreaterThan(3);
     expect(paths('hash').thinMoves).toBeGreaterThan(3);
+  });
+});
+
+describe('the charge sign of a resized skeletal carbon', () => {
+  it('is drawn at the carbon\'s own size', () => {
+    const d = new Doc();
+    let big = 0, plain = 0;
+    d.edit('build', () => {
+      plain = d.addAtom(0, 0, 6, { charge: 1 }).id;
+      big = d.addAtom(100, 0, 6, { charge: 1, s: 2 }).id;
+    });
+    const p = carbonCharge(d, d.atoms.get(plain)!), b = carbonCharge(d, d.atoms.get(big)!);
+    expect(b.size).toBeCloseTo(2 * p.size, 6);
+    // (and set off from the carbon by twice as much)
+    expect(Math.hypot(b.at.x - 100, b.at.y)).toBeCloseTo(2 * Math.hypot(p.at.x, p.at.y), 6);
   });
 });
