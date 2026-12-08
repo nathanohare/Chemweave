@@ -441,7 +441,8 @@ export class SpectrumWindow {
     // drag by the title bar
     const hd = el.querySelector<HTMLElement>('.nmr-spec-hd')!;
     hd.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('select, button, .info-icon')) return;
+      // (the main button only, as for the other windows: a right-click doesn't carry it along)
+      if (e.button !== 0 || (e.target as HTMLElement).closest('select, button, .info-icon')) return;
       const r = el.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
       hd.setPointerCapture(e.pointerId);
       const move = (ev: PointerEvent) => {

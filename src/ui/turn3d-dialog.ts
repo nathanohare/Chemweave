@@ -88,7 +88,8 @@ export function openTurn3d(host: Turn3dHost, shape: Turn3dShape): Promise<Turn3d
         if (!e.shiftKey || !/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
         e.preventDefault();
         const dir = e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 1;
-        const v = Math.max(-180, Math.min(180, (Math.round(angle[a.key] / 15) + dir) * 15));
+        // (from where the slider shows: a typed 450° shows as 90°, and goes on to 105°)
+        const v = Math.max(-180, Math.min(180, (Math.round(wrapAngle(angle[a.key]) / 15) + dir) * 15));
         angle[a.key] = v; slider.value = box.value = String(v); show();
       });
       box.addEventListener('input', () => {

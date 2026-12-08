@@ -1000,7 +1000,7 @@ export class Renderer {
         if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis);
         else if (run.kind === 'arrow') this.drawArrowList(ctx, doc, run.arrows, vis);
         else if (run.kind === 'caption') this.drawCaptionList(ctx, doc, run.captions, vis, warns, checks);
-        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden), warns, checks);
+        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden), warns, checks, run.atoms);
       }
     }
     if (warns.length) this.drawWarnMarks(ctx, warns);
@@ -1043,15 +1043,19 @@ export class Renderer {
     }
   }
 
-  /** Structures (the given atoms and their bonds): highlights, bonds, labels. False when only highlights are drawn. */
-  private drawStructures(ctx: CanvasRenderingContext2D, doc: Doc, vis: Rect, atoms: Atom[], warns: Rect[], checks: Renderer['checks'] | null): boolean {
+  /**
+   * Structures (the given atoms and their bonds): highlights, bonds, labels. False when only
+   * highlights are drawn. `layer`: the atoms of the structures in this layer, when objects are
+   * put in order (Format > Order), so highlights with effects are only theirs.
+   */
+  private drawStructures(ctx: CanvasRenderingContext2D, doc: Doc, vis: Rect, atoms: Atom[], warns: Rect[], checks: Renderer['checks'] | null, layer?: ReadonlySet<number>): boolean {
     const st = doc.style;
     // Only atoms near this area, and their bonds (found through the spatial index).
     const bondSet = new Set<Bond>();
     for (const a of atoms) for (const bid of doc.adj.get(a.id) ?? []) bondSet.add(doc.bonds.get(bid)!);
 
     // Highlights behind the structures: broad bands under bonds and discs under atoms
-    this.drawHighlights(ctx, doc, atoms, bondSet);
+    this.drawHighlights(ctx, doc, atoms, bondSet, layer);
     if (doc.onlyHighlights) return false;
 
     // Bonds, batched by how they are stroked (and by size, for resized structures).
@@ -2418,7 +2422,7 @@ export class Renderer {
    * shadow, soft edges, a gradient, a texture, an outline or a glow when asked (highlight-fx.ts).
    * Each colour and look is filled at once, so overlaps don't show darker.
    */
-  private drawHighlights(ctx: CanvasRenderingContext2D, doc: Doc, atoms: Iterable<Atom>, bonds: Iterable<Bond>): void {
+  private drawHighlights(ctx: CanvasRenderingContext2D, doc: Doc, atoms: Iterable<Atom>, bonds: Iterable<Bond>, layer?: ReadonlySet<number>): void {
     const near = this.highlightGroups(doc, atoms, bonds);
     if (!near.size) return;
     const L = doc.style.bondLength;
@@ -2426,7 +2430,7 @@ export class Renderer {
     let whole: Map<string, HighlightGroup> | null = null;
     const groups = [...near].map(([k, g]) => {
       if (!needsFx(g.style)) return g;
-      whole ??= this.wholeHighlights(doc);
+      whole ??= this.wholeHighlights(doc, layer);
       return whole.get(k) ?? g;
     });
     const fill = (ps: Piece[], colour: string) => {
@@ -2613,15 +2617,24 @@ export class Renderer {
     return groups;
   }
 
-  /** Every highlight in the drawing (worked out once for each change to it). */
-  private wholeHighlights(doc: Doc): Map<string, HighlightGroup> {
-    const got = this.wholeCache.get(doc);
-    if (got && got.version === doc.version) return got.groups;
-    const groups = this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
-    this.wholeCache.set(doc, { version: doc.version, groups });
+  /**
+   * Every highlight in the drawing, or only those on the structures of one layer (`layer`, when
+   * objects are put in order: another layer's are painted with it), worked out once for each
+   * change to the drawing.
+   */
+  private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
+    const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
+    if (got && got.version === doc.version && got.doc === doc) return got.groups;
+    const groups = layer
+      ? this.highlightGroups(doc, [...layer].flatMap((id) => doc.atoms.get(id) ?? []), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2)))
+      : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
+    const e = { doc, version: doc.version, groups };
+    if (layer) this.layerCache.set(layer, e);
+    else this.wholeCache.set(doc, e);
     return groups;
   }
-  private wholeCache = new WeakMap<Doc, { version: number; groups: Map<string, HighlightGroup> }>();
+  private wholeCache = new WeakMap<Doc, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
+  private layerCache = new WeakMap<ReadonlySet<number>, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
 
   /** A highlight's pieces at `t` times their size, widened by `grow`. */
   private highlightPieces(doc: Doc, g: HighlightGroup, t: number, grow: number): Piece[] {
