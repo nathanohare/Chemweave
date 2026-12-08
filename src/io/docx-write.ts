@@ -81,7 +81,7 @@ export interface DocxDeps {
    */
   bakePicture?(p: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
   /** RTF and ODT: a picture with all its Picture Format effects worked in, as PNG (see rtf.ts shownSrc). */
-  effectsPicture?(p: { src: string; fx?: PictureFx; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
+  effectsPicture?(p: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
   /** A drawing's structures as SMILES, for the picture's alt text (null when there are none, or no chemistry engine). */
   smiles?(contents: Contents, style: DocStyle): Promise<string | null>;
   /** The free fonts that come with the app, to put inside the file when the document uses them. */

@@ -869,24 +869,30 @@ function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle)
 
 // ---------------------------------------------------------------- writing
 
+export const EFFECTS_PICTURE_NOTE = 'Some pictures with a shape or background cut away were left out: save as .docx to keep them.';
+/** Said when a picture's color changes couldn't be worked in (it goes in as it was). */
+export const EFFECTS_LOST_NOTE = 'Some pictures were saved without their Picture Format changes.';
+
 /**
  * A Document picture's data as it is shown: with its Picture Format effects worked in (as PNG),
  * so a part cut away by Crop to Shape or Remove Background isn't in the file. Null (and said) when
  * such a cut can't be made; a picture whose effects only change its colors goes in as it is then.
  */
-export async function shownSrc(o: { src: string; fx?: PictureFx; px?: { w: number; h: number } }, deps: { effectsPicture?: RtfDeps['effectsPicture']; warn?(note: string): void }): Promise<string | null> {
-  if (!tidyFx(o.fx)) return o.src;
-  const png = deps.effectsPicture ? await deps.effectsPicture(o).catch(() => null) : null;
-  if (png) return dataUrl(png, 'image/png');
+export async function shownSrc(o: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }, deps: { effectsPicture?: RtfDeps['effectsPicture']; warn?(note: string): void }): Promise<{ src: string; worked: boolean } | null> {
+  if (!tidyFx(o.fx)) return { src: o.src, worked: false };
+  let png: Uint8Array | null = null;
+  // (the crop too: a shape is cut to the part of the picture shown, as on the page; the crop itself is made afterwards)
+  try { png = deps.effectsPicture ? await deps.effectsPicture({ src: o.src, fx: o.fx, crop: o.crop, px: o.px }) : null; } catch { png = null; }
+  if (png) return { src: dataUrl(png, 'image/png'), worked: true };
   if (hidesPart(o.fx)) { deps.warn?.(EFFECTS_PICTURE_NOTE); return null; }
-  return o.src;
+  deps.warn?.(EFFECTS_LOST_NOTE);
+  return { src: o.src, worked: false };
 }
 
-export const EFFECTS_PICTURE_NOTE = 'Some pictures with a shape or background cut away were left out: save as .docx to keep them.';
 
 export interface RtfDeps {
   /** A picture with its Picture Format effects worked in (Crop to Shape, Remove Background, recolor...), as PNG; null when it can't be made. */
-  effectsPicture?(p: { src: string; fx?: PictureFx; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
+  effectsPicture?(p: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
   /** A drawing's picture: PNG bytes and its size in points. */
   picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
   /** A picture RTF can't hold (GIF, BMP, WebP...) as PNG; null when it can't be read. */
@@ -1184,8 +1190,9 @@ class RtfWriter {
     }
     if (o.kind === 'textbox') return await this.textBox(o);
     if (o.kind === 'picture') {
-      const src = await shownSrc(o, this.deps);
-      return src === null ? '' : await this.picture(src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px, o.crop, turnOf(o));
+      const got = await shownSrc(o, this.deps);
+      // (a picture worked out here has its own pixel size, not the original's)
+      return got === null ? '' : await this.picture(got.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), got.worked ? undefined : o.px, o.crop, turnOf(o));
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
