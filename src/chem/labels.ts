@@ -275,9 +275,11 @@ export function tokenize(label: string): Token[] {
       const afterMain = !!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text);
       const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
-      // (also after an alkali metal: LiNiPr2, lithium diisopropylamide)
-      // (and inside a label, CH2NiPr2: never nickel with praseodymium)
-      const aminoN = /^N(?:iPr|iBu)/.test(rest) && (i === 0 || afterMain || /^(?:Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
+      // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
+      // atom: CONiPr2 or SO2NiPr2, an amide or sulfonamide; review of PR #1074)
+      // (and inside a label, CH2NiPr2 or SiMe2NiPr2: never nickel with praseodymium)
+      // (but after a metal or a ligand's bracket, L2NiBu2 or (PPh3)2NiPr2, it stays nickel)
+      const aminoN = /^N(?:iPr|iBu)(?![a-z])/.test(rest) && (i === 0 || afterMain || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
       if (two.length === 2 && /[a-z]/.test(two[1]) && elementNumber(two) !== undefined && !phosphineP && !aminoN) {
         tok = { kind: 'el', text: two, count: 1, charge: '' };
         i += 2;
