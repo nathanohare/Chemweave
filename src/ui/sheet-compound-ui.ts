@@ -61,9 +61,11 @@ export class SheetCompounds {
   /** The cells picked that can be looked up: text, or a drawn structure (by its SMILES). */
   private targets(onlyCards: boolean): { r: number; c: number; q: { name: string } | { smiles: string } | { cid: number }; shown: string; was: unknown; sid?: number }[] {
     const v = this.view, s = v.sheet!;
-    const R = s.clip(v.sel.range) ?? v.sel.range;
     const out: ReturnType<SheetCompounds['targets']> = [];
     this.wildcards = 0;
+    // (a selection running past the cells in use as far as its last filled cell; nothing on a blank sheet)
+    const R = s.chartableIn(v.sel.range);
+    if (!R) return out;
     for (const k of this.cellsIn({ ...R, r2: Math.min(R.r2, s.lastRow), c2: Math.min(R.c2, s.lastCol) })) {
       const r = rowOf(k), c = colOf(k);
       const cell = s.cell(r, c);

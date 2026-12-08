@@ -1520,8 +1520,9 @@ export class SheetMode {
       const rows = s.filterRows()!;
       return { data: { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 }, header: s.filter.range.r1 };
     }
-    const region = R.r1 !== R.r2 || R.c1 !== R.c2 ? (s.clip(R) ?? R) : s.currentRegion(r, c);
-    if (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c))) return null;
+    // (a selection running past the cells in use as far as its last filled cell; nothing to sort on a blank sheet)
+    const region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
+    if (!region || (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c)))) return null;
     const head = this.hasHeader(s, region);
     return { data: { ...region, r1: head ? region.r1 + 1 : region.r1 }, header: head ? region.r1 : null };
   }
@@ -1562,8 +1563,9 @@ export class SheetMode {
     }
     const { r, c } = v.sel.active;
     const R = v.sel.range;
-    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? (s.clip(R) ?? R) : s.currentRegion(r, c);
-    if (region.r1 === region.r2 && !s.values.has(keyOf(r, c))) { this.host.flash('Click in a table to filter it.'); return; }
+    // (a selection running past the cells in use as far as its last filled cell; nothing to filter on a blank sheet)
+    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
+    if (!region || (region.r1 === region.r2 && !s.values.has(keyOf(r, c)))) { this.host.flash('Click in a table to filter it.'); return; }
     // a table without a header row gets its filter buttons on the first row anyway (as in Excel)
     region = { ...region };
     this.edit('Filter', (sh) => { sh.setFilter({ range: region, conditions: {} }); sh.setTableButtons(region, true); });
