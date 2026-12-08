@@ -1125,7 +1125,8 @@ export class Renderer {
           // underlined by hand (Ctrl+U on part of the label)
           if (r.underline) ctx.fillRect(a.x + r.dx, a.y + r.dy + r.size * 0.12, ctx.measureText(r.text).width, Math.max(0.5, r.size * 0.06));
         }
-      } else if (a.charge && a.z === 6 && !a.hideCharge) {
+      } else if (!info.layout && a.charge && a.z === 6 && !a.hideCharge) {
+        // (a labelled carbon whose label is being typed shows its charge in the label, not beside a bare carbon)
         curFont = this.drawCarbonCharge(ctx, doc, a);
       }
       if (a.hDot && !info.layout) this.drawHDot(ctx, doc, a);

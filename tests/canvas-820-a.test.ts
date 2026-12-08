@@ -4,7 +4,7 @@
 // drawing with atoms drawn on top of each other, hit tests in the middle of very long bonds, OS/2
 // bitmaps' sizes, Alt+click on locked structures that ends without the button being let go.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
@@ -172,5 +172,21 @@ describe('Tab in the last cell of a table whose last cell is merged down to the 
     expect(() => priv.captionEd.onKey(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }))).not.toThrow();
     expect(doc.shapes.get(id)!.table!.rows.length).toBe(3);
     expect(priv.tablePart?.part).toEqual({ r: 2, c: 0 });
+  });
+});
+
+describe('Typing in the label of a charged labelled carbon', () => {
+  it('draws no bare-carbon charge beside the label being typed', () => {
+    // a methyl cation drawn with its label, CH3+
+    const doc = new Doc();
+    let c = 0;
+    doc.edit('Atom', () => { c = doc.addAtom(100, 100, 6, { label: 'CH3', charge: 1 }).id; });
+    const { r } = setup(doc);
+    const priv = r as unknown as { drawStructures(...a: unknown[]): boolean; drawCarbonCharge(...a: unknown[]): string };
+    const spy = vi.spyOn(priv, 'drawCarbonCharge');
+    const g = document.createElement('canvas').getContext('2d');
+    r.hiddenLabel = c;
+    priv.drawStructures(g, doc, { x1: 0, y1: 0, x2: 300, y2: 300 }, [...doc.atoms.values()], [], null);
+    expect(spy).not.toHaveBeenCalled();
   });
 });
