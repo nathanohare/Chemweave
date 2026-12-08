@@ -58,11 +58,19 @@ const pptDate = (iso: string): string => {
  * slide's list of comments (null for a slide without).
  */
 export function writeSlideComments(slides: (PinnedComment[] | undefined)[]): { authors: string | null; slides: (string | null)[] } {
-  const authors = new Map<string, { id: number; last: number }>();
-  const author = (name: string) => {
-    const key = name || 'Author';
+  // an author by the file's id where one was kept (two people of one name stay two), else by name
+  const authors = new Map<string, { id: number; last: number; name: string }>();
+  // (a note written here goes to the first of the file's people with its author's name)
+  const firstOf = new Map<string, string>();
+  for (const list of slides) for (const c of list ?? []) for (const n of [c, ...(c.replies ?? [])]) {
+    const name = n.author || 'Author';
+    if (n.pptAuthor !== undefined && !firstOf.has(name)) firstOf.set(name, `id ${n.pptAuthor}`);
+  }
+  const author = (n: CommentNote) => {
+    const name = n.author || 'Author';
+    const key = n.pptAuthor !== undefined ? `id ${n.pptAuthor}` : firstOf.get(name) ?? `name ${name}`;
     let a = authors.get(key);
-    if (!a) authors.set(key, (a = { id: authors.size, last: 0 }));
+    if (!a) authors.set(key, (a = { id: authors.size, last: 0, name }));
     return a;
   };
   const out = slides.map((list) => {
@@ -71,7 +79,7 @@ export function writeSlideComments(slides: (PinnedComment[] | undefined)[]): { a
     for (const c of list) {
       const pos = `<p:pos x="${Math.round(c.x * UNITS)}" y="${Math.round(c.y * UNITS)}"/>`;
       const note = (n: CommentNote, ext: string) => {
-        const a = author(n.author);
+        const a = author(n);
         const idx = ++a.last;
         const runs = noteRuns(n);
         const all = ext + (runs ? `<p:ext uri="${LOOKS_EXT}"><ci:looks xmlns:ci="${CI_NS}">${xml(JSON.stringify(runs))}</ci:looks></p:ext>` : '');
@@ -88,8 +96,16 @@ export function writeSlideComments(slides: (PinnedComment[] | undefined)[]): { a
     return `${HEAD}<p:cmLst xmlns:p="${P_NS}">${cms.join('')}</p:cmLst>`;
   });
   if (!authors.size) return { authors: null, slides: out };
-  const list = [...authors].map(([name, a]) => `<p:cmAuthor id="${a.id}" name="${xml(name)}" initials="${xml(initials(name) || 'A')}" lastIdx="${a.last}" clrIdx="${a.id % 8}"/>`);
+  const list = [...authors.values()].map(({ name, ...a }) => `<p:cmAuthor id="${a.id}" name="${xml(name)}" initials="${xml(initials(name) || 'A')}" lastIdx="${a.last}" clrIdx="${a.id % 8}"/>`);
   return { authors: `${HEAD}<p:cmAuthorLst xmlns:p="${P_NS}">${list.join('')}</p:cmAuthorLst>`, slides: out };
+}
+
+/** The author of a note read from a file: the name, and the id too when another of the file's people has that name. */
+function authorOf(authors: Map<string, string>, id: string): Pick<CommentNote, 'author' | 'pptAuthor'> {
+  const author = authors.get(id) ?? '';
+  let same = 0;
+  if (authors.has(id)) for (const name of authors.values()) if (name === author) same++;
+  return same > 1 ? { author, pptAuthor: id } : { author };
 }
 
 /** PowerPoint's comment authors by id (from either kind of authors' list). */
@@ -126,7 +142,7 @@ export function readLegacyComments(doc: Document | null, authors: Map<string, st
     const bias = Number(threading?.getAttribute('timeZoneBias') ?? 0) || 0;
     const text = kid(cm, 'text')?.textContent ?? '';
     const runs = looksOf(ext.find((e) => e.getAttribute('uri') === LOOKS_EXT), text);
-    const note: CommentNote = { author: authors.get(aid) ?? '', date: isoDate(cm.getAttribute('dt'), bias), text, ...(runs ? { runs } : {}) };
+    const note: CommentNote = { ...authorOf(authors, aid), date: isoDate(cm.getAttribute('dt'), bias), text, ...(runs ? { runs } : {}) };
     const parent = threading ? kid(threading, 'parentCm') : null;
     const up = parent ? byKey.get(`${parent.getAttribute('authorId')} ${parent.getAttribute('idx')}`) : undefined;
     // (a reply to a reply goes under the same comment: replies are found by their own key too)
@@ -172,7 +188,7 @@ function bodyRuns(el: Element | null): NoteRun[] | null {
 function modernNote(el: Element, authors: Map<string, string>, created: string | null): CommentNote {
   const text = bodyText(el);
   const runs = bodyRuns(el);
-  return { author: authors.get(el.getAttribute('authorId') ?? '') ?? '', date: isoDate(created), text, ...(runs && runs.map((r) => r.text).join('') === text ? { runs } : {}) };
+  return { ...authorOf(authors, el.getAttribute('authorId') ?? ''), date: isoDate(created), text, ...(runs && runs.map((r) => r.text).join('') === text ? { runs } : {}) };
 }
 
 /** The plain text of PowerPoint 365's comment text (its paragraphs on lines of their own). */

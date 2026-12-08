@@ -3,3 +3,4 @@ Fixed: Spreadsheet: an Excel array formula entered with Ctrl+Shift+Enter over se
 Fixed: Spreadsheet: a CSV or text file saved in Windows' Cyrillic code page opens as Cyrillic rather than as accented Latin letters, and Data ▸ Get Data ▸ From Text/CSV has a File Origin list to choose the file's encoding by hand.
 Fixed: Spreadsheet: values typed in Excel in the way of a formula's spilled results (so that Excel shows #SPILL!) are kept when the workbook is opened again.
 Fixed: Spreadsheet: in an OpenDocument spreadsheet, a formula whose result is a time or an amount of money shows it as a time or an amount, as a typed one does, rather than as a plain number.
+Fixed: Slides: comments from two people with the same name in a PowerPoint file stay two people's comments when the presentation is saved again.

@@ -14,7 +14,7 @@ import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { NS } from '../src/io/ooxml';
-import { readModernComments, readCommentAuthors, readLegacyComments } from '../src/io/pptx-comments';
+import { readModernComments, readCommentAuthors, readLegacyComments, writeSlideComments } from '../src/io/pptx-comments';
 import type { PinnedComment } from '../src/document/comments';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -244,6 +244,23 @@ describe('comments on slides', () => {
     const list = readLegacyComments(parse(`<p:cmLst xmlns:p="${NS.p}"><p:cm authorId="1" dt="2026-10-22T02:36:30.459" idx="1"><p:pos x="10" y="10"/><p:text>Hi</p:text>` +
       `<p:extLst><p:ext uri="{C676402C-5697-4E1C-873F-D02D1690AC5C}"><p15:threadingInfo xmlns:p15="${P15}" timeZoneBias="300"/></p:ext></p:extLst></p:cm></p:cmLst>`), authors);
     expect(list[0].date).toBe('2026-10-22T07:36:30.459Z');
+  });
+
+  it('keeps two PowerPoint comment authors with the same name as two people', () => {
+    const parse = (x: string) => new DOMParser().parseFromString(x, 'application/xml');
+    const authors = readCommentAuthors(parse(`<p:cmAuthorLst xmlns:p="${NS.p}"><p:cmAuthor id="0" name="Researcher" initials="R" lastIdx="1" clrIdx="0"/>` +
+      `<p:cmAuthor id="1" name="Researcher" initials="R" lastIdx="1" clrIdx="1"/><p:cmAuthor id="2" name="Ana" initials="A" lastIdx="1" clrIdx="2"/></p:cmAuthorLst>`));
+    const cm = (a: number, t: string) => `<p:cm authorId="${a}" dt="2026-10-22T02:36:30.459" idx="1"><p:pos x="10" y="10"/><p:text>${t}</p:text></p:cm>`;
+    const list = readLegacyComments(parse(`<p:cmLst xmlns:p="${NS.p}">${cm(0, 'One')}${cm(1, 'Two')}${cm(2, 'Three')}</p:cmLst>`), authors);
+    expect(list.map((c) => c.author)).toEqual(['Researcher', 'Researcher', 'Ana']);
+    // (a name only one person has needs no id)
+    expect(list[2].pptAuthor).toBeUndefined();
+    // a comment added here by Researcher goes to the first of them
+    list.push(pinned({ id: 3, author: 'Researcher', text: 'Four' }));
+    const out = writeSlideComments([list]);
+    const people = [...out.authors!.matchAll(/<p:cmAuthor id="(\d+)" name="([^"]*)"/g)].map((m) => [m[1], m[2]]);
+    expect(people).toEqual([['0', 'Researcher'], ['1', 'Researcher'], ['2', 'Ana']]);
+    expect([...out.slides[0]!.matchAll(/authorId="(\d+)"/g)].map((m) => m[1])).toEqual(['0', '1', '2', '0']);
   });
 
   it('reads PowerPoint 365\'s newer comments', () => {
