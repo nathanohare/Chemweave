@@ -636,10 +636,15 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
     ];
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
+    // (ChemDraw's binary copy is one format of several: one that can't be written is left out, with why, and the others still go on the clipboard)
+    const cdxNotes: string[] = [];
+    let cdx: Uint8Array | null = null;
+    try { cdx = cdxmlToCdx(cdxml, cdxNotes); } catch (e) { cdxNotes.push(`the ChemDraw (CDX) copy was left out: ${e instanceof Error ? e.message.replace(/\.$/, '') : String(e)}`); }
+    const told = cdxNotes.length ? ` (${cdxNotes.join('; ')})` : '';
     const block = packFormats([
       [NATIVE_FORMAT, enc.encode(native)],
       [OWN_FORMAT, enc.encode(own)],
-      [CDX_FORMAT, cdxmlToCdx(cdxml)],
+      ...(cdx ? [[CDX_FORMAT, cdx]] as [string, Uint8Array][] : []),
       ...object,
       ...(table ? [['HTML Format', cfHtml(tableHtml(table))], ['CF_UNICODETEXT', enc.encode(tsv!)]] as [string, Uint8Array][] : []),
       ['CF_ENHMETAFILE', emf],
@@ -647,8 +652,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
       ...text,
     ]);
     await invoke('clipboard_write', block);
-    return table ? `${what}. Paste into Word or Excel for a table, or into PowerPoint for a picture.`
-      : wordObjects ? `${what}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}. Paste into Word or PowerPoint for a picture.`;
+    return table ? `${what}${told}. Paste into Word or Excel for a table, or into PowerPoint for a picture.`
+      : wordObjects ? `${what}${told}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}${told}. Paste into Word or PowerPoint for a picture.`;
   }
   // The PNG goes in as a promise so the clipboard is asked straight away, while the key press
   // still counts (Safari insists on this).
@@ -1189,7 +1194,8 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   // our drawing, where the browser kept a format of our own, before the structure's text beside
   // it: a copy made in another window here pastes whole, not as its SMILES (when it can't be
   // read, the text below is pasted)
-  const ours = await webDrawing(items);
+  const damaged = { text: '' };
+  const ours = await webDrawing(items, damaged);
   if (ours) return ours;
   // the same order as a paste event: CDXML, an SVG with its drawing inside, a table (a one-cell
   // table's word such as NO or CO is the table's, review F553; seen where the browser showed the
@@ -1207,14 +1213,17 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
     if (type) return picturePasted(new Uint8Array(await (await it.getType(type)).arrayBuffer()), type);
   }
   if (text.trim()) return fromText(text, html);
+  // (our own CDXML that can't be read, with nothing else beside it: pasted as the text it is, as fromText pastes damaged CDXML)
+  if (damaged.text.trim()) return fromText(damaged.text);
   return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
 }
 
 /**
  * Our drawing in the browser's clipboard formats of our own (`items`, else read now): whole
- * first, then as CDXML; null when neither is there or can be read.
+ * first, then as CDXML; null when neither is there or can be read (`damaged` is then given our
+ * CDXML that could not be read, for the caller to paste as text when nothing else is there).
  */
-async function webDrawing(items?: ClipboardItems): Promise<Pasted | null> {
+async function webDrawing(items?: ClipboardItems, damaged?: { text: string }): Promise<Pasted | null> {
   try {
     items ??= webFormatOk() ? await navigator.clipboard.read?.() ?? [] : [];
   } catch {
@@ -1233,6 +1242,7 @@ async function webDrawing(items?: ClipboardItems): Promise<Pasted | null> {
     try {
       return { kind: 'drawing', doc: ownDrawing(ownText) };
     } catch {
+      if (damaged) damaged.text = ownText;
       return null;
     }
   }

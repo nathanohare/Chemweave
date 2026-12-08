@@ -419,6 +419,23 @@ describe('A drawing far from the origin saved as CDX', () => {
     expect(notes[0]).toContain('32,767');
   });
 
+  it('counts the positions stopped at the edge, not the numbers of a box round them', () => {
+    // two atoms beyond the edge, in a structure whose bounding box is beyond it too: two positions
+    const text = file(40000).replace('<fragment id="2">', '<fragment id="2" BoundingBox="40000 5 40020 15">');
+    const notes: string[] = [];
+    cdxmlToCdx(text, notes);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(/^2 positions /);
+  });
+
+  it('keeps an angle of more than a turn as the same angle, never stopped at the edge as a position', () => {
+    // 40,000 degrees is 111 whole turns and 40 degrees (40,000 - 111 × 360 = 40)
+    const notes: string[] = [];
+    const back = cdxToCdxml(cdxmlToCdx(file(10).replace('<CDXML LineWidth="0.6">', '<CDXML LineWidth="0.6" ChainAngle="40000">'), notes));
+    expect(Number(/ChainAngle="([-\d.]+)"/.exec(back)?.[1])).toBeCloseTo(40, 3);
+    expect(notes).toEqual([]);
+  });
+
   it('says nothing, and changes nothing, for a drawing within the range', () => {
     const notes: string[] = [];
     expect(xOf(cdxmlToCdx(file(30000), notes))).toBe(30000);
@@ -433,13 +450,30 @@ describe('Objects nested deeply in a CDX file', () => {
     const bytes = new Uint8Array(depth * 6 + (depth + 1) * 2);
     const view = new DataView(bytes.buffer);
     for (let i = 0; i < depth; i++) view.setUint16(i * 6, 0x8000, true);
-    expect(() => cdxToCdxml(bytes)).toThrow(/nested too deeply/);
+    expect(() => cdxToCdxml(bytes)).toThrow(/cannot be read/);
   });
 
+  const nested = (n: number) => `<?xml version="1.0"?><CDXML><page id="1">${'<group id="2">'.repeat(n)}<fragment id="3"><n id="4" p="10 10"/></fragment>${'</group>'.repeat(n)}</page></CDXML>`;
+
   it('are refused with a message when written', () => {
-    const nested = (n: number) => `<?xml version="1.0"?><CDXML><page id="1">${'<group id="2">'.repeat(n)}${'</group>'.repeat(n)}</page></CDXML>`;
-    expect(() => cdxmlToCdx(nested(300))).toThrow(/nested too deeply/);
+    expect(() => cdxmlToCdx(nested(1100))).toThrow(/nested too deeply/);
     expect(() => cdxmlToCdx(nested(20))).not.toThrow();
+  });
+
+  it('as deep as a CDXML file opens with are saved as CDX too', () => {
+    // 300 groups in each other opens as a CDXML file, so it can be saved as CDX and read back
+    const text = nested(300);
+    expect(readCdxml(text).doc.atoms.size).toBe(1);
+    const back = cdxToCdxml(cdxmlToCdx(writeCdxml(readCdxml(text).doc, { cdx: true })));
+    expect(readCdxml(back).doc.atoms.size).toBe(1);
+  });
+
+  it('in a CDXML file thousands deep are refused with a message saying the file cannot be read', () => {
+    let got: unknown = null;
+    try { readCdxml(nested(5000)); } catch (e) { got = e; }
+    expect(got).toBeInstanceOf(Error);
+    expect((got as Error).constructor).toBe(Error);
+    expect((got as Error).message).toMatch(/cannot be read/);
   });
 });
 
@@ -451,6 +485,24 @@ describe('A damaged CDXML text pasted into a sheet, a document or a canvas', () 
     const event = { clipboardData: { getData: (t: string) => (t === 'text/plain' ? text : ''), files: [], types: ['text/plain'] } } as unknown as ClipboardEvent;
     const got = await readPasteEvent(event, true);
     expect(got.kind).toBe('text');
+  });
+});
+
+describe('Damaged CDXML in the web version\'s own clipboard format', () => {
+  it('is pasted as text when nothing else is on the clipboard', async () => {
+    const { readWebClipboard, WEB_FORMAT } = await import('../src/io/clipboard');
+    const text = '<?xml version="1.0" encoding="UTF-8" ?><CDXML><page><fragment id="2"><n id="3" p="1 1"';
+    const item = { types: [WEB_FORMAT], getType: async () => ({ text: async () => text }) };
+    vi.stubGlobal('ClipboardItem', { supports: (t: string) => t === WEB_FORMAT });
+    const clipboard = { readText: async () => '', read: async () => [item] };
+    Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+    try {
+      const got = await readWebClipboard();
+      expect(got.kind).toBe('text');
+    } finally {
+      vi.unstubAllGlobals();
+      delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
   });
 });
 
