@@ -2174,17 +2174,19 @@ export class Editor {
       const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
       this.zoomAt(sx, sy, f);
     } else {
-      const k = e.deltaMode === 1 ? 16 : 1;
+      // (in lines, or in pages: a window's width across and its height down)
+      const kx = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(1, this.r.width) : 1;
+      const ky = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(1, this.r.height) : 1;
       const from = { ox: this.r.view.ox, oy: this.r.view.oy };
       // Shift+wheel pans sideways: with the wheel's own amount, or the sideways amount on systems
-      // that already report it so (once, not both)
-      const across = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX;
-      this.r.view.ox -= across * k;
-      this.r.view.oy -= (e.shiftKey ? 0 : e.deltaY) * k;
+      // that already report it so (once, not both: whichever is the larger)
+      const across = e.shiftKey ? (Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY) : e.deltaX;
+      const dy = (e.shiftKey ? 0 : e.deltaY) * ky;
+      this.r.view.ox -= across * kx;
+      this.r.view.oy -= dy;
       const area = this.scrollArea?.() ?? null;
       if (area) stopAtEdge(this.r, area, from);
       // a slide's top or bottom edge reached: on further, to the slide after or before (when set)
-      const dy = (e.shiftKey ? 0 : e.deltaY) * k;
       if (area?.tight !== undefined && this.onScrollPast && dy) {
         if (Math.abs(this.r.view.oy - from.oy) < 0.5) {
           const dir = this.slideFlip.push(dy, e.timeStamp);
@@ -2336,7 +2338,12 @@ export class Editor {
         if (!adding) this.sel = emptySel();
         if (pick) this.toggleSel(pick);
         // a click on something grouped picks its whole group (unless set to pick the one thing)
-        if (pick && this.options.groupClick === 'group' && this.isSelected(pick)) this.sel = withGroups(this.doc, this.sel);
+        if (pick && this.options.groupClick === 'group' && this.isSelected(pick)) {
+          const was = this.sel;
+          this.sel = withGroups(this.doc, this.sel);
+          // (the same selection, grown: what the clicks said about it still holds)
+          if (this.selNotes?.sel === was) this.selNotes.sel = this.sel;
+        }
         // one half of a bracket pair brings the other with it (the Style panel's Deselect Partner leaves it)
         if (pick?.kind === 'shape' && this.isSelected(pick)) {
           const mate = bracketPartner(this.doc, pick.id);
@@ -5347,13 +5354,36 @@ export class Editor {
     return kind === 'atom' ? this.sel.atoms : kind === 'bond' ? this.sel.bonds : kind === 'caption' ? this.sel.captions : kind === 'arrow' ? this.sel.arrows : this.sel.shapes;
   }
 
+  /**
+   * What clicks said about the selection they were made in: the atoms picked on their own (or
+   * selected already when a bond was clicked), which taking a bond out leaves selected, and the
+   * bonds taken out by Shift+click, which Delete leaves in place. Only for that selection: a new
+   * one starts afresh.
+   */
+  private selNotes: { sel: Selection; own: Set<number>; out: Set<number> } | null = null;
+
+  private notes(): { own: Set<number>; out: Set<number> } {
+    if (this.selNotes?.sel !== this.sel) this.selNotes = { sel: this.sel, own: new Set(), out: new Set() };
+    return this.selNotes;
+  }
+
+  /** Whether no selected bond but `bond` holds atom `a`. */
+  private heldByNoOtherBond(a: number, bond: number): boolean {
+    return ![...(this.doc.adj.get(a) ?? [])].some((x) => x !== bond && this.sel.bonds.has(x));
+  }
+
   private addToSel(h: NonNullable<Hit>): void {
-    this.selSet(h.kind).add(h.id);
+    const notes = this.notes();
+    if (h.kind === 'atom') notes.own.add(h.id);
     if (h.kind === 'bond') {
       const b = this.doc.bonds.get(h.id)!;
+      // (an atom selected already, not through a bond, was picked on its own)
+      for (const a of [b.a1, b.a2]) if (this.sel.atoms.has(a) && this.heldByNoOtherBond(a, h.id)) notes.own.add(a);
+      notes.out.delete(h.id);
       this.sel.atoms.add(b.a1);
       this.sel.atoms.add(b.a2);
     }
+    this.selSet(h.kind).add(h.id);
   }
 
   private toggleSel(h: NonNullable<Hit>): void {
@@ -5362,11 +5392,17 @@ export class Editor {
     s.delete(h.id);
     // an atom taken out takes its bonds out with it (a bond selected keeps both its atoms, so
     // Delete would still take the atom); a bond taken out takes out the atoms it brought, where
-    // no other selected bond still holds them
-    if (h.kind === 'atom') for (const bid of this.doc.adj.get(h.id) ?? []) this.sel.bonds.delete(bid);
-    else if (h.kind === 'bond') {
+    // no other selected bond still holds them and they weren't picked on their own, and Delete
+    // leaves it (see deleteSelection)
+    const notes = this.notes();
+    if (h.kind === 'atom') {
+      notes.own.delete(h.id);
+      for (const bid of this.doc.adj.get(h.id) ?? []) this.sel.bonds.delete(bid);
+    } else if (h.kind === 'bond') {
       const b = this.doc.bonds.get(h.id);
-      if (b) for (const a of [b.a1, b.a2]) if (![...(this.doc.adj.get(a) ?? [])].some((x) => this.sel.bonds.has(x))) this.sel.atoms.delete(a);
+      if (!b) return;
+      notes.out.add(h.id);
+      for (const a of [b.a1, b.a2]) if (!notes.own.has(a) && this.heldByNoOtherBond(a, h.id)) this.sel.atoms.delete(a);
     }
   }
 
@@ -5938,9 +5974,19 @@ export class Editor {
     if (this.deleteSmartSpecies()) return;
     const doc = this.doc;
     const s = this.sel;
+    // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
+    // still selected through their other bonds (those go), unless an atom was picked on its own
+    const kept = new Set<number>();
+    if (this.selNotes?.sel === s) {
+      for (const id of this.selNotes.out) {
+        const b = doc.bonds.get(id);
+        if (!b || s.bonds.has(id)) continue;
+        for (const a of [b.a1, b.a2]) if (!this.selNotes.own.has(a)) kept.add(a);
+      }
+    }
     doc.edit('Delete', () => {
       for (const id of s.bonds) this.removeBondAndOrphans(id);
-      for (const id of s.atoms) doc.removeAtom(id);
+      for (const id of s.atoms) if (!kept.has(id)) doc.removeAtom(id);
       for (const id of s.captions) doc.removeCaption(id);
       for (const id of s.arrows) doc.removeArrow(id);
       for (const id of s.shapes) removeShapeAndCharge(doc, id);
