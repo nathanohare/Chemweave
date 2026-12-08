@@ -1,0 +1,1 @@
+Changed: Ribbon: a folded group shows its name under a centered icon, and the Document, Presentation, and Spreadsheet Home tabs have tidier, aligned groups (the Spreadsheet Number group no longer repeats Formula Style, which is in its Font group).

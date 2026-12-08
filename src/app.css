@@ -1378,6 +1378,10 @@ dialog.typing-dialog p { margin: 2px 0 6px; }
 .rb-pair { display: flex; gap: 2px; }
 .rb-col.rb-paste { justify-content: flex-start; gap: 0; }
 .ribbon button.rb-paste-more { padding: 0; line-height: 12px; font-size: 10px; }
+.ribbon .rb-col.rb-paste > .rb-paste-more { align-self: stretch; text-align: center; }
+:is([data-sh-panel='home'], [data-sl-panel='home']) .rb-col:has(> :is([data-sh='cut'], [data-cmd='cut'])) > button,
+[data-sh-panel='home'] .rb-col:has(> [data-sh='conditional-formatting']) > button { text-align: left; }
+:is([data-doc-panel='home'], [data-sh-panel='home'], [data-sl-panel='home']) > .rb-group:not(:has(> .rb-launch)) { padding: 0 3px; }
 .rb-label { margin-top: 1px; font-size: var(--fs-xs); line-height: 14px; color: var(--muted); white-space: nowrap; }
 /* compact, as Office's ribbons are: small buttons stack three or four to a column */
 .ribbon button { padding: 2px 5px; line-height: 17px; border-color: transparent; background: transparent; font-size: var(--fs-sm); white-space: nowrap; }
@@ -1982,6 +1986,7 @@ body.ribbon-collapsed .ribbon.rb-peek > .rb-tabs [role='tab'][aria-selected='tru
 .ribbon label.rb-colour input::-webkit-color-swatch { border: 0; }
 .rb-styles { gap: 3px; align-items: center; }
 .ribbon button.rb-style { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; width: 74px; height: 50px; padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); font-size: var(--fs-xs); color: var(--muted); overflow: hidden; }
+[data-doc-panel='home'] .rb-styles > .rb-style { margin-top: 4px; }
 .rb-style span { font: 13px/1.25 'Times New Roman', 'Liberation Serif', Times, serif; color: var(--text); white-space: nowrap; }
 .rb-style span.s-title { font-size: 16px; font-weight: 700; }
 .rb-style span.s-h1 { font-size: 14px; font-weight: 700; }
@@ -3449,9 +3454,9 @@ dialog.settings-window { max-width: none; }
 :is(.rb-group.rb-compact, .canvas-ribbon.cr-simple .cr-clipboard) .rb-col > button:is([data-cmd='cut'], [data-cmd='copy'], [data-cmd='format-painter'], [data-sh='cut'], [data-sh='copy'], [data-sh='format-painter'], [data-doc='cut'], [data-doc='copy'], [data-doc='format-painter']) > .rb-lead :is(svg, .ci-ic) { vertical-align: 0; }
 .canvas-ribbon.cr-simple .rb-fold-btn > .rb-icon { display: inline-flex; align-items: center; line-height: 1; }
 .rb-fold-btn { display: none; }
-.rb-group.rb-folded > .rb-fold-btn { display: inline-flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; align-self: stretch; padding: 3px 8px; font-size: var(--fs-sm); line-height: 1.15; white-space: nowrap; }
+.rb-group.rb-folded > .rb-fold-btn { display: inline-flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; align-self: stretch; padding: 3px 4px; font-size: var(--fs-sm); line-height: 1.15; white-space: nowrap; }
 .rb-fold-btn .rb-icon svg { width: 22px; height: 22px; vertical-align: middle; }
-.rb-fold-name { display: block; }
+.rb-fold-name { display: block; max-width: 58px; text-align: center; white-space: normal; }
 .ribbon .rb-style.rb-gal-out { display: none; }
 .rb-group.rb-folded > :not(.rb-fold-btn) { display: none; }
 /* (a folded group that had first stepped down to small buttons: its row's grid would show it again) */
@@ -3459,11 +3464,8 @@ dialog.settings-window { max-width: none; }
 .rb-group.rb-folded.rb-popped > .rb-row { display: flex; position: fixed; z-index: 60; left: var(--pop-x); top: var(--pop-y); max-width: calc(100vw - 8px); padding: 6px 8px;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-tab); box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
 .rb-group.rb-folded > .rb-launch { display: none; }
-/* a folded group keeps its name under it, as every group does (centered), and its button is its picture over ▾;
-   the Canvas's Simplified ribbon has no names under its groups, so there the button keeps the name */
-.ribbon:not(.cr-simple) .rb-group.rb-folded > .rb-label { display: block; }
+/* The button carries the group's name; its separate footer is hidden while folded. */
 .rb-group.rb-folded > .rb-fold-btn { flex: 1 1 auto; }
-.ribbon:not(.cr-simple) .rb-fold-btn .rb-fold-text { display: none; }
 
 /* Document mode: Change Case, the list libraries, Clear Formatting and More Styles */
 .ribbon select.rb-mini { width: auto; max-width: 52px; padding: 2px 1px; font-size: var(--fs-xs); }
@@ -4496,6 +4498,8 @@ dialog.crystal-dialog { width: min(96vw, 1060px); max-width: min(96vw, 1060px); 
 .ribbon button.rb-labelled { display: inline-flex; align-items: center; gap: 4px; }
 /* a button whose words always show, even when its group is short of room (Lock Structures) */
 .rb-group.rb-compact button.rb-big.rb-keep-words { font-size: var(--fs-sm); gap: 2px; }
+/* Keep the two slide commands labeled without taking a full line of ribbon width. */
+.ribbon [data-sl-panel='home'] .rb-group button.rb-big:is([data-cmd='new-slide'], [data-cmd='new-canvas-slide']) { width: 54px; min-width: 0; white-space: normal; text-align: center; font-size: var(--fs-sm); gap: 2px; }
 .rb-ctx-tab { color: var(--accent); font-weight: 600; }
 .rb-ctx-tab::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 1px; background: var(--accent); vertical-align: 1px; }
 /* the text box's direction, columns and AutoFit sit beside the alignment buttons, kept narrow */
