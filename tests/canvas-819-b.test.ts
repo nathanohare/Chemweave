@@ -1,5 +1,7 @@
 // Fixes for batch 819 (B): each test fails on the code before its fix.
 import { describe, expect, it } from 'vitest';
+import { Renderer } from '../src/render/renderer';
+import { VecPath } from '../src/render/vector';
 import { Doc } from '../src/model';
 import { withoutHidden } from '../src/live/visible';
 import { embedDrawingOf } from '../src/io/picture-embed';
@@ -103,5 +105,33 @@ describe('copies of a drawing keep its stereo labels and highlights-only setting
     const plain = embedDrawingOf(d, sel as never);
     expect(plain.stereo?.atom(c)).toBe('R');
     expect(plain.onlyHighlights).toBe(true);
+  });
+});
+
+describe('centered wedged or hashed double bonds', () => {
+  const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+  const paths = (display: 'wedge' | 'hashWedge' | 'hash' | 'solid') => {
+    const d = new Doc();
+    let id = 0;
+    d.edit('build', () => {
+      const a = d.addAtom(0, 0, 6).id, b = d.addAtom(30, 0, 6).id;
+      id = d.addBond(a, b, 2, display, { dpos: 'center' }).id;
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    r.makePath = () => new VecPath() as unknown as Path2D;
+    const bb = { thin: new VecPath(), bold: new VecPath(), dashed: new VecPath(), fills: new VecPath(), tips: new VecPath() };
+    const bond = d.bonds.get(id)!;
+    (r as unknown as { bondPaths: (...a: unknown[]) => void }).bondPaths(d, bond, d.atoms.get(bond.a1), d.atoms.get(bond.a2), bb);
+    return { thinMoves: bb.thin.segs.filter((x) => x.k === 'M').length, fills: bb.fills.segs.length };
+  };
+  it('a centered wedged double bond is drawn with its wedge', () => {
+    expect(paths('solid').fills).toBe(0);
+    expect(paths('wedge').fills).toBeGreaterThan(0);
+  });
+  it('a centered hashed or hashed-wedge double bond is drawn with its hashes', () => {
+    // (a plain centered double bond is two strokes; hashes add many)
+    expect(paths('solid').thinMoves).toBe(2);
+    expect(paths('hashWedge').thinMoves).toBeGreaterThan(3);
+    expect(paths('hash').thinMoves).toBeGreaterThan(3);
   });
 });
