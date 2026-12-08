@@ -11,6 +11,7 @@ import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 import { pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { layoutNet, readNet, type NetLink } from '../src/chem/cycle-net';
+import { flatStandIn } from '../src/chem/ring-views';
 
 const L = 14.4;
 
@@ -265,5 +266,35 @@ describe('catalytic cycles of two loops', () => {
     const p = layoutNet(net, links, { boxes: Array.from({ length: 6 }, () => ({ w: 4, h: 4 })), need: links.map(() => 20) }, { bond, gap: 5 });
     const [a, b] = p.rings;
     expect((b.c.x - b.R) - (a.c.x + a.R)).toBeGreaterThanOrEqual(3 * bond - 1e-9);
+  });
+});
+
+describe('flat stand-in of a chair with two stereocentres joined to a fused 3-D ring system', () => {
+  it("wedges each of the chair's stereocentres once, on its substituent, never on a ring bond", () => {
+    // (no chemistry value here: a chair, drawn flat for the engine, bonded to a trans-decalin, with
+    // a methyl on the chair's axial bond two atoms along from the join, so that both ring atoms
+    // carrying something are stereocentres)
+    const doc = new Doc();
+    let ch: number[] = [], near = 0;
+    doc.bulk(() => {
+      const dec = placeTemplate(doc, templateById('trans-decalin')!, freePlacement({ x: 100, y: 100 }, L));
+      const head = dec.find((id) => doc.degree(id) === 3)!;
+      const c1 = (doc.adj.get(head) ?? []).map((b) => { const x = doc.bonds.get(b)!; return x.a1 === head ? x.a2 : x.a1; }).find((id) => doc.degree(id) === 2)!;
+      ch = placeTemplate(doc, templateById('chair')!, freePlacement({ x: 100, y: 100 + 5 * L }, L));
+      const c = doc.atoms.get(c1)!;
+      const d = (id: number) => Math.hypot(doc.atoms.get(id)!.x - c.x, doc.atoms.get(id)!.y - c.y);
+      near = [...ch].sort((a, b) => d(a) - d(b))[0];
+      doc.addBond(c1, near, 1);
+    });
+    const ringNbrs = (id: number) => (doc.adj.get(id) ?? []).map((b) => { const x = doc.bonds.get(b)!; return x.a1 === id ? x.a2 : x.a1; }).filter((x) => ch.includes(x));
+    const two = ringNbrs(ringNbrs(near)[0]).find((x) => x !== near)!;
+    const t = doc.atoms.get(two)!;
+    const up = ringNbrs(two).every((x) => doc.atoms.get(x)!.y > t.y);
+    doc.bulk(() => { doc.addBond(two, doc.addAtom(t.x, t.y + (up ? -L : L), 6).id, 1); });
+    const st = flatStandIn(doc, new Set(doc.atoms.keys()))!;
+    expect(st).not.toBeNull();
+    const wedged = [...st.bonds.values()].filter((b) => b.display === 'wedge' || b.display === 'hashWedge');
+    for (const b of wedged) expect(ch.includes(b.a1) && ch.includes(b.a2), `${b.a1}-${b.a2}`).toBe(false);
+    for (const id of [near, two]) expect(wedged.filter((b) => b.a1 === id), `atom ${id}`).toHaveLength(1);
   });
 });
