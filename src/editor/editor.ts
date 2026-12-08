@@ -3517,6 +3517,17 @@ export class Editor {
     return true;
   }
 
+  /**
+   * Before the drawing is put away (another tab or slide comes to the front, and the editor's
+   * drawing is filled with that one's): a freeform being drawn ends where it got to, in this
+   * drawing, and a curved arrow half drawn through points, which points at this drawing's atoms, is
+   * dropped, as choosing another tool does.
+   */
+  finishUnfinished(): void {
+    this.finishPen(false);
+    if (this.route) { this.route = null; this.onHint(''); this.requestOverlay(); }
+  }
+
   /** Freeform keys: Enter ends it open, Backspace takes back a point, Esc stops without a shape. */
   private penKey(chord: string): boolean {
     const pen = this.pen;

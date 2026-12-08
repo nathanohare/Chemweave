@@ -5885,8 +5885,9 @@ const ws: Workspace = new Workspace(doc, {
     closeTemplateWindow();
     // the chart pane's last change goes into this tab's drawing (or document) before it is put away
     closeChartPaneNow();
-    // letters still being written with the pen go into this tab's drawing
+    // letters still being written with the pen, and a freeform being drawn, go into this tab's drawing
     editor.sketcher.flush();
+    editor.finishUnfinished();
     finishTab();
     // a split-screen tab: its side shows it as it is now while the other side is worked on
     if (ws.besideOf(tab)) keepSplitPicture(tab);
@@ -6136,7 +6137,7 @@ function enterTab(tab: Tab, opened: boolean): void {
     deck.onSwitch = () => slideSwitched(deck);
     // a structure being drawn in a box over the slide (Energy Diagram's Draw…) is kept, as with Done, before its slide is put away:
     // the app's document holds that structure, not the slide's drawing
-    deck.onLeave = () => { editor.sketcher.flush(); finishCellStructure(true); closeChartPaneNow(); };
+    deck.onLeave = () => { editor.sketcher.flush(); editor.finishUnfinished(); finishCellStructure(true); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
     slideList.show(design ? null : deck);
@@ -10628,6 +10629,8 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   editor.clearSelection();
   // (no keyboard highlight left from the last structure: its atom ids mean nothing in this one)
   editor.setKeyHot(null);
+  // (a freeform still being drawn ends in the drawing it was drawn on)
+  editor.finishUnfinished();
   doc.swap(drawing);
   // the drawing beside (split view) waits in `drawing`, its zoom kept for after
   cellEdit = { done, saved: drawing, view: { ...renderer.view } };
@@ -10691,6 +10694,8 @@ function finishCellStructure(keep: boolean): void {
   const e = cellEdit;
   if (!e) return;
   editor.closeCaption();
+  // (a freeform still being drawn ends in this drawing, not in the one that comes back)
+  editor.finishUnfinished();
   cellEdit = null;
   // (the Draw window's drawing counts whether or not it changed: it may have opened with the one searched for last)
   const result = keep && (doc.canUndo() || !!kbArea) ? doc.contents() : null;

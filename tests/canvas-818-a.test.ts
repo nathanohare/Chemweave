@@ -125,6 +125,27 @@ describe('canvas editor (batch #818)', () => {
   });
 });
 
+describe('a freeform being drawn when the drawing is put away (batch #818)', () => {
+  it('ends in its own drawing, not in the one shown next', () => {
+    const { doc, ed, r } = setup();
+    ed.setTool('shape-freeform');
+    const click = (p: { x: number; y: number }) => {
+      const a = r.toScreen(p);
+      r.overlay.dispatchEvent(new PointerEvent('pointermove', { clientX: a.x, clientY: a.y, bubbles: true }));
+      r.overlay.dispatchEvent(new PointerEvent('pointerdown', { clientX: a.x, clientY: a.y, button: 0, buttons: 1, bubbles: true }));
+      r.overlay.dispatchEvent(new PointerEvent('pointerup', { clientX: a.x, clientY: a.y, button: 0, bubbles: true }));
+    };
+    click({ x: 0, y: 0 }); click({ x: 40, y: 0 }); click({ x: 40, y: 40 });
+    expect(priv(ed).pen?.at.length).toBe(3);
+    // another tab comes to the front: its drawing fills the editor's, and its tool is chosen
+    ed.finishUnfinished();
+    expect(doc.shapes.size).toBe(1);
+    doc.swap(new Doc());
+    ed.setTool('select');
+    expect(doc.shapes.size).toBe(0);
+  });
+});
+
 describe('energy diagram geometries (batch #818)', () => {
   it('bonds the two atoms of H2', () => {
     // H–H equilibrium bond length 0.741 Å (NIST Computational Chemistry Comparison and Benchmark

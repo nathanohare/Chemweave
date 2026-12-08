@@ -3,3 +3,4 @@ Fixed: Canvas: a bond just added with the Variable Attachment tool moves when yo
 Fixed: Canvas: after Format ▸ Order, a highlight with effects (such as a glow) is painted only with its own structure, not again in front of or behind other objects.
 Fixed: Design: a hydrogen molecule (H₂) in an energy diagram's computed geometry is drawn with its bond.
 Fixed: Document: emptying an embedded text file in its editor and saving it now empties the object in the document too.
+Fixed: Canvas: a freeform still being drawn when you switch to another tab or slide now ends in its own drawing instead of landing in the other one.
