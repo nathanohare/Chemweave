@@ -493,7 +493,7 @@ export class SheetCharts {
       out.push(drilled);
     } else if (c.kind === 'decomp') {
       const expanded = row('Expanded', note(opened || 'The first level only', 'cp-value'), opened ? button('Collapse', () => this.patch((x) => clean({ ...x, path: undefined }), 'Collapse Tree')) : null);
-      addInfo(expanded.firstElementChild, 'Choosing a node of the chart splits it by the next level; choosing it again closes it.');
+      addInfo(expanded.firstElementChild, 'Click a node of the chart to split it by the next level, and click it again to close it.');
       out.push(expanded);
     }
 

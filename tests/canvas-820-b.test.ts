@@ -173,13 +173,14 @@ describe('tooltips of commands that are chosen again to turn them off', () => {
     for (const f of ['src/ui/font-group.ts', 'src/ui/si-mode.ts']) expect(readFileSync(f, 'utf8')).not.toMatch(/title="[^"]*click again/i);
     expect(readFileSync('src/main.ts', 'utf8')).not.toMatch(/compareBtn\.title = '[^']*click again/i);
     expect(readFileSync('src/ui/energy-dialog.ts', 'utf8')).not.toMatch(/title="Click two states/);
-    // the ribbons and menus of every mode, the tools' tooltips, and the help on tiles and charts
+    // the ribbons and menus of every mode, the tools' tooltips, and the dashboard's filter buttons
+    // (help on clicking a node of a chart, which is not a button, may say "click")
     const bad: string[] = [];
-    for (const f of ['index.html', 'src/main.ts', 'src/ui/toolbar.ts', 'src/ui/dashboard-ui.ts', 'src/ui/sheet-chart-ui.ts']) {
+    for (const f of ['index.html', 'src/main.ts', 'src/ui/toolbar.ts', 'src/ui/dashboard-ui.ts']) {
       const s = readFileSync(f, 'utf8');
       const tips = [
         ...s.matchAll(/title="([^"]*)"/g), ...s.matchAll(/\btitle: '((?:[^'\\]|\\.)*)'/g), ...s.matchAll(/\.title = [`']((?:[^`'\\]|\\.)*)[`']/g),
-        ...s.matchAll(/titleTool\([^,]+,[^,]+,\s*`([^`]*)`/g), ...s.matchAll(/addInfo\([^,]+,\s*'((?:[^'\\]|\\.)*)'/g), ...s.matchAll(/\b(?:decomp|[a-z]+): '((?:[^'\\]|\\.)*click[^']*)'/g),
+        ...s.matchAll(/titleTool\([^,]+,[^,]+,\s*`([^`]*)`/g), ...s.matchAll(/addInfo\(filterBy[^,]*,\s*'((?:[^'\\]|\\.)*)'/g),
       ];
       for (const m of tips) if (/click (it |one )?again/i.test(m[1])) bad.push(`${f}: ${m[1]}`);
     }

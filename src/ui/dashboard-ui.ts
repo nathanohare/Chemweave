@@ -205,7 +205,7 @@ export class DashboardUi {
   private static readonly LEVEL_NOTES: Partial<Record<ChartKind, string>> = {
     sankey: 'Check the columns for the rows to flow through, in table order: each becomes a column of nodes. On the dashboard, click a node or band to filter the other tiles by it.',
     treemap: 'Check the columns to break the total down by, in table order: the first makes the big boxes, the next the boxes inside them. On the dashboard, click a box to drill into it and filter the other tiles by it.',
-    decomp: 'Check the columns to split the total by, in table order: each is a level of the tree. On the dashboard, choosing a node splits it by the next level and filters the other tiles by it; choosing it again closes it.',
+    decomp: 'Check the columns to split the total by, in table order: each is a level of the tree. On the dashboard, click a node to split it by the next level and filter the other tiles by it, and click it again to close it.',
   };
 
   /** A tile with a chart of levels (Sankey chart, treemap or decomposition tree): its level columns, and the column weighing the rows. */
