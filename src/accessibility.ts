@@ -13,6 +13,7 @@ import { usedObjects, floatOf } from './document/document';
 import { headingsOf } from './document/navigation';
 import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
+import { stackItems } from './editor/stacking';
 
 // ---------------------------------------------------------------- alt text
 
@@ -216,11 +217,20 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   return out;
 }
 
-/** Does a slide's title overlap anything else on it (so it can't be read first without changing how the slide looks)? */
-export function titleOverlaps(doc: Doc, _title: Caption, box: Box): boolean {
-  for (const s of doc.shapes.values()) if (!s.hidden && !s.ring && !s.pin && overlaps(box, boxOf(s))) return true;
-  for (const a of doc.atoms.values()) if (holds(box, a.x, a.y)) return true;
-  for (const r of doc.arrows.values()) if (overlaps(box, { x1: Math.min(r.tail.x, r.head.x), y1: Math.min(r.tail.y, r.head.y), x2: Math.max(r.tail.x, r.head.x), y2: Math.max(r.tail.y, r.head.y) })) return true;
+/**
+ * Does a slide's title overlap something stacked behind it (so it can't be read first without
+ * changing how the slide looks)? Things are read back to front, so one stacked in front of the
+ * title (Format > Order > Bring to Front) is read after it and doesn't count.
+ */
+export function titleOverlaps(doc: Doc, title: Caption, box: Box): boolean {
+  const order = stackItems(doc);
+  const rank = new Map<string, number>();
+  order.forEach((it, i) => { for (const id of it.ids) rank.set(`${it.kind} ${id}`, i); });
+  const mine = rank.get(`caption ${title.id}`) ?? Infinity;
+  const behind = (kind: string, id: number) => (rank.get(`${kind} ${id}`) ?? -1) < mine;
+  for (const s of doc.shapes.values()) if (!s.hidden && !s.ring && !s.pin && overlaps(box, boxOf(s)) && behind('shape', s.id)) return true;
+  for (const a of doc.atoms.values()) if (holds(box, a.x, a.y) && behind('structure', a.id)) return true;
+  for (const r of doc.arrows.values()) if (overlaps(box, { x1: Math.min(r.tail.x, r.head.x), y1: Math.min(r.tail.y, r.head.y), x2: Math.max(r.tail.x, r.head.x), y2: Math.max(r.tail.y, r.head.y) }) && behind('arrow', r.id)) return true;
   return false;
 }
 

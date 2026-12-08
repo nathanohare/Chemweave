@@ -10,6 +10,12 @@ import { askEnergy } from '../src/ui/energy-dialog';
 import { changingButton, dialogChanged, watchOutsideClick } from '../src/ui/outside-click';
 import { formatBackground } from '../src/ui/background-dialog';
 import type { EnergyData } from '../src/design/energy';
+import { unzipSync, strFromU8 } from 'fflate';
+import { Doc } from '../src/model';
+import { Deck } from '../src/deck/deck';
+import { checkDrawing } from '../src/accessibility';
+import { restack } from '../src/editor/stacking';
+import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 
 beforeAll(() => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
@@ -106,5 +112,29 @@ describe('the Remove button of a gradient stop in Format Background', () => {
     expect(remove.every(changingButton)).toBe(true);
     [...d.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Cancel')!.click();
     expect(await got).toBeNull();
+  });
+});
+
+describe('Check Accessibility on a slide whose title overlaps a picture', () => {
+  const DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
+  it('stops warning about reading order once the picture is brought to the front, as its fix says, and the title is then saved first', async () => {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    const title = [...host.captions.values()].find((c) => c.ph === 'title')!;
+    let pic = 0;
+    host.edit('Fill', () => {
+      host.updateCaption(title.id, { runs: [{ text: 'Results' }] });
+      pic = host.addShape({ kind: 'picture', x1: title.x, y1: title.y - 10, x2: title.x + 100, y2: title.y + 20, src: DOT, px: { w: 1, h: 1 }, alt: 'A picture' }).id;
+    });
+    const rules = () => checkDrawing(host, { slide: 0, slideTitle: true }).map((i) => i.rule);
+    const save = async () => strFromU8(unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((s, i) => ({ layout: s.layout, doc: deck.docOf(i), notes: s.notes })) }, opts))['ppt/slides/slide1.xml']);
+    expect(rules()).toContain('reading-order');
+    host.edit('Bring to Front', () => restack(host, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([pic]) }, 'front'));
+    expect(rules()).not.toContain('reading-order');
+    const xml = await save();
+    expect(xml.indexOf('<a:t>Results</a:t>')).toBeLessThan(xml.indexOf('<p:pic>'));
   });
 });
