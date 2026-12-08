@@ -192,10 +192,10 @@ describe('RTF bibliography', () => {
     };
   }
 
-  it('writes the bibliography as a BIBLIOGRAPHY field with its entries as the result', async () => {
+  it('writes Chemweave\'s own bibliography as its entries, with no BIBLIOGRAPHY field (as .docx: Word would redo it from its own empty source list)', async () => {
     const out = text(await writeRtf(cited()));
-    expect(out).toContain('{\\field{\\*\\fldinst{ BIBLIOGRAPHY }}{\\fldrslt{');
-    expect(out).toMatch(/BIBLIOGRAPHY[^]*\{\\fldrslt\{[^]*An Example Study/);
+    expect(out).not.toContain('BIBLIOGRAPHY');
+    expect(out).toContain('An Example Study');
   });
 
   it('keeps a reference manager\'s bibliography field (Zotero), its braces escaped', async () => {

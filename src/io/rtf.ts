@@ -1430,16 +1430,17 @@ class RtfWriter {
     // (another field in a header or footer: what it shows on the first page)
     if (o.kind === 'field') return this.run({ ...r, obj: undefined, text: hfFieldText(o, this.t, '1', 1) });
     // a bibliography: each entry on a line of its own (a plain newline is nothing in RTF), its number or label before it, its text as the style prints it;
-    // in Word's BIBLIOGRAPHY field (or the reference manager's own field, as Word files have it), so it can be worked out again there
+    // in the reference manager's own field where it has one (as Word files have it), so it can be worked out again there
     if (o.kind === 'bib') {
       const base: TextRun = { ...r, obj: undefined, link: undefined };
       const entries: string[] = [];
       for (const e of bibliography(this.t)) {
         entries.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
       }
+      // (Chemweave's own bibliography stays plain text, as in .docx: Word's BIBLIOGRAPHY field would be redone from Word's own source list, empty here)
       const app = this.t.citeManager;
-      const instr = (app ? bibInstr(app, o.live).instr : '') || ' BIBLIOGRAPHY ';
-      return this.field(instr, entries.join('\\line '));
+      const instr = app ? bibInstr(app, o.live).instr : '';
+      return instr ? this.field(instr, entries.join('\\line ')) : entries.join('\\line ');
     }
     // a table of contents, a table of figures, an index or a table of authorities: Word's field, its lines as shown here as its result
     if (o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa') return this.listObject(o, r);
