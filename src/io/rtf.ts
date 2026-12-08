@@ -988,6 +988,11 @@ interface ListInst { no: number; kind: 'bullet' | 'number'; scheme?: string; lev
 /** A text box's paragraphs start from this, not the document's Normal style: left, with no space round them. */
 const BOX_STYLE = { align: 'left' as Justify, spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, keepNext: false };
 
+/** Said when a table of contents, table of figures, index or table of authorities is left out of a saved RTF file (they aren't written as RTF's own fields yet). */
+export const RTF_TABLES_NOTE = 'Tables of contents, tables of figures, indexes and tables of authorities were left out: save as .docx to keep them.';
+/** Said when anything else can't be put in a saved RTF file (a drawing that couldn't be made a picture...). */
+export const RTF_LEFT_OUT_NOTE = 'Some objects could not be saved in the RTF file and were left out: save as .docx to keep them.';
+
 /** Said when a note, a text box or a table is inside another one: RTF keeps one level. */
 export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a text box or a table cell were left out of the file: save as .docx to keep them.';
 
@@ -1205,6 +1210,8 @@ class RtfWriter {
     }
     if (o.kind === 'math') return this.run({ ...r, obj: undefined, text: o.tex });
     if (o.kind === 'table') this.deps.warn?.(RTF_NESTED_NOTE);
+    // (nothing above was written: said so, rather than left out without a word)
+    else this.deps.warn?.(o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' ? RTF_TABLES_NOTE : RTF_LEFT_OUT_NOTE);
     return '';
   }
 

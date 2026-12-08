@@ -1,0 +1,1 @@
+Fixed: Document: saving as OpenDocument (.odt) keeps the bibliography, one entry to a paragraph, and text boxes, with their text, size, fill and place, and they open again as text boxes; a table of contents, table of figures, index or table of authorities that can't be saved in .odt or .rtf is now named in the message on saving instead of left out without a word. Fixes #761.

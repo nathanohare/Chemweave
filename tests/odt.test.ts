@@ -5,7 +5,8 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readOdt, writeOdt, isOdt, points, zipFiles } from '../src/io/odt';
+import { readOdt, writeOdt, isOdt, points, zipFiles, ODT_TABLES_NOTE } from '../src/io/odt';
+import { blankRef } from '../src/document/references';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -101,5 +102,64 @@ describe('ODT', () => {
     expect(doc.runs.find((r) => r.text === 'ee')).toMatchObject({ italic: true, font: 'Liberation Serif', size: 12 });
     expect(doc.runs.find((r) => r.text === 'a')?.sup).toBe(true);
     expect(doc.page.left).toBeCloseTo(56.69, 1);
+  });
+});
+
+describe('Saving bibliographies, text boxes and contents (#761)', () => {
+  const refsOf = () => [
+    { ...blankRef('article'), id: 'r-a', authors: ['Researcher, Example'], title: 'First Example', journal: 'J. Example Lab', year: '2020', volume: '1', pages: '1–2' },
+    { ...blankRef('article'), id: 'r-b', authors: ['Lab, Example'], title: 'Second Example', journal: 'J. Example Lab', year: '2021', volume: '2', pages: '3–4' },
+  ];
+
+  it('writes each bibliography entry as a paragraph of its own', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = {
+      ...d, references: refsOf(),
+      runs: [{ ...N, obj: 1, text: '￼' }, { ...N, obj: 2, text: '￼' }, { ...N, text: '\n' }, { ...N, obj: 3, text: '￼' }],
+      paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'cite', refs: ['r-a'] }, 2: { kind: 'cite', refs: ['r-b'] }, 3: { kind: 'bib' } },
+    };
+    const warned: string[] = [];
+    const { doc } = readOdt(await writeOdt(t, { warn: (n) => warned.push(n) }));
+    const lines = rt.plainText(doc.runs).split('\n');
+    expect(lines.length).toBe(3);
+    expect(lines[1]).toContain('First Example');
+    expect(lines[1]).not.toContain('Second Example');
+    expect(lines[2]).toContain('Second Example');
+    expect(warned).toEqual([]);
+  });
+
+  it('writes a text box as a frame and opens it again with its text and place', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = {
+      ...d,
+      runs: [{ ...N, text: 'Before ' }, { ...N, obj: 1, text: '￼' }, { ...N, text: ' after.' }],
+      paras: [paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'textbox', runs: [{ ...N, bold: true, text: 'Boxed' }, { ...N, text: '\nSecond line' }], paras: [{ align: 'center' }, {}], w: 144, h: 50, fill: '#ffff00', float: { wrap: 'square', x: 72, y: 36, xFrom: 'page', yFrom: 'page' } } },
+    };
+    const bytes = await writeOdt(t);
+    const content = strFromU8(unzipSync(bytes)['content.xml']);
+    expect(content).toContain('<draw:text-box fo:min-height="50pt">');
+    const warnings: string[] = [];
+    const { doc, warnings: read } = readOdt(bytes);
+    warnings.push(...read);
+    expect(warnings).toEqual([]);
+    expect(rt.plainText(doc.runs).replace(/￼/g, '')).toBe('Before  after.');
+    const box = Object.values(doc.objects).find((o) => o.kind === 'textbox');
+    expect(box).toMatchObject({ kind: 'textbox', w: 144, h: 50, fill: '#ffff00', float: { wrap: 'square', x: 72, y: 36, xFrom: 'page', yFrom: 'page' } });
+    expect(box?.kind === 'textbox' && rt.plainText(box.runs)).toBe('Boxed\nSecond line');
+    expect(box?.kind === 'textbox' && box.runs[0]).toMatchObject({ bold: true, text: 'Boxed' });
+    expect(box?.kind === 'textbox' && box.paras?.[0].align).toBe('center');
+  });
+
+  it('says so when a table of contents or another object is left out', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: '￼' }], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'toc', levels: 3 } } };
+    const warned: string[] = [];
+    await writeOdt(t, { warn: (n) => warned.push(n) });
+    expect(warned).toEqual([ODT_TABLES_NOTE]);
   });
 });

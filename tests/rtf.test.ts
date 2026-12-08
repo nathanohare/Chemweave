@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readRtf, writeRtf, rtfText, isRtf } from '../src/io/rtf';
+import { readRtf, writeRtf, rtfText, isRtf, RTF_TABLES_NOTE } from '../src/io/rtf';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -95,5 +95,16 @@ describe('RTF', () => {
     expect(doc.runs[0]).toMatchObject({ font: 'Arial', size: 16, bold: true });
     expect(doc.runs.find((r) => r.text === 'SI')?.color).toBe('#0000ff');
     expect(Object.values(doc.objects).filter((o) => o.kind === 'picture')).toHaveLength(1);
+  });
+});
+
+describe('Objects left out of a saved RTF file (#761)', () => {
+  it('says so when a table of contents or index is left out', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: '￼' }, { ...N, text: '\n' }, { ...N, obj: 2, text: '￼' }], paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'toc', levels: 3 }, 2: { kind: 'index' } } };
+    const warned: string[] = [];
+    await writeRtf(t, { warn: (n) => warned.push(n) });
+    expect([...new Set(warned)]).toEqual([RTF_TABLES_NOTE]);
   });
 });
