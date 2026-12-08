@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import { richToHtml, richToPlain, htmlToRich } from '../src/text/html';
+import { tableHtml } from '../src/io/table-clip';
 
 describe('copying styled text as HTML', () => {
   const text = {
@@ -67,5 +68,32 @@ describe('pasting table cells as text', () => {
   it('keeps a row on one line when its cells hold paragraphs (as Word writes them), and empty cells their tab', () => {
     const got = htmlToRich('<table><tr><td><p>a</p></td><td></td><td><p>c</p></td></tr><tr><td><p>d</p></td><td><p>e</p></td><td><p>f</p></td></tr></table>');
     expect(got?.runs.map((r) => r.text).join('')).toBe('a\t\tc\nd\te\tf');
+  });
+});
+
+describe('line breaks (Shift+Enter) in copied and pasted HTML', () => {
+  // a line after a line break carries on its paragraph (soft): one paragraph with a <br>, as Word copies it
+  const text = { runs: [{ text: 'Example Lab\nBuilding 2\nNext paragraph' }], paras: [{}, { soft: true }, {}] };
+  const outside = (html: string) => html.replace(/^<div [^>]*>/, '<div>');
+
+  it('writes a line after a line break in the paragraph above it, after a <br>', () => {
+    const html = richToHtml(text);
+    expect(html.match(/<p /g)).toHaveLength(2);
+    expect(html).toMatch(/<p [^>]*><span[^>]*>Example Lab<\/span><br><span[^>]*>Building 2<\/span><\/p>/);
+  });
+
+  it('reads a <br> from another program as a line break in its paragraph', () => {
+    const got = htmlToRich(outside(richToHtml(text)));
+    expect(got?.runs.map((r) => r.text).join('')).toBe('Example Lab\nBuilding 2\nNext paragraph');
+    expect(got?.paras?.map((p) => !!p.soft)).toEqual([false, true, false]);
+    // (a list item's line too: it carries on the item)
+    const li = htmlToRich('<ol><li>Step one<br>still step one</li><li>Step two</li></ol>');
+    expect(li?.paras?.map((p) => [!!p.soft, !!p.cont])).toEqual([[false, false], [true, true], [false, false]]);
+  });
+
+  it('writes a table cell\'s line after a line break after a <br>, in its paragraph', () => {
+    const html = tableHtml({ cols: [80], head: 0, lines: 'none', rows: [[{ runs: [{ text: 'Example Lab\nBuilding 2\nNext' }], paras: [{}, { soft: true }, {}] }]] });
+    expect(html.match(/<p /g)).toHaveLength(2);
+    expect(html).toMatch(/<p [^>]*>Example Lab(?:<\/span>)?<br>(?:<span[^>]*>)?Building 2(?:<\/span>)?<\/p>/);
   });
 });

@@ -199,12 +199,17 @@ function tracked(): DocText {
 }
 
 describe('#217 tracked deletions are not saved as text in RTF and OpenDocument', () => {
-  // RTF 1.9.1 (\deleted, \revised) and ODF 1.3 Part 3 §5.5 (text:tracked-changes): neither is written
-  // here, so the text is saved as it will read, every change accepted (as Word's "No Markup" shows it)
+  // RTF 1.9.1 (\deleted, \revised): the changes are written as revision marks, so deleted text is never
+  // saved as ordinary text and opens again as a tracked deletion. ODF 1.3 Part 3 §5.5 (text:tracked-changes)
+  // isn't written here, so OpenDocument gets the text as it will read, every change accepted (as Word's
+  // "No Markup" shows it)
   it('RTF', async () => {
-    const s = strFromU8(await writeRtf(tracked()));
-    expect(s).toContain('Add 5 mg of NaCl.');
-    expect(s).not.toContain('50 mg');
+    const back = readRtf(await writeRtf(tracked())).doc;
+    const cell = Object.values(back.objects).find((o) => o.kind === 'table');
+    for (const runs of [back.runs, cell?.kind === 'table' ? cell.table.rows[0][0].runs : []]) {
+      expect(runs.filter((r) => !r.rev?.startsWith('del|')).map((r) => r.text).join('')).toContain('Add 5 mg of NaCl.');
+      expect(runs.find((r) => r.text.includes('50 mg'))?.rev).toMatch(/^del\|Researcher\|/);
+    }
   });
 
   it('OpenDocument', async () => {

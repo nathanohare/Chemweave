@@ -1,0 +1,2 @@
+Fixed: Slides: a ChemDraw structure hidden in PowerPoint keeps its name and stays hidden after you edit it and save (also when structures are saved as pictures), and it now has Hide and Show in the Selection Pane like other slide items, Show All and Hide All included.
+Fixed: Slides: a hidden ChemDraw structure can no longer be clicked, selected or dragged on the slide, and copies and exported pictures leave it out as they do other hidden items.

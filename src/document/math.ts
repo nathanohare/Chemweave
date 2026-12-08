@@ -63,6 +63,9 @@ const UPRIGHT_CHARS = /[0-9.ΓΔΘΛΞΠΣΥΦΨΩ∞∂∇°′‡†…⋯∠�
 /** All the names understood after a backslash (for the help in the equation box). */
 export const MATH_NAMES = [...Object.keys(SYMBOLS), ...Object.keys(OPERATORS), ...Object.keys(BIG), ...FUNCTIONS, ...Object.keys(ACCENTS), ...Object.keys(LONG_ARROWS), 'frac', 'dfrac', 'tfrac', 'sqrt', 'left', 'right', 'text', 'mathrm', 'mathit', 'overset', 'underset', 'quad', 'qquad', 'begin', 'end'];
 
+/** The commands whose braced argument is typed text, not math. */
+const RAW_ARGS = new Set(['text', 'textrm', 'mbox', 'textbf', 'mathit']);
+
 /** The matrix environments, with the brackets round each (none for matrix). */
 const MATRIX_ENVS: Record<string, [string, string] | null> = { matrix: null, pmatrix: ['(', ')'], bmatrix: ['[', ']'], Bmatrix: ['{', '}'], vmatrix: ['|', '|'], Vmatrix: ['‖', '‖'], cases: ['{', ''] };
 
@@ -827,6 +830,13 @@ const val = (e: Element | null, name: string): string | null => {
 /** An optional argument ([...]) of what may hold a ] of its own (a concentration, [O]): in braces then. */
 const optArg = (t: string): string => (t.includes(']') ? `{${t}}` : t);
 
+/**
+ * OMML's structures (ECMA-376 Part 1, 22.1.2): fraction, scripts, root, delimiter and the rest.
+ * Each has its own properties (its name and Pr, m:fPr) whose m:ctrlPr a tracked change marks it
+ * in; the reader and the writer of Word files both go by this one list.
+ */
+export const MATH_STRUCTURES: readonly string[] = ['acc', 'bar', 'borderBox', 'box', 'd', 'eqArr', 'f', 'func', 'groupChr', 'limLow', 'limUpp', 'm', 'nary', 'phant', 'rad', 'sPre', 'sSub', 'sSubSup', 'sSup'];
+
 /** A Word equation (m:oMath, or m:oMathPara holding them) as LaTeX. */
 export function ommlToTex(el: Element): string {
   return texOf(kidsOf(el)).replace(/\s+/g, ' ').trim();
@@ -955,16 +965,57 @@ export function mathText(src: string): string {
 export function mathProblems(src: string): { unknown: string[]; braces: boolean } {
   const known = new Set<string>([...MATH_NAMES, ...Object.keys(SPACES), 'mathbf', 'operatorname', 'textrm', 'mbox', 'textbf', '{', '}', '%', '$', '#', '&', '_', '|', '\\']);
   const unknown = new Set<string>();
+  // (a name as it is shown: a backslash before a CRLF line break is one before a line break)
+  const shown = (name: string) => name.replace(/\r\n?/g, '\n');
+  // (read with the same tokens as parseMath, so what is raw text to it is raw text here; each
+  // token is looked at a bounded number of times, so a long equation is checked in one pass)
+  const toks = tokens(src);
+  const isSpace = (t: Tok | undefined) => t?.k === 'ch' && /\s/.test(t.v);
+  // the matrix environments begun and not yet ended, innermost last
+  const open: string[] = [];
   let depth = 0, braces = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if (c === '\\') {
-      const m = /^[A-Za-z]+|^./.exec(src.slice(i + 1));
-      const name = m?.[0] ?? '';
-      if (name && !known.has(name)) unknown.add(`\\${name}`);
-      i += name.length;
-    } else if (c === '{') depth++;
-    else if (c === '}') { if (--depth < 0) { braces = true; depth = 0; } }
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.k === 'cmd') {
+      const name = t.v;
+      if (!known.has(name)) unknown.add(`\\${shown(name)}`);
+      if (RAW_ARGS.has(name)) {
+        // the reader takes the very next token as \text's argument (no spaces skipped: \text {x}
+        // is the text " " and then {x} as math), a braced group as typed text: no commands in
+        // it, only its braces count
+        const next = toks[i + 1];
+        if (!next) continue;
+        if (next.k === 'close') continue; // (\text} : the brace is still a stray one, counted below)
+        if (next.k !== 'open') { i++; continue; }
+        let d = 1, k = i + 2;
+        for (; k < toks.length; k++) {
+          if (toks[k].k === 'open') d++;
+          else if (toks[k].k === 'close' && --d === 0) break;
+        }
+        if (d > 0) braces = true;
+        i = k;
+        continue;
+      }
+      if (name === 'begin' || name === 'end') {
+        // (its name in braces, after any spaces, as the reader takes it)
+        let at = i + 1;
+        while (isSpace(toks[at])) at++;
+        if (toks[at]?.k !== 'open') { unknown.add(`\\${name}`); continue; }
+        // an environment's name is plain text: read up to the closing brace, but no further than
+        // the first token that can't be in a name (then it is no environment the reader knows)
+        let env = '', k = at + 1;
+        for (; k < toks.length && toks[k].k === 'ch' && env.length < 64; k++) env += (toks[k] as { v: string }).v;
+        env = shown(env.trim());
+        if (toks[k]?.k !== 'close') { unknown.add(`\\${name}{${env}…}`); continue; }
+        if (!Object.prototype.hasOwnProperty.call(MATRIX_ENVS, env)) { unknown.add(`\\${name}{${env}}`); continue; }
+        // a matrix the reader draws: its name is read, and its \end is the next one, whatever it names
+        if (name === 'begin') open.push(env);
+        else if (open.length && open.pop() !== env) unknown.add(`\\end{${env}}`);
+        i = k;
+        continue;
+      }
+    } else if (t.k === 'open') depth++;
+    else if (t.k === 'close') { if (--depth < 0) { braces = true; depth = 0; } }
   }
   return { unknown: [...unknown], braces: braces || depth !== 0 };
 }

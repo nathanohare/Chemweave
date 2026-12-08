@@ -8,7 +8,7 @@
 // the slide's text boxes (which can be hidden and renamed too), structures and arrows, front
 // to back, with Show All and Hide All.
 
-import type { Caption, Doc, Shape } from '../model';
+import type { Caption, Doc, OleMark, Shape } from '../model';
 import { plainText } from '../richtext';
 import { shapeOrder } from '../objects';
 import { usesStacking } from '../editor/stacking';
@@ -95,7 +95,7 @@ export class LayersPanel {
     };
     this.bar.append(
       button('Show All', 'Show every hidden object on the slide', () => this.showAll(false)),
-      button('Hide All', 'Hide every picture, shape and text box on the slide (they stay in the file)', () => this.showAll(true)),
+      button('Hide All', 'Hide every picture, shape, text box and ChemDraw object on the slide (they stay in the file)', () => this.showAll(true)),
       button('Close', 'Close the Selection Pane', () => this.onClose()),
     );
     this.list = document.createElement('div');
@@ -129,10 +129,14 @@ export class LayersPanel {
     if (!doc) return;
     const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin);
     const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide);
-    if (!shapes.length && !caps.length) return;
+    // (and ChemDraw objects from PowerPoint, every part of each)
+    const oles = new Set<number>();
+    for (const x of [...doc.atoms.values(), ...doc.captions.values(), ...doc.arrows.values(), ...doc.shapes.values()]) if (x.ole && !!x.ole.hidden !== hide) oles.add(x.ole.id);
+    if (!shapes.length && !caps.length && !oles.size) return;
     this.hooks.edit(hide ? 'Hide All' : 'Show All', () => {
       for (const x of shapes) doc.updateShape(x.id, { hidden: hide || undefined });
       for (const x of caps) doc.updateCaption(x.id, { hidden: hide || undefined });
+      for (const id of oles) this.setOleHidden(doc, id, hide);
     });
   }
 
@@ -172,22 +176,59 @@ export class LayersPanel {
     const picked = (k: keyof Picked, ids: number[]) => !!now && ids.length > 0 && ids.every((id) => now[k].includes(id));
     const rows: HTMLElement[] = [];
     for (const c of doc.captions.values()) {
-      const row = this.plainRow(textBoxName(c), picked('captions', [c.id]), !!c.hidden, (add) => this.pick({ captions: [c.id] }, add));
-      if (!c.hidden) row.dataset.caption = String(c.id);
+      const gone = !!c.hidden || !!c.ole?.hidden;
+      const row = this.plainRow(textBoxName(c), picked('captions', [c.id]), gone, (add) => this.pick({ captions: [c.id] }, add));
+      if (!gone) row.dataset.caption = String(c.id);
       const name = row.querySelector<HTMLElement>('.layer-name')!;
       name.title = 'Double-click to rename';
       name.addEventListener('dblclick', () => this.renameText(c, name));
-      row.append(this.toggle(c.hidden ? ICONS.hidden : ICONS.shown, c.hidden ? 'Show' : 'Hide', () => this.hooks.edit(c.hidden ? 'Show' : 'Hide', () => this.doc!.updateCaption(c.id, { hidden: c.hidden ? undefined : true }))));
+      row.append(this.eye(doc, !!c.hidden, c.ole, (hide) => doc.updateCaption(c.id, { hidden: hide || undefined })));
       rows.push(row);
     }
     // structures, top to bottom as they sit on the slide
     const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length)
       .map((f) => ({ ids: f, y: Math.min(...f.map((id) => doc.atoms.get(id)!.y)) })).sort((a, b) => a.y - b.y);
-    frags.forEach((f, i) => rows.push(this.plainRow(`Structure ${i + 1}${f.ids.length > 1 ? '' : ' (one atom)'}`, picked('atoms', f.ids), false, (add) => this.pick({ atoms: f.ids }, add))));
+    frags.forEach((f, i) => {
+      // a ChemDraw object from PowerPoint can be hidden there, so it has the same Show and Hide here (every part of it, in one step)
+      const ole = f.ids.map((id) => doc.atoms.get(id)?.ole).find((o) => o);
+      const hidden = !!ole?.hidden;
+      const row = this.plainRow(ole?.name || `Structure ${i + 1}${f.ids.length > 1 ? '' : ' (one atom)'}`, picked('atoms', f.ids), hidden, (add) => this.pick({ atoms: f.ids }, add));
+      if (ole) row.append(this.eye(doc, false, ole, () => {}));
+      rows.push(row);
+    });
     let n = 0;
     // (by its name, where it has one: a PowerPoint line's or connector's)
-    for (const r of doc.arrows.values()) { ++n; rows.push(this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), false, (add) => this.pick({ arrows: [r.id] }, add))); }
+    // (an arrow that is part of a ChemDraw object from PowerPoint shows and hides with it)
+    for (const r of doc.arrows.values()) {
+      ++n;
+      const row = this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), !!r.ole?.hidden, (add) => this.pick({ arrows: [r.id] }, add));
+      if (r.ole) row.append(this.eye(doc, false, r.ole, () => {}));
+      rows.push(row);
+    }
     return rows;
+  }
+
+  /**
+   * An item's eye (one undo step): a part of a ChemDraw object from PowerPoint hides and shows the
+   * whole object, so one made only of text, arrows or shapes can be shown again too; anything else
+   * just itself (`own`, its own Hide, and `set`).
+   */
+  private eye(doc: Doc, own: boolean, ole: OleMark | undefined, set: (hide: boolean) => void): HTMLButtonElement {
+    const hidden = own || !!ole?.hidden;
+    return this.toggle(hidden ? ICONS.hidden : ICONS.shown, hidden ? 'Show' : 'Hide', () => this.hooks.edit(hidden ? 'Show' : 'Hide', () => {
+      if (!ole) { set(!hidden); return; }
+      this.setOleHidden(doc, ole.id, !hidden);
+      if (hidden && own) set(false);
+    }));
+  }
+
+  /** Hide or show every part of one ChemDraw object from PowerPoint (its atoms, text, arrows and shapes carry the same mark). */
+  private setOleHidden(doc: Doc, id: number, hide: boolean): void {
+    const mark = (o: OleMark): OleMark => { const { hidden: _h, ...rest } = o; return hide ? { ...rest, hidden: true } : rest; };
+    for (const a of [...doc.atoms.values()]) if (a.ole?.id === id) doc.updateAtom(a.id, { ole: mark(a.ole) });
+    for (const c of [...doc.captions.values()]) if (c.ole?.id === id) doc.updateCaption(c.id, { ole: mark(c.ole) });
+    for (const r of [...doc.arrows.values()]) if (r.ole?.id === id) doc.updateArrow(r.id, { ole: mark(r.ole) });
+    for (const s of [...doc.shapes.values()]) if (s.ole?.id === id) doc.updateShape(s.id, { ole: mark(s.ole) });
   }
 
   /** A row that is not a picture or shape: no grip (it can't move behind shapes) and no lock. */
@@ -237,7 +278,7 @@ export class LayersPanel {
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', String(picked.has(s.id)));
     row.classList.toggle('picked', picked.has(s.id));
-    row.classList.toggle('is-hidden', !!s.hidden);
+    row.classList.toggle('is-hidden', !!s.hidden || !!s.ole?.hidden);
     row.dataset.id = String(s.id);
     const grip = document.createElement('span');
     grip.className = 'layer-grip';
@@ -247,13 +288,13 @@ export class LayersPanel {
     name.className = 'layer-name';
     name.textContent = layerName(s);
     name.title = 'Double-click to rename';
-    const eye = this.toggle(s.hidden ? ICONS.hidden : ICONS.shown, s.hidden ? 'Show' : 'Hide', () => this.hooks.edit(s.hidden ? 'Show' : 'Hide', () => this.doc!.updateShape(s.id, { hidden: s.hidden ? undefined : true })));
+    const eye = this.eye(this.doc!, !!s.hidden, s.ole, (hide) => this.doc!.updateShape(s.id, { hidden: hide || undefined }));
     const lock = this.toggle(s.locked ? ICONS.locked : ICONS.unlocked, s.locked ? 'Unlock (clicks select it again)' : 'Lock (clicks pass through it)', () => this.hooks.edit(s.locked ? 'Unlock' : 'Lock', () => this.doc!.updateShape(s.id, { locked: s.locked ? undefined : true })));
     lock.classList.toggle('on', !!s.locked);
     row.append(grip, name, eye, lock);
     row.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('button')) return;
-      if (s.hidden || s.locked) return;
+      if (s.hidden || s.ole?.hidden || s.locked) return;
       const add = e.shiftKey || e.ctrlKey || e.metaKey;
       if (this.pane && this.hooks.pick) { this.pick({ shapes: [s.id] }, add); return; }
       const now = this.hooks.selected();

@@ -62,6 +62,9 @@ export function implicitHydrogens(z: number, bondOrderSum: number, charge: numbe
 export function maxValence(z: number, charge = 0): number | undefined {
   const max = MAX_VALENCE[z];
   if (max === undefined) return undefined;
+  // a fluoronium ion R2F+ has two bonds to its F (IUPAC Gold Book, "halonium ions"); the heavier
+  // halogens' cations already have room for two under the rule below
+  if (z === 9 && charge === 1) return 2;
   let adj = 0;
   if (charge !== 0) {
     if (z === 6 || z === 14) adj = -Math.abs(charge);
@@ -165,14 +168,21 @@ export function isMetal(z: number): boolean {
 export const GROUP_LIKE: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np', 'Am', 'Cm', 'Pm', 'Es', 'No', 'Bk', 'Ts']);
 
 /**
+ * The element symbol a label starts with, past "[", "L" or "Ln" (Lₙ, L_n, L₂): letters that run on
+ * past a symbol make a word, not that element (Ala, Alloc are not aluminum). Shared by every reader
+ * of a metal label (isMetalLabel, leadingMetal and through it the electron count).
+ */
+const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/;
+
+/**
  * Does label text stand for a metal (with or without its ligands): Pd, PdCl2, Pd(PPh3)4, LnPd,
- * [M], M, MLn? The first element written decides, after any L or Ln before it; letters that run
+ * [M], M, MLn? The first element written decides, after any L or Ln before it (Lₙ, L_n and L₂ too); letters that run
  * on past a symbol make a word, not that element (Ala, Alloc are not aluminum).
  */
 export function isMetalLabel(label: string): boolean {
   const t = label.trim();
   if (startsAsGroup(t)) return false;
-  const m = /^\[?(?:\(?L\)?[n\d]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/.exec(t);
+  const m = LEADING_SYMBOL.exec(t);
   const sym = m?.[1];
   if (!sym) return false;
   // a generic metal M, MLn, [M], with its ligands (MCl2, MX2, MH, MO, MCp2); not the M of a group
@@ -197,7 +207,7 @@ export function startsAsGroup(label: string): boolean {
 export function leadingMetal(label: string): number | null {
   const t = label.trim();
   if (startsAsGroup(t)) return null;
-  const sym = /^\[?(?:\(?L\)?[n\d]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/.exec(t)?.[1];
+  const sym = LEADING_SYMBOL.exec(t)?.[1];
   if (!sym || GROUP_LIKE.has(sym)) return null;
   const z = elementNumber(sym);
   return z !== undefined && isMetal(z) ? z : null;

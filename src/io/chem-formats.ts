@@ -227,6 +227,9 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   if (!Number.isFinite(na) || !Number.isFinite(nb) || na < 0) return null;
   const atoms: FAtom[] = [];
   const vals = new Map<number, number>();
+  // (the atoms whose mass came from the dd column: the only masses M  ISO replaces, never a D or T
+  // given by a symbol or an A line; review of PR #1074)
+  const fromDd = new Set<FAtom>();
   for (let i = 0; i < na; i++) {
     const l = lines[start + 4 + i];
     if (l === undefined || l.startsWith('M  ')) return null;
@@ -237,7 +240,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     // dd, the mass difference (-3 to +4) from the element's most common isotope (BIOVIA CTfile
     // Formats, V2000 atom block; RDKit reads it the same way); M  ISO lines replace it below
     const dd = parseInt(l.slice(34, 36), 10);
-    if (dd && dd >= -3 && dd <= 4) { const common = mostCommonIsotope(sym); if (common && common[0] + dd >= 1) a.iso = common[0] + dd; }
+    if (dd && dd >= -3 && dd <= 4) { const common = mostCommonIsotope(sym); if (common && common[0] + dd >= 1) { a.iso = common[0] + dd; fromDd.add(a); } }
     // the old charge column: 1 = +3, 2 = +2, 3 = +1, 4 = doublet radical, 5 = −1, 6 = −2, 7 = −3
     if (ccc >= 1 && ccc <= 7 && ccc !== 4) a.charge = 4 - ccc;
     if (ccc === 4) a.rad = 2;
@@ -269,7 +272,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     if (l.startsWith('A  ')) {
       const n = parseInt(l.slice(3), 10) - 1;
       const alias = (lines[i + 1] ?? '').trim();
-      if (atoms[n] && alias) aliasAtom(atoms[n], alias);
+      if (atoms[n] && alias) { aliasAtom(atoms[n], alias); if (alias === 'D' || alias === 'T') fromDd.delete(atoms[n]); }
       i++;
       continue;
     }
@@ -287,7 +290,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       pairs('charge');
     } else if (l.startsWith('M  ISO')) {
       // M  ISO lines replace the atom block's mass differences for the whole molecule, as M  CHG does charges
-      if (!isoSeen) { for (const a of atoms) { delete a.iso; } isoSeen = true; }
+      if (!isoSeen) { for (const a of fromDd) { delete a.iso; } isoSeen = true; }
       pairs('iso');
     }
     else if (l.startsWith('M  RAD')) pairs('rad');
@@ -341,6 +344,17 @@ function bondOf(a: number, b: number, order: number, stereo: number, v3000: bool
   // (a double bond's "cis or trans", V2000 stereo 3 and V3000 CFG=2: drawn crossed, E or Z not known)
   if (f.order === 2 && (v3000 ? stereo === 2 : stereo === 3)) f.stereo = 'wavy';
   return f;
+}
+
+/**
+ * The atomic number for a label atom with its own mass or radical (an ¹⁸O OMe): the label's first
+ * element, as it was drawn, so the next save writes them on that atom again; undefined otherwise, or
+ * when that first atom is a generic one (Ar, R) (review of PR #1074).
+ */
+function labelHeadZ(a: FAtom): number | undefined {
+  if (!a.label || !(a.iso || a.rad)) return undefined;
+  const z = labelGraph(a.sym)?.atoms[0]?.z;
+  return z && z > 0 ? z : undefined;
 }
 
 /** D and T as hydrogen isotopes. */
@@ -533,6 +547,8 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     // Old files written here can use a one-atom group as an alias with an unreadable label.
     if (!reading && (!ours || g.atoms.length !== 1)) continue;
     const was = mol.atoms[head];
+    // (an M  SAL naming an atom the file doesn't have: no group; review of PR #1074)
+    if (!was || g.atoms.some((k) => !mol.atoms[k])) continue;
     // (a label written here with the drawn atom's own isotope or radical, a ¹⁸O OMe, has them on its
     // first atom, which the label's text doesn't say: matched without them, and given back below)
     let carried: Pick<FAtom, 'iso' | 'rad'> = {};
@@ -541,9 +557,12 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
       const bare: FAtom = { ...was };
       delete bare.iso;
       delete bare.rad;
-      const atoms = mol.atoms.slice();
-      atoms[head] = bare;
-      if (!sameAsLabel(g.label, reading, { ...mol, atoms }, g.atoms, ext, crossing.length ? head : undefined, near)) continue;
+      // (the head swapped for its bare copy and put back, not the whole atom list copied for each
+      // group: linear, as bondsByAtom keeps the rest; review of PR #1074)
+      mol.atoms[head] = bare;
+      let same = false;
+      try { same = sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near); } finally { mol.atoms[head] = was; }
+      if (!same) continue;
       carried = { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) };
     }
     // the group's charge less what the label's text says (PPh3 with +, CO2 with −; review F1d-R02)
@@ -1005,12 +1024,17 @@ function atomRows(arr: Element, list = kids(arr, 'atom')): Record<string, string
     : arrayRows(arr);
 }
 
-/** An atomArray written as attribute arrays: one record per atom. */
+/**
+ * An atomArray or bondArray written as attribute arrays: one record per atom or bond, holding only
+ * the entries each list has (a short list's missing ones are left out, not filled in: one long list
+ * beside many short attributes would otherwise make rows × attributes entries; review of PR #1074).
+ */
 function arrayRows(arr: Element): Record<string, string>[] {
   const cols = Array.from(arr.attributes).map((x) => [x.localName, x.value.trim().split(/\s+/)] as const);
   const n = Math.max(0, maxOf(cols.map(([, v]) => v.length)));
   const rows: Record<string, string>[] = [];
-  for (let i = 0; i < n; i++) rows.push(Object.fromEntries(cols.map(([k, v]) => [k, v[i] ?? ''])));
+  for (let i = 0; i < n; i++) rows.push({});
+  for (const [k, v] of cols) for (let i = 0; i < v.length; i++) rows[i][k] = v[i];
   return rows;
 }
 
@@ -1595,9 +1619,12 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
         if (centres.has(i)) { ids.push(doc.addAtom(p.x, p.y, 0, { multi: [] }).id); continue; }
         const z = a.label ? undefined : elementNumber(a.sym);
         const radical = RADICAL_OF(a.rad);
+        // (a label with its own mass or radical, an ¹⁸O OMe: the atom is the label's first element,
+        // as it was drawn, so the next save writes them on that atom again; review of PR #1074)
+        const headZ = z === undefined ? labelHeadZ(a) : undefined;
         // (an element with the hydrogens the file states, where the valence rule gives another number: OH, CH)
         const label = z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z, sums);
-        const atom = doc.addAtom(p.x, p.y, z ?? 6, {
+        const atom = doc.addAtom(p.x, p.y, z ?? headZ ?? 6, {
           charge: a.charge ?? 0, label, ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
           ...(a.map ? { mapNo: a.map, atomNumber: String(a.map), showNumber: true } : {}),
           ...(a.enh ? { enhStereo: { ...a.enh } } : {}),
@@ -1695,7 +1722,8 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
     if (centres.has(i)) { ids.push(doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, 0, { multi: [] }).id); continue; }
     const z = a.label ? undefined : elementNumber(a.sym);
     const radical = RADICAL_OF(a.rad);
-    const atom = doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, z ?? 6, {
+    // (pasted or inserted: a label with its own mass or radical on its first element, as when opened)
+    const atom = doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, z ?? labelHeadZ(a) ?? 6, {
       charge: a.charge ?? 0, label: z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z, sums), ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
       // a mapped reaction's atom-atom numbers are shown beside the atoms
       ...(a.map ? { mapNo: a.map, atomNumber: String(a.map), showNumber: true } : {}),

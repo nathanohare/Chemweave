@@ -326,8 +326,9 @@ function chemSig(atoms: SigAtom[], bonds: { a: string; b: string; order: string;
   for (const b of bonds) {
     const p = at.get(b.a), q = at.get(b.b);
     if (!p || !q) continue;
-    near.get(b.a)!.push(`${b.order}${b.stereo}>${own(q)}`);
-    near.get(b.b)!.push(`${b.order}${b.stereo}<${own(p)}`);
+    // (a direction only for a wedge or hash, as in refinedTypes; both sides are worked out here)
+    near.get(b.a)!.push(`${b.order}${b.stereo}${hasWay(b.stereo) ? '>' : ''}${own(q)}`);
+    near.get(b.b)!.push(`${b.order}${b.stereo}${hasWay(b.stereo) ? '<' : ''}${own(p)}`);
     ring.get(b.a)!.push({ to: q, mark: b.stereo ? `${b.stereo}>` : '' });
     ring.get(b.b)!.push({ to: p, mark: b.stereo ? `${b.stereo}<` : '' });
   }
@@ -378,13 +379,19 @@ function shortHash(t: string): string {
  * until the atoms fall into no more classes (at most one round per atom, fewer in a very big
  * molecule): two atoms get the same type only when everything round them is alike.
  */
+/** A bond stereo mark that has a direction: a wedge or hash (CML's W and H); a wavy or bold one has none. */
+const hasWay = (stereo: string): boolean => stereo === 'W' || stereo === 'H';
+
 function refinedTypes(atoms: SigAtom[], bonds: { a: string; b: string; order: string; stereo: string }[]): Map<string, string> {
   let type = new Map(atoms.map((a) => [a.key, `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}`]));
   const near = new Map<string, { to: string; mark: string }[]>(atoms.map((a) => [a.key, []]));
   for (const b of bonds) {
     if (!type.has(b.a) || !type.has(b.b)) continue;
-    near.get(b.a)!.push({ to: b.b, mark: `${b.order}${b.stereo}>` });
-    near.get(b.b)!.push({ to: b.a, mark: `${b.order}${b.stereo}<` });
+    // (a direction only for a bond that has one, a wedge or hash: a plain bond drawn the other way
+    // round is the same bond; review of PR #1074)
+    const way = hasWay(b.stereo) ? ['>', '<'] : ['', ''];
+    near.get(b.a)!.push({ to: b.b, mark: `${b.order}${b.stereo}${way[0]}` });
+    near.get(b.b)!.push({ to: b.a, mark: `${b.order}${b.stereo}${way[1]}` });
   }
   const classes = (m: Map<string, string>) => new Set(m.values()).size;
   let count = classes(type);

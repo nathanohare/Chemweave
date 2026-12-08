@@ -16,7 +16,7 @@
 // xlsx-relocate.ts).
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
-import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash } from './ooxml';
+import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey } from './ooxml';
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
@@ -69,7 +69,7 @@ import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
 import { type Query, seenQueryId } from '../sheet/query';
 import { keepFileValues, fileValues, type FileValue } from './xlsx-cached';
-import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds } from './xlsx-rich';
+import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds, pruneRichValues } from './xlsx-rich';
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
@@ -873,6 +873,10 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   let anyDynamic = false;
   // (whether any cell still points at a rich value: none, and the rich values' parts aren't written)
   let anyRich = false;
+  // (the rich values cut down to the ones cells still point at, and the cells' pointers renumbered to match)
+  const richUsed = new Set<number>();
+  if (book.excel?.richValues) for (const sh of book.sheets) for (const cell of sh.cells.values()) { const p = pointerOf(cell); if (p !== undefined) richUsed.add(p); }
+  const richPruned = book.excel?.richValues ? pruneRichValues(book.excel.richValues, richUsed) : null;
   // the data connections kept from the file, and the query tables written that use them
   const connectionsKept = !!book.kept?.trees?.some((t) => t.type === KEPT_FEATURE_REL.connections);
   const queryParts = new Set<string>();
@@ -1083,7 +1087,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         if (f) anyFormula = true;
         // a dynamic array formula's cell points at the metadata that says so
         // a picture placed in the cell (a rich value), while the cell is as it was read
-        const vm = book.excel?.richValues ? pointerOf(cell) : undefined;
+        const vm0 = book.excel?.richValues ? pointerOf(cell) : undefined;
+        const vm = vm0 !== undefined && richPruned ? richPruned.map.get(vm0) : vm0;
         if (vm !== undefined) anyRich = true;
         const sAttr = (arrayRef ? `${sAttr0} cm="1"` : sAttr0) + (vm !== undefined ? ` vm="${vm}"` : '');
         let body = '';
@@ -1452,7 +1457,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
 
   // cell metadata (dynamic arrays) and value metadata (rich values, with their parts)
   // (none when no cell points at one any more: the pictures deleted here don't ride along in the file, coordinators #770)
-  const rich = anyRich ? book.excel?.richValues : undefined;
+  const rich = anyRich ? (richPruned?.rich ?? book.excel?.richValues) : undefined;
   if (rich) writeRichParts(pkg, rich.trees, 'xl/workbook.xml');
   if (anyDynamic || rich) {
     const dyn = anyDynamic ? DYNAMIC_ARRAY_METADATA : null;
@@ -2779,13 +2784,16 @@ function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, sa
 function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: string, n: number, valuesOf: (ref: string, text: boolean) => (number | string | null)[] | null): void {
   const dir = path.slice(0, path.lastIndexOf('/') + 1);
   const at = new Map<string, string>([[file.path, path]]);
+  const byKey = new Map(file.parts.map((p) => [partKey(p.path), p.path]));
+  // (a relationship may spell a part in another case than the part is listed by)
+  const placed = (p: string) => at.get(p) ?? at.get(byKey.get(partKey(p)) ?? '');
   for (const p of file.parts) {
     if (at.has(p.path)) continue;
     const home = p.path.slice(0, p.path.lastIndexOf('/') + 1);
     const [, stem, digits, ext] = /^(.*?)(\d*)(\.[^.]*)?$/.exec(p.path.slice(home.length))!;
     const want = home === dir ? `${home}${stem}${n}${ext ?? ''}` : `${home}${stem}${digits}_c${n}${ext ?? ''}`;
     let to = want;
-    for (let k = 2; pkg.has(to) || [...at.values()].includes(to); k++) to = want.replace(/(\.[^./]*)?$/, (e) => `_${k}${e}`);
+    for (let k = 2; pkg.has(to) || [...at.values()].some((v) => partKey(v) === partKey(to)); k++) to = want.replace(/(\.[^./]*)?$/, (e) => `_${k}${e}`);
     at.set(p.path, to);
   }
   for (const p of file.parts) {
@@ -2793,10 +2801,10 @@ function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: st
     pkg.add(at.get(p.path)!, text ?? fromDataUrl(p.data ?? 'data:application/octet-stream,').bytes, p.type);
   }
   for (const r of file.rels) {
-    const from = at.get(r.from);
+    const from = placed(r.from);
     if (!from) continue;
     if (r.external) pkg.relate(from, r.type, r.target, true, r.id);
-    else if (at.has(r.target)) pkg.relate(from, r.type, relativeTarget(from, at.get(r.target)!), false, r.id);
+    else if (placed(r.target)) pkg.relate(from, r.type, relativeTarget(from, placed(r.target)!), false, r.id);
   }
 }
 
