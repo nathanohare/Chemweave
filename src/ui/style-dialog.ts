@@ -63,6 +63,26 @@ const RATIO_LIMITS = [0.2, 3] as const;
 const within = ([lo, hi]: readonly [number, number], v: number) => Math.min(hi, Math.max(lo, v));
 const fmtFont = (v: number) => String(+v.toFixed(1));
 
+/** A style scaled with its bond length, every number brought into its box's range (so what the boxes show is what Apply keeps). */
+function withinFields(st: DocStyle): DocStyle {
+  const out: DocStyle = { ...st };
+  for (const k of Object.keys(LIMITS) as NumKey[]) out[k] = within(LIMITS[k], out[k]);
+  for (const k of Object.keys(ARROW_LIMITS) as (keyof typeof ARROW_LIMITS)[]) if (out[k] !== undefined) out[k] = within(ARROW_LIMITS[k], out[k]!);
+  if (out.arrowTextSize !== undefined) out.arrowTextSize = within(LIMITS.captionSize, out.arrowTextSize);
+  if (out.resultsTextSize !== undefined) out.resultsTextSize = within(LIMITS.captionSize, out.resultsTextSize);
+  if (out.scheme) {
+    const sc: StyleScheme = { ...out.scheme };
+    for (const k of Object.keys(SCHEME_LIMITS) as SchemeDistance[]) if (sc[k] !== undefined) sc[k] = clampSchemeDistance(k, sc[k]);
+    out.scheme = sc;
+  }
+  const look = (l: TiedLook | undefined): TiedLook | undefined => l && {
+    ...l, ...(l.size !== undefined ? { size: within(LIMITS.captionSize, l.size) } : {}), ...(l.gap !== undefined ? { gap: Math.min(100, Math.max(0, l.gap)) } : {}),
+  };
+  if (out.idLook) out.idLook = look(out.idLook);
+  if (out.tiedLook) out.tiedLook = look(out.tiedLook);
+  return out;
+}
+
 const NUMS: [NumKey, string, string, number][] = [
   ['bondLength', 'Bond length', 'pt', 0.2],
   ['lineWidth', 'Line width', 'pt', 0.05],
@@ -595,8 +615,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     bondIn.addEventListener('change', () => {
       const v = parseFloat(bondIn.value);
       if (keepWhole.checked && Number.isFinite(v) && v > 0 && lastBond > 0 && Math.abs(v - lastBond) > 1e-9) {
-        const scaled = scaleStyle(read(), v / lastBond);
-        scaled.bondLength = v;
+        const scaled = withinFields(scaleStyle(read(), v / lastBond));
+        scaled.bondLength = within(LIMITS.bondLength, v);
         const keepName = name.value;
         fill(scaled);
         name.value = keepName;
