@@ -481,7 +481,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   // (a plain mark is kept only to carry a Selection Pane name or Hide: set with a name)
   OleMark: { id: { v: 3, label: true }, prog: { v: 'ChemDraw.Document.6.0' }, plain: { v: true, with: { name: 'Reactant' } } },
   Media: { src: { v: 'data:video/mp4;base64,AAAA' } },
-  Pin: { hand: { v: -1 }, at: { v: { x: 0.2, y: 0.1 } }, dir: { v: { x: 1, y: 0 } }, ref: { v: (i) => [i.a1, i.a2] }, was: { v: { x: 100, y: 200 } } },
+  Pin: { hand: { v: -1 }, at: { v: { x: 0.2, y: 0.1 } }, dir: { v: { x: 1, y: 0 } }, turn: { v: { x: 0.6, y: 0.8 } }, ref: { v: (i) => [i.a1, i.a2] }, was: { v: { x: 100, y: 200 } } },
   TableCell: {
     align: { v: 'right' },
     span: { v: 2 },
@@ -535,7 +535,6 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
  * leaves a field out, for these reasons:
  */
 const NOT_WALKED: Record<string, Record<string, string>> = {
-  Pin: { turn: "not written: worked out again from the pin's atoms on reading (pinSymbols in src/chem/pins.ts), as where they are then is where it was last put; tested in tests/canvas-819-a.test.ts" },
   Glue: { shape: "the id of the shape a connector is stuck to, renumbered on reading: connectors' round trips are in tests/cdxml-own-tags-kept.test.ts" },
   StepRoles: Object.fromEntries(['reactants', 'products', 'above', 'below', 'inside', 'plusses'].map((k) => [k, "ids of the step's species, renumbered on reading: steps' round trips are in tests/cdxml-own-tags-kept.test.ts and tests/auto-steps.test.ts"])),
   Atom: { id: 'renumbered on reading', x: 'checked as positions relative to the other atoms', y: 'checked as positions relative to the other atoms' },

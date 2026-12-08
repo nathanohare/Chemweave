@@ -21,11 +21,13 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
     else doc.addBond(other, keep, b.order, b.display, rest);
   }
   // a multicentre point (a hapto ligand's, a delocalized bond's) that held `drop` holds `keep` in
-  // its place, rather than losing it (and going, once fewer than two are left)
+  // its place, rather than losing it (and going, once fewer than two are left); not where `keep`
+  // is bonded to that point (a ring's carbon joined onto the metal on the ring's middle), which
+  // would hold its own atom, and only loses `drop`
   const swap = (ids: number[]) => [...new Set(ids.map((m) => (m === drop ? keep : m)))];
   for (const c of [...(doc.centresOf.get(drop) ?? [])]) {
     const ca = doc.atoms.get(c);
-    if (!ca?.multi || c === keep) continue;
+    if (!ca?.multi || c === keep || doc.bondBetween(c, keep)) continue;
     const multi = swap(ca.multi);
     if (multi.length < 2) continue;
     doc.updateAtom(c, { multi, ...(ca.ringOf ? { ringOf: swap(ca.ringOf) } : {}) });
