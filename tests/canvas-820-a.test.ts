@@ -11,6 +11,7 @@ import { Renderer } from '../src/render/renderer';
 import { applyStyle } from '../src/drawing-styles';
 import { typicalBondLength } from '../src/io/fit-drawing';
 import { rasterSize } from '../src/render/image-header';
+import { emptyTable, mergeDown } from '../src/table';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -156,5 +157,20 @@ describe('A link in text covered by a shape put in front of it', () => {
 
   it('opens when the text is in front', () => {
     expect(linked(true).captionLinkAt({ x: 101.5, y: 97 })).toBe('https://example.org/');
+  });
+});
+
+describe('Tab in the last cell of a table whose last cell is merged down to the bottom row', () => {
+  it('adds a row and goes to its first cell', () => {
+    // one column, its two cells merged into one: the last cell starts in the first row
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Table', () => { id = doc.addShape({ kind: 'table', x1: 50, y1: 50, x2: 150, y2: 100, table: mergeDown(emptyTable(2, 1, 10), 0, 0) } as never).id; });
+    const { ed } = setup(doc);
+    ed.editTable(id, { r: 0, c: 0 });
+    const priv = ed as unknown as { captionEd: { onKey(e: KeyboardEvent): void }; tablePart: { part: unknown } | null };
+    expect(() => priv.captionEd.onKey(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }))).not.toThrow();
+    expect(doc.shapes.get(id)!.table!.rows.length).toBe(3);
+    expect(priv.tablePart?.part).toEqual({ r: 2, c: 0 });
   });
 });

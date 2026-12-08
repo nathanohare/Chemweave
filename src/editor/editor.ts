@@ -9610,9 +9610,11 @@ export class Editor {
         if (!next && !e.shiftKey) {
           // Tab in the last cell adds a row, as in Word
           const cur = doc.shapes.get(id)!;
-          doc.edit('Add Table Row', () => this.updateTable(cur.id, insertRow(cur.table!, cur.table!.rows.length)));
+          // (the new row's first cell: the last cell can be a merged one that starts rows above)
+          const added = cur.table!.rows.length;
+          doc.edit('Add Table Row', () => this.updateTable(cur.id, insertRow(cur.table!, added)));
           this.changed();
-          next = { r: part.r + 1, c: 0 };
+          next = { r: added, c: 0 };
         }
         if (next) this.editTable(id, next);
         return true;
