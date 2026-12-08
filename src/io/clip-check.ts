@@ -301,8 +301,8 @@ export function soundContents(c: unknown): Contents | null {
   return got as unknown as Contents;
 }
 
-/** The fields of a shape whose parts must all be there to draw it (a glow without its colour would stop the drawing painting). */
-const SHAPE_FX_NEEDS: Record<string, string[]> = { glow: ['color', 'size', 'transparency'], bevel: ['kind', 'w', 'h'], reflection: ['size', 'opacity', 'dist'], picFill: ['src'], math: ['tex', 'size'] };
+/** The parts of a shape's effect fields that must be there to draw it (a glow without its colour would stop the drawing painting); the others may be left out, as the drawing code takes a missing size or opacity as none. */
+const SHAPE_FX_NEEDS: Record<string, string[]> = { glow: ['color'], bevel: [], reflection: [], picFill: ['src'], math: ['tex'] };
 const SHAPE_COLOURS = new Set(['color', 'fill2', 'fillColor', 'patternColor', 'shadowColor']);
 
 /**
