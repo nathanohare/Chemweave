@@ -1994,7 +1994,7 @@ export class SheetMode {
     const got = await ask('Isotope Pattern', [
       { name: 'source', label: 'Compound', value: here, placeholder: 'Formula, such as C10H12N2O' },
       { name: 'ion', label: 'Ion', value: '[M+H]+', suggestions: COMMON_ADDUCTS },
-      { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '% of the tallest' },
+      { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '%', help: 'The minimum peak abundance is relative to the tallest peak.' },
       { name: 'found', label: 'Columns for the peaks found, with the error in ppm', value: 'true', type: 'checkbox' },
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
     ], { ok: 'Insert', note: 'Enter a cell containing a structure, SMILES, or formula, or type a formula or SMILES directly (text that resembles a cell reference, such as C10, is read as a formula unless that cell is non-empty; use $C$10 for the cell). Masses and abundances update automatically (ISOMZ, ISOABUND) when the structure changes; the peak list reflects the current compound. Enter measured peaks in the Found columns.' });

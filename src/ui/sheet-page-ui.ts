@@ -230,8 +230,13 @@ export class SheetPage {
       { name: 'headings', label: 'Print row and column headings', value: String(!!ps.headings), type: 'checkbox' },
       { name: 'order', label: 'Page order', value: ps.order ?? 'down', options: [{ value: 'down', label: 'Down, then over' }, { value: 'over', label: 'Over, then down' }] },
     ];
-    // Custom Margins… opens with the margins first
-    if (focus === 'margins') fields.sort((a, b) => Number(!/margin|header|footer|center/.test(a.name + a.label.toLowerCase())) - Number(!/margin|header|footer|center/.test(b.name + b.label.toLowerCase())));
+    const section = (name: string, items: Field[], sec?: string): Field[] => [
+      { name: '', label: name, value: '', type: 'heading', sec }, ...items,
+    ];
+    const pageFields = section('Page', fields.slice(0, 7), 'sheet-page-setup');
+    const marginFields = section('Margins', fields.slice(7, 15));
+    const sheetFields = section('Sheet', fields.slice(15));
+    fields.splice(0, fields.length, ...(focus === 'margins' ? [...marginFields, ...pageFields, ...sheetFields] : [...pageFields, ...marginFields, ...sheetFields]));
     const got = await ask('Page Setup', fields, { ok: 'Apply', note: 'Saved with the sheet in .xlsx files, as Excel\'s own page setup. Headers and footers are in File ▸ Print ▸ Header and Footer.' });
     if (!got) return;
     const num = (k: string, d: number, lo: number, hi: number) => { const x = Number(got[k]); return Number.isFinite(x) && got[k].trim() !== '' ? Math.min(hi, Math.max(lo, x)) : d; };
@@ -265,15 +270,16 @@ export class SheetPage {
     const ps = this.setup ?? {};
     const words = (h: HeaderFooter | undefined, k: keyof HeaderFooter) => codesToWords(h?.[k] ?? '');
     const SUGGEST = ['&[Page]', 'Page &[Page]', 'Page &[Page] of &[Pages]', '&[Tab]', '&[File]', '&[Date]', '&[Time]', '&[Date] &[Time]', 'Confidential', 'Prepared by '];
-    const part = (prefix: string, label: string, h: HeaderFooter | undefined): Field[] => (['left', 'center', 'right'] as const).map((k) => ({
+    const part = (prefix: string, label: string, h: HeaderFooter | undefined, first = false): Field[] => (['left', 'center', 'right'] as const).map((k) => ({
       name: `${prefix}-${k}`, label: `${label}: ${k}`, value: words(h, k), suggestions: SUGGEST,
+      disabledWhen: first ? (values) => values.first !== 'true' : undefined,
     }));
     const got = await ask('Header and Footer', [
       ...part('h', 'Header', ps.header),
       ...part('f', 'Footer', ps.footer),
       { name: 'first', label: 'Different first page', value: String(!!ps.differentFirst), type: 'checkbox' },
-      ...part('fh', 'First page header', ps.firstHeader),
-      ...part('ff', 'First page footer', ps.firstFooter),
+      ...part('fh', 'First page header', ps.firstHeader, true),
+      ...part('ff', 'First page footer', ps.firstFooter, true),
     ], { ok: 'Apply', note: 'Type &[Page] for the page number, &[Pages] for the number of pages, &[Date], &[Time], &[File] for the file\'s name and &[Tab] for the sheet\'s. Saved as Excel\'s own header and footer.' });
     if (!got) return;
     const read = (prefix: string): HeaderFooter | undefined => {

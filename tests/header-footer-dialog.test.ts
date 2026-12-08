@@ -28,6 +28,27 @@ describe('previewBox', () => {
 });
 
 describe('Header and Footer window', () => {
+  it('starts Date and Time enabled for that command and keeps the existing slide number', async () => {
+    const m = defaultMaster();
+    const slide = { layout: 'title-content' as const };
+    const ordinary = editHeaderFooter(m, slide, 1);
+    const dateCheck = () => [...q<HTMLDialogElement>('dialog.hf-dialog').querySelectorAll<HTMLLabelElement>('.hf-page:not(.hf-notes) .hf-check')]
+      .find((l) => l.textContent!.trim() === 'Date and time')!.querySelector<HTMLInputElement>('input')!;
+    expect(dateCheck().checked).toBe(false);
+    q<HTMLButtonElement>('.hf-dialog .ask-buttons button').click();
+    await ordinary;
+
+    const got = editHeaderFooter(m, slide, 1, 'slide', true);
+    const d = q<HTMLDialogElement>('dialog.hf-dialog');
+    expect(dateCheck().checked).toBe(true);
+    expect(d.querySelector<HTMLSelectElement>('.hf-page:not(.hf-notes) .hf-radio select')!.disabled).toBe(false);
+    expect(spot('.hf-slide', 'bl').hidden).toBe(false);
+    d.querySelector<HTMLButtonElement>('.ask-buttons button:nth-child(2)')!.click();
+    const result = await got;
+    expect(result?.show.date).toBe(true);
+    expect(result?.show.number).toBe(true);
+  });
+
   it('has no help line of its own; the "i" by the title says what Apply and Apply to All do', async () => {
     const m = { ...defaultMaster(), footer: 'Example Lab' };
     const got = editHeaderFooter(m, { layout: 'title-content' }, 3);

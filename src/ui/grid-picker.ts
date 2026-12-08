@@ -10,6 +10,25 @@ export interface GridPick {
 }
 
 /**
+ * Show the planned bounds when the drawing cannot represent every item, such as empty slide
+ * placeholders. The bounds and offsets come from the same plan used to arrange the items.
+ */
+export function gridBoundsPreview(
+  units: { box: { x1: number; y1: number; x2: number; y2: number } }[],
+  offsets: { x: number; y: number }[],
+): string {
+  if (!units.length) return '';
+  const boxes = units.map((u, i) => ({
+    x: u.box.x1 + offsets[i].x, y: u.box.y1 + offsets[i].y,
+    w: Math.max(1, u.box.x2 - u.box.x1), h: Math.max(1, u.box.y2 - u.box.y1),
+  }));
+  const x1 = Math.min(...boxes.map((b) => b.x)), y1 = Math.min(...boxes.map((b) => b.y));
+  const x2 = Math.max(...boxes.map((b) => b.x + b.w)), y2 = Math.max(...boxes.map((b) => b.y + b.h));
+  const rects = boxes.map((b) => `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}"/>`).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x1 - 6} ${y1 - 6} ${x2 - x1 + 12} ${y2 - y1 + 12}"><g fill="#fff" stroke="#596579" stroke-width="1" vector-effect="non-scaling-stroke">${rects}</g></svg>`;
+}
+
+/**
  * Ask how to set `n` things out in a table. `preview(pick)` draws them set out that way, as SVG
  * markup; it is called again whenever a number changes.
  */

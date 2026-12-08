@@ -148,8 +148,14 @@ export class SheetPivots {
     const g = w.group(`Choose where you want the ${chart ? 'PivotChart' : 'PivotTable'} to be placed`);
     const where = w.radios('pivot-where', [['new', 'New Worksheet'], ['here', 'Existing Worksheet']], 'new', g);
     const loc = w.ref('Location:', '', g);
-    loc.addEventListener('input', () => { where.inputs[1].checked = true; });
-    loc.addEventListener('focus', () => { where.inputs[1].checked = true; });
+    loc.placeholder = '$A$1';
+    loc.disabled = true;
+    for (const radio of where.inputs) radio.addEventListener('change', () => {
+      loc.disabled = where.get() !== 'here';
+      // Cell picking follows the selected destination, including after switching back.
+      if (loc.disabled) src.focus();
+      else loc.focus();
+    });
     w.actions('Create', async () => {
       const home = this.wb.sheetNamed(w.home ?? '') ?? s;
       const text = src.value.trim();

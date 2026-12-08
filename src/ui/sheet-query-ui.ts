@@ -13,6 +13,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ToolWindow } from './tool-window';
+import { addInfo } from './info-tip';
 import { ask } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { cellName, parseCellRef, parseRange } from '../sheet/refs';
@@ -902,7 +903,10 @@ export class SheetQueries {
     w.onClose = () => { if (this.paneWin === w) this.paneWin = null; };
     const list = el('div', 'qp-list');
     const qs = this.wb.queries;
-    if (!qs.length) list.append(el('p', 'muted', 'No queries yet. Data ▸ Get Data reads a CSV, JSON, web page or workbook and makes one.'));
+    if (!qs.length) {
+      list.append(el('p', 'muted', 'No queries yet.'));
+      addInfo(w.d.querySelector('h2'), 'Data ▸ Get Data creates a query from a CSV, JSON, web page or workbook.');
+    }
     for (const q of qs) {
       const item = el('div', 'qp-item');
       const place = queryTable(this.wb, q);

@@ -8,7 +8,7 @@ import type { Rect } from '../src/geom';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { defaultColumns, gridOffsets, inferGrid, readRows, sharedAnchors, usualGap } from '../src/editor/grid-arrange';
-import { askGridLayout } from '../src/ui/grid-picker';
+import { askGridLayout, gridBoundsPreview } from '../src/ui/grid-picker';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 
@@ -219,6 +219,22 @@ describe('in the editor', () => {
 });
 
 describe('the Arrange in a Grid window', () => {
+  it('shows each planned bound and its spacing when items cannot be drawn', () => {
+    const units = [{ box: box(0, 0) }, { box: box(50, 0) }];
+    const render = (offsets: { x: number; y: number }[]) => {
+      const host = document.createElement('div');
+      host.innerHTML = gridBoundsPreview(units, offsets);
+      return [...host.querySelectorAll('rect')];
+    };
+    const row = render([{ x: 0, y: 0 }, { x: -20, y: 0 }]);
+    expect(row).toHaveLength(2);
+    expect(row.map((r) => [r.getAttribute('x'), r.getAttribute('y')])).toEqual([['0', '0'], ['30', '0']]);
+    const column = render([{ x: 0, y: 0 }, { x: -50, y: 40 }]);
+    expect(column.map((r) => [r.getAttribute('x'), r.getAttribute('y')])).toEqual([['0', '0'], ['0', '40']]);
+    const widerGap = render([{ x: 0, y: 0 }, { x: 0, y: 0 }]);
+    expect(widerGap[1].getAttribute('x')).toBe('50');
+  });
+
   it('says how many are picked, keeps rows and columns in step, and redraws the preview as numbers change', async () => {
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };

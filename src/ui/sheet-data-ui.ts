@@ -172,7 +172,7 @@ export class SheetData {
     for (const t of [findTab, replTab]) t.setAttribute('role', 'tab');
     tabs.append(findTab, replTab);
     const x = button('×', 'sd-close', 'Close (Esc)');
-    head.append(tabs, x);
+    head.append(el('h2', undefined, 'Find and Replace'), x);
     const what = el('input');
     what.value = o.text;
     what.spellcheck = false;
@@ -204,7 +204,7 @@ export class SheetData {
     const replAll = button('Replace All'), replOne = button('Replace'), findAll = button('Find All'), next = el('button', 'primary', 'Find Next');
     next.type = 'submit';
     buttons.append(replAll, replOne, findAll, next);
-    form.append(head, row('Find what', what), withRow, opts, status, list, buttons);
+    form.append(head, tabs, row('Find what', what), withRow, opts, status, list, buttons);
     d.append(form);
 
     const setMode = (r: boolean) => {
@@ -366,12 +366,14 @@ export class SheetData {
     v.commitEdit();
     const w = windowOf('Go To', 'sd-goto', 'Go To');
     const ref = el('input');
-    ref.placeholder = 'B5, A1:C9, Sheet2!A1 or Sheet2';
+    ref.placeholder = 'B5 or A1:C9';
     ref.spellcheck = false;
     const special = button('Special…', '', 'Go to cells of a kind: blanks, constants, formulas, notes, differences, precedents…');
     special.addEventListener('click', () => { w.close(); this.goToSpecial(); });
     w.buttons.prepend(special);
-    w.form.append(row('Reference', ref));
+    const reference = row('Reference', ref);
+    addInfo(reference.firstElementChild, 'Enter a cell, a range, a sheet name, or a sheet and cell, such as Sheet2!A1.');
+    w.form.append(reference);
     w.onOk(() => {
       if (!ref.value.trim()) return 'Type a cell or block to go to.';
       this.host.goTo(ref.value.trim());

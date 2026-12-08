@@ -183,8 +183,8 @@ export async function gridAndGuides(view: SlideView, shown: { grid: boolean; sma
   const custom = Math.abs(near.pt - view.grid) > 0.01;
   const v = await ask('Grid and Guides', [
     { name: 'snap', label: 'Snap objects to grid', value: String(view.snapToGrid), type: 'checkbox' },
-    { name: 'spacing', label: 'Grid spacing', value: custom ? 'custom' : String(near.pt), options: [...GRID_SPACINGS.map((g) => ({ value: String(g.pt), label: g.name })), { value: 'custom', label: 'Other (below)' }] },
-    { name: 'custom', label: 'Other spacing', value: custom ? String(+view.grid.toFixed(2)) : '', type: 'number', unit: 'pt' },
+    { name: 'spacing', label: 'Grid spacing', value: custom ? 'custom' : String(near.pt), options: [...GRID_SPACINGS.map((g) => ({ value: String(g.pt), label: `${+g.pt.toFixed(3)} pt` })), { value: 'custom', label: 'Custom' }] },
+    { name: 'custom', label: 'Custom spacing', value: String(view.grid), type: 'number', unit: 'pt', disabledWhen: (values) => values.spacing !== 'custom' },
     { name: 'grid', label: 'Display grid on screen', value: String(shown.grid), type: 'checkbox' },
     { name: 'guides', label: 'Display drawing guides on screen', value: String(view.showGuides), type: 'checkbox' },
     { name: 'smart', label: 'Display smart guides when shapes are aligned', value: String(shown.smart), type: 'checkbox' },

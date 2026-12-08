@@ -102,6 +102,7 @@ export function editSlideRefs(input: SlideRefsInput): Promise<SlideRefsResult | 
       ...(ownColour.checked ? { color: colour.value } : {}),
     });
 
+    const previewHeading = el('h3', 'slide-refs-sub', 'On the slide');
     const preview = el('div', 'slide-refs-preview');
     preview.setAttribute('aria-label', 'Reference lines preview');
     const showPreview = () => {
@@ -120,6 +121,7 @@ export function editSlideRefs(input: SlideRefsInput): Promise<SlideRefsResult | 
       preview.style.textAlign = l.place === 'bottom-centre' ? 'center' : l.place.endsWith('right') ? 'right' : 'left';
     };
 
+    const empty = el('span', 'muted', 'No references in this presentation.');
     const fillList = () => {
       const refs = input.refs();
       const known = new Set(refs.map((r) => r.id));
@@ -140,7 +142,10 @@ export function editSlideRefs(input: SlideRefsInput): Promise<SlideRefsResult | 
         l.append(box, text);
         return l;
       }));
-      if (!refs.length) list.append(el('p', 'muted', 'This presentation has no references yet. Add them with Manage References (by DOI, manually, from a BibTeX or RIS file, or copied from another open file).'));
+      list.hidden = !refs.length;
+      empty.hidden = !!refs.length;
+      previewHeading.hidden = !refs.length;
+      preview.hidden = !refs.length;
       showPreview();
     };
 
@@ -154,7 +159,7 @@ export function editSlideRefs(input: SlideRefsInput): Promise<SlideRefsResult | 
     form.addEventListener('input', showPreview);
     form.addEventListener('change', showPreview);
 
-    const note = el('p', 'muted small', `Checked items are for the ${input.picked > 1 ? `${input.picked} selected slides` : 'slide being edited'}. Apply sets this style on ${input.picked > 1 ? 'them' : 'it'}; Apply to All uses it on every slide. The References slide (Insert ▸ References Slide) lists all of them.`);
+    const note = el('p', 'muted small', `Add references with Manage References by DOI, manually, from a BibTeX or RIS file, or from another open file. Checked items are for the ${input.picked > 1 ? `${input.picked} selected slides` : 'slide being edited'}. Apply sets this style on ${input.picked > 1 ? 'them' : 'it'}; Apply to All uses it on every slide. The References slide (Insert ▸ References Slide) lists all of them.`);
     const buttons = el('p', 'ask-buttons');
     const cancel = el('button', '', 'Cancel');
     cancel.type = 'button';
@@ -164,16 +169,18 @@ export function editSlideRefs(input: SlideRefsInput): Promise<SlideRefsResult | 
     const all = el('button', 'primary', 'Apply to All');
     all.type = 'submit';
     all.title = 'Apply to all slides (check marks are for the selected slides)';
-    const spacer = el('span', 'spacer');
-    buttons.append(manage, spacer, cancel, apply, all);
+    const manageRow = el('div', 'slide-refs-manage');
+    manageRow.append(empty, manage);
+    buttons.append(cancel, apply, all);
     form.append(
       withInfo(el('h2', '', 'References on Slide'), note.textContent ?? ''),
       list,
+      manageRow,
       row('Write each as', formSel),
       row('Numbers', numSel),
       row('Place', placeSel),
       row('Size (pt)', size, colourBox),
-      el('h3', 'slide-refs-sub', 'On the slide'),
+      previewHeading,
       preview, buttons,
     );
     fillList();
