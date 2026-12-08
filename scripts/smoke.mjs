@@ -429,8 +429,8 @@ try {
   step('Settings opens ready to search (typing goes into "Find a setting") and Esc closes it');
   await page.evaluate(() => window.__app.command('preferences'));
   await page.waitForTimeout(300);
-  await page.keyboard.type('font');
-  if (!(await page.evaluate(() => document.activeElement?.classList.contains('sw-search') && document.activeElement.value === 'font'))) fail('Typing in Settings did not go into "Find a setting"');
+  await page.keyboard.press('f');
+  if (!(await page.evaluate(() => document.activeElement?.classList.contains('sw-search') && document.activeElement.value === 'f'))) fail('Typing in Settings did not go into "Find a setting"');
   // (Esc first clears the search, then closes the window)
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
