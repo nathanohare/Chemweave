@@ -6,6 +6,8 @@ import { fusions3d, template3d } from '../src/chem/fuse3d';
 import { elementNumber } from '../src/chem/elements';
 import { layoutNet, readNet, type NetLink } from '../src/chem/cycle-net';
 import type { Vec } from '../src/geom';
+import { plainMeasure } from '../src/chem/reaction';
+import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 
 const L = 14.4;
 
@@ -54,4 +56,32 @@ describe('a loop fused across the middle of another', () => {
     });
   }
 
+});
+
+describe('Insert Catalytic Cycle round selected structures', () => {
+  it("leaves another arrow's caption with that arrow, not taking it as a structure's number", () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    let atoms: number[] = [], held = 0, num = 0;
+    doc.edit('setup', () => {
+      // a structure (ethane), its number just under it, and just under that a yield caption (90%)
+      // that a reaction arrow elsewhere holds as its text
+      const a = doc.addAtom(0, 0, 6), b = doc.addAtom(L, 0, 6);
+      doc.addBond(a.id, b.id, 1);
+      atoms = [a.id, b.id];
+      num = doc.addCaption({ x: 0.2 * L, y: 1.2 * L, runs: [{ text: '1' }], justify: 'center' }).id;
+      held = doc.addCaption({ x: 0, y: 1.7 * L, runs: [{ text: '90%' }], justify: 'center' }).id;
+      doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5,
+        tail: { x: 20 * L, y: 20 * L }, head: { x: 23 * L, y: 20 * L }, step: { reactants: [], products: [], above: [], below: ['c' + held] } });
+    });
+    const before = { ...doc.captions.get(held)! };
+    const spec = CYCLE_PRESETS[0].spec;
+    const made = buildCycle(doc, m, spec, { names: 'short', reagentArrows: true }, { x: 400, y: 400 }, [{ atoms }]);
+    expect(made.captions).not.toContain(held);
+    expect(doc.captions.get(held)!.x).toBeCloseTo(before.x, 6);
+    expect(doc.captions.get(held)!.y).toBeCloseTo(before.y, 6);
+    // the structure's own number still goes with it
+    expect(made.captions).toContain(num);
+  });
 });
