@@ -313,6 +313,99 @@ describe('an attached name follows the stereochemistry', () => {
   });
 });
 
+/** 1,4-Dimethylcyclohexane, flat, each methyl drawn with the bond style given. */
+function dimethylCyclohexane(d1: 'wedge' | 'hashWedge', d4: 'wedge' | 'hashWedge'): { doc: Doc; atoms: Set<number> } {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  doc.bulk(() => {
+    const ring: number[] = [];
+    for (let k = 0; k < 6; k++) {
+      const t = (-90 + 60 * k) * Math.PI / 180;
+      ring.push(doc.addAtom(200 + L * Math.cos(t), 200 + L * Math.sin(t)).id);
+    }
+    ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1));
+    for (const [k, d] of [[0, d1], [3, d4]] as const) {
+      const a = doc.atoms.get(ring[k])!;
+      doc.addBond(ring[k], doc.addAtom(a.x, a.y + (k === 0 ? -L : L)).id, 1, d);
+    }
+  });
+  return { doc, atoms: new Set(doc.atoms.keys()) };
+}
+
+/** Decalin, flat, with the H on each ring-fusion carbon drawn as a dot or a dash. */
+function decalin(h1: 'dot' | 'dash', h2: 'dot' | 'dash'): { doc: Doc; atoms: Set<number> } {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  doc.bulk(() => {
+    const at = (x: number, y: number) => doc.addAtom(200 + x * L, 200 + y * L).id;
+    const s = Math.sqrt(3) / 2;
+    // the two fusion carbons, then the four more of each ring
+    const a = at(0, -0.5), b = at(0, 0.5);
+    const left = [at(-s, 1), at(-2 * s, 0.5), at(-2 * s, -0.5), at(-s, -1)];
+    const right = [at(s, 1), at(2 * s, 0.5), at(2 * s, -0.5), at(s, -1)];
+    doc.addBond(a, b);
+    for (const r of [left, right]) { doc.addBond(b, r[0]); for (let k = 0; k < 3; k++) doc.addBond(r[k], r[k + 1]); doc.addBond(r[3], a); }
+    doc.updateAtom(a, { hDot: h1 });
+    doc.updateAtom(b, { hDot: h2 });
+  });
+  return { doc, atoms: new Set(doc.atoms.keys()) };
+}
+
+describe('an attached name follows the stereochemistry of centres with like neighbours', () => {
+  // cis- and trans-1,4-dimethylcyclohexane and cis- and trans-decalin are diastereomers
+  // (Eliel & Wilen, Stereochemistry of Organic Compounds, Wiley 1994, ch. 11): the name changes
+  it('a methyl of 1,4-dimethylcyclohexane changed from a wedge to a hash changes the signature', () => {
+    const cis = dimethylCyclohexane('wedge', 'wedge'), trans = dimethylCyclohexane('wedge', 'hashWedge');
+    expect(stereoSig(cis.doc, cis.atoms)).not.toBe(stereoSig(trans.doc, trans.atoms));
+  });
+  it('an H-dot made an H-dash on decalin changes the signature', () => {
+    const cis = decalin('dot', 'dot'), trans = decalin('dot', 'dash');
+    expect(stereoSig(cis.doc, cis.atoms)).not.toBe(stereoSig(trans.doc, trans.atoms));
+  });
+  it('a name saved before like neighbours and H-dots were counted is taken up, then worked out again after a flip', () => {
+    for (const legacy of [false, true]) {
+      const { doc, atoms } = dimethylCyclohexane('wedge', 'wedge');
+      // the signature as an older version saved it
+      const older = descriptorSig(doc, atoms, undefined, undefined, true, legacy, true);
+      expect(older).not.toBe(descriptorSig(doc, atoms, undefined, undefined, true));
+      const a = { role: 'descriptors', atoms: [...atoms], show: ['name'], sig: older } as unknown as Attachment;
+      const was = doc.version;
+      expect(descriptorSigNow(doc, a, atoms).current).toBe(true);
+      expect(a.sig).toBe(descriptorSig(doc, atoms, undefined, undefined, true));
+      expect(doc.version).toBe(was);
+      // a methyl's wedge made a hash afterwards (cis to trans): worked out again
+      const bond = [...doc.bonds.values()].find((b) => b.display === 'wedge')!;
+      doc.edit('Hash', () => doc.updateBond(bond.id, { display: 'hashWedge' }));
+      expect(descriptorSigNow(doc, a, atoms).current, `legacy ${legacy}`).toBe(false);
+    }
+  });
+  it('a name saved now is worked out again when the structure is given its first H-dot', () => {
+    // decalin with no H-dot leaves its ring fusion open; given one, it is cis- or trans-decalin,
+    // two diastereomers (Eliel & Wilen, Stereochemistry of Organic Compounds, Wiley 1994, ch. 11)
+    const { doc, atoms } = decalin('dot', 'dot');
+    const fusion = [...doc.atoms.values()].filter((x) => x.hDot).map((x) => x.id);
+    doc.edit('No H-dots', () => fusion.forEach((id) => doc.updateAtom(id, { hDot: undefined })));
+    const a = { role: 'descriptors', atoms: [...atoms], show: ['name'], sig: descriptorSig(doc, atoms, undefined, undefined, true) } as unknown as Attachment;
+    expect(descriptorSigNow(doc, a, atoms).current).toBe(true);
+    doc.edit('H-Dot', () => doc.updateAtom(fusion[0], { hDot: 'dot' }));
+    expect(descriptorSigNow(doc, a, atoms).current).toBe(false);
+  });
+  it('an H-dot on an atom without exactly three neighbours is left out of the signature', () => {
+    // (the mark stands for the H of a ring-fusion carbon with three bonds drawn; the molfile writes
+    // it only there, so on a carbon with more bonds it says nothing about the structure)
+    const doc = new Doc();
+    const c = doc.edit('Star', () => {
+      const mid = doc.addAtom(200, 200).id;
+      for (let k = 0; k < 4; k++) doc.addBond(mid, doc.addAtom(200 + 30 * Math.cos(k * Math.PI / 2), 200 + 30 * Math.sin(k * Math.PI / 2)).id);
+      return mid;
+    });
+    const atoms = new Set(doc.atoms.keys());
+    const before = stereoSig(doc, atoms);
+    doc.edit('H-Dot', () => doc.updateAtom(c, { hDot: 'dot' }));
+    expect(stereoSig(doc, atoms)).toBe(before);
+  });
+});
+
 /** 2-Methylcyclohexanone, flat, with C2's methyl wedged, then drawn as a chair. */
 function methylCyclohexanoneChair(): { doc: Doc; atoms: Set<number>; methylBond: number } {
   const doc = new Doc();

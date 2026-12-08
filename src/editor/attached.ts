@@ -239,8 +239,10 @@ export function drawnGraphSig(doc: Doc, atoms: Set<number>): string {
  * the stereo bond, with a hash read as a wedge going the other way round; each double bond gives
  * whether its first-ranked neighbours are on the same side. Moving or turning the structure
  * leaves it the same; mirroring it, or changing a wedge or a double bond's geometry, changes it.
+ * `olderStereo` works it out as it was before it held a wedge's sense at a centre with like
+ * neighbours and the H-dots, to check a signature saved then (descriptorSigNow).
  */
-export function stereoSig(doc: Doc, atoms: Set<number>): string {
+export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): string {
   const ids = [...atoms].filter((id) => doc.atoms.has(id));
   // a ring drawn as a chair or boat shows its configuration by its shape and depths: read as the
   // chemistry engine is shown it, flat with wedges (flatStandIn), so mirroring the chair counts
@@ -278,7 +280,10 @@ export function stereoSig(doc: Doc, atoms: Set<number>): string {
       const turn = (v: number) => ((from - v) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
       const order = round.filter((x) => x.n !== far).sort((p, q) => turn(p.ang) - turn(q.ang)).map((x) => rank.get(x.n));
       if (sense === 'down') order.reverse();
-      parts.push(`s:${rank.get(ca.id)}:${rank.get(far)}:${order.join(',')}`);
+      // (with like neighbours round it, as C2 and C6 of a 1,4-disubstituted cyclohexane, the order
+      // reads the same either way round, so the wedge's own sense says which face it is on)
+      const even = !olderStereo && order.every((r, i) => r === order[order.length - 1 - i]);
+      parts.push(`s:${rank.get(ca.id)}:${rank.get(far)}:${order.join(',')}${even ? `:${sense}` : ''}`);
     } else if (b.order === 2 && b.display !== 'wavy') {
       // (a crossed double bond, drawn wavy, has no geometry to keep)
       const p = { id: b.a1, ...at(b.a1) }, q = { id: b.a2, ...at(b.a2) };
@@ -291,6 +296,20 @@ export function stereoSig(doc: Doc, atoms: Set<number>): string {
       parts.push(`d:${ends}:${same > 0 ? 'cis' : same < 0 ? 'trans' : '-'}`);
     }
   }
+  // an H drawn as a dot or a dash on a ring-fusion atom (cis or trans decalin): which, with its
+  // neighbours in turn round it, so flipping the H or mirroring the atom counts
+  // (only on an atom with three neighbours, as the Style panel offers it and the molfile writes it)
+  for (const id of olderStereo ? [] : ids) {
+    const h = doc.atoms.get(id)!.hDot;
+    if (!h || nbrs(id).length !== 3) continue;
+    const c = at(id);
+    const round = nbrs(id).map((x) => ({ r: rank.get(x.n)!, ang: Math.atan2(at(x.n).y - c.y, at(x.n).x - c.x) })).sort((p, q) => q.ang - p.ang).map((x) => x.r);
+    const turns = round.map((_, i) => [...round.slice(i), ...round.slice(0, i)].join(',')).sort();
+    parts.push(`h:${rank.get(id)}:${h}:${turns[0] ?? ''}`);
+  }
+  // (worked out this way it is marked so, so a signature saved now never matches the older way's
+  // for a structure edited since, as one given its first H-dot: descriptorSigNow)
+  if (!olderStereo) parts.push('v:2');
   return hashText(parts.sort().join('|'));
 }
 
@@ -315,9 +334,11 @@ export function showsName(a: Pick<Attachment, 'show'>): boolean {
  * depend on, so they are worked out again when that changes too: the counterions drawn and
  * grouped with it, the text of the ion text boxes grouped with it, and the label of each repeat
  * bracket round its atoms (a count changed from 3 to 4) and which atoms it holds. Ids are left
- * out, as in structureSig. `legacy` works it out the older way (legacyStructureSig).
+ * out, as in structureSig. `legacy` works it out the older way (legacyStructureSig); `olderStereo`
+ * works the stereochemistry out as it was before it held a wedge's sense at a centre with like
+ * neighbours and the H-dots (stereoSig).
  */
-export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false): string {
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false, olderStereo = false): string {
   const w = weighInputs(doc, atoms, m, groups);
   const more: string[] = [];
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
@@ -338,7 +359,7 @@ export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?
     more.push(`repeat:${g.text}:${inner}:${crossing}`);
   }
   // (a name says the configuration too, so it is worked out again when a wedge or a geometry changes)
-  if (withStereo) more.push(`stereo:${stereoSig(doc, atoms)}`);
+  if (withStereo) more.push(`stereo:${stereoSig(doc, atoms, olderStereo)}`);
   if (legacy) return legacyStructureSig(doc, atoms, more);
   return sigOf(doc, atoms, rank!, more);
 }
@@ -359,6 +380,19 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
     || a.sig === descriptorSig(doc, atoms, m, groups, named, true) || (named && a.sig === descriptorSig(doc, atoms, m, groups, false, true)))) {
     a.sig = sig;
     return { sig, current: true };
+  }
+  // (or one saved before a wedge at a centre with like neighbours, or an H-dot, counted, also
+  // with the structure worked out the older way; one saved since is marked, stereoSig, so never
+  // matches). A trade-off: a name saved then for the other isomer (cis kept after a wedge was
+  // flipped) matches that older signature too, so it is taken up as current and stays until the
+  // structure is next changed; the other way, every name saved before would be marked out of date at once
+  if (named && a.sig !== undefined) {
+    for (const legacy of [false, true]) {
+      if (a.sig === descriptorSig(doc, atoms, m, groups, true, legacy, true)) {
+        a.sig = sig;
+        return { sig, current: true };
+      }
+    }
   }
   return { sig, current: false };
 }
