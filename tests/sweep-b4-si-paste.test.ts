@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { pastedLooks } from '../src/ui/si-paste-html';
+import { MemoryFolder } from '../src/si/folder';
+import { SiProject } from '../src/si/project';
 
 describe('Keep Source Formatting: a pasted table', () => {
   it('keeps a first cell left empty, so the cells after it stay in their columns', () => {
@@ -39,8 +41,10 @@ import { SiFigureEditor, type SiFigureHost } from '../src/ui/si-figure';
 
 describe('a figure’s Custom width', () => {
   it('clearing it also clears an older project’s width_cm, so the figure goes back to its own size', async () => {
-    const section = { data: { figures: { 'f-1': { file: '', width_cm: 8 } } } };
-    const host = { project: { saveSection: async () => {}, readSectionFile: async () => null }, section, flash: () => {}, chosen: () => {} } as unknown as SiFigureHost;
+    const project = await SiProject.create(new MemoryFolder(), 'Example project');
+    const section = await project.addSection('text', 'Example section');
+    await project.setFigureEntry(section, 'f-1', { file: '', width_cm: 8 });
+    const host = { project, section, flash: () => {}, chosen: () => {} } as unknown as SiFigureHost;
     const f = new SiFigureEditor(host, 'f-1', 'Figure');
     expect(f.state.width).toBe(8);
     await f.setWidth(0);

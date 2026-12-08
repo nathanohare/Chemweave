@@ -25,7 +25,8 @@ import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyj
 import { UNDO_HOLDING, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
-import { CAPTION_KEY, liftCaptions, storedCaption } from './object-captions';
+import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
+import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, partText, type FieldDef, type FieldEntry } from './fields';
 import { checkIds, type IdReport } from './compound-ids';
 import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayout } from './spectra';
@@ -798,12 +799,19 @@ export class SiProject {
     return note;
   }
 
-  async saveSection(s: SiSection): Promise<void> {
+  async saveSection(s: SiSection, data: Json = s.data): Promise<void> {
     this.checkWritable();
     this.checkThere(s, s.name);
-    Object.assign(s.data, { id: s.id, type: s.type, name: s.name });
-    if (s.type === 'data') s.data.compound_order = this.mergeIds(s.items.map((i) => i.id), s.data.compound_order);
-    await this.writeJson(join(s.folder, SECTION_FILE), s.data);
+    Object.assign(data, { id: s.id, type: s.type, name: s.name });
+    if (s.type === 'data') data.compound_order = this.mergeIds(s.items.map((i) => i.id), data.compound_order);
+    await this.writeJson(join(s.folder, SECTION_FILE), data);
+  }
+
+  private async saveSectionFigures(s: SiSection, figures: Json): Promise<void> {
+    const data = { ...s.data, figures };
+    copyFloats(s.data, data);
+    await this.saveSection(s, data);
+    s.data.figures = figures;
   }
 
   async saveCompound(c: SiCompound): Promise<void> {
@@ -1051,31 +1059,63 @@ export class SiProject {
    * Done with the first change to the section's text (in that change's step of Undo), and after an
    * import: a section only looked at is never written (its page shows the captions as moved).
    */
-  async liftSectionCaptions(s: SiSection): Promise<boolean> {
+  liftSectionCaptions(s: SiSection, keepInline?: ReadonlySet<string>): Promise<boolean> {
+    return this.exclusive(() => this.liftSectionCaptionsNow(s, keepInline));
+  }
+
+  private async liftSectionCaptionsNow(s: SiSection, keepInline?: ReadonlySet<string>): Promise<boolean> {
     if (this.readOnly || s.type !== 'text') return false;
+    this.checkThere(s, s.name);
     const text = await this.readSectionText(s);
     if (!text.includes('!')) return false;
     const figs = isObj(s.data.figures) ? s.data.figures : {};
     const tables = new Map<string, Json | null>();
-    // (an id that is not a plain file name, or "__proto__", is taken as missing: its line is left as it is)
-    const plainId = (id: string): boolean => safeFilename(id) === id && id !== '__proto__';
-    for (const q of parseMarkup(text)) if (q.table && plainId(q.table) && !tables.has(q.table)) tables.set(q.table, await this.readTable(s, q.table));
-    const got = liftCaptions(text, (kind, id) => {
-      const block = !plainId(id) ? null : kind === 'figure' ? (Object.hasOwn(figs, id) ? figs[id] : null) : tables.get(id);
-      return !isObj(block) ? 'missing' : storedCaption(block) === null ? 'none' : 'keeps';
-    });
+    for (const q of parseMarkup(text)) if (q.table && isCaptionTableId(q.table) && !tables.has(q.table)) tables.set(q.table, await this.readTable(s, q.table));
+    const got = liftCaptions(text, (kind, id) => kind === 'figure' ? (Object.hasOwn(figs, id) ? figs[id] : null) : tables.get(id), keepInline);
     if (!got.changed) return false;
-    // (the objects first, then the text: stopped between them, a caption is in both places, never in neither)
-    let figsChanged = false;
-    for (const c of got.captions) {
-      if (c.kind === 'figure') { (figs[c.id] as Json)[CAPTION_KEY] = c.caption; figsChanged = true; continue; }
-      // (the table as read, its decimal marks kept, written back to the file it was read from)
-      const t = tables.get(c.id)!;
-      t[CAPTION_KEY] = c.caption;
-      await this.writeJson(join(s.folder, 'tables', `${c.id}.json`), t);
+
+    const raw = got.captions.length ? await this.folder.readText(PREVIEW_FORMAT_FILE) : null;
+    const formats = raw ? parsePreviewFormats(raw) : null;
+    let formatText: string | null = null;
+    if (raw && formats?.length) {
+      // (best effort: formatting that can't be moved stays as it was, and never stops the text's save)
+      try {
+        const { rekeyCaptionFormats } = await import('./compile-doc');
+        const rekeyed = await rekeyCaptionFormats(this, s, got.captions, formats);
+        if (rekeyed !== formats) formatText = previewFormatsJson(rekeyed, previewFormatVersion(raw));
+      } catch (e) {
+        console.warn('Live Preview formatting of moved captions not re-keyed', e);
+      }
     }
-    if (figsChanged) await this.saveSection(s);
-    await this.writeSectionText(s, got.text);
+
+    // Save captions before removing the text, with the old sources available for a retry on failure.
+    const restore: (() => Promise<void>)[] = [];
+    try {
+      const figures = got.captions.filter((c) => c.kind === 'figure');
+      if (figures.length) {
+        const next = cloneJson(figs);
+        for (const c of figures) (next[c.id] as Json)[CAPTION_KEY] = c.caption;
+        await this.saveSectionFigures(s, next);
+        restore.push(() => this.saveSectionFigures(s, figs));
+      }
+      for (const c of got.captions) {
+        if (c.kind !== 'table') continue;
+        const t = tables.get(c.id)!;
+        const next = { ...t, [CAPTION_KEY]: c.caption };
+        copyFloats(t, next);
+        const path = join(s.folder, 'tables', `${c.id}.json`);
+        await this.writeJson(path, next);
+        restore.push(() => this.writeJson(path, t));
+      }
+      if (formatText !== null && raw !== null) {
+        await this.folder.writeText(PREVIEW_FORMAT_FILE, formatText);
+        restore.push(() => this.folder.writeText(PREVIEW_FORMAT_FILE, raw));
+      }
+      await this.writeSectionText(s, got.text);
+    } catch (e) {
+      for (const undo of restore.reverse()) await undo().catch(() => {});
+      throw e;
+    }
     return true;
   }
 
@@ -1088,18 +1128,20 @@ export class SiProject {
 
   /** A figure's or table's caption changed (the Live Preview's typing). */
   async setObjectCaption(s: SiSection, kind: 'figure' | 'table', id: string, caption: string): Promise<void> {
-    this.checkWritable();
     if (kind === 'table') {
-      const t = await this.readTable(s, id);
-      if (!t) throw new SiProjectError('This table is no longer in the project.');
-      t[CAPTION_KEY] = caption;
-      await this.writeJson(join(s.folder, 'tables', `${id}.json`), t);
-      return;
+      return this.exclusive(async () => {
+        this.checkWritable();
+        const t = await this.readTable(s, id);
+        if (!t) throw new SiProjectError('This table is no longer in the project.');
+        t[CAPTION_KEY] = caption;
+        await this.writeJson(join(s.folder, 'tables', `${id}.json`), t);
+      });
     }
-    const figs = isObj(s.data.figures) ? s.data.figures : {};
-    if (!Object.hasOwn(figs, id) || !isObj(figs[id])) throw new SiProjectError('This figure is no longer in the project.');
-    (figs[id] as Json)[CAPTION_KEY] = caption;
-    await this.saveSection(s);
+    await this.setFigureEntry(s, id, (entry) => {
+      if (!entry) throw new SiProjectError('This figure is no longer in the project.');
+      entry[CAPTION_KEY] = caption;
+      return entry;
+    });
   }
 
   /** A table of a Custom section's text (tables/t-….json), null when it is missing or can't be read. */
@@ -1110,6 +1152,21 @@ export class SiProject {
   async writeTable(s: SiSection, table: Json): Promise<void> {
     this.checkWritable();
     await this.writeJson(join(s.folder, 'tables', `${String(table.id)}.json`), table);
+  }
+
+  /** Save a mounted table editor's changes, taking the caption from disk unless it was edited. */
+  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string): Promise<void> {
+    return this.exclusive(async () => {
+      this.checkWritable();
+      const current = await this.readTable(s, id);
+      if (!current) throw new SiProjectError('This table is no longer in the project.');
+      const next = { ...table };
+      copyFloats(table, next);
+      if (caption !== undefined) next[CAPTION_KEY] = caption;
+      else if (Object.hasOwn(current, CAPTION_KEY)) next[CAPTION_KEY] = current[CAPTION_KEY];
+      else delete next[CAPTION_KEY];
+      await this.writeJson(join(s.folder, 'tables', `${id}.json`), next);
+    });
   }
 
   /** A file of a section's (a picture in images/), or null. */
@@ -1158,26 +1215,30 @@ export class SiProject {
   async figureOwnerOf(id: string): Promise<{ owner: SiSection | 'general'; folder: string; entry: Json } | null> {
     for (const s of this.sections) {
       const figs = isObj(s.data.figures) ? s.data.figures : null;
-      if (figs && isObj(figs[id])) return { owner: s, folder: s.folder, entry: figs[id] as Json };
+      if (figs && Object.hasOwn(figs, id) && isObj(figs[id])) return { owner: s, folder: s.folder, entry: figs[id] as Json };
     }
     const front = await this.frontData();
     const figs = isObj(front.figures) ? front.figures : null;
-    return figs && isObj(figs[id]) ? { owner: 'general', folder: 'front', entry: figs[id] as Json } : null;
+    return figs && Object.hasOwn(figs, id) && isObj(figs[id]) ? { owner: 'general', folder: 'front', entry: figs[id] as Json } : null;
   }
 
   /** A figure's entry changed (its picture, or how its picture was edited), saved with its text's file. */
-  async setFigureEntry(owner: SiSection | 'general', id: string, entry: Json): Promise<void> {
+  async setFigureEntry(owner: SiSection | 'general', id: string, entry: Json | ((current: Json | null) => Json)): Promise<void> {
     this.checkWritable();
+    const update = (figures: unknown): Json => {
+      const figs = isObj(figures) ? figures : {};
+      const current = Object.hasOwn(figs, id) ? figs[id] : null;
+      const next = { ...figs, [id]: typeof entry === 'function' ? entry(isObj(current) ? cloneJson(current) : null) : entry };
+      copyFloats(figs, next);
+      return next;
+    };
     if (owner === 'general') {
       const data = await this.frontDataToChange();
-      const figs = isObj(data.figures) ? data.figures : (data.figures = {});
-      figs[id] = entry;
+      data.figures = update(data.figures);
       await this.writeJson('front/front.json', data);
       return;
     }
-    const figs = isObj(owner.data.figures) ? owner.data.figures : (owner.data.figures = {});
-    figs[id] = entry;
-    await this.saveSection(owner);
+    await this.exclusive(() => this.saveSectionFigures(owner, update(owner.data.figures)));
   }
 
   /**
@@ -1256,9 +1317,8 @@ export class SiProject {
       figs[id] = entry;
       await this.writeJson('front/front.json', front);
     } else if (owner !== 'general') {
-      const figs = isObj(owner.data.figures) ? owner.data.figures : (owner.data.figures = {});
-      figs[id] = entry;
-      await this.saveSection(owner);
+      // (in the project's queue, as every other change to the section's figures)
+      await this.setFigureEntry(owner, id, entry);
     }
     return id;
   }
@@ -1405,9 +1465,9 @@ export class SiProject {
     const line = at >= 0 ? lines[at] : '';
     const align = /^!align\{([^}]*)\}/.exec(line)?.[1] ?? '';
     const figs = isObj(s.data.figures) ? s.data.figures : {};
-    const fig = kind === 'figure' && isObj(figs[id]) ? (figs[id] as Json) : {};
+    const fig = kind === 'figure' && Object.hasOwn(figs, id) && isObj(figs[id]) ? (figs[id] as Json) : {};
     // (the caption the figure or table keeps, else an older project's, on its line)
-    const caption = storedCaption(kind === 'figure' ? fig : await this.readTable(s, id)) ?? line.replace(/^!align\{[^}]*\}\s*/, '').slice(mark.length).trim();
+    const caption = storedCaption(kind === 'figure' ? fig : await this.readTable(s, id)) ?? captionFromLine(line);
     const file = kind === 'figure' ? str(fig.file) : `tables/${safeFilename(id)}.json`;
     if (file && (await this.folder.exists(join(s.folder, file)))) {
       const main = join(s.folder, file);
@@ -1435,7 +1495,11 @@ export class SiProject {
       });
     }
     if (at >= 0) { lines.splice(at, 1); await this.writeSectionText(s, lines.join('\n')); }
-    if (kind === 'figure' && id in figs) { delete figs[id]; await this.saveSection(s); }
+    if (kind === 'figure' && Object.hasOwn(figs, id)) {
+      const next = cloneJson(figs);
+      delete next[id];
+      await this.saveSectionFigures(s, next);
+    }
   }
 
   /**
