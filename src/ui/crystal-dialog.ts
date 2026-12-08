@@ -124,6 +124,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       place.disabled = unavailable;
       place.title = unavailable ? 'Open a CIF file first' : '';
       canvas.tabIndex = unavailable ? -1 : 0;
+      if (unavailable) canvas.style.cursor = '';
       const v = spec?.view ?? { ...defaultView(), ...lastLook };
       form.querySelectorAll<HTMLInputElement>('input[name=style]').forEach((r) => (r.checked = r.value === v.style));
       $<HTMLSelectElement>('select[name=probability]').value = String(v.probability);

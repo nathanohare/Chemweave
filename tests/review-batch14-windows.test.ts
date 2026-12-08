@@ -562,8 +562,63 @@ C1 C 0.1 0.1 0.1
     expect(atoms.querySelectorAll('.crystal-atom')).toHaveLength(0);
     expect(atoms.hidden).toBe(false);
 
+    // pointing at the loaded structure gives the canvas a move or grab cursor
+    const canvas = d.querySelector<HTMLCanvasElement>('.crystal-canvas')!;
+    canvas.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 5, clientY: 5 }));
+    expect(canvas.style.cursor).not.toBe('');
+
     open.click();
     await tick();
     expect(atoms.hidden).toBe(true);
+    // an empty file clears that cursor, so the stylesheet's plain cursor shows
+    expect(canvas.style.cursor).toBe('');
+  });
+});
+
+// ---- Outside review of the dialog audit (part 1) ---------------------------------------------
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CommandSearch } from '../src/ui/command-search';
+
+describe('Outside review: dialog audit part 1', () => {
+  const css = readFileSync(join(__dirname, '../src/app.css'), 'utf8');
+
+  it('shows a shortened Command Search place in full as its tip, and lets it shrink with an ellipsis', () => {
+    const items = [{ id: 'recent:/a/b/c/d/example.cdxml', label: 'Open example.cdxml', place: '…/c/d', placeTip: '/a/b/c/d/example.cdxml', run: () => {} }];
+    const search = new CommandSearch(() => items);
+    search.open();
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.command-search')!;
+    try {
+      expect(dialog.querySelector<HTMLElement>('.cs-place')!.title).toBe('/a/b/c/d/example.cdxml');
+    } finally {
+      dialog.remove();
+    }
+    const rule = /dialog\.command-search \.cs-place \{([^}]*)\}/.exec(css)![1];
+    expect(rule).toContain('text-overflow: ellipsis');
+    expect(rule).toContain('min-width: 0');
+    expect(rule).toMatch(/max-width: \d+%/);
+  });
+
+  it('keeps Command Search rows no taller than before the audit, with no extra gutter', () => {
+    const li = /dialog\.command-search li \{ display: flex;[^}]*\}/.exec(css)![0];
+    expect(li).toContain('height: max(28px, 2.25em)');
+    expect(li).toContain('padding: 4px 8px');
+    const ul = /dialog\.command-search ul \{[^}]*\}/.exec(css)![0];
+    expect(ul).toContain('round(down, 60vh, max(28px, 2.25em))');
+    expect(ul).not.toContain('scrollbar-gutter');
+  });
+
+  it('keeps the drawing behind Arrange Scheme undimmed for its live preview', () => {
+    expect(css).toContain('dialog.arrange-dialog::backdrop { background: transparent; }');
+  });
+
+  it('keeps an empty toolbar or ribbon editor status line in the accessibility tree', () => {
+    expect(css).not.toContain('.tbe-say:empty { display: none; }');
+    expect(css).toContain('.tbe-say:empty { min-height: 0; }');
+  });
+
+  it('shows the step buttons of the ID labels and captions table in the embedded Drawing Style page', () => {
+    expect(css).toContain('.sw-pane > dialog.style-dialog.embedded :is(.md-row, .md-tied > .md-controls):is(:hover, :focus-within) .num-step-btns { visibility: visible; }');
   });
 });

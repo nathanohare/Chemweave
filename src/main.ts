@@ -20030,7 +20030,7 @@ function commandItems(): CommandItem[] {
   }
   for (const p of recentFiles) {
     const { name, folder } = recentLabel(p);
-    out.push({ id: `recent:${p}`, label: `Open ${name}`, place: folder, more: 'recent file', run: () => void openRecent(p) });
+    out.push({ id: `recent:${p}`, label: `Open ${name}`, place: folder, placeTip: p.startsWith('handle:') ? undefined : p, more: 'recent file', run: () => void openRecent(p) });
   }
   for (const p of SETTINGS_PAGES) out.push({ id: `set:${p.id}`, label: `${p.title} settings`, place: 'Settings', more: p.words, run: () => settingsWindow.open(p.id) });
   // the User Guide's sections, once its pages have loaded (the first search starts that)

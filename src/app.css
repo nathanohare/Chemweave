@@ -2270,6 +2270,7 @@ dialog.turn3d-dialog::backdrop { background: transparent; }
 
 /* Scheme > Arrange: the gallery of layouts */
 dialog.arrange-dialog { width: min(94vw, 500px); margin: 64px 16px auto auto; }
+dialog.arrange-dialog::backdrop { background: transparent; }
 .arrange-opts [hidden] { display: none; }
 dialog.arrange-dialog .muted { margin: 2px 0 10px; max-width: 62ch; }
 .arrange-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
@@ -2889,7 +2890,8 @@ dialog.toolbox-dialog { width: min(96vw, 900px); }
 .tbe-fly-mark { position: absolute; right: 1px; bottom: 1px; width: 0; height: 0; border-left: 5px solid transparent; border-bottom: 5px solid currentColor; opacity: 0.7; }
 .tbe-note[hidden] { display: none; }
 .tbe-say { min-height: 1.3em; margin: 0; font-size: var(--fs-sm); }
-.tbe-say:empty { display: none; }
+/* empty: no height, but still in the accessibility tree so its first message is read out */
+.tbe-say:empty { min-height: 0; }
 .tbe-foot { flex-wrap: wrap; align-items: center; }
 .tbe-foot .tbe-gap { flex: 1; }
 .tbe-foot [hidden] { display: none; }
@@ -3111,17 +3113,17 @@ dialog.cf-manage { width: min(92vw, 640px); }
 .search-box span, .search-box kbd { position: relative; top: -1px; }
 dialog.command-search { width: min(94vw, 560px); padding: 10px; margin-top: 10vh; }
 dialog.command-search input { width: 100%; box-sizing: border-box; font: inherit; font-size: var(--fs-lg); padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-tab); }
-dialog.command-search ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 60vh; max-height: round(down, 60vh, 2.5em); overflow-y: scroll; border: 1px solid var(--line); scrollbar-gutter: stable; scroll-snap-type: y mandatory; scrollbar-color: var(--muted) transparent; }
+dialog.command-search ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 60vh; max-height: round(down, 60vh, max(28px, 2.25em)); overflow-y: scroll; border: 1px solid var(--line); scroll-snap-type: y mandatory; scrollbar-color: var(--muted) transparent; }
 dialog.command-search ul::-webkit-scrollbar { width: 12px; }
 dialog.command-search ul::-webkit-scrollbar-track { background: transparent; }
 dialog.command-search ul::-webkit-scrollbar-thumb { background: var(--muted); border: 4px solid transparent; border-radius: 6px; background-clip: padding-box; }
-dialog.command-search li { display: flex; align-items: baseline; gap: 10px; padding: 5px 8px; border-radius: var(--r-control); cursor: default; box-sizing: border-box; height: 2.5em; overflow: hidden; scroll-snap-align: start; }
+dialog.command-search li { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px; border-radius: var(--r-control); cursor: default; box-sizing: border-box; height: max(28px, 2.25em); overflow: hidden; scroll-snap-align: start; }
 dialog.command-search li[aria-selected='true'] { background: var(--accent-soft); }
 dialog.command-search li { align-items: center; }
 dialog.command-search .cs-icon { flex: none; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
 dialog.command-search .cs-icon svg, dialog.command-search .cs-icon img { width: 20px; height: 20px; }
 dialog.command-search .cs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-dialog.command-search .cs-place { font-size: var(--fs-xs); white-space: nowrap; }
+dialog.command-search .cs-place { font-size: var(--fs-xs); white-space: nowrap; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 dialog.command-search li.cs-none { display: block; height: auto; padding: 10px 8px; }
 dialog.command-search .cs-foot { margin: 8px 2px 0; }
 
@@ -5977,7 +5979,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .sw-pane > dialog.style-dialog.embedded > form { height: 100%; display: flex; flex-direction: column; }
 .sw-pane > dialog.style-dialog.embedded .md-grid { flex: 1 1 0; min-height: 0; max-height: none; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); scrollbar-gutter: stable; }
 .sw-pane > dialog.style-dialog.embedded .num-step-btns { visibility: hidden; }
-.sw-pane > dialog.style-dialog.embedded .md-row:is(:hover, :focus-within) .num-step-btns { visibility: visible; }
+.sw-pane > dialog.style-dialog.embedded :is(.md-row, .md-tied > .md-controls):is(:hover, :focus-within) .num-step-btns { visibility: visible; }
 .sw-pane:has(> dialog.style-dialog.embedded) { padding-bottom: 0; }
 
 /* U20: the Canvas ribbon's gear sits after the problems box, as on the other ribbons */
