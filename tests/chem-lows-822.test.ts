@@ -9,7 +9,7 @@ import { Doc } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
 import { mirrorRule, possibleStereocentres } from '../src/chem/stereo';
 import { GROUP_TAG, readCdxml } from '../src/io/cdxml';
-import { addNicknames, removeNickname, styleLabel } from '../src/chem/labels';
+import { addNicknames, labelSpec, layoutLabel, removeNickname, styleLabel } from '../src/chem/labels';
 
 describe('electron counting', () => {
   // The counts follow Green's covalent bond classification (J. Organomet. Chem. 1995, 500, 127):
@@ -113,6 +113,14 @@ describe('stereo with labels', () => {
 });
 
 describe('labels', () => {
+  it('a mass number on an atom with a typed label (13C as CH2) is drawn before its symbol', () => {
+    // ¹³CH₂ (IUPAC Red Book, 2005, IR-3.3.1: the mass number as a left superscript)
+    const lay = (z: number, label: string) => layoutLabel(labelSpec(z, label, 0, 13, 2, 2)!, [{ x: 1, y: 0 }, { x: -1, y: 0 }], 10, (t, s) => t.length * s * 0.6).runs.map((r) => r.text);
+    expect(lay(6, 'CH2')).toContain('13');
+    // not before another element's label (OMe on a carbon), as the molfile writer doesn't put it there
+    expect(lay(6, 'OMe')).not.toContain('13');
+  });
+
   it('a custom abbreviation keeps its spelling when the restyled one joins by another atom', () => {
     // "iPrO" defined as 2-hydroxypropan-2-yl, joined by its carbon (C(C)(C)O); "i-PrO" reads as
     // isopropoxy, joined by its O: the same atoms, another group

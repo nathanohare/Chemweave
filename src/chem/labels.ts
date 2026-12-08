@@ -516,7 +516,14 @@ export interface LabelSpec {
 /** Tokens to show for an atom: its custom label, or element + hydrogens. Null = no label (plain carbon). */
 export function labelSpec(z: number, label: string | null, charge: number, isotope: number, bondOrderSum: number, degree: number, showCharge = true, showCarbon = false): LabelSpec | null {
   const shown = showCharge ? charge : 0;
-  if (label) return { tokens: tokenize(label), hCount: 0, charge: shown };
+  if (label) {
+    // the atom's own mass number (a ¹³C typed CH2) is drawn before the label's first atom when that
+    // is the atom's element and the label doesn't give a mass of its own, as the molfile writer
+    // writes it there (not before OMe on a carbon, nor before an H-first label's other element)
+    const head = isotope > 0 ? labelGraph(label)?.atoms[0] : undefined;
+    const own = !!head && !head.dummy && !head.iso && head.z === z;
+    return { tokens: tokenize(label), hCount: 0, charge: shown, ...(own ? { isotope } : {}) };
+  }
   if (z === 6 && degree > 0 && isotope === 0 && !showCarbon) return null;
   const h = hasImplicitH(z) ? implicitHydrogens(z, bondOrderSum, charge) : 0;
   // (deuterium and tritium by their own symbols, D and T)
