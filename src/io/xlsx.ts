@@ -363,11 +363,11 @@ const AXIS_TITLE_KINDS = new Set<Chart['kind']>(['scatter', 'line', 'column', 'b
 function withExcelEdits(mine: Chart, excel: Chart): Chart {
   const out: Chart = { ...mine };
   const text = (c: { title?: string; titleRuns?: TitleRun[] }) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
-  // (the looks Excel's file can say and is given, xlsx-chart.ts titleParas: bold, italic, underline
-  // and paragraphs; with none of those, Excel's copy is read back as plain words)
+  // (the looks Excel's file can say and is given, xlsx-chart.ts titleParas: bold, italic, underline,
+  // set lower or higher, and paragraphs; with none of those, Excel's copy is read back as plain words)
   const looks = (c: { title?: string; titleRuns?: TitleRun[] }) => {
     const runs = titleRunsOf(c.title, c.titleRuns);
-    return runs?.some((r) => r.bold || r.italic || r.underline || r.text === '\n') ? JSON.stringify(runs.map((r) => [r.text, !!r.bold, !!r.italic, !!r.underline, !!r.sub, !!r.sup])) : '';
+    return runs?.some((r) => r.bold || r.italic || r.underline || r.sub || r.sup || r.text === '\n') ? JSON.stringify(runs.map((r) => [r.text, !!r.bold, !!r.italic, !!r.underline, !!r.sub, !!r.sup])) : '';
   };
   // (the title's text size as written: its own, else 1.4 times the chart's)
   const size = (c: Chart) => c.titleSize ?? (c.fontSize ?? 12) * 1.4;
