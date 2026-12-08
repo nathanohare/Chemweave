@@ -5951,7 +5951,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) { display: grid; grid-template-columns: minmax(9em, 21em) minmax(0, max-content) max-content 1fr; margin: 0; }
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) > .ask-name { max-width: none; }
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) > input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']) { justify-self: start; width: 22em; max-width: 100%; }
-.sw-pane .ask-form > .ask-row.ask-actions > .ask-action-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); width: 22em; max-width: 100%; }
+.sw-pane .ask-form > .ask-row.ask-actions > .ask-action-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); width: max-content; min-width: min(22em, 100%); max-width: 100%; }
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) > select { justify-self: start; }
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) > input[type='number'] { width: 6em; }
 /* G5-31: a number box whose blank means something ("Automatic", "Same as above") is wide enough to say so */

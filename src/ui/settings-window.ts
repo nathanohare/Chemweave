@@ -376,6 +376,8 @@ export class SettingsWindow {
       b.type = 'button';
       b.dataset.page = p.id;
       b.textContent = p.title;
+      // (the name in full where a narrow window cuts it short)
+      b.title = p.title;
       b.classList.toggle('on', p.id === this.page);
       b.addEventListener('click', () => void this.go(p.id));
       if (!grouped || !p.group || p.group === group) return [b];
