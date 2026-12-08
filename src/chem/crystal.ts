@@ -183,11 +183,12 @@ export function elementOf(label: string, typeSymbol: string | null | undefined):
     // with nothing but a number or charge after it, so "NO3", "PO4" and "CN" stay N, P and C; a
     // label's letters only an element with a radius here, as before)
     const rest = source.slice(letters.length);
-    // (compared without case, PU or pu as Pu; and a label that is an element's letters and a number,
-    // Pu1 with no type symbol, names that element too; review of PR #1074)
+    // (a type symbol compared without case, PU or pu as Pu; and a label that is an element's
+    // letters as written and a number, Pu1 with no type symbol, names that element too; review of PR #1074)
     const exact = (el: string) => source.toLowerCase().startsWith(el.toLowerCase()) && (el.length === letters.length ? /^[\d.+\-]*$/.test(rest) : true);
     // (but a capital pair that is a group's formula, NO3, PO4, CN, is never No, Po or Cn)
-    const asWritten = (el: string) => source.startsWith(el) || (el.length === 2 && !FORMULA_PAIRS.has(el.toUpperCase()));
+    // (a label in capitals, CM1, keeps its old reading: only a type symbol is compared without case)
+    const asWritten = (el: string) => source.startsWith(el) || (source === typeSymbol && el.length === 2 && !FORMULA_PAIRS.has(el.toUpperCase()));
     const known = (el: string) => el in COVALENT || (isElement(el) && exact(el) && asWritten(el) && (source === typeSymbol || (el.length === 2 && /^\d/.test(rest) && !TWO_LETTER_UNLIKELY.has(el))));
     if (letters.length === 2 && known(two) && (source === typeSymbol || !TWO_LETTER_UNLIKELY.has(two))) return two;
     const one = letters[0].toUpperCase();
