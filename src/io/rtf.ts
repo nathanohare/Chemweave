@@ -41,7 +41,7 @@ interface CharState {
   /** \ucN: how many characters after a \uN stand in for it. */
   uc: number;
   /** What the group's text goes to. */
-  dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl';
+  dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl' | 'sp' | 'sn' | 'sv';
 }
 
 interface ParaState {
@@ -106,7 +106,11 @@ interface NoteState {
   /** A text box's text (\shptxt), not a footnote's: its paragraphs' formatting. */
   box?: boolean; paras: ParaStyle[];
 }
-interface ShapeState { depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean }
+interface ShapeState {
+  depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean;
+  /** A picture shape's cropping (its cropFromLeft... properties), as fractions of the picture's size. */
+  crop?: { l?: number; t?: number; r?: number; b?: number };
+}
 
 interface Field { inst: string; depth: number; link?: string; outer: Field | null }
 
@@ -163,6 +167,9 @@ function dttmDate(n: number | undefined): string {
   return `${yr}-${two(mon)}-${two(day)}T${two(hr)}:${two(min)}:00Z`;
 }
 
+/** A picture shape's cropping properties (RTF 1.9.1, Drawing Object Properties; [MS-ODRAW] 2.3.23, Blip properties): 65536ths of the picture cut off each side. */
+const CROP_PROPS = new Set(['cropFromLeft', 'cropFromTop', 'cropFromRight', 'cropFromBottom']);
+
 /** RTF's \levelnfc numbering formats as ours (RTF 1.9.1, List Table: 0 Arabic, 1 and 2 upper and lower Roman, 3 and 4 upper and lower letters). */
 const NFC_FORMAT: Record<number, NumFormat> = { 0: 'decimal', 1: 'upperRoman', 2: 'lowerRoman', 3: 'upperLetter', 4: 'lowerLetter', 22: 'decimal' };
 const FORMAT_NFC: Record<NumFormat, number> = { decimal: 0, upperRoman: 1, lowerRoman: 2, upperLetter: 3, lowerLetter: 4 };
@@ -217,6 +224,9 @@ class RtfReader {
   private cp = 1252;
   /** The paragraph being read began after a line break (\line): a soft line of the one before. */
   private soft = false;
+  /** The shape property being read (\sn, \sv). */
+  private spName = '';
+  private spValue = '';
   /** The authors of tracked changes (\revtbl), and the one being read. */
   private authors: string[] = [];
   private revName = '';
@@ -343,6 +353,7 @@ class RtfReader {
       this.name = ''; this.curStyleAlign = undefined; this.styleNum = 0;
     }
     if (d === 'pict' && parent !== 'pict') this.endPicture();
+    if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
     if (this.field && this.stack.length === this.field.depth) this.field = this.field.outer;
     if (this.shape && this.stack.length === this.shape.depth) this.shapes.pop();
@@ -397,6 +408,9 @@ class RtfReader {
       return;
     }
     if (d === 'pict') { if (this.pict) this.pict.hex += t.replace(/[^0-9a-fA-F]/g, ''); return; }
+    if (d === 'sn') { this.spName += t; return; }
+    if (d === 'sv') { this.spValue += t; return; }
+    if (d === 'sp') return;
     // the authors of tracked changes (\revtbl), each ending at a semicolon, in order: \revauthN is the Nth, from 0
     if (d === 'revtbl') {
       for (const ch of t) if (ch === ';') { this.authors.push(this.revName.trim()); this.revName = ''; } else this.revName += ch;
@@ -502,6 +516,13 @@ class RtfReader {
     if (st.dest === 'stylesheet' && (w === 'ql' || w === 'qc' || w === 'qr' || w === 'qj')) { this.curStyleAlign = ({ ql: 'left', qc: 'center', qr: 'right', qj: 'justify' } as const)[w]; return; }
     if (st.dest === 'listtbl') { this.listWord(w, n); return; }
     if (st.dest === 'shpbody') { this.shapeWord(w, n); return; }
+    // a shape property (RTF 1.9.1, Drawing Object Properties: {\sp{\sn name}{\sv value}}): only a picture's cropping is read
+    if (st.dest === 'sp' || st.dest === 'sn' || st.dest === 'sv') {
+      if (w === 'sn' && st.dest === 'sp') st.dest = 'sn';
+      else if (w === 'sv' && st.dest === 'sp') st.dest = CROP_PROPS.has(this.spName.trim()) ? 'sv' : 'skip';
+      else if (w === 'bin') this.skipBin(n);
+      return;
+    }
     switch (w) {
       case 'listtable': case 'listoverridetable': st.dest = 'listtbl'; return;
       case 'shp': this.shapes.push({ depth: this.stack.length, l: 0, t: 0, r: 0, b: 0, wr: 2, behind: false, hadText: false }); st.dest = 'shpbody'; return;
@@ -636,14 +657,17 @@ class RtfReader {
       // a device-independent bitmap (RTF 1.9.1, Pictures: \dibitmapN, a packed DIB) opens as the BMP file it is the body of
       case 'dibitmap': if (this.pict) this.pict.type = 'dib'; return;
       case 'emfblip': case 'wmetafile': case 'macpict': case 'wbitmap': if (this.pict) this.pict.type = 'other'; return;
-      case 'picw': if (this.pict) this.pict.w = n ?? 0; return;
-      case 'pich': if (this.pict) this.pict.h = n ?? 0; return;
-      case 'picwgoal': if (this.pict) this.pict.goalW = (n ?? 0) / TWIP; return;
-      case 'pichgoal': if (this.pict) this.pict.goalH = (n ?? 0) / TWIP; return;
-      case 'picscalex': if (this.pict) this.pict.scaleX = (n ?? 100) / 100; return;
-      case 'picscaley': if (this.pict) this.pict.scaleY = (n ?? 100) / 100; return;
-      // cropping, in twips from each side of the picture's own size (RTF 1.9.1, Pictures: \piccroplN and the rest;
-      // a negative value adds a border round it, which pictures here can't have: read as no cropping)
+      // (a size that is 0 or less is none, and a scale that is 0 or less is 100%: a damaged file can give any; a
+      // size past 22 inches is 22 inches, the most [MS-DOC] 2.9.193 PICMID allows, and a scale past 1000% is 1000%)
+      case 'picw': if (this.pict) this.pict.w = n !== null && n > 0 ? n : undefined; return;
+      case 'pich': if (this.pict) this.pict.h = n !== null && n > 0 ? n : undefined; return;
+      case 'picwgoal': if (this.pict) this.pict.goalW = n !== null && n > 0 ? Math.min(n, 31680) / TWIP : undefined; return;
+      case 'pichgoal': if (this.pict) this.pict.goalH = n !== null && n > 0 ? Math.min(n, 31680) / TWIP : undefined; return;
+      case 'picscalex': if (this.pict) this.pict.scaleX = n !== null && n > 0 ? Math.min(n, 1000) / 100 : undefined; return;
+      case 'picscaley': if (this.pict) this.pict.scaleY = n !== null && n > 0 ? Math.min(n, 1000) / 100 : undefined; return;
+      // cropping, in twips from each side of the picture's own size (RTF 1.9.1, Pictures: \piccroplN and the rest, "a
+      // positive value crops toward the center of the picture; a negative value crops away from the center, adding a
+      // space border around picture": a border, which pictures here can't have, is read as no cropping)
       case 'piccropl': if (this.pict) this.pict.cropL = Math.max(0, (n ?? 0) / TWIP); return;
       case 'piccropr': if (this.pict) this.pict.cropR = Math.max(0, (n ?? 0) / TWIP); return;
       case 'piccropt': if (this.pict) this.pict.cropT = Math.max(0, (n ?? 0) / TWIP); return;
@@ -781,7 +805,9 @@ class RtfReader {
       case 'shpbypara': sh.yFrom = 'para'; return;
       case 'shpwr': sh.wr = n ?? 2; return;
       case 'shpfblwtxt': sh.behind = n === 1; return;
-      case 'sp': this.st.dest = 'skip'; return;
+      case 'sp': this.st.dest = 'sp'; this.spName = ''; this.spValue = ''; return;
+      // its result, written with \* or without (RTF 1.9.1, Drawing Objects: {\shprslt ...}), as groupOpened reads it
+      case 'shprslt': this.st.dest = sh.hadText ? 'skip' : 'text'; return;
       case 'shptxt':
         sh.hadText = true;
         this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: { ...this.ps }, soft: this.soft, box: true, paras: [] });
@@ -793,6 +819,15 @@ class RtfReader {
       case 'bin': this.skipBin(n); return;
       case 'u': this.skipFallback(this.st.uc); return;
     }
+  }
+
+  /** The shape property just read: a picture's cropping (cropFromLeft..., in 65536ths of its size; a negative one, a border, is read as none). */
+  private endShapeProperty(): void {
+    const name = this.spName.trim(), v = Number(this.spValue.trim());
+    const sh = this.shape;
+    if (!sh || !CROP_PROPS.has(name) || !Number.isFinite(v)) return;
+    const side = ({ cropFromLeft: 'l', cropFromTop: 't', cropFromRight: 'r', cropFromBottom: 'b' } as const)[name as 'cropFromLeft'];
+    (sh.crop ??= {})[side] = Math.max(0, v / 65536);
   }
 
   private endPicture(): void {
@@ -814,9 +849,13 @@ class RtfReader {
       type = 'image/bmp';
     }
     const src = dataUrl(bytes, type);
-    // its own size (\picwgoal, \pichgoal), less what is cropped off each side, then scaled (\picscalex, \picscaley): what the page shows
+    // its own size (\picwgoal, \pichgoal: the size before cropping or scaling, as [MS-DOC] 2.9.193 PICMID's dxaGoal, which
+    // they are written from), less what is cropped off each side, then scaled (\picscalex, \picscaley): what the page shows
     const fullW = p.goalW ?? (p.w ?? 100) * 0.75, fullH = p.goalH ?? (p.h ?? 100) * 0.75;
-    const crop = fullW > 0 && fullH > 0 ? { l: (p.cropL ?? 0) / fullW, t: (p.cropT ?? 0) / fullH, r: (p.cropR ?? 0) / fullW, b: (p.cropB ?? 0) / fullH } : NO_CROP;
+    // (a floating picture's cropping may be its shape's instead, cropFromLeft...: read when the picture has none of its own)
+    const own = p.cropL || p.cropT || p.cropR || p.cropB, sc = this.shape?.crop;
+    const crop = !own && sc ? { l: sc.l ?? 0, t: sc.t ?? 0, r: sc.r ?? 0, b: sc.b ?? 0 }
+      : fullW > 0 && fullH > 0 ? { l: (p.cropL ?? 0) / fullW, t: (p.cropT ?? 0) / fullH, r: (p.cropR ?? 0) / fullW, b: (p.cropB ?? 0) / fullH } : NO_CROP;
     // (a crop that leaves next to nothing, as only a damaged file has, is read as none, as docx-read.ts does)
     const cut = cuts(crop) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b);
     const w = fullW * (cut ? 1 - crop.l - crop.r : 1) * (p.scaleX ?? 1), h = fullH * (cut ? 1 - crop.t - crop.b : 1) * (p.scaleY ?? 1);
@@ -1071,7 +1110,7 @@ export function rtfText(t: string): string {
 
 /** The document as RTF. */
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
-  // tracked insertions and deletions of text are written as RTF's revision marks (\\revised, \\deleted); a
+  // tracked insertions and deletions of text are written as RTF's revision marks (\revised, \deleted); a
   // changed paragraph mark or object, and formatting changes, which aren't written, are accepted, and said so
   const settled = acceptUnkept(t, (r, ch) => r.obj === undefined && ch !== '\n');
   t = settled.t;
@@ -1105,7 +1144,7 @@ export const boxLen = (v: number | null | undefined, lo: number, or: number): nu
 export const RTF_CHANGES_NOTE = 'Tracked formatting changes, and tracked changes to paragraph marks and objects, were accepted in the RTF file: save as .docx to keep them.';
 
 /**
- * A tracked change's date and time as RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \\revdttmN;
+ * A tracked change's date and time as RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \revdttmN;
  * [MS-DOC] 2.9.75 DTTM), read from the stored date's own digits, as dttmDate reads one back; null when it
  * has none, or its year is outside the DTTM's (1900 to 2411).
  */
@@ -1130,7 +1169,7 @@ class RtfWriter {
   private nested = 0;
   /** Text boxes written so far (each shape's id). */
   private boxes = 0;
-  /** The tracked changes' authors, in the order met (\\revtbl). */
+  /** The tracked changes' authors, in the order met (\revtbl). */
   private authors: string[] = [];
 
   constructor(private t: DocText, private deps: RtfDeps) {
@@ -1156,7 +1195,7 @@ class RtfWriter {
     return `{\\fonttbl${this.fonts.map((f, i) => `{\\f${i}\\${kind(f)}\\fcharset${/symbol/i.test(f) ? 2 : 0} ${rtfText(f)};}`).join('')}}`;
   }
 
-  /** An author's place in the revision table (\\revtbl, RTF 1.9.1), from 1: the first, 0, is "Unknown", as Word writes it; 0 for no author. */
+  /** An author's place in the revision table (\revtbl, RTF 1.9.1), from 1: the first, 0, is "Unknown", as Word writes it; 0 for no author. */
   private author(name: string): number {
     if (!name) return 0;
     let i = this.authors.indexOf(name);
@@ -1164,7 +1203,7 @@ class RtfWriter {
     return i + 1;
   }
 
-  /** The revision table (RTF 1.9.1, Revision Marks: \\revtbl), the tracked changes' authors; '' when there are none. */
+  /** The revision table (RTF 1.9.1, Revision Marks: \revtbl), the tracked changes' authors; '' when there are none. */
   revTable(): string {
     if (!this.authors.length) return '';
     // (a semicolon ends a name in the table: one in a name is written as a comma)
@@ -1289,7 +1328,7 @@ class RtfWriter {
     if (r.allCaps) out.push('\\caps');
     if (r.color) out.push(`\\cf${this.color(r.color)}`);
     if (r.highlight) out.push(`\\chcbpat${this.color(r.highlight)}`);
-    // a tracked change: its kind, author (its place in \\revtbl) and date (RTF 1.9.1, Character Formatting Properties)
+    // a tracked change: its kind, author (its place in \revtbl) and date (RTF 1.9.1, Character Formatting Properties)
     const rev = parseRev(r.rev);
     if (rev) {
       const del = rev.kind === 'del';

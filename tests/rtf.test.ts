@@ -183,6 +183,37 @@ describe('Cropped pictures in RTF (#764)', () => {
   });
 });
 
+describe('Cropped and scaled pictures in RTF: what a damaged or floating one gives', () => {
+  const HEX = Array.from(Uint8Array.from(atob(PNG.split(',')[1]), (c) => c.charCodeAt(0)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const picOf = (src: string) => Object.values(readRtf(bytes(src)).doc.objects).find((o) => o.kind === 'picture');
+  const doc = (body: string) => `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard ${body}\\par}`;
+
+  it('reads a negative \\piccrop as a border, not cropping', () => {
+    // RTF 1.9.1, Pictures, \piccroptN: "A positive value crops toward the center of the picture; a negative value
+    // crops away from the center, adding a space border around picture"
+    const pic = picOf(doc(`{\\pict\\pngblip\\picw1\\pich1\\picwgoal2880\\pichgoal1440\\piccropl-720\\piccropt-360\n${HEX}}`));
+    expect(pic).toMatchObject({ w: 144, h: 72 });
+    expect(pic?.kind === 'picture' && pic.crop).toBeUndefined();
+  });
+
+  it('reads a floating picture\'s cropping from its shape (cropFromLeft..., 65536ths of its size)', () => {
+    // RTF 1.9.1, Drawing Object Properties: {\sp{\sn name}{\sv value}}; 16384 of 65536 is a quarter, 8192 an eighth
+    const shp = `{\\shp{\\*\\shpinst\\shpleft0\\shptop0\\shpright2160\\shpbottom1260\\shpwr3{\\sp{\\sn shapeType}{\\sv 75}}{\\sp{\\sn cropFromLeft}{\\sv 16384}}{\\sp{\\sn cropFromRight}{\\sv 8192}}{\\sp{\\sn cropFromTop}{\\sv 16384}}{\\sp{\\sn pib}{\\sv {\\pict\\pngblip\\picw1\\pich1\\picwgoal2880\\pichgoal1440\n${HEX}}}}}{\\shprslt {\\pict\\pngblip\\picw1\\pich1\\picwgoal2880\\pichgoal1440\n${HEX}}}}`;
+    const { doc: d } = readRtf(bytes(doc(shp)));
+    const pics = Object.values(d.objects).filter((o) => o.kind === 'picture');
+    // (one picture: the shape's own, in \sv, isn't read a second time)
+    expect(pics).toHaveLength(1);
+    // 144 × 72 pt less a quarter and an eighth of its width (108 − ... = 90) and a quarter of its height (54)
+    expect(pics[0]).toMatchObject({ w: 90, h: 54, crop: { l: 0.25, r: 0.125, t: 0.25, b: 0 } });
+  });
+
+  it('reads a size of 0 or less as none, and a scale of 0 or less as 100% and one past 1000% as 1000%', () => {
+    // \picw4 (pixels) at 0.75 pt each: 3 pt, when \picwgoal is 0
+    expect(picOf(doc(`{\\pict\\pngblip\\picw4\\pich4\\picwgoal0\\pichgoal-20\\picscalex0\\picscaley-50\n${HEX}}`))).toMatchObject({ w: 3, h: 3 });
+    expect(picOf(doc(`{\\pict\\pngblip\\picw4\\pich4\\picwgoal20\\pichgoal20\\picscalex99999\\picscaley100\n${HEX}}`))).toMatchObject({ w: 10, h: 1 });
+  });
+});
+
 describe('Line breaks (Shift+Enter) in RTF (#765)', () => {
   function softDoc(): DocText {
     const d = newDocument();
