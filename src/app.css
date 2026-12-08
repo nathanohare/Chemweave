@@ -807,7 +807,7 @@ body.slides-mode #go-buttons { display: none; }
 .cb-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .cb-btn sub, .cb-btn sup { font-size: 0.75em; }
 .cb-font { width: 120px; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
-.cb-size { width: 52px; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
+.cb-size { width: 58px; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
 .cb-color { width: 30px; height: 22px; padding: 0 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); }
 .caption-symbols { flex-basis: 100%; display: flex; flex-direction: column; gap: 2px; padding-top: 4px; border-top: 1px solid var(--line); }
 .caption-symbols[hidden] { display: none; }
@@ -1321,7 +1321,7 @@ dialog.typing-dialog p { margin: 2px 0 6px; }
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0 180px;
+  flex: 0 0 220px;
   min-width: 150px;
   height: 26px;
   padding: 0 4px 0 8px;
@@ -1964,7 +1964,9 @@ html[data-density='large'] { --rb-body-h: 128px; }
 .ribbon.rb-measuring { overflow: hidden; }
 .ribbon.rb-measuring > .rb-panel { flex-shrink: 0; }
 /* the ˄ at the end of the tabs: collapse the ribbon to its tabs (Ctrl+F1) */
-.rb-tabs .rb-collapse { margin: 0 0 0 auto; align-self: center; width: 22px; height: 20px; padding: 0; border: 0; border-radius: var(--r-control); background: transparent; color: rgba(255, 255, 255, 0.86); font-size: var(--fs-sm); line-height: 1; }
+.rb-tabs .rb-collapse { margin: 0 0 0 auto; align-self: center; display: inline-grid; place-items: center; width: 24px; height: 20px; padding: 0; border: 0; border-radius: var(--r-control); background: transparent; color: rgba(255, 255, 255, 0.94); font-size: var(--fs-sm); line-height: 1; }
+.rb-tabs .rb-collapse svg { display: block; transition: transform var(--m-std) var(--ease-out); }
+body.ribbon-collapsed .rb-tabs .rb-collapse svg { transform: rotate(180deg); }
 .rb-tabs .rb-collapse:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
 body.ribbon-collapsed .ribbon { position: relative; overflow: visible; border-bottom: 0; }
 body.ribbon-collapsed .ribbon > .rb-panel { display: none; }
@@ -2041,7 +2043,8 @@ body.ribbon-collapsed .ribbon.rb-peek > .rb-tabs [role='tab'][aria-selected='tru
 .hl-menu .hl-row button { flex: 1; padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
 /* the corner button of a ribbon group that opens its settings box */
 .rb-group:has(> .rb-launch) { position: relative; padding-right: 18px; }
-.ribbon button.rb-launch { position: absolute; right: 2px; bottom: 0; width: 15px; height: 15px; min-width: 0; padding: 0; border: 0; border-radius: var(--r-control); background: none; color: var(--muted); font-size: 10px; line-height: 15px; cursor: pointer; }
+.ribbon button.rb-launch { position: absolute; right: 2px; bottom: 0; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; min-width: 0; padding: 0; border: 0; border-radius: var(--r-control); background: none; color: var(--muted); font-size: 10px; line-height: 1; cursor: pointer; }
+.ribbon button.rb-launch svg { display: block; }
 .ribbon button.rb-launch:hover { background: var(--hover, rgb(0 0 0 / 0.08)); color: var(--text); }
 /* ------------------------------------------------------------------ the Canvas ribbon */
 /* (only on a Canvas: the other modes have ribbons of their own) */
@@ -2062,7 +2065,7 @@ body.slides-mode #canvas-ribbon, body.design-mode #canvas-ribbon, body.sheet-mod
 .canvas-ribbon .cr-font .cb-group + .cb-group { margin-left: 4px; padding-left: 0; border-left: 0; }
 .canvas-ribbon .cr-font .cb-btn { min-width: 24px; height: 23px; padding: 0 4px; font-size: var(--fs-md); }
 .canvas-ribbon .cr-font .cb-font { width: 132px; height: 23px; }
-.canvas-ribbon .cr-font .cb-size { width: 50px; height: 23px; }
+.canvas-ribbon .cr-font .cb-size { width: 56px; height: 23px; }
 /* Text Color in the Canvas Font group and the Text Formatting toolbox: the A over a color bar of every mode (G5-26) */
 label.cb-colour { position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 5px; border: 1px solid transparent; border-radius: var(--r-control); cursor: pointer; font-size: var(--fs-sm); line-height: 1; }
 label.cb-colour:hover { border-color: var(--line); background: var(--accent-soft); }
@@ -2090,14 +2093,17 @@ label.cb-colour input::-webkit-color-swatch { border: 0; }
 .canvas-ribbon.cr-simple .rb-label { display: none; }
 .canvas-ribbon.cr-simple .cr-rows { grid-template-rows: 26px; }
 .canvas-ribbon.cr-simple :is(.cr-clipboard, .cr-clipboard > .rb-col, .cr-font) { flex-direction: row; align-items: center; gap: 2px; }
-.canvas-ribbon.cr-simple .cr-clipboard button.rb-big { flex-direction: row; gap: 4px; height: 26px; padding: 0 6px; }
+.canvas-ribbon.cr-simple .cr-clipboard > .rb-paste { gap: 0; }
+.canvas-ribbon.cr-simple .cr-clipboard button.rb-big { flex-direction: row; justify-content: center; gap: 0; min-width: 0; height: 26px; padding: 0 4px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .canvas-ribbon.cr-simple .cr-clipboard button.rb-big .rb-icon { height: 18px; line-height: 18px; }
 .canvas-ribbon.cr-simple .cr-clipboard button.rb-big .rb-icon .ci-ic { width: 18px; height: 18px; }
-.canvas-ribbon.cr-simple .cr-clipboard .rb-paste-more { height: 26px; }
-.canvas-ribbon.cr-simple .cr-clipboard .rb-col > button { font-size: 0; }
+.canvas-ribbon.cr-simple .cr-clipboard .rb-paste-more { height: 26px; padding: 0 2px; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.canvas-ribbon.cr-simple .cr-clipboard .rb-paste:hover > button { border-color: var(--line); }
+.canvas-ribbon.cr-simple .cr-clipboard .rb-col > button:not(.rb-paste-more) { font-size: 0; }
 .canvas-ribbon.cr-simple .cr-clipboard .rb-col > button .rb-lead :is(svg, .ci-ic) { margin-right: 0; }
 /* (and a group folded into one button stays one short button in the row, its picture then its name) */
 .canvas-ribbon.cr-simple .rb-group.rb-folded > .rb-fold-btn { flex-direction: row; align-items: center; align-self: center; gap: 4px; height: 26px; padding: 0 6px; }
+.canvas-ribbon.cr-simple .rb-group.rb-popped > .rb-row.cr-font { flex-direction: column; align-items: flex-start; gap: 4px; }
 .canvas-ribbon.cr-simple .rb-fold-btn .rb-icon svg { width: 18px; height: 18px; }
 .canvas-ribbon.cr-simple button.cr-major { grid-row: auto; flex-direction: row; gap: 4px; height: 26px; padding: 0 6px; font-size: var(--fs-sm); }
 .canvas-ribbon button.cr-major .cr-line { display: block; }
@@ -2184,7 +2190,7 @@ body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .r
 .cr-analysis .cr-an-f.muted { font-weight: 400; color: var(--muted); }
 /* (on the Simplified ribbon's chip in Dark Gray the fill is the darker --bg #b4b8bf: #434956 is 4.5:1 there) */
 :root[data-gray] .canvas-ribbon:not(.cr-classic) .cr-analysis .cr-an-f.muted { color: #434956; }
-.cr-analysis .cr-an-f sub { line-height: 0; }
+.cr-analysis .cr-an-f :is(sub, sup) { line-height: 0; }
 .cr-analysis .cr-an-row { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .cr-analysis .cr-an-v { font-family: var(--mono-font); color: var(--text); }
 .cr-analysis .cr-an-k sup { font-size: 0.75em; line-height: 0; }
@@ -2215,9 +2221,15 @@ body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .r
 /* Simplified: one line, formula and weight (MW), no group name */
 .canvas-ribbon.cr-simple .cr-an-label, .canvas-ribbon.cr-simple .cr-analysis .cr-an-r0, .canvas-ribbon.cr-simple .cr-analysis .cr-an-r1, .canvas-ribbon.cr-simple .cr-analysis .cr-an-r2 { display: none; }
 .canvas-ribbon.cr-simple .cr-an-group { justify-content: center; }
-.canvas-ribbon.cr-simple .cr-analysis .cr-an-k { margin-right: 5px; font-size: 0; letter-spacing: 0.03em; }
-.canvas-ribbon.cr-simple .cr-analysis .cr-an-k::before { content: attr(data-short); font-size: var(--fs-xs); }
+.canvas-ribbon.cr-simple .cr-analysis .cr-an-k { margin-right: 5px; font-size: 0; line-height: 0; letter-spacing: 0.03em; }
+.canvas-ribbon.cr-simple .cr-analysis .cr-an-k::before { content: attr(data-short); font-size: var(--fs-xs); line-height: 1; }
 .canvas-ribbon.cr-simple .cr-analysis .cr-an-v { color: var(--muted); }
+@supports (overflow: clip) {
+  .canvas-ribbon.cr-simple button.cr-analysis { align-items: baseline; padding: 0 6px 0 8px; }
+  .canvas-ribbon.cr-simple .cr-analysis .cr-an-f { min-width: 0; overflow: clip; line-height: 26px; }
+  .canvas-ribbon.cr-simple .cr-analysis .cr-an-s { line-height: 1; }
+  .canvas-ribbon.cr-simple .cr-analysis .cr-chev { align-self: center; }
+}
 /* a narrow window: the Classic group slims so it stays inside the ribbon (it was cut off at 1024 px) */
 @media (max-width: 1150px) { .canvas-ribbon.cr-classic button.cr-analysis { width: 168px; column-gap: 6px; } .canvas-ribbon.cr-classic .cr-analysis .cr-an-row, .canvas-ribbon.cr-classic .cr-analysis .cr-an-f { font-size: 11px; } }
 .cr-chev { margin-left: auto; color: var(--muted); display: inline-flex; }
@@ -4052,7 +4064,7 @@ body:not(.mode-window) .rb-tabs { background: var(--panel); border-bottom: 1px s
 body:not(.mode-window) .rb-tabs button { color: var(--muted); border-radius: 0; box-shadow: inset 0 -3px 0 transparent; }
 body:not(.mode-window) .rb-tabs button:hover { background: var(--accent-soft); color: var(--text); }
 body:not(.mode-window) .rb-tabs button[aria-selected='true'] { background: transparent; color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
-body:not(.mode-window) .rb-tabs .rb-collapse { color: var(--muted); }
+body:not(.mode-window) .rb-tabs .rb-collapse { color: var(--text); }
 body:not(.mode-window) .rb-tabs .rb-collapse:hover { background: var(--accent-soft); color: var(--text); }
 body:not(.mode-window).ribbon-collapsed .ribbon > .rb-tabs [role='tab'][aria-selected='true'] { background: transparent; color: var(--accent); text-decoration: none; }
 body:not(.mode-window) .rb-tabs button.rb-context { color: var(--accent); background: var(--accent-soft); }
@@ -4120,7 +4132,7 @@ body.mode-window .quick-bar > button[data-qa='lock-toolboxes'][aria-pressed='fal
    between the quick bar and Search, shrink like a browser's, and show only their icons when there are many */
 header > #tabs { flex: 1 1 0; align-self: stretch; align-items: center; padding: 0 4px; background: transparent; border-bottom: 0; }
 header > #tabs .tab-strip { align-items: center; }
-header .tab { flex: 0 1 180px; min-width: 0; height: 26px; margin: 0; border: 1px solid transparent; border-radius: var(--r-control); }
+header .tab { flex: 0 1 220px; min-width: 0; height: 26px; margin: 0; border: 1px solid transparent; border-radius: var(--r-control); }
 header .tab.active { background: var(--bg); border-color: var(--line); box-shadow: inset 0 -2px 0 var(--accent); }
 header .tab-ctl { margin: 0; }
 body.tabs-in-menu header > h1.app-name { display: none; }
@@ -4501,6 +4513,7 @@ dialog.crystal-dialog { width: min(96vw, 1060px); max-width: min(96vw, 1060px); 
 /* the text box's direction, columns and AutoFit sit beside the alignment buttons, kept narrow */
 .ribbon select[data-tx='dir'], .ribbon select[data-tx='cols'], .ribbon select[data-tx='fit'] { max-width: 88px; }
 .ribbon select[data-tx='line'] { max-width: 60px; }
+#doc-ribbon #doc-line, #si-ribbon select[data-si-para='line'] { width: 74px; }
 /* side panel: pattern swatches, dot density and the shape picker */
 .swatch-grid { display: flex; flex-wrap: wrap; gap: 3px; }
 .swatch-btn { width: 28px; height: 28px; padding: 2px; display: inline-flex; align-items: center; justify-content: center; color: var(--text); border: 1px solid transparent; background: transparent; border-radius: var(--r-control); }
@@ -4706,6 +4719,7 @@ html[data-density='large'] .ribbon .rb-group:not(.rb-small) .rb-icon { height: 3
 html[data-density='large'] .ribbon .rb-group:not(.rb-small) .rb-icon .ci-ic { width: 34px; height: 34px; }
 html[data-density='large'] .ribbon :is(.rb-lead, .rb-iconbtn) .ci-ic { width: 20px; height: 20px; }
 html[data-density='large'] .rb-group { padding: 0 12px; }
+html[data-density] .canvas-ribbon.cr-simple .cr-clipboard button.rb-big { min-width: 0; gap: 0; padding: 0 4px; }
 /* small pictures of a choice, beside its box; and a page's bigger preview when it isn't in the Settings window */
 .ask-inline { display: inline-flex; align-items: center; margin-left: 8px; min-width: 54px; }
 .ask-swatch { font: 600 15px Arial, sans-serif; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--r-control); background: #fff; color: #111; line-height: 20px; }
@@ -5082,13 +5096,15 @@ dialog.newman-settings { width: min(96vw, 660px); max-height: 92vh; }
 #style-section > h2 .style-of { color: var(--text); }
 #style-body .style-sub { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 8px 0 2px; padding-top: 6px; border-top: 1px solid var(--line); }
 
-/* Presentation and Design's Font group: two rows the same width, no gaps at their ends. The
-   longer row sets the width; the font box, then the buttons, stretch to fill the other */
+/* Font group across all modes: two rows the same width, no gaps at their ends. The longer row
+   sets the width; the font box fills the top row while its icon buttons stay compact */
 .rb-fontcol { align-items: stretch; }
 .rb-fontcol > .rb-pair { width: 100%; }
-.ribbon .rb-fontcol input.rb-font { flex: 1 1 84px; width: 84px; min-width: 0; }
-.ribbon .rb-fontcol input.rb-num { flex: 0 0 auto; width: 36px; }
+.ribbon .rb-fontcol input.rb-font { flex: 1 1 130px; width: 130px; min-width: 0; }
+.ribbon .rb-fontcol input#doc-font { min-width: 120px; }
+.ribbon .rb-fontcol input.rb-num { flex: 0 0 auto; width: 48px; }
 .ribbon .rb-fontcol .rb-sq { flex: 1 1 auto; min-width: 22px; padding: 2px 3px; }
+.ribbon .rb-fontcol > .rb-pair:first-child .rb-sq { flex: 0 0 auto; }
 .ribbon .rb-fontcol select[data-tx='spacing'] { flex: 0 0 auto; width: 74px; }
 
 /* less room above the side panel's first heading (STYLE) */
@@ -5921,7 +5937,7 @@ dialog:not(.embedded) .ask-buttons { position: sticky; bottom: -12px; z-index: 3
 dialog:not(.embedded) .ask-form > .ask-buttons { margin-bottom: -12px; }
 /* Dark Gray: windows take the panels' light gray, as the ribbon and side panel do (their boxes stay white) */
 :root[data-gray] dialog, :root[data-gray] .tool-window, :root[data-gray] .template-window { --panel: #dfe1e5; --line: #bfc3ca; --accent-soft: #c9ced7; --muted: #4f5768; }
-:root[data-gray] dialog :is(input:not([type='checkbox'], [type='radio'], [type='color'], [type='range']), select, textarea) { background: #fff; color: #1d2128; }
+:root[data-gray] dialog :is(input:not([type='checkbox'], [type='radio'], [type='color'], [type='range']), select, textarea) { background-color: #fff; color: #1d2128; }
 /* U11: every New window opens in the middle (New Design sat in the top-left corner), and the few
    cards of a document or spreadsheet category are drawn larger so the window isn't mostly empty */
 dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0px) var(--dlg-bottom, 0px) var(--dlg-left, 0px); margin: auto; }
@@ -6579,7 +6595,7 @@ body.one-row:not(.focus-view) > header { display: none; }
 .rb-tabs > #quick-bar > button:disabled { color: color-mix(in srgb, var(--text) 86%, transparent); opacity: 0.45; }
 .rb-tabs > #tabs { flex: 1 1 0; min-width: 0; display: flex; align-self: stretch; align-items: center; margin: 0 4px 0 12px; padding: 0; background: transparent; border: 0; }
 .rb-tabs > #tabs .tab-strip { align-items: center; }
-.rb-tabs .tab { flex: 0 1 180px; min-width: 0; height: 24px; margin: 0 1px; border: 1px solid transparent; border-radius: var(--r-control); color: color-mix(in srgb, var(--text) 86%, transparent); }
+.rb-tabs .tab { flex: 0 1 220px; min-width: 0; height: 24px; margin: 0 1px; border: 1px solid transparent; border-radius: var(--r-control); color: color-mix(in srgb, var(--text) 86%, transparent); }
 .rb-tabs .tab:hover { background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); }
 .rb-tabs .tab.active { background: color-mix(in srgb, var(--text) 20%, transparent); border-color: color-mix(in srgb, var(--text) 35%, transparent); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
 .rb-tabs .tab .tab-close, .rb-tabs .tab-ctl { width: 22px; height: 20px; padding: 0; border-radius: var(--r-control); color: color-mix(in srgb, var(--text) 86%, transparent); }
@@ -7204,6 +7220,19 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .ap-mode-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-size: var(--fs-xs); font-weight: 600; }
 .ap-mode-chip > i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
 
+/* S16: unified solid-triangle dropdown indicator for comboboxes (font, size, dialogs) and ribbon selects */
+:root { --combo-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1h6L4 4.5z' fill='%235f687b'/%3E%3C/svg%3E"); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --combo-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1h6L4 4.5z' fill='%239aa3b5'/%3E%3C/svg%3E"); } }
+:root[data-theme='dark'] { --combo-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1h6L4 4.5z' fill='%239aa3b5'/%3E%3C/svg%3E"); }
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel { --combo-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1h6L4 4.5z' fill='%23363d4b'/%3E%3C/svg%3E"); }
+:root[data-gray] dialog { --combo-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='M1 1h6L4 4.5z' fill='%234f5768'/%3E%3C/svg%3E"); }
+input.combo, .ribbon input.rb-text.combo { padding-right: 18px; background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
+input.combo:hover:not(:disabled) { border-color: var(--accent); }
+.ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: none; appearance: none; padding: 2px 18px 2px 5px; background-color: var(--panel); background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
+.ribbon select:not(.rb-drop):not(.rb-mini):hover:not(:disabled) { border-color: var(--accent); }
+@media (forced-colors: active) {
+  .ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: auto; appearance: auto; background-image: none; padding-right: 4px; }
+}
 @media (max-width: 760px) {
   .ty-bottom-cols,
   .ap-mode-grid,

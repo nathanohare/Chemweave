@@ -35,7 +35,7 @@ const SYMBOL_NAMES: Record<string, string> = {
 /** How the text the bar works on looks now. */
 export interface TextBarState {
   style: rt.RunStyle;
-  align: Justify;
+  align?: Justify;
   list?: 'bullet' | 'number';
   /** Line spacing (1 = single). */
   line: number;

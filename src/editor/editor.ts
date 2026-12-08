@@ -8645,10 +8645,10 @@ export class Editor {
   }
 
   /** How the text the ribbon's Font and Paragraph buttons would change looks now (for showing which are on). */
-  textLook(): { style: rt.RunStyle; align: Justify; list?: 'bullet' | 'number'; line: number; before?: number; after?: number; wrap?: number; link?: boolean; defaultSize: number; defaultFont?: string; defaultColor?: string } | null {
+  textLook(): { style: rt.RunStyle; align?: Justify; list?: 'bullet' | 'number'; line: number; before?: number; after?: number; wrap?: number; link?: boolean; defaultSize: number; defaultFont?: string; defaultColor?: string } | null {
     const st = this.doc.style;
     const ed = this.captionEd?.ed;
-    if (this.labelTyping) return { style: this.labelTyping.look(), align: 'left', line: 1, defaultSize: st.labelSize, defaultFont: st.labelFont || 'Arial' };
+    if (this.labelTyping) return { style: this.labelTyping.look(), line: 1, defaultSize: st.labelSize, defaultFont: st.labelFont || 'Arial' };
     if (ed) {
       const p = ed.currentPara();
       return { style: ed.currentStyle(), align: ed.currentAlign(), list: p.list, line: ed.t.lineSpacing ?? 1, before: p.spaceBefore, after: p.spaceAfter, wrap: ed.t.wrap, link: !!ed.linkHere(), defaultSize: ed.defaultSize, defaultFont: ed.defaults.font ?? st.captionFont, ...(ed.defaults.color ? { defaultColor: ed.defaults.color } : {}) };
@@ -8669,7 +8669,7 @@ export class Editor {
     const atoms = labelAtoms(this.doc, this.sel.atoms);
     if (atoms.length) {
       const l = labelLookOf(this.doc, atoms);
-      return { style: { ...(l.font ? { font: l.font } : {}), ...(l.size !== undefined ? { size: l.size } : {}), ...(l.bold ? { bold: true } : {}) }, align: 'left', line: 1, defaultSize: st.labelSize, defaultFont: l.mixedFont ? 'Mixed' : st.labelFont || 'Arial' };
+      return { style: { ...(l.font ? { font: l.font } : {}), ...(l.size !== undefined ? { size: l.size } : {}), ...(l.bold ? { bold: true } : {}) }, line: 1, defaultSize: st.labelSize, defaultFont: l.mixedFont ? 'Mixed' : st.labelFont || 'Arial' };
     }
     return null;
   }

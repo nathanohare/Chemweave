@@ -34,7 +34,7 @@ function foldButton(g: HTMLElement): HTMLButtonElement {
   // the group's first picture over its name, like a big button, so a folded group is never a bare word
   const pic = g.querySelector('.rb-icon, button svg');
   // a group picked a picture of its own on the icon redesign pages (icon-picks.ts) shows that one
-  const own = GROUP_ICONS[name];
+  const own = GROUP_ICONS[name] ?? (name === 'Paragraph' ? GROUP_ICONS['Paragraph (indent and spacing)'] : undefined);
   const icon = `<span class="rb-icon">${own ? `<svg class="ci-ic" viewBox="0 0 24 24" aria-hidden="true">${own}</svg>` : !pic ? GENERIC_GROUP : pic.classList.contains('rb-icon') ? pic.innerHTML : pic.outerHTML}</span>`;
   // (the name shows under the group, as every group's does; the button itself shows it only where
   // groups have no names under them, the Canvas's Simplified ribbon)
@@ -216,11 +216,14 @@ export function repaintArrows(): void {
   for (const b of document.querySelectorAll<HTMLElement>('.rb-collapse')) paintArrow(b);
 }
 
+const COLLAPSE_ICON = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5L6 4l3.5 3.5"/></svg>';
+
 /** The ▴ does the same in every mode, Canvas included: it collapses the ribbon to its tabs (G5-36, S17). */
 function paintArrow(b: HTMLElement): void {
-  b.textContent = collapsed ? '▾' : '▴';
+  if (!b.querySelector('svg')) b.innerHTML = COLLAPSE_ICON;
   b.title = collapsed ? 'Pin the ribbon open (Ctrl+F1)' : 'Collapse the ribbon to its tabs, for more room (Ctrl+F1). Click a tab to use its buttons';
   b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-expanded', String(!collapsed));
 }
 
 /** Whether the ribbon must stay folded now (a window too short for it whole): main.ts says. */

@@ -295,6 +295,8 @@ export class CanvasRibbon {
         // (a click in them keeps text being typed open, as the Text Formatting toolbox does, and so
         // does a click on the button they fold into in a narrow window)
         group.dataset.keepsTyping = '';
+        // (word-processing paragraph controls stay behind one dropdown button on a chemistry canvas)
+        if (g.special === 'paragraph') group.classList.add('rb-fold-always');
         text[g.special] = row;
       }
       if (g.gallery) {

@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { INSERT_MENU, type MenuEntry } from '../src/commands/registry';
-import { CANVAS_TABS, buttonsOf, canvasTabFor, isFlyout } from '../src/ui/canvas-ribbon';
+import { CANVAS_TABS, CanvasRibbon, buttonsOf, canvasTabFor, isFlyout } from '../src/ui/canvas-ribbon';
 import { RIBBON_ONLY_ICONS, commandIcon } from '../src/ui/command-icons';
+import { fitRow } from '../src/ui/ribbon-fit';
 import { CONTEXT_BOXES, TOOLBOX_IDS, defaultToolboxes } from '../src/ui/toolboxes';
 
 describe('Canvas ribbon', () => {
@@ -95,6 +96,37 @@ describe('Canvas ribbon', () => {
     // and every command the ribbon now hides in a flyout is in a top menu too
     const inFlyouts = CANVAS_TABS.flatMap((t) => t.groups.flatMap((g) => g.items.filter(isFlyout))).flatMap((f) => f.items.flatMap((x) => (x && 'cmd' in x ? [x.cmd] : [])));
     expect([...new Set(inFlyouts)].filter((c) => !inMenus(c))).toEqual([]);
+  });
+
+  it('keeps the Paragraph group folded behind one dropdown button with its group icon', () => {
+    const host = document.createElement('div');
+    const anchor = document.createElement('div');
+    host.append(anchor);
+    document.body.append(host);
+    try {
+      const rib = new CanvasRibbon({
+        command: () => {},
+        pickTool: () => {},
+        hasTool: () => true,
+        icon: () => '<svg></svg>',
+        textGroups: () => {},
+        pasteMenu: () => {},
+      }, anchor);
+      const home = rib.el.querySelector<HTMLElement>('[data-cr-panel="home"]')!;
+      const groups = [...home.querySelectorAll<HTMLElement>(':scope > .rb-group')];
+      const font = groups.find((g) => g.querySelector('.rb-label')?.textContent === 'Font')!;
+      const para = groups.find((g) => g.querySelector('.rb-label')?.textContent === 'Paragraph')!;
+      expect(para.classList.contains('rb-fold-always')).toBe(true);
+      Object.defineProperty(home, 'clientWidth', { value: 1200, configurable: true });
+      Object.defineProperty(home, 'scrollWidth', { value: 1000, configurable: true });
+      fitRow(home);
+      expect(para.classList.contains('rb-folded')).toBe(true);
+      expect(para.querySelector(':scope > .rb-fold-btn')?.getAttribute('aria-label')).toBe('Paragraph');
+      expect(para.querySelector(':scope > .rb-fold-btn .ci-ic')).not.toBeNull();
+      expect(font.classList.contains('rb-folded')).toBe(false);
+    } finally {
+      host.remove();
+    }
   });
 });
 
