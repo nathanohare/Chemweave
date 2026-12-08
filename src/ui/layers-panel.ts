@@ -65,6 +65,12 @@ export function reorderLayers(frontToBack: number[], ids: number[], to: number):
   return [...rest.slice(0, before), ...moving, ...rest.slice(before)];
 }
 
+/** An energy diagram's own lines (they have no row of their own: they go with its row). */
+function diagramLines(doc: Doc, s: Shape): number[] {
+  if (!s.energy || !s.frame) return [];
+  return s.frame.shapes.filter((id) => doc.shapes.get(id)?.kind === 'line');
+}
+
 export class LayersPanel {
   private list: HTMLDivElement;
   private key = '';
@@ -153,7 +159,7 @@ export class LayersPanel {
     this.key = key;
     // an energy diagram's own lines are part of it, not layers of their own
     const parts = new Set<number>();
-    for (const x of doc.shapes.values()) if (x.energy && x.frame) for (const id of x.frame.shapes) if (doc.shapes.get(id)?.kind === 'line') parts.add(id);
+    for (const x of doc.shapes.values()) for (const id of diagramLines(doc, x)) parts.add(id);
     // ring fills, lone pairs and charges belong to their structures
     const order = shapeOrder([...doc.shapes.values()].filter((x) => !parts.has(x.id) && !(this.pane && (x.kind === 'ring' || x.pin)))).reverse();
     const picked = new Set(sel);
@@ -288,8 +294,10 @@ export class LayersPanel {
     name.className = 'layer-name';
     name.textContent = layerName(s);
     name.title = 'Double-click to rename';
-    const eye = this.eye(this.doc!, !!s.hidden, s.ole, (hide) => this.doc!.updateShape(s.id, { hidden: hide || undefined }));
-    const lock = this.toggle(s.locked ? ICONS.locked : ICONS.unlocked, s.locked ? 'Unlock (clicks select it again)' : 'Lock (clicks pass through it)', () => this.hooks.edit(s.locked ? 'Unlock' : 'Lock', () => this.doc!.updateShape(s.id, { locked: s.locked ? undefined : true })));
+    // (an energy diagram's lines, which have no row of their own, are hidden, shown, locked and unlocked with it)
+    const own = [s.id, ...diagramLines(this.doc!, s)];
+    const eye = this.eye(this.doc!, !!s.hidden, s.ole, (hide) => { for (const id of own) this.doc!.updateShape(id, { hidden: hide || undefined }); });
+    const lock = this.toggle(s.locked ? ICONS.locked : ICONS.unlocked, s.locked ? 'Unlock (clicks select it again)' : 'Lock (clicks pass through it)', () => this.hooks.edit(s.locked ? 'Unlock' : 'Lock', () => { for (const id of own) this.doc!.updateShape(id, { locked: s.locked ? undefined : true }); }));
     lock.classList.toggle('on', !!s.locked);
     row.append(grip, name, eye, lock);
     row.addEventListener('click', (e) => {
@@ -386,7 +394,12 @@ export class LayersPanel {
       // back to front: the first drawn gets the lowest place
       const doc = this.doc!;
       this.hooks.edit('Reorder', () => {
-        const backToFront = next.slice().reverse();
+        // (an energy diagram's lines go with it, just behind it, in the order they had)
+        const backToFront = next.slice().reverse().flatMap((id) => {
+          const x = doc.shapes.get(id);
+          const lines = x ? shapeOrder(diagramLines(doc, x).map((l) => doc.shapes.get(l)!)).map((l) => l.id) : [];
+          return [...lines, id];
+        });
         if (!usesStacking(doc)) { backToFront.forEach((id, i) => doc.updateShape(id, { z: i + 1 })); return; }
         // with structures, text and arrows in the order too (Format > Order), the shapes swap
         // places among themselves and keep the places they held between the other things

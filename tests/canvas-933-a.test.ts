@@ -15,6 +15,9 @@ import type { Selection } from '../src/editor/arrange';
 import { newmanSettings } from '../src/ui/newman-settings';
 import { DEFAULT_NEWMAN_PREFS } from '../src/design/newman-prefs';
 import { Viewer3d, type ConformerTools } from '../src/ui/viewer3d';
+import { LayersPanel } from '../src/ui/layers-panel';
+import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
+import { shapeOrder } from '../src/objects';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -231,5 +234,55 @@ describe('3-D Model ▸ Full Search settings', () => {
     expect(row.textContent).toContain('Å');
     expect(row.textContent!.match(/RMSD/g)).toHaveLength(1);
     for (const d of document.querySelectorAll('dialog, .float-box')) d.remove();
+  });
+});
+
+describe('Layers: an energy diagram row carries its lines', () => {
+  function diagram() {
+    document.body.replaceChildren();
+    const doc = new Doc();
+    const data: EnergyData = {
+      ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160,
+      paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 10 }, { label: 'P', g: -5 }] }],
+    };
+    const id = doc.edit('Put', () => putEnergy(doc, plainMeasure(doc), data, { x: 80, y: 80 }));
+    const lines = doc.shapes.get(id)!.frame!.shapes.filter((s) => doc.shapes.get(s)?.kind === 'line');
+    expect(lines.length).toBeGreaterThan(0);
+    // a rectangle drawn after it, so in front of it
+    const rect = doc.edit('Rect', () => doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 50, y2: 50, color: '#000000' }).id);
+    const section = document.createElement('section');
+    document.body.append(section);
+    const panel = new LayersPanel(section, { select: noop, selected: () => [], edit: (label, f) => doc.edit(label, f) });
+    panel.show(doc);
+    const row = () => section.querySelector<HTMLElement>(`.layer[data-id="${id}"]`)!;
+    return { doc, id, lines, rect, section, panel, row };
+  }
+
+  it('hides and locks the lines with the diagram, each in one step', () => {
+    const { doc, lines, panel, row } = diagram();
+    const undo = doc.undoStack.length;
+    row().querySelectorAll<HTMLButtonElement>('.layer-toggle')[0].click();
+    expect(lines.every((l) => doc.shapes.get(l)!.hidden)).toBe(true);
+    expect(doc.undoStack.length).toBe(undo + 1);
+    panel.refresh();
+    row().querySelectorAll<HTMLButtonElement>('.layer-toggle')[1].click();
+    expect(lines.every((l) => doc.shapes.get(l)!.locked)).toBe(true);
+    doc.undo();
+    doc.undo();
+    expect(lines.some((l) => doc.shapes.get(l)!.hidden || doc.shapes.get(l)!.locked)).toBe(false);
+  });
+
+  it('brings the lines forward with the diagram when its row is dragged to the top', () => {
+    const { doc, id, lines, rect, section, row } = diagram();
+    const rows = [...section.querySelectorAll<HTMLElement>('.layer[data-id]')];
+    expect(rows.map((r) => Number(r.dataset.id))).toEqual([rect, id]);
+    rows.forEach((r, i) => { r.getBoundingClientRect = () => new DOMRect(0, i * 20, 200, 20); });
+    const grip = row().querySelector<HTMLElement>('.layer-grip')!;
+    grip.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientY: 30, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { clientY: 2 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { clientY: 2 }));
+    const order = shapeOrder([...doc.shapes.values()]).map((s) => s.id);
+    // the rectangle is now behind the diagram and every one of its lines
+    for (const l of [...lines, id]) expect(order.indexOf(l), `shape ${l}`).toBeGreaterThan(order.indexOf(rect));
   });
 });
