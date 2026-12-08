@@ -124,7 +124,7 @@ export class SettingsWindow {
     this.search.value = '';
     this.fillList();
     void this.go(resolved.page, resolved.section);
-    // keep initial focus on the window itself (not the search box or a page's first box) so opening Settings doesn't draw a heavy focus ring in the header
+    // keep initial focus on the window itself (not the search box or a page's first box) so opening Settings doesn't draw a heavy focus ring in the header; typing still searches (keydown above)
     requestAnimationFrame(() => { if (this.d?.open) this.d.focus({ preventScroll: true }); });
   }
 
@@ -143,7 +143,7 @@ export class SettingsWindow {
     d.setAttribute('aria-label', title);
     d.innerHTML = `<div class="sw-head"><h2>${title.replace(/[<&]/g, '')}</h2><span class="sw-scope-badge" hidden>Applies to active file</span><div class="sw-search-wrap"><svg class="sw-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><input type="search" class="sw-search" placeholder="Find a setting" aria-label="Find a setting"></div><button type="button" class="sw-close" title="Close (Esc)">×</button></div>`
       + `<div class="sw-body"><nav class="sw-list" aria-label="Pages"></nav><div class="sw-pane"></div><div class="sw-aside" role="complementary" aria-label="Preview" hidden></div></div>`
-      + `<div class="sw-foot"><button type="button" class="sw-reset" title="Restore the settings on this page to Chemweave defaults" hidden>Reset Page</button><span class="sw-note muted"></span><button type="button" class="sw-close-btn" title="Close Settings (Esc)">Close</button><button type="button" class="sw-default" title="Use these settings now and keep them: for next time, and for new files">Set as Default</button><button type="button" class="primary sw-apply" title="Use these settings now and keep them for next time">Apply</button></div>`;
+      + `<div class="sw-foot"><button type="button" class="sw-reset" title="Restore the settings on this page to Chemweave defaults" hidden>Reset Page</button><span class="sw-note muted"></span><button type="button" class="sw-close-btn" title="Close (Esc)">Close</button><button type="button" class="sw-default" title="Use these settings now and keep them: for next time, and for new files">Set as Default</button><button type="button" class="primary sw-apply" title="Use these settings now and keep them for next time">Apply</button></div>`;
     this.list = d.querySelector('.sw-list')!;
     this.pane = d.querySelector('.sw-pane')!;
     this.aside = d.querySelector('.sw-aside')!;
@@ -163,6 +163,11 @@ export class SettingsWindow {
     d.dataset.outsideClick = 'cancel';
     // Esc closes the whole window, wherever the focus is: a page would otherwise take it as its
     // own Cancel and simply be shown again
+    // typing straight after opening (the window itself has the focus) goes into Find a setting
+    d.addEventListener('keydown', (e) => {
+      if (e.target !== d || e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.key === ' ') return;
+      this.search.focus({ preventScroll: true });
+    });
     d.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;

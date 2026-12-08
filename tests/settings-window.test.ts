@@ -51,6 +51,12 @@ describe('SettingsWindow footer, search icon, wide pages and initial focus', () 
     expect(document.activeElement).not.toBe(win.querySelector('.sw-search'));
     expect(win.querySelector('.sw-search-wrap svg.sw-search-icon')).toBeTruthy();
     expect(win.classList.contains('sw-wide')).toBe(false);
+    // typing straight away still goes to Find a setting (a shortcut or Space does not)
+    win.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true }));
+    expect(document.activeElement).toBe(win);
+    win.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }));
+    expect(document.activeElement).toBe(win.querySelector('.sw-search'));
+    win.focus();
 
     win.querySelector<HTMLButtonElement>('.sw-list button[data-page="hotkeys"]')!.click();
     await flushFrames();

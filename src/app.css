@@ -3403,7 +3403,7 @@ dialog.settings-window:focus { outline: none; }
 .sw-close:hover { background: var(--hover, rgb(0 0 0 / 0.06)); }
 .sw-body { flex: 1; display: flex; min-height: 0; }
 .sw-list { flex: 0 0 224px; overflow: auto; padding: 4px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
-.sw-list button { text-align: left; padding: 3px 8px; border: 0; border-radius: var(--r-control); background: none; color: var(--text); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sw-list button { flex-shrink: 0; text-align: left; padding: 3px 8px; border: 0; border-radius: var(--r-control); background: none; color: var(--text); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sw-list button:hover { background: var(--hover, rgb(0 0 0 / 0.06)); }
 .sw-list button.on { background: color-mix(in srgb, var(--accent) 15%, var(--panel)); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
 .sw-list p { padding: 3px 8px; margin: 0; }
@@ -5951,7 +5951,12 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) { display: grid; grid-template-columns: minmax(9em, 21em) minmax(0, max-content) max-content 1fr; margin: 0; }
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) > .ask-name { max-width: none; }
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) > input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']) { justify-self: start; width: 22em; max-width: 100%; }
-.sw-pane .ask-form > .ask-row.ask-actions > .ask-action-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); width: max-content; min-width: min(22em, 100%); max-width: 100%; }
+/* the action buttons (Export Settings, Import Settings) take the text boxes' 22em column, so they end where the box
+   above ends; more or longer buttons widen it, and the status message wraps on its own line under them */
+.sw-pane .ask-form > .ask-row.ask-actions { grid-template-columns: minmax(9em, 21em) minmax(min(22em, 100%), max-content) 1fr; }
+.sw-pane .ask-form > .ask-row.ask-actions > .ask-action-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); width: 100%; }
+.sw-pane .ask-form > .ask-row.ask-actions > .ask-action-buttons + .muted { grid-column: 2 / -1; min-width: 0; white-space: normal; }
+.sw-pane .ask-form > .ask-row.ask-actions > .ask-action-buttons + .muted:empty { display: none; }
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) > select { justify-self: start; }
 .sw-pane .ask-form > .ask-row:not(.ask-check, .ask-wide) > input[type='number'] { width: 6em; }
 /* G5-31: a number box whose blank means something ("Automatic", "Same as above") is wide enough to say so */
