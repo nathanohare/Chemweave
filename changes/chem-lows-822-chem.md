@@ -5,7 +5,7 @@ Fixed: Canvas: Flip Horizontal (or Vertical), Keeping Configuration turns over a
 Fixed: Files: opening a ChemDraw file whose abbreviation has stereochemistry in its group (wedges or R/S in ChemDraw's own abbreviation too) says that the stereochemistry isn't kept.
 Fixed: Canvas: restyling alkyl labels no longer changes a custom abbreviation into a spelling that joins the structure by another atom.
 Fixed: Canvas: a mass number set on an atom with a typed label (¹³C as CH₂ or H₂C) is drawn just before the symbol of the atom that joins the label, as it is saved.
-Fixed: Canvas: Circle Aromatic Rings no longer circles a seven-membered ring held by a quaternary N⁺; tropylium is still circled.
+Fixed: Canvas: Aromatic Rings: Circle or Kekulé no longer circles a seven-membered ring held by a quaternary N⁺; tropylium is still circled.
 Fixed: Canvas: a wedge on an aromatic (1½) bond outside a ring gets its live R/S label, as it is saved, and Flip, Keeping Configuration and Clean Up read it as a wedge.
 Fixed: Canvas: the elemental analysis weighs isotope-labeled atoms (¹³C, D, and radioactive ¹⁴C, ¹¹C and ³H) at their own mass, counting D as hydrogen, and the Calcd-for formulas of the elemental analysis and HRMS show the labels.
 Fixed: SI Project: an HRMS adduct that loses D finds the D of a formula typed with [2H], here and in the sheet's isotope functions, and the ion no longer depends on the order the adduct's parts are written in.

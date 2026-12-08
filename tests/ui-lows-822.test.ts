@@ -51,7 +51,7 @@ describe('radical cation and anion symbols', () => {
     expect((t.x1 + t.x2) / 2 - doc.atoms.get(n)!.x).toBeCloseTo(before.x, 6);
     expect((t.y1 + t.y2) / 2 - doc.atoms.get(n)!.y).toBeCloseTo(before.y, 6);
   });
-  it('belong to the radical atom for the charge commands too, though a neighbour is nearer', () => {
+  it('belong to the radical atom for the charge commands too, though a neighbor is nearer', () => {
     // the methylamine radical cation again ([CH3NH2]•+: the N carries the dot and the charge), its sign
     // not stuck to any atom (as in a drawing from an older version) and nearer the C than the N
     const doc = new Doc();
