@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 //
 // The Smart Scheme pane and gallery (batch 818):
-//  - a route that converges (0 → 1 → 3 and 0 → 2 → 3) has a row for its extra step, so its text can be typed.
+//  - a route that converges (0 → 1 → 3 and 0 → 2 → 3) has a row for its extra step, so its text can be typed;
+//  - the gallery opened near the bottom of the window moves up and keeps its height.
 import { describe, it, expect, beforeAll } from 'vitest';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { makeSmart, readSmart } from '../src/chem/smart-scheme';
 import { SmartPane, type SmartPaneHooks } from '../src/ui/smart-pane';
 import type { Selection } from '../src/editor/arrange';
+import { closeSmartGallery, showSmartGallery } from '../src/ui/smart-gallery';
 
 beforeAll(() => {
   if (document.createElement('div').isContentEditable === undefined) {
@@ -64,5 +66,22 @@ describe('Smart pane: a converging route', () => {
     const l = read.links[k];
     const rows = [...document.querySelectorAll('.sp-loop')].map((r) => r.textContent);
     expect(rows).toContain(`Converging Step${l.from + 1} → ${l.to + 1}`);
+  });
+});
+
+describe('Smart gallery near the bottom of the window', () => {
+  it('moves up to fit and keeps the room it has, not the sliver under the button', () => {
+    document.body.replaceChildren();
+    const anchor = document.createElement('button');
+    document.body.append(anchor);
+    anchor.getBoundingClientRect = () => new DOMRect(100, innerHeight - 40, 80, 30);
+    void showSmartGallery({ anchor, work: { left: 0, top: 0, right: 800 }, preview: () => '<svg xmlns="http://www.w3.org/2000/svg"/>', selected: 0, canConvert: false, styleKey: 't818' });
+    const el = document.querySelector<HTMLElement>('.smart-gallery')!;
+    const top = parseFloat(el.style.top), max = parseFloat(el.style.maxHeight);
+    expect(top).toBeLessThan(innerHeight - 40);
+    // (jsdom has no layout: the gallery counts as 480 px tall)
+    expect(max).toBeGreaterThanOrEqual(480);
+    expect(top + max).toBeLessThanOrEqual(innerHeight - 8);
+    closeSmartGallery();
   });
 });
