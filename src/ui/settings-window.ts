@@ -26,6 +26,8 @@ export interface SettingsPage {
   perFile?: boolean;
   /** Optional handler to restore all settings on this page to Chemweave defaults. */
   reset?: () => void | Promise<void>;
+  /** A page that needs the wide window even with no preview (Keyboard Shortcuts' keyboard). */
+  wide?: boolean;
 }
 
 /** Redirects a retired or merged page ID to its consolidated page and optional `[data-sec]` section. */
@@ -416,6 +418,7 @@ export class SettingsWindow {
     this.aside.replaceChildren();
     this.aside.hidden = true;
     this.d!.classList.remove('with-preview');
+    this.d!.classList.toggle('wide-page', !!p.wide);
     if (was) was.close();
     clearTimeout(this.reopen);
     hostNextDialog(this.pane);

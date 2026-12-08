@@ -186,6 +186,13 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
 
   const list = document.createElement('div');
   list.className = 'palette-list';
+  // (one short line: the buttons below add one)
+  if (!palettes.length) {
+    const none = document.createElement('p');
+    none.className = 'muted palette-none';
+    none.textContent = 'No custom palettes.';
+    list.append(none);
+  }
   palettes.forEach((p, i) => {
     const row = document.createElement('div');
     row.className = 'palette-edit-row';

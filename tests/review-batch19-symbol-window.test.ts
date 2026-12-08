@@ -72,3 +72,17 @@ describe('a right-click on the title (batch #818)', () => {
     expect(w.d.style.left).toBe('');
   });
 });
+
+describe('Recently used: hidden until a symbol has been used', () => {
+  it('hides the heading and its row with no recent symbols, and shows them after one is typed', () => {
+    const { w } = make();
+    const head = w.d.querySelector<HTMLElement>('.sym-head')!;
+    const row = w.d.querySelector<HTMLElement>('.sym-row')!;
+    expect(head.hidden).toBe(true);
+    expect(row.hidden).toBe(true);
+    w.d.querySelector<HTMLButtonElement>('.sym-grid button.sym')!.click();
+    expect(head.hidden).toBe(false);
+    expect(row.hidden).toBe(false);
+    expect(row.querySelectorAll('button.sym').length).toBe(1);
+  });
+});

@@ -1022,12 +1022,6 @@ export class KnowledgeBaseWindow {
       if (t.pictureSize) td.style.width = td.style.minWidth = `${t.pictureSize}px`;
       return td;
     }
-    // Keep each value's citation available without making every row as tall as its source list.
-    if (t.id === 'physical-constants' && c.key === 'sources' && typeof v === 'string' && v) {
-      td.classList.add('kb-source-cell');
-      td.append(infoIcon(prettyChem(v)));
-      return td;
-    }
     // (a negative number shows a minus sign, not a hyphen; it is copied as a plain number)
     if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace(/^-/, '−') : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
     // the source's own words on the value (a pressure, "decomposes", a value given in °F) behind an "i"

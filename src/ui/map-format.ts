@@ -42,7 +42,7 @@ function read(v: Record<string, string>): MapBoxStyle {
 export async function askMapFormat(now: MapBoxStyle): Promise<MapBoxStyle | null> {
   const got = await ask('Map Number Format', [
     { name: 'fillOn', label: 'Fill', type: 'checkbox', value: String(!!now.fill) },
-    { name: 'fill', label: 'Fill color', type: 'color', value: now.fill || '#fbdcc2' },
+    { name: 'fill', label: 'Fill color', type: 'color', value: now.fill || '#fbdcc2', disabledWhen: (v) => v.fillOn !== 'true' },
     { name: 'pattern', label: 'Pattern', value: now.pattern, options: MAP_PATTERNS.map((p) => ({ value: p.value, label: p.label })) },
     { name: 'patternColor', label: 'Pattern color', type: 'color', value: now.patternColor, disabledWhen: (v) => v.pattern === 'none' },
     { name: 'border', label: 'Outline color', type: 'color', value: now.border || '#000000' },

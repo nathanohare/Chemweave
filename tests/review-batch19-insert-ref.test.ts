@@ -68,3 +68,16 @@ describe('F720: Manage References and what was checked', () => {
     expect(r.refs).toEqual([second2]);
   });
 });
+
+describe('Insert Reference with no references', () => {
+  it('says "No references." with how to add one behind an "i"', () => {
+    document.body.replaceChildren();
+    void chooseRefsToInsert([], async () => null, async (): Promise<RefGroup[]> => []);
+    const d = document.querySelector<HTMLDialogElement>('dialog.insert-refs-dialog')!;
+    const empty = d.querySelector<HTMLElement>('p.muted.has-info')!;
+    const icon = empty.querySelector<HTMLElement>('.info-icon')!;
+    expect(icon.dataset.tip).toBe('Use By DOI… or Manage References… to add one.');
+    expect(empty.firstChild!.textContent).toBe('No references.');
+    expect(empty.childNodes).toHaveLength(2); // the words and the "i", nothing else
+  });
+});

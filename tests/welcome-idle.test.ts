@@ -22,7 +22,8 @@ describe('the welcome card', () => {
 
   it('is dismissed when the periodic table opens, including before the startup timer fires', () => {
     expect(main).toMatch(/new PeriodicTable\([^]*?periodicTableInvoked = true;[^]*?if \(!welcomeCard\.hidden\) \$\('#welcome-close'\)\.click\(\);/);
-    expect(body).toMatch(/if \(periodicTableInvoked\) return;/);
+    // only the welcome card is skipped: the Start view still shows (its branch comes first)
+    expect(body).toMatch(/\{ showStartView\(\); return; \}\n(?:\s*\/\/.*\n)*\s*if \(periodicTableInvoked\) return;/);
   });
 
   it('has a "Don\'t show this again" box, shown only in a browser', () => {

@@ -2499,7 +2499,6 @@ dialog.kb-window { position: fixed; inset: max(56px, var(--dlg-top, 0px)) 0 auto
 .kb-mx-swatch.two { background: color-mix(in srgb, var(--text) 38%, transparent); }
 .kb-mx-swatch.one { margin-left: 10px; }
 .kb-table th.narrow, .kb-table td.narrow { width: 1%; white-space: nowrap; }
-.kb-table td.kb-source-cell { min-width: 0; width: 1%; white-space: nowrap; }
 .kb-table td.prose { min-width: 26ch; max-width: 46ch; white-space: normal; line-height: 1.35; }
 /* Draw…: a window over the table with the drawing tools (the drawing area itself is placed over .kb-draw-box) */
 .kb-draw { position: absolute; z-index: 2; left: 50%; top: 96px; transform: translateX(-50%); width: min(620px, calc(100% - 32px)); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 10px 30px rgb(0 0 0 / 0.3); }
@@ -2787,6 +2786,7 @@ dialog.reuse-slides { width: min(94vw, 860px); }
 dialog.palette-dialog { width: min(94vw, 560px); }
 dialog.palette-dialog > p { margin: 2px 0 8px; }
 .palette-list { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+.palette-list > .palette-none { margin: 0; }
 .palette-edit-row { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-tab); }
 .palette-edit-head { display: flex; gap: 8px; align-items: center; }
 .palette-edit-head input { flex: 1; min-width: 0; }
@@ -3400,6 +3400,8 @@ dialog.diagram-dialog { width: min(96vw, 1060px); max-height: 94vh; }
 dialog.settings-window { width: min(900px, calc(100vw - 32px)); height: min(920px, calc(100vh - 48px)); padding: 0; display: none; flex-direction: column; overflow: hidden; }
 dialog.settings-window[open] { display: flex; }
 dialog.settings-window.with-preview { width: min(1180px, calc(100vw - 32px)); max-width: none; }
+/* Keyboard Shortcuts: the keyboard needs the full width, so key labels are not split */
+dialog.settings-window.wide-page { width: min(1180px, calc(100vw - 32px)); max-width: none; }
 dialog.settings-window { max-width: none; }
 .sw-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--line); }
 .sw-head h2 { margin: 0 auto 0 0; font-size: 1.15em; }
@@ -3743,8 +3745,7 @@ dialog.symbol-window { width: min(calc(100vw - 32px), 322px); max-height: calc(1
 .sym-head { font-size: var(--fs-sm); color: var(--muted); margin: 2px 0; }
 .sym-row, .sym-grid { display: flex; flex-wrap: wrap; gap: 2px; }
 .sym-row { min-height: 32px; padding-bottom: 6px; border-bottom: 1px solid var(--line); margin-bottom: 6px; align-items: center; }
-.sym-head:has(+ .sym-row:not(:has(button.sym))),
-.sym-row:not(:has(button.sym)) { display: none; }
+.sym-head[hidden], .sym-row[hidden] { display: none; }
 .sym-grid { max-height: 174px; overflow-y: auto; align-content: flex-start; }
 button.sym { width: 32px; height: 32px; padding: 0; font-size: var(--fs-xl); line-height: 1; font-family: 'Arimo', 'Segoe UI Symbol', 'Cambria Math', var(--ui-font); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
 button.sym:hover, button.sym:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
@@ -4695,6 +4696,8 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
    add-sheet + (#5f687b is 2.8:1 there; #434956 is 4.5:1) */
 :root[data-gray] :is(.kb-cap, .pt-cell small, .sh-tab-add, .sl-num) { color: #434956; }
 :root[data-gray] .sh-tab-add:hover, :root[data-gray] .sl-item.current .sl-num { color: var(--text); }
+/* the selected element's atomic number is on the accent fill, like its symbol */
+:root[data-gray] .pt-cell[aria-pressed='true']:not(:disabled) small { color: var(--on-accent); }
 
 /* ---- item 37: interface density (View > Window and Colours > Density). Compact is as the app comes;
    Standard and Large make the icons bigger and give the toolbox and ribbon buttons more room, rather
@@ -4800,7 +4803,7 @@ dialog.hotkeys:not([data-view="board"]) .hk-board { display: none; }
 .kb-key:disabled { cursor: default; opacity: 0.82; }
 .kb-cap, :root[data-gray] .kb .kb-key .kb-cap { font-size: var(--fs-xs); font-weight: 600; line-height: 1; color: var(--kb-cap-ink); }
 .kb-key.kb-modkey.on .kb-cap, :root[data-gray] .kb .kb-key.kb-modkey.on .kb-cap { color: var(--on-accent); }
-.kb-act { font-size: var(--fs-xs); line-height: 1.1; font-weight: 600; color: var(--kb-act-ink); max-width: 100%; overflow-wrap: anywhere; }
+.kb-act { font-size: var(--fs-xs); line-height: 1.1; font-weight: 600; color: var(--kb-act-ink); max-width: 100%; overflow-wrap: break-word; }
 .kb-info { min-height: 1.3em; margin: 0; }
 .kb-edit:empty { display: none; }
 .kb-remap { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }

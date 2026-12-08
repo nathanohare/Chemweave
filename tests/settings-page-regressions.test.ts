@@ -401,3 +401,21 @@ it('scales the style from the last bond length after the bond length box was cle
   dialog.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
   expect((await choice)!.style.lineWidth).toBeCloseTo(current.lineWidth * 2, 3);
 });
+
+it('keeps Keyboard Shortcuts in the wide Settings window, and does not split words on its keys', async () => {
+  const settings = new SettingsWindow([
+    { id: 'a', title: 'Example Page', words: 'example', open: () => {} },
+    { id: 'keys', title: 'Keyboard Shortcuts', words: '', open: () => {}, wide: true },
+  ], null);
+  settings.open('keys');
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.settings-window')!;
+  expect(dialog.classList.contains('wide-page')).toBe(true);
+  dialog.querySelector<HTMLButtonElement>('.sw-list button[data-page="a"]')!.click();
+  await new Promise((done) => setTimeout(done, 0));
+  expect(dialog.classList.contains('wide-page')).toBe(false);
+  await settings.close();
+  expect(main).toMatch(/id: 'hotkeys'[^}]*wide: true/);
+  const css = readFileSync(`${__dirname}/../src/app.css`, 'utf8');
+  expect(css).toContain('dialog.settings-window.wide-page { width: min(1180px, calc(100vw - 32px));');
+  expect(css).toMatch(/\.kb-act \{[^}]*overflow-wrap: break-word;/);
+});

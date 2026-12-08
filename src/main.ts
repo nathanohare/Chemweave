@@ -58,7 +58,7 @@ import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCa
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
-import { nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
+import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
 import { paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
@@ -13824,7 +13824,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'nmr-window': () => nmrRibbon('window'),
   'nmr-marks': () => nmrRibbon('marks'),
   'nmr-check': () => nmrRibbon('check'),
-  'nmr-settings': () => (nmrHere ? settingsWindow.open('nmr') : flash('NMR prediction is available only in the desktop app.')),
+  'nmr-settings': () => (nmrHere ? settingsWindow.open('nmr') : nmrNotes.say('NMR Settings', NMR_DESKTOP_ONLY)),
   'animate-step': () => {
     const arrow = pickedReactionArrow();
     if (arrow === undefined) { flash('Select a reaction arrow first, or use Animate Reaction for the whole scheme.'); return; }
@@ -17107,19 +17107,14 @@ function showAnalysisList(): void {
 /** The NMR commands on the Canvas ribbon: bring the Analysis list into view, then act on the first structure's NMR section (once the panel has it). */
 function nmrRibbon(act: Parameters<NmrPanel['ribbon']>[0]): void {
   const blocked = nmrCommandBlock(act, nmrHere, chem);
-  if (blocked) {
-    void ask(blocked.title, [], { ok: 'Close', noCancel: true, note: blocked.message });
-    return;
-  }
+  if (blocked) { nmrNotes.say(blocked.title, blocked.message); return; }
+  // a solvent is a setting: kept now, even with no structure (or while the chemistry engine loads)
+  if (typeof act === 'object') nmrPanel.solvent = act.solvent;
   showAnalysisList();
-  let tries = 0;
-  const go = () => {
-    if (nmrPanel.ribbon(act)) return;
-    if (++tries < 30) { setTimeout(go, 100); return; }
-    void ask(nmrCommandTitle(act), [], { ok: 'Close', noCancel: true, note: 'Select a structure, then run this command again.' });
-  };
-  go();
+  nmrNotes.retry(() => nmrPanel.ribbon(act), nmrCommandTitle(act), typeof act === 'object' ? null : 'Select a structure, then run this command again.');
 }
+/** The NMR commands' messages, one window at a time. */
+const nmrNotes = new NmrCommandNotes((title, message) => ask(title, [], { ok: 'Close', noCancel: true, note: message }));
 
 /** Where an NMR menu drops from: under the ribbon's Predict NMR button (or at the top left of the drawing). */
 const nmrAnchor = () => [...document.querySelectorAll<HTMLElement>('#canvas-ribbon [data-cr-fly="nmr"] > .rb-fly-btn')].find((b) => b.getBoundingClientRect().width > 0);
@@ -20131,7 +20126,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   {
     id: 'hotkeys', group: 'General and Typing', title: 'Keyboard Shortcuts',
     words: 'keys keyboard shortcuts bindings import export reset hotspot sticky',
-    open: () => hotkeysDialog.open(),
+    open: () => hotkeysDialog.open(), wide: true,
     reset: () => resetSettingsKeys(['hotkeys', 'keepHotspotOnBond', 'stickyHotspot']),
   },
 
@@ -20706,9 +20701,10 @@ function showStartView(): void {
  * "Don't show this again" is ticked on it (a browser has no installer or first-run step to explain the app).
  */
 function showWelcome(): void {
-  if (periodicTableInvoked) return;
   const web = !isTauri();
   if (web ? welcomeOff : welcomed) { showStartView(); return; }
+  // the Periodic Table, opened before this ran, skips only the welcome card, not the Start view
+  if (periodicTableInvoked) return;
   if (doc.atoms.size || doc.captions.size || doc.shapes.size || doc.arrows.size || deckNow() || ws.active.mode !== 'drawing' || ws.tabs.length > 1) return;
   const never = welcomeCard.querySelector<HTMLInputElement>('.welcome-never input')!;
   welcomeCard.querySelector<HTMLElement>('.welcome-never')!.hidden = !web;

@@ -83,9 +83,10 @@ export function chooseRefsToInsert(groups: RefGroup[], byDoi: () => Promise<Refe
           l.title = shortLabel(r);
           kids.push(l);
         }
-        if (!g.refs.length) kids.push(el('p', 'muted small', 'No references. Use By DOI… or Manage References… to add one.'));
+        if (!g.refs.length) kids.push(el('p', 'muted small', 'No references.'));
       }
-      if (!all.length) kids.push(el('p', 'muted', 'No references. Use By DOI… or Manage References… to add one.'));
+      // (how to add one is behind the "i", not a line of its own)
+      if (!all.length) kids.push(withInfo(el('p', 'muted', 'No references.'), 'Use By DOI… or Manage References… to add one.'));
       list.replaceChildren(...kids);
       show();
     };

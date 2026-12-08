@@ -14,7 +14,10 @@ export function nmrCommandTitle(act: NmrAction): string {
   return 'Predict NMR';
 }
 
-/** Explain a command that cannot yet open its NMR section. */
+/** What an NMR command says where NMR prediction is not available (the browser and iPad versions). */
+export const NMR_DESKTOP_ONLY = 'NMR prediction is available in the desktop app for Windows, Mac, and Linux.';
+
+/** Explain a command that cannot yet open its NMR section (choosing a solvent is a setting, so it is never held up). */
 export function nmrCommandBlock(
   act: NmrAction,
   available: boolean,
@@ -22,8 +25,46 @@ export function nmrCommandBlock(
 ): { title: string; message: string } | null {
   const title = nmrCommandTitle(act);
   if (!available) {
-    return { title, message: 'NMR prediction is available in the desktop app for Windows, Mac, and Linux.' };
+    return { title, message: NMR_DESKTOP_ONLY };
   }
-  if (!engine.ready) return { title, message: engineDownText(engine) };
+  if (!engine.ready && typeof act !== 'object') return { title, message: engineDownText(engine) };
   return null;
+}
+
+/**
+ * The NMR commands' messages, one window at a time: a click while one is open does not stack another,
+ * and a new command stops the wait of the one before.
+ */
+export class NmrCommandNotes {
+  private showing = false;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private show: (title: string, message: string) => Promise<unknown>) {}
+
+  /** Show a message, unless one is already open. */
+  say(title: string, message: string): void {
+    if (this.showing) return;
+    this.showing = true;
+    void this.show(title, message).finally(() => { this.showing = false; });
+  }
+
+  /**
+   * Try `act` now and every 100 ms for about 3 s (the Analysis panel may take a moment to draw the
+   * structure's section). If it never works, say `message`, unless a window opened meanwhile (the
+   * message would cover it) or `message` is null.
+   */
+  retry(act: () => boolean, title: string, message: string | null): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const before = new Set(document.querySelectorAll('dialog[open]'));
+    let tries = 0;
+    const go = (): void => {
+      this.timer = undefined;
+      if (act()) return;
+      if (++tries < 30) { this.timer = setTimeout(go, 100); return; }
+      if (message === null || [...document.querySelectorAll('dialog[open]')].some((d) => !before.has(d))) return;
+      this.say(title, message);
+    };
+    go();
+  }
 }

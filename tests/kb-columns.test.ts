@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { COL_MAX, COL_MIN, moveColumn, orderColumns, parseKbLayouts } from '../src/kb/tables';
 import { parseSettings } from '../src/settings';
 
@@ -60,21 +61,21 @@ describe('Knowledge Base headings', { timeout: 30000 }, () => {
     [...document.querySelectorAll<HTMLButtonElement>('.context-menu button')].find((b) => b.textContent?.startsWith(label))!.click();
   };
 
-  it('keeps each physical constant citation in a focusable source detail', async () => {
+  it('shows each physical constant citation as text in its cell, free to wrap', async () => {
     await open({});
     const rows = [...BUILT_IN_TABLES[0].rows, ...await LATER_ROWS[0].rows()];
     const displayed = [...document.querySelectorAll<HTMLElement>('.kb-window tbody tr')].slice(0, 2);
     expect(displayed).toHaveLength(2);
     for (const row of displayed) {
       const name = row.querySelector<HTMLElement>('td[data-col="name"]')!.textContent;
-      const source = rows.find((r) => r.name === name)!.sources;
-      const icon = row.querySelector<HTMLElement>('td[data-col="sources"] .info-icon')!;
-      expect(icon.dataset.tip).toBe(source);
-      expect(icon.tabIndex).toBe(0);
-      icon.click();
-      expect(icon.getAttribute('aria-expanded')).toBe('true');
-      expect(document.querySelector('[role="tooltip"]')!.textContent).toBe(source);
+      const source = rows.find((r) => r.name === name)!.sources as string;
+      const cell = row.querySelector<HTMLElement>('td[data-col="sources"]')!;
+      // the citation is in the cell itself, not only behind an "i"
+      expect(cell.querySelector('.info-icon')).toBeNull();
+      expect(cell.textContent!.replace(/\s+/g, ' ').trim()).toBe(source.replace(/\s+/g, ' ').trim());
     }
+    const css = readFileSync(`${__dirname}/../src/app.css`, 'utf8');
+    expect(css).toMatch(/\.kb-window \.kb-table td\[data-col='sources'\],\n\.kb-window \.kb-table\.kb-compact td\[data-col='sources'\] \{ white-space: normal;/);
   });
 
   it('moves a column from the right-click menu and keeps the order for the table', async () => {
