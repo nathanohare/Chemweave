@@ -8,7 +8,7 @@
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import * as rt from '../richtext';
 import { countChanges, decideEverywhere } from '../document/revisions';
-import { CROP_PICTURE_NOTE, NO_CROP, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
+import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
 import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
 import { cropKeeps } from '../render/crop';
 import { turnOf } from '../document/arrange';
@@ -40,12 +40,13 @@ const MIME = 'application/vnd.oasis.opendocument.text';
 
 export { isOdt } from './doc-sniff';
 
-/** A length ("2.5cm", "0.5in", "12pt", "10mm") in points. */
+/** A length ("2.5cm", "0.5in", "12pt", "10mm") in points; null when it isn't one, or is too long to be a number ("1.2.3cm", 400 digits). */
 export function points(v: string | null | undefined): number | null {
   const m = /^(-?[\d.]+)(cm|mm|in|pt|pc|px)$/.exec((v ?? '').trim());
   if (!m) return null;
   const per = { cm: 72 / 2.54, mm: 72 / 25.4, in: 72, pt: 1, pc: 12, px: 0.75 }[m[2] as 'cm']!;
-  return Math.round(Number(m[1]) * per * 100) / 100;
+  const n = Math.round(Number(m[1]) * per * 100) / 100;
+  return Number.isFinite(n) ? n : null;
 }
 
 // ---------------------------------------------------------------- reading
@@ -592,18 +593,20 @@ class OdtReader {
     const wrapAttr = get('style', 'wrap'), through = get('style', 'run-through');
     const wrap = wrapAttr === 'none' ? 'topBottom' : wrapAttr === 'run-through' ? (through === 'background' ? 'behind' : 'front') : 'square';
     const fill = get('draw', 'fill') === 'none' ? null : get('draw', 'fill-color') ?? get('fo', 'background-color');
-    const w = points(attr(frame, 'svg', 'width')) ?? points(attr(box, 'fo', 'min-width')) ?? 144;
-    const h = points(attr(box, 'fo', 'min-height')) ?? points(attr(frame, 'svg', 'height'));
+    // (its size within a page's, and its place within a page's size either way of where it is measured from: a damaged file can give any)
+    const w = boxLen(points(attr(frame, 'svg', 'width')) ?? points(attr(box, 'fo', 'min-width')), 1, 144);
+    const h0 = points(attr(box, 'fo', 'min-height')) ?? points(attr(frame, 'svg', 'height'));
+    const h = h0 !== null && h0 > 0 ? boxLen(h0, 1, 0) : null;
     const float = inLine
       ? { wrap: 'topBottom' as const, x: 0, y: 0, yFrom: 'para' as const }
       : {
-        wrap: wrap as 'square' | 'topBottom' | 'behind' | 'front', x: points(attr(frame, 'svg', 'x')) ?? 0, y: points(attr(frame, 'svg', 'y')) ?? 0,
+        wrap: wrap as 'square' | 'topBottom' | 'behind' | 'front', x: boxLen(points(attr(frame, 'svg', 'x')), -BOX_MAX, 0), y: boxLen(points(attr(frame, 'svg', 'y')), -BOX_MAX, 0),
         xFrom: hRel === 'page' || hRel === 'page-start-margin' ? 'page' as const : 'margin' as const,
         yFrom: vRel === 'page' ? 'page' as const : vRel === 'page-content' ? 'margin' as const : 'para' as const,
       };
     const name = attr(frame, 'draw', 'name');
     const o: DocObject = {
-      kind: 'textbox', runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], w: Math.max(1, w), ...(h && h > 0 ? { h } : {}),
+      kind: 'textbox', runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], w, ...(h ? { h } : {}),
       float: { ...float, ...(name && !/^Text Box \d+$/.test(name) ? { name } : {}) },
       ...(fill && /^#[0-9a-f]{6}$/i.test(fill) ? { fill: fill.toLowerCase() } : {}),
       ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}),
@@ -1069,7 +1072,8 @@ class OdtWriter {
     if (!style) { style = `fr${this.autoGraphic.size + 1}`; this.autoGraphic.set(key, style); }
     const n = ++this.frame;
     const name = f.name ? esc(f.name) : `Text Box ${++this.boxes}`;
-    return `<draw:frame draw:style-name="${style}" draw:name="${name}" text:anchor-type="paragraph" svg:x="${pt(f.x)}" svg:y="${pt(f.y)}" svg:width="${pt(o.w)}" draw:z-index="${n}"><draw:text-box${o.h ? ` fo:min-height="${pt(o.h)}"` : ''}>${body}</draw:text-box></draw:frame>`;
+    const h = o.h ? boxLen(o.h, 1, 0) : 0;
+    return `<draw:frame draw:style-name="${style}" draw:name="${name}" text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(f.y, -BOX_MAX, 0))}" svg:width="${pt(boxLen(o.w, 1, 144))}" draw:z-index="${n}"><draw:text-box${h ? ` fo:min-height="${pt(h)}"` : ''}>${body}</draw:text-box></draw:frame>`;
   }
 
   private image(bytes: Uint8Array, ext: string, w: number, h: number, alt?: string): string {

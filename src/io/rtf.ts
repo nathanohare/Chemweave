@@ -852,11 +852,11 @@ class RtfReader {
     const clean = fitParas(paras, count).map((p) => Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== undefined && v !== false && !(k === 'align' && v === 'left'))) as ParaStyle);
     const float: Float = {
       wrap: !sh || sh.wr === 2 || sh.wr === 4 || sh.wr === 5 ? 'square' : sh.wr === 1 ? 'topBottom' : sh.behind ? 'behind' : 'front',
-      x: sh ? sh.l / TWIP : 0, y: sh ? sh.t / TWIP : 0,
+      x: sh ? boxLen(sh.l / TWIP, -BOX_MAX, 0) : 0, y: sh ? boxLen(sh.t / TWIP, -BOX_MAX, 0) : 0,
       ...(sh?.xFrom === 'page' ? { xFrom: 'page' as const } : {}),
       ...(sh?.yFrom === 'page' || sh?.yFrom === 'margin' ? { yFrom: sh.yFrom } : {}),
     };
-    const o: DocObject = { kind: 'textbox', runs: runs.length ? runs : [{ ...this.look(), text: '' }], w: sh && sh.r > sh.l ? Math.round((sh.r - sh.l) / TWIP * 100) / 100 : 144, ...(sh && sh.b > sh.t ? { h: Math.round((sh.b - sh.t) / TWIP * 100) / 100 } : {}), float, ...(clean.some((p) => Object.keys(p).length) ? { paras: clean } : {}) };
+    const o: DocObject = { kind: 'textbox', runs: runs.length ? runs : [{ ...this.look(), text: '' }], w: sh && sh.r > sh.l ? boxLen(Math.round((sh.r - sh.l) / TWIP * 100) / 100, 1, 144) : 144, ...(sh && sh.b > sh.t ? { h: boxLen(Math.round((sh.b - sh.t) / TWIP * 100) / 100, 1, 72) } : {}), float, ...(clean.some((p) => Object.keys(p).length) ? { paras: clean } : {}) };
     this.place(o, this.look());
   }
 
@@ -1095,6 +1095,11 @@ const BOX_STYLE = { align: 'left' as Justify, spaceBefore: 0, spaceAfter: 0, ind
 export const RTF_TABLES_NOTE = 'Tables of contents, tables of figures, indexes and tables of authorities were left out: save as .docx to keep them.';
 /** Said when anything else can't be put in a saved RTF file (a drawing that couldn't be made a picture...). */
 export const RTF_LEFT_OUT_NOTE = 'Some objects could not be saved in the RTF file and were left out: save as .docx to keep them.';
+
+/** The largest a text box is, and the farthest it is put from where it is measured from, either way (points): 22 inches, the largest page Word allows. */
+export const BOX_MAX = 1584;
+/** A text box's length or place kept within [lo, BOX_MAX]; `or` when it isn't a number (a damaged file's NaN or Infinity). */
+export const boxLen = (v: number | null | undefined, lo: number, or: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(BOX_MAX, Math.max(lo, v)) : or);
 
 /** Said when tracked changes RTF can't mark (formatting changes, and changes to a paragraph mark or an object) are accepted in a saved RTF file. */
 export const RTF_CHANGES_NOTE = 'Tracked formatting changes, and tracked changes to paragraph marks and objects, were accepted in the RTF file: save as .docx to keep them.';
@@ -1426,12 +1431,14 @@ class RtfWriter {
       for (const g of lineGroups(ps)) body += await this.lines(g, paras, ps, at(g[0]), at, false, true) + '\\par\n';
     } finally { this.nested--; }
     const f = o.float;
-    const x = twip(f.x), y = twip(f.y);
+    // (its size and place within a page's, as a damaged file's needn't be)
+    const x = twip(boxLen(f.x, -BOX_MAX, 0)), y = twip(boxLen(f.y, -BOX_MAX, 0));
+    const w = boxLen(o.w, 1, 144);
     // (a box with no height of its own is as tall as its lines)
-    const h = o.h ?? Math.round(splitParagraphs(o.runs).length * (o.runs.find((r) => r.size)?.size ?? 12) * 1.4 + 7.2);
+    const h = boxLen(o.h ?? Math.round(splitParagraphs(o.runs).length * (o.runs.find((r) => r.size)?.size ?? 12) * 1.4 + 7.2), 1, 72);
     const wr = f.wrap === 'topBottom' ? 1 : f.wrap === 'square' ? 2 : 3;
     this.boxes++;
-    return `{\\shp{\\*\\shpinst\\shpleft${x}\\shptop${y}\\shpright${x + twip(o.w)}\\shpbottom${y + twip(h)}\\shpfhdr0\\shpbx${f.xFrom === 'page' ? 'page' : 'margin'}\\shpby${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'margin' : 'para'}\\shpwr${wr}\\shpwrk0\\shpfblwtxt${f.wrap === 'behind' ? 1 : 0}\\shpz0\\shplid${1024 + this.boxes}{\\sp{\\sn shapeType}{\\sv 202}}{\\sp{\\sn fFilled}{\\sv 0}}{\\shptxt ${body}}}}`;
+    return `{\\shp{\\*\\shpinst\\shpleft${x}\\shptop${y}\\shpright${x + twip(w)}\\shpbottom${y + twip(h)}\\shpfhdr0\\shpbx${f.xFrom === 'page' ? 'page' : 'margin'}\\shpby${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'margin' : 'para'}\\shpwr${wr}\\shpwrk0\\shpfblwtxt${f.wrap === 'behind' ? 1 : 0}\\shpz0\\shplid${1024 + this.boxes}{\\sp{\\sn shapeType}{\\sv 202}}{\\sp{\\sn fFilled}{\\sv 0}}{\\shptxt ${body}}}}`;
   }
 
   /**

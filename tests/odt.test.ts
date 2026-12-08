@@ -7,6 +7,7 @@ import { unzipSync, strFromU8, strToU8 } from 'fflate';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { readOdt, writeOdt, isOdt, points, zipFiles, ODT_CHANGES_NOTE, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
 import { blankRef } from '../src/document/references';
+import { writeRtf } from '../src/io/rtf';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -288,5 +289,38 @@ describe('ODT lists: each level\'s kind, and numbered paragraphs', () => {
     expect(doc.paras.map((p) => [p.list ?? '', p.level ?? 0])).toEqual([['number', 0], ['', 0], ['number', 0], ['bullet', 1]]);
     // the second goes on from the first, as its list id says, past the paragraph between them
     expect(doc.paras[2].startAt).toBe(2);
+  });
+});
+
+describe('ODT text boxes with sizes and places a damaged file gives', () => {
+  const NSB = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"';
+  const odtOf = (body: string, styles = '') => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSB}><office:automatic-styles>${styles}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+
+  it('reads a length that isn\'t a number as none', () => {
+    expect(points('1.2.3cm')).toBeNull();
+    expect(points(`${'9'.repeat(400)}cm`)).toBeNull();
+  });
+
+  it('keeps a text box\'s size and place within a page\'s, and saves numbers', async () => {
+    const huge = '9'.repeat(400);
+    const { doc } = readOdt(odtOf(`<text:p><draw:frame text:anchor-type="paragraph" svg:x="-50000pt" svg:y="${huge}in" svg:width="1.2.3cm" svg:height="5000cm"><draw:text-box><text:p>Boxed</text:p></draw:text-box></draw:frame></text:p>`));
+    const box = Object.values(doc.objects).find((o) => o.kind === 'textbox');
+    // (a length that isn't a number is none: the width 2 in, as with none, the place 0)
+    expect(box).toMatchObject({ w: 144, h: 1584, float: { x: -1584, y: 0 } });
+    const content = strFromU8(unzipSync(await writeOdt(doc))['content.xml']);
+    expect(content).not.toMatch(/NaN|Infinity/);
+  });
+
+  it('saves a text box whose size and place aren\'t numbers with numbers', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: '￼' }], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'textbox', runs: [{ ...N, text: 'Boxed' }], w: NaN, h: Infinity, float: { wrap: 'square', x: NaN, y: -Infinity } } } };
+    const content = strFromU8(unzipSync(await writeOdt(t))['content.xml']);
+    expect(content).not.toMatch(/NaN|Infinity/);
+    const rtf = new TextDecoder().decode(await writeRtf(t));
+    expect(rtf).toMatch(/\\shpleft0\\shptop0\\shpright2880\\shpbottom1440/);
   });
 });
