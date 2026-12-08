@@ -97,6 +97,12 @@ describe('the Bulk Table delete buttons in the Energy Diagram window', () => {
     expect(d.querySelectorAll('.energy-table thead [data-p]')).toHaveLength(1);
     expect(dialogChanged(d)).toBe(true);
   });
+  it('say which row or pathway they remove to a screen reader', async () => {
+    const d = await opened(2);
+    const label = (sel: string) => d.querySelector<HTMLButtonElement>(sel)!.getAttribute('aria-label');
+    expect(label('.energy-table tbody tr td:last-child button')).toMatch(/^Remove .+ 1$/);
+    expect(label('.energy-table thead th:last-child button')).toMatch(/^Remove .+ 2$/);
+  });
 });
 
 describe('the barrier and span controls in the Energy Diagram window', () => {
