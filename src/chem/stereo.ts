@@ -10,6 +10,7 @@ import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, turnedOverWedge, 
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { v2000Lines } from './engine-guard';
+import { fitsV2000, molCoord } from './molfile-header';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
 import { atomLabelGraph, labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
 import { doubleBondGap, wedgeWidth } from '../style';
@@ -416,11 +417,11 @@ export function readCtab(molblock: string, toV3000: (v2000: string) => string | 
       const atomLines = lines.slice(4, 4 + na), bondLines = lines.slice(4 + na, 4 + na + nb);
       for (const [k, e] of sym) atomLines[k] = atomLines[k].slice(0, 31) + e.padEnd(3) + atomLines[k].slice(34);
       for (const p of added) {
-        atomLines.push(`${p.x.toFixed(4).padStart(10)}${p.y.toFixed(4).padStart(10)}${'0.0000'.padStart(10)} ${p.sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
+        atomLines.push(`${molCoord(p.x).padStart(10)}${molCoord(p.y).padStart(10)}${'0.0000'.padStart(10)} ${p.sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
         bondLines.push(`${String(p.to + 1).padStart(3)}${String(atomLines.length).padStart(3)}  1  0`);
       }
-      if (atomLines.length > V2000_MAX || bondLines.length > V2000_MAX) {
-        // (the counts would run into each other: written as V3000, whose counts have room)
+      // (the counts would run into each other, or a hydrogen's coordinates its ten columns (fitsV2000): written as V3000)
+      if (atomLines.length > V2000_MAX || bondLines.length > V2000_MAX || added.some((p) => !fitsV2000(p.x) || !fitsV2000(p.y))) {
         if (widened === undefined) {
           const wide = toV3000(molblock);
           const table = wide ? readCtab(wide) : null;
@@ -484,7 +485,7 @@ function readV3000(lines: string[]): Ctab | null {
       const bondOut = [...bondRows];
       added.forEach((p, k) => {
         const id = lastAtomId + k + 1;
-        atomRows.push(`${id} ${p.sym} ${p.x.toFixed(4)} ${p.y.toFixed(4)} 0 0`);
+        atomRows.push(`${id} ${p.sym} ${molCoord(p.x)} ${molCoord(p.y)} 0 0`);
         // (p.to is one of the file's own atoms, by position)
         bondOut.push(`${lastBondId + k + 1} 1 ${idOf[p.to]} ${id}`);
       });

@@ -465,6 +465,27 @@ describe('V2000 coordinates too wide for their columns', () => {
     d.edit('near', () => { const a = d.addAtom(0, 0, 6), b = d.addAtom(d.style.bondLength * 90_000, 0, 8); d.addBond(a.id, b.id, 1); });
     expect(toMolfile(d, d.atoms.keys(), '', { files: true }).molblock).toContain('V2000');
   });
+
+  it('never writes a coordinate that is not a number', () => {
+    // (no molfile reader takes NaN or Infinity in a coordinate field: BIOVIA CTfile Formats, 2020, gives numbers only)
+    const d = new Doc();
+    d.edit('odd', () => { const a = d.addAtom(0, 0, 6), b = d.addAtom(Number.NaN, Number.POSITIVE_INFINITY, 8); d.addBond(a.id, b.id, 1); });
+    const out = toMolfile(d, d.atoms.keys(), '', { files: true }).molblock;
+    expect(out).not.toMatch(/NaN|Infinity/);
+  });
+
+  it('writes as V3000 when an added hydrogen or a computed geometry is too far out, as the drawing\'s molfile does', async () => {
+    const { readCtab } = await import('../src/chem/stereo');
+    // (a methane carbon at x = 99999 Å, fitting V2000's ten columns, given a hydrogen 1.09 Å further out, which does not)
+    const mol = ['', '  made for a test', '', '  1  0  0  0  0  0  0  0  0  0999 V2000', ' 99999.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0', 'M  END'].join('\n');
+    const written = readCtab(mol)!.write(new Map(), [{ x: 100000.09, y: 0, sym: 'H', to: 0 }]);
+    expect(written).toContain('V3000');
+    expect(readMolfile(written)!.atoms.map((a) => Math.round(a.x))).toEqual([99999, 100000]);
+    const { skeletonMolfile } = await import('../src/chem/qm-bonds');
+    const far = skeletonMolfile([{ el: 'C', x: 0, y: 0, z: 0 }, { el: 'C', x: 150000, y: 0, z: Number.NaN }], []).molblock;
+    expect(far).toContain('V3000');
+    expect(far).not.toMatch(/NaN/);
+  });
 });
 
 describe('Compound Library: importing an SD file with nothing new', () => {
