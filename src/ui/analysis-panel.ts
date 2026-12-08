@@ -420,7 +420,8 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
   const edit = !!extras.customize;
   // A generic structure supplies only the known core.
   const names = extras.rGroups ?? [];
-  const core = r.partial || names.length > 0;
+  // (a wildcard atom, *, or a label written as one, stands for any atom: no one formula or mass, as FORMULA and MW in a sheet)
+  const core = r.partial || names.length > 0 || !!r.props?.unknownAtoms;
   const ion = core ? null : ionInfo(r, adductText);
   const ea = core ? null : analysisPercents(r);
   const bench = extras.bench ?? benchValues(r);
@@ -716,7 +717,10 @@ export async function withLeftUnits(
   fragments: Parameters<typeof weighLeftUnits>[3],
   stale: () => boolean = () => false,
 ): Promise<ReturnType<typeof withRepeats> | null> {
-  if (!ex.left.length || r.error) return { r };
+  // a wildcard atom (*, or a label written as one) stands for any atom, so the structure has only
+  // its core, as one with R groups (FORMULA, MW and ISOMZ in a sheet refuse it too); a polymer's
+  // ends are left as they are
+  if (!ex.left.length || r.error) return { r: !r.error && r.props?.unknownAtoms ? { ...r, partial: true } : r };
   const problem = leftUnitsProblem(groups, ex.left, new Set(ex.map.filter((id) => id >= 0)), !!r.props);
   if (problem) return { r: { ...r, formula: '', smiles: '', error: problem } };
   const weighed = await weighLeftUnits(doc, ex, ex.left, fragments, stale);

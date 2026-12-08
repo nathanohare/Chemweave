@@ -1,1 +1,2 @@
 Fixed: Canvas: when the chemistry engine has failed for good, commands that need it (Import Structures, Paste, the Analysis panel's commands and others) say why it failed and what to do, instead of that it is still loading.
+Fixed: Canvas: a structure with a wildcard atom (*) gets no exact mass, molecular weight, m/z or elemental analysis in the Analysis panel or in descriptors attached under it, as the spreadsheet's FORMULA, MW and ISOMZ already refuse it: a * stands for any atom, so there is no one mass.
