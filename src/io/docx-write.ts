@@ -2862,16 +2862,34 @@ function styleXml(s: NamedStyle, ids: string[], builtIn: (name: string) => strin
   return `${head}<w:pPr>${pPr.join('')}</w:pPr><w:rPr>${rPr}</w:rPr></w:style>`;
 }
 
-/**
- * A drawing that is just a diagram (and nothing else) as Word shapes for a group: each shape with
- * its text, and the connectors, in the drawing's own points. Null for any other drawing.
- */
-export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
+/** A diagram's frame, when it is a diagram Word gets as a group of its shapes (diagramShapesXml). */
+function diagramFrame(c: Contents): Contents['shapes'][number] | null {
   if (c.atoms.length || c.captions.length) return null;
   const frame = c.shapes.find((s) => s.diagram && s.frame);
   if (!frame || c.shapes.filter((s) => s.diagram).length !== 1) return null;
   const members = new Set(frame.frame!.shapes), links = new Set(frame.frame!.arrows);
   if (c.shapes.some((s) => s !== frame && (!members.has(s.id) || s.kind !== 'geo')) || c.arrows.some((a) => !links.has(a.id))) return null;
+  return frame;
+}
+
+/**
+ * The names of the shapes diagramShapesXml writes for a diagram, in order (null for one it
+ * doesn't write as a group): what the reader knows its group by, whatever its alt text (#757).
+ */
+export function diagramShapeNames(c: Contents): string[] | null {
+  const frame = diagramFrame(c);
+  if (!frame) return null;
+  const shapes = shapeOrder(c.shapes.filter((x) => x !== frame)).map((s) => s.name ?? geoDef(s.geo).name);
+  return [...shapes, ...c.arrows.map((_, i) => `Connector ${shapes.length + i + 1}`)];
+}
+
+/**
+ * A drawing that is just a diagram (and nothing else) as Word shapes for a group: each shape with
+ * its text, and the connectors, in the drawing's own points. Null for any other drawing.
+ */
+export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
+  const frame = diagramFrame(c);
+  if (!frame) return null;
   const font = style.captionFont || 'Arial';
   const out: string[] = [];
   let k = 1;

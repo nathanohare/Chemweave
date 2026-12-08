@@ -58,7 +58,7 @@ import { parseDesign } from '../document/themes';
 import { linkFromTarget } from '../links';
 import { mathText, ommlToTex } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
-import { listIndent, ownStyleXml, tableText } from './docx-write';
+import { diagramShapeNames, listIndent, ownStyleXml, tableText } from './docx-write';
 import { readChart, rethemed, themeColorsOf } from './office-chart';
 import { applyColorMods, dmlFraction } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
@@ -3024,7 +3024,7 @@ class DocxReader {
     const ours = new RegExp(`^${DRAWING_NAME} (\\d+)$`).exec(name);
     const m = ours ? this.model?.drawings?.[Number(ours[1])] : undefined;
     const look = pic ? readLook(kid(pic, 'spPr')) : null;
-    const mineNow = !!m?.contents && this.isOurDrawing(m, pic, descr);
+    const mineNow = !!m?.contents && this.isOurDrawing(m, pic, descr, group);
     // one of ours by its name whose picture is no longer the one written: Word's picture
     if (m?.contents && !mineNow) this.warn('drawingChanged');
     if (m?.contents && mineNow) {
@@ -3144,19 +3144,29 @@ class DocxReader {
     return { ...(cropped ? { crop } : {}), ...(fx ? { fx } : {}), w: m.w, h: m.h };
   }
 
-  private isOurDrawing(m: DocxModel['drawings'][number], pic: Element | null, descr: string): boolean {
+  private isOurDrawing(m: DocxModel['drawings'][number], pic: Element | null, descr: string, group: Element | null = null): boolean {
     if (m.png === undefined && m.alt === undefined && m.svg === undefined) return true;
+    // a diagram written as a group of its shapes (Word reads that, not the picture): ours while the
+    // group holds the shapes written, by their names and in their order, whatever its alt text
+    // (the person's to change, #757); a shape added or taken out in Word leaves the alt text to tell
+    if (!pic && group && m.contents) {
+      const want = diagramShapeNames(m.contents);
+      const have = kids(group).filter((k) => k.localName === 'wsp').map((sp) => kid(sp, 'cNvPr')?.getAttribute('name') ?? '');
+      if (want && want.length && want.length === have.length && want.every((n, i) => n === have[i])) return true;
+    }
     const blip = kid(pic, 'blipFill', 'blip');
     const path = this.relTarget(rAttr(blip, 'embed'));
     const bytes = path ? this.pkg.bytes(path) : null;
     if (m.png !== undefined && bytes && bytesHash(bytes) === m.png) return true;
     // the SVG, which Word keeps as written: the picture is ours exactly while it is the same (the
-    // alt text is the person's to change, and stays with a picture changed by Change Picture)
+    // alt text is the person's to change, and stays with a picture changed by Change Picture).
+    // With no SVG (a file saved again by a program that leaves it out), the PNG's look tells, when
+    // the file kept it (#757); without it, the alt text Change Picture keeps can't
     if (m.svg !== undefined && pic) {
       const svg = Array.from(blip?.getElementsByTagNameNS('*', 'svgBlip') ?? [])[0];
       const svgPath = this.relTarget(rAttr(svg, 'embed'));
       const svgBytes = svgPath ? this.pkg.bytes(svgPath) : null;
-      return !!svgBytes && bytesHash(svgBytes) === m.svg;
+      if (svgBytes || !m.ahash) return !!svgBytes && bytesHash(svgBytes) === m.svg;
     }
     // a PNG alone, with other bytes: Word compressed it, or another picture was put in its place
     // (Change Picture keeps the name and alt text). Its look tells them apart: compressed, nearly
