@@ -123,6 +123,20 @@ describe('values of formulas this program can\'t work out (X17)', () => {
   });
 });
 
+describe('a dynamic array blocked in Excel', () => {
+  it('keeps the values typed in the way of a dynamic array Excel shows #SPILL! for', async () => {
+    // =SEQUENCE(3) (Microsoft's SEQUENCE function) with 99 typed in A2 in Excel: the formula
+    // shows #SPILL! and fills none of its block, so A2 and A3 hold what was typed there
+    const bytes = excelBook([['Data', '<sheetData><row r="1"><c r="A1" cm="1" t="e"><f t="array" ref="A1:A3">_xlfn.SEQUENCE(3)</f><v>#SPILL!</v></c></row>' +
+      '<row r="2"><c r="A2"><v>99</v></c></row><row r="3"><c r="A3"><v>3</v></c></row></sheetData>']]);
+    const { book } = await readXlsx(bytes);
+    book.recalc();
+    expect(book.sheet.cell(1, 0)?.input).toBe('99');
+    expect(book.sheet.cell(2, 0)?.input).toBe('3');
+    expect(book.sheet.value(0, 0)).toMatchObject({ code: '#SPILL!' });
+  });
+});
+
 describe('protection (X10)', () => {
   const XR = 'http://schemas.microsoft.com/office/spreadsheetml/2014/revision';
   const styles = '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
