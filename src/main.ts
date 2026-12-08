@@ -4537,18 +4537,19 @@ async function arrangeInGrid(): Promise<void> {
   const preview = (p: GridPick) => {
     const { units: us, offsets } = editor.gridPlan({ kind: 'grid', cols: p.cols, gap: p.colGap, rowGap: p.rowGap, colGap: p.colGap });
     // Empty slide placeholders (with no text) and the stand-ins for pictures in a ChemDraw file
-    // (`shapes.picture`) do not show in the preview drawing, so when any item is one of those,
-    // every planned bound is shown as a box instead.
-    if (us.some((u) =>
+    // (`shapes.picture`) do not show in the preview drawing: those items are shown as boxes where
+    // they will go, beneath the drawing of the others.
+    const odd = us.map((u) =>
       u.captions.some((id) => { const c = doc.captions.get(id); return !!c?.ph && isEmptyText(c); }) ||
-      u.shapes.some((id) => !!doc.shapes.get(id)?.picture)
-    )) return gridBoundsPreview(us, offsets);
+      u.shapes.some((id) => !!doc.shapes.get(id)?.picture));
     const sel: Selection = { atoms: new Set(us.flatMap((u) => u.atoms)), bonds: new Set(), captions: new Set(us.flatMap((u) => u.captions)), arrows: new Set(us.flatMap((u) => u.arrows)), shapes: new Set(us.flatMap((u) => u.shapes)) };
     sel.bonds = new Set([...doc.bonds.values()].filter((b) => sel.atoms.has(b.a1) && sel.atoms.has(b.a2)).map((b) => b.id));
     const d = extractDrawing(doc, sel);
     d.bulk(() => us.forEach((u, i) => moveUnit(d, u, offsets[i])));
     const pic = recordPicture(d, 6);
-    return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : gridBoundsPreview(us, offsets);
+    if (!odd.includes(true)) return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : gridBoundsPreview(us, offsets);
+    const boxed = us.filter((_, i) => odd[i]), moves = offsets.filter((_, i) => odd[i]);
+    return gridBoundsPreview(boxed, moves, pic ? { box: pic.box, svg: (box) => itemsToSvg(pic.items, box) } : undefined);
   };
   const got = await askGridLayout(n, start, preview);
   if (!got) return;
@@ -7135,16 +7136,23 @@ function pickedSection(d: Deck): number | null {
   return d.current?.section ?? null;
 }
 
-/** Rename a section; `adding` names one Add Section has just made (the window then says Add Section). */
-async function renameSection(id?: number, adding = false): Promise<void> {
+/**
+ * Rename a section; `added` is the step Add Section has just made (and the history's length before
+ * it): the window then says Add Section, Cancel takes the new section away again, and Add names it
+ * in the same undo step.
+ */
+async function renameSection(id?: number, added?: { step: object | undefined; length: number }): Promise<void> {
   const d = deckNow();
   if (!d || ws.active.mode !== 'slides') return;
   finishTyping();
   const sid = id ?? pickedSection(d);
   const sec = d.sections.find((x) => x.id === sid);
   if (!sec) { flash('This deck has no sections yet: use Add Section.'); return; }
-  const got = await ask(adding ? 'Add Section' : 'Rename Section', [{ name: 'name', label: 'Section name', value: sec.name }], { ok: adding ? 'Add' : 'Rename' });
-  if (got && deckNow() === d) d.renameSection(sec.id, got.name);
+  const got = await ask(added ? 'Add Section' : 'Rename Section', [{ name: 'name', label: 'Section name', value: sec.name }], { ok: added ? 'Add' : 'Rename' });
+  if (deckNow() !== d) return;
+  if (!got) { if (added) d.dropStep(added.step); return; }
+  d.renameSection(sec.id, got.name);
+  if (added) d.joinSince(added.length, 'Add Section');
 }
 
 /** The section commands, by name. */
@@ -7154,8 +7162,9 @@ function sectionCommand(cmd: string): void {
   finishTyping();
   if (cmd === 'add-section') {
     const first = (sorterOn ? sorterList : slideList).pickedList()[0] ?? d.index;
+    const length = d.historyLength;
     const id = d.addSection(first);
-    void renameSection(id, true);
+    void renameSection(id, { step: d.topStep, length });
     return;
   }
   if (cmd === 'collapse-sections' || cmd === 'expand-sections') { d.foldAll(cmd === 'collapse-sections'); return; }

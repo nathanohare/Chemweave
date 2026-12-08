@@ -154,7 +154,7 @@ export class SheetPivots {
       loc.disabled = where.get() !== 'here';
       // Cells picked next go to the Location box when it is turned on, and back to the source when it
       // is off; the focus stays on the option, so the arrow keys still move between them.
-      if (!loc.disabled) w.pickInto(loc);
+      w.pickInto(loc.disabled ? src : loc);
     });
     w.actions('Create', async () => {
       const home = this.wb.sheetNamed(w.home ?? '') ?? s;

@@ -173,18 +173,21 @@ export async function editNotesMaster(m: Master): Promise<Master | null> {
   const s: NotesPageSetup = m.notesPage ?? {};
   const hf = m.notesHF ?? defaultNotesHF();
   const bodyFont = m.bodyFont || 'Arial';
+  const shownFont = s.font || bodyFont;
+  // a font typed in is kept, even the body font's own name; left as shown, the notes follow the body font
+  let fontEdited = false;
   const v = await ask('Notes Master', [
     { name: 'way', label: 'Page', value: s.landscape ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait (7.5 × 10 in)' }, { value: 'landscape', label: 'Landscape (10 × 7.5 in)' }] },
     { name: 'slide', label: 'Slide picture', value: String(Math.round((s.slide ?? 0.42) * 100)), type: 'number', unit: '% of the page', help: 'How far down the page the slide\'s picture reaches; the notes fill the rest.' },
-    { name: 'font', label: 'Notes font', value: s.font || bodyFont, help: 'Leave blank to use the slides’ body font.' },
+    { name: 'font', label: 'Notes font', value: shownFont, help: 'Leave blank to use the slides’ body font.' },
     { name: 'size', label: 'Notes size', value: String(s.size ?? 12), type: 'number', unit: 'pt' },
     ...hfFields(hf),
-  ], { ok: 'Apply', note: 'Notes pages show this way in View ▸ Notes Page and when printed (File ▸ Print ▸ Notes Pages). The header and footer are shared with handouts. Saved as PowerPoint\'s own notes master.' });
+  ], { ok: 'Apply', note: 'Notes pages show this way in View ▸ Notes Page and when printed (File ▸ Print ▸ Notes Pages). The header and footer are shared with handouts. Saved as PowerPoint\'s own notes master.', onInput: (vals) => { if (vals.font !== shownFont) fontEdited = true; } });
   if (!v) return null;
   const slide = Math.max(20, Math.min(75, Number(v.slide) || 42)) / 100;
   const size = Math.max(6, Math.min(48, Number(v.size) || 12));
   const font = v.font.trim();
-  const notesPage: NotesPageSetup = { ...(v.way === 'landscape' ? { landscape: true } : {}), ...(Math.abs(slide - 0.42) > 0.001 ? { slide } : {}), ...(font && (s.font || font !== bodyFont) ? { font } : {}), ...(size !== 12 ? { size } : {}) };
+  const notesPage: NotesPageSetup = { ...(v.way === 'landscape' ? { landscape: true } : {}), ...(Math.abs(slide - 0.42) > 0.001 ? { slide } : {}), ...(font && (s.font || fontEdited || font !== bodyFont) ? { font } : {}), ...(size !== 12 ? { size } : {}) };
   return { ...m, notesPage: Object.keys(notesPage).length ? notesPage : undefined, notesHF: hfOf(v, hf) };
 }
 

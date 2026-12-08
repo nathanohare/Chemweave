@@ -2574,6 +2574,8 @@ dialog.ligand-library { width: min(96vw, 1080px); max-width: min(96vw, 1080px); 
 .refs-hint:empty { display: none; }
 .refs-edit select { font: inherit; }
 dialog.slide-refs-dialog, dialog.insert-refs-dialog { width: min(94vw, 640px); }
+dialog.slide-refs-dialog button:disabled { opacity: 0.5; cursor: default; }
+dialog.slide-refs-dialog button:disabled:hover { filter: none; }
 .slide-refs-list { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; margin: 6px 0 8px; }
 .slide-refs-manage { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0 8px; }
 .slide-refs-row { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; font-size: 12px; }
@@ -2989,6 +2991,8 @@ dialog.toolbox-dialog { width: min(96vw, 900px); }
 .table-gallery canvas { display: block; }
 .table-gallery .tg-none { margin-top: 6px; }
 dialog.cf-manage { width: min(92vw, 640px); }
+dialog.cf-manage button:disabled { opacity: 0.5; cursor: default; }
+dialog.cf-manage button:disabled:hover { filter: none; }
 .cf-list { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-control); padding: 3px; }
 .cf-row { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; text-align: left; padding: 4px 6px; border: 1px solid transparent; background: transparent; }
 .cf-row.picked { border-color: var(--accent); background: var(--accent-soft); }

@@ -10,24 +10,42 @@ export interface GridPick {
 }
 
 /**
- * Show the planned bounds when the drawing cannot represent every item, such as empty slide
- * placeholders. The bounds and offsets come from the same plan used to arrange the items.
+ * Show the planned bounds of items the drawing cannot show, such as empty slide placeholders, as
+ * gray boxes. The bounds and offsets come from the same plan used to arrange the items. `under` is
+ * the picture of the items that can be drawn, as `svg(viewBox)` covering at least `box`: the boxes
+ * go beneath it, in one view big enough for both. Only numbers go into the markup: a value that is
+ * not a finite number (from a damaged or hostile file) drops its box.
  */
 export function gridBoundsPreview(
   units: { box: { x1: number; y1: number; x2: number; y2: number } }[],
   offsets: { x: number; y: number }[],
+  under?: { box: { x1: number; y1: number; x2: number; y2: number }; svg: (box: { x1: number; y1: number; x2: number; y2: number }) => string },
 ): string {
-  if (!units.length) return '';
-  const boxes = units.map((u, i) => ({
-    x: u.box.x1 + offsets[i].x, y: u.box.y1 + offsets[i].y,
-    w: Math.max(1, u.box.x2 - u.box.x1), h: Math.max(1, u.box.y2 - u.box.y1),
-  }));
-  const x1 = Math.min(...boxes.map((b) => b.x)), y1 = Math.min(...boxes.map((b) => b.y));
-  const x2 = Math.max(...boxes.map((b) => b.x + b.w)), y2 = Math.max(...boxes.map((b) => b.y + b.h));
+  const boxes: { x: number; y: number; w: number; h: number }[] = [];
+  units.forEach((u, i) => {
+    const bx1 = Number(u.box?.x1), by1 = Number(u.box?.y1), bx2 = Number(u.box?.x2), by2 = Number(u.box?.y2);
+    const dx = Number(offsets[i]?.x ?? 0), dy = Number(offsets[i]?.y ?? 0);
+    const b = { x: bx1 + dx, y: by1 + dy, w: Math.max(1, bx2 - bx1), h: Math.max(1, by2 - by1) };
+    if ([b.x, b.y, b.w, b.h].every(Number.isFinite)) boxes.push(b);
+  });
+  if (!boxes.length && !under) return '';
+  // (a loop, not Math.min(...all): spreading a very large selection overflows the call stack)
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const b of boxes) {
+    x1 = Math.min(x1, b.x - 6); y1 = Math.min(y1, b.y - 6);
+    x2 = Math.max(x2, b.x + b.w + 6); y2 = Math.max(y2, b.y + b.h + 6);
+  }
   // (vector-effect is not inherited, so each box has its own; the preview pane is always white,
   // in a dark theme too, so the boxes are filled light gray to stand out from it)
   const rects = boxes.map((b) => `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" vector-effect="non-scaling-stroke"/>`).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x1 - 6} ${y1 - 6} ${x2 - x1 + 12} ${y2 - y1 + 12}"><g fill="#e3e7ed" stroke="#596579" stroke-width="1">${rects}</g></svg>`;
+  const group = rects ? `<g fill="#e3e7ed" stroke="#596579" stroke-width="1">${rects}</g>` : '';
+  if (under) {
+    const view = { x1: Math.min(x1, under.box.x1), y1: Math.min(y1, under.box.y1), x2: Math.max(x2, under.box.x2), y2: Math.max(y2, under.box.y2) };
+    const svg = under.svg(view);
+    const open = svg.indexOf('>', svg.indexOf('<svg'));
+    return open < 0 ? svg : svg.slice(0, open + 1) + group + svg.slice(open + 1);
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x1} ${y1} ${x2 - x1} ${y2 - y1}">${group}</svg>`;
 }
 
 /**

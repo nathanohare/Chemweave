@@ -51,6 +51,18 @@ describe('slide dialog controls', () => {
     font.value = 'Example Font';
     dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     expect((await second)!.notesPage?.font).toBe('Example Font');
+
+    // the body font's own name typed in is kept as the notes' font (it no longer follows the body font)
+    const third = editNotesMaster(master);
+    dialog = document.querySelector('dialog')!;
+    font = dialog.querySelector<HTMLInputElement>('[data-field="font"] input')!;
+    const body = master.bodyFont || 'Arial';
+    for (const typed of ['', body.slice(0, 2), body]) {
+      font.value = typed;
+      font.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect((await third)!.notesPage?.font).toBe(body);
   });
 
   it('replaces the empty state with the reference list after managing references, and turns Apply on only with references', async () => {

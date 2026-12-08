@@ -383,6 +383,32 @@ describe('F1014: the Constraint box follows the Relation of the constraint picke
   });
 });
 
+describe('Solver: cells picked while the Constraint box is greyed go nowhere', () => {
+  it('leaves Set Objective and the other boxes as they were', () => {
+    const { ui } = setup(['Sheet1'], 3);
+    ui.solverWindow();
+    const d = open();
+    const [objective, vars, lhs, rhs] = refBoxes(d);
+    objective.value = '$B$1'; vars.value = '$A$1';
+    const rel = [...d.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'int'))!;
+    const list = d.querySelector<HTMLSelectElement>('select.tool-list')!;
+    lhs.value = '$A$1'; rel.value = 'int'; rel.dispatchEvent(new Event('change'));
+    button(d, 'Add').click();
+    // the Constraint box had the focus last; picking the int constraint in the list greys it
+    rel.value = '<='; rel.dispatchEvent(new Event('change'));
+    rhs.focus();
+    expect(document.activeElement).toBe(rhs);
+    list.selectedIndex = 0; list.dispatchEvent(new Event('change'));
+    expect(rhs.disabled).toBe(true);
+    ToolWindow.open!.picked({ r1: 2, c1: 2, r2: 2, c2: 2 }, null);
+    expect(objective.value).toBe('$B$1');
+    expect(vars.value).toBe('$A$1');
+    expect(lhs.value).toBe('$A$1');
+    expect(rhs.value).toBe('');
+    ToolWindow.open!.close();
+  });
+});
+
 describe('F1015: an option of 0 stays 0', () => {
   it('Integer Optimality of 0% is saved as 0, not 1%, and a Constraint Precision of 0 is refused', async () => {
     const { wb, ui } = setup(['Sheet1'], 0);

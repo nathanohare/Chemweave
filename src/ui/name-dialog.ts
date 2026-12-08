@@ -31,7 +31,7 @@ export class NameDialog {
     input.spellcheck = false;
     input.autocomplete = 'off';
     input.setAttribute('autocapitalize', 'off');
-    input.setAttribute('aria-label', 'Chemical name, SMILES, or CAS Registry Number');
+    input.setAttribute('aria-label', 'Chemical name, SMILES, or CAS RN');
     input.value = initial ?? this.last;
     const status = document.createElement('p');
     status.className = 'name-status';
@@ -47,7 +47,7 @@ export class NameDialog {
     ok.textContent = 'Insert';
     buttons.append(cancel, ok);
     foldIntoInfo(note, h);
-    if (!input.placeholder) input.placeholder = 'Name, SMILES, or CAS Registry Number';
+    if (!input.placeholder) input.placeholder = 'Name, SMILES, or CAS RN';
     form.append(h, note, input, status, buttons);
     d.append(form);
 

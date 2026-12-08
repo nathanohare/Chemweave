@@ -239,6 +239,37 @@ describe('the Arrange in a Grid window', () => {
     expect(row[0].closest('g')!.getAttribute('fill')).not.toMatch(/^#fff(fff)?$|^white$/i);
   });
 
+  it('puts only numbers in the preview: a box with a value that is not a number (a damaged file) is left out', () => {
+    const bad = { x1: '0"/><script>alert(1)</script><rect x="0', y1: 0, x2: 20, y2: 20 } as unknown as Rect;
+    const host = document.createElement('div');
+    host.innerHTML = gridBoundsPreview([{ box: bad }, { box: box(50, 0) }], [{ x: 0, y: 0 }, { x: 0, y: 0 }]);
+    expect(host.querySelector('script')).toBeNull();
+    expect([...host.querySelectorAll('rect')].map((r) => r.getAttribute('x'))).toEqual(['50']);
+    expect(host.querySelector('svg')!.getAttribute('viewBox')).toBe('44 -6 32 32');
+    // nothing usable at all: no preview, and no error
+    expect(gridBoundsPreview([{ box: bad }], [{ x: Number.NaN, y: 0 }])).toBe('');
+  });
+
+  it('copes with a very large selection (no spread into Math.min)', () => {
+    const many = Array.from({ length: 200_000 }, (_, i) => ({ box: box(i, 0, 1, 1) }));
+    const offs = many.map(() => ({ x: 0, y: 0 }));
+    const svg = gridBoundsPreview(many, offs);
+    expect(svg).toContain('viewBox="-6 -6 200012 13"');
+  });
+
+  it('puts the boxes for undrawable items beneath the drawing of the others, in one view big enough for both', () => {
+    let asked: Rect | null = null;
+    const under = { box: { x1: 94, y1: 94, x2: 126, y2: 126 }, svg: (b: Rect) => { asked = b; return '<svg viewBox="x"><path d="M0 0"/></svg>'; } };
+    const host = document.createElement('div');
+    host.innerHTML = gridBoundsPreview([{ box: box(0, 0) }], [{ x: 0, y: 0 }], under);
+    expect(asked).toEqual({ x1: -6, y1: -6, x2: 126, y2: 126 });
+    const svg = host.querySelector('svg')!;
+    expect(svg.querySelectorAll('rect')).toHaveLength(1);
+    // the gray boxes come first, so the drawing is painted over them
+    expect(svg.firstElementChild!.tagName.toLowerCase()).toBe('g');
+    expect(svg.lastElementChild!.tagName.toLowerCase()).toBe('path');
+  });
+
   it('says how many are picked, keeps rows and columns in step, and redraws the preview as numbers change', async () => {
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };

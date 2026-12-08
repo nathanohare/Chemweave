@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defaultView } from '../src/deck/guides';
 import { defaultMaster, WIDE } from '../src/deck/deck';
 import { gridAndGuides } from '../src/ui/slide-guides';
@@ -74,5 +76,14 @@ describe('slide dialog dependencies', () => {
     d.querySelector('form')!.requestSubmit();
     const master = await result;
     expect(master!.notesHF).toMatchObject({ date: false, dateFormat: 'datetime4' });
+  });
+});
+
+describe('buttons turned off look off', () => {
+  it('in References on Slide and Manage Rules, as in Reuse Slides and Set Up Show', () => {
+    const css = readFileSync(join(__dirname, '..', 'src', 'app.css'), 'utf8');
+    for (const d of ['dialog.slide-refs-dialog', 'dialog.cf-manage']) {
+      expect(css).toContain(`${d} button:disabled { opacity: 0.5; cursor: default; }`);
+    }
   });
 });
