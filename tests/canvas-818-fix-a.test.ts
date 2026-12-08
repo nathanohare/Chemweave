@@ -235,7 +235,8 @@ describe('window and pane drags (batch #818 review)', () => {
 
   it('a press counts for a drag with the main button only, and not as Control-click on a Mac', async () => {
     // (loaded here, not at the top: on code without it, only this test fails)
-    const { dragPress } = await import('../src/ui/drag-press');
+    const at = '../src/ui/drag-press';
+    const { dragPress } = await import(/* @vite-ignore */ at) as typeof import('../src/ui/drag-press');
     expect(dragPress(new MouseEvent('pointerdown', { button: 0 }), false)).toBe(true);
     expect(dragPress(new MouseEvent('pointerdown', { button: 2 }), false)).toBe(false);
     expect(dragPress(new MouseEvent('pointerdown', { button: 1 }), false)).toBe(false);
