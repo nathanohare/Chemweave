@@ -6,7 +6,7 @@
 import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto } from './templates';
 import { ligandByAbbr } from './ligands';
@@ -208,7 +208,7 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
   return put(base);
 }
 
-interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number }[]; bonds: [number, number, number][] }
+interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number; val?: number }[]; bonds: [number, number, number][] }
 
 function readMolblock(mb: string): RawMol {
   const lines = mb.split(/\r?\n/);
@@ -218,7 +218,9 @@ function readMolblock(mb: string): RawMol {
   for (const l of table.atoms) {
     const sym = l.slice(31, 34).trim();
     // (D and T, which some molfiles write for deuterium and tritium, are hydrogen with a mass)
-    atoms.push({ x: parseFloat(l.slice(0, 10)), y: -parseFloat(l.slice(10, 20)), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: 0, ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : {}) });
+    // vvv, the valence the engine states (its hydrogens included; 15 is none): BIOVIA CTfile Formats
+    const vvv = parseInt(l.slice(48, 51), 10);
+    atoms.push({ x: parseFloat(l.slice(0, 10)), y: -parseFloat(l.slice(10, 20)), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: 0, ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : {}), ...(vvv > 0 && vvv < 15 ? { val: vvv } : {}) });
   }
   const bonds: RawMol['bonds'] = [];
   for (const l of table.bonds) {
@@ -324,6 +326,25 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     if (i === dummy || j === dummy || ids[i] < 0 || ids[j] < 0) continue;
     doc.addBond(ids[i], ids[j], o === 4 ? 1.5 : o, 'solid', extra);
   }
+  // An element with no rule for its hydrogens here (Al of LiAlH4's AlH4−) gets the ones the engine
+  // states (its valence less its bonds) drawn as atoms, so none are lost
+  const hIds: number[] = [];
+  raw.atoms.forEach((p, i) => {
+    const z = elementNumber(p.sym);
+    if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
+    const bonded = raw.bonds.filter(([u, v]) => u === i || v === i);
+    const used = bonded.reduce((t, [, , o]) => t + (o === 4 ? 1.5 : o), 0) + (i === f && old ? old.order : 0);
+    const h = Math.round(p.val - used);
+    if (h <= 0 || h > 8) return;
+    const at = doc.atoms.get(ids[i])!;
+    const dirs = doc.neighbors(at.id).map((n) => angleOf({ x: n.x - at.x, y: n.y - at.y }));
+    if (i === f && nb) dirs.push(angleOf({ x: nb.x - at.x, y: nb.y - at.y }));
+    for (const ang of freeAngles(dirs, h)) {
+      const hAtom = doc.addAtom(at.x + L * Math.cos(ang), at.y + L * Math.sin(ang), 1, { ...extra, ...(a.color ? { color: a.color } : {}) });
+      doc.addBond(at.id, hAtom.id, 1, 'solid', extra);
+      hIds.push(hAtom.id);
+    }
+  });
   if (old && nb) {
     // the bond the label hung from now goes to its first atom, drawn as it was
     const { id: _id, a1, a2, ...rest } = old;
@@ -333,7 +354,22 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   } else {
     doc.removeAtom(a.id);
   }
-  return ids.filter((id) => id >= 0);
+  return [...ids.filter((id) => id >= 0), ...hIds];
+}
+
+/** `n` directions (radians) spread round an atom away from the bonds it has (`taken`, radians). */
+function freeAngles(taken: number[], n: number): number[] {
+  const total = n + taken.length;
+  const base = taken.length ? taken[0] : 0;
+  const slots = Array.from({ length: total }, (_, k) => base + (2 * Math.PI * k) / total);
+  const off = (u: number, v: number) => { const d = Math.abs(((u - v) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI); return d; };
+  // each bond takes the slot nearest it; the hydrogens the rest
+  for (const t of taken) {
+    let best = 0;
+    slots.forEach((sl, k) => { if (off(sl, t) < off(slots[best], t)) best = k; });
+    slots.splice(best, 1);
+  }
+  return slots.slice(0, n);
 }
 
 /** Usual number of bonds for the head atom of a label with more than one bond (PPh2 in a chelate). */

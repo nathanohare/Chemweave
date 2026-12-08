@@ -169,7 +169,7 @@ const keyOf = (n: Node | undefined, rule: 1 | 2) => (n ? (rule === 1 ? n.z : n.m
  * What one ranking keeps while it works: each atom's branches put in order, comparisons already
  * made, and how many atoms it has looked at (past `MAX_WORK` the groups count as the same).
  */
-interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number; depth: number }
+interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number; depth: number; cut: number }
 /** Atoms one ranking looks at, at most, and how many comparisons may wait on each other. */
 const MAX_WORK = 20000, MAX_DEPTH = 12;
 /** A node's place in the digraph (the path to it); a duplicate atom or hydrogen has no branches of its own, so needs none. */
@@ -187,12 +187,15 @@ function orderedChildren(m: Mol, n: Node, rule: 1 | 2, r: Ranking): Node[] {
   if (kept) return kept;
   const ch = children(m, n);
   r.work += ch.length;
+  // (an order worked out with a comparison cut short, at the depth or work limit, isn't kept: asked
+  // again nearer the top, it is worked out in full, so ties don't depend on the order of the bonds)
+  const cutBefore = r.cut;
   // past the budget (a large polycycle) the branches keep their atomic-number order only
-  const deeper = (p: Node, q: Node) => (r.work > MAX_WORK || r.depth >= MAX_DEPTH ? 0
+  const deeper = (p: Node, q: Node) => (r.work > MAX_WORK || r.depth >= MAX_DEPTH ? (r.cut++, 0)
     : compareBranch(m, q, p, 1, r) || (rule === 2 ? compareBranch(m, q, p, 2, r) : 0));
   // rule 1 first, all the way down (P-92.1.4); mass number only once rule 1 is exhausted (P-92.3)
   ch.sort((p, q) => q.z - p.z || deeper(p, q));
-  if (at) r.ordered.set(key, ch);
+  if (at && r.cut === cutBefore) r.ordered.set(key, ch);
   return ch;
 }
 
@@ -208,7 +211,8 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
   const memo = `${rule}|${pa}|${pb}`;
   const kept = r.compared.get(memo);
   if (kept !== undefined) return kept;
-  if (r.work > MAX_WORK || r.depth >= MAX_DEPTH) return 0;
+  if (r.work > MAX_WORK || r.depth >= MAX_DEPTH) { r.cut++; return 0; }
+  const cutBefore = r.cut;
   r.depth++;
   let la = [a], lb = [b], out = 0;
   for (let sphere = 0; sphere < 60 && !out; sphere++) {
@@ -220,11 +224,14 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
     la = ca.flat();
     lb = cb.flat();
     if (!la.length && !lb.length) break;
-    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE || r.work > MAX_WORK) break;
+    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE || r.work > MAX_WORK) { if (!out) r.cut++; break; }
   }
   r.depth--;
-  r.compared.set(memo, out);
-  r.compared.set(`${rule}|${pb}|${pa}`, -out);
+  // (kept only when nothing below it was cut short: see orderedChildren)
+  if (r.cut === cutBefore) {
+    r.compared.set(memo, out);
+    r.compared.set(`${rule}|${pb}|${pa}`, -out);
+  }
   return out;
 }
 
@@ -237,7 +244,7 @@ export function rankPair(m: Mol, root: number, s1: number, s2: number): number {
     ? { z: 1, mass: H_MASS, atom: -1, from: root, path: [root], dup: true }
     : { z: m.atoms[s].z, mass: massOf(m.atoms[s].z, m.atoms[s].iso), atom: s, from: root, path: [root, s], dup: false });
   // a double bond from the root to the group: its duplicate sits on the root, not in the group
-  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0, depth: 0 };
+  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0, depth: 0, cut: 0 };
   return compareBranch(m, node(s1), node(s2), 1, r) || compareBranch(m, node(s1), node(s2), 2, r);
 }
 

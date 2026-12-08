@@ -267,6 +267,12 @@ export function captionMore(c: Caption, fileWidth: number | undefined, at: strin
   if (c.cols !== undefined && num(c.cols)) v.cols = c.cols;
   if (c.colGap !== undefined && num(c.colGap)) v.colGap = c.colGap;
   if (c.fit) v.fit = c.fit;
+  // (its name and hidden, from the Selection Pane, the AutoFit box height and the text direction:
+  // ChemDraw's text has no place for them either, as shapeMore keeps a shape's)
+  if (c.name !== undefined) v.name = c.name;
+  if (c.hidden) v.hidden = true;
+  if (c.boxH !== undefined && num(c.boxH)) v.boxH = c.boxH;
+  if (c.dir) v.dir = c.dir;
   return Object.keys(v).length ? v : null;
 }
 
@@ -284,6 +290,10 @@ export function captionMoreIn(c: Caption, v: Record<string, unknown>, at: string
   if (num(v.cols) && v.cols >= 1) c.cols = Math.round(v.cols);
   if (num(v.colGap) && v.colGap >= 0) c.colGap = v.colGap;
   if (v.fit === 'shrink' || v.fit === 'fixed') c.fit = v.fit;
+  if (typeof v.name === 'string') c.name = v.name;
+  if (v.hidden === true) c.hidden = true;
+  if (num(v.boxH) && v.boxH > 0) c.boxH = v.boxH;
+  if (v.dir === 'vert' || v.dir === 'vert270') c.dir = v.dir;
 }
 
 /**

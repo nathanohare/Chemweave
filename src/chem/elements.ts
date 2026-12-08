@@ -175,8 +175,9 @@ export function isMetalLabel(label: string): boolean {
   const m = /^\[?(?:\(?L\)?[n\d]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/.exec(t);
   const sym = m?.[1];
   if (!sym) return false;
-  // a generic metal M, MLn, [M]; not the M of a group written on (MOMO, MEM)
-  if (sym === 'M') return !/^[A-KM-Z]/.test(t.slice(m!.index + m![0].length));
+  // a generic metal M, MLn, [M], with its ligands (MCl2, MX2, MH, MO, MCp2); not the M of a group
+  // that starts with one (MOM and MEM, caught above, MPM, MTM, MMTr, MTPA, MDP)
+  if (sym === 'M') return !/^M(?:PM|TM|MTr|TPA|DP)/.test(t.slice(m!.index + m![0].length - 1));
   return leadingMetal(t) !== null;
 }
 

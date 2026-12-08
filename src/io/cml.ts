@@ -316,7 +316,11 @@ function cmlElementType(a: Atom): string {
  */
 function chemSig(atoms: SigAtom[], bonds: { a: string; b: string; order: string; stereo: string }[]): string {
   const at = new Map(atoms.map((a) => [a.key, a]));
-  const own = (a: SigAtom) => `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}`;
+  // Each atom's place in the whole structure, not only its neighbors: its type refined round by
+  // round with its neighbors' (Weisfeiler–Lehman, as Morgan's algorithm does), so ortho- and
+  // para-xylene, or a methyl and an ethyl swapped at a stereocenter, are told apart.
+  const refined = refinedTypes(atoms, bonds);
+  const own = (a: SigAtom) => refined.get(a.key)!;
   const near = new Map<string, string[]>(atoms.map((a) => [a.key, []]));
   const ring = new Map<string, { to: SigAtom; mark: string }[]>(atoms.map((a) => [a.key, []]));
   for (const b of bonds) {
@@ -357,6 +361,46 @@ function chemSig(atoms: SigAtom[], bonds: { a: string; b: string; order: string;
   return atoms.map((a) => `${own(a)}[${near.get(a.key)!.sort().join(',')}]`).sort().join(';') + '|' + geo.sort().join(';');
 }
 interface SigAtom { key: string; type: string; charge: number; iso: number; x: number; y: number }
+
+/** A short hash of a text (two FNV-1a 32-bit hashes), standing for it in the next round. */
+function shortHash(t: string): string {
+  let h1 = 0x811c9dc5, h2 = 0x01000193 ^ t.length;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995);
+  }
+  return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+}
+
+/**
+ * Each atom's type (element, charge, isotope) refined with its neighbors' and the bonds to them
+ * until the atoms fall into no more classes (at most one round per atom, fewer in a very big
+ * molecule): two atoms get the same type only when everything round them is alike.
+ */
+function refinedTypes(atoms: SigAtom[], bonds: { a: string; b: string; order: string; stereo: string }[]): Map<string, string> {
+  let type = new Map(atoms.map((a) => [a.key, `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}`]));
+  const near = new Map<string, { to: string; mark: string }[]>(atoms.map((a) => [a.key, []]));
+  for (const b of bonds) {
+    if (!type.has(b.a) || !type.has(b.b)) continue;
+    near.get(b.a)!.push({ to: b.b, mark: `${b.order}${b.stereo}>` });
+    near.get(b.b)!.push({ to: b.a, mark: `${b.order}${b.stereo}<` });
+  }
+  const classes = (m: Map<string, string>) => new Set(m.values()).size;
+  let count = classes(type);
+  // (a small molecule is refined all the way; a big one, a polymer chain of thousands of atoms, as far
+  // as a fixed budget of work allows, never fewer than 12 rounds: twelve bonds out from every atom)
+  const rounds = Math.min(atoms.length, Math.max(12, Math.floor(200_000 / Math.max(1, atoms.length))));
+  for (let round = 0; round < rounds; round++) {
+    const next = new Map<string, string>();
+    for (const [k, t] of type) next.set(k, shortHash(`${t}[${near.get(k)!.map((n) => n.mark + type.get(n.to)).sort().join(',')}]`));
+    const c = classes(next);
+    type = next;
+    if (c === count) break;
+    count = c;
+  }
+  return type;
+}
 
 /** A copy of a CML element in document `d`: CML elements with the cml prefix, others in their own namespace. */
 function copyEl(el: Element, d: Document): Element {
@@ -457,9 +501,10 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
       return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(b.a1)} ${atomId.get(b.a2)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
-    const sig = chemSig(atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0, x: a.x, y: a.y })),
-      bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '' })));
-    const own = names.get(sig)?.shift() ?? [];
+    // (worked out only when the earlier CML kept names to give back)
+    const sig = names.size ? chemSig(atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0, x: a.x, y: a.y })),
+      bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '' }))) : '';
+    const own = (sig && names.get(sig)?.shift()) || [];
     out.push(`<cml:molecule id="m${m}">${own.join('')}<cml:atomArray>${atomXml.join('')}</cml:atomArray>${bondXml.length ? `<cml:bondArray>${bondXml.join('')}</cml:bondArray>` : ''}</cml:molecule>`);
   }
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;

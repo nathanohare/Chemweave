@@ -49,6 +49,9 @@ interface Row {
   gen: number;
   /** A SMILES was typed for it: the background reading leaves it alone. */
   typed?: boolean;
+  /** The check of a typed correction still running (Place waits for it), and the text it checks. */
+  pending?: Promise<void>;
+  typedText?: string;
 }
 
 export function pixelsCanvas(p: Pixels): HTMLCanvasElement {
@@ -104,7 +107,7 @@ export function openReview(o: ReviewOptions): void {
     const tick = el('input', { type: 'checkbox', title: 'Place this structure' });
     tick.disabled = true;
     const out = el('div', { className: 'import-result', textContent: 'Waiting…' });
-    const smiles = el('input', { type: 'text', className: 'import-smiles', placeholder: 'SMILES', spellcheck: false, title: 'Type a correction as SMILES and press Enter' });
+    const smiles = el('input', { type: 'text', className: 'import-smiles', placeholder: 'SMILES', spellcheck: false, title: 'Type a correction as SMILES' });
     smiles.setAttribute('aria-label', 'SMILES');
     const notes = el('div', { className: 'import-notes' });
     const row: Row = { found, el: el('div', { className: 'import-row' }), tick, out, smiles, notes, gen: 0 };
@@ -119,12 +122,27 @@ export function openReview(o: ReviewOptions): void {
     smiles.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       e.preventDefault();
-      const t = smiles.value.trim();
-      if (t && t !== row.checked?.smiles) { row.typed = true; void show(row, o.typed(t), true, ++row.gen); }
+      commit(row);
     });
+    // (a correction typed and left, without Enter, counts too: on leaving the box, and before Place)
+    smiles.addEventListener('change', () => commit(row));
     list.append(row.el);
     return row;
   });
+
+  /** Check a SMILES typed in a row's box, if it is new. */
+  function commit(row: Row): void {
+    const t = row.smiles.value.trim();
+    if (!t || t === row.checked?.smiles || t === row.typedText) return;
+    row.typed = true;
+    row.typedText = t;
+    const gen = ++row.gen;
+    const p = show(row, o.typed(t), true, gen).catch((e) => {
+      if (!closed && row.gen === gen) { row.out.textContent = 'Not read'; row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e)); }
+    });
+    row.pending = p;
+    void p.finally(() => { if (row.pending === p) row.pending = undefined; });
+  }
 
   /** The ticked pictures the person can see (a hidden one isn't placed). */
   const ticked = () => rows.filter((r) => r.tick.checked && !r.el.hidden);
@@ -175,7 +193,15 @@ export function openReview(o: ReviewOptions): void {
     }
   }
 
-  place.addEventListener('click', () => {
+  place.addEventListener('click', async () => {
+    // corrections still being typed or checked are placed as typed, not the reading before them
+    for (const r of rows) commit(r);
+    const waiting = rows.map((r) => r.pending).filter((p): p is Promise<void> => !!p);
+    if (waiting.length) {
+      place.disabled = true;
+      await Promise.all(waiting);
+      if (closed) return;
+    }
     const chosen = ticked().filter((r) => r.result && r.checked).map((r) => ({ result: r.result!, checked: r.checked! }));
     close();
     if (chosen.length) o.place(chosen);
