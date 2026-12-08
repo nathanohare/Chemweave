@@ -123,7 +123,7 @@ export class SiXrayPage {
     const capBox = el('div');
     fig.append(capBox);
 
-    const [{ xrayBlock, xrayDrawing, xrayAutoCaption, xrayCompound, xrayTableCaption, xrayTableRows }, { crystalSvg }, { crystalTable }, { readCif }] = await Promise.all([import('../si/xray'), import('../design/xray'), import('../chem/crystal'), import('../chem/cif')]);
+    const [{ xrayBlock, xrayDrawing, xrayAutoCaption, xrayCompound, xrayTableCaption, xrayTableRows }, { crystalSvg, crystalPartialNote }, { crystalTable }, { readCif }] = await Promise.all([import('../si/xray'), import('../design/xray'), import('../chem/crystal'), import('../chem/cif')]);
     const cif = await p.folder.readText(`${this.s.folder}/${file}`);
     if (cif === null) { pic.replaceWith(el('p', 'muted si-note', `${file} is no longer in the project.`)); return; }
     const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
@@ -143,6 +143,9 @@ export class SiXrayPage {
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(crystalSvg(got.spec, got.w, got.h));
     img.style.width = `${got.w * (96 / 72)}px`;
     pic.append(img);
+    // (a structure cut short says so under it, as the Crystal Structure window does)
+    const cut = crystalPartialNote(got.spec);
+    if (cut) pic.append(el('p', 'muted si-note', cut));
 
     // the figure caption: automatic, or typed
     const ref = xrayCompound(this.data, (id) => p.compounds.some((c) => c.id === id));

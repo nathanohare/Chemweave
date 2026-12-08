@@ -5,8 +5,8 @@
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
 import { readCif, type CifBlock } from '../chem/cif';
-import { CrystalError, crystalTable, grow, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
-import { atomPoints, axisRotation, bestRotation, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
+import { CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
+import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
@@ -36,6 +36,7 @@ export function crystalFromBlock(block: CifBlock): CrystalSpec {
     table: crystalTable(block).map(([, label, value]) => [label, value]),
     axes: s.orth.map((row) => row.map(r)) as M3,
     ...(g.complete ? {} : { partial: true }),
+    ...(s.atoms.length > MAX_ATOMS ? { unitAtoms: s.atoms.length } : {}),
   };
 }
 
@@ -391,7 +392,9 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         const heavy = spec.atoms.filter((a) => a.el !== 'H' && a.el !== 'D').length;
         const own = spec.atoms.filter((a) => a.own).length;
         const mols = new Set(spec.atoms.map((a) => a.mol)).size;
-        status.textContent = `${spec.atoms.length} atoms (${own} in the file, ${heavy} not hydrogen), ${mols} molecule${mols === 1 ? '' : 's'}.` + (spec.partial ? ' Stopped growing at 2000 atoms: a polymer or network.' : '');
+        // (an asymmetric unit cut short says how many atoms the file has, not only the ones shown)
+        const cut = crystalPartialNote(spec);
+        status.textContent = `${spec.atoms.length} atoms (${spec.unitAtoms ? `${spec.unitAtoms} in the file, ${own} of them shown` : `${own} in the file`}, ${heavy} not hydrogen), ${mols} molecule${mols === 1 ? '' : 's'}.` + (cut ? ` ${cut}` : '');
       } catch (err) {
         spec = null;
         status.textContent = err instanceof CrystalError ? err.message : 'This structure could not be drawn.';

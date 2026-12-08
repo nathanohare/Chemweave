@@ -335,6 +335,31 @@ describe('Crystal structures of more than 2000 atoms in the asymmetric unit', ()
     expect(g.atoms).toHaveLength(50);
     expect(g.complete).toBe(true);
   });
+
+  // (the same grid as a CIF file's text, in P 1: the cell, its one symmetry operation and the atoms' fractional coordinates)
+  const cif = (count: number) => {
+    const side = Math.ceil(Math.cbrt(count));
+    return ['data_grid', '_cell_length_a 100', '_cell_length_b 100', '_cell_length_c 100', '_cell_angle_alpha 90', '_cell_angle_beta 90', '_cell_angle_gamma 90',
+      "_symmetry_space_group_name_H-M 'P 1'", 'loop_', '_symmetry_equiv_pos_as_xyz', 'x,y,z',
+      'loop_', '_atom_site_label', '_atom_site_type_symbol', '_atom_site_fract_x', '_atom_site_fract_y', '_atom_site_fract_z',
+      ...Array.from({ length: count }, (_, i) => `C${i + 1} C ${((i % side) / side).toFixed(4)} ${((Math.floor(i / side) % side) / side).toFixed(4)} ${(Math.floor(i / (side * side)) / side).toFixed(4)}`),
+    ].join('\n') + '\n';
+  };
+
+  it('says the asymmetric unit has more atoms than are shown, in the window and in an SI crystal structure', async () => {
+    const { readCif } = await import('../src/chem/cif');
+    const block = readCif(cif(MAX_ATOMS + 5))[0];
+    const { crystalFromBlock } = await import('../src/ui/crystal-dialog');
+    const { xrayDrawing } = await import('../src/si/xray');
+    const note = (await import(/* @vite-ignore */ '../src/' + 'design/xray') as { crystalPartialNote?: (c: object) => string | null }).crystalPartialNote;
+    const spec = crystalFromBlock(block);
+    // (labels off: laying out 2000 atom labels is slow, and the note does not depend on them)
+    const si = xrayDrawing(block, { labels: false }, 500);
+    expect('spec' in si && si.spec.partial).toBe(true);
+    for (const c of [spec, 'spec' in si ? si.spec : {}]) {
+      expect(note?.(c)).toBe(`The asymmetric unit has ${MAX_ATOMS + 5} atoms; only the first ${MAX_ATOMS} are shown.`);
+    }
+ }, 20000);
 });
 
 describe('Expanding a label whose atoms have hydrogens its text does not write', () => {
