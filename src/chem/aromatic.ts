@@ -12,7 +12,7 @@ const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(',');
 
 /**
  * Whether an atom can have this many bonds (its own, counted with each one's order, and the one
- * being made): by its element and charge, or, for a labelled atom, by its label ("O", NH and NMe
+ * being made): by its element and charge, or, for a labeled atom, by its label ("O", NH and NMe
  * are what they say, not an atom open to any number of bonds; a metal's label takes any number). An
  * atom whose element has no top valence listed takes any number.
  */

@@ -339,7 +339,7 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
   // An existing atom can't take a ring double bond when it already has a double or aromatic (1½)
   // bond, or when its bonds, with the ring's still to be made counted as single, leave no room for
   // one more (a saturated ring carbon a benzene is drawn on, spiro: 2 + 2 bonds already).
-  // (a labelled atom is checked by its label: a typed NMe or NH is as full as the atom is, aromatic.ts takesBonds)
+  // (a labeled atom is checked by its label: a typed NMe or NH is as full as the atom is, aromatic.ts takesBonds)
   const full = (id: number) => {
     const a = doc.atoms.get(id);
     if (!a) return false;
