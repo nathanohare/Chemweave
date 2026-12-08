@@ -494,15 +494,30 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
+  // (on a log axis the padding is a share of the decades the data spans, divided off and multiplied on, so the bounds
+  // stay above zero: taken off linearly, a lower bound at or below zero sends the axis back to 1 and hides points under 1)
+  const padLog = (lo: number, hi: number, share: number): [number, number] => {
+    const f = Math.pow(10, (Math.log10(hi) - Math.log10(lo) || 1) * share);
+    return [lo / f, hi * f];
+  };
   const anySticks = kind === 'scatter' && chart.series.some((s) => s.sticks);
   if (anySticks) {
     growY(0);
-    if (xlo !== Infinity) { const padX = Math.max(0.5, (xhi - xlo) * 0.05); xlo -= padX; xhi += padX; }
+    if (xlo !== Infinity) {
+      if (chart.x.log) [xlo, xhi] = padLog(xlo, xhi, 0.05);
+      else { const padX = Math.max(0.5, (xhi - xlo) * 0.05); xlo -= padX; xhi += padX; }
+    }
   }
   // bubbles keep clear of the plot's edges
   if (kind === 'bubble') {
-    if (xlo !== Infinity) { const p = (xhi - xlo || Math.abs(xlo) || 1) * 0.12; xlo -= p; xhi += p; }
-    if (lim.l[0] !== Infinity) { const p = (lim.l[1] - lim.l[0] || Math.abs(lim.l[0]) || 1) * 0.12; lim.l[0] -= p; lim.l[1] += p; }
+    if (xlo !== Infinity) {
+      if (chart.x.log) [xlo, xhi] = padLog(xlo, xhi, 0.12);
+      else { const p = (xhi - xlo || Math.abs(xlo) || 1) * 0.12; xlo -= p; xhi += p; }
+    }
+    if (lim.l[0] !== Infinity) {
+      if (logSide.l) [lim.l[0], lim.l[1]] = padLog(lim.l[0], lim.l[1], 0.12);
+      else { const p = (lim.l[1] - lim.l[0] || Math.abs(lim.l[0]) || 1) * 0.12; lim.l[0] -= p; lim.l[1] += p; }
+    }
   }
   // fitted lines reach beyond the data when asked
   chart.series.forEach((s, i) => {
