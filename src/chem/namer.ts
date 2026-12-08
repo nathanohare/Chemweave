@@ -133,7 +133,7 @@ export function nameRuns(name: string): TextRun[] {
     const start = m.index + 1;
     // the descriptor is the last letter of each locant-and-descriptor (a letter before it is part of
     // the locant, as the a of 3aS), so a pseudoasymmetric r or s after its locant, as in (1r,4r), is
-    // italic like R and S (IUPAC 2013 Recommendations, P-93.5.1.3)
+    // italic like R and S (IUPAC 2013 Recommendations, P-91.2.1.1: CIP stereodescriptors are written in italics)
     for (let i = 0; i < m[1].length; i++) if (/[RSEZrs]/.test(m[1][i]) && (i + 1 === m[1].length || m[1][i + 1] === ',')) mark(start + i, start + i + 1);
   }
   const words = notAfter(/(cis|trans|rel|tert|sec)(?=-)/g, /[A-Za-z]/);

@@ -236,7 +236,7 @@ describe('raised R numbers', () => {
 describe('names', () => {
   it('pseudoasymmetric r and s after their locants are italic', () => {
     // trans-4-methylcyclohexan-1-ol is (1r,4r)-4-methylcyclohexan-1-ol: r and s are italic like R
-    // and S (IUPAC 2013 Recommendations, P-93.5.1.3)
+    // and S (IUPAC 2013 Recommendations, P-91.2.1.1: CIP stereodescriptors are written in italics)
     const runs = nameRuns('(1r,4r)-4-methylcyclohexan-1-ol');
     expect(runs.filter((r) => r.italic).map((r) => r.text)).toEqual(['r', 'r']);
     // a locant's letter stays upright: (3aS)
