@@ -10,6 +10,8 @@ import * as rt from '../richtext';
 import { decideEverywhere } from '../document/revisions';
 import { CROP_PICTURE_NOTE, NO_CROP, TURN_PICTURE_NOTE, croppedPart, cuts } from './rtf';
 import { fromDataUrl, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { shownSrc } from './rtf';
+import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import type { Contents, Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
@@ -658,6 +660,8 @@ const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jp
 export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left out.';
 
 export interface OdtDeps {
+  /** A picture with its Picture Format effects worked in (Crop to Shape, Remove Background, recolor...), as PNG; null when it can't be made. */
+  effectsPicture?(p: { src: string; fx?: PictureFx; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
   /** A drawing's picture: PNG bytes and its size in points. */
   picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
   /** The part of a cropped picture left, as PNG (turned and flipped as shown, with `turn`); without it (or when it fails) a cropped picture is left out, never saved whole. */
@@ -826,7 +830,9 @@ class OdtWriter {
     if (o.kind === 'picture') {
       // base64 or not, with or without parameters such as ;charset=utf-8 (a failed PDF page's stand-in has both)
       let got: { mime: string; bytes: Uint8Array };
-      try { got = fromDataUrl(o.src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
+      const src = await shownSrc(o, this.deps);
+      if (src === null) return '';
+      try { got = fromDataUrl(src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
       // (BMP has other names too: image/x-ms-bmp, image/x-bmp)
       const mime = got.mime === 'image/x-ms-bmp' || got.mime === 'image/x-bmp' ? 'image/bmp' : got.mime;
       const m = /^image\/(png|jpeg|jpg|gif|svg\+xml|bmp|webp)$/i.exec(mime);

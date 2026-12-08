@@ -5999,6 +5999,7 @@ function officePictures(kind: 'pptx' | 'docx'): OfficePictureDeps {
     smiles: drawingSmiles,
     fonts: bundledFaces,
     bakePicture: (p) => fxPng(p, 'baked'),
+    effectsPicture: (p) => fxPng(p),
     // (WebP for Word; GIF, BMP and WebP for RTF)
     pictureToPng: bitmapToPng,
     cropPicture: cropToPng,

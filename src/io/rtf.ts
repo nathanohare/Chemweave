@@ -16,6 +16,8 @@ import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
 import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { dataUrl, fromDataUrl, turnedSize } from '../render/images';
+import { hidesPart, tidyFx } from '../render/picture-fx';
+import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import { cropFraction } from '../render/crop';
 import { linkFromTarget, officeTarget } from '../links';
@@ -867,7 +869,24 @@ function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle)
 
 // ---------------------------------------------------------------- writing
 
+/**
+ * A Document picture's data as it is shown: with its Picture Format effects worked in (as PNG),
+ * so a part cut away by Crop to Shape or Remove Background isn't in the file. Null (and said) when
+ * such a cut can't be made; a picture whose effects only change its colors goes in as it is then.
+ */
+export async function shownSrc(o: { src: string; fx?: PictureFx; px?: { w: number; h: number } }, deps: { effectsPicture?: RtfDeps['effectsPicture']; warn?(note: string): void }): Promise<string | null> {
+  if (!tidyFx(o.fx)) return o.src;
+  const png = deps.effectsPicture ? await deps.effectsPicture(o).catch(() => null) : null;
+  if (png) return dataUrl(png, 'image/png');
+  if (hidesPart(o.fx)) { deps.warn?.(EFFECTS_PICTURE_NOTE); return null; }
+  return o.src;
+}
+
+export const EFFECTS_PICTURE_NOTE = 'Some pictures with a shape or background cut away were left out: save as .docx to keep them.';
+
 export interface RtfDeps {
+  /** A picture with its Picture Format effects worked in (Crop to Shape, Remove Background, recolor...), as PNG; null when it can't be made. */
+  effectsPicture?(p: { src: string; fx?: PictureFx; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
   /** A drawing's picture: PNG bytes and its size in points. */
   picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
   /** A picture RTF can't hold (GIF, BMP, WebP...) as PNG; null when it can't be read. */
@@ -1164,7 +1183,10 @@ class RtfWriter {
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
     }
     if (o.kind === 'textbox') return await this.textBox(o);
-    if (o.kind === 'picture') return await this.picture(o.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px, o.crop, turnOf(o));
+    if (o.kind === 'picture') {
+      const src = await shownSrc(o, this.deps);
+      return src === null ? '' : await this.picture(src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px, o.crop, turnOf(o));
+    }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {

@@ -17,3 +17,38 @@ describe('.doc endnotes and comments ([MS-DOC] 2.5.4 FibRgLw97 ccpEdn and ccpAtn
     expect(warnings.join(' ')).not.toMatch(/Endnotes|Comments/);
   });
 });
+
+describe('RTF and ODT pictures with Picture Format effects', () => {
+  const PNG_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  async function docWith(fx: object) {
+    const { newDocument, objectRun, paraFromStyle, runStyleOf } = await import('../src/document/document');
+    const rt = await import('../src/richtext');
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N = paraFromStyle(d.styles.Normal, {});
+    return { ...d, runs: rt.normalizeRuns([objectRun(1, n)]), paras: [N], objects: { 1: { kind: 'picture' as const, src: PNG_URL, w: 72, h: 72, px: { w: 1, h: 1 }, fx } } } as never;
+  }
+  // a PNG made for the effects-applied picture, told apart by its bytes
+  const MARK = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xab, 0xcd, 0xef]);
+
+  it('RTF writes the picture with its shape cut worked in, and leaves it out when that can\'t be made', async () => {
+    const { writeRtf, EFFECTS_PICTURE_NOTE } = await import('../src/io/rtf');
+    const t = await docWith({ shape: 'ellipse' });
+    const withFx = new TextDecoder().decode(await writeRtf(t, { effectsPicture: async () => MARK }));
+    expect(withFx).toContain('abcdef');
+    const notes: string[] = [];
+    const without = new TextDecoder().decode(await writeRtf(t, { warn: (n) => notes.push(n) }));
+    expect(without).not.toContain('\\pict');
+    expect(notes).toContain(EFFECTS_PICTURE_NOTE);
+  });
+
+  it('ODT does the same', async () => {
+    const { writeOdt } = await import('../src/io/odt');
+    const { unzipSync } = await import('fflate');
+    const t = await docWith({ shape: 'ellipse' });
+    const files = unzipSync(await writeOdt(t, { effectsPicture: async () => MARK }));
+    expect(Object.entries(files).some(([n, b]) => n.startsWith('Pictures/') && b.length === MARK.length && b[8] === 0xab)).toBe(true);
+    const plain = unzipSync(await writeOdt(t, {}));
+    expect(Object.keys(plain).some((n) => n.startsWith('Pictures/'))).toBe(false);
+  });
+});
