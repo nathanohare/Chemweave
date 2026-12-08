@@ -354,7 +354,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       over = true;
       loading = false;
       chart?.stop();
-      if (!v) host.stop();
+      // (accepted or canceled, a conformer search still running, such as xTB's, is no longer wanted)
+      host.stop();
       d.remove();
       resolve(v);
     };
