@@ -187,3 +187,22 @@ describe('Line breaks (Shift+Enter) in RTF (#765)', () => {
     expect(note?.kind === 'note' && note.paras?.[1]?.soft).toBe(true);
   });
 });
+
+describe('Bitmaps in RTF (\\dibitmap)', () => {
+  it('opens a device-independent bitmap as a BMP picture', () => {
+    // a packed DIB ([MS-WMF] 2.2.2.9): a 40-byte BITMAPINFOHEADER for 2 × 1 pixels at 24 bits, then one row of
+    // pixels (blue, green, red each) padded to 4 bytes
+    const le = (v: number, n: number) => Array.from({ length: n }, (_, i) => (v >>> (8 * i)) & 255);
+    const dib = [...le(40, 4), ...le(2, 4), ...le(1, 4), ...le(1, 2), ...le(24, 2), ...le(0, 4), ...le(8, 4), ...le(0, 16), 0, 0, 255, 0, 255, 0, 0, 0];
+    const hex = dib.map((b) => b.toString(16).padStart(2, '0')).join('');
+    const { doc, warnings } = readRtf(bytes(`{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard {\\pict\\dibitmap0\\picw2\\pich1\\picwgoal30\\pichgoal15\n${hex}}\\par}`));
+    expect(warnings).toEqual([]);
+    const pic = Object.values(doc.objects).find((o) => o.kind === 'picture');
+    expect(pic).toMatchObject({ w: 1.5, h: 0.75 });
+    const got = pic?.kind === 'picture' ? Uint8Array.from(atob(pic.src.split(',')[1]), (c) => c.charCodeAt(0)) : new Uint8Array();
+    expect(pic?.kind === 'picture' && pic.src.startsWith('data:image/bmp;')).toBe(true);
+    // the BMP file header: "BM", the file's size (14 + 48), and its pixels 14 + 40 bytes in
+    expect([...got.subarray(0, 14)]).toEqual([0x42, 0x4d, 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0]);
+    expect([...got.subarray(14)]).toEqual(dib);
+  });
+});

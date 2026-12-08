@@ -114,6 +114,38 @@ interface Field { inst: string; depth: number; link?: string; outer: Field | nul
 interface LevelDef { nfc: number; start: number; text: string }
 
 /**
+ * A BMP file of a packed device-independent bitmap (a BITMAPINFO, its colors and its pixels, as RTF's
+ * \dibitmap holds it): the file header ([MS-WMF] 2.2.2.9 DeviceIndependentBitmap; the BMP file's
+ * BITMAPFILEHEADER, "BM", its size and where its pixels start) put before it. Null when its header
+ * isn't one of a DIB's sizes or its colors run past its end.
+ */
+function bmpOfDib(dib: Uint8Array): Uint8Array | null {
+  if (dib.length < 12) return null;
+  const u32 = (at: number) => (dib[at] | (dib[at + 1] << 8) | (dib[at + 2] << 16) | (dib[at + 3] << 24)) >>> 0;
+  const u16 = (at: number) => dib[at] | (dib[at + 1] << 8);
+  const head = u32(0);
+  let colors: number;
+  if (head === 12) {
+    // BITMAPCOREHEADER: three bytes a color, as many as the bits a pixel allow up to 8
+    const bits = u16(10);
+    colors = bits <= 8 ? 3 * (1 << bits) : 0;
+  } else if (head === 40 || head === 52 || head === 56 || head === 64 || head === 108 || head === 124) {
+    if (dib.length < 40) return null;
+    const bits = u16(14), compression = u32(16), used = u32(32);
+    // (BI_BITFIELDS and BI_ALPHABITFIELDS after the 40-byte header: three or four masks)
+    const masks = head === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
+    colors = masks + 4 * (used || (bits <= 8 ? 1 << bits : 0));
+  } else return null;
+  const offset = 14 + head + colors;
+  if (offset - 14 > dib.length) return null;
+  const out = new Uint8Array(14 + dib.length);
+  const size = out.length;
+  out.set([0x42, 0x4d, size & 255, (size >>> 8) & 255, (size >>> 16) & 255, (size >>> 24) & 255, 0, 0, 0, 0, offset & 255, (offset >>> 8) & 255, (offset >>> 16) & 255, (offset >>> 24) & 255]);
+  out.set(dib, 14);
+  return out;
+}
+
+/**
  * A tracked change's date and time from RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \revdttmN; the DTTM
  * structure, [MS-DOC] 2.9.75): minutes in bits 0 to 5, the hour in 6 to 10, the day of the month in
  * 11 to 15, the month in 16 to 19 and the year less 1900 in 20 to 28; '' when not given or not a date.
@@ -597,7 +629,9 @@ class RtfReader {
       case 'deftab': this.defaultTab = n !== null && n > 0 && n <= 31680 && n !== 720 ? n / TWIP : undefined; return;
       case 'pngblip': if (this.pict) this.pict.type = 'image/png'; return;
       case 'jpegblip': if (this.pict) this.pict.type = 'image/jpeg'; return;
-      case 'emfblip': case 'wmetafile': case 'macpict': case 'dibitmap': case 'wbitmap': if (this.pict) this.pict.type = 'other'; return;
+      // a device-independent bitmap (RTF 1.9.1, Pictures: \dibitmapN, a packed DIB) opens as the BMP file it is the body of
+      case 'dibitmap': if (this.pict) this.pict.type = 'dib'; return;
+      case 'emfblip': case 'wmetafile': case 'macpict': case 'wbitmap': if (this.pict) this.pict.type = 'other'; return;
       case 'picw': if (this.pict) this.pict.w = n ?? 0; return;
       case 'pich': if (this.pict) this.pict.h = n ?? 0; return;
       case 'picwgoal': if (this.pict) this.pict.goalW = (n ?? 0) / TWIP; return;
@@ -761,14 +795,21 @@ class RtfReader {
     const p = this.pict;
     this.pict = null;
     if (!p) return;
-    if (p.type !== 'image/png' && p.type !== 'image/jpeg') { this.warnings.add('Pictures in RTF\'s older picture formats (metafiles, bitmaps) were left out.'); return; }
+    const older = 'Pictures in RTF\'s older picture formats (metafiles, bitmaps) were left out.';
+    if (p.type !== 'image/png' && p.type !== 'image/jpeg' && p.type !== 'dib') { this.warnings.add(older); return; }
     const tail = p.hex ? hexBytes(p.hex) : null;
     const parts = tail ? [...p.bins, tail] : p.bins;
-    const bytes = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
+    let bytes: Uint8Array | null = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
     let at = 0;
     for (const part of parts) { bytes.set(part, at); at += part.length; }
     if (!bytes.length) return;
-    const src = dataUrl(bytes, p.type);
+    let type = p.type;
+    if (type === 'dib') {
+      bytes = bmpOfDib(bytes);
+      if (!bytes) { this.warnings.add(older); return; }
+      type = 'image/bmp';
+    }
+    const src = dataUrl(bytes, type);
     // its own size (\picwgoal, \pichgoal), less what is cropped off each side, then scaled (\picscalex, \picscaley): what the page shows
     const fullW = p.goalW ?? (p.w ?? 100) * 0.75, fullH = p.goalH ?? (p.h ?? 100) * 0.75;
     const crop = fullW > 0 && fullH > 0 ? { l: (p.cropL ?? 0) / fullW, t: (p.cropT ?? 0) / fullH, r: (p.cropR ?? 0) / fullW, b: (p.cropB ?? 0) / fullH } : NO_CROP;
