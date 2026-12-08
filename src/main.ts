@@ -4354,10 +4354,12 @@ async function checkStepBalance(): Promise<void> {
   const rows = await stepSpecies(got);
   const read = (r: StepSpecies) => ({ formula: withoutCharge(r.formula!, r.charge ?? 0), charge: r.charge ?? 0 });
   const of = (role: StoichRole) => rows.filter((r) => r.role === role && r.formula).map(read);
-  const unread = rows.filter((r) => r.role !== 'Conditions' && !r.formula).map((r) => r.name || 'a structure');
+  const unreadAs = (pick: (role: StoichRole) => boolean) => rows.filter((r) => pick(r.role) && !r.formula).map((r) => r.name || 'a structure');
+  const unread = unreadAs((role) => role === 'Starting material' || role === 'Product');
+  const unreadReagents = unreadAs((role) => role === 'Reagent');
   if (!of('Starting material').length && !of('Reagent').length) { flash('None of the starting materials could be read as a compound.', 6000); return; }
   if (!of('Product').length) { flash('None of the products could be read as a compound.', 6000); return; }
-  await showBalance({ starting: of('Starting material'), reagents: of('Reagent'), products: of('Product'), unread });
+  await showBalance({ starting: of('Starting material'), reagents: of('Reagent'), products: of('Product'), unread, unreadReagents });
 }
 
 /** Edit > Copy As > Reaction SMILES or RXN: the step of the selected arrow (or the only one). */
