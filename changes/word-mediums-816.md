@@ -12,3 +12,6 @@ Fixed: Document: a line break (Shift+Enter) is saved in its paragraph in RTF and
 Fixed: Document: a bitmap picture in an RTF file (a device-independent bitmap) opens as a picture instead of being left out.
 Fixed: Document: in a Word 97-2003 (.doc) file, paragraphs numbered by their style (List Number, numbered headings) open with their numbers, and numbered and bulleted paragraphs in table cells open as lists.
 Fixed: Document: OpenDocument (.odt) lists open with each level numbered or bulleted as its list style says (a numbered list with bulleted points under it), and numbered paragraphs saved outside a list open as numbered items.
+Fixed: Copy and paste: text copied to other programs keeps a line break (Shift+Enter) inside its paragraph, and a line break pasted from a web page or another program stays a line break.
+Fixed: Document: saving as RTF keeps tracked insertions and deletions as tracked changes; saving as OpenDocument, which accepts them, now says so.
+Fixed: Document: OpenDocument text boxes keep their border, stay in the line of text when they were in it, and those anchored to the page open instead of being left out.
