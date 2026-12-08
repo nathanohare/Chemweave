@@ -25,7 +25,9 @@ const dist = (a: QmAtom, b: QmAtom) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.
 /**
  * A bond is up to this many times the two covalent radii (and at least FLOOR Å more than them, so
  * the shortest pair, H–H at 0.741 Å against radii of 0.31 Å each, still counts); a partial bond
- * up to PARTIAL times.
+ * up to PARTIAL times. (H₂'s r_e 0.7414 Å: NIST CCCBDB, experimental geometry of H2, and the CRC
+ * Handbook of Chemistry and Physics, "Bond Lengths in Diatomic Molecules"; the radii are Cordero
+ * et al., Dalton Trans. 2008, 2832.)
  */
 const FULL = 1.18;
 const FLOOR = 0.15;
@@ -56,7 +58,9 @@ export function qmBonds(atoms: QmAtom[], ts = false): QmBond[] {
       if (d < 0.4) continue;
       const sum = rad(atoms[i].el) + rad(atoms[j].el), r = d / sum;
       if (r < FULL || d < sum + FLOOR) { out.push({ i, j, order: 1, partial: false, d }); nb[i].push(j); nb[j].push(i); }
-      else if (ts && r < PARTIAL && !(atoms[i].el === 'H' && atoms[j].el === 'H')) longer.push({ i, j, d, r });
+      // (H–H too: H₂ itself is a whole bond by FLOOR, so an H–H longer than that, in a transition
+      // state, is one being made or broken, as H + H₂ or H₂ adding across a bond)
+      else if (ts && r < PARTIAL) longer.push({ i, j, d, r });
     }
   }
   if (ts) {
@@ -138,13 +142,30 @@ export function hydrogensOn(atoms: QmAtom[], bonds: QmBond[], k: number, drawn?:
 }
 
 /**
+ * Hydrogens with no whole bond to a heavy atom (H₂, a hydrogen atom on its own): no label counts
+ * them, so a drawing that leaves hydrogens out still shows these, or the species would be lost.
+ */
+export function strandedHydrogens(atoms: QmAtom[], bonds: QmBond[]): Set<number> {
+  const isH = (i: number) => atoms[i].el === 'H' || atoms[i].el === 'D';
+  const held = new Set<number>();
+  for (const b of bonds) {
+    if (b.partial) continue;
+    if (!isH(b.j)) held.add(b.i);
+    if (!isH(b.i)) held.add(b.j);
+  }
+  return new Set(atoms.map((_, i) => i).filter((i) => isH(i) && !held.has(i)));
+}
+
+/**
  * The atoms a 2-D drawing shows: every heavy atom, and a hydrogen only where it takes part in
- * a partial bond (a proton or hydride on the move). Its molfile (for the 2-D layout), in that
- * order, and which atom of the geometry each line is.
+ * a partial bond (a proton or hydride on the move) or has no heavy atom to be counted on
+ * (strandedHydrogens: H₂). Its molfile (for the 2-D layout), in that order, and which atom of the
+ * geometry each line is.
  */
 export function skeletonMolfile(atoms: QmAtom[], bonds: QmBond[]): { molblock: string; index: number[] } {
   const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
-  const index = atoms.map((_, i) => i).filter((i) => atoms[i].el !== 'H' || moving.has(i));
+  const stranded = strandedHydrogens(atoms, bonds);
+  const index = atoms.map((_, i) => i).filter((i) => atoms[i].el !== 'H' || moving.has(i) || stranded.has(i));
   const at = new Map(index.map((k, n) => [k, n + 1]));
   const kept = bonds.filter((b) => at.has(b.i) && at.has(b.j));
   const f = (v: number, w: number) => v.toFixed(4).padStart(w);

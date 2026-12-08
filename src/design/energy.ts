@@ -16,7 +16,7 @@ import { shapeBox } from '../objects';
 import { isInkId } from './geo';
 import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS, type CrystalSpec } from './xray';
 import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
-import { hydrogensOn, qmBonds, type QmBond } from '../chem/qm-bonds';
+import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
@@ -1246,7 +1246,9 @@ export function geomHidden(atoms: QmAtom[], bonds: QmBond[], view?: GeomView): S
   const h = view?.hydrogens ?? 'all';
   if (h !== 'all') {
     const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
-    atoms.forEach((a, i) => { if ((a.el === 'H' || a.el === 'D') && (h === 'none' || !moving.has(i))) out.add(i); });
+    // (a hydrogen with no heavy atom to be counted on, as in H₂, stays: else the species draws as nothing)
+    const stranded = strandedHydrogens(atoms, bonds);
+    atoms.forEach((a, i) => { if ((a.el === 'H' || a.el === 'D') && !stranded.has(i) && (h === 'none' || !moving.has(i))) out.add(i); });
   }
   return out;
 }
@@ -1346,7 +1348,8 @@ function drawBalls(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], r: Re
 export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], flat: ([number, number] | null)[] | undefined, r: Rect, L: number, distances: boolean, hidden: Set<number> = new Set()): Drawn {
   const out: Drawn = { captions: [], shapes: [] };
   const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
-  const shown = (i: number) => !hidden.has(i) && (atoms[i].el !== 'H' || moving.has(i));
+  const stranded = strandedHydrogens(atoms, bonds);
+  const shown = (i: number) => !hidden.has(i) && (atoms[i].el !== 'H' || moving.has(i) || stranded.has(i));
   let raw: ([number, number] | null)[];
   if (flat && flat.length === atoms.length) raw = flat.map((q, i) => (hidden.has(i) ? null : q));
   else {
