@@ -1206,7 +1206,7 @@ class Writer {
         return;
       }
       const box = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
-      if (p.chart) { out.push(await this.chart(path, p.chart, box, id++, p.src ? chartPictureNow(p.chart, box.x2 - box.x1, box.y2 - box.y1, p.src) : p.src, p.alt, p.name, p.hidden)); return; }
+      if (p.chart) { out.push(await this.chart(path, p.chart, box, id++, p.src, p.alt, p.name, p.hidden)); return; }
       if (p.math) { out.push(await this.equation(path, p, box, id++)); return; }
       if (p.zoom && p.link) { const z = this.zoomXml(path, p, box, id); if (z) { out.push(z); id++; return; } }
       const v = p.video ? this.video(path, p.video, p.src!, box, id, p) : '';
@@ -1528,7 +1528,8 @@ class Writer {
       `<a:graphic><a:graphicData uri="${uri}"><${tag}:chart xmlns:${tag}="${uri}" r:id="${rid}"/></a:graphicData></a:graphic></p:graphicFrame>`;
     if (!ex) return frame;
     // PowerPoint 2016's newer chart, with a picture of it for older programs
-    const pic = src ? await this.picture(path, src, box, name, id, null, undefined, hidden ? ({ hidden } as Shape) : undefined, alt) : '';
+    // (drawn only here: PowerPoint 2016's chart is the one that needs it; the stored picture is old once the chart was changed another way)
+    const pic = src ? await this.picture(path, chartPictureNow(box0, w, h, src), box, name, id, null, undefined, hidden ? ({ hidden } as Shape) : undefined, alt) : '';
     return `<mc:AlternateContent xmlns:mc="${MC_NS}"><mc:Choice xmlns:cx1="${CX1_NS}" Requires="cx1">${frame}</mc:Choice><mc:Fallback>${pic}</mc:Fallback></mc:AlternateContent>`;
   }
 

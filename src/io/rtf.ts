@@ -20,7 +20,7 @@ import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import { cropFraction } from '../render/crop';
-import { chartPictureNow } from '../render/chart-box-paint';
+import { chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { linkFromTarget, officeTarget } from '../links';
 import { bibliography } from '../document/references';
 import { LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
@@ -1195,9 +1195,13 @@ class RtfWriter {
     if (o.kind === 'textbox') return await this.textBox(o);
     if (o.kind === 'picture') {
       // (a chart's picture drawn from its data now: the one kept with it is old once the chart was changed another way)
-      const got = await shownSrc(o.chart ? { ...o, src: chartPictureNow(o.chart, o.w, o.h, o.src) } : o, this.deps);
-      // (a picture worked out here has its own pixel size, not the original's)
-      return got === null ? '' : await this.picture(got.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), got.worked ? undefined : o.px, o.crop, turnOf(o));
+      // (drawn at the size it is placed at, so its text is the size it is shown; its pixel size is its own)
+      const pw = o.w * (o.scale ?? 1), ph = o.h * (o.scale ?? 1);
+      const fresh = o.chart ? chartPictureNow(o.chart, pw, ph, o.src) : null;
+      const got = await shownSrc(fresh !== null ? { ...o, src: fresh } : o, this.deps);
+      let px = got?.worked ? undefined : o.px;
+      if (fresh !== null && fresh !== o.src) { px = pngDataUrlPixels(fresh) ?? undefined; }
+      return got === null ? '' : await this.picture(got.src, pw, ph, px, o.crop, turnOf(o));
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);

@@ -11053,9 +11053,13 @@ function loadSiMode(): Promise<SiMode> {
         const files = (svg: string | null) => svg ? { svg, cdxml: writeCdxml(drawing, { name: 'picture.cdxml', textMeasure: measureText }) } : null;
         // (the picture is a file given to someone, so a cropped picture in it is cut down to the part shown; the
         // CDXML kept beside it to edit the drawing again keeps the whole drawing)
-        if (holdsCroppedPicture(drawing)) return drawingSvgToShare(drawing, null).then((got) => files(got?.svg ?? null));
+        if (holdsCroppedPicture(drawing)) return drawingSvgToShare(drawing, null).then((got) => {
+          if (got?.missed) flash(`${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} omitted.`, 8000);
+          return files(got?.svg ?? null);
+        });
         return files(drawingSvg(drawing, null));
       },
+      drawingSvgNow: (d, style) => drawingSvg(d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow()), null),
       contentsOfCdxml: (text) => { try { const d = readCdxml(text).doc; return { contents: d.contents(), style: { ...d.style } }; } catch { return null; } },
       openSymbols: () => symbolWindow.open(),
       copyRich: (text, html) => crystalOptions().copy(text, html),

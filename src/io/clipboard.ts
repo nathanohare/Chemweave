@@ -32,6 +32,7 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
+import { fxPicturesReady } from '../render/picture-fx';
 import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
@@ -758,6 +759,9 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
 export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
   const part = extractDrawing(doc, sel);
   if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  // (a picture cut to a shape or with its background removed reaches the SVG through its effects picture, which is the
+  // whole original until its image has decoded: wait for it, so a drawing never shown on screen is cut down too)
+  await fxPicturesReady([...part.shapes.values()].filter((s) => s.kind === 'picture'));
   const pic = recordPicture(part);
   return pic ? { ...(await pictureSvgToShare(pic)), cropped: true } : null;
 }

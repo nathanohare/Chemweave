@@ -145,6 +145,8 @@ export interface SiModeHost {
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's); null when empty. */
   drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null | Promise<{ svg: string; cdxml: string } | null>;
+  /** A drawing as an SVG right away, for showing on screen only (never a file: a cropped picture is whole in it). */
+  drawingSvgNow?(d: Contents | Doc, style?: DocStyle): string | null;
   /** A CDXML drawing as a drawing, with the file's own style (null when it can't be read). */
   contentsOfCdxml(text: string): { contents: Contents; style: DocStyle } | null;
   /** What is on the clipboard: from a paste event, or read (a Paste button). */
@@ -1619,7 +1621,8 @@ export class SiMode {
       contentsOf: (m) => this.host.contentsOf(m),
       molfileOf: (c) => this.host.molfileOf(c),
       pictureOf: (m) => this.host.pictureOf(m),
-      drawingSvg: (c) => { const f = this.host.drawingFiles(c); return f && !(f instanceof Promise) ? f.svg : null; },
+      // (display only, so the quick drawing: drawingFiles is a Promise when a cropped picture is in it)
+      drawingSvg: (c) => { if (this.host.drawingSvgNow) return this.host.drawingSvgNow(c); const f = this.host.drawingFiles(c); return f && !(f instanceof Promise) ? f.svg : null; },
       editStructure: (c, t, done) => this.host.editStructure(c, t, done),
       readClipboard: () => this.host.readClipboard(),
       idOf: (c) => this.idOf(c),

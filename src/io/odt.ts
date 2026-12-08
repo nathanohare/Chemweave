@@ -830,7 +830,8 @@ class OdtWriter {
       // base64 or not, with or without parameters such as ;charset=utf-8 (a failed PDF page's stand-in has both)
       let got: { mime: string; bytes: Uint8Array };
       // (a chart's picture drawn from its data now, not the one kept with it, which is old once the chart was changed another way)
-      const shown = await shownSrc(o.chart ? { ...o, src: chartPictureNow(o.chart, o.w, o.h, o.src) } : o, this.deps);
+      // (drawn at the size it is placed at, so its text is the size it is shown)
+      const shown = await shownSrc(o.chart ? { ...o, src: chartPictureNow(o.chart, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.src) } : o, this.deps);
       if (shown === null) return '';
       try { got = fromDataUrl(shown.src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
       // (BMP has other names too: image/x-ms-bmp, image/x-bmp)
