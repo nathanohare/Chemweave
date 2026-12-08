@@ -1,6 +1,8 @@
 // Fixes for batch 819 (B): each test fails on the code before its fix.
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
+import { withoutHidden } from '../src/live/visible';
+import { embedDrawingOf } from '../src/io/picture-embed';
 import { writeMolFile, writeSdfFile, writeCmlFile } from '../src/io/chem-formats';
 
 describe('MOL export of ionic and partial bonds', () => {
@@ -68,5 +70,38 @@ describe('13C NMR prediction of a carbon labeled 12C', () => {
     blendNet(null, ethane, shifts as never, net as never);
     expect(shifts[0].c13).toBeNull();
     expect(shifts[1].c13).not.toBeNull();
+  });
+});
+
+describe('copies of a drawing keep its stereo labels and highlights-only setting', () => {
+  const drawing = () => {
+    const d = new Doc();
+    let c = 0;
+    d.bulk(() => {
+      c = d.addAtom(0, 0, 6).id;
+      d.addBond(c, d.addAtom(20, 0, 8).id, 1);
+      d.addCaption({ x: 10, y: 40, runs: [{ text: 'Hidden note' }], justify: 'left', hidden: true });
+    });
+    d.stereo = { atom: (id) => (id === c ? 'R' : null), bond: () => null };
+    d.onlyHighlights = true;
+    return { d, c };
+  };
+  it('the drawing without its hidden things keeps them', () => {
+    const { d, c } = drawing();
+    const out = withoutHidden(d);
+    expect(out).not.toBe(d);
+    expect(out.stereo?.atom(c)).toBe('R');
+    expect(out.onlyHighlights).toBe(true);
+  });
+  it('a picture\'s drawing of a selection keeps them, with or without hidden things', () => {
+    const { d, c } = drawing();
+    const sel = { atoms: new Set([c]), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+    const part = embedDrawingOf(d, sel as never);
+    expect(part.stereo?.atom(c)).toBe('R');
+    expect(part.onlyHighlights).toBe(true);
+    for (const x of d.captions.values()) d.bulk(() => d.updateCaption(x.id, { hidden: false }));
+    const plain = embedDrawingOf(d, sel as never);
+    expect(plain.stereo?.atom(c)).toBe('R');
+    expect(plain.onlyHighlights).toBe(true);
   });
 });
