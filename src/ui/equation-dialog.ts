@@ -24,15 +24,32 @@ const PIECES: { label: string; tex: string; title: string }[] = [
 ];
 const GREEK = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'eta', 'theta', 'kappa', 'lambda', 'mu', 'nu', 'pi', 'rho', 'sigma', 'tau', 'phi', 'chi', 'psi', 'omega', 'Gamma', 'Delta', 'Theta', 'Lambda', 'Sigma', 'Phi', 'Psi', 'Omega'];
 const GREEK_CH: Record<string, string> = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', eta: 'η', theta: 'θ', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'ϕ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω' };
-const SIGNS: [string, string][] = [
-  ['times', '×'], ['cdot', '⋅'], ['pm', '±'], ['leq', '≤'], ['geq', '≥'], ['neq', '≠'], ['approx', '≈'], ['propto', '∝'],
-  ['rightarrow', '→'], ['rightleftharpoons', '⇌'], ['leftrightarrow', '↔'], ['infty', '∞'], ['partial', '∂'], ['degree', '°'], ['ddagger', '‡'], ['circ', '∘'],
+/** Signs, each with the group it is shown in and the name its tip gives (the sign itself when it has none). */
+const SIGNS: { tex: string; ch: string; group: 'operators' | 'arrows' | 'other'; name?: string }[] = [
+  { tex: 'times', ch: '×', group: 'operators', name: 'Multiplication' },
+  { tex: 'cdot', ch: '⋅', group: 'operators', name: 'Centered dot' },
+  { tex: 'pm', ch: '±', group: 'operators', name: 'Plus or minus' },
+  { tex: 'leq', ch: '≤', group: 'operators', name: 'Less than or equal to' },
+  { tex: 'geq', ch: '≥', group: 'operators', name: 'Greater than or equal to' },
+  { tex: 'neq', ch: '≠', group: 'operators', name: 'Not equal to' },
+  { tex: 'approx', ch: '≈', group: 'operators', name: 'Approximately equal to' },
+  { tex: 'propto', ch: '∝', group: 'operators', name: 'Proportional to' },
+  { tex: 'rightarrow', ch: '→', group: 'arrows', name: 'Right arrow' },
+  { tex: 'rightleftharpoons', ch: '⇌', group: 'arrows', name: 'Equilibrium arrows' },
+  { tex: 'leftrightarrow', ch: '↔', group: 'arrows', name: 'Left-right arrow' },
+  { tex: 'infty', ch: '∞', group: 'other', name: 'Infinity' },
+  { tex: 'partial', ch: '∂', group: 'other', name: 'Partial derivative' },
+  { tex: 'degree', ch: '°', group: 'other', name: 'Degree' },
+  { tex: 'ddagger', ch: '‡', group: 'other', name: 'Double dagger' },
+  { tex: 'circ', ch: '∘', group: 'other', name: 'Circle' },
 ];
-const SIGN_NAMES: Record<string, string> = {
-  times: 'Multiplication', cdot: 'Centered dot', pm: 'Plus or minus', leq: 'Less than or equal to',
-  geq: 'Greater than or equal to', neq: 'Not equal to', approx: 'Approximately equal to', propto: 'Proportional to',
-  rightarrow: 'Right arrow', rightleftharpoons: 'Equilibrium arrows', leftrightarrow: 'Left-right arrow',
-  infty: 'Infinity', partial: 'Partial derivative', degree: 'Degree', ddagger: 'Double dagger', circ: 'Circle',
+/** A sign's tip: its name (or the sign itself) and how it is typed. */
+export const signTip = (s: { tex: string; ch: string; name?: string }): string => `${s.name ?? s.ch} (\\${s.tex})`;
+/** A Greek letter's tip, in sentence case as the signs' are: "Alpha (\alpha)", "Capital gamma (\Gamma)". */
+export const greekTip = (g: string): string => {
+  const capital = g[0] !== g[0].toLowerCase();
+  const name = capital ? `Capital ${g.toLowerCase()}` : g;
+  return `${name[0].toUpperCase()}${name.slice(1)} (\\${g})`;
 };
 
 /** Equations chemists use often, to start from. */
@@ -138,13 +155,9 @@ export function askEquation(opts: { tex: string; display?: boolean; font: string
     };
     const [pieces, greek, operators, arrows, other] = form.querySelectorAll('.eq-palette');
     for (const p of PIECES) button(pieces, p.label, p.title, p.tex);
-    for (const g of GREEK) {
-      const name = `${g[0] === g[0].toUpperCase() ? 'Capital ' : ''}${g.toLowerCase()}`;
-      button(greek, GREEK_CH[g], `${name} (\\${g})`, `\\${g} `);
-    }
-    for (const [i, [name, ch]] of SIGNS.entries()) {
-      button(i < 8 ? operators : i < 11 ? arrows : other, ch, `${SIGN_NAMES[name]} (\\${name})`, `\\${name} `);
-    }
+    for (const g of GREEK) button(greek, GREEK_CH[g], greekTip(g), `\\${g} `);
+    const groups = { operators, arrows, other };
+    for (const sg of SIGNS) button(groups[sg.group], sg.ch, signTip(sg), `\\${sg.tex} `);
 
     sel.addEventListener('change', () => {
       if (!sel.value) return;

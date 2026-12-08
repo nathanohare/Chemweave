@@ -5,10 +5,12 @@
 // and command names are Office's (rule 1). Each window is built, read and closed.
 
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DocFile } from '../src/document/doc-file';
 import { newDocument, type DocText } from '../src/document/document';
 import { DocFind } from '../src/ui/doc-find';
-import { askEquation } from '../src/ui/equation-dialog';
+import { askEquation, greekTip, signTip } from '../src/ui/equation-dialog';
 import { askLink } from '../src/ui/links-ui';
 import { editMedia } from '../src/ui/media-dialog';
 import { editTheme } from '../src/ui/theme-editor';
@@ -67,6 +69,31 @@ describe('F701: Equation window', () => {
     expect(d.querySelector('label')?.textContent).toContain('Equation (LaTeX)');
     expect(d.querySelector('.eq-preview')?.getAttribute('aria-labelledby')).toBe('eq-preview-label');
     d.querySelector<HTMLButtonElement>('[data-act=cancel]')!.click();
+  });
+  it('names Greek letters in one style and falls back to the sign itself for an unnamed sign', () => {
+    expect(greekTip('alpha')).toBe('Alpha (\\alpha)');
+    expect(greekTip('Gamma')).toBe('Capital gamma (\\Gamma)');
+    expect(signTip({ tex: 'nabla', ch: '∇' })).toBe('∇ (\\nabla)');
+    void askEquation({ tex: '', font: 'Arial', ok: 'Insert' });
+    const d = lastDialog();
+    const groups = [...d.querySelectorAll('.eq-palette')];
+    const inGroup = (label: string) => [...groups.find((g) => g.getAttribute('aria-label') === label)!.querySelectorAll('button')].map((b) => b.textContent);
+    expect(inGroup('Operators')).toContain('±');
+    expect(inGroup('Arrows')).toEqual(['→', '⇌', '↔']);
+    expect(inGroup('Other symbols')).toContain('∞');
+    expect([...d.querySelectorAll<HTMLButtonElement>('.eq-palette button')].some((b) => b.title.includes('undefined'))).toBe(false);
+    d.querySelector<HTMLButtonElement>('[data-act=cancel]')!.click();
+  });
+  it('keeps the hidden "On a line of its own" row hidden: the hidden attribute beats the ask rows\' grid', () => {
+    void askEquation({ tex: '', font: 'Arial', ok: 'Insert' });
+    const d = lastDialog();
+    expect(d.querySelector<HTMLElement>('[data-display]')!.hidden).toBe(true);
+    d.querySelector<HTMLButtonElement>('[data-act=cancel]')!.click();
+    // one rule for every window, after the rules that show ask rows (a grid, or contents in a one-grid window)
+    const css = readFileSync(join(__dirname, '../src/app.css'), 'utf8');
+    const rule = css.indexOf('.ask-row[hidden], .ask-form > .ask-row[hidden] { display: none; }');
+    expect(rule).toBeGreaterThan(css.indexOf('.ask-row { display: grid;'));
+    expect(rule).toBeGreaterThan(css.indexOf('.ask-form > .ask-row:not(.ask-check, .ask-wide) { display: contents; }'));
   });
 });
 

@@ -363,7 +363,7 @@ export class DocIndexUI {
       { name: 'long', label: 'Long citation (as listed)', value: same?.long ?? text, placeholder: 'Example v. Example' },
       { name: 'short', label: 'Short citation', value: same?.short ?? text, suggestions: known.map((a) => a.short), help: 'Later mentions are marked by it' },
       { name: 'cat', label: 'Category', value: String(same?.cat ?? 1), options: TOA_CATEGORIES.map((c, i) => ({ value: String(i + 1), label: c })) },
-      { name: 'all', label: 'Mark All: every paragraph where the short citation appears', type: 'checkbox', value: 'false' },
+      { name: 'all', label: 'Mark All', type: 'checkbox', value: 'false', help: 'Marks every paragraph where the short citation appears.' },
     ], { ok: 'Mark', note: 'References ▸ Insert Table of Authorities lists the citations marked, by category, each with the pages it is cited on.' });
     this.host.focus();
     if (!got || this.host.file() !== f) return;

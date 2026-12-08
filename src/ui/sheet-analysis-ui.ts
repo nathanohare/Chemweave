@@ -4,7 +4,7 @@
 
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
-import { ToolWindow, absText } from './tool-window';
+import { ToolWindow, absText, ONE_CELL } from './tool-window';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
@@ -645,11 +645,9 @@ export class SheetAnalysis {
     const s = this.view.sheet;
     if (!s || s.dashboard) return;
     const w = this.window('Goal Seek', 'goal-seek');
-    const set = w.ref('Set cell:', s.formulas.has(keyOf(this.view.sel.active.r, this.view.sel.active.c)) ? absText({ r1: this.view.sel.active.r, c1: this.view.sel.active.c, r2: this.view.sel.active.r, c2: this.view.sel.active.c }, null) : '');
+    const set = w.ref('Set cell:', s.formulas.has(keyOf(this.view.sel.active.r, this.view.sel.active.c)) ? absText({ r1: this.view.sel.active.r, c1: this.view.sel.active.c, r2: this.view.sel.active.r, c2: this.view.sel.active.c }, null) : '', undefined, ONE_CELL);
     const to = w.num('To value:', '');
-    const by = w.ref('By changing cell:', '');
-    set.placeholder = 'Select a cell, or type $A$1';
-    by.placeholder = 'Select a cell, or type $A$1';
+    const by = w.ref('By changing cell:', '', undefined, ONE_CELL);
     w.actions('Solve', () => {
       const a = this.cells(set.value, 'set cell'), b = this.cells(by.value, 'changing cell');
       if (typeof a === 'string') return a;
@@ -703,8 +701,8 @@ export class SheetAnalysis {
     const w = this.window('Data Table');
     w.note(`The table: ${rangeName(sel)}.`);
     w.info('Put the input values in the top row (row input cell) or left column (column input cell), and the formula in the other, or in the top-left corner for two input cells.');
-    const row = w.ref('Row input cell:', '');
-    const col = w.ref('Column input cell:', '');
+    const row = w.ref('Row input cell:', '', undefined, ONE_CELL);
+    const col = w.ref('Column input cell:', '', undefined, ONE_CELL);
     w.actions('Apply', () => {
       const read = (inp: HTMLInputElement, what: string) => {
         if (!inp.value.trim()) return null;
@@ -741,7 +739,7 @@ export class SheetAnalysis {
     if (!s || s.dashboard) return;
     const m: SolverModel = modelFromNames(this.wb.names, s) ?? defaultModel();
     const w = this.window('Solver Parameters', 'solver-window');
-    const obj = w.ref('Set Objective:', m.objective.replace(/^=/, '') || (s.formulas.has(keyOf(this.view.sel.active.r, this.view.sel.active.c)) ? absText({ r1: this.view.sel.active.r, c1: this.view.sel.active.c, r2: this.view.sel.active.r, c2: this.view.sel.active.c }, null) : ''));
+    const obj = w.ref('Set Objective:', m.objective.replace(/^=/, '') || (s.formulas.has(keyOf(this.view.sel.active.r, this.view.sel.active.c)) ? absText({ r1: this.view.sel.active.r, c1: this.view.sel.active.c, r2: this.view.sel.active.r, c2: this.view.sel.active.c }, null) : ''), undefined, ONE_CELL);
     const goal = w.radios('goal', [['max', 'Max'], ['min', 'Min'], ['value', 'Value Of:']], m.goal);
     const val = w.num('Value', m.value ?? 0);
     const vars = w.ref('By Changing Variable Cells:', m.vars.replace(/^=/, ''));

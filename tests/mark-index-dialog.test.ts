@@ -35,3 +35,17 @@ describe('Mark Index Entry', () => {
     await done;
   });
 });
+
+describe('Mark Citation', () => {
+  it('names Mark All briefly and keeps what it does behind an "i"', async () => {
+    const file = new DocFile(newDocument());
+    const ui = new DocIndexUI({ file: () => file, flash() {}, focus() {}, insertObject: () => 0 });
+    const done = ui.markCitation();
+    const dialog = [...document.querySelectorAll<HTMLDialogElement>('dialog.ask')].pop()!;
+    const all = dialog.querySelector<HTMLElement>('[data-field="all"]')!;
+    expect(all.querySelector('.ask-name')?.firstChild?.textContent).toBe('Mark All');
+    expect(all.querySelector<HTMLElement>('.info-icon')?.dataset.tip).toContain('short citation appears');
+    dialog.querySelector<HTMLButtonElement>('button[type="button"]')!.click();
+    await done;
+  });
+});

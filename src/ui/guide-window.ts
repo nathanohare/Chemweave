@@ -20,7 +20,7 @@ const ROOT = '../../docs/';
 const ORDER = ['README.md', 'guide/getting-started.md', 'guide/keyboard-and-mouse.md', 'guide/drawing.md', 'guide/slides.md', 'guide/sheets.md',
   'guide/documents.md', 'guide/design.md', 'guide/si-project.md', 'guide/si-import-for-ai.md', 'guide/libraries.md', 'guide/files-and-sharing.md', 'guide/troubleshooting.md', 'guide/feedback.md', 'developers.md'];
 
-/** Short names for the navigation; page titles remain unchanged in search results. */
+/** Short names for the navigation list only; search results keep each page's title (the README's is "Contents"). */
 const NAV_TITLES: Record<string, string> = {
   'README.md': 'Overview',
   'guide/drawing.md': 'Canvas',
@@ -168,6 +168,7 @@ export class GuideWindow {
       this.texts.set(page, text);
       this.titles.set(page, /^#\s+(.+)$/m.exec(text)?.[1].trim() ?? page);
     }));
+    this.titles.set('README.md', 'Contents');
     const pages = [...ORDER.filter((p) => this.texts.has(p)), ...[...this.texts.keys()].filter((p) => !ORDER.includes(p))];
     this.list.replaceChildren(...pages.map((p) => {
       const b = document.createElement('button');
