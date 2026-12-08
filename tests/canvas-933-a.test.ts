@@ -2,7 +2,7 @@
 //
 // Canvas fixes (batch #933, part A): each test fails on the code before its fix.
 
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
@@ -12,6 +12,9 @@ import { addLoop, arrangeSmart, makeSmart, readSmart, setSlotText } from '../src
 import { askLoop, closeLoopPop } from '../src/ui/smart-loop-pop';
 import { SmartPane, type SmartPaneHooks } from '../src/ui/smart-pane';
 import type { Selection } from '../src/editor/arrange';
+import { newmanSettings } from '../src/ui/newman-settings';
+import { DEFAULT_NEWMAN_PREFS } from '../src/design/newman-prefs';
+import { Viewer3d, type ConformerTools } from '../src/ui/viewer3d';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -27,6 +30,10 @@ const ctx: unknown = new Proxy({}, {
 (globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
 
 beforeAll(() => {
+  const dlg = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+  dlg.show = dlg.showModal = function (this: HTMLDialogElement) { this.open = true; };
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
+  HTMLElement.prototype.scrollIntoView ??= () => {};
   if (document.createElement('div').isContentEditable === undefined) {
     Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { configurable: true, get(this: HTMLElement) { return this.contentEditable === 'true'; } });
   }
@@ -190,5 +197,39 @@ describe('Add Loop: Shares a species', () => {
     const want = species.map((s) => s.k).filter((k) => loops.filter((lp) => lp.includes(k)).length === 1);
     expect(offered).toEqual(want);
     closeLoopPop();
+  });
+});
+
+describe('Settings ▸ Newman Projections wording', () => {
+  it('calls the ring bond a ring bond, not a fused one, and the chart a chart', () => {
+    document.body.replaceChildren();
+    void newmanSettings(DEFAULT_NEWMAN_PREFS, { projections: () => {}, chart: () => {} }, () => {}, 0);
+    const d = document.querySelector<HTMLDialogElement>('dialog.newman-settings')!;
+    // the ring preview is a bond in one cyclohexane ring: nothing in it is fused
+    const words = [d.textContent ?? '', ...[...d.querySelectorAll('[data-info], [aria-label]')].map((e) => `${e.getAttribute('data-info') ?? ''} ${e.getAttribute('aria-label') ?? ''}`)].join(' ');
+    expect(words).not.toMatch(/fus(ed|ion)/i);
+    // the Newman window and the ribbon call it Torsional Energy Chart
+    expect(words).not.toMatch(/energy diagram/i);
+    expect(d.querySelector('h3[data-sec=chart]')!.textContent).toBe('Torsional energy chart');
+    d.remove();
+  });
+});
+
+describe('3-D Model ▸ Full Search settings', () => {
+  it('says RMSD once on the duplicate threshold row', () => {
+    document.body.replaceChildren();
+    const v = new Viewer3d(() => {});
+    v.tools = { search: vi.fn(), stop: vi.fn(), saveFiles: vi.fn(async () => {}) } as unknown as ConformerTools;
+    // water, as three atoms (only the window's wording is checked)
+    v.show({
+      atoms: [{ z: 8, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }],
+      bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 0, b: 2, order: 1, aromatic: false }],
+      conformers: [{ xyz: [0, 0, 0, 0.96, 0, 0, -0.24, -0.93, 0], energy: 0 }],
+    }, 'Water', () => {});
+    void (v as unknown as { searchConformers(): Promise<void> }).searchConformers();
+    const row = document.querySelector<HTMLElement>('dialog.ask [data-field=rmsd]')!;
+    expect(row.textContent).toContain('Å');
+    expect(row.textContent!.match(/RMSD/g)).toHaveLength(1);
+    for (const d of document.querySelectorAll('dialog, .float-box')) d.remove();
   });
 });
