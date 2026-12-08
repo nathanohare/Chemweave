@@ -172,7 +172,7 @@ describe('Expand Generic Structure with a lone pair on a moved group', () => {
 });
 
 describe('Clean Up Structure beside a dative bond', () => {
-  it('turns over the wedges of a centre that has a dative bond too, when a layout mirrors it', () => {
+  it('turns over the wedges of a center that has a dative bond too, when a layout mirrors it', () => {
     // L-alanine, (S)-2-aminopropanoic acid (CAS 56-41-7), its amine N also bonded dative to a zinc ion
     // (a coordination bond is no part of the carbon's valence)
     const doc = new Doc();
@@ -227,7 +227,7 @@ describe('chair redraw tells groups apart', () => {
     const b = ringWith(both(hydrogen(), hydrogen()));
     expect(ringStereocentre(b.doc, b.vr, b.at)).toBe(false);
   });
-  it('a lone explicit H is no stereocentre (the carbon is a CH2)', () => {
+  it('a lone explicit H is no stereocenter (the carbon is a CH2)', () => {
     const { doc, vr, at } = ringWith(hydrogen());
     expect(ringStereocentre(doc, vr, at)).toBe(false);
   });

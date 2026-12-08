@@ -60,7 +60,7 @@ describe('electron counting', () => {
   });
 
   it('a bare O typed as a text label on a single bond is an oxide, X2', () => {
-    // TiOCl2 with the oxo drawn Ti–O and labelled O: oxo X2 (Green 1995) + 2 Cl X: Ti(IV), 4 + 4 = 8
+    // TiOCl2 with the oxo drawn Ti–O and labeled O: oxo X2 (Green 1995) + 2 Cl X: Ti(IV), 4 + 4 = 8
     for (const z of [8, 6]) {
       const doc = new Doc();
       const ti = doc.edit('m', () => {
@@ -123,9 +123,9 @@ describe('stereo with labels', () => {
     } finally { removeNickname('ExampleGroup'); }
   });
 
-  it('Flip keeping configuration turns over a bold ring bond at a stereocentre labelled CH', () => {
+  it('Flip keeping configuration turns over a bold ring bond at a stereocenter labeled CH', () => {
     // 2-methylcyclohexanol with C2 typed as "CH": C2 holds H, CH3, C1(OH) and C3, four different
-    // groups, so it is a stereocentre (IUPAC Gold Book, "chirality centre") whether labelled or not
+    // groups, so it is a stereocenter (IUPAC Gold Book, "chirality centre") whether labeled or not
     const doc = new Doc();
     const { r, bs } = doc.edit('m', () => {
       const r = Array.from({ length: 6 }, (_, k) => doc.addAtom(14 * Math.cos((k * Math.PI) / 3), 14 * Math.sin((k * Math.PI) / 3), 6, k === 0 ? { label: 'CH' } : {}).id);
