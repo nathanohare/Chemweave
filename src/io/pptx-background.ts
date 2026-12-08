@@ -16,6 +16,8 @@ const colourXml = (c: string, transparency?: number) => (transparency ? `<a:srgb
 const sidesXml = (name: string, s: Sides) => (s.l || s.t || s.r || s.b ? `<a:${name} l="${pc(s.l)}" t="${pc(s.t)}" r="${pc(s.r)}" b="${pc(s.b)}"/>` : `<a:${name}/>`);
 
 /** A picture's file in the package: its relationship id, and its SVG's when it is one. */
+const positive = (v: number): number => (Number.isFinite(v) && v > 0 ? v : 1);
+
 export interface BlipIds { id: string; svg: string | null }
 const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
 const NS_SVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
@@ -136,7 +138,8 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
           return {
             kind: 'picture', src: pic.src, px: pic.px, fit: 'tile', ...transparency,
             tile: {
-              sx: dmlFraction(tile.getAttribute('sx'), 1) || 1, sy: dmlFraction(tile.getAttribute('sy'), 1) || 1,
+              // (a scale of 0 or below, from a damaged file, is taken as 100%)
+              sx: positive(dmlFraction(tile.getAttribute('sx'), 1)), sy: positive(dmlFraction(tile.getAttribute('sy'), 1)),
               tx: +fromEmu(tile.getAttribute('tx')).toFixed(2), ty: +fromEmu(tile.getAttribute('ty')).toFixed(2),
               align: (ALIGN.has(algn) ? algn : 'tl') as TileAlign, mirror: (['none', 'x', 'y', 'xy'].includes(flip) ? flip : 'none') as TileMirror,
             },

@@ -165,6 +165,8 @@ const apply = (t: Xf, x: number, y: number): Vec => ({ x: t.tx + t.sx * x, y: t.
 
 /** An xsd:boolean attribute's value: on for "1" and "true". */
 const isOn = (v: string | null): boolean => v === '1' || v === 'true';
+/** Points of spacing from hundredths of a point (a:spcPts, 0 to 1584 points, ECMA-376 part 1, 20.1.10.77); 0 for a damaged value. */
+const spacingPt = (v: string): number => { const n = Number(v) / 100; return Number.isFinite(n) ? Math.min(1584, Math.max(0, n)) : 0; };
 
 /** A shape's flips (PowerPoint's flipH and flipV on its a:xfrm), as Shape.flipH and flipV. */
 const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | 'flipV'> => ({ ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
@@ -718,7 +720,7 @@ class Reader {
       titleFont: this.font(kid(tR, 'latin')?.getAttribute('typeface') ?? null, true),
       bodyFont: this.font(kid(bR, 'latin')?.getAttribute('typeface') ?? null, false),
       titleSize: size(tR), bodySize: size(bR),
-      titleBold: tR?.getAttribute('b') === '1',
+      titleBold: isOn(tR?.getAttribute('b') ?? null),
       titleColor: this.color(kid(tR, 'solidFill')) ?? undefined,
       textColor: this.color(kid(bR, 'solidFill')) ?? undefined,
       background: bg ? backgroundColour(bg).toLowerCase() : undefined,
@@ -1627,7 +1629,7 @@ class Reader {
     const rel = this.r.rels(from).get(rAttr(ole, 'id') ?? '');
     const bytes = rel?.target ? this.r.bytes(rel.target) : null;
     if (!rel?.target || !bytes) return null;
-    return readEmbedded(ole.getAttribute('progId') ?? '', bytes, rel.target, rel.type ?? '', ole.getAttribute('showAsIcon') === '1');
+    return readEmbedded(ole.getAttribute('progId') ?? '', bytes, rel.target, rel.type ?? '', isOn(ole.getAttribute('showAsIcon')));
   }
 
   /**
@@ -1701,7 +1703,7 @@ class Reader {
       this.oleKept.set(mark.id, {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
-        name: nv?.getAttribute('name') ?? '', descr: nv?.getAttribute('descr') ?? '',
+        name: nv?.getAttribute('name') ?? '', descr: nv?.getAttribute('descr') ?? '', ...(isOn(nv?.getAttribute('hidden') ?? null) ? { hidden: true } : {}),
         ...(tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx) ? { cdxmlTag: tags[TAG.cdxml], boxTag: tags[TAG.box] ?? '' } : {}),
       });
     }
@@ -3270,7 +3272,8 @@ class Reader {
         const ls = inheritEl(pPr, chain, lvl, ['lnSpc']);
         const pct = kid(ls, 'spcPct')?.getAttribute('val'), fixed = kid(ls, 'spcPts')?.getAttribute('val');
         const red = shrinks ? 0 : dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('lnSpcReduction'), 0);
-        const own = fixed ? { pt: Number(fixed) / 100 } : { pct: dmlFraction(pct, 1) * (1 - red) };
+        // (within the schema's ranges, ECMA-376 part 1, 20.1.10.74 and 20.1.10.77: a damaged file's negative spacing isn't drawn)
+        const own = fixed ? { pt: spacingPt(fixed) } : { pct: Math.min(132, Math.max(0, dmlFraction(pct, 1))) * (1 - red) };
         if (pi === 0) {
           if (own.pt !== undefined) lineHeight = own.pt;
           else if (own.pct !== 1) lineSpacing = own.pct;
@@ -3302,7 +3305,7 @@ class Reader {
       const pts = (names: string[]) => {
         const el = inheritEl(pPr, chain, lvl, names);
         const v = kid(el, 'spcPts')?.getAttribute('val'), pct = kid(el, 'spcPct')?.getAttribute('val');
-        return v ? Number(v) / 100 : pct ? Math.round(dmlFraction(pct, 0) * firstSize * 1.2 * 100) / 100 : null;
+        return v ? spacingPt(v) : pct ? Math.round(Math.min(132, Math.max(0, dmlFraction(pct, 0))) * firstSize * 1.2 * 100) / 100 : null;
       };
       const before = pts(['spcBef']), after = pts(['spcAft']);
       if (before) para.spaceBefore = before;

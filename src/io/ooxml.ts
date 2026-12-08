@@ -91,12 +91,17 @@ const zipDate = (): Date => new Date(1980, 0, 1);
 /** A package being written: parts by path, and the relationships of each part. */
 export class Package {
   private parts = new Map<string, Uint8Array>();
+  /** Each part's path by its name as OPC compares names, without case (ECMA-376 part 2, 6.3.5). */
+  private byKey = new Map<string, string>();
   private types = new Map<string, string>();
   private defaults = new Map<string, string>([['rels', 'application/vnd.openxmlformats-package.relationships+xml'], ['xml', 'application/xml']]);
   private rels = new Map<string, { id: string; type: string; target: string; external?: boolean }[]>();
 
   /** Add a part. `type` is its content type (left out for pictures, which go by extension). */
   add(path: string, data: string | Uint8Array, type?: string): void {
+    // (a name that differs only in case is the same part: it is replaced, not added twice)
+    path = this.byKey.get(partKey(path)) ?? path;
+    this.byKey.set(partKey(path), path);
     this.parts.set(path, typeof data === 'string' ? strToU8(data) : data);
     if (type) this.types.set(path, type);
   }
@@ -123,7 +128,7 @@ export class Package {
   }
 
   has(path: string): boolean {
-    return this.parts.has(path);
+    return this.byKey.has(partKey(path));
   }
 
   /** The XML parts' text (for finding which fonts they use). */
