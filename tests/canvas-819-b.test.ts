@@ -42,3 +42,31 @@ describe('MOL export of ionic and partial bonds', () => {
     expect((writeMolFile(d).notes ?? []).join(' ')).not.toMatch(/ionic and partial/);
   });
 });
+
+describe('13C NMR prediction of a carbon labeled 12C', () => {
+  // Ethane with one carbon written [12C]. Natural carbon is about 1.1% 13C (IUPAC, Isotopic
+  // compositions of the elements 2013, Pure Appl. Chem. 2016, 88, 293); 12C has no nuclear spin
+  // (IUPAC, NMR nomenclature, Pure Appl. Chem. 2001, 73, 1795), so the labeled carbon gives no 13C
+  // signal, while its hydrogens still give a 1H one.
+  const ethane = {
+    atoms: [{ el: 'C', q: 0, arom: false, h: 3, iso: 12 }, { el: 'C', q: 0, arom: false, h: 3 }],
+    bonds: [{ u: 0, v: 1, o: 1 }],
+  };
+  const hit = { value: 7, spread: 1, radius: 2, n: 5 };
+  it('the lookup gives the [12C] carbon no 13C shift, but keeps its 1H shift and the other carbon\'s', async () => {
+    const { ShiftTable } = await import('../src/chem/nmr/lookup');
+    const fake = { predict: () => hit };
+    const out = ShiftTable.prototype.predictAll.call(fake as never, ethane);
+    expect(out[0].c13).toBeNull();
+    expect(out[0].h1).not.toBeNull();
+    expect(out[1].c13).not.toBeNull();
+  });
+  it('the network blend adds no 13C shift to the [12C] carbon', async () => {
+    const { blendNet } = await import('../src/chem/nmr/net');
+    const shifts = [{ atom: 0, c13: null, h1: null, hCount: 3 }, { atom: 1, c13: null, h1: null, hCount: 3 }];
+    const net = [0, 1].map(() => ({ c13: 7, c13sd: 1, h1: 0.9, h1sd: 0.1, h1gap: NaN }));
+    blendNet(null, ethane, shifts as never, net as never);
+    expect(shifts[0].c13).toBeNull();
+    expect(shifts[1].c13).not.toBeNull();
+  });
+});

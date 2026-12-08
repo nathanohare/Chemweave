@@ -187,7 +187,8 @@ export function nmrRows(g: NamerGraph, shifts: AtomShifts[]): NmrRow[] {
     rows.push({
       atoms, numbers,
       label: a.el === 'C' ? numbers.join(', ') : a.el === 'F' || a.el === 'P' ? atoms.map((i) => `${a.el}${xnum.get(i)}`).join(', ') : `${a.el}H${a.h > 1 ? a.h : ''}`,
-      c13: s.c13, h1: s.h1, hCount: a.h * atoms.length,
+      // (a carbon labeled [12C] has no 13C shift, and groups with its natural twins: the row's from one that has one)
+      c13: s.c13 ?? atoms.map((i) => shifts[i].c13).find((c) => c) ?? null, h1: s.h1, hCount: a.h * atoms.length,
       ...(xNuc ? { xNuc, x: null } : {}),
     });
   }
