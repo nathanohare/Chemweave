@@ -167,7 +167,7 @@ import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -11050,8 +11050,11 @@ function loadSiMode(): Promise<SiMode> {
       // a table cell's picture: the drawing as SVG, and as CDXML beside it to draw it again
       drawingFiles: (d, style) => {
         const drawing = d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow());
-        const svg = drawingSvg(drawing, null);
-        return svg ? { svg, cdxml: writeCdxml(drawing, { name: 'picture.cdxml', textMeasure: measureText }) } : null;
+        const files = (svg: string | null) => svg ? { svg, cdxml: writeCdxml(drawing, { name: 'picture.cdxml', textMeasure: measureText }) } : null;
+        // (the picture is a file given to someone, so a cropped picture in it is cut down to the part shown; the
+        // CDXML kept beside it to edit the drawing again keeps the whole drawing)
+        if (holdsCroppedPicture(extractDrawing(drawing, null))) return drawingSvgToShare(drawing, null).then((got) => files(got?.svg ?? null));
+        return files(drawingSvg(drawing, null));
       },
       contentsOfCdxml: (text) => { try { const d = readCdxml(text).doc; return { contents: d.contents(), style: { ...d.style } }; } catch { return null; } },
       openSymbols: () => symbolWindow.open(),

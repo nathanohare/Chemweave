@@ -1,0 +1,3 @@
+Fixed: SI Projects: a picture in a table cell no longer carries the part of a picture that was cropped away, cut to a shape or had its background removed; the drawing kept beside it for editing still has the whole picture.
+Fixed: Documents and Slides: a chart that was changed outside its own dialog is saved to Word, OpenDocument, RTF, PowerPoint and ChemDraw files with a picture drawn from its data now, not the old picture kept with it.
+Fixed: Spreadsheet: a stacked column or bar chart on a log scale whose first piece is exactly 10, 100 or another power of ten now shows that piece, with the scale starting a power of ten lower.

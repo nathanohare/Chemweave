@@ -20,6 +20,7 @@ import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import { cropFraction } from '../render/crop';
+import { chartPictureNow } from '../render/chart-box-paint';
 import { linkFromTarget, officeTarget } from '../links';
 import { bibliography } from '../document/references';
 import { LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
@@ -1193,7 +1194,8 @@ class RtfWriter {
     }
     if (o.kind === 'textbox') return await this.textBox(o);
     if (o.kind === 'picture') {
-      const got = await shownSrc(o, this.deps);
+      // (a chart's picture drawn from its data now: the one kept with it is old once the chart was changed another way)
+      const got = await shownSrc(o.chart ? { ...o, src: chartPictureNow(o.chart, o.w, o.h, o.src) } : o, this.deps);
       // (a picture worked out here has its own pixel size, not the original's)
       return got === null ? '' : await this.picture(got.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), got.worked ? undefined : o.px, o.crop, turnOf(o));
     }
