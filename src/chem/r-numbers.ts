@@ -30,8 +30,18 @@ export function rNumberDigits(text: string): number[] {
       const atoms = /^(?:[A-Z][a-z]?)+$/.test(letters) ? letters.match(/[A-Z][a-z]?/g)! : null;
       // (a word, not atoms: left alone)
       if (!atoms || atoms.some((a) => elementNumber(a) === undefined)) continue;
-      const heavy = [...atoms].reverse().find((a) => a !== 'H');
-      const free = (heavy === undefined ? 0 : R_ROOM[heavy] ?? 0) - atoms.filter((a) => a === 'H').length;
+      // the atom the R groups hang on, and the hydrogens written on it: those after it (CHR2), or
+      // before it when nothing else is (HNR2), not every H in the word (NHCHR2 is CH with R2)
+      let k = atoms.length - 1;
+      while (k >= 0 && atoms[k] === 'H') k--;
+      const heavy = k >= 0 ? atoms[k] : undefined;
+      const before = atoms.slice(0, Math.max(0, k));
+      const hs = atoms.length - 1 - k + (before.every((a) => a === 'H') ? before.length : 0);
+      // (an N, P or As written after other atoms is bonded to them, as the N of an amide CONHR2:
+      // it has room for two groups, not the three of an onium or a metal's amine)
+      const onium = heavy === 'N' || heavy === 'P' || heavy === 'As';
+      const room = heavy === undefined ? 0 : onium && before.some((a) => a !== 'H') ? 2 : R_ROOM[heavy] ?? 0;
+      const free = room - hs;
       // a count of R groups on that atom (NR2, PR3, SiR3, CHR2), not R²
       const n = Number(m[1]);
       if (n >= 2 && n <= free) continue;

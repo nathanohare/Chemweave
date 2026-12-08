@@ -176,10 +176,16 @@ export function tidyFocal(doc: Doc, before: ReadonlyMap<string, unknown>, from?:
       if (!old && now) created.add(id);
       if (old && !now) goneBonds.push(old);
       for (const b of [old, now]) if (b) { touched.add(b.a1); touched.add(b.a2); }
-      // a bond that was a focal point taken out: its ends let go too
+      // a bond of a focal point taken out (the bond's own, or one round a focal ring): the whole
+      // focal point lets go, the rest of the ring's marks with its two ends, not only the ends
       if (old && !now && doc.atoms.get(old.a1)?.focal && doc.atoms.get(old.a2)?.focal) {
-        doc.updateAtom(old.a1, { focal: undefined });
-        doc.updateAtom(old.a2, { focal: undefined });
+        const stack = [old.a1, old.a2];
+        while (stack.length) {
+          const x = stack.pop()!;
+          if (!doc.atoms.get(x)?.focal) continue;
+          doc.updateAtom(x, { focal: undefined });
+          for (const n of doc.neighbors(x)) if (doc.atoms.get(n.id)?.focal) stack.push(n.id);
+        }
         lost++;
       }
     }

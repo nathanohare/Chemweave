@@ -116,9 +116,11 @@ export function readBonds(g: ReadGraph): ReadBond[] {
 /**
  * Bonds read as aromatic, as single and double bonds: each aromatic atom that needs a double
  * bond gets one (a pyrrole N, O or S, or an atom with a double bond outside the ring, doesn't).
- * Returns false when no such pattern exists (the rings are then left single, to be checked).
+ * Each connected set of aromatic bonds (a ring system) is solved on its own, so one misread ring
+ * leaves only its own ring system single (to be checked), not every ring in the picture. Returns
+ * false when some ring system has no such pattern; its atoms are added to `failed` when given.
  */
-export function kekulize(atoms: ReadAtom[], bonds: ReadBond[]): boolean {
+export function kekulize(atoms: ReadAtom[], bonds: ReadBond[], failed?: Set<number>): boolean {
   const arom = bonds.filter((b) => b.aromatic);
   if (!arom.length) return true;
   const degree = new Map<number, number>(), hasDouble = new Set<number>();
@@ -126,6 +128,38 @@ export function kekulize(atoms: ReadAtom[], bonds: ReadBond[]): boolean {
     for (const x of [b.a, b.b]) degree.set(x, (degree.get(x) ?? 0) + 1);
     if (!b.aromatic && b.order === 2) { hasDouble.add(b.a); hasDouble.add(b.b); }
   }
+  // the ring systems: atoms joined through aromatic bonds
+  const root = new Map<number, number>();
+  const find = (x: number): number => {
+    let r = x;
+    while (root.has(r) && root.get(r) !== r) r = root.get(r)!;
+    root.set(x, r);
+    return r;
+  };
+  for (const b of arom) {
+    for (const x of [b.a, b.b]) if (!root.has(x)) root.set(x, x);
+    const ra = find(b.a), rb = find(b.b);
+    if (ra !== rb) root.set(ra, rb);
+  }
+  const groups = new Map<number, ReadBond[]>();
+  for (const b of arom) {
+    const r = find(b.a);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r)!.push(b);
+  }
+  let allOk = true;
+  for (const group of groups.values()) {
+    const ok = kekulizeSystem(atoms, group, degree, hasDouble);
+    if (!ok) {
+      allOk = false;
+      if (failed) for (const b of group) { failed.add(b.a); failed.add(b.b); }
+    }
+  }
+  return allOk;
+}
+
+/** One ring system's aromatic bonds as single and double bonds (all single when there is no pattern). */
+function kekulizeSystem(atoms: ReadAtom[], arom: ReadBond[], degree: Map<number, number>, hasDouble: Set<number>): boolean {
   const needs = (i: number): 'yes' | 'maybe' | 'no' => {
     const a = atoms[i], d = (degree.get(i) ?? 0) + a.h;
     if (hasDouble.has(i) || a.z === undefined) return 'no';
@@ -217,14 +251,15 @@ export function readPlaced(g: ReadGraph): { atoms: ReadAtom[]; bonds: ReadBond[]
   const atoms = g.symbols.map(parseSymbol);
   const bonds = readBonds(g);
   const problems: string[] = [];
-  const kekule = kekulize(atoms, bonds);
+  const unsolved = new Set<number>();
+  const kekule = kekulize(atoms, bonds, unsolved);
   if (!kekule) problems.push('An aromatic ring could not be given alternating double bonds; check its bonds.');
   const bondSum = atoms.map(() => 0);
   for (const b of bonds) { bondSum[b.a] += b.order; bondSum[b.b] += b.order; }
   let missed = false;
   const stated = atoms.map((a, i) => {
     // (an aromatic atom in a ring left without its double bonds keeps the rule's hydrogens)
-    if (a.z === undefined || (a.aromatic && !kekule)) return {};
+    if (a.z === undefined || (a.aromatic && unsolved.has(i))) return {};
     const { missedBond, ...s } = statedHydrogens(a, bondSum[i]);
     if (missedBond) missed = true;
     return s;

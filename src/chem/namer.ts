@@ -131,11 +131,10 @@ export function nameRuns(name: string): TextRun[] {
   const sets = /\(((?:\d+[a-z]?[′″']*)?[RSEZrs](?:,(?:\d+[a-z]?[′″']*)?[RSEZrs])*)\)/g;
   while ((m = sets.exec(name))) {
     const start = m.index + 1;
-    for (let i = 0; i < m[1].length; i++) if (/[RSEZrs]/.test(m[1][i]) && !/[a-z\d]/.test(m[1][i + 1] ?? '')) {
-      // a lower-case letter right after digits is a locant (3a), not a descriptor
-      if (/[rs]/.test(m[1][i]) && /\d/.test(m[1][i - 1] ?? '')) continue;
-      mark(start + i, start + i + 1);
-    }
+    // the descriptor is the last letter of each locant-and-descriptor (a letter before it is part of
+    // the locant, as the a of 3aS), so a pseudoasymmetric r or s after its locant, as in (1r,4r), is
+    // italic like R and S (IUPAC 2013 Recommendations, P-93.5.1.3)
+    for (let i = 0; i < m[1].length; i++) if (/[RSEZrs]/.test(m[1][i]) && (i + 1 === m[1].length || m[1][i + 1] === ',')) mark(start + i, start + i + 1);
   }
   const words = notAfter(/(cis|trans|rel|tert|sec)(?=-)/g, /[A-Za-z]/);
   while ((m = words.exec(name))) mark(m.index, m.index + m[1].length);
