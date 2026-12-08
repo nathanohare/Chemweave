@@ -10,7 +10,7 @@ Fixed: Design: Turning a crystal structure with automatic labels in the Crystal 
 Fixed: Files: Importing an SD file into the Compound Library that adds nothing new no longer saves the library or marks it changed.
 Fixed: Design: Redraw in the Crystal Structure window keeps a stick, fill or wire view instead of changing it to thermal ellipsoids.
 Fixed: Files: Structures in one file that each have an AND or OR stereo group numbered 1 now open as separate groups.
-Fixed: Files: The mass difference in a V2000 atom line (such as 13C or 2H) is read when the file has no M  ISO line.
+Fixed: Files: The mass difference in a V2000 atom line (such as ¹³C or ²H) is read when the file has no M  ISO line.
 Fixed: Files: A Chem4Word CML file whose namespace is written in single quotes no longer opens upside down.
 Fixed: Files: The "Not shown yet" list after opening a ChemDraw file uses plurals and plain names, and no longer lists a moved variable attachment, which is shown.
 Fixed: Canvas: When the browser refuses Copy as SVG, the message names Export Picture, the command a drawing has.

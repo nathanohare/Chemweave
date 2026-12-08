@@ -8,7 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as labelsModule from '../src/chem/labels';
 import { Doc } from '../src/model';
 import {
-  addMolfile, molfileQueryNotes, queryNotes, readCmlFile, readKet, readMolfile, readScene, sceneToDoc,
+  addMolfile, molfileQueryNotes, queryNotes, readCmlFile, readKet, readMolfile, readScene, sceneToDoc, writeCmlFile, writeKetFile, writeMrvFile,
   type FAtom, type FBond, type FMol, type FScene,
 } from '../src/io/chem-formats';
 import { readCdxml, skippedText } from '../src/io/cdxml';
@@ -194,6 +194,44 @@ describe('Reading a file with thousands of bonds takes time in proportion to the
     const { doc } = sceneToDoc({ mols: [mol], arrows: [], pluses: [], texts: [], unit: 1 }, ACS_1996, null, { fromFile: true });
     expect(doc.shapes.size).toBe(parts);
     expect(reads.n).toBeLessThan(80 * parts);
+  });
+
+  it('opens a chain of tens of thousands of atoms with no chiral flag without running out of stack', () => {
+    // (a 30,000-carbon chain: a structure finder that called itself once per atom would go 30,000 calls deep)
+    const n = 30000;
+    const scene = readScene('mol', v3000(Array.from({ length: n }, () => 'C')))!;
+    expect(scene.mols[0].atoms).toHaveLength(n);
+    const { doc } = sceneToDoc(scene, ACS_1996, null, { fromFile: true });
+    expect(doc.atoms.size).toBe(n);
+  });
+
+  it('flags such a chain under a chiral flag of 1 without running out of stack either', () => {
+    // (the same chain with one wedge at its start, under a chiral flag of 1: its one structure gets an Abs flag)
+    const n = 30000;
+    const atoms: FAtom[] = Array.from({ length: n }, (_, i) => ({ sym: 'C', x: i, y: (i % 2) * 0.8 }));
+    const bonds: FBond[] = Array.from({ length: n - 1 }, (_, i) => ({ a: i, b: i + 1, order: 1, ...(i ? {} : { stereo: 'wedge' as const }) }));
+    const { doc } = sceneToDoc({ mols: [{ atoms, bonds, chiral: true }], arrows: [], pluses: [], texts: [], unit: 1 }, ACS_1996, null, { fromFile: true });
+    expect(doc.shapes.size).toBe(1);
+  });
+
+  it('looks at the AND and OR numbers drawn so far once, not again for each record of an SD file', () => {
+    // (2000 records, each a pair of carbons whose first is in AND group 1 (MDLV30/STERAC1): every record's group needs a
+    // number of its own; the atoms a map of drawn atoms hands out are counted, which a pass over the drawing for each
+    // record makes grow with the square of the records)
+    const records = 2000;
+    const record = v3000(['C', 'C'], ['1'], ['M  V30 BEGIN COLLECTION', 'M  V30 MDLV30/STERAC1 ATOMS=(1 1)', 'M  V30 END COLLECTION']);
+    const scene = readScene('sdf', Array.from({ length: records }, () => `${record}\n$$$$\n`).join(''))!;
+    let looked = 0;
+    const values = Map.prototype.values;
+    vi.spyOn(Map.prototype, 'values').mockImplementation(function (this: Map<unknown, unknown>) {
+      // (a map of drawn atoms: its values have an element number)
+      for (const v of values.call(this)) { if (v && typeof v === 'object' && 'z' in v && 'x' in v) looked += this.size; break; }
+      return values.call(this);
+    });
+    const { doc } = sceneToDoc(scene, ACS_1996, null, { fromFile: true });
+    vi.mocked(Map.prototype.values).mockRestore();
+    expect(new Set([...doc.atoms.values()].filter((a) => a.enhStereo).map((a) => a.enhStereo!.group)).size).toBe(records);
+    expect(looked).toBeLessThan(20 * 2 * records);
   });
 
   it('puts the ring of each of hundreds of hapto cyclopentadienyl groups back, the bonds of each found without going through them all', () => {
@@ -428,6 +466,18 @@ describe('Enhanced stereo groups of several structures in one file', () => {
     expect(new Set(groups).size).toBe(2);
   });
 
+  it.each(['ket', 'mrv', 'cml'] as const)('keeps two structures of one AND group as one group in a %s file, whose numbers are the whole file\'s', (format) => {
+    // (a drawing whose two structures' centers are both in AND group 1, one mixture: KET, Marvin and CML number their
+    // groups for the whole file, as this program writes them, so both come back as &1)
+    const doc = new Doc();
+    doc.bulk(() => { addMolfile(doc, record, 0, 0, { keepGroups: true }); addMolfile(doc, record, 200, 0, { keepGroups: true }); });
+    const text = (format === 'ket' ? writeKetFile : format === 'mrv' ? writeMrvFile : writeCmlFile)(doc).text;
+    const scene = readScene(format, text)!;
+    expect(scene.mols).toHaveLength(2);
+    const back = sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc;
+    expect([...back.atoms.values()].filter((a) => a.enhStereo).map((a) => `${a.enhStereo!.type}${a.enhStereo!.group}`)).toEqual(['and1', 'and1']);
+  });
+
   it('numbers them apart in a pasted molfile too, as before', () => {
     const doc = new Doc();
     doc.bulk(() => { addMolfile(doc, record, 0, 0); addMolfile(doc, record, 100, 0); });
@@ -436,19 +486,44 @@ describe('Enhanced stereo groups of several structures in one file', () => {
 });
 
 describe('A V2000 atom line\'s mass difference', () => {
-  // The mass difference column is the difference from the weight in the periodic table (BIOVIA CTfile Formats, 2020, V2000 atom
-  // block); standard atomic weights (IUPAC CIAAW 2021): H 1.008, C 12.011, Cl 35.45. So 1 on H is deuterium (2), 1 on C is
-  // carbon-13, and 2 on Cl is chlorine-37.
+  // The mass difference column is the "difference from mass in periodic table" (BIOVIA CTfile Formats, 2020, V2000 atom
+  // block), read as RDKit and CDK read it: from the mass number of the element's most abundant isotope. Most abundant
+  // isotopes (IUPAC CIAAW, Isotopic Compositions of the Elements 2021): 1H, 12C, 35Cl, 79Br (50.69 %), 63Cu (69.15 %),
+  // 120Sn (32.58 %), 80Se (49.61 %). So 1 on H is deuterium (2), 1 on C is carbon-13, 2 on Cl is chlorine-37, 2 on Br
+  // is bromine-81, 2 on Cu is copper-65, -2 on Sn is tin-118 and -2 on Se is selenium-78.
   const line = (sym: string, dd: number) => `${(0).toFixed(4).padStart(10)}${(0).toFixed(4).padStart(10)}${(0).toFixed(4).padStart(10)} ${sym.padEnd(3)}${String(dd).padStart(2)}  0  0  0  0  0  0  0  0  0  0`;
   const mol = (atoms: string[], more: string[] = []) => ['', '  made for a test', '', `${String(atoms.length).padStart(3)}  0  0  0  0  0  0  0  0  0999 V2000`, ...atoms, ...more, 'M  END'].join('\n');
 
-  it.each([['H', 1, 2], ['C', 1, 13], ['Cl', 2, 37], ['C', -1, 11]])('reads %s with a difference of %i as mass number %i', (sym, dd, mass) => {
+  it.each([['H', 1, 2], ['C', 1, 13], ['Cl', 2, 37], ['C', -1, 11], ['Br', 2, 81], ['Cu', 2, 65], ['Sn', -2, 118], ['Se', -2, 78]])('reads %s with a difference of %i as mass number %i', (sym, dd, mass) => {
     expect(readMolfile(mol([line(sym, dd)]))!.atoms[0].iso).toBe(mass);
   });
 
   it('leaves an atom with no difference alone, and lets an M  ISO line decide', () => {
     expect(readMolfile(mol([line('C', 0)]))!.atoms[0].iso).toBeUndefined();
     expect(readMolfile(mol([line('C', 1)], ['M  ISO  1   1  14']))!.atoms[0].iso).toBe(14);
+  });
+
+  it('drops every atom\'s difference once the molfile has an M  ISO line, as M  CHG lines drop the charge column', () => {
+    // (CTfile Formats: the M  ISO line takes precedence over the atom block's mass difference)
+    const m = readMolfile(mol([line('C', 1), line('C', 0)], ['M  ISO  1   2  14']))!;
+    expect(m.atoms.map((a) => a.iso)).toEqual([undefined, 14]);
+  });
+
+  it('is read the same when a label is drawn out from a molfile', async () => {
+    // (a label's molfile from the chemistry engine: the "*" it hangs from, then a carbon with a difference of 1, carbon-13)
+    const { expandWithMolblock } = await import('../src/chem/expand');
+    const block = (more: string[]) => ['', '  made for a test', '', '  2  1  0  0  0  0  0  0  0  0999 V2000', line('*', 0), line('C', 1).replace(/^( +)0\.0000/, (_m, sp: string) => `${sp}1.5000`), '  1  2  1  0', ...more, 'M  END'].join('\n');
+    for (const [more, mass] of [[[], 13], [['M  ISO  1   2  12'], 12]] as const) {
+      const doc = new Doc();
+      let label = 0;
+      doc.bulk(() => {
+        const a = doc.addAtom(0, 0, 6).id;
+        label = doc.addAtom(30, 0, 6, { label: 'Me' }).id;
+        doc.addBond(a, label, 1);
+        expandWithMolblock(doc, label, block([...more]));
+      });
+      expect([...doc.atoms.values()].map((a) => a.isotope).filter(Boolean)).toEqual([mass]);
+    }
   });
 });
 

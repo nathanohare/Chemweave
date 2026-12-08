@@ -25,9 +25,9 @@
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
 import { sdTitle } from './sd-text';
-import { Doc, enhancedGroupsFor, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles } from '../model';
+import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
-import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, massFromDifference, SYMBOLS } from '../chem/elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { statedHLabel } from '../chem/hydrogen-count';
 import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
@@ -130,6 +130,13 @@ export interface FScene {
   /** Atom lists read as their first element, and query bonds read as single bonds, in the whole file (see queryNotes). */
   queryAtoms?: number;
   queryBonds?: number;
+  /**
+   * Each molecule is a molfile of its own (an SD file's records, an RXN file's components), whose AND and OR
+   * groups are numbered from 1 in each: drawn together, a number one before it used goes to a free one. Not
+   * for KET, Marvin or CML, whose group numbers are the whole file's (this program writes one molecule per
+   * structure there, with the drawing's own numbers).
+   */
+  groupsPerMol?: true;
 }
 
 /** The kinds of chemistry file read here, by extension. */
@@ -232,6 +239,8 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   if (!Number.isFinite(na) || !Number.isFinite(nb) || na < 0) return null;
   const atoms: FAtom[] = [];
   const vals = new Map<number, number>();
+  // (the atoms given a mass by the atom block's mass difference)
+  const massDiff: FAtom[] = [];
   for (let i = 0; i < na; i++) {
     const l = lines[start + 4 + i];
     if (l === undefined || l.startsWith('M  ')) return null;
@@ -242,10 +251,10 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     // the old charge column: 1 = +3, 2 = +2, 3 = +1, 4 = doublet radical, 5 = −1, 6 = −2, 7 = −3
     if (ccc >= 1 && ccc <= 7 && ccc !== 4) a.charge = 4 - ccc;
     if (ccc === 4) a.rad = 2;
-    // the mass difference (dd, columns 35 and 36: -3 to 4 from the weight in the periodic table); an M  ISO line below overrides it
-    const dd = parseInt(l.slice(34, 36), 10);
-    const z = elementNumber(sym);
-    if (dd && dd >= -3 && dd <= 4 && z !== undefined) { const m = massFromDifference(z, dd); if (m) a.iso = m; }
+    // the mass difference (columns 35 and 36: -3 to 4 from the most abundant isotope's mass number); any M  ISO line below
+    // drops them all, as M  CHG does the charge column
+    const dm = v2000LineMass(l);
+    if (dm) { a.iso = dm; massDiff.push(a); }
     const map = parseInt(l.slice(60, 63), 10);
     if (map > 0) a.map = map;
     // vvv, the valence: 1–14, or 15 for none
@@ -290,8 +299,11 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       // M  CHG lines replace the old charge column for the whole molecule
       if (!chgSeen) { for (const a of atoms) { delete a.charge; } chgSeen = true; }
       pairs('charge');
-    } else if (l.startsWith('M  ISO')) pairs('iso');
-    else if (l.startsWith('M  RAD')) pairs('rad');
+    } else if (l.startsWith('M  ISO')) {
+      // M  ISO lines replace the atom block's mass differences for the whole molecule, as M  CHG lines its charges
+      for (const a of massDiff.splice(0)) delete a.iso;
+      pairs('iso');
+    } else if (l.startsWith('M  RAD')) pairs('rad');
     else if (l.startsWith('M  RGP')) {
       // M  RGP: the R-group number of each R# atom
       const n = parseInt(l.slice(6, 9), 10);
@@ -1222,8 +1234,8 @@ export function readScene(format: ChemFormat, text: string): FScene | null {
 function readSceneOf(format: ChemFormat, text: string): FScene | null {
   switch (format) {
     case 'mol': { const m = readMolfile(text); return m ? { mols: [m], arrows: [], pluses: [], texts: [], unit: 1.5 } : null; }
-    case 'sdf': { const ms = readSdfMols(text); return ms.length ? { mols: ms, arrows: [], pluses: [], texts: [], unit: 1.5 } : null; }
-    case 'rxn': return readRxnFile(text);
+    case 'sdf': { const ms = readSdfMols(text); return ms.length ? { mols: ms, arrows: [], pluses: [], texts: [], unit: 1.5, groupsPerMol: true } : null; }
+    case 'rxn': { const r = readRxnFile(text); return r ? { ...r, groupsPerMol: true } : null; }
     case 'mrv': return withLeftOut(readMrv(text));
     case 'ket': return readKet(text);
     case 'cml': return withLeftOut(readCmlFile(text));
@@ -1614,6 +1626,8 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
   const stats: SceneStats = { atoms: 0, bonds: 0, arrows: 0, texts: 0 };
   const firstAtom: number[] = [];
   const lw = style.lineWidth;
+  // (the AND and OR numbers the molfiles before have used, kept as they are added, not read again from the drawing for each)
+  const usedGroups = scene.groupsPerMol ? usedStereoGroups([]) : null;
   doc.bulk(() => {
     for (const mol of scene.mols) {
       const read = mol.sup?.length ? contract({ ...mol, atoms: mol.atoms.map((a) => ({ ...a })) }, mol.sup) : mol;
@@ -1621,9 +1635,11 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
       const centres = multicentres(read);
       const { mol: m, circles } = haptoRings(read, centres);
       const sums = bondSums(m.bonds);
-      // (an and or or group number the drawing has already, from a structure before this one, goes to a free number,
-      // as in addMolfile: two structures' &1 are two mixtures, not one; CTfile Formats, BIOVIA 2020, V3000 collections)
-      const groups = enhancedGroupsFor(doc, m.atoms.map((a) => a.enh));
+      // (in a file of molfiles, an and or or group number a molfile before this one used goes to a free number, as in
+      // addMolfile: each molfile numbers its groups from 1, so two records' &1 are two mixtures, not one; CTfile Formats,
+      // BIOVIA 2020, V3000 collections. Only for a molecule with such a group: the others hand out no number)
+      const groups = usedGroups && m.atoms.some((a) => a.enh && a.enh.type !== 'abs')
+        ? enhancedGroupsFrom(usedGroups, m.atoms.map((a) => a.enh)) : (_t: 'and' | 'or', g: number) => g;
       for (const [i, a] of m.atoms.entries()) {
         const p = P(a.x, a.y);
         if (centres.has(i)) { ids.push(doc.addAtom(p.x, p.y, 0, { multi: [] }).id); continue; }
@@ -1711,7 +1727,11 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
  * a name (whose chiral flag of 0 says nothing: review F8a-R04), so Preferences ▸ Wedges without a
  * flag applies to it.
  */
-export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, opts: { fromFile?: boolean; /** Keep AND and OR group numbers the drawing already has (the person chose to: askStereoGroups). */ keepGroups?: boolean } = {}): number[] {
+export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, opts: {
+  fromFile?: boolean;
+  /** Keep AND and OR group numbers the drawing already has (the person chose to: askStereoGroups). */ keepGroups?: boolean;
+  /** The drawing's AND and OR numbers, read once by a caller adding many molfiles (usedStereoGroups) and kept up to date here. */ usedGroups?: UsedStereoGroups;
+} = {}): number[] {
   const read = readMolfile(molblock);
   if (!read) throw new Error('This molfile could not be read.');
   const centres = multicentres(read);
@@ -1724,7 +1744,10 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const ids: number[] = [];
   // an and or or group numbered as one the drawing has already goes to a free number: each
   // pasted species (a reaction's, numbered from 1 each) is a group of its own, not joined to one there
-  const groups = opts.keepGroups ? (_t: 'and' | 'or', g: number) => g : enhancedGroupsFor(doc, m.atoms.map((a) => a.enh));
+  // (only a molfile with such a group looks at the drawing's numbers; one adding many is given them, read once)
+  const grouped = !opts.keepGroups && m.atoms.some((a) => a.enh && a.enh.type !== 'abs');
+  const groups = !grouped ? (_t: 'and' | 'or', g: number) => g
+    : opts.usedGroups ? enhancedGroupsFrom(opts.usedGroups, m.atoms.map((a) => a.enh)) : enhancedGroupsFor(doc, m.atoms.map((a) => a.enh));
   const sums = bondSums(m.bonds);
   for (const [i, a] of m.atoms.entries()) {
     if (centres.has(i)) { ids.push(doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, 0, { multi: [] }).id); continue; }
@@ -1757,8 +1780,17 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
  * (chiralPrefs), and only for a file's text (`fromFile`). `ids` are the drawing's atoms for the file's.
  */
 function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
+  // (nothing to flag: no structure is looked at, so a long chain with no chiral flag costs nothing here)
+  if (!m.absAsFlags && !absFlag(m) && !(fromFile && !m.chiral && chiralPrefs.unflagged === 'absolute')) return;
   const part = m.atoms.map((_, i) => i);
-  const top = (i: number): number => (part[i] === i ? i : (part[i] = top(part[i])));
+  // (the structure an atom is in: a loop, not a recursive call, with the path it walked pointed straight at the
+  // top, so a chain of tens of thousands of atoms can't run out of stack)
+  const top = (i: number): number => {
+    let r = i;
+    while (part[r] !== r) r = part[r];
+    while (part[i] !== r) { const next = part[i]; part[i] = r; i = next; }
+    return r;
+  };
   for (const b of m.bonds) part[top(b.a)] = top(b.b);
   // (each structure's drawn atoms, and the structures each and group has atoms in, found in one pass over the atoms: a
   // file with thousands of structures would otherwise go through every atom for each)

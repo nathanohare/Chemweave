@@ -6,7 +6,7 @@
 import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
@@ -232,19 +232,26 @@ function readMolblock(mb: string): RawMol {
   // (only the atom and bond lines the file has, however many its counts line claims)
   const table = v2000Lines(lines) ?? { atoms: [], bonds: [] };
   const atoms: RawMol['atoms'] = [];
+  const massDiff: RawMol['atoms'] = [];
   for (const l of table.atoms) {
     const sym = l.slice(31, 34).trim();
     // (D and T, which some molfiles write for deuterium and tritium, are hydrogen with a mass)
-    atoms.push({ x: parseFloat(l.slice(0, 10)), y: -parseFloat(l.slice(10, 20)), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: 0, ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : {}) });
+    // (and the atom line's mass difference, read as the file reader reads it: v2000LineMass)
+    const dm = v2000LineMass(l);
+    const a = { x: parseFloat(l.slice(0, 10)), y: -parseFloat(l.slice(10, 20)), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: 0, ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : dm ? { iso: dm } : {}) };
+    atoms.push(a);
+    if (dm) massDiff.push(a);
   }
   const bonds: RawMol['bonds'] = [];
   for (const l of table.bonds) {
     bonds.push([parseInt(l.slice(0, 3), 10) - 1, parseInt(l.slice(3, 6), 10) - 1, parseInt(l.slice(6, 9), 10)]);
   }
-  // charges and isotopes (CTfile format: M  CHG and M  ISO, each a count then atom–value pairs)
+  // charges and isotopes (CTfile format: M  CHG and M  ISO, each a count then atom–value pairs; the first M  ISO line drops
+  // the atom block's mass differences, as the file reader does)
   for (const l of lines) {
     const chg = l.startsWith('M  CHG'), iso = l.startsWith('M  ISO');
     if (!chg && !iso) continue;
+    if (iso) for (const a of massDiff.splice(0)) delete a.iso;
     const n = parseInt(l.slice(6, 9), 10);
     for (let k = 0; k < n; k++) {
       const at = atoms[parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1];

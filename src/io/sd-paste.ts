@@ -1,6 +1,6 @@
 // Pasting an SD file's text: every record, not only the first (as File ▸ Open reads them all).
 
-import type { Doc } from '../model';
+import { usedStereoGroups, type Doc } from '../model';
 import { addMolfile, readMolfile } from './chem-formats';
 import { maxOf, minOf } from './min-max';
 import { sdRecords } from './molfile-3d';
@@ -48,7 +48,8 @@ export function addMolfileRow(doc: Doc, molblocks: string[], cx: number, cy: num
   const gap = 2 * doc.style.bondLength;
   const all: number[] = [];
   const parts: { ids: number[]; x1: number; x2: number }[] = [];
-  const each = molblocks.length > 1 ? { ...opts, keepGroups: false } : opts;
+  // (the drawing's AND and OR numbers read once, and kept up to date as each record is added, not read again for each)
+  const each = molblocks.length > 1 ? { ...opts, keepGroups: false, usedGroups: usedStereoGroups(doc) } : opts;
   for (const mb of molblocks) {
     const ids = addMolfile(doc, mb, cx, cy, each);
     const xs = ids.map((id) => doc.atoms.get(id)!.x);

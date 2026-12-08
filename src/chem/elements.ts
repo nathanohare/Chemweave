@@ -18,22 +18,45 @@ export function elementNumber(sym: string): number | undefined {
 }
 
 /**
- * Standard atomic weights (IUPAC CIAAW, Standard Atomic Weights of the Elements 2021, abridged to
- * five figures; the middle of an interval where it is one) of the elements a molfile's atom-block
- * mass difference is met on. That column is the difference from the weight in the periodic table
- * (BIOVIA CTfile Formats, 2020, V2000 atom block), so a mass number is the weight plus it, rounded.
+ * The mass number of each element's most abundant isotope (IUPAC CIAAW, Isotopic Compositions of the
+ * Elements 2021), by atomic number from hydrogen to uranium; 0 for an element with no stable isotope
+ * and no terrestrial isotopic composition (Tc, Pm, Po to Ac), and none past uranium.
  */
-const STANDARD_WEIGHT: Record<number, number> = {
-  1: 1.008, 3: 6.94, 4: 9.0122, 5: 10.81, 6: 12.011, 7: 14.007, 8: 15.999, 9: 18.998, 11: 22.990, 12: 24.305, 13: 26.982, 14: 28.085,
-  15: 30.974, 16: 32.06, 17: 35.45, 19: 39.098, 20: 40.078, 25: 54.938, 26: 55.845, 27: 58.933, 28: 58.693, 29: 63.546, 30: 65.38,
-  32: 72.630, 33: 74.922, 34: 78.971, 35: 79.904, 46: 106.42, 47: 107.87, 50: 118.71, 51: 121.76, 52: 127.60, 53: 126.90,
-  78: 195.08, 79: 196.97, 80: 200.59, 82: 207.2,
-};
+const MOST_ABUNDANT = [
+  0,
+  1, 4, 7, 9, 11, 12, 14, 16, 19, 20, 23, 24, 27, 28, 31, 32, 35, 40, 39, 40, 45, 48, 51,
+  52, 55, 56, 59, 58, 63, 64, 69, 74, 75, 80, 79, 84, 85, 88, 89, 90, 93, 98, 0, 102, 103, 106,
+  107, 114, 115, 120, 121, 130, 127, 132, 133, 138, 139, 140, 141, 142, 0, 152, 153, 158, 159, 164, 165, 166, 169,
+  174, 175, 180, 181, 184, 187, 192, 193, 195, 197, 202, 205, 208, 209, 0, 0, 0, 0, 0, 0, 232, 231, 238,
+];
 
-/** The mass number a molfile's atom-block mass difference (-3 to 4) gives an element, or undefined for one the table above lacks. */
+/**
+ * The mass number a V2000 atom line's mass difference (-3 to 4) gives an element. CTfile Formats
+ * (BIOVIA, 2020, V2000 atom block) defines it as the "difference from mass in periodic table"; read
+ * here as RDKit and CDK read it, added to the mass number of the element's most abundant isotope, so
+ * a file opens as those programs open it (Br with 2 is 81Br, Cu with 2 is 65Cu). Undefined for an
+ * element with no such isotope (MOST_ABUNDANT), and for a difference that would give a mass number
+ * of 0 or less (H with -2): such a difference is left unread.
+ */
 export function massFromDifference(z: number, difference: number): number | undefined {
-  const w = STANDARD_WEIGHT[z];
-  return w === undefined ? undefined : Math.round(w + difference);
+  const base = MOST_ABUNDANT[z] ?? 0;
+  return base && base + difference > 0 ? base + difference : undefined;
+}
+
+/**
+ * The mass number a V2000 atom line gives its atom through its mass difference (columns 35 and 36,
+ * -3 to 4: massFromDifference), or undefined for none (and for D and T, whose symbol is their mass).
+ * Every V2000 reader goes through this one, and each drops what it gives once the molfile has an M  ISO
+ * line: CTfile Formats (BIOVIA, 2020, V2000 atom block) says the M  ISO line takes precedence over the
+ * mass difference, read here as it reads M  CHG over the charge column, for the whole molecule (RDKit
+ * keeps the difference of an atom no M  ISO line lists).
+ */
+export function v2000LineMass(line: string): number | undefined {
+  const dd = parseInt(line.slice(34, 36), 10);
+  const sym = line.slice(31, 34).trim();
+  if (!dd || dd < -3 || dd > 4 || sym === 'D' || sym === 'T') return undefined;
+  const z = elementNumber(sym);
+  return z === undefined ? undefined : massFromDifference(z, dd);
 }
 
 /** Normal valences for main-group elements that take implicit hydrogens. */
