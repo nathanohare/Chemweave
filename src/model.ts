@@ -1842,6 +1842,8 @@ export interface CdxmlSource {
   page?: string;
   /** The document style and background as read (JSON), to tell whether they have been changed since. */
   style?: string;
+  /** How many of Doc.kept the file itself holds: the ones after them were added since (pasted), and a save in place writes those. */
+  kept?: number;
 }
 
 /**

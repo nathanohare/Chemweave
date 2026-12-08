@@ -105,3 +105,31 @@ describe('CDXML: a turned centered or right-aligned caption (#782)', () => {
     }
   });
 });
+
+describe('CDXML saved in place: ChemDraw objects pasted since it was opened (#788)', () => {
+  it('a pasted bracketed group is written, and the file\'s own one is not written twice', () => {
+    const file = cdxml('<n id="1" p="100 100"/><n id="2" p="120 100"/><b id="3" B="1" E="2"/>')
+      .replace('</page>', '<bracketedgroup id="20" BracketedObjectIDs="1 2"/></page>');
+    const { doc } = readCdxml(file);
+    expect(doc.kept).toHaveLength(1);
+    const [a1] = [...doc.atoms.keys()];
+    doc.edit('Paste', () => doc.addKept([{ xml: '<bracketedgroup id="7" BracketedObjectIDs="5"/>', refs: { 5: `a${a1}` } }]));
+    const out = writeCdxml(doc);
+    expect(out.match(/<bracketedgroup/g)).toHaveLength(2);
+  });
+});
+
+describe('CDXML: a ChemDraw table edited here keeps what its cells held that isn\'t read (#789)', () => {
+  it('a picture in a cell is still there after the table is changed and saved', () => {
+    const page = (x: number, y: number, inner: string) => `<page BoundingBox="${x} ${y} ${x + 50} ${y + 15}">${inner}<border LineWidth="0" Side="left"/></page>`;
+    const words = (t: string) => `<t p="4 10"><s font="3" size="10" face="0">${t}</s></t>`;
+    const x = `<?xml version="1.0"?><CDXML LineWidth="0.6" CaptionSize="10"><fonttable><font id="3" charset="iso-8859-1" name="Arial"/></fonttable><page>
+      <table BoundingBox="100 100 200 115">${page(100, 100, words('entry'))}${page(150, 100, `${words('picture')}<embeddedobject id="77" BoundingBox="155 102 165 112"/>`)}</table></page></CDXML>`;
+    const { doc } = readCdxml(x);
+    const s = [...doc.shapes.values()].find((v) => v.table)!;
+    const table = structuredClone(s.table!);
+    table.rows[0][0].runs = [{ text: 'run' }];
+    doc.edit('Edit Table', () => doc.updateShape(s.id, { table }));
+    expect(writeCdxml(doc)).toMatch(/<embeddedobject id="77"/);
+  });
+});

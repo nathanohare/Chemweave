@@ -208,7 +208,8 @@ class CdxmlWriter {
     this.writeRingCircles();
     this.raiseSymbols();
     this.writeRepeatGroups();
-    if (!src) this.writeKept();
+    // (saved in place, the file's own are where they were: only those added since, a paste's, are written)
+    this.writeKept(src ? src.kept ?? doc.kept.length : 0);
     this.writeSteps();
     this.writeGroups();
     this.writePieces();
@@ -2387,6 +2388,10 @@ class CdxmlWriter {
       fill(page, old);
       const frags = kids(old).filter((k) => k.nodeName === 'fragment');
       if (frags.length) this.cellFrags.set(page, frags);
+      // what else the cell held that this program doesn't read (a picture, a graphic) stays in it,
+      // as such things stay where they are elsewhere in a file saved in place
+      const made = new Set(kids(page).map((k) => k.nodeName));
+      for (const k of kids(old)) if (!CELL_OWN.has(k.nodeName) && !made.has(k.nodeName)) page.appendChild(k.cloneNode(true));
       const ta = kids(old).filter((k) => k.nodeName === 't'), tb = kids(page).filter((k) => k.nodeName === 't');
       tb.forEach((t, j) => { keepId(t, ta[j]); if (same && ta[j]) fill(t, ta[j]); });
       for (const bd of kids(page).filter((k) => k.nodeName === 'border')) {
@@ -3053,8 +3058,8 @@ class CdxmlWriter {
    * things written now. A name whose thing is gone is dropped, and the object too when nothing
    * it names is left. (A file saved in place still holds them where they were.)
    */
-  private writeKept(): void {
-    if (!this.doc.kept.length) return;
+  private writeKept(from: number): void {
+    if (this.doc.kept.length <= from) return;
     const ided = this.idedFinder();
     const idOf = (key: string): string | null => {
       const frag = key.startsWith('frag:');
@@ -3069,7 +3074,7 @@ class CdxmlWriter {
       const e = this.elementOf(kind, id, ided);
       return e && this.page.contains(e) ? e.getAttribute('id') : null;
     };
-    for (const k of this.doc.kept) {
+    for (const k of this.doc.kept.slice(from)) {
       let el: Element;
       try {
         const x = new DOMParser().parseFromString(k.xml, 'application/xml');
@@ -3517,6 +3522,8 @@ function moveCdObject(e: Element, map: (x: number, y: number) => [number, number
 /** Are two entities equal, ignoring the listed fields? */
 /** Attributes that name other objects by id (in kept ChemDraw objects: BracketedObjectIDs, BasisObjects, GraphicID…). */
 export const REF_ATTR = /(ID|IDs|Objects)$/;
+/** What a table cell's page holds that this program writes itself (keepTableParts). */
+const CELL_OWN = new Set(['t', 'border', 'fragment']);
 
 /** What a closed curve can hold: a path shape with any other setting is written as a design shape. */
 const PATH_CURVE_KEYS = new Set(['id', 'grp', 'grpPath', 'grpName', 'stack', 'piece', 'kind', 'geo', 'x1', 'y1', 'x2', 'y2', 'color', 'z', 'filled', 'dashed', 'bold', 'lineWidth']);
