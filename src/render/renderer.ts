@@ -2043,7 +2043,19 @@ export class Renderer {
         outline(d, d);
         ctx.fill();
       }
-      (ctx as unknown as PictureSink).picture({ ...s, src: fxSrc(s) }, r);
+      // a chart or an equation drawn from its data at the size it has now, not its saved picture
+      // stretched (that one is only made again when it is edited in its dialog: coordinators #874)
+      // (rounded corners can't clip shapes in a vector picture: such a chart keeps its picture, cut round)
+      const live = (s.chart || s.math) && !r;
+      if (live && look?.shadow) {
+        // as on screen: a white box over the shadow, so it doesn't show through
+        ctx.fillStyle = '#ffffff';
+        outline();
+        ctx.fill();
+      }
+      if (live && s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
+      else if (live && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
+      else (ctx as unknown as PictureSink).picture({ ...s, src: fxSrc(s) }, r);
       edge();
       return;
     }

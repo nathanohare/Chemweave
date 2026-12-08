@@ -470,7 +470,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
-      for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; } }
+      // (on a log axis each piece's end too: the axis can't start at 0, so it must reach down to the first piece's top)
+      for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);
     }
   } else if (boxes) {
@@ -597,7 +598,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       d.ys.forEach((v, j) => {
         if (!Number.isFinite(v)) return;
         let a: number, b: number;
-        if (stackable) { const from = v >= 0 ? pos[j] : neg[j]; a = valAt(from); b = valAt(from + v); if (v >= 0) pos[j] += v; else neg[j] += v; }
+        if (stackable) {
+          const from = v >= 0 ? pos[j] : neg[j];
+          // (the first piece starts at the axis: on a log axis 0 is at minus infinity, coordinators #874)
+          a = from === 0 && vAxis.log ? base : valAt(from);
+          b = valAt(from + v); if (v >= 0) pos[j] += v; else neg[j] += v; }
         else { a = baseOf(axisOf(i)); b = valAt(v, i); }
         const c = barMid(i, j) - each / 2;
         const span = (p: number, q: number) => {
