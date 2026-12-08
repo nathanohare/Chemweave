@@ -157,7 +157,7 @@ export function askLoop(anchor: HTMLElement, o: LoopAsk): Promise<{ join: LoopJo
     const why = document.createElement('span');
     why.className = 'sfp-field sfp-wide sfp-why';
     why.setAttribute('role', 'note');
-    if (here && onLoops !== 1) why.textContent = `${o.slot + 1}  ${here.name}: ${onLoops ? 'two loops share it already, and a third can\'t' : 'it isn\'t on a loop'}. Pick another species to share.`;
+    if (here && onLoops !== 1) why.textContent = `${o.slot + 1}  ${here.name}: ${onLoops ? 'two loops share it already, and a third can\'t' : 'it isn\'t on a loop'}. Choose another species to share.`;
     const whyRow = row(why);
 
     const step = document.createElement('select');
