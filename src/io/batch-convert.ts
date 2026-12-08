@@ -11,7 +11,7 @@ import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
-import { addQueryCounts, chemFormatOf, molfileToSave, readScene, sceneToDoc, type QueryCounts } from './chem-formats';
+import { addQueryCounts, chemFormatOf, molExportNotes, molfileToSave, readScene, sceneToDoc, type QueryCounts } from './chem-formats';
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
@@ -194,8 +194,9 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
  * One drawing in the chosen format. Null when there is nothing to write (an empty drawing).
  * `keep`: SVG and PNG pictures keep the drawing inside, so Chemweave opens them again as it.
  * `missed`: told how many cropped pictures were left out of an SVG because they couldn't be read.
+ * `notes`: given what had to change for the format to hold the drawing (a molfile's quadruple bonds written single, ionic and partial bonds left out).
  */
-export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false, missed?: (n: number) => void): Promise<Uint8Array | string | null> {
+export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false, missed?: (n: number) => void, notes?: string[]): Promise<Uint8Array | string | null> {
   const d = it.doc;
   // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
   const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
@@ -205,7 +206,12 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }));
     // (as Save As MOL writes it)
-    case 'mol': return d.atoms.size ? molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) }).molblock : null;
+    case 'mol': {
+      if (!d.atoms.size) return null;
+      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) });
+      notes?.push(...molExportNotes(ex));
+      return ex.molblock;
+    }
     case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
       const inside = keep ? own() : null;
       // (cropped pictures cut down to the part shown)

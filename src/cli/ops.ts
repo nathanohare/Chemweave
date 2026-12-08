@@ -376,7 +376,7 @@ function readStamps(doc: Doc): { stamp: () => string; bondStamp: () => string } 
  * matched by the atom it is bonded to and by what it holds (its map number, charge), not by being the next hydrogen, since
  * a dropped one can come before it on the same or another atom. Null where they don't line up, element by element and bond by bond.
  */
-function atomsIn(d: Doc, full: Doc): number[] | null {
+export function atomsIn(d: Doc, full: Doc): number[] | null {
   const have = [...full.atoms.values()];
   const plainH = (a: Atom) => a.z === 1 && !a.isotope;
   const sameH = (a: Atom, b: Atom) => (a.mapNo ?? 0) === (b.mapNo ?? 0) && a.charge === b.charge && (a.radical ?? null) === (b.radical ?? null);
@@ -404,7 +404,10 @@ function atomsIn(d: Doc, full: Doc): number[] | null {
     for (let j = i + 1; j < mine.length; j++) if (place[j] !== undefined && !plainH(mine[j])) { hi = place[j]!; break; }
     const near = d.neighbors(a.id).map((b) => to.get(b.id)).filter((x): x is number => x !== undefined);
     const fits = [];
-    for (let j = lo + 1; j < hi; j++) if (plainH(have[j]) && !used.has(j) && near.every((n) => full.bondBetween(have[j].id, n))) fits.push(j);
+    // (a kept hydrogen bonded to nothing is a free one: it matches only a hydrogen of the record bonded to nothing, never the
+    // dropped hydrogen of a CH3 that happens to come first, which every empty list of neighbors would also fit)
+    const free = d.neighbors(a.id).length === 0;
+    for (let j = lo + 1; j < hi; j++) if (plainH(have[j]) && !used.has(j) && near.every((n) => full.bondBetween(have[j].id, n)) && (!free || full.degree(have[j].id) === 0)) fits.push(j);
     // (of those, the one that is the same hydrogen, its map number, charge and radical as read, which is why it was kept)
     const found = fits.find((j) => sameH(a, have[j])) ?? fits[0];
     if (found === undefined) return null;

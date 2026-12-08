@@ -1204,7 +1204,8 @@ export function readKet(text: string): FScene | null {
         // (an alias of D or T is the atom's mass: an isotope given for its label's element, 13 for a carbon, is not hydrogen's)
         if (typeof a.isotope === 'number' && a.isotope && a.alias !== 'D' && a.alias !== 'T') f.iso = a.isotope;
         if (typeof a.radical === 'number' && a.radical) f.rad = a.radical;
-        if (typeof a.mapping === 'number' && a.mapping) f.map = a.mapping;
+        // (a map number is a positive whole number, as the molfile readers take it: -1 or 1.5 would give no colour in tint mode)
+        if (typeof a.mapping === 'number' && Number.isInteger(a.mapping) && a.mapping > 0) f.map = a.mapping;
         if (typeof a.explicitValence === 'number' && a.explicitValence >= 0) vals.set(i, a.explicitValence);
         // Ketcher's enhanced stereo label: abs, &1 (and), or1
         const sl = /^(abs|&|and|or)(\d*)$/i.exec(typeof a.stereoLabel === 'string' ? a.stereoLabel : '');
@@ -2112,10 +2113,19 @@ export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions
   return toMolfile(doc, ids, name, { species, v3000, maps: true, files: true, ...(o.keepOrder ? { keepOrder: true } : {}) });
 }
 
+/**
+ * What a molfile written from a drawing holds differently from it (written as V3000, quadruple bonds written single,
+ * ionic and partial bonds left out), in words: every path that gives molfile text (Save As, Copy as Molfile Text, Export
+ * Molfile, Batch Convert, the command line, a sheet's SD file) says these the same way.
+ */
+export function molExportNotes(ex: Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft'>): string[] {
+  return [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex)];
+}
+
 /** A drawing as a molfile: all its structures (and text read as chemistry) in one. */
 export function writeMolFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
   const ex = molfileToSave(doc, [...doc.atoms.keys()], name, o);
-  return { text: ex.molblock, unknown: ex.unknownLabels, notes: [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex)], map: ex.map };
+  return { text: ex.molblock, unknown: ex.unknownLabels, notes: molExportNotes(ex), map: ex.map };
 }
 
 /** A drawing as an SD file: each structure a record of its own (a record V2000 can't hold written as V3000). */

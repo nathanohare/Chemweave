@@ -301,6 +301,23 @@ export function soundContents(c: unknown): Contents | null {
   return got as unknown as Contents;
 }
 
+/** The fields of a shape whose parts must all be there to draw it (a glow without its colour would stop the drawing painting). */
+const SHAPE_FX_NEEDS: Record<string, string[]> = { glow: ['color', 'size', 'transparency'], bevel: ['kind', 'w', 'h'], reflection: ['size', 'opacity', 'dist'], picFill: ['src'], math: ['tex', 'size'] };
+const SHAPE_COLOURS = new Set(['color', 'fill2', 'fillColor', 'patternColor', 'shadowColor']);
+
+/**
+ * Whether one effect or colour field of a shape (glow, bevel, reflection, picture fill, math, a colour)
+ * is sound: its type and range as a new shape's, and its parts there. Used where a shape is read from a
+ * file's tag (a hand-edited file could leave a glow without its colour).
+ */
+export function soundShapeField(key: string, v: unknown): boolean {
+  if (!own(SHAPE_FX_NEEDS, key) && !SHAPE_COLOURS.has(key)) return true;
+  if (SHAPE_COLOURS.has(key) && typeof v !== 'string') return false;
+  if (!fits(v, (shape as Record<string, Spec>)[key], key, 0)) return false;
+  const need = SHAPE_FX_NEEDS[key];
+  return !need || (obj(v) && needs(v, need));
+}
+
 /**
  * Whether a chart's box (a document picture's chart, ChartBox) is sound: its chart and its data
  * sheet's cells there, and every value of the kind a new chart's is, as a canvas chart is checked.

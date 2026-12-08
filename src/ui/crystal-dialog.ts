@@ -167,7 +167,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         box.append(l);
       };
       if (mols.length > 1) for (const m of mols) {
-        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m).map((a) => a.el))}`, !s.view.hiddenMolecules.includes(m), (on) => {
+        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m))}`, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
         });
       }
@@ -470,10 +470,24 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
   });
 }
 
-/** A molecule's formula for the list of what is shown (Hill order). */
-function formulaOf(els: string[]): string {
+/**
+ * A molecule's formula for the list of what is shown (Hill order). The alternate positions of a disordered
+ * atom are counted once: atoms in a disorder group are alternatives of one another (CIF core dictionary,
+ * _atom_site_occupancy and _atom_site_disorder_group: the occupancies of the alternate sites of an atom add up
+ * to one), so only the atoms with no group and those of the first group (in order) are counted. Without the
+ * disorder assembly (_atom_site_disorder_assembly), which the figure doesn't keep, two separate disordered
+ * groups of one molecule can't be told apart, so only the first of all is counted: a rare, small undercount
+ * rather than the doubled formula. A heavy hydrogen (D) is counted as H here, as it was before
+ * (left as it was: whether to show D separately is for the maintainer to decide).
+ */
+export function formulaOf(atoms: { el: string; part?: string }[]): string {
+  const groups = [...new Set(atoms.map((a) => a.part).filter((p): p is string => !!p && p !== '0'))].sort();
   const n = new Map<string, number>();
-  for (const e of els) n.set(e === 'D' ? 'H' : e, (n.get(e === 'D' ? 'H' : e) ?? 0) + 1);
+  for (const a of atoms) {
+    if (a.part && a.part !== '0' && a.part !== groups[0]) continue;
+    const e = a.el === 'D' ? 'H' : a.el;
+    n.set(e, (n.get(e) ?? 0) + 1);
+  }
   const order = [...n.keys()].sort((a, b) => (n.has('C') ? (a === 'C' ? -1 : b === 'C' ? 1 : a === 'H' ? -1 : b === 'H' ? 1 : 0) : 0) || a.localeCompare(b));
   return order.map((e) => e + (n.get(e)! > 1 ? n.get(e) : '')).join('');
 }
