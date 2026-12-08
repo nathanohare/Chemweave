@@ -342,7 +342,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, engineMolfileOf, keptMolfileDoc, molfileQueryNotes, molfileToKeep, molfileToSave, readMolfile } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, engineMolfileOf, keptMolfileDoc, molfileToKeep, molfileToSave, queryNotes, readMolfile, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -1666,6 +1666,8 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   const sd = mb ? pastedRecords(mb) : null;
   let records = sd?.records ?? null;
   const sdNote = sd ? pastedRecordsNote(sd) : null;
+  // (what the paste left out or changed, said in one message once it is done, so no note replaces another)
+  const notes: string[] = [];
   // a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept
   if (records?.some((r) => is3D(r))) {
     let failed = 0;
@@ -1677,7 +1679,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
       if (f.failed) failed++;
     }
     records = flat;
-    if (failed) flash(flattenNote(failed), 8000);
+    if (failed) notes.push(flattenNote(failed));
   }
   // (a CXSMILES keeps its enhanced stereo, coordinates and labels; what a drawing can't hold is said)
   const cx = mb ? null : cxSmiles(text);
@@ -1708,22 +1710,24 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
     keep = pick === 'keep';
   } catch { keep = false; }
   if (here.left()) return true;
-  if (sdNote) flash(sdNote, 8000);
-  if (leftOut.length) flash(`Pasted the structure; its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them.`, 6000);
+  if (sdNote) notes.push(sdNote);
+
   try {
     let ids: number[] = [];
+    // (atom lists and query bonds in a molfile, which a drawing can't hold, counted as it is read for the paste)
+    const query: QueryCounts = {};
     doc.edit('Paste', () => {
-      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
+      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep, query });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
     selectNewAtoms(ids);
-    // (atom lists and query bonds in a molfile, which a drawing can't hold, are said)
-    const narrowed = molfileQueryNotes(molblocks);
-    if (narrowed.length) flash(`Pasted the structure; ${narrowed.join('; ')}.`, 8000);
+    const told = [...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them`] : []), ...queryNotes(query)];
+    if (told.length) notes.push(`Pasted the structure; ${told.join('; ')}.`);
+    if (notes.length) flash(notes.join(' '), 8000);
     await keepPasteInside();
   } catch (err) {
-    flash(String(err));
+    flash([...notes, String(err)].join(' '), 8000);
   }
   return true;
 }
@@ -4413,14 +4417,19 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   }
   // every species is read before any is placed: one that can't be read leaves the page as it was,
   // not the species before it pasted in a step of their own
-  const readable = (mb: string) => { try { return !!readMolfile(mb); } catch { return false; } };
+  // (an RXN file's atom lists and query bonds, which a drawing can't hold, counted from this one reading, and said)
+  const query: QueryCounts = {};
+  const readable = (mb: string) => { try { const m = readMolfile(mb); if (m && rxnFile) countQueries(m, query); return !!m; } catch { return false; } };
   if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
   // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
   if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return rxnFile; }
-  if (leftOut.length) flash(`Pasted the reaction; its CXSMILES fields ${leftOut.join(', ')} were omitted, as they do not belong to a single structure.`, 6000);
-  // (an RXN file's atom lists and query bonds, which a drawing can't hold, are said)
-  const narrowed = rxnFile ? molfileQueryNotes([...mols.reactants, ...mols.agents, ...mols.products]) : [];
-  if (narrowed.length) flash(`Pasted the reaction; ${narrowed.join('; ')}.`, 8000);
+  // (what was left out and what was narrowed in one message, so neither replaces the other)
+  const narrowed = queryNotes(query);
+  const told = [
+    ...(leftOut.length ? [`its CXSMILES fields ${leftOut.join(', ')} were omitted, as they do not belong to a single structure`] : []),
+    ...narrowed,
+  ];
+  if (told.length) flash(`Pasted the reaction; ${told.join('; ')}.`, 8000);
   finishTyping();
   renderer.useStyle(doc);
   const bl = doc.style.bondLength, gap = bl * 1.2, lw = doc.style.lineWidth;
@@ -8375,16 +8384,18 @@ const compoundHost = {
     // (only the records the engine could read: the others are skipped, so not laid out or counted)
     const flat = await flattenEach(mbs, (mb) => flatten3D(mb, chem), sdProgress, (i) => !!w[i]);
     const drawn = flat.map((f) => f.molblock);
+    // (atom lists and query bonds a drawing can't hold, said with the import's other notes)
+    const query: QueryCounts = {};
     const made = mbs.map((mb, i) => {
       const r = w[i];
       if (!r) return null;
       const d = new Doc();
       // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
-      try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true }); }); } catch { return null; }
+      try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true, query }); }); } catch { return null; }
       return { molfile: mb, smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: d.contents() };
     });
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
-    const note = flattenNoteFor(flat, (i) => !!made[i]);
+    const note = [flattenNoteFor(flat, (i) => !!made[i]), ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
     if (note) { if (notes) notes.push(note); else flash(note, 8000); }
     return made;
   },
@@ -9869,6 +9880,8 @@ async function batchConvert(): Promise<void> {
   const out: { stem: string; bytes: Uint8Array }[] = [];
   const lines: string[] = [];
   let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, smiName = 'converted.smi';
+  // (the files' atom lists and query bonds, said as opening them says them)
+  const query: QueryCounts = {};
   const enc = new TextEncoder();
   flash('Converting…');
   for (const f of files) {
@@ -9876,6 +9889,7 @@ async function batchConvert(): Promise<void> {
     try { got = await readBatchFile(f.name, f.bytes, deps); } catch { failed++; continue; }
     failed += got.failed;
     flatFailed += got.flatFailed;
+    addQueryCounts(query, got.query);
     for (const it of got.items) {
       if (format === 'smi') {
         const line = await smilesLine(it, deps);
@@ -9894,7 +9908,7 @@ async function batchConvert(): Promise<void> {
       done++;
     }
   }
-  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : ''].filter(Boolean).join('; ');
+  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : '', ...queryNotes(query)].filter(Boolean).join('; ');
   // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
   if (!done) { flash(`Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, 8000); return; }
   try {

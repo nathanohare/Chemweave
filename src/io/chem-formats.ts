@@ -64,8 +64,12 @@ export interface FAtom {
    * vvv, V3000 VAL=) or CML's hydrogenCount. Undefined when the file leaves them to the valence rule.
    */
   hCount?: number;
-  /** An atom list ([C,N], V3000 and KET) of more than one element, read as its first: the rest of the list is not kept. */
-  list?: true;
+  /**
+   * An atom list (V2000 M  ALS or atom list block, V3000 [C,N], KET atom-list): true for one of more than one element,
+   * read as its first (the rest of the list is not kept); 'not' for a NOT list, kept as its text (a label); 'empty'
+   * for a list of no elements, read as A (any atom).
+   */
+  list?: true | 'not' | 'empty';
 }
 export type FStereo = 'wedge' | 'hash' | 'wavy';
 export interface FBond {
@@ -127,8 +131,10 @@ export interface FScene {
   keepPlaces?: boolean;
   /** Atoms the file gives no place (no x2/y2 nor x3/y3 in CML or Marvin), left out (review F554). */
   leftOut?: number;
-  /** Atom lists read as their first element, and query bonds read as single bonds, in the whole file (see queryNotes). */
+  /** Atom lists read as their first element, NOT lists kept as text, empty lists read as A, and query bonds read as single bonds, in the whole file (see queryNotes). */
   queryAtoms?: number;
+  queryNotLists?: number;
+  queryEmptyLists?: number;
   queryBonds?: number;
   /**
    * Each molecule is a molfile of its own (an SD file's records, an RXN file's components), whose AND and OR
@@ -273,8 +279,21 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     if (b && atoms[b.a] && atoms[b.b]) bonds.push(b);
   }
   let i = start + 4 + na + nb;
+  // atom lists (BIOVIA CTfile Formats, 2020, V2000): the old atom list block, as many lines as the counts line's
+  // lll says (aaa atom, T for a NOT list, k elements, then each one's atomic number), and M  ALS lines (aaa atom,
+  // nnn elements, T for a NOT list, then each one's symbol in four columns), which take their place; the atom's
+  // own symbol is L
+  const lists = new Map<number, { names: string[]; not: boolean }>();
+  const nl = parseInt(counts.slice(6, 9), 10) || 0;
+  for (let k = 0; k < nl && i < lines.length && /^\s*\d+ /.test(lines[i]) && !lines[i].startsWith('M  '); k++, i++) {
+    const l = lines[i];
+    const n = Math.min(parseInt(l.slice(9, 10), 10) || 0, 5);
+    const names: string[] = [];
+    for (let e = 0; e < n; e++) { const z = parseInt(l.slice(11 + e * 4, 14 + e * 4), 10); if (SYMBOLS[z]) names.push(SYMBOLS[z]); }
+    lists.set(parseInt(l.slice(0, 3), 10) - 1, { names, not: l[4] === 'T' });
+  }
   const sup = new Map<number, SupGroup>();
-  let chgSeen = false;
+  let chgSeen = false, alsSeen = false;
   for (; i < lines.length; i++) {
     const l = lines[i];
     if (l.startsWith('M  END')) { i++; break; }
@@ -304,7 +323,13 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       for (const a of massDiff.splice(0)) delete a.iso;
       pairs('iso');
     } else if (l.startsWith('M  RAD')) pairs('rad');
-    else if (l.startsWith('M  RGP')) {
+    else if (l.startsWith('M  ALS')) {
+      if (!alsSeen) { lists.clear(); alsSeen = true; }
+      const n = Math.min(parseInt(l.slice(10, 13), 10) || 0, 20);
+      const names: string[] = [];
+      for (let e = 0; e < n; e++) { const sym = l.slice(16 + e * 4, 20 + e * 4).trim(); if (sym) names.push(sym); }
+      lists.set(parseInt(l.slice(7, 10), 10) - 1, { names, not: l[14] === 'T' });
+    } else if (l.startsWith('M  RGP')) {
       // M  RGP: the R-group number of each R# atom
       const n = parseInt(l.slice(6, 9), 10);
       for (let k = 0; k < n; k++) {
@@ -331,6 +356,8 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       for (let k = 0; k < n; k++) { const g = sup.get(parseInt(l.slice(14 + k * 4, 17 + k * 4), 10)); if (g) g.expanded = true; }
     }
   }
+  // (each listed atom read as the V3000 reader reads its list: atomListAtom)
+  for (const [k, l] of lists) if (atoms[k]) Object.assign(atoms[k], atomListAtom(l.names, l.not));
   const chiral = parseInt(counts.slice(12, 15), 10) === 1;
   hFromValence(atoms, bonds, vals);
   const mol: FMol = { atoms, bonds, ...(lines[start]?.trim() ? { name: lines[start].trim() } : {}), ...(chiral ? { chiral } : {}) };
@@ -412,6 +439,35 @@ function v3Lines(lines: string[], from: number): { words: string[][]; end: numbe
   return { words, end: i };
 }
 
+/**
+ * A V3000 atom line's words with an atom list written with spaces put back together: NOT [N,O] and
+ * [N, O] are split at their spaces by v3Lines, which would move the coordinates after them. A bracket
+ * that is never closed is left as it is (read by its first element, as before).
+ */
+function atomListWords(w: string[]): string[] {
+  let from = 1;
+  if (/^NOT$/i.test(w[1] ?? '') && (w[2] ?? '').startsWith('[')) from = 2;
+  else if (!(w[1] ?? '').startsWith('[')) return w;
+  // (a list has at most a few dozen elements: a bracket closed further on than that is not this list's)
+  let to = from;
+  while (!w[to].includes(']') && to + 1 < w.length && to - from < 120) to++;
+  if (!w[to].includes(']')) return w;
+  return to === 1 ? w : [w[0], w.slice(1, to + 1).join(' '), ...w.slice(to + 1)];
+}
+
+/**
+ * An atom read from an atom list's element names (V2000 M  ALS and atom list block, V3000, KET):
+ * a list is shown by its first element and marked (`list`), so the reading says it; a list of one is
+ * just that element. A NOT list can't be shown by an element: its text stays as the atom's label. A
+ * list of no elements is A, any atom.
+ */
+function atomListAtom(names: readonly string[], not: boolean): Pick<FAtom, 'sym' | 'label' | 'list'> {
+  const items = names.map((t) => t.trim()).filter(Boolean);
+  if (not) return { sym: `NOT [${items.join(',')}]`, label: true, list: 'not' };
+  if (!items.length) return { sym: 'A', list: 'empty' };
+  return items.length > 1 ? { sym: items[0], list: true } : { sym: items[0] };
+}
+
 /** A V3000 connection table starting at `from` (after the counts line). */
 function v3000At(lines: string[], from: number, name?: string, keepSup = false, ours = false): { mol: FMol; end: number } | null {
   const { words, end } = v3Lines(lines, from);
@@ -438,22 +494,18 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
       continue;
     }
     if (block === 'ATOM') {
-      const [idx, sym, x, y] = w;
-      let s = sym;
-      let list = false, notList = false;
+      // (an atom list written with spaces, NOT [N,O] or [N, O], is one word here, so the coordinates after it stay in place)
+      const aw = atomListWords(w);
+      const [idx, sym, x, y] = aw;
       // an atom list ([C,N]) is shown by its first element, and said (a list of one is just that element);
       // a NOT list can't be: the text stays as the atom's label; R# is an R group
-      const lm = /^(NOT\s*)?\[([^\]]*)\]$/i.exec(s.trim());
-      if (lm) {
-        const items = lm[2].split(',').map((t) => t.trim()).filter(Boolean);
-        notList = !!lm[1];
-        s = notList ? `NOT [${items.join(',')}]` : items[0] ?? 'A';
-        list = notList || items.length > 1;
-      }
-      const a: FAtom = { sym: s, x: parseFloat(x) || 0, y: parseFloat(y) || 0, ...(notList ? { label: true as const } : {}), ...(list ? { list: true as const } : {}) };
-      const rest = w.slice(6);
+      const lm = /^(NOT\s*)?\[([^\]]*)\]?$/i.exec(sym?.trim() ?? '');
+      const got = lm ? atomListAtom(lm[2].split(','), !!lm[1]) : { sym };
+      const a: FAtom = { ...got, x: parseFloat(x) || 0, y: parseFloat(y) || 0 };
+      const s = a.sym;
+      const rest = aw.slice(6);
       const chg = parseInt(v3Field(rest, 'CHG') ?? '', 10), mass = parseInt(v3Field(rest, 'MASS') ?? '', 10), rad = parseInt(v3Field(rest, 'RAD') ?? '', 10);
-      const map = parseInt(w[5] ?? '', 10);
+      const map = parseInt(aw[5] ?? '', 10);
       if (chg) a.charge = chg;
       if (mass > 0) a.iso = mass;
       if (rad > 0) a.rad = rad;
@@ -1141,10 +1193,9 @@ export function readKet(text: string): FScene | null {
         let sym = (a.label as string | undefined) ?? 'C';
         if (a.type === 'rg-label') { const refs = (a.$refs as string[] | undefined) ?? []; sym = refs.length ? 'R' + refs[0].replace(/^rg-?/, '') : 'R'; }
         // an atom list is shown by its first element, and said; a NOT list can't be, so its text is the atom's label
-        const els = a.type === 'atom-list' ? ((a.elements as unknown[] | undefined) ?? []).filter((e): e is string => typeof e === 'string' && !!e) : [];
-        const notList = a.type === 'atom-list' && a.notList === true;
-        if (a.type === 'atom-list') sym = notList ? `NOT [${els.join(',')}]` : els[0] ?? 'A';
-        const f: FAtom = { sym, x: loc[0] ?? 0, y: loc[1] ?? 0, ...(notList ? { label: true as const } : {}), ...(notList || els.length > 1 ? { list: true as const } : {}) };
+        // (elements that aren't a list of names, such as one string, are read as an empty list, not stopped on)
+        const els = a.type === 'atom-list' && Array.isArray(a.elements) ? (a.elements as unknown[]).filter((e): e is string => typeof e === 'string') : [];
+        const f: FAtom = { ...(a.type === 'atom-list' ? atomListAtom(els, a.notList === true) : { sym }), x: loc[0] ?? 0, y: loc[1] ?? 0 };
         // (an alias is the atom's label, as a molfile's is: D and T are the hydrogen isotopes, and an alias that is the atom's own element is no label)
         if (typeof a.alias === 'string' && a.alias) aliasAtom(f, a.alias);
         if (typeof a.charge === 'number' && a.charge) f.charge = a.charge;
@@ -1249,25 +1300,41 @@ function withLeftOut(s: FScene | null): FScene | null {
   return s && n ? { ...s, leftOut: n } : s;
 }
 
-/** A scene with its atom lists (read as their first element) and query bonds (read as single bonds) counted for the whole file. */
+/** How many of a file's atoms and bonds a drawing can't hold as they are (see queryNotes). */
+export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEmptyLists' | 'queryBonds'>;
+
+/** A molecule's atom lists and query bonds added to `into` (every reader's count goes through this one). */
+export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
+  for (const a of m.atoms) {
+    if (a.list === true) into.queryAtoms = (into.queryAtoms ?? 0) + 1;
+    else if (a.list === 'not') into.queryNotLists = (into.queryNotLists ?? 0) + 1;
+    else if (a.list === 'empty') into.queryEmptyLists = (into.queryEmptyLists ?? 0) + 1;
+  }
+  for (const b of m.bonds) if (b.query) into.queryBonds = (into.queryBonds ?? 0) + 1;
+  return into;
+}
+
+/** One set of counts added to another (a batch of files). */
+export function addQueryCounts(into: QueryCounts, from: QueryCounts): QueryCounts {
+  for (const k of ['queryAtoms', 'queryNotLists', 'queryEmptyLists', 'queryBonds'] as const) if (from[k]) into[k] = (into[k] ?? 0) + from[k]!;
+  return into;
+}
+
+/** A scene with its atom lists and query bonds counted for the whole file. */
 function withQueryCounts(s: FScene | null): FScene | null {
   if (!s) return s;
-  let queryAtoms = 0, queryBonds = 0;
-  for (const m of s.mols) {
-    for (const a of m.atoms) if (a.list) queryAtoms++;
-    for (const b of m.bonds) if (b.query) queryBonds++;
-  }
-  return queryAtoms || queryBonds ? { ...s, ...(queryAtoms ? { queryAtoms } : {}), ...(queryBonds ? { queryBonds } : {}) } : s;
+  const n: QueryCounts = {};
+  for (const m of s.mols) countQueries(m, n);
+  return Object.keys(n).length ? { ...s, ...n } : s;
 }
 
 /** The same notes for molfiles' text (a paste), reading each as the drawing will; a molfile that can't be read says nothing. */
 export function molfileQueryNotes(molblocks: readonly string[]): string[] {
-  const total = { queryAtoms: 0, queryBonds: 0 };
+  const total: QueryCounts = {};
   for (const mb of molblocks) {
     let m: FMol | null = null;
     try { m = readMolfile(mb); } catch { m = null; }
-    for (const a of m?.atoms ?? []) if (a.list) total.queryAtoms++;
-    for (const b of m?.bonds ?? []) if (b.query) total.queryBonds++;
+    if (m) countQueries(m, total);
   }
   return queryNotes(total);
 }
@@ -1275,14 +1342,16 @@ export function molfileQueryNotes(molblocks: readonly string[]): string[] {
 /**
  * What a file's atom lists and query bonds became when it was read, as notes ("2 atom lists were
  * read as their first element"): a drawing has no list of elements for an atom and no bond that
- * means "single or double", so each atom list is its first element (a NOT list keeps its text as a
- * label) and each query bond a single bond (the narrowing is deliberate, so the reading says so).
- * Empty when the file has none.
+ * means "single or double", so each atom list is its first element, a NOT list keeps its text as a
+ * label, a list of no elements is A (any atom), and each query bond is a single bond (the narrowing is
+ * deliberate, so the reading says so). Empty when the file has none.
  */
-export function queryNotes(s: { queryAtoms?: number; queryBonds?: number }): string[] {
-  const a = s.queryAtoms ?? 0, b = s.queryBonds ?? 0;
+export function queryNotes(s: QueryCounts): string[] {
+  const a = s.queryAtoms ?? 0, not = s.queryNotLists ?? 0, none = s.queryEmptyLists ?? 0, b = s.queryBonds ?? 0;
   return [
     ...(a ? [`${a} atom list${a === 1 ? ' was' : 's were'} read as ${a === 1 ? 'its first element' : 'their first element'} (a drawing has no list of elements for an atom)`] : []),
+    ...(not ? [`${not} NOT atom list${not === 1 ? ' was' : 's were'} kept as text`] : []),
+    ...(none ? [`${none} empty atom list${none === 1 ? ' was' : 's were'} read as A, any atom`] : []),
     ...(b ? [`${b} query bond${b === 1 ? ' was' : 's were'} read as ${b === 1 ? 'a single bond' : 'single bonds'} (single or double, single or aromatic, double or aromatic, or any bond: a drawing has no such bond)`] : []),
   ];
 }
@@ -1731,9 +1800,11 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   fromFile?: boolean;
   /** Keep AND and OR group numbers the drawing already has (the person chose to: askStereoGroups). */ keepGroups?: boolean;
   /** The drawing's AND and OR numbers, read once by a caller adding many molfiles (usedStereoGroups) and kept up to date here. */ usedGroups?: UsedStereoGroups;
+  /** Counts the molfile's atom lists and query bonds into this, for the caller's note (queryNotes), from this one reading. */ query?: QueryCounts;
 } = {}): number[] {
   const read = readMolfile(molblock);
   if (!read) throw new Error('This molfile could not be read.');
+  if (opts.query) countQueries(read, opts.query);
   const centres = multicentres(read);
   const { mol: m, circles } = haptoRings(read, centres);
   // average bond length, to scale to the drawing's bond length

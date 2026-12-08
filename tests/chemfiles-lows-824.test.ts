@@ -122,8 +122,67 @@ describe('Atom lists and query bonds read from molfiles and KET files', () => {
     const scene = readScene('ket', ket)!;
     expect(scene.mols[0].atoms.map((a) => a.sym)).toEqual(['C', 'N', 'NOT [F,Cl]']);
     expect(scene.mols[0].atoms[2].label).toBe(true);
-    expect(scene.queryAtoms).toBe(2);
+    // (the NOT list is kept as its text, not read as its first element, so it is said apart)
+    expect(scene.queryAtoms).toBe(1);
+    expect(scene.queryNotLists).toBe(1);
     expect(scene.queryBonds).toBe(1);
+    expect(queryNotes(scene).join(' ')).toMatch(/1 atom list was read as its first element.*1 NOT atom list was kept as text/);
+  });
+
+  // (V2000 atom lists, BIOVIA CTfile Formats, 2020: the atom's symbol is L; an M  ALS line gives the atom, the count, T or
+  // F for a NOT list and each element's symbol in four columns; the older atom list block, as many lines as the counts
+  // line's third field, gives the atom, T or F, the count and each element's atomic number (7 nitrogen, 8 oxygen))
+  const v2000 = (syms: string[], more: string[], lists = 0) => [
+    '', '  made for a test', '',
+    `${String(syms.length).padStart(3)}${String(syms.length - 1).padStart(3)}${String(lists).padStart(3)}  0  0  0  0  0  0  0999 V2000`,
+    ...syms.map((sym, i) => `${i.toFixed(4).padStart(10)}    0.0000    0.0000 ${sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
+    ...syms.slice(1).map((_, i) => `${String(i + 1).padStart(3)}${String(i + 2).padStart(3)}  1  0`),
+    ...more, 'M  END',
+  ].join('\n');
+
+  it('reads a V2000 atom list (M  ALS) as its first element and says so, not as a carbon labeled L', () => {
+    const scene = readScene('mol', v2000(['C', 'L'], ['M  ALS   2  2 F N   O   ']))!;
+    expect(scene.mols[0].atoms.map((a) => a.sym)).toEqual(['C', 'N']);
+    expect(queryNotes(scene)).toEqual([expect.stringMatching(/^1 atom list was read as its first element/)]);
+  });
+
+  it('keeps a V2000 NOT list as its text, and reads the older atom list block too', () => {
+    const not = readScene('mol', v2000(['C', 'L'], ['M  ALS   2  2 T N   O   ']))!;
+    expect(not.mols[0].atoms[1]).toMatchObject({ sym: 'NOT [N,O]', label: true });
+    expect(queryNotes(not)).toEqual(['1 NOT atom list was kept as text']);
+    const old = readScene('mol', v2000(['C', 'L'], ['  2 F    2   7   8'], 1))!;
+    expect(old.mols[0].atoms.map((a) => a.sym)).toEqual(['C', 'N']);
+    expect(old.queryAtoms).toBe(1);
+  });
+
+  it('reads a V3000 list written with spaces as one list, the coordinates after it in place', () => {
+    for (const list of ['NOT [N,O]', '[N, O]']) {
+      const m = readMolfile(v3000(['C', list, 'C']))!;
+      expect(m.atoms.map((a) => a.x)).toEqual([0, 1, 2]);
+      expect(m.atoms[1].sym).toBe(list.startsWith('NOT') ? 'NOT [N,O]' : 'N');
+    }
+  });
+
+  it('says an empty list was read as A, and reads a bracket never closed by its first element', () => {
+    const empty = readScene('mol', v3000(['C', '[]']))!;
+    expect(empty.mols[0].atoms[1].sym).toBe('A');
+    expect(queryNotes(empty)).toEqual(['1 empty atom list was read as A, any atom']);
+    expect(readMolfile(v3000(['C', '[N,O']))!.atoms[1].sym).toBe('N');
+  });
+
+  it('reads a KET atom list whose elements are not a list without stopping', () => {
+    const ket = JSON.stringify({ root: { nodes: [{ $ref: 'mol0' }] }, mol0: { type: 'molecule', atoms: [{ type: 'atom-list', elements: 'NO', location: [0, 0, 0] }], bonds: [] } });
+    expect(readScene('ket', ket)!.mols[0].atoms[0].sym).toBe('A');
+  });
+
+  it('says it when Batch Convert reads a molfile, and when an SD file opens as a sheet', async () => {
+    const { readBatchFile } = await import('../src/io/batch-convert');
+    const got = await readBatchFile('lists.mol', new TextEncoder().encode(v3000(['C', '[N,O]'])), { style: ACS_1996, smilesToMol: async () => null, molToSmiles: async () => null });
+    expect(got.items).toHaveLength(1);
+    expect(queryNotes(got.query ?? {})).toEqual([expect.stringMatching(/^1 atom list was read as its first element/)]);
+    const { readSdf } = await import('../src/io/sheet-files');
+    const { warnings } = readSdf(`${v3000(['C', '[N,O]'])}\n$$$$\n`, 'lists');
+    expect(warnings.join(' ')).toMatch(/1 atom list was read as its first element/);
   });
 
   it('says it for a pasted molfile', () => {
