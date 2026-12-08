@@ -8,7 +8,8 @@ import { plainMeasure, schemeItems, rolesOf } from '../src/chem/reaction';
 import { stepMembers } from '../src/chem/species';
 import { planNumbers, nextNumber, pastedLabelClashes } from '../src/chem/compound-numbers';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
-import { pushEndAt } from '../src/chem/mechanism';
+import { pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
+import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 
 const L = 14.4;
 
@@ -158,5 +159,81 @@ describe('curved arrow ends on a long atom label', () => {
     const p = { x: 1.7 * L, y: -0.31 * L };
     expect(m.atomBoxes(doc.atoms.get(a)!).some((x) => p.x >= x.x1 && p.x <= x.x2 && p.y >= x.y1 && p.y <= x.y2)).toBe(true);
     expect(pushEndAt(doc, m, p)).toEqual({ kind: 'bond', id: bond });
+  });
+});
+
+function pushTo(doc: Doc, from: PushEnd, to: PushEnd): void {
+  const p = pushArrow(doc, plainMeasure(doc), from, to)!;
+  doc.edit('arrow', () => doc.addArrow({
+    tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p),
+    headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5,
+  }));
+}
+
+describe('Draw Next Intermediate bringing a partner alongside with two new bonds', () => {
+  it('turns SO2 adding to a diene so its oxygens point away from the diene', () => {
+    // Sulfolene is formed by the cheletropic reaction between butadiene and sulfur dioxide
+    // (Wikipedia, "Sulfolene"): both new bonds are to the sulfur. The diene is drawn on four
+    // corners of a pentagon, and SO2 apart from it with its oxygens towards the diene.
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const R = L / (2 * Math.sin(Math.PI / 5));
+    const corner = (k: number, out = 0) => ({ x: 200 + (R + out) * Math.cos(((90 + 72 * k) * Math.PI) / 180), y: 200 + (R + out) * Math.sin(((90 + 72 * k) * Math.PI) / 180) });
+    let c: number[] = [], s = 0, o: number[] = [];
+    doc.edit('build', () => {
+      c = [0, 1, 2, 3].map((k) => { const p = corner(k); return doc.addAtom(p.x, p.y, 6).id; });
+      doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2], 1); doc.addBond(c[2], c[3], 2);
+      const p = corner(4, 1.2 * L);
+      s = doc.addAtom(p.x, p.y, 16).id;
+      o = [-1, 1].map((k) => doc.addAtom(p.x + k * 0.8 * L, p.y + 0.6 * L, 8).id);
+      for (const x of o) doc.addBond(s, x, 2);
+    });
+    const bond = (a: number, b: number): PushEnd => ({ kind: 'bond', id: doc.bondBetween(a, b)!.id });
+    pushTo(doc, bond(c[0], c[1]), bond(c[1], c[2]));
+    pushTo(doc, bond(c[2], c[3]), { kind: 'gap', a1: c[3], a2: s });
+    pushTo(doc, { kind: 'atom', id: s }, { kind: 'gap', a1: s, a2: c[0] });
+    const out = productDrawing(doc, readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())))!;
+    expect(out).not.toBeNull();
+    const d = (a: number, b: number) => { const p = out.atoms.get(a)!, q = out.atoms.get(b)!; return Math.hypot(p.x - q.x, p.y - q.y); };
+    for (const x of [c[0], c[3]]) {
+      expect(out.bondBetween(s, x)).toBeTruthy();
+      expect(d(s, x)).toBeGreaterThan(0.75 * L);
+      expect(d(s, x)).toBeLessThan(1.25 * L);
+    }
+    for (const x of o) for (const y of c) expect(d(x, y)).toBeGreaterThan(0.9 * L);
+  });
+
+  it("flips a dienophile whose substituent would land on the diene's atoms", () => {
+    // The Diels-Alder reaction: a conjugated diene and an alkene give a cyclohexene (Chemistry
+    // LibreTexts, Organic Chemistry, Supplemental Modules, "The Diels-Alder Cycloaddition"); here
+    // buta-1,3-diene (s-cis, on four corners of a hexagon) and propene, drawn with its methyl
+    // pointing back at the diene.
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const corner = (k: number, out = 0) => ({ x: 200 + (L + out) * Math.cos(((90 + 60 * k) * Math.PI) / 180), y: 200 + (L + out) * Math.sin(((90 + 60 * k) * Math.PI) / 180) });
+    let c: number[] = [], e: number[] = [], me = 0;
+    doc.edit('build', () => {
+      c = [0, 1, 2, 3].map((k) => { const p = corner(k); return doc.addAtom(p.x, p.y, 6).id; });
+      doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2], 1); doc.addBond(c[2], c[3], 2);
+      const p5 = corner(5, 1.4 * L), p4 = corner(4, 1.4 * L);
+      e = [p5, p4].map((p) => doc.addAtom(p.x + 0.3 * L, p.y, 6).id);
+      doc.addBond(e[0], e[1], 2);
+      const a = Math.atan2(200 - p4.y, 200 - p4.x - 0.3 * L);
+      me = doc.addAtom(p4.x + 0.3 * L + L * Math.cos(a), p4.y + L * Math.sin(a), 6).id;
+      doc.addBond(e[1], me, 1);
+    });
+    const bond = (a: number, b: number): PushEnd => ({ kind: 'bond', id: doc.bondBetween(a, b)!.id });
+    pushTo(doc, bond(c[0], c[1]), bond(c[1], c[2]));
+    pushTo(doc, bond(c[2], c[3]), { kind: 'gap', a1: c[3], a2: e[1] });
+    pushTo(doc, bond(e[0], e[1]), { kind: 'gap', a1: e[0], a2: c[0] });
+    const out = productDrawing(doc, readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())))!;
+    expect(out).not.toBeNull();
+    const d = (a: number, b: number) => { const p = out.atoms.get(a)!, q = out.atoms.get(b)!; return Math.hypot(p.x - q.x, p.y - q.y); };
+    for (const [a, b] of [[c[0], e[0]], [c[3], e[1]]]) {
+      expect(out.bondBetween(a, b)).toBeTruthy();
+      expect(d(a, b)).toBeGreaterThan(0.75 * L);
+      expect(d(a, b)).toBeLessThan(1.25 * L);
+    }
+    for (const y of c) expect(d(me, y)).toBeGreaterThan(0.9 * L);
   });
 });
