@@ -42,6 +42,14 @@ describe('RTF and ODT pictures with Picture Format effects', () => {
     expect(notes).toContain(EFFECTS_PICTURE_NOTE);
   });
 
+  it('a shape the library can\'t cut leaves the picture out rather than save it whole', async () => {
+    const { writeRtf, EFFECTS_PICTURE_NOTE } = await import('../src/io/rtf');
+    const notes: string[] = [];
+    const out = new TextDecoder().decode(await writeRtf(await docWith({ shape: 'noSuchShape' }), { effectsPicture: async () => MARK, warn: (n) => notes.push(n) }));
+    expect(out).not.toContain('\\pict');
+    expect(notes).toContain(EFFECTS_PICTURE_NOTE);
+  });
+
   it('ODT does the same', async () => {
     const { writeOdt } = await import('../src/io/odt');
     const { unzipSync } = await import('fflate');

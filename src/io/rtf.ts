@@ -16,7 +16,7 @@ import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
 import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { dataUrl, fromDataUrl, turnedSize } from '../render/images';
-import { hidesPart, tidyFx } from '../render/picture-fx';
+import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import { cropFraction } from '../render/crop';
@@ -880,6 +880,9 @@ export const EFFECTS_LOST_NOTE = 'Some pictures were saved without their Picture
  */
 export async function shownSrc(o: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }, deps: { effectsPicture?: RtfDeps['effectsPicture']; warn?(note: string): void }): Promise<{ src: string; worked: boolean } | null> {
   if (!tidyFx(o.fx)) return { src: o.src, worked: false };
+  // a shape the library can't cut would come back whole, cut-away part and all: left out like an unmade picture
+  const shape = tidyFx(o.fx)?.shape;
+  if (shape && !knownShape(shape)) { deps.warn?.(EFFECTS_PICTURE_NOTE); return null; }
   let png: Uint8Array | null = null;
   // (the crop too: a shape is cut to the part of the picture shown, as on the page; the crop itself is made afterwards)
   try { png = deps.effectsPicture ? await deps.effectsPicture({ src: o.src, fx: o.fx, crop: o.crop, px: o.px }) : null; } catch { png = null; }
