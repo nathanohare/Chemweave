@@ -4,8 +4,9 @@
 // structure you get.
 
 import type { Template } from '../chem/templates';
+import { Doc } from '../model';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
-import { AROMATIC_CHALCOGENS, elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
+import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
 import { exitParam, type Rect } from '../geom';
 import { ACS_1996 } from '../style';
@@ -55,22 +56,37 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     if (metal[a]) toMetal[b] += o; else order[b] += o;
     if (o === 1.5) { aromatic[a]++; aromatic[b]++; }
   }
-  // (an uncharged ring O, S, Se or Te between two aromatic bonds gives the ring a lone pair, no H, as Doc.valenceSum)
-  t.atoms.forEach(([, , el, charge, text], i) => {
-    if (aromatic[i] === 2 && !text && !charge && AROMATIC_CHALCOGENS.has(elementNumber(el) ?? 0)) order[i] -= 1;
-  });
+  // (a ring atom between aromatic bonds follows Doc.valenceSum: no H on an uncharged ring O, S, Se or Te, one on
+  // a pyrrole-type N or P, none on a Cp anion's carbon; asked of a drawing made from the template)
+  const counted = new Set<number>();
+  if (aromatic.some((c) => c > 0)) {
+    const d = new Doc();
+    let ids: number[] = [];
+    d.bulk(() => {
+      // (with its radical, whose electron takes the place of an H)
+      ids = t.atoms.map(([x, y, el, charge, text, more]) => d.addAtom(x, y, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null, radical: more?.rad }).id);
+      for (const [a, b, o, disp] of t.bonds) d.addBond(ids[a], ids[b], o, disp);
+    });
+    aromatic.forEach((c, i) => { if (c > 0) { order[i] = d.valenceSum(ids[i]); counted.add(i); } });
+  }
   const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o]): [number, number][] => (a === i ? [[b, o]] : b === i ? [[a, o]] : []));
   const onium = (j: number) => { const [, , el, charge, text] = t.atoms[j]; const bs = bondsOf(j); return !text && !metal[j] && saturatedOnium(elementNumber(el) ?? 6, charge ?? 0, bs.map(([, o]) => o), bs.some(([k]) => metal[k])); };
   // (a template atom's own radical, kept with it: its electrons take valence, as Doc.valenceSum counts them)
   const radOf = (i: number) => { const r = t.atoms[i][5]?.rad; return r === 'doublet' ? 1 : r === 'singlet' || r === 'triplet' ? 2 : 0; };
   t.atoms.forEach(([, , el, charge, text], i) => {
-    if (!toMetal[i]) return;
+    if (!toMetal[i] || counted.has(i)) return;
     const z = elementNumber(el) ?? 6;
     let room = text || metal[i] ? undefined : metalBondRoom(z, order[i], charge ?? 0, radOf(i));
     // (an ylide's carbanion next to its onium gives its lone pair, so keeps its hydrogens, as Doc.valenceSum)
     if (room !== undefined && givesPairToMetal(z, charge ?? 0, bondsOf(i).filter(([j]) => metal[j]).map(([, o]) => o), nbrs[i].some((j) => onium(j)))) room = 0;
     order[i] += room === undefined ? toMetal[i] : Math.min(toMetal[i], room);
   });
+
+  // a variable attachment's group is bonded to the middle of its ring (where the drawing puts the
+  // attachment point): one bond more for its label, toward that middle
+  const middle = (ring: number[]) => ({ x: ring.reduce((s, i) => s + t.atoms[i][0], 0) / ring.length, y: ring.reduce((s, i) => s + t.atoms[i][1], 0) / ring.length });
+  const toMiddle: { x: number; y: number }[][] = t.atoms.map(() => []);
+  for (const [from, , ring] of t.variable ?? []) { toMiddle[from].push(middle(ring)); order[from] += 1; }
 
   // Labels in bond-length units, relative to their atom.
   const stub = new Set(t.stubs ?? []);
@@ -79,10 +95,10 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     const z = elementNumber(el) ?? 6;
     // (its own mass number and radical, as placing the template gives the atom: a ¹³C, a CH radical)
     const iso = typeof more?.iso === 'number' && more.iso > 0 ? more.iso : 0;
-    const spec = labelSpec(z, text ?? null, charge ?? 0, iso, order[i] + radOf(i), nbrs[i].length);
+    const spec = labelSpec(z, text ?? null, charge ?? 0, iso, order[i] + radOf(i), nbrs[i].length + toMiddle[i].length);
     if (!spec) return null;
-    const dirs = nbrs[i].map((j) => {
-      const dx = t.atoms[j][0] - x, dy = t.atoms[j][1] - y, d = Math.hypot(dx, dy) || 1;
+    const dirs = [...nbrs[i].map((j) => ({ x: t.atoms[j][0], y: t.atoms[j][1] })), ...toMiddle[i]].map((o) => {
+      const dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy) || 1;
       return { x: dx / d, y: dy / d };
     });
     return layoutLabel(spec, dirs, FONT, (s, sz) => arialWidth(s, sz));
@@ -157,7 +173,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     return null;
   };
   const wedge = Math.max(1.6, 0.12 * k);
-  // a highlighted bond's lines go in a group of their own color
+  // a highlighted bond's lines go in a group of their own color (its fill is for the solid wedge: a
+  // shape left open says fill="none" itself)
   const hl = t.highlight;
   const hlBonds = new Set(hl?.bonds ?? []);
   t.bonds.forEach((bd, bi) => {
@@ -172,6 +189,21 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     if (disp === 'wedge' || disp === 'hashWedge') {
       if (disp === 'wedge') parts.push(`<polygon points="${f(p.x)},${f(p.y)} ${f(q.x + nx * wedge)},${f(q.y + ny * wedge)} ${f(q.x - nx * wedge)},${f(q.y - ny * wedge)}" fill="currentColor" stroke="none"/>`);
       else for (let s = 1; s <= 4; s++) { const u = s / 4, c = { x: p.x + dx * u, y: p.y + dy * u }; line({ x: c.x + nx * wedge * u, y: c.y + ny * wedge * u }, { x: c.x - nx * wedge * u, y: c.y - ny * wedge * u }, 0.8); }
+      return;
+    }
+    if (disp === 'hollowWedge') {
+      parts.push(`<polygon points="${f(p.x)},${f(p.y)} ${f(q.x + nx * wedge)},${f(q.y + ny * wedge)} ${f(q.x - nx * wedge)},${f(q.y - ny * wedge)}" fill="none" stroke-width="1"/>`);
+      return;
+    }
+    if (disp === 'wavy' || disp === 'wavyWedge') {
+      // a wavy bond: even waves, or waves that widen towards the far end (a wavy wedge)
+      const waves = Math.max(3, Math.round(d / 3.2)), steps = waves * 4;
+      let path = '';
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps, w = (disp === 'wavyWedge' ? wedge * u : wedge * 0.5) * Math.sin(u * waves * 2 * Math.PI);
+        path += `${s ? 'L' : 'M'}${f(p.x + dx * u + nx * w)} ${f(p.y + dy * u + ny * w)}`;
+      }
+      parts.push(`<path d="${path}" fill="none" stroke-width="1"/>`);
       return;
     }
     if (disp === 'bold') { line(p, q, Math.max(2.4, 0.14 * k)); return; }
@@ -216,7 +248,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       const u = -half + (2 * half * s) / 16, w = amp * Math.sin((s / 16) * 4 * Math.PI);
       path += `${s ? 'L' : 'M'}${f(p.x - uy * u + ux * w)} ${f(p.y + ux * u + uy * w)}`;
     }
-    parts.push(`<path d="${path}" stroke-width="1"/>`);
+    parts.push(`<path d="${path}" fill="none" stroke-width="1"/>`);
   }
   // hapto bonds: from the metal (clear of its label) to the middle of the ring or π-bond
   for (const [m, members, disp] of t.hapto ?? []) {
@@ -225,6 +257,13 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     let u = 0;
     for (const r of clear[m]) u = Math.max(u, exitParam(p, c, r));
     line({ x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, c, 1, disp === 'dash');
+  }
+  // variable attachments: from the group (clear of its label) to the middle of its ring
+  for (const [from, , ring, disp] of t.variable ?? []) {
+    const m = middle(ring), c = { x: m.x * k + ox, y: m.y * k + oy }, p = P(from);
+    let u = 0;
+    for (const r of clear[from]) u = Math.max(u, exitParam(p, c, r));
+    line({ x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, c, 1, disp === 'dash' || disp === 'hash');
   }
   // a Newman projection's circle and back bonds
   for (const [kind, ax, ay, bx, by] of t.shapes ?? []) {

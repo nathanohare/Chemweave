@@ -153,6 +153,28 @@ export function focalTarget(doc: Doc, sel: { atoms: Set<number>; bonds: Set<numb
 }
 
 /**
+ * The atoms of the shortest path from `a` to `b` through focal atoms (the rest of a focal ring one
+ * of whose bonds was taken out), ends included; just the two ends when there is none.
+ */
+function focalPath(doc: Doc, a: number, b: number): number[] {
+  const prev = new Map<number, number>([[a, -1]]);
+  let front = [a];
+  while (front.length && !prev.has(b)) {
+    const next: number[] = [];
+    for (const x of front) for (const n of doc.neighbors(x)) {
+      if (prev.has(n.id) || !doc.atoms.get(n.id)?.focal) continue;
+      prev.set(n.id, x);
+      next.push(n.id);
+    }
+    front = next;
+  }
+  if (!prev.has(b)) return [a, b];
+  const out: number[] = [];
+  for (let x = b; x !== -1; x = prev.get(x)!) out.push(x);
+  return out;
+}
+
+/**
  * Keep focal points sound as a change finishes (Doc.beforeCommit): a focal point whose atom, bond
  * or ring was broken up goes back to the default, and when joining brings two structures' focal
  * points together only one stays: the structure drawn from (`from`, an atom of it), else the
@@ -176,10 +198,11 @@ export function tidyFocal(doc: Doc, before: ReadonlyMap<string, unknown>, from?:
       if (!old && now) created.add(id);
       if (old && !now) goneBonds.push(old);
       for (const b of [old, now]) if (b) { touched.add(b.a1); touched.add(b.a2); }
-      // a bond that was a focal point taken out: its ends let go too
+      // a bond of a focal point taken out (the bond's own, or one round a focal ring): the whole
+      // focal point lets go, the rest of its ring with its two ends (the shortest way round from one
+      // end to the other through focal atoms), and no other focal atom bonded to it
       if (old && !now && doc.atoms.get(old.a1)?.focal && doc.atoms.get(old.a2)?.focal) {
-        doc.updateAtom(old.a1, { focal: undefined });
-        doc.updateAtom(old.a2, { focal: undefined });
+        for (const x of focalPath(doc, old.a1, old.a2)) doc.updateAtom(x, { focal: undefined });
         lost++;
       }
     }
@@ -248,6 +271,40 @@ function markGroups(doc: Doc, frag: Set<number>): number[][] {
     out.push(c);
   }
   return out;
+}
+
+/**
+ * Whether these atoms can be a structure's focal point as they are: one atom, two atoms bonded to
+ * each other, or exactly the atoms of one ring (tidyFocal strips anything else when the structure
+ * is next changed), all in one structure.
+ */
+export function validFocalSpot(doc: Doc, ids: readonly number[]): boolean {
+  if (!ids.length || new Set(ids).size !== ids.length) return false;
+  if (!ids.every((id) => doc.atoms.has(id))) return false;
+  const frag = doc.fragmentOf(ids[0]);
+  if (!ids.every((id) => frag.has(id))) return false;
+  if (ids.length === 1) return true;
+  if (ids.length === 2) return !!doc.bondBetween(ids[0], ids[1]);
+  return soundSpot(doc, [...ids]);
+}
+
+/**
+ * The structure whose focal point the others take: of the structures given, the leftmost of the top
+ * row (those starting no more than two bond lengths below the highest), as a scheme is read. It
+ * doesn't depend on the order they are given in; one starting at the same place as another goes
+ * by its lowest atom number.
+ */
+export function focalReference(doc: Doc, frags: readonly Set<number>[]): Set<number> | null {
+  if (!frags.length) return null;
+  const at = (f: Set<number>) => {
+    let x = Infinity, y = Infinity, low = Infinity;
+    for (const id of f) { const a = doc.atoms.get(id); if (a) { x = Math.min(x, a.x); y = Math.min(y, a.y); low = Math.min(low, id); } }
+    return { x, y, low };
+  };
+  const spots = frags.map((f) => ({ f, ...at(f) }));
+  const top = Math.min(...spots.map((s) => s.y));
+  const row = spots.filter((s) => s.y <= top + doc.style.bondLength * 2);
+  return row.reduce((p, q) => (q.x < p.x || (q.x === p.x && q.low < p.low) ? q : p)).f;
 }
 
 /** One atom, two bonded atoms, or exactly the atoms of one ring. */

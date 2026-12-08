@@ -466,6 +466,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const grow = (v: number, side: 'l' | 'r' = 'l') => { const L = lim[side]; if (Number.isFinite(v) && (v > 0 || !logSide[side])) { if (v < L[0]) L[0] = v; if (v > L[1]) L[1] = v; } };
   const growY = (v: number) => grow(v);
   const growX = (v: number) => { if (Number.isFinite(v) && (v > 0 || !chart.x.log)) { if (v < xlo) xlo = v; if (v > xhi) xhi = v; } };
+  // a bar whose end is an exact power of ten would sit on the log axis's lowest tick and have no height: when the axis
+  // minimum is automatic (not set by hand) it starts a power of ten lower, as Excel's does, so the bar shows
+  const startBelowPower = () => {
+    const lowest = lim.l[0], set = (horizontal ? chart.x : chart.y).min;
+    if (logSide.l && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) growY(lowest / 10);
+  };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
@@ -474,25 +480,44 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);
     }
+    // (a first piece that is an exact power of ten would sit on the axis's lowest tick and have no height: the axis
+    // starts a power of ten lower, as Excel's does for a bar that starts at the minimum, so the piece shows)
+    startBelowPower();
   } else if (boxes) {
     for (const row of boxes.stats) for (const b of row) if (b) { growY(b.lo); growY(b.hi); b.outliers.forEach(growY); growY(b.mean); }
   } else {
     data.forEach((d, i) => {
       const side = onRight(i) ? 'r' : 'l';
       d.ys.forEach((v, j) => { grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
-    });
+    });    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule)
+    if (kind === 'column' || kind === 'bar') startBelowPower();
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
+  // (on a log axis the padding is a share of the decades the data spans, divided off and multiplied on, so the bounds
+  // stay above zero: taken off linearly, a lower bound at or below zero sends the axis back to 1 and hides points under 1)
+  const padLog = (lo: number, hi: number, share: number): [number, number] => {
+    const f = Math.pow(10, (Math.log10(hi) - Math.log10(lo) || 1) * share);
+    return [lo / f, hi * f];
+  };
   const anySticks = kind === 'scatter' && chart.series.some((s) => s.sticks);
   if (anySticks) {
     growY(0);
-    if (xlo !== Infinity) { const padX = Math.max(0.5, (xhi - xlo) * 0.05); xlo -= padX; xhi += padX; }
+    if (xlo !== Infinity) {
+      if (chart.x.log) [xlo, xhi] = padLog(xlo, xhi, 0.05);
+      else { const padX = Math.max(0.5, (xhi - xlo) * 0.05); xlo -= padX; xhi += padX; }
+    }
   }
   // bubbles keep clear of the plot's edges
   if (kind === 'bubble') {
-    if (xlo !== Infinity) { const p = (xhi - xlo || Math.abs(xlo) || 1) * 0.12; xlo -= p; xhi += p; }
-    if (lim.l[0] !== Infinity) { const p = (lim.l[1] - lim.l[0] || Math.abs(lim.l[0]) || 1) * 0.12; lim.l[0] -= p; lim.l[1] += p; }
+    if (xlo !== Infinity) {
+      if (chart.x.log) [xlo, xhi] = padLog(xlo, xhi, 0.12);
+      else { const p = (xhi - xlo || Math.abs(xlo) || 1) * 0.12; xlo -= p; xhi += p; }
+    }
+    if (lim.l[0] !== Infinity) {
+      if (logSide.l) [lim.l[0], lim.l[1]] = padLog(lim.l[0], lim.l[1], 0.12);
+      else { const p = (lim.l[1] - lim.l[0] || Math.abs(lim.l[0]) || 1) * 0.12; lim.l[0] -= p; lim.l[1] += p; }
+    }
   }
   // fitted lines reach beyond the data when asked
   chart.series.forEach((s, i) => {

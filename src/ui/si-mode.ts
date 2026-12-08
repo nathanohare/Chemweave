@@ -122,6 +122,7 @@ import { paintCanRun } from './can-run';
 import { formulaStyleRange } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
+import { dragPress } from './drag-press';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
@@ -139,12 +140,15 @@ export interface SiModeHost {
   /** A picture (SVG markup) of a molfile's structure, drawn in the house style. */
   pictureOf(molfile: string): string | null;
   /** Formula and masses, with a flag for isotope labels omitted from the formula. */
-  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean } | null>;
+  /** `wildcard`: the structure has a wildcard atom (*), so no formula or masses (empty and 0). */
+  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean; wildcard?: boolean } | null>;
   smiles(molfile: string): Promise<string | null>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's); null when empty. */
-  drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null;
+  drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null | Promise<{ svg: string; cdxml: string } | null>;
+  /** A drawing as an SVG right away, for showing on screen only (never a file: a cropped picture is whole in it). */
+  drawingSvgNow?(d: Contents | Doc, style?: DocStyle): string | null;
   /** A CDXML drawing as a drawing, with the file's own style (null when it can't be read). */
   contentsOfCdxml(text: string): { contents: Contents; style: DocStyle } | null;
   /** What is on the clipboard: from a paste event, or read (a Paste button). */
@@ -1619,7 +1623,8 @@ export class SiMode {
       contentsOf: (m) => this.host.contentsOf(m),
       molfileOf: (c) => this.host.molfileOf(c),
       pictureOf: (m) => this.host.pictureOf(m),
-      drawingSvg: (c) => this.host.drawingFiles(c)?.svg ?? null,
+      // (display only, so the quick drawing: drawingFiles is a Promise when a cropped picture is in it)
+      drawingSvg: (c) => { if (this.host.drawingSvgNow) return this.host.drawingSvgNow(c); const f = this.host.drawingFiles(c); return f && !(f instanceof Promise) ? f.svg : null; },
       editStructure: (c, t, done) => this.host.editStructure(c, t, done),
       readClipboard: () => this.host.readClipboard(),
       idOf: (c) => this.idOf(c),
@@ -3941,7 +3946,8 @@ export class SiMode {
     // (no answer from the engine, as while it loads or restarts, is not kept: the page is drawn again when it is ready)
     if (!this.analyzed.has(key)) { const got = await this.host.analyze(mol).then((r) => r, () => undefined); if (got !== undefined) this.analyzed.set(key, got); }
     const a = this.analyzed.get(key);
-    if (a) {
+    if (a?.wildcard) facts.textContent = 'It has a wildcard atom (*), which stands for any atom, so it has no one formula or mass.';
+    else if (a) {
       facts.replaceChildren();
       facts.append(formulaNode(a.formula), document.createTextNode(` · MW ${a.mw.toFixed(2)} · Exact mass ${a.exact.toFixed(4)}`));
     }
@@ -4153,7 +4159,7 @@ export class SiMode {
     const k = this.kept(p);
     let got = k.thumbs.get(path);
     if (!got) {
-      got = (async () => {
+      const made = (async () => {
         const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
         const mime = PICTURE_MIME[ext];
         if (ext !== 'pdf' && !mime) return null;
@@ -4168,6 +4174,8 @@ export class SiMode {
         const { pdfFirstPage } = await import('../render/pdf-page');
         return (await pdfFirstPage(bytes))?.src ?? null;
       })();
+      // (one that failed, a PDF page that couldn't be made or its code that didn't load, is not kept: it is tried again next time)
+      got = made.catch(() => { if (k.thumbs.get(path) === got) k.thumbs.delete(path); return null; });
       k.thumbs.set(path, got);
     }
     return got;
@@ -4325,14 +4333,23 @@ export class SiMode {
     grip.setAttribute('aria-orientation', 'vertical');
     grip.setAttribute('aria-label', 'Width of the Live Preview');
     grip.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+      if (!dragPress(e)) return;
       e.preventDefault();
       // (the SI page hidden: the preview has all the width, nothing to drag)
       if (this.pageCollapsed) return;
       grip.setPointerCapture(e.pointerId);
       const right = this.pane.getBoundingClientRect().right;
+      const was = this.pane.style.getPropertyValue('--si-live-w');
       const move = (ev: PointerEvent): void => { const w = Math.round(Math.max(240, Math.min(900, right - ev.clientX))); this.pane.style.setProperty('--si-live-w', `${w}px`); };
-      const up = (): void => {
+      const up = (ev: PointerEvent): void => {
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        // (a drag the browser called off keeps the width it had: nothing is saved)
+        if (ev.type === 'pointercancel') {
+          if (was) this.pane.style.setProperty('--si-live-w', was); else this.pane.style.removeProperty('--si-live-w');
+          this.live.view?.resize();
+          return;
+        }
         try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ }
         this.live.view?.resize();
       };
@@ -4615,14 +4632,23 @@ export class SiMode {
     const set = (w: number): void => { this.pane.style.setProperty('--si-tree-w', `${Math.round(Math.max(160, Math.min(640, w)))}px`); };
     const keep = (): void => { try { localStorage.setItem('si.treeWidth', this.pane.style.getPropertyValue('--si-tree-w')); } catch { /* (not kept) */ } this.live.view?.resize(); };
     grip.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+      if (!dragPress(e)) return;
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
       grip.classList.add('on');
       const left = this.pane.getBoundingClientRect().left;
+      const was = this.pane.style.getPropertyValue('--si-tree-w');
       const move = (ev: PointerEvent): void => set(ev.clientX - left);
-      const up = (): void => {
+      const up = (ev: PointerEvent): void => {
         grip.classList.remove('on');
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        // (a drag the browser called off keeps the width it had: nothing is saved)
+        if (ev.type === 'pointercancel') {
+          if (was) this.pane.style.setProperty('--si-tree-w', was); else this.pane.style.removeProperty('--si-tree-w');
+          this.live.view?.resize();
+          return;
+        }
         keep();
       };
       grip.addEventListener('pointermove', move);
@@ -7648,7 +7674,7 @@ export class SiMode {
         main = { ext: ext || 'png', bytes };
       }
     } else if (got.kind === 'drawing') {
-      const files = this.host.drawingFiles(got.doc);
+      const files = await this.host.drawingFiles(got.doc);
       if (files) { main = { ext: 'svg', bytes: new TextEncoder().encode(files.svg) }; how = 'svg'; }
     }
     if (!main) { this.host.flash('The clipboard has no spectrum. Copy the spectrum in Mnova (or a PDF or picture) first, then paste.', 6000); return; }

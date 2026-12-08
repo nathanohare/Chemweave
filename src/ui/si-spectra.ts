@@ -19,6 +19,7 @@ import {
 } from '../si/spectra';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { addInfo } from './info-tip';
+import { textHeightOf, textWidthOf } from '../si/page-setup';
 
 export interface SiSpectraHost {
   project: SiProject;
@@ -51,7 +52,6 @@ export interface SiSpectraHost {
 interface Entry { key: string; item: Json; file: string; page: number; pages: number; src: string | null; aspect: number; crop: Crop | null; problem?: string; /** where the spectrum has ink: null while it's read, false when it can't be */ ink?: InkMap | null | false }
 
 const PT_PX = 1.1;            // the preview: pixels to a point at 100 %
-const PAGE_BODY = { w: 6.5 * 72, h: 9 * 72 - 40 };
 /** The spectrum last shown for each compound (its page opens on it again). */
 const lastShown = new Map<string, string>();
 type Pages = { src: string; w: number; h: number; failed?: boolean }[];
@@ -375,7 +375,10 @@ export class SiSpectraPage {
    */
   private geometry(e: Entry, eff0: SpectrumLayout) {
     const landscape = eff0.orientation === 'landscape';
-    const body = landscape ? { w: PAGE_BODY.h + 40, h: PAGE_BODY.w } : PAGE_BODY;
+    // the page less its margins (Project Settings ▸ Page), as the compiled SI sets the spectra out;
+    // upright, less room for the section's heading
+    const settings = this.p.settings;
+    const body = landscape ? { w: textWidthOf(settings, true), h: textHeightOf(settings, true) } : { w: textWidthOf(settings), h: textHeightOf(settings) - 40 };
     const slot = slotSize(body.w, body.h, eff0.per_page, landscape);
     const headH = eff0.header_line ? HEADER_PT * 1.25 + 2 * 3.6 + 3 : 0;
     const crop = eff0.auto_crop ? e.crop : null;

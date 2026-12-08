@@ -479,7 +479,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   },
   PicFill: { px: { v: { w: 1, h: 1 } } },
   PictureFx: { recolor: { v: { kind: 'sepia' } }, shape: { v: 'ellipse' } },
-  OleMark: { id: { v: 3, label: true }, prog: { v: 'ChemDraw.Document.6.0' } },
+  // (a plain mark is kept only to carry a Selection Pane name or Hide: set with a name)
+  OleMark: { id: { v: 3, label: true }, prog: { v: 'ChemDraw.Document.6.0' }, plain: { v: true, with: { name: 'Reactant' } } },
   Media: { src: { v: 'data:video/mp4;base64,AAAA' } },
   Pin: { hand: { v: -1 }, at: { v: { x: 0.2, y: 0.1 } }, dir: { v: { x: 1, y: 0 } }, ref: { v: (i) => [i.a1, i.a2] }, was: { v: { x: 100, y: 200 } } },
   TableCell: {

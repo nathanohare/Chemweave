@@ -61,7 +61,19 @@ export type DoublePos = 'auto' | 'left' | 'right' | 'center';
  * double-click in PowerPoint opens in ChemDraw. `prog` is the object's program name as PowerPoint
  * kept it (ChemDraw_x64.Document.6.0 for 64-bit ChemDraw).
  */
-export interface OleMark { id: number; prog: string }
+export interface OleMark {
+  id: number;
+  prog: string;
+  /** Hidden in PowerPoint's Selection Pane: not drawn here, and saved back hidden. The same on every part of the object. */
+  hidden?: boolean;
+  /** Its name in PowerPoint's Selection Pane, where it was given one (not one PowerPoint made up, "Object 3"). */
+  name?: string;
+  /**
+   * Made a plain structure (Convert ChemDraw Objects to Pictures, or one saved as a ChemDraw object only by
+   * the setting): saved as structures are, not kept as a ChemDraw object; marked only to keep its name and Hide.
+   */
+  plain?: boolean;
+}
 
 /** A label that is one element with or without its hydrogens (N, NH2, H2N, OH); the match is the element. */
 export const ELEMENT_WITH_H = /^(?:H\d*)?([A-Z][a-z]?)(?:H\d*)?$/;
@@ -438,6 +450,11 @@ export interface Bond {
   hashSpacing?: number;
   marginWidth?: number;
   bondLength?: number;
+  /**
+   * The gap between a double bond's lines as a percentage of its bond length, where it isn't the
+   * document's (ChemDraw's BondSpacing): kept when a drawing takes a new style for new work only.
+   */
+  bondSpacing?: number;
   /** An aromatic bond (order 1.5) in a ring drawn with a circle rather than a dashed second line. */
   circle?: boolean;
   /** An aromatic bond (order 1.5) drawn as one line, as ChemDraw draws its Order="1.5" with no second line (its dashed aromatic bond is Order 2 with Display2 Dash). */

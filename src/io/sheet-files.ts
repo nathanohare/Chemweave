@@ -43,7 +43,7 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
   if (ext === 'ods' || isOds(bytes)) return readOds(bytes);
   if (ext === 'xlsx' || ext === 'xlsm' || (isZip(bytes) && !['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext))) return withMacroNote(await readXlsx(bytes, deps), ext);
   if (ext === 'xls' || isXls(bytes)) return readXls(bytes);
-  const text = decodeText(bytes);
+  const text = decodeCsvText(bytes);
   if (ext === 'sdf' || ext === 'sd') {
     // a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it (one at a time); the record itself is still what is kept and written back
@@ -109,16 +109,80 @@ function withMacroNote(got: { book: Workbook; warnings: string[] }, ext: string)
 
 /**
  * UTF-8 (with or without a byte-order mark), UTF-16 with its byte-order mark (FF FE little-endian,
- * FE FF big-endian: the Unicode Standard, 23.8), else Windows' Western European code page, as Excel writes CSV.
+ * FE FF big-endian: the Unicode Standard, 23.8), else Windows' Western European code page (1252).
+ * `encoding` (a TextDecoder label, such as windows-1250), when given, is the one chosen by hand
+ * (Get Data's File Origin), and is used whatever the bytes are. For a CSV or other delimited text
+ * file, which may be in another Windows code page, see decodeCsvText.
  */
-export function decodeText(bytes: Uint8Array): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+export function decodeText(bytes: Uint8Array, encoding?: string): string {
+  return decodeWith(bytes, encoding, false);
+}
+
+/**
+ * A CSV or other delimited text file's text, as decodeText, but with text that isn't UTF-8 read in
+ * the Windows code page its bytes look like, as Excel writes CSV in the system's own: Cyrillic
+ * (1251) when the letters past ASCII come in words of their own, as Russian text's do, else
+ * Western European (1252).
+ */
+export function decodeCsvText(bytes: Uint8Array, encoding?: string): string {
+  return decodeWith(bytes, encoding, true);
+}
+
+/**
+ * The File Origin (query.ts FILE_ORIGINS) a CSV or other delimited text file is read in when none is
+ * chosen (decodeCsvText): shown chosen in Get Data's list, as Excel shows the one it takes.
+ */
+export function detectFileOrigin(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^﻿/, '');
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return 'utf-8';
   } catch {
-    return new TextDecoder('windows-1252').decode(bytes);
+    return guessCodePage(bytes);
   }
+}
+
+function decodeWith(bytes: Uint8Array, encoding: string | undefined, guess: boolean): string {
+  // (ISO 8859-1 itself, each byte the character of that number: TextDecoder's iso-8859-1 is windows-1252)
+  if (encoding === 'iso-8859-1') {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return out;
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xfe && (!encoding || encoding === 'auto' || encoding === 'utf-16le')) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  if (bytes[0] === 0xfe && bytes[1] === 0xff && (!encoding || encoding === 'auto' || encoding === 'utf-16be')) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  if (encoding && encoding !== 'auto') {
+    try {
+      return new TextDecoder(encoding).decode(bytes).replace(/^\ufeff/, '');
+    } catch {
+      // (a label this browser doesn't know: read as if none were chosen)
+    }
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '');
+  } catch {
+    return new TextDecoder(guess ? guessCodePage(bytes) : 'windows-1252').decode(bytes);
+  }
+}
+
+/**
+ * The Windows code page of 8-bit text that isn't UTF-8: Cyrillic (windows-1251) when most of the
+ * letters past ASCII are in runs of three or more made mostly of the bytes C0 to FF (whole words:
+ * А to я are those bytes there), else Western European (windows-1252), whose accented letters
+ * sit one or two at a time among ASCII ones (café, Größe). Bytes 80 to A0 are punctuation and
+ * spaces in both (“ ” … and the no-break space), not letters, and part of no word.
+ */
+function guessCodePage(bytes: Uint8Array): string {
+  let letters = 0, inRuns = 0, run = 0, upper = 0;
+  for (let i = 0; i <= bytes.length; i++) {
+    const b = i < bytes.length ? bytes[i] : 0;
+    if (b > 0xa0) { letters++; run++; if (b >= 0xc0) upper++; continue; }
+    if (run >= 3 && upper * 3 >= run * 2) inRuns += run;
+    run = 0;
+    upper = 0;
+  }
+  return letters && inRuns * 2 >= letters ? 'windows-1251' : 'windows-1252';
 }
 
 // ---------------------------------------------------------------- CSV
@@ -319,7 +383,9 @@ export function readSdf(
     // (a sheet ends at column XFD: items past it are left out, and said so)
     if (fields.length + (named ? 2 : 1) > MAX_COLS) { wide = fields.length + (named ? 2 : 1) - MAX_COLS; fields.length = MAX_COLS - (named ? 2 : 1); }
     const head = ['Structure', ...(named ? ['Name'] : []), ...fields];
-    head.forEach((h, c) => { s.setInput(0, c, h); });
+    // (the headers and titles are names, kept as literal text: a field named 2024 or 1/2, or a
+    // title 00123, is not read as a number, a date or a formula)
+    head.forEach((h, c) => { s.setInput(0, c, textInput(h)); });
     s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: head.length - 1 }, { bold: true, borders: { bottom: { style: 'thin' } } });
     s.setColWidth(0, 160);
     recs.forEach((rec, i) => {
@@ -337,7 +403,7 @@ export function readSdf(
       if (!contents) failed++;
       else if (more.flatFailed?.[i]) flatLost++;
       let c = 1;
-      if (named) { if (rec.title) s.setInput(r, c, rec.title); c++; }
+      if (named) { if (rec.title) s.setInput(r, c, textInput(rec.title)); c++; }
       // (each item in the next of its header's columns, in the order the record gives them)
       const left = new Map<string, string[]>();
       for (const [k, v] of rec.data) { const l = left.get(k); if (l) l.push(v); else left.set(k, [v]); }
@@ -370,6 +436,12 @@ function sdfInput(v: string): string {
   if (t.formula === undefined && t.value === v && v[0] !== "'") return v;
   if (typeof t.value === 'number' && SD_NUMBER.test(v)) return v;
   return `'${v}`;
+}
+
+/** Text as a cell's typing that keeps it as that very text (an apostrophe before it when the sheet would read it as anything else). */
+function textInput(v: string): string {
+  const t = readTyped(v);
+  return t.formula === undefined && t.value === v && v[0] !== "'" ? v : `'${v}`;
 }
 
 /** A number in an SD data item that stays a number: no leading zeros (00123 is a code), or a plain percentage. */

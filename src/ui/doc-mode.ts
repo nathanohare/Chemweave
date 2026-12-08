@@ -80,7 +80,7 @@ import type { PictureFx } from '../model';
 import { chemdrawCdx, embedFile, fileInside, isChemDraw, objectKind, withFile } from '../io/ole-object';
 import { showsContents, type ObjectPicture } from '../render/object-picture';
 import { newChartBox, sizedBox } from '../sheet/chart-box';
-import { chartBoxPng } from '../render/chart-box-paint';
+import { chartBoxPng, chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { figures, type DocFile } from '../document/doc-file';
 import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
@@ -118,6 +118,7 @@ import { DocIndexUI } from './doc-index-ui';
 import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
+import { dragPress } from './drag-press';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
@@ -2310,11 +2311,14 @@ export class DocumentMode {
       // (cropped: only what is shown, which is the size it comes back at)
       // (turned or flipped: as it is seen, so its size is the turned picture's)
       const turn = turnOf(lone);
-      const shownPx = lone.px && lone.crop ? (({ w, h }) => ({ w, h }))(croppedPixels(lone.px.w, lone.px.h, lone.crop)) : lone.px ?? null;
+      // (a chart is copied as drawn from its data now: the picture kept with it is old once it was changed another way)
+      const fresh = lone.chart && !hasFx(lone.fx) ? chartPictureNow(lone.chart, lone.w, lone.h, lone.src) : null;
+      const basePx = (fresh && pngDataUrlPixels(fresh)) || lone.px;
+      const shownPx = basePx && lone.crop ? (({ w, h }) => ({ w, h }))(croppedPixels(basePx.w, basePx.h, lone.crop)) : basePx ?? null;
       const px = shownPx && turn ? turnedPixels(shownPx.w, (shownPx.w * lone.h) / Math.max(1e-9, lone.w), turn.rot) : shownPx;
       // (with its Picture Format settings worked in, a shape cut too: what the shape hides is not copied)
       const copyPicture = this.host.copyPicture;
-      void (hasFx(lone.fx) ? fxSrcAsync(lone) : Promise.resolve(lone.src)).then((src) => copyPicture(src ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h })).then((m) => { this.clipPicture = px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
+      void (hasFx(lone.fx) ? fxSrcAsync(lone) : Promise.resolve(fresh ?? lone.src)).then((src) => copyPicture(src ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h })).then((m) => { this.clipPicture = px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
     }
     if (cut) ed.replaceSelection([], undefined, 'cut');
   }
@@ -2603,6 +2607,8 @@ export class DocumentMode {
       this.wirePointer(v);
       this.split = { view: v, host, bar };
       bar.addEventListener('pointerdown', (e) => {
+        // (the main button only: a right-click, or Control-click on a Mac, doesn't move the split)
+        if (!dragPress(e)) return;
         e.preventDefault();
         bar.setPointerCapture(e.pointerId);
         const pane = bar.parentElement!.getBoundingClientRect();

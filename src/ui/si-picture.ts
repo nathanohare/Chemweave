@@ -18,7 +18,7 @@ export interface SiPictureHost {
   /** Draw with the drawing tools, in `style` (else the project's). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's), or null when it is empty. */
-  drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null;
+  drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null | Promise<{ svg: string; cdxml: string } | null>;
   /** A CDXML drawing (a picture's original) as a drawing, with the file's own style (bond length, label size). */
   contentsOfCdxml(text: string): { contents: Contents; style: DocStyle } | null;
   /** What is on the clipboard: from a paste event, or read (a Paste button). */
@@ -65,7 +65,7 @@ export class SiPictures {
 
   /** A drawing kept as SVG, with its CDXML beside it; null when it is empty. */
   async fromDrawing(d: Contents | Doc, name = 'structure.svg', style?: DocStyle): Promise<string | null> {
-    const files = this.host.drawingFiles(d, style);
+    const files = await this.host.drawingFiles(d, style);
     if (!files) { this.host.flash('Nothing was drawn, so nothing was changed.'); return null; }
     return this.add(name, enc(files.svg), { cdxml: enc(files.cdxml) });
   }

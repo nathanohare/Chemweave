@@ -307,6 +307,8 @@ export interface SketchHost {
   say(msg: string): void;
   /** Screen pixels per drawing unit now (letters are written at hand size, whatever the zoom). */
   scale?(): number;
+  /** Structures are locked (Lock Structures): ink passes through them, a circle in a ring included. */
+  locked?(): boolean;
 }
 
 /** How long after the last small stroke a letter is read (another stroke may follow, as in H or Cl). */
@@ -439,7 +441,7 @@ export class Sketcher {
   private ring(pts: Vec[], k: Extract<StrokeKind, { kind: 'loop' }>): void {
     const doc = this.h.doc, L = this.L;
     // a circle inside a ring: the ring becomes aromatic
-    const inside = k.corners < 3 ? ringAround(doc, k.centre, k.radius) : null;
+    const inside = k.corners < 3 && !this.h.locked?.() ? ringAround(doc, k.centre, k.radius) : null;
     if (inside) {
       doc.edit('Aromatic ring', () => placeRing(doc, inside.map((id) => doc.atoms.get(id)!), { existing: inside, aromatic: true }));
       this.h.done();

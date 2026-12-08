@@ -6,6 +6,7 @@
 // deleted ones are removed and new ones are added. A new drawing is written from scratch in
 // the same form ChemDraw uses, so ChemDraw opens both.
 
+import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
@@ -1700,13 +1701,14 @@ class CdxmlWriter {
     this.set(e, 'LineWidth', b.s && b.s !== 1 ? f2(b.s * this.doc.style.lineWidth) : null);
     // a structure at its own settings: ChemDraw keeps all of them on each bond, so new bonds and
     // its Drawing Settings match the structure
-    const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined;
+    const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined || b.bondSpacing !== undefined;
     const w = bondWidths(this.doc.style, b);
     if (own && !e.hasAttribute('LineWidth')) e.setAttribute('LineWidth', f2(w.lineWidth));
     this.set(e, 'BoldWidth', own ? f2(w.boldWidth) : null);
     this.set(e, 'HashSpacing', own ? f2(w.hashSpacing) : null);
     this.set(e, 'MarginWidth', own ? f2(w.marginWidth) : null);
     this.set(e, 'BondLength', own ? f2(w.bondLength) : null);
+    this.set(e, 'BondSpacing', own ? String(+w.bondSpacing.toFixed(2)) : null);
     this.set(e, 'IgnoreWarnings', b.ignoreWarnings ? 'yes' : null);
     e.removeAttribute('BondCircularOrdering');
     // a hapto bond drawn to each atom (ChemDraw draws it to the middle)
@@ -2570,7 +2572,9 @@ class CdxmlWriter {
           return false;
         }
       };
-      exact = png = put(s.src);
+      // (a chart's picture is drawn from its data now: the one kept with it is old once the chart was changed another way)
+      const shownSrc = s.chart ? chartPictureNow(s.chart, Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1), s.src) : s.src;
+      exact = png = put(shownSrc);
       // a crystal structure: a vector picture too (ChemDraw and Office keep it sharp at any size)
       // beside its PNG, which ChemDraw shows where it doesn't read metafiles
       if (s.plate?.crystal) {

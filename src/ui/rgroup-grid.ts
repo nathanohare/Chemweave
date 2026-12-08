@@ -3,6 +3,7 @@
 // lines. Cells pasted from Excel (tabs and new lines) fill the grid from the cell pasted into.
 
 import { addInfo } from './info-tip';
+import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
 
 export interface RGroupRow { number?: string; values: string[] }
 
@@ -34,12 +35,24 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     i.setAttribute('aria-label', label);
     return i;
   };
-  const renumber = () => [...body.rows].forEach((tr, i) => {
-    const no = tr.cells[0].querySelector('input')!;
-    no.placeholder = numberHint(i);
+  const filled = (tr: HTMLTableRowElement) => [...tr.querySelectorAll<HTMLInputElement>('td.rg-val input')].some((x) => x.value.trim());
+  const renumber = () => {
+    // a compound's number counts only the rows with a group filled in (read() leaves blank ones out),
+    // and the blank rows after the last of them, which are the next compounds
+    const rows = [...body.rows];
+    const last = rows.map(filled).lastIndexOf(true);
+    let before = 0;
+    rows.forEach((tr, i) => {
+      const no = tr.cells[0].querySelector('input')!;
+      no.placeholder = numberHint(before);
+      if (i > last || filled(tr)) before++;
+      label(tr, no, i);
+    });
+  };
+  const label = (tr: HTMLTableRowElement, no: HTMLInputElement, i: number) => {
     no.setAttribute('aria-label', `Compound ${i + 1} number`);
     [...tr.querySelectorAll<HTMLInputElement>('td.rg-val input')].forEach((x, k) => x.setAttribute('aria-label', `Compound ${i + 1} ${labels[k]}`));
-  });
+  };
   const addRow = (r: RGroupRow = { values: [] }, at = body.rows.length): HTMLTableRowElement => {
     const tr = body.insertRow(at);
     tr.insertCell().append(cellInput(r.number ?? '', ''));
@@ -57,17 +70,18 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   for (const r of start) addRow(r);
   while (body.rows.length < 2) addRow();
   renumber();
+  table.addEventListener('input', renumber);
   // paste a block of cells: fill across and down from the cell pasted into, adding rows as needed
   table.addEventListener('paste', (e) => {
     const t = e.target as HTMLElement;
     const text = e.clipboardData?.getData('text/plain') ?? '';
-    // (the spaces and line breaks round it are dropped first, but not a tab it starts with: a row
-    // that starts with an empty cell starts with one, which still makes it cells)
-    if (!(t instanceof HTMLInputElement) || !/[\t\n]/.test(text.replace(/^[^\S\t]+/, '').replace(/\s+$/, ''))) return;
+    // (a row that starts or ends with an empty cell has a tab at that end, which still makes it cells)
+    if (!(t instanceof HTMLInputElement) || !isCellBlock(text)) return;
     e.preventDefault();
     const td = t.closest('td')!, tr = td.parentElement as HTMLTableRowElement;
     const col0 = td.cellIndex, row0 = tr.sectionRowIndex;
-    let lines = text.replace(/\r/g, '').split('\n').filter((l, i, a) => l.trim() || i < a.length - 1).map((l) => l.split('\t').map((c) => c.trim()));
+    // (one row's empty cells at its end are not written: Me then a tab leaves the next box as it was)
+    let lines = withoutTrailingBlanks(text.replace(/\r/g, '').split('\n').filter((l, i, a) => l.trim() || i < a.length - 1).map((l) => l.split('\t').map((c) => c.trim())), (c) => c === '');
     // a first line that repeats the R labels is their header, not a compound
     if (lines.length > 1 && lines[0].length === labels.length && lines[0].every((c, k) => c === labels[k])) lines = lines.slice(1);
     lines.forEach((cells, i) => {

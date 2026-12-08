@@ -4,7 +4,7 @@
 
 import type { TableData, TextRun } from '../model';
 import { htmlToRich, runsHtml } from '../text/html';
-import { splitParagraphs } from '../text/paragraphs';
+import { fitParas, lineGroups, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
 
@@ -93,7 +93,8 @@ export function parseTextTable(text: string): PastedRows | null {
   if (!text.includes('\t')) return null;
   const rows = parseDelimited(text.replace(/\r?\n$/, ''), '\t');
   if (!rows.length) return null;
-  return rows.map((r) => r.map((t) => ({ runs: t ? [{ text: t }] : [] })));
+  // (spaces round a cell are not part of it, as a spreadsheet's own paste drops them)
+  return rows.map((r) => r.map((t) => ({ runs: t.trim() ? [{ text: t.trim() }] : [] })));
 }
 
 /** Runs as a table cell keeps them: their bold, italic, sub- and superscripts and colour, but the table's own size and font. */
@@ -138,14 +139,17 @@ export function tableHtml(t: TableData): string {
       if (cell.fill) css.push(`background:${cell.fill}`);
       if (cell.valign) css.push(`vertical-align:${cell.valign === 'center' ? 'middle' : 'bottom'}`);
       if (t.size) css.push(`font-size:${t.size}pt`);
-      // a cell of several paragraphs: one <p> each, with its own alignment
-      const paras = splitParagraphs(cell.runs.filter((x) => x.obj === undefined));
-      const body = paras.length > 1
-        ? paras.map((runs, i) => {
-          const a = cell.paras?.[i]?.align;
-          return `<p style="margin:0${a && a !== align ? `;text-align:${a}` : ''}">${runsHtml(runs, look) || '&nbsp;'}</p>`;
+      // a cell of several paragraphs: one <p> each, with its own alignment, and the lines after a
+      // line break (Shift+Enter, `soft`) in the paragraph above, after a <br>
+      const lines = splitParagraphs(cell.runs.filter((x) => x.obj === undefined));
+      const groups = lineGroups(fitParas(cell.paras, lines.length));
+      const lineHtml = (k: number) => runsHtml(lines[k], look) || '&nbsp;';
+      const body = groups.length > 1
+        ? groups.map((g) => {
+          const a = cell.paras?.[g[0]]?.align;
+          return `<p style="margin:0${a && a !== align ? `;text-align:${a}` : ''}">${g.map(lineHtml).join('<br>')}</p>`;
         }).join('')
-        : runsHtml(paras[0] ?? [], look);
+        : (groups[0] ?? []).map((k, j) => (j ? lineHtml(k) : runsHtml(lines[k], look))).join('<br>');
       const tag = r < t.head ? 'th' : 'td';
       tds.push(`<${tag}${span > 1 ? ` colspan="${span}"` : ''}${down > 1 ? ` rowspan="${down}"` : ''} style="${css.join(';')};font-weight:normal">${body}</${tag}>`);
     });

@@ -15,7 +15,7 @@ import { chiralPrefs, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { molProgramLine } from './molfile-header';
-import { labelHydrogens, ruleHydrogens } from './hydrogen-count';
+import { labelHydrogens, labelWithoutCharge, ruleHydrogens } from './hydrogen-count';
 
 export { molProgramLine };
 
@@ -331,13 +331,17 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
 /**
  * Whether a label is written to a file as a superatom group, so it comes back as the label: any
  * label of several atoms, and a one-atom label that is more than its atom's element with
- * hydrogens (Me, DCM's Cl… but not N, OH or NH2 on N, which read back as the element; review F1b-R02),
+ * hydrogens, and on a structure a charge (Me, DCM's Cl… but not N, OH, NH2, or bonded NH2+, on N, which read back as the element; review F1b-R02),
  * nor D or T.
  */
-function asGroup(g: MiniGraph, label: string, z: number | undefined): boolean {
+function asGroup(g: MiniGraph, label: string, z: number | undefined, bonded = false): boolean {
   // (D and T are hydrogen with its mass, which every format holds: never a group; review F1c-R02)
   if (g.atoms.length === 1 && (label === 'D' || label === 'T') && g.atoms[0].z === 1) return false;
-  return g.atoms.length > 1 || (g.atoms.length === 1 && (z === undefined || labelHydrogens(label, z) === null || g.atoms[0].z !== z));
+  // (a charge typed at the end of a label on a structure, N+ or NH2+, is the atom's, written with the
+  // hydrogens the label shows as for N: it reads back as the element too. An ion on its own, Cl-, keeps
+  // its label: review F1c-R01)
+  const bare = bonded && z !== undefined ? labelWithoutCharge(label, z) : label;
+  return g.atoms.length > 1 || (g.atoms.length === 1 && (z === undefined || labelHydrogens(bare, z) === null || g.atoms[0].z !== z));
 }
 
 /**
@@ -351,7 +355,8 @@ function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
 /**
  * The valence to write for a bonded atom labelled with its element and the hydrogens it shows (N,
  * NH, CH on a structure) when the valence rule would give it another number of hydrogens: its
- * bonds and those hydrogens. Undefined for any other label, for a count the rule already gives
+ * bonds and those hydrogens (`label` without a charge typed at its end, whose charge is in `charge`).
+ * Undefined for any other label, for a count the rule already gives
  * or one above it, and beside a 1½ or partial bond, where the count depends on the ring.
  */
 export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set()): number | undefined {
@@ -559,8 +564,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     let keep = doc.valenceSum(id) - own - radicalElectrons(a);
     for (const b of mb) { if (keep >= b.order) keep -= b.order; else dative.add(b.id); }
   }
-  // Boron, aluminium, gallium and indium take no dative bond past their three bonds in the
-  // engine: a pair given to one (the chloride bridging to the aluminium of the Tebbe reagent) is
+  // Boron, aluminum, gallium and indium take no dative bond past their three bonds in the
+  // engine: a pair given to one (the chloride bridging to the aluminum of the Tebbe reagent) is
   // written as an ordinary bond with the charges of an ate complex, Cl⁺–Al⁻
   for (const bid of [...dative]) {
     const b = doc.bonds.get(bid)!;
@@ -662,7 +667,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
       laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
-      if (asGroup(g, a.label!, labelZ(g, a.z))) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
+      if (asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
     }
     // the label's own charge (the charge tool's, or one kept from a CDXML file: PPh3 +, CO2 −) goes on
     // its first atom, unless the charge is negative and that atom can't take it with its bonds:
@@ -681,7 +686,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // atom with those hydrogens, whatever the valence rule gives (maintainer, 2026-11-23): its valence is
     // written (V2000 vvv, V3000 VAL=; BIOVIA CTfile Formats), so the engine and every reader take
     // the count as shown ([N] in SMILES). Check Structure warns when that valence is unusual.
-    const val = g.atoms.length === 1 ? shownValence(doc, id, a.label!, labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0), dative) : undefined;
+    // (a charge typed in the label, N+ or NH+, is the atom's too: the label is its element and hydrogens
+    // without the sign, as for the bare N)
+    const val = g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)
@@ -823,14 +830,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // a stereo bond is written from the atom it describes
       const flat = stand?.bonds.get(b.id);
       const drawn = flat ? { ...b, ...flat } : b;
-      // (a wedge on a 1½ bond read as single describes its atom as on any single bond)
-      const sb = order === 1 && drawn.order === 1.5 ? { ...drawn, order: 1 } : drawn;
-      const sense = stereoSense(sb);
-      const from = sense ? stereoAnchor(doc, sb)! : sb.a1;
+      // (a wedge on a 1½ bond read as single describes its atom as on any single bond; one written
+      // double or aromatic says nothing)
+      const sense = order === 1 ? stereoSense(drawn) : null;
+      const from = sense ? stereoAnchor(doc, drawn)! : drawn.a1;
       // (a crossed double bond, E or Z not known, is "cis or trans", 3: BIOVIA CTfile Formats, V2000
       // bond block; V3000 CFG=2. With 0 the coordinates would give it a geometry it hasn't got.)
       const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4 : order === 2 && b.order === 2 && b.display === 'wavy' ? 3 : 0;
-      const to = from === sb.a1 ? sb.a2 : sb.a1;
+      const to = from === drawn.a1 ? drawn.a2 : drawn.a1;
+      // (each end on the label atom it meets: b's own ends, BeginAttach on its a1)
       bonds.push({ a: endOf(from, b), b: endOf(to, b), order, stereo });
     }
   }
@@ -1035,7 +1043,7 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
  * from the molfile, and a Newman projection or 3-D pose read back through `map` would put one
  * atom's label on another (an H written as CH3). With them already last, its numbering is the
  * molfile's. A simple hydrogen is OpenChemLib's: plain H (no charge or isotope) with at most one
- * single bond, not to a metal other than aluminium; any other H keeps its place.
+ * single bond, not to a metal other than aluminum; any other H keeps its place.
  */
 function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[] = []): void {
   const n = atoms.length;

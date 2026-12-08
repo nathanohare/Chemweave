@@ -7,8 +7,8 @@ import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, type MiniGraph } from './labels';
-import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto } from './templates';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
+import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { v2000Lines } from './engine-guard';
 
@@ -32,7 +32,8 @@ function metalOf(doc: Doc, a: Atom): Atom | null {
 
 /** The template a ligand label on a metal expands to, if there is one. */
 export function ligandTemplateFor(doc: Doc, a: Atom): string | null {
-  return a.label && metalOf(doc, a) ? LIGAND_TEMPLATE[a.label] ?? ligandByAbbr(a.label)?.tpl ?? null : null;
+  // (a contracted label over a group that isn't the one its name stands for expands to its own group)
+  return a.label && metalOf(doc, a) && nameStandsForGroup(a) ? LIGAND_TEMPLATE[a.label] ?? ligandByAbbr(a.label)?.tpl ?? null : null;
 }
 
 /**
@@ -60,6 +61,8 @@ export function freeLigandTemplate(t: Template): Template | null {
     ...(t.z ? { z: t.z.filter((_, i) => i !== t.attach) } : {}),
     // the ligand's own η-bonds (dppf's iron to its rings)
     ...(t.hapto?.length ? { hapto: t.hapto.map(([m, ring, d]) => (d ? [idx.get(m)!, ring.map((i) => idx.get(i)!), d] : [idx.get(m)!, ring.map((i) => idx.get(i)!)]) as TemplateHapto) } : {}),
+    // and its variable attachments (a group on any atom of a ring), those not on the metal
+    ...(t.variable?.some(([g, on, ring]) => ![g, ...on, ...ring].includes(t.attach)) ? { variable: t.variable.filter(([g, on, ring]) => ![g, ...on, ...ring].includes(t.attach)).map(([g, on, ring, d]) => [idx.get(g)!, on.map((i) => idx.get(i)!), ring.map((i) => idx.get(i)!), ...(d ? [d] : [])] as TemplateVariable) } : {}),
     ...(t.circle ? { circle: t.circle.filter((r) => !r.includes(t.attach)).map((r) => r.map((i) => idx.get(i)!)) } : {}),
     ...(t.shapes ? { shapes: t.shapes.map(([k, x1, y1, x2, y2]) => [k, x1 - cx, y1 - cy, x2 - cx, y2 - cy] as TemplateShape) } : {}),
     ...(t.upright ? { upright: true } : {}),
@@ -172,11 +175,14 @@ export function miniSmiles(g: MiniGraph): string {
 export function expandLigand(doc: Doc, labelId: number, full = false): number[] | null {
   const a = doc.atoms.get(labelId);
   // a ligand's name on its own (BINAP as a reagent): the free ligand, drawn where the name was
-  const free = a && !doc.degree(a.id) ? freeLigandFor(a.label, full) : null;
+  const free = a && !doc.degree(a.id) && nameStandsForGroup(a) ? freeLigandFor(a.label, full) : null;
   if (a && free) {
     const at = { x: a.x, y: a.y };
     doc.removeAtom(a.id);
-    return placeFreeLigand(doc, free, at, a.s ?? 1, a.color);
+    const placed = placeFreeLigand(doc, free, at, a.s ?? 1, a.color);
+    // (the name's atom-atom map number and atom number go to the ligand's donor atom)
+    passNumbers(doc, a, placed[free.attach] ?? placed[0] ?? -1);
+    return placed;
   }
   const id = a && ligandTemplateFor(doc, a);
   const base = id ? templateById(id) : undefined;
@@ -194,6 +200,11 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     const ids = placeTemplate(doc, t, pls[0].pl, { existing: new Map([[t.attach, m.id]]), scale: m.s, noMerge: true });
     // one donor (PPh3, CO, py): it goes where the label was, so the metal's bonds keep their length
     const donors = t.bonds.filter(([i, j]) => i === t.attach || j === t.attach).map(([i, j]) => (i === t.attach ? j : i));
+    // (the label's atom-atom map number and atom number go to its first donor atom: PPh3's P, one of
+    // dppe's two P or acac's two O, or for a π-ligand (Cp, COD) the first atom of its hapto bond to the metal)
+    const onMetal = t.hapto?.find(([h]) => h === t.attach)?.[1][0];
+    const first = donors.length ? donors[0] : onMetal ?? t.atoms.findIndex((_, i) => i !== t.attach);
+    passNumbers(doc, a, first >= 0 ? ids[first] ?? -1 : -1);
     if (donors.length === 1 && !t.hapto?.length) {
       const dn = doc.atoms.get(ids[donors[0]])!;
       const dx = at.x - dn.x, dy = at.y - dn.y;
@@ -268,6 +279,18 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
 const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(used - 1e-6), 0) > 0;
 
 const isDummy = (sym: string) => sym === '*' || sym === 'R' || sym === 'R#' || sym === 'A';
+
+/** The numbers an atom carries (its atom-atom map number, atom number and how it is shown) go to the atom that replaces it. */
+function passNumbers(doc: Doc, from: Atom, to: number): void {
+  if (to < 0) return;
+  const mine: Partial<Atom> = {
+    ...(from.mapNo ? { mapNo: from.mapNo } : {}),
+    ...(from.atomNumber !== undefined ? { atomNumber: from.atomNumber } : {}),
+    ...(from.showNumber !== undefined ? { showNumber: from.showNumber } : {}),
+    ...(from.numberLabel ? { numberLabel: { ...from.numberLabel } } : {}),
+  };
+  if (Object.keys(mine).length) doc.updateAtom(to, mine);
+}
 
 /**
  * Replace a label by the structure in a molfile (laid out from "*" + its SMILES, the * standing
@@ -349,9 +372,14 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     // the bond the label hung from now goes to its first atom, drawn as it was
     const { id: _id, a1, a2, ...rest } = old;
     void _id;
+    // (the label's atom-atom map number and atom number go to the atom that takes its place, as the
+    // in-place expansion below keeps them on the atom it keeps)
+    passNumbers(doc, a, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
     doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
   } else {
+    // (or, when that atom isn't drawn, the first that is)
+    passNumbers(doc, a, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
   }
   return [...ids.filter((id) => id >= 0), ...hIds];

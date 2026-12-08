@@ -5,6 +5,7 @@
 import { Doc } from '../model';
 import { isGenericLabel } from './labels';
 import { toMolfile, type MolExport } from './molfile';
+import { hasWildcard } from './formula';
 import type { TextRun } from '../model';
 
 /** The R groups of a structure, in a sensible order (R1, R2… then R, X…), with their atoms. */
@@ -37,9 +38,11 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
     for (const id of order) {
       const a = doc.atoms.get(id)!;
       const { x, y, z, ...rest } = a;
-      const v = a.label && !a.multi ? values[a.label]?.trim() : undefined;
-      // (a group typed is read the way an atom label is: none of the R label's file reading or group)
-      const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined };
+      // (only the table's own groups: a label such as "toString" is no key of the object's prototype)
+      const v = a.label && !a.multi && Object.prototype.hasOwnProperty.call(values, a.label) ? values[a.label]?.trim() : undefined;
+      // (a group typed is read the way an atom label is: none of the R label's file reading, group,
+      // letter marks or raised digits)
+      const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined, labelMarks: undefined, supDigits: undefined };
       tmp.addAtom(x, y, v === 'H' ? 1 : v ? 6 : z, {
         ...rest,
         ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m)) } : {}),
@@ -112,8 +115,22 @@ export function rGroupCells(labels: string[], rows: { number: string; values: st
   return [head, ...body];
 }
 
+/**
+ * Each row's compound as a molfile, for its formula and masses, or null for a row that gets none
+ * (it shows "?"): a row with a group left empty is known without building its molfile; one left
+ * with a label that could be anything (R, Ar, OAr, #366) or that can't be read has no one formula
+ * or mass. A plain attachment point, with no label, is no such group.
+ */
+export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readonly string[], rows: readonly { values: readonly string[] }[]): (MolExport | null)[] {
+  return rows.map((r) => {
+    if (!r.values.every((v) => v)) return null;
+    const m = substituted(doc, atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])));
+    return !m.unknownLabels.length && !m.generic.some(([, l]) => l) ? m : null;
+  });
+}
+
 /** What the chemistry engine returns for one compound (the parts the table uses). */
-type Analyzed = { formula: string; mw: number; exact: number; error?: string } | undefined;
+type Analyzed = { formula: string; mw: number; exact: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined;
 
 /**
  * Each compound's formula and masses: only the compounds in `ok` (every group given, none left as
@@ -127,7 +144,8 @@ export async function rowMasses<M>(mols: readonly M[], ok: readonly boolean[], a
   const res = await analyze(at.map((i) => mols[i])).catch(() => null);
   at.forEach((i, k) => {
     const x = res?.results[k];
-    if (x && !x.error) out[i] = { formula: x.formula, mw: x.mw, exact: x.exact };
+    // (a compound the engine finds a wildcard atom in, *, has no one formula or mass: "?")
+    if (x && !x.error && !hasWildcard(x)) out[i] = { formula: x.formula, mw: x.mw, exact: x.exact };
   });
   return out;
 }
