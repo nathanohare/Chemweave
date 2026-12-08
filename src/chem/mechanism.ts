@@ -687,8 +687,10 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec): PushEnd {
   if (best.kind === 'pair') return best;
   for (const a of doc.atoms.values()) {
     const boxes = m.atomBoxes(a);
-    const reach = (boxes.length ? 0.35 : 0.3) * L + (boxes.length ? Math.max(...boxes.map((b) => Math.max(dist(a, { x: b.x1, y: b.y1 }), dist(a, { x: b.x2, y: b.y2 })))) : 0);
-    const d = dist(a, p);
+    // a labelled atom is hit on or near its label's boxes (not in a circle as wide as the label,
+    // which would cover the gaps beside a long label such as CO2Me), how far from them it is
+    const d = boxes.length ? Math.min(dist(a, p), ...boxes.map((b) => Math.hypot(Math.max(b.x1 - p.x, 0, p.x - b.x2), Math.max(b.y1 - p.y, 0, p.y - b.y2)))) : dist(a, p);
+    const reach = (boxes.length ? 0.35 : 0.3) * L;
     if (d < reach && d < bestD) { bestD = d; best = { kind: 'atom', id: a.id }; }
   }
   // a point near the middle of a bond is on the bond, even when an end atom is also near

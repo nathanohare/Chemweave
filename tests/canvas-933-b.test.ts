@@ -9,6 +9,7 @@ import type { Vec } from '../src/geom';
 import { plainMeasure } from '../src/chem/reaction';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 import { depthCentres, viewRingOf } from '../src/chem/ring-views';
+import { pushEndAt } from '../src/chem/mechanism';
 
 const L = 14.4;
 
@@ -138,5 +139,29 @@ describe('chair and boat refusals name the real reason', () => {
     const w = why(doc, ring);
     expect(w).toMatch(/fused or bridged/);
     expect(w).not.toMatch(/on its own/);
+  });
+});
+
+describe('curved arrow ends near a long atom label', () => {
+  it('finds the gap where a bond will form just past a long label, not the labelled atom', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    let a1 = 0, a2 = 0, lab = 0;
+    doc.bulk(() => {
+      lab = doc.addAtom(0, 0, 6, { label: 'CO2Me' }).id;
+      // the two ends of ethane-like chains (unlabelled carbons), a bond about to form between them
+      a1 = doc.addAtom(-L, -1.2 * L, 6).id;
+      a2 = doc.addAtom(L, -1.2 * L, 6).id;
+      doc.addBond(a1, doc.addAtom(-1.8 * L, -1.7 * L, 6).id, 1);
+      doc.addBond(a2, doc.addAtom(1.8 * L, -1.7 * L, 6).id, 1);
+    });
+    // (the label is wider than a bond, so a circle round the atom as wide as the label reaches the gap)
+    const boxes = m.atomBoxes(doc.atoms.get(lab)!);
+    expect(Math.max(...boxes.map((b) => b.x2 - b.x1))).toBeGreaterThan(L);
+    expect(pushEndAt(doc, m, { x: 0, y: -1.2 * L })).toEqual({ kind: 'gap', a1, a2 });
+    // on the label itself it is still the atom
+    const b = boxes[boxes.length - 1];
+    expect(pushEndAt(doc, m, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 })).toEqual({ kind: 'atom', id: lab });
   });
 });
