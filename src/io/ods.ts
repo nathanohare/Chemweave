@@ -352,10 +352,12 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const looks = read.some((x) => x.shown && x.input === undefined && x.cn <= 256);
         // (a cell of a row the file doesn't repeat, repeated across the columns, counts against the
         // same budget: a small file of 16,384-column rows would make billions of cells)
-        // (and so do repeated rows' cells and cells with a look alone, each kept cell once)
-        {
+        // (and so do cells with a look alone, and a repeated row's cells once the budget hasn't room
+        // for even one copy of it: its copies are counted below, but the first is always kept)
+        const made = (x: (typeof read)[number]) => x.input !== undefined || (!!x.shown && x.cn <= 256);
+        if (rn === 1 || read.reduce((n, x) => n + (made(x) ? x.cn : 0), 0) > repeatBudget) {
           for (const x of read) {
-            if (x.cn <= 1 || (x.input === undefined && (!x.shown || x.cn > 256))) continue;
+            if (x.cn <= 1 || !made(x)) continue;
             const keep = Math.min(x.cn, 1 + repeatBudget);
             repeatBudget -= keep - 1;
             if (keep < x.cn) { cutCols += x.cn - keep; x.cn = keep; }
