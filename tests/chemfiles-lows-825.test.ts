@@ -54,12 +54,34 @@ describe('Chem4Word names kept for identical molecules', () => {
     expect(namesIn(writeCml(readCml(old)!, 'g1', old))).toEqual([null, 'second']);
   });
 
-  it('keeps the name of a deuterium-labeled molecule that Chem4Word wrote with the element D', () => {
-    // CML's elementType "D" is deuterium (hydrogen of mass number 2); the molecule is read as hydrogen with isotope 2 and must be found again
-    const old = doc('<cml:molecule id="m1"><cml:name dictRef="chem4word:Synonym">deuterium-labeled methanol</cml:name><cml:atomArray>'
+  it('keeps the later copy\'s name when the earlier, unnamed copy is deleted', () => {
+    const old = doc(ethane(1, 0) + ethane(2, 200, 'second'));
+    const c = readCml(old)!;
+    // (the first ethane is the two atoms at the smaller x)
+    const first = c.atoms.filter((a) => a.x < 100).map((a) => a.id);
+    const left = { ...c, atoms: c.atoms.filter((a) => !first.includes(a.id)), bonds: c.bonds.filter((b) => !first.includes(b.a1) && !first.includes(b.a2)) };
+    expect(namesIn(writeCml(left, 'g1', old))).toEqual(['second']);
+  });
+
+  it('keeps the later copy\'s name on it when the earlier, unnamed copy is changed', () => {
+    const old = doc(ethane(1, 0) + ethane(2, 200, 'second'));
+    const c = readCml(old)!;
+    // the first ethane's carbon made an oxygen: methanol (C–O), no longer ethane
+    const atoms = c.atoms.map((a) => (a.x < 10 ? { ...a, z: 8 } : a));
+    const names = namesIn(writeCml({ ...c, atoms }, 'g1', old));
+    expect(names).toHaveLength(2);
+    expect(names.filter((n) => n === 'second')).toHaveLength(1);
+    const text = writeCml({ ...c, atoms }, 'g1', old);
+    // (the named molecule is the one of two carbons)
+    expect(/<cml:molecule id="m\d+"><cml:name[^>]*>second<\/cml:name><cml:atomArray><cml:atom id="a\d+" elementType="C"[^>]*\/><cml:atom id="a\d+" elementType="C"/.test(text)).toBe(true);
+  });
+
+  it('keeps the name of a molecule with deuterium that Chem4Word wrote with the element D', () => {
+    // CML's elementType "D" is deuterium (hydrogen of mass number 2); with carbon's three implicit hydrogens the molecule is CH3D, monodeuteriomethane; it is read as hydrogen with isotope 2 and must be found again
+    const old = doc('<cml:molecule id="m1"><cml:name dictRef="chem4word:Synonym">monodeuteriomethane</cml:name><cml:atomArray>'
       + '<cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="D" x2="20" y2="0"/></cml:atomArray>'
       + '<cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule>');
-    expect(namesIn(writeCml(readCml(old)!, 'g1', old))).toEqual(['deuterium-labeled methanol']);
+    expect(namesIn(writeCml(readCml(old)!, 'g1', old))).toEqual(['monodeuteriomethane']);
   });
 
   it('keeps the name of a molecule with a hydrogen bond or a partial double bond', () => {
