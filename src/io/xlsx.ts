@@ -68,7 +68,7 @@ import type { CustomView } from '../sheet/views';
 import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
 import { type Query, seenQueryId } from '../sheet/query';
-import { keepFileValues, fileValues, type FileValue } from './xlsx-cached';
+import { keepFileValues, fileValues, keptBlockCells, freeBlock, type FileValue } from './xlsx-cached';
 import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds, pruneRichValues } from './xlsx-rich';
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
@@ -991,6 +991,12 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
 
     // every cell in use: typed, formatted, or worked out by a property column
     const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys()]);
+    // (and the other cells of a legacy array formula's block that holds no array here, with the
+    // file's values kept for them)
+    for (const [k, c] of s.cells) {
+      if (!c.array || c.array.rows * c.array.cols === 1 || s.spills.has(k) || !c.input?.startsWith('=') || !freeBlock(s, k, c.array)) continue;
+      for (const x of keptBlockCells(s, k)) if (saved(s, x) !== undefined) keys.add(x);
+    }
     const byRow = new Map<number, number[]>();
     for (const k of keys) {
       const r = rowOf(k);
@@ -1067,7 +1073,10 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         } else if (input?.startsWith('=') && header === undefined) {
           const sp = s.spills.get(k);
           // a legacy array formula (Ctrl+Shift+Enter) goes back as one, over its block, unless something here is in its way
-          const legacy = cell?.array && (cell.array.rows * cell.array.cols === 1 || sp) ? (sp ? rangeName(sp) : ref) : null;
+          // (one this program can't work out, such as a structured reference it can't read, fills no
+          // block here, and goes back over its block while nothing has been typed there)
+          const block = cell?.array && !sp && cell.array.rows * cell.array.cols > 1 ? freeBlock(s, k, cell.array) : null;
+          const legacy = cell?.array && (cell.array.rows * cell.array.cols === 1 || sp || block) ? (sp ? rangeName(sp) : block ? rangeName(block) : ref) : null;
           const dynamic = !legacy && (!!sp || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames));
           formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), book.excelPrefixes);
           if (legacy) legacyRef = legacy;

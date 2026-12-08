@@ -102,6 +102,25 @@ describe('values of formulas this program can\'t work out (X17)', () => {
     xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
     expect(cellXml(xml, 'B2')).toBe('<c r="B2" t="e"><v>#NAME?</v></c>');
   });
+
+  it('keeps a legacy array formula it can\'t read as one over its block, with its other cells\' values', async () => {
+    // (a structured reference to a table: Microsoft's "Using structured references with Excel
+    // tables"; this program can't read the formula, so it works out no array for it)
+    const bytes = excelBook([['Data', '<sheetData><row r="1"><c r="B1"><f t="array" ref="B1:B3">Sales[Amount]*2</f><v>10</v></c></row>' +
+      '<row r="2"><c r="B2"><v>20</v></c></row><row r="3"><c r="B3"><v>30</v></c></row></sheetData>']]);
+    const { book } = await readXlsx(bytes);
+    expect(book.sheet.value(0, 1)).toMatchObject({ code: '#NAME?' });
+    let xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
+    expect(cellXml(xml, 'B1')).toBe('<c r="B1"><f t="array" ref="B1:B3">Sales[Amount]*2</f><v>10</v></c>');
+    expect(cellXml(xml, 'B2')).toBe('<c r="B2"><v>20</v></c>');
+    expect(cellXml(xml, 'B3')).toBe('<c r="B3"><v>30</v></c>');
+    // a value typed into the block: the formula goes back as one cell's, not over what was typed
+    book.edit('type', () => book.sheet.setInput(2, 1, '7'));
+    book.recalc();
+    xml = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
+    expect(cellXml(xml, 'B1')).not.toContain('ref="B1:B3"');
+    expect(cellXml(xml, 'B3')).toBe('<c r="B3"><v>7</v></c>');
+  });
 });
 
 describe('protection (X10)', () => {
