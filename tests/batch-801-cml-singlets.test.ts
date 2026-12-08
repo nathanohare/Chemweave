@@ -149,10 +149,12 @@ describe('marked atoms with no hydrogens stated (review of the #1078 fixes)', ()
   const bd = (a: string, b: string, o = 'S') => `<cml:bond atomRefs2="${a} ${b}" order="${o}"/>`;
   const mol = (atoms: string[], bonds: string[]) => `<cml:molecule id="m1"><cml:atomArray>${atoms.join('')}</cml:atomArray><cml:bondArray>${bonds.join('')}</cml:bondArray></cml:molecule>`;
 
-  it('does not read propane\'s middle carbon, or an amine\'s nitrogen, as a singlet', () => {
-    // propane CH3–CH2–CH3 and ethane-1,2-diamine H2N–CH2–CH2–NH2 (textbook structures), one atom marked
-    expect(both(mol([at('a1', 'C', 0), at('a2', 'C', 20, ' spinMultiplicity="1"'), at('a3', 'C', 40)], [bd('a1', 'a2'), bd('a2', 'a3')]))).toEqual({ c4w: [false, false, false], cml: [false, false, false] });
-    expect(both(mol([at('a1', 'N', 0, ' spinMultiplicity="1"'), at('a2', 'C', 20), at('a3', 'C', 40), at('a4', 'N', 60)], [bd('a1', 'a2'), bd('a2', 'a3'), bd('a3', 'a4')]))).toEqual({ c4w: [false, false, false, false], cml: [false, false, false, false] });
+  it('reads a marked carbene whose two bonds use its valence as a singlet with no hydrogenCount', () => {
+    // methoxy(methyl)carbene :C(OMe)CH3, a Fischer-type carbene ligand's free form (IUPAC Gold Book,
+    // "carbenes"), saved again by another program: only the carbene carbon marked
+    const r = both(mol([at('a1', 'C', 0, ' spinMultiplicity="1"'), at('a2', 'O', 20), at('a3', 'C', 40), at('a4', 'C', -20)], [bd('a1', 'a2'), bd('a2', 'a3'), bd('a1', 'a4')]));
+    expect(r.c4w[0]).toBe(true);
+    expect(r.cml[0]).toBe(true);
   });
 
   it('does not read a marked benzene carbon as a carbene', () => {

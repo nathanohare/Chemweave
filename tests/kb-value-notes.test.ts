@@ -289,7 +289,8 @@ describe('boiling point pressures, from the review of the #1078 fixes', () => {
     expect(tempCell('120 °C at 10 millimeters of mercury', 'bp')).toMatchObject({ value: tempCell('120 °C at 10 mm Hg', 'bp')!.value, estimate: true });
   });
 
-  it('reads a vacuum before a reading only in that reading\'s part of the text', () => {
-    expect(tempCell('Vacuum distillation grade, bp 78 °C', 'bp')?.value).toBe(78);
+  it('still reads a vacuum said before a reading after a comma', () => {
+    // (a comma can end a phrase about the measurement, so the reading stays behind the "i")
+    expect(tempCell('Distilled under reduced pressure, 120 °C', 'bp')?.value).toBeNull();
   });
 });

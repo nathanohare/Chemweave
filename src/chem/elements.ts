@@ -33,17 +33,18 @@ const SINGLET_USES: Record<number, number> = { 6: 2, 14: 2, 32: 2, 50: 2, 7: 1, 
  * the singlet's valence; where the file gives it to some atoms of an element and not others, it marks them, and any
  * neutral one using no more than that valence (`own`: its double bonds to metals left out, as a
  * Fischer carbene's to its metal, but not its single bonds to them; its hydrogens, when the file
- * states them) is a singlet. With its hydrogens not stated (`hStated` false) only a lone atom with
- * no bonds is (a :CH2 another program saved again): a marked CH3 with one bond is not taken for
- * CH3–CH:, nor propane's middle carbon for a carbene, nor an amine's nitrogen for a nitrene (outside
- * review of #1078 and its review). A singlet written here also carries radical="divalent1", which
- * says so whatever its bonds.
+ * states them) is a singlet. With its hydrogens not stated (`hStated` false), its bonds alone must
+ * use exactly that valence (a carbene :C(OMe)CH3 another program saved again), or it must have
+ * none (a lone :CH2): a marked CH3 with one bond is not taken for CH3–CH: (outside review of
+ * #1078). A marked CH2 between two carbons can't be told from a carbene without its hydrogen count,
+ * and is read as the mark says. A singlet written here also carries radical="divalent1", which says
+ * so whatever its bonds.
  */
 export function spinOneIsSinglet(z: number | undefined, used: number, own: number, marksSome: boolean, hStated = true): boolean {
   const u = z === undefined ? undefined : SINGLET_USES[z];
   if (u === undefined) return false;
   if (!marksSome) return Math.abs(used - u) < 1e-6;
-  return hStated ? own <= u + 1e-6 : Math.abs(own) < 1e-6;
+  return hStated ? own <= u + 1e-6 : Math.abs(own - u) < 1e-6 || Math.abs(own) < 1e-6;
 }
 
 export function hasImplicitH(z: number): boolean {
