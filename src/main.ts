@@ -86,6 +86,8 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns } from './chem/fragments';
 import { engineDownText as engineDownTextOf } from './chem/engine-down';
 import { smilesMolfile, speciesMolfiles, toMolfile, type MolExport } from './chem/molfile';
+import { smilesToCopy } from './chem/copy-smiles';
+import { nicknameFinder } from './chem/nickname-names';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
@@ -376,7 +378,7 @@ import { DeckStore, type DeckZoteroHost } from './deck/zotero-deck';
 import { DEFAULT_KEEP, type KeepPrefs } from './keep/prefs';
 import { Brush, paintObjects, pickObjectLook, type ObjectLook, type TextLook } from './format-painter';
 import { popupMenu } from './ui/popup-menu';
-import { DEFAULT_FOCAL_PREFS, focalAtoms, parseFocalPrefs, setFocal, setFocalDefault, type FocalPrefs } from './chem/focal';
+import { DEFAULT_FOCAL_PREFS, focalAtoms, focalReference, parseFocalPrefs, setFocal, setFocalDefault, validFocalSpot, type FocalPrefs } from './chem/focal';
 import { FOCAL_LOOKS, drawFocalMark } from './editor/focal-marks';
 import { favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
 import type { FavoriteLook } from './favorites';
@@ -403,7 +405,7 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
-import { saltMolfile, structuresIn, withSalts, foundInContents, foundInDocument, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
+import { saltMolfile, structuresIn, withSalts, foundIn, foundInContents, foundInDocument, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
 import { parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
@@ -5115,38 +5117,16 @@ async function expandText(caps: Caption[], full = false): Promise<number[]> {
   return made;
 }
 
-/** Canonical SMILES of the built-in nicknames with one set of heavy atoms, with their join point (worked out once for each set). */
-const nicknameKeys = new Map<string, Promise<Map<string, string[]>>>();
-
-async function groupKey(smiles: string): Promise<string | null> {
-  const mb = await chem.smilesToMol('*' + smiles);
-  return mb ? chem.molToSmiles(mb) : null;
-}
-
-/**
- * The built-in nicknames that mean exactly this group (SMILES from where it joins). Only the nicknames
- * with the same heavy atoms are laid out and compared: all of them, one after another, kept the first
- * Contract Label waiting for hundreds of engine calls.
- */
-async function builtInNamesFor(smiles: string): Promise<string[]> {
-  if (!chem.ready) return [];
-  const sig = atomSignature(smiles);
-  let keys = nicknameKeys.get(sig);
-  if (!keys) {
-    keys = (async () => {
-      const m = new Map<string, string[]>();
-      for (const [name, smi] of builtInNicknames()) {
-        if (smi.includes('*') || atomSignature(smi) !== sig) continue;
-        const k = await groupKey(smi);
-        if (k) m.set(k, [...(m.get(k) ?? []), name]);
-      }
-      return m;
-    })();
-    nicknameKeys.set(sig, keys);
-  }
-  const k = await groupKey(smiles);
-  return (k && (await keys).get(k)) || [];
-}
+/** The built-in nicknames that mean exactly this group (SMILES from where it joins), found once for each set of heavy atoms. */
+const builtInNamesFor = nicknameFinder({
+  ready: () => chem.ready,
+  signature: atomSignature,
+  nicknames: builtInNicknames,
+  key: async (smiles) => {
+    const mb = await chem.smilesToMol('*' + smiles);
+    return mb ? chem.molToSmiles(mb) : null;
+  },
+});
 
 async function contractLabel(): Promise<void> {
   const g = selectedGroup(doc, editor.sel.atoms);
@@ -5386,19 +5366,23 @@ async function copySmiles(): Promise<void> {
   const { atoms, species } = chemistryInSelection();
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)
   const { molblock } = smilesMolfile(doc, atoms, species);
-  let smiles = await chem.molToSmiles(molblock);
-  if (!smiles) {
-    // most often an atom with too many bonds: say which, and offer the SMILES as drawn
-    const ids = new Set(atoms);
-    const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id));
-    if (!bad) { flash(WHY.copySmiles); return; }
-    editor.reveal('atom', bad.id);
-    const loose = await chem.molToSmiles(molblock, true);
-    if (!loose) { flash(`Not copied: ${bad.text.join(' ')}`, 8000); return; }
-    const go = await ask('Copy as SMILES', [], { ok: 'Copy Anyway', note: `The structure can't be read as drawn (the atom with the problem is now selected). ${bad.text.join(' ')} Copy the SMILES anyway? Other programs may refuse it.` });
-    if (!go) return;
-    smiles = loose;
-  }
+  const here = sameDrawing('The SMILES', 'copied');
+  const got = await smilesToCopy(molblock, {
+    toSmiles: (mb, loose) => chem.molToSmiles(mb, loose),
+    problem: () => {
+      const ids = new Set(atoms);
+      const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id));
+      if (!bad) return null;
+      editor.reveal('atom', bad.id);
+      return bad.text;
+    },
+    confirmLoose: (problem) => ask('Copy as SMILES', [], { ok: 'Copy Anyway', note: `The structure can't be read as drawn (the atom with the problem is now selected). ${problem} Copy the SMILES anyway? Other programs may refuse it.` }).then(Boolean),
+    left: () => here.left(),
+    whyNot: WHY.copySmiles,
+  });
+  if (!got) return;
+  if ('say' in got) { flash(got.say, got.ms); return; }
+  const smiles = got.smiles;
   await navigator.clipboard.writeText(smiles).then(() => flash('Copied SMILES: ' + smiles), () => flash('Could not use the clipboard.'));
 }
 
@@ -7427,15 +7411,16 @@ async function matchFocalPoints(): Promise<void> {
   const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
   const own = frags.filter((f) => focalAtoms(doc, f).length);
   if (frags.length < 2 || !own.length) { flash(WHY.focalMatch, 6000); return; }
-  const top = (f: Set<number>) => Math.min(...[...f].map((id) => doc.atoms.get(id)!.y));
-  const left = (f: Set<number>) => Math.min(...[...f].map((id) => doc.atoms.get(id)!.x));
-  const ref = own.reduce((p, q) => (top(q) < top(p) - doc.style.bondLength * 2 || (Math.abs(top(q) - top(p)) <= doc.style.bondLength * 2 && left(q) < left(p)) ? q : p));
+  const ref = focalReference(doc, own)!;
   const others = frags.filter((f) => f !== ref);
   const refEx = toMolfile(doc, ref);
   const exs = others.map((f) => toMolfile(doc, f));
   const here = sameDrawing('Matching the focal points', 'done');
+  const version = doc.version;
   const pairs = await chem.common(refEx.molblock, exs.map((e) => e.molblock)).catch(() => null);
   if (here.left()) return;
+  // (an edit of this drawing while the structures were compared: its atoms may be gone or bonded otherwise)
+  if (doc.version !== version) { flash('The focal points were not matched: the drawing was changed while the structures were compared. Try again.', 6000); return; }
   if (!pairs) { flash('Could not compare the structures.'); return; }
   const refIndex = new Map<number, number>();
   refEx.map.forEach((id, i) => { if (id !== undefined) refIndex.set(id, i); });
@@ -7445,7 +7430,8 @@ async function matchFocalPoints(): Promise<void> {
   exs.forEach((ex, i) => {
     const m = new Map(pairs[i] ?? []);
     const to = spot.map((r) => (r === undefined ? undefined : ex.map[m.get(r) ?? -1]));
-    if (to.every((id): id is number => id !== undefined && doc.atoms.has(id))) sets.push(to);
+    // (the part found must be a spot a focal point can be: bonded atoms or a whole ring, not atoms the common part leaves apart)
+    if (to.every((id): id is number => id !== undefined) && validFocalSpot(doc, to)) sets.push(to);
     else missed++;
   });
   if (sets.length) {
@@ -8332,8 +8318,8 @@ function foundInTab(t: Tab): Found[] {
   if (t.deck) return t.deck.slides.flatMap((_, i) => foundInContents(t.deck!.docOf(i).contents(), { kind: 'slide', slide: i }, t.deck!.docOf(i).style));
   if (t.document) return foundInDocument(t.document.t);
   if (t.book) return foundInWorkbook(t.book);
-  const d = ws.docOf(t);
-  return structuresIn(d).map((s) => ({ spot: { kind: 'drawing' as const }, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: toMolfile(d, s.atoms).molblock }));
+  // (a charged structure with its counterions, as the other kinds of file and the library's saved structures have it)
+  return foundIn(ws.docOf(t), { kind: 'drawing' });
 }
 
 /** A file was saved or opened: the library's compounds in it remember it. */
@@ -8404,9 +8390,14 @@ const compoundHost = {
   findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label }) : undefined,
   pickSdf: async () => { const f = await openBytesDialog('SD file', [SDF], ['sd']); return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null; },
   saveSdf: async (name, text) => {
-    const target = await saveFileDialog(name, SDF).catch(() => null);
+    const target = await saveFileDialog(name, SDF).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return;
-    await writeFile(target.ref, target.name, text, SDF);
+    try {
+      await writeFile(target.ref, target.name, text, SDF);
+    } catch (e) {
+      await showError(`Could not save ${target.name}: ${String(e)}`);
+      return;
+    }
     flash(`Saved ${target.name}.`);
   },
   fileName: () => { const t = ws.mainOf(ws.active); return t.ref.kind === 'path' ? t.ref.path : ''; },
@@ -12638,7 +12629,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     if (!d) { flash('Click a structure first (it gets a blue frame), then Copy as SMILES.'); return; }
     if (!chem.ready) { flash(engineDownText('')); return; }
     const { molblock } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
-    const smiles = await chem.molToSmiles(molblock).catch(() => '');
+    let smiles = '';
+    try { smiles = (await chem.molToSmiles(molblock)) ?? ''; } catch (e) { flash(`Could not make SMILES for this drawing: ${e instanceof Error ? e.message : String(e)}`, 10000); return; }
     if (!smiles) { flash('Could not make SMILES for this drawing.'); return; }
     await copyText(smiles, 'Copied SMILES: ' + smiles);
   },

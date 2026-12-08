@@ -17,6 +17,7 @@ import type { BorderLine, TableData } from '../model';
 import { PaintDrag, cellMargins, resolveTable, strokeOf, type CellBlock, type Edge, type ResolvedTable } from '../document/table-styles';
 import { nearestSide, shadeCells, valignCells } from '../table';
 import { autoFitContents, autoFitWindow, columnWidthsCm, distributeColumns, setColumnWidthCm, siTableData, storeTableData } from '../si/table-format';
+import { isCellBlock } from './paste-cells';
 
 export interface SiTableHost extends SiPictureHost {
   label(ref: string): string;
@@ -580,8 +581,8 @@ export class SiTableEditor {
     const text = d.getData('text/plain');
     const files = [...d.files].some((f) => f.type.startsWith('image/'));
     // (plain text, one cell's worth, is typed into the cell as usual)
-    // (a tab it starts with is an empty first cell, so it isn't trimmed off)
-    const cells = /<table[\s>]/i.test(d.getData('text/html')) || /\t|\n.*\S/.test(text.replace(/^[^\S\t]+/, '').replace(/\s+$/, ''));
+    // (a tab it starts or ends with is an empty first or last cell, so it isn't trimmed off)
+    const cells = /<table[\s>]/i.test(d.getData('text/html')) || isCellBlock(text);
     const drawing = /<CDXML|^\s*<\?xml/i.test(text);
     if (!files && !cells && !drawing) return;
     e.preventDefault();

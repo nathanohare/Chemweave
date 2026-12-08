@@ -20,7 +20,7 @@
 
 import { Doc, isMetalAtom, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
 import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, labelDonates } from './labels';
+import { NICKNAMES, atomLabelGraph, labelDonates, nameStandsForGroup } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -567,10 +567,24 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
 
     if (a.label) {
       const others = all.filter((b) => !outsideValence(b) && !toMetal.includes(b)).reduce((s, b) => s + b.order, 0);
-      const lib = LABEL_CLASS[a.label] ? undefined : ligandByAbbr(a.label);
-      const known = LABEL_CLASS[a.label] ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
+      // (a contracted label is read by the group it keeps first: its name stands for a library
+      // ligand only when the group is that ligand)
+      const named = nameStandsForGroup(a);
+      const lib = !named || LABEL_CLASS[a.label] ? undefined : ligandByAbbr(a.label);
+      const known = named ? LABEL_CLASS[a.label] ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) }) : undefined;
       if (known) {
-        for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0 }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
+        // a chelate drawn to several metals (μ-dppm) gives its donors once across its bonds, not all of
+        // them to every metal: one L to each of two metals, not L₂ to both
+        const units = known.hapto || known.l + known.x < 2 || plain.length < 2 ? undefined : [...Array(known.l).fill('l'), ...Array(known.x).fill('x')] as ('l' | 'x')[];
+        const byMetal = [...plain].sort((p, q) => metalOf(p) - metalOf(q));
+        byMetal.forEach((b, i) => {
+          const mine = units ? units.filter((_, j) => j % byMetal.length === i) : undefined;
+          const share = mine ? { l: mine.filter((u) => u === 'l').length, x: mine.filter((u) => u === 'x').length } : known;
+          add(metalOf(b), { name: a.label!, ...known, l: share.l, x: share.x, z: 0 });
+          xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + share.x);
+          credit(id, share.x);
+          if (share.x) ownCounted.add(id);
+        });
         continue;
       }
       // (a contracted label is read by the group it keeps, not its text)

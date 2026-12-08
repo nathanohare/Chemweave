@@ -3,6 +3,7 @@
 // lines. Cells pasted from Excel (tabs and new lines) fill the grid from the cell pasted into.
 
 import { addInfo } from './info-tip';
+import { isCellBlock } from './paste-cells';
 
 export interface RGroupRow { number?: string; values: string[] }
 
@@ -74,9 +75,8 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   table.addEventListener('paste', (e) => {
     const t = e.target as HTMLElement;
     const text = e.clipboardData?.getData('text/plain') ?? '';
-    // (the spaces and line breaks round it are dropped first, but not a tab it starts with: a row
-    // that starts with an empty cell starts with one, which still makes it cells)
-    if (!(t instanceof HTMLInputElement) || !/[\t\n]/.test(text.replace(/^[^\S\t]+/, '').replace(/\s+$/, ''))) return;
+    // (a row that starts or ends with an empty cell has a tab at that end, which still makes it cells)
+    if (!(t instanceof HTMLInputElement) || !isCellBlock(text)) return;
     e.preventDefault();
     const td = t.closest('td')!, tr = td.parentElement as HTMLTableRowElement;
     const col0 = td.cellIndex, row0 = tr.sectionRowIndex;

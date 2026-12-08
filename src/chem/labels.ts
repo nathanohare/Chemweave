@@ -2056,6 +2056,21 @@ export function atomLabelGraph(a: { label?: string | null; group?: string }, ext
   return a.label ? labelGraph(a.label, ext) : null;
 }
 
+/**
+ * Whether a label's name may stand for its class (Ind an indenyl, dppm a diphosphine): always for an
+ * atom whose label is just text; for a contracted label (its own group kept on the atom) only when
+ * the group reads the same as the name does, so a label named Ind or PNP over some other group is
+ * counted by the group it keeps. A name with no reading of its own (a ligand listed by its paper's
+ * spelling) is trusted, as it has nothing to be compared with.
+ */
+export function nameStandsForGroup(a: { label?: string | null; group?: string }): boolean {
+  if (!a.group || !a.label) return true;
+  const named = labelGraph(a.label);
+  const kept = atomLabelGraph(a, 0);
+  if (!named || !kept) return !named;
+  return readingKey(named) === readingKey(kept);
+}
+
 /** A CO label given to a metal is carbon monoxide, M←C⁻≡O⁺ to the chemistry engine, not a formyl group. */
 export const CARBONYL_LIGAND: MiniGraph = parseSmiles('[C-]#[O+]');
 export const isCarbonylLabel = (label: string) => label === 'CO' || label === 'OC';

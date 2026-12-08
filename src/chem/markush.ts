@@ -306,15 +306,37 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         ux -= (o.x - R.x) / d; uy -= (o.y - R.y) / d;
         others.push(Math.atan2(o.y - R.y, o.x - R.x));
       }
-      if (Math.hypot(ux, uy) < 1e-6) { ux = R.x - P.x; uy = R.y - P.y; }
+      // the open side: the gap between the ring's two bonds, outside the ring; with a substituent
+      // already drawn on the atom (three bonds at about 120°, which cancel), the larger gap beside
+      // that substituent that isn't the ring's inside, so the new group isn't drawn on it
+      let open = (2 * Math.PI) / 3;
+      let sideOpen = false;
+      if (others.length >= 3) {
+        const TAU = 2 * Math.PI;
+        const inward = Math.atan2(P.y - R.y, P.x - R.x);
+        const sorted = [...others].sort((p, q) => p - q);
+        let best: { at: number; size: number } | null = null;
+        sorted.forEach((a, k) => {
+          const size = (k + 1 < sorted.length ? sorted[k + 1] : sorted[0] + TAU) - a;
+          const into = (((inward - a) % TAU) + TAU) % TAU;
+          if (into < size) return;
+          if (!best || size > best.size + 1e-9) best = { at: a, size };
+        });
+        if (best) {
+          const mid = (best as { at: number; size: number }).at + (best as { at: number; size: number }).size / 2;
+          ux = Math.cos(mid); uy = Math.sin(mid);
+          open = (best as { at: number; size: number }).size;
+          sideOpen = true;
+        }
+      }
+      if (!sideOpen && Math.hypot(ux, uy) < 1e-6) { ux = R.x - P.x; uy = R.y - P.y; }
       const ul = Math.hypot(ux, uy) || 1;
       ux /= ul; uy /= ul;
       // two or more groups on one ring atom share out the open side evenly (the gap between the
       // ring's two bonds, outside the ring), the first one placed turned one way, the next the other
       const many = onAtom.get(ring) ?? 1;
       if (many > 1) {
-        let open = (2 * Math.PI) / 3;
-        if (others.length === 2) {
+        if (!sideOpen && others.length === 2) {
           let inner = Math.abs(others[0] - others[1]);
           if (inner > Math.PI) inner = 2 * Math.PI - inner;
           open = 2 * Math.PI - inner;

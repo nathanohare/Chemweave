@@ -136,6 +136,22 @@ export function compoundSdf(c: LibCompound): string {
 /** A path's file name. */
 const fileOf = (p: string) => splitPath(p).name;
 
+/**
+ * A compound with what an SD record gives it that it doesn't have yet: each of the CAS number,
+ * notes, other names and tags is filled when it is empty, whatever the others hold (a note already
+ * there doesn't keep out a CAS number). What is already written is never replaced. The same
+ * compound object when nothing is filled.
+ */
+export function fillDetails<C extends { cas: string; notes: string; synonyms: string[]; tags: string[]; modified?: number }>(c: C, x: { cas: string; notes: string; synonyms: string[]; tags: string[] }, now: number): C {
+  const fill = {
+    ...(!c.cas && x.cas ? { cas: x.cas } : {}),
+    ...(!c.notes && x.notes ? { notes: x.notes } : {}),
+    ...(!c.synonyms.length && x.synonyms.length ? { synonyms: x.synonyms } : {}),
+    ...(!c.tags.length && x.tags.length ? { tags: x.tags } : {}),
+  };
+  return Object.keys(fill).length ? { ...c, ...fill, modified: now } : c;
+}
+
 export class CompoundLibraryWindow {
   private d: HTMLDialogElement | null = null;
   private body!: HTMLTableSectionElement;
@@ -475,17 +491,19 @@ export class CompoundLibraryWindow {
     this.lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => {
       const x = extra.get(c.smiles);
       if (!x || !ids.has(c.id)) return c;
-      const details = !c.cas && !c.notes && !c.synonyms.length;
-      const tags = !c.tags.length && x.tags.length;
-      if (!details && !tags) return c;
-      return { ...c, ...(details ? { cas: x.cas, notes: x.notes, synonyms: x.synonyms } : {}), ...(tags ? { tags: x.tags } : {}), modified: now };
+      return fillDetails(c, x, now);
     }) }));
   }
 
   private async exportSdf(): Promise<void> {
     const list = this.picked().length ? this.picked() : this.shown();
     if (!list.length) { this.host.flash('There are no compounds to export.'); return; }
-    await this.host.saveSdf('Compound Library.sdf', list.map(compoundSdf).join(''));
+    // (a file that can't be written is said, not left as a failed promise that nothing waits for)
+    try {
+      await this.host.saveSdf('Compound Library.sdf', list.map(compoundSdf).join(''));
+    } catch (e) {
+      this.host.flash(`Could not save the SD file: ${e instanceof Error ? e.message : String(e)}`, 8000);
+    }
   }
 
   private insert(): void {
