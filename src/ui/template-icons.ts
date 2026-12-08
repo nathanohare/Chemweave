@@ -4,8 +4,9 @@
 // structure you get.
 
 import type { Template } from '../chem/templates';
+import { Doc } from '../model';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
-import { AROMATIC_CHALCOGENS, elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
+import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
 import { exitParam, type Rect } from '../geom';
 import { ACS_1996 } from '../style';
@@ -55,14 +56,20 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     if (metal[a]) toMetal[b] += o; else order[b] += o;
     if (o === 1.5) { aromatic[a]++; aromatic[b]++; }
   }
-  // (an uncharged ring O, S, Se or Te between two aromatic bonds gives the ring a lone pair, no H, as Doc.valenceSum)
-  t.atoms.forEach(([, , el, charge, text], i) => {
-    if (aromatic[i] === 2 && !text && !charge && AROMATIC_CHALCOGENS.has(elementNumber(el) ?? 0)) order[i] -= 1;
-  });
+  // (a ring atom between aromatic bonds follows Doc.valenceSum: no H on an uncharged ring O, S, Se or Te, one on
+  // a pyrrole-type N or P, none on a Cp anion's carbon; asked of a drawing made from the template)
+  const counted = new Set<number>();
+  if (aromatic.some((c) => c > 0)) {
+    const d = new Doc();
+    t.atoms.forEach(([x, y, el, charge, text]) => d.addAtom(x, y, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null }));
+    const ids = [...d.atoms.keys()];
+    for (const [a, b, o, disp] of t.bonds) d.addBond(ids[a], ids[b], o, disp);
+    aromatic.forEach((c, i) => { if (c > 0) { order[i] = d.valenceSum(ids[i]); counted.add(i); } });
+  }
   const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o]): [number, number][] => (a === i ? [[b, o]] : b === i ? [[a, o]] : []));
   const onium = (j: number) => { const [, , el, charge, text] = t.atoms[j]; const bs = bondsOf(j); return !text && !metal[j] && saturatedOnium(elementNumber(el) ?? 6, charge ?? 0, bs.map(([, o]) => o), bs.some(([k]) => metal[k])); };
   t.atoms.forEach(([, , el, charge, text], i) => {
-    if (!toMetal[i]) return;
+    if (!toMetal[i] || counted.has(i)) return;
     const z = elementNumber(el) ?? 6;
     let room = text || metal[i] ? undefined : metalBondRoom(z, order[i], charge ?? 0);
     // (an ylide's carbanion next to its onium gives its lone pair, so keeps its hydrogens, as Doc.valenceSum)
@@ -168,6 +175,21 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     if (disp === 'wedge' || disp === 'hashWedge') {
       if (disp === 'wedge') parts.push(`<polygon points="${f(p.x)},${f(p.y)} ${f(q.x + nx * wedge)},${f(q.y + ny * wedge)} ${f(q.x - nx * wedge)},${f(q.y - ny * wedge)}" fill="currentColor" stroke="none"/>`);
       else for (let s = 1; s <= 4; s++) { const u = s / 4, c = { x: p.x + dx * u, y: p.y + dy * u }; line({ x: c.x + nx * wedge * u, y: c.y + ny * wedge * u }, { x: c.x - nx * wedge * u, y: c.y - ny * wedge * u }, 0.8); }
+      return;
+    }
+    if (disp === 'hollowWedge') {
+      parts.push(`<polygon points="${f(p.x)},${f(p.y)} ${f(q.x + nx * wedge)},${f(q.y + ny * wedge)} ${f(q.x - nx * wedge)},${f(q.y - ny * wedge)}" stroke-width="1"/>`);
+      return;
+    }
+    if (disp === 'wavy' || disp === 'wavyWedge') {
+      // a wavy bond: even waves, or waves that widen towards the far end (a wavy wedge)
+      const waves = Math.max(3, Math.round(d / 3.2)), steps = waves * 4;
+      let path = '';
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps, w = (disp === 'wavyWedge' ? wedge * u : wedge * 0.5) * Math.sin(u * waves * 2 * Math.PI);
+        path += `${s ? 'L' : 'M'}${f(p.x + dx * u + nx * w)} ${f(p.y + dy * u + ny * w)}`;
+      }
+      parts.push(`<path d="${path}" stroke-width="1"/>`);
       return;
     }
     if (disp === 'bold') { line(p, q, Math.max(2.4, 0.14 * k)); return; }
