@@ -265,6 +265,8 @@ export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): st
     rank = next;
   }
   const parts: string[] = [];
+  // (each centre's own part, with the face its wedge or hash gives, for telling apart like centres below)
+  const centres: { id: number; part: string; sense: 'up' | 'down' }[] = [];
   for (const drawn of doc.bonds.values()) {
     if (!atoms.has(drawn.a1) || !atoms.has(drawn.a2)) continue;
     const b = shown(drawn);
@@ -283,7 +285,9 @@ export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): st
       // (with like neighbours round it, as C2 and C6 of a 1,4-disubstituted cyclohexane, the order
       // reads the same either way round, so the wedge's own sense says which face it is on)
       const even = !olderStereo && order.every((r, i) => r === order[order.length - 1 - i]);
-      parts.push(`s:${rank.get(ca.id)}:${rank.get(far)}:${order.join(',')}${even ? `:${sense}` : ''}`);
+      const part = `s:${rank.get(ca.id)}:${rank.get(far)}:${order.join(',')}${even ? `:${sense}` : ''}`;
+      parts.push(part);
+      centres.push({ id: ca.id, part, sense });
     } else if (b.order === 2 && b.display !== 'wavy') {
       // (a crossed double bond, drawn wavy, has no geometry to keep)
       const p = { id: b.a1, ...at(b.a1) }, q = { id: b.a2, ...at(b.a2) };
@@ -306,6 +310,22 @@ export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): st
     const round = nbrs(id).map((x) => ({ r: rank.get(x.n)!, ang: Math.atan2(at(x.n).y - c.y, at(x.n).x - c.x) })).sort((p, q) => q.ang - p.ang).map((x) => x.r);
     const turns = round.map((_, i) => [...round.slice(i), ...round.slice(0, i)].join(',')).sort();
     parts.push(`h:${rank.get(id)}:${h}:${turns[0] ?? ''}`);
+  }
+  // Like centres with like parts (the six of a hexachlorocyclohexane) are told apart only by where
+  // they sit: for each two of them one or two bonds apart, whether their wedges give the same
+  // face, so three up then three down is not alternating. Only where parts repeat, so other
+  // structures keep the signatures saved before (coordinators #936)
+  if (!olderStereo) {
+    const count = new Map<string, number>();
+    for (const c of centres) count.set(c.part, (count.get(c.part) ?? 0) + 1);
+    const like = centres.filter((c) => count.get(c.part)! > 1);
+    const near = (p: number, q: number) => nbrs(p).some((x) => x.n === q || nbrs(x.n).some((y) => y.n === q));
+    for (let i = 0; i < like.length; i++) for (let j = i + 1; j < like.length; j++) {
+      const [p, q] = [like[i], like[j]];
+      if (p.id === q.id || !near(p.id, q.id)) continue;
+      const steps = nbrs(p.id).some((x) => x.n === q.id) ? 1 : 2;
+      parts.push(`n${steps}:${[rank.get(p.id), rank.get(q.id)].sort().join(',')}:${p.sense === q.sense ? 'same' : 'other'}`);
+    }
   }
   // (worked out this way it is marked so, so a signature saved now never matches the older way's
   // for a structure edited since, as one given its first H-dot: descriptorSigNow)

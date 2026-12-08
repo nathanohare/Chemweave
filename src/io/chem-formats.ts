@@ -33,6 +33,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, 
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts } from '../chem/reaction-io';
 import { placeSpecies, readSpecies } from '../chem/species';
+import { givenPairs } from '../chem/given-pairs';
 import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
@@ -566,7 +567,9 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[]): MiniGraph
   if (isCarbonylLabel(label) && outside.some((a) => a && !a.label && isMetal(elementNumber(a.sym) ?? 0))) return CARBONYL_AS_DRAWN;
   let g: MiniGraph | null = null;
   if (!ext) { const sp = readSpecies(label, { fragments: true }); if (sp && !sp.expected && !sp.graph.atoms.some((a) => a.dummy)) g = sp.graph; }
-  return g ?? labelGraph(label, ext) ?? (ext ? null : labelGraph(label, 1));
+  const read = g ?? labelGraph(label, ext) ?? (ext ? null : labelGraph(label, 1));
+  // (a neutral ligand in it, PdCl2(dppe), gives its metal a lone pair, as the molfile writer has it)
+  return read && read !== g ? givenPairs(read, label) ?? read : read;
 }
 
 /**
