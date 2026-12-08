@@ -98,6 +98,8 @@ export interface SideHooks {
   mode(): string;
   get(mode: string): SideLayout;
   set(mode: string, layout: SideLayout): void;
+  /** Called when the panel gains content after being empty, so a floating frame can be placed on screen. */
+  shown?(): void;
 }
 
 /** What sits in a heading beside its title without needing a row of its own under the tabs. */
@@ -320,9 +322,15 @@ export class SideSections {
     if (want.some((s, i) => have[i] !== s)) for (const s of want) this.content.append(s);
 
     this.fillTabs(tabs, active, byId);
-    // nothing to show under the header: the panel is its header row alone
+    // nothing to show under the header: the panel is its header row alone; with no other tab to
+    // switch to either, a floating panel hides until something is selected or another section opens
     const body = !!want.length && want.some((s) => !(s.classList.contains('empty') && s.classList.contains('ss-tabbed')));
-    this.content.closest('.toolbox')?.classList.toggle('ss-bare', !body);
+    const empty = !body && tabs.length <= 1;
+    const box = this.content.closest('.toolbox');
+    const wasEmpty = box?.classList.contains('ss-empty') ?? false;
+    box?.classList.toggle('ss-bare', !body);
+    box?.classList.toggle('ss-empty', empty);
+    if (wasEmpty && !empty) this.hooks.shown?.();
   }
 
   private fillTabs(tabs: string[], active: string | null, byId: Map<string, HTMLElement>): void {

@@ -194,6 +194,18 @@ export function allKeys(h: ToolHelp): [string, string][] {
 /** What the status bar shows: a name, steps (the one in hand marked when numbered), then keys. */
 export interface StatusHint { name: string; steps: string[]; numbered: boolean; at: number; keys: [string, string][]; full: string }
 
+/** Presentation state for the status bar when editing slides. */
+export interface SlideStatus {
+  /** Zero-based index of the current slide. */
+  index: number;
+  /** Total number of slides in the deck. */
+  total: number;
+  /** Active presentation view. */
+  view: 'normal' | 'outline' | 'sorter' | 'notes';
+  /** Layout name while Slide Master view is open (empty string for the master itself). */
+  master?: string;
+}
+
 /** The key that does an action ("command join", "hotspot left"), as people read it, or undefined when none does. */
 export type KeyLookup = (action: string, ctx?: 'command' | 'atom' | 'bond') => string | undefined;
 
@@ -222,6 +234,7 @@ function selectionKeys(key: KeyLookup, o: { reaction: boolean; enter: string | n
   if (o.grow) out.push(['Space', 'Select molecule']);
   else if (o.double) out.push(['Double-click', 'Select molecule']);
   if (o.join) put(key('command join'), 'Join');
+  out.push(['Ctrl+drag', 'Copy']);
   if (o.reaction) put(arrowFamily(key, dirs('command', ['reaction-left', 'reaction-right', 'reaction-up', 'reaction-down'])), 'Reaction arrow');
   if (o.rotate) put(arrowFamily(key, dirs('command', ['turn-ccw-1', 'turn-cw-1', 'turn-ccw-15', 'turn-cw-15'])), 'Rotate');
   const near = arrowFamily(key, dirs('command', ['nudge-left', 'nudge-right', 'nudge-up', 'nudge-down']));
@@ -253,6 +266,8 @@ export function statusHint(o: {
   /** One arrow or shape selected: what it is and what its handles do. */
   one: { name: string; handles: string[] } | null;
   key: KeyLookup;
+  /** Presentation state when editing slides (replaces idle Canvas prompts with slide status). */
+  slides?: SlideStatus;
 }): StatusHint {
   const { name, t, st, one, key } = o;
   const h = toolHelp(name, t);
@@ -261,6 +276,17 @@ export function statusHint(o: {
     ({ name: o.label, steps: h.steps, numbered: h.steps.length > 1 && !selecting, at: Math.min(at, h.steps.length - 1), keys, full: h.what });
   const plain = (nm: string, steps: string[], keys: [string, string][], full?: string): StatusHint =>
     ({ name: nm, steps, numbered: false, at: -1, keys, full: full ?? [nm, ...steps, sentence(keys)].filter(Boolean).join('. ') + '.' });
+  const slideLabel = o.slides
+    ? (o.slides.master !== undefined
+      ? (o.slides.master ? `Slide Master · ${o.slides.master}` : 'Slide Master')
+      : `Slide ${o.slides.index + 1} of ${Math.max(1, o.slides.total)}`)
+    : '';
+  if (o.slides?.view === 'sorter') {
+    return plain(slideLabel, ['Double-click a slide to edit', 'Drag to reorder'], [['Delete', 'Delete slide']]);
+  }
+  if (o.slides?.view === 'notes') {
+    return plain(slideLabel, ['Click below a slide to edit notes', 'Click a slide to open in Normal view'], []);
+  }
 
   // a drag under way: only the keys that change it
   switch (st.drag) {
@@ -288,17 +314,17 @@ export function statusHint(o: {
   // Space, Tab and Ctrl+A select those with a drawing tool still in hand)
   if (any && (selecting || st.whole)) {
     if (!st.atoms && !st.bonds && one) {
-      return plain(one.name, [...one.handles, 'Ctrl+drag to copy'], selectionKeys(key, { reaction: false, enter: null, join: false, double: false, shiftClick: false, rotate: true }));
+      return plain(one.name, one.handles, selectionKeys(key, { reaction: false, enter: null, join: false, double: false, shiftClick: false, rotate: true }));
     }
     if (st.atoms && st.whole) {
-      return plain('Structure selected', ['Ctrl+drag to copy'], selectionKeys(key, { reaction: true, enter: 'Highlight last atom', join: st.joinable, double: false, next: true, shiftClick: false, rotate: true }));
+      return plain('Structure selected', [], selectionKeys(key, { reaction: true, enter: 'Highlight last atom', join: st.joinable, double: false, next: true, shiftClick: false, rotate: true }));
     }
     if (st.atoms || st.bonds) {
       const nm = st.atoms > 1 ? 'Atoms selected' : st.atoms === 1 ? 'Atom selected' : st.bonds > 1 ? 'Bonds selected' : 'Bond selected';
       // (one atom has nothing to turn about)
-      return plain(nm, ['Ctrl+drag to copy'], selectionKeys(key, { reaction: false, enter: st.atoms ? 'Highlight atom' : null, join: st.joinable, double: true, grow: st.partOfOne, shiftClick: false, rotate: st.atoms + st.bonds > 1 }));
+      return plain(nm, [], selectionKeys(key, { reaction: false, enter: st.atoms ? 'Highlight atom' : null, join: st.joinable, double: true, grow: st.partOfOne, shiftClick: false, rotate: st.atoms + st.bonds > 1 }));
     }
-    return plain('Objects selected', ['Ctrl+drag to copy'], selectionKeys(key, { reaction: false, enter: null, join: false, double: false, shiftClick: true, rotate: true }));
+    return plain('Objects selected', [], selectionKeys(key, { reaction: false, enter: null, join: false, double: false, shiftClick: true, rotate: true }));
   }
   // an arrow tool on a selected arrow: what its handles do
   if (one && t?.kind === 'arrow' && st.others === 1 && !st.atoms && !st.bonds && o.step === 0) {
@@ -306,6 +332,17 @@ export function statusHint(o: {
   }
   // nothing selected: the Select and Lasso tools say how to select
   if (selecting) {
+    if (o.slides) {
+      const keys: [string, string][] = [];
+      const all = key('command select-all');
+      if (all) keys.push([all, 'Select All']);
+      const steps = (t as { lasso?: boolean }).lasso
+        ? ['Drag a loop to select']
+        : o.slides.view === 'outline'
+          ? ['Click in the outline or on the slide to edit']
+          : ['Click text to edit', 'Drag to select'];
+      return plain(slideLabel, steps, keys);
+    }
     const keys: [string, string][] = [];
     if (!(t as { lasso?: boolean }).lasso) keys.push(['Double-click', 'Select molecule']);
     const all = key('command select-all');

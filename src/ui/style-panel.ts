@@ -1775,8 +1775,8 @@ export class StylePanel {
   }
 
   /**
-   * The labels' own font and size (as Home ▸ Font sets them with atoms picked): an empty font box
-   * shows the drawing's font, greyed, and goes back to it.
+   * The labels' own font and size (as Home ▸ Font sets them with atoms selected): shows the
+   * active font (or Mixed when atoms differ); clearing it returns to the drawing's font.
    */
   private labelFontControls(list: Atom[]): void {
     const atoms = labelAtoms(this.doc, list.map((a) => a.id));
@@ -1786,8 +1786,9 @@ export class StylePanel {
     font.type = 'text';
     font.className = 'style-font';
     font.spellcheck = false;
-    font.value = look.font ?? '';
-    font.placeholder = look.mixedFont ? 'Mixed' : this.doc.style.labelFont || 'Arial';
+    const defFont = this.doc.style.labelFont || 'Arial';
+    font.value = look.font ?? (look.mixedFont ? '' : defFont);
+    font.placeholder = look.mixedFont ? 'Mixed' : defFont;
     font.setAttribute('aria-label', 'Label font');
     font.setAttribute('list', 'ci-fonts');
     font.addEventListener('change', () => this.edit('Label font', () => setLabelFont(this.doc, atoms, font.value)));
@@ -1811,12 +1812,12 @@ export class StylePanel {
     this.row('Label size (pt)', size);
   }
 
-  /** Terminal methyls among these atoms: not written out, CH3 or Me (Chemistry > Show Terminal Methyls). */
+  /** Terminal methyls among these atoms: hidden, CH3 or Me (Chemistry > Show Terminal Methyls). */
   private methylControls(ids: number[]): void {
     // (no atoms would mean the whole drawing to the methyl commands)
     const now = ids.length ? methylState(this.doc, ids) : 'none';
     if (now === 'none') return;
-    const opts: Opt<string>[] = [['hidden', 'Not written out'], ['CH3', 'CH₃'], ['Me', 'Me']];
+    const opts: Opt<string>[] = [['hidden', 'Hidden'], ['CH3', 'CH₃'], ['Me', 'Me']];
     if (now === 'mixed') opts.unshift(['mixed', 'Mixed']);
     this.select('Terminal methyls', opts, now, (v) => {
       if (v !== 'mixed') this.edit('Terminal Methyls', () => writeTerminalMethyls(this.doc, ids, v as MethylStyle | 'hidden'));

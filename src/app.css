@@ -368,11 +368,11 @@ label.check { display: inline-flex; align-items: center; gap: 4px; color: var(--
   html:not(.touch-ui) .toolbox.toolbox.floating.upright:not(.collapsed) > .tb-head { min-width: 100%; }
   html:not(.touch-ui) .toolbox.floating.upright:not(.collapsed) { min-width: 66px; }
 }
-.toolbox.vertical:not(.floating) > .tb-head > .tb-title, .toolbox.floating.upright:not(.collapsed) > .tb-head > .tb-title { order: -1; flex-basis: 100%; white-space: normal; line-height: 1.2; }
-/* two columns wide: the grip, padlock, fold and close fit on one line under the title (and still have
-   their room when the box is one column wide) */
+.toolbox.vertical:not(.floating) > .tb-head > .tb-title, .toolbox.floating.upright:not(.collapsed) > .tb-head > .tb-title { order: -1; flex-basis: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+/* two columns wide: the padlock, fold and close keep comfortable hit targets */
 html:not(.touch-ui) .toolbox.upright:not(.collapsed) > .tb-head { column-gap: 2px; min-width: 64px; }
-html:not(.touch-ui) .toolbox.upright:not(.collapsed) > .tb-head > :is(.tb-lock, .tb-fold, .tb-close) { width: 14px; }
+html:not(.touch-ui) .toolbox.upright:not(.collapsed) > .tb-head > :is(.tb-lock, .tb-fold, .tb-close) { width: 18px; height: 18px; border-radius: var(--r-control); }
+html:not(.touch-ui) .toolbox.upright:not(.collapsed) > .tb-head > :is(.tb-lock, .tb-fold, .tb-close):hover { background: var(--accent-soft); }
 html:not(.touch-ui) .toolbox.upright:not(.collapsed) > .tb-head > .tb-grip { letter-spacing: -4px; }
 .tb-body { display: flex; flex-wrap: wrap; gap: 3px; align-items: flex-start; }
 .toolbox.vertical .tb-body { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
@@ -869,8 +869,9 @@ details.style-group > summary::before { content: '▸'; display: inline-block; f
 details.style-group[open] > summary::before { transform: rotate(90deg); }
 details.style-group > summary .style-group-state { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); }
 details.style-group > :not(summary) { margin-left: 12px; }
-.style-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.style-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 6px 0 2px; }
 .style-buttons button { padding: 3px 8px; font-size: var(--fs-sm); }
+.style-buttons > button:only-child { min-width: 138px; }
 /* a reaction arrow's roles, each with the colour it is outlined in on the drawing */
 .style-roles { display: grid; gap: 2px; margin: 2px 0 4px; }
 .style-roles button { display: flex; align-items: center; gap: 6px; padding: 3px 6px; font-size: var(--fs-sm); text-align: left; background: none; border: 1px solid transparent; border-radius: var(--r-control); color: var(--text); cursor: pointer; }
@@ -890,6 +891,10 @@ details.style-group > :not(summary) { margin-left: 12px; }
 .style-row .seg.seg-align button svg { width: 14px; height: 14px; }
 .style-row .seg.seg-align button.own[aria-checked='true'] { background: var(--accent); color: var(--accent-ink, #fff); }
 .style-row select, .style-row input[type='number'], .style-row input.style-font { width: 100%; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
+.style-row input.style-font { padding-right: 18px; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 4'%3E%3Cpath d='M0 0h6L3 4z' fill='%234f5768'/%3E%3C/svg%3E") no-repeat right 6px center / 6px 4px; }
+.style-row input.style-font:hover, .style-row input.style-font:focus-visible { border-color: var(--accent); }
+:root[data-theme='dark'] .style-row input.style-font { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 4'%3E%3Cpath d='M0 0h6L3 4z' fill='%239aa3b5'/%3E%3C/svg%3E"); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .style-row input.style-font { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 4'%3E%3Cpath d='M0 0h6L3 4z' fill='%239aa3b5'/%3E%3C/svg%3E"); } }
 .style-row input[type='color'] { width: 44px; height: 22px; padding: 0 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); }
 #side-content table, .cr-lent table { border-collapse: collapse; width: 100%; }
 #side-content th, .cr-lent th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 8px 2px 0; white-space: nowrap; vertical-align: top; }
@@ -1503,6 +1508,8 @@ dialog.design-size { width: min(94vw, 500px); }
   min-height: 0;
   outline: none;
 }
+/* Keep the action near short lists while allowing long lists to scroll. */
+#slide-list > .sl-list { flex: 0 1 auto; }
 /* (the slide list beside the page; not the Slide Sorter, which is a .sl-list too and wraps its rows) */
 @media (max-width: 760px) { .sl-list:not(.sl-grid) { flex-direction: row; overflow-x: auto; overflow-y: auto; scrollbar-gutter: auto; } }
 .sl-item { position: relative; display: flex; align-items: flex-start; gap: 4px; flex: none; }
@@ -1729,8 +1736,9 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.primary:hover { filter: brightness(1.08); }
 
 #formula-bar { display: flex; align-items: flex-start; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--line); background: var(--panel); }
-#sh-name { width: 96px; flex: none; font: var(--fs-sm) var(--mono-font); padding: 3px 5px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); }
-#sh-fx { flex: none; font: italic 600 12px Georgia, 'Times New Roman', serif; padding: 2px 8px; border-color: transparent; color: var(--muted); }
+#sh-name { width: 96px; height: 24px; flex: none; font: var(--fs-sm) var(--mono-font); padding: 3px 5px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); }
+#sh-fx { height: 24px; flex: none; font: italic 600 12px Georgia, 'Times New Roman', serif; padding: 2px 8px; border-color: var(--line); border-radius: var(--r-control); background: transparent; color: var(--muted); }
+#sh-fx:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
 #sh-formula {
   flex: 1 1 auto;
   min-width: 0;
@@ -4068,7 +4076,7 @@ body:not(.mode-window) .rb-tabs button.rb-context[aria-selected='true'] { backgr
 body:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) #dock-left:has(> #structure-start) { display: flex; }
 body:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) .toolbox[data-id='main'] { display: none; }
 body:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) :is(#structure-start, .structure-more) {
-  display: flex; flex-direction: column; align-items: center; gap: 3px; flex: none; width: 52px; padding: 6px 2px 5px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; flex: none; width: 72px; padding: 6px 6px 5px;
   border: 1px solid transparent; border-radius: var(--r-control); background: transparent; color: var(--text);
   font-size: var(--fs-xs); line-height: 1.15; text-align: center; cursor: pointer;
 }
@@ -4076,16 +4084,16 @@ body:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) :is(#str
 .structure-more svg { width: 22px; height: 22px; }
 :is(#structure-start, .structure-more):hover { border-color: var(--line); background: var(--accent-soft); }
 /* the arrow that folds the rail to a sliver, and opens it again */
-body:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) .structure-fold { display: block; flex: none; align-self: center; width: 20px; height: 20px; margin-top: 4px; padding: 0; border: 1px solid transparent; border-radius: var(--r-control); background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
-.structure-fold:hover { border-color: var(--line); color: var(--text); }
+body:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) .structure-fold { display: flex; align-items: center; justify-content: center; flex: none; width: 100%; height: 24px; margin-top: auto; padding: 0; border: 1px solid transparent; border-radius: var(--r-control); background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+.structure-fold:hover { border-color: var(--line); background: var(--accent-soft); color: var(--text); }
 body.structure-rail-folded:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) :is(#structure-start, .structure-more) { display: none; }
 /* Make Editable sits on the rail only while a picture is picked in a document */
 body:not(.doc-mode) .make-editable-btn, body.doc-mode:not(.doc-picture-picked) .make-editable-btn { display: none !important; }
 body:not(.doc-mode) .convert-figure-btn, body.doc-mode:not(.doc-picture-picked) .convert-figure-btn { display: none !important; }
 body:not(.doc-mode) .compare-original-btn, body.doc-mode:not(.doc-from-picture) .compare-original-btn { display: none !important; }
-body.structure-rail-folded:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) .structure-fold { margin-top: 2px; width: 14px; }
+body.structure-rail-folded:is(.sheet-mode, .doc-mode):not(.floating-drawing):not(.split-live) .structure-fold { width: 16px; }
 /* Dark Gray: the button sits on the dark dock itself (toolboxes sit on light cards), so it takes the menu bar's colors */
-:root[data-gray]:not([data-shadows='off']) #dock-left > :is(#structure-start, .structure-more, .structure-fold) { --text: #eceef2; --line: #474b53; --accent-soft: #41464f; --accent: var(--mode-accent-dark, #4ea9bc); --muted: #aeb4c0; }
+:root[data-gray]:not([data-shadows='off']) #dock-left > :is(#structure-start, .structure-more, .structure-fold) { --text: #eceef2; --panel: #3a3e45; --line: #474b53; --accent-soft: #41464f; --accent: var(--mode-accent-dark, #4ea9bc); --on-accent: var(--mode-on-accent-dark, #14171c); --muted: #aeb4c0; --ic-ink: #d4d8e0; --ic-paper: #3a3e45; --ic-acc: var(--mode-accent-dark, #4ea9bc); --ic-on: var(--mode-on-accent-dark, #14171c); --hue-blue: #6aa5ff; --hue-green: #5cc98c; --hue-red: #ff7d75; --hue-amber: #f2b64e; --hue-purple: #b393f0; --hue-teal: #4fc6c3; }
 
 /* the quick bar beside the menus (Quick Access Toolbar, src/ui/quick-bar.ts): plain icon buttons, a frame only on hover */
 .quick-bar { display: flex; align-items: center; gap: 0; flex-shrink: 0; }
@@ -4663,17 +4671,36 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 :root[data-gray] { --chrome: #2e3137; --rb-surface: #b4b8bf; --pane: #dfe1e5; --bg: #b4b8bf; --surround: #d3d6db; --line: #bfc3ca; --rb-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
 /* the dark band takes each mode's dark-theme accent (as full Dark does: Canvas teal #4ea9bc), so the
    chosen ribbon tab's word, the file tabs' underline and the BETA badge read on it (4.5:1 and more) */
-:root[data-gray] header, :root[data-gray] footer, :root[data-gray] .rb-tabs { --bg: #23262b; --text: #eceef2; --sb-thumb: rgba(230, 233, 239, 0.42); --sb-thumb-on: rgba(230, 233, 239, 0.65); --sb-track: rgba(230, 233, 239, 0.08); --muted: #b9bec8; --line: #474b53; --accent-soft: #41464f; --panel: #3a3e45; --accent: var(--mode-accent-dark, #4ea9bc); --on-accent: var(--mode-on-accent-dark, #14171c); color: var(--text); }
+:root[data-gray] header, :root[data-gray] footer, :root[data-gray] .rb-tabs { --bg: #23262b; --text: #eceef2; --sb-thumb: rgba(230, 233, 239, 0.42); --sb-thumb-on: rgba(230, 233, 239, 0.65); --sb-track: rgba(230, 233, 239, 0.08); --muted: #b9bec8; --line: #474b53; --accent-soft: #41464f; --panel: #3a3e45; --accent: var(--mode-accent-dark, #4ea9bc); --on-accent: var(--mode-on-accent-dark, #14171c); --ic-ink: #d4d8e0; --ic-paper: #3a3e45; --ic-acc: var(--mode-accent-dark, #4ea9bc); --ic-on: var(--mode-on-accent-dark, #14171c); --hue-blue: #6aa5ff; --hue-green: #5cc98c; --hue-red: #ff7d75; --hue-amber: #f2b64e; --hue-purple: #b393f0; --hue-teal: #4fc6c3; color: var(--text); }
+:root[data-gray] .tab-icon { --ic-ink: #1d2330; --ic-paper: #ffffff; --ic-acc: var(--mode-accent, #0d7287); }
+/* on the dark tab band, active and contextual tab labels stay light (11.2:1) over their mode-colored underline so they outrank inactive tabs (#b9bec8, 7.0:1) */
+:root[data-gray] body:not(.mode-window) .rb-tabs :is(button[aria-selected='true'], button.rb-context, button.rb-context[aria-selected='true'], .rb-file[aria-expanded='true']) { color: var(--text); }
+:root[data-gray] body:not(.mode-window).ribbon-collapsed .ribbon > .rb-tabs [role='tab'][aria-selected='true'] { color: var(--text); }
+/* quiet status pills and disabled buttons on the dark bands keep legible contrast instead of washing out with opacity */
+:root[data-gray] body:not(.mode-window) .rb-tabs button.cr-warnings:is(.none, :disabled) { opacity: 1; color: #9ea5b3; border-color: #4f5561; }
+:root[data-gray] body:not(.mode-window) .rb-tabs button.cr-warnings:not(:disabled) .cr-ok { color: #5fd39a; }
+:root[data-gray] footer .go-buttons button:disabled { opacity: 1; background: transparent; border-color: #4f5561; color: #9ea5b3; }
 /* --muted is a deeper gray on the ribbon's gray: the light theme's #5f687b is only 2.8:1 on #b4b8bf;
    #363d4b keeps the same hue at 5.5:1 (4.7:1 on the hover fill) for group names, captions and ▾ */
 :root[data-gray] .ribbon > .rb-panel, :root[data-gray] .doc-ribbon > .rb-panel { --panel: #b4b8bf; --accent-soft: #a5aab3; --line: #969ba4; --muted: #363d4b; }
 /* the accent and the Color by Type hues a shade deeper on the ribbon's darker gray, so icons and
    accent marks keep 3:1 on it and on the hover fill (each mode's own color is 2.7 to 2.8:1 there;
    at 70% with black, Canvas teal is 4.1:1 and 3.5:1, Presentation orange 3.8:1 and 3.2:1; amber at 60%) */
-:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel { --accent: color-mix(in srgb, var(--mode-accent, #0d7287) 70%, #000); --hue-blue: color-mix(in srgb, #1f6fd1 70%, #000); --hue-green: color-mix(in srgb, #18834a 70%, #000); --hue-red: color-mix(in srgb, #c8352e 70%, #000); --hue-amber: color-mix(in srgb, #c27c0e 60%, #000); --hue-purple: color-mix(in srgb, #7b47c4 70%, #000); --hue-teal: color-mix(in srgb, #0f8a8a 70%, #000); }
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel { --accent: color-mix(in srgb, var(--mode-accent, #0d7287) 70%, #000); --ic-acc: var(--accent); --hue-blue: color-mix(in srgb, #1f6fd1 70%, #000); --hue-green: color-mix(in srgb, #18834a 70%, #000); --hue-red: color-mix(in srgb, #c8352e 70%, #000); --hue-amber: color-mix(in srgb, #c27c0e 60%, #000); --hue-purple: color-mix(in srgb, #7b47c4 70%, #000); --hue-teal: color-mix(in srgb, #0f8a8a 70%, #000); }
+/* disabled or idle ribbon controls stay legible (#434956, 4.55:1 on #b4b8bf) in flat slate instead of washing out with opacity */
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) { opacity: 1; color: #434956; }
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) .ci-ic { --ic-ink: #434956; --ic-acc: #434956; --ic-paper: transparent; }
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(.rb-group.rb-idle input:not([type='color']), .rb-group.rb-idle select, .rb-font-group input:disabled:not([type='color'])) { opacity: 1; color: #434956; border-color: #848a96; }
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(.rb-group.rb-idle input, .rb-font-group input:disabled)::placeholder { color: #434956; opacity: 1; }
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(.rb-group.rb-idle label, .rb-font-group label:has(> input:disabled)) { opacity: 1; color: #434956; }
 /* (the Canvas toolbox in the dock keeps the lighter gray it had beside the ribbon) */
 :root[data-gray]:not([data-shadows='off']) .dock > .toolbox:not(.floating) { background: #d3d6db; }
+:root[data-gray] .toolbox.floating:not([data-id='details']) { background: #d3d6db; --panel: #d3d6db; --line: #b3b8c0; --muted: #434956; }
 :root[data-gray] .dock, :root[data-gray] aside { --panel: #dfe1e5; --line: #c4c8cf; --muted: #4f5768; }
+/* (the floating Style panel and other floating cards take the dock's light gray, not the theme's white) */
+:root[data-gray] .toolbox.floating[data-id='details'], :root[data-gray] :is(.float-box, .smart-pane, .diagram-pane, .cr-pop, .guide-window, .compare-card, .op-note, .refs-box, .shape-pop) { --panel: #dfe1e5; --line: #c4c8cf; --muted: #4f5768; }
+:root[data-gray] :is(.toolbox.floating, .float-box, .smart-pane, .diagram-pane, .cr-pop, .guide-window, .compare-card, .op-note, .refs-box) :is(input:not([type='checkbox'], [type='radio'], [type='color'], [type='range']), select, textarea, .rich-input) { background: #fff; color: #1d2128; }
+:root[data-gray] .float-box.calc-pane .calc-row.calc-answer input:not(:focus) { background: var(--accent-soft); }
 /* a pressed ribbon button keeps its accent fill and border; its words take the text color, since the
    light-theme accent on the gray fill is under 3:1 (Presentation View ▸ Normal 2.7:1) */
 :root[data-gray] .ribbon button[aria-pressed='true'], :root[data-theme='dark'] .ribbon button[aria-pressed='true'] { color: var(--text); }
@@ -4682,6 +4709,10 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
    add-sheet + (#5f687b is 2.8:1 there; #434956 is 4.5:1) */
 :root[data-gray] :is(.kb-cap, .pt-cell small, .sh-tab-add, .sl-num) { color: #434956; }
 :root[data-gray] .sh-tab-add:hover, :root[data-gray] .sl-item.current .sl-num { color: var(--text); }
+:root[data-gray] #notes-pane { background: var(--pane); --panel: #dfe1e5; --line: #bfc3ca; --muted: #4f5768; }
+:root[data-gray] .sl-add { background: var(--pane); border-color: #8c929d; color: #363d4b; }
+:root[data-gray] .sl-add:hover { background: var(--surround); border-color: #6f7683; color: var(--text); }
+:root[data-gray] #formula-bar { --muted: #4f5768; --line: #bfc3ca; --accent-soft: #c9ced7; }
 
 /* ---- item 37: interface density (View > Window and Colours > Density). Compact is as the app comes;
    Standard and Large make the icons bigger and give the toolbox and ribbon buttons more room, rather
@@ -6265,9 +6296,11 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 @supports not (contain: inline-size) { .toolbox.toolbox.toolbox[data-id='details'] > .tb-head { width: 0; min-width: 100%; } }
 .toolbox[data-id='details'] { gap: 3px; flex-direction: column !important; align-items: stretch !important; }
 .toolbox[data-id='details'].ss-bare { gap: 0; }
-.toolbox[data-id='details'].ss-bare > .tb-head { border-bottom-color: transparent; }
+.toolbox.toolbox.toolbox[data-id='details'].ss-bare > .tb-head { border-bottom-color: transparent; }
 .toolbox[data-id='details'].ss-bare > .tb-body { display: none; }
-.toolbox[data-id='details'].ss-bare.floating { min-width: 302px; }
+.toolbox[data-id='details'].ss-bare.floating { min-width: 302px; padding-bottom: 4px; }
+/* floating with nothing to show (only an empty Style tab, no other tab to switch to): stay out of the way until something is selected or another section opens */
+.toolbox[data-id='details'].floating.ss-empty { display: none; }
 .toolbox[data-id='details'] > .tb-head > .tb-title, .toolbox[data-id='details'] > .tb-tab { display: none !important; }
 .toolbox[data-id='details'] > .tb-head > .tb-grip { align-self: center; margin-right: 2px; font-size: var(--fs-xs); }
 .toolbox[data-id='details'].locked > .tb-head > .tb-grip { display: none; }
@@ -6279,8 +6312,9 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .ss-tab:hover { color: var(--text); background: none; }
 .ss-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ss-tab[aria-selected='true'] { flex: 0 1 auto; color: var(--text); border-bottom-color: var(--accent); }
-.ss-tab > .ss-name { flex: none; text-transform: uppercase; letter-spacing: 0.05em; }
-.ss-tab > .ss-of { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.ss-tab > .ss-name { flex: none; }
+.ss-tab > .ss-name + .ss-of { margin-left: 3px; }
+.ss-tab > .ss-of { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--muted); }
 .ss-tabs.ss-tight .ss-of { display: none; }
 .ss-tabs.ss-tight > .ss-tab { flex: none; }
 .ss-tab > .count { flex: none; min-width: 16px; padding: 0 5px; margin-left: 4px; border-radius: 8px; background: #e0141e; color: #fff; font-weight: 600; text-align: center; }
@@ -6310,7 +6344,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 #side-content > section.ss-folded > :not(h2) { display: none; }
 #side-content > section.ss-folded > h2 { margin-bottom: 0; }
 /* dragging a tab or a stacked heading: its name follows the pointer, a line shows where it lands */
-.ss-ghost { position: fixed; z-index: 4000; padding: 2px 8px; border: 1px solid var(--accent); background: var(--panel); color: var(--text); box-shadow: 0 3px 10px rgb(0 0 0 / 0.25); font-size: var(--fs-sm); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; pointer-events: none; opacity: 0.94; }
+.ss-ghost { position: fixed; z-index: 4000; padding: 2px 8px; border: 1px solid var(--accent); background: var(--panel); color: var(--text); box-shadow: 0 3px 10px rgb(0 0 0 / 0.25); font-size: var(--fs-sm); font-weight: 600; pointer-events: none; opacity: 0.94; }
 .ss-drop { position: fixed; z-index: 4000; background: var(--accent); pointer-events: none; }
 body.ss-dragging, body.ss-dragging * { cursor: grabbing !important; }
 html.touch-ui .toolbox.toolbox.toolbox[data-id='details'] > .tb-head { height: 36px; }
@@ -6431,8 +6465,9 @@ body {
 body .toolbox .tool, body .toolbox .tb-cmd.tb-icon, body .toolbox .tb-cells > .tb-gap { width: var(--tbw); height: var(--tbh); }
 body .toolbox .tool > :is(svg, img), body .toolbox .tb-cmd.tb-icon > svg { width: var(--tbi); height: var(--tbi); }
 body .toolbox .tool .tool-word { font-size: calc(10px * var(--tb-scale)); }
+body .toolbox .palette-wrap > .tool > :is(svg, img) { width: calc(var(--tbi) * 0.88); height: calc(var(--tbi) * 0.88); transform: translate(-1px, -1px); }
 body .toolbox .palette-wrap .more { width: 50%; height: 50%; }
-body .toolbox .palette-wrap .more::after { right: 1px; bottom: 1px; border-left-width: calc(var(--tbi) * 0.36); border-bottom-width: calc(var(--tbi) * 0.36); }
+body .toolbox .palette-wrap .more::after { right: 1px; bottom: 1px; border-left-width: calc(var(--tbi) * 0.22); border-bottom-width: calc(var(--tbi) * 0.22); }
 body.cells-grid .toolbox .tb-cells > .tool, body.cells-grid .toolbox .tb-cells > .palette-wrap > .tool, body.cells-grid .toolbox .tb-cells > .tb-cmd.tb-icon { width: 100%; height: 100%; min-width: var(--tbw); min-height: var(--tbh); }
 /* every cell is ruled the same way: a command's button fills its cell and has no border of its own */
 body.cells-grid .toolbox .tb-cells > .tb-cmd { border: 0; border-radius: 0; background: transparent; }
@@ -6460,8 +6495,9 @@ body.cells-grid .toolbox .tb-cells { --cell-line: var(--tb-edge); }
 :root[data-gray] .toolbox :is(.tb-cells, .tb-hl) { --accent-soft: #aeb5c1; }
 /* on that deeper gray an icon is drawn in the text color, so it keeps its contrast (over 3:1) */
 :root[data-gray] .toolbox :is(.tb-cells, .tb-hl) :is(.tool, .tb-cmd):is(:hover, .active, [aria-pressed='true']) { color: var(--text); --ic-ink: var(--text); }
-.toolbox.floating:not([data-id='details']) { padding: 0; gap: 0; border: 1px solid var(--tb-edge); border-radius: 2px; }
-.toolbox.floating:not([data-id='details']) > .tb-head { padding: 1px 2px 1px 4px; background: var(--tb-edge); color: var(--text); }
+.toolbox.floating:not([data-id='details']) { padding: 0; gap: 0; border: 1px solid var(--line); border-radius: var(--r-panel); }
+.toolbox.floating:not([data-id='details']) > .tb-head { padding: 2px 3px 2px 6px; background: var(--panel); border-bottom: 1px solid var(--line); border-radius: var(--r-panel) var(--r-panel) 0 0; color: var(--muted); }
+.toolbox.floating.collapsed:not([data-id='details']) > .tb-head { border-bottom-color: transparent; border-radius: var(--r-panel); }
 :root:not([data-shadows='off']) .dock > .toolbox:not(.floating), :root:not([data-shadows='off']) .dock > .toolbox:not(.floating) + .toolbox:not(.floating) { padding: 0; border: 1px solid var(--tb-edge); border-radius: 2px; }
 :root:not([data-shadows='off']) .dock > .toolbox:not(.floating) { gap: 0; }
 
@@ -6588,10 +6624,12 @@ body.one-row:not(.focus-view) > header { display: none; }
 .rb-tabs > #btn-search:hover { background: color-mix(in srgb, var(--text) 16%, transparent); color: var(--text); }
 /* the row's other buttons sit after Search (the warnings box no longer pushes itself to the right) */
 body.one-row .rb-tabs > button.cr-warnings, body.one-row .rb-tabs > .cr-tab-end { margin-left: 0; }
-/* a floating two-column toolbox (the web app's Drawing Tools): its name, then its buttons on one line under it
-   (the whole title bar drags it, so the grip dots make way for ×) */
+/* an upright Drawing Tools toolbox (floating or docked on a side): one 24 px bar matching the Side Panel's header,
+   with full-size padlock, fold and close buttons; the full name stays in its tooltip and shows when collapsed */
+html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head { flex-wrap: nowrap; justify-content: space-between; height: 24px; padding: 0 2px; column-gap: 1px; }
+html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > :is(.tb-grip, .tb-title) { display: none; }
+html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > :is(.tb-lock, .tb-fold, .tb-close) { width: 19px; height: 20px; }
 html:not(.touch-ui) .toolbox.floating.upright:not(.collapsed) > .tb-head > .tb-grip { display: none; }
-html:not(.touch-ui) .toolbox.floating.upright:not(.collapsed) > .tb-head > .tb-lock { margin-left: auto; }
 
 /* the desktop app's one row: the window's buttons at the end of the ribbon's row of tabs, which moves the window */
 body.own-title-bar.one-row .rb-tabs { user-select: none; }

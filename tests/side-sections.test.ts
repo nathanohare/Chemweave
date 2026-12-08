@@ -167,4 +167,33 @@ describe('the tabs in the header row', () => {
     expect(sec('anim-section').classList.contains('ss-stacked')).toBe(false);
     expect(tabs(ss)).toContain('Animation');
   });
+
+  it('marks the panel empty only when there is no body and no other tab to switch to, and notifies when content returns', () => {
+    let shown = 0;
+    const ss = new SideSections(content, {
+      mode: () => mode,
+      get: (m) => layouts[m] ?? {},
+      set: (m, l) => { layouts[m] = l; },
+      shown: () => { shown++; },
+    });
+    const box = document.querySelector('.toolbox')!;
+    expect(box.classList.contains('ss-bare')).toBe(true);
+    expect(box.classList.contains('ss-empty')).toBe(true);
+    expect(shown).toBe(0);
+    sec('anim-section').hidden = false;
+    ss.refresh();
+    expect(box.classList.contains('ss-empty')).toBe(false);
+    expect(shown).toBe(1);
+    ss.tabs.querySelector<HTMLElement>('.ss-tab[data-sec="style-section"]')!.click();
+    expect(box.classList.contains('ss-bare')).toBe(true);
+    expect(box.classList.contains('ss-empty')).toBe(false);
+    sec('anim-section').hidden = true;
+    ss.refresh();
+    expect(box.classList.contains('ss-empty')).toBe(true);
+    sec('style-section').classList.remove('empty');
+    ss.refresh();
+    expect(box.classList.contains('ss-bare')).toBe(false);
+    expect(box.classList.contains('ss-empty')).toBe(false);
+    expect(shown).toBe(2);
+  });
 });
