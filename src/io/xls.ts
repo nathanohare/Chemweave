@@ -120,6 +120,9 @@ class StringReader {
         cch -= fit;
       }
       if (cch > 0) {
+        // (a 16-bit character cut in two by a CONTINUE record, which Excel doesn't write: its stray
+        // half is skipped, so the next part's flags byte is read as flags and not as the half)
+        if (this.at < next) this.at = next;
         if (this.at >= this.d.length) break;
         wide = (this.d[this.at++] & 1) === 1;
       }
@@ -349,7 +352,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         break;
       }
       case R.FORMAT: case R.FORMAT_OLD:
-        formats.set(u16(d, 0), biff8 ? xlString(d, 2, true) : shortString(d, 2, false, ansi));
+        formats.set(u16(d, 0), biff8 ? xlString(d, 2, true, WIN1252, rec.breaks) : shortString(d, 2, false, ansi));
         break;
       case R.FONT:
         fonts.push({ bold: u16(d, 6) >= 700, italic: (u16(d, 2) & 2) !== 0, underline: d[10] > 0 });
