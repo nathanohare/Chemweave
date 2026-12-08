@@ -6,6 +6,7 @@
 import { Doc, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul } from '../geom';
+import { isMetal } from './elements';
 
 export interface RepeatGroup {
   /** The labeled bracket and the one facing it (the same shape for a pair drawn as one). */
@@ -142,9 +143,17 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
 /** Where a bracket's label goes: by its lower end, outside the brackets. Returns the text's left baseline point. */
 export function repeatLabelPlace(s: Shape, size: number, width: number): Vec {
   const lip = lipDirection(s);
-  const low = s.y2 >= s.y1 ? { x: s.x2, y: s.y2 } : { x: s.x1, y: s.y1 };
+  let low = s.y2 >= s.y1 ? { x: s.x2, y: s.y2 } : { x: s.x1, y: s.y1 };
   // outward is away from the lips; the text hangs just below the end
-  const out = { x: -lip.x, y: -lip.y };
+  let out = { x: -lip.x, y: -lip.y };
+  // a pair drawn as one shape, its own half opening to the right (drawn from the bottom up, at any slant: its
+  // lips have any rightward part): the label goes by the other half, 0.6 of the spine's length along the lips,
+  // which closes to the left, as ChemDraw puts it on the closing bracket (setRepeatGroup), not on the opening one
+  if (s.pair && lip.x > 1e-9) {
+    const gap = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.6;
+    low = { x: low.x + lip.x * gap, y: low.y + lip.y * gap };
+    out = lip;
+  }
   const x = low.x + out.x * size * 0.3 - (out.x < -0.5 ? width : 0);
   return { x, y: low.y + size * 0.31 };
 }
@@ -179,7 +188,9 @@ export interface RepeatExpansion {
  * A structure with each numbered repeat group (a Multiple Group, labeled 3) drawn out in full, so
  * that the molecule is the one the label says and every property of it (formula, mass, SMILES,
  * name, CAS number, NMR) is of that one molecule. A group with two bonds crossing its brackets is
- * a chain, the units joined end to end with the structure's two outside bonds at the ends; one
+ * a chain, the units joined end to end with the structure's two outside bonds at the ends (unless
+ * both go to the same atom, a chelating ligand's to its metal: then each copy is bonded to it the
+ * same way); one
  * with one crossing bond is that many copies on the same outside atom (the CH3 of C(CH3)3). A
  * group with any other number of crossing bonds, a unit with a hapto point in it, or too many
  * atoms is left as it is (listed in "left"), as is a polymer (a letter). Null when no group was
@@ -281,7 +292,12 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         if (a1 === c.inner) tmp.addBond(from, to, o, display, rest); else tmp.addBond(to, from, o, display, rest);
       };
       const outer = (c: RepeatGroup['crossing'][number]) => { const b = bondOf(c); return b.a1 === c.inner ? b.a2 : b.a1; };
-      if (chain) {
+      if (chain && outer(left0) === outer(right0) && isMetal(doc.atoms.get(outer(left0))?.z ?? 0)) {
+        // (both bonds go to the same metal outside, a chelating ligand's two: each copy is bonded to
+        // it the same way, not joined to the next copy as a chain. A ring closed through one carbon
+        // with a bracketed (CH2)n is still a chain, a bigger ring)
+        for (let k = 1; k < unit.length; k++) for (const c of [left0, right0]) join(c, unit[k].get(c.inner)!, outer(c));
+      } else if (chain) {
         // the outside bond at the far end moves to the last unit, and each unit joins the next
         tmp.removeBond(right0.bond);
         join(right0, unit[unit.length - 1].get(right0.inner)!, outer(right0));

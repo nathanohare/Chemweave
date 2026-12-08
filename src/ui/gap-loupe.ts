@@ -24,6 +24,8 @@ export interface Span {
 }
 
 const TEAL = '#0e7c93';
+/** The smallest inset drawn beside a short preview (one shorter still has it standing out a little above and below). */
+const MIN_R = 8;
 const dpr = () => (typeof window !== 'undefined' ? Math.min(3, window.devicePixelRatio || 1) : 1);
 
 /** Draw a source rectangle of `img` onto `ctx`, clamping to `[0, width] × [0, height]` when `sx`/`sy`/`sw`/`sh` extend outside `img`. */
@@ -53,7 +55,9 @@ export function canvasWithLoupe(doc: Doc, w: number, h: number, pad: number, max
   const frame = opts.view ?? pic?.box ?? { x1: 0, y1: 0, x2: 1, y2: 1 };
   const pw = frame.x2 - frame.x1, ph = frame.y2 - frame.y1;
   const fit = Math.min((w - 2 * pad) / pw, (h - 2 * pad) / ph, maxScale);
-  const R = 44;
+  // (beside a drawing too short for the full inset, a smaller one, so the height stays put: room is
+  // only ever added beside it, never under it)
+  const R = band === 'right' && 2 * 44 + 6 > h ? Math.max(MIN_R, Math.floor((h - 6) / 2)) : 44;
   /** The drawing on white, with `ew` × `eh` CSS pixels more to the right and below (room for the inset). */
   const paint = (ew: number, eh: number) => {
     const canvas = document.createElement('canvas');
@@ -89,10 +93,10 @@ export function canvasWithLoupe(doc: Doc, w: number, h: number, pad: number, max
   // the inset in a corner with nothing drawn there, or else in a band added under or beside the drawing
   const fits = R * 2 + 6 <= h;
   let spot = fits ? emptyCorner(ctx, k, w, h, R, m, band === 'none') : null;
-  if (!spot && band === 'right' && fits) {
+  if (!spot && band === 'right') {
     ({ canvas, ctx } = paint(2 * R + 8, 0));
     if (!ctx) return canvas;
-    spot = { x: w + R + 4, y: Math.max(R + 3, Math.min(h - R - 3, m.y)) };
+    spot = { x: w + R + 4, y: fits ? Math.max(R + 3, Math.min(h - R - 3, m.y)) : h / 2 };
   } else if (!spot) {
     ({ canvas, ctx } = paint(0, 2 * R + 8));
     if (!ctx) return canvas;

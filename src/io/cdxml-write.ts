@@ -960,8 +960,13 @@ class CdxmlWriter {
       const want = t ? this.autoText(a).text : '';
       const sorted = (x: string) => [...x].sort().join('');
       const turned = !!t && !a.labelMarks && t.textContent !== want && sorted(t.textContent ?? '') === sorted(want);
-      if (t && turned) this.nodeLabel(n, a, false);
-      else if (t) this.placeLabel(t, a);
+      if (t && turned) {
+        // (each character keeps the color, font and size it had: the runs are turned, not rebuilt in one look; review of PR #1074)
+        const looks = runLooks(t);
+        this.nodeLabel(n, a, false);
+        const nt = this.child(n, 't');
+        if (nt) restyleRuns(nt, looks, (name, attrs) => this.el(name, attrs));
+      } else if (t) this.placeLabel(t, a);
       // (its bonds may have changed: one left on its own must not read back as text)
       if (this.doc.degree(a.id) === 0) n.removeAttribute('NeedsClean');
       return;
@@ -3573,4 +3578,47 @@ function cellStructures(e: Element): boolean {
     const nodes = kids(f).filter((k) => k.nodeName === 'n');
     return nodes.length !== 1 || kids(f).some((k) => k.nodeName === 'b') || !kids(nodes[0]).some((k) => k.nodeName === 't');
   }));
+}
+
+/** The color, font and size of each character of a label's text, by character, in order. */
+type RunLook = Record<'font' | 'size' | 'color', string | null>;
+function runLooks(t: Element): Map<string, RunLook[]> {
+  const out = new Map<string, RunLook[]>();
+  for (const c of [...t.childNodes]) {
+    if (c.nodeName !== 's') continue;
+    const e = c as Element;
+    const look: RunLook = { font: e.getAttribute('font'), size: e.getAttribute('size'), color: e.getAttribute('color') };
+    for (const ch of e.textContent ?? '') { const l = out.get(ch) ?? []; l.push(look); out.set(ch, l); }
+  }
+  return out;
+}
+
+/**
+ * A label's runs, written again for its text turned round (OMe as MeO), given back the color, font
+ * and size each character had before (the k-th O the k-th O's): a run whose characters had
+ * different looks is split where they change.
+ */
+function restyleRuns(t: Element, looks: Map<string, RunLook[]>, el: (name: string, attrs: Record<string, string | number>) => Element): void {
+  const used = new Map<string, number>();
+  for (const c of [...t.childNodes]) {
+    if (c.nodeName !== 's') continue;
+    const s = c as Element;
+    const pieces: { text: string; look: RunLook | undefined }[] = [];
+    for (const ch of s.textContent ?? '') {
+      const k = used.get(ch) ?? 0;
+      used.set(ch, k + 1);
+      const look = looks.get(ch)?.[k];
+      const last = pieces[pieces.length - 1];
+      if (last && last.look?.font === look?.font && last.look?.size === look?.size && last.look?.color === look?.color) last.text += ch;
+      else pieces.push({ text: ch, look });
+    }
+    for (const p of pieces) {
+      const n = el('s', {});
+      for (const at of [...s.attributes]) n.setAttribute(at.name, at.value);
+      if (p.look) for (const k of ['font', 'size', 'color'] as const) { const v = p.look[k]; if (v !== null) n.setAttribute(k, v); }
+      n.textContent = p.text;
+      t.insertBefore(n, s);
+    }
+    t.removeChild(s);
+  }
 }

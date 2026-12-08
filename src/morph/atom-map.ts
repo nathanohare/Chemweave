@@ -12,6 +12,7 @@ import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
 import { planOf, configOf } from './clip';
 import { sceneOf } from './scene';
+import { atomNumbers } from './numbers';
 import { resolve } from './mapping';
 import { matchBonds, type NodeMap } from './match';
 import type { MScene } from './scene';
@@ -42,6 +43,7 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
   const out: AtomMap = { numbers: new Map(), made: [], broken: [], steps: 0, unmatched: 0, errors: [] };
   const arrows = opts.arrow !== undefined ? [opts.arrow] : schemeOrder(doc, m);
   let next = 1;
+  let shown: Map<number, string> | undefined;
   /** Map numbers already in use, when mapping one step (its starting materials keep theirs). */
   let inUse: Set<number> | null = null;
   /** That step's products. */
@@ -53,7 +55,9 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     const start = plan.groups.slice(0, k + 1).flat();
     const end = plan.groups.slice(k + 1).flat();
     if (!start.length || !end.length) continue;
-    const A = sceneOf(doc, start, r), B = sceneOf(doc, end, r);
+    // (with the atom numbers shown, so a message about a saved pairing names atoms by them)
+    const nums = shown ??= atomNumbers(doc);
+    const A = sceneOf(doc, start, r, nums), B = sceneOf(doc, end, r, nums);
     let cfg = configOf(doc.arrows.get(arrow)?.morph, A, B);
     let hint: NodeMap;
     try {
@@ -144,7 +148,7 @@ const kindsOf = (doc: Doc) => {
   return (k: string): AtomKind | undefined => {
     if (seen.has(k)) return seen.get(k);
     const a = doc.atoms.get(Number(k));
-    const kind = a ? kindOf(a) : undefined;
+    const kind = a ? kindOf(a, doc.degree(a.id)) : undefined;
     seen.set(k, kind);
     return kind;
   };

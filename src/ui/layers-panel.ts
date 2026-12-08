@@ -12,6 +12,8 @@ import type { Caption, Doc, OleMark, Shape } from '../model';
 import { plainText } from '../richtext';
 import { shapeOrder } from '../objects';
 import { usesStacking } from '../editor/stacking';
+import { isFigureFrame } from '../editor/frames';
+import { energyDrawn } from '../design/energy';
 import { geoDef } from '../design/geo';
 import { foldIntoInfo } from './info-tip';
 
@@ -63,6 +65,17 @@ export function reorderLayers(frontToBack: number[], ids: number[], to: number):
   // `to` counts places in the whole list; find where that is among the ones staying
   const before = frontToBack.slice(0, to).filter((id) => !ids.includes(id)).length;
   return [...rest.slice(0, before), ...moving, ...rest.slice(before)];
+}
+
+/**
+ * The shapes a figure draws itself: an energy diagram's lines, a Newman projection's lines and
+ * circle, a torsional energy chart's lines and box (isFigureFrame). They have no row of their own:
+ * they go with the figure's row (its text and arrows go with it too: figureHeld). A shape put on an
+ * energy diagram by hand keeps a row of its own.
+ */
+function figureShapes(doc: Doc, s: Shape): number[] {
+  if (!isFigureFrame(s)) return [];
+  return s.frame!.shapes.filter((id) => { const x = doc.shapes.get(id); return !!x && (!s.energy || energyDrawn(x)); });
 }
 
 export class LayersPanel {
@@ -151,9 +164,9 @@ export class LayersPanel {
     const key = `${doc.version}|${sel.join(',')}|${now ? JSON.stringify(now) : ''}`;
     if (key === this.key) return;
     this.key = key;
-    // an energy diagram's own lines are part of it, not layers of their own
+    // a figure's own lines are part of it, not layers of their own
     const parts = new Set<number>();
-    for (const x of doc.shapes.values()) if (x.energy && x.frame) for (const id of x.frame.shapes) if (doc.shapes.get(id)?.kind === 'line') parts.add(id);
+    for (const x of doc.shapes.values()) for (const id of figureShapes(doc, x)) parts.add(id);
     // ring fills, lone pairs and charges belong to their structures
     const order = shapeOrder([...doc.shapes.values()].filter((x) => !parts.has(x.id) && !(this.pane && (x.kind === 'ring' || x.pin)))).reverse();
     const picked = new Set(sel);
@@ -288,8 +301,11 @@ export class LayersPanel {
     name.className = 'layer-name';
     name.textContent = layerName(s);
     name.title = 'Double-click to rename';
-    const eye = this.eye(this.doc!, !!s.hidden, s.ole, (hide) => this.doc!.updateShape(s.id, { hidden: hide || undefined }));
-    const lock = this.toggle(s.locked ? ICONS.locked : ICONS.unlocked, s.locked ? 'Unlock (clicks select it again)' : 'Lock (clicks pass through it)', () => this.hooks.edit(s.locked ? 'Unlock' : 'Lock', () => this.doc!.updateShape(s.id, { locked: s.locked ? undefined : true })));
+    // (a figure's lines, which have no row of their own, are hidden, shown, locked and unlocked with it;
+    // its text and arrows follow its frame, figureHeld)
+    const own = [s.id, ...figureShapes(this.doc!, s)];
+    const eye = this.eye(this.doc!, !!s.hidden, s.ole, (hide) => { for (const id of own) this.doc!.updateShape(id, { hidden: hide || undefined }); });
+    const lock = this.toggle(s.locked ? ICONS.locked : ICONS.unlocked, s.locked ? 'Unlock (clicks select it again)' : 'Lock (clicks pass through it)', () => this.hooks.edit(s.locked ? 'Unlock' : 'Lock', () => { for (const id of own) this.doc!.updateShape(id, { locked: s.locked ? undefined : true }); }));
     lock.classList.toggle('on', !!s.locked);
     row.append(grip, name, eye, lock);
     row.addEventListener('click', (e) => {
@@ -386,13 +402,24 @@ export class LayersPanel {
       // back to front: the first drawn gets the lowest place
       const doc = this.doc!;
       this.hooks.edit('Reorder', () => {
-        const backToFront = next.slice().reverse();
+        const rows = next.slice().reverse();
+        // (a figure's lines go with it, just in front of it, whose frame may be filled as its
+        // background, in the order they had)
+        const lines = (id: number): number[] => {
+          const x = doc.shapes.get(id);
+          return x ? shapeOrder(figureShapes(doc, x).map((l) => doc.shapes.get(l)!)).map((l) => l.id) : [];
+        };
+        const backToFront = rows.flatMap((id) => [id, ...lines(id)]);
         if (!usesStacking(doc)) { backToFront.forEach((id, i) => doc.updateShape(id, { z: i + 1 })); return; }
-        // with structures, text and arrows in the order too (Format > Order), the shapes swap
-        // places among themselves and keep the places they held between the other things
-        const slots = backToFront.map((id) => doc.shapes.get(id)?.stack).filter((v): v is number => v !== undefined).sort((a, b) => a - b);
-        if (slots.length !== backToFront.length) { backToFront.forEach((id, i) => doc.updateShape(id, { z: i + 1, stack: undefined })); return; }
-        backToFront.forEach((id, i) => doc.updateShape(id, { z: slots[i], stack: slots[i] }));
+        // with structures, text and arrows in the order too (Format > Order), the rows swap places
+        // among themselves and keep the places they held between the other things; a figure's
+        // lines take its place (one with none of its own would be sent to the very back)
+        const slots = rows.map((id) => doc.shapes.get(id)?.stack).filter((v): v is number => v !== undefined).sort((a, b) => a - b);
+        if (slots.length !== rows.length) { backToFront.forEach((id, i) => doc.updateShape(id, { z: i + 1, stack: undefined })); return; }
+        rows.forEach((id, i) => {
+          doc.updateShape(id, { z: slots[i], stack: slots[i] });
+          for (const l of lines(id)) doc.updateShape(l, { z: slots[i], stack: slots[i] });
+        });
       });
     };
     window.addEventListener('pointermove', move);

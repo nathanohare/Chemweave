@@ -127,7 +127,7 @@ export class DocArrangeUI {
     if (!f) return;
     // a group moves up and down the stack together
     const t = restackedGroup(f.t, groupOf(f.t, id), how);
-    this.update(t, how === 'forward' || how === 'front' ? 'Bring forward' : 'Send backward');
+    this.update(t, how === 'forward' || how === 'front' ? 'Bring Forward' : 'Send Backward');
   }
 
   /** Group: the figures picked in the Selection Pane together (they move together); or ungroup the picked one's group. */
@@ -194,8 +194,8 @@ export class DocArrangeUI {
       tools.append(b);
     };
     const ids = [...this.chosen];
-    tool('Show All', 'Show every figure hidden here', () => this.update(withFloats(t, [...all].map((id) => [id, { hidden: undefined }])), 'Show all'));
-    tool('Hide All', 'Hide every floating figure from the pages (they stay in the document)', () => this.update(withFloats(t, [...all].map((id) => [id, { hidden: true }])), 'Hide all'));
+    tool('Show All', 'Show every figure hidden here', () => this.update(withFloats(t, [...all].map((id) => [id, { hidden: undefined }])), 'Show All'));
+    tool('Hide All', 'Hide every floating figure from the pages (they stay in the document)', () => this.update(withFloats(t, [...all].map((id) => [id, { hidden: true }])), 'Hide All'));
     tool('▲', 'Bring Forward', () => { const id = this.host.picked(); if (id !== null && all.has(id)) this.restack(id, 'forward'); });
     tool('▼', 'Send Backward', () => { const id = this.host.picked(); if (id !== null && all.has(id)) this.restack(id, 'backward'); });
     tool('Group', 'Group the figures selected here (Ctrl+click selects more): they move together', () => this.group());

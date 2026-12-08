@@ -15,7 +15,7 @@ import { givenPairs } from './given-pairs';
 import { chiralPrefs, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
-import { molProgramLine } from './molfile-header';
+import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
 import { labelHydrogens, labelWithoutCharge, ruleHydrogens } from './hydrogen-count';
 
 export { molProgramLine };
@@ -161,12 +161,14 @@ export function needsV3000(atoms: MAtom[], bonds: MBond[]): string | null {
   return why.length ? why.join(' and ') : null;
 }
 
-/** Reasons to use V3000 for atom fields that have only three columns in V2000. */
+/** Reasons to use V3000 for atom fields that have only three columns in V2000, or coordinates wider than its ten. */
 function atomFieldsV3000(atoms: MAtom[]): string | null {
   const why: string[] = [];
   if (atoms.some((a) => (a.map ?? 0) > 999)) why.push('atom-atom map numbers over 999');
   if (atoms.some((a) => a.iso > 999)) why.push('isotope numbers over 999');
   if (atoms.some((a) => (a.rg ?? 0) > 999)) why.push('R-group numbers over 999');
+  // (V2000's coordinates have ten columns each, four decimals: fitsV2000)
+  if (atoms.some((a) => !fitsV2000(a.x) || !fitsV2000(a.y))) why.push('coordinates this far from the origin');
   return why.length ? why.join(' and ') : null;
 }
 
@@ -210,7 +212,7 @@ export function attachPoints(g: MSgroup, bonds: MBond[], byAtom = bondsByAtomInd
  * go on to the next with "-".
  */
 export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {}): string[] {
-  const n = (v: number) => (Math.abs(v) < 5e-5 ? 0 : v).toFixed(4);
+  const n = molCoord;
   // (a value with a space, quote, bracket or "=", or one ending in "-" (Cl-, AcO-), which would read
   // as going on to the next line, goes in double quotes, a quote in it doubled; review F1c-R01)
   const q = (t: string) => (/[\s"()=]|-$/.test(t) || t === '' ? `"${t.replace(/"/g, '""')}"` : t);
@@ -271,7 +273,6 @@ export function v3000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
   return [...head.map(oneLine), '  0  0  0     0  0            999 V3000', ...v3000Ctab(atoms, bonds, extra), 'M  END', ''].join('\n');
 }
 
-const f = (v: number, w: number, d = 4) => v.toFixed(d).padStart(w);
 const i3 = (v: number) => String(v).padStart(3);
 
 /**
@@ -287,7 +288,7 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
   for (const a of atoms) {
     // (after the symbol, the sixth number is the valence, 15 for none, and the tenth the atom-atom map number)
     const val = a.val === undefined ? 0 : a.val || 15;
-    lines.push(`${f(a.x, 10)}${f(a.y, 10)}${f(0, 10)} ${a.sym.padEnd(3)} 0  0  0  0  0${i3(val)}  0  0  0${i3(a.map ?? 0)}  0  0`);
+    lines.push(`${molCoord(a.x).padStart(10)}${molCoord(a.y).padStart(10)}${molCoord(0).padStart(10)} ${a.sym.padEnd(3)} 0  0  0  0  0${i3(val)}  0  0  0${i3(a.map ?? 0)}  0  0`);
   }
   for (const b of bonds) lines.push(`${i3(b.a + 1)}${i3(b.b + 1)}${i3(b.order)}${i3(b.stereo)}`);
   // (an alias on its own line that would read as a line of the file, $$$$ ending an SD record or

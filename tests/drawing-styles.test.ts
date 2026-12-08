@@ -171,7 +171,7 @@ describe('a workbook\'s structure cells', () => {
       d.restoreContents(wb.sheet.cell(r, 0)!.structure!.contents);
       expect(bondLen(d)).toBeCloseTo(RSC.bondLength, 3);
     }
-    expect(wb.undoLabel).toBe(`Drawing style: ${RSC.name}`);
+    expect(wb.undoLabel).toBe(`Drawing Style: ${RSC.name}`);
     wb.undo();
     expect(wb.drawingStyle.name).toBe(ACS_1996.name);
     expect([wb.sheet.cell(0, 0)!.structure, wb.sheet.cell(1, 0)!.structure]).toEqual(before);

@@ -4,14 +4,14 @@
 // made here is the same as one saved from the app.
 
 import { sdTitle } from '../io/sd-text';
-import { Doc, type Atom } from '../model';
+import { Doc, type Atom, type Contents } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
-import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
+import { addMolfile, chemFormatOf, queryNotes, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
@@ -58,6 +58,8 @@ export interface Drawing {
    * order, with hydrogens between), so a change to the drawing's atoms can be put on `doc`'s copy.
    */
   numbered?: { doc: Doc; readIds: number[]; bonds: number; version: number; stamp: () => string; bondStamp: () => string; flat: boolean; at?: number[] };
+  /** For a 3-D record with data fields: works `numbered` out, when an SD file is written (withNumbering). */
+  numbering?: () => Promise<Drawing['numbered']>;
   /** Its place among the records of its file, counting from 0, whether or not the records before it could be read. */
   index?: number;
   /** Several structures drawn together (drawingOfMany): each one's own record, for the formats that keep one record each (SD, SMILES). */
@@ -113,11 +115,16 @@ function sceneDoc(format: ChemFormat, text: string): Doc | null {
   // (a file's text: opened, or an SD file's record)
   const d = sceneToDoc(scene, style(), null, { fromFile: true }).doc;
   if (scene.leftOut) leftOutOf.set(d, scene.leftOut);
+  const narrowed = queryNotes(scene);
+  if (narrowed.length) narrowedOf.set(d, narrowed);
   return d.atoms.size || d.arrows.size ? d : null;
 }
 
 /** How many atoms of a file had no place in it (no coordinates) and were left out of the drawing read from it. */
 const leftOutOf = new WeakMap<Doc, number>();
+
+/** What a file's atom lists and query bonds became in the drawing read from it (a drawing has neither), as notes. */
+const narrowedOf = new WeakMap<Doc, string[]>();
 
 /** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts), through this engine. */
 // (keepHs: an SD record with data fields is read once more with its hydrogen atoms, so its atom numbers hold)
@@ -282,19 +289,32 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       // (data fields can be numbered by atom: for an SD file the record's own atoms are read once more,
       // with the hydrogens a 3-D record would lose, so that numbering holds; the drawing itself is as before)
       let numbered: Drawing['numbered'];
-      if (d && r.fields && hasDataFields(r.fields)) {
+      let numbering: Drawing['numbering'];
+      if (d && r.fields && hasDataFields(r.fields) && d.atoms.size > 0) {
         const count = molfileAtomCount(r.molblock);
-        let again: Doc | null = d;
-        if (is3D(r.molblock)) {
-          // (only a flatten that worked keeps the hydrogens; one that failed leaves the 3-D record as it is, with no numbering to keep)
-          try { const f = await flatten3DWith(r.molblock, { flatten3D: flattenMol }, true); again = f.flattened ? sceneDoc('mol', f.molblock) : null; } catch { again = null; }
-        }
-        if (again && again.atoms.size === count && d.atoms.size > 0) {
-          const flat = again === d, at = flat ? null : atomsIn(d, again);
-          numbered = { doc: again, readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(d), flat, ...(at ? { at } : {}) };
+        // (the drawing as read, for matching its atoms to the record's later: an edit made before
+        // the SD file is written doesn't change which atom is which; one copy, taken once, for the stamps and for the 3-D numbering both, and none for a 2-D
+        // record whose atoms don't match, which is not numbered; outside review of #1078)
+        const flat = !is3D(r.molblock);
+        const snap = !flat || d.atoms.size === count ? { contents: d.contents(), style: { ...d.style } } : null;
+        const asRead = snap ? { readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(snap) } : null;
+        if (snap && asRead && flat) numbered = { doc: d, ...asRead, flat: true };
+        else if (snap && asRead) {
+          // (a 3-D record's atoms with its hydrogens are flattened again only when an SD file is
+          // written (withNumbering), not for every output; only a flatten that worked keeps the
+          // hydrogens: one that failed leaves the 3-D record as it is, with no numbering to keep)
+          const molblock = r.molblock;
+          numbering = async () => {
+            let again: Doc | null;
+            try { const f = await flatten3DWith(molblock, { flatten3D: flattenMol }, true); again = f.flattened ? sceneDoc('mol', f.molblock) : null; } catch { again = null; }
+            if (!again || again.atoms.size !== count) return undefined;
+            const at = atomsIn(fromSnapshot(snap), again);
+            return { doc: again, ...asRead, flat: false, ...(at ? { at } : {}) };
+          };
         }
       }
-      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}) });
+      if (d) partial.push(...(narrowedOf.get(d) ?? []).map((n) => `record ${i + 1}: ${n}`));
+      if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}), ...(numbering ? { numbering } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
   } else if (ext === 'smi' || ext === 'smiles') {
@@ -323,6 +343,7 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       drawings.push({ name: stem, doc: d, record: fmt === 'mol', index: 0 });
       const lost = leftOutOf.get(d);
       if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
+      partial.push(...(narrowedOf.get(d) ?? []));
     } else which.push('its structure');
   }
   return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total, ...(empty.length ? { empty } : {}), ...(notes.length ? { notes } : {}) };
@@ -357,11 +378,21 @@ function chemStamp(doc: Doc): string { return hashOf(writeMolFile(doc, '', { kee
 /** A drawing's bonds, all they hold, as a stamp. */
 function bondStamp(doc: Doc): string { return hashOf(JSON.stringify([...doc.bonds.values()])); }
 
-/** A drawing's chemStamp and bondStamp as it is now, worked out from a copy of it only when first asked for (each once). */
-function readStamps(doc: Doc): { stamp: () => string; bondStamp: () => string } {
-  const copy = doc.contents(), style = { ...doc.style };
+/** A drawing as it was when copied: its contents and its style. */
+interface Snapshot { contents: Contents; style: Doc['style'] }
+
+/** A new drawing from a snapshot. */
+function fromSnapshot(snap: Snapshot): Doc {
+  const made = new Doc();
+  made.style = snap.style;
+  made.restoreContents(snap.contents);
+  return made;
+}
+
+/** A drawing's chemStamp and bondStamp as it was when copied (`snap`), worked out only when first asked for (each once). */
+function readStamps(snap: Snapshot): { stamp: () => string; bondStamp: () => string } {
   let made: Doc | null = null, stamp: string | null = null, bonds: string | null = null;
-  const asRead = () => { if (!made) { made = new Doc(); made.style = style; made.restoreContents(copy); } return made; };
+  const asRead = () => (made ??= fromSnapshot(snap));
   return { stamp: () => (stamp ??= chemStamp(asRead())), bondStamp: () => (bonds ??= bondStamp(asRead())) };
 }
 
@@ -497,11 +528,23 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
   return { data: lines.join('\n') + (lines.length ? '\n' : ''), notes };
 }
 
+/** The records' own atom numbering (Drawing.numbering), worked out for the 3-D records about to be written to an SD file. */
+export async function withNumbering(ds: Drawing[]): Promise<Drawing[]> {
+  const out: Drawing[] = [];
+  for (const d of ds) {
+    // (worked out once: the drawing keeps it for the next SD file written)
+    if (d.numbering && !d.numbered) { const numbered = await d.numbering(); d.numbering = undefined; if (numbered) d.numbered = numbered; }
+    out.push(d);
+  }
+  return out;
+}
+
 /**
  * Drawings as one SD file: a record each (a record read from a structure file keeps its name and
  * data fields), and one record per structure of other drawings, each named for its drawing.
  */
-export function sdFile(drawings: Drawing[], v3000 = false): Written {
+export async function sdFile(all: Drawing[], v3000 = false): Promise<Written> {
+  const drawings = await withNumbering(all);
   let text = '';
   const notes: string[] = [];
   for (const d of drawings) {
@@ -610,7 +653,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
     case 'cdxml': return { data: writeCdxml(doc), notes: [] };
     case 'cdx': return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true })), notes: [] };
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
-    case 'sdf': needAtoms(); return holds(sdFile(d.each ?? [d], v3000));
+    case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
     case 'rxn': return chem(writeRxnFile(doc, d.name, { v3000 }));
     case 'mrv': return chem(writeMrvFile(doc));
     case 'cml': return chem(writeCmlFile(doc));
@@ -640,7 +683,7 @@ export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngO
       for (const s of r.doc.shapes.values()) { const k = figureKind(s); if (k) figs.set(k, (figs.get(k) ?? 0) + 1); }
       return withoutFigureAtoms(r);
     });
-    const w = format === 'smi' ? await smilesLines(records) : sdFile(records, !!o.v3000);
+    const w = format === 'smi' ? await smilesLines(records) : await sdFile(records, !!o.v3000);
     const note = figs.size ? [`figure objects left out (${[...figs].map(([k, c]) => `${c} ${k}`).join(', ')}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [];
     note.push(...numberedNote(records.map((r) => r.doc), format));
     // (nothing to write is said, not written as an empty file)

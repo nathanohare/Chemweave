@@ -426,10 +426,13 @@ try {
     await page.keyboard.press('Escape');
   }
 
-  step('Settings opens with the search box ready and Esc closes it');
+  step('Settings opens ready to search (typing goes into "Find a setting") and Esc closes it');
   await page.evaluate(() => window.__app.command('preferences'));
   await page.waitForTimeout(300);
-  if (!(await page.evaluate(() => document.activeElement?.classList.contains('sw-search')))) fail('Settings did not put the cursor in "Find a setting"');
+  await page.keyboard.press('f');
+  if (!(await page.evaluate(() => document.activeElement?.classList.contains('sw-search') && document.activeElement.value === 'f'))) fail('Typing in Settings did not go into "Find a setting"');
+  // (Esc first clears the search, then closes the window)
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
   if (await page.evaluate(() => !!document.querySelector('dialog.settings-window[open]'))) fail('Esc did not close Settings');
