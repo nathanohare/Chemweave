@@ -588,7 +588,7 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
 }
 
 /** The species' atoms placed around a point, for counting with the rest of a drawing. */
-export interface PlacedSpecies { graph: MiniGraph; x: number; y: number }
+export interface PlacedSpecies { graph: MiniGraph; x: number; y: number; /** The text read, as written (no charge). */ text?: string }
 
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
@@ -612,7 +612,7 @@ export function placeSpecies(doc: Doc, caps: Iterable<Caption>, m: Measure = pla
     const sp = reagents ? reagentSpecies(doc, c, m) : captionSpecies(doc, c, m);
     if (!sp) continue;
     const b = m.captionBox(c);
-    out.push({ graph: sp.graph, x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+    out.push({ graph: sp.graph, x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, text: sp.body });
   }
   return out;
 }

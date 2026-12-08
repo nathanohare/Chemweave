@@ -16,6 +16,9 @@ import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGr
  * `ext`: the bond orders the label makes to the structure, all at its first atom (a C(O)Fe
  * acyl's carbon has one, so it is not carbon monoxide).
  */
+/** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
+const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
+
 export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
@@ -56,7 +59,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     // (NH3, H2O, PH3, H2S written with their hydrogens: whole molecules already, at the element's
     // lowest valence, so the bond to the metal is their lone pair; an NH2 amide's is not)
     if (a.hCount !== undefined) {
-      if (a.hCount > 0 && own + a.hCount === lowestValence(a.z, a.charge) && implicitHydrogens(a.z, own, a.charge) === a.hCount) { given.add(i); changed = true; }
+      // (only an atom with a lone pair to give: not the C of CH3Pt, CH4 or SiH4, nor B of BH3)
+      if (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge)) { given.add(i); changed = true; }
       return;
     }
     if (implicitHydrogens(a.z, own, a.charge) === 0 && implicitHydrogens(a.z, all, a.charge) > 0) {

@@ -59,7 +59,7 @@ export interface MolfileOptions {
    * Text boxes read as chemistry (BF4−, DMAP) counted with the atoms: each one's molecules
    * placed round its point, as separate molecules (map −1).
    */
-  species?: { graph: MiniGraph; x: number; y: number }[];
+  species?: { graph: MiniGraph; x: number; y: number; text?: string }[];
   /** Write atom-atom map numbers (Atom.mapNo) in the mmm column, for mapped reaction SMILES and RXN files. */
   maps?: boolean;
   /**
@@ -330,12 +330,6 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
 }
 
 /**
- * Whether a label is written to a file as a superatom group, so it comes back as the label: any
- * label of several atoms, and a one-atom label that is more than its atom's element with
- * hydrogens (Me, DCM's Cl… but not N, OH or NH2 on N, which read back as the element; review F1b-R02),
- * nor D or T.
- */
-/**
  * A lone label's graph for a file with its neutral ligands' coordination bonds (Fe(CO)5,
  * PdCl2(PPh3)2), or null when it has none or doesn't read as the same atoms as `engine`, the
  * graph the chemistry engine gets.
@@ -348,6 +342,12 @@ function ligandsAsFiled(label: string, engine: MiniGraph): MiniGraph | null {
   return heavy(gp) === heavy(engine) ? gp : null;
 }
 
+/**
+ * Whether a label is written to a file as a superatom group, so it comes back as the label: any
+ * label of several atoms, and a one-atom label that is more than its atom's element with
+ * hydrogens (Me, DCM's Cl… but not N, OH or NH2 on N, which read back as the element; review F1b-R02),
+ * nor D or T.
+ */
 function asGroup(g: MiniGraph, label: string, z: number | undefined): boolean {
   // (D and T are hydrogen with its mass, which every format holds: never a group; review F1c-R02)
   if (g.atoms.length === 1 && (label === 'D' || label === 'T') && g.atoms[0].z === 1) return false;
@@ -737,7 +737,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     atoms.push({ sym: '*', x: (c.x - first.x) / L, y: -(c.y - first.y) / L, charge: 0, iso: 0 });
     map.push(cid);
   }
-  for (const sp of opts.species ?? []) pushWritten(sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
+  // (a text box naming a metal with neutral ligands, Fe(CO)5, keeps them joined in a file, as a label does)
+  for (const sp of opts.species ?? []) pushWritten((files && sp.text && ligandsAsFiled(sp.text, sp.graph)) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
   const seen = new Set<number>();
   for (const id of ids) {
     for (const bid of doc.adj.get(id) ?? []) {

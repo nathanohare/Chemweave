@@ -598,14 +598,18 @@ function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext:
   if (sameGroupAsLabel(g, mol, ids, ext, head, near)) return true;
   // (a lone label is read as the engine gets it, with no bonds to the metal: its file graph is
   // the label's own, with the coordination bonds; review of PR #1083)
-  const own = ext ? null : labelGraph(label, 0);
-  const given = givenPairs(g, label, { files: true, ext }) ?? (own && givenPairs(own, label, { files: true, ext: 0 }));
+  const inGroup = new Set(ids);
+  // (the label's bonds to the structure as the writer counts them, dative ones left out: a CO
+  // label joined only by a dative bond is carbon monoxide, not an acyl)
+  const outward = near.reduce((t, b) => t + (inGroup.has(b.a) !== inGroup.has(b.b) && !b.dative ? Math.round(b.order) : 0), 0);
+  const lone = ext ? null : labelGraph(label, 0);
+  const given = givenPairs(g, label, { files: true, ext: outward }) ?? (lone && givenPairs(lone, label, { files: true, ext: 0 }));
   if (!given) return false;
   const coord = given.bonds.filter((b) => b.order === 9);
-  const inGroup = new Set(ids);
   const fileDative = near.filter((b) => b.dative && inGroup.has(b.a) && inGroup.has(b.b));
   const metalAt = (k: number) => isMetal(elementNumber(mol.atoms[k]?.sym ?? '') ?? 0);
-  if (fileDative.length !== coord.length || fileDative.some((b) => metalAt(b.a) === metalAt(b.b))) return false;
+  // (each from its donor to the metal, as the bond type says: BIOVIA CTfile Formats, V3000 type 9)
+  if (fileDative.length !== coord.length || fileDative.some((b) => metalAt(b.a) || !metalAt(b.b))) return false;
   // (the coordination bonds take no valence, so the Kekulé structures are the rest's; they are
   // matched as bonds of their own, so each joins the same donor atom as the label's: a bond from
   // a phenyl carbon of PPh3 is not the P's; review of PR #1083)

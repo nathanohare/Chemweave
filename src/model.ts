@@ -474,7 +474,9 @@ export interface Bond {
   /**
    * A double bond to a group (a ring S=O's =O) that a chair or boat put axial or equatorial with no
    * face given: its place there says nothing about the centre, so it is not read as a
-   * configuration (as a wavy bond would say, which a double bond can't be).
+   * configuration (as a wavy bond would say, which a double bond can't be). It is never cleared
+   * (changing the bond's order or color keeps it): the centre's configuration is given by a wedge
+   * on one of its ring bonds.
    */
   faceGuessed?: boolean;
   /** Show this double bond's E/Z label when it has one. */

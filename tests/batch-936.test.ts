@@ -164,7 +164,38 @@ describe('neutral ligands on a metal label: the outside review of #1083', () => 
     parts[parts.length - (coord.a === donor ? 2 : 1)] = carbon;
     const moved = block.replace(coord.line, parts.join(' '));
     expect(moved).not.toBe(block);
-    expect(readMolfile(moved)?.atoms.map((a) => a.sym)).not.toEqual(['C', 'PdCl2(PPh3)2']);
+    const back = readMolfile(moved);
+    expect(back).toBeTruthy();
+    expect(back!.atoms.some((a) => a.sym === 'P')).toBe(true);
+    // (nor one written from the metal to its donor, the wrong way round for a coordination bond)
+    const turned = coord.line.split(' ');
+    [turned[turned.length - 2], turned[turned.length - 1]] = [turned[turned.length - 1], turned[turned.length - 2]];
+    const back2 = readMolfile(block.replace(coord.line, turned.join(' ')));
+    expect(back2).toBeTruthy();
+    expect(back2!.atoms.some((a) => a.sym === 'P')).toBe(true);
+    // (the file as written still reads as the label)
+    expect(readMolfile(block)?.atoms.map((a) => a.sym)).toEqual(['C', 'PdCl2(PPh3)2']);
+  });
+  it('a methyl written with its hydrogens on a metal is not a lone-pair donor (review)', () => {
+    // (CH3PtCl on a drawn carbon, as the review wrote it: the C–Pt bond is covalent, not a lone pair)
+    const d = new Doc();
+    d.bulk(() => { const me = d.addAtom(0, 0, 6), x = d.addAtom(30, 0, 6); d.updateAtom(x.id, { label: 'CH3PtCl' }); d.addBond(me.id, x.id, 1); });
+    const block = toMolfile(d, new Set(d.atoms.keys()), '').molblock;
+    // (the engine's molfile keeps a bond from the label's carbon, atom 2, to the Pt)
+    const syms = [...block.matchAll(/^\s+-?[\d.]+\s+-?[\d.]+\s+-?[\d.]+ ([A-Z][a-z]?) /gm)].map((x) => x[1]);
+    const pt = syms.indexOf('Pt') + 1;
+    expect(pt).toBeGreaterThan(0);
+    expect(block.split('\n').some((l) => /^\s*\d+\s+\d+\s+1\s/.test(l) && l.trim().split(/\s+/).slice(0, 2).map(Number).includes(pt) && l.trim().split(/\s+/).slice(0, 2).map(Number).includes(2))).toBe(true);
+  });
+  it('a CO-first label joined only by a dative bond reads back as the label (review)', () => {
+    const d = new Doc();
+    d.bulk(() => { const n = d.addAtom(0, 0, 7), x = d.addAtom(30, 0, 6); d.updateAtom(x.id, { label: 'COMn(CO)5' }); d.addBond(n.id, x.id, 1, 'dative'); });
+    expect(readMolfile(toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock)?.atoms.map((a) => a.sym)).toEqual(['N', 'COMn(CO)5']);
+  });
+  it('a text box naming a metal with neutral ligands is saved with its coordination bonds', () => {
+    const sp = readSpecies('Fe(CO)5', { fragments: true })!;
+    const block = toMolfile(new Doc(), [], '', { species: [{ graph: sp.graph, x: 0, y: 0, text: sp.body }], files: true, v3000: true }).molblock;
+    expect((block.match(/^M {2}V30 \d+ 9 /gm) ?? []).length).toBe(5);
   });
   it('PH3 on a metal gives it a lone pair, as NH3 does: no covalent bond to the engine, a coordination bond in a file', async () => {
     const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
