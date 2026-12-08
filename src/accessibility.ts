@@ -36,7 +36,7 @@ export function setStructureAlt(doc: Doc, atomId: number, text: string): void {
   const frag = [...doc.fragmentOf(atomId)].sort((a, b) => a - b);
   if (!frag.length) return;
   const t = text.trim();
-  doc.edit('Alt text', () => {
+  doc.edit('Alt Text', () => {
     for (const id of frag) if (doc.atoms.get(id)?.alt) doc.updateAtom(id, { alt: undefined });
     if (t) doc.updateAtom(frag[0], { alt: t });
   });

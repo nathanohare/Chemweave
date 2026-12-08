@@ -866,7 +866,7 @@ export class SheetMode {
       case 'paste': void this.paste(null); break;
       case 'clear-contents': v.clearSelection(); break;
       case 'clear-all': this.edit('Clear', (s) => s.clear(v.sel.range, 'all')); break;
-      case 'clear-formats': this.edit('Clear formats', (s) => s.clear(v.sel.range, 'formats')); break;
+      case 'clear-formats': this.edit('Clear Formats', (s) => s.clear(v.sel.range, 'formats')); break;
       case 'new-note': void this.notes.newNote(); break;
       case 'new-comment': void this.notes.newComment(); break;
       case 'edit-note': this.notes.edit(); break;
@@ -1249,7 +1249,7 @@ export class SheetMode {
     if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
     const filled = s.keysIn(R).filter((k) => s.cells.get(k)?.input || s.cells.get(k)?.structure);
     if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
-    this.edit('Merge and center', (sh) => {
+    this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
@@ -1449,8 +1449,8 @@ export class SheetMode {
     if (!this.fillable(R)) return;
     if (R.r1 === R.r2) {
       if (R.r1 === 0) return;
-      this.edit('Fill down', (sh) => sh.fill({ ...R, r1: R.r1 - 1, r2: R.r1 - 1 }, { ...R, r1: R.r1 - 1 }));
-    } else this.edit('Fill down', (sh) => sh.fill({ ...R, r2: R.r1 }, R));
+      this.edit('Fill Down', (sh) => sh.fill({ ...R, r1: R.r1 - 1, r2: R.r1 - 1 }, { ...R, r1: R.r1 - 1 }));
+    } else this.edit('Fill Down', (sh) => sh.fill({ ...R, r2: R.r1 }, R));
   }
 
   private fillRight(): void {
@@ -1460,8 +1460,8 @@ export class SheetMode {
     if (!this.fillable(R)) return;
     if (R.c1 === R.c2) {
       if (R.c1 === 0) return;
-      this.edit('Fill right', (sh) => sh.fill({ ...R, c1: R.c1 - 1, c2: R.c1 - 1 }, { ...R, c1: R.c1 - 1 }));
-    } else this.edit('Fill right', (sh) => sh.fill({ ...R, c2: R.c1 }, R));
+      this.edit('Fill Right', (sh) => sh.fill({ ...R, c1: R.c1 - 1, c2: R.c1 - 1 }, { ...R, c1: R.c1 - 1 }));
+    } else this.edit('Fill Right', (sh) => sh.fill({ ...R, c2: R.c1 }, R));
   }
 
   /** Alt+=: SUM of the numbers above the cell (or to its left), ready to check and press Enter. */
@@ -1557,7 +1557,7 @@ export class SheetMode {
     const s = v.sheet!;
     if (s.filter) {
       // (a table keeps its filter buttons, as Excel makes tables: the file says the filter is off)
-      this.edit('Filter off', (sh) => sh.setFilter(null));
+      this.edit('Filter Off', (sh) => sh.setFilter(null));
       this.host.flash('Filter off: the rows it hid show again.');
       return;
     }
@@ -1646,7 +1646,7 @@ export class SheetMode {
     const top = rows > vt ? vt : 0;
     if (!v.roomToFreeze(rows, s.frozen.cols, top, s.frozen.left ?? 0)) { this.host.flash(`Freezing rows ${top + 1}–${rows} would fill the window with frozen rows. Try Split, or Freeze Top Row, instead.`, 8000); return; }
     const place = v.keepPlaceForFreeze(rows, s.frozen.cols);
-    this.edit('Freeze header row', (sh) => { sh.setSplit(null); sh.setFrozen(rows, sh.frozen.cols, top, sh.frozen.left ?? 0); });
+    this.edit('Freeze Header Row', (sh) => { sh.setSplit(null); sh.setFrozen(rows, sh.frozen.cols, top, sh.frozen.left ?? 0); });
     place();
     this.host.flash(rows - top === 1 ? `Row ${rows} stays in view as you scroll.` : `Rows ${top + 1}–${rows} stay in view as you scroll.`);
   }
@@ -1879,7 +1879,7 @@ export class SheetMode {
     // still the same text in the same cell (nothing typed over it meanwhile)
     if ('error' in res || this.book !== wb || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
     // not through edit(): that would end typing begun in the next cell meanwhile
-    wb.edit('Structure from typing', () => s.setStructure(r, c, res.contents), this.view.place());
+    wb.edit('Structure from Typing', () => s.setStructure(r, c, res.contents), this.view.place());
     this.view.refresh();
     this.host.changed();
   }
@@ -2084,7 +2084,7 @@ export class SheetMode {
       for (const [cc, w] of t.widths) sh.setColWidth(cc, w);
       if (chart) sh.setCharts([...sh.charts, chart]);
     };
-    if (shown) this.edit('Insert isotope pattern', fill, () => range);
+    if (shown) this.edit('Insert Isotope Pattern', fill, () => range);
     else if (!this.editSheet(s, 'Insert isotope pattern', fill, range)) return;
     if (chart && shown) v.pickChart(chart.id);
     this.host.flash(found ? 'Enter your measured m/z and intensity values in the Found columns; the chart and ppm errors update automatically. The listed peaks remain fixed if the structure changes.' : 'You can edit the ion in its cell; the masses and abundances update automatically. The listed peaks remain fixed if the structure changes.', 8000);
@@ -2218,7 +2218,7 @@ export class SheetMode {
     const names = new Set(wb.sheets.map((x) => x.name.toLowerCase()));
     let name = 'Reagents';
     for (let i = 2; names.has(name.toLowerCase()); i++) name = `Reagents ${i}`;
-    const s = wb.edit('Reagent table', () => {
+    const s = wb.edit('Reagent Table', () => {
       const sh = wb.addSheet(name, wb.active + 1);
       fillReagentTable(sh, unitPrefs.place);
       return sh;
@@ -2446,7 +2446,7 @@ export class SheetMode {
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
-    this.edit('Insert structure', (sh) => sh.setStructure(r, c, contents));
+    this.edit('Insert Structure', (sh) => sh.setStructure(r, c, contents));
     this.host.flash(`Put the structure in ${cellName(r, c)}. Double-click it to change it.`);
     this.view.focus();
   }
@@ -2729,7 +2729,7 @@ export class SheetMode {
         act('Isotope Pattern…', () => void this.isotopePattern()),
         { label: 'Formula Style', items: [
           act(this.chemShown() ? 'Turn Off for These Cells' : 'Turn On for These Cells', () => this.run('format-chem')),
-          { label: 'AutoFormat Chemical Formulas (CH2Cl2 → CH₂Cl₂)', run: () => s.wb.edit('AutoFormat chemical formulas', () => s.wb.setAutoChem(!s.wb.autoChem)), checked: s.wb.autoChem },
+          { label: 'AutoFormat Chemical Formulas (CH2Cl2 → CH₂Cl₂)', run: () => s.wb.edit('AutoFormat Chemical Formulas', () => s.wb.setAutoChem(!s.wb.autoChem)), checked: s.wb.autoChem },
         ] },
         act('Reset to Calculated', () => this.resetCalculated(), undefined, { disabled: !overrides }),
       ] },
@@ -2779,7 +2779,7 @@ export class SheetMode {
     const formula = f.startsWith('=') ? f : `=${f}`;
     const problem = this.book.formulaProblem(formula);
     if (problem) { this.host.flash(`That formula can't be read: ${problem}`, 8000); return; }
-    this.edit('Column formula', (sh) => sh.setColDef(col, { ...d, formula }));
+    this.edit('Column Formula', (sh) => sh.setColDef(col, { ...d, formula }));
   }
 
   /** A property column becomes plain values (as they show now; results still being worked out are waited for). */

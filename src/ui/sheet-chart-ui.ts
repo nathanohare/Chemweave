@@ -383,7 +383,7 @@ export class SheetCharts {
       this.host.flash('The fitted line cells do not fit there: choose a cell further up or to the left.', 6000);
       return;
     }
-    this.host.edit('Fitted line in cells', (sh) => rows.forEach(([label, f], k) => { sh.setInput(ref.row + k, ref.col, label); sh.setInput(ref.row + k, ref.col + 1, f); }));
+    this.host.edit('Fitted Line in Cells', (sh) => rows.forEach(([label, f], k) => { sh.setInput(ref.row + k, ref.col, label); sh.setInput(ref.row + k, ref.col + 1, f); }));
     this.view.pickChart(null);
     this.view.select(range);
   }

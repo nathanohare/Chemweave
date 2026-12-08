@@ -8925,7 +8925,7 @@ function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: numbe
   const w = px.w * k, h = px.h * k;
   const c = at ?? pasteCentre();
   let made: Shape | null = null;
-  doc.edit('Insert picture', () => {
+  doc.edit('Insert Picture', () => {
     made = doc.addShape({ kind: 'picture', x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2, src: dataUrl(bytes, mime), px });
   });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([made!.id]) };
@@ -9101,7 +9101,7 @@ async function formatPicture(): Promise<void> {
   const here = sameDrawing('The picture format', 'applied');
   const got = await pictureFormat({ src: p.src!, fx: p.fx, crop: p.crop, w: Math.abs(p.x2 - p.x1), h: Math.abs(p.y2 - p.y1), count: pics.length });
   if (!got || here.left()) return;
-  doc.edit('Picture format', () => {
+  doc.edit('Picture Format', () => {
     for (const x of pics) doc.updateShape(x.id, { fx: got.fx && structuredClone(got.fx) });
     if (got.crop) {
       const c = got.crop;
@@ -9146,7 +9146,7 @@ async function removeWhite(ids: number[]): Promise<void> {
     }
   }
   if (!done.length || here.left()) return;
-  doc.edit('Remove white', () => { for (const d of done) doc.updateShape(d.id, { src: d.src }); });
+  doc.edit('Remove White Background', () => { for (const d of done) doc.updateShape(d.id, { src: d.src }); });
   editor.changed();
 }
 
@@ -12766,7 +12766,7 @@ async function drawingAltText(): Promise<boolean> {
     const here = sameDrawing('The alt text', 'saved');
     const got = await askAltText(p.chart ? 'chart' : p.math ? 'equation' : p.video ? (p.video.audio ? 'sound' : 'video') : 'picture', p.alt);
     if (got === null || here.left() || !doc.shapes.has(p.id)) return false;
-    doc.edit('Alt text', () => doc.updateShape(p.id, { alt: got || undefined }));
+    doc.edit('Alt Text', () => doc.updateShape(p.id, { alt: got || undefined }));
     editor.changed();
     return true;
   }
@@ -13119,7 +13119,7 @@ function shapeStyles(at?: { left: number; bottom: number }): void {
     const shapes = pickedGeo();
     finishTyping();
     const { textColor, ...patch } = stylePatch(look, c);
-    doc.edit('Shape style', () => {
+    doc.edit('Shape Style', () => {
       for (const s of shapes) {
         const text = s.text && { ...s.text, runs: s.text.runs.map((r) => ({ ...r, color: textColor })) };
         doc.updateShape(s.id, { ...patch, ...(text ? { text } : {}) });
@@ -13172,7 +13172,7 @@ async function shapePictureFill(): Promise<void> {
   if (!/^image\/(png|jpeg|gif)$/.test(p.mime)) { flash('A shape can be filled with a PNG, JPEG or GIF picture.'); return; }
   finishTyping();
   const picFill = { src: dataUrl(p.bytes, p.mime), px: imageSize(p.bytes, p.mime) ?? { w: 100, h: 100 } };
-  doc.edit('Picture fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill, filled: true }); });
+  doc.edit('Picture Fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill, filled: true }); });
   editor.changed();
 }
 
@@ -13180,7 +13180,7 @@ async function shapePictureFill(): Promise<void> {
 function shapeNoPictureFill(): void {
   const shapes = pickedGeo().filter((s) => s.picFill);
   if (!shapes.length) { flash('None of the selected shapes has a picture fill.'); return; }
-  doc.edit('Picture fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill: undefined }); });
+  doc.edit('Picture Fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill: undefined }); });
   editor.changed();
 }
 
@@ -13189,7 +13189,7 @@ function setPictureStyle(look: PictureLook | undefined): boolean {
   const pics = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'picture');
   if (!pics.length) { flash(WHY.picture); return false; }
   finishTyping();
-  doc.edit('Picture style', () => { for (const p of pics) doc.updateShape(p.id, { look: look && { ...look } }); });
+  doc.edit('Picture Style', () => { for (const p of pics) doc.updateShape(p.id, { look: look && { ...look } }); });
   // drawn again and marked unsaved, as every other change is (review F027)
   editor.changed();
   return true;
@@ -14815,7 +14815,7 @@ splitInsert.addEventListener('click', async () => {
     const pick = await askStereoGroups(doc, part, 'inserted').catch(() => 'renumber' as const);
     if (pick === 'cancel' || here.left()) return;
     const keep = pick === 'keep';
-    doc.edit('Insert structure', () => {
+    doc.edit('Insert Structure', () => {
       editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert structure', keep);
       editor.placeClear(placingPage());
     });
@@ -16868,7 +16868,7 @@ function stressTest(n: number): void {
   const t0 = performance.now();
   const L = doc.style.bondLength;
   const cols = Math.ceil(Math.sqrt(n));
-  doc.edit('Stress test', () => {
+  doc.edit('Stress Test', () => {
     for (let i = 0; i < n; i++) {
       const cx = (i % cols) * L * 9, cy = Math.floor(i / cols) * L * 7;
       const ring = placeRing(doc, freeRing({ x: cx, y: cy }, 6, L), { aromatic: true });
@@ -16933,7 +16933,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const all = [...frag].map((id) => doc.atoms.get(id)!);
   const box = { x1: Math.min(...all.map((a) => a.x)) - size * 0.5, y1: Math.min(...all.map((a) => a.y)) - size * 0.5, x2: Math.max(...all.map((a) => a.x)) + size * 0.5, y2: Math.max(...all.map((a) => a.y)) + size * 0.5 };
   const places = captionPlaces(p, q, pieces.map((x) => x.c), pieces.map((x) => x.w), size, box);
-  doc.edit('Mass fragmentation', () => {
+  doc.edit('Mass Fragmentation', () => {
     doc.addShape({ kind: 'line', dashed: true, x1: p.x, y1: p.y, x2: q.x, y2: q.y });
     pieces.forEach((x, i) => doc.addCaption({ x: places[i].x, y: places[i].y, runs: x.runs, justify: 'left' }));
   });
@@ -17608,7 +17608,7 @@ async function setRepeatGroup(): Promise<void> {
   });
   if (!got || here.left()) return;
   const text = got.text.trim();
-  doc.edit('Repeat brackets', () => {
+  doc.edit('Repeat Brackets', () => {
     for (const s of br) if (s.repeat && s.id !== closing.id) doc.updateShape(s.id, { repeat: undefined });
     doc.updateShape(closing.id, { repeat: text || undefined });
   });
@@ -17985,7 +17985,7 @@ function updateWarnings(): void {
     });
   }
   $('#w-unignore')?.addEventListener('click', () => {
-    doc.edit('Show ignored warnings', () => {
+    doc.edit('Show Ignored Warnings', () => {
       for (const id of checks.atoms.keys()) if (doc.atoms.get(id)?.ignoreWarnings) doc.updateAtom(id, { ignoreWarnings: false });
       for (const id of checks.bonds.keys()) if (doc.bonds.get(id)?.ignoreWarnings) doc.updateBond(id, { ignoreWarnings: false });
       for (const c of doc.captions.values()) if (c.ignoreWarnings) doc.updateCaption(c.id, { ignoreWarnings: undefined });
@@ -18197,7 +18197,7 @@ stylePanel.onEditMedia = (id) => void editMediaShape(id);
 stylePanel.pickShape = (anchor, pick) => shapeMenu.show(anchor, 'Click a shape: the one selected changes to it, keeping its size, colors and text.', pick);
 stylePanel.onEditEquation = (id) => void editEquationShape(id);
 stylePanel.onEquationColour = (ids, color) => {
-  doc.edit('Equation color', () => {
+  doc.edit('Equation Color', () => {
     for (const id of ids) {
       const s = doc.shapes.get(id);
       if (!s?.math) continue;
@@ -18221,7 +18221,7 @@ stylePanel.bracketPartner = { state: () => editor.bracketPartnerState(), toggle:
 function tieCaptions(ids: number[], to: Set<number> | null = null): void {
   const m = editor.measure();
   let n = 0;
-  doc.edit('Link text to structure', () => {
+  doc.edit('Link Text to Structure', () => {
     for (const id of ids) {
       const c = doc.captions.get(id);
       if (!c) continue;
@@ -18256,7 +18256,7 @@ function unlinkText(): boolean {
   const ids = new Set([...editor.sel.captions].filter((id) => doc.captions.get(id)?.attach));
   for (const c of doc.captions.values()) if (c.attach?.atoms.some((a) => editor.sel.atoms.has(a))) ids.add(c.id);
   if (!ids.size) return false;
-  doc.edit('Unlink text', () => { for (const id of ids) doc.updateCaption(id, { attach: undefined }); });
+  doc.edit('Unlink Text', () => { for (const id of ids) doc.updateCaption(id, { attach: undefined }); });
   editor.changed();
   return true;
 }
@@ -18411,7 +18411,7 @@ function bondFromMenu(name: string): boolean {
   const bonds = menuBonds();
   if (!bonds.length) return false;
   const [kind, a, b2] = name.split(':');
-  doc.edit('Bond type', () => {
+  doc.edit('Bond Type', () => {
     for (const b of bonds) {
       if (kind === 'bond-line2') doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] });
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });

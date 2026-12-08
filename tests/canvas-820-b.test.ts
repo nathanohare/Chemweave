@@ -13,10 +13,11 @@ import type { EnergyData } from '../src/design/energy';
 import { unzipSync, strFromU8 } from 'fflate';
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
-import { checkDrawing } from '../src/accessibility';
+import { checkDrawing, setStructureAlt } from '../src/accessibility';
 import { restack } from '../src/editor/stacking';
 import { commandDef } from '../src/commands/registry';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 
 beforeAll(() => {
@@ -151,5 +152,29 @@ describe('tooltips of commands that are chosen again to turn them off', () => {
     for (const f of ['src/ui/font-group.ts', 'src/ui/si-mode.ts']) expect(readFileSync(f, 'utf8')).not.toMatch(/title="[^"]*click again/i);
     expect(readFileSync('src/main.ts', 'utf8')).not.toMatch(/compareBtn\.title = '[^']*click again/i);
     expect(readFileSync('src/ui/energy-dialog.ts', 'utf8')).not.toMatch(/title="Click two states/);
+  });
+});
+
+describe('undo names', () => {
+  it('Alt Text on a structure is undone as "Alt Text" (Title Case, S70)', () => {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6).id; });
+    setStructureAlt(doc, id, 'Methane');
+    expect(doc.undoLabel).toBe('Alt Text');
+  });
+  it('written as one text in the code are all in Title Case', () => {
+    const SMALL = new Set(['a', 'an', 'the', 'to', 'of', 'in', 'on', 'for', 'and', 'or', 'as', 'by', 'from', 'with', 'at', 'into', 'onto']);
+    // (scratch drawings that are never undone: an R group or polymer expanded, a format favorite's sample)
+    const SCRATCH = new Set(['r', 'expand', 'look']);
+    const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => { const f = join(dir, n); return statSync(f).isDirectory() ? files(f) : f.endsWith('.ts') ? [f] : []; });
+    const bad: string[] = [];
+    for (const f of files('src')) {
+      for (const m of readFileSync(f, 'utf8').matchAll(/\.edit\('([^'\\]*)'\s*,/g)) {
+        if (SCRATCH.has(m[1])) continue;
+        if (m[1].split(' ').some((w, i) => /^[a-z]/.test(w) && !(i > 0 && SMALL.has(w)))) bad.push(`${f}: ${m[1]}`);
+      }
+    }
+    expect(bad).toEqual([]);
   });
 });

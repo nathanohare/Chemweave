@@ -297,7 +297,7 @@ export class SheetNotes {
     const R = this.view.sel.range;
     if (![...s.notes.keys()].some((k) => inRange(R, rowOf(k), colOf(k)))) { this.host.flash('There are no notes or comments in the selected cells.'); return; }
     this.close();
-    this.host.edit('Delete notes', (sh) => sh.clear(R, 'notes'));
+    this.host.edit('Delete Notes', (sh) => sh.clear(R, 'notes'));
   }
 
   /** Show/Hide Note: the active cell's note shown all the time, or only when pointed at. */
@@ -324,7 +324,7 @@ export class SheetNotes {
     const notes = s ? [...s.notes].filter(([, n]) => n.kind === 'note') : [];
     if (!notes.length) { this.host.flash('There are no notes on this sheet to convert.'); return; }
     this.close();
-    this.host.edit('Convert notes to comments', (sh) => {
+    this.host.edit('Convert Notes to Comments', (sh) => {
       for (const [k, n] of notes) sh.setNote(rowOf(k), colOf(k), { kind: 'comment', author: n.author, date: n.date || revisionDate(), text: n.text });
     });
     this.host.flash(`${notes.length} note${notes.length > 1 ? 's' : ''} became comment${notes.length > 1 ? 's' : ''}.`);

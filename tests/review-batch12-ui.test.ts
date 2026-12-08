@@ -247,7 +247,7 @@ describe('F1031: Manage Rules, moving a rule up', () => {
     rows[1].click();
     [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((x) => x.textContent === '▲')!.click();
     expect(s.condFormats.map((x) => x.id)).toEqual([a.id, c.id, b.id]);
-    expect(s.wb.undoLabel).toBe('Reorder rules');
+    expect(s.wb.undoLabel).toBe('Reorder Rules');
   });
 });
 
