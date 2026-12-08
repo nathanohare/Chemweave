@@ -51,9 +51,13 @@ export function isotopeTable(o: IsotopeTableOptions): { cells: TableCell[]; widt
   const bold: CellStyle = { bold: true };
   const head: CellStyle = { bold: true, borders: { bottom: { style: 'thin', color: '#000000' } } };
   const letters = (c: number) => colName(c0 + c);
-  const ionCell = `$${letters(1)}$${r0 + 2}`;
-  // (the table's own Compound cell, when the compound was typed into it)
-  const src = o.source || `$${letters(1)}$${r0 + 1}`;
+  // The table's own Ion cell, and its own Compound cell when the compound was typed into it, by
+  // relative references: a copy of the table reads its own cells, as a copied block of Excel
+  // formulas does (Microsoft Support, "Switch between relative, absolute, and mixed references"),
+  // so its compound or ion can be changed for another pattern. A compound in a cell outside the
+  // table (o.source, $B$2) stays absolute: a copy still follows that compound.
+  const ionCell = `${letters(1)}${r0 + 2}`;
+  const src = o.source || `${letters(1)}${r0 + 1}`;
 
   put(0, 0, 'Compound', bold);
   put(0, 1, o.compound, o.compoundStyle ?? { chem: true });
