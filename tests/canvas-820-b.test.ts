@@ -18,6 +18,7 @@ import { restack } from '../src/editor/stacking';
 import { commandDef } from '../src/commands/registry';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { itemBox } from '../src/preflight';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 
 beforeAll(() => {
@@ -176,5 +177,24 @@ describe('undo names', () => {
       }
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe('where Preflight says a piece of text or a picture is', () => {
+  const text = { kind: 'text' as const, text: 'Energy', x: 100, y: 200, size: 10, family: 'Arial', bold: false, italic: false, color: '#000000', widths: [40] };
+  it('is the box of turned text as turned (an axis title reading upwards), not as if it were level', () => {
+    const b = itemBox({ ...text, angle: 90 })!;
+    // reading upwards from (100, 200): 40 wide up the page, 8 above the baseline to the left and 2.5 below it to the right
+    expect(b.x1).toBeCloseTo(92);
+    expect(b.x2).toBeCloseTo(102.5);
+    expect(b.y1).toBeCloseTo(160);
+    expect(b.y2).toBeCloseTo(200);
+  });
+  it('is the box of a turned picture as turned', () => {
+    const b = itemBox({ kind: 'image', src: 'x.png', x: 0, y: 0, w: 40, h: 20, rot: 90 })!;
+    expect([b.x1, b.y1, b.x2, b.y2].map((v) => Math.round(v * 1000) / 1000)).toEqual([10, -10, 30, 30]);
+  });
+  it('is unchanged for level text', () => {
+    expect(itemBox(text)).toEqual({ x1: 100, y1: 192, x2: 140, y2: 202.5 });
   });
 });
