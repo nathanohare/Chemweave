@@ -1,0 +1,3 @@
+Fixed: Canvas: pressing Space or Tab right after deleting the bond under the pointer no longer causes an error.
+Fixed: Canvas: a bond just added with the Variable Attachment tool moves when you drag it right away.
+Fixed: Canvas: after Format ▸ Order, a highlight with effects (such as a glow) is painted only with its own structure, not again in front of or behind other objects.

@@ -1,0 +1,125 @@
+// @vitest-environment jsdom
+//
+// Canvas editor fixes (batch #818): a hotkey after the hovered bond was deleted, a new variable
+// attachment that a drag moves at once, and highlight effects painted only in their own layer
+// when objects are put in order.
+
+import { describe, it, expect, vi } from 'vitest';
+import { Doc } from '../src/model';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+
+window.requestAnimationFrame = () => 0;
+// (no canvas in the test page: text is measured as five points a character)
+const noop = () => undefined;
+const ctx: unknown = new Proxy({}, {
+  get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+    : k === 'getTransform' ? () => new DOMMatrix()
+    : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
+    : noop),
+  set: () => true,
+});
+(HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
+(globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
+
+function setup(doc = new Doc()) {
+  document.body.innerHTML = '';
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  const r = new Renderer(scene, overlay);
+  overlay.setPointerCapture = () => {};
+  const ed = new Editor(doc, r, host);
+  ed.setTool('select');
+  const drag = (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    const a = r.toScreen(from), b = r.toScreen(to);
+    overlay.dispatchEvent(new PointerEvent('pointermove', { clientX: a.x, clientY: a.y, bubbles: true }));
+    overlay.dispatchEvent(new PointerEvent('pointerdown', { clientX: a.x, clientY: a.y, button: 0, buttons: 1, bubbles: true }));
+    for (let i = 1; i <= 5; i++) {
+      const x = a.x + (b.x - a.x) * i / 5, y = a.y + (b.y - a.y) * i / 5;
+      overlay.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, buttons: 1, bubbles: true }));
+    }
+    overlay.dispatchEvent(new PointerEvent('pointerup', { clientX: b.x, clientY: b.y, button: 0, bubbles: true }));
+  };
+  return { doc, ed, r, drag };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const priv = (o: unknown): any => o;
+
+describe('canvas editor (batch #818)', () => {
+  it('takes Space and Tab after the hovered bond was deleted without an error', () => {
+    const doc = new Doc();
+    const { a, b, c, bond } = doc.edit('Build', () => {
+      const a = doc.addAtom(0, 0).id, b = doc.addAtom(14.4, 0).id, c = doc.addAtom(28.8, 0).id;
+      const bond = doc.addBond(a, b).id;
+      doc.addBond(b, c);
+      return { a, b, c, bond };
+    });
+    const { ed } = setup(doc);
+    // the keyboard highlight on an atom, the pointer over a bond; then both go
+    priv(ed).hover = { kind: 'bond', id: bond };
+    ed.setKeyHot({ kind: 'atom', id: a });
+    doc.edit('Delete', () => { doc.removeBond(bond); doc.removeAtom(a); });
+    expect(doc.bonds.has(bond)).toBe(false);
+    for (const key of [' ', 'Tab']) {
+      ed.setKeyHot({ kind: 'atom', id: a });
+      priv(ed).hover = { kind: 'bond', id: bond };
+      expect(() => priv(ed).onKey(new KeyboardEvent('keydown', { key, code: key === ' ' ? 'Space' : 'Tab' }))).not.toThrow();
+    }
+    expect(ed.hotspot()).toBeNull();
+    expect(doc.atoms.has(b) && doc.atoms.has(c)).toBe(true);
+  });
+
+  it('moves a new variable attachment with a drag straight after it is drawn', () => {
+    const doc = new Doc();
+    doc.edit('Build', () => {
+      const L = 14.4, ring: number[] = [];
+      for (let i = 0; i < 6; i++) ring.push(doc.addAtom(L * Math.cos(i * Math.PI / 3), L * Math.sin(i * Math.PI / 3)).id);
+      for (let i = 0; i < 6; i++) doc.addBond(ring[i], ring[(i + 1) % 6], i % 2 ? 1 : 2);
+    });
+    const { ed, drag } = setup(doc);
+    ed.setTool('bond-variable');
+    const before = new Set(doc.atoms.keys());
+    drag({ x: 60, y: 0 }, { x: 0, y: 0 });
+    const added = [...doc.atoms.keys()].filter((id) => !before.has(id));
+    expect(added.length).toBe(2);
+    const from = doc.atoms.get(added.find((id) => !doc.atoms.get(id)!.variable)!)!;
+    const start = { x: from.x, y: from.y };
+    ed.setTool('select');
+    // the new bond is picked: a drag on it takes it along
+    drag({ x: 40, y: 0 }, { x: 40, y: 20 });
+    const now = doc.atoms.get(from.id)!;
+    expect(now.y - start.y).toBeCloseTo(20, 3);
+  });
+
+  it('paints a highlight with effects only in its own structure layer when objects are put in order', () => {
+    const doc = new Doc();
+    const { s1, s2 } = doc.edit('Build', () => {
+      const pair = (x: number) => {
+        const p = doc.addAtom(x, 0), q = doc.addAtom(x + 14.4, 0);
+        const b = doc.addBond(p.id, q.id);
+        doc.updateBond(b.id, { highlight: '#ffcc00', hl: { glow: true } });
+        return [p.id, q.id];
+      };
+      const s1 = pair(0);
+      const c = doc.addCaption({ x: 40, y: 0, runs: [{ text: 'Text' }], justify: 'left' }).id;
+      const s2 = pair(80);
+      // back to front: one structure, the text, the other structure
+      doc.updateAtom(s1[0], { stack: 0 }); doc.updateAtom(s1[1], { stack: 0 });
+      doc.updateCaption(c, { stack: 1 });
+      doc.updateAtom(s2[0], { stack: 2 }); doc.updateAtom(s2[1], { stack: 2 });
+      return { s1, s2 };
+    });
+    const { r } = setup(doc);
+    const painted: number[][] = [];
+    const fx = vi.spyOn(priv(r), 'highlightFx').mockImplementation((...args: unknown[]) => {
+      painted.push((args[1] as { lit: { a1: number }[] }).lit.map((b) => b.a1));
+      return { fx: {} };
+    });
+    r.drawDocument(ctx as CanvasRenderingContext2D, doc);
+    fx.mockRestore();
+    // each layer paints the one highlight on its own structure
+    expect(painted).toEqual([[s1[0]], [s2[0]]]);
+  });
+});

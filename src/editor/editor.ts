@@ -1286,7 +1286,12 @@ export class Editor {
   hotspot(): Hit {
     const k = this.keyHot;
     if (k && (k.kind === 'atom' ? this.doc.atoms.has(k.id) : k.kind === 'bond' && this.doc.bonds.has(k.id))) return k;
-    return this.hover;
+    // (the hover is set by the last pointer move: what it names may since have been deleted)
+    const h = this.hover;
+    if (!h) return null;
+    const there = h.kind === 'atom' ? this.doc.atoms : h.kind === 'bond' ? this.doc.bonds : h.kind === 'caption' ? this.doc.captions
+      : h.kind === 'arrow' ? this.doc.arrows : this.doc.shapes;
+    return there.has(h.id) ? h : null;
   }
 
   /** Put the highlight on an atom or bond from the keyboard (it stays until the mouse points elsewhere). */
@@ -2962,7 +2967,8 @@ export class Editor {
     doc.addBond(from.id, pt.id, 1, 'solid', from.s && from.s !== 1 ? { s: from.s } : {});
     this.lastEdited = from.id;
     this.sel = emptySel();
-    this.sel.bonds.add(doc.adj.get(pt.id)![0]);
+    // (with its two ends, as a clicked bond is picked: a drag straight after moves it)
+    this.addToSel({ kind: 'bond', id: doc.adj.get(pt.id)![0] });
   }
 
   /**
