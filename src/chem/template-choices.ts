@@ -60,12 +60,13 @@ export function drawnSignature(t: Template, pl: Placement): string {
   const pts = templatePoints(t, pl);
   const tol = Math.max(1e-6, pl.scale * 0.05);
   const at = pts.map((p) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)}`);
-  const atoms = pts.map((p, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''}`).sort().join(' ');
+  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''}`).sort().join(' ');
   // (the bonds too: the same atoms joined another way, or a wedge turned round, are another drawing)
-  const bonds = t.bonds.map(([a, b, o, disp]) => {
+  const bonds = t.bonds.map(([a, b, , disp]) => {
     const flat = !disp || disp === 'solid' || disp === 'wavy' || disp === 'dash' || disp === 'hash' || disp === 'bold' || disp === 'hydrogen' || disp === 'ionic';
     const ends = flat ? [at[a], at[b]].sort() : [at[a], at[b]];
-    return `${ends.join('>')}:${o}:${disp ?? ''}`;
+    // (not the order: a Kekulé form moved round a ring is the same drawing)
+    return `${ends.join('>')}:${disp ?? ''}`;
   }).sort().join(' ');
   return `${atoms}|${bonds}`;
 }

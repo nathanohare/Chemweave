@@ -173,19 +173,22 @@ describe('Template choices', () => {
 });
 
 describe('Warnings two bonds from an edit', () => {
-  it("clears a carbonyl oxygen's warning when its carbon is bonded to the metal", () => {
-    // Fe(CO): C≡O alone is an oxygen with three bonds; once the carbon is on a metal it is a carbonyl ligand
-    // (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., ch. 13: M–C≡O is the normal ligand)
+  it("clears a carbonyl oxygen's warning when the atom beyond its carbon is made a metal", () => {
+    // O≡C–X: with X a carbon, the oxygen has three bonds; with X iron it is a carbonyl ligand, M–C≡O
+    // (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., ch. 13: the normal way CO binds a metal)
     const doc = new Doc();
-    let c = 0, o = 0, fe = 0;
+    let o = 0, x = 0;
     doc.edit('CO', () => {
-      c = doc.addAtom(0, 0).id; o = doc.addAtom(14, 0, 8).id; fe = doc.addAtom(-14, 0, 26).id;
-      doc.addBond(c, o, 3);
+      o = doc.addAtom(0, 0, 8).id;
+      const c = doc.addAtom(14, 0).id;
+      x = doc.addAtom(28, 0).id;
+      doc.addBond(o, c, 3);
+      doc.addBond(c, x, 1);
     });
     const checks = new StructureChecks(doc);
     checks.update();
     expect(checks.atoms.get(o)?.[0]).toContain('O has 3 bonds');
-    doc.edit('Bond to Fe', () => { doc.addBond(fe, c, 1); });
+    doc.edit('Make X iron', () => doc.updateAtom(x, { z: 26 }));
     checks.update();
     expect(checks.atoms.get(o)).toBeUndefined();
   });
