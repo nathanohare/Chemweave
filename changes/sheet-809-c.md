@@ -1,0 +1,1 @@
+Fixed: Canvas: when the chemistry engine has failed for good, commands that need it (Import Structures, Paste, the Analysis panel's commands and others) say why it failed and what to do, instead of that it is still loading.
