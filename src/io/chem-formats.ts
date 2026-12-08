@@ -28,7 +28,7 @@ import { sdTitle } from './sd-text';
 import { C4W_NS } from './cml';
 import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
-import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, SYMBOLS, v2000LineMass } from '../chem/elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { statedHLabel } from '../chem/hydrogen-count';
 import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
@@ -867,6 +867,8 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   const groupOf = new Map<number, string>();
   const hTotal = new Map<number, number>();
   const singletMark = new Set<number>();
+  // (the elements with an atom with no spinMultiplicity: the file gives it to them only where it means something)
+  const spinless = new Set<string>();
   let placeless = 0;
   const vals = new Map<number, number>();
   const addAtoms = (owner: Element) => {
@@ -910,6 +912,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         const hc = parseInt(r.hydrogenCount ?? '', 10);
         if (hc >= 0) hTotal.set(atoms.length, hc);
         if (!r.radical && r.spinMultiplicity?.trim() === '1') singletMark.add(atoms.length);
+        else if (!r.radical && !r.spinMultiplicity && sym !== 'H' && sym !== 'D' && sym !== 'T') spinless.add(sym);
         // Marvin's mrvValence: the atom's whole valence, as a molfile's (ChemAxon, Marvin Documents format)
         const mv = parseInt(r.mrvValence ?? '', 10);
         if (mv >= 0) vals.set(atoms.length, mv);
@@ -1036,9 +1039,27 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     atoms[i].hCount = Math.max(0, n - drawn);
   }
   // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2), or three with no hydrogen where its bonds are aromatic (an N-heterocyclic carbene)
+  // (or, in a file that gives spinMultiplicity to only some atoms of an element, any neutral C, Si,
+  // N or P it marks that uses no more than a singlet's valence, its bonds to metals left out: spinOneIsSinglet)
   for (const i of singletMark) {
     const a = atoms[i];
-    if (a && a.sym === 'C' && !a.charge && !a.rad && hTotal.has(i) && (Math.abs((sums.get(i) ?? 0) + (a.hCount ?? 0) - 2) < 1e-6 || (a.hCount === 0 && (final.get(i) ?? []).some((k) => bonds[k].order === 1.5) && Math.abs((sums.get(i) ?? 0) - 3) < 1e-6))) a.rad = 1;
+    // (an unmarked atom of the same element beside it: the file marks only what it means)
+    const some = !!a && spinless.has(a.sym);
+    if (!a || a.label || a.charge || a.rad || (!some && !hTotal.has(i))) continue;
+    const z = elementNumber(a.sym);
+    const sum = sums.get(i) ?? 0;
+    // (its double bonds to metals left out, a Fischer carbene's, of those bondSums counts: never a
+    // dative or partial one, which it doesn't, and never a single one, which a saturated carbon on
+    // two tin atoms has; outside review of #1078)
+    const own = sum - (final.get(i) ?? []).reduce((t, k) => { const b = bonds[k]; const o = atoms[b.a === i ? b.b : b.a]; return t + (o && !b.hbond && !b.dative && b.order >= 2 && isMetal(elementNumber(o.sym) ?? 0) ? b.order : 0); }, 0);
+    const used = sum + (a.hCount ?? 0);
+    const stated = hTotal.has(i);
+    // (with no hydrogens stated, an aromatic carbon is an N-heterocyclic carbene's only between two
+    // N, O or S atoms, so a marked benzene CH is not one; review of the #1078 fixes)
+    const heteroBetween = (final.get(i) ?? []).filter((k) => { const b = bonds[k]; return b.order === 1.5 && ['N', 'O', 'S'].includes(atoms[b.a === i ? b.b : b.a]?.sym ?? ''); }).length >= 2;
+    if (spinOneIsSinglet(z, used, some ? own + (a.hCount ?? 0) : used, some, stated)
+      // (an N-heterocyclic carbene's aromatic carbon, with no hydrogen stated or none left over)
+      || (a.sym === 'C' && (stated ? a.hCount === 0 : some && heteroBetween) && (final.get(i) ?? []).some((k) => bonds[k].order === 1.5) && Math.abs(sum - 3) < 1e-6)) a.rad = 1;
   }
   hFromValence(atoms, bonds, new Map([...vals].filter(([i]) => !hTotal.has(i))));
   const mol: FMol = { atoms, bonds, ...(m.getAttribute('title') ? { name: m.getAttribute('title')! } : {}), ...(placeless ? { leftOut: placeless } : {}) };
@@ -1805,6 +1826,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   /** Keep AND and OR group numbers the drawing already has (the person chose to: askStereoGroups). */ keepGroups?: boolean;
   /** The drawing's AND and OR numbers, read once by a caller adding many molfiles (usedStereoGroups) and kept up to date here. */ usedGroups?: UsedStereoGroups;
   /** Counts the molfile's atom lists and query bonds into this, for the caller's note (queryNotes), from this one reading. */ query?: QueryCounts;
+  /** One numbering shared by several species pasted together (a reaction CXSMILES group spanning species). */ groups?: (type: 'and' | 'or', group: number) => number;
 } = {}): number[] {
   const read = readMolfile(molblock);
   if (!read) throw new Error('This molfile could not be read.');
@@ -1821,8 +1843,8 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   // pasted species (a reaction's, numbered from 1 each) is a group of its own, not joined to one there
   // (only a molfile with such a group looks at the drawing's numbers; one adding many is given them, read once)
   const grouped = !opts.keepGroups && m.atoms.some((a) => a.enh && a.enh.type !== 'abs');
-  const groups = !grouped ? (_t: 'and' | 'or', g: number) => g
-    : opts.usedGroups ? enhancedGroupsFrom(opts.usedGroups, m.atoms.map((a) => a.enh)) : enhancedGroupsFor(doc, m.atoms.map((a) => a.enh));
+  const groups = opts.groups ?? (!grouped ? (_t: 'and' | 'or', g: number) => g
+    : opts.usedGroups ? enhancedGroupsFrom(opts.usedGroups, m.atoms.map((a) => a.enh)) : enhancedGroupsFor(doc, m.atoms.map((a) => a.enh)));
   const sums = bondSums(m.bonds);
   for (const [i, a] of m.atoms.entries()) {
     if (centres.has(i)) { ids.push(doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, 0, { multi: [] }).id); continue; }
