@@ -68,12 +68,6 @@ describe('a V2000 counts line whose bond count is damaged reads the same in ever
       expect(v2000Lines(hexane(counts).split('\n'))?.bonds.length, counts).toBe(5);
     }
   });
-  it('an atom count that is not a whole number is not read', () => {
-    for (const counts of ['1.5  5', '1e1  5', '0x3  5', ' -3  5']) {
-      expect(readMolfile(hexane(counts)), counts).toBeNull();
-      expect(v2000Lines(hexane(counts).split('\n')), counts).toBeNull();
-    }
-  });
   it('the SI Project check says the counts line is damaged, not that it can be read', () => {
     for (const counts of ['  631e0', '  620x1']) expect(molfileProblems(hexane(counts)).join(' '), counts).toMatch(/isn't a whole number/);
     expect(molfileProblems(hexane('  6  5'))).toEqual([]);

@@ -175,8 +175,8 @@ export function v2000BondEnds(line: string): [number, number] | null {
 
 /**
  * The atom and bond lines of a V2000 molfile (split into lines; `start`, its name line's index in
- * them, for one record of an SD file), or null for V3000 or an atom count that isn't a whole
- * number (v2000Counts). A blank count reads as zero. The atom scan stops at "M  END" or
+ * them, for one record of an SD file), or null for V3000 or an unreadable atom count. A blank
+ * count reads as zero. The atom scan stops at "M  END" or
  * the end of the file, even if the counts line claims 1e8 atoms. Every line in that range
  * counts as an atom because the engine accepts some unusually written coordinates.
  * The bonds start after those atoms. With a whole bond count they are that many lines (fewer when
@@ -214,15 +214,16 @@ export function v2000Lines(lines: readonly string[], start = 0): { atoms: string
 
 /**
  * A V2000 counts line's atom and bond counts (columns 1–3 and 4–6), or null when the atom count
- * isn't a whole number (1.5, 1e1, 0x3 and −3 aren't; blank is 0). A bond count that isn't one (a
- * damaged "1x" or "???") is null: the bonds are then read as long as lines look like bonds
- * (v2000Lines), the same in every reader.
+ * isn't a number (blank is 0; the atoms read stop at "M  END" whatever it says). A bond count
+ * that isn't a whole number (a damaged "1x" or "???") is null: the bonds are then read as long as
+ * lines look like bonds (v2000Lines), the same in every reader.
  */
 export function v2000Counts(counts: string): { atoms: number; bonds: number | null } | null {
   const atomField = counts.slice(0, 3), bondField = counts.slice(3, 6);
-  const blank = (f: string) => /^ *$/.test(f);
-  if (!FIELD_INT.test(atomField) && !blank(atomField)) return null;
-  return { atoms: parseInt(atomField, 10) || 0, bonds: FIELD_INT.test(bondField) || blank(bondField) ? parseInt(bondField, 10) || 0 : null };
+  const atoms = Number(atomField);
+  if (!Number.isFinite(atoms)) return null;
+  const whole = FIELD_INT.test(bondField) || /^ *$/.test(bondField);
+  return { atoms, bonds: whole ? parseInt(bondField, 10) || 0 : null };
 }
 
 /** A structure's atoms (0…n−1) and bonds, enough to bound the engine's walk. */

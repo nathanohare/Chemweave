@@ -225,9 +225,9 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   if (/V3000/.test(counts)) return v3000At(lines, start + 4, lines[start]?.trim(), keepSup, ours);
   // (counts read as every reader reads them, v2000Counts: a bond count that isn't a whole number
   // reads the bond lines there are, as the engine's guard does)
+  const na = parseInt(counts.slice(0, 3), 10);
   const c = v2000Counts(counts);
-  if (!c) return null;
-  const na = c.atoms;
+  if (!c || !Number.isFinite(na) || na < 0) return null;
   const nb = c.bonds ?? v2000Lines(lines, start)?.bonds.length ?? 0;
   const atoms: FAtom[] = [];
   const vals = new Map<number, number>();
