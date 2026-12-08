@@ -123,6 +123,50 @@ describe('what was changed in Excel wins over the saved copy (coordinators #562)
   });
 });
 
+// (batch #809: only the title's words were compared, so its looks, its size and the axes' titles
+// changed in Excel went back to ours on opening)
+describe('a chart\'s title looks and axis titles changed in Excel', () => {
+  const chartBook = () => {
+    const wb = squares();
+    wb.edit('c', () => {
+      const c = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 4, c2: 1 }, 'scatter');
+      c.title = 'Squares';
+      c.x = { ...c.x, title: 'Side' };
+      c.y = { ...c.y, title: 'Area' };
+      wb.sheet.setCharts([c]);
+    });
+    return wb;
+  };
+  it('left alone, come back as ours', async () => {
+    const c = (await reopen(await saved(chartBook()))).book.sheets[0].charts[0];
+    expect(c.title).toBe('Squares');
+    expect(c.titleRuns).toBeUndefined();
+    expect(c.titleSize).toBeUndefined();
+    expect(c.x.title).toBe('Side');
+    expect(c.y.title).toBe('Area');
+  });
+  it('the title made bold and larger, and an axis title retyped, are taken from Excel', async () => {
+    const f = await saved(chartBook());
+    const chart = 'xl/charts/chart1.xml';
+    // (Excel: the title bold at 20 pt, the value axis's title retyped)
+    edit(f, chart, (t) => t.replace(/<a:rPr lang="en-US" sz="\d+" b="0"\/><a:t>Squares<\/a:t>/, '<a:rPr lang="en-US" sz="2000" b="1"/><a:t>Squares</a:t>').replace('<a:t>Area</a:t>', '<a:t>Area (cm²)</a:t>'));
+    const c = (await reopen(f)).book.sheets[0].charts[0];
+    expect(c.title).toBe('Squares');
+    expect(c.titleRuns?.[0]).toMatchObject({ text: 'Squares', bold: true });
+    // (20 pt is 26.67 of the chart's units, 0.75 pt each)
+    expect(c.titleSize).toBeCloseTo(20 / 0.75, 1);
+    expect(c.y.title).toBe('Area (cm²)');
+    expect(c.x.title).toBe('Side');
+  });
+  it('an axis title deleted in Excel stays deleted', async () => {
+    const f = await saved(chartBook());
+    edit(f, 'xl/charts/chart1.xml', (t) => t.replace(/<c:title><c:tx><c:rich>(?:(?!<\/c:title>)[^])*?<a:t>Side<\/a:t>[^]*?<\/c:title>/, ''));
+    const c = (await reopen(f)).book.sheets[0].charts[0];
+    expect(c.x.title).toBeUndefined();
+    expect(c.y.title).toBe('Area');
+  });
+});
+
 describe('rules whose formulas use chemistry (coordinators #562)', () => {
   it('stay out of Excel\'s copy, where Excel would turn every entry away, and come back on opening', async () => {
     const wb = squares();

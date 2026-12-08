@@ -7,3 +7,4 @@ Fixed: Spreadsheet and Chart Pane: text pasted from another program is split int
 Fixed: Chart Pane: a change goes onto the page a moment later even while a cell is being typed in, and an Undo made on the page meanwhile is taken in rather than undone again by the pane.
 Fixed: Spreadsheet: a substructure filter saved to Excel shows there as a filter on its column, so clearing it in Excel clears it here too, even when it hid no rows, and rows shown again by hand in Excel no longer count as the filter being cleared.
 Fixed: Spreadsheet: a data bar set to Solid Fill in Excel opens as a solid bar instead of a gradient one.
+Fixed: Spreadsheet: a chart's title made bold, italic or another size in Excel, and its axis titles changed or deleted there, are kept when the file opens here again.

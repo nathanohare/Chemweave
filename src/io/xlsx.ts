@@ -44,7 +44,7 @@ import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, type ErrorBars } from '../sheet/chart';
+import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { Dashboard, seenTileId } from '../sheet/dashboard';
 import { condFormatsXml, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
@@ -352,20 +352,45 @@ function errorsKey(e: ErrorBars | undefined): string {
   return JSON.stringify([e.kind, e.kind === 'cells' ? null : +(e.value ?? (e.kind === 'percent' ? 5 : 1)).toPrecision(12), e.kind === 'cells' ? norm(e.plus) : '', minus, e.dir ?? '']);
 }
 
+/** The kinds of chart whose axes and their titles Excel is given as they are (xlsx-chart.ts axisXml). */
+const AXIS_TITLE_KINDS = new Set<Chart['kind']>(['scatter', 'line', 'column', 'bar', 'area', 'bubble', 'combo']);
+
 /**
- * Our own copy of a chart with what was changed in Excel taken from Excel's: its title, and each
- * series' error bars (our copy can say more, so it is kept where Excel's says the same).
+ * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
+ * its looks and its size), its axes' titles, and each series' error bars (our copy can say more, so
+ * it is kept where Excel's says the same).
  */
 function withExcelEdits(mine: Chart, excel: Chart): Chart {
   const out: Chart = { ...mine };
-  const text = (c: Chart) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
+  const text = (c: { title?: string; titleRuns?: TitleRun[] }) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
+  // (the looks Excel's file can say and is given, xlsx-chart.ts titleParas: bold, italic, underline
+  // and paragraphs; with none of those, Excel's copy is read back as plain words)
+  const looks = (c: { title?: string; titleRuns?: TitleRun[] }) => {
+    const runs = titleRunsOf(c.title, c.titleRuns);
+    return runs?.some((r) => r.bold || r.italic || r.underline || r.text === '\n') ? JSON.stringify(runs.map((r) => [r.text, !!r.bold, !!r.italic, !!r.underline, !!r.sub, !!r.sup])) : '';
+  };
+  // (the title's text size as written: its own, else 1.4 times the chart's)
+  const size = (c: Chart) => c.titleSize ?? (c.fontSize ?? 12) * 1.4;
   // (the title as Excel was given it, xlsx-chart.ts: its text, else Excel's automatic one, else none;
   // and as Excel's file says it now)
   const title = (c: Chart) => (text(c) ? `text:${text(c)}` : c.autoTitle ? 'auto' : 'none');
-  if (title(mine) !== title(excel)) {
+  if (title(mine) !== title(excel) || (text(mine) && (looks(mine) !== looks(excel) || Math.abs(size(mine) - size(excel)) > 0.5))) {
     if (excel.title !== undefined) out.title = excel.title; else delete out.title;
     if (excel.titleRuns) out.titleRuns = excel.titleRuns; else delete out.titleRuns;
     if (excel.autoTitle) out.autoTitle = excel.autoTitle; else delete out.autoTitle;
+    if (excel.titleSize !== undefined) out.titleSize = excel.titleSize; else delete out.titleSize;
+  }
+  // axis titles: their words and looks as Excel's file has them now (the second value axis only
+  // where Excel was given one)
+  if (AXIS_TITLE_KINDS.has(mine.kind)) {
+    const axisKey = (a: ChartAxis | undefined) => JSON.stringify([text(a ?? {}), looks(a ?? {})]);
+    for (const k of ['x', 'y', 'y2'] as const) {
+      const theirs = excel[k];
+      if (k === 'y2' && !theirs) continue;
+      if (axisKey(mine[k]) === axisKey(theirs)) continue;
+      const { title: _t, titleRuns: _r, ...rest } = mine[k] ?? {};
+      out[k] = { ...rest, ...(theirs?.title !== undefined ? { title: theirs.title } : {}), ...(theirs?.titleRuns ? { titleRuns: theirs.titleRuns } : {}) };
+    }
   }
   // (error bars go to Excel only on the charts and series it draws them for, errBarsXml: the
   // others keep ours)
