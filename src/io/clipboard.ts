@@ -38,6 +38,7 @@ import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
+import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 export { extractDrawing };
 import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
@@ -541,7 +542,7 @@ export async function embeddedPicture(doc: Doc, cdxml: string): Promise<Uint8Arr
 }
 
 /** Whether anything in a drawing is hidden from its picture (Selection Pane, Layers panel). */
-const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some((s) => s.hidden) || [...doc.captions.values()].some((c) => c.hidden);
+const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some(isHidden) || [...doc.captions.values()].some(isHidden) || [...doc.atoms.values()].some(isHidden) || [...doc.arrows.values()].some(isHidden);
 
 /**
  * A drawing edited for Word, as the two things sent back to it: its CDXML (`cdxml`, as saved, the whole drawing: it is the

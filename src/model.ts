@@ -68,6 +68,11 @@ export interface OleMark {
   hidden?: boolean;
   /** Its name in PowerPoint's Selection Pane, where it was given one (not one PowerPoint made up, "Object 3"). */
   name?: string;
+  /**
+   * Made a plain structure (Convert ChemDraw Objects to Pictures, or one saved as a ChemDraw object only by
+   * the setting): saved as structures are, not kept as a ChemDraw object; marked only to keep its name and Hide.
+   */
+  plain?: boolean;
 }
 
 /** A label that is one element with or without its hydrogens (N, NH2, H2N, OH); the match is the element. */
