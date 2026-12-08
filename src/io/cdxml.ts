@@ -791,7 +791,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (measureTurned) {
       const lines = [0];
       for (const r of runs) r.text.split('\n').forEach((part, i) => { if (i) lines.push(0); lines[lines.length - 1] += arialWidth(part, r.size ?? st.captionSize, !!r.bold); });
-      const w = Math.max(...lines);
+      const w = maxOf(lines);
       if (w > 0) { width = w; x = justify === 'center' ? px - w / 2 : justify === 'right' ? px - w : px; }
     }
     const lh = t.getAttribute('LineHeight') ?? t.getAttribute('CaptionLineHeight');
