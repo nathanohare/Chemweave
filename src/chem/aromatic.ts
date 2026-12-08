@@ -166,7 +166,9 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   // (the atom gives the ring a lone pair: an N⁺R₂ or an SO₂ has none to give)
   const donor = a.z === 7 || a.z === 15 || AROMATIC_CHALCOGENS.has(a.z);
   if (n === 5) return a.charge < 0 || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
-  return a.charge > 0;
+  // (a carbocation, tropylium: its empty p orbital makes six π electrons; a quaternary N⁺ has no
+  // p orbital free, so its ring has no closed π system; Hückel's 4n + 2 rule, IUPAC Gold Book)
+  return a.z === 6 && a.charge === 1 && doc.valenceSum(free[0]) <= 3;
 }
 
 /** Rings that use these bonds (every ring in the drawing when `bonds` is empty), up to `maxSize` atoms. */

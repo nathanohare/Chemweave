@@ -9,6 +9,7 @@ import { Doc } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
 import { mirrorRule, possibleStereocentres } from '../src/chem/stereo';
 import { GROUP_TAG, readCdxml } from '../src/io/cdxml';
+import { circleRings } from '../src/chem/aromatic';
 import { addNicknames, labelSpec, layoutLabel, removeNickname, styleLabel } from '../src/chem/labels';
 
 describe('electron counting', () => {
@@ -129,5 +130,26 @@ describe('labels', () => {
     // defined as isopropoxy itself (OC(C)C), the dash may be added
     addNicknames({ iPrO: 'OC(C)C' });
     try { expect(styleLabel('iPrO', undefined, 'dash').label).toBe('i-PrO'); } finally { removeNickname('iPrO'); }
+  });
+});
+
+describe('Circle Aromatic Rings', () => {
+  // Hückel's rule (IUPAC Gold Book, "Hückel (4n + 2) rule"): a planar ring of p orbitals with 4n + 2
+  // π electrons is aromatic. Tropylium (C₇H₇⁺) has six over seven p orbitals; in a 1,1-dimethyl-
+  // azepinium the N⁺ has four σ bonds and no p orbital, so the ring has no closed π system.
+  const sevenRing = (z: number, extra: number) => {
+    const doc = new Doc();
+    doc.edit('r', () => {
+      const r = Array.from({ length: 7 }, (_, k) => doc.addAtom(20 * Math.cos((2 * Math.PI * k) / 7), 20 * Math.sin((2 * Math.PI * k) / 7), k === 0 ? z : 6, k === 0 ? { charge: 1 } : {}).id);
+      r.forEach((id, k) => doc.addBond(id, r[(k + 1) % 7], k >= 1 && k <= 6 && k % 2 === 1 ? 2 : 1));
+      for (let e = 0; e < extra; e++) doc.addBond(r[0], doc.addAtom(40, e * 15 - 7).id, 1);
+    });
+    return doc;
+  };
+  it('circles tropylium but not a ring held by a quaternary N+', () => {
+    const tropylium = sevenRing(6, 0);
+    expect(tropylium.edit('c', () => circleRings(tropylium, []))).toBe(1);
+    const azepinium = sevenRing(7, 2);
+    expect(azepinium.edit('c', () => circleRings(azepinium, []))).toBe(0);
   });
 });
