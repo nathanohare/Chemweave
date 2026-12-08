@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { labelGraph } from '../src/chem/labels';
 // Coordinators batch #799 (structure chemistry, 2 of 5). Drawings are built here in code, with
 // textbook structures (chlorobenzene and bromobenzene as the element list [Cl, Br] on benzene).
 // Molfile alias lines follow BIOVIA CTfile Formats (2020): "A  nnn" and the alias text on the next line.
@@ -92,5 +93,37 @@ describe('a lone generic Ar in a molfile (#674)', () => {
     const ex = toMolfile(d, new Set(d.atoms.keys()));
     expect(ex.molblock).not.toMatch(/ Ar  /);
     expect(ex.generic.length).toBe(1);
+  });
+});
+
+// Label reading (from #683). Atomic numbers: C 6, N 7, O 8, Si 14, P 15, S 16, Rh 45.
+describe('#799 labels read as chemists write them', () => {
+  const zs = (l: string) => labelGraph(l)!.atoms.map((a) => a.z);
+  it('keeps names that only look like formulas whole (SEM, COD), not as S, E, M letters', () => {
+    expect(zs('OSEM')).toContain(14);
+    expect(zs('Rh(COD)Cl').filter((z) => z === 6).length).toBe(8);
+  });
+  it('reads the N of NiPr2 and the P of PtBu2 inside a label, never nickel or platinum', () => {
+    expect(zs('CH2NiPr2')).toEqual([6, 7, 6, 6, 6, 6, 6, 6]);
+    expect(zs('CH2PtBu2').slice(0, 2)).toEqual([6, 15]);
+  });
+  it('reads MeSO2 and MeSO2NH on the left as a sulfonyl, S(=O)2, not an O–O chain', () => {
+    const g = labelGraph('MeSO2')!;
+    expect(g.atoms[0].z).toBe(16);
+    expect(g.bonds.filter((b) => b.order === 2).length).toBe(2);
+    expect(g.bonds.some((b) => g.atoms[b.a].z === 8 && g.atoms[b.b].z === 8)).toBe(false);
+    const h = labelGraph('MeSO2NH')!;
+    expect(h.atoms[0].z).toBe(7);
+    expect(h.bonds.some((b) => h.atoms[b.a].z === 8 && h.atoms[b.b].z === 8)).toBe(false);
+  });
+  it('joins HSCH2 and H2PCH2 by their C, as HOCH2 is', () => {
+    expect(zs('HSCH2')).toEqual([6, 16]);
+    expect(zs('H2PCH2')).toEqual([6, 15]);
+    expect(zs('HOCH2')[0]).toBe(6);
+  });
+  it('still reads HCO as a formyl joined by its C, and MeCO2 and MeSO3 by their O', () => {
+    expect(zs('HCO')[0]).toBe(6);
+    expect(zs('MeCO2')[0]).toBe(8);
+    expect(zs('MeSO3')[0]).toBe(8);
   });
 });

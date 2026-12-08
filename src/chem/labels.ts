@@ -127,8 +127,19 @@ const WHOLE_ONLY = new Set<string>();
 // reversed the ChemDraw way (MeO2C, O2N, F3C); true abbreviations stay whole. Phosphines
 // (PPh3, PCy3, PtBu3) are P and their groups, so they read Ph₃P and Cy₃P on the right, as in ChemDraw.
 const PHOSPHINE = /^P(?:Ph|Cy|Me|Et|t-?Bu|n-?Bu|i-?Pr)\d$/;
+// (an entry is formula-like when it is only elements and counts, with the groups a formula writes
+// by name: CO2Me, NO2, SO2Ph, OTs. Ones that only look like that are names and stay whole: SEM,
+// COD, BPin, SIMes, and SIPr, BCP and NCN, which spell elements too; D and T are not elements here)
+const NAMED_GROUPS = /Me|Et|t?Bu|Bn|Ph|Ac|Piv|Tf|Ts|Bz|Cy|Xyl|Ar|Oct|R/g;
+const NAMES_NOT_FORMULAS = new Set(['SIPr', 'BCP', 'NCN']);
+const formulaLike = (k: string): boolean => {
+  if (NAMES_NOT_FORMULAS.has(k)) return false;
+  const rest = k.replace(NAMED_GROUPS, '');
+  const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
+  return parts.join('') === rest && parts.every((x) => { const el = x.replace(/\d+$/, ''); return el !== 'D' && el !== 'T' && elementNumber(el) !== undefined; });
+};
 const nickNames = () => Object.keys(NICKNAMES)
-  .filter((k) => !/^[CNOSB][A-Z0-9]/.test(k) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
+  .filter((k) => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
   .sort((a, b) => b.length - a.length);
 let NICK_NAMES = nickNames();
 
@@ -252,10 +263,12 @@ export function tokenize(label: string): Token[] {
     } else if (/[A-Z]/.test(label[i])) {
       const two = label.slice(i, i + 2);
       // (the P of a phosphine such as PtBu3 or PnBu3, not platinum or nobelium, with a charge after it too: PtBu3+)
-      const phosphineP = i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''));
+      // (and inside a label, CH2PtBu2: a P with tert- or n-butyl groups, never platinum)
+      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (i > 0 && /^Pt-?Bu/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (also after an alkali metal: LiNiPr2, lithium diisopropylamide)
-      const aminoN = /^N(?:iPr|iBu)/.test(rest) && (i === 0 || /^(?:Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
+      // (and inside a label, CH2NiPr2: never nickel with praseodymium)
+      const aminoN = /^N(?:iPr|iBu)/.test(rest);
       if (two.length === 2 && /[a-z]/.test(two[1]) && elementNumber(two) !== undefined && !phosphineP && !aminoN) {
         tok = { kind: 'el', text: two, count: 1, charge: '' };
         i += 2;
@@ -1769,8 +1782,19 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     }
     return hs.length ? null : units;
   };
-  const units = mirror() ?? byHand();
-  if (!units || units.length < 2) return null;
+  const found = mirror() ?? byHand();
+  if (!found || found.length < 2) return null;
+  // (an S or Se written with O2 after it is a sulfonyl's S and its oxo groups (MeSO2, MeSO2NH):
+  // read backwards they stay together, SO2Me, not an O–O–S chain. Not a C (MeCO2 is an acetate's
+  // O), and not SO3 (MeSO3 is a mesylate's O))
+  const units: Item[][] = [];
+  for (const u of found) {
+    const prev = units[units.length - 1], o = u[0], at = prev?.[0];
+    if (prev && u.length === 1 && at && 'tok' in at && at.tok.kind === 'el' && (at.tok.text === 'S' || at.tok.text === 'Se') && at.tok.count <= 1 && !at.tok.charge
+      && 'tok' in o && o.tok.kind === 'el' && o.tok.text === 'O' && o.tok.count === 2 && !o.tok.charge) { prev.push(o); continue; }
+    units.push([...u]);
+  }
+  if (units.length < 2) return null;
   const first = units[0][0];
   const el = (u: Item[] | undefined, sym: string, count = 1) => !!u && u.length === 1 && 'tok' in u[0] && u[0].tok.kind === 'el' && u[0].tok.text === sym && u[0].tok.count <= count && !u[0].tok.charge;
   const hal = ['Cl', 'Br', 'I'].find((x) => el(units[0], x));
@@ -1822,6 +1846,13 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
   const text = rev.map(itemText).join('');
   if (NICKNAMES[text] || terminal(first)) return rev;
   if (isH(items[0])) {
+    // (HSCH2, H2PCH2: an S, Se or P with its hydrogens written first, then a C with its own: the
+    // C joins, as HOCH2 and H2NCH2 do, though S and P have room for the bond forwards. Not HCO, a
+    // formyl, whose C comes first)
+    const last = units[units.length - 1];
+    const lastAt = last[0];
+    if ('tok' in first && first.tok.kind === 'el' && ['S', 'Se', 'P', 'As'].includes(first.tok.text) && !first.tok.charge
+      && last.length > 1 && 'tok' in lastAt && lastAt.tok.kind === 'el' && (lastAt.tok.text === 'C' || lastAt.tok.text === 'Si') && lastAt.tok.count <= 1) return rev;
     const fwd = new LabelBuilder(ext);
     fwd.seq(items);
     if (fwd.finish() && fwd.overValent().some((o) => o.atom === 0)) return rev;
