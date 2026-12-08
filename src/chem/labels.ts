@@ -1994,6 +1994,39 @@ export function labelGraph(label: string, ext = 1): MiniGraph | null {
   return buildLabel(label, ext).g;
 }
 
+/**
+ * Which atom of the label's graph (labelGraph(label, ext)) character `at` of the label stands for:
+ * the C of the second CH2 in CH2CH2 for a bond that meets that character (ChemDraw's BeginAttach and
+ * EndAttach). A hydrogen's character is its atom's (the one before it, or after it for a leading H).
+ * Only for a label read as written, one element token for each atom (CH2CH2, CH=CHCH3, OCH2O);
+ * null for anything else (abbreviations, bracketed groups, a label read backwards), where the
+ * caller keeps the label's first atom.
+ */
+export function labelAtomAt(label: string, ext: number, at: number): number | null {
+  if (NICKNAMES[label] || isGenericLabel(label)) return null;
+  const toks = tokenize(label);
+  if (toks.some((t) => t.kind !== 'el' && !(t.kind === 'other' && t.text in BOND_SIGNS))) return null;
+  const heavy: { tok: Token; h: number }[] = [];
+  for (const t of toks) {
+    if (t.kind !== 'el') continue;
+    if (t.text === 'H') { if (heavy.length) heavy[heavy.length - 1].h += t.count; continue; }
+    if (t.count !== 1) return null;
+    heavy.push({ tok: t, h: 0 });
+  }
+  const g = labelGraph(label, ext);
+  if (!g || g.atoms.length !== heavy.length || heavy.length < 2) return null;
+  // (read as written: each atom the element and hydrogens of its token, in order)
+  if (g.atoms.some((a, k) => a.z !== elementNumber(heavy[k].tok.text) || (a.hCount ?? 0) !== heavy[k].h)) return null;
+  let hit = -1;
+  for (let k = 0; k < toks.length; k++) if ((toks[k].at ?? 0) <= at) hit = k;
+  if (hit < 0) return null;
+  const t = toks[hit];
+  if (t.kind !== 'el') return null;
+  if (t.text !== 'H') return heavy.findIndex((x) => x.tok === t);
+  const before = heavy.filter((x) => (x.tok.at ?? 0) < (t.at ?? 0)).length;
+  return before ? before - 1 : 0;
+}
+
 const groupGraphs = new Map<string, MiniGraph>();
 
 /**
