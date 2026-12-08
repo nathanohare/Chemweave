@@ -6,3 +6,4 @@ Fixed: Document: emptying an embedded text file in its editor and saving it now 
 Fixed: Canvas: a freeform still being drawn when you switch to another tab or slide now ends in its own drawing instead of landing in the other one.
 Fixed: Touch Mode: a drag followed by a tap, or taps on two different things, no longer count as a double-tap.
 Fixed: Touch Mode: a tap made right after a long press is no longer ignored.
+Fixed: Canvas: in the 3-D Rotation window, Shift+arrow keys now step on from the angle the slider shows after typing an angle past 180°, instead of jumping to the end.

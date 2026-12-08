@@ -9,6 +9,7 @@ import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { qmBonds } from '../src/chem/qm-bonds';
+import { openTurn3d } from '../src/ui/turn3d-dialog';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -154,5 +155,26 @@ describe('energy diagram geometries (batch #818)', () => {
     expect(qmBonds(h2).map((b) => [b.i, b.j, b.order, b.partial])).toEqual([[0, 1, 1, false]]);
     // two hydrogens 1.5 Å apart are not bonded
     expect(qmBonds([h2[0], { ...h2[1], x: 1.5 }])).toEqual([]);
+  });
+});
+
+describe('3-D Rotation window (batch #818)', () => {
+  it('steps Shift+arrow on from the angle the slider shows after a typed angle past 180°', async () => {
+    (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    const host = {
+      prepare: async () => ({ notes: [], set: () => 0, keep: () => {}, cancel: () => {} }),
+      side: () => 'right' as const,
+    };
+    void openTurn3d(host, 'flat');
+    await new Promise((r) => setTimeout(r, 0));
+    const box = document.querySelector<HTMLInputElement>('#turn3d-x')!;
+    const slider = box.previousElementSibling as HTMLInputElement;
+    box.value = '450';
+    box.dispatchEvent(new Event('input'));
+    expect(slider.value).toBe('90');
+    slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, cancelable: true }));
+    expect(slider.value).toBe('105');
+    expect(box.value).toBe('105');
+    document.querySelector('dialog')?.remove();
   });
 });
