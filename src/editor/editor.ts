@@ -92,7 +92,7 @@ import { frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsIns
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
-import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arrowEllipseFrame, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
@@ -2852,7 +2852,7 @@ export class Editor {
       const a = doc.atoms.get(id);
       if (!a?.label) continue;
       const deg = doc.degree(id);
-      if (ligandTemplateFor(doc, a) || (!deg && freeLigandFor(a.label))) out.push({ id, template: true, smiles: null });
+      if (ligandTemplateFor(doc, a) || (!deg && nameStandsForGroup(a) && freeLigandFor(a.label))) out.push({ id, template: true, smiles: null });
       else if (deg <= 1) out.push({ id, template: false, smiles: labelSmiles(a, deg) });
       else { const smiles = inPlaceSmiles(doc, a); if (smiles) out.push({ id, template: false, smiles }); }
     }
@@ -7086,9 +7086,11 @@ export class Editor {
    */
   /**
    * Fold the selected group into one label with this name (it keeps its chemistry: the name
-   * becomes a nickname for the group). Returns a problem to tell the person, or null.
+   * becomes a nickname for the group). `builtIn` is the built-in names that mean this group, and
+   * `checked` whether they were found (false when the engine couldn't say). Returns a problem to tell
+   * the person, or null.
    */
-  contractLabel(name: string, builtIn: string[] = []): string | null {
+  contractLabel(name: string, builtIn: string[] = [], checked = true): string | null {
     const doc = this.doc;
     const g = selectedGroup(doc, this.sel.atoms);
     if ('error' in g) return g.error;
@@ -7099,6 +7101,8 @@ export class Editor {
     if (!label) return 'Type a name for the label.';
     // a built-in nickname is fine when the selection is that group (Ph, TBS, Boc), not otherwise
     const same = builtIn.includes(label);
+    // (when the names couldn't be checked, a built-in name is neither accepted nor called another group's)
+    if (isBuiltInNickname(label) && !same && !checked) return `Could not check whether “${label}” is the name of this group (the chemistry engine did not answer). Try again, or choose another name.`;
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
     if (!same) addNicknames({ [label]: g.smiles });
     const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));

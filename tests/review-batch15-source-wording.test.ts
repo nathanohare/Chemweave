@@ -51,7 +51,7 @@ const rows: Record<string, Row[]> = {
     ['src/editor/editor.ts', "'Delete caption'", "'Delete Text'"], ['src/editor/editor.ts', "'Type in shape'", "'Type in Shape'"], ['src/editor/editor.ts', "'Add table row'", "'Add Table Row'"],
     ['src/editor/editor.ts', "'Edit table'", "'Edit Table'"],
   ],
-  'F418 the charge setting path is in the order a person clicks it': [['src/chem/species.ts', 'Add their charges (Counterions Typed as Text)', 'Counterions Typed as Text ▸ Add their charges']],
+  'F418 the charge setting path names the tab and option the Settings window shows': [['src/chem/species.ts', 'Settings ▸ Preferences ▸ Counterions Typed as Text ▸ Add their charges', 'Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text']],
   'F660 Attach Descriptors button': [['src/ui/analysis-panel.ts', '>Attach descriptors</button>', '>Attach Descriptors</button>'], ['src/main.ts', "'Attach descriptors'", "'Attach Descriptors'"]],
   'F661 "automatically", not "by themselves"': [
     ['src/ui/analysis-settings.ts', 'Name structures by themselves', 'Name structures automatically'],
