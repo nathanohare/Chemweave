@@ -294,3 +294,44 @@ describe('Curved arrows onto the heavier group 14 atom of an aromatic ring', () 
     expect(about).toEqual([expect.stringMatching(/no lone pair/), expect.stringContaining('counting its hydrogens')]);
   });
 });
+
+describe('Alt+click on a locked structure with Lock Structures turned off while pressed', () => {
+  const chain = (doc: Doc) => doc.edit('Chain', () => { doc.addBond(doc.addAtom(100, 100).id, doc.addAtom(114.4, 100).id, 1); });
+  const pressed = () => {
+    const doc = new Doc();
+    chain(doc);
+    const s = setup(doc);
+    s.ed.structuresLocked = true;
+    s.ev('pointermove', { x: 100, y: 100 }, { altKey: true });
+    s.ev('pointerdown', { x: 100, y: 100 }, { altKey: true, button: 0, buttons: 1 });
+    // (Lock Structures turned off, or a change of mode that leaves structures unlocked)
+    s.ed.structuresLocked = false;
+    return s;
+  };
+
+  it('leaves the structures unlocked when the button is let go', async () => {
+    const { ed, ev } = pressed();
+    ev('pointerup', { x: 100, y: 100 }, { altKey: true, button: 0 });
+    await Promise.resolve();
+    expect(ed.structuresLocked).toBe(false);
+  });
+
+  it('leaves the structures unlocked when the press is taken away', () => {
+    const { ed, ev } = pressed();
+    ev('pointercancel', { x: 100, y: 100 }, { altKey: true });
+    expect(ed.structuresLocked).toBe(false);
+  });
+
+  it('locks them again after the press when the lock is still on', async () => {
+    const doc = new Doc();
+    chain(doc);
+    const { ed, ev } = setup(doc);
+    ed.structuresLocked = true;
+    ev('pointermove', { x: 100, y: 100 }, { altKey: true });
+    ev('pointerdown', { x: 100, y: 100 }, { altKey: true, button: 0, buttons: 1 });
+    expect(ed.structuresLocked).toBe(false);
+    ev('pointerup', { x: 100, y: 100 }, { altKey: true, button: 0 });
+    await Promise.resolve();
+    expect(ed.structuresLocked).toBe(true);
+  });
+});

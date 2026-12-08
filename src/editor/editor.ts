@@ -1406,10 +1406,9 @@ export class Editor {
     // Alt+click on a locked structure (Slides) edits it this once: the lock lifts for this press
     // and comes back when the button is let go
     if (this.structuresLocked && e.altKey && e.button === 0) {
-      this.structuresLocked = false;
+      this.relockAfter = true;
       const h = this.hitTestNow(this.docPoint(e));
-      if (h?.kind === 'atom' || h?.kind === 'bond') this.relockAfter = true;
-      else this.structuresLocked = true;
+      if (h?.kind !== 'atom' && h?.kind !== 'bond') this.relockAfter = false;
     }
     // a press on the handles or border of the text box being typed in (Slides, Design): typing
     // ends and the box stays selected, for the press to resize or move it, as in PowerPoint
@@ -1956,19 +1955,22 @@ export class Editor {
     this.requestScene();
   }
 
-  /** The structures were unlocked for one Alt+click: lock them again when it ends. */
+  /**
+   * The structures were unlocked for one Alt+click: lock them again when it ends. Only the press
+   * is unlocked: the lock itself (structuresLocked as set from outside) is kept as it is, so one
+   * turned off, or changed by a change of mode, while the press is held stays as it was set.
+   */
   private relockAfter = false;
 
   /** A press unlocked for Alt+click that ends without being let go (taken away, or a pinch): lock again now. */
   private relock(): void {
     if (!this.relockAfter) return;
     this.relockAfter = false;
-    this.structuresLocked = true;
     this.lastHit = null;
   }
 
   private onUp(e: PointerEvent): void {
-    if (this.relockAfter) queueMicrotask(() => { this.relockAfter = false; this.structuresLocked = true; this.lastHit = null; });
+    if (this.relockAfter) queueMicrotask(() => this.relock());
     const d = this.drag;
     this.drag = null;
     if (!d) return;
@@ -9408,7 +9410,10 @@ export class Editor {
     });
   }
   /** Structures ignore clicks and box selection, so text near them is easy to work on (Slides). */
-  structuresLocked = false;
+  get structuresLocked(): boolean { return this.lockOn && !this.relockAfter; }
+  set structuresLocked(on: boolean) { this.lockOn = on; this.lastHit = null; }
+  /** Lock Structures as set (structuresLocked, less an Alt+click press it is lifted for). */
+  private lockOn = false;
   /** The guide lines shown while moving. */
   private guideLines: GuideLine[] = [];
 
