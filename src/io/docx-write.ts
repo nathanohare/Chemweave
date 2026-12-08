@@ -1028,17 +1028,28 @@ class DocxWriter {
   }
 
   /** Runs written one by one, with Word links round the ones that link somewhere. */
-  private linkedRuns(part: string, runs: TextRun[], write: (r: TextRun) => string): string {
-    let out = '', linked: string | undefined;
+  private linkedRuns(part: string | null, runs: TextRun[], write: (r: TextRun) => string, paraControl?: string): string {
+    let out = '', linked: string | undefined, control: string | undefined;
+    const endLink = () => { if (linked !== undefined) out += '</w:hyperlink>'; linked = undefined; };
     for (const r of runs) {
-      if (r.link !== linked) {
-        if (linked !== undefined) out += '</w:hyperlink>';
-        linked = r.link;
-        if (linked !== undefined) out += this.hyperlinkStart(part, linked);
+      // other programs' content controls round runs (not the paragraph's own): links go inside them (#758)
+      const want = r.cc && r.cc !== paraControl && this.t.controls?.[r.cc] && !this.unlinkedControl(r.cc, [r.obj]) ? r.cc : undefined;
+      if (want !== control) {
+        endLink();
+        if (control !== undefined) out += '</w:sdtContent></w:sdt>';
+        control = want;
+        if (want !== undefined) out += this.sdtStart(this.t.controls![want]);
+      }
+      const link = part === null ? undefined : r.link;
+      if (link !== linked) {
+        endLink();
+        linked = link;
+        if (link !== undefined) out += this.hyperlinkStart(part!, link);
       }
       out += write(r);
     }
-    return linked !== undefined ? `${out}</w:hyperlink>` : out;
+    endLink();
+    return control !== undefined ? `${out}</w:sdtContent></w:sdt>` : out;
   }
 
   /**
@@ -1203,15 +1214,24 @@ class DocxWriter {
           const mark = i === 0 ? `<w:r><w:rPr><w:rStyle w:val="${ref}"/></w:rPr><w:${tag}Ref/></w:r>${run('', o.lead ?? ' ')}` : '';
           // its text, and its citations (note styles put them in footnotes)
           const cite = (r: TextRun) => { const c = r.obj !== undefined ? t.objects[r.obj] : undefined; return c?.kind === 'cite' ? c : null; };
+          // (with other programs' content controls round its text, #758)
           const body = this.linkedRuns(`word/${tag}s.xml`, (runsOf[i] ?? []).filter((r) => r.obj === undefined || cite(r)), (r) => {
             const c = cite(r);
             return c ? this.citeXml(c, this.runProps(r, st, { cs: this.charStyleOf(r) }), this.shown.get(r.obj!) ?? '') : this.tracked(r.rev, this.textRuns(r, st, runsOf[i]));
-          });
+          }, p.cc);
           return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${body}</w:p>`, body };
         });
-        // a line after a line break (Shift+Enter) goes in the paragraph before it
+        // a line after a line break (Shift+Enter) goes in the paragraph before it, and content
+        // controls round whole paragraphs round theirs (#758)
         const xmls: string[] = [];
-        ps.forEach((x, i) => { if (i > 0 && joins(paras[i - 1], paras[i])) xmls[xmls.length - 1] = joinTo(xmls[xmls.length - 1], x.body, paras[i]); else xmls.push(x.para); });
+        const blockTo = this.blockControls(xmls);
+        ps.forEach((x, i) => {
+          const before = xmls.length;
+          blockTo(paras[i]?.cc, (runsOf[i] ?? []).map((r) => r.obj));
+          if (i > 0 && xmls.length === before && joins(paras[i - 1], paras[i])) xmls[xmls.length - 1] = joinTo(xmls[xmls.length - 1], x.body, paras[i]);
+          else xmls.push(x.para);
+        });
+        blockTo(undefined);
         out.push(`<w:${tag} w:id="${n}">${xmls.join('')}</w:${tag}>`);
       }
       const name = `${tag}s.xml`;
@@ -1784,10 +1804,16 @@ class DocxWriter {
     const cellPara = (runs: TextRun[], paras: ParaStyle[] | undefined, jc: Justify, k = 1): string => {
       const n = paraCount(rt.plainText(runs));
       const ps = fitParas(paras, n);
-      return splitParagraphs(runs).map((rs, i) => {
+      const out: string[] = [];
+      // other programs' content controls round its paragraphs and its text, as in the text's tables (#758)
+      const blockTo = this.blockControls(out);
+      splitParagraphs(runs).forEach((rs, i) => {
+        blockTo(ps[i]?.cc, rs.map((r) => r.obj));
         const ppr = `<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:firstLine="0"/><w:jc w:val="${JC[ps[i]?.align ?? jc]}"/></w:pPr>`;
-        return `<w:p>${ppr}${rs.map((r) => tableRun(r, font, size * k, rs)).join('')}</w:p>`;
-      }).join('') || `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>`;
+        out.push(`<w:p>${ppr}${this.linkedRuns(null, rs, (r) => tableRun(r, font, size * k, rs), ps[i]?.cc)}</w:p>`);
+      });
+      blockTo(undefined);
+      return out.join('') || `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>`;
     };
     const rows: string[] = [];
     tab.rows.forEach((row, r) => {
@@ -2261,6 +2287,28 @@ function oneWordList(paras: ParaStyle[], lists: ListInfo[]): ParaStyle[] {
     from = p;
   }
   return out;
+}
+
+/**
+ * The content controls (by id, DocText.controls) that text still sits in, round runs or
+ * paragraphs: in the text, and in its tables' cells (drawn tables' too), text boxes, notes and
+ * headers and footers (#758). The one list of where they can be, for reading and saving.
+ */
+export function usedControlIds(runs: TextRun[], paras: (ParaStyle | undefined)[], objects: Record<number, DocObject | undefined>, hfs: (HeaderFooter | undefined)[]): Set<string> {
+  const used = new Set<string>();
+  const add = (rs: TextRun[] = [], ps: (ParaStyle | undefined)[] = []) => {
+    for (const r of rs) if (r.cc) used.add(r.cc);
+    for (const p of ps) if (p?.cc) used.add(p.cc);
+  };
+  const cells = (tab: TableData) => { for (const row of tab.rows) for (const c of row) if (c) add(c.runs, c.paras); };
+  add(runs, paras);
+  for (const o of Object.values(objects)) {
+    if (o?.kind === 'table') cells(o.table);
+    else if (o?.kind === 'textbox' || o?.kind === 'note') add(o.runs, o.paras);
+    else if (o?.kind === 'drawing') for (const sh of o.contents.shapes) if (sh.kind === 'table' && sh.table) cells(sh.table);
+  }
+  for (const hf of hfs) for (const b of Object.values(hf?.bodies ?? {})) if (b) add(b.runs, b.paras);
+  return used;
 }
 
 /** A table drawing's table, when the drawing is just one table. */
@@ -3018,17 +3066,7 @@ function orphanCml(t: DocText): Set<number> {
   const shown = new Set<string>();
   for (const o of Object.values(t.objects)) if (o?.kind === 'drawing' && o.c4w) shown.add(o.c4w.guid);
   // (content controls still round text anywhere: the text, its tables' cells, text boxes, notes, headers and footers)
-  const used = new Set<string>();
-  const add = (runs: TextRun[] = [], paras: (ParaStyle | undefined)[] = []) => {
-    for (const r of runs) if (r.cc) used.add(r.cc);
-    for (const p of paras) if (p?.cc) used.add(p.cc);
-  };
-  add(t.runs, t.paras);
-  for (const o of Object.values(t.objects)) {
-    if (o?.kind === 'table') for (const row of o.table.rows) for (const c of row) add(c.runs, c.paras);
-    else if (o?.kind === 'textbox' || o?.kind === 'note') add(o.runs, o.paras);
-  }
-  for (const hf of [t.hf, ...t.paras.map((p) => p?.section?.hf)]) for (const b of Object.values(hf?.bodies ?? {})) if (b) add(b.runs, b.paras);
+  const used = usedControlIds(t.runs, t.paras, t.objects, [t.hf, ...t.paras.map((p) => p?.section?.hf)]);
   for (const id of used) {
     const tag = /<w:tag w:val="([^"]*)"/.exec(t.controls?.[id]?.head ?? '')?.[1];
     if (tag) shown.add(tag);

@@ -58,7 +58,7 @@ import { parseDesign } from '../document/themes';
 import { linkFromTarget } from '../links';
 import { mathText, ommlToTex } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
-import { diagramShapeNames, listIndent, ownStyleXml, tableText } from './docx-write';
+import { diagramShapeNames, listIndent, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { readChart, rethemed, themeColorsOf } from './office-chart';
 import { applyColorMods, dmlFraction } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
@@ -164,6 +164,7 @@ const WARN = {
   pictureKinds: 'Some pictures are in a format that can\'t be shown here, or their file is missing, and were left out.',
   moves: 'Text moved while changes were tracked, without a name for the move, shows as a deletion and an insertion.',
   propChanges: 'Tracked changes to paragraph, section and table formatting were accepted (changes to text and its formatting are kept).',
+  rowControls: 'Content controls around whole table rows or cells were left out. The rows and cells in them were kept.',
 };
 
 type Pos = 'base' | 'sub' | 'sup';
@@ -2281,9 +2282,9 @@ class DocxReader {
     return id;
   }
 
-  /** The content control round the text being read, for its runs (not in table cells, whose runs keep none). */
-  private ccMark(ctx: Ctx): { cc?: string } {
-    return this.ccRun && !ctx.cell ? { cc: this.ccRun } : {};
+  /** The content control round the text being read, for its runs (drawn tables' cells too, #758). */
+  private ccMark(_ctx: Ctx): { cc?: string } {
+    return this.ccRun ? { cc: this.ccRun } : {};
   }
 
   private pageBreak(ctx: Ctx, column = false): void {
@@ -2324,7 +2325,7 @@ class DocxReader {
           }
           // another program's content control round text (Chem4Word's structure, a form field): kept round it
           const before = this.ccRun, c4w = this.c4w;
-          if (!ctx.cell) this.ccRun = this.control(el);
+          this.ccRun = this.control(el);
           const guid = this.c4wGuid(el);
           if (guid) this.c4w = { guid, done: false };
           this.inline(kids(kid(el, 'sdtContent')), ctx);
@@ -3315,8 +3316,10 @@ class DocxReader {
    * the start of its first cell, or (files from before it) by its alt-text title.
    */
   private ourTableId(tbl: Element): number | null {
-    const first = kids(this.rowsOf(tbl)[0] ?? null).find((k) => k.localName === 'tc');
-    for (const p of kids(first ?? null, 'p')) {
+    const first = this.rowsOf(tbl)[0];
+    // (its first paragraph may be inside a content control added in Word, round the cell or the paragraph)
+    const firstParas = (els: Element[]): Element[] => els.flatMap((k) => (k.localName === 'p' ? [k] : k.localName === 'sdt' ? firstParas(kids(kid(k, 'sdtContent'))) : []));
+    for (const p of firstParas(kids(first ? this.cellsOf(first)[0] ?? null : null))) {
       for (const b of kids(p, 'bookmarkStart')) {
         const m = new RegExp(`^${TABLE_MARK}(\\d+)$`).exec(b.getAttributeNS(W_NS, 'name') ?? '');
         if (m) return Number(m[1]);
@@ -3446,7 +3449,10 @@ class DocxReader {
       final = structuredClone(mine.table);
       // its text bolded, coloured, resized or shaded in Word (its words the same; files with a
       // print only): Word's text and lines in our table
-      if (typeof mine.pr === 'string' && mine.pr !== wordTablePrint(tbl) && final.rows.length === table.rows.length && final.cols.length === table.cols.length) {
+      // (and content controls put round its text in Word, which the table as made here hasn't, #758)
+      const controlled = table.rows.some((row) => row.some((c) => c.runs.some((r) => r.cc) || c.paras?.some((p) => p.cc)));
+      const printed = typeof mine.pr === 'string' && mine.pr !== wordTablePrint(tbl);
+      if ((controlled || printed) && final.rows.length === table.rows.length && final.cols.length === table.cols.length) {
         final.rows = final.rows.map((row, ri) => row.map((c, ci) => {
           const theirs = table.rows[ri][ci];
           const out: TableCell = { ...c, runs: theirs.runs };
@@ -3460,7 +3466,7 @@ class DocxReader {
           return out;
         }));
         final.size = table.size;
-        final.lines = table.lines;
+        if (printed) final.lines = table.lines;
       }
       // its title was written just before it as a paragraph, and its notes just after
       const title = final.title?.length ? rt.plainText(final.title) : null;
@@ -3775,7 +3781,8 @@ class DocxReader {
     const walk = (el: Element | null) => {
       for (const c of kids(el)) {
         if (c.localName === 'tr') out.push(c);
-        else if (c.localName === 'sdt') walk(kid(c, 'sdtContent'));
+        // (a content control round rows: its rows are read, the control itself isn't kept)
+        else if (c.localName === 'sdt') { this.warn('rowControls'); walk(kid(c, 'sdtContent')); }
         else if (c.localName === 'customXml') walk(c);
       }
     };
@@ -3788,17 +3795,25 @@ class DocxReader {
     const out: Element[] = [];
     for (const c of kids(tr)) {
       if (c.localName === 'tc') out.push(c);
-      else if (c.localName === 'sdt') out.push(...kids(kid(c, 'sdtContent'), 'tc'));
+      // (a content control round cells: its cells are read, the control itself isn't kept)
+      else if (c.localName === 'sdt') { this.warn('rowControls'); out.push(...kids(kid(c, 'sdtContent'), 'tc')); }
       else if (c.localName === 'customXml') out.push(...kids(c, 'tc'));
     }
     return out;
   }
 
-  /** A cell's text: its paragraphs one after another (text only). */
+  /**
+   * A cell's text: its paragraphs one after another (text only), with other programs' content
+   * controls round paragraphs or text in it (#758).
+   */
   private cellText(tc: Element): TableCell {
     const runs: TextRun[] = [];
     const paras: ParaStyle[] = [];
     let align: Justify | undefined;
+    // (a control round the whole table isn't the cells' own)
+    const outer = { block: this.ccBlock, run: this.ccRun };
+    this.ccBlock = undefined;
+    this.ccRun = undefined;
     const walk = (els: Element[]) => {
       for (const el of els) {
         if (el.localName === 'p') {
@@ -3809,17 +3824,25 @@ class DocxReader {
           runs.push(...ctx.pieces[0].runs);
           const a = p.align ?? 'left';
           if (!paras.length) align = a;
-          paras.push(cleanPara({ align: a === align ? undefined : a }));
+          const ps = cleanPara({ align: a === align ? undefined : a, ...(this.ccBlock ? { cc: this.ccBlock } : {}) });
+          // (each line after a line break in it is a paragraph here, with the same look)
+          const lines = ctx.pieces[0].runs.reduce((n, r) => n + (r.obj === undefined ? r.text.split('\n').length - 1 : 0), 1);
+          for (let i = 0; i < lines; i++) paras.push(ps);
         } else if (el.localName === 'tbl') {
           this.warn('nested');
           for (const tr of this.rowsOf(el)) walk(this.cellsOf(tr).flatMap((c) => kids(c)));
-        } else if (el.localName === 'sdt') walk(kids(kid(el, 'sdtContent')));
+        } else if (el.localName === 'sdt') {
+          const before = this.ccBlock;
+          this.ccBlock = this.control(el);
+          walk(kids(kid(el, 'sdtContent')));
+          this.ccBlock = before;
+        }
       }
     };
-    walk(kids(tc));
+    try { walk(kids(tc)); } finally { this.ccBlock = outer.block; this.ccRun = outer.run; }
     const norm = rt.normalizeRuns(ownFormulaPos(runs));
     const cell: TableCell = { runs: norm };
-    if (paras.some((p) => p.align)) cell.paras = paras;
+    if (paras.some((p) => p.align || p.cc)) cell.paras = paras;
     if (align) cell.align = align;
     return cell;
   }
@@ -4453,17 +4476,7 @@ function schemeFor(levels: Level[], ilvl: number): string | null {
  * in the text, and in its tables' cells, text boxes, notes and headers and footers (#758).
  */
 function usedControls(runs: TextRun[], paras: ParaStyle[], all: Record<string, ContentControl>, objects: Record<number, DocObject> = {}, hfs: (HeaderFooter | undefined)[] = []): { controls: Record<string, ContentControl> } | null {
-  const used = new Set<string>();
-  const add = (rs: TextRun[], ps: (ParaStyle | undefined)[] = []) => {
-    for (const r of rs) if (r.cc) used.add(r.cc);
-    for (const p of ps) if (p?.cc) used.add(p.cc);
-  };
-  add(runs, paras);
-  for (const o of Object.values(objects)) {
-    if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) add(c.runs, c.paras);
-    else if (o.kind === 'textbox' || o.kind === 'note') add(o.runs, o.paras);
-  }
-  for (const hf of hfs) for (const b of Object.values(hf?.bodies ?? {})) if (b) add(b.runs, b.paras);
+  const used = usedControlIds(runs, paras, objects, hfs);
   if (!used.size) return null;
   const controls: Record<string, ContentControl> = {};
   for (const id of used) if (all[id]) controls[id] = all[id];

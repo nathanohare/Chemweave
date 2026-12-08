@@ -17,6 +17,8 @@ import { readPptx } from '../src/io/pptx-read';
 import { defaultMaster, WIDE } from '../src/deck/deck';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook } from '../src/sheet/workbook';
+import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
+import type { TableData } from '../src/model';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
 const deps: DocxDeps = {
@@ -279,6 +281,67 @@ describe('other programs\u2019 data in Word files', () => {
     expect(relativeTarget('word/document.xml', 'customXml/item2.xml')).toBe('../customXml/item2.xml');
     expect(relativeTarget('customXml/item2.xml', 'customXml/itemProps2.xml')).toBe('itemProps2.xml');
     expect(relativeTarget('word/webextensions/taskpanes.xml', 'word/webextensions/webextension1.xml')).toBe('webextension1.xml');
+  });
+});
+
+describe('content controls in drawn tables, notes and round table rows (#758)', () => {
+  const CONTROLS = {
+    1: { head: '<w:tag w:val="cell-inline"/>', rest: '<w:text/>' },
+    2: { head: '<w:tag w:val="cell-block"/>', rest: '' },
+  };
+  const tags = (c: Record<string, { head: string }> | undefined) => Object.values(c ?? {}).map((x) => /w:val="([^"]*)"/.exec(x.head)?.[1]).sort();
+  const wellFormed = (x: string) => expect(new DOMParser().parseFromString(x, 'application/xml').getElementsByTagName('parsererror')).toHaveLength(0);
+
+  it('keeps content controls round a drawn table\'s cell text and paragraphs', async () => {
+    // a table drawn here (an ACS table), its first cell's paragraph in a control and a word of it in another
+    const table: TableData = {
+      cols: [80, 80], head: 1, lines: 'acs',
+      rows: [[{ runs: [{ text: 'Yield ' }, { text: '85%', cc: '1' }], paras: [{ cc: '2' }] }, { runs: [{ text: 'Entry' }] }], [{ runs: [{ text: 'A' }] }, { runs: [{ text: 'B' }] }]],
+    };
+    const d = newDocument();
+    const contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: 160, y2: 40, table }] } as never;
+    const doc: DocText = { ...d, runs: [objectRun(1, runStyleOf(d.styles.Normal))], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents } }, controls: CONTROLS };
+    const saved = await writeDocx(doc, deps, 't');
+    const body = parts(saved)['word/document.xml'];
+    wellFormed(body);
+    expect(body).toMatch(/<w:tc>(?:(?!<\/w:tc>).)*<w:sdt><w:sdtPr><w:tag w:val="cell-block"\/>(?:(?!<\/w:tc>).)*<w:tag w:val="cell-inline"\/>(?:(?!<\/w:sdtContent>).)*85%/s);
+    // read back: still the drawn table (its mark found inside the control), with both controls
+    const { doc: back } = await readDocx(saved, readDeps);
+    expect(tags(back.controls)).toEqual(['cell-block', 'cell-inline']);
+    const drawn = Object.values(back.objects).find((o) => o.kind === 'drawing');
+    const cell = drawn?.kind === 'drawing' ? drawn.contents.shapes[0]?.table?.rows[0][0] : undefined;
+    expect(cell?.runs.find((r) => r.text.includes('85%'))?.cc).toBeDefined();
+    expect(cell?.paras?.[0]?.cc).toBeDefined();
+    expect(parts(await writeDocx(back, deps, 't'))['word/document.xml']).toMatch(/<w:tag w:val="cell-block"\/>(?:(?!<\/w:tc>).)*<w:tag w:val="cell-inline"\/>/s);
+  });
+
+  it('keeps content controls round a footnote\'s paragraphs and text', async () => {
+    const d = newDocument();
+    const note = { kind: 'note' as const, runs: [{ text: 'See ' }, { text: 'Example Lab', cc: '1' }, { text: '\n' }, { text: 'Second line' }], paras: [{}, { cc: '2' }] };
+    const doc: DocText = { ...d, runs: [{ text: 'Body' }, objectRun(1, runStyleOf(d.styles.Normal))], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: note }, controls: CONTROLS };
+    const saved = await writeDocx(doc, deps, 't');
+    const notes = parts(saved)['word/footnotes.xml'];
+    wellFormed(notes);
+    expect(notes).toMatch(/<w:tag w:val="cell-inline"\/>(?:(?!<\/w:sdtContent>).)*Example Lab/s);
+    expect(notes).toMatch(/<w:sdt><w:sdtPr><w:tag w:val="cell-block"\/>(?:(?!<\/w:sdtContent>).)*<w:p>(?:(?!<\/w:sdtContent>).)*Second line/s);
+    const { doc: back } = await readDocx(saved, readDeps);
+    expect(tags(back.controls)).toEqual(['cell-block', 'cell-inline']);
+  });
+
+  it('reads the rows and cells inside content controls round table rows and cells, and says the controls were left out', async () => {
+    const tc = (t: string) => `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`;
+    const sdt = (tag: string, inner: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="5"/></w:sdtPr><w:sdtContent>${inner}</w:sdtContent></w:sdt>`;
+    const table = '<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>'
+      + `<w:tr>${tc('A1')}${sdt('cell', tc('B1'))}</w:tr>${sdt('row', `<w:tr>${tc('A2')}${tc('B2')}</w:tr>`)}</w:tbl>`;
+    const files: Record<string, string> = {
+      '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>',
+      '_rels/.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/document.xml': `<?xml version="1.0"?><w:document ${W}><w:body>${table}<w:p/><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
+    };
+    const { doc, warnings } = await readDocx(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, u8(v)]))), readDeps);
+    const t = Object.values(doc.objects).find((o) => o.kind === 'table');
+    expect(t?.kind === 'table' && t.table.rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))).toEqual([['A1', 'B1'], ['A2', 'B2']]);
+    expect(warnings.join(' ')).toMatch(/Content controls around whole table rows or cells were left out/);
   });
 });
 
