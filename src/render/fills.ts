@@ -262,7 +262,7 @@ export function dotCentres(polys: Vec[][], gap: number): Vec[] {
   // gap of 1e-13 would otherwise walk 1e13 dots along it)
   const count = (g: number) => ((b.x2 - b.x1) / g + 1) * ((b.y2 - b.y1) / (g * 0.866) + 1);
   if (count(gap) > 200000) gap *= Math.sqrt(count(gap) / 200000);
-  while (count(gap) > 200000) gap *= 1.5;
+  while (count(gap) > 200000) gap *= 1.05;
   const rowGap = gap * 0.866;
   for (let row = Math.ceil(b.y1 / rowGap); row * rowGap <= b.y2; row++) {
     const y = row * rowGap;

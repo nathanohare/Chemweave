@@ -195,13 +195,12 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
       defs.push(`<clipPath id="${cid}"><rect x="${num(sx)}" y="${num(sy)}" width="${num(sw)}" height="${num(sh)}"/></clipPath>`);
       crop = ` clip-path="url(#${cid})"`;
     }
-    // (each picture's data once, in the defs, and each drawing of it a reference to that: a small
-    // file drawing one big picture thousands of times would otherwise copy it thousands of times)
-    if (!img.ref) {
-      img.ref = `emfpimg${clipIdStart}_${++imageIds}`;
-      defs.push(`<image id="${img.ref}" width="${num(img.w)}" height="${num(img.h)}" preserveAspectRatio="none" href="${img.href}"/>`);
-    }
-    const el = `<g transform="matrix(${m.map(num).join(' ')})"${crop}><use href="#${img.ref}"/></g>`;
+    // (each picture's data once: drawn again, it is a reference to the first drawing's image (the
+    // image alone, without its place or clip); a small file drawing one big picture thousands of
+    // times would otherwise copy it thousands of times)
+    const pic = img.ref ? `<use href="#${img.ref}"/>`
+      : `<image width="${num(img.w)}" height="${num(img.h)}" preserveAspectRatio="none" href="${img.href}" id="${img.ref = `emfpimg${clipIdStart}_${++imageIds}`}"/>`;
+    const el = `<g transform="matrix(${m.map(num).join(' ')})"${crop}>${pic}</g>`;
     body.push(clip ? `<g clip-path="url(#${clip})">${el}</g>` : el);
     images++;
   };
