@@ -13,7 +13,6 @@ Fixed: Canvas: in Draw Next Intermediate, an atom drawn with both bar and dot lo
 Fixed: Canvas: in Draw Next Intermediate, a lone pair stuck to a bond stays stuck when its structure is turned.
 Fixed: Canvas: a singlet carbene's lone pair drawn as a bar counts as its pair, so no extra dots are drawn.
 Fixed: Canvas: Contract Label removes lone pairs drawn as bars along with the atoms of the group.
-Fixed: Canvas: the message about an aromatic ring atom with too many neighbors now says it counts hydrogens.
 Fixed: Canvas: the Double Bond key turns a double bond with a dashed or bold second line into a plain double bond.
 Fixed: Canvas: Flip Arrow Bend on a curved arrow stuck to atoms stays flipped when the drawing changes.
 Fixed: Canvas: text typed beside an arrow uses the arrow text font when captions have a font of their own.
