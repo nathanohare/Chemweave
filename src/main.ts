@@ -4054,7 +4054,8 @@ async function assistantItems(): Promise<SendItem[] | null> {
       const species = rows.filter((r) => r.role !== 'Conditions');
       // (the groups as the drawing names them, unless one species' couldn't be: then species by species)
       const shared = !rows.some((r) => r.asDrawnFailed);
-      const part = (role: StoichRole) => rows.filter((r) => r.role === role).map((r) => (shared ? r.smilesAsDrawn : undefined) ?? (r.smiles || `[${r.name || 'unreadable structure'}]`));
+      const named = shared ? rows.map((r) => (r.smilesAsDrawn ? { ...r, smiles: r.smilesAsDrawn } : r)) : rows;
+      const part = (role: StoichRole) => named.filter((r) => r.role === role).map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`);
       const conditions = rows.filter((r) => r.role === 'Conditions').map((r) => r.name).filter(Boolean);
       // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
       // otherwise the species as they are, each one's own groups dropped, round the one not read
