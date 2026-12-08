@@ -422,7 +422,7 @@ describe('SI 13C signal count', () => {
   beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
   it('leaves out a carbon labeled 12C, which has no 13C to give a signal', () => {
     // ethanol has two carbon signals; ¹²C has nuclear spin 0 and no NMR signal, ¹³C spin 1/2
-    // (Harris et al., NMR nomenclature, Pure Appl. Chem. 2001, 73, 1795, Table 1 lists ¹³C, not ¹²C)
+    // (IUPAC Recommendations 2001, "NMR nomenclature", Pure Appl. Chem. 2001, 73, 1795, Table 1 lists ¹³C, not ¹²C)
     expect(molFacts(RDKit, RDKit.get_mol('CCO').get_molblock())!.uniqueCarbons).toBe(2);
     expect(molFacts(RDKit, RDKit.get_mol('[12CH3]CO').get_molblock())!.uniqueCarbons).toBe(1);
     expect(molFacts(RDKit, RDKit.get_mol('[13CH3]CO').get_molblock())!.uniqueCarbons).toBe(2);
