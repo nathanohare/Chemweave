@@ -342,9 +342,13 @@ function isAtomText(text: string): boolean {
 
 const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 /** Captions that can be picked (hidden ones are kept and saved, but not drawn or picked). */
-const visibleCaptions = (doc: Doc): number[] => [...doc.captions.values()].filter((c) => !c.hidden).map((c) => c.id);
+const visibleCaptions = (doc: Doc): number[] => [...doc.captions.values()].filter((c) => !c.hidden && !c.ole?.hidden).map((c) => c.id);
 /** Shapes that can be picked or moved (not hidden or locked). */
-const pickableShapes = (doc: Doc): number[] => [...doc.shapes.values()].filter((s) => !s.hidden && !s.locked).map((s) => s.id);
+const pickableShapes = (doc: Doc): number[] => [...doc.shapes.values()].filter((s) => !s.hidden && !s.ole?.hidden && !s.locked).map((s) => s.id);
+/** Part of a ChemDraw object hidden in PowerPoint's Selection Pane (OleMark): not drawn, so not picked either. */
+const oleHidden = (x: { ole?: { hidden?: boolean } }): boolean => !!x.ole?.hidden;
+/** A bond of a hidden ChemDraw object (its atoms carry the mark). */
+const bondOleHidden = (doc: Doc, b: Bond): boolean => !!doc.atoms.get(b.a1)?.ole?.hidden || !!doc.atoms.get(b.a2)?.ole?.hidden;
 /** How quickly a second click must follow for a double-click (the usual system default). */
 const DOUBLE_CLICK_MS = 500;
 
@@ -932,7 +936,7 @@ export class Editor {
   /** The link under a point of a caption (not one being typed), if any. */
   captionLinkAt(p: Vec): string | null {
     for (const c of this.doc.captions.values()) {
-      if (c.hidden || !c.runs.some((r) => r.link)) continue;
+      if (c.hidden || oleHidden(c) || !c.runs.some((r) => r.link)) continue;
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
       const span = linkAtPoint(this.r.captionLayout(c), c.runs, q.x - c.x, q.y - c.y);
       if (span) return span.link;
@@ -1019,7 +1023,7 @@ export class Editor {
     if (sh) found.push(sh);
     let room: Hit = null;
     for (const c of doc.captions.values()) {
-      if (c.hidden) continue;
+      if (c.hidden || oleHidden(c)) continue;
       const r = c.rot ? this.r.captionFrame(c) : this.r.captionBox(c);
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
       if (q.x >= r.x1 - 1 && q.x <= r.x2 + 1 && q.y >= r.y1 - 1 && q.y <= r.y2 + 1) {
@@ -1028,8 +1032,8 @@ export class Editor {
       }
     }
     const at = this.tol(5);
-    for (const r of doc.arrows.values()) if (arrowHit(r, p, at)) found.push({ kind: 'arrow', id: r.id });
-    for (const s of doc.shapes.values()) if (!s.hidden && !s.locked && shapeHit(s, p, at)) found.push({ kind: 'shape', id: s.id });
+    for (const r of doc.arrows.values()) if (!oleHidden(r) && arrowHit(r, p, at)) found.push({ kind: 'arrow', id: r.id });
+    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && shapeHit(s, p, at)) found.push({ kind: 'shape', id: s.id });
     const key = (h: NonNullable<Hit>): string => {
       if (h.kind === 'bond') { const b = doc.bonds.get(h.id); return 'a' + (b?.a1 ?? -1); }
       return ({ atom: 'a', caption: 'c', arrow: 'r', shape: 's' } as Record<string, string>)[h.kind] + h.id;
@@ -1052,7 +1056,7 @@ export class Editor {
     // structures locked (Slides): clicks go through them to the text and shapes
     if (!this.structuresLocked) for (const a of doc.atomsNear(p, Math.max(atomR, L * 2))) {
       // a ring's middle (where a metal's hapto bond ends) is picked through its bond
-      if (a.multi) continue;
+      if (a.multi || oleHidden(a)) continue;
       const d = dist(a, p);
       const k = a.s ?? 1;
       let hit = d <= atomR * k;
@@ -1066,6 +1070,7 @@ export class Editor {
     let bb: Bond | null = null;
     let bbd = bondTol;
     if (!this.structuresLocked) for (const b of doc.bondsNear(p, bondTol)) {
+      if (bondOleHidden(doc, b)) continue;
       const a1 = doc.atoms.get(b.a1)!, a2 = doc.atoms.get(b.a2)!;
       const d = distToSegment(p, a1, a2);
       if (d < bbd) { bbd = d; bb = b; }
@@ -1081,7 +1086,7 @@ export class Editor {
     // picture or shape put over it
     let room: Hit = null;
     for (const c of doc.captions.values()) {
-      if (c.hidden) continue;
+      if (c.hidden || oleHidden(c)) continue;
       // turned text: the point turned back, against the text's own box
       const r = c.rot ? this.r.captionFrame(c) : this.r.captionBox(c);
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
@@ -1103,12 +1108,12 @@ export class Editor {
   private arrowOrShapeAt(p: Vec): Hit {
     const at = this.tol(5);
     for (const r of this.doc.arrows.values()) {
-      if (arrowHit(r, p, at)) return { kind: 'arrow', id: r.id };
+      if (!oleHidden(r) && arrowHit(r, p, at)) return { kind: 'arrow', id: r.id };
     }
     const order = shapeOrder([...this.doc.shapes.values()]);
     for (let i = order.length - 1; i >= 0; i--) {
       const s = order[i];
-      if (!s.hidden && !s.locked && shapeHit(s, p, at)) return { kind: 'shape', id: s.id };
+      if (!s.hidden && !oleHidden(s) && !s.locked && shapeHit(s, p, at)) return { kind: 'shape', id: s.id };
     }
     return null;
   }
@@ -1196,7 +1201,7 @@ export class Editor {
    */
   textBoxes(): number[] {
     if (!this.textFirst || this.layoutPreview) return [];
-    const ok = (id: number) => { const c = this.doc.captions.get(id); return !!c && !c.hidden; };
+    const ok = (id: number) => { const c = this.doc.captions.get(id); return !!c && !c.hidden && !oleHidden(c); };
     if (this.captionEd?.isOpen) return this.captionEdId !== null && ok(this.captionEdId) ? [this.captionEdId] : [];
     if (this.tool.kind !== 'select') return [];
     const s = this.sel;
@@ -1222,7 +1227,7 @@ export class Editor {
     if (!this.textFirst || this.tool.kind !== 'select') return null;
     const out = this.tol(5), inside = this.tol(3);
     for (const c of [...this.doc.captions.values()].reverse()) {
-      if (c.hidden) continue;
+      if (c.hidden || oleHidden(c)) continue;
       const f = this.textBoxFrame(c.id)!;
       // (turned text: the point turned back, against the box's own sides)
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
@@ -4034,7 +4039,7 @@ export class Editor {
     const doc = this.doc;
     const pad = this.tol(2);
     for (const a of doc.atomsNear(p, doc.style.bondLength)) {
-      const b = a.charge && Math.abs(a.charge) === 1 && !a.hideCharge ? this.r.chargeBox(doc, a) : null;
+      const b = a.charge && Math.abs(a.charge) === 1 && !a.hideCharge && !oleHidden(a) ? this.r.chargeBox(doc, a) : null;
       if (b && p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad) return a.id;
     }
     return null;
@@ -5314,9 +5319,10 @@ export class Editor {
 
   selectAll(): void {
     const d = this.doc;
-    // what can be picked, as a drag round everything picks it: no hidden text, and no structures while they are locked
-    const atoms = this.structuresLocked ? [] : d.atoms.keys(), bonds = this.structuresLocked ? [] : d.bonds.keys();
-    this.sel = { atoms: new Set(atoms), bonds: new Set(bonds), captions: new Set(visibleCaptions(d)), arrows: new Set(d.arrows.keys()), shapes: new Set(pickableShapes(d)) };
+    // what can be picked, as a drag round everything picks it: no hidden text or hidden ChemDraw objects, and no structures while they are locked
+    const atoms = this.structuresLocked ? [] : [...d.atoms.values()].filter((a) => !oleHidden(a)).map((a) => a.id);
+    const bonds = this.structuresLocked ? [] : [...d.bonds.values()].filter((b) => !bondOleHidden(d, b)).map((b) => b.id);
+    this.sel = { atoms: new Set(atoms), bonds: new Set(bonds), captions: new Set(visibleCaptions(d)), arrows: new Set([...d.arrows.values()].filter((r) => !oleHidden(r)).map((r) => r.id)), shapes: new Set(pickableShapes(d)) };
     // (a curved arrow's join pressed before is no longer what Delete takes out)
     this.activeHandle = null;
     this.requestOverlay();
@@ -5633,7 +5639,7 @@ export class Editor {
   private selectWithin(r: Rect, inside: (x: number, y: number) => boolean, add: boolean): void {
     if (!add) this.sel = emptySel();
     const doc = this.doc;
-    if (!this.structuresLocked) for (const at of doc.atomsIn(r)) if (inside(at.x, at.y)) this.sel.atoms.add(at.id);
+    if (!this.structuresLocked) for (const at of doc.atomsIn(r)) if (!oleHidden(at) && inside(at.x, at.y)) this.sel.atoms.add(at.id);
     for (const id of this.sel.atoms) {
       for (const bid of doc.adj.get(id) ?? []) {
         const bb = doc.bonds.get(bid)!;
@@ -5641,9 +5647,9 @@ export class Editor {
       }
     }
     const within = (b: Rect) => inside(b.x1, b.y1) && inside(b.x2, b.y2) && inside(b.x1, b.y2) && inside(b.x2, b.y1);
-    for (const c of doc.captions.values()) { if (c.hidden) continue; if (within(this.r.captionBox(c))) this.sel.captions.add(c.id); }
-    for (const ar of doc.arrows.values()) if (arrowPoints(ar).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
-    for (const s of doc.shapes.values()) if (!s.hidden && !s.locked && within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s))) this.sel.shapes.add(s.id);
+    for (const c of doc.captions.values()) { if (c.hidden || oleHidden(c)) continue; if (within(this.r.captionBox(c))) this.sel.captions.add(c.id); }
+    for (const ar of doc.arrows.values()) if (!oleHidden(ar) && arrowPoints(ar).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
+    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s))) this.sel.shapes.add(s.id);
   }
 
   /**
@@ -5656,20 +5662,23 @@ export class Editor {
     const doc = this.doc;
     const overlaps = (b: Rect) => rects.some((r) => b.x1 <= r.x2 && b.x2 >= r.x1 && b.y1 <= r.y2 && b.y2 >= r.y1);
     const near = (x: number, y: number) => rects.some((r) => x >= r.x1 - 1 && x <= r.x2 + 1 && y >= r.y1 - 1 && y <= r.y2 + 1);
-    for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) sel.atoms.add(at.id);
+    // (nothing hidden in PowerPoint's Selection Pane, which isn't drawn: OleMark.hidden)
+    for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) if (!oleHidden(at)) sel.atoms.add(at.id);
     // a bond whose middle is in a place takes both its atoms
     for (const b of doc.bonds.values()) {
+      if (bondOleHidden(doc, b)) continue;
       const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
       if (p && q && near((p.x + q.x) / 2, (p.y + q.y) / 2)) { sel.atoms.add(b.a1); sel.atoms.add(b.a2); }
     }
-    for (const c of doc.captions.values()) if (!c.hidden && overlaps(this.r.captionBox(c))) sel.captions.add(c.id);
+    for (const c of doc.captions.values()) if (!c.hidden && !oleHidden(c) && overlaps(this.r.captionBox(c))) sel.captions.add(c.id);
     for (const ar of doc.arrows.values()) {
+      if (oleHidden(ar)) continue;
       const pts = arrowPoints(ar);
       const b = { x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) };
       if (overlaps({ x1: b.x1 - 2, y1: b.y1 - 2, x2: b.x2 + 2, y2: b.y2 + 2 })) sel.arrows.add(ar.id);
     }
     for (const s of doc.shapes.values()) {
-      if (s.hidden || s.locked) continue;
+      if (s.hidden || oleHidden(s) || s.locked) continue;
       const b = s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s);
       if (overlaps(b)) sel.shapes.add(s.id);
     }
@@ -9085,6 +9094,25 @@ export class Editor {
     this.closeCaption();
     this.sel = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
     for (const b of this.doc.bonds.values()) if (this.sel.atoms.has(b.a1) && this.sel.atoms.has(b.a2)) this.sel.bonds.add(b.id);
+    this.requestOverlay();
+    this.onChange();
+  }
+
+  /**
+   * Take what is hidden (in the Selection Pane: a shape's or text's Hide, or a ChemDraw object's, OleMark.hidden)
+   * out of the selection, so Delete, Cut and the arrow keys can't change something that isn't drawn. Called after
+   * the Selection Pane hides something.
+   */
+  dropHiddenFromSelection(): void {
+    const d = this.doc, s = this.sel;
+    const gone = (ids: Set<number>, hidden: (id: number) => boolean) => { let n = 0; for (const id of [...ids]) if (hidden(id)) { ids.delete(id); n++; } return n; };
+    const dropped = gone(s.atoms, (id) => { const a = d.atoms.get(id); return !!a && oleHidden(a); })
+      + gone(s.bonds, (id) => { const b = d.bonds.get(id); return !!b && bondOleHidden(d, b); })
+      + gone(s.captions, (id) => { const c = d.captions.get(id); return !!c && (!!c.hidden || oleHidden(c)); })
+      + gone(s.arrows, (id) => { const r = d.arrows.get(id); return !!r && oleHidden(r); })
+      + gone(s.shapes, (id) => { const x = d.shapes.get(id); return !!x && (!!x.hidden || oleHidden(x)); });
+    if (!dropped) return;
+    this.activeHandle = null;
     this.requestOverlay();
     this.onChange();
   }

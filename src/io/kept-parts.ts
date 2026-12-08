@@ -19,7 +19,7 @@
 // Excel's theme are kept the same way: as the file had them, brought up to date where saving
 // changes them, as Office does.
 
-import { REL, kids, xml, type Package, type PackageReader } from './ooxml';
+import { REL, partKey, kids, xml, type Package, type PackageReader } from './ooxml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { CUSTOM_PROPS_FMTID } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
@@ -277,8 +277,8 @@ export function readTree(pkg: PackageReader, start: string): Pick<KeptTree, 'par
   const rels: KeptTree['rels'] = [];
   const seen = new Set<string>();
   const visit = (path: string) => {
-    if (seen.has(path)) return;
-    seen.add(path);
+    if (seen.has(partKey(path))) return;
+    seen.add(partKey(path));
     const bytes = pkg.bytes(path);
     if (!bytes) return;
     const type = pkg.contentType(path);
@@ -342,17 +342,22 @@ export function writeTree(pkg: Package, tree: KeptTree, main: string): string | 
   if (pkg.has(tree.path)) return null;
   // a part whose name the saved file already uses (a picture in word/media) goes under a name of its own
   const at = new Map<string, string>();
+  const taken = new Set<string>();
+  // (a relationship may spell a part in another case than the part is listed by)
+  const placed = (path: string) => at.get(path) ?? at.get(byKey.get(partKey(path)) ?? '');
+  const byKey = new Map(tree.parts.map((p) => [partKey(p.path), p.path]));
   for (const p of tree.parts) {
     let path = p.path;
-    for (let n = 1; pkg.has(path) || [...at.values()].includes(path); n++) path = p.path.replace(/(\.[^./]*)?$/, (ext) => `_kept${n}${ext}`);
+    for (let n = 1; pkg.has(path) || taken.has(partKey(path)); n++) path = p.path.replace(/(\.[^./]*)?$/, (ext) => `_kept${n}${ext}`);
     at.set(p.path, path);
+    taken.add(partKey(path));
   }
   for (const p of tree.parts) pkg.add(at.get(p.path)!, p.xml ?? fromDataUrl(p.data ?? 'data:application/octet-stream,').bytes, p.type);
   // (with the ids the parts' XML refers to them by)
   for (const r of tree.rels) {
-    const from = at.get(r.from) ?? r.from;
+    const from = placed(r.from) ?? r.from;
     if (r.external) pkg.relate(from, r.type, r.target, true, r.id);
-    else if (at.has(r.target)) pkg.relate(from, r.type, relativeTarget(from, at.get(r.target)!), false, r.id);
+    else if (placed(r.target)) pkg.relate(from, r.type, relativeTarget(from, placed(r.target)!), false, r.id);
   }
   const from = tree.from === 'main' ? main : '';
   return pkg.relate(from, tree.type, from ? relativeTarget(from, tree.path) : tree.path);

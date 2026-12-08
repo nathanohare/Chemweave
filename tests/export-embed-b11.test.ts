@@ -155,7 +155,7 @@ describe('the editable drawing keeps hidden things, the picture does not', () =>
   it('a Word object\'s CDX and a table cell\'s CDXML keep the whole drawing, and a Slides file\'s SVG holds only what is shown', () => {
     const pptx = readFileSync(join(__dirname, '..', 'src/io/pptx-write.ts'), 'utf8');
     const job = fnSource('private async drawingJob(', pptx);
-    expect(job).toContain('const part = extractDrawing(d, sel);');
+    expect(job).toContain('const part = shownOle(extractDrawing(d, sel));');
     expect(job).toContain('svgWithDrawing(pic.svg, shownCdxml, box)');
     expect(job).toContain('[TAG.cdxml]: cdxml');
     expect(main).toContain("writeCdxml(drawing, { name: 'picture.cdxml'");

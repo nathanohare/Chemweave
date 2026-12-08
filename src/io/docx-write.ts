@@ -12,6 +12,7 @@
 // Footnotes and endnotes are Word's own (footnotes.xml and endnotes.xml), and a table of figures
 // is Word's TOC field for a caption label (\c "Figure").
 
+import { chartPictureNow } from '../render/chart-box-paint';
 import { allHf, hfFieldText, numbersFor, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
@@ -1535,7 +1536,7 @@ class DocxWriter {
     // Word 2016's newer chart, with a picture of it for older programs
     let fallback = '';
     try {
-      const { mime, bytes } = await this.wordPicture(fromDataUrl(o.src));
+      const { mime, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src)));
       const ext = MIME_EXT[mime];
       if (ext && ext !== 'svg') {
         const blip = this.media(main, bytes, ext);
