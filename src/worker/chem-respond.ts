@@ -5,6 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { formulaFromJson } from '../chem/formula';
 import { smilesMolblock } from '../chem/smiles-molfile';
+import { groupsAsInMolblock } from '../chem/reaction-io';
 import { stereoTags } from '../chem/stereo';
 import { molProps, substructureMatches, structureLibrary, libraryMatches, panelProps, massFragments, type PanelProps, type StructureLibrary } from '../chem/props';
 import { namerGraph } from '../chem/namer-graph';
@@ -28,6 +29,17 @@ function smilesOf(mol: any, molblock: string): string {
   return /MDLV30\/STE(?:RAC|REL)\d/.test(molblock) ? mol.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true })) : mol.get_smiles();
 }
 
+/**
+ * The CXSMILES smilesOf gives, with its and/or groups named as the molfile names them (&3 for
+ * MDLV30/STERAC3) rather than numbered from 1 in the order the SMILES meets them; undefined when it
+ * has none. Copy Reaction as SMILES writes species one at a time, so this is how a group spanning
+ * two of them stays one group (groupsAsInMolblock; outside review of #1078).
+ */
+function smilesAsDrawn(mol: any, molblock: string, smiles: string): string | undefined {
+  if (!/\|.*[&o]\d+:/.test(smiles)) return undefined;
+  return groupsAsInMolblock(smiles, mol.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true, CX_COORDS: true })), molblock);
+}
+
 function analyzeOne(RDKit: any, molblock: string): FragmentResult {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) {
@@ -46,7 +58,9 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
     }
     // (a run of atoms too long for SMILES: formula, masses and properties without it)
     const deep = tooDeep(molblock);
-    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: deep ? '' : smilesOf(mol, molblock), ...(labeled ? { labeled } : {}), props, ...(deep ? { tooDeep: true } : {}) };
+    const smiles = deep ? '' : smilesOf(mol, molblock);
+    const asDrawn = smiles ? smilesAsDrawn(mol, molblock, smiles) : undefined;
+    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles, ...(asDrawn ? { smilesAsDrawn: asDrawn } : {}), ...(labeled ? { labeled } : {}), props, ...(deep ? { tooDeep: true } : {}) };
   } finally {
     mol.delete();
   }
@@ -157,7 +171,9 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
   } else if (m.type === 'molToSmiles') {
     if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
     const mol = m.loose ? RDKit.get_mol(m.molblock, JSON.stringify({ sanitize: false })) : RDKit.get_mol(m.molblock);
-    const smiles = mol && mol.is_valid() ? smilesOf(mol, m.molblock) : null;
+    let smiles = mol && mol.is_valid() ? smilesOf(mol, m.molblock) : null;
+    // (`asDrawn`: the and/or groups named as the molfile names them, for a reaction written a species at a time)
+    if (smiles && m.asDrawn) smiles = smilesAsDrawn(mol, m.molblock, smiles) ?? smiles;
     mol?.delete();
     return { type: 'molToSmiles', id: m.id, smiles };
   } else if (m.type === 'namerGraph') {

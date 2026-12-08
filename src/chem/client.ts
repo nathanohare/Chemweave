@@ -311,8 +311,8 @@ export class ChemClient {
   }
 
   /** SMILES for a molfile; `loose` writes it as drawn, without checking valences. */
-  async molToSmiles(molblock: string, loose = false): Promise<string | null> {
-    const r = await this.request<Extract<ChemResponse, { type: 'molToSmiles' }>>((id) => ({ type: 'molToSmiles', id, molblock, ...(loose ? { loose } : {}) }));
+  async molToSmiles(molblock: string, loose = false, asDrawn = false): Promise<string | null> {
+    const r = await this.request<Extract<ChemResponse, { type: 'molToSmiles' }>>((id) => ({ type: 'molToSmiles', id, molblock, ...(loose ? { loose } : {}), ...(asDrawn ? { asDrawn } : {}) }));
     return r.smiles;
   }
 

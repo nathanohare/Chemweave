@@ -189,19 +189,29 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
       // a million of them in a whole column, are only their separators, added a round at a time)
       let s = '', count = 0;
       const L = seps.length;
-      // (where each separator starts in one round of them, so any run of them is a slice: O(1) a run)
-      const round = seps.join('');
+      // (where each separator starts in one round of them, so any run of them is a slice: O(1) a run;
+      // the round itself is joined only when a run is needed and only when it fits in a cell, so
+      // separators that are together longer than a cell holds, and never used, cost nothing more;
+      // outside review of #1078)
       const offs = [0];
       for (const x of seps) offs.push(offs[offs.length - 1] + x.length);
+      const total = offs[L];
+      const TOO_LONG = () => 'x'.repeat(MAX_TEXT + 1);
+      let round: string | null = null;
+      /** The separators `a` to `b` - 1 of one round, or a text too long for a cell when they are. */
+      const part = (a: number, b: number): string => {
+        if (offs[b] - offs[a] > MAX_TEXT) return TOO_LONG();
+        if (total <= MAX_TEXT) return (round ??= seps.join('')).slice(offs[a], offs[b]);
+        return seps.slice(a, b).join('');
+      };
       /** The separators from the one at `from` (0 to L - 1), `k` of them, going round. */
       const run = (from: number, k: number): string => {
-        let out = '';
         const first = Math.min(k, L - from);
-        out += round.slice(offs[from], offs[from + first]);
+        const out = part(from, from + first);
         k -= first;
         const whole = Math.floor(k / L);
-        if (whole) { if (round.length * whole > MAX_TEXT) return 'x'.repeat(MAX_TEXT + 1); out += round.repeat(whole); }
-        return out + round.slice(0, offs[k - whole * L]);
+        if (whole && total) { if (total * whole + out.length > MAX_TEXT) return TOO_LONG(); return out + part(0, L).repeat(whole) + part(0, k - whole * L); }
+        return out + part(0, k - whole * L);
       };
       const add = (t: string) => { if (count) s += seps[(count - 1) % L] ?? ''; s += t; count++; };
       // k empty cells: their separators only

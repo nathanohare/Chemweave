@@ -24,11 +24,12 @@ import { reactionGroupNames, reactionSmiles, isReactionSmiles, splitReactionSmil
 import { enhancedGroupsFor } from '../src/model';
 import { addMolfile, readMolfile } from '../src/io/chem-formats';
 import { smilesMolblock } from '../src/chem/smiles-molfile';
+import { respond } from '../src/worker/chem-respond';
 import { splitSmilesList, readBatchFile } from '../src/io/batch-convert';
 import { readDrawings, smilesLines, structures } from '../src/cli/ops';
 import { readScene, sceneToDoc, writeMolFile, writeKetFile, keptMolfileDoc } from '../src/io/chem-formats';
 import { molblockContents } from '../src/io/sheet-files';
-import { toMolfile } from '../src/chem/molfile';
+import { speciesMolfiles, toMolfile } from '../src/chem/molfile';
 import { bondHapto } from '../src/chem/hapto';
 import { ACS_1996 } from '../src/style';
 
@@ -73,7 +74,7 @@ describe('a reaction SMILES with a racemic species', () => {
       const p = splitReactionSmiles(text);
       const species = [...p.reactants, ...p.agents, ...p.products];
       const mols = species.map((x) => smilesMolblock(RDKit, x)!);
-      const local = reactionGroupNames(species, mols.map((mb) => readMolfile(mb)!.atoms.map((a) => a.enh)));
+      const local = reactionGroupNames(species, mols.map((mb) => readMolfile(mb)!.atoms));
       const doc = new Doc();
       const shared = enhancedGroupsFor(doc, local.flatMap((m) => [...m.entries()].map(([k, n]) => ({ type: k.startsWith('and') ? 'and' as const : 'or' as const, group: n }))));
       let ids: number[][] = [];
@@ -84,6 +85,38 @@ describe('a reaction SMILES with a racemic species', () => {
     expect(paste('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&1:1,7|')).toEqual([['and1'], ['and1']]);
     // what Copy Reaction as SMILES writes for two racemic species of their own
     expect(paste('C[C@H](N)C(=O)O.CO>>C[C@H](N)C(=O)OC |&1:1,&2:9|')).toEqual([['and1'], [], ['and2']]);
+    // an explicit [H] counts in the reaction's atom indices but the engine leaves it out of the
+    // molfile: the groups still go to the stereocentres (outside review of #1078). In the first
+    // species [H] is atom 0 and the stereocentre atom 1; the second species starts at atom 7 (and in the last two the other way round).
+    expect(paste('[H][C@@](C)(N)C(=O)O.C[C@H](O)CC>> |&1:1,8|')).toEqual([['and1'], ['and1']]);
+    expect(paste('[H][C@@](C)(N)C(=O)O.C[C@H](O)CC>> |&2:1,&1:8|')).toEqual([['and2'], ['and1']]);
+    expect(paste('C[C@H](O)CC.[H][C@@](C)(N)C(=O)O>> |&1:1,&2:6|')).toEqual([['and1'], ['and2']]);
+  });
+
+  it('copies a group spanning two species as one group, and two groups as two (outside review of #1078)', () => {
+    // as Copy Reaction as SMILES does: each species' engine molfile with the drawing's groups, its
+    // SMILES from the engine (which numbers each one's groups from 1), then the reaction SMILES
+    const copy = (text: string, viaClipboard = false) => {
+      const p = splitReactionSmiles(text);
+      const species = [...p.reactants, ...p.agents, ...p.products];
+      const mols = species.map((x) => smilesMolblock(RDKit, x)!);
+      const local = reactionGroupNames(species, mols.map((mb) => readMolfile(mb)!.atoms));
+      const doc = new Doc();
+      const shared = enhancedGroupsFor(doc, []);
+      let ids: number[][] = [];
+      doc.edit('Paste Reaction', () => { ids = mols.map((mb, k) => addMolfile(doc, mb, 0, 0, { groups: (t, g) => shared(t, local[k].get(t + g) ?? g) })); });
+      const engine = ids.map((list) => speciesMolfiles(doc, new Set(list), '', { smiles: true }).engine.molblock);
+      const smiles = viaClipboard
+        ? engine.map((mb) => (respond(RDKit, { type: 'molToSmiles', id: 1, molblock: mb, asDrawn: true }) as { smiles: string }).smiles)
+        : (respond(RDKit, { type: 'analyze', id: 1, mols: engine.map((molblock) => ({ molblock, map: [] })) }) as { results: { smiles: string; smilesAsDrawn?: string }[] }).results.map((r) => r.smilesAsDrawn ?? r.smiles);
+      return reactionSmiles({ reactants: smiles.slice(0, p.reactants.length), agents: [], products: smiles.slice(p.reactants.length) }, true);
+    };
+    // one group over both reactants: one field with both stereocentres
+    for (const clip of [false, true]) {
+      expect(copy('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&1:1,7|', clip)).toMatch(/ \|&1:\d+,\d+\|$/);
+      // two groups (and the &2 given to the second): two fields
+      expect(copy('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&2:1,&1:7|', clip)).toMatch(/ \|&1:\d+,&2:\d+\|$/);
+    }
   });
 
   it('names what it can\'t give back to a species, rather than dropping it unsaid', () => {

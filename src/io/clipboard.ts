@@ -434,8 +434,8 @@ export function clipboardDrawing(name: string, data: Uint8Array): Doc | null {
  * Makes a structure's SMILES from its molfile: set by the app once the chemistry engine is there,
  * so a copy also carries the structure as text, as ChemDraw's does (audit G1-20).
  */
-let smilesMaker: ((molblock: string) => Promise<string | null>) | null = null;
-export function setSmilesMaker(f: ((molblock: string) => Promise<string | null>) | null): void {
+let smilesMaker: ((molblock: string, asDrawn?: boolean) => Promise<string | null>) | null = null;
+export function setSmilesMaker(f: ((molblock: string, asDrawn?: boolean) => Promise<string | null>) | null): void {
   smilesMaker = f;
 }
 /** The SMILES put on the clipboard with the last drawing copied, to know it again when it is pasted back. */
@@ -461,12 +461,13 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
       if (w.role === 'Conditions') continue;
       const ex = smilesMolfile(part, new Set(w.atoms), w.species);
       if (ex.generic.length) return null;
-      const sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim();
+      // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
+      const sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
       if (!sm) return null;
       parts[w.role === 'Starting material' ? 'reactants' : w.role === 'Reagent' ? 'agents' : 'products'].push(sm);
     }
     if (!parts.reactants.length && !parts.products.length) return null;
-    lines.push(reactionSmiles(parts));
+    lines.push(reactionSmiles(parts, true));
   }
   return lines.join('\n');
 }
