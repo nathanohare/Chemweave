@@ -3,10 +3,10 @@
 // Fixes from the review of batch #809's spreadsheet changes: what a file saved here says comes back
 // as it was, and what was changed in Excel is taken. Files are built here; placeholder data.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
-import { Workbook } from '../src/sheet/workbook';
+import { Sheet, Workbook } from '../src/sheet/workbook';
 import { chartFromRange } from '../src/sheet/chart';
 import { makeStructure } from '../src/sheet/workbook';
 import { newTable } from '../src/sheet/table-styles';
@@ -182,8 +182,16 @@ describe('a chemistry formula\'s spilled block in this program\'s copy of the wo
     wb.recalc();
     const f = await saved(wb);
     withModel(f, (m) => { for (const c of m.sheets[0].cells) if (c.spill) c.spill = [1048575, 16383]; });
+    // (going through every place of the block, as the code before the fix did, takes hours: stop it after
+    // five million looks, so the test fails at once there)
+    let looks = 0;
+    const cell = Sheet.prototype.cell;
+    const spy = vi.spyOn(Sheet.prototype, 'cell').mockImplementation(function (this: Sheet, r: number, c: number) {
+      if (++looks > 5_000_000) throw new Error('went through every place of the block');
+      return cell.call(this, r, c);
+    });
     const t0 = Date.now();
-    const back = (await reopen(f)).book.sheet;
+    const back = await reopen(f).then((x) => x.book.sheet).finally(() => spy.mockRestore());
     expect(Date.now() - t0).toBeLessThan(5000);
     expect(back.cell(0, 0)?.input).toBe('=IF(TRUE,SEQUENCE(3),SIGMA("NO2"))');
     expect(back.cell(5, 3)?.input).toBe('kept');
