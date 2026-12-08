@@ -229,7 +229,7 @@ import { RibbonLive } from './ui/ribbon-live';
 import { installRibbonFlyouts } from './ui/ribbon-flyout';
 import { buildColourGalleries, buildSelectGalleries } from './ui/select-gallery';
 import { TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
-import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
+import { expandSmiles, freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countElectrons, electronPrefs } from './chem/electrons';
@@ -5051,7 +5051,7 @@ async function expandLabel(full = false): Promise<void> {
     const mbs = new Map<number, string>();
     for (const x of list) {
       if (x.template) continue;
-      const mb = x.smiles ? await chem.smilesToMol((doc.degree(x.id) === 1 ? '*' : '') + x.smiles) : null;
+      const mb = x.smiles ? await chem.smilesToMol(expandSmiles(doc, x.id, x.smiles)) : null;
       if (here.left()) return;
       if (mb) mbs.set(x.id, mb);
       else failed.push(doc.atoms.get(x.id)?.label ?? '');
