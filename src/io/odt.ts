@@ -58,10 +58,15 @@ interface ListRun { n: (number | undefined)[] }
 /** Where a list paragraph is: its kind and level, the number the standard gives its item (`want`, for a numbered one), the list it counts in and its list style. */
 interface ListCtx { kind: 'bullet' | 'number'; level: number; cont?: boolean; want?: number; run: ListRun; style?: string }
 /** The text a block's paragraphs go into (a table cell, a note, a table's title), with a count of its own numbered items. */
-interface Into { runs: TextRun[]; paras: ParaStyle[]; counter?: ListCounter; /** The last list of each list style met in it, for text:continue-numbering (each cell and note counts apart). */ last?: Map<string, ListRun>; /** Its numbered paragraphs' lists, by text:list-id. */ numbered?: Map<string, ListRun>; /** Runs take no look from the paragraph style but their own (a table's title and notes). */ bare?: boolean }
+interface Into { runs: TextRun[]; paras: ParaStyle[]; counter?: ListCounter; /** The last list of each list style met in it, for text:continue-numbering (each cell and note counts apart). */ last?: Map<string, ListRun>; /** Its numbered paragraphs' lists, by text:list-id. */ numbered?: Map<string, ListRun>; /** Runs take no look from the paragraph style but their own (a table's title and notes). */ bare?: boolean; /** What holds it, when not a table cell: a note or a text box. */ holder?: 'note' | 'box' }
 
 /** The largest number a list is started at (Word's own limit): a damaged file can give any, and a number past it is not written in digits. */
 const MAX_START = 32767;
+
+/** How deep notes and text boxes are read inside one another: a damaged file can nest them past what the reader's stack holds. */
+const MAX_NEST = 8;
+/** Said when notes or text boxes nested deeper than that are left out. */
+export const NESTED_NOTE = 'Notes and text boxes inside more than 8 others were left out.';
 
 /** Said when tracked deletions in an OpenDocument file are left out (the text opens as it will read). */
 export const TRACKED_DELETIONS_NOTE = 'Tracked deletions were left out (the text is as it will read).';
@@ -330,7 +335,7 @@ class OdtReader {
         }
         case 'numbered-paragraph': this.numberedParagraph(el, ctx, into); break;
         case 'table': {
-          if (into) { this.warnings.add('Tables inside table cells were left out.'); break; }
+          if (into) { this.warnings.add(into.holder === 'box' ? 'Tables inside text boxes were left out.' : into.holder === 'note' ? 'Tables inside notes were left out.' : 'Tables inside table cells were left out.'); break; }
           // (the paragraphs in the notes style just below it are its notes)
           const got = this.captionParas(els, i + 1, NOTES_STYLE);
           const notes = got.paras.length ? this.captionRuns(got.paras) : undefined;
@@ -505,6 +510,9 @@ class OdtReader {
     this.b.endPara(cur);
   }
 
+  /** How many notes and text boxes the text being read is inside. */
+  private nest = 0;
+
   /** Objects met in a paragraph's text (put in when the paragraph is), by a number of their own. */
   private pending = new Map<number, DocObject>();
   private pendingId = 1;
@@ -534,8 +542,10 @@ class OdtReader {
         case 'line-break': out.push({ ...look, text: '\n' }); break;
         case 'note': {
           const body = kid(c, 'note-body');
-          const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
-          if (body) this.blocks(kids(body), { list: null }, inner);
+          const inner: Into = { runs: [] as TextRun[], paras: [] as ParaStyle[], holder: 'note' };
+          if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); break; }
+          this.nest++;
+          try { if (body) this.blocks(kids(body), { list: null }, inner); } finally { this.nest--; }
           const note: DocObject = { kind: 'note', ...(attr(c, 'text', 'note-class') === 'endnote' ? { end: true } : {}), runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], paras: inner.paras };
           this.holdObject(note, out, look, cell);
           break;
@@ -584,8 +594,10 @@ class OdtReader {
    * 20.352) and its fill. One in the line of text (as-char) is placed at its paragraph.
    */
   private textBox(frame: Element, box: Element, look: rt.RunStyle, out: TextRun[], cell: boolean): void {
-    const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
-    this.blocks(kids(box), { list: null }, inner);
+    const inner: Into = { runs: [] as TextRun[], paras: [] as ParaStyle[], holder: 'box' };
+    if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); return; }
+    this.nest++;
+    try { this.blocks(kids(box), { list: null }, inner); } finally { this.nest--; }
     const g = this.graphicProps(attr(frame, 'draw', 'style-name'));
     const get = (ns: keyof typeof NS, n: string) => { for (const e of g) { const v = attr(e, ns, n); if (v !== null) return v; } return null; };
     const inLine = attr(frame, 'text', 'anchor-type') === 'as-char';

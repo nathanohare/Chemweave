@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readOdt, writeOdt, isOdt, points, zipFiles, ODT_CHANGES_NOTE, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
+import { readOdt, writeOdt, isOdt, points, zipFiles, NESTED_NOTE, ODT_CHANGES_NOTE, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
 import { blankRef } from '../src/document/references';
 import { writeRtf } from '../src/io/rtf';
 import * as rt from '../src/richtext';
@@ -322,5 +322,27 @@ describe('ODT text boxes with sizes and places a damaged file gives', () => {
     expect(content).not.toMatch(/NaN|Infinity/);
     const rtf = new TextDecoder().decode(await writeRtf(t));
     expect(rtf).toMatch(/\\shpleft0\\shptop0\\shpright2880\\shpbottom1440/);
+  });
+});
+
+describe('ODT text boxes inside text boxes', () => {
+  const NSB = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"';
+  const odtOf = (body: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSB}><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+
+  // (300 deep: the XML parser's own time grows with the square of the depth; without a limit, about 2,000 overflowed the stack)
+  it('opens text boxes nested hundreds deep, leaving out those past 8, and says so', () => {
+    const open = '<text:p>In<draw:frame text:anchor-type="paragraph" svg:width="2in"><draw:text-box>', close = '</draw:text-box></draw:frame></text:p>';
+    const { doc, warnings } = readOdt(odtOf(open.repeat(300) + '<text:p>Deepest</text:p>' + close.repeat(300)));
+    expect(Object.values(doc.objects).filter((o) => o.kind === 'textbox')).toHaveLength(8);
+    expect(warnings).toContain(NESTED_NOTE);
+    expect(rt.plainText(doc.runs).replace(/￼/g, '')).toBe('In');
+  });
+
+  it('says a table in a text box was left out of a text box, not a table cell', () => {
+    const { warnings } = readOdt(odtOf('<text:p><draw:frame text:anchor-type="paragraph" svg:width="2in"><draw:text-box><table:table><table:table-column/><table:table-row><table:table-cell><text:p>1</text:p></table:table-cell></table:table-row></table:table></draw:text-box></draw:frame></text:p>'));
+    expect(warnings).toEqual(['Tables inside text boxes were left out.']);
   });
 });
