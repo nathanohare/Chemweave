@@ -17,6 +17,9 @@ import { typicalBondLength } from '../src/io/fit-drawing';
 import { medianBond } from '../src/morph/rotate';
 import { dibToBmp } from '../src/io/clipboard';
 import type { MScene } from '../src/morph/scene';
+import { plainMeasure } from '../src/chem/reaction';
+import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
+import { arrowPoints } from '../src/objects';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -214,5 +217,43 @@ describe('A link in text covered by a locked shape put in front of it', () => {
 
   it('opens when the text is in front', () => {
     expect(linked(true).captionLinkAt({ x: 101.5, y: 97 })).toBe('https://example.org/');
+  });
+});
+
+/** An electron-pushing arrow from one thing to another, stuck to both (as the curved-arrow tool draws one). */
+function push(doc: Doc, from: PushEnd, to: PushEnd): void {
+  const p = pushArrow(doc, plainMeasure(doc), from, to)!;
+  expect(p).not.toBeNull();
+  doc.edit('Arrow', () => doc.addArrow({
+    tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p),
+    headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5,
+  }));
+}
+const BL = new Doc().style.bondLength;
+
+describe('Reverse Arrow on a curved arrow stuck to atoms', () => {
+  it('keeps the reversed arrow when the drawing changes after', () => {
+    // hydroxide's O attacking the carbon of bromomethane (an SN2 step, textbook)
+    const doc = new Doc();
+    const ids = doc.edit('Build', () => {
+      const o = doc.addAtom(100, 100, 8, { charge: -1 }).id;
+      const c = doc.addAtom(100 + 2 * BL, 100, 6).id;
+      const br = doc.addAtom(100 + 3 * BL, 100, 35).id;
+      doc.addBond(c, br, 1);
+      return { o, c, br };
+    });
+    push(doc, { kind: 'atom', id: ids.o }, { kind: 'atom', id: ids.c });
+    const { ed } = setup(doc);
+    const arrow = [...doc.arrows.values()][0];
+    ed.sel.arrows = new Set([arrow.id]);
+    expect(ed.reverseArrows()).toBe(1);
+    const reversed = doc.arrows.get(arrow.id)!;
+    expect(reversed.bent).toBe(true);
+    // (a sodium ion put where the arrow runs, and the carbon nudged: arrows not bent by hand are rerouted)
+    const pts = arrowPoints(reversed);
+    const mid = pts[pts.length >> 1];
+    doc.edit('Move', () => { doc.addAtom(mid.x, mid.y, 11, { charge: 1 }); doc.updateAtom(ids.c, { x: 100 + 2 * BL + 1 }); });
+    ed.changed();
+    expect(doc.arrows.get(arrow.id)!.sweep).toBe(reversed.sweep);
   });
 });

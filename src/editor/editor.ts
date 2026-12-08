@@ -3657,6 +3657,8 @@ export class Editor {
           ? { tail, head, sweep: 0, bez: bezFrom(tail, head, reversePath(bezPoints(r)!)) }
           : { tail, head, sweep: -r.sweep };
         if (pin) patch.pin = pin;
+        // (one stuck to atoms keeps the line it was given, as one bent by hand does: rerouting leaves it be)
+        if (r.pin) patch.bent = true;
         // a half head keeps its barb on the outside of the (new) last bend
         if (headBend(r) !== headBend({ ...r, ...patch })) Object.assign(patch, { headStyle: swapHalf(r.headStyle), tailStyle: swapHalf(r.tailStyle) });
         this.doc.updateArrow(r.id, patch);
