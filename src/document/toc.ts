@@ -143,6 +143,9 @@ export function emptyTof(name: string): string {
 }
 
 /** The labels a table of figures can list, as References > Insert Table of Figures offers them ('' is every caption). */
+/** A caption label as a field switch's quoted text (TOC \\c "..."): without quotes or backslashes, which would end the text or escape its closing quote. */
+export const captionSwitch = (name: string): string => name.replace(/["\\\u201c\u201d]/g, '');
+
 export const TOF_NAMES = ['Figure', 'Scheme', 'Table', 'Chart', ''] as const;
 
 /**
