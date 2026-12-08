@@ -269,20 +269,54 @@ export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number)
  * rather than taking them as a structure's number.
  */
 export function arrowTextRefs(items: Item[], doc: Doc, bond: number): Set<string> {
-  const stored = new Set<string>(), read = new Set<string>();
+  return new Set(arrowTexts(items, doc, bond).keys());
+}
+
+/**
+ * arrowTextRefs, each with what else its arrows have over and under them (by reference): a
+ * structure drawn as a reagent over an arrow keeps the number just under it, though the arrow
+ * reads that too as its text.
+ */
+function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<string>> {
+  const stored = new Map<string, Set<string>>(), read = new Map<string, Set<string>>();
+  const note = (into: Map<string, Set<string>>, ref: string, over: string[]) => {
+    let s = into.get(ref);
+    if (!s) into.set(ref, s = new Set());
+    for (const o of over) if (o !== ref) s.add(o);
+  };
   for (const r of doc.arrows.values()) {
     if (r.step) {
+      const over = [...r.step.above, ...r.step.below];
       for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
-        for (const ref of refs) stored.add(ref);
+        for (const ref of refs) note(stored, ref, over);
       }
     }
     if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
     const { above, below } = rolesOf(r, items, bond);
-    for (const ref of [...above, ...below]) read.add(ref);
+    for (const ref of [...above, ...below]) note(read, ref, [...above, ...below]);
   }
   // (an ID label tied to a structure stays its label, whatever an arrow reads it as)
   for (const it of items) if (it.caption !== undefined && doc.captions.get(it.caption)?.attach?.role === 'label') read.delete(it.ref);
-  return new Set([...stored, ...read]);
+  for (const [ref, over] of read) for (const o of over) note(stored, ref, [o]);
+  for (const ref of read.keys()) if (!stored.has(ref)) stored.set(ref, new Set());
+  return stored;
+}
+
+/**
+ * The compound numbers under each structure (labelsOf), less the short captions an arrow holds or
+ * reads as its text (a condition such as H2, a yield): those are the arrow's, not a structure's
+ * number, unless the structure is itself drawn over or under that arrow (a reagent's number).
+ * Number Compounds, the next free number and the label checks read numbers this way.
+ */
+export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item, Item[]> {
+  const labels = labelsOf(items, new Set(), doc, bond);
+  const away = arrowTexts(items, doc, bond);
+  if (!away.size) return labels;
+  for (const [s, ls] of labels) {
+    const kept = ls.filter((l) => !away.has(l.ref) || away.get(l.ref)!.has(s.ref));
+    if (kept.length) labels.set(s, kept); else labels.delete(s);
+  }
+  return labels;
 }
 
 /** Point at (t, s) in a frame. */

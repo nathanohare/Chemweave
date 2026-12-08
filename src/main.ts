@@ -35,7 +35,7 @@ import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
 import { readRibbons, applyRibbon, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, isDataFrame, type PageSetup, type PageWalls } from './model';
+import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
@@ -247,7 +247,7 @@ import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type 
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
@@ -255,7 +255,7 @@ import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNot
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
-import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
+import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
@@ -497,7 +497,7 @@ const chem = new ChemClient(document.baseURI);
 /** What to say when the engine can't answer: why it failed when it has (restart Chemweave), else that it is still loading. */
 const engineDownText = (retry?: string): string => engineDownTextOf(chem, retry);
 // a copy carries its structures' SMILES as text too, once the chemistry engine is there
-setSmilesMaker((molblock) => (chem.ready ? chem.molToSmiles(molblock).catch(() => null) : Promise.resolve(null)));
+setSmilesMaker((molblock, asDrawn) => (chem.ready ? chem.molToSmiles(molblock, false, asDrawn).catch(() => null) : Promise.resolve(null)));
 // (the engine stopped on a structure or hung, and was restarted: say so where the user looks)
 chem.onRestart = (message) => flash(message, 8000);
 const checks = new StructureChecks(doc);
@@ -3382,7 +3382,7 @@ async function newmanSettingsPage(): Promise<void> {
     { atom: 5, angle: 182, label: 'CH3', size: 1.74 },
     { atom: 6, angle: 296, label: 'H', size: 0 },
   ];
-  // Substituted chair cyclohexane C1–C2 bond for the ring-fused Newman preview
+  // Substituted chair cyclohexane C1–C2 bond for the ring bond Newman preview
   const ringFront: NewmanGroup[] = [
     { atom: 1, angle: 60, label: 'C', size: 1.7, ring: 1 },
     { atom: 2, angle: 300, label: 'OH', size: 0.87 },
@@ -3883,6 +3883,10 @@ interface StepSpecies {
   charge?: number;
   mw?: number;
   smiles?: string;
+  /** Its CXSMILES with the and/or groups named as the drawing names them (&3), for a reaction SMILES. */
+  smilesAsDrawn?: string;
+  /** Its groups couldn't be named as the drawing names them (smilesAsDrawn): the reaction's are numbered species by species. */
+  asDrawnFailed?: boolean;
   /** Read by the engine, but too deeply nested for a SMILES to be written (no SMILES). */
   tooDeep?: boolean;
   /** Read by the engine, with a wildcard atom (*): no one formula or weight, so none is given. */
@@ -4008,8 +4012,9 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     if (!one || one.error) return;
     // (a wildcard atom, *, stands for any atom: its SMILES and molfile are copied, but it has no
     // one formula or weight to count or show)
-    if (hasWildcard(one)) { Object.assign(rows[r], { charge: one.charge, smiles: one.smiles, wildcard: true }); return; }
-    Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles, ...(one.tooDeep ? { tooDeep: true } : {}) });
+    const named = { ...(one.smilesAsDrawn ? { smilesAsDrawn: one.smilesAsDrawn } : {}), ...(one.asDrawnFailed ? { asDrawnFailed: true } : {}) };
+    if (hasWildcard(one)) { Object.assign(rows[r], { charge: one.charge, smiles: one.smiles, ...named, wildcard: true }); return; }
+    Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles, ...named, ...(one.tooDeep ? { tooDeep: true } : {}) });
     if (!rows[r].name) rows[r].name = one.formula;
   });
   return rows;
@@ -4067,13 +4072,16 @@ async function assistantItems(): Promise<SendItem[] | null> {
       const rows = await stepSpecies({ step, items: schemeAt, m }, false, true);
       if (gone()) return null;
       const species = rows.filter((r) => r.role !== 'Conditions');
-      const part = (role: StoichRole) => rows.filter((r) => r.role === role).map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`);
+      // (the groups as the drawing names them, unless one species' couldn't be: then species by species)
+      const shared = !rows.some((r) => r.asDrawnFailed);
+      const named = shared ? rows.map((r) => (r.smilesAsDrawn ? { ...r, smiles: r.smilesAsDrawn } : r)) : rows;
+      const part = (role: StoichRole) => named.filter((r) => r.role === role).map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`);
       const conditions = rows.filter((r) => r.role === 'Conditions').map((r) => r.name).filter(Boolean);
       // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
       // otherwise the species as they are, each one's own groups dropped, round the one not read
       const bare = (x: string) => cxSmiles(x)?.smiles ?? x;
       const text = species.every((r) => r.smiles)
-        ? reactionSmiles({ reactants: part('Starting material'), agents: part('Reagent'), products: part('Product') })
+        ? reactionSmiles({ reactants: part('Starting material'), agents: part('Reagent'), products: part('Product') }, shared)
         : `${part('Starting material').map(bare).join('.')}>${part('Reagent').map(bare).join('.')}>${part('Product').map(bare).join('.')}`;
       lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
     }
@@ -4398,7 +4406,11 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
     agents: rows.filter((r) => r.role === 'Reagent').map(f),
     products: rows.filter((r) => r.role === 'Product').map(f),
   });
-  const text = as === 'smiles' ? reactionSmiles(parts((r) => r.smiles!)) : rxnBlock(parts((r) => r.molblock!));
+  // (the species' and/or groups as the drawing names them, so a group spanning two species is one
+  // group in the reaction; outside review of #1078)
+  // (when one species' groups couldn't be named so, every species' are numbered species by species)
+  const shared = !rows.some((r) => r.asDrawnFailed);
+  const text = as === 'smiles' ? reactionSmiles(parts((r) => (shared ? r.smilesAsDrawn : undefined) ?? r.smiles!), shared) : rxnBlock(parts((r) => r.molblock!));
   const left = rows.some((r) => r.role === 'Conditions') ? ' Conditions written as text are omitted.' : '';
   await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}` : `Copied the reaction as an RXN file.${left}`);
 }
@@ -4412,9 +4424,10 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const rxnFile = isRxn(text);
   // (a reaction CXSMILES: its enhanced stereo goes back to each species; other fields are said)
   const leftOut: string[] = [];
+  let split: ReturnType<typeof splitReactionSmiles> | null = null;
   if (rxnFile) mols = parseRxn(text);
   else {
-    const p = splitReactionSmiles(text, leftOut);
+    const p = split = splitReactionSmiles(text, leftOut);
     const read = async (xs: string[]) => { const out: string[] = []; for (const x of xs) { const mb = await chem.smilesToMol(x); if (!mb) return null; out.push(mb); } return out; };
     const here = sameDrawing('The reaction');
     const r = await read(p.reactants).catch(() => null), a = await read(p.agents).catch(() => null), q = await read(p.products).catch(() => null);
@@ -4444,11 +4457,25 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
   const stepBefore = doc.topStep;
   let placed = false;
+  // (a reaction CXSMILES names its and/or groups across the reaction, so one group spanning two
+  // species stays one group and two groups stay two, numbered once for the whole paste: each
+  // species' molfile numbers its groups from 1, so they are matched to the reaction's by atom; an
+  // RXN file's species each have their own)
+  const byPlace: ((type: 'and' | 'or', group: number) => number)[] = [];
+  if (split) {
+    const local = reactionGroupNames([...split.reactants, ...split.agents, ...split.products],
+      [...mols.reactants, ...mols.agents, ...mols.products].map((mb) => readMolfile(mb)?.atoms ?? []));
+    const shared = enhancedGroupsFor(doc, local.flatMap((m) => [...m.entries()].map(([k, n]) => ({ type: k.startsWith('and') ? 'and' as const : 'or' as const, group: n }))));
+    for (const m of local) byPlace.push((t, g) => shared(t, m.get(t + g) ?? g));
+  }
+  // (the species are placed in the order read: reactants, agents, products)
+  let placing = 0;
+  const groupsNext = () => byPlace[placing++];
   try {
     doc.edit('Paste Reaction', () => {
       let x = 0;
       const place = (mb: string, at: number, y = 0) => {
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext() });
         const b = boxOf(ids);
         doc.moveAtoms(ids, at - b.x1, y - (b.y1 + b.y2) / 2);
         made.push(...ids);
@@ -4469,7 +4496,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
       const tail = x;
       let ax = tail + gap * 0.5;
       for (const mb of mols!.agents) {
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext() });
         const b = boxOf(ids);
         doc.moveAtoms(ids, ax - b.x1, -bl * 0.6 - b.y2);
         made.push(...ids);
@@ -4946,7 +4973,7 @@ async function checkLabels(): Promise<void> {
   const version = doc.version;
   refreshChemMarks();
   const items = schemeItems(doc, editor.measure());
-  const labels = labelsOf(items, new Set(), doc, doc.style.bondLength);
+  const labels = compoundLabels(items, doc, doc.style.bondLength);
   let found = new Map<number, string>();
   if (labels.size > 1) {
     // (no structure can be told from another before the engine is ready: looked at again then, not taken as all clear)
@@ -15845,8 +15872,10 @@ async function generalPreferences(): Promise<void> {
   const r = await ask('General', [
     { name: 'hStart', label: 'Startup and new files', type: 'heading', value: '', sec: 'startup',
       help: 'The template window opens over each new blank file; click outside it to start with a blank page.' },
-    { name: 'startView', label: 'Show the Start screen when Chemweave opens', type: 'checkbox', value: String(startView) },
-    ...(isTauri() ? [] : [{ name: 'welcome', label: 'Show the welcome card when Chemweave opens', type: 'checkbox' as const, value: String(!welcomeOff) }]),
+    { name: 'startView', label: 'Show the Start screen when Chemweave opens', type: 'checkbox', value: String(startView),
+      help: 'Opens the Start screen with recent files and blank file options (Canvas, Document, Presentation, Spreadsheet, Design).' },
+    ...(isTauri() ? [] : [{ name: 'welcome', label: 'Show the Welcome quick-start tips card when Chemweave opens', type: 'checkbox' as const, value: String(!welcomeOff),
+      help: 'Shows a floating card with basic drawing tips, keyboard shortcuts and a link to the user guide.' }]),
     { name: 'tplDocument', label: 'Show templates when creating new documents', type: 'checkbox', value: String(templatesOnNew.document) },
     { name: 'tplSheet', label: 'Show templates when creating new spreadsheets', type: 'checkbox', value: String(templatesOnNew.sheet) },
     { name: 'tplSlides', label: 'Show templates when creating new presentations', type: 'checkbox', value: String(templatesOnNew.slides) },
@@ -20133,7 +20162,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 1: General and Typing
   {
     id: 'general', group: 'General and Typing', title: 'General',
-    words: 'startup start screen welcome card new files templates show templates confirm ask whole page tracked changes reviewer user name updates update channel stable latest backup back up copy move settings file export import',
+    words: 'startup start screen welcome card quick-start tips new files templates show templates confirm ask whole page tracked changes reviewer user name updates update channel stable latest backup back up copy move settings file export import',
     open: generalPreferences,
     reset: () => resetSettingsKeys(['startView', 'welcomeOff', 'templatesOnNew', 'askWholeDrawing', 'reviewName', 'updateCheck', 'updateChannel']),
   },
@@ -20144,7 +20173,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     reset: () => resetSettingsKeys(['chemTyping', 'autoChemRules', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'chemCheck', 'chemCheckRules', 'replacements', 'dictionary', 'enterFinishesText', 'superscriptR', 'superscriptRText']),
   },
   {
-    id: 'hotkeys', group: 'General and Typing', title: 'Keyboard Shortcuts',
+    id: 'hotkeys', group: 'General and Typing', wide: true, title: 'Keyboard Shortcuts',
     words: 'keys keyboard shortcuts bindings import export reset hotspot sticky',
     open: () => hotkeysDialog.open(),
     reset: () => resetSettingsKeys(['hotkeys', 'keepHotspotOnBond', 'stickyHotspot']),

@@ -396,7 +396,7 @@ export class Sketcher {
   private letters(strokes: Vec[][]): void {
     const doc = this.h.doc, L = this.L;
     const sym = readSymbol(strokes);
-    if (!sym) { this.h.say('That letter wasn’t clear: write C, N, O, S, P, F, Cl, Br, I, H, + or − a little larger.'); return; }
+    if (!sym) { this.h.say('That letter wasn’t clear: write C, N, O, S, P, F, Cl, Br, I, H, B, + or − a little larger.'); return; }
     const b = boxOf(strokes.flat()), c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
     if (sym === '+' || sym === '-') {
       const a = nearestAtom(doc, c, 1.2 * L);

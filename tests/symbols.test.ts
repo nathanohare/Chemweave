@@ -38,7 +38,8 @@ describe('Insert Symbol', () => {
   it('lists every group, each with something in it, and every symbol once', () => {
     for (const g of SYMBOL_GROUPS) expect(groupSymbols(g.id).length).toBeGreaterThan(5);
     expect(new Set(ALL_SYMBOLS.map((s) => s.ch)).size).toBe(ALL_SYMBOLS.length);
-    expect(ALL_SYMBOLS.every((s) => [...s.ch].length === 1 && s.name)).toBe(true);
+    // (one character each, but degrees Celsius and Fahrenheit: the degree sign and the letter)
+    expect(ALL_SYMBOLS.every((s) => ([...s.ch].length === 1 || /^°[CF]$/.test(s.ch)) && s.name)).toBe(true);
   });
 
   it('keeps the recently used ones newest first, without repeats, and saves them', () => {

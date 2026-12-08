@@ -39,6 +39,7 @@ import { repeatLabelPlace } from '../chem/polymer';
 import { paintChartBox, chartPictureNow } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
+import { figureHeld } from '../editor/frames';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
 type StackRun = { kind: 'shape'; shapes: Shape[] } | { kind: 'arrow'; arrows: Arrow[] } | { kind: 'caption'; captions: Caption[] } | { kind: 'structure'; atoms: Set<number> };
@@ -1170,8 +1171,10 @@ export class Renderer {
 
   private drawArrowList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Arrow>, vis: Rect): void {
     const st = doc.style;
+    // (an arrow of a hidden energy diagram, Newman projection or torsional energy chart goes with it)
+    const held = figureHeld(doc).hidden.arrows;
     for (const r of list) {
-      if (r.ole?.hidden) continue;
+      if (r.ole?.hidden || held.has(r.id)) continue;
       const lo = Math.min(r.tail.x, r.head.x), hi = Math.max(r.tail.x, r.head.x);
       const top = Math.min(r.tail.y, r.head.y), bot = Math.max(r.tail.y, r.head.y);
       if (r.sweep && !r.bez?.length && Math.abs(r.sweep) > Math.PI) {
@@ -1187,9 +1190,11 @@ export class Renderer {
     }
   }
 
-  private drawCaptionList(ctx: CanvasRenderingContext2D, _doc: Doc, list: Iterable<Caption>, vis: Rect, warns: Rect[], checks: Renderer['checks'] | null): void {
+  private drawCaptionList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Caption>, vis: Rect, warns: Rect[], checks: Renderer['checks'] | null): void {
+    // (the text of a hidden energy diagram, Newman projection or torsional energy chart goes with it)
+    const held = figureHeld(doc).hidden.captions;
     for (const c of list) {
-      if (c.id === this.hiddenCaption || c.hidden || c.ole?.hidden) continue;
+      if (c.id === this.hiddenCaption || c.hidden || c.ole?.hidden || held.has(c.id)) continue;
       const r = this.captionBox(c);
       if (r.x1 > vis.x2 || r.x2 < vis.x1 || r.y1 > vis.y2 || r.y2 < vis.y1) continue;
       if (c.ph && isEmptyText(c)) { if (this.screen) this.drawPrompt(ctx, c); continue; }

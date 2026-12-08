@@ -531,6 +531,9 @@ export class SheetFormatting {
       m.remove();
       document.removeEventListener('pointerdown', close, true);
       document.removeEventListener('keydown', close, true);
+      // (Esc closes the gallery only: it doesn't go on to the cells, where it would also clear the
+      // copied cells' moving border or let go of a picked chart)
+      if (e instanceof KeyboardEvent) { e.preventDefault(); e.stopPropagation(); }
     };
     setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
   }

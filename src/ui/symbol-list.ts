@@ -6,5 +6,5 @@ export const SYMBOLS: [string, string][] = [
   ['λ', 'lambda'], ['μ', 'mu'], ['ν', 'nu'], ['π', 'pi'], ['σ', 'sigma'], ['τ', 'tau'], ['φ', 'phi'], ['χ', 'chi'],
   ['ψ', 'psi'], ['ω', 'omega'], ['Δ', 'Delta (heat)'], ['Σ', 'Sigma'], ['Ω', 'Omega'], ['→', 'arrow'], ['⇌', 'equilibrium'], ['↑', 'gas given off'],
   ['↓', 'precipitate'], ['⊕', 'circled plus'], ['⊖', 'circled minus'], ['+', 'plus'], ['−', 'minus'], ['±', 'plus or minus'], ['·', 'middle dot'], ['×', 'times'],
-  ['≡', 'triple bond'], ['≈', 'about'], ['″', 'double prime'], ['‰', 'per mille'], ['℃', 'degrees Celsius'], ['Å', 'ångström'], ['ħ', 'h-bar'], ['ν̃', 'wavenumber'],
+  ['≡', 'triple bond'], ['≈', 'about'], ['″', 'double prime'], ['‰', 'per mille'], ['°C', 'degrees Celsius'], ['Å', 'ångström'], ['ħ', 'h-bar'], ['ν̃', 'wavenumber'],
 ];

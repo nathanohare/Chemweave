@@ -8,7 +8,7 @@
 // bonds), so they don't depend on how the arrows look.
 
 import type { Arrow, Atom, Doc, Shape } from '../model';
-import { Doc as Drawing, isMetalAtom, outsideValence } from '../model';
+import { Doc as Drawing, isMetalAtom, isWedge, outsideValence } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -290,6 +290,12 @@ function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
 
 const centre = (s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'>): Vec => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
 const turn = (p: Vec, ang: number): Vec => ({ x: p.x * Math.cos(ang) - p.y * Math.sin(ang), y: p.x * Math.sin(ang) + p.y * Math.cos(ang) });
+/** A turn, or a turn and a flip (a structure brought alongside mirrored), as a 2×2 matrix by rows. */
+type Lin = [number, number, number, number];
+const turnLin = (ang: number): Lin => [Math.cos(ang), -Math.sin(ang), Math.sin(ang), Math.cos(ang)];
+const apply = (m: Lin, p: Vec): Vec => ({ x: m[0] * p.x + m[1] * p.y, y: m[2] * p.x + m[3] * p.y });
+/** `m` after `n`. */
+const compose = (m: Lin, n: Lin): Lin => [m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3], m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3]];
 
 /**
  * The next intermediate, as a drawing of its own: the structures the arrows are drawn on, copied
@@ -316,8 +322,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   let maxId = 0;
   for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of doc[k].keys()) maxId = Math.max(maxId, id);
   out.reserveIds(maxId);
-  // how far each atom's structure was turned (to turn its symbols with it)
-  const turned = new Map<number, number>();
+  // how each atom's structure was turned (or turned and flipped), to take its symbols with it
+  const turned = new Map<number, Lin>();
   const formed: [number, number][] = [];
   const broken: [number, number][] = [];
   out.bulk(() => {
@@ -361,8 +367,18 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         const sideQ = out.fragmentOf(q);
         // the smaller structure moves to the larger one
         const [anchor, mover, moving] = sideQ.size <= sideP.size ? [p, q, sideQ] : [q, p, sideP];
-        const ang = bringAlongside(out, anchor, mover, moving, doc.atoms.get(mover)!);
-        for (const id of moving) turned.set(id, (turned.get(id) ?? 0) + ang);
+        // (several new bonds between the same two structures, as a cycloaddition's: it moves to
+        // keep them all short, not turned away from the first)
+        const links = formed.filter(([x, y]) => (moving.has(x) && !moving.has(y) && (sideP.has(y) || sideQ.has(y))) || (moving.has(y) && !moving.has(x) && (sideP.has(x) || sideQ.has(x))))
+          .map(([x, y]): [number, number] => (moving.has(x) ? [y, x] : [x, y]));
+        // (fitted where the new bonds end on two or more of its atoms, which tell how it turns; a
+        // carbene adding to an alkene, or SO2 to a diene, has them all on one atom, which goes
+        // between the other structure's atoms with its own bonds turned away)
+        const movers = new Set(links.map(([, b]) => b)), anchors = new Set(links.map(([a]) => a));
+        const lin = (links.length > 1 && movers.size > 1 ? fitAlongside(out, links, moving) : null)
+          ?? (links.length > 1 && movers.size === 1 && anchors.size > 1 ? capAlongside(out, [...anchors], [...movers][0], moving) : null)
+          ?? turnLin(bringAlongside(out, anchor, mover, moving, doc.atoms.get(mover)!));
+        for (const id of moving) turned.set(id, compose(lin, turned.get(id) ?? turnLin(0)));
       }
       out.addBond(p, q, order);
     }
@@ -397,13 +413,13 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const x = reading.after.get(id);
       if (!x) {
         // unchanged: the same symbols, where they were round it (turned with its structure)
-        const ang = turned.get(id) ?? 0;
+        const lin = turned.get(id) ?? turnLin(0);
         for (const s of list) {
-          const c = centre(s), off = turn(sub(c, was), ang);
+          const c = centre(s), off = apply(lin, sub(c, was));
           // Lone pairs turn with the structure. Circled charges and single dots stay upright
           // and keep their size.
-          const spin = isLonePair(s) ? ang : 0;
-          const h1 = turn(sub({ x: s.x1, y: s.y1 }, c), spin), h2 = turn(sub({ x: s.x2, y: s.y2 }, c), spin);
+          const spin = isLonePair(s) ? lin : turnLin(0);
+          const h1 = apply(spin, sub({ x: s.x1, y: s.y1 }, c)), h2 = apply(spin, sub({ x: s.x2, y: s.y2 }, c));
           const at = add(now, off);
           const { id: _id, pin: was0, ...rest } = structuredClone(s);
           const sh = out.addShape({ ...rest, x1: at.x + h1.x, y1: at.y + h1.y, x2: at.x + h2.x, y2: at.y + h2.y });
@@ -538,6 +554,91 @@ function bringAlongside(doc: Drawing, anchor: number, mover: number, moving: Set
     doc.updateAtom(p.id, { x: q.x, y: q.y });
   }
   return best.ang;
+}
+
+/**
+ * Move and turn a structure whole so that each of several new bonds to another one (`links`:
+ * the other structure's atom, then this one's) is about a bond long, from where it is drawn (a
+ * diene and a dienophile drawn facing each other). The bonds come out as near a bond long as
+ * the two shapes allow: where the ends on one side are further apart than on the other (an
+ * s-trans diene's ends and ethene's two carbons) they are longer (about 1.3 bond lengths there).
+ * Where the structure would then run into the other one, it is flipped over the line through its
+ * linked atoms (its other bonds to the other side), unless it has wedged bonds, whose meaning a
+ * flip would change. Gives how it was turned (and flipped), or null, with nothing moved, when it
+ * runs into the other structure either way.
+ */
+function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<number>): Lin | null {
+  const L = doc.style.bondLength;
+  const anchors = links.map(([a]) => doc.atoms.get(a)!);
+  // the moving atoms' places, turned by `ang` about the origin and then shifted by `t`
+  const start = new Map([...moving].map((id) => { const a = doc.atoms.get(id)!; return [id, { x: a.x, y: a.y }] as const; }));
+  let ang = 0, t = { x: 0, y: 0 };
+  const placed = (id: number) => add(turn(start.get(id)!, ang), t);
+  for (let it = 0; it < 40; it++) {
+    // where each moving end should be: a bond length from its partner, the way it lies now
+    const from = links.map(([, b]) => placed(b));
+    const to = from.map((f, i) => { const d = sub(f, anchors[i]), l = Math.hypot(d.x, d.y); return l < 1e-9 ? f : add(anchors[i], mul(d, L / l)); });
+    // the turn and shift that bring the ends there best (least squares)
+    const cf = mul(from.reduce((s, v) => add(s, v), { x: 0, y: 0 }), 1 / from.length);
+    const ct = mul(to.reduce((s, v) => add(s, v), { x: 0, y: 0 }), 1 / to.length);
+    let sin = 0, cos = 0;
+    from.forEach((f, i) => { const u = sub(f, cf), w = sub(to[i], ct); cos += u.x * w.x + u.y * w.y; sin += u.x * w.y - u.y * w.x; });
+    const da = Math.atan2(sin, cos);
+    // the step: turned by da about cf, then cf moved to ct
+    ang += da;
+    t = add(sub(ct, turn(cf, da)), turn(t, da));
+    if (Math.abs(da) < 1e-6 && Math.hypot(ct.x - cf.x, ct.y - cf.y) < 1e-4 * L) break;
+  }
+  // a moved atom too near an atom of the other structure runs into it (but for the atom it makes
+  // its new bond to)
+  const other = new Set<number>();
+  for (const [a] of links) for (const id of doc.fragmentOf(a)) if (!moving.has(id)) other.add(id);
+  const fixed = [...other].map((id) => doc.atoms.get(id)!);
+  const linked = new Set(links.map(([a, b]) => `${a} ${b}`));
+  const clashes = (at: (id: number) => Vec) => [...moving].some((id) => { const q = at(id); return fixed.some((o) => !linked.has(`${o.id} ${id}`) && dist(q, o) < 0.9 * L); });
+  if (!clashes(placed)) {
+    for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
+    return turnLin(ang);
+  }
+  // flipped over the line through its first two linked atoms, which stay where they are
+  const ends = [...new Set(links.map(([, b]) => b))].map(placed);
+  const wedged = [...doc.bonds.values()].some((b) => moving.has(b.a1) && moving.has(b.a2) && (isWedge(b.display) || b.display === 'hash'));
+  if (!wedged && ends.length > 1) {
+    const u = norm(sub(ends[1], ends[0]));
+    const flip: Lin = [u.x * u.x - u.y * u.y, 2 * u.x * u.y, 2 * u.x * u.y, u.y * u.y - u.x * u.x];
+    const mirrored = (id: number) => add(ends[0], apply(flip, sub(placed(id), ends[0])));
+    if (!clashes(mirrored)) {
+      for (const id of moving) { const q = mirrored(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
+      return compose(flip, turnLin(ang));
+    }
+  }
+  return null;
+}
+
+/**
+ * Bring a structure alongside another where its one atom `mover` makes new bonds to several of
+ * the other's atoms (`anchors`), as a carbene adds to an alkene or SO2 to a diene: `mover` goes
+ * as near a bond length from each as they allow, on the side away from the rest of their
+ * structure, and its structure turns so its own bonds point on away. Gives how it was turned.
+ */
+function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Set<number>): Lin {
+  const L = doc.style.bondLength;
+  const v = doc.atoms.get(mover)!;
+  const as = anchors.map((id) => doc.atoms.get(id)!);
+  const c = mul(as.reduce((s, a) => add(s, a), { x: 0, y: 0 }), 1 / as.length);
+  // away from the rest of the anchors' structure; else (nothing else there) the side it is drawn on
+  const rest = [...doc.fragmentOf(anchors[0])].filter((id) => !moving.has(id) && !anchors.includes(id)).map((id) => doc.atoms.get(id)!);
+  const g = rest.length ? mul(rest.reduce((s, a) => add(s, a), { x: 0, y: 0 }), 1 / rest.length) : null;
+  let n = g && dist(c, g) > 1e-6 * L ? norm(sub(c, g)) : perp(norm(sub(as[1], as[0])));
+  if (!g || dist(c, g) <= 1e-6 * L) { if ((v.x - c.x) * n.x + (v.y - c.y) * n.y < 0) n = mul(n, -1); }
+  const r = Math.max(...as.map((a) => dist(a, c)));
+  const at = add(c, mul(n, Math.sqrt(Math.max(L * L - r * r, 0))));
+  const nbrs = doc.neighbors(mover).filter((x) => moving.has(x.id));
+  const back = nbrs.length ? angleOf(sub(nbrs.reduce((s, x) => add(s, x), { x: 0, y: 0 }), mul(v, nbrs.length))) : null;
+  const ang = back === null ? 0 : angleOf(n) - back;
+  const pts = [...moving].map((id) => { const a = doc.atoms.get(id)!; return { id, q: add(at, turn(sub(a, v), ang)) }; });
+  for (const { id, q } of pts) doc.updateAtom(id, { x: q.x, y: q.y });
+  return turnLin(ang);
 }
 
 /** The box round some atoms and arrows (for placing what comes after them). */
