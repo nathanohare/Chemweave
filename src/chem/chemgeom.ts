@@ -17,13 +17,22 @@ export const MERGE_FRACTION = 0.25;
  */
 export const matchStructure = { on: true };
 
+/** The shortest a matched bond length is taken, as a fraction of the style's own. */
+const MIN_MATCH = 0.25;
+
+/** The most bonds one chain drawn by dragging has. */
+const MAX_CHAIN = 200;
+
 /** How many bonds near an atom are measured for its structure's bond length. */
 const NEAR_BONDS = 24;
 
 /** The length of a new bond from `near`: its structure's own bond length (see matchStructure), else the style's. */
 export function bondLength(doc: Doc, near?: Atom): number {
   const own = doc.style.bondLength * (near?.s ?? 1);
-  return near && matchStructure.on ? structureBondLength(doc, near) ?? own : own;
+  // (a structure imported with bonds a hundredth of a point long is not matched: its bonds are
+  // no guide, and chains drawn from it would run to thousands of bonds)
+  const matched = near && matchStructure.on ? structureBondLength(doc, near) : null;
+  return matched === null ? own : Math.max(matched, own * MIN_MATCH);
 }
 
 /**
@@ -406,7 +415,8 @@ export function placeRing(doc: Doc, pts: Vec[], opts: PlaceOptions = {}): number
     const a1 = ids[i], a2 = ids[(i + 1) % n];
     const ex = doc.bondBetween(a1, a2);
     if (ex) {
-      if (dbl[i] && ex.order === 1 && ex.display === 'solid') doc.updateBond(ex.id, { order: 2, dpos: 'auto' });
+      // (any plain single bond becomes double, a bold or dashed one too, as ringDoubles counts it)
+      if (dbl[i] && ex.order === 1 && !isWedge(ex.display) && !outsideValence(ex) && ex.display !== 'wavy') doc.updateBond(ex.id, { order: 2, dpos: 'auto' });
       continue;
     }
     doc.addBond(a1, a2, dbl[i] ? 2 : 1, 'solid', look.bond);
@@ -557,7 +567,7 @@ export function chainPoints(start: Vec, end: Vec, L: number, chainAngle = 120, f
   const ang = Math.round(angleOf(axis) / (15 * DEG)) * 15 * DEG;
   const half = (180 - chainAngleIn(chainAngle)) / 2 * DEG;
   const stepLen = L * Math.cos(half);
-  const n = Math.max(1, Math.round(l / stepLen));
+  const n = Math.min(MAX_CHAIN, Math.max(1, Math.round(l / stepLen)));
   const up = firstUp ?? true;
   const pts: Vec[] = [start];
   let cur = start;

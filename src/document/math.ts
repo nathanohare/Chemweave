@@ -63,6 +63,9 @@ const UPRIGHT_CHARS = /[0-9.ΓΔΘΛΞΠΣΥΦΨΩ∞∂∇°′‡†…⋯∠�
 /** All the names understood after a backslash (for the help in the equation box). */
 export const MATH_NAMES = [...Object.keys(SYMBOLS), ...Object.keys(OPERATORS), ...Object.keys(BIG), ...FUNCTIONS, ...Object.keys(ACCENTS), ...Object.keys(LONG_ARROWS), 'frac', 'dfrac', 'tfrac', 'sqrt', 'left', 'right', 'text', 'mathrm', 'mathit', 'overset', 'underset', 'quad', 'qquad', 'begin', 'end'];
 
+/** The commands whose braced argument is typed text, not math. */
+const RAW_ARGS = new Set(['text', 'textrm', 'mbox', 'textbf', 'mathit']);
+
 /** The matrix environments, with the brackets round each (none for matrix). */
 const MATRIX_ENVS: Record<string, [string, string] | null> = { matrix: null, pmatrix: ['(', ')'], bmatrix: ['[', ']'], Bmatrix: ['{', '}'], vmatrix: ['|', '|'], Vmatrix: ['‖', '‖'], cases: ['{', ''] };
 
@@ -962,16 +965,39 @@ export function mathText(src: string): string {
 export function mathProblems(src: string): { unknown: string[]; braces: boolean } {
   const known = new Set<string>([...MATH_NAMES, ...Object.keys(SPACES), 'mathbf', 'operatorname', 'textrm', 'mbox', 'textbf', '{', '}', '%', '$', '#', '&', '_', '|', '\\']);
   const unknown = new Set<string>();
+  // (read with the same tokens as parseMath, so what is raw text to it is raw text here)
+  const toks = tokens(src);
+  const space = (k: number) => { while (toks[k]?.k === 'ch' && /\s/.test((toks[k] as { v: string }).v)) k++; return k; };
   let depth = 0, braces = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if (c === '\\') {
-      const m = /^[A-Za-z]+|^./.exec(src.slice(i + 1));
-      const name = m?.[0] ?? '';
-      if (name && !known.has(name)) unknown.add(`\\${name}`);
-      i += name.length;
-    } else if (c === '{') depth++;
-    else if (c === '}') { if (--depth < 0) { braces = true; depth = 0; } }
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.k === 'cmd') {
+      const name = t.v;
+      if (!known.has(name)) unknown.add(`\\${name}`);
+      if (RAW_ARGS.has(name)) {
+        // (the group after \text is typed text: no commands in it, only its braces count)
+        const at = space(i + 1);
+        if (toks[at]?.k !== 'open') { i = toks[at] ? at : i; continue; }
+        let d = 1, k = at + 1;
+        for (; k < toks.length; k++) {
+          if (toks[k].k === 'open') d++;
+          else if (toks[k].k === 'close' && --d === 0) break;
+        }
+        if (d > 0) braces = true;
+        i = k;
+        continue;
+      }
+      if (name === 'begin' || name === 'end') {
+        const at = space(i + 1);
+        if (toks[at]?.k === 'open') {
+          let env = '';
+          for (let k = at + 1; k < toks.length && toks[k].k !== 'close'; k++) { const x = toks[k]; env += 'v' in x ? x.v : ''; }
+          env = env.trim();
+          if (!Object.prototype.hasOwnProperty.call(MATRIX_ENVS, env)) unknown.add(`\\${name}{${env}}`);
+        }
+      }
+    } else if (t.k === 'open') depth++;
+    else if (t.k === 'close') { if (--depth < 0) { braces = true; depth = 0; } }
   }
   return { unknown: [...unknown], braces: braces || depth !== 0 };
 }

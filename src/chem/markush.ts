@@ -10,7 +10,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
-import { makePin, shapeAxis } from './pins';
+import { makePin, repinned, shapeAxis } from './pins';
 
 /** A variable part of a generic structure, and what it can be. */
 export type GenericSite =
@@ -446,7 +446,9 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
       }
       // (the copy's group is its own: not the source's)
       for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'stack'] as const) delete (rest as Record<string, unknown>)[f];
-      doc.addShape({ ...rest, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      const copy = doc.addShape({ ...rest, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      // (stuck to atoms the variant moved, as a group turned onto another ring atom: it goes where they are)
+      if (copy.pin) doc.updateShape(copy.id, repinned(doc, copy));
     }
     if (flag && flag.symbol) addChiralFlag(doc, atoms, flag.symbol as ChiralFlag, flagWidth);
   });

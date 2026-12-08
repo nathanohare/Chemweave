@@ -2826,8 +2826,8 @@ export class Editor {
   /** What Tab, Shift+Tab, [, ] and \\ do to the selected ring now, or null when they don't act on a ring. */
   private ringKey(chord: string): RingStep | null {
     if (!['Tab', 'Shift+Tab', '[', ']', '\\'].includes(chord) || !this.sel.atoms.size) return null;
-    // a structure picked with Tab: Tab goes on to the next structure
-    if (this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
+    // a structure picked with Tab: Tab goes on to the next structure (the other ring keys still act on it)
+    if (chord === 'Tab' && this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
     const got = viewRingOf(this.doc, this.sel.atoms);
     if (!('ring' in got)) return null;
     const view = viewNow(this.doc, got.ring).view;

@@ -116,6 +116,22 @@ export function pinPoint(doc: Doc, pin: Pin): Vec | null {
   return f && placed(f, pin);
 }
 
+/**
+ * A shape moved (and turned, when it points a way) to where its pin holds it in the atoms as they
+ * are now, for a copy of a structure whose atoms are placed differently from the source's (a
+ * Markush variant with a group moved to another ring atom). The pin is brought up to date too.
+ */
+export function repinned(doc: Doc, s: Shape): Partial<Shape> {
+  const pin = s.pin;
+  const f = pin && frameOf(doc, pin.ref);
+  if (!pin || !f) return {};
+  const at = placed(f, pin);
+  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+  const patch: Partial<Shape> = { x1: s.x1 + at.x - c.x, y1: s.y1 + at.y - c.y, x2: s.x2 + at.x - c.x, y2: s.y2 + at.y - c.y, pin: { ...pin, was: { x: at.x, y: at.y } } };
+  if (pin.dir && shapeAxis(s)) Object.assign(patch, pointShape({ ...s, ...patch }, add(mul(f.u, pin.dir.x), mul(f.v, pin.dir.y))));
+  return patch;
+}
+
 /** The middle of what a pin is on: its atom, or the middle of its bond or gap. */
 function pinCentre(doc: Doc, pin: Pin): Vec | null {
   const a = doc.atoms.get(pin.ref[0]);
@@ -166,7 +182,7 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
 }
 
 /** Symbols that sit on an atom and go with it. */
-const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
+const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 
 /** A lone pair, radical dot or circled charge, pinned to the atom it sits on (the nearest, within most of a bond length). */
 export function pinSymbol(doc: Doc, s: Shape): Pin | undefined {

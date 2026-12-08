@@ -541,11 +541,29 @@ function nextToDouble(doc: Doc, id: number): boolean {
   return (doc.adj.get(id) ?? []).some((bid) => doc.bonds.get(bid)!.order === 2);
 }
 
-/** What a substituent is, to tell two on one ring atom apart: its bond to the ring, and its atoms (element, label, charge, bonds). */
+/**
+ * What a substituent is, to tell two on one ring atom apart: its bond to the ring, and the tree
+ * of its atoms from the first one (element, isotope, label, charge, the order of each bond), so
+ * an ethyl and a vinyl, or an H and a D, are different and only truly identical groups match.
+ */
 function groupKey(doc: Doc, x: ViewRing['subs'][number]): string {
-  const atoms = x.branch.map((id) => doc.atoms.get(id)!).map((a) => `${a.z}${a.label ?? ''}${a.charge ?? ''}:${doc.degree(a.id)}`).sort();
+  const inGroup = new Set(x.branch);
+  const walk = (id: number, from: number, seen: Set<number>, depth: number): string => {
+    const a = doc.atoms.get(id)!;
+    const own = `${a.z}.${a.isotope ?? 0}${a.label ?? ''}${a.charge ?? ''}`;
+    if (depth <= 0) return own;
+    const kids: string[] = [];
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      const o = b.a1 === id ? b.a2 : b.a1;
+      if (o === from || !inGroup.has(o)) continue;
+      // (a ring in the group: the way back round to an atom on this path is just marked)
+      kids.push(`${b.order}${seen.has(o) ? '*' : `(${walk(o, id, new Set([...seen, o]), depth - 1)})`}`);
+    }
+    return `${own}[${kids.sort().join(',')}]`;
+  };
   const first = doc.bonds.get(x.bond)!;
-  return `${first.order}|${atoms.join(',')}`;
+  return `${first.order}|${walk(x.first, x.at, new Set([x.first]), 8)}`;
 }
 
 /**
@@ -559,7 +577,9 @@ function ringStereocentre(doc: Doc, vr: ViewRing, id: number): boolean {
   const here = vr.subs.filter((x) => x.at === id);
   if (!here.length || here.length > 2) return false;
   if (here.some((x) => doc.bonds.get(x.bond)!.order !== 1)) return false;
-  return here.length === 1 || groupKey(doc, here[0]) !== groupKey(doc, here[1]);
+  // (a lone explicit H is no group: the atom is a CH2 then, with an implicit H as well)
+  if (here.length === 1) { const g = doc.atoms.get(here[0].first)!; return !(g.z === 1 && !g.label && !g.isotope); }
+  return groupKey(doc, here[0]) !== groupKey(doc, here[1]);
 }
 
 /**
