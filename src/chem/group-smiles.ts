@@ -305,9 +305,9 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
     const near = new Set([x.a.id, ...others(x.a.id, id).map((y) => y.a.id)]);
     const wedgeNear = [...near].some((at) => links(at).some((y) => {
       if (y.b.id === x.b.id) return false;
-      const sense = senseOf(y.b);
+      const sense = stereoSense(y.b);
       if (sense !== 'up' && sense !== 'down') return false;
-      const anchor = stereoAnchor(doc, y.b.order === 1.5 ? { ...y.b, order: 1 } : y.b);
+      const anchor = stereoAnchor(doc, y.b);
       return anchor !== null && near.has(anchor) && flat(anchor);
     }));
     if (wedgeNear || (told && /^(?:[RS]a|[PM])$/.test(told))) return 'The group is one end of a stereo axis (atropisomer) shown by wedges, and a label can\'t keep it. Contracting it would lose it: keep the group drawn out.';
