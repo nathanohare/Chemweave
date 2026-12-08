@@ -71,6 +71,18 @@ describe('CSV and tab-separated text', () => {
     expect(decodeText(new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0xb0]))).toBe('café°');
   });
 
+  it('reads Cyrillic Windows text (code page 1251) as Cyrillic, and any code page chosen by hand', () => {
+    // "Вода,18" (water) in windows-1251: В 0xC2, о 0xEE, д 0xE4, а 0xE0 (the WHATWG Encoding
+    // Standard's index-windows-1251)
+    const water = new Uint8Array([0xc2, 0xee, 0xe4, 0xe0, 0x2c, 0x31, 0x38]);
+    expect(decodeText(water)).toBe('Вода,18');
+    // German text in windows-1252 stays Western European: "Größe" (ö 0xF6, ß 0xDF)
+    expect(decodeText(new Uint8Array([0x47, 0x72, 0xf6, 0xdf, 0x65]))).toBe('Größe');
+    // chosen by hand: Central European (1250), where 0xF8 is ř ("Kořen")
+    expect(decodeText(new Uint8Array([0x4b, 0x6f, 0xf8, 0x65, 0x6e]), 'windows-1250')).toBe('Kořen');
+    expect(decodeText(new Uint8Array([0x4b, 0x6f, 0xf8, 0x65, 0x6e]))).toBe('Koøen');
+  });
+
   it('keeps sheet names to Excel’s rules', () => {
     expect(safeSheetName('Results [batch 2]: final?')).toBe('Results _batch 2__ final_');
     expect(safeSheetName('A very long name that goes on and on')).toHaveLength(31);

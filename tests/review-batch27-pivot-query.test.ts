@@ -379,3 +379,23 @@ describe('F1060: the Query Editor keeps the result of the steps until something 
     expect(runs.steps).toBeGreaterThan(before);
   });
 });
+
+describe('Get Data: File Origin', () => {
+  it('reads a text file in the code page chosen by hand, and keeps the choice with the query', async () => {
+    const { wb, ui } = queryBook();
+    // "Kořen,1" in Central European Windows (1250), where 0xF8 is ř (the WHATWG Encoding
+    // Standard's index-windows-1250); read as Western European it would be "Køen"
+    files.next.push({ name: 'a.csv', bytes: new Uint8Array([0x4b, 0x6f, 0xf8, 0x65, 0x6e, 0x0a, 0x31, 0x0a]) });
+    await ui.fromText();
+    const d = ToolWindow.open!.d;
+    const origin = d.querySelector<HTMLSelectElement>('select[aria-label="File Origin"]')!;
+    expect(origin.value).toBe('auto');
+    origin.value = 'windows-1250';
+    origin.dispatchEvent(new Event('change'));
+    await wait(10);
+    await submit(ToolWindow.open!.d);
+    expect(wb.queries[0].source).toMatchObject({ kind: 'text', encoding: 'windows-1250' });
+    const sheet = wb.sheets.find((s) => s.tables.length)!;
+    expect(sheet.value(0, 0)).toBe('Kořen');
+  });
+});

@@ -49,7 +49,8 @@ export type QueryStep =
 
 /** Where a query's data comes from. `file` is the file's path in the desktop app, else its name. */
 export type QuerySource =
-  | { kind: 'text'; file: string; delimiter: string }
+  /** `encoding`: the file's text encoding chosen by hand (File Origin, a TextDecoder label); left out, it is detected. */
+  | { kind: 'text'; file: string; delimiter: string; encoding?: string }
   | { kind: 'json'; file?: string; url?: string; path?: string }
   | { kind: 'web'; url: string; table: number }
   | { kind: 'workbook'; file: string; item: string };
@@ -105,6 +106,19 @@ export function rawTable(rows: Value[][]): QTable {
   const w = rows.reduce((m, r) => Math.max(m, r.length), 0);
   return { cols: colNames(w), types: Array(w).fill('any'), rows: rows.map((r) => (r.length === w ? r : [...r, ...Array(w - r.length).fill(null)])) };
 }
+
+/**
+ * The text encodings a text file can be read in (Excel's File Origin in Data ▸ From Text/CSV,
+ * with its code page numbers), as TextDecoder labels (the WHATWG Encoding Standard, 4.2).
+ */
+export const FILE_ORIGINS: [string, string][] = [
+  ['auto', 'Detect'], ['utf-8', '65001: Unicode (UTF-8)'], ['windows-1252', '1252: Western European (Windows)'],
+  ['windows-1250', '1250: Central European (Windows)'], ['windows-1251', '1251: Cyrillic (Windows)'], ['windows-1253', '1253: Greek (Windows)'],
+  ['windows-1254', '1254: Turkish (Windows)'], ['windows-1255', '1255: Hebrew (Windows)'], ['windows-1256', '1256: Arabic (Windows)'],
+  ['windows-1257', '1257: Baltic (Windows)'], ['windows-1258', '1258: Vietnamese (Windows)'], ['windows-874', '874: Thai (Windows)'],
+  ['shift_jis', '932: Japanese (Shift-JIS)'], ['gbk', '936: Chinese Simplified (GBK)'], ['euc-kr', '949: Korean'], ['big5', '950: Chinese Traditional (Big5)'],
+  ['iso-8859-1', '28591: Western European (ISO)'], ['utf-16le', '1200: Unicode (UTF-16)'],
+];
 
 export const DELIMITERS: [string, string][] = [['auto', 'Detect'], [',', 'Comma'], ['\t', 'Tab'], [';', 'Semicolon'], ['|', 'Vertical bar'], [' ', 'Space'], [':', 'Colon'], ['=', 'Equals sign']];
 

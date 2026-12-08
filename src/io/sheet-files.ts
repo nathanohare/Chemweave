@@ -109,16 +109,42 @@ function withMacroNote(got: { book: Workbook; warnings: string[] }, ext: string)
 
 /**
  * UTF-8 (with or without a byte-order mark), UTF-16 with its byte-order mark (FF FE little-endian,
- * FE FF big-endian: the Unicode Standard, 23.8), else Windows' Western European code page, as Excel writes CSV.
+ * FE FF big-endian: the Unicode Standard, 23.8), else a Windows code page, as Excel writes CSV:
+ * Cyrillic (1251) when the bytes past ASCII come in words of their own, as Russian text's do,
+ * else Western European (1252). `encoding` (a TextDecoder label, such as windows-1250), when
+ * given, is the one chosen by hand (Get Data's File Origin), and is used whatever the bytes are.
  */
-export function decodeText(bytes: Uint8Array): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^﻿/, '');
-  } catch {
-    return new TextDecoder('windows-1252').decode(bytes);
+export function decodeText(bytes: Uint8Array, encoding?: string): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe && (!encoding || encoding === 'utf-16le')) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  if (bytes[0] === 0xfe && bytes[1] === 0xff && (!encoding || encoding === 'utf-16be')) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  if (encoding && encoding !== 'auto') {
+    try {
+      return new TextDecoder(encoding).decode(bytes).replace(/^\ufeff/, '');
+    } catch {
+      // (a label this browser doesn't know: read as if none were chosen)
+    }
   }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '');
+  } catch {
+    return new TextDecoder(guessCodePage(bytes)).decode(bytes);
+  }
+}
+
+/**
+ * The Windows code page of 8-bit text that isn't UTF-8: Cyrillic (windows-1251) when most of the
+ * bytes past ASCII are in runs of three or more (whole words, as Cyrillic letters are all past
+ * ASCII there), else Western European (windows-1252), whose accented letters sit one or two at a
+ * time among ASCII ones (café, Größe).
+ */
+function guessCodePage(bytes: Uint8Array): string {
+  let high = 0, inRuns = 0, run = 0;
+  for (let i = 0; i <= bytes.length; i++) {
+    if (i < bytes.length && bytes[i] >= 0x80) { high++; run++; continue; }
+    if (run >= 3) inRuns += run;
+    run = 0;
+  }
+  return high && inRuns * 2 >= high ? 'windows-1251' : 'windows-1252';
 }
 
 // ---------------------------------------------------------------- CSV
