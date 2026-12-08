@@ -2481,13 +2481,22 @@ class DocxReader {
       // a field inside another's instruction (EndNote's EN.CITE.DATA): its data is the outer field's
       const outer = this.fields[this.fields.length - 1];
       if (f.data && outer?.phase === 'instr' && !outer.data) outer.data = f.data;
-      if (f.ref) f.ref.text = f.text;
-      if (f.form !== undefined) this.formEnded(f);
-      if (f.before) this.link = f.before.link;
-      if (f.cite !== undefined) this.keepCite(f.cite, f.text);
-      if (f.bib !== undefined && this.capture?.id === f.bib) this.keepEntries();
-      this.keptEnded(f);
+      this.fieldEnded(f);
     }
+  }
+
+  /**
+   * A field's end, a long one's (fldChar end) or a simple one's (the end of w:fldSimple): what it
+   * showed goes to what it became (a reference, a form field, a kept citation or field), a link
+   * it opened is closed, and a bibliography kept as Word had it stops taking paragraphs (#760).
+   */
+  private fieldEnded(f: Field): void {
+    if (f.ref) f.ref.text = f.text;
+    if (f.form !== undefined) this.formEnded(f);
+    if (f.before) this.link = f.before.link;
+    if (f.cite !== undefined) this.keepCite(f.cite, f.text);
+    if (f.bib !== undefined && this.capture?.id === f.bib) this.keepEntries();
+    this.keptEnded(f);
   }
 
   /** A manager's citation kept as Word showed it: its text stands while it, and the document, cite what they do now. */
@@ -2617,9 +2626,7 @@ class DocxReader {
     this.startField(f, ctx, el);
     this.inline(kids(el), ctx);
     this.fields.pop();
-    if (f.ref) f.ref.text = f.text;
-    if (f.before) this.link = f.before.link;
-    this.keptEnded(f);
+    this.fieldEnded(f);
   }
 
   /** A field's instruction is known: caption numbers and references become ours; other fields keep the text Word showed. */

@@ -87,6 +87,23 @@ describe('keeping a reference manager\'s bibliography as Word had it', () => {
     expect(Object.values(doc.objects).filter((o) => o.kind === 'bib').length).toBe(1);
   });
 
+  it('ends a bibliography in a simple field at the field\'s end, so the text after it stays text (#760)', async () => {
+    const bib = ' ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[]} CSL_BIBLIOGRAPHY ';
+    const file = wordFile(
+      para(text('Impurities were assigned'), cite(` ADDIN EN.CITE ${FULMER}`, '1'), text('.')) +
+      `<w:p><w:fldSimple w:instr="${esc(bib)}">${text('(1)\tFulmer, G. R. Organometallics 2010, 29.')}</w:fldSimple></w:p>` +
+      para(text('After the list.')) + para(text('And more.')),
+    );
+    const asked: CiteManager[] = [];
+    const { doc } = await readDocx(file, keep(asked));
+    expect(asked).toEqual(['zotero']);
+    const plain = doc.runs.map((r) => r.text).join('');
+    expect(plain).toMatch(/After the list\.\nAnd more\./);
+    expect(plain).not.toMatch(/Fulmer/);
+    expect(Object.values(doc.objects).filter((o) => o.kind === 'bib').length).toBe(1);
+    expect(bibliography(doc).map((e) => e.label)).toEqual(['(1)']);
+  });
+
   it('does not ask for a document without a manager\'s bibliography', async () => {
     const asked: CiteManager[] = [];
     await readDocx(wordFile(para(text('Plain'), cite(` ADDIN EN.CITE ${FULMER}`, '1'))), keep(asked));
