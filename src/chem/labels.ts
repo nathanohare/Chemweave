@@ -897,7 +897,15 @@ export interface MiniAtom {
 export interface MiniBond { a: number; b: number; order: number }
 export interface MiniGraph { atoms: MiniAtom[]; bonds: MiniBond[] }
 
-/** A small SMILES reader, enough for the abbreviation table. The first atom is the attachment. */
+/**
+ * Whether a group's SMILES has stereo marks (@ at an atom, / or \\ on a bond), which parseSmiles
+ * does not keep: such a group is read without its R/S and E/Z.
+ */
+export function smilesHasStereo(smi: string): boolean {
+  return /[@/\\]/.test(smi);
+}
+
+/** A small SMILES reader, enough for the abbreviation table. The first atom is the attachment. Stereo marks are left out (smilesHasStereo). */
 export function parseSmiles(smi: string): MiniGraph {
   const atoms: MiniAtom[] = [];
   const bonds: MiniBond[] = [];

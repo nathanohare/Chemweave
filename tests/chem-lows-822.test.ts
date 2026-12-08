@@ -8,6 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
 import { mirrorRule, possibleStereocentres } from '../src/chem/stereo';
+import { GROUP_TAG, readCdxml } from '../src/io/cdxml';
+import { removeNickname } from '../src/chem/labels';
 
 describe('electron counting', () => {
   // The counts follow Green's covalent bond classification (J. Organomet. Chem. 1995, 500, 127):
@@ -79,6 +81,19 @@ describe('electron counting', () => {
 });
 
 describe('stereo with labels', () => {
+  it('a file\'s abbreviation whose group has stereo marks gets a note that they are not kept', () => {
+    // (R)- and (S)-1-hydroxyethyl groups, *[C@H](C)O and *[C@@H](C)O: textbook enantiomers
+    const open = (smiles: string) => {
+      const tag = JSON.stringify({ label: 'ExampleGroup', smiles }).replace(/"/g, '&quot;');
+      return readCdxml(`<CDXML><page id="1"><fragment id="10"><n id="12" p="24 10" NodeType="Fragment"><objecttag TagType="String" Name="${GROUP_TAG}" Value="${tag}"/><t><s font="3" size="10" face="96">ExampleGroup</s></t></n></fragment></page></CDXML>`).stats.notes ?? [];
+    };
+    try {
+      expect(open('*[C@H](C)O').some((n) => n.includes('ExampleGroup') && n.includes('stereochemistry'))).toBe(true);
+      removeNickname('ExampleGroup');
+      expect(open('*C(C)O').some((n) => n.includes('stereochemistry'))).toBe(false);
+    } finally { removeNickname('ExampleGroup'); }
+  });
+
   it('Flip keeping configuration turns over a bold ring bond at a stereocentre labelled CH', () => {
     // 2-methylcyclohexanol with C2 typed as "CH": C2 holds H, CH3, C1(OH) and C3, four different
     // groups, so it is a stereocentre (IUPAC Gold Book, "chirality centre") whether labelled or not
