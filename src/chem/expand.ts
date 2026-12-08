@@ -228,8 +228,9 @@ function readMolblock(mb: string): RawMol {
     const st = parseInt(l.slice(9, 12), 10);
     bonds.push([parseInt(l.slice(0, 3), 10) - 1, parseInt(l.slice(3, 6), 10) - 1, parseInt(l.slice(6, 9), 10), st === 1 || st === 6 ? st : 0]);
   }
-  // charges and isotopes (CTfile format: M  CHG and M  ISO, each a count then atom–value pairs)
-  for (const l of lines) {
+  // charges and isotopes (CTfile format: M  CHG and M  ISO, each a count then atom–value pairs),
+  // read after the counts line only: a title that reads "M  CHG" is not one
+  for (const l of lines.slice(4)) {
     const chg = l.startsWith('M  CHG'), iso = l.startsWith('M  ISO');
     if (!chg && !iso) continue;
     const n = parseInt(l.slice(6, 9), 10);

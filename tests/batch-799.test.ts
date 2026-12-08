@@ -286,10 +286,11 @@ describe('#799 Clean Up Structure keeps a biaryl\'s axis (#911)', () => {
   });
 });
 
-describe('#799 outside-review fixes (GPT 6.2 Astra High, GPT 6.2 Sol High, Gemini 4 Hydrogen High)', () => {
+describe('#799 fixes from the outside review of PR #1080', () => {
   it('names no R group in a whole label that is a known reagent: LDA, TEA, NaHMDS, TBAF', () => {
     // (lithium diisopropylamide, triethylamine, sodium bis(trimethylsilyl)amide and
-    // tetrabutylammonium fluoride: their letters L, A, E and M are not generic atoms there)
+    // tetrabutylammonium fluoride, as J. Org. Chem.'s "Standard Abbreviations and Acronyms" lists
+    // them: their letters L, A, E and M are not generic atoms there)
     for (const label of ['LDA', 'TEA', 'NaHMDS', 'TBAF']) {
       const d = new Doc();
       d.bulk(() => { d.updateAtom(d.addAtom(0, 0).id, { label }); });
@@ -297,12 +298,16 @@ describe('#799 outside-review fixes (GPT 6.2 Astra High, GPT 6.2 Sol High, Gemin
     }
     // (an R group written in a label is still one: OR1)
     expect(genericNamesOf(benzeneWith('OR1'), benzeneWith('OR1').atoms.keys())).toEqual(['R1']);
+    // (bonded to a ring, the label is read letter by letter, not as the reagent: still named)
+    const bonded = benzeneWith('TEA');
+    expect(genericNamesOf(bonded, bonded.atoms.keys())).not.toEqual([]);
   });
   it('the command line gives a generic structure\'s charge, and no SMILES when a numbered group is left undrawn', async () => {
     const { structures } = await import('../src/cli/ops');
     const { bracketsAround } = await import('../src/objects');
     const { REPEAT_ATOM_CAP } = await import('../src/chem/polymer');
-    // R-N+(CH3)3, a tetraalkylammonium ion with an R group: charge +1
+    // R-N+(CH3)3, a quaternary ammonium ion with an R group: charge +1 (IUPAC Gold Book,
+    // "quaternary ammonium compounds", R4N+)
     const q = new Doc();
     q.bulk(() => {
       const n = q.addAtom(0, 0);
@@ -328,12 +333,48 @@ describe('#799 outside-review fixes (GPT 6.2 Astra High, GPT 6.2 Sol High, Gemin
     const [g] = await structures(p);
     expect(g.formula).toBe('');
     expect(g.smiles).toBeNull();
+    // with a charged atom in the undrawn unit, the engine's charge would be of one unit: none is given
+    const c = new Doc();
+    c.edit('d', () => {
+      const a = [0, 1, 2, 3].map((i) => c.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+      for (let i = 0; i < 3; i++) c.addBond(a[i].id, a[i + 1].id, 1);
+      c.updateAtom(a[0].id, { label: 'R' });
+      c.updateAtom(a[1].id, { z: 7, charge: 1 });
+      const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
+      c.addShape(l);
+      c.addShape({ ...r, repeat: String(REPEAT_ATOM_CAP) });
+    });
+    const [h] = await structures(c);
+    expect(h.smiles).toBeNull();
+    expect(h.charge).toBe(0);
   });
   it('SI checks read an atom alias only after the counts line, never a title that reads "A  1"', () => {
     // a * atom with no alias in a molfile whose title line is "A  1": the next header line is no alias
     const mb = ['A  1', '  Example Program', '', '  1  0  0  0  0  0  0  0  0  0999 V2000',
       '    0.0000    0.0000    0.0000 *   0  0  0  0  0  0  0  0  0  0  0  0', 'M  END'].join('\n');
     expect(genericAtoms(mb)).toEqual(['R']);
+    // an alias's own text is never read as a property line, even one that reads "M  RGP" or "A  2"
+    const two = ['', '  Example Program', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 *   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    1.5000    0.0000    0.0000 R#  0  0  0  0  0  0  0  0  0  0  0  0', '  1  2  1  0',
+      'M  RGP  1   2   1', 'A    1', 'M  RGP  1   2   9', 'M  END'].join('\n');
+    expect(genericAtoms(two)).toEqual(['M  RGP  1   2   9', 'R1']);
+  });
+  it('Expand Label reads charges after the counts line only, never a title that reads "M  CHG"', () => {
+    // a hydroxy group (*–O) whose molfile title happens to read as a charge on its O
+    const mb = ['M  CHG  1   2   1', '  Example Program', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 *   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    1.5000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0', '  1  2  1  0', 'M  END'].join('\n');
+    const d = new Doc();
+    let made: number[] = [];
+    d.bulk(() => {
+      const c = d.addAtom(0, 0).id, x = d.addAtom(L, 0, 6, { label: 'OH' }).id;
+      d.addBond(c, x, 1);
+      made = expandWithMolblock(d, x, mb);
+    });
+    const o = made.map((id) => d.atoms.get(id)).find((a) => a?.z === 8);
+    expect(o).toBeDefined();
+    expect(o!.charge).toBe(0);
   });
   it('reads a very long label in linear time', async () => {
     const { tokenize } = await import('../src/chem/labels');

@@ -155,7 +155,7 @@ describe('a numbered repeat group inside another (#734, coordinators #799)', () 
   });
 });
 
-describe('many repeat brackets in one line (outside review of PR #1080, GPT 6.2 Astra High and GPT 6.2 Sol High)', () => {
+describe('many repeat brackets in one line (outside review of PR #1080)', () => {
   it('pairs them without a pass over every bracket for each candidate', () => {
     // 1000 groups side by side along one line, [C]2 [C]2 …: each opening bracket faces every closing one ahead
     const doc = new Doc();

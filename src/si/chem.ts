@@ -909,14 +909,17 @@ export function genericAtoms(molblock: string): string[] {
   if (end < 0) end = lines.length;
   const body = lines.slice(4, end);
   const rgp = new Map<number, number>();
-  for (const l of body) {
+  // (an atom's alias, the line after "A  n": a "*" written for an element list is named by it, [Cl, Br];
+  // that line is the alias's text, never read as a property itself, even one that reads "M  RGP" or "A  2")
+  const alias = new Map<number, string>();
+  for (let k = 0; k < body.length; k++) {
+    const l = body[k];
+    const m = /^A\s+(\d+)\s*$/.exec(l);
+    if (m) { if (body[k + 1] !== undefined) alias.set(Number(m[1]), body[k + 1].trim()); k++; continue; }
     if (!l.startsWith('M  RGP')) continue;
     const f = l.slice(6).trim().split(/\s+/).map(Number);
-    for (let k = 1; k + 1 < f.length; k += 2) rgp.set(f[k], f[k + 1]);
+    for (let j = 1; j + 1 < f.length; j += 2) rgp.set(f[j], f[j + 1]);
   }
-  // (an atom's alias, the line after "A  n": a "*" written for an element list is named by it, [Cl, Br])
-  const alias = new Map<number, string>();
-  body.forEach((l, k) => { const m = /^A\s+(\d+)\s*$/.exec(l); if (m && body[k + 1] !== undefined) alias.set(Number(m[1]), body[k + 1].trim()); });
   const out = new Set<string>();
   // (a list named once however it is spaced or ordered, [Cl,Br] and [Br, Cl], as genericNamesOf names it)
   const listSeen = new Set<string>();

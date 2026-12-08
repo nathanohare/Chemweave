@@ -40,9 +40,13 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
   for (const id of ids) {
     const a = doc.atoms.get(id);
     // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
-    // (but not a whole label that is a known reagent or formula, LDA, TEA, NaHMDS, TBAF: its letters
-    // L, A, E and M are not R groups there, as the label reads as one species)
-    if (a && !(a.label && !a.group && readSpecies(a.label))) for (const t of anyGroupNames(a)) groups.add(t);
+    // (but not a lone label, bonded to nothing, that is a known reagent or formula, LDA, TEA, NaHMDS,
+    // TBAF: its letters L, A, E and M are not R groups there, as the label reads as one species;
+    // bonded, C–TEA, it is read as letters and still named)
+    if (!a) continue;
+    const names = anyGroupNames(a);
+    if (names.length && a.label && !a.group && !(doc.adj.get(id)?.length) && readSpecies(a.label)) continue;
+    for (const t of names) groups.add(t);
   }
   // (one spelling for each list: [Cl,Br], [Cl, Br] and [Br, Cl] are the same choice, named once,
   // as first met)
