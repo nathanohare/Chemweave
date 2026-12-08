@@ -201,13 +201,20 @@ describe('KET alias D and T', () => {
   // Deuterium is hydrogen of mass number 2 and tritium of 3 (IUPAC Red Book 2005, IR-3.3.2: the names D and T for 2H and 3H).
   const ket = (alias: string) => JSON.stringify({ root: { nodes: [{ $ref: 'mol0' }] }, mol0: { type: 'molecule', atoms: [{ label: 'C', alias, location: [0, 0, 0] }, { label: 'C', location: [1, 0, 0] }], bonds: [{ type: 1, atoms: [0, 1] }] } });
 
-  it.each([['D', 2], ['T', 3]])('reads the alias %s as hydrogen of mass %i, not as a carbon labeled H', (alias, mass) => {
+  it.each([['D', 2], ['T', 3]])('reads the alias %s as hydrogen of mass %i, not as a carbon labeled with it', (alias, mass) => {
     const scene = readKet(ket(alias))!;
     const a = scene.mols[0].atoms[0];
     expect([a.sym, a.iso, a.label]).toEqual(['H', mass, undefined]);
     const doc = sceneToDoc(scene, ACS_1996).doc;
     const drawn = [...doc.atoms.values()].find((x) => x.isotope === mass)!;
     expect([drawn.z, drawn.label]).toEqual([1, null]);
+  });
+
+  it('keeps the alias\'s mass when the atom also gives an isotope for its own element', () => {
+    // (a carbon's isotope, 13, with the alias D: the atom is deuterium, mass 2; hydrogen has no isotope of mass 13)
+    const text = JSON.stringify({ root: { nodes: [{ $ref: 'mol0' }] }, mol0: { type: 'molecule', atoms: [{ label: 'C', alias: 'D', isotope: 13, location: [0, 0, 0] }, { label: 'C', location: [1, 0, 0] }], bonds: [{ type: 1, atoms: [0, 1] }] } });
+    const a = readKet(text)!.mols[0].atoms[0];
+    expect([a.sym, a.iso]).toEqual(['H', 2]);
   });
 
   it('still keeps another alias as a label', () => {

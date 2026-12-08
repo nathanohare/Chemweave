@@ -1199,7 +1199,8 @@ export function readKet(text: string): FScene | null {
         // (an alias is the atom's label, as a molfile's is: D and T are the hydrogen isotopes, and an alias that is the atom's own element is no label)
         if (typeof a.alias === 'string' && a.alias) aliasAtom(f, a.alias);
         if (typeof a.charge === 'number' && a.charge) f.charge = a.charge;
-        if (typeof a.isotope === 'number' && a.isotope) f.iso = a.isotope;
+        // (an alias of D or T is the atom's mass: an isotope given for its label's element, 13 for a carbon, is not hydrogen's)
+        if (typeof a.isotope === 'number' && a.isotope && a.alias !== 'D' && a.alias !== 'T') f.iso = a.isotope;
         if (typeof a.radical === 'number' && a.radical) f.rad = a.radical;
         if (typeof a.mapping === 'number' && a.mapping) f.map = a.mapping;
         if (typeof a.explicitValence === 'number' && a.explicitValence >= 0) vals.set(i, a.explicitValence);
