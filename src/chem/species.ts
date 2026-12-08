@@ -599,7 +599,7 @@ function onlyMoved(doc: Doc, s: Memo): boolean {
   return i === s.things.length;
 }
 
-/** The text above and below the reaction arrows (conditions), which stays text. */
+/** The text above and below the reaction arrows (conditions, and the Results line: yield, ee), which stays text. */
 function arrowCaptions(doc: Doc, m: Measure): Set<number> {
   const out = new Set<number>();
   if (!doc.arrows.size) return out;
@@ -608,7 +608,7 @@ function arrowCaptions(doc: Doc, m: Measure): Set<number> {
     if (!isStepArrow(doc, r)) continue;
     // one pass over the drawing for all the arrows
     const t = arrowTexts(doc, m, r, items ??= schemeItems(doc, m));
-    for (const c of [...t.above, ...t.below]) out.add(c.id);
+    for (const c of [...t.above, ...t.below, ...t.results]) out.add(c.id);
   }
   return out;
 }
@@ -806,7 +806,8 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
   const out: StepMember[] = [];
   for (const w of wanted) {
     const it = find(w.ref);
-    if (!it || it.plus) continue;
+    // (a Results line, yield or ee, under the arrow is no reagent nor its conditions)
+    if (!it || it.plus || it.results) continue;
     const cap = it.caption !== undefined ? doc.captions.get(it.caption) : undefined;
     const species = cap ? placeSpecies(doc, [cap], m, w.role === 'Reagent') : [];
     if (!it.atoms.length && !species.length) { if (cap) out.push({ role: 'Conditions', atoms: [], cap, species }); continue; }

@@ -1992,11 +1992,14 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
   const cycle = s.smart?.layout === 'cycle';
   read.links.forEach((l, k) => {
     const p = arrowMid(l.arrow);
-    // past the step's conditions, away from the middle of a cycle or below a line
+    // past the step's conditions, away from the middle of a cycle, or beside the arrow (as the tree
+    // has it: under an arrow across the page, beside one down it)
     const its = [...l.above, ...l.below, ...l.inside];
-    let dir = cycle ? { x: p.x - centre.x, y: p.y - centre.y } : { x: 0, y: 1 };
+    const f = arrowFrame(l.arrow);
+    let dir = cycle ? { x: p.x - centre.x, y: p.y - centre.y } : { x: -f.n.x, y: -f.n.y };
     const len = Math.hypot(dir.x, dir.y) || 1;
     dir = { x: dir.x / len, y: dir.y / len };
+    // (close to the arrow, unless its conditions are in the way: then past them, in a cycle too)
     let t = 0.7 * L;
     for (const it of its) {
       const c = mid(it.box);
@@ -2004,7 +2007,6 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
       const half = Math.abs(dir.x) * (it.box.x2 - it.box.x1) / 2 + Math.abs(dir.y) * (it.box.y2 - it.box.y1) / 2;
       if (along > -half) t = Math.max(t, along + half + 0.6 * L);
     }
-    if (cycle) t = Math.min(t, 0.8 * L);
     adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: k });
   });
   if (!read.closed && read.slots.length) {

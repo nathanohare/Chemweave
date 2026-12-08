@@ -345,9 +345,8 @@ class Layout {
 
   /** Length of a straight arrow along `u` that fits its conditions. */
   private arrowLength(l: Link, u: Vec): number {
-    let widest = 0;
-    for (const it of [...l.above, ...l.below]) widest = Math.max(widest, Math.abs(u.x) * width(it.box) + Math.abs(u.y) * height(it.box));
-    return fittedLength(widest, l.arrow?.headLength ?? DEFAULT_ARROW.headLength, this.bond);
+    // (a cycle's step names too: in a line they go under the arrow, as `straight` puts them)
+    return fittedLength(this.textWidth(l, u), l.arrow?.headLength ?? DEFAULT_ARROW.headLength, this.bond);
   }
 
   /** How far a link's conditions reach out on each side of a straight arrow along `u`. */

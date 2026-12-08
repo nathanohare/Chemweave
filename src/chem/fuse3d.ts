@@ -20,6 +20,7 @@
 
 import { outsideValence, radicalElectrons, type Doc } from '../model';
 import { takesBonds } from './aromatic';
+import { elementNumber } from './elements';
 import { Vec, dist } from '../geom';
 import type { Template } from './templates';
 
@@ -627,6 +628,10 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
               }
             });
             if (clash) continue;
+            // a drawn atom keeps its element and a drawn bond its order (placeTemplate leaves
+            // both alone), so a fusion that puts a template O on a drawn C, or a template C=C on
+            // a drawn single bond, would draw another ring than the one picked: not offered
+            if (!keepsRing(doc, t, existing)) continue;
             // drawn atoms stay where they are, apart from plain axial and equatorial bond ends,
             // which move out to the full bond length as they become ring atoms
             const move = new Set<number>();
@@ -708,6 +713,18 @@ function hasDoubleIn(doc: Doc, id: number, ring: number[]): boolean {
  * equatorial bonds. An exocyclic =CH2 is not one: taken into the new ring it would bring its
  * double bond with it.
  */
+/** Whether each drawn atom a template atom lands on has its element, and each drawn bond between two of them its order. */
+function keepsRing(doc: Doc, t: Template, existing: Map<number, number>): boolean {
+  for (const [i, id] of existing) if (doc.atoms.get(id)?.z !== (elementNumber(t.atoms[i][2]) ?? 6)) return false;
+  for (const [i, j, order] of t.bonds) {
+    const a = existing.get(i), c = existing.get(j);
+    if (a === undefined || c === undefined) continue;
+    const drawn = doc.bondBetween(a, c);
+    if (drawn && Math.abs(drawn.order - order) > 1e-6) return false;
+  }
+  return true;
+}
+
 function isStub(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
   const bonds = doc.adj.get(id) ?? [];
