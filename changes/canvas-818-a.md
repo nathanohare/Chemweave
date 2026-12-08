@@ -4,3 +4,5 @@ Fixed: Canvas: after Format ▸ Order, a highlight with effects (such as a glow)
 Fixed: Design: a hydrogen molecule (H₂) in an energy diagram's computed geometry is drawn with its bond.
 Fixed: Document: emptying an embedded text file in its editor and saving it now empties the object in the document too.
 Fixed: Canvas: a freeform still being drawn when you switch to another tab or slide now ends in its own drawing instead of landing in the other one.
+Fixed: Touch Mode: a drag followed by a tap, or taps on two different things, no longer count as a double-tap.
+Fixed: Touch Mode: a tap made right after a long press is no longer ignored.
