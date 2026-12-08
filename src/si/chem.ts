@@ -119,13 +119,18 @@ export function chargeText(charge: number): string {
 }
 export const speciesLabel = (info: MolInfo): string => info.formula + chargeText(info.charge);
 
+/** A count's key with hydrogen's labels as D and T: [2H] typed in a formula is D. */
+function dtKey(k: string): string {
+  const [s, i] = splitKey(k);
+  return s === 'H' && (i === 2 || i === 3) ? (i === 2 ? 'D' : 'T') : k;
+}
+
 /** Two compositions alike, D the same as [2H] (a typed "[2H]" is not a different M). */
 export function sameFormula(a: Counts, b: Counts): boolean {
   const norm = (c: Counts): Map<string, number> => {
     const out = new Map<string, number>();
     for (const [k, n] of c) {
-      const [s, i] = splitKey(k);
-      const key = s === 'H' && (i === 2 || i === 3) ? (i === 2 ? 'D' : 'T') : k;
+      const key = dtKey(k);
       out.set(key, (out.get(key) ?? 0) + n);
     }
     for (const [k, n] of out) if (n <= 0) out.delete(k);
@@ -386,8 +391,15 @@ export function adductDisplay(label: string): string {
 
 function ionCounts(info: MolInfo, a: Adduct): Counts {
   const out: Counts = new Map();
-  for (const [k, n] of info.counts) out.set(k, (out.get(k) ?? 0) + n * a.multimer);
-  for (const [k, n] of a.delta) {
+  // (D and [2H] as one key, in the structure and the adduct alike, so [M−D]⁻ of a [2H]2O finds its D)
+  for (const [k, n] of info.counts) out.set(dtKey(k), (out.get(dtKey(k)) ?? 0) + n * a.multimer);
+  const delta: Counts = new Map();
+  for (const [k, n] of a.delta) delta.set(dtKey(k), (delta.get(dtKey(k)) ?? 0) + n);
+  // (losses first, from the structure's own atoms, then what the adduct adds: the result doesn't
+  // depend on the order the adduct's parts were written in, and a loss never takes an atom the
+  // adduct itself brings)
+  const steps = [...delta].sort((p, q) => (p[1] < 0 ? 0 : 1) - (q[1] < 0 ? 0 : 1));
+  for (const [k, n] of steps) {
     let d = n;
     // a loss takes an element's unlabeled atoms first, then its labeled ones (D and T for H): the
     // structure's 18O when C[18OH] loses water (as the Analysis panel and the sheet do)

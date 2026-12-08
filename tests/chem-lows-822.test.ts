@@ -13,6 +13,7 @@ import { GROUP_TAG, readCdxml } from '../src/io/cdxml';
 import { circleRings } from '../src/chem/aromatic';
 import { analysisPercents, analysisRuns } from '../src/ui/analysis-panel';
 import type { FragmentResult } from '../src/worker/chem-worker';
+import { infoFromCounts, ionMz, labeledFormula, parseFormula } from '../src/si/chem';
 import { addNicknames, labelSpec, layoutLabel, removeNickname, styleLabel } from '../src/chem/labels';
 
 describe('electron counting', () => {
@@ -192,5 +193,21 @@ describe('isotope labels in the Analysis panel', () => {
     expect(text(analysisRuns('ea', r, ''))).toContain('Anal. Calcd for C¹³CH4O2:');
     // [M+H]⁺ adds one H: C¹³CH5O2
     expect(text(analysisRuns('hrms', r, '[M+H]+'))).toContain('Calcd for C¹³CH5O2 ');
+  });
+});
+
+describe('SI HRMS ions', () => {
+  // OD⁻ from heavy water: m(²H) 2.01410177812 u and m(¹⁶O) 15.99491461957 u (AME2020, Chinese Physics C
+  // 2021, 45, 030003, as NIST lists them) and one electron, 0.000548579909 u (CODATA 2018)
+  const od = 2.01410177812 + 15.99491461957 + 0.000548579909;
+  it('D and [2H] are the same atom in the structure and the adduct', () => {
+    expect(ionMz(infoFromCounts(labeledFormula('[2H]2O')), '[M-D]-').mz).toBeCloseTo(od, 6);
+    expect(ionMz(infoFromCounts(parseFormula('D2O')), '[M-²H]-').mz).toBeCloseTo(od, 6);
+  });
+  it('the ion does not depend on the order the adduct is written in', () => {
+    // methane, CH4, can't lose two carbons whichever order the parts are written in
+    const methane = infoFromCounts(parseFormula('CH4'));
+    expect(() => ionMz(methane, '[M+¹³C-C2+H]+')).toThrow(/removes atoms/);
+    expect(() => ionMz(methane, '[M-C2+¹³C+H]+')).toThrow(/removes atoms/);
   });
 });
