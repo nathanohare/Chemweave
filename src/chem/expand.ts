@@ -6,7 +6,7 @@
 import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
@@ -129,7 +129,13 @@ export function miniSmiles(g: MiniGraph): string {
     const sym = SYMBOLS[x.z] ?? '*';
     const s = x.aromatic ? sym.toLowerCase() : sym;
     if (x.hCount === undefined && !x.charge && !x.iso && /^(B|C|N|O|P|S|F|Cl|Br|I|b|c|n|o|p|s)$/.test(s)) return s;
-    const h = x.hCount ? (x.hCount > 1 ? `H${x.hCount}` : 'H') : '';
+    // (a bracket atom has the hydrogens it is given and no others, so an atom the label gives none of, a
+    // charged N bonded three times (CH2NMe2+) or a Si bonded three times, gets the ones its valence
+    // asks for, as an unbracketed C, N or O gets from SMILES; not the first atom of the label, whose
+    // free valence is where it joins the drawing, nor an aromatic atom, whose hydrogens depend on its ring)
+    const hs = x.hCount ?? (i !== 0 && !x.aromatic && hasImplicitH(x.z) && !nbrs[i].some((n) => n.order === 1.5)
+      ? implicitHydrogens(x.z, nbrs[i].reduce((t, n) => t + n.order, 0), x.charge ?? 0) : 0);
+    const h = hs ? (hs > 1 ? `H${hs}` : 'H') : '';
     const c = x.charge ? (x.charge > 0 ? '+' : '-') + (Math.abs(x.charge) > 1 ? Math.abs(x.charge) : '') : '';
     return `[${x.iso || ''}${s}${h}${c}]`;
   };

@@ -710,8 +710,11 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
  * Put an SVG picture on the clipboard as SVG, which Word, PowerPoint, Inkscape and Illustrator
  * paste as a picture they can scale (and ungroup into shapes). Not also as text: ChemDraw, which
  * reads no SVG, would paste the markup. Browsers that can't hand other programs SVG get the text.
+ * `saveCommand`: the command that saves the picture instead, named in the message when the browser refuses
+ * (Export Picture on a drawing, slide or design; a chart in a sheet says Save as Picture; null when
+ * the tab has none).
  */
-export async function copySvg(svg: string): Promise<string> {
+export async function copySvg(svg: string, saveCommand: string | null = 'Export Picture'): Promise<string> {
   forgetCopy();
   const bytes = new TextEncoder().encode(svg);
   if (nativeClipboard) {
@@ -725,7 +728,7 @@ export async function copySvg(svg: string): Promise<string> {
     try {
       await navigator.clipboard.writeText(svg);
     } catch {
-      return 'This browser would not take the SVG. Use Save as Picture instead.';
+      return `This browser would not take the SVG.${saveCommand ? ` Use ${saveCommand} instead.` : ''}`;
     }
   }
   return formats['image/svg+xml'] ? 'Copied as SVG.' : 'Copied as SVG text. This browser can only hand other programs the text.';

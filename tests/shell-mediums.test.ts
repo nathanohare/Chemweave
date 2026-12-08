@@ -27,7 +27,7 @@ import { foundInContents, saltMolfile, structuresIn, withSalts } from '../src/li
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
-import { addMolfile, keptMolfileDoc, readMolfile } from '../src/io/chem-formats';
+import { addMolfile, keptMolfileDoc, molfileQueryNotes, readMolfile } from '../src/io/chem-formats';
 import { is3D } from '../src/io/molfile-3d';
 import { sharedStereoGroups } from '../src/io/ole-kept';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from '../src/io/sd-paste';
@@ -484,7 +484,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
-      isRxn, parseRxn, splitReactionSmiles, readMolfile, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
+      isRxn, parseRxn, splitReactionSmiles, readMolfile, molfileQueryNotes, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
@@ -502,7 +502,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
-      isRxn, parseRxn, splitReactionSmiles, readMolfile, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
+      isRxn, parseRxn, splitReactionSmiles, readMolfile, molfileQueryNotes, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => { throw new Error('Clean Up Reaction failed'); }, placeClear: () => {}, changed: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},

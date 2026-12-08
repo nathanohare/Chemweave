@@ -157,7 +157,7 @@ describe('File ▸ Open on a damaged CDXML file', () => {
     const link = cut.replace('<n id="3"', '<n id="9" NodeType="LinkNode" p="20 10"/><n id="3"');
     await ws.openBytes(bytes(link), 'damaged.cdxml', { kind: 'path', path: file });
     const said = (hooks.flash as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join('\n');
-    expect(said).toMatch(/Not shown yet: 1 LinkNode node/);
+    expect(said).toMatch(/Not shown yet: 1 link node/);
     expect(said).toMatch(/incomplete/);
   });
 

@@ -108,7 +108,9 @@ describe('a variable attachment', () => {
   it("anywhere else goes to the ring's middle, and says so", () => {
     const { doc, stats } = frag('p="120 120" Attachments="10 11 12"');
     expect(doc.atoms.get(40)!.x).toBeCloseTo(100, 6);
-    expect(stats.skipped['variable attachment moved to the middle of its atoms']).toBe(1);
+    // (it is shown, at the ring's middle: said in the notes, not listed as not shown)
+    expect(stats.skipped).toEqual({});
+    expect(stats.notes?.join(' ')).toContain('A variable attachment is shown at the middle of its atoms');
   });
   it('takes its ring from our tag while its atoms are the ones written beside it', () => {
     const tag = (seen: string) => `<objecttag TagType="String" Name="${RING_TAG}" Visible="no" Value="${JSON.stringify({ ring: [10, 11, 12, 13, 14, 15], seen: { attachments: seen } }).replace(/"/g, '&quot;')}"/>`;

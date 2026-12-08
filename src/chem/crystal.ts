@@ -316,7 +316,9 @@ export function grow(s: Structure): Grown {
       }
     }
   }
-  for (let i = 0; i < s.atoms.length; i++) { const k = add(i, identity, shiftOf[i]!); if (k !== null) placed[k].own = true; }
+  // (an asymmetric unit of more atoms than MAX_ATOMS is cut off here already: the structure is not complete)
+  let complete = true;
+  for (let i = 0; i < s.atoms.length; i++) { const k = add(i, identity, shiftOf[i]!); if (k !== null) placed[k].own = true; else complete = false; }
   // every copy of every atom that a placed atom is bonded to (each operation, at the lattice
   // shift nearest to it and the shifts next to that) is placed too, and so on
   const images = ops.map(([r, t]) => s.atoms.map((a) => { const f = mvec(r, a.frac); return [f[0] + t[0], f[1] + t[1], f[2] + t[2]] as V3; }));
@@ -336,7 +338,6 @@ export function grow(s: Structure): Grown {
   const reach = 2 * Math.max(...s.atoms.map((a) => covalent(a.element))) + BOND_TOLERANCE;
   const reach2 = reach * reach;
   const spacing = orthInv.map((row) => 1 / Math.hypot(row[0], row[1], row[2]));
-  let complete = true;
   const queue = placed.map((_, i) => i);
   const queued = new Set(queue);
   for (let qi = 0; qi < queue.length; qi++) {

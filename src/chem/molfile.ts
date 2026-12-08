@@ -157,12 +157,15 @@ export function needsV3000(atoms: MAtom[], bonds: MBond[]): string | null {
   return why.length ? why.join(' and ') : null;
 }
 
-/** Reasons to use V3000 for atom fields that have only three columns in V2000. */
+/** Reasons to use V3000 for atom fields that have only three columns in V2000, or coordinates wider than its ten. */
 function atomFieldsV3000(atoms: MAtom[]): string | null {
   const why: string[] = [];
   if (atoms.some((a) => (a.map ?? 0) > 999)) why.push('atom-atom map numbers over 999');
   if (atoms.some((a) => a.iso > 999)) why.push('isotope numbers over 999');
   if (atoms.some((a) => (a.rg ?? 0) > 999)) why.push('R-group numbers over 999');
+  // (V2000's coordinates have ten columns each, four decimals: past 99999.9999, or -9999.9999, they would run into the next)
+  const fits = (v: number) => { const t = v.toFixed(4); return t.length <= 10 && !t.includes('e'); };
+  if (atoms.some((a) => !fits(a.x) || !fits(a.y))) why.push('coordinates too far from the origin for its ten-column fields');
   return why.length ? why.join(' and ') : null;
 }
 

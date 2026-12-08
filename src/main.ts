@@ -45,7 +45,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { readCdxml, ReadStats, frameName } from './io/cdxml';
+import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
 import { openRoundTripWindow, type RoundTripResult } from './ui/round-trip-window';
 import { CommandLog, type LoggedCommand } from './ui/command-log';
@@ -342,7 +342,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, engineMolfileOf, keptMolfileDoc, molfileToKeep, molfileToSave, readMolfile } from './io/chem-formats';
+import { addMolfile, engineMolfileOf, keptMolfileDoc, molfileQueryNotes, molfileToKeep, molfileToSave, readMolfile } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -1718,6 +1718,9 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
       editor.placeClear(placingPage());
     });
     selectNewAtoms(ids);
+    // (atom lists and query bonds in a molfile, which a drawing can't hold, are said)
+    const narrowed = molfileQueryNotes(molblocks);
+    if (narrowed.length) flash(`Pasted the structure; ${narrowed.join('; ')}.`, 8000);
     await keepPasteInside();
   } catch (err) {
     flash(String(err));
@@ -4415,6 +4418,9 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
   if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return rxnFile; }
   if (leftOut.length) flash(`Pasted the reaction; its CXSMILES fields ${leftOut.join(', ')} were omitted, as they do not belong to a single structure.`, 6000);
+  // (an RXN file's atom lists and query bonds, which a drawing can't hold, are said)
+  const narrowed = rxnFile ? molfileQueryNotes([...mols.reactants, ...mols.agents, ...mols.products]) : [];
+  if (narrowed.length) flash(`Pasted the reaction; ${narrowed.join('; ')}.`, 8000);
   finishTyping();
   renderer.useStyle(doc);
   const bl = doc.style.bondLength, gap = bl * 1.2, lw = doc.style.lineWidth;
@@ -10876,7 +10882,8 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     const d = activeStructureDoc();
     const svg = d && (await drawingSvgToShare(d, null))?.svg;
     if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
-    return copySvg(svg).then(flash);
+    // (a structure in a cell has no picture command to name)
+    return copySvg(svg, null).then(flash);
   },
   'name-to-structure': () => sheetMode.run('structure-from-name'),
   'zoom-in': () => sheetMode.view.setZoom(sheetMode.view.zoom * 1.25),
@@ -16820,7 +16827,7 @@ function openText(text: string, name: string): ReadStats | null {
     const total = performance.now() - t0;
     lastStats = stats;
     lastOpen = `${name}: opened and drawn in ${total.toFixed(0)} ms (read ${stats.parseMs.toFixed(0)} ms, build ${stats.buildMs.toFixed(0)} ms, first paint ${renderer.lastSceneMs.toFixed(0)} ms)`;
-    const sk = Object.entries(stats.skipped).map(([k, v]) => `${v} ${k}`).join(', ');
+    const sk = skippedText(stats.skipped);
     flash(`Opened ${name}: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows${sk ? `. Not shown yet: ${sk}` : ''}`);
     (window as any).__lastOpenMs = total;
     updatePanels();

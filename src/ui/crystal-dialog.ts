@@ -131,7 +131,8 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     const read = () => {
       if (!spec) return;
       const v = spec.view;
-      v.style = (form.querySelector<HTMLInputElement>('input[name=style]:checked')?.value as XView['style']) ?? 'ortep';
+      // (a stick, fill or wire view, which the window has no button for, stays as it is: none of the two buttons is on)
+      v.style = (form.querySelector<HTMLInputElement>('input[name=style]:checked')?.value as XView['style'] | undefined) ?? v.style;
       v.probability = Number($<HTMLSelectElement>('select[name=probability]').value) as XView['probability'];
       for (const k of ['hydrogens', 'colour', 'principal', 'labels'] as const) v[k] = input(k).checked;
       const ls = parseFloat(input('labelSize').value);
@@ -284,9 +285,10 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         ctx.textAlign = 'start';
         return;
       }
-      const v = { ...spec.view, zoom: fittingZoom(spec, spec.view, size.w, size.h) };
-      // while dragging: the other labels stay where they were (placing them all takes a moment)
-      if (frozen) v.labelOffsets = { ...frozen, ...spec.view.labelOffsets };
+      // while dragging: the other labels stay where they were (placing them all takes a moment), in
+      // the fitting of the zoom too, which draws the labels itself (twice) and would place them afresh
+      const held: XView = frozen ? { ...spec.view, labelOffsets: { ...frozen, ...spec.view.labelOffsets } } : spec.view;
+      const v = { ...held, zoom: fittingZoom(spec, held, size.w, size.h) };
       shown = crystalShapes(spec, v);
       if (!frozen) { placedAt = {}; for (const t of shown) if (t.kind === 'text' && t.key) putOwn(placedAt, t.key, [t.centre![0] - t.anchor![0], t.centre![1] - t.anchor![1]]); lastFull = performance.now(); }
       // the page's box for the figure, fitted to the canvas, then magnified about its middle

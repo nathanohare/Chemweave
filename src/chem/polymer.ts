@@ -112,9 +112,17 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
 /** Where a bracket's label goes: by its lower end, outside the brackets. Returns the text's left baseline point. */
 export function repeatLabelPlace(s: Shape, size: number, width: number): Vec {
   const lip = lipDirection(s);
-  const low = s.y2 >= s.y1 ? { x: s.x2, y: s.y2 } : { x: s.x1, y: s.y1 };
+  let low = s.y2 >= s.y1 ? { x: s.x2, y: s.y2 } : { x: s.x1, y: s.y1 };
   // outward is away from the lips; the text hangs just below the end
-  const out = { x: -lip.x, y: -lip.y };
+  let out = { x: -lip.x, y: -lip.y };
+  // a pair drawn as one shape, its own half opening to the right (drawn from the bottom up): the label
+  // goes by the other half, 0.6 of the spine's length along the lips, which closes to the left, as ChemDraw
+  // puts it on the closing bracket (setRepeatGroup), not on the opening one
+  if (s.pair && lip.x > 0.5) {
+    const gap = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.6;
+    low = { x: low.x + lip.x * gap, y: low.y + lip.y * gap };
+    out = lip;
+  }
   const x = low.x + out.x * size * 0.3 - (out.x < -0.5 ? width : 0);
   return { x, y: low.y + size * 0.31 };
 }

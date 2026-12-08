@@ -17,6 +17,25 @@ export function elementNumber(sym: string): number | undefined {
   return BY_SYMBOL.get(sym);
 }
 
+/**
+ * Standard atomic weights (IUPAC CIAAW, Standard Atomic Weights of the Elements 2021, abridged to
+ * five figures; the middle of an interval where it is one) of the elements a molfile's atom-block
+ * mass difference is met on. That column is the difference from the weight in the periodic table
+ * (BIOVIA CTfile Formats, 2020, V2000 atom block), so a mass number is the weight plus it, rounded.
+ */
+const STANDARD_WEIGHT: Record<number, number> = {
+  1: 1.008, 3: 6.94, 4: 9.0122, 5: 10.81, 6: 12.011, 7: 14.007, 8: 15.999, 9: 18.998, 11: 22.990, 12: 24.305, 13: 26.982, 14: 28.085,
+  15: 30.974, 16: 32.06, 17: 35.45, 19: 39.098, 20: 40.078, 25: 54.938, 26: 55.845, 27: 58.933, 28: 58.693, 29: 63.546, 30: 65.38,
+  32: 72.630, 33: 74.922, 34: 78.971, 35: 79.904, 46: 106.42, 47: 107.87, 50: 118.71, 51: 121.76, 52: 127.60, 53: 126.90,
+  78: 195.08, 79: 196.97, 80: 200.59, 82: 207.2,
+};
+
+/** The mass number a molfile's atom-block mass difference (-3 to 4) gives an element, or undefined for one the table above lacks. */
+export function massFromDifference(z: number, difference: number): number | undefined {
+  const w = STANDARD_WEIGHT[z];
+  return w === undefined ? undefined : Math.round(w + difference);
+}
+
 /** Normal valences for main-group elements that take implicit hydrogens. */
 const VALENCES: Record<number, number[]> = {
   1: [1], 5: [3], 6: [4], 7: [3], 8: [2], 9: [1], 14: [4], 15: [3, 5], 16: [2, 4, 6], 17: [1],
