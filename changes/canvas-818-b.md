@@ -7,3 +7,5 @@ Fixed: Canvas: choosing Double, Triple, Aromatic or Quadruple under Order in the
 Fixed: Drawing Style: changing the bond length with proportional scaling on keeps every scaled line width, spacing and font size within its box's range, so the boxes show what Apply keeps.
 Fixed: Drawing Style: "Same as above" for text below arrows and "Same as below" for Results lines are kept when Settings ▸ Schemes sets its own alignment for them.
 Fixed: Drawing Style: the preview's Arrowhead width measure brackets one side of the head, the width the setting gives, instead of the whole head.
+Fixed: Canvas: Ctrl+Y in a Smart Scheme text box after Ctrl+Z puts back what was typed there, instead of redoing the drawing's last undone step.
+Fixed: Canvas: bold, italic or underline turned on or off for the next characters in a Smart Scheme text box is forgotten when the box loses the focus or Ctrl+Z is pressed, so it no longer comes back on the next click.
